@@ -1,0 +1,26 @@
+{
+  "name": "cli-baton-monorepo",
+  "private": true,
+  "description": "cli-baton and its companion packages",
+  "license": "MIT",
+  "workspaces": [
+    "packages/core",
+    "packages/jobs",
+    "packages/learn"
+  ],
+  "scripts": {
+    "test": "npm test --workspaces",
+    "test:coverage": "npm run test:coverage -w cli-baton",
+    "eval": "npm run eval -w cli-baton",
+    "typecheck": "npm run typecheck -w cli-baton",
+    "scan-secrets": "node scripts/scan-secrets.mjs",
+    "pack:check": "npm pack --dry-run -w cli-baton -w cli-baton-jobs -w cli-baton-learn"
+  },
+  "engines": {
+    "node": ">=22.13"
+  },
+  "devDependencies": {
+    "@types/node": "^22.19.1",
+    "typescript": "^5.9.3"
+  }
+}

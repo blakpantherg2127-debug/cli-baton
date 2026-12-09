@@ -1,0 +1,8 @@
+{
+  "targets": {
+    "codex-a": { "adapter": "codex", "provider": "openai-subscription-a" },
+    "codex-b": { "adapter": "codex", "provider": "openai-subscription-b" },
+    "claude-haiku": { "adapter": "claude", "model": "haiku" }
+  },
+  "aliases": { "any": ["codex-a", "codex-b"] }
+}

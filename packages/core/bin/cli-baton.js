@@ -1,0 +1,123 @@
+#!/usr/bin/env node
+// cli-baton command line: detect, doctor, serve, token, memory, sessions, status.
+import { createGateway } from "../src/index.js";
+import { serve, resolveToken } from "../src/server.js";
+
+const [cmd = "help", ...rest] = process.argv.slice(2);
+const flags = new Set(rest.filter((a) => a.startsWith("--")));
+const flag = (name, dflt) => { const i = rest.indexOf(name); return i >= 0 && rest[i + 1] && !rest[i + 1].startsWith("--") ? rest[i + 1] : dflt; };
+const positional = rest.filter((a, i) => !a.startsWith("--") && !(i > 0 && rest[i - 1].startsWith("--") && ["--port", "--config", "--tools", "--host"].includes(rest[i - 1])));
+const gwOpts = () => ({ ...(flag("--config") ? { config: flag("--config") } : {}) });
+const when = (ms) => (ms ? new Date(ms).toLocaleString() : "");
+
+const HELP = `cli-baton <command>
+
+  detect                 list the CLIs and API keys found on this machine, and the aliases built from them
+  status                 target states (ready / cooling until … / unavailable) and aliases
+  doctor [--live]        environment checks; --live also makes one tiny real call per backend (uses quota)
+  serve [--port 4100] [--allow-agent]
+                         OpenAI-compatible server on 127.0.0.1 (bearer token required)
+  token                  print the server token (and where it is stored)
+  memory status          state of CLAUDE.md / AGENTS.md / GEMINI.md vs .clibaton/memory.md
+  memory render [--block] [--dry-run] [--tools claude,codex,gemini]
+                         write the tool files from .clibaton/memory.md (never overwrites hand-written files)
+  sessions list | show <id> | handoff <id> | delete <id>
+  cooldowns clear [<target>]
+
+Common: --config <file>   (default: ./clibaton.config.{json,yaml} or auto-detect)`;
+
+async function main() {
+  switch (cmd) {
+    case "detect": {
+      const gw = await createGateway({ ...gwOpts(), stateDir: false });
+      for (const d of gw.detected) console.log(`${d.found ? "✓" : "·"} ${d.adapter.padEnd(18)} ${d.found ? d.targets.join(", ") : d.reason}`);
+      console.log("\naliases:");
+      for (const a of gw.status().aliases) console.log(`  ${a.alias.padEnd(13)} ${a.targets.join(" → ")}`);
+      return 0;
+    }
+    case "status": {
+      const gw = await createGateway({ ...gwOpts(), stateDir: false });
+      for (const t of gw.status().targets) console.log(`${t.state === "ready" ? "✓" : "✗"} ${t.target.padEnd(18)} ${String(t.model ?? "(default)").padEnd(26)} ${t.state}${t.until ? ` until ${when(t.until)}` : ""}${t.code ? ` [${t.code}]` : ""}`);
+      console.log("");
+      for (const a of gw.status().aliases) console.log(`  ${a.alias.padEnd(13)} ${a.available ? `ready: ${a.ready.join(", ")}` : `none ready; next at ${when(a.nextReadyAt)}`}`);
+      return 0;
+    }
+    case "doctor": {
+      const [major, minor] = process.versions.node.split(".").map(Number);
+      let bad = 0;
+      const line = (ok, msg) => { if (!ok) bad++; console.log(`${ok ? "✓" : "✗"} ${msg}`); };
+      line(major >= 22, `Node ${process.versions.node} (needs 22+)`);
+      for (const v of ["ANTHROPIC_API_KEY", "CODEX_API_KEY"]) if (process.env[v]) line(false, `${v} is set: the ${v.startsWith("ANTHROPIC") ? "claude" : "codex"} CLI would bill the API instead of your subscription`);
+      const gw = await createGateway({ ...gwOpts(), stateDir: false });
+      for (const d of gw.detected) console.log(`${d.found ? "✓" : "·"} ${d.adapter.padEnd(18)} ${d.found ? d.targets.join(", ") : d.reason}`);
+      if (!Object.keys(gw.config.targets).length) line(false, "no backends found: install a CLI (claude, codex, agy, gemini) or set an API key");
+      for (const t of gw.status().targets) if (t.state !== "ready") console.log(`! ${t.target} is ${t.state}${t.until ? ` until ${when(t.until)}` : ""}: ${t.reason ?? ""}`.slice(0, 300));
+      if (flags.has("--live")) {
+        const schema = { type: "object", additionalProperties: false, required: ["answer"], properties: { answer: { type: "integer" } } };
+        const seen = new Set();
+        for (const t of gw.status().targets) {
+          if (seen.has(t.adapter) || t.state !== "ready") continue;
+          seen.add(t.adapter);
+          try {
+            const r = await gw.run(`@${t.target}`, "What is 2+3? Reply with the number only.", { schema, timeoutMs: 180000 });
+            line(r.data?.answer === 5, `${t.target}: live call answered ${JSON.stringify(r.data)} in ${r.latencyMs} ms`);
+          } catch (e) { line(false, `${t.target}: ${e.code} ${e.attempts?.[0]?.reason ?? e.message}`.slice(0, 400)); console.log(`    hint: ${e.attempts?.[0]?.hint ?? e.hint}`); }
+        }
+      }
+      await gw.close();
+      return bad ? 1 : 0;
+    }
+    case "token": {
+      const t = resolveToken();
+      console.log(t.token);
+      console.error(`(from ${t.source})`);
+      return 0;
+    }
+    case "serve": {
+      const gw = await createGateway(gwOpts());
+      const { token, source, generated } = resolveToken();
+      const s = await serve({ gateway: gw, token, port: Number(flag("--port", 4100)), host: flag("--host", "127.0.0.1"), allowAgent: flags.has("--allow-agent") });
+      console.log(`cli-baton listening on ${s.url}  (OpenAI base URL: ${s.url}/v1)`);
+      console.log(`token: ${generated ? "generated and stored in" : "from"} ${source}  (print it with: npx cli-baton token)`);
+      console.log(`models: ${gw.status().aliases.map((a) => a.alias).join(", ")}`);
+      const stop = async () => { await s.close(); await gw.close(); process.exit(0); };
+      process.once("SIGINT", stop);
+      process.once("SIGTERM", stop);
+      return new Promise(() => {});
+    }
+    case "memory": {
+      const gw = await createGateway({ ...gwOpts(), detect: false, config: { targets: {} } });
+      if (positional[0] === "render") {
+        const tools = flag("--tools") ? flag("--tools").split(",") : undefined;
+        for (const r of gw.memory.render({ tools, block: flags.has("--block"), dryRun: flags.has("--dry-run") })) console.log(`${r.action.padEnd(16)} ${r.file}${r.reason ? `  (${r.reason})` : ""}`);
+      } else {
+        console.log(`source: ${gw.memory.path} ${gw.memory.read() == null ? "(missing)" : ""}`);
+        for (const s of gw.memory.status()) console.log(`${s.state.padEnd(18)} ${s.file}`);
+      }
+      return 0;
+    }
+    case "sessions": {
+      const gw = await createGateway({ ...gwOpts(), detect: false, config: { targets: {} } });
+      const [sub, id] = positional;
+      if (!sub || sub === "list") { for (const s of gw.sessions.list()) console.log(`${s.id.padEnd(40)} ${(s.bytes / 1024).toFixed(1)} KB  ${when(s.updatedAt)}`); return 0; }
+      if (!id) { console.error("session id required"); return 2; }
+      if (sub === "show") { const s = gw.sessions.get(id); if (!s) { console.error("no such session"); return 1; } for (const t of s.turns) console.log(`\n[${t.role}${t.target ? ` @${t.target}` : ""}] ${t.text}`); return 0; }
+      if (sub === "handoff") { console.log((await gw.sessions.handoff(id)).text); return 0; }
+      if (sub === "delete") { console.log(gw.sessions.delete(id) ? "deleted" : "no such session"); return 0; }
+      console.error(`unknown sessions command ${sub}`);
+      return 2;
+    }
+    case "cooldowns": {
+      const gw = await createGateway({ ...gwOpts(), stateDir: false });
+      if (positional[0] !== "clear") { console.error("usage: cooldowns clear [<target>]"); return 2; }
+      gw.clearCooldown(positional[1]);
+      console.log(`cleared ${positional[1] ?? "all cooldowns"}`);
+      return 0;
+    }
+    default:
+      console.log(HELP);
+      return cmd === "help" || cmd === "--help" ? 0 : 2;
+  }
+}
+
+main().then((code) => { if (code !== undefined) process.exitCode = code; }, (e) => { console.error(`${e.code ? `[${e.code}] ` : ""}${e.message}${e.hint ? `\nhint: ${e.hint}` : ""}`); process.exitCode = 1; });

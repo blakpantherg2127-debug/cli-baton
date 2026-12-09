@@ -1,0 +1,184 @@
+// Child processes for CLI adapters: whole-tree kill on timeout/abort on every OS, output caps,
+// and executable discovery (PATH + PATHEXT, npm .cmd shims resolved to their Node entry point).
+import { spawn, spawnSync } from "node:child_process";
+import { existsSync, readFileSync, statSync } from "node:fs";
+import { delimiter, dirname, isAbsolute, join, resolve } from "node:path";
+import { GatewayError } from "./errors.js";
+
+const isWin = process.platform === "win32";
+const live = new Set(); // children whose tree must die if this process exits
+
+let exitHookInstalled = false;
+function installExitHook() {
+  if (exitHookInstalled) return;
+  exitHookInstalled = true;
+  // Synchronous last resort: the host process is exiting with CLI trees still running.
+  process.once("exit", () => { for (const child of live) killTreeSync(child); });
+}
+
+export function liveProcessCount() { return live.size; }
+
+// A ".js"/".mjs"/".cjs" entry point runs through this Node; native executables run directly.
+// Windows .cmd/.bat wrappers are resolved to their Node entry point when they are npm shims,
+// and refused otherwise (running them needs a shell, which would re-parse arguments).
+export function resolveCommand(bin, args = []) {
+  if (/\.(c|m)?js$/i.test(bin)) return { command: process.execPath, args: [bin, ...args] };
+  if (isWin && /\.(cmd|bat)$/i.test(bin)) {
+    const entry = npmShimTarget(bin);
+    if (entry) return { command: process.execPath, args: [entry, ...args] };
+    throw new GatewayError(`${shortName(bin)} is a .cmd/.bat wrapper that is not an npm shim; point the *_BIN variable at the real executable or .js entry point`, { code: "CLI_NOT_FOUND" });
+  }
+  return { command: bin, args };
+}
+
+// npm's cmd-shim: `"%dp0%\node_modules\@openai\codex\bin\codex.js" %*` (older: `"%~dp0\..."`).
+export function npmShimTarget(cmdPath) {
+  let text;
+  try { text = readFileSync(cmdPath, "utf8"); } catch { return null; }
+  const m = text.match(/"%~?dp0%?\\?([^"%]+?\.(?:c|m)?js)"/i);
+  if (!m) return null;
+  const p = resolve(dirname(cmdPath), m[1]);
+  return existsSync(p) ? p : null;
+}
+
+// PATH search honoring PATHEXT on Windows. Returns an absolute path or null.
+export function findExecutable(name, env = process.env) {
+  if (!name) return null;
+  if (isAbsolute(name) || /[\\/]/.test(name)) return existsSync(name) ? resolve(name) : null;
+  const pathVar = env.PATH ?? env.Path ?? env.path ?? "";
+  const exts = isWin ? (env.PATHEXT ?? ".COM;.EXE;.BAT;.CMD").split(";").filter(Boolean).map((e) => e.toLowerCase()) : [""];
+  // Prefer real executables over wrappers on Windows.
+  if (isWin) exts.sort((a, b) => rank(a) - rank(b));
+  for (const dir of pathVar.split(delimiter).filter(Boolean)) {
+    for (const ext of exts) {
+      const p = join(dir, isWin && name.toLowerCase().endsWith(ext) ? name : name + ext);
+      try { if (statSync(p).isFile()) return p; } catch { /* keep looking */ }
+    }
+  }
+  return null;
+}
+const rank = (ext) => ({ ".exe": 0, ".com": 1, ".cmd": 2, ".bat": 3 })[ext] ?? 4;
+
+// Resolve a CLI: explicit env override, extra well-known locations, then PATH.
+export function findCli(name, { env = process.env, envVar, candidates = [] } = {}) {
+  if (envVar && env[envVar]) return env[envVar];
+  for (const c of candidates.filter(Boolean)) if (existsSync(c)) return c;
+  return findExecutable(name, env);
+}
+
+/**
+ * Run a process to completion. Kills the whole tree on timeout, abort or output overflow, and
+ * settles only after the tree is gone.
+ * @returns {Promise<{code:number|null, signal:string|null, stdout:string, stderr:string}>}
+ */
+export function runProcess({ bin, args = [], stdin = "", timeoutMs, cwd, env, signal, maxOutputBytes = 8 * 1024 * 1024, onStdout, graceMs = 1500 }) {
+  return new Promise((resolvePromise, reject) => {
+    if (signal?.aborted) { reject(abortReason(signal)); return; }
+    let r, child;
+    try {
+      r = resolveCommand(bin, args);
+      child = spawn(r.command, r.args, { stdio: ["pipe", "pipe", "pipe"], windowsHide: true, cwd, env: env ?? process.env, detached: !isWin });
+    } catch (e) {
+      reject(e instanceof GatewayError ? e : new GatewayError(`${shortName(bin)} could not start: ${e.message}`, { code: "CLI_NOT_FOUND" }));
+      return;
+    }
+    installExitHook();
+    live.add(child);
+    let stdout = "", stderr = "", settled = false, stopReason = null, bytes = 0;
+    let killing = Promise.resolve();
+    const finish = (error, result) => {
+      if (settled) return;
+      settled = true;
+      live.delete(child);
+      if (timer) clearTimeout(timer);
+      signal?.removeEventListener("abort", onAbort);
+      if (error) reject(error); else resolvePromise(result);
+    };
+    const stop = (reason) => {
+      if (settled || stopReason) return;
+      stopReason = reason;
+      if (timer) clearTimeout(timer);
+      signal?.removeEventListener("abort", onAbort);
+      killing = killTree(child, { graceMs });
+    };
+    const onAbort = () => stop(abortReason(signal));
+    const timer = timeoutMs ? setTimeout(() => stop(new GatewayError(`${shortName(bin)} timed out after ${timeoutMs} ms`, { code: "TIMEOUT" })), timeoutMs) : null;
+    signal?.addEventListener("abort", onAbort, { once: true });
+    for (const [stream, name] of [[child.stdout, "stdout"], [child.stderr, "stderr"]]) {
+      stream.setEncoding("utf8");
+      stream.on("data", (c) => {
+        if (stopReason) return;
+        bytes += Buffer.byteLength(c);
+        if (bytes > maxOutputBytes) { stop(new GatewayError(`${shortName(bin)} printed more than ${maxOutputBytes} bytes`, { code: "OUTPUT_TOO_LARGE" })); return; }
+        if (name === "stdout") { stdout += c; onStdout?.(c); } else stderr += c;
+      });
+    }
+    child.stdin.on("error", () => {});
+    child.on("error", (e) => {
+      const missing = e.code === "ENOENT";
+      finish(new GatewayError(`${shortName(bin)} could not start (${e.code ?? e.message})${missing ? "; is it installed?" : ""}`, { code: missing ? "CLI_NOT_FOUND" : "BACKEND_UNAVAILABLE" }));
+    });
+    child.on("close", async (code, sig) => {
+      // POSIX: the direct child may exit while its group lives on; make sure the group is gone.
+      if (!stopReason && !isWin) killGroupQuietly(child.pid);
+      await killing;
+      finish(stopReason, { code, signal: sig, stdout, stderr });
+    });
+    child.stdin.end(stdin);
+  });
+}
+
+function abortReason(signal) {
+  const r = signal.reason;
+  if (r instanceof GatewayError) return r;
+  return new GatewayError("cancelled by the caller", { code: "CANCELLED", cause: r });
+}
+
+// Kill a child and all its descendants. Resolves once the kill has been delivered/confirmed.
+export function killTree(child, { graceMs = 1500 } = {}) {
+  if (!child?.pid) return Promise.resolve();
+  if (isWin) {
+    return new Promise((done) => {
+      let finished = false;
+      const end = (code) => {
+        if (finished) return;
+        finished = true;
+        clearTimeout(t);
+        if (code !== 0) { try { child.kill("SIGKILL"); } catch { /* already gone */ } }
+        done();
+      };
+      let killer;
+      const t = setTimeout(() => { try { killer?.kill(); } catch { /* ignore */ } end(-1); }, 5000);
+      try {
+        killer = spawn("taskkill", ["/pid", String(child.pid), "/T", "/F"], { windowsHide: true, stdio: "ignore" });
+        killer.on("error", () => end(-1));
+        killer.on("close", end);
+      } catch { end(-1); }
+    });
+  }
+  // POSIX: the child leads its own process group (spawned detached). TERM the group, then KILL.
+  return new Promise((done) => {
+    signalGroup(child.pid, "SIGTERM");
+    const start = Date.now();
+    const poll = setInterval(() => {
+      if (!groupAlive(child.pid)) { clearInterval(poll); done(); return; }
+      if (Date.now() - start >= graceMs) { signalGroup(child.pid, "SIGKILL"); clearInterval(poll); setTimeout(done, 50); }
+    }, 25);
+  });
+}
+
+function killTreeSync(child) {
+  if (!child?.pid) return;
+  if (isWin) { try { spawnSync("taskkill", ["/pid", String(child.pid), "/T", "/F"], { windowsHide: true, stdio: "ignore", timeout: 5000 }); } catch { /* ignore */ } return; }
+  signalGroup(child.pid, "SIGKILL");
+}
+
+function killGroupQuietly(pid) { if (groupAlive(pid)) signalGroup(pid, "SIGKILL"); }
+function signalGroup(pid, sig) { try { process.kill(-pid, sig); } catch { try { process.kill(pid, sig); } catch { /* gone */ } } }
+function groupAlive(pid) { try { process.kill(-pid, 0); return true; } catch (e) { return e.code === "EPERM"; } }
+
+export function pidAlive(pid) {
+  try { process.kill(pid, 0); return true; } catch (e) { return e.code === "EPERM"; }
+}
+
+function shortName(bin) { return String(bin).split(/[\\/]/).pop(); }

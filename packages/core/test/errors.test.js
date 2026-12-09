@@ -1,0 +1,74 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { parseResetTime, classifyError, classifyText, parseDuration, GatewayError, ERROR_CODES, ERROR_CLASSES } from "../src/errors.js";
+
+const NOW = new Date(2026, 9, 11, 13, 0, 0);
+
+test("agy weekly reset text parses to an absolute time", () => {
+  const t = parseResetTime("Individual quota reached. Please upgrade your subscription to increase your limits. Resets in 163h20m53s.", NOW);
+  assert.equal(t - NOW.getTime(), (163 * 3600 + 20 * 60 + 53) * 1000);
+});
+
+test("claude session limit clock time rolls to the next occurrence", () => {
+  const t = new Date(parseResetTime("You've hit your session limit · resets 5:10am", NOW));
+  assert.deepEqual([t.getDate(), t.getHours(), t.getMinutes()], [12, 5, 10]);
+  const later = new Date(parseResetTime("You've hit your session limit · resets 3:15pm (Africa/Cairo)", NOW));
+  assert.deepEqual([later.getDate(), later.getHours()], [11, 15]);
+});
+
+test("codex usage limit time parses, with and without a date", () => {
+  const t = new Date(parseResetTime("You've hit your usage limit. Upgrade to Pro … or try again at 4:42 AM.", NOW));
+  assert.deepEqual([t.getDate(), t.getHours(), t.getMinutes()], [12, 4, 42]);
+  const d = new Date(parseResetTime("try again at Oct 14th, 2026 4:42 PM", NOW));
+  assert.deepEqual([d.getMonth(), d.getDate(), d.getHours()], [9, 14, 16]);
+  assert.equal(parseResetTime("try again at Oct 1st, 2026 4:42 PM", NOW), null, "explicit past date is not a future reset");
+});
+
+test("24h clocks, retry-after headers and Gemini RetryInfo parse", () => {
+  const c = new Date(parseResetTime("limit reached, resets at 17:10", NOW));
+  assert.deepEqual([c.getHours(), c.getMinutes()], [17, 10]);
+  assert.equal(parseResetTime("retry-after: 20", NOW) - NOW.getTime(), 20000);
+  assert.equal(parseResetTime('"retryDelay": "37s"', NOW) - NOW.getTime(), 37000);
+  assert.equal(parseResetTime("nothing here", NOW), null);
+  assert.equal(parseDuration("2 hours 5 minutes"), 125 * 60000);
+  assert.equal(parseDuration("1d 30s"), 86400000 + 30000);
+});
+
+test("classification: classes, codes and cooldowns", () => {
+  const now = NOW.getTime();
+  const q = classifyError(new Error("You've hit your usage limit … try again at 4:42 AM"), { now });
+  assert.deepEqual([q.cls, q.code, q.parsedReset], ["quota", "QUOTA_LIMIT", true]);
+  const qf = classifyError(new Error("429 Too Many Requests"), { now });
+  assert.deepEqual([qf.cls, qf.code, qf.untilMs - now], ["quota", "RATE_LIMITED", 1800000]);
+  assert.equal(classifyError(new Error("HTTP 402: Insufficient Balance"), { now }).code, "INSUFFICIENT_BALANCE");
+  assert.equal(classifyError(new Error("Not logged in · Please run /login"), { now }).code, "AUTH_REQUIRED");
+  assert.equal(classifyError(new Error("model gpt-x does not exist"), { now }).code, "MODEL_NOT_FOUND");
+  assert.equal(classifyError(new Error("spawn claude ENOENT"), { now }).code, "CLI_NOT_FOUND");
+  const tr = classifyError(new Error("HTTP 503 UNAVAILABLE high demand"), { now });
+  assert.deepEqual([tr.cls, tr.untilMs - now], ["transient", 300000]);
+  const to = classifyError(new GatewayError("x timed out", { code: "TIMEOUT" }), { now });
+  assert.deepEqual([to.cls, to.untilMs - now], ["timeout", 120000]);
+  const odd = classifyError(new Error("something odd"), { now });
+  assert.deepEqual([odd.cls, odd.code, odd.untilMs], ["other", "BACKEND_ERROR", null]);
+  assert.equal(classifyError(new GatewayError("x", { code: "BAD_JSON" }), { now }).untilMs, null);
+});
+
+test("adapter parseReset hook wins, core parser is the fallback", () => {
+  const now = NOW.getTime();
+  const c = classifyError(new Error("quota exceeded; window ends T+90"), { now, parseReset: () => now + 90000 });
+  assert.equal(c.untilMs - now, 90000);
+  const f = classifyError(new Error("quota exceeded, resets in 2m"), { now, parseReset: () => null });
+  assert.equal(f.untilMs - now, 120000);
+});
+
+test("every error code has a known class and a non-empty hint", () => {
+  for (const [code, { cls, hint }] of Object.entries(ERROR_CODES)) {
+    assert.ok(ERROR_CLASSES.includes(cls), `${code} class ${cls}`);
+    assert.ok(hint && hint.length > 20, `${code} hint`);
+    const e = new GatewayError("m", { code });
+    assert.equal(e.cls, cls);
+    assert.equal(e.hint, hint);
+    assert.equal(JSON.parse(JSON.stringify(e)).code, code);
+  }
+  for (const t of ["429", "usage limit", "402 payment required", "401", "ETIMEDOUT", "503", "weird"]) assert.ok(ERROR_CODES[classifyText(t).code]);
+});

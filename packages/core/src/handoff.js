@@ -1,0 +1,240 @@
+// Structured handoff between backends. The skeleton is deterministic (no model call): it pulls
+// decisions, facts, done/open items, the next step and key files out of the transcript, applies
+// explicit notes verbatim, and drops earlier items that a later sentence supersedes
+// ("actually use Postgres 17"). Model enrichment can only add to it (mergeHandoff).
+
+export const SECTION_ORDER = ["decisions", "facts", "done", "open", "files"];
+const CAPS = { decisions: 30, facts: 50, done: 25, open: 15, files: 30 };
+const MAX_ITEM = 320;
+
+const RE = {
+  decision: /\b(?:decided|decision|we(?:'ll| will| should) (?:use|go with|keep|stick with|adopt|migrate)|let'?s (?:use|go with)|(?:chose|choose|chosen)\b|going with|settled on|switch(?:ed|ing)? to|instead of|prefer|agreed|use \S+ instead|the plan is)\b/i,
+  strongDecision: /\b(?:decided|decision|chose|chosen|settled on|agreed|the plan is)\b/i,
+  constraint: /\b(?:must(?: not)?|never|always|don'?t|do not|cannot|can'?t|required|requirement|deadline|no more than|at most|at least \d|maximum|minimum)\b/i,
+  done: /\b(?:done|completed|finished|implemented|fixed|added|created|merged|migrated|wrote|written|updated|removed|deployed|passing|passes)\b/i,
+  open: /\b(?:todo|to-do|open question|unclear|not sure|tbd|undecided|blocked on|still need to decide|need(?:s)? (?:a|to make a) decision)\b/i,
+  next: /\b(?:next(?: step)?(?: is\b|:)|then we\b|after that\b|now (?:we|i) (?:will|should|need to)\b|plan:|the next thing\b)/i,
+  supersede: /\b(?:actually|instead|change of plan|no longer|scratch that|correction|switch(?:ed|ing)? to|rather than|not .{1,40} any ?more|update:|changed to|moved to|replace[sd]? .{1,40} with)\b/i,
+  number: /\d/,
+  ident: /`[^`]+`|\b[A-Z][a-zA-Z0-9]*[A-Z0-9][a-zA-Z0-9]*\b|\b\w+_\w+\b/,
+  file: /(?:^|[\s`'"(])((?:\.{0,2}\/)?(?:[\w@.-]+\/)+[\w@.-]+\.[A-Za-z0-9]{1,8}|[\w@-]+\.(?:js|mjs|cjs|ts|tsx|jsx|py|go|rs|java|kt|rb|php|cs|cpp|c|h|sql|md|json|ya?ml|toml|ini|css|scss|html|sh|ps1|bat|env|lock|proto|graphql|tf))(?=$|[\s`'"),:;.])/g
+};
+// Words that signal a correction say nothing about its topic, so they never anchor one.
+const CUE_WORDS = new Set("actually change changed changes plan correction update updated scratch instead rather switch switched switching moved replace replaced replaces longer anymore decision decided noted confirm confirmed".split(" "));
+const STOP = new Set("about after again against because before being below between could doing during each from further having here into itself just more most other ought ours over same should some such than that their them then there these they this those through under until very were what when where which while whom with would your yours also will shall must the and for are but not you all any can had her was one our out has him his how its may new now old see two way who did get let put say she too use".split(" "));
+
+export function splitSentences(text) {
+  const out = [];
+  for (const raw of String(text ?? "").split(/\r?\n/)) {
+    const line = raw.replace(/^\s*(?:[-*•]|\d+[.)])\s+/, "").trim();
+    if (!line || /^```/.test(line)) continue;
+    for (const s of line.split(/(?<=[.!?])\s+(?=[A-Z0-9`"'(\[])/)) { const t = s.trim(); if (t.length > 2) out.push(t); }
+  }
+  return out;
+}
+
+// Significant terms used to match a superseding sentence to what it replaces.
+export function anchors(sentence) {
+  const out = new Set();
+  const words = sentence.replace(/[`"'(),:;!?]/g, " ").split(/\s+/).filter(Boolean);
+  words.forEach((w, i) => {
+    const bare = w.replace(/[.]+$/, "");
+    if (!bare) return;
+    const low = bare.toLowerCase();
+    if (STOP.has(low) || CUE_WORDS.has(low)) return;
+    if (/[A-Z]/.test(bare[0]) && i > 0 && bare.length > 1) out.add(low);
+    else if (/[_/.]/.test(bare) && bare.length > 3) out.add(low);
+    else if (/^[a-z]{5,}$/.test(low) && !RE.supersede.test(low) && !RE.decision.test(low)) out.add(low);
+  });
+  return out;
+}
+
+function clip(s) { return s.length > MAX_ITEM ? `${s.slice(0, MAX_ITEM - 1)}…` : s; }
+
+/**
+ * Deterministic skeleton from a session.
+ * @param {import("./sessions.js").Session} session
+ * @param {{recentTurns?: number, workspace?: string}} [opts]
+ */
+export function buildSkeleton(session, { recentTurns = 6, workspace } = {}) {
+  const items = { decisions: [], facts: [], done: [], open: [], files: [] };
+  let next = null;
+  const seen = new Set();
+  const add = (section, text, meta) => {
+    const key = `${section}:${text.toLowerCase().replace(/\s+/g, " ")}`;
+    if (seen.has(key)) return;
+    seen.add(key);
+    items[section].push({ text: clip(text), anchors: anchors(text), ...meta });
+  };
+  const supersede = (sentence, idx) => {
+    const a = anchors(sentence);
+    if (!a.size) return;
+    for (const sec of ["decisions", "facts", "open", "next"]) {
+      if (sec === "next") { if (next && next.turn < idx && overlap(a, anchors(next.text))) next = null; continue; }
+      for (const it of items[sec]) if (!it.pinned && !it.superseded && it.turn < idx && overlap(a, it.anchors)) it.superseded = true;
+    }
+  };
+
+  const firstUser = session.turns.find((t) => t.role === "user");
+  const goalText = splitSentences(firstUser?.text ?? "")[0] ?? null;
+  session.turns.forEach((turn, idx) => {
+    const user = turn.role === "user";
+    for (const s of splitSentences(turn.text)) {
+      if (RE.supersede.test(s)) supersede(s, idx);
+      for (const m of s.matchAll(RE.file)) add("files", m[1].replace(/^\.\//, ""), { turn: idx });
+      const isQuestion = /\?$/.test(s);
+      const solid = isConcrete(s);
+      // Users state requirements; assistants mostly explain. From assistant turns only concrete
+      // sentences (numbers, names, identifiers, paths) count, so generic advice stays out.
+      if ((user || (!isQuestion && solid)) && !(goalText && s === goalText)) {
+        // A user's decision or correction always counts; an assistant's only when concrete.
+        if ((RE.decision.test(s) || RE.supersede.test(s)) && (user || solid || RE.strongDecision.test(s))) add("decisions", s, { turn: idx });
+        else if ((user && RE.constraint.test(s)) || (solid && s.length < 260 && !(turn.role === "assistant" && RE.done.test(s)))) add("facts", s, { turn: idx });
+      }
+      if (!user && solid && RE.done.test(s) && !isQuestion && !RE.open.test(s)) add("done", s, { turn: idx });
+      if (RE.open.test(s) || (turn.role === "user" && isQuestion && idx < session.turns.length - 1 && !answered(session, idx))) add("open", s, { turn: idx });
+      if (RE.next.test(s)) next = { text: clip(s), turn: idx };
+    }
+  });
+
+  // Explicit notes win: verbatim, pinned, never superseded by extraction.
+  const goalNote = [...session.notes].reverse().find((n) => n.kind === "goal");
+  for (const n of session.notes) {
+    const sec = { decision: "decisions", fact: "facts", done: "done", open: "open", file: "files" }[n.kind];
+    if (sec) add(sec, n.text, { turn: Infinity, pinned: true, note: true });
+    if (n.kind === "next") next = { text: n.text, turn: Infinity };
+  }
+
+  const sections = {};
+  for (const sec of SECTION_ORDER) {
+    const live = items[sec].filter((i) => !i.superseded);
+    // Keep pinned items, then the most recent ones up to the cap.
+    const pinned = live.filter((i) => i.pinned);
+    const rest = live.filter((i) => !i.pinned).slice(-(Math.max(0, CAPS[sec] - pinned.length)));
+    sections[sec] = [...rest, ...pinned].map((i) => i.text);
+  }
+  const userTurns = session.turns.filter((t) => t.role === "user");
+  sections.goal = goalNote?.text ?? session.meta?.goal ?? clip(splitSentences(userTurns[0]?.text ?? "").slice(0, 2).join(" ")) ?? null;
+  sections.next = next?.text ?? null;
+  const older = session.turns.slice(0, Math.max(0, session.turns.length - recentTurns));
+  // Condensed older turns: only sentences that carry specifics survive.
+  sections.earlier = older.map((t) => {
+    const ss = splitSentences(t.text);
+    const keep = ss.filter(isConcrete).slice(0, 3);
+    const gist = keep.length ? keep.join(" ") : t.role === "user" ? ss[0] ?? "" : "";
+    return gist ? `${t.role === "assistant" ? "Assistant" : "User"}: ${clip(gist)}` : null;
+  }).filter(Boolean);
+  if (workspace) sections.workspace = workspace;
+  return sections;
+}
+
+const STARTERS = new Set("the this that these those we it its let's lets use our a an in on at before after each please actually correction update scratch got noted understood make if when then so and but also yes no ok okay sure thanks thank i you they there here what which who how why where all any some every most more many keep monitoring communication documentation edge automating rollback".split(" "));
+
+// Concrete = carries a specific value: a number, an identifier or path, a quoted token, or a
+// proper name (a capitalized word mid-sentence, or a leading name that is not a common opener).
+export function isConcrete(s) {
+  if (RE.number.test(s) || RE.ident.test(s) || /[`"'][^`"']{2,}[`"']/.test(s) || /\S+\/\S+|\S+\.(?:[a-z]{1,5})\b/.test(s)) return true;
+  const words = s.split(/\s+/);
+  if (/^[A-Z][a-z]{2,}$/.test(words[0]?.replace(/[,:;.]$/, "")) && !STARTERS.has(words[0].replace(/[,:;.]$/, "").toLowerCase())) return true;
+  for (let i = 1; i < words.length; i++) {
+    const w = words[i].replace(/^[("'`]+|[)"'`,:;.!?]+$/g, "");
+    if (/^[A-Z][A-Za-z0-9-]+$/.test(w) && w !== "I" && !/[.:!?]$/.test(words[i - 1])) return true;
+  }
+  return false;
+}
+
+function overlap(a, b) { for (const x of a) if (b.has(x)) return true; return false; }
+function answered(session, idx) { return session.turns.slice(idx + 1).some((t) => t.role === "assistant"); }
+
+/** Union of a skeleton and model-written sections. The model can add, never remove. */
+export function mergeHandoff(skeleton, enriched) {
+  if (!enriched || typeof enriched !== "object") return skeleton;
+  const out = { ...skeleton };
+  for (const sec of SECTION_ORDER) {
+    const have = new Set((skeleton[sec] ?? []).map((s) => s.toLowerCase()));
+    const extra = (Array.isArray(enriched[sec]) ? enriched[sec] : []).filter((s) => typeof s === "string" && s.trim() && !have.has(s.toLowerCase())).map(clip);
+    out[sec] = [...(skeleton[sec] ?? []), ...extra].slice(0, CAPS[sec] * 2);
+  }
+  if (!out.goal && typeof enriched.goal === "string") out.goal = clip(enriched.goal);
+  if (typeof enriched.next === "string" && enriched.next.trim()) out.next = clip(enriched.next);
+  if (typeof enriched.summary === "string" && enriched.summary.trim()) out.summary = enriched.summary.trim().slice(0, 4000);
+  return out;
+}
+
+export function renderHandoff(sections, { from, turns, earlier = true } = {}) {
+  const lines = [`## Session handoff`];
+  lines.push(`You are continuing an existing session${from ? ` that was running on ${from}` : ""}${turns ? ` (${turns} turns so far)` : ""}. Treat this as your own working memory. When items conflict, the later one wins.`);
+  if (sections.goal) lines.push(`Goal: ${sections.goal}`);
+  const titles = { decisions: "Decisions", facts: "Facts and constraints", done: "Done", open: "Open items", files: "Key files" };
+  for (const sec of SECTION_ORDER) {
+    const list = sections[sec] ?? [];
+    if (!list.length) continue;
+    lines.push(`### ${titles[sec]}`);
+    lines.push(sec === "files" ? list.join(", ") : list.map((s) => `- ${s}`).join("\n"));
+  }
+  if (sections.next) lines.push(`Next step: ${sections.next}`);
+  if (sections.workspace) lines.push(`### Workspace\n${sections.workspace}`);
+  if (sections.summary) lines.push(`### Summary\n${sections.summary}`);
+  if (earlier && sections.earlier?.length) lines.push(renderEarlier(sections));
+  return lines.join("\n");
+}
+
+// Progressively smaller renderings for tight budgets, largest first. Each step loses the least
+// valuable part first: done/open lists, then lead-in words, then the oldest facts.
+export function handoffVariants(sections, { from } = {}) {
+  const clean = (s) => s.replace(/^(?:actually,?\s*)?(?:change of plan:|correction:|update:|scratch that,?|note:)\s*/i, "").replace(/^./, (c) => c.toUpperCase());
+  const known = [];
+  const seen = new Set();
+  for (const s of [...(sections.facts ?? []), ...(sections.decisions ?? [])]) {
+    const c = clip(clean(s)).slice(0, 180);
+    const k = c.toLowerCase();
+    if (!seen.has(k)) { seen.add(k); known.push(c); }
+  }
+  // Facts and decisions interleave in time; re-sort is not possible without turn indexes, so the
+  // facts block keeps its order and decisions (which include later changes) come after it.
+  const render = (items, withExtras) => {
+    const lines = [`## Session handoff (compact)`, `Continuing a session${from ? ` from ${from}` : ""}. Later items override earlier ones.`];
+    if (sections.goal) lines.push(`Goal: ${clip(sections.goal).slice(0, 200)}`);
+    if (items.length) lines.push(`Known:\n${items.map((s) => `- ${s}`).join("\n")}`);
+    if (sections.files?.length) lines.push(`Files: ${sections.files.join(", ")}`);
+    if (sections.next) lines.push(`Next: ${sections.next}`);
+    if (withExtras && sections.open?.length) lines.push(`Open:\n${sections.open.map((s) => `- ${s}`).join("\n")}`);
+    return lines.join("\n");
+  };
+  const out = [render(known, true), render(known, false)];
+  for (const keep of [0.85, 0.7, 0.55, 0.4]) out.push(render(known.slice(Math.floor(known.length * (1 - keep))), false));
+  return out;
+}
+
+export function renderEarlier(sections) {
+  return sections.earlier?.length ? `### Earlier turns (condensed)\n${sections.earlier.map((s) => `- ${s}`).join("\n")}` : "";
+}
+
+// JSON schema for model enrichment (structured call to a summarizer target).
+export const HANDOFF_SCHEMA = {
+  type: "object",
+  additionalProperties: false,
+  required: ["goal", "decisions", "facts", "done", "open", "next", "files", "summary"],
+  properties: {
+    goal: { type: "string" },
+    decisions: { type: "array", items: { type: "string" } },
+    facts: { type: "array", items: { type: "string" } },
+    done: { type: "array", items: { type: "string" } },
+    open: { type: "array", items: { type: "string" } },
+    next: { type: "string" },
+    files: { type: "array", items: { type: "string" } },
+    summary: { type: "string" }
+  }
+};
+
+export function enrichmentPrompt(transcriptText) {
+  return [
+    "Write a handoff for another AI assistant that will continue this session without seeing it.",
+    "Keep every concrete fact: names, numbers, versions, file paths, decisions and their reasons, constraints, what is done and what is open.",
+    "If something was changed later in the session, keep only the latest version.",
+    "Summary: 3–8 sentences on how the work got where it is.",
+    "",
+    "Session transcript:",
+    transcriptText
+  ].join("\n");
+}

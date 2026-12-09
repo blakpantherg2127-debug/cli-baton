@@ -1,0 +1,61 @@
+# cli-baton decisions
+
+D-1..D-8 come from DESIGN.md §18; later entries record where the build departed from the design
+and why. P-entries were provisional choices made while the design awaited approval.
+
+- **D-1..D-8** see DESIGN.md §18.
+- **P-1 Package dir `packages/core`.** The npm name `cli-gateway` was taken; the project became
+  `cli-baton` (see D-26).
+- **P-2 Independent modules first.** errors, redaction, process control, tokens and the context compiler
+  don't depend on Q1–Q4, so they were built while waiting. The context compiler moved from M4 to M1.
+- **D-9 Token coefficients are hand-set, not fit against tokenizers.** No tokenizer is available
+  offline without adding dependencies. Coefficients are conservative (prose overestimates by ~10–20%),
+  and `Calibration` learns a bounded per-target factor from reported usage. Changes DESIGN §7.3.
+- **D-10 Calibration only from clean usage.** CLI-reported usage includes the CLI's own system
+  prompt (~77k cached tokens for Claude Code), so only adapters that declare `usageIsPromptOnly`
+  feed calibration.
+- **D-11 New error class `timeout`** separate from `transient` (shorter default cooldown, 2 min),
+  so a slow prompt doesn't bench a healthy backend for 5 minutes.
+- **D-12 POSIX: the group is killed when the direct child exits normally too.** A CLI's leftover
+  background workers count as orphans.
+- **D-13 Context compiler order of admission is by score, not score/token density.** Density
+  starves large important files in favor of many small items; truncation handles fit instead.
+- **D-14 No automatic key rotation after a 429** (stricter than DESIGN D-7). The prototype moved to
+  the next Gemini/DeepSeek key on a 429; in a public library that is a quota-evasion
+  pattern. One key per target; a wall cools the target until the parsed reset.
+- **D-15 Auth cooldown 10 minutes** (was 6 h). After `claude auth login` a user expects the backend
+  back soon; 10 minutes still avoids hammering a signed-out CLI.
+- **D-16 agy models come from `agy models`.** The real CLI showed the hardcoded model name was stale
+  (the account now offers only "gemini-4-hydrogen-*"); detection reads the live list.
+- **D-17 Handoff ranking.** The first eval run retained 3–25%: raw recent turns (with a recency
+  boost) outranked the handoff, which got dropped, and generic assistant prose bloated it. Now:
+  handoff priority 95 with compact variants; condensed older turns are a separate source at 45;
+  the history recency boost is 15 (was 50); assistant sentences count as facts only when concrete.
+- **D-18 Correction cue words never anchor a topic.** "Scratch that, X" followed later by "Scratch
+  that, Y" made Y supersede X through the word "scratch". Found by the eval; fixed with a cue-word
+  stoplist.
+- **D-19 User decisions and corrections are always kept**; only assistant sentences need concrete
+  content. ("Scratch that, we will migrate with dual writes" was being lost.)
+- **D-20 Compact variants in the context compiler.** A source can offer smaller renderings that are
+  tried before truncation, so a tight budget drops low-value sections instead of cutting through
+  facts.
+- **D-21 Codex schemas are converted to OpenAI strict mode** (all properties required, optional
+  ones nullable, `additionalProperties: false`, nulls stripped afterwards). Found by running the
+  README quickstart from a clean folder: real codex rejected an ordinary schema.
+- **D-22 The eval has two modes.** Offline (CI) scores prompt content; live asks a real backend.
+  The design's "switch at k = ⅓, ½, ⅔" became budget ratios (25 / 35 / 50%), because with scripted
+  transcripts the switch point only matters through how much history must be compressed.
+- **D-23 Fakes only where no login exists.** The user asked for real verification. Every feature was
+  run against the real CLIs on this machine; scripted fakes remain only for CI machines (GitHub
+  runners can't sign in to the user's accounts) and for failure modes that can't be triggered on
+  demand (crashes, hangs).
+- **D-24 Learning plugs in through a routing-policy hook and events.** The core gains
+  `routingPolicy` and richer `result`/`error` events; `cli-baton-learn` keeps its own SQLite
+  ledger. The legacy HTTP rating page and bench stay on main (they were tied to the old dashboard).
+- **D-25 Prototype-only code is not part of this repository**, including an agy account-rotation
+  plan, which conflicts with the no-rotation rule.
+- **D-26 Name: cli-baton.** `cli-gateway` was taken on npm. Packages: `cli-baton`, `cli-baton-jobs`,
+  `cli-baton-learn` (unscoped: a scope would need an npm organization). Env vars `CLI_BATON_*`,
+  state in `.clibaton/`, config `clibaton.config.{json,yaml}`.
+- **D-27 Public history starts fresh.** The public repository begins with a single commit of the
+  released tree; the prototype's history stays private.

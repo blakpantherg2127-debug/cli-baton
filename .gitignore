@@ -1,0 +1,17 @@
+.env
+.env.*
+!.env.example
+node_modules/
+.venv/
+__pycache__/
+data/
+*.db
+*.sqlite
+logs/
+dist/
+coverage/
+.DS_Store
+.test-tmp/
+.clibaton/
+packages/core/eval/results/
+*.tgz

@@ -1,0 +1,10 @@
+[project]
+name = "cli-baton-client"
+version = "0.1.0"
+description = "Python client for the cli-baton local server (stdlib only)"
+requires-python = ">=3.9"
+license = { text = "MIT" }
+
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"

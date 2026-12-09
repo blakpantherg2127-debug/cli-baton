@@ -1,0 +1,33 @@
+{
+  "name": "cli-baton-jobs",
+  "version": "0.1.0-dev",
+  "description": "Crash-proof batch jobs over cli-baton: checkpoints, supervisor restarts, quota-aware scheduling, playbooks.",
+  "type": "module",
+  "license": "MIT",
+  "engines": {
+    "node": ">=22.13"
+  },
+  "exports": {
+    ".": "./src/index.js"
+  },
+  "bin": {
+    "cli-baton-jobs": "./bin/cli-baton-jobs.js"
+  },
+  "files": [
+    "src",
+    "bin",
+    "README.md"
+  ],
+  "scripts": {
+    "test": "node --test --test-concurrency=1 \"test/*.test.js\""
+  },
+  "dependencies": {
+    "cli-baton": "0.1.0-dev",
+    "yaml": "^2.9.1"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/blakpantherg2127-debug/cli-baton.git",
+    "directory": "packages/jobs"
+  }
+}

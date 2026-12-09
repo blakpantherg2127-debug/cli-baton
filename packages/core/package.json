@@ -1,0 +1,68 @@
+{
+  "name": "cli-baton",
+  "version": "0.1.0-dev",
+  "description": "One call surface over AI CLIs (claude, codex, agy, gemini) and APIs: failover, quota-aware cooldowns, and portable sessions that survive backend switches.",
+  "type": "module",
+  "license": "MIT",
+  "engines": {
+    "node": ">=22"
+  },
+  "exports": {
+    ".": {
+      "types": "./types/index.d.ts",
+      "default": "./src/index.js"
+    },
+    "./server": {
+      "types": "./types/server.d.ts",
+      "default": "./src/server.js"
+    },
+    "./testing": {
+      "types": "./types/testing.d.ts",
+      "default": "./src/testing/index.js"
+    }
+  },
+  "bin": {
+    "cli-baton": "bin/cli-baton.js"
+  },
+  "files": [
+    "src",
+    "types",
+    "bin",
+    "examples",
+    "README.md",
+    "LICENSE"
+  ],
+  "scripts": {
+    "test": "node --test --test-concurrency=1 \"test/*.test.js\"",
+    "test:coverage": "node --test --test-concurrency=1 --experimental-test-coverage --test-coverage-lines=85 --test-coverage-functions=80 --test-coverage-exclude=\"test/**\" --test-coverage-exclude=\"eval/**\" --test-coverage-exclude=\"scripts/**\" \"test/*.test.js\"",
+    "eval": "node eval/run.js",
+    "eval:live": "node eval/run.js --live @codex --tasks 10 --ratio 0.35",
+    "smoke": "node scripts/smoke.mjs",
+    "typecheck": "tsc -p types/tsconfig.json",
+    "docs": "node scripts/gen-docs.mjs",
+    "docs:check": "node scripts/gen-docs.mjs --check"
+  },
+  "dependencies": {
+    "ajv": "^8.20.0",
+    "ajv-formats": "^3.0.1",
+    "yaml": "^2.9.1"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/blakpantherg2127-debug/cli-baton.git",
+    "directory": "packages/core"
+  },
+  "keywords": [
+    "ai",
+    "llm",
+    "cli",
+    "claude",
+    "codex",
+    "gemini",
+    "failover",
+    "quota",
+    "context",
+    "sessions",
+    "openai-compatible"
+  ]
+}

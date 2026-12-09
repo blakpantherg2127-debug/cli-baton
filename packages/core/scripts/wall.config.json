@@ -1,0 +1,9 @@
+{
+  "targets": {
+    "codex-a": { "adapter": "codex", "provider": "openai-subscription-a" },
+    "codex-b": { "adapter": "codex", "provider": "openai-subscription-b" },
+    "agy-fast": { "adapter": "agy", "model": "gemini-4-hydrogen-low", "provider": "google-subscription" },
+    "claude-haiku": { "adapter": "claude", "model": "haiku", "provider": "anthropic-subscription" }
+  },
+  "aliases": { "wall-then-codex": ["agy-fast", "codex-b"], "claude-then-codex": ["claude-haiku", "codex-b"] }
+}
