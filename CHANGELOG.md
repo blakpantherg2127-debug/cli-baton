@@ -3,7 +3,7 @@
 All notable changes to the packages in this repo. Versions follow [semver](https://semver.org);
 before 1.0, minor versions may change the API.
 
-## 0.1.0 (unreleased)
+## 0.1.0 (2026-12-09)
 
 First public version, extracted and refactored from a single-user prototype.
 

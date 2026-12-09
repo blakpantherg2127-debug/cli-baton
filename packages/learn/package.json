@@ -1,6 +1,6 @@
 {
   "name": "cli-baton-learn",
-  "version": "0.1.0-dev",
+  "version": "0.1.0",
   "description": "Routing that learns from your ratings, as a plug-in for cli-baton.",
   "type": "module",
   "license": "MIT",
@@ -18,7 +18,7 @@
     "test": "node --test --test-concurrency=1 \"test/*.test.js\""
   },
   "dependencies": {
-    "cli-baton": "0.1.0-dev"
+    "cli-baton": "^0.1.0"
   },
   "repository": {
     "type": "git",

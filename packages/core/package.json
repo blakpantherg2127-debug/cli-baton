@@ -1,6 +1,6 @@
 {
   "name": "cli-baton",
-  "version": "0.1.0-dev",
+  "version": "0.1.0",
   "description": "One call surface over AI CLIs (claude, codex, agy, gemini) and APIs: failover, quota-aware cooldowns, and portable sessions that survive backend switches.",
   "type": "module",
   "license": "MIT",

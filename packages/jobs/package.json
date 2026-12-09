@@ -1,6 +1,6 @@
 {
   "name": "cli-baton-jobs",
-  "version": "0.1.0-dev",
+  "version": "0.1.0",
   "description": "Crash-proof batch jobs over cli-baton: checkpoints, supervisor restarts, quota-aware scheduling, playbooks.",
   "type": "module",
   "license": "MIT",
@@ -11,7 +11,7 @@
     ".": "./src/index.js"
   },
   "bin": {
-    "cli-baton-jobs": "./bin/cli-baton-jobs.js"
+    "cli-baton-jobs": "bin/cli-baton-jobs.js"
   },
   "files": [
     "src",
@@ -22,7 +22,7 @@
     "test": "node --test --test-concurrency=1 \"test/*.test.js\""
   },
   "dependencies": {
-    "cli-baton": "0.1.0-dev",
+    "cli-baton": "^0.1.0",
     "yaml": "^2.9.1"
   },
   "repository": {
