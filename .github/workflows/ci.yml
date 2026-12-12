@@ -36,6 +36,14 @@ jobs:
         run: npm run typecheck
       - name: Docs are current
         run: npm run docs:check -w cli-baton
+      - name: MCP server passes the official Inspector
+        shell: bash
+        env:
+          MCP_CATALOG_PATH: ${{ runner.temp }}/mcp-catalog.json
+        run: |
+          npx --yes @modelcontextprotocol/inspector@2.18.0 --cli node packages/core/bin/cli-baton.js mcp --method tools/list > tools.json
+          node -e "const t=JSON.parse(require('fs').readFileSync('tools.json','utf8')).tools.map(x=>x.name); if(t.length!==5) process.exit(1); console.log(t.join(', '))"
+          npx --yes @modelcontextprotocol/inspector@2.18.0 --cli node packages/core/bin/cli-baton.js mcp --method tools/call --tool-name baton_status
       - name: Python client end to end
         run: node packages/core/scripts/python-e2e.mjs
       - name: Packages build
