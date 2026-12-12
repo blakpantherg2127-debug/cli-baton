@@ -1,0 +1,152 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://github.com/blakpantherg2127-debug/cli-baton/blob/main/docs/spec/session-v1.schema.json",
+  "title": "cli-baton/session/1 record",
+  "description": "One line of an agent session file (NDJSON). Known record types are validated here; unknown fields are allowed everywhere and must be preserved.",
+  "definitions": {
+    "ts": { "type": "string", "format": "date-time" },
+    "id": { "type": "string", "pattern": "^[A-Za-z0-9._-]{1,128}$" },
+    "actor": {
+      "type": "object",
+      "required": ["tool"],
+      "properties": { "tool": { "type": "string", "minLength": 1 }, "target": { "type": "string" }, "model": { "type": ["string", "null"] } }
+    },
+    "sections": {
+      "type": "object",
+      "properties": {
+        "goal": { "type": ["string", "null"] },
+        "decisions": { "type": "array", "items": { "type": "string" } },
+        "facts": { "type": "array", "items": { "type": "string" } },
+        "done": { "type": "array", "items": { "type": "string" } },
+        "open": { "type": "array", "items": { "type": "string" } },
+        "next": { "type": ["string", "null"] },
+        "files": { "type": "array", "items": { "type": "string" } },
+        "summary": { "type": "string" }
+      }
+    },
+    "todo": { "type": "object", "required": ["text"], "properties": { "text": { "type": "string" }, "status": { "type": "string" } } },
+    "session": {
+      "type": "object",
+      "required": ["type", "spec", "id", "created"],
+      "properties": {
+        "type": { "const": "session" },
+        "spec": { "const": "cli-baton/session/1" },
+        "id": { "$ref": "#/definitions/id" },
+        "created": { "$ref": "#/definitions/ts" },
+        "producer": { "type": "object", "properties": { "name": { "type": "string" }, "version": { "type": "string" } } },
+        "title": { "type": "string" },
+        "mode": { "enum": ["completion", "agent"] },
+        "cwd": { "type": "string" }
+      }
+    },
+    "turn": {
+      "type": "object",
+      "required": ["type", "ts", "role", "text"],
+      "properties": {
+        "type": { "const": "turn" },
+        "ts": { "$ref": "#/definitions/ts" },
+        "role": { "enum": ["user", "assistant", "system", "tool"] },
+        "text": { "type": "string" },
+        "actor": { "$ref": "#/definitions/actor" },
+        "tokens": { "type": "integer", "minimum": 0 }
+      }
+    },
+    "native": {
+      "type": "object",
+      "required": ["type", "ts", "actor", "id", "kind"],
+      "properties": {
+        "type": { "const": "native" },
+        "ts": { "$ref": "#/definitions/ts" },
+        "actor": { "$ref": "#/definitions/actor" },
+        "id": { "type": "string", "minLength": 1 },
+        "kind": { "enum": ["session", "thread", "conversation", "other"] }
+      }
+    },
+    "note": {
+      "type": "object",
+      "required": ["type", "ts", "kind", "text"],
+      "properties": {
+        "type": { "const": "note" },
+        "ts": { "$ref": "#/definitions/ts" },
+        "kind": { "enum": ["goal", "decision", "fact", "done", "open", "next", "file"] },
+        "text": { "type": "string", "minLength": 1 },
+        "pinned": { "type": "boolean" }
+      }
+    },
+    "handoff": {
+      "type": "object",
+      "required": ["type", "ts", "from", "to", "source"],
+      "properties": {
+        "type": { "const": "handoff" },
+        "ts": { "$ref": "#/definitions/ts" },
+        "from": { "type": "string" },
+        "to": { "type": "string" },
+        "source": { "enum": ["skeleton", "model", "checkpoint", "import"] },
+        "sections": { "$ref": "#/definitions/sections" },
+        "tokens": { "type": "integer", "minimum": 0 }
+      }
+    },
+    "checkpoint": {
+      "type": "object",
+      "required": ["type", "ts", "target", "reason", "sections"],
+      "properties": {
+        "type": { "const": "checkpoint" },
+        "ts": { "$ref": "#/definitions/ts" },
+        "target": { "type": "string" },
+        "reason": { "type": "string" },
+        "sections": { "$ref": "#/definitions/sections" },
+        "turns": { "type": "integer", "minimum": 0 }
+      }
+    },
+    "workspace": {
+      "type": "object",
+      "required": ["type", "ts"],
+      "properties": {
+        "type": { "const": "workspace" },
+        "ts": { "$ref": "#/definitions/ts" },
+        "branch": { "type": ["string", "null"] },
+        "head": { "type": ["string", "null"] },
+        "root": { "type": ["string", "null"] },
+        "diffStat": { "type": "string" },
+        "changedFiles": { "type": "array", "items": { "type": "object", "required": ["path"], "properties": { "path": { "type": "string" }, "status": { "type": "string" } } } },
+        "diff": { "type": "string" },
+        "tests": {
+          "type": "object",
+          "properties": {
+            "command": { "type": "string" },
+            "passed": { "type": "integer", "minimum": 0 },
+            "failed": { "type": "integer", "minimum": 0 },
+            "summary": { "type": "string" },
+            "failures": { "type": "array", "items": { "type": "object", "properties": { "name": { "type": "string" }, "message": { "type": "string" } } } }
+          }
+        },
+        "todos": { "type": "array", "items": { "$ref": "#/definitions/todo" } },
+        "commands": { "type": "array", "items": { "type": "object", "required": ["command"], "properties": { "command": { "type": "string" }, "exitCode": { "type": ["integer", "null"] }, "durationMs": { "type": "number" } } } }
+      }
+    },
+    "command": {
+      "type": "object",
+      "required": ["type", "ts", "command"],
+      "properties": {
+        "type": { "const": "command" },
+        "ts": { "$ref": "#/definitions/ts" },
+        "command": { "type": "string" },
+        "exitCode": { "type": ["integer", "null"] },
+        "durationMs": { "type": "number" },
+        "output": { "type": "string" }
+      }
+    },
+    "quota": {
+      "type": "object",
+      "required": ["type", "ts", "provider", "allowed", "windows"],
+      "properties": {
+        "type": { "const": "quota" },
+        "ts": { "$ref": "#/definitions/ts" },
+        "provider": { "type": "string" },
+        "source": { "type": "string" },
+        "allowed": { "type": ["boolean", "null"] },
+        "windows": { "type": "array", "items": { "type": "object", "required": ["name"], "properties": { "name": { "type": "string" }, "usedPercent": { "type": ["number", "null"] }, "resetsAt": { "type": ["string", "null"], "format": "date-time" } } } }
+      }
+    }
+  }
+}

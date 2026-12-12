@@ -2,6 +2,7 @@
 import { createGateway, GatewayError, defineAdapter, type RunResult } from "cli-baton";
 import { serve } from "cli-baton/server";
 import { createFakeCli } from "cli-baton/testing";
+import { validateSession, SPEC_ID, type SessionRecord } from "cli-baton/spec";
 
 const echo = defineAdapter({
   id: "echo",
@@ -29,6 +30,9 @@ async function main() {
   const fake = createFakeCli({ scenario: { claude: { sequence: ["quota", { mode: "ok", text: "hi" }] } } });
   console.log(fake.bin);
   try { await gw.run("missing", "x"); } catch (e) { if (e instanceof GatewayError) console.log(e.code, e.hint, e.retryAt); }
+  const v = validateSession(gw.sessions.export("demo"));
+  const first: SessionRecord | undefined = v.records[0];
+  console.log(SPEC_ID, v.ok, first?.type);
   await gw.close();
 }
 main();

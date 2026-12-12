@@ -1,0 +1,14 @@
+{"type":"session","spec":"cli-baton/session/1","id":"csv-importer","created":"2026-12-11T10:00:00.000Z","producer":{"name":"example-tool","version":"1.0.0"},"title":"CSV importer","mode":"agent"}
+{"type":"note","ts":"2026-12-11T10:00:01.000Z","kind":"goal","text":"Build a streaming CSV importer for bank statements","pinned":true}
+{"type":"turn","ts":"2026-12-11T10:00:02.000Z","role":"user","text":"Files are up to 2 GB and semicolon-delimited. Use a 64 KB buffer.","tokens":18}
+{"type":"turn","ts":"2026-12-11T10:00:09.000Z","role":"assistant","text":"Got it: streaming reader, semicolon delimiter, 64 KB buffer.","actor":{"tool":"claude","target":"claude-sonnet","model":"claude-sonnet-5-5"},"tokens":14}
+{"type":"native","ts":"2026-12-11T10:00:09.000Z","actor":{"tool":"claude","target":"claude-sonnet"},"id":"5f0c1d9e-1111-4a2b-9c3d-000000000001","kind":"session"}
+{"type":"command","ts":"2026-12-11T10:00:20.000Z","command":"npm test","exitCode":1,"durationMs":4210,"output":"2 failing"}
+{"type":"workspace","ts":"2026-12-11T10:00:21.000Z","branch":"feat/importer","head":"a1b2c3d","diffStat":"2 files changed, 40 insertions(+), 3 deletions(-)","changedFiles":[{"path":"src/import/reader.ts","status":"M"},{"path":"test/reader.test.ts","status":"A"}],"tests":{"command":"npm test","passed":10,"failed":2,"summary":"2 failing","failures":[{"name":"reads semicolons","message":"expected 3 columns, got 1"}]},"todos":[{"text":"stream the file","status":"completed"},{"text":"parse booked_at dates","status":"in_progress"}]}
+{"type":"turn","ts":"2026-12-11T10:01:00.000Z","role":"user","text":"Actually, make the buffer 256 KB."}
+{"type":"quota","ts":"2026-12-11T10:01:01.000Z","provider":"anthropic","source":"claude rate_limit_event","allowed":true,"windows":[{"name":"five_hour","usedPercent":96,"resetsAt":"2026-12-11T13:00:00.000Z"}]}
+{"type":"checkpoint","ts":"2026-12-11T10:01:05.000Z","target":"claude-sonnet","reason":"five_hour window at 96%","sections":{"goal":"Build a streaming CSV importer","decisions":["Use a 256 KB buffer (changed from 64 KB)"],"facts":["Files up to 2 GB","Semicolon delimiter"],"done":["Streaming reader"],"open":["2 failing tests"],"next":"Fix delimiter detection","files":["src/import/reader.ts"]},"turns":3}
+{"type":"handoff","ts":"2026-12-11T10:05:00.000Z","from":"claude-sonnet","to":"codex","source":"checkpoint","tokens":512}
+{"type":"turn","ts":"2026-12-11T10:05:30.000Z","role":"assistant","text":"Continuing on Codex: fixed delimiter detection; tests pass.","actor":{"tool":"codex","target":"codex"},"x-confidence":0.8}
+{"type":"native","ts":"2026-12-11T10:05:30.000Z","actor":{"tool":"codex","target":"codex"},"id":"019b0000-2222-7000-8000-000000000002","kind":"thread"}
+{"type":"x-example-trace","ts":"2026-12-11T10:05:31.000Z","spanId":"abc","note":"tool-specific extension: readers ignore, converters preserve"}

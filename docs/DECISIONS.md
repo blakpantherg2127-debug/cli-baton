@@ -84,3 +84,14 @@ and why. P-entries were provisional choices made while the design awaited approv
   covered by a test.
 - **D-37 Fixtures are sanitized before commit** (`scripts/sanitize-fixture.mjs`): local paths, ids,
   account data, sign-in links and secrets are removed. A test scans every fixture.
+- **D-38 The session format is cli-baton's own storage format, not an export-only view.** Every
+  session is written as `cli-baton/session/1`, so the spec stays honest (the reference
+  implementation uses it) and import/export is lossless.
+- **D-39 Unknown record types are warnings, not errors.** Readers must ignore and preserve them so
+  the format can grow (`x-` for tool-specific records). Only a different major spec version is
+  refused.
+- **D-40 JSON Schema draft-07**, validated with the Ajv instance cli-baton already ships. One
+  definition per record type; the header and line rules are checked in code.
+- **D-41 Converters read tools' own logs only on explicit command** (`sessions import --from claude|codex`),
+  and test fixtures for them are synthetic. Real logs were used on the maintainer's machine for
+  verification only; no content left the machine.
