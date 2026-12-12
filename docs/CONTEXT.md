@@ -20,6 +20,8 @@ cli-baton moves ownership of the context out of the CLIs and into your project:
 
 ## Sessions
 
+Sessions are stored in the open [cli-baton/session/1](spec/session-v1.md) format: NDJSON with a header line, ISO timestamps, `actor` on every assistant turn and `{ actor, id, kind }` native ids. Any tool can validate, read and continue them (`cli-baton/spec`). Older 0.1 files are upgraded on read.
+
 `gw.run(model, input, { sessionId })` appends the user turn and the answer to an append-only JSONL
 file. Each record is redacted before it is written. A torn last line (crash mid-write) is ignored
 on load; a corrupt line anywhere else is reported as `SESSION_CORRUPT`.

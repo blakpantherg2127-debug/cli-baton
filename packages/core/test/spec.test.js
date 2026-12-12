@@ -1,0 +1,145 @@
+// Milestone 2: the open session format cli-baton/session/1.
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { readFileSync, readdirSync, mkdtempSync, mkdirSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { createGateway } from "../src/index.js";
+import { fakeAdapter } from "../src/testing/index.js";
+import { SPEC_ID, SCHEMA, EXAMPLES_DIR, validateSession, parseSessionText, upgradeRecord, exportSession, fromClaudeCode, fromCodexRollout } from "../src/spec-kit.js";
+
+const read = (p) => readFileSync(p, "utf8");
+const gwWith = async (stateDir, respond) => {
+  const a = fakeAdapter({ id: "fa", respond, capabilities: { nativeResume: false } });
+  return createGateway({ config: { targets: { t: { adapter: "fa" } } }, adapters: [a], detect: false, stateDir, sharedStateDir: false, env: {} });
+};
+
+test("conformance: every valid example passes, every invalid one is rejected", () => {
+  for (const f of readdirSync(join(EXAMPLES_DIR, "valid"))) {
+    const v = validateSession(read(join(EXAMPLES_DIR, "valid", f)));
+    assert.equal(v.ok, true, `${f}: ${JSON.stringify(v.errors)}`);
+  }
+  const invalid = readdirSync(join(EXAMPLES_DIR, "invalid"));
+  assert.ok(invalid.length >= 8);
+  for (const f of invalid) assert.equal(validateSession(read(join(EXAMPLES_DIR, "invalid", f))).ok, false, f);
+});
+
+test("readers ignore and preserve unknown fields and x- records; a torn last line is tolerated", () => {
+  const text = read(join(EXAMPLES_DIR, "valid", "full.jsonl"));
+  const v = validateSession(text);
+  assert.ok(v.warnings.some((w) => /x-example-trace/.test(w.message)));
+  const out = exportSession(parseSessionText(text), { id: "csv-importer" });
+  assert.ok(out.includes('"x-confidence":0.8'), "unknown field preserved");
+  assert.ok(out.includes('"type":"x-example-trace"'), "extension record preserved");
+  assert.deepEqual(parseSessionText(out), parseSessionText(text), "round trip is lossless");
+  assert.equal(parseSessionText(read(join(EXAMPLES_DIR, "valid", "torn-last-line.jsonl"))).length, 2);
+  assert.throws(() => parseSessionText('{"a":1}\nbad\n{"b":2}'), (e) => e.code === "SESSION_CORRUPT");
+});
+
+test("the schema copy next to the spec is identical to the shipped one", () => {
+  const docs = JSON.parse(read(fileURLToPath(new URL("../../../docs/spec/session-v1.schema.json", import.meta.url))));
+  assert.deepEqual(docs, SCHEMA);
+  assert.match(read(fileURLToPath(new URL("../../../docs/spec/session-v1.md", import.meta.url))), new RegExp(SPEC_ID.replace(/\//g, "\\/")));
+});
+
+test("0.1 records upgrade to v1", () => {
+  assert.deepEqual(upgradeRecord({ type: "turn", ts: 0, role: "assistant", text: "x", target: "codex", model: "m", tokensEst: 3 }, { toolOf: () => "codex" }), { type: "turn", ts: "1970-01-01T00:00:00.000Z", role: "assistant", text: "x", actor: { tool: "codex", target: "codex", model: "m" }, tokens: 3 });
+  assert.deepEqual(upgradeRecord({ type: "native", ts: 0, target: "claude-haiku", nativeId: "abc" }, { toolOf: () => "claude" }), { type: "native", ts: "1970-01-01T00:00:00.000Z", actor: { tool: "claude", target: "claude-haiku" }, id: "abc", kind: "session" });
+  assert.equal(upgradeRecord({ type: "meta", createdAt: 0, mode: "agent" }).type, "session");
+});
+
+test("a 0.1 session file loads, continues and exports as valid v1", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "clibaton-legacy-"));
+  mkdirSync(join(dir, "sessions"), { recursive: true });
+  const old = [
+    { type: "meta", id: "old", createdAt: 1797000000000, mode: "completion", ts: 1797000000000 },
+    { type: "turn", role: "user", text: "We use Postgres 16.", ts: 1797000000001, tokensEst: 5 },
+    { type: "turn", role: "assistant", text: "Noted.", target: "t", model: "m", ts: 1797000000002, tokensEst: 2 },
+    { type: "native", target: "t", nativeId: "native-1", ts: 1797000000002 }
+  ];
+  writeFileSync(join(dir, "sessions", "old.jsonl"), old.map((r) => JSON.stringify(r)).join("\n") + "\n");
+  const gw = await gwWith(dir);
+  const s = gw.sessions.get("old");
+  assert.equal(s.lastTarget, "t");
+  assert.equal(s.natives.t, "native-1");
+  await gw.run("@t", "Actually, Postgres 17.", { sessionId: "old" });
+  const v = validateSession(gw.sessions.export("old"));
+  assert.equal(v.ok, true, JSON.stringify(v.errors));
+  assert.equal(v.records[0].type, "session");
+  assert.equal(v.records[0].mode, "completion");
+  assert.equal(v.records.filter((r) => r.type === "turn").length, 4);
+  await gw.close();
+});
+
+test("new sessions are written as v1 with exactly one header", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "clibaton-v1-"));
+  const gw = await gwWith(dir);
+  await gw.run("@t", "one", { sessionId: "s1" });
+  await gw.run("@t", "two", { sessionId: "s1" });
+  const raw = parseSessionText(read(join(dir, "sessions", "s1.jsonl")));
+  assert.equal(raw.filter((r) => r.type === "session").length, 1);
+  assert.equal(raw[0].spec, SPEC_ID);
+  assert.ok(raw.filter((r) => r.type === "turn").every((r) => typeof r.ts === "string"));
+  assert.equal(raw.find((r) => r.role === "assistant").actor.tool, "fa");
+  assert.equal(validateSession(raw).ok, true);
+  await gw.close();
+  const mem = await gwWith(false);
+  await mem.run("@t", "x", { sessionId: "m" });
+  assert.equal(validateSession(mem.sessions.export("m")).ok, true);
+  await mem.close();
+});
+
+test("export strips absolute paths on request; import validates and refuses duplicates", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "clibaton-imp-"));
+  const gw = await gwWith(dir);
+  const text = read(join(EXAMPLES_DIR, "valid", "full.jsonl")).replace('"mode":"agent"', '"mode":"agent","cwd":"/home/someone/project"');
+  const r = gw.sessions.import(text, { id: "copy" });
+  assert.equal(r.records, 14);
+  assert.ok(r.warnings.length >= 1);
+  assert.ok(!gw.sessions.export("copy", { stripPaths: true }).includes("/home/someone"));
+  assert.ok(gw.sessions.export("copy").includes("/home/someone"));
+  assert.throws(() => gw.sessions.import(text, { id: "copy" }), (e) => /already exists/.test(e.message));
+  assert.throws(() => gw.sessions.import(read(join(EXAMPLES_DIR, "invalid", "bad-role.jsonl")), { id: "bad" }), (e) => e.code === "INVALID_REQUEST");
+  assert.throws(() => gw.sessions.export("missing"), (e) => e.code === "INVALID_REQUEST");
+  // Imported state drives the next call: notes and the checkpoint reach the rehydrated prompt.
+  const seen = [];
+  const gw2 = await gwWith(dir, (req) => { seen.push(req.prompt); return "ok"; });
+  await gw2.run("@t", "What's the buffer size?", { sessionId: "copy" });
+  assert.match(seen[0], /256 KB/);
+  assert.match(seen[0], /Build a streaming CSV importer/);
+  await gw.close(); await gw2.close();
+});
+
+test("converters: Claude Code log and Codex rollout (synthetic, same shapes as real logs)", () => {
+  const claude = [
+    { type: "custom-title", customTitle: "x", sessionId: "cc-1" },
+    { type: "user", sessionId: "cc-1", timestamp: "2026-12-11T10:00:00.000Z", cwd: "/work/p", gitBranch: "main", message: { role: "user", content: "Rename the helper." } },
+    { type: "assistant", sessionId: "cc-1", timestamp: "2026-12-11T10:00:05.000Z", message: { role: "assistant", model: "claude-sonnet-5-5", content: [{ type: "thinking", thinking: "..." }, { type: "text", text: "Renaming now." }, { type: "tool_use", name: "Bash", input: { command: "npm test" } }, { type: "tool_use", name: "TodoWrite", input: { todos: [{ content: "rename", status: "in_progress" }] } }] } },
+    { type: "user", sessionId: "cc-1", timestamp: "2026-12-11T10:00:06.000Z", message: { role: "user", content: [{ type: "tool_result", content: "ok" }] } },
+    { type: "assistant", isSidechain: true, sessionId: "cc-1", timestamp: "2026-12-11T10:00:07.000Z", message: { content: [{ type: "text", text: "sidechain" }] } }
+  ].map((l) => JSON.stringify(l)).join("\n");
+  const c = fromClaudeCode(claude);
+  assert.equal(validateSession(c).ok, true);
+  assert.equal(c[0].id, "cc-1");
+  assert.deepEqual(c.filter((r) => r.type === "turn").map((r) => r.text), ["Rename the helper.", "Renaming now."]);
+  assert.equal(c.find((r) => r.type === "command").command, "npm test");
+  assert.equal(c.find((r) => r.todos).todos[0].text, "rename");
+  assert.equal(c.find((r) => r.type === "native").id, "cc-1");
+  assert.equal(c.find((r) => r.branch).branch, "main");
+  const codex = [
+    { type: "session_meta", timestamp: "2026-12-11T09:00:00.000Z", payload: { id: "019b-thread", cwd: "/work/p", cli_version: "0.162.1", git: { branch: "feat", commit_hash: "abc" } } },
+    { type: "response_item", timestamp: "2026-12-11T09:00:01.000Z", payload: { type: "message", role: "user", content: [{ type: "input_text", text: "<environment_context>skip</environment_context>" }] } },
+    { type: "response_item", timestamp: "2026-12-11T09:00:02.000Z", payload: { type: "message", role: "user", content: [{ type: "input_text", text: "Fix the delimiter." }] } },
+    { type: "response_item", timestamp: "2026-12-11T09:00:03.000Z", payload: { type: "function_call", name: "shell", arguments: JSON.stringify({ command: ["npm", "test"] }) } },
+    { type: "response_item", timestamp: "2026-12-11T09:00:04.000Z", payload: { type: "message", role: "assistant", content: [{ type: "output_text", text: "Fixed." }] } },
+    { type: "event_msg", timestamp: "2026-12-11T09:00:05.000Z", payload: { type: "token_count", rate_limits: { primary: { used_percent: 42, resets_at: 1797070800 } } } }
+  ].map((l) => JSON.stringify(l)).join("\n");
+  const x = fromCodexRollout(codex);
+  assert.equal(validateSession(x).ok, true, JSON.stringify(validateSession(x).errors));
+  assert.deepEqual(x.filter((r) => r.type === "turn").map((r) => r.text), ["Fix the delimiter.", "Fixed."]);
+  assert.equal(x.find((r) => r.type === "command").command, "npm test");
+  assert.equal(x.find((r) => r.type === "quota").windows[0].usedPercent, 42);
+  assert.equal(x.find((r) => r.type === "native").kind, "thread");
+  assert.equal(x.find((r) => r.head).head, "abc");
+});

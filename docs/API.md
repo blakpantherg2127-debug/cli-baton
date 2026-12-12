@@ -113,7 +113,7 @@ native streaming deliver the validated answer as one delta.
   `result`, `error`, or `"*"`. Payloads are redacted.
 - `gw.sessions`: `get(id)`, `list()`, `delete(id)`,
   `note(id, { kind: "goal"|"decision"|"fact"|"done"|"open"|"next"|"file", text, pinned })`,
-  `handoff(id, { enrich })`, `export(id)`
+  `handoff(id, { enrich })`, `records(id)`, `export(id, { stripPaths })` (a conforming [cli-baton/session/1](spec/session-v1.md) file), `import(text, { id, from })` (a session file, or a Claude Code / Codex log with `from: "claude" | "codex"`; validated before anything is written)
 - `gw.memory`: `path`, `read()`, `forTool(tool)`, `render({ tools, block, dryRun })`, `status()`
 - `gw.doctor()`: one capability record per installed tool (version, drivers, the selected driver, features). Probes run `--version`/`--help` only.
 - `gw.quota({ refresh })`: the latest official quota snapshot per provider, plus cooldowns. `refresh` reads Codex live from its app-server, with no model quota spent. Claude reports quota in every call, and other backends only report walls.
@@ -191,5 +191,6 @@ as the API key. For Python there is also `clients/python` (stdlib only).
 npx cli-baton detect | status | doctor [--live] | quota [--cached] | serve | token
 npx cli-baton memory status | memory render [--block] [--dry-run] [--tools claude,codex,gemini]
 npx cli-baton sessions list | show <id> | handoff <id> | delete <id>
+npx cli-baton sessions export <id> [--out file] [--strip-paths] | import <file> [--from claude|codex] [--id name] | validate <file>
 npx cli-baton cooldowns clear [<target>]
 ```

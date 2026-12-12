@@ -1,11 +1,14 @@
-// Portable sessions: the gateway owns a vendor-neutral transcript per session, stored as
-// append-only JSONL (.clibaton/sessions/<id>.jsonl). A torn last line (crash mid-write) is
-// ignored on load. Everything is redacted before it is written.
+// Portable sessions: the gateway owns a vendor-neutral transcript per session, stored in the open
+// session format cli-baton/session/1 (docs/spec/session-v1.md): append-only NDJSON with a header
+// line (.clibaton/sessions/<id>.jsonl). A torn last line (crash mid-write) is ignored on load.
+// 0.1 files (no header, numeric ts) are read and upgraded on the fly. Everything is redacted
+// before it is written.
 import { mkdirSync, appendFileSync, readFileSync, existsSync, readdirSync, rmSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { GatewayError } from "./errors.js";
 import { redactDeep } from "./redact.js";
 import { estimateTokens } from "./tokens.js";
+import { SPEC_ID, upgradeRecord } from "./spec.js";
 
 export const SESSION_ID_RE = /^[A-Za-z0-9._-]{1,128}$/;
 export const NOTE_KINDS = ["goal", "decision", "done", "open", "next", "file", "fact"];
@@ -20,28 +23,32 @@ export function checkSessionId(id) {
 export class Session {
   constructor(id) {
     this.id = id;
-    this.meta = null;
-    this.turns = [];        // { role, text, target?, ts, tokensEst }
-    this.natives = {};      // targetId -> native session id (latest)
+    this.meta = null;       // the header (type "session")
+    this.turns = [];        // { role, text, actor?: { tool, target, model }, ts, tokens }
+    this.natives = {};      // target (or tool) -> native session id (latest)
+    this.workspace = null;  // latest workspace state (merged)
+    this.extra = [];        // records this version does not interpret (preserved)
     this.notes = [];        // { kind, text, pinned, ts }
     this.handoffs = [];     // { from, to, source, sections, ts }
     this.checkpoints = [];  // { target, reason, handoff, ts }
     this.lastTarget = null;
   }
-  apply(r) {
+  apply(raw) {
+    const r = upgradeRecord(raw);
     switch (r.type) {
-      case "meta": this.meta = { ...(this.meta ?? {}), ...r }; break;
-      case "turn": this.turns.push(r); if (r.role === "assistant" && r.target) this.lastTarget = r.target; break;
-      case "native": this.natives[r.target] = r.nativeId; break;
+      case "session": this.meta = { ...(this.meta ?? {}), ...r }; break;
+      case "turn": this.turns.push(r); if (r.role === "assistant" && r.actor) this.lastTarget = r.actor.target ?? r.actor.tool; break;
+      case "native": this.natives[r.actor?.target ?? r.actor?.tool] = r.id; break;
       case "note": this.notes.push(r); break;
       case "handoff": this.handoffs.push(r); break;
       case "checkpoint": this.checkpoints.push(r); break;
-      default: break;
+      case "workspace": this.workspace = { ...(this.workspace ?? {}), ...r }; break;
+      default: this.extra.push(r); break;
     }
   }
   get goal() { return this.notes.findLast?.((n) => n.kind === "goal")?.text ?? this.meta?.goal ?? this.turns.find((t) => t.role === "user")?.text ?? null; }
   get latestCheckpoint() { return this.checkpoints[this.checkpoints.length - 1] ?? null; }
-  toJSON() { return { id: this.id, meta: this.meta, turns: this.turns, natives: this.natives, notes: this.notes, handoffs: this.handoffs, checkpoints: this.checkpoints, lastTarget: this.lastTarget }; }
+  toJSON() { return { id: this.id, meta: this.meta, turns: this.turns, natives: this.natives, notes: this.notes, handoffs: this.handoffs, checkpoints: this.checkpoints, workspace: this.workspace, lastTarget: this.lastTarget }; }
 }
 
 export class SessionStore {
@@ -83,13 +90,38 @@ export class SessionStore {
     return out;
   }
 
-  append(id, ...records) {
-    const clean = records.map((r) => redactDeep({ ts: this.now(), ...r }, this.redact));
-    for (const r of clean) if (r.type === "turn" && r.tokensEst == null) r.tokensEst = estimateTokens(r.text);
-    if (!this.dir) { const list = this.mem.get(id) ?? []; list.push(...clean); this.mem.set(id, list); return clean; }
+  /** The header written as the first line of a new session (cli-baton/session/1). */
+  header(id, fields = {}) {
+    const h = { type: "session", spec: SPEC_ID, id, created: new Date(this.now()).toISOString(), producer: { name: "cli-baton", version: "0.2.0" } };
+    for (const [k, v] of Object.entries(fields)) if (v !== undefined && v !== null) h[k] = v;
+    return redactDeep(h, this.redact);
+  }
+
+  /** Appends v1 records. A new session gets its header first. */
+  append(id, ...records) { return this.appendWith(id, {}, records); }
+
+  /** Like append; `headerFields` (mode, cwd, title) apply only when the session is new. */
+  appendWith(id, headerFields, records) {
+    checkSessionId(id);
+    const ts = new Date(this.now()).toISOString();
+    const clean = records.map((r) => redactDeep({ ts, ...r }, this.redact));
+    for (const r of clean) if (r.type === "turn" && r.tokens == null) r.tokens = estimateTokens(r.text);
+    const lines = this.exists(id) ? clean : [this.header(id, headerFields), ...clean];
+    if (!this.dir) { const list = this.mem.get(id) ?? []; list.push(...lines); this.mem.set(id, list); return clean; }
+    mkdirSync(this.dir, { recursive: true });
+    appendFileSync(this.path(id), lines.map((r) => JSON.stringify(r)).join("\n") + "\n");
+    return clean;
+  }
+
+  /** Writes a whole imported session (already v1, validated) under its id. */
+  importRecords(id, records) {
+    checkSessionId(id);
+    if (this.exists(id)) throw new GatewayError(`session ${id} already exists; import under another id or delete it first`, { code: "INVALID_REQUEST" });
+    const clean = records.map((r) => redactDeep(r.type === "session" ? { ...r, id } : r, this.redact));
+    if (!this.dir) { this.mem.set(id, clean); return clean.length; }
     mkdirSync(this.dir, { recursive: true });
     appendFileSync(this.path(id), clean.map((r) => JSON.stringify(r)).join("\n") + "\n");
-    return clean;
+    return clean.length;
   }
 
   list() {

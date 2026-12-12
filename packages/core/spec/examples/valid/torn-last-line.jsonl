@@ -1,0 +1,3 @@
+{"type":"session","spec":"cli-baton/session/1","id":"torn","created":"2026-12-11T09:00:00Z"}
+{"type":"turn","ts":"2026-12-11T09:00:01Z","role":"user","text":"The process crashed while writing the next line."}
+{"type":"turn","ts":"2026-12-11T09:00:02Z","role":"assist
