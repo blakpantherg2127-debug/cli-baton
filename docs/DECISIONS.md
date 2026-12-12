@@ -95,3 +95,11 @@ and why. P-entries were provisional choices made while the design awaited approv
 - **D-41 Converters read tools' own logs only on explicit command** (`sessions import --from claude|codex`),
   and test fixtures for them are synthetic. Real logs were used on the maintainer's machine for
   verification only; no content left the machine.
+- **D-42 The MCP server is implemented directly on stdio JSON-RPC, without the official SDK.**
+  The SDK brings 17 dependencies (express, hono, zod, …) for transports cli-baton doesn't use. The
+  stdio subset (initialize with version negotiation, tools/list, tools/call, ping, cancellation) is
+  small. The official MCP Inspector checks it in CI, so conformance is still tested by the
+  reference tool.
+- **D-43 MCP tool errors are tool results (`isError: true`) with code and hint**, not protocol
+  errors, so the calling agent can read them and choose another backend. Protocol errors are only
+  for malformed requests.

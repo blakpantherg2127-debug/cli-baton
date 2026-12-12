@@ -13,6 +13,7 @@ before 1.0, minor versions may change the API.
 - Redaction covers sign-in links and OAuth parameters.
 - Nightly CI checks the latest Claude Code, Codex and Gemini CLIs for interface drift.
 - **Open session format `cli-baton/session/1`**: spec, JSON Schema and conformance examples. Sessions are stored in it, and 0.1 files are upgraded on read. New `cli-baton/spec` entry point (validator, export/import, converters from Claude Code and Codex logs) and `cli-baton sessions export | import | validate`.
+- **MCP server** (`cli-baton mcp`): `baton_run`, `baton_handoff`, `baton_sessions`, `baton_status`, `baton_quota` for Claude Code, Codex, Gemini CLI or any MCP host. Read-only by default, with zero new dependencies. Checked with the official MCP Inspector in CI.
 
 ## 0.1.0 (2026-12-09)
 
