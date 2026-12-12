@@ -7,7 +7,7 @@ import { readFileSync, writeFileSync } from "node:fs";
 const [cmd = "help", ...rest] = process.argv.slice(2);
 const flags = new Set(rest.filter((a) => a.startsWith("--")));
 const flag = (name, dflt) => { const i = rest.indexOf(name); return i >= 0 && rest[i + 1] && !rest[i + 1].startsWith("--") ? rest[i + 1] : dflt; };
-const positional = rest.filter((a, i) => !a.startsWith("--") && !(i > 0 && rest[i - 1].startsWith("--") && ["--port", "--config", "--tools", "--host", "--out", "--from", "--id"].includes(rest[i - 1])));
+const positional = rest.filter((a, i) => !a.startsWith("--") && !(i > 0 && rest[i - 1].startsWith("--") && ["--port", "--config", "--tools", "--host", "--out", "--from", "--id", "--model", "--session", "--below"].includes(rest[i - 1])));
 const gwOpts = () => ({ ...(flag("--config") ? { config: flag("--config") } : {}) });
 const when = (ms) => (ms ? new Date(ms).toLocaleString() : "");
 
@@ -18,6 +18,9 @@ const HELP = `cli-baton <command>
   doctor [--live]        environment checks and what each installed CLI version supports;
                          --live also makes one tiny real call per backend (uses quota)
   quota [--cached]       usage, resets and blocking windows per provider (Codex read live; no model calls)
+  quota --serve [--port 4110]   local web view of the same, refreshed every minute
+  queue add "<prompt>" [--model best] [--session id] [--below 90] | list | run [--wait] | remove <id>
+                         run prompts when quota allows; waits out walls until the official reset
   serve [--port 4100] [--allow-agent]
                          OpenAI-compatible server on 127.0.0.1 (bearer token required)
   mcp [--allow-agent]    MCP server on stdio: baton_run, baton_handoff, baton_sessions, baton_status, baton_quota
@@ -84,7 +87,40 @@ async function main() {
       await gw.close();
       return bad ? 1 : 0;
     }
+    case "queue": {
+      const gw = await createGateway(gwOpts());
+      const { Queue, runQueue, readiness } = await import("../src/queue.js");
+      const q = new Queue(gw.stateDir ?? ".clibaton");
+      const [sub, arg] = positional;
+      if (sub === "add") {
+        const job = q.add({ model: flag("--model", "best"), prompt: arg ?? "", sessionId: flag("--session"), belowPercent: Number(flag("--below", 90)) });
+        console.log(`queued ${job.id}: ${job.model}${job.sessionId ? ` (session ${job.sessionId})` : ""}, runs when a target is ready and below ${job.belowPercent}%`);
+      } else if (sub === "remove") console.log(q.remove(arg) ? `removed ${arg}` : `no job ${arg}`);
+      else if (sub === "run") {
+        const ran = await runQueue(gw, q, { wait: flags.has("--wait"), log: (m) => console.log(m) });
+        console.log(`${ran.filter((r) => r.status === "done").length} done, ${q.read().filter((j) => j.status === "queued").length} still queued`);
+      } else {
+        for (const j of q.read()) {
+          const r = j.status === "queued" ? readiness(gw, j) : null;
+          console.log(`${j.id}  ${j.status.padEnd(8)} ${j.model.padEnd(14)} ${JSON.stringify(j.prompt.slice(0, 50))}${r ? (r.ready ? `  ready on ${r.target}` : `  waiting: ${r.reason}${r.until ? ` (until ${when(r.until)})` : ""}`) : j.target ? `  on ${j.target}` : ""}${j.error ? `  ${j.error}` : ""}`);
+        }
+      }
+      await gw.close();
+      return 0;
+    }
     case "quota": {
+      if (flags.has("--serve")) {
+        const gw = await createGateway({ ...gwOpts(), stateDir: false });
+        const { serveQuotaView } = await import("../src/quota-view.js");
+        const { token } = resolveToken();
+        const s = await serveQuotaView({ gateway: gw, token, port: Number(flag("--port", 4110)) });
+        console.log(`quota view: ${s.url}/#token=${token}`);
+        console.log("(the link carries your local token; it never leaves this machine)");
+        const stop = async () => { await s.close(); await gw.close(); process.exit(0); };
+        process.once("SIGINT", stop);
+        process.once("SIGTERM", stop);
+        return new Promise(() => {});
+      }
       const gw = await createGateway({ ...gwOpts(), stateDir: false });
       const rows = await gw.quota({ refresh: !flags.has("--cached") });
       const { blockingWindow } = await import("../src/quota.js");

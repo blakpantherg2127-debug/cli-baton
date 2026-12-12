@@ -67,6 +67,20 @@ export function quotaLevel(snapshot, now = Date.now()) {
   return null;
 }
 
+/**
+ * Predicted wall time from a provider's snapshot history: the burn rate of the fullest window over
+ * the last `lookbackMs` (only snapshots in the same reset period count). null when the window is
+ * not filling, or would reset first.
+ */
+export function predictFromHistory(history, { now = Date.now(), lookbackMs = 3 * 3600000 } = {}) {
+  const cur = history?.[history.length - 1];
+  const w = cur && blockingWindow(cur, now);
+  if (!w || cur.allowed === false) return null;
+  const same = history.filter((s) => now - s.at <= lookbackMs && s.windows?.some((x) => x.name === w.name && (x.resetsAt ?? null) === (w.resetsAt ?? null) && x.usedPercent != null));
+  if (same.length < 2) return null;
+  return predictWall(same[0], cur);
+}
+
 /** Linear burn-rate estimate of when the fullest window hits 100%, from two snapshots. */
 export function predictWall(prev, cur) {
   const a = blockingWindow(prev), b = blockingWindow(cur);
