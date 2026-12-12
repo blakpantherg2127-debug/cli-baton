@@ -3,6 +3,16 @@
 All notable changes to the packages in this repo. Versions follow [semver](https://semver.org);
 before 1.0, minor versions may change the API.
 
+## Unreleased
+
+### cli-baton
+- Structured drivers chosen by probing the installed version. Claude uses `stream-json` (token streaming, official quota windows), Codex keeps `exec --json` as the default with an opt-in app-server driver, and agy uses `--output-format json` with native resume. Text drivers remain as fallbacks.
+- `cli-baton doctor` shows what each installed version supports, and the new `cli-baton quota` shows usage, resets and blocking windows from official signals.
+- New error code `FORMAT_CHANGED`, with automatic fallback to the next driver.
+- A provider that officially reports "refused" is cooled until its reset instead of being called.
+- Redaction covers sign-in links and OAuth parameters.
+- Nightly CI checks the latest Claude Code, Codex and Gemini CLIs for interface drift.
+
 ## 0.1.0 (2026-12-09)
 
 First public version, extracted and refactored from a single-user prototype.

@@ -9,6 +9,8 @@ const PATTERNS = [
   [/\b(?:ghp|gho|ghu|ghs|ghr|github_pat)_[A-Za-z0-9_]{20,}/g, "<redacted>"],    // GitHub tokens
   [/\bxox[abprs]-[A-Za-z0-9-]{10,}/g, "<redacted>"],                            // Slack tokens
   [/\bAKIA[0-9A-Z]{16}\b/g, "<redacted>"],                                       // AWS access key ids
+  [/https?:\/\/accounts\.google\.com\/[^\s"'<>]*/gi, "https://accounts.google.com/<redacted>"], // personal sign-in links
+  [/([?&#](?:code|state|plt|token|id_token|access_token|refresh_token|oauth_token|sig|signature)=)[^&\s"'<>]+/gi, "$1<redacted>"],
   [/\b(Bearer)\s+[A-Za-z0-9._~+/=-]{16,}/gi, "$1 <redacted>"],
   [/([?&](?:key|api_key|apikey|token|access_token)=)[^&\s"']+/gi, "$1<redacted>"],
   [/((?:"|')?(?:api[_-]?key|x-api-key|authorization|password|secret|token)(?:"|')?\s*[:=]\s*(?:"|')?)(?!<redacted>)[^\s"',}]{8,}/gi, "$1<redacted>"]

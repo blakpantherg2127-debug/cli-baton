@@ -1,0 +1,35 @@
+name: nightly-cli-drift
+# Installs the newest published Claude Code, Codex and Gemini CLIs (no login) and checks that the
+# structured interfaces cli-baton relies on are still there: probes (--version/--help) and the
+# Codex app-server schema. No model calls. Fails with FORMAT_CHANGED details when something moved.
+on:
+  schedule:
+    - cron: "17 6 * * *"
+  workflow_dispatch:
+
+jobs:
+  drift:
+    name: drift / ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - name: Install the latest CLIs
+        run: npm install -g @anthropic-ai/claude-code@latest @openai/codex@latest @google/gemini-cli@latest
+      - name: Versions
+        run: |
+          claude --version
+          codex --version
+          gemini --version
+      - name: Drift check (latest CLIs)
+        run: node packages/core/scripts/check-cli-drift.mjs
+      - name: Driver tests against pinned fixtures
+        run: node --test --test-concurrency=1 packages/core/test/drivers.test.js
