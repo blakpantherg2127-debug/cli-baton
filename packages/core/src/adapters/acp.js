@@ -1,0 +1,124 @@
+// Agent Client Protocol (ACP) driver: one adapter for any ACP agent over stdio JSON-RPC 2.0
+// (agy `acp`, Gemini CLI `--experimental-acp`, Claude Code / Codex through Zed's ACP adapters, …).
+// Flow per turn: initialize → session/load (native resume, when supported) or session/new →
+// session/prompt, collecting `session/update` notifications (message chunks, plan, tool calls).
+// Permission requests are refused (outcome "cancelled"): cli-baton adds no permissions, and it
+// never switches the agent into a more permissive mode.
+import { defineAdapter } from "../adapter.js";
+import { GatewayError, classifyText } from "../errors.js";
+import { RpcClient } from "../rpc.js";
+import { estimateTokens } from "../tokens.js";
+import { schemaInstructions } from "../prompt.js";
+
+export const ACP_PROTOCOL_VERSION = 1;
+
+function textOf(content) {
+  if (!content) return "";
+  if (Array.isArray(content)) return content.map(textOf).join("");
+  return content.type === "text" ? String(content.text ?? "") : "";
+}
+
+/**
+ * Runs one ACP turn. Returns { text, sessionId, plan, toolCalls, stopReason, agentInfo }.
+ * onDelta receives text chunks as they arrive.
+ */
+export async function runAcpTurn({ bin, args = [], env, cwd, prompt, resumeId, signal, timeoutMs = 300000, onDelta }) {
+  let text = "", plan = null;
+  const toolCalls = [];
+  const rpc = new RpcClient({
+    bin, args, env, cwd, jsonrpc: true, label: "acp agent",
+    onNotification: (method, params) => {
+      if (method !== "session/update") return;
+      const u = params?.update ?? {};
+      const kind = u.sessionUpdate ?? u.session_update;
+      if (kind === "agent_message_chunk") { const t = textOf(u.content); if (t) { text += t; onDelta?.(t); } }
+      else if (kind === "plan" && Array.isArray(u.entries)) plan = u.entries.map((e) => ({ text: e.content ?? "", status: e.status ?? "pending" }));
+      else if (kind === "tool_call") toolCalls.push({ id: u.toolCallId, title: u.title, kind: u.kind, status: u.status });
+    },
+    // Permission requests: refuse. Other client methods (fs, terminal) were not advertised.
+    onRequest: (method) => (method === "session/request_permission" ? { outcome: { outcome: "cancelled" } } : Promise.reject(new Error(`cli-baton does not provide ${method}`)))
+  });
+  const onAbort = () => { if (sessionId) rpc.notify("session/cancel", { sessionId }); };
+  let sessionId = null;
+  try {
+    const init = await rpc.request("initialize", { protocolVersion: ACP_PROTOCOL_VERSION, clientCapabilities: { fs: { readTextFile: false, writeTextFile: false }, terminal: false } }, { timeoutMs: 30000, signal });
+    const caps = init?.agentCapabilities ?? {};
+    if (resumeId && (caps.loadSession || caps.load_session)) {
+      await rpc.request("session/load", { sessionId: resumeId, cwd, mcpServers: [] }, { timeoutMs: 60000, signal });
+      sessionId = resumeId;
+      text = ""; plan = null; // load replays history as updates; only this turn's output counts
+    } else {
+      const s = await rpc.request("session/new", { cwd, mcpServers: [] }, { timeoutMs: 60000, signal });
+      sessionId = s?.sessionId;
+      if (!sessionId) throw new GatewayError("ACP agent did not return a sessionId from session/new", { code: "FORMAT_CHANGED" });
+    }
+    signal?.addEventListener("abort", onAbort, { once: true });
+    const res = await rpc.request("session/prompt", { sessionId, prompt: [{ type: "text", text: prompt }] }, { timeoutMs, signal });
+    const stopReason = res?.stopReason ?? res?.stop_reason ?? null;
+    if (stopReason === "refusal") throw new GatewayError("the ACP agent refused the prompt", { code: "BACKEND_ERROR" });
+    if (stopReason === "cancelled" && signal?.aborted) throw new GatewayError("cancelled by the caller", { code: "CANCELLED" });
+    return { text, sessionId, plan, toolCalls, stopReason, agentInfo: init?.agentInfo ?? null };
+  } finally {
+    signal?.removeEventListener("abort", onAbort);
+    await rpc.close();
+  }
+}
+
+/**
+ * Some agents report account problems as an ordinary message ("⚠ You do not have a valid license
+ * … (#3501)") with a normal stop reason. Treat a short warning message that matches an auth or
+ * quota pattern as the error it is, so the gateway fails over instead of recording it as an answer.
+ */
+export function agentErrorFromText(text) {
+  const t = String(text ?? "").trim();
+  if (!t || t.length > 600 || !/^(⚠|❌|Error:|ERROR:)/.test(t)) return null;
+  const c = classifyText(t);
+  if (c.cls === "auth" || c.cls === "quota") return new GatewayError(`the agent reported: ${t}`, { code: c.code });
+  return null;
+}
+
+function toResult(r, req, prompt) {
+  const text = r.text.trim();
+  if (!text) throw new GatewayError(`ACP agent returned no message (stopReason=${r.stopReason ?? "unknown"})`, { code: "EMPTY_OUTPUT" });
+  const disguised = agentErrorFromText(text);
+  if (disguised) throw disguised;
+  return { text, usage: { input: estimateTokens(prompt), output: estimateTokens(text) }, nativeId: r.sessionId, model: req.target.model ?? r.agentInfo?.name ?? null, todos: r.plan, driver: "acp" };
+}
+
+/** Builds the prompt for an ACP turn: the schema contract goes in the text (ACP has no schema field). */
+export function acpPrompt(req) {
+  return req.schema ? `${req.prompt}\n\n${schemaInstructions(req.schema)}` : req.prompt;
+}
+
+export default defineAdapter({
+  id: "acp",
+  kind: "cli",
+  capabilities(target) {
+    return { contextWindow: target.contextWindow ?? 200000, maxOutput: 32000, structuredOutput: "prompt", nativeResume: true, streaming: true, agentMode: true, tokenFamily: target.tokenFamily ?? "generic", cost: { billing: "subscription" }, quotaScope: "provider" };
+  },
+  async probe(ctx, target = {}) {
+    if (!target.bin) return { tool: "acp", installed: false, reason: "set `bin` (and `args`, e.g. [\"acp\"] or [\"--experimental-acp\"]) on an acp target" };
+    return { tool: "acp", installed: true, bin: target.bin, version: null, drivers: [{ id: "acp", available: true, reason: "Agent Client Protocol over stdio" }], selected: "acp", features: { nativeResume: true, structuredOutput: false, streaming: true, quotaSignal: null, agentMode: true, acp: true } };
+  },
+  async invoke(req, ctx) {
+    if (!req.target.bin) throw new GatewayError(`acp target ${req.target.id} has no bin`, { code: "CONFIG_INVALID" });
+    const prompt = acpPrompt(req);
+    const r = await runAcpTurn({ bin: req.target.bin, args: req.target.args ?? [], env: ctx.env, cwd: req.mode === "agent" ? req.cwd : ctx.workDir, prompt, resumeId: req.native?.resumeId, signal: ctx.signal, timeoutMs: ctx.timeoutMs });
+    return toResult(r, req, prompt);
+  },
+  async *stream(req, ctx) {
+    const prompt = acpPrompt(req);
+    const queue = [];
+    let wake = null, done = false, result, failure;
+    runAcpTurn({ bin: req.target.bin, args: req.target.args ?? [], env: ctx.env, cwd: req.mode === "agent" ? req.cwd : ctx.workDir, prompt, resumeId: req.native?.resumeId, signal: ctx.signal, timeoutMs: ctx.timeoutMs, onDelta: (d) => { queue.push(d); wake?.(); } })
+      .then((r) => { result = toResult(r, req, prompt); done = true; wake?.(); }, (e) => { failure = e; done = true; wake?.(); });
+    for (;;) {
+      while (queue.length) yield { type: "text", delta: queue.shift() };
+      if (done) break;
+      await new Promise((r) => (wake = r));
+      wake = null;
+    }
+    if (failure) throw failure;
+    yield { type: "result", result };
+  }
+});
