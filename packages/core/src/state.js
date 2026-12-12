@@ -11,7 +11,7 @@ export function defaultSharedDir(env = process.env) {
   return join(env.XDG_STATE_HOME ?? join(homedir(), ".local", "state"), "cli-baton");
 }
 
-const EMPTY = () => ({ version: 1, cooldowns: {}, walls: {}, spend: {}, usage: {} });
+const EMPTY = () => ({ version: 1, cooldowns: {}, walls: {}, spend: {}, usage: {}, quota: {} });
 
 export class StateStore {
   /** @param {{dir?: string|false, now?: () => number}} opts  dir=false keeps state in memory. */
@@ -70,6 +70,7 @@ export class StateStore {
     const now = this.now();
     for (const [k, c] of Object.entries(s.cooldowns)) if (c.until <= now) delete s.cooldowns[k];
     for (const k of Object.keys(s.walls)) s.walls[k] = s.walls[k].slice(-20);
+    for (const k of Object.keys(s.quota ?? {})) s.quota[k] = s.quota[k].slice(-48);
   }
 
   // ---- cooldowns ----
@@ -114,6 +115,22 @@ export class StateStore {
     const typicalCalls = Math.min(...recent.map((w) => w.calls));
     return typicalCalls > 0 ? u.calls / typicalCalls : null;
   }
+
+  // ---- quota snapshots (official signals, see quota.js) ----
+  recordQuota(snapshot) {
+    if (!snapshot?.provider) return;
+    this.update((s) => {
+      const list = ((s.quota ??= {})[snapshot.provider] ??= []);
+      const last = list[list.length - 1];
+      // Keep at most one snapshot per minute per provider (plus any change of allowed).
+      if (last && snapshot.at - last.at < 60000 && last.allowed === snapshot.allowed) list[list.length - 1] = snapshot;
+      else list.push(snapshot);
+    });
+  }
+
+  quota(provider) { const l = this.read().quota?.[provider]; return l?.length ? l[l.length - 1] : null; }
+  quotaHistory(provider) { return this.read().quota?.[provider] ?? []; }
+  quotaProviders() { return Object.keys(this.read().quota ?? {}); }
 
   // ---- spend (metered providers) ----
   spent(provider, period) {

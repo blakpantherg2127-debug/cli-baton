@@ -42,12 +42,41 @@ Register it with `createGateway({ adapters: [myAdapter], config: { targets: { x:
 
 | | |
 | --- | --- |
-| `invoke(req, ctx)` | `req`: `target`, `system`, `messages`, `prompt` (system + messages flattened for CLIs), `schema`, `temperature`, `maxTokens`, `mode`, `cwd`, `native`. Return `{ text, usage, nativeId?, model?, quota? }`. |
+| `invoke(req, ctx)` | `req`: `target`, `system`, `messages`, `prompt` (system + messages flattened for CLIs), `schema`, `temperature`, `maxTokens`, `mode`, `cwd`, `native`. Return `{ text, usage, nativeId?, model?, quota?, quotaSnapshot?, todos?, commands?, fileChanges?, driver? }`. |
 | `stream(req, ctx)` | optional async iterable of `{ type: "text", delta }`, ending with `{ type: "result", result }` |
+| `probe(ctx, target)` | optional; a **capability record** for the installed version: `{ tool, installed, version, drivers: [{ id, available, reason }], selected, features: { nativeResume, structuredOutput, streaming, quotaSignal, agentMode, acp } }`. `doctor` prints it. |
+| `quota(ctx, target)` | optional; an official quota snapshot **without a model call** (Codex reads `account/rateLimits/read` from its app-server) |
 | `classifyError(err, ctx)` | optional; return `{ cls, code, untilMs }` to override the core classifier |
 | `parseReset(text, now)` | optional; epoch ms of the reset, or `null` to fall back to the core parser |
 | `detect(ctx)` | optional; targets found on this machine. Return `[{ skip: "reason" }]` to explain an absence |
 | `health(ctx)` | optional; used by `doctor` |
+
+### Drivers: structured first, text last
+
+Each shipped CLI adapter has several **drivers**, and it picks one by probing the installed version
+(`--version`, `--help`, and for Codex `app-server generate-json-schema`). A target can pin one with
+`driver: "<id>"`.
+
+| Adapter | Drivers, in preference order | Quota signal |
+| --- | --- | --- |
+| claude | `stream-json` (NDJSON events, token deltas with `--include-partial-messages`; the protocol the Claude Agent SDK uses), `json` | `rate_limit_event` in the stream: utilization and reset per window |
+| codex | `exec-json` (default: documented JSONL), `app-server` (opt-in; JSON-RPC, labelled experimental by Codex), `text` | app-server `account/rateLimits/read`, an account read that spends no model quota |
+| agy | `json` (`--output-format json`, `--conversation` resume, native `--json-schema`), `text`; ACP driver in a later milestone | walls only |
+
+When a structured driver gets output it doesn't recognize (for example a stream with no result
+event), it throws `FORMAT_CHANGED` and the adapter retries once on its fallback driver.
+
+**Quota snapshots** (`result.quotaSnapshot`, or `error.quotaSnapshot` on failures) are normalized to
+`{ provider, source, at, allowed, windows: [{ name, usedPercent, resetsAt }] }` and stored
+machine-wide. When a provider reports `allowed: false`, the gateway cools its targets until the
+official reset instead of spending a call to find out. Never call anything that spends or extends
+quota (Codex's `account/rateLimitResetCredit/consume` is blocked by the client).
+
+**Fixtures and drift.** Record a real transcript, sanitize it with `node
+packages/core/scripts/sanitize-fixture.mjs <in> <out>` (it strips local paths, ids, account data
+and secrets), and commit it under `packages/core/fixtures/<tool>/<version>/`. Parsers are tested
+against every pinned version. `scripts/check-cli-drift.mjs` probes the installed CLIs, and the
+nightly CI job runs it against the latest published versions.
 
 **Rules:**
 - **CLI adapters must spawn through `ctx.spawn`.** It sends stdin, caps output, and kills the

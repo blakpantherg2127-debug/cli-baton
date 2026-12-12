@@ -52,7 +52,7 @@ export function defineAdapter(adapter) {
   if (typeof adapter.id !== "string" || !/^[a-z][a-z0-9-]*$/.test(adapter.id)) bad("id must be lowercase letters, digits and dashes");
   if (!["cli", "http"].includes(adapter.kind)) bad('kind must be "cli" or "http"');
   if (typeof adapter.invoke !== "function") bad("invoke(req, ctx) is required");
-  for (const k of ["capabilities", "stream", "detect", "classifyError", "parseReset", "quotaSignal", "health"]) {
+  for (const k of ["capabilities", "stream", "detect", "probe", "quota", "classifyError", "parseReset", "quotaSignal", "health"]) {
     if (adapter[k] != null && typeof adapter[k] !== "function") bad(`${k} must be a function`);
   }
   return Object.freeze(adapter);
