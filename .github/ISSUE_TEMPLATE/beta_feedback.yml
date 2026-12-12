@@ -1,0 +1,34 @@
+name: Beta feedback
+description: How cli-baton worked for your long or multi-agent work.
+labels: [beta]
+body:
+  - type: dropdown
+    id: use
+    attributes:
+      label: What did you use it for?
+      multiple: true
+      options: [Failover across CLIs, Portable sessions / handoff, Coding handoff (agent mode), MCP from Claude Code / Codex / Gemini, Quota view or queue, Batch jobs, Other]
+    validations:
+      required: true
+  - type: textarea
+    id: worked
+    attributes:
+      label: What worked?
+  - type: textarea
+    id: broke
+    attributes:
+      label: What broke or confused you?
+  - type: dropdown
+    id: handoff
+    attributes:
+      label: When a session moved to another backend, did it keep the context?
+      options: [Yes, completely, Mostly, Partly, "No", Didn't try]
+  - type: input
+    id: setup
+    attributes:
+      label: Your setup
+      placeholder: "macOS 15, claude + codex, Node 24"
+  - type: textarea
+    id: more
+    attributes:
+      label: Anything else?
