@@ -28,7 +28,7 @@ jobs:
         run: node scripts/scan-secrets.mjs --all
       - name: Tests (core, jobs, learn)
         run: npm test
-      - name: Coverage (core >= 85% lines)
+      - name: Coverage (core >= 90% lines)
         run: npm run test:coverage
       - name: Handoff eval (retention >= 90%)
         run: npm run eval
@@ -53,3 +53,22 @@ jobs:
         run: npm run pack:check
       - name: Publish dry run
         run: npm publish --dry-run --tag next -w cli-baton
+
+  clean-room:
+    # The README quickstart, followed literally in a fresh container from the packed tarball.
+    name: clean-room quickstart / node ${{ matrix.node }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        node: [22, 24]
+    container: node:${{ matrix.node }}-bookworm-slim
+    steps:
+      - uses: actions/checkout@v5
+      - name: Pack (no install in the repo)
+        run: mkdir -p /tmp/pkgs && npm pack -w packages/core --pack-destination /tmp/pkgs
+      - name: Follow the quickstart as a stranger
+        run: |
+          mkdir /tmp/stranger
+          cp README.md scripts/clean-room.mjs /tmp/
+          node scripts/clean-room.mjs /tmp/pkgs/cli-baton-*.tgz /tmp/stranger

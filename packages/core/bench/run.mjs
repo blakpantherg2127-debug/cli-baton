@@ -68,19 +68,22 @@ export function finalDiff(repo) {
   return git(repo, "diff", "--cached", "HEAD").stdout;
 }
 
-async function makeGateway(repo, pair) {
+async function makeGateway(stateDir, pair) {
   const codexModel = process.env.BENCH_CODEX_MODEL ?? (await listCodexModels({ bin: codexBin(process.env), env: process.env }).catch(() => []))[0]?.id;
   const targets = {
     claude: { adapter: "claude", model: process.env.BENCH_CLAUDE_MODEL ?? "haiku", provider: "anthropic", extraArgs: ["--permission-mode", "acceptEdits"] },
     codex: { adapter: "codex", model: codexModel, provider: "openai", extraArgs: ["-c", 'sandbox_mode="workspace-write"'] }
   };
   const [a, b] = pair;
-  return createGateway({ config: { targets, aliases: { A: [a], B: [b], AB: [a, b] } }, stateDir: join(repo, ".clibaton-bench"), sharedStateDir: false });
+  return createGateway({ config: { targets, aliases: { A: [a], B: [b], AB: [a, b] } }, stateDir, sharedStateDir: false });
 }
 
 export async function runOne(task, pair, condition, { log = console.log } = {}) {
   const repo = prepareRepo(task);
-  const gw = await makeGateway(repo, pair);
+  // cli-baton's own state lives OUTSIDE the repo: agents must not be able to read transcripts
+  // from disk (that would leak the conversation into the no-context control).
+  const stateDir = mkdtempSync(join(tmpdir(), `bench-state-${task.id}-`));
+  const gw = await makeGateway(stateDir, pair);
   const [a, b] = pair;
   const turns = [];
   const t0 = Date.now();
@@ -109,8 +112,9 @@ export async function runOne(task, pair, condition, { log = console.log } = {}) 
     const who = condition === "baseline" ? "A" : condition === "switch" ? "AB" : "B";
     for (let i = 0; i < (task.continueTurns ?? 0) && h.fail > 0; i++) { await say(who, "Continue.", condition === "control" ? "fresh" : "s"); h = scoreHidden(task, repo); }
     const diff = finalDiff(repo);
+    if (/^diff --git a\/\.clibaton/m.test(diff)) throw new Error("bench state leaked into the task repo; refusing to record this run");
     return { task: task.id, pair: `${a}:${b}`, condition, score: h.score, pass: h.pass, fail: h.fail, failed: h.failed, turns, seconds: Math.round((Date.now() - t0) / 1000), diff };
-  } finally { await gw.close(); rmSync(repo, { recursive: true, force: true }); }
+  } finally { await gw.close(); rmSync(repo, { recursive: true, force: true }); rmSync(stateDir, { recursive: true, force: true }); }
 }
 
 /** Applies a recorded diff to a fresh fixture copy and re-scores it (no model calls). */
