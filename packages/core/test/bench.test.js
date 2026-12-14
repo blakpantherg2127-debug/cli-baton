@@ -27,7 +27,12 @@ test("every task is well-formed, starts failing, and is solvable (reference solu
     assert.ok(existsSync(join(t.dir, "fixture", "TASK.md")) && readdirSync(join(t.dir, "hidden")).length, `${t.id} files`);
     const repo = prepareRepo(t);
     try {
-      assert.ok(scoreHidden(t, repo).score < 1, `${t.id} must start unsolved`);
+      const before = scoreHidden(t, repo);
+      assert.ok(before.score < 1, `${t.id} must start unsolved`);
+      // Tests an agent writes itself never count toward completion.
+      writeFileSync(join(repo, "test", "agent-extra.test.js"), "import { test } from \"node:test\";\nfor (let i = 0; i < 5; i++) test(`extra ${i}`, () => {});\n");
+      assert.deepEqual(scoreHidden(t, repo), before);
+      rmSync(join(repo, "test", "agent-extra.test.js"));
       assert.ok(REFERENCE[t.id], `${t.id} needs a reference solution in this test`);
       for (const [f, body] of Object.entries(REFERENCE[t.id])) writeFileSync(join(repo, f), body);
       const solved = scoreHidden(t, repo);

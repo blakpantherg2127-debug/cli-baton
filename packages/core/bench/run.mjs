@@ -18,7 +18,7 @@
 // adds permission flags.
 import { cpSync, mkdtempSync, writeFileSync, readFileSync, readdirSync, copyFileSync, rmSync, mkdirSync, existsSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, dirname } from "node:path";
+import { join, dirname, basename } from "node:path";
 import { fileURLToPath } from "node:url";
 import { spawnSync } from "node:child_process";
 import { createGateway } from "../src/index.js";
@@ -53,10 +53,10 @@ export function scoreHidden(task, repo) {
   for (const f of readdirSync(hiddenDir)) { const to = join(repo, "test", `zz-hidden-${f}`); copyFileSync(join(hiddenDir, f), to); copied.push(to); }
   const env = { ...process.env };
   delete env.NODE_TEST_CONTEXT;
-  const r = spawnSync(process.execPath, ["--test"], { cwd: repo, encoding: "utf8", env, windowsHide: true, timeout: 120000 });
+  // Only the hidden files run: tests the agents wrote themselves must not count toward completion.
+  const r = spawnSync(process.execPath, ["--test", ...copied.map((f) => join("test", basename(f)))], { cwd: repo, encoding: "utf8", env, windowsHide: true, timeout: 120000 });
   for (const f of copied) rmSync(f, { force: true });
   const out = `${r.stdout}\n${r.stderr}`;
-  // Only the hidden file's own tests count; the visible test is part of the fixture.
   const failedNames = [...out.matchAll(/^not ok \d+ - (.+)$/gm)].map((m) => m[1].trim());
   const pass = Number(out.match(/^# pass (\d+)/m)?.[1] ?? 0), fail = Number(out.match(/^# fail (\d+)/m)?.[1] ?? 0);
   return { pass, fail, score: pass + fail ? pass / (pass + fail) : 0, failed: failedNames };
@@ -140,6 +140,21 @@ export function summarize(runs) {
 }
 
 async function main() {
+  if (opt("--rescore")) {
+    // Re-scores recorded diffs with the current scorer and rewrites the file (no model calls).
+    const file = opt("--rescore"), data = JSON.parse(readFileSync(file, "utf8")), tasks = loadTasks();
+    for (const run of data.runs) {
+      const task = tasks.find((t) => t.id === run.task), repo = prepareRepo(task);
+      try {
+        if (run.diff.trim()) { writeFileSync(join(repo, ".bench.patch"), run.diff); git(repo, "apply", "--whitespace=nowarn", ".bench.patch"); rmSync(join(repo, ".bench.patch")); }
+        Object.assign(run, (({ pass, fail, score, failed }) => ({ pass, fail, score, failed }))(scoreHidden(task, repo)));
+      } finally { rmSync(repo, { recursive: true, force: true }); }
+      console.log(`${run.task} ${run.pair} ${run.condition}: ${run.pass}/${run.pass + run.fail}`);
+    }
+    data.summary = summarize(data.runs);
+    writeFileSync(file, JSON.stringify(data, null, 1));
+    return;
+  }
   if (opt("--replay")) {
     const data = JSON.parse(readFileSync(opt("--replay"), "utf8"));
     const tasks = loadTasks();
