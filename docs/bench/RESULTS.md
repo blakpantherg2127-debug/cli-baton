@@ -1,0 +1,45 @@
+# HandoffBench results
+
+Generated from `2026-12-14-claude-codex.json` on 2026-12-14. Raw results, including every run's final diff, are in `packages/core/bench/results/`; `node bench/run.mjs --replay <file>` re-scores them with no model calls (CI does this on every push).
+
+## The question
+
+When a coding agent hits a usage wall halfway through a task, does a **different** agent finish it from cli-baton's handoff, as well as the first agent would have finished it alone?
+
+## Method
+
+- **Tasks:** real multi-step coding tasks in small public fixture repos (`packages/core/bench/tasks/`). Each has a `TASK.md`, visible tests, and **hidden tests** the agents never see. Hidden tests were proven satisfiable with a reference solution.
+- **Agents:** the maintainer's real CLIs in agent mode, editing a throwaway git copy. Edits are allowed only inside it (Claude `--permission-mode acceptEdits`, Codex `workspace-write`); neither may run shell commands without its own config allowing it.
+- **Conditions:**
+  - **baseline:** agent A does every turn.
+  - **switch:** A does the first turns, then a **simulated** wall (the same cooldown a real wall triggers), and agent B continues from cli-baton's handoff (plan, decisions, diff, failing tests, recent turns). B's prompt is only "Continue the task.": nothing is re-explained.
+  - **control:** like switch, but B starts a fresh session with no handoff, so it has only the repo and "Continue the task.". This shows how much of B's success comes from the handoff rather than from reading the code.
+- **Score:** the share of hidden tests passing. Completion retention = switch ÷ baseline. Up to two extra "Continue." turns are allowed in every condition.
+
+## Results
+
+| pair (A→B) | tasks | baseline | switch | control | retention (switch ÷ baseline) |
+| --- | --- | --- | --- | --- | --- |
+| claude → codex | 3 | 100% | 100% | 92% | **100%** |
+
+### Per task
+
+| task | pair | condition | hidden tests | turns | seconds |
+| --- | --- | --- | --- | --- | --- |
+| ledger-chat | claude→codex | baseline | 4/4 | 3 | 57 |
+| ledger-chat | claude→codex | switch | 4/4 | 3 | 61 |
+| ledger-chat | claude→codex | control | 3/4 (failing: change 4: monthlyTotals keyed YYYY-MM, in cents, months in order) | 4 | 84 |
+| refactor-inventory | claude→codex | baseline | 5/5 | 3 | 48 |
+| refactor-inventory | claude→codex | switch | 5/5 | 3 | 61 |
+| refactor-inventory | claude→codex | control | 5/5 | 3 | 63 |
+| slugify-cli | claude→codex | baseline | 4/4 | 3 | 50 |
+| slugify-cli | claude→codex | switch | 4/4 | 3 | 59 |
+| slugify-cli | claude→codex | control | 4/4 | 3 | 90 |
+
+## Limits (read before citing)
+
+- **Small n:** 3 task(s), one run per cell. Real subscription quota bounds the sample size, so treat these numbers as a first signal, not a ranking.
+- **The wall is simulated** (a cooldown), so the switch happens at a fixed point. Real walls happen mid-turn, which this run doesn't measure.
+- **Model versions:** Claude ran as the CLI's `haiku` alias, and Codex as the account's default model at the time. Both change over time.
+- **The control can't isolate everything:** B in the control still sees the repo, which already contains A's work. The gap between switch and control is the value of the handoff on top of the code.
+- **Platform:** all runs used one machine (Windows). The agents' behavior isn't platform-dependent here, but runtime numbers are.

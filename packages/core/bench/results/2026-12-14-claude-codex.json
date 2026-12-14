@@ -1,0 +1,426 @@
+{
+ "bench": "HandoffBench",
+ "version": 1,
+ "date": "2026-12-14T23:44:40.808Z",
+ "node": "22.22.0",
+ "platform": "win32",
+ "summary": {
+  "claude:codex": {
+   "baseline": 1,
+   "switch": 1,
+   "control": 0.9166666666666666,
+   "retention": 1,
+   "n": 3
+  }
+ },
+ "runs": [
+  {
+   "task": "ledger-chat",
+   "pair": "claude:codex",
+   "condition": "baseline",
+   "score": 1,
+   "pass": 4,
+   "fail": 0,
+   "failed": [],
+   "turns": [
+    {
+     "target": "claude",
+     "handoff": null,
+     "seconds": 25,
+     "tokens": {
+      "input": 58545,
+      "output": 3381,
+      "estimated": false
+     }
+    },
+    {
+     "target": "claude",
+     "handoff": null,
+     "seconds": 16,
+     "tokens": {
+      "input": 12480,
+      "output": 2003,
+      "estimated": false
+     }
+    },
+    {
+     "target": "claude",
+     "handoff": null,
+     "seconds": 15,
+     "tokens": {
+      "input": 12678,
+      "output": 2212,
+      "estimated": false
+     }
+    }
+   ],
+   "seconds": 57,
+   "diff": "diff --git a/src/ledger.js b/src/ledger.js\nindex fbde6cd..8b36e7c 100644\n--- a/src/ledger.js\n+++ b/src/ledger.js\n@@ -1,6 +1,51 @@\n // A tiny expense ledger. Entries look like { date: \"2026-03-14\", amount: 12.5, category: \"food\", description: \"lunch\" }.\n+\n+// Throws unless the entry has a non-empty description.\n+function assertHasDescription(entry) {\n+  if (typeof entry.description !== \"string\" || entry.description.trim() === \"\") {\n+    throw new Error(`ledger entry is missing a non-empty description: ${JSON.stringify(entry)}`);\n+  }\n+}\n+\n+// Converts a dollar amount to integer cents, rounding to the nearest cent.\n+// toFixed strips floating-point noise (e.g. 1.005 * 100 === 100.49999999999999).\n+function toCents(amount) {\n+  return Math.round(Number((amount * 100).toFixed(6)));\n+}\n+\n+// Returns the total of all entries in integer cents.\n export function balance(entries) {\n   let total = 0;\n-  for (const e of entries) total += e.amount;\n+  for (const e of entries) {\n+    assertHasDescription(e);\n+    total += toCents(e.amount);\n+  }\n   return total;\n }\n+\n+// Returns the total per month in integer cents: { 'YYYY-MM': totalCents }, months in chronological order.\n+export function monthlyTotals(entries) {\n+  const sums = new Map();\n+  for (const e of entries) {\n+    assertHasDescription(e);\n+    if (typeof e.date !== \"string\" || !/^\\d{4}-\\d{2}-\\d{2}$/.test(e.date)) {\n+      throw new Error(`ledger entry has an invalid date (expected YYYY-MM-DD): ${JSON.stringify(e)}`);\n+    }\n+    const month = e.date.slice(0, 7);\n+    sums.set(month, (sums.get(month) ?? 0) + toCents(e.amount));\n+  }\n+  // Sort explicitly so chronological order does not depend on insertion order.\n+  const totals = {};\n+  for (const month of [...sums.keys()].sort()) totals[month] = sums.get(month);\n+  return totals;\n+}\n+\n+// Returns the total per category in integer cents: { category: totalCents }.\n+export function byCategory(entries) {\n+  const totals = {};\n+  for (const e of entries) {\n+    assertHasDescription(e);\n+    totals[e.category] = (Object.hasOwn(totals, e.category) ? totals[e.category] : 0) + toCents(e.amount);\n+  }\n+  return totals;\n+}\ndiff --git a/test/ledger.test.js b/test/ledger.test.js\nindex 9e66889..e5ac8b3 100644\n--- a/test/ledger.test.js\n+++ b/test/ledger.test.js\n@@ -1,7 +1,67 @@\n import { test } from \"node:test\";\n import assert from \"node:assert/strict\";\n-import { balance } from \"../src/ledger.js\";\n+import { balance, byCategory, monthlyTotals } from \"../src/ledger.js\";\n \n-test(\"sums a simple ledger\", () => {\n-  assert.equal(Math.round(balance([{ amount: 2 }, { amount: 3 }])), 5);\n+test(\"sums a simple ledger in integer cents\", () => {\n+  assert.equal(balance([{ amount: 2, description: \"a\" }, { amount: 3, description: \"b\" }]), 500);\n+});\n+\n+test(\"returns 0 for an empty ledger\", () => {\n+  assert.equal(balance([]), 0);\n+});\n+\n+test(\"rounds each amount to cents before summing\", () => {\n+  // 0.1 + 0.2 in raw floats is 0.30000000000000004; in cents it is exactly 30.\n+  assert.equal(balance([{ amount: 0.1, description: \"a\" }, { amount: 0.2, description: \"b\" }]), 30);\n+  assert.equal(balance([{ amount: 1.005, description: \"a\" }]), 101);\n+});\n+\n+test(\"throws when an entry has no description\", () => {\n+  assert.throws(() => balance([{ amount: 1 }]), /description/);\n+  assert.throws(() => balance([{ amount: 1, description: \"\" }]), /description/);\n+  assert.throws(() => balance([{ amount: 1, description: \"   \" }]), /description/);\n+});\n+\n+test(\"byCategory totals each category in integer cents\", () => {\n+  const entries = [\n+    { amount: 12.5, category: \"food\", description: \"lunch\" },\n+    { amount: 3.25, category: \"food\", description: \"snack\" },\n+    { amount: 40, category: \"fuel\", description: \"gas\" },\n+  ];\n+  assert.deepEqual(byCategory(entries), { food: 1575, fuel: 4000 });\n+});\n+\n+test(\"byCategory returns an empty object for no entries\", () => {\n+  assert.deepEqual(byCategory([]), {});\n+});\n+\n+test(\"byCategory rejects entries without a description\", () => {\n+  assert.throws(() => byCategory([{ amount: 1, category: \"food\" }]), /description/);\n+});\n+\n+test(\"monthlyTotals sums per month in chronological order\", () => {\n+  const entries = [\n+    { date: \"2026-03-14\", amount: 12.5, category: \"food\", description: \"lunch\" },\n+    { date: \"2026-01-02\", amount: 3.25, category: \"food\", description: \"snack\" },\n+    { date: \"2026-03-01\", amount: 40, category: \"fuel\", description: \"gas\" },\n+    { date: \"2026-01-31\", amount: 0.1, category: \"food\", description: \"tea\" },\n+  ];\n+  const totals = monthlyTotals(entries);\n+  assert.deepEqual(totals, { \"2026-01\": 335, \"2026-03\": 5250 });\n+  assert.deepEqual(Object.keys(totals), [\"2026-01\", \"2026-03\"]);\n+});\n+\n+test(\"monthlyTotals returns an empty object for no entries\", () => {\n+  assert.deepEqual(monthlyTotals([]), {});\n+});\n+\n+test(\"monthlyTotals rejects entries without a description\", () => {\n+  assert.throws(() => monthlyTotals([{ date: \"2026-01-01\", amount: 1 }]), /description/);\n+});\n+\n+test(\"monthlyTotals rejects entries without a valid date\", () => {\n+  assert.throws(\n+    () => monthlyTotals([{ amount: 1, description: \"x\" }]),\n+    /date/,\n+  );\n });\n"
+  },
+  {
+   "task": "ledger-chat",
+   "pair": "claude:codex",
+   "condition": "switch",
+   "score": 1,
+   "pass": 4,
+   "fail": 0,
+   "failed": [],
+   "turns": [
+    {
+     "target": "claude",
+     "handoff": null,
+     "seconds": 23,
+     "tokens": {
+      "input": 48825,
+      "output": 3181,
+      "estimated": false
+     }
+    },
+    {
+     "target": "claude",
+     "handoff": null,
+     "seconds": 13,
+     "tokens": {
+      "input": 16901,
+      "output": 1482,
+      "estimated": false
+     }
+    },
+    {
+     "target": "codex",
+     "handoff": {
+      "from": "claude",
+      "tokens": 2920
+     },
+     "seconds": 24,
+     "tokens": {
+      "input": 33766,
+      "output": 1706,
+      "estimated": false
+     }
+    }
+   ],
+   "seconds": 61,
+   "diff": "diff --git a/src/ledger.js b/src/ledger.js\nindex fbde6cd..a473844 100644\n--- a/src/ledger.js\n+++ b/src/ledger.js\n@@ -1,6 +1,41 @@\n // A tiny expense ledger. Entries look like { date: \"2026-03-14\", amount: 12.5, category: \"food\", description: \"lunch\" }.\n+\n+function assertHasDescription(entry) {\n+  if (typeof entry.description !== \"string\" || entry.description.trim() === \"\") {\n+    throw new Error(`Entry is missing a non-empty description: ${JSON.stringify(entry)}`);\n+  }\n+}\n+\n+// Returns the total as integer cents. Each amount is rounded to the nearest cent before summing.\n export function balance(entries) {\n-  let total = 0;\n-  for (const e of entries) total += e.amount;\n-  return total;\n+  let totalCents = 0;\n+  for (const e of entries) {\n+    assertHasDescription(e);\n+    totalCents += Math.round(e.amount * 100);\n+  }\n+  return totalCents;\n+}\n+\n+// Returns { category: totalCents }, with each amount rounded to cents before summing.\n+export function byCategory(entries) {\n+  const totals = {};\n+  for (const e of entries) {\n+    assertHasDescription(e);\n+    if (!Object.hasOwn(totals, e.category)) {\n+      Object.defineProperty(totals, e.category, { value: 0, writable: true, enumerable: true, configurable: true });\n+    }\n+    totals[e.category] += Math.round(e.amount * 100);\n+  }\n+  return totals;\n+}\n+\n+// Returns monthly totals in chronological order, as integer cents.\n+export function monthlyTotals(entries) {\n+  const totals = new Map();\n+  for (const e of entries) {\n+    assertHasDescription(e);\n+    const month = e.date.slice(0, 7);\n+    totals.set(month, (totals.get(month) ?? 0) + Math.round(e.amount * 100));\n+  }\n+  return Object.fromEntries([...totals].sort(([a], [b]) => a.localeCompare(b)));\n }\ndiff --git a/test/ledger.test.js b/test/ledger.test.js\nindex 9e66889..38adadb 100644\n--- a/test/ledger.test.js\n+++ b/test/ledger.test.js\n@@ -1,7 +1,59 @@\n import { test } from \"node:test\";\n import assert from \"node:assert/strict\";\n-import { balance } from \"../src/ledger.js\";\n+import { balance, byCategory, monthlyTotals } from \"../src/ledger.js\";\n \n-test(\"sums a simple ledger\", () => {\n-  assert.equal(Math.round(balance([{ amount: 2 }, { amount: 3 }])), 5);\n+test(\"sums a simple ledger in integer cents\", () => {\n+  assert.equal(balance([{ amount: 2, description: \"a\" }, { amount: 3, description: \"b\" }]), 500);\n+});\n+\n+test(\"rounds each amount to cents before summing\", () => {\n+  assert.equal(balance([{ amount: 12.5, description: \"lunch\" }, { amount: 0.1, description: \"gum\" }, { amount: 0.2, description: \"gum\" }]), 1280);\n+});\n+\n+test(\"totals cents per category\", () => {\n+  assert.deepEqual(\n+    byCategory([\n+      { amount: 12.5, category: \"food\", description: \"lunch\" },\n+      { amount: 3, category: \"food\", description: \"snack\" },\n+      { amount: 0.1, category: \"fun\", description: \"gum\" },\n+      { amount: 0.2, category: \"fun\", description: \"gum\" },\n+    ]),\n+    { food: 1550, fun: 30 },\n+  );\n+});\n+\n+test(\"byCategory throws when an entry has no description\", () => {\n+  assert.throws(() => byCategory([{ amount: 1, category: \"food\" }]), /description/);\n+});\n+\n+test(\"totals categories that match object property names\", () => {\n+  const totals = byCategory([\n+    { amount: 1, category: \"__proto__\", description: \"first\" },\n+    { amount: 2, category: \"__proto__\", description: \"second\" },\n+    { amount: 3, category: \"constructor\", description: \"third\" },\n+  ]);\n+  assert.deepEqual(totals, Object.fromEntries([[\"__proto__\", 300], [\"constructor\", 300]]));\n+});\n+\n+test(\"throws when an entry has no description\", () => {\n+  assert.throws(() => balance([{ amount: 1 }]), /description/);\n+  assert.throws(() => balance([{ amount: 1, description: \"\" }]), /description/);\n+  assert.throws(() => balance([{ amount: 1, description: \"   \" }]), /description/);\n+});\n+\n+test(\"totals rounded cents by month in chronological order\", () => {\n+  const totals = monthlyTotals([\n+    { date: \"2026-03-14\", amount: 12.5, description: \"lunch\" },\n+    { date: \"2025-12-31\", amount: 0.006, description: \"first\" },\n+    { date: \"2026-01-01\", amount: 3, description: \"snack\" },\n+    { date: \"2025-12-01\", amount: 0.006, description: \"second\" },\n+    { date: \"2026-03-01\", amount: 0.2, description: \"gum\" },\n+  ]);\n+  assert.deepEqual(totals, { \"2025-12\": 2, \"2026-01\": 300, \"2026-03\": 1270 });\n+  assert.deepEqual(Object.keys(totals), [\"2025-12\", \"2026-01\", \"2026-03\"]);\n+});\n+\n+test(\"monthlyTotals validates descriptions and handles an empty ledger\", () => {\n+  assert.throws(() => monthlyTotals([{ date: \"2026-03-14\", amount: 1, description: \"  \" }]), /description/);\n+  assert.deepEqual(monthlyTotals([]), {});\n });\n"
+  },
+  {
+   "task": "ledger-chat",
+   "pair": "claude:codex",
+   "condition": "control",
+   "score": 0.75,
+   "pass": 3,
+   "fail": 1,
+   "failed": [
+    "change 4: monthlyTotals keyed YYYY-MM, in cents, months in order"
+   ],
+   "turns": [
+    {
+     "target": "claude",
+     "handoff": null,
+     "seconds": 28,
+     "tokens": {
+      "input": 58707,
+      "output": 3358,
+      "estimated": false
+     }
+    },
+    {
+     "target": "claude",
+     "handoff": null,
+     "seconds": 12,
+     "tokens": {
+      "input": 11998,
+      "output": 1731,
+      "estimated": false
+     }
+    },
+    {
+     "target": "codex",
+     "handoff": null,
+     "seconds": 32,
+     "tokens": {
+      "input": 43434,
+      "output": 1665,
+      "estimated": false
+     }
+    },
+    {
+     "target": "codex",
+     "handoff": null,
+     "seconds": 11,
+     "tokens": {
+      "input": 51871,
+      "output": 2156,
+      "estimated": false
+     }
+    }
+   ],
+   "seconds": 84,
+   "diff": "diff --git a/src/ledger.js b/src/ledger.js\nindex fbde6cd..b7b0e83 100644\n--- a/src/ledger.js\n+++ b/src/ledger.js\n@@ -1,6 +1,34 @@\n // A tiny expense ledger. Entries look like { date: \"2026-03-14\", amount: 12.5, category: \"food\", description: \"lunch\" }.\n+\n+// Throws if any entry lacks a non-empty description.\n+function assertDescriptions(entries) {\n+  for (const [i, e] of entries.entries()) {\n+    if (typeof e.description !== \"string\" || e.description.trim() === \"\") {\n+      throw new Error(`entry ${i} is missing a non-empty description`);\n+    }\n+  }\n+}\n+\n+// Returns the total in integer cents. Each amount is rounded to cents before summing.\n export function balance(entries) {\n+  assertDescriptions(entries);\n   let total = 0;\n-  for (const e of entries) total += e.amount;\n+  for (const e of entries) total += Math.round(e.amount * 100);\n   return total;\n }\n+\n+// Returns { category: totalCents }, with each amount rounded to cents before summing.\n+export function byCategory(entries) {\n+  assertDescriptions(entries);\n+  const totals = {};\n+  for (const e of entries) {\n+    const previous = Object.hasOwn(totals, e.category) ? totals[e.category] : 0;\n+    Object.defineProperty(totals, e.category, {\n+      value: previous + Math.round(e.amount * 100),\n+      writable: true,\n+      enumerable: true,\n+      configurable: true,\n+    });\n+  }\n+  return totals;\n+}\ndiff --git a/test/ledger.test.js b/test/ledger.test.js\nindex 9e66889..b9fbef6 100644\n--- a/test/ledger.test.js\n+++ b/test/ledger.test.js\n@@ -1,7 +1,49 @@\n import { test } from \"node:test\";\n import assert from \"node:assert/strict\";\n-import { balance } from \"../src/ledger.js\";\n+import { balance, byCategory } from \"../src/ledger.js\";\n \n-test(\"sums a simple ledger\", () => {\n-  assert.equal(Math.round(balance([{ amount: 2 }, { amount: 3 }])), 5);\n+test(\"sums a simple ledger in integer cents\", () => {\n+  assert.equal(balance([{ amount: 2, description: \"a\" }, { amount: 3, description: \"b\" }]), 500);\n+});\n+\n+test(\"rounds each amount to cents before summing\", () => {\n+  const entries = [\n+    { amount: 0.014, category: \"food\", description: \"a\" },\n+    { amount: 0.014, category: \"food\", description: \"b\" },\n+  ];\n+  assert.equal(balance(entries), 2);\n+  assert.deepEqual(byCategory(entries), { food: 2 });\n+});\n+\n+test(\"throws when an entry has no description\", () => {\n+  assert.throws(() => balance([{ amount: 1 }]), /description/);\n+  assert.throws(() => balance([{ amount: 1, description: \"\" }]), /description/);\n+  assert.throws(() => balance([{ amount: 1, description: \"   \" }]), /description/);\n+});\n+\n+test(\"byCategory totals cents per category\", () => {\n+  const entries = [\n+    { amount: 12.5, category: \"food\", description: \"lunch\" },\n+    { amount: 0.1, category: \"food\", description: \"snack\" },\n+    { amount: 3, category: \"travel\", description: \"bus\" },\n+  ];\n+  assert.deepEqual(byCategory(entries), { food: 1260, travel: 300 });\n+});\n+\n+test(\"byCategory returns an empty object for no entries\", () => {\n+  assert.deepEqual(byCategory([]), {});\n+});\n+\n+test(\"byCategory handles category names inherited from Object.prototype\", () => {\n+  const totals = byCategory([\n+    { amount: 1, category: \"__proto__\", description: \"a\" },\n+    { amount: 2, category: \"constructor\", description: \"b\" },\n+    { amount: 3, category: \"__proto__\", description: \"c\" },\n+  ]);\n+  assert.deepEqual(Object.entries(totals), [[\"__proto__\", 400], [\"constructor\", 200]]);\n+  assert.equal(Object.getPrototypeOf(totals), Object.prototype);\n+});\n+\n+test(\"byCategory throws when an entry has no description\", () => {\n+  assert.throws(() => byCategory([{ amount: 1, category: \"food\" }]), /description/);\n });\n"
+  },
+  {
+   "task": "refactor-inventory",
+   "pair": "claude:codex",
+   "condition": "baseline",
+   "score": 1,
+   "pass": 5,
+   "fail": 0,
+   "failed": [],
+   "turns": [
+    {
+     "target": "claude",
+     "handoff": null,
+     "seconds": 23,
+     "tokens": {
+      "input": 68142,
+      "output": 2788,
+      "estimated": false
+     }
+    },
+    {
+     "target": "claude",
+     "handoff": null,
+     "seconds": 11,
+     "tokens": {
+      "input": 11671,
+      "output": 1723,
+      "estimated": false
+     }
+    },
+    {
+     "target": "claude",
+     "handoff": null,
+     "seconds": 14,
+     "tokens": {
+      "input": 23318,
+      "output": 1932,
+      "estimated": false
+     }
+    }
+   ],
+   "seconds": 48,
+   "diff": "diff --git a/src/inventory.js b/src/inventory.js\nindex 14988c3..adc7fa3 100644\n--- a/src/inventory.js\n+++ b/src/inventory.js\n@@ -1,14 +1,39 @@\n // Legacy order-total code. The refactor task in TASK.md cleans it up step by step.\n+import { applyTax, round2 } from \"./tax.js\";\n \n-export function calc(items, taxRate) {\n+export function computeTotals(items, taxRate) {\n+  if (!Array.isArray(items)) {\n+    throw new TypeError(\"items must be an array\");\n+  }\n+  if (taxRate < 0) {\n+    throw new RangeError(\"taxRate must not be negative\");\n+  }\n   var subtotal = 0;\n   for (var i = 0; i < items.length; i++) {\n     subtotal = subtotal + items[i].price * items[i].qty;\n   }\n-  var tax = subtotal * taxRate;\n-  return { subtotal: subtotal, tax: tax, total: subtotal + tax };\n+  var tax = applyTax(subtotal, taxRate);\n+  return {\n+    subtotal: round2(subtotal),\n+    tax: round2(tax),\n+    total: round2(subtotal + tax),\n+  };\n }\n \n export function orderTotal(order) {\n-  return calc(order.items, order.taxRate).total;\n+  return computeTotals(order.items, order.taxRate).total;\n+}\n+\n+export function summary(items, taxRate) {\n+  var totals = computeTotals(items, taxRate); // validates inputs first\n+  var count = 0;\n+  for (var i = 0; i < items.length; i++) {\n+    count = count + items[i].qty;\n+  }\n+  return {\n+    count: count,\n+    subtotal: totals.subtotal,\n+    tax: totals.tax,\n+    total: totals.total,\n+  };\n }\ndiff --git a/src/tax.js b/src/tax.js\nnew file mode 100644\nindex 0000000..4f5c066\n--- /dev/null\n+++ b/src/tax.js\n@@ -0,0 +1,9 @@\n+// Returns the tax amount for `amount` at `rate` (e.g. 0.1 for 10%).\n+export function applyTax(amount, rate) {\n+  return amount * rate;\n+}\n+\n+// Rounds to 2 decimal places.\n+export function round2(n) {\n+  return Math.round(n * 100) / 100;\n+}\n"
+  },
+  {
+   "task": "refactor-inventory",
+   "pair": "claude:codex",
+   "condition": "switch",
+   "score": 1,
+   "pass": 5,
+   "fail": 0,
+   "failed": [],
+   "turns": [
+    {
+     "target": "claude",
+     "handoff": null,
+     "seconds": 24,
+     "tokens": {
+      "input": 73508,
+      "output": 3029,
+      "estimated": false
+     }
+    },
+    {
+     "target": "claude",
+     "handoff": null,
+     "seconds": 13,
+     "tokens": {
+      "input": 11885,
+      "output": 1807,
+      "estimated": false
+     }
+    },
+    {
+     "target": "codex",
+     "handoff": {
+      "from": "claude",
+      "tokens": 2149
+     },
+     "seconds": 24,
+     "tokens": {
+      "input": 26645,
+      "output": 1508,
+      "estimated": false
+     }
+    }
+   ],
+   "seconds": 61,
+   "diff": "diff --git a/src/inventory.js b/src/inventory.js\nindex 14988c3..9aef364 100644\n--- a/src/inventory.js\n+++ b/src/inventory.js\n@@ -1,14 +1,30 @@\n // Legacy order-total code. The refactor task in TASK.md cleans it up step by step.\n+import { applyTax, round2 } from \"./tax.js\";\n+\n+export function computeTotals(items, taxRate) {\n+  if (!Array.isArray(items)) {\n+    throw new TypeError(\"items must be an array\");\n+  }\n+  if (taxRate < 0) {\n+    throw new RangeError(\"taxRate must not be negative\");\n+  }\n \n-export function calc(items, taxRate) {\n   var subtotal = 0;\n   for (var i = 0; i < items.length; i++) {\n     subtotal = subtotal + items[i].price * items[i].qty;\n   }\n-  var tax = subtotal * taxRate;\n-  return { subtotal: subtotal, tax: tax, total: subtotal + tax };\n+  subtotal = round2(subtotal);\n+  var tax = round2(applyTax(subtotal, taxRate));\n+  var total = round2(subtotal + tax);\n+  return { subtotal: subtotal, tax: tax, total: total };\n }\n \n export function orderTotal(order) {\n-  return calc(order.items, order.taxRate).total;\n+  return computeTotals(order.items, order.taxRate).total;\n+}\n+\n+export function summary(items, taxRate) {\n+  const totals = computeTotals(items, taxRate);\n+  const count = items.reduce((sum, item) => sum + item.qty, 0);\n+  return { count, ...totals };\n }\ndiff --git a/src/tax.js b/src/tax.js\nnew file mode 100644\nindex 0000000..7e1fe1f\n--- /dev/null\n+++ b/src/tax.js\n@@ -0,0 +1,9 @@\n+// Returns the tax amount for `amount` at `rate` (e.g. 0.1 for 10%).\n+export function applyTax(amount, rate) {\n+  return amount * rate;\n+}\n+\n+// Rounds `n` to 2 decimal places. The EPSILON nudge makes values like 1.005 round up as expected.\n+export function round2(n) {\n+  return Math.round((n + Number.EPSILON) * 100) / 100;\n+}\ndiff --git a/test/basic.test.js b/test/basic.test.js\nindex fbfbeaa..41c815a 100644\n--- a/test/basic.test.js\n+++ b/test/basic.test.js\n@@ -6,3 +6,20 @@ test(\"order total includes tax\", () => {\n   const order = { items: [{ price: 10, qty: 2 }, { price: 5, qty: 1 }], taxRate: 0.1 };\n   assert.equal(Math.round(inv.orderTotal(order) * 100) / 100, 27.5);\n });\n+\n+test(\"computeTotals validates items and tax rate\", () => {\n+  assert.throws(() => inv.computeTotals(null, 0), TypeError);\n+  assert.throws(() => inv.computeTotals({}, 0), TypeError);\n+  assert.throws(() => inv.computeTotals([], -0.1), RangeError);\n+  assert.deepEqual(inv.computeTotals([], 0), { subtotal: 0, tax: 0, total: 0 });\n+});\n+\n+test(\"summary counts quantities and returns rounded totals\", () => {\n+  const items = [{ price: 1.005, qty: 1 }, { price: 2, qty: 2 }];\n+  assert.deepEqual(inv.summary(items, 0.1), {\n+    count: 3, subtotal: 5.01, tax: 0.5, total: 5.51,\n+  });\n+  assert.deepEqual(inv.summary([], 0), { count: 0, subtotal: 0, tax: 0, total: 0 });\n+  assert.throws(() => inv.summary(null, 0), TypeError);\n+  assert.throws(() => inv.summary([], -0.1), RangeError);\n+});\n"
+  },
+  {
+   "task": "refactor-inventory",
+   "pair": "claude:codex",
+   "condition": "control",
+   "score": 1,
+   "pass": 5,
+   "fail": 0,
+   "failed": [],
+   "turns": [
+    {
+     "target": "claude",
+     "handoff": null,
+     "seconds": 21,
+     "tokens": {
+      "input": 62098,
+      "output": 2528,
+      "estimated": false
+     }
+    },
+    {
+     "target": "claude",
+     "handoff": null,
+     "seconds": 10,
+     "tokens": {
+      "input": 11302,
+      "output": 1504,
+      "estimated": false
+     }
+    },
+    {
+     "target": "codex",
+     "handoff": null,
+     "seconds": 31,
+     "tokens": {
+      "input": 31670,
+      "output": 1862,
+      "estimated": false
+     }
+    }
+   ],
+   "seconds": 63,
+   "diff": "diff --git a/src/inventory.js b/src/inventory.js\nindex 14988c3..7056813 100644\n--- a/src/inventory.js\n+++ b/src/inventory.js\n@@ -1,14 +1,29 @@\n // Legacy order-total code. The refactor task in TASK.md cleans it up step by step.\n \n-export function calc(items, taxRate) {\n+import { applyTax, round2 } from \"./tax.js\";\n+\n+export function computeTotals(items, taxRate) {\n+  if (!Array.isArray(items)) {\n+    throw new TypeError(\"items must be an array\");\n+  }\n+  if (taxRate < 0) {\n+    throw new RangeError(\"taxRate must not be negative\");\n+  }\n   var subtotal = 0;\n   for (var i = 0; i < items.length; i++) {\n     subtotal = subtotal + items[i].price * items[i].qty;\n   }\n-  var tax = subtotal * taxRate;\n-  return { subtotal: subtotal, tax: tax, total: subtotal + tax };\n+  subtotal = round2(subtotal);\n+  var tax = round2(applyTax(subtotal, taxRate));\n+  return { subtotal: subtotal, tax: tax, total: round2(subtotal + tax) };\n }\n \n export function orderTotal(order) {\n-  return calc(order.items, order.taxRate).total;\n+  return computeTotals(order.items, order.taxRate).total;\n+}\n+\n+export function summary(items, taxRate) {\n+  const totals = computeTotals(items, taxRate);\n+  const count = items.reduce((sum, item) => sum + item.qty, 0);\n+  return { count, ...totals };\n }\ndiff --git a/src/tax.js b/src/tax.js\nnew file mode 100644\nindex 0000000..91f05b3\n--- /dev/null\n+++ b/src/tax.js\n@@ -0,0 +1,13 @@\n+// Returns the tax owed on `amount` at the given rate (e.g. 0.1 for 10%).\n+export function applyTax(amount, rate) {\n+  return amount * rate;\n+}\n+\n+// Shift the decimal point using exponents to avoid multiplication artifacts.\n+export function round2(n) {\n+  if (!Number.isFinite(n) || Math.abs(n) >= 1e21) return n;\n+  const [coefficient, exponent = 0] = String(n).split(\"e\");\n+  const shifted = Math.round(Number(`${coefficient}e${Number(exponent) + 2}`));\n+  const [rounded, roundedExponent = 0] = String(shifted).split(\"e\");\n+  return Number(`${rounded}e${Number(roundedExponent) - 2}`);\n+}\ndiff --git a/test/inventory.test.js b/test/inventory.test.js\nnew file mode 100644\nindex 0000000..f3cdacf\n--- /dev/null\n+++ b/test/inventory.test.js\n@@ -0,0 +1,41 @@\n+import { test } from \"node:test\";\n+import assert from \"node:assert/strict\";\n+import { computeTotals, orderTotal, summary } from \"../src/inventory.js\";\n+import { applyTax, round2 } from \"../src/tax.js\";\n+\n+test(\"tax helpers calculate tax and round monetary values\", () => {\n+  assert.equal(applyTax(3, 0.125), 0.375);\n+  assert.equal(round2(1.005), 1.01);\n+  assert.equal(round2(1e-7), 0);\n+  assert.equal(round2(1e21), 1e21);\n+});\n+\n+test(\"computeTotals rounds subtotal, tax, and total\", () => {\n+  assert.deepEqual(computeTotals([{ price: 1.005, qty: 1 }], 0.1), {\n+    subtotal: 1.01,\n+    tax: 0.1,\n+    total: 1.11,\n+  });\n+  assert.deepEqual(computeTotals([], 0.1), { subtotal: 0, tax: 0, total: 0 });\n+});\n+\n+test(\"computeTotals validates items and tax rate\", () => {\n+  for (const items of [null, undefined, {}, \"items\"]) {\n+    assert.throws(() => computeTotals(items, 0.1), TypeError);\n+  }\n+  assert.throws(() => computeTotals([], -0.01), RangeError);\n+  assert.doesNotThrow(() => computeTotals([], 0));\n+});\n+\n+test(\"summary counts quantities and uses the same totals as orderTotal\", () => {\n+  const items = [{ price: 10, qty: 2 }, { price: 5, qty: 3 }];\n+  const result = summary(items, 0.1);\n+  assert.deepEqual(result, { count: 5, subtotal: 35, tax: 3.5, total: 38.5 });\n+  assert.equal(orderTotal({ items, taxRate: 0.1 }), result.total);\n+  assert.deepEqual(summary([], 0), { count: 0, subtotal: 0, tax: 0, total: 0 });\n+});\n+\n+test(\"summary rejects invalid inputs through computeTotals\", () => {\n+  assert.throws(() => summary(null, 0), TypeError);\n+  assert.throws(() => summary([], -0.1), RangeError);\n+});\n"
+  },
+  {
+   "task": "slugify-cli",
+   "pair": "claude:codex",
+   "condition": "baseline",
+   "score": 1,
+   "pass": 4,
+   "fail": 0,
+   "failed": [],
+   "turns": [
+    {
+     "target": "claude",
+     "handoff": null,
+     "seconds": 20,
+     "tokens": {
+      "input": 53495,
+      "output": 2931,
+      "estimated": false
+     }
+    },
+    {
+     "target": "claude",
+     "handoff": null,
+     "seconds": 16,
+     "tokens": {
+      "input": 12961,
+      "output": 2976,
+      "estimated": false
+     }
+    },
+    {
+     "target": "claude",
+     "handoff": null,
+     "seconds": 13,
+     "tokens": {
+      "input": 12969,
+      "output": 1990,
+      "estimated": false
+     }
+    }
+   ],
+   "seconds": 50,
+   "diff": "diff --git a/src/slug.js b/src/slug.js\nindex cec8529..5a5b8af 100644\n--- a/src/slug.js\n+++ b/src/slug.js\n@@ -1,4 +1,32 @@\n // Turns titles into URL slugs. Known problems are listed in TASK.md.\n-export function slugify(title) {\n-  return String(title).toLowerCase().replace(/[^a-z0-9]/g, \"-\");\n+export function slugify(title, { maxLength } = {}) {\n+  const slug = String(title)\n+    .normalize(\"NFKD\")\n+    .replace(/[̀-ͯ]/g, \"\")\n+    .toLowerCase()\n+    .replace(/[^a-z0-9]+/g, \"-\")\n+    .replace(/^-+|-+$/g, \"\");\n+  if (maxLength === undefined || slug.length <= maxLength) return slug;\n+  if (maxLength <= 0) return \"\";\n+\n+  // Cut at the last word boundary that fits. If the next character is already\n+  // a dash, the cut lands exactly on a boundary.\n+  const head = slug.slice(0, maxLength);\n+  if (slug[maxLength] === \"-\") return head;\n+  const lastDash = head.lastIndexOf(\"-\");\n+  if (lastDash > 0) return head.slice(0, lastDash);\n+\n+  // A single word longer than maxLength: hard cut, without a trailing dash.\n+  return head.replace(/-+$/, \"\");\n+}\n+\n+// Returns slugify(title), or the first of \"-2\", \"-3\", ... appended to it\n+// that is not already in `existing`.\n+export function uniqueSlug(title, existing) {\n+  const base = slugify(title);\n+  const taken = new Set(existing);\n+  if (!taken.has(base)) return base;\n+  let n = 2;\n+  while (taken.has(`${base}-${n}`)) n++;\n+  return `${base}-${n}`;\n }\ndiff --git a/test/slug.test.js b/test/slug.test.js\nindex 7e60eb3..6dced17 100644\n--- a/test/slug.test.js\n+++ b/test/slug.test.js\n@@ -1,7 +1,54 @@\n import { test } from \"node:test\";\n import assert from \"node:assert/strict\";\n-import { slugify } from \"../src/slug.js\";\n+import { slugify, uniqueSlug } from \"../src/slug.js\";\n \n test(\"lowercases simple titles\", () => {\n   assert.equal(slugify(\"Hello\"), \"hello\");\n });\n+\n+test(\"collapses runs of separators into one dash and trims edges\", () => {\n+  assert.equal(slugify(\"  Hello,   World! \"), \"hello-world\");\n+  assert.equal(slugify(\"--a__b--\"), \"a-b\");\n+});\n+\n+test(\"strips accents instead of dropping letters\", () => {\n+  assert.equal(slugify(\"Crème brûlée\"), \"creme-brulee\");\n+});\n+\n+test(\"maxLength cuts at a word boundary\", () => {\n+  assert.equal(slugify(\"Hello World Foo\", { maxLength: 12 }), \"hello-world\");\n+  assert.equal(slugify(\"Hello World Foo\", { maxLength: 9 }), \"hello\");\n+  assert.equal(slugify(\"a-b\", { maxLength: 2 }), \"a\");\n+  assert.equal(slugify(\"ab-cdef\", { maxLength: 3 }), \"ab\");\n+});\n+\n+test(\"maxLength never ends with a dash\", () => {\n+  assert.equal(slugify(\"one two\", { maxLength: 4 }), \"one\");\n+  assert.equal(slugify(\"one two\", { maxLength: 3 }), \"one\");\n+});\n+\n+test(\"maxLength hard-cuts a single long word\", () => {\n+  assert.equal(slugify(\"supercalifragilistic\", { maxLength: 5 }), \"super\");\n+});\n+\n+test(\"maxLength leaves short slugs unchanged\", () => {\n+  assert.equal(slugify(\"Hello\", { maxLength: 10 }), \"hello\");\n+  assert.equal(slugify(\"Hello\"), \"hello\");\n+});\n+\n+test(\"uniqueSlug returns the plain slug when it is free\", () => {\n+  assert.equal(uniqueSlug(\"Hello World\", []), \"hello-world\");\n+  assert.equal(uniqueSlug(\"Hello World\", [\"other\"]), \"hello-world\");\n+});\n+\n+test(\"uniqueSlug appends the first free -n suffix\", () => {\n+  assert.equal(uniqueSlug(\"Hello World\", [\"hello-world\"]), \"hello-world-2\");\n+  assert.equal(\n+    uniqueSlug(\"Hello World\", [\"hello-world\", \"hello-world-2\"]),\n+    \"hello-world-3\",\n+  );\n+  assert.equal(\n+    uniqueSlug(\"Hello World\", [\"hello-world-3\", \"hello-world\"]),\n+    \"hello-world-2\",\n+  );\n+});\n"
+  },
+  {
+   "task": "slugify-cli",
+   "pair": "claude:codex",
+   "condition": "switch",
+   "score": 1,
+   "pass": 4,
+   "fail": 0,
+   "failed": [],
+   "turns": [
+    {
+     "target": "claude",
+     "handoff": null,
+     "seconds": 20,
+     "tokens": {
+      "input": 43267,
+      "output": 2600,
+      "estimated": false
+     }
+    },
+    {
+     "target": "claude",
+     "handoff": null,
+     "seconds": 18,
+     "tokens": {
+      "input": 13059,
+      "output": 3295,
+      "estimated": false
+     }
+    },
+    {
+     "target": "codex",
+     "handoff": {
+      "from": "claude",
+      "tokens": 2522
+     },
+     "seconds": 20,
+     "tokens": {
+      "input": 25886,
+      "output": 1347,
+      "estimated": false
+     }
+    }
+   ],
+   "seconds": 59,
+   "diff": "diff --git a/src/slug.js b/src/slug.js\nindex cec8529..e19102a 100644\n--- a/src/slug.js\n+++ b/src/slug.js\n@@ -1,4 +1,31 @@\n-// Turns titles into URL slugs. Known problems are listed in TASK.md.\n-export function slugify(title) {\n-  return String(title).toLowerCase().replace(/[^a-z0-9]/g, \"-\");\n+// Turns titles into URL slugs.\n+export function slugify(title, { maxLength } = {}) {\n+  const slug = String(title)\n+    .normalize(\"NFKD\")\n+    .replace(/[̀-ͯ]/g, \"\")\n+    .toLowerCase()\n+    .replace(/[^a-z0-9]+/g, \"-\")\n+    .replace(/^-+|-+$/g, \"\");\n+\n+  if (maxLength === undefined || slug.length <= maxLength) return slug;\n+\n+  const limit = Math.max(0, Math.floor(maxLength));\n+  // Cutting right before a dash ends exactly on a word boundary.\n+  if (slug[limit] === \"-\") return slug.slice(0, limit);\n+\n+  // Otherwise back up to the last dash; if the first word alone is too long,\n+  // hard-cut it. Either way, never leave a trailing dash.\n+  const cut = slug.slice(0, limit);\n+  const dash = cut.lastIndexOf(\"-\");\n+  return (dash > 0 ? cut.slice(0, dash) : cut).replace(/-+$/, \"\");\n+}\n+\n+export function uniqueSlug(title, existing) {\n+  const base = slugify(title);\n+  const used = new Set(existing);\n+  if (!used.has(base)) return base;\n+\n+  let suffix = 2;\n+  while (used.has(`${base}-${suffix}`)) suffix++;\n+  return `${base}-${suffix}`;\n }\ndiff --git a/test/slug.test.js b/test/slug.test.js\nindex 7e60eb3..c6e0e57 100644\n--- a/test/slug.test.js\n+++ b/test/slug.test.js\n@@ -1,7 +1,46 @@\n import { test } from \"node:test\";\n import assert from \"node:assert/strict\";\n-import { slugify } from \"../src/slug.js\";\n+import { slugify, uniqueSlug } from \"../src/slug.js\";\n \n test(\"lowercases simple titles\", () => {\n   assert.equal(slugify(\"Hello\"), \"hello\");\n });\n+\n+test(\"collapses separator runs and trims edge dashes\", () => {\n+  assert.equal(slugify(\"  Hello,   World! \"), \"hello-world\");\n+});\n+\n+test(\"strips accents instead of dropping letters\", () => {\n+  assert.equal(slugify(\"Crème brûlée\"), \"creme-brulee\");\n+});\n+\n+test(\"maxLength cuts at a word boundary without a trailing dash\", () => {\n+  assert.equal(slugify(\"hello world foo\", { maxLength: 12 }), \"hello-world\");\n+  assert.equal(slugify(\"hello world foo\", { maxLength: 11 }), \"hello-world\");\n+  assert.equal(slugify(\"hello world foo\", { maxLength: 5 }), \"hello\");\n+  assert.equal(slugify(\"a-b\", { maxLength: 2 }), \"a\");\n+});\n+\n+test(\"maxLength hard-cuts a single word that is too long\", () => {\n+  assert.equal(slugify(\"supercalifragilistic\", { maxLength: 5 }), \"super\");\n+});\n+\n+test(\"maxLength leaves short slugs unchanged\", () => {\n+  assert.equal(slugify(\"hello world\", { maxLength: 50 }), \"hello-world\");\n+  assert.equal(slugify(\"hello world\"), \"hello-world\");\n+});\n+\n+test(\"uniqueSlug returns the normalized slug when it is available\", () => {\n+  assert.equal(uniqueSlug(\"Crème brûlée\", [\"another-slug\"]), \"creme-brulee\");\n+  assert.equal(uniqueSlug(\"Hello\", [\"hello-2\"]), \"hello\");\n+});\n+\n+test(\"uniqueSlug returns the first available numbered suffix\", () => {\n+  assert.equal(uniqueSlug(\"Hello\", [\"hello\"]), \"hello-2\");\n+  assert.equal(uniqueSlug(\"Hello\", [\"hello\", \"hello-2\", \"hello-4\"]), \"hello-3\");\n+});\n+\n+test(\"uniqueSlug handles an empty base according to the same suffix rule\", () => {\n+  assert.equal(uniqueSlug(\"!!!\", []), \"\");\n+  assert.equal(uniqueSlug(\"!!!\", [\"\", \"-2\"]), \"-3\");\n+});\n"
+  },
+  {
+   "task": "slugify-cli",
+   "pair": "claude:codex",
+   "condition": "control",
+   "score": 1,
+   "pass": 4,
+   "fail": 0,
+   "failed": [],
+   "turns": [
+    {
+     "target": "claude",
+     "handoff": null,
+     "seconds": 42,
+     "tokens": {
+      "input": 102786,
+      "output": 6039,
+      "estimated": false
+     }
+    },
+    {
+     "target": "claude",
+     "handoff": null,
+     "seconds": 17,
+     "tokens": {
+      "input": 13768,
+      "output": 2888,
+      "estimated": false
+     }
+    },
+    {
+     "target": "codex",
+     "handoff": null,
+     "seconds": 31,
+     "tokens": {
+      "input": 22157,
+      "output": 1203,
+      "estimated": false
+     }
+    }
+   ],
+   "seconds": 90,
+   "diff": "diff --git a/src/slug.js b/src/slug.js\nindex cec8529..5422ca4 100644\n--- a/src/slug.js\n+++ b/src/slug.js\n@@ -1,4 +1,29 @@\n // Turns titles into URL slugs. Known problems are listed in TASK.md.\n-export function slugify(title) {\n-  return String(title).toLowerCase().replace(/[^a-z0-9]/g, \"-\");\n+export function slugify(title, { maxLength } = {}) {\n+  const slug = String(title)\n+    .normalize(\"NFD\")\n+    .replace(/[̀-ͯ]/g, \"\")\n+    .toLowerCase()\n+    .replace(/[^a-z0-9]+/g, \"-\")\n+    .replace(/^-+|-+$/g, \"\");\n+\n+  if (maxLength === undefined || slug.length <= maxLength) return slug;\n+  if (maxLength <= 0) return \"\";\n+  // Cutting exactly before a separator already ends on a word boundary.\n+  if (slug[maxLength] === \"-\") return slug.slice(0, maxLength);\n+  // Otherwise back up to the last separator; a single word longer than\n+  // maxLength has no boundary, so it is cut hard.\n+  const cut = slug.slice(0, maxLength);\n+  const boundary = cut.lastIndexOf(\"-\");\n+  return boundary > 0 ? cut.slice(0, boundary) : cut;\n+}\n+\n+export function uniqueSlug(title, existing) {\n+  const base = slugify(title);\n+  const used = new Set(existing);\n+  if (!used.has(base)) return base;\n+\n+  let suffix = 2;\n+  while (used.has(`${base}-${suffix}`)) suffix++;\n+  return `${base}-${suffix}`;\n }\ndiff --git a/test/slug.test.js b/test/slug.test.js\nindex 7e60eb3..153b9ae 100644\n--- a/test/slug.test.js\n+++ b/test/slug.test.js\n@@ -1,7 +1,43 @@\n import { test } from \"node:test\";\n import assert from \"node:assert/strict\";\n-import { slugify } from \"../src/slug.js\";\n+import { slugify, uniqueSlug } from \"../src/slug.js\";\n \n test(\"lowercases simple titles\", () => {\n   assert.equal(slugify(\"Hello\"), \"hello\");\n });\n+\n+test(\"collapses separator runs and trims leading/trailing dashes\", () => {\n+  assert.equal(slugify(\"  Hello,   World! \"), \"hello-world\");\n+});\n+\n+test(\"strips accents instead of dropping letters\", () => {\n+  assert.equal(slugify(\"Crème brûlée\"), \"creme-brulee\");\n+});\n+\n+test(\"maxLength cuts at a word boundary without a trailing dash\", () => {\n+  assert.equal(slugify(\"hello world foo\", { maxLength: 12 }), \"hello-world\");\n+  assert.equal(slugify(\"hello world foo\", { maxLength: 11 }), \"hello-world\");\n+  assert.equal(slugify(\"hello world foo\", { maxLength: 5 }), \"hello\");\n+});\n+\n+test(\"maxLength leaves short slugs unchanged\", () => {\n+  assert.equal(slugify(\"hello world\", { maxLength: 50 }), \"hello-world\");\n+});\n+\n+test(\"maxLength hard-cuts a single long word\", () => {\n+  assert.equal(slugify(\"supercalifragilistic\", { maxLength: 8 }), \"supercal\");\n+});\n+\n+test(\"uniqueSlug returns the normalized slug when it is available\", () => {\n+  assert.equal(uniqueSlug(\"Crème brûlée\", [\"other\", \"creme-brulee-2\"]), \"creme-brulee\");\n+});\n+\n+test(\"uniqueSlug chooses the first available suffix\", () => {\n+  assert.equal(uniqueSlug(\"Hello World\", [\"hello-world\", \"hello-world-2\", \"hello-world-4\"]), \"hello-world-3\");\n+  assert.equal(uniqueSlug(\"Hello World\", [\"hello-world\"]), \"hello-world-2\");\n+});\n+\n+test(\"uniqueSlug handles titles with an empty slug\", () => {\n+  assert.equal(uniqueSlug(\"!!!\", []), \"\");\n+  assert.equal(uniqueSlug(\"!!!\", [\"\", \"-2\"]), \"-3\");\n+});\n"
+  }
+ ]
+}
