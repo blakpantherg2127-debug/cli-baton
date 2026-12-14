@@ -95,6 +95,9 @@ Packages in this repo:
 - [Writing an adapter](docs/ADAPTERS.md) (and the conformance kit)
 - [Context design: sessions, handoffs, the compiler, memory](docs/CONTEXT.md)
 - [Session format spec (cli-baton/session/1)](docs/spec/session-v1.md): an open, versioned NDJSON format with a JSON Schema and conformance examples, so other tools can read and continue sessions
+- [HandoffBench results](docs/bench/RESULTS.md): does a coding task still get finished when the agent changes mid-task? Method, results and limits
+- [Coding handoff demo](examples/coding-handoff): a real refactor started on Claude and finished on Codex
+- [Beta testers](docs/BETA.md) · [Troubleshooting](docs/TROUBLESHOOTING.md)
 - [Design](docs/DESIGN.md) · [Decisions](docs/DECISIONS.md)
 - [Examples](packages/core/examples)
 
