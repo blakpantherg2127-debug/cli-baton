@@ -74,7 +74,7 @@ codex exec -c 'mcp_servers.baton.command="npx"' -c 'mcp_servers.baton.args=["-y"
 | --- | --- |
 | MCP Inspector (official, 2.18.0) | ✅ `tools/list` and `tools/call` run in CI on every push |
 | Claude Code 2.1.319 | ✅ verified for real: connected, `baton_status`, and a nested `baton_run` to `@claude-haiku` answered "42" |
-| Codex 0.162.1 | ⏳ not verified yet; this table changes when it is |
+| Codex 0.162.1 | ✅ verified for real, loaded with per-run `-c mcp_servers.baton.*` overrides: Codex called `baton_status` and reported the ready targets |
 | Gemini CLI | ⏳ not installed on the development machine yet |
 
 ## Notes

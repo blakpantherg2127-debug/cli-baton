@@ -15,6 +15,8 @@ import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { spawnSync } from "node:child_process";
 import { createGateway } from "cli-baton";
+import { listCodexModels } from "../../packages/core/src/adapters/codex-app-server.js";
+import { codexBin } from "../../packages/core/src/adapters/codex.js";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const simulateWall = !process.argv.includes("--no-wall");
@@ -24,11 +26,13 @@ const sh = (cmd, args) => spawnSync(cmd, args, { cwd: repo, encoding: "utf8", wi
 sh("git", ["init", "-q"]); sh("git", ["add", "-A"]);
 sh("git", ["-c", "user.name=demo", "-c", "user.email=demo@example.invalid", "commit", "-qm", "fixture"]);
 
+// Use a model this Codex account can actually run (a config.toml default may not be one).
+const codexModel = process.env.DEMO_CODEX_MODEL ?? (await listCodexModels({ bin: codexBin(process.env), env: process.env }).catch(() => []))[0]?.id;
 const gw = await createGateway({
   config: {
     targets: {
       claude: { adapter: "claude", model: process.env.DEMO_CLAUDE_MODEL ?? "haiku", provider: "anthropic", extraArgs: ["--permission-mode", "acceptEdits"] },
-      codex: { adapter: "codex", provider: "openai", extraArgs: ["-c", 'sandbox_mode="workspace-write"'] }
+      codex: { adapter: "codex", model: codexModel, provider: "openai", extraArgs: ["-c", 'sandbox_mode="workspace-write"'] }
     },
     aliases: { work: ["claude", "codex"] }
   },

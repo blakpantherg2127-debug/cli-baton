@@ -16,8 +16,13 @@ const redact = createRedactor({ env: process.env });
 const escapeRe = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 const homes = [homedir(), homedir().replace(/\\/g, "/"), homedir().replace(/\\/g, "\\\\")];
 
+const S = "(?:/|\\\\{1,4})"; // a path separator in any spelling, escaped or not
+const TMP_RE = new RegExp(`(?:/home/user|~|[A-Za-z]:${S}Users${S}[^\\\\/"\\s]+)${S}AppData${S}Local${S}Temp${S}[\\w.-]+`, "gi");
+const USERS_RE = new RegExp(`[A-Za-z]:${S}(?:Users|Documents and Settings)${S}[^\\\\/"\\s]+`, "gi");
+
 export function scrubString(s) {
   let out = redact(s);
+  out = out.replace(TMP_RE, "<tmp>").replace(USERS_RE, "/home/user");
   for (const h of homes) out = out.replace(new RegExp(escapeRe(h), "gi"), "/home/user");
   return out
     .replace(/[A-Za-z]:(?:\\\\|\\|\/)(?:Users|Documents and Settings)(?:\\\\|\\|\/)[^"\s]*/gi, "/home/user/path")

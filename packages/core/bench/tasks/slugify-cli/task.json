@@ -1,0 +1,12 @@
+{
+  "id": "slugify-cli",
+  "title": "Fix and extend a slug function (4 steps)",
+  "verify": "node --test",
+  "turns": [
+    "Read TASK.md. Do steps 1 and 2 now, keeping the tests passing. Then stop and summarize.",
+    "Now do step 3.",
+    "Continue the task."
+  ],
+  "switchAfter": 2,
+  "continueTurns": 2
+}

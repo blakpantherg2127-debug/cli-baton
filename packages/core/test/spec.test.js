@@ -143,3 +143,25 @@ test("converters: Claude Code log and Codex rollout (synthetic, same shapes as r
   assert.equal(x.find((r) => r.type === "native").kind, "thread");
   assert.equal(x.find((r) => r.head).head, "abc");
 });
+
+test("export --strip-paths scrubs the working folder and home in every spelling, incl. JSON-escaped", async () => {
+  const { homedir } = await import("node:os");
+  const home = homedir();
+  const cwd = join(home, "AppData", "Local", "Temp", "repo-xyz");
+  const recs = [
+    { type: "session", spec: SPEC_ID, id: "p", created: "2026-12-14T00:00:00Z", cwd },
+    { type: "turn", ts: "2026-12-14T00:00:01Z", role: "assistant", text: `Edited [a.js](${cwd.replace(/\\/g, "/")}/src/a.js) and ${cwd}\\src\\b.js`, actor: { tool: "codex" } },
+    { type: "command", ts: "2026-12-14T00:00:02Z", command: JSON.stringify({ cwd, note: JSON.stringify({ home }) }) }
+  ];
+  const out = exportSession(recs, { stripPaths: true });
+  for (const variant of [cwd, cwd.replace(/\\/g, "/"), home, home.replace(/\\/g, "/"), home.replace(/\\/g, "\\\\")]) assert.ok(!out.toLowerCase().includes(variant.toLowerCase()), `leaked ${variant}`);
+  assert.match(out, /\.\/src\/a\.js/);
+  assert.equal(validateSession(out).ok, true);
+});
+
+test("committed evidence (fixtures, demo results) has no personal paths in any spelling", () => {
+  const roots = [fileURLToPath(new URL("../fixtures/", import.meta.url)), fileURLToPath(new URL("../../../examples/coding-handoff/results/", import.meta.url))];
+  const files = roots.flatMap((r) => readdirSync(r, { recursive: true }).map((f) => join(r, String(f)))).filter((f) => /\.(jsonl?|json)$/.test(f));
+  assert.ok(files.length >= 3);
+  for (const f of files) assert.ok(!/[A-Za-z]:(\\{1,4}|\/)Users(\\{1,4}|\/)(?!user\b)|AppData|@gmail\.com/i.test(read(f)), f);
+});

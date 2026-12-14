@@ -11,7 +11,7 @@ import { createFakeCli } from "../src/testing/index.js";
 import { parseClaudeStream } from "../src/adapters/claude.js";
 import { parseCodexEvents } from "../src/adapters/codex.js";
 import { parseAgyJson } from "../src/adapters/agy.js";
-import { readCodexQuota, runAppServerTurn, declineRequest, openAppServer } from "../src/adapters/codex-app-server.js";
+import { readCodexQuota, runAppServerTurn, declineRequest, openAppServer, listCodexModels } from "../src/adapters/codex-app-server.js";
 import { fromClaudeRateLimit, fromCodexRateLimits, blockingWindow, quotaLevel, predictWall } from "../src/quota.js";
 import { versionAtLeast, helpHas, probeCli, clearProbeCache } from "../src/probe.js";
 import { RpcClient } from "../src/rpc.js";
@@ -253,4 +253,10 @@ test("fixtures contain no personal paths, emails or real ids", () => {
     assert.ok(!/[A-Za-z]:\\\\Users|\/Users\/(?!user)|@gmail|AppData/.test(t), f);
   }
   assert.ok(existsSync(here("../fixtures/claude/2.1.319/stream-json-text.jsonl")));
+});
+
+test("codex model/list: the account default comes first (detection pins it instead of a stale config model)", async () => {
+  const models = await listCodexModels({ bin: FAKE_AS, env: process.env });
+  assert.deepEqual(models.map((m) => m.id), ["gpt-account-default", "gpt-old"]);
+  assert.equal(liveProcessCount(), 0);
 });
