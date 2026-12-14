@@ -7,12 +7,12 @@ then continue at "Next". One branch and one pull request per milestone.
 | --- | --- | --- |
 | M1 | Drivers + probes + doctor | **in review**: PR #1 |
 | M2 | Session format v1 | **in review**: PR #2 (stacked on #1) |
-| M3 | MCP server | **in review** (branch `m3-mcp-server`, stacked on #2) |
-| M4 | ACP + Gemini | not started |
-| M5 | Coding handoff | not started |
-| M6 | HandoffBench | not started |
-| M7 | Quota view + scheduler | partly in M1 (`cli-baton quota`, official snapshots) |
-| M8 | Beta kit | not started |
+| M3 | MCP server | **in review**: PR #3 (stacked on #2) |
+| M4 | ACP + Gemini | **in progress**: generic ACP driver done (branch `m4-acp`); Gemini CLI not installed |
+| M5 | Coding handoff | **in review**: PR #4; real demo passed |
+| M6 | HandoffBench | **in progress**: runner, 2 tasks, CI replay; first real run going |
+| M7 | Quota view + scheduler | **in review**: PR #5 |
+| M8 | Beta kit | **in review**: PR #6; needs testers |
 | M9 | 1.0 hardening | not started |
 
 ## M1: drivers, probes, doctor
@@ -106,6 +106,77 @@ agy: 1 refused call.
 
 **Real spend for M3:** 1 outer + 1 nested tiny Claude haiku call.
 
+## M5: coding handoff
+
+**Built:**
+- **Workspace recorder:** branch, head and changed files, plus a bounded diff that includes new
+  files. The repo identity is a hash, never a path.
+- **Test-output parsers:** node:test, jest/vitest, pytest, cargo and go.
+- **`verify`:** a user-specified command (cli-baton runs a command only if you name one).
+- **Handoffs carry workspace state:** the plan, failing tests and changed files, with the diff as
+  a separate, cuttable source.
+
+**Verified for real (2026-12-14), `examples/coding-handoff/run.mjs`:**
+- **Claude (haiku)** did steps 1–3. It respected its permission boundary: it wasn't allowed to run
+  shell commands and didn't try to get around that.
+- **The wall:** a labelled, simulated cooldown.
+- **Codex (the account default model)** received only "Continue the task." and completed steps
+  4–5 from a 5,126-token handoff.
+- **Result:** hidden tests 9/9. The sanitized transcript and result are in
+  `examples/coding-handoff/results/`.
+
+**Bugs found and fixed:**
+- Untracked files were missing from the diff (`git diff --no-index` exits 1).
+- `verify` inside a parent `node --test` (NODE_TEST_CONTEXT).
+- Codex's config default model wasn't in the account's catalog. Detection now pins the default
+  from app-server `model/list`.
+- Exports leaked JSON-escaped paths. `--strip-paths` now scrubs every spelling, with regression
+  tests over all committed evidence.
+
+## M4: ACP (in progress)
+
+**Built:**
+- **Generic `acp` adapter:** initialize, `session/load` for native resume or `session/new`,
+  `session/prompt`, plus plan updates and streaming. Permission requests are refused.
+- **agy `driver: "acp"`.**
+
+**Verified for real with agy 1.5.29:**
+- **Handshake:** initialize and `session/new` work.
+- **Prompts:** answered with "⚠ You do not have a valid license… (#3501)" as an *ordinary* message.
+  `agentErrorFromText` now classifies that as AUTH_REQUIRED so the gateway fails over.
+
+**Open:**
+- **Gemini CLI:** not installed.
+- **agy:** not eligible on this account.
+
+## M7: quota view and queue
+
+**Verified for real:**
+- **`quota --serve`:** rendered live data.
+- **Queue:** a Codex job waited for the official reset while a Claude job ran.
+- **Stale snapshots:** a window whose reset has passed now shows as "has reset since", not as
+  current usage (found for real).
+
+## M8: beta kit
+
+**Verified for real:** `cli-baton report` on the maintainer's machine had 0 personal hits.
+
+**Needs:** testers.
+
+## M6: HandoffBench (in progress)
+
+**Built:**
+- **Runner:** `bench/run.mjs` with baseline, switch and control conditions and hidden-test
+  scoring. Every run's final diff is recorded, and `--replay` re-scores it with no model calls
+  (that runs in CI).
+- **Tasks:** `refactor-inventory` and `slugify-cli`, both proven solvable by a reference solution
+  in tests.
+
+**First real run (claude→codex):** in progress.
+
 ## Next
-Open the M3 pull request (stacked on #2). Verify Codex as an MCP host when its window reopens.
-Then M5 (coding handoff) and M4 (ACP + Gemini, which needs Gemini installed and agy eligible).
+- Finish the first HandoffBench run and publish `docs/bench/RESULTS.md`.
+- Open the top PR (M4, plus the demo and bench evidence).
+- Run the codex→claude pair if quota allows.
+- Gemini CLI: install and sign in (needs the maintainer).
+- M9: coverage ≥ 90%, clean-container quickstart, docs pass.

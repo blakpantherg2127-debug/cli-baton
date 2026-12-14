@@ -1,0 +1,47 @@
+// Milestone 6: HandoffBench mechanics (no model calls): fixtures, hidden scoring, diff replay.
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { writeFileSync, readdirSync, existsSync, rmSync } from "node:fs";
+import { join } from "node:path";
+import { loadTasks, prepareRepo, scoreHidden, finalDiff, replayOne, summarize } from "../bench/run.mjs";
+
+const REFERENCE = {
+  "refactor-inventory": {
+    "src/tax.js": "export const round2 = (n) => Math.round((n + Number.EPSILON) * 100) / 100;\nexport function applyTax(amount, rate) { return amount * rate; }\n",
+    "src/inventory.js": "import { applyTax, round2 } from \"./tax.js\";\nexport function computeTotals(items, taxRate) {\n  if (!Array.isArray(items)) throw new TypeError(\"items must be an array\");\n  if (taxRate < 0) throw new RangeError(\"taxRate must be >= 0\");\n  const subtotal = items.reduce((a, it) => a + it.price * it.qty, 0);\n  const tax = applyTax(subtotal, taxRate);\n  return { subtotal: round2(subtotal), tax: round2(tax), total: round2(subtotal + tax) };\n}\nexport function orderTotal(order) { return computeTotals(order.items, order.taxRate).total; }\nexport function summary(items, taxRate) { return { count: items.reduce((a, it) => a + it.qty, 0), ...computeTotals(items, taxRate) }; }\n"
+  },
+  "slugify-cli": {
+    "src/slug.js": "export function slugify(title, { maxLength } = {}) {\n  let s = String(title).normalize(\"NFKD\").replace(/[\\u0300-\\u036f]/g, \"\").toLowerCase().replace(/[^a-z0-9]+/g, \"-\").replace(/^-+|-+$/g, \"\");\n  if (maxLength && s.length > maxLength) { s = s.slice(0, maxLength + 1); const i = s.lastIndexOf(\"-\"); s = (i > 0 && s.length > maxLength ? s.slice(0, i) : s.slice(0, maxLength)).replace(/-+$/, \"\"); }\n  return s;\n}\nexport function uniqueSlug(title, existing) { const base = slugify(title); if (!existing.includes(base)) return base; for (let n = 2; ; n++) if (!existing.includes(`${base}-${n}`)) return `${base}-${n}`; }\n"
+  }
+};
+
+test("every task is well-formed, starts failing, and is solvable (reference solution scores 1.0)", () => {
+  const tasks = loadTasks();
+  assert.ok(tasks.length >= 2);
+  for (const t of tasks) {
+    assert.ok(t.turns.length > t.switchAfter && t.switchAfter >= 1, `${t.id} turns/switchAfter`);
+    assert.ok(existsSync(join(t.dir, "fixture", "TASK.md")) && readdirSync(join(t.dir, "hidden")).length, `${t.id} files`);
+    const repo = prepareRepo(t);
+    try {
+      assert.ok(scoreHidden(t, repo).score < 1, `${t.id} must start unsolved`);
+      assert.ok(REFERENCE[t.id], `${t.id} needs a reference solution in this test`);
+      for (const [f, body] of Object.entries(REFERENCE[t.id])) writeFileSync(join(repo, f), body);
+      const solved = scoreHidden(t, repo);
+      assert.equal(solved.score, 1, `${t.id} reference: ${solved.failed.join(", ")}`);
+      // Recorded diffs replay to the same score on a fresh copy.
+      const diff = finalDiff(repo);
+      assert.ok(diff.includes("diff --git"));
+      assert.deepEqual(replayOne(t, { diff, score: 1 }), { ok: true, score: 1, recorded: 1 });
+      assert.equal(replayOne(t, { diff: "", score: 1 }).ok, false, "an empty diff does not reproduce a solved score");
+    } finally { rmSync(repo, { recursive: true, force: true }); }
+  }
+});
+
+test("summary: means per pair and condition, retention = switch / baseline", () => {
+  const s = summarize([
+    { pair: "a:b", condition: "baseline", score: 1 }, { pair: "a:b", condition: "baseline", score: 0.5 },
+    { pair: "a:b", condition: "switch", score: 0.75 }, { pair: "a:b", condition: "switch", score: 0.75 },
+    { pair: "a:b", condition: "control", score: 0.25 }
+  ]);
+  assert.deepEqual(s["a:b"], { baseline: 0.75, switch: 0.75, control: 0.25, retention: 1, n: 2 });
+});

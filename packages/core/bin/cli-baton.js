@@ -130,7 +130,11 @@ async function main() {
         const s = r.snapshot;
         const head = s ? (s.allowed === false ? "✗ refused" : s.allowed ? "✓ allowed" : "? unknown") : "· no signal yet";
         console.log(`${r.provider.padEnd(24)} ${head}${s ? `  (${s.source}, ${when(s.at)})` : ""}${r.error ? `  [refresh failed: ${r.error}]` : ""}`);
-        for (const w of s?.windows ?? []) console.log(`    ${String(w.name).padEnd(10)} ${String(w.usedPercent ?? "?").padStart(3)}% used${w.resetsAt ? `, resets ${when(w.resetsAt)}` : ""}${blockingWindow(s) === w && s.allowed === false ? "  ← blocking" : ""}`);
+        for (const w of s?.windows ?? []) {
+          // A window whose reset has passed says nothing about now: show it as stale, not current.
+          if (w.resetsAt && w.resetsAt <= Date.now()) { console.log(`    ${String(w.name).padEnd(10)}   ? (has reset since ${when(w.resetsAt)}; no fresh signal yet)`); continue; }
+          console.log(`    ${String(w.name).padEnd(10)} ${String(w.usedPercent ?? "?").padStart(3)}% used${w.resetsAt ? `, resets ${when(w.resetsAt)}` : ""}${blockingWindow(s) === w && s.allowed === false ? "  ← blocking" : ""}`);
+        }
         for (const c of r.cooldowns) console.log(`    cooldown ${c.target} until ${when(c.until)} [${c.code ?? c.cls}]`);
         if (!s && !r.cooldowns.length) console.log("    (Claude reports quota during calls; Codex is read live; others report only walls)");
       }
