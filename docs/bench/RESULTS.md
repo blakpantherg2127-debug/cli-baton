@@ -39,6 +39,16 @@ When a coding agent hits a usage wall halfway through a task, does a **different
 | ledger-chat | codex→claude | baseline | 4/4 | 3 | 66 |
 | ledger-chat | codex→claude | switch | 4/4 | 3 | 57 |
 
+## Fact retention
+
+Does a backend that never saw the conversation still get the *current* facts right, including ones corrected later (a superseded value counts as wrong)? The test uses 30 scripted sessions across 10 domains with 240 probe facts. The handoff is compiled under a tight token budget, and the score checks whether each current fact reaches the new backend's prompt, compared with the full transcript. This is deterministic and runs in CI (`npm run eval`, gated at 95%). `node eval/run.js --live @codex` asks a real backend instead.
+
+| handoff budget | full transcript | after the switch | retention |
+| --- | --- | --- | --- |
+| 25% of the transcript | 240/240 | 235/240 | **97.9%** |
+| 35% of the transcript | 240/240 | 236/240 | **98.3%** |
+| 50% of the transcript | 240/240 | 236/240 | **98.3%** |
+
 ## Limits (read before citing)
 
 - **Small n:** 3 task(s), one run per cell. Real subscription quota bounds the sample size, so treat these numbers as a first signal, not a ranking.

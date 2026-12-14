@@ -16,6 +16,23 @@ const tasks = [...new Set(runs.map((r) => r.task))];
 const turnsOf = (r) => r.turns.length;
 const by = (pair, cond) => runs.filter((r) => r.pair === pair && r.condition === cond);
 
+// Fact retention: the offline handoff eval (30 scripted sessions, 240 probe facts, superseded values).
+function factRetention() {
+  let r;
+  try { r = JSON.parse(readFileSync(join(dirname(fileURLToPath(import.meta.url)), "..", "eval", "results", "offline-latest.json"), "utf8")); } catch { return []; }
+  const rows = Object.entries(r.ratios).map(([ratio, v]) => `| ${Math.round(Number(ratio) * 100)}% of the transcript | ${v.baseline}/${v.probes} | ${v.switched}/${v.probes} | **${(v.retention * 100).toFixed(1)}%** |`);
+  return [
+    "## Fact retention",
+    "",
+    "Does a backend that never saw the conversation still get the *current* facts right, including ones corrected later (a superseded value counts as wrong)? The test uses 30 scripted sessions across 10 domains with 240 probe facts. The handoff is compiled under a tight token budget, and the score checks whether each current fact reaches the new backend's prompt, compared with the full transcript. This is deterministic and runs in CI (`npm run eval`, gated at 95%). `node eval/run.js --live @codex` asks a real backend instead.",
+    "",
+    "| handoff budget | full transcript | after the switch | retention |",
+    "| --- | --- | --- | --- |",
+    ...rows,
+    ""
+  ];
+}
+
 const lines = [
   "# HandoffBench results",
   "",
@@ -47,6 +64,7 @@ const lines = [
   "| --- | --- | --- | --- | --- | --- |",
   ...runs.map((r) => `| ${r.task} | ${r.pair.replace(":", "→")} | ${r.condition} | ${r.pass}/${r.pass + r.fail}${r.failed.length ? ` (failing: ${r.failed.slice(0, 3).join(", ")})` : ""} | ${turnsOf(r)} | ${r.seconds} |`),
   "",
+  ...factRetention(),
   "## Limits (read before citing)",
   "",
   `- **Small n:** ${tasks.length} task(s), one run per cell. Real subscription quota bounds the sample size, so treat these numbers as a first signal, not a ranking.`,

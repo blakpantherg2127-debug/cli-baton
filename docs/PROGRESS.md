@@ -10,10 +10,10 @@ then continue at "Next". One branch and one pull request per milestone.
 | M3 | MCP server | **in review**: PR #3 (stacked on #2) |
 | M4 | ACP + Gemini | **in progress**: generic ACP driver done (branch `m4-acp`); Gemini CLI not installed |
 | M5 | Coding handoff | **in review**: PR #4; real demo passed |
-| M6 | HandoffBench | **in progress**: runner, 2 tasks, CI replay; first real run going |
+| M6 | HandoffBench | **bar met on 2 pairs**: completion retention 100%, fact retention 97.9–98.3%; results published |
 | M7 | Quota view + scheduler | **in review**: PR #5 |
 | M8 | Beta kit | **in review**: PR #6; needs testers |
-| M9 | 1.0 hardening | not started |
+| M9 | 1.0 hardening | **started**: coverage 90.25% (gate 90%), clean-room quickstart in CI, troubleshooting doc |
 
 ## M1: drivers, probes, doctor
 
@@ -163,20 +163,41 @@ agy: 1 refused call.
 
 **Needs:** testers.
 
-## M6: HandoffBench (in progress)
+## M6: HandoffBench
 
 **Built:**
-- **Runner:** `bench/run.mjs` with baseline, switch and control conditions and hidden-test
-  scoring. Every run's final diff is recorded, and `--replay` re-scores it with no model calls
-  (that runs in CI).
-- **Tasks:** `refactor-inventory` and `slugify-cli`, both proven solvable by a reference solution
+- **Runner:** `bench/run.mjs` with three conditions: baseline, switch (simulated wall, then
+  agent B continues from the handoff with only "Continue the task."), and a no-context control.
+  It scores only the hidden tests and records every run's final diff. `--replay` re-scores
+  recorded diffs in CI with no model calls; `--rescore` applies a scorer change to recorded runs.
+- **Tasks:** `refactor-inventory`, `slugify-cli` and `ledger-chat`. In `ledger-chat` the
+  requirements exist only in the conversation. Each task is proven solvable by a reference solution
   in tests.
 
-**First real run (claude→codex):** in progress.
+**Real results (2026-12-14, published in `docs/bench/RESULTS.md`):**
+- **claude→codex, 3 tasks:** baseline 100%, switch 100%, control 92%. In the control, Codex
+  without the handoff couldn't know that `ledger-chat`'s change 4 existed. Retention is
+  **100%**.
+- **codex→claude, `ledger-chat`:** baseline 100%, switch 100%. Retention is **100%**.
+- **Handoff sizes:** 2.1–2.9k tokens.
+- **Fact retention (offline eval, 240 facts):** **97.9–98.3%** at 25–50% budgets. It was
+  94.6–95.8% before the fixes in D-50. CI is gated at 95%.
+
+**Found and fixed on the way:**
+- **Scoring:** the scorer counted tests the agents wrote themselves. It now counts hidden tests
+  only (D-47).
+- **Contaminated first run, discarded:** cli-baton's state folder sat inside the task repo, so the
+  diffs held session data and the control agent could have read the conversation from disk. State
+  now lives outside the repo, a guard refuses to record a run that leaked it, and the run was
+  repeated from scratch.
+
+**Spend:** 11 bench runs, roughly 22 Claude (haiku) turns and 12 Codex turns. Codex's 5-hour window
+went from 4% to 43%, and its weekly window from 17% to 23%.
 
 ## Next
-- Finish the first HandoffBench run and publish `docs/bench/RESULTS.md`.
-- Open the top PR (M4, plus the demo and bench evidence).
-- Run the codex→claude pair if quota allows.
-- Gemini CLI: install and sign in (needs the maintainer).
-- M9: coverage ≥ 90%, clean-container quickstart, docs pass.
+- **Open the top PR:** M4 plus the M6 bench, the M9 start, and the demo evidence.
+- **More bench data:** more tasks and pairs, and repeated runs, as quota allows. agy and Gemini
+  become pairs once they're usable.
+- **Gemini CLI:** install and sign in (needs the maintainer).
+- **M9:** confirm the clean-room quickstart passes in CI containers, then do a docs pass.
+- **Beta:** recruit 5+ testers (needs the maintainer).
