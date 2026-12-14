@@ -20,7 +20,7 @@ const opt = (n, d) => { const i = args.indexOf(n); return i >= 0 ? args[i + 1] :
 const live = args.includes("--live") ? opt("--live") : null;
 const ratios = (opt("--ratio") ?? (live ? "0.35" : "0.25,0.35,0.5")).split(",").map(Number);
 const limit = Number(opt("--tasks", 30));
-const target = 0.9;
+const target = 0.95;
 
 // Offline backend: records the exact prompt it was given (what a real backend would see).
 const prompts = [];

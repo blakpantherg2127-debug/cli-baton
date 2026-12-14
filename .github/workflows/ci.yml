@@ -30,7 +30,7 @@ jobs:
         run: npm test
       - name: Coverage (core >= 90% lines)
         run: npm run test:coverage
-      - name: Handoff eval (retention >= 90%)
+      - name: Handoff eval (fact retention >= 95%)
         run: npm run eval
       - name: HandoffBench replay (recorded real runs re-scored, no model calls)
         shell: bash

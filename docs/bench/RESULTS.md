@@ -1,6 +1,6 @@
 # HandoffBench results
 
-Generated from `2026-12-14-claude-codex.json` on 2026-12-14. Raw results, including every run's final diff, are in `packages/core/bench/results/`; `node bench/run.mjs --replay <file>` re-scores them with no model calls (CI does this on every push).
+Generated from `2026-12-14-claude-codex.json`, `2026-12-14-codex-claude.json` on 2026-12-14. Raw results, including every run's final diff, are in `packages/core/bench/results/`; `node bench/run.mjs --replay <file>` re-scores them with no model calls (CI does this on every push).
 
 ## The question
 
@@ -21,6 +21,7 @@ When a coding agent hits a usage wall halfway through a task, does a **different
 | pair (A→B) | tasks | baseline | switch | control | retention (switch ÷ baseline) |
 | --- | --- | --- | --- | --- | --- |
 | claude → codex | 3 | 100% | 100% | 92% | **100%** |
+| codex → claude | 1 | 100% | 100% | – | **100%** |
 
 ### Per task
 
@@ -35,6 +36,8 @@ When a coding agent hits a usage wall halfway through a task, does a **different
 | slugify-cli | claude→codex | baseline | 4/4 | 3 | 50 |
 | slugify-cli | claude→codex | switch | 4/4 | 3 | 59 |
 | slugify-cli | claude→codex | control | 4/4 | 3 | 90 |
+| ledger-chat | codex→claude | baseline | 4/4 | 3 | 66 |
+| ledger-chat | codex→claude | switch | 4/4 | 3 | 57 |
 
 ## Limits (read before citing)
 

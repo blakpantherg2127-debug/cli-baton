@@ -187,12 +187,19 @@ export function scoreAnswer(task, text) {
 export function scorePrompt(task, prompt) {
   const t = norm(prompt);
   return task.probes.map((p) => {
-    const at = t.lastIndexOf(norm(p.answer));
+    // Whole-word matches only: a superseded name like "Ana" must not match inside "canary".
+    const at = lastWord(t, norm(p.answer));
     const rest = mask(t, norm(p.answer));
-    const ok = at >= 0 && p.wrong.every((w) => rest.lastIndexOf(norm(w)) < at);
+    const ok = at >= 0 && p.wrong.every((w) => lastWord(rest, norm(w)) < at);
     return { key: p.key, ok };
   });
 }
 
+const escapeRe = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+const lastWord = (text, sub) => {
+  let at = -1;
+  for (const m of text.matchAll(new RegExp(`(?<![a-z0-9])${escapeRe(sub)}(?![a-z0-9])`, "g"))) at = m.index;
+  return at;
+};
 const mask = (text, sub) => (sub ? text.split(sub).join(" ".repeat(sub.length)) : text);
 const norm = (s) => String(s).toLowerCase().replace(/[\s,]+/g, " ").replace(/[’']/g, "'").trim();

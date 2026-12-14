@@ -85,3 +85,31 @@ test("session store: JSONL, torn last line tolerated, corrupt middle line report
   assert.deepEqual(mem.list(), [{ id: "m", turns: 1 }]);
   assert.equal(mem.exists("m"), true);
 });
+
+test("supersession needs the same topic: units, one generic shared word and clause-initial capitals don't count", () => {
+  const facts = (turns) => buildSkeleton(session(turns)).facts.concat(buildSkeleton(session(turns)).decisions).join(" | ");
+  // Units are magnitudes, not topics.
+  let f = facts([["user", "Help with the project."], ["assistant", "Sure."], ["user", "Statement files are up to 800 MB."], ["assistant", "Ok."], ["user", "Update: Use a 1 MB read buffer instead."]]);
+  assert.match(f, /800 MB/);
+  // One shared word that leaves the older subject out is a different topic.
+  f = facts([["user", "Help with the project."], ["assistant", "Sure."], ["user", "The savings target is $18,000 per month."], ["assistant", "Ok."], ["user", "Actually, change of plan: first savings must show up by the May invoice."]]);
+  assert.match(f, /\$18,000/);
+  f = facts([["user", "Help with the project."], ["assistant", "Sure."], ["user", "Errors follow JSON:API error objects."], ["assistant", "Ok."], ["user", "Update: The API base path is /public/v1 instead."]]);
+  assert.match(f, /JSON:API/);
+  // "We" after "Update:" starts a clause; it is not a name shared with other "we" sentences.
+  assert.ok(!anchors("Update: We settled on a learning rate of 1e-3 instead.").has("we"));
+});
+
+test("a correction that covers the older fact's whole subject still supersedes it", () => {
+  const sk = buildSkeleton(session([["user", "Help with the project."], ["assistant", "Sure."], ["user", "The offsite is in Porto."], ["assistant", "Ok."], ["user", "Update: The offsite moves to Lisbon instead."]]));
+  const all = [...sk.facts, ...sk.decisions].join(" | ");
+  assert.match(all, /Lisbon/);
+  assert.doesNotMatch(all, /Porto/);
+  const buf = buildSkeleton(session([["user", "Help with the project."], ["assistant", "Sure."], ["user", "Use a 256 KB read buffer."], ["assistant", "Ok."], ["user", "Update: Use a 1 MB read buffer instead."]]));
+  assert.doesNotMatch([...buf.facts, ...buf.decisions].join(" | "), /256 KB/);
+});
+
+test("'requires' states a constraint, so a plain requirement sentence is kept as a fact", () => {
+  const sk = buildSkeleton(session([["user", "Help with the project."], ["assistant", "Sure."], ["user", "The style guide requires second person and present tense."], ["assistant", "Ok."]]));
+  assert.match(sk.facts.join(" | "), /second person/);
+});

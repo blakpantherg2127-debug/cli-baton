@@ -126,3 +126,11 @@ and why. P-entries were provisional choices made while the design awaited approv
 - **D-49 `export --strip-paths` scrubs paths in every spelling**: native, forward-slash, and
   JSON-escaped once or twice, because agents echo paths inside tool output that is itself
   JSON. Committed evidence is checked by a test.
+- **D-50 Supersession requires the same topic.** A correction cancels an older fact only if they
+  share two anchors, or if the correction covers every subject word of the older fact ("The
+  offsite moves to Lisbon" covers "The offsite is in Porto"). Units (MB, ms) are never anchors, and
+  a capital right after "Update:" starts a clause rather than naming something. Before this, one
+  shared word ("api", "savings", "MB") wrongly cancelled unrelated facts. "requires" now counts as
+  a constraint. The eval scorer matches whole words only: a superseded name "Ana" had been found
+  inside "canary". Offline fact retention went from 94.6–95.8% to 97.9–98.3%, and the CI gate is
+  now 95%.

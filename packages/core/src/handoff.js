@@ -10,7 +10,7 @@ const MAX_ITEM = 320;
 const RE = {
   decision: /\b(?:decided|decision|we(?:'ll| will| should) (?:use|go with|keep|stick with|adopt|migrate)|let'?s (?:use|go with)|(?:chose|choose|chosen)\b|going with|settled on|switch(?:ed|ing)? to|instead of|prefer|agreed|use \S+ instead|the plan is)\b/i,
   strongDecision: /\b(?:decided|decision|chose|chosen|settled on|agreed|the plan is)\b/i,
-  constraint: /\b(?:must(?: not)?|never|always|don'?t|do not|cannot|can'?t|required|requirement|deadline|no more than|at most|at least \d|maximum|minimum)\b/i,
+  constraint: /\b(?:must(?: not)?|never|always|don'?t|do not|cannot|can'?t|require[sd]?|requirements?|deadline|no more than|at most|at least \d|maximum|minimum)\b/i,
   done: /\b(?:done|completed|finished|implemented|fixed|added|created|merged|migrated|wrote|written|updated|removed|deployed|passing|passes)\b/i,
   open: /\b(?:todo|to-do|open question|unclear|not sure|tbd|undecided|blocked on|still need to decide|need(?:s)? (?:a|to make a) decision)\b/i,
   next: /\b(?:next(?: step)?(?: is\b|:)|then we\b|after that\b|now (?:we|i) (?:will|should|need to)\b|plan:|the next thing\b)/i,
@@ -21,6 +21,8 @@ const RE = {
 };
 // Words that signal a correction say nothing about its topic, so they never anchor one.
 const CUE_WORDS = new Set("actually change changed changes plan correction update updated scratch instead rather switch switched switching moved replace replaced replaces longer anymore decision decided noted confirm confirmed".split(" "));
+// Units name a magnitude, not a topic: "800 MB" and "a 1 MB buffer" are about different things.
+const UNITS = new Set("kb mb gb tb pb kib mib gib ms sec secs min mins hr hrs px pt em rem usd eur gbp rpm rps qps".split(" "));
 const STOP = new Set("about after again against because before being below between could doing during each from further having here into itself just more most other ought ours over same should some such than that their them then there these they this those through under until very were what when where which while whom with would your yours also will shall must the and for are but not you all any can had her was one our out has him his how its may new now old see two way who did get let put say she too use".split(" "));
 
 export function splitSentences(text) {
@@ -36,17 +38,22 @@ export function splitSentences(text) {
 // Significant terms used to match a superseding sentence to what it replaces.
 export function anchors(sentence) {
   const out = new Set();
-  const words = sentence.replace(/[`"'(),:;!?]/g, " ").split(/\s+/).filter(Boolean);
+  /** Lowercase subject words ("offsite", "buffer"), as opposed to values (names, paths). */
+  const topic = new Set();
+  // Keep a trailing ":" on a word ("Update:") so the next word is known to start a clause.
+  const words = sentence.replace(/[`"'(),;!?]/g, " ").replace(/:(?=\S)/g, " ").split(/\s+/).filter(Boolean);
   words.forEach((w, i) => {
-    const bare = w.replace(/[.]+$/, "");
+    const bare = w.replace(/[.:]+$/, "");
     if (!bare) return;
     const low = bare.toLowerCase();
-    if (STOP.has(low) || CUE_WORDS.has(low)) return;
-    if (/[A-Z]/.test(bare[0]) && i > 0 && bare.length > 1) out.add(low);
+    if (STOP.has(low) || CUE_WORDS.has(low) || UNITS.has(low)) return;
+    // A capital after "Update:" or a full stop starts a clause; it is not a name.
+    const startsClause = i === 0 || /[:.!?]$/.test(words[i - 1]);
+    if (/[A-Z]/.test(bare[0]) && !startsClause && bare.length > 1) out.add(low);
     else if (/[_/.]/.test(bare) && bare.length > 3) out.add(low);
-    else if (/^[a-z]{5,}$/.test(low) && !RE.supersede.test(low) && !RE.decision.test(low)) out.add(low);
+    else if (/^[a-z]{5,}$/.test(low) && !RE.supersede.test(low) && !RE.decision.test(low)) { out.add(low); topic.add(low); }
   });
-  return out;
+  return Object.assign(out, { topic });
 }
 
 function clip(s) { return s.length > MAX_ITEM ? `${s.slice(0, MAX_ITEM - 1)}…` : s; }
@@ -143,7 +150,18 @@ export function isConcrete(s) {
   return false;
 }
 
-function overlap(a, b) { for (const x of a) if (b.has(x)) return true; return false; }
+// Does the newer sentence `a` talk about the same thing as the older `b`? Either they share two
+// anchors, or `a` covers every subject word of `b` ("The offsite moves to Lisbon" covers "The
+// offsite is in Porto"). One shared word that leaves the rest of `b`'s subject out ("savings" in
+// "first savings by May" vs "the savings target per month") is a different topic.
+function overlap(a, b) {
+  let n = 0;
+  for (const x of a) if (b.has(x)) n++;
+  if (n >= 2) return true;
+  const topic = b.topic ?? new Set();
+  if (n === 1 && topic.size) { for (const x of topic) if (!a.has(x)) return false; return true; }
+  return n === 1 && b.size === 1;
+}
 function answered(session, idx) { return session.turns.slice(idx + 1).some((t) => t.role === "assistant"); }
 
 /** Union of a skeleton and model-written sections. The model can add, never remove. */
