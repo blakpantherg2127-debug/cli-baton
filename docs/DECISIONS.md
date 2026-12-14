@@ -103,3 +103,26 @@ and why. P-entries were provisional choices made while the design awaited approv
 - **D-43 MCP tool errors are tool results (`isError: true`) with code and hint**, not protocol
   errors, so the calling agent can read them and choose another backend. Protocol errors are only
   for malformed requests.
+- **D-44 The Codex model comes from the account's own catalog** (app-server `model/list`, its
+  default entry), not from `config.toml`. Found for real: a config default can name a model the
+  signed-in account can't use, and every call then fails. The user's config is never edited; an
+  explicit `model` on a target still wins.
+- **D-45 ACP agents that report errors as ordinary messages are classified anyway.** agy answered
+  a refused prompt with a normal message chunk ("⚠ You do not have a valid license…"). A
+  short reply that matches a known error shape becomes AUTH_REQUIRED or QUOTA_LIMIT, so the
+  gateway fails over instead of returning the warning as the answer.
+- **D-46 Edit permissions are opted into by the demo and bench configs, never by cli-baton.**
+  The demo and HandoffBench pass `--permission-mode acceptEdits` (Claude) and a workspace-write
+  sandbox (Codex) as each target's `extraArgs`, inside a throwaway copy. cli-baton adds no
+  permission flags of its own.
+- **D-47 HandoffBench scores only the hidden tests.** Agents may add tests of their own; counting
+  them inflated scores in the first real run, so they are excluded. Every run records its final diff,
+  so a scoring change can be re-applied to recorded runs (`--rescore`) without new model calls.
+  CI replays recorded diffs to make sure published scores stay reproducible.
+- **D-48 HandoffBench has a no-context control.** Agent B continues from the repo alone with
+  "Continue the task.". When requirements live in the code (`refactor-inventory`), the control can
+  do as well as the handoff: that's an honest result, not a failure. The `ledger-chat` task puts the
+  requirements only in the conversation, which measures what the handoff itself carries.
+- **D-49 `export --strip-paths` scrubs paths in every spelling**: native, forward-slash, and
+  JSON-escaped once or twice, because agents echo paths inside tool output that is itself
+  JSON. Committed evidence is checked by a test.
