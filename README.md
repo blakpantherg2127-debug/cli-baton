@@ -77,6 +77,7 @@ earliest `retryAt`, and a `hint`. Every error has a class, a code and a hint.
 | `gw.sessions` | `get`, `list`, `note` (pinned facts), `handoff`, `delete` |
 | `gw.memory` | one `.clibaton/memory.md` → injected, or rendered to CLAUDE.md / AGENTS.md / GEMINI.md |
 | `npx cli-baton serve` | OpenAI-compatible server on 127.0.0.1 with a bearer token |
+| `npx cli-baton mcp` | MCP server, so Claude Code, Codex or Gemini CLI can delegate to another model or continue a session elsewhere |
 
 Packages in this repo:
 
@@ -90,6 +91,7 @@ Packages in this repo:
 ## Docs
 
 - [API reference](docs/API.md)
+- [Use it from Claude Code, Codex and Gemini CLI (MCP)](docs/MCP.md)
 - [Writing an adapter](docs/ADAPTERS.md) (and the conformance kit)
 - [Context design: sessions, handoffs, the compiler, memory](docs/CONTEXT.md)
 - [Session format spec (cli-baton/session/1)](docs/spec/session-v1.md): an open, versioned NDJSON format with a JSON Schema and conformance examples, so other tools can read and continue sessions

@@ -20,6 +20,7 @@ const HELP = `cli-baton <command>
   quota [--cached]       usage, resets and blocking windows per provider (Codex read live; no model calls)
   serve [--port 4100] [--allow-agent]
                          OpenAI-compatible server on 127.0.0.1 (bearer token required)
+  mcp [--allow-agent]    MCP server on stdio: baton_run, baton_handoff, baton_sessions, baton_status, baton_quota
   token                  print the server token (and where it is stored)
   memory status          state of CLAUDE.md / AGENTS.md / GEMINI.md vs .clibaton/memory.md
   memory render [--block] [--dry-run] [--tools claude,codex,gemini]
@@ -96,6 +97,12 @@ async function main() {
         if (!s && !r.cooldowns.length) console.log("    (Claude reports quota during calls; Codex is read live; others report only walls)");
       }
       await gw.close();
+      return 0;
+    }
+    case "mcp": {
+      // MCP server on stdio: stdout carries only protocol messages.
+      const { runMcpServer } = await import("../src/mcp.js");
+      await runMcpServer({ gatewayOptions: gwOpts(), allowAgent: flags.has("--allow-agent") });
       return 0;
     }
     case "token": {

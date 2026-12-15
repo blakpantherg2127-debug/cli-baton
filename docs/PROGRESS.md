@@ -6,8 +6,8 @@ then continue at "Next". One branch and one pull request per milestone.
 | # | Milestone | State |
 | --- | --- | --- |
 | M1 | Drivers + probes + doctor | **in review**: PR #1 |
-| M2 | Session format v1 | **in review** (branch `m2-session-format`, stacked on M1) |
-| M3 | MCP server | not started |
+| M2 | Session format v1 | **in review**: PR #2 (stacked on #1) |
+| M3 | MCP server | **in review** (branch `m3-mcp-server`, stacked on #2) |
 | M4 | ACP + Gemini | not started |
 | M5 | Coding handoff | not started |
 | M6 | HandoffBench | not started |
@@ -80,5 +80,32 @@ agy: 1 refused call.
 
 **Real spend for M2:** 3 tiny Claude haiku calls.
 
+## M3: MCP server
+
+**Built:**
+- **`cli-baton mcp`:** stdio JSON-RPC 2.0 with no new dependencies. Five tools: `baton_run`,
+  `baton_handoff`, `baton_sessions`, `baton_status`, `baton_quota`.
+- **Protocol:** version negotiation, cancellation, errors returned as tool results with a code and
+  a hint.
+- **Read-only by default:** agent mode only with `--allow-agent`.
+- **Setup docs:** [MCP.md](MCP.md) for Claude Code, Codex and Gemini CLI.
+- **CI:** an official MCP Inspector step.
+
+**Verified for real:**
+- **Official MCP Inspector 2.18.0:** `tools/list` returned five tools. `baton_status` and
+  `baton_quota` returned live states, including Codex's refused 5-hour window read live.
+- **Claude Code 2.1.319:** loaded through a per-run `--mcp-config` (no global config changed). It
+  connected and called `baton_status`, then a nested `baton_run` to `@claude-haiku` answered "42".
+  The final reply reported the Codex cooldown with its official reset time.
+
+**Not verified yet:**
+- **Codex as an MCP host:** its 5-hour window was refused until 10:18 UTC.
+- **Gemini CLI:** not installed.
+
+**Tests:** core 172 pass (6 new MCP tests, including a spawned real `cli-baton mcp` process).
+
+**Real spend for M3:** 1 outer + 1 nested tiny Claude haiku call.
+
 ## Next
-Open the M2 pull request (stacked on #1). Then M3 (MCP server).
+Open the M3 pull request (stacked on #2). Verify Codex as an MCP host when its window reopens.
+Then M5 (coding handoff) and M4 (ACP + Gemini, which needs Gemini installed and agy eligible).

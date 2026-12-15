@@ -1,0 +1,196 @@
+// MCP server over stdio (newline-delimited JSON-RPC 2.0), so Claude Code, Codex, Gemini CLI or any
+// MCP host can delegate to another model or continue a session elsewhere through cli-baton.
+// Zero dependencies (see D-42). Read-only by default: agent mode needs --allow-agent, and the
+// called CLI keeps its own permission settings.
+import { createGateway } from "./gateway.js";
+import { GatewayError } from "./errors.js";
+
+export const MCP_PROTOCOL_VERSIONS = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"];
+const SERVER_INFO = { name: "cli-baton", title: "cli-baton", version: "0.2.0" };
+
+const INSTRUCTIONS = "cli-baton runs prompts on the user's own AI CLIs and APIs (claude, codex, agy, gemini, …) with quota-aware failover and portable sessions. Use baton_status or baton_quota to see what is available, baton_run to ask another model, and baton_handoff to continue a session on a different backend. Sessions keep their context across backends.";
+
+export function toolDefinitions({ allowAgent = false } = {}) {
+  const runProps = {
+    model: { type: "string", description: "An alias (best, fast, cheap, code, long-context) or a pinned target \"@<target-id>\" from baton_status." },
+    prompt: { type: "string", description: "The prompt to send." },
+    sessionId: { type: "string", description: "Optional portable session id: context is kept across calls and across backends." },
+    schema: { type: "object", description: "Optional JSON Schema; the answer is validated and returned as structured data." },
+    timeoutMs: { type: "integer", minimum: 1000, description: "Optional timeout per backend attempt." }
+  };
+  if (allowAgent) {
+    runProps.mode = { type: "string", enum: ["completion", "agent"], description: "agent: the CLI works in cwd with its own tools and permissions." };
+    runProps.cwd = { type: "string", description: "Working directory for agent mode." };
+  }
+  return [
+    {
+      name: "baton_run",
+      title: "Run a prompt on another model",
+      description: "Run a prompt through cli-baton on the user's own CLIs/APIs, with failover across the alias's targets and quota-aware cooldowns. Returns the answer, the target that answered and every attempt.",
+      inputSchema: { type: "object", properties: runProps, required: ["model", "prompt"], additionalProperties: false },
+      annotations: { readOnlyHint: !allowAgent, openWorldHint: true }
+    },
+    {
+      name: "baton_handoff",
+      title: "Continue a session on another backend",
+      description: "Continue an existing cli-baton session on a different target. With a prompt, runs it there (the session is rehydrated with a structured handoff). Without a prompt, returns the handoff that target would receive.",
+      inputSchema: { type: "object", properties: { sessionId: { type: "string" }, to: { type: "string", description: "Target id or alias to continue on." }, prompt: { type: "string" }, timeoutMs: { type: "integer", minimum: 1000 } }, required: ["sessionId"], additionalProperties: false },
+      annotations: { readOnlyHint: !allowAgent, openWorldHint: true }
+    },
+    {
+      name: "baton_sessions",
+      title: "List, read, annotate or export sessions",
+      description: "action=list | get | note | export. note pins a fact that every future handoff carries verbatim. export returns a cli-baton/session/1 file.",
+      inputSchema: { type: "object", properties: { action: { type: "string", enum: ["list", "get", "note", "export"] }, sessionId: { type: "string" }, kind: { type: "string", enum: ["goal", "decision", "fact", "done", "open", "next", "file"] }, text: { type: "string" } }, required: ["action"], additionalProperties: false },
+      annotations: { readOnlyHint: false, idempotentHint: false }
+    },
+    {
+      name: "baton_status",
+      title: "Backends and aliases",
+      description: "Every target's state (ready, cooling until …, unavailable, over budget) and which aliases can answer now.",
+      inputSchema: { type: "object", properties: {}, additionalProperties: false },
+      annotations: { readOnlyHint: true }
+    },
+    {
+      name: "baton_quota",
+      title: "Quota per subscription",
+      description: "Usage, next reset and the blocking window per provider, from official signals (Codex is read live; Claude reports during calls).",
+      inputSchema: { type: "object", properties: { refresh: { type: "boolean", description: "Read live where an official account read exists (default true)." } }, additionalProperties: false },
+      annotations: { readOnlyHint: true }
+    }
+  ];
+}
+
+const iso = (ms) => (ms ? new Date(ms).toISOString() : null);
+
+function summarizeRun(r) {
+  return {
+    text: r.text,
+    data: r.data ?? null,
+    target: r.target,
+    model: r.model,
+    sessionId: r.sessionId ?? null,
+    handoff: r.handoff ?? null,
+    attempts: r.attempts.map((a) => ({ target: a.target, outcome: a.outcome, code: a.code ?? null, until: iso(a.until), reason: a.reason ?? null })),
+    latencyMs: r.latencyMs
+  };
+}
+
+function errorResult(e) {
+  const g = e instanceof GatewayError ? e : new GatewayError(String(e?.message ?? e), { code: "INTERNAL" });
+  const lines = [`${g.code ?? "ERROR"}: ${g.message}`];
+  if (g.hint) lines.push(`hint: ${g.hint}`);
+  if (g.retryAt) lines.push(`retry at: ${iso(g.retryAt)}`);
+  for (const a of g.attempts ?? []) lines.push(`- ${a.target}: ${a.outcome} ${a.code ?? a.state ?? ""} ${a.reason ? `(${String(a.reason).slice(0, 160)})` : ""}`.trim());
+  return { content: [{ type: "text", text: lines.join("\n") }], structuredContent: { error: { code: g.code, class: g.cls, message: g.message, hint: g.hint, retryAt: iso(g.retryAt) } }, isError: true };
+}
+
+const ok = (structured, text) => ({ content: [{ type: "text", text: text ?? JSON.stringify(structured, null, 1) }], structuredContent: structured });
+
+/** Handles one tools/call against a gateway. Exported for tests. */
+export async function callTool(gw, name, args = {}, { allowAgent = false, signal } = {}) {
+  try {
+    switch (name) {
+      case "baton_run": {
+        if (typeof args.model !== "string" || typeof args.prompt !== "string") throw new GatewayError("baton_run needs model and prompt", { code: "INVALID_REQUEST" });
+        if (args.mode === "agent" && !allowAgent) throw new GatewayError("agent mode over MCP is disabled; start the server with `cli-baton mcp --allow-agent`", { code: "INVALID_REQUEST" });
+        const r = await gw.run(args.model, args.prompt, { sessionId: args.sessionId, schema: args.schema, timeoutMs: args.timeoutMs, mode: args.mode, cwd: args.cwd, signal });
+        const s = summarizeRun(r);
+        return ok(s, `${r.text}\n\n— answered by ${r.target}${r.handoff ? ` (continued from ${r.handoff.from})` : ""}${r.attempts.length > 1 ? `; tried ${r.attempts.map((a) => `${a.target}:${a.outcome}`).join(", ")}` : ""}`);
+      }
+      case "baton_handoff": {
+        if (!args.sessionId) throw new GatewayError("baton_handoff needs sessionId", { code: "INVALID_REQUEST" });
+        if (!gw.sessions.get(args.sessionId)) throw new GatewayError(`no session ${args.sessionId}`, { code: "INVALID_REQUEST", hint: "Start one with baton_run and a sessionId, or list them with baton_sessions." });
+        if (!args.prompt) {
+          const h = await gw.sessions.handoff(args.sessionId);
+          return ok({ sessionId: args.sessionId, sections: h.sections, text: h.text }, h.text);
+        }
+        if (!args.to) throw new GatewayError("baton_handoff with a prompt needs `to` (a target id or alias)", { code: "INVALID_REQUEST" });
+        const model = gw.config.aliases[args.to] ? args.to : args.to.startsWith("@") ? args.to : `@${args.to}`;
+        const r = await gw.run(model, args.prompt, { sessionId: args.sessionId, timeoutMs: args.timeoutMs, signal });
+        return ok(summarizeRun(r), `${r.text}\n\n— continued on ${r.target}${r.handoff ? ` (handoff from ${r.handoff.from}, ${r.handoff.tokens} tokens of context)` : " (native resume)"}`);
+      }
+      case "baton_sessions": {
+        const a = args.action;
+        if (a === "list") return ok({ sessions: gw.sessions.list() });
+        if (!args.sessionId) throw new GatewayError(`baton_sessions ${a} needs sessionId`, { code: "INVALID_REQUEST" });
+        if (a === "get") { const s = gw.sessions.get(args.sessionId); if (!s) throw new GatewayError(`no session ${args.sessionId}`, { code: "INVALID_REQUEST" }); return ok({ id: s.id, lastTarget: s.lastTarget, turns: s.turns.length, notes: s.notes, natives: s.natives, recent: s.turns.slice(-6).map((t) => ({ role: t.role, text: t.text.slice(0, 2000), by: t.actor?.target ?? null })) }); }
+        if (a === "note") { gw.sessions.note(args.sessionId, { kind: args.kind, text: args.text }); return ok({ ok: true }, `pinned ${args.kind}: ${args.text}`); }
+        if (a === "export") { const text = gw.sessions.export(args.sessionId, { stripPaths: true }); return ok({ spec: "cli-baton/session/1", records: text.split("\n").filter(Boolean).length }, text); }
+        throw new GatewayError(`unknown action ${a}`, { code: "INVALID_REQUEST" });
+      }
+      case "baton_status": {
+        const s = gw.status();
+        return ok({ targets: s.targets.map((t) => ({ target: t.target, adapter: t.adapter, model: t.model, state: t.state, until: iso(t.until), code: t.code ?? null })), aliases: s.aliases.map((a) => ({ alias: a.alias, targets: a.targets, ready: a.ready, nextReadyAt: iso(a.nextReadyAt) })) });
+      }
+      case "baton_quota": {
+        const rows = await gw.quota({ refresh: args.refresh !== false });
+        return ok({ providers: rows.map((r) => ({ provider: r.provider, allowed: r.snapshot?.allowed ?? null, source: r.snapshot?.source ?? null, windows: (r.snapshot?.windows ?? []).map((w) => ({ name: w.name, usedPercent: w.usedPercent, resetsAt: iso(w.resetsAt) })), cooldowns: r.cooldowns.map((c) => ({ target: c.target, until: iso(c.until), code: c.code ?? null })), error: r.error })) });
+      }
+      default:
+        throw new GatewayError(`unknown tool ${name}`, { code: "INVALID_REQUEST" });
+    }
+  } catch (e) { return errorResult(e); }
+}
+
+/**
+ * Runs the MCP server on the given streams (stdin/stdout by default). Resolves when the input ends.
+ * Everything that is not protocol goes to stderr: stdout carries only JSON-RPC messages.
+ */
+export async function runMcpServer({ input = process.stdin, output = process.stdout, gatewayOptions = {}, allowAgent = false, log = (m) => process.stderr.write(`[cli-baton mcp] ${m}\n`) } = {}) {
+  const gw = await createGateway({ ...gatewayOptions, logger: { debug() {}, info() {}, warn: (m) => log(m), error: (m) => log(m) } });
+  const send = (m) => output.write(JSON.stringify({ jsonrpc: "2.0", ...m }) + "\n");
+  const inflight = new Map(); // request id -> AbortController
+  let initialized = false;
+
+  async function handle(msg) {
+    const { id, method, params } = msg;
+    const isRequest = id !== undefined && id !== null;
+    try {
+      if (method === "initialize") {
+        const requested = params?.protocolVersion;
+        const protocolVersion = MCP_PROTOCOL_VERSIONS.includes(requested) ? requested : MCP_PROTOCOL_VERSIONS[0];
+        initialized = true;
+        return send({ id, result: { protocolVersion, capabilities: { tools: { listChanged: false } }, serverInfo: SERVER_INFO, instructions: INSTRUCTIONS } });
+      }
+      if (method === "notifications/initialized" || method === "initialized") return;
+      if (method === "notifications/cancelled") { inflight.get(params?.requestId)?.abort(new GatewayError("cancelled by the MCP client", { code: "CANCELLED" })); return; }
+      if (method === "ping") return isRequest ? send({ id, result: {} }) : undefined;
+      if (!initialized && isRequest) return send({ id, error: { code: -32002, message: "server not initialized" } });
+      if (method === "tools/list") return send({ id, result: { tools: toolDefinitions({ allowAgent }) } });
+      if (method === "tools/call") {
+        const ac = new AbortController();
+        inflight.set(id, ac);
+        try {
+          const result = await callTool(gw, params?.name, params?.arguments ?? {}, { allowAgent, signal: ac.signal });
+          return send({ id, result });
+        } finally { inflight.delete(id); }
+      }
+      if (isRequest) send({ id, error: { code: -32601, message: `method not found: ${method}` } });
+    } catch (e) {
+      log(`error handling ${method}: ${gw.redact(String(e?.message ?? e))}`);
+      if (isRequest) send({ id, error: { code: -32603, message: gw.redact(String(e?.message ?? e)) } });
+    }
+  }
+
+  await new Promise((resolve) => {
+    let buf = "";
+    input.setEncoding?.("utf8");
+    input.on("data", (c) => {
+      buf += c;
+      let i;
+      while ((i = buf.indexOf("\n")) >= 0) {
+        const line = buf.slice(0, i).trim();
+        buf = buf.slice(i + 1);
+        if (!line) continue;
+        let msg;
+        try { msg = JSON.parse(line); } catch { send({ id: null, error: { code: -32700, message: "parse error" } }); continue; }
+        if (Array.isArray(msg)) for (const m of msg) handle(m); else handle(msg);
+      }
+    });
+    input.on("end", resolve);
+    input.on("close", resolve);
+  });
+  for (const ac of inflight.values()) ac.abort(new GatewayError("MCP client disconnected", { code: "CANCELLED" }));
+  await gw.close();
+}
