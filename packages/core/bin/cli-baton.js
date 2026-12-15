@@ -31,7 +31,7 @@ const HELP = `cli-baton <command>
                          OpenAI-compatible server on 127.0.0.1 (bearer token required)
   report [--session id] [--save] [--out file]
                          redacted diagnostic bundle for a bug report; printed first, never sent
-  mcp [--allow-agent]    MCP server on stdio: baton_run, baton_handoff, baton_sessions, baton_status, baton_quota
+  mcp [--allow-agent]    MCP server on stdio: baton_run, baton_handoff, baton_pickup, baton_sessions, baton_status, baton_quota
   token                  print the server token (and where it is stored)
   memory status          state of CLAUDE.md / AGENTS.md / GEMINI.md vs .clibaton/memory.md
   memory render [--block] [--dry-run] [--tools claude,codex,gemini]

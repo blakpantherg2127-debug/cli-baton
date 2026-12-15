@@ -33,8 +33,11 @@ async function streamTurn(gw, model, prompt, opts, out) {
  * @param {import("./gateway.js").Gateway} gw
  * @param {{cwd: string, from?: "claude"|"codex", file?: string, on?: string, prompt?: string, show?: boolean, fresh?: boolean, verify?: string, env?: object, out?: {write(s:string):void}, info?: (s:string)=>void}} o
  */
-export async function continueSession(gw, o) {
-  const out = o.out ?? process.stdout, info = o.info ?? ((s) => process.stderr.write(`${s}\n`));
+/**
+ * Imports the latest Claude Code / Codex session for a folder (or reuses the cli-baton session that
+ * already holds it). Returns { id, source, owner, session, message }.
+ */
+export function pickUp(gw, o) {
   const env = o.env ?? process.env;
   let source;
   if (o.file) {
@@ -54,13 +57,20 @@ export async function continueSession(gw, o) {
   const owner = o.fresh ? null : ownerSession(gw, source.id);
   const id = owner ?? `${source.tool}-${String(source.id).replace(/[^A-Za-z0-9_-]/g, "").slice(0, 8)}`;
   if (o.fresh && gw.sessionStore.exists(id)) gw.sessions.delete(id);
-  if (owner) info(`Continuing cli-baton session ${id} (the latest ${TOOL_NAMES[source.tool]} log came from cli-baton's last run).`);
-  else if (gw.sessionStore.exists(id)) info(`Continuing cli-baton session ${id} (already imported; add --fresh to re-read the ${TOOL_NAMES[source.tool]} log).`);
+  let message;
+  if (owner) message = `Continuing cli-baton session ${id} (the latest ${TOOL_NAMES[source.tool]} log came from cli-baton's last run).`;
+  else if (gw.sessionStore.exists(id)) message = `Continuing cli-baton session ${id} (already imported; add --fresh to re-read the ${TOOL_NAMES[source.tool]} log).`;
   else {
     const r = gw.sessions.import(readFileSync(source.file, "utf8"), { from: source.tool, id });
-    info(`Imported your ${TOOL_NAMES[source.tool]} session from ${new Date(source.mtime).toLocaleString()} (${r.records} records) as ${id}.`);
+    message = `Imported your ${TOOL_NAMES[source.tool]} session from ${new Date(source.mtime).toLocaleString()} (${r.records} records) as ${id}.`;
   }
-  const session = gw.sessionStore.load(id);
+  return { id, source, owner, session: gw.sessionStore.load(id), message };
+}
+
+export async function continueSession(gw, o) {
+  const out = o.out ?? process.stdout, info = o.info ?? ((s) => process.stderr.write(`${s}\n`));
+  const { id, source, owner, session, message } = pickUp(gw, o);
+  info(message);
   if (o.show) {
     const h = await gw.sessions.handoff(id);
     out.write(`${h.text}\n`);

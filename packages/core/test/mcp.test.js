@@ -46,7 +46,7 @@ test("initialize negotiates the protocol version; tools/list lists five tools", 
   const unknownVersion = await h.request("initialize", { protocolVersion: "1999-01-01" });
   assert.equal(unknownVersion.result.protocolVersion, MCP_PROTOCOL_VERSIONS[0]);
   const list = await h.request("tools/list", {});
-  assert.deepEqual(list.result.tools.map((t) => t.name), ["baton_run", "baton_handoff", "baton_sessions", "baton_status", "baton_quota"]);
+  assert.deepEqual(list.result.tools.map((t) => t.name), ["baton_run", "baton_handoff", "baton_pickup", "baton_sessions", "baton_status", "baton_quota"]);
   for (const t of list.result.tools) assert.equal(t.inputSchema.type, "object");
   assert.deepEqual((await h.request("ping", {})).result, {});
   assert.equal((await h.request("nope/method", {})).error.code, -32601);

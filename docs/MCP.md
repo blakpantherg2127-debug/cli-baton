@@ -20,6 +20,7 @@ server is **read-only by default**: the called CLIs run without tools in a neutr
 | --- | --- | --- |
 | `baton_run` | `model` (alias like `best`, or `@target`), `prompt`, optional `sessionId`, `schema`, `timeoutMs` | the answer, `data` (validated JSON when `schema` is given), the target that answered, every attempt |
 | `baton_handoff` | `sessionId`, optional `to` + `prompt` | with a prompt: continues the session on `to`; without: the handoff that target would get |
+| `baton_pickup` | optional `from` (`claude` or `codex`), `cwd`, `fresh` | the latest Claude Code or Codex session for the folder, imported, with its handoff, so the agent you're in can continue the work itself. Ask: "continue where Claude left off" |
 | `baton_sessions` | `action`: `list`, `get`, `note` (`kind` + `text`), `export` | sessions, a session summary, or a `cli-baton/session/1` file |
 | `baton_status` | (none) | every target's state (ready / cooling until … / unavailable) and the aliases |
 | `baton_quota` | optional `refresh` | usage, reset and blocking window per provider from official signals |
@@ -74,8 +75,8 @@ codex exec -c 'mcp_servers.baton.command="npx"' -c 'mcp_servers.baton.args=["-y"
 | --- | --- |
 | MCP Inspector (official, 2.18.0) | ✅ `tools/list` and `tools/call` run in CI on every push |
 | Claude Code 2.1.319 | ✅ verified for real: connected, `baton_status`, and a nested `baton_run` to `@claude-haiku` answered "42" |
-| Codex 0.162.1 | ✅ verified for real, loaded with per-run `-c mcp_servers.baton.*` overrides: Codex called `baton_status` and reported the ready targets |
-| Gemini CLI | ⏳ not installed on the development machine yet |
+| Codex 0.162.1 | ✅ verified for real, loaded with per-run `-c mcp_servers.baton.*` overrides. Codex called `baton_status` and reported the ready targets. In a repo where a real Claude Code session had done half a refactor, Codex called `baton_pickup` and correctly summarized the task and what Claude had finished |
+| Gemini CLI 0.73.0 | ⏳ installed; waiting for sign-in on the development machine |
 
 ## Notes
 

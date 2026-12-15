@@ -145,3 +145,21 @@ test("continue twice: the agent's own log from the last continue keeps the same 
     assert.equal(calls.filter(([t]) => t === "claude").length, 0);
   } finally { await gw.close(); }
 });
+
+test("MCP baton_pickup: imports the latest agent session for the folder and returns its handoff", async () => {
+  const f = fakeHome();
+  const { callTool } = await import("../src/mcp.js");
+  const gw = await gatewayFor(f, { codex: () => ({ text: "x", usage: { input: 1, output: 1 } }) });
+  try {
+    const r = await callTool(gw, "baton_pickup", { cwd: f.cwd });
+    assert.ok(!r.isError, JSON.stringify(r));
+    assert.equal(r.structuredContent.from, "claude");
+    assert.match(r.content[0].text, /computeTotals/);
+    assert.match(r.content[0].text, /Continue the work from here/);
+    const again = await callTool(gw, "baton_pickup", { cwd: f.cwd });
+    assert.equal(again.structuredContent.sessionId, r.structuredContent.sessionId, "idempotent: the same session");
+    const none = await callTool(gw, "baton_pickup", { cwd: join(f.cwd, "nowhere") });
+    assert.equal(none.isError, true);
+    assert.match(none.content[0].text, /INVALID_REQUEST/);
+  } finally { await gw.close(); }
+});

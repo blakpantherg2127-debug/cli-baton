@@ -8,7 +8,7 @@ import { GatewayError } from "./errors.js";
 export const MCP_PROTOCOL_VERSIONS = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"];
 const SERVER_INFO = { name: "cli-baton", title: "cli-baton", version: "0.2.0" };
 
-const INSTRUCTIONS = "cli-baton runs prompts on the user's own AI CLIs and APIs (claude, codex, agy, gemini, …) with quota-aware failover and portable sessions. Use baton_status or baton_quota to see what is available, baton_run to ask another model, and baton_handoff to continue a session on a different backend. Sessions keep their context across backends.";
+const INSTRUCTIONS = "cli-baton runs prompts on the user's own AI CLIs and APIs (claude, codex, agy, gemini, …) with quota-aware failover and portable sessions. Use baton_status or baton_quota to see what is available, baton_run to ask another model, baton_handoff to continue a session on a different backend, and baton_pickup to pick up where Claude Code or Codex left off in this folder. Sessions keep their context across backends.";
 
 export function toolDefinitions({ allowAgent = false } = {}) {
   const runProps = {
@@ -36,6 +36,13 @@ export function toolDefinitions({ allowAgent = false } = {}) {
       description: "Continue an existing cli-baton session on a different target. With a prompt, runs it there (the session is rehydrated with a structured handoff). Without a prompt, returns the handoff that target would receive.",
       inputSchema: { type: "object", properties: { sessionId: { type: "string" }, to: { type: "string", description: "Target id or alias to continue on." }, prompt: { type: "string" }, timeoutMs: { type: "integer", minimum: 1000 } }, required: ["sessionId"], additionalProperties: false },
       annotations: { readOnlyHint: !allowAgent, openWorldHint: true }
+    },
+    {
+      name: "baton_pickup",
+      title: "Pick up where another agent left off",
+      description: "Finds the latest Claude Code or Codex session for a folder (default: this server's working directory), imports it into cli-baton, and returns its handoff: the goal, decisions, corrections, files changed, workspace state and recent turns. Read it and continue the work yourself. Use when the user says something like \"continue where Claude left off\".",
+      inputSchema: { type: "object", properties: { from: { type: "string", enum: ["claude", "codex"], description: "Which agent's session to pick up; default: the most recent of either." }, cwd: { type: "string", description: "The project folder; default: the server's working directory." }, fresh: { type: "boolean", description: "Re-read the agent's log even if it was imported before." } }, additionalProperties: false },
+      annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false }
     },
     {
       name: "baton_sessions",
@@ -109,6 +116,13 @@ export async function callTool(gw, name, args = {}, { allowAgent = false, signal
         const model = gw.config.aliases[args.to] ? args.to : args.to.startsWith("@") ? args.to : `@${args.to}`;
         const r = await gw.run(model, args.prompt, { sessionId: args.sessionId, timeoutMs: args.timeoutMs, signal });
         return ok(summarizeRun(r), `${r.text}\n\n— continued on ${r.target}${r.handoff ? ` (handoff from ${r.handoff.from}, ${r.handoff.tokens} tokens of context)` : " (native resume)"}`);
+      }
+      case "baton_pickup": {
+        const { pickUp } = await import("./continue.js");
+        const p = pickUp(gw, { cwd: args.cwd ?? gw.cwd ?? process.cwd(), from: args.from, fresh: args.fresh === true, env: gw.env });
+        const h = await gw.sessions.handoff(p.id);
+        const text = `${p.message}\n\n${h.text}\n\nContinue the work from here. cli-baton session: ${p.id}.`;
+        return ok({ sessionId: p.id, from: p.source.tool, nativeId: p.source.id, turns: p.session.turns.length, sections: h.sections, text: h.text }, text);
       }
       case "baton_sessions": {
         const a = args.action;
