@@ -49,7 +49,7 @@ const HELP = `cli-baton <command>
   sessions validate <file>                            check a file against the session format
   cooldowns clear [<target>]
 
-Common: --config <file>   (default: ./clibaton.config.{json,yaml} or auto-detect)`;
+Common: --config <file>   (default: ./clibaton.config.{json,yaml} or auto-detect)   --version   --help`;
 
 async function main() {
   switch (cmd) {
@@ -141,6 +141,7 @@ Then run \`npx cli-baton detect\` again. \`npx cli-baton doctor\` explains anyth
         const f = p.features ?? {};
         console.log(`     native resume: ${f.nativeResume ? "yes" : "no"} · structured output: ${f.structuredOutput ? "native" : "prompt"} · streaming: ${f.streaming ? "yes" : "no"} · quota signal: ${f.quotaSignal ?? "none"} · ACP: ${f.acp ? "yes" : "no"}`);
       }
+      console.log(`\nState: cooldowns and quota in ${gw.state.dir ?? "memory"}; sessions in ./.clibaton/ of each project`);
       console.log("");
       for (const t of gw.status().targets) if (t.state !== "ready") console.log(`! ${t.target} is ${t.state}${t.until ? ` until ${when(t.until)}` : ""}: ${t.reason ?? ""}`.slice(0, 300));
       if (flags.has("--live")) {
@@ -297,9 +298,13 @@ Then run \`npx cli-baton detect\` again. \`npx cli-baton doctor\` explains anyth
       console.log(`cleared ${positional[1] ?? "all cooldowns"}`);
       return 0;
     }
+    case "version": case "--version": case "-v": {
+      console.log(JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")).version);
+      return 0;
+    }
     default:
       console.log(HELP);
-      return cmd === "help" || cmd === "--help" ? 0 : 2;
+      return cmd === "help" || cmd === "--help" || cmd === "-h" ? 0 : 2;
   }
 }
 

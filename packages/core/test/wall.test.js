@@ -83,3 +83,11 @@ test("desktop notification uses each platform's own tool and never throws", asyn
   assert.equal(await desktopNotify({ title: "t", message: "m", platform: "linux", spawnFn: failing }), false);
   assert.equal(await desktopNotify({ title: "t", message: "m", platform: "linux", spawnFn: () => { throw new Error("boom"); } }), false);
 });
+
+test("cli-baton --version prints the package version", async () => {
+  const { execFileSync } = await import("node:child_process");
+  const { fileURLToPath } = await import("node:url");
+  const bin = fileURLToPath(new URL("../bin/cli-baton.js", import.meta.url));
+  const pkg = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8"));
+  for (const f of ["--version", "-v", "version"]) assert.equal(execFileSync(process.execPath, [bin, f], { encoding: "utf8" }).trim(), pkg.version);
+});

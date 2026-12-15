@@ -7,7 +7,7 @@ body:
     attributes:
       label: What did you use it for?
       multiple: true
-      options: [Failover across CLIs, Portable sessions / handoff, Coding handoff (agent mode), MCP from Claude Code / Codex / Gemini, Quota view or queue, Batch jobs, Other]
+      options: [cli-baton continue (interactive), continue --print (headless), Wall notice hook, MCP from Claude Code / Codex / Gemini, Failover in my own code, Quota view or queue, Batch jobs, Other]
     validations:
       required: true
   - type: textarea
@@ -21,13 +21,18 @@ body:
   - type: dropdown
     id: handoff
     attributes:
-      label: When a session moved to another backend, did it keep the context?
-      options: [Yes, completely, Mostly, Partly, "No", Didn't try]
+      label: After the switch, did the next agent carry on without you re-explaining?
+      options: ["Yes, completely", Mostly, Partly, "No", "Didn't try"]
+  - type: textarea
+    id: missed
+    attributes:
+      label: What did the next agent miss, get wrong or redo?
+      description: Run `cli-baton continue --show` to see the handoff it was given.
   - type: input
     id: setup
     attributes:
       label: Your setup
-      placeholder: "macOS 15, claude + codex, Node 24"
+      placeholder: "macOS 15, Node 24, claude 2.x + codex 0.16x"
   - type: textarea
     id: more
     attributes:

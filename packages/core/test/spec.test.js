@@ -144,6 +144,64 @@ test("converters: Claude Code log and Codex rollout (synthetic, same shapes as r
   assert.equal(x.find((r) => r.head).head, "abc");
 });
 
+test("Claude Code import keeps only what the user said (shapes seen in real logs)", () => {
+  const at = (n) => `2026-12-11T10:00:${String(n).padStart(2, "0")}.000Z`;
+  const u = (n, content, extra = {}) => ({ type: "user", sessionId: "cc-2", timestamp: at(n), message: { role: "user", content }, ...extra });
+  const log = [
+    u(1, "<command-name>/goal</command-name>\n  <command-message>goal</command-message>\n  <command-args>Migrate the importer to streams</command-args>"),
+    u(2, "A session-scoped Stop hook is now active with condition: ...", { isMeta: true }),
+    u(3, "<command-name>/clear</command-name><command-message>clear</command-message><command-args></command-args>"),
+    u(4, "<local-command-caveat>The command below was run directly in Claude Code</local-command-caveat>", { isMeta: true }),
+    u(5, "<local-command-stdout>Cleared</local-command-stdout>"),
+    u(6, [{ type: "text", text: "[Image: source: C:\\Users\\someone\\images\\1.png]" }], { isMeta: true }),
+    u(7, "<task-notification>\n<task-id>b1</task-id>\n<status>completed</status></task-notification>"),
+    u(8, "[Request interrupted by user]"),
+    u(9, "<!-- reply 1 -->\n> the delimiter\n\nUse tabs, not commas. [Image #1]<system-reminder>internal</system-reminder>"),
+    u(10, "<pasted_content id=\"a1\">Error: bad row 4</pasted_content>"),
+    u(11, "This session is being continued from a previous conversation. Summary: rows are TSV.", { isCompactSummary: true }),
+    u(12, "<command-name>/review</command-name><command-message>review</command-message><command-args>src/import.js</command-args>")
+  ].map((l) => JSON.stringify(l)).join("\n");
+  const c = fromClaudeCode(log);
+  assert.equal(validateSession(c).ok, true, JSON.stringify(validateSession(c).errors));
+  assert.deepEqual(c.filter((r) => r.type === "turn").map((r) => [r.role, r.text]), [
+    ["user", "Migrate the importer to streams"],
+    ["user", "> the delimiter\n\nUse tabs, not commas."],
+    ["user", "Error: bad row 4"],
+    ["system", "This session is being continued from a previous conversation. Summary: rows are TSV."],
+    ["user", "/review src/import.js"]
+  ]);
+  assert.doesNotMatch(JSON.stringify(c), /someone|internal|Cleared|task-id/);
+});
+
+test("Codex import keeps the user's request, not injected context (shapes seen in real rollouts)", () => {
+  const at = (n) => `2026-12-11T09:00:${String(n).padStart(2, "0")}.000Z`;
+  const u = (n, text) => ({ type: "response_item", timestamp: at(n), payload: { type: "message", role: "user", content: [{ type: "input_text", text }] } });
+  const log = [
+    { type: "session_meta", timestamp: at(0), payload: { id: "019f-thread", cwd: "/work/p" } },
+    u(1, "# AGENTS.md instructions for /work/p\n\n<INSTRUCTIONS>\nBe brief.\n</INSTRUCTIONS>"),
+    u(2, "<environment_context>\n  <cwd>/work/p</cwd>\n</environment_context>"),
+    u(3, "Add a queue screen."),
+    u(4, "<turn_aborted>\nThe user interrupted the previous turn on purpose.\n</turn_aborted>"),
+    u(5, "\n# In app browser:\n- Current URL: http://127.0.0.1:5173/\n\n## My request for Codex:\nThe client id is in .env.local now\n"),
+    u(6, "\n# Selected text:\n\n## Selection 1\nnpm run precache -- --only-queue\n\n## My request for Codex:\nShould this be a button?\n"),
+    u(7, "\n# Files pasted by the user:\n\n## \"notes\": /home/someone/.codex/attachments/p.txt\n\n## My request:\nUse these notes.\n"),
+    u(8, "\n# Response annotations:\nEach item contains text selected from an earlier Codex response.\n<response-annotations>\n[{\"text\":\"429 during song 3/7\",\"comment\":\"why?\"}]\n</response-annotations>\n\n## My request for Codex:\nthen shift to codex\n"),
+    u(9, "<send_user_message_question_reply>\n[{\"questionItemId\":\"q1\",\"question\":\"Keep the add-on or restore Steam?\",\"answer\":\"Keep the add-on\"}]\n</send_user_message_question_reply>"),
+    u(10, "<external_codex_apps_open_page>{\"page_id\":null}</external_codex_apps_open_page>")
+  ].map((l) => JSON.stringify(l)).join("\n");
+  const x = fromCodexRollout(log);
+  assert.equal(validateSession(x).ok, true, JSON.stringify(validateSession(x).errors));
+  assert.deepEqual(x.filter((r) => r.type === "turn").map((r) => r.text), [
+    "Add a queue screen.",
+    "The client id is in .env.local now",
+    "Should this be a button?\n\n(Referring to \"npm run precache -- --only-queue\")",
+    "Use these notes.",
+    "then shift to codex\n\n(Referring to \"429 during song 3/7 (why?)\")",
+    "Answer to \"Keep the add-on or restore Steam?\": Keep the add-on"
+  ]);
+  assert.doesNotMatch(JSON.stringify(x), /someone|INSTRUCTIONS|127\.0\.0\.1|turn_aborted/);
+});
+
 test("export --strip-paths scrubs the working folder and home in every spelling, incl. JSON-escaped", async () => {
   const { homedir } = await import("node:os");
   const home = homedir();

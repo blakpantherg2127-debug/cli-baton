@@ -18,6 +18,10 @@ before 1.0, minor versions may change the API.
 - **Interactive `continue`** (the default in a terminal) opens the next agent's own UI (Codex, Claude Code or Gemini CLI) with `.clibaton/handoff.md` and `.clibaton/transcript.md` loaded. A later `continue` merges that session's turns back, so one history spans every tool. `--print` keeps the headless turn.
 - **`cli-baton hooks install`** (opt-in): a Claude Code `StopFailure` hook that, when Claude hits its usage limit, records the wall (cli-baton routes around Claude until the reset), shows a desktop notification pointing at `npx cli-baton continue`, and sends a terminal notification. `hooks uninstall` removes only cli-baton's entry.
 - **`allowEdits` / `--allow-edits`** (agent mode, opt-in): each vendor's official edit mode, limited to the working folder. ACP agents get approval only for edit-kind requests.
+- Claude Code imports keep only what you said. Hook and skill injections, background-task notices, local command output, system reminders and image paths are dropped. `/goal <text>` becomes the goal, and a compaction summary becomes a system turn, so it never counts as the goal or the latest request. (Found by running `continue --show` on a real 100-turn log.)
+- Codex imports keep what you typed. Codex app context (in-app browser state, attachment paths) and AGENTS.md text are dropped; selected text or annotations you referred to stay as a short quote, and answers to the agent's questions keep the question.
+- `continue --file` uses the tool's own session id from the log name (a Codex rollout was imported as `codex-rollout-`).
+- `cli-baton --version`; `doctor` prints where state is kept.
 - **`cli-baton run "<prompt>"`**: one prompt with failover, streamed (`--session`, `--agent`, `--json`).
 - **Coding handoff**: agent sessions record workspace state (git diff, changed files, plan/todos, commands, your `verify` result) and carry it across a switch.
 - **Quota view and queue**: `cli-baton quota --serve` (local page) and `cli-baton queue` (jobs that wait out walls until the official reset).
