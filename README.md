@@ -10,10 +10,12 @@ single model, account or tool.
 npx cli-baton continue
 ```
 
-That's the whole move. It finds your latest Claude Code (or Codex) session for this folder and
-hands it to another agent that's ready. The handoff carries what you asked for, the decisions,
-the corrections, the files changed, and failing tests, and the new agent keeps working in your
-repo. Run it again to keep going. `--show` previews the handoff without spending anything.
+That's the whole move. It finds your latest Claude Code (or Codex) session for this folder, writes
+a handoff, and opens the next ready agent (Codex, Claude Code or Gemini CLI) right in your
+terminal, already reading it. The handoff carries what you asked for, the decisions, the
+corrections, the files changed and the test state, and the full earlier conversation sits next to
+it. You keep working there as usual. When that agent walls too, run `continue` again: the history
+follows you from tool to tool. `--show` previews the handoff without spending anything.
 
 > **Your accounts, your terms.** cli-baton runs on your machine with your own CLI logins and API
 > keys. It is not a hosted service, it does not rotate accounts, it adds no permission flags, and it
@@ -37,14 +39,17 @@ Measured on real CLIs, not mocks ([full results, method and limits](docs/bench/R
 **1. From your terminal**, when an agent walls:
 
 ```bash
-npx cli-baton continue                     # latest Claude Code / Codex session here → another agent
-npx cli-baton continue --on codex --verify "npm test"
+npx cli-baton continue                     # open the next agent here, with the handoff loaded
+npx cli-baton continue --on gemini --prompt "finish step 4"
+npx cli-baton continue --print --allow-edits --verify "npm test"   # headless: one agent turn, edits allowed
 npx cli-baton run "summarize what changed in src/" --model fast
 npx cli-baton quota                        # usage, next reset and predicted wall per subscription
 ```
 
-The agent runs with its own permission settings. To let it edit files unattended, allow that in
-its config, or in a `clibaton.config.json` target's `extraArgs` (see [Troubleshooting](docs/TROUBLESHOOTING.md)).
+In the interactive agent, approvals work as they always do: the agent asks you. Headless
+(`--print`, `run --agent`) there's no one to ask, so the agent can only read unless you add
+`--allow-edits`. That turns on each vendor's official edit mode for this folder (Claude
+`acceptEdits`, Codex `workspace-write`, Gemini `auto_edit`), never a "skip all permissions" mode.
 
 **2. Inside Claude Code, Codex or Gemini CLI**, as an MCP server. Tell Codex "continue where
 Claude left off" and it picks up the Claude Code session for this folder (`baton_pickup`). Your

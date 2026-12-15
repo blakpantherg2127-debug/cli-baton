@@ -154,6 +154,14 @@ export interface RunOptions {
   /** "agent": the CLI runs in `cwd` with its own tools and permissions (the gateway adds none). */
   mode?: "completion" | "agent";
   cwd?: string;
+  /**
+   * Agent mode only, opt-in: let the agent edit files in `cwd` without asking, using each vendor's
+   * official edit mode (Claude `acceptEdits`, Codex `workspace-write` sandbox, Gemini `auto_edit`,
+   * ACP: edit-kind permission requests only). Running commands still follows the agent's own rules.
+   */
+  allowEdits?: boolean;
+  /** Agent mode: a test command (e.g. "npm test") cli-baton runs in `cwd` after each turn; its result is recorded in the session and carried by handoffs. */
+  verify?: string;
   signal?: AbortSignal;
   timeoutMs?: number;
   temperature?: number;

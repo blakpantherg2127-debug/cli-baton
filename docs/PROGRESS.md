@@ -5,15 +5,15 @@ then continue at "Next". One branch and one pull request per milestone.
 
 | # | Milestone | State |
 | --- | --- | --- |
-| M1 | Drivers + probes + doctor | **in review**: PR #1 |
-| M2 | Session format v1 | **in review**: PR #2 (stacked on #1) |
-| M3 | MCP server | **in review**: PR #3 (stacked on #2) |
-| M4 | ACP + Gemini | **in progress**: generic ACP driver done (branch `m4-acp`); Gemini CLI not installed |
-| M5 | Coding handoff | **in review**: PR #4; real demo passed |
-| M6 | HandoffBench | **bar met on 2 pairs**: completion retention 100%, fact retention 97.9–98.3%; results published |
-| M7 | Quota view + scheduler | **in review**: PR #5 |
-| M8 | Beta kit | **in review**: PR #6; needs testers |
-| M9 | 1.0 hardening | **started**: coverage 90.25% (gate 90%), clean-room quickstart in CI, troubleshooting doc |
+| M1 | Drivers + probes + doctor | **merged** (#1) |
+| M2 | Session format v1 | **merged** (#2) |
+| M3 | MCP server | **merged** (#3); verified in Claude Code, Codex and Gemini CLI |
+| M4 | ACP + Gemini | **merged** (#7); ACP verified on Gemini CLI 0.73 (API key); agy prompts blocked by its license check |
+| M5 | Coding handoff | **merged** (#4); real demo passed; `cli-baton continue` verified |
+| M6 | HandoffBench | **merged** (#7); 34 runs, retention 100% both directions, fact retention 97.9–98.3% |
+| M7 | Quota view + scheduler | **merged** (#5) |
+| M8 | Beta kit | **merged** (#6); needs 5+ testers |
+| M9 | 1.0 hardening | **largely done**: coverage 91.9%, clean-room quickstart in CI, troubleshooting; npm publish and 1.0 approval pending |
 
 ## M1: drivers, probes, doctor
 
@@ -256,10 +256,23 @@ went from 4% to 43%, and its weekly window from 17% to 23%. The research task ad
 - **codex→claude on all 4 tasks** (baseline and switch, 8 runs): all 100%, with real handoffs to
   Claude of 1.5–2.4k tokens. Both directions now cover every task. Total: 34 current-version runs.
 
+## Interactive continue, verified for real (2026-12-15)
+
+- **The run:** a fresh throwaway repo, where a real `claude -p` session did steps 1–2 of the
+  refactor. `cli-baton continue --prompt "Do the remaining steps in TASK.md."` then opened **Codex
+  0.162's own interactive UI** in that repo, with the account's model and the handoff as its first
+  message.
+- **Folder trust:** Codex asked to trust the folder, and the maintainer answered in Codex's UI. The
+  first attempt hit a Codex-side error ("remote app-server worker channel is closed") after the
+  prompt had sat open for about 40 minutes. cli-baton handled the exit cleanly, and a retry worked.
+- **Result:** Codex read the handoff, did steps 3–5 and added tests. **Hidden tests: 5/5.**
+- **The way back:** the next `continue` merged Codex's 3 turns into the same cli-baton session
+  (7 turns across Claude and Codex). That run exposed that the user's "next step" was being dropped
+  together with the launch message. It is now kept (tested).
+
 ## Next
-- **Open the top PR:** M4 plus the M6 bench, the M9 start, and the demo evidence.
-- **More bench data:** more tasks and pairs, and repeated runs, as quota allows. agy and Gemini
-  become pairs once they're usable.
-- **Gemini CLI:** install and sign in (needs the maintainer).
-- **M9:** confirm the clean-room quickstart passes in CI containers, then do a docs pass.
-- **Beta:** recruit 5+ testers (needs the maintainer).
+- **npm publish:** cli-baton has never been published. The maintainer chose "not yet" on 2026-12-15.
+- **Beta:** recruit 5+ testers (`docs/BETA.md`) and fix what they hit.
+- **agy:** prompts are refused by its license check on the maintainer's account. Retest when that changes.
+- **1.0:** release approval by the maintainer after the beta.
+- **Bench:** more tasks and repeated runs as quota allows. Add a Gemini pair once the key's daily quota allows.
