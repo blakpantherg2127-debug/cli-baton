@@ -44,8 +44,22 @@ async function main() {
     case "detect": {
       const gw = await createGateway({ ...gwOpts(), stateDir: false });
       for (const d of gw.detected) console.log(`${d.found ? "✓" : "·"} ${d.adapter.padEnd(18)} ${d.found ? d.targets.join(", ") : d.reason}`);
+      const aliases = gw.status().aliases;
+      if (!aliases.length) {
+        console.log(`
+No backend found yet. cli-baton uses the AI tools you already have; set up any one of these:
+
+  Claude Code   npm install -g @anthropic-ai/claude-code   then run \`claude\` once to sign in
+  Codex         npm install -g @openai/codex               then run \`codex login\`
+  Gemini CLI    npm install -g @google/gemini-cli          then run \`gemini\` once to sign in
+  An API key    GEMINI_API_KEY, DEEPSEEK_API_KEY, or OPENAI_API_KEY + OPENAI_MODEL
+  Local model   Ollama running on this machine
+
+Then run \`npx cli-baton detect\` again. \`npx cli-baton doctor\` explains anything that looks wrong.`);
+        return 0;
+      }
       console.log("\naliases:");
-      for (const a of gw.status().aliases) console.log(`  ${a.alias.padEnd(13)} ${a.targets.join(" → ")}`);
+      for (const a of aliases) console.log(`  ${a.alias.padEnd(13)} ${a.targets.join(" → ")}`);
       return 0;
     }
     case "status": {

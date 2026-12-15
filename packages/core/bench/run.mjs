@@ -55,7 +55,7 @@ export function scoreHidden(task, repo) {
   const env = { ...process.env };
   delete env.NODE_TEST_CONTEXT;
   // Only the hidden files run: tests the agents wrote themselves must not count toward completion.
-  const r = spawnSync(process.execPath, ["--test", ...copied.map((f) => join("test", basename(f)))], { cwd: repo, encoding: "utf8", env, windowsHide: true, timeout: 120000 });
+  const r = spawnSync(process.execPath, ["--test", "--test-reporter=tap", ...copied.map((f) => join("test", basename(f)))], { cwd: repo, encoding: "utf8", env, windowsHide: true, timeout: 120000 });
   for (const f of copied) rmSync(f, { force: true });
   const out = `${r.stdout}\n${r.stderr}`;
   const failedNames = [...out.matchAll(/^not ok \d+ - (.+)$/gm)].map((m) => m[1].trim());
