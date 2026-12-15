@@ -23,6 +23,8 @@ const HELP = `cli-baton <command>
                          run prompts when quota allows; waits out walls until the official reset
   serve [--port 4100] [--allow-agent]
                          OpenAI-compatible server on 127.0.0.1 (bearer token required)
+  report [--session id] [--save] [--out file]
+                         redacted diagnostic bundle for a bug report; printed first, never sent
   mcp [--allow-agent]    MCP server on stdio: baton_run, baton_handoff, baton_sessions, baton_status, baton_quota
   token                  print the server token (and where it is stored)
   memory status          state of CLAUDE.md / AGENTS.md / GEMINI.md vs .clibaton/memory.md
@@ -132,6 +134,22 @@ async function main() {
         for (const c of r.cooldowns) console.log(`    cooldown ${c.target} until ${when(c.until)} [${c.code ?? c.cls}]`);
         if (!s && !r.cooldowns.length) console.log("    (Claude reports quota during calls; Codex is read live; others report only walls)");
       }
+      await gw.close();
+      return 0;
+    }
+    case "report": {
+      // Opt-in, redacted, printed in full first, saved only with --save, never sent anywhere.
+      const gw = await createGateway(gwOpts());
+      const { buildReport, suspiciousLines } = await import("../src/report.js");
+      const text = JSON.stringify(await buildReport(gw, { sessionId: flag("--session") }), null, 2);
+      process.stdout.write(text + "\n");
+      const warn = suspiciousLines(text);
+      if (warn.length) console.error(`\n! These lines may still contain personal data; check them before sharing:\n${warn.join("\n")}`);
+      if (flags.has("--save")) {
+        const file = flag("--out") ?? `cli-baton-report-${new Date().toISOString().replace(/[:.]/g, "-")}.json`;
+        writeFileSync(file, text + "\n");
+        console.error(`\nsaved ${file}. Read it before attaching it to an issue; nothing was sent anywhere.`);
+      } else console.error("\nNothing was saved or sent. Add --save to write this to a file you can attach to an issue.");
       await gw.close();
       return 0;
     }
