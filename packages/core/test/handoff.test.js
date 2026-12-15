@@ -135,3 +135,18 @@ test("markdown in agent transcripts: headings are not facts, bold markers are dr
   assert.ok(ss.includes("Portable sessions.") && ss.includes("The gateway keeps one copy of every conversation."));
   assert.ok(ss.some((x) => x.includes("`taskkill` assumes Windows")));
 });
+
+test("the handoff carries the user's latest real request, not only the first message's goal", () => {
+  const sk = buildSkeleton(session([
+    ["user", "Read TASK.md. Do steps 1 and 2, then stop and summarize."], ["assistant", "Done with 1 and 2."],
+    ["user", "Do the remaining steps in TASK.md."], ["assistant", "Working on it."],
+    ["user", "Continue."]
+  ]));
+  assert.match(sk.goal, /steps 1 and 2/);
+  assert.equal(sk.latest, "Do the remaining steps in TASK.md.", "bare step orders are skipped");
+  assert.match(renderHandoff(sk, { from: "claude" }), /Latest request from the user: Do the remaining steps/);
+  const v = handoffVariants(sk, { from: "claude" });
+  assert.ok(v[0].includes("Latest request") && v[1].includes("Latest request"), "kept in the larger compact variants");
+  assert.ok(!v.at(-1).includes("Latest request"), "the tightest variant spends its room on facts");
+  assert.equal(buildSkeleton(session([["user", "Only one message."], ["assistant", "ok"]])).latest, null);
+});

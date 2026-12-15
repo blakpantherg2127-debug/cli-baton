@@ -194,3 +194,19 @@ and why. P-entries were provisional choices made while the design awaited approv
   the user approves things there as usual. A lineage file (`.clibaton/continue.json`) lets the next
   `continue` merge that interactive session's turns back into the same cli-baton session. `.clibaton/`
   writes its own `.gitignore`. `--print` keeps the headless turn.
+- **D-61 The wall notice is an opt-in Claude Code hook plus a desktop notification.** Claude Code's
+  `StopFailure` event (matcher `rate_limit`) is the official signal that a turn ended on the usage
+  limit. Its docs say its output can't reach Claude Code's UI (only `terminalSequence` is honored),
+  so `cli-baton wall` records the wall in cli-baton's shared state, shows an OS notification and
+  emits OSC 9. `hooks install` writes the project's `.claude/settings.local.json` by default (not
+  committed, and the command holds a local path), or `--user`. It is idempotent, and uninstall
+  keeps everything else. Verified for real: Claude Code runs project hooks in headless mode and
+  `cli-baton wall` records the event; the Windows toast displays. Not triggerable on demand: a
+  real usage-limit `StopFailure`, so that path is tested against the documented event shape.
+- **D-62 Handoffs carry the user's latest request.** The goal comes from the first message, so a
+  session that began with "do steps 1 and 2, then stop" told the next agent to stop. Codex did
+  stop in a real run. The handoff now has "Latest request from the user", the most recent user
+  message that isn't a bare step order like "Continue.". In compact variants it's the first
+  sentence (at most 160 characters), and the tightest variants leave it out to keep facts. Offline
+  fact retention is 97.5–98.3% (it was 97.9–98.3%): a small cost at the tightest budget for not
+  losing the user's current instruction.
