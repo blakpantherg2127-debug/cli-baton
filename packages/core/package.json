@@ -39,13 +39,16 @@
   ],
   "scripts": {
     "test": "node --test --test-concurrency=1 \"test/*.test.js\"",
-    "test:coverage": "node --test --test-concurrency=1 --experimental-test-coverage --test-coverage-lines=85 --test-coverage-functions=80 --test-coverage-exclude=\"test/**\" --test-coverage-exclude=\"eval/**\" --test-coverage-exclude=\"scripts/**\" \"test/*.test.js\"",
+    "test:coverage": "node --test --test-concurrency=1 --experimental-test-coverage --test-coverage-lines=90 --test-coverage-functions=80 --test-coverage-exclude=\"test/**\" --test-coverage-exclude=\"eval/**\" --test-coverage-exclude=\"scripts/**\" --test-coverage-exclude=\"bench/**\" \"test/*.test.js\"",
     "eval": "node eval/run.js",
     "eval:live": "node eval/run.js --live @codex --tasks 10 --ratio 0.35",
     "smoke": "node scripts/smoke.mjs",
     "typecheck": "tsc -p types/tsconfig.json",
     "docs": "node scripts/gen-docs.mjs",
-    "docs:check": "node scripts/gen-docs.mjs --check"
+    "docs:check": "node scripts/gen-docs.mjs --check",
+    "bench": "node bench/run.mjs",
+    "bench:replay": "node bench/run.mjs --replay",
+    "bench:report": "node bench/report.mjs"
   },
   "dependencies": {
     "ajv": "^8.20.0",

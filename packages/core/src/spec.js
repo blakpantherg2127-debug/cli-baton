@@ -2,6 +2,7 @@
 // Validation, upgrade of 0.1 records, export/import, and converters from tools' own session logs.
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
+import { homedir, tmpdir } from "node:os";
 import { compileSchema } from "./schema.js";
 import { GatewayError } from "./errors.js";
 
@@ -105,12 +106,42 @@ export function exportSession(records, { id, producer = PRODUCER, stripPaths = f
   const header = { type: "session", spec: SPEC_ID, id: headerIn.id ?? id, created: headerIn.created ?? patches[0]?.created ?? firstTs, producer: headerIn.producer ?? producer };
   for (const p of [headerIn, ...patches]) for (const [k, v] of Object.entries(p)) if (!["type", "spec", "legacyMeta", "id", "created", "producer"].includes(k) && v !== undefined) header[k] = v;
   if (!header.id) throw new GatewayError("export needs a session id", { code: "INVALID_REQUEST" });
+  const cwd = header.cwd;
   if (stripPaths) delete header.cwd;
-  const body = up.filter((r) => r.type !== "session").map((r) => {
+  let body = up.filter((r) => r.type !== "session").map((r) => {
     if (stripPaths && r.type === "workspace" && Array.isArray(r.changedFiles)) return { ...r, changedFiles: r.changedFiles.filter((f) => !/^([A-Za-z]:[\\/]|\/)/.test(f.path)) };
     return r;
   });
+  if (stripPaths) {
+    const scrub = pathScrubber([[cwd, "."], [tmpdir(), "<tmp>"], [homedir(), "~"]]);
+    body = body.map((r) => deepMapStrings(r, scrub));
+  }
   return [header, ...body].map((r) => JSON.stringify(r)).join("\n") + "\n";
+}
+
+/**
+ * Replaces absolute roots inside any string, in every spelling they appear in agent output:
+ * native, forward-slash, and JSON-escaped (\\ and \\\\) backslashes; case-insensitive on Windows.
+ */
+export function pathScrubber(pairs) {
+  const esc = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const rules = [];
+  for (const [root, to] of pairs) {
+    if (!root || root.length < 3) continue;
+    const norm = root.replace(/[\\/]+$/, "");
+    const parts = norm.split(/[\\/]+/).map(esc);
+    // A separator in any spelling: /, \, \\, \\\\ (escaped once or twice).
+    const sep = "(?:/|\\\\{1,4})";
+    rules.push([new RegExp(parts.join(sep), "gi"), to]);
+  }
+  return (s) => rules.reduce((acc, [re, to]) => acc.replace(re, to), s);
+}
+
+function deepMapStrings(v, fn) {
+  if (typeof v === "string") return fn(v);
+  if (Array.isArray(v)) return v.map((x) => deepMapStrings(x, fn));
+  if (v && typeof v === "object") return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, deepMapStrings(x, fn)]));
+  return v;
 }
 
 // ---------------------------------------------------------------- converters (explicit import only)

@@ -1,0 +1,6 @@
+{
+  "note": "Real output of `gemini -p \"Reply with OK.\" -o json` on Gemini CLI 0.73.0 before sign-in (Windows). stdout was empty; this JSON was on stderr; exit code 41. Home path redacted.",
+  "exitCode": 41,
+  "stdout": "",
+  "stderr": "{\n  \"session_id\": \"567bc6ad-302e-47a6-9703-60837fe8d72c\",\n  \"error\": {\n    \"type\": \"Error\",\n    \"message\": \"Please set an Auth method in your /home/user/.gemini/settings.json or specify one of the following environment variables before running: GEMINI_API_KEY, GOOGLE_GENAI_USE_VERTEXAI, GOOGLE_GENAI_USE_GCA\",\n    \"code\": 41\n  }\n}\n"
+}

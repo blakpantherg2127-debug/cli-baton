@@ -10,7 +10,7 @@ import { lastLines } from "../prompt.js";
 import { estimateTokens } from "../tokens.js";
 import { toStrictSchema, stripStrictNulls, isStrictSchema } from "../schema.js";
 import { probeCli, helpHas } from "../probe.js";
-import { readCodexQuota, runAppServerTurn } from "./codex-app-server.js";
+import { readCodexQuota, runAppServerTurn, listCodexModels } from "./codex-app-server.js";
 
 export function codexBin(env) {
   if (env.CODEX_JS) return env.CODEX_JS;
@@ -87,8 +87,11 @@ export default defineAdapter({
   async detect(ctx) {
     const bin = codexBin(ctx.env);
     if (!bin) return [];
-    // No model pinned: the CLI's configured default is used unless the user sets `model`.
-    return [{ id: "codex", model: null, tier: "best", adapter: "codex", provider: "openai-subscription", bin }];
+    // Pin the account's own default model (model/list). A model set in config.toml may not be
+    // available to this account; when the list can't be read, the CLI's default is used.
+    let model = null;
+    try { model = (await listCodexModels({ bin, env: ctx.env }))[0]?.id ?? null; } catch { /* older CLI or signed out */ }
+    return [{ id: "codex", model, tier: "best", adapter: "codex", provider: "openai-subscription", bin }];
   },
   async probe(ctx, target = {}) {
     const bin = target.bin ?? codexBin(ctx.env);

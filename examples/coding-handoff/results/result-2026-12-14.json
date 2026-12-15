@@ -1,0 +1,32 @@
+{
+ "date": "2026-12-14T23:24:38.367Z",
+ "simulatedWall": true,
+ "turns": [
+  {
+   "target": "claude",
+   "handoff": null,
+   "seconds": 22
+  },
+  {
+   "target": "claude",
+   "handoff": null,
+   "seconds": 13
+  },
+  {
+   "target": "codex",
+   "handoff": {
+    "from": "claude",
+    "to": "codex",
+    "tokens": 5126
+   },
+   "seconds": 48
+  }
+ ],
+ "hidden": {
+  "pass": 9,
+  "fail": 0
+ },
+ "finished": true,
+ "switched": true,
+ "finishedOn": "codex"
+}

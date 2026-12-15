@@ -29,6 +29,7 @@ function handle(m) {
   if (m.method === "initialize") return send({ id: m.id, result: { userAgent: "fake", platformFamily: "test" } });
   if (m.method === "initialized") return;
   if (m.method === "account/rateLimits/read") return send({ id: m.id, result: { ordinaryUsageAllowed: false, rateLimits: { planType: "plus", primary: { usedPercent: 100, windowDurationMins: 300, resetsAt: Math.floor(Date.now() / 1000) + 3600 }, secondary: { usedPercent: 16, windowDurationMins: 10080, resetsAt: Math.floor(Date.now() / 1000) + 86400 * 6 } } } });
+  if (m.method === "model/list") return send({ id: m.id, result: { data: [{ id: "gpt-old", isDefault: false }, { id: "gpt-account-default", isDefault: true }] } });
   if (m.method === "thread/start" || m.method === "thread/resume") return send({ id: m.id, result: { thread: { id: m.params.threadId ?? "thread-fake-1" }, model: "fake", cwd: m.params.cwd } });
   if (m.method === "turn/start") {
     send({ id: m.id, result: { turn: { id: "turn-1", status: "inProgress" } } });

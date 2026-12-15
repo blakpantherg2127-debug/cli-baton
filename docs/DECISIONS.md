@@ -103,3 +103,79 @@ and why. P-entries were provisional choices made while the design awaited approv
 - **D-43 MCP tool errors are tool results (`isError: true`) with code and hint**, not protocol
   errors, so the calling agent can read them and choose another backend. Protocol errors are only
   for malformed requests.
+- **D-44 The Codex model comes from the account's own catalog** (app-server `model/list`, its
+  default entry), not from `config.toml`. Found for real: a config default can name a model the
+  signed-in account can't use, and every call then fails. The user's config is never edited; an
+  explicit `model` on a target still wins.
+- **D-45 ACP agents that report errors as ordinary messages are classified anyway.** agy answered
+  a refused prompt with a normal message chunk ("⚠ You do not have a valid license…"). A
+  short reply that matches a known error shape becomes AUTH_REQUIRED or QUOTA_LIMIT, so the
+  gateway fails over instead of returning the warning as the answer.
+- **D-46 Edit permissions are opted into by the demo and bench configs, never by cli-baton.**
+  The demo and HandoffBench pass `--permission-mode acceptEdits` (Claude) and a workspace-write
+  sandbox (Codex) as each target's `extraArgs`, inside a throwaway copy. cli-baton adds no
+  permission flags of its own.
+- **D-47 HandoffBench scores only the hidden tests.** Agents may add tests of their own; counting
+  them inflated scores in the first real run, so they are excluded. Every run records its final diff,
+  so a scoring change can be re-applied to recorded runs (`--rescore`) without new model calls.
+  CI replays recorded diffs to make sure published scores stay reproducible.
+- **D-48 HandoffBench has a no-context control.** Agent B continues from the repo alone with
+  "Continue the task.". When requirements live in the code (`refactor-inventory`), the control can
+  do as well as the handoff: that's an honest result, not a failure. The `ledger-chat` task puts the
+  requirements only in the conversation, which measures what the handoff itself carries.
+- **D-49 `export --strip-paths` scrubs paths in every spelling**: native, forward-slash, and
+  JSON-escaped once or twice, because agents echo paths inside tool output that is itself
+  JSON. Committed evidence is checked by a test.
+- **D-50 Supersession requires the same topic.** A correction cancels an older fact only if they
+  share two anchors, or if the correction covers every subject word of the older fact ("The
+  offsite moves to Lisbon" covers "The offsite is in Porto"). Units (MB, ms) are never anchors, and
+  a capital right after "Update:" starts a clause rather than naming something. Before this, one
+  shared word ("api", "savings", "MB") wrongly cancelled unrelated facts. "requires" now counts as
+  a constraint. The eval scorer matches whole words only: a superseded name "Ana" had been found
+  inside "canary". Offline fact retention went from 94.6–95.8% to 97.9–98.3%, and the CI gate is
+  now 95%.
+- **D-51 Bench tasks are versioned; only the current version counts.** `incident-research` v1
+  asked for "(q1) longest: …", which Claude haiku sometimes wrote as `q1_longest` in its first
+  turn, before any switch. Codex then kept that format. The saved session showed that the
+  switch-vs-baseline gap came from agent A's first turn, not from the handoff. v2 names the exact
+  top-level keys. The v1 runs stay in the results files and are listed as excluded on the results
+  page, together with an earlier grader change on v1 and its original scores. Lesson: a bench
+  prompt must leave one reasonable reading of the output format.
+- **D-52 Each bench run stores its redacted session.** It holds what each agent was told and
+  answered, and the workspace state after each turn. Without it, the v1 failure above couldn't be
+  diagnosed. Exports now also scrub the system temp folder, and a test scans every committed
+  result for personal paths.
+- **D-53 Handoff summaries respect long user specs.** User sentences are clipped at 900 characters,
+  not 320, so a list of required keys survives whole. Lines inside fenced code blocks are no longer
+  extracted as facts, and short step orders ("Do q1 and q2 now.") aren't listed as standing
+  constraints. These were found while diagnosing D-51. They didn't cause it, but each one made the
+  handoff worse.
+- **D-54 `cli-baton continue` is the front door.** The moment people need this product is "my agent
+  walled mid-task", so one command covers it. It finds the latest Claude Code or Codex log for the
+  current folder (read-only, on explicit command, per D-41), imports it, and runs a different ready
+  agent in agent mode in the same repo with the handoff. A log written by an agent cli-baton itself
+  ran is recognized by its native session id, so a second `continue` stays in the same cli-baton
+  session, with the same agent while it is ready. Found for real: without this, the second run
+  imported Codex's own log and produced a handoff of a handoff. cli-baton adds no permission flags;
+  editing is allowed by the agent's own config or a project config's `extraArgs`.
+- **D-55 The clean-room quickstart runs sealed and proves its backend.** PATH holds only Node, HOME
+  is empty and no keys are set, and the fake must actually serve the calls. Found the hard way: the
+  first local "pass" had silently used the maintainer's real CLIs, because the script's synchronous
+  spawn blocked its own fake server. In a clean container that became a silent deadlock.
+- **D-56 Gemini CLI is verified through an API key, not Google sign-in.** Found for real on
+  2026-12-14 with Gemini CLI 0.73.0: Google sign-in succeeded in the browser, then was refused with
+  "This client is no longer supported for Gemini Code Assist for individuals … migrate to the
+  Antigravity suite". Antigravity is agy, which refuses prompts on this account with a license
+  error. The Gemini half of the done-criteria ("works in Gemini CLI") therefore needs a
+  `GEMINI_API_KEY` or a Cloud project. cli-baton classifies the refusal as AUTH_REQUIRED, with a hint
+  naming those routes.
+- **D-57 ACP: wait for the session/load replay to go quiet.** Gemini CLI 0.73 answers
+  `session/load` first and then replays the old conversation. The first real two-turn ACP session
+  returned "4250" for "add 8" (the replayed "42" plus the new "50"). The driver now waits until
+  updates have been quiet for 300 ms (at most 5 s) before sending the prompt. The scripted agent
+  reproduces the late replay with model-like latency, and the real retest answered "42", then "50".
+- **D-58 Gemini quota messages are QUOTA_LIMIT.** Found for real: "You have exhausted your daily
+  quota on this model" and "Resource has been exhausted (… 429)" were classified as generic
+  backend errors. A walled backend must wait for its reset rather than be retried, so both are
+  now QUOTA_LIMIT. Gemini 0.73's headless driver also passes `-p ""` (the prompt goes on stdin),
+  and passes `--skip-trust` only in cli-baton's own empty work folder, never in a project.

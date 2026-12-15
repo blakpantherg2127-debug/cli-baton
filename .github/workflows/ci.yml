@@ -28,10 +28,13 @@ jobs:
         run: node scripts/scan-secrets.mjs --all
       - name: Tests (core, jobs, learn)
         run: npm test
-      - name: Coverage (core >= 85% lines)
+      - name: Coverage (core >= 90% lines)
         run: npm run test:coverage
-      - name: Handoff eval (retention >= 90%)
+      - name: Handoff eval (fact retention >= 95%)
         run: npm run eval
+      - name: HandoffBench replay (recorded real runs re-scored, no model calls)
+        shell: bash
+        run: for f in packages/core/bench/results/*.json; do [ -e "$f" ] || continue; node packages/core/bench/run.mjs --replay "$f" || exit 1; done
       - name: Types
         run: npm run typecheck
       - name: Docs are current
@@ -42,7 +45,7 @@ jobs:
           MCP_CATALOG_PATH: ${{ runner.temp }}/mcp-catalog.json
         run: |
           npx --yes @modelcontextprotocol/inspector@2.18.0 --cli node packages/core/bin/cli-baton.js mcp --method tools/list > tools.json
-          node -e "const t=JSON.parse(require('fs').readFileSync('tools.json','utf8')).tools.map(x=>x.name); if(t.length!==5) process.exit(1); console.log(t.join(', '))"
+          node -e "const t=JSON.parse(require('fs').readFileSync('tools.json','utf8')).tools.map(x=>x.name); if(t.length!==6) process.exit(1); console.log(t.join(', '))"
           npx --yes @modelcontextprotocol/inspector@2.18.0 --cli node packages/core/bin/cli-baton.js mcp --method tools/call --tool-name baton_status
       - name: Python client end to end
         run: node packages/core/scripts/python-e2e.mjs
@@ -50,3 +53,22 @@ jobs:
         run: npm run pack:check
       - name: Publish dry run
         run: npm publish --dry-run --tag next -w cli-baton
+
+  clean-room:
+    # The README quickstart, followed literally in a fresh container from the packed tarball.
+    name: clean-room quickstart / node ${{ matrix.node }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        node: [22, 24]
+    container: node:${{ matrix.node }}-bookworm-slim
+    steps:
+      - uses: actions/checkout@v5
+      - name: Pack (no install in the repo)
+        run: mkdir -p /tmp/pkgs && npm pack -w packages/core --pack-destination /tmp/pkgs
+      - name: Follow the quickstart as a stranger
+        run: |
+          mkdir /tmp/stranger
+          cp README.md scripts/clean-room.mjs /tmp/
+          node scripts/clean-room.mjs /tmp/pkgs/cli-baton-*.tgz /tmp/stranger

@@ -11,7 +11,7 @@ import { createFakeCli } from "../src/testing/index.js";
 import { parseClaudeStream } from "../src/adapters/claude.js";
 import { parseCodexEvents } from "../src/adapters/codex.js";
 import { parseAgyJson } from "../src/adapters/agy.js";
-import { readCodexQuota, runAppServerTurn, declineRequest, openAppServer } from "../src/adapters/codex-app-server.js";
+import { readCodexQuota, runAppServerTurn, declineRequest, openAppServer, listCodexModels } from "../src/adapters/codex-app-server.js";
 import { fromClaudeRateLimit, fromCodexRateLimits, blockingWindow, quotaLevel, predictWall } from "../src/quota.js";
 import { versionAtLeast, helpHas, probeCli, clearProbeCache } from "../src/probe.js";
 import { RpcClient } from "../src/rpc.js";
@@ -253,4 +253,30 @@ test("fixtures contain no personal paths, emails or real ids", () => {
     assert.ok(!/[A-Za-z]:\\\\Users|\/Users\/(?!user)|@gmail|AppData/.test(t), f);
   }
   assert.ok(existsSync(here("../fixtures/claude/2.1.319/stream-json-text.jsonl")));
+});
+
+test("codex model/list: the account default comes first (detection pins it instead of a stale config model)", async () => {
+  const models = await listCodexModels({ bin: FAKE_AS, env: process.env });
+  assert.deepEqual(models.map((m) => m.id), ["gpt-account-default", "gpt-old"]);
+  assert.equal(liveProcessCount(), 0);
+});
+
+test("gemini 0.73.0 (real fixture): an unauthenticated headless run is AUTH_REQUIRED, read from stderr", async () => {
+  const { readFileSync } = await import("node:fs");
+  const { geminiError } = await import("../src/adapters/gemini-cli.js");
+  const fx = JSON.parse(readFileSync(new URL("../fixtures/gemini/0.73.0/headless-unauthenticated.json", import.meta.url), "utf8"));
+  const e = geminiError({ code: fx.exitCode, stdout: fx.stdout, stderr: fx.stderr });
+  assert.equal(e.code, "AUTH_REQUIRED");
+  assert.match(e.hint, /gemini/i);
+  assert.equal(geminiError({ code: 0, stdout: "{\"response\":\"OK\"}", stderr: "" }), null);
+  assert.equal(geminiError({ code: 53, stdout: "", stderr: "" }).code, "QUOTA_LIMIT");
+});
+
+test("gemini: Google's 'no longer supported for individuals' sign-in refusal is AUTH_REQUIRED with a migration hint", async () => {
+  const { geminiError } = await import("../src/adapters/gemini-cli.js");
+  const msg = "Failed to sign in. Message: This client is no longer supported for Gemini Code Assist for individuals. To continue using Gemini, please migrate to the Antigravity suite of products: https://antigravity.google";
+  const e = geminiError({ code: 41, stdout: "", stderr: JSON.stringify({ error: { message: msg, code: 41 } }) });
+  assert.equal(e.code, "AUTH_REQUIRED");
+  assert.match(e.hint, /GEMINI_API_KEY/);
+  assert.match(e.hint, /agy/);
 });

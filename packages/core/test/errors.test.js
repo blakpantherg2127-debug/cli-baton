@@ -72,3 +72,16 @@ test("every error code has a known class and a non-empty hint", () => {
   }
   for (const t of ["429", "usage limit", "402 payment required", "401", "ETIMEDOUT", "503", "weird"]) assert.ok(ERROR_CODES[classifyText(t).code]);
 });
+
+test("docs/TROUBLESHOOTING.md lists every error code", async () => {
+  const { readFileSync } = await import("node:fs");
+  const doc = readFileSync(new URL("../../../docs/TROUBLESHOOTING.md", import.meta.url), "utf8");
+  const { ERROR_CODES } = await import("../src/errors.js");
+  for (const code of Object.keys(ERROR_CODES)) assert.ok(doc.includes(`\`${code}\``), code);
+});
+
+test("Gemini quota messages seen for real are QUOTA_LIMIT, not generic errors", async () => {
+  const { classifyText } = await import("../src/errors.js");
+  assert.equal(classifyText("acp agent session/prompt failed: You have exhausted your daily quota on this model.").code, "QUOTA_LIMIT");
+  assert.equal(classifyText("An unexpected critical error occurred: Resource has been exhausted (e.g. check quota). (Status: 429)").code, "QUOTA_LIMIT");
+});

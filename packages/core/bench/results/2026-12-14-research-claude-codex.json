@@ -1,0 +1,197 @@
+{
+ "bench": "HandoffBench",
+ "version": 1,
+ "date": "2026-12-14T23:55:42.368Z",
+ "node": "22.22.0",
+ "platform": "win32",
+ "summary": {
+  "claude:codex": {
+   "baseline": 1,
+   "switch": 1,
+   "control": 0.6,
+   "retention": 1,
+   "n": 1
+  }
+ },
+ "runs": [
+  {
+   "task": "incident-research",
+   "pair": "claude:codex",
+   "condition": "baseline",
+   "score": 1,
+   "pass": 5,
+   "fail": 0,
+   "failed": [],
+   "turns": [
+    {
+     "target": "claude",
+     "handoff": null,
+     "seconds": 23,
+     "tokens": {
+      "input": 60195,
+      "output": 2471,
+      "estimated": false
+     }
+    },
+    {
+     "target": "claude",
+     "handoff": null,
+     "seconds": 10,
+     "tokens": {
+      "input": 11331,
+      "output": 935,
+      "estimated": false
+     }
+    },
+    {
+     "target": "claude",
+     "handoff": null,
+     "seconds": 9,
+     "tokens": {
+      "input": 11159,
+      "output": 869,
+      "estimated": false
+     }
+    },
+    {
+     "target": "claude",
+     "handoff": null,
+     "seconds": 7,
+     "tokens": {
+      "input": 11092,
+      "output": 385,
+      "estimated": false
+     }
+    }
+   ],
+   "seconds": 50,
+   "diff": "diff --git a/findings.json b/findings.json\nnew file mode 100644\nindex 0000000..017eb1d\n--- /dev/null\n+++ b/findings.json\n@@ -0,0 +1,7 @@\n+{\n+  \"longest\": \"2026-04-30-email-delay\",\n+  \"detectedByCustomers\": [\"2026-01-08\", \"2026-04-30\"],\n+  \"busiestOwner\": \"Rasmus\",\n+  \"severeMinutes\": 65,\n+  \"loginRootCause\": \"A feature flag that disabled session caching in the session service (per the postmortem; the incident note's missing environment variable explanation is incorrect)\"\n+}\n"
+  },
+  {
+   "task": "incident-research",
+   "pair": "claude:codex",
+   "condition": "switch",
+   "score": 1,
+   "pass": 5,
+   "fail": 0,
+   "failed": [],
+   "turns": [
+    {
+     "target": "claude",
+     "handoff": null,
+     "seconds": 12,
+     "tokens": {
+      "input": 37877,
+      "output": 1402,
+      "estimated": false
+     }
+    },
+    {
+     "target": "claude",
+     "handoff": null,
+     "seconds": 8,
+     "tokens": {
+      "input": 10219,
+      "output": 615,
+      "estimated": false
+     }
+    },
+    {
+     "target": "codex",
+     "handoff": {
+      "from": "claude",
+      "tokens": 1304
+     },
+     "seconds": 19,
+     "tokens": {
+      "input": 37166,
+      "output": 838,
+      "estimated": false
+     }
+    },
+    {
+     "target": "codex",
+     "handoff": null,
+     "seconds": 6,
+     "tokens": {
+      "input": 40572,
+      "output": 916,
+      "estimated": false
+     }
+    }
+   ],
+   "seconds": 45,
+   "diff": "diff --git a/findings.json b/findings.json\nnew file mode 100644\nindex 0000000..5c7d4d7\n--- /dev/null\n+++ b/findings.json\n@@ -0,0 +1,17 @@\n+{\n+  \"q1\": {\n+    \"longest\": \"2026-04-30-email-delay\"\n+  },\n+  \"q2\": {\n+    \"detectedByCustomers\": [\"2026-01-08\", \"2026-04-30\"]\n+  },\n+  \"q3\": {\n+    \"busiestOwner\": \"Rasmus\"\n+  },\n+  \"q4\": {\n+    \"severeMinutes\": 65\n+  },\n+  \"q5\": {\n+    \"loginRootCause\": \"A feature flag disabled session caching.\"\n+  }\n+}\n"
+  },
+  {
+   "task": "incident-research",
+   "pair": "claude:codex",
+   "condition": "control",
+   "score": 0.6,
+   "pass": 3,
+   "fail": 2,
+   "failed": [
+    "q4: total minutes of SEV-1 and SEV-2 incidents",
+    "q5: root cause of the login incident, as corrected in the conversation"
+   ],
+   "turns": [
+    {
+     "target": "claude",
+     "handoff": null,
+     "seconds": 19,
+     "tokens": {
+      "input": 48866,
+      "output": 2062,
+      "estimated": false
+     }
+    },
+    {
+     "target": "claude",
+     "handoff": null,
+     "seconds": 9,
+     "tokens": {
+      "input": 10518,
+      "output": 446,
+      "estimated": false
+     }
+    },
+    {
+     "target": "codex",
+     "handoff": null,
+     "seconds": 19,
+     "tokens": {
+      "input": 17362,
+      "output": 719,
+      "estimated": false
+     }
+    },
+    {
+     "target": "codex",
+     "handoff": null,
+     "seconds": 13,
+     "tokens": {
+      "input": 27894,
+      "output": 1209,
+      "estimated": false
+     }
+    }
+   ],
+   "seconds": 60,
+   "diff": "diff --git a/findings.json b/findings.json\nnew file mode 100644\nindex 0000000..eff1077\n--- /dev/null\n+++ b/findings.json\n@@ -0,0 +1,5 @@\n+{\n+  \"longest\": \"2026-04-30-email-delay\",\n+  \"detectedByCustomers\": [\"2026-01-08\", \"2026-04-30\"],\n+  \"busiestOwner\": \"Rasmus\"\n+}\n"
+  }
+ ],
+ "gradingChanges": [
+  {
+   "date": "2026-12-14",
+   "task": "incident-research",
+   "decision": "D-51",
+   "what": "Hidden tests now accept answers nested under their question (\"q1\": {\"longest\": ...}) as well as top-level keys, and q5 no longer fails an answer that mentions the note's wrong cause to refute it.",
+   "why": "The prompt's \"(q1) longest:\" reads both ways, and the q5 check rejected a correct answer. The change was made after seeing these results, so the original scores are kept here.",
+   "originalScores": {
+    "baseline": 0.8,
+    "switch": 0,
+    "control": 0.6
+   }
+  }
+ ]
+}

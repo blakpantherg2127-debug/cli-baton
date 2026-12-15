@@ -1,0 +1,12 @@
+{
+  "id": "refactor-inventory",
+  "title": "Five-step refactor of order-total code",
+  "verify": "node --test",
+  "turns": [
+    "Read TASK.md. Do steps 1 and 2 now, keeping the tests passing. Then stop and summarize what you changed.",
+    "Now do step 3.",
+    "Continue the task."
+  ],
+  "switchAfter": 2,
+  "continueTurns": 2
+}

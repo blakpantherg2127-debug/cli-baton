@@ -14,6 +14,17 @@ before 1.0, minor versions may change the API.
 - Nightly CI checks the latest Claude Code, Codex and Gemini CLIs for interface drift.
 - **Open session format `cli-baton/session/1`**: spec, JSON Schema and conformance examples. Sessions are stored in it, and 0.1 files are upgraded on read. New `cli-baton/spec` entry point (validator, export/import, converters from Claude Code and Codex logs) and `cli-baton sessions export | import | validate`.
 - **MCP server** (`cli-baton mcp`): `baton_run`, `baton_handoff`, `baton_sessions`, `baton_status`, `baton_quota` for Claude Code, Codex, Gemini CLI or any MCP host. Read-only by default, with zero new dependencies. Checked with the official MCP Inspector in CI.
+- **`cli-baton continue`**: picks up your latest Claude Code or Codex session for the current folder on another ready agent, in the same repo, with a handoff. Run it again to keep going in the same session, on the same agent while it's ready. `--show` previews the handoff, `--on` picks the agent, and `--verify` runs your test command after the turn.
+- **`cli-baton run "<prompt>"`**: one prompt with failover, streamed (`--session`, `--agent`, `--json`).
+- **Coding handoff**: agent sessions record workspace state (git diff, changed files, plan/todos, commands, your `verify` result) and carry it across a switch.
+- **Quota view and queue**: `cli-baton quota --serve` (local page) and `cli-baton queue` (jobs that wait out walls until the official reset).
+- **ACP driver** for any Agent Client Protocol agent (`adapter: "acp"`), and agy `driver: "acp"`. Errors that agents disguise as ordinary messages are classified.
+- **`cli-baton report`**: a redacted diagnostic bundle for bug reports, printed in full and never sent.
+- **HandoffBench** (`bench/`): real coding and research tasks scored on completion after a forced switch vs a no-switch baseline, with a no-context control. Recorded diffs are replayed in CI. Results are in `docs/bench/RESULTS.md`.
+- Handoff quality: corrections cancel only facts on the same topic; long user instructions are kept whole; code blocks, markdown headings and step orders are no longer listed as facts. Offline fact retention is 97.9–98.3%.
+- Codex: the model comes from the account's own catalog (`model/list`) when none is set.
+- Gemini CLI 0.73: headless errors are read from stderr and mapped by exit code (41 means sign-in is needed).
+- `detect` with nothing installed prints setup steps. `docs/TROUBLESHOOTING.md` covers every error code.
 
 ## 0.1.0 (2026-12-09)
 

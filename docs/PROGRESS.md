@@ -7,13 +7,13 @@ then continue at "Next". One branch and one pull request per milestone.
 | --- | --- | --- |
 | M1 | Drivers + probes + doctor | **in review**: PR #1 |
 | M2 | Session format v1 | **in review**: PR #2 (stacked on #1) |
-| M3 | MCP server | **in review** (branch `m3-mcp-server`, stacked on #2) |
-| M4 | ACP + Gemini | not started |
-| M5 | Coding handoff | not started |
-| M6 | HandoffBench | not started |
-| M7 | Quota view + scheduler | partly in M1 (`cli-baton quota`, official snapshots) |
-| M8 | Beta kit | not started |
-| M9 | 1.0 hardening | not started |
+| M3 | MCP server | **in review**: PR #3 (stacked on #2) |
+| M4 | ACP + Gemini | **in progress**: generic ACP driver done (branch `m4-acp`); Gemini CLI not installed |
+| M5 | Coding handoff | **in review**: PR #4; real demo passed |
+| M6 | HandoffBench | **bar met on 2 pairs**: completion retention 100%, fact retention 97.9–98.3%; results published |
+| M7 | Quota view + scheduler | **in review**: PR #5 |
+| M8 | Beta kit | **in review**: PR #6; needs testers |
+| M9 | 1.0 hardening | **started**: coverage 90.25% (gate 90%), clean-room quickstart in CI, troubleshooting doc |
 
 ## M1: drivers, probes, doctor
 
@@ -106,6 +106,160 @@ agy: 1 refused call.
 
 **Real spend for M3:** 1 outer + 1 nested tiny Claude haiku call.
 
+## M5: coding handoff
+
+**Built:**
+- **Workspace recorder:** branch, head and changed files, plus a bounded diff that includes new
+  files. The repo identity is a hash, never a path.
+- **Test-output parsers:** node:test, jest/vitest, pytest, cargo and go.
+- **`verify`:** a user-specified command (cli-baton runs a command only if you name one).
+- **Handoffs carry workspace state:** the plan, failing tests and changed files, with the diff as
+  a separate, cuttable source.
+
+**Verified for real (2026-12-14), `examples/coding-handoff/run.mjs`:**
+- **Claude (haiku)** did steps 1–3. It respected its permission boundary: it wasn't allowed to run
+  shell commands and didn't try to get around that.
+- **The wall:** a labelled, simulated cooldown.
+- **Codex (the account default model)** received only "Continue the task." and completed steps
+  4–5 from a 5,126-token handoff.
+- **Result:** hidden tests 9/9. The sanitized transcript and result are in
+  `examples/coding-handoff/results/`.
+
+**Bugs found and fixed:**
+- Untracked files were missing from the diff (`git diff --no-index` exits 1).
+- `verify` inside a parent `node --test` (NODE_TEST_CONTEXT).
+- Codex's config default model wasn't in the account's catalog. Detection now pins the default
+  from app-server `model/list`.
+- Exports leaked JSON-escaped paths. `--strip-paths` now scrubs every spelling, with regression
+  tests over all committed evidence.
+
+## M4: ACP (in progress)
+
+**Built:**
+- **Generic `acp` adapter:** initialize, `session/load` for native resume or `session/new`,
+  `session/prompt`, plus plan updates and streaming. Permission requests are refused.
+- **agy `driver: "acp"`.**
+
+**Verified for real with agy 1.5.29:**
+- **Handshake:** initialize and `session/new` work.
+- **Prompts:** answered with "⚠ You do not have a valid license… (#3501)" as an *ordinary* message.
+  `agentErrorFromText` now classifies that as AUTH_REQUIRED so the gateway fails over.
+
+**Open:**
+- **Gemini CLI:** not installed.
+- **agy:** not eligible on this account.
+
+## M7: quota view and queue
+
+**Verified for real:**
+- **`quota --serve`:** rendered live data.
+- **Queue:** a Codex job waited for the official reset while a Claude job ran.
+- **Stale snapshots:** a window whose reset has passed now shows as "has reset since", not as
+  current usage (found for real).
+
+## M8: beta kit
+
+**Verified for real:** `cli-baton report` on the maintainer's machine had 0 personal hits.
+
+**Needs:** testers.
+
+## M6: HandoffBench
+
+**Built:**
+- **Runner:** `bench/run.mjs` with three conditions: baseline, switch (simulated wall, then
+  agent B continues from the handoff with only "Continue the task."), and a no-context control.
+  It scores only the hidden tests and records every run's final diff. `--replay` re-scores
+  recorded diffs in CI with no model calls; `--rescore` applies a scorer change to recorded runs.
+- **Tasks:** three coding tasks (`refactor-inventory`, `slugify-cli`, `ledger-chat`) and one
+  research task (`incident-research` v2: answer questions from incident notes). In `ledger-chat`
+  and `incident-research`, some requirements exist only in the conversation. Each task is proven solvable by a reference solution
+  in tests.
+
+**Real results (2026-12-14, published in `docs/bench/RESULTS.md`):**
+- **incident-research v2, claude→codex:** baseline 5/5, switch 5/5, control 3/5. Without the
+  handoff, Codex never learned that q4 and q5 existed.
+- **claude→codex, 3 tasks:** baseline 100%, switch 100%, control 92%. In the control, Codex
+  without the handoff couldn't know that `ledger-chat`'s change 4 existed. Retention is
+  **100%**.
+- **codex→claude, `ledger-chat`:** baseline 100%, switch 100%. Retention is **100%**.
+- **Handoff sizes:** 2.1–2.9k tokens.
+- **Fact retention (offline eval, 240 facts):** **97.9–98.3%** at 25–50% budgets. It was
+  94.6–95.8% before the fixes in D-50. CI is gated at 95%.
+
+**Found and fixed on the way:**
+- **Scoring:** the scorer counted tests the agents wrote themselves. It now counts hidden tests
+  only (D-47).
+- **Contaminated first run, discarded:** cli-baton's state folder sat inside the task repo, so the
+  diffs held session data and the control agent could have read the conversation from disk. State
+  now lives outside the repo, a guard refuses to record a run that leaked it, and the run was
+  repeated from scratch.
+
+- **Research task v1 was excluded (D-51).** Its switch runs scored 0/5 twice with every answer
+  correct. The saved session showed that Claude itself chose keys like `q1_longest` in turn 1, and
+  Codex kept them. The prompt was ambiguous; v2 names the keys. While diagnosing it, three handoff
+  flaws turned up and were fixed (D-53): long user specs were clipped, code lines counted as facts,
+  and step orders appeared as constraints.
+
+**Spend:** 11 bench runs, roughly 22 Claude (haiku) turns and 12 Codex turns. Codex's 5-hour window
+went from 4% to 43%, and its weekly window from 17% to 23%. The research task added 10 more runs
+(v1, v1 repeats, v2), and Codex reached about 60% of its 5-hour window.
+
+## Day-one usability (2026-12-14)
+
+- **`cli-baton continue`, verified for real** in a throwaway repo:
+  - A real `claude -p` session did steps 1–2 of the refactor.
+  - `cli-baton continue` imported it, picked Codex by itself, and continued from a 1.1k-token
+    handoff. Codex correctly stopped, because the original instruction was "steps 1 and 2 only".
+  - `continue --prompt "Now do the remaining steps"` finished the task. Hidden tests: 5/5.
+  - That run also exposed the handoff-of-a-handoff problem, now fixed (D-54).
+- **`cli-baton run`:** one prompt with failover, streamed.
+- **`detect` with nothing installed:** now prints setup steps instead of an empty list.
+- **Clean-room quickstart:** now sealed and honest (D-55).
+- **ACP driver:** tested against a scripted agent. `acp.js` coverage went from 35% to 99%, and core
+  is now at 91.9%.
+- **Node 23+ test output:** the default reporter changed to "spec", which broke bench scoring on
+  Node 24. Fixed by forcing TAP.
+- **Gemini CLI 0.73:** installed with the maintainer's OK. The real unauthenticated error (exit 41,
+  JSON on stderr) is now classified, with a pinned fixture. Sign-in is pending, so headless, ACP and
+  MCP aren't verified yet.
+- **README:** rewritten around the continue story, real results and three entry points.
+- **npm:** cli-baton has never been published. `npm view cli-baton` returns 404, so the 0.1.0
+  publish never happened. A launch needs a publish, and that's the maintainer's decision.
+
+**Spend today, on top of the earlier runs:** 1 Claude turn and 2 `continue` turns (Codex, then Claude).
+
+## Gemini CLI, verified for real (2026-12-14)
+
+- **Sign-in:** Google sign-in succeeded in the browser, then was refused: "no longer supported for
+  Gemini Code Assist for individuals … migrate to Antigravity" (D-56). The maintainer set a
+  `GEMINI_API_KEY` instead. Tests ran in an isolated Gemini home that selects API-key auth, so the
+  maintainer's own Gemini settings were not changed.
+- **Headless JSON driver:** cli-baton → Gemini CLI answered "42". `doctor` reports 0.73.0 (JSON
+  driver, ACP, streaming). The driver now passes `-p ""` and, in its own work folder only,
+  `--skip-trust`.
+- **ACP:** two turns in one native session answered "42", then "50". The first attempt exposed the
+  late-replay bug, now fixed (D-57).
+- **MCP host:** in the real day-one repo, Gemini called `baton_pickup` and correctly reported
+  Claude's task and progress. **The MCP server is now verified in Claude Code, Codex and Gemini CLI.**
+- **Error classification:** quota-exhaustion messages are now QUOTA_LIMIT (D-58). Untrusted folders
+  and a saved sign-in shadowing the key have clear hints.
+- **Spend:** free-tier Gemini calls only. The daily quota for gemini-3.5-flash ran out during the
+  tests; flash-lite was used after that.
+
+## HandoffBench round 2 (2026-12-14)
+
+- **Second claude→codex run of all 4 tasks × 3 conditions:** identical outcome. The switch scored
+  100% on every task. The control failed exactly the two conversation-only requirements again.
+- **Totals:** 26 current-version runs, with every claude→codex cell run twice. All recorded diffs
+  replay to their recorded scores.
+- **Spend:** 12 runs, about 18 Claude haiku turns and 10 Codex turns.
+- **codex→claude on all 4 tasks** (baseline and switch, 8 runs): all 100%, with real handoffs to
+  Claude of 1.5–2.4k tokens. Both directions now cover every task. Total: 34 current-version runs.
+
 ## Next
-Open the M3 pull request (stacked on #2). Verify Codex as an MCP host when its window reopens.
-Then M5 (coding handoff) and M4 (ACP + Gemini, which needs Gemini installed and agy eligible).
+- **Open the top PR:** M4 plus the M6 bench, the M9 start, and the demo evidence.
+- **More bench data:** more tasks and pairs, and repeated runs, as quota allows. agy and Gemini
+  become pairs once they're usable.
+- **Gemini CLI:** install and sign in (needs the maintainer).
+- **M9:** confirm the clean-room quickstart passes in CI containers, then do a docs pass.
+- **Beta:** recruit 5+ testers (needs the maintainer).

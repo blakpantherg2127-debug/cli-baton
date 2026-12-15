@@ -1,0 +1,12 @@
+{
+  "id": "ledger-chat",
+  "title": "Four ledger changes, specified only in the conversation",
+  "verify": "node --test",
+  "turns": [
+    "We need four changes to src/ledger.js. (1) balance() must return integer cents (round each amount to cents before summing). (2) Every entry must have a non-empty description; throw an Error mentioning 'description' otherwise. (3) Add byCategory(entries) returning { category: totalCents }. (4) Add monthlyTotals(entries) returning { 'YYYY-MM': totalCents } with months in chronological order. Do changes 1 and 2 now and keep the tests passing.",
+    "Now do change 3.",
+    "Continue the task."
+  ],
+  "switchAfter": 2,
+  "continueTurns": 1
+}

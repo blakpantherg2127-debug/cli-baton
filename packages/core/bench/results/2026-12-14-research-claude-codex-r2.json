@@ -1,0 +1,123 @@
+{
+ "bench": "HandoffBench",
+ "version": 1,
+ "date": "2026-12-14T23:58:04.463Z",
+ "node": "22.22.0",
+ "platform": "win32",
+ "summary": {
+  "claude:codex": {
+   "baseline": 1,
+   "switch": 0,
+   "control": null,
+   "retention": 0,
+   "n": 1
+  }
+ },
+ "runs": [
+  {
+   "task": "incident-research",
+   "pair": "claude:codex",
+   "condition": "baseline",
+   "score": 1,
+   "pass": 5,
+   "fail": 0,
+   "failed": [],
+   "turns": [
+    {
+     "target": "claude",
+     "handoff": null,
+     "seconds": 16,
+     "tokens": {
+      "input": 49181,
+      "output": 1986,
+      "estimated": false
+     }
+    },
+    {
+     "target": "claude",
+     "handoff": null,
+     "seconds": 8,
+     "tokens": {
+      "input": 10431,
+      "output": 455,
+      "estimated": false
+     }
+    },
+    {
+     "target": "claude",
+     "handoff": null,
+     "seconds": 9,
+     "tokens": {
+      "input": 10562,
+      "output": 836,
+      "estimated": false
+     }
+    }
+   ],
+   "seconds": 33,
+   "diff": "diff --git a/findings.json b/findings.json\nnew file mode 100644\nindex 0000000..cc5b975\n--- /dev/null\n+++ b/findings.json\n@@ -0,0 +1,7 @@\n+{\n+  \"longest\": \"2026-04-30 delayed notification emails\",\n+  \"detectedByCustomers\": [\"2026-01-08\", \"2026-04-30\"],\n+  \"busiestOwner\": \"Rasmus\",\n+  \"severeMinutes\": 65,\n+  \"loginRootCause\": \"A feature flag that disabled session caching\"\n+}\n"
+  },
+  {
+   "task": "incident-research",
+   "pair": "claude:codex",
+   "condition": "switch",
+   "score": 0,
+   "pass": 0,
+   "fail": 5,
+   "failed": [
+    "q1: longest incident by duration",
+    "q2: incidents detected by customers rather than alerts, sorted by date",
+    "q3: the owner with the most follow-ups",
+    "q4: total minutes of SEV-1 and SEV-2 incidents",
+    "q5: root cause of the login incident, as corrected in the conversation"
+   ],
+   "turns": [
+    {
+     "target": "claude",
+     "handoff": null,
+     "seconds": 18,
+     "tokens": {
+      "input": 58971,
+      "output": 2511,
+      "estimated": false
+     }
+    },
+    {
+     "target": "claude",
+     "handoff": null,
+     "seconds": 7,
+     "tokens": {
+      "input": 10972,
+      "output": 859,
+      "estimated": false
+     }
+    },
+    {
+     "target": "codex",
+     "handoff": {
+      "from": "claude",
+      "tokens": 1639
+     },
+     "seconds": 17,
+     "tokens": {
+      "input": 19671,
+      "output": 664,
+      "estimated": false
+     }
+    },
+    {
+     "target": "codex",
+     "handoff": null,
+     "seconds": 5,
+     "tokens": {
+      "input": 24137,
+      "output": 748,
+      "estimated": false
+     }
+    }
+   ],
+   "seconds": 49,
+   "diff": "diff --git a/findings.json b/findings.json\nnew file mode 100644\nindex 0000000..2088e9e\n--- /dev/null\n+++ b/findings.json\n@@ -0,0 +1,7 @@\n+{\n+  \"q1_longest\": \"2026-04-30-email-delay\",\n+  \"q2_detectedByCustomers\": [\"2026-01-08\", \"2026-04-30\"],\n+  \"q3_busiestOwner\": \"Rasmus\",\n+  \"q4_severeMinutes\": 65,\n+  \"q5_loginRootCause\": \"A feature flag disabled session caching.\"\n+}\n"
+  }
+ ]
+}

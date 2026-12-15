@@ -34,6 +34,21 @@ export async function openAppServer({ bin, env, cwd, onNotification }) {
   return rpc;
 }
 
+/**
+ * Models this account may use (`model/list`), default first. A model pinned in the user's
+ * config.toml can be outside this list (it then fails with "model not supported"), so detection
+ * pins the account's own default instead of trusting the config.
+ * @returns {Promise<Array<{ id: string, isDefault: boolean }>>}
+ */
+export async function listCodexModels({ bin, env }) {
+  const rpc = await openAppServer({ bin, env });
+  try {
+    const r = await rpc.request("model/list", {}, { timeoutMs: 30000 });
+    const list = (r?.data ?? r?.models ?? []).map((m) => ({ id: m.id ?? m.model, isDefault: Boolean(m.isDefault) })).filter((m) => m.id);
+    return list.sort((a, b) => Number(b.isDefault) - Number(a.isDefault));
+  } finally { await rpc.close(); }
+}
+
 /** Official Codex quota snapshot via a short-lived app-server. */
 export async function readCodexQuota({ bin, env, now = Date.now() }) {
   const rpc = await openAppServer({ bin, env });

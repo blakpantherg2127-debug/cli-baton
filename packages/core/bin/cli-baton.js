@@ -7,11 +7,17 @@ import { readFileSync, writeFileSync } from "node:fs";
 const [cmd = "help", ...rest] = process.argv.slice(2);
 const flags = new Set(rest.filter((a) => a.startsWith("--")));
 const flag = (name, dflt) => { const i = rest.indexOf(name); return i >= 0 && rest[i + 1] && !rest[i + 1].startsWith("--") ? rest[i + 1] : dflt; };
-const positional = rest.filter((a, i) => !a.startsWith("--") && !(i > 0 && rest[i - 1].startsWith("--") && ["--port", "--config", "--tools", "--host", "--out", "--from", "--id", "--model", "--session", "--below"].includes(rest[i - 1])));
+const positional = rest.filter((a, i) => !a.startsWith("--") && !(i > 0 && rest[i - 1].startsWith("--") && ["--port", "--config", "--tools", "--host", "--out", "--from", "--id", "--model", "--session", "--below", "--on", "--file", "--prompt", "--verify"].includes(rest[i - 1])));
 const gwOpts = () => ({ ...(flag("--config") ? { config: flag("--config") } : {}) });
 const when = (ms) => (ms ? new Date(ms).toLocaleString() : "");
 
 const HELP = `cli-baton <command>
+
+  continue [--on codex] [--from claude|codex] [--show] [--fresh] [--verify "npm test"]
+                         pick up your latest Claude Code or Codex session for this folder on another
+                         agent, in this repo, with a handoff (--show prints the handoff, no model call)
+  run "<prompt>" [--model best] [--session id] [--agent] [--verify "npm test"] [--json]
+                         one prompt with failover across your backends, streamed
 
   detect                 list the CLIs and API keys found on this machine, and the aliases built from them
   status                 target states (ready / cooling until … / unavailable) and aliases
@@ -25,7 +31,7 @@ const HELP = `cli-baton <command>
                          OpenAI-compatible server on 127.0.0.1 (bearer token required)
   report [--session id] [--save] [--out file]
                          redacted diagnostic bundle for a bug report; printed first, never sent
-  mcp [--allow-agent]    MCP server on stdio: baton_run, baton_handoff, baton_sessions, baton_status, baton_quota
+  mcp [--allow-agent]    MCP server on stdio: baton_run, baton_handoff, baton_pickup, baton_sessions, baton_status, baton_quota
   token                  print the server token (and where it is stored)
   memory status          state of CLAUDE.md / AGENTS.md / GEMINI.md vs .clibaton/memory.md
   memory render [--block] [--dry-run] [--tools claude,codex,gemini]
@@ -41,11 +47,41 @@ Common: --config <file>   (default: ./clibaton.config.{json,yaml} or auto-detect
 
 async function main() {
   switch (cmd) {
+    case "continue": {
+      const { continueSession } = await import("../src/continue.js");
+      const gw = await createGateway(gwOpts());
+      try {
+        await continueSession(gw, { cwd: process.cwd(), from: flag("--from"), file: flag("--file"), on: flag("--on"), prompt: flag("--prompt"), show: flags.has("--show"), fresh: flags.has("--fresh"), verify: flag("--verify") });
+      } finally { await gw.close(); }
+      return 0;
+    }
+    case "run": {
+      const { runPrompt } = await import("../src/continue.js");
+      const gw = await createGateway(gwOpts());
+      try {
+        await runPrompt(gw, { prompt: positional.join(" "), model: flag("--model", "best"), sessionId: flag("--session"), agent: flags.has("--agent"), cwd: process.cwd(), verify: flag("--verify"), json: flags.has("--json") });
+      } finally { await gw.close(); }
+      return 0;
+    }
     case "detect": {
       const gw = await createGateway({ ...gwOpts(), stateDir: false });
       for (const d of gw.detected) console.log(`${d.found ? "✓" : "·"} ${d.adapter.padEnd(18)} ${d.found ? d.targets.join(", ") : d.reason}`);
+      const aliases = gw.status().aliases;
+      if (!aliases.length) {
+        console.log(`
+No backend found yet. cli-baton uses the AI tools you already have; set up any one of these:
+
+  Claude Code   npm install -g @anthropic-ai/claude-code   then run \`claude\` once to sign in
+  Codex         npm install -g @openai/codex               then run \`codex login\`
+  Gemini CLI    npm install -g @google/gemini-cli          with your own GEMINI_API_KEY (Google ended personal sign-in)
+  An API key    GEMINI_API_KEY, DEEPSEEK_API_KEY, or OPENAI_API_KEY + OPENAI_MODEL
+  Local model   Ollama running on this machine
+
+Then run \`npx cli-baton detect\` again. \`npx cli-baton doctor\` explains anything that looks wrong.`);
+        return 0;
+      }
       console.log("\naliases:");
-      for (const a of gw.status().aliases) console.log(`  ${a.alias.padEnd(13)} ${a.targets.join(" → ")}`);
+      for (const a of aliases) console.log(`  ${a.alias.padEnd(13)} ${a.targets.join(" → ")}`);
       return 0;
     }
     case "status": {
@@ -130,7 +166,11 @@ async function main() {
         const s = r.snapshot;
         const head = s ? (s.allowed === false ? "✗ refused" : s.allowed ? "✓ allowed" : "? unknown") : "· no signal yet";
         console.log(`${r.provider.padEnd(24)} ${head}${s ? `  (${s.source}, ${when(s.at)})` : ""}${r.error ? `  [refresh failed: ${r.error}]` : ""}`);
-        for (const w of s?.windows ?? []) console.log(`    ${String(w.name).padEnd(10)} ${String(w.usedPercent ?? "?").padStart(3)}% used${w.resetsAt ? `, resets ${when(w.resetsAt)}` : ""}${blockingWindow(s) === w && s.allowed === false ? "  ← blocking" : ""}`);
+        for (const w of s?.windows ?? []) {
+          // A window whose reset has passed says nothing about now: show it as stale, not current.
+          if (w.resetsAt && w.resetsAt <= Date.now()) { console.log(`    ${String(w.name).padEnd(10)}   ? (has reset since ${when(w.resetsAt)}; no fresh signal yet)`); continue; }
+          console.log(`    ${String(w.name).padEnd(10)} ${String(w.usedPercent ?? "?").padStart(3)}% used${w.resetsAt ? `, resets ${when(w.resetsAt)}` : ""}${blockingWindow(s) === w && s.allowed === false ? "  ← blocking" : ""}`);
+        }
         for (const c of r.cooldowns) console.log(`    cooldown ${c.target} until ${when(c.until)} [${c.code ?? c.cls}]`);
         if (!s && !r.cooldowns.length) console.log("    (Claude reports quota during calls; Codex is read live; others report only walls)");
       }

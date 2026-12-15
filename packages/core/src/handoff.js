@@ -6,28 +6,42 @@
 export const SECTION_ORDER = ["decisions", "facts", "done", "open", "files"];
 const CAPS = { decisions: 30, facts: 50, done: 25, open: 15, files: 30 };
 const MAX_ITEM = 320;
+// What the user asked for is the spec: their sentences may run longer before being clipped, so a
+// list of required keys or steps survives whole.
+const MAX_USER_ITEM = 900;
 
 const RE = {
   decision: /\b(?:decided|decision|we(?:'ll| will| should) (?:use|go with|keep|stick with|adopt|migrate)|let'?s (?:use|go with)|(?:chose|choose|chosen)\b|going with|settled on|switch(?:ed|ing)? to|instead of|prefer|agreed|use \S+ instead|the plan is)\b/i,
   strongDecision: /\b(?:decided|decision|chose|chosen|settled on|agreed|the plan is)\b/i,
-  constraint: /\b(?:must(?: not)?|never|always|don'?t|do not|cannot|can'?t|required|requirement|deadline|no more than|at most|at least \d|maximum|minimum)\b/i,
+  constraint: /\b(?:must(?: not)?|never|always|don'?t|do not|cannot|can'?t|require[sd]?|requirements?|deadline|no more than|at most|at least \d|maximum|minimum)\b/i,
   done: /\b(?:done|completed|finished|implemented|fixed|added|created|merged|migrated|wrote|written|updated|removed|deployed|passing|passes)\b/i,
   open: /\b(?:todo|to-do|open question|unclear|not sure|tbd|undecided|blocked on|still need to decide|need(?:s)? (?:a|to make a) decision)\b/i,
   next: /\b(?:next(?: step)?(?: is\b|:)|then we\b|after that\b|now (?:we|i) (?:will|should|need to)\b|plan:|the next thing\b)/i,
   supersede: /\b(?:actually|instead|change of plan|no longer|scratch that|correction|switch(?:ed|ing)? to|rather than|not .{1,40} any ?more|update:|changed to|moved to|replace[sd]? .{1,40} with)\b/i,
+  // A short step order ("Do q1 and q2 now.", "Now do step 3.", "Continue the task.") moves the work
+  // along; it is not a standing fact or constraint.
+  step: /^(?:(?:ok(?:ay)?|now|next|then|please|great|thanks),?\s+)*(?:do|continue|proceed|go ahead(?: and)?|start|finish|keep going|move on to)\b[^.!?]{0,60}[.!]?$/i,
   number: /\d/,
   ident: /`[^`]+`|\b[A-Z][a-zA-Z0-9]*[A-Z0-9][a-zA-Z0-9]*\b|\b\w+_\w+\b/,
   file: /(?:^|[\s`'"(])((?:\.{0,2}\/)?(?:[\w@.-]+\/)+[\w@.-]+\.[A-Za-z0-9]{1,8}|[\w@-]+\.(?:js|mjs|cjs|ts|tsx|jsx|py|go|rs|java|kt|rb|php|cs|cpp|c|h|sql|md|json|ya?ml|toml|ini|css|scss|html|sh|ps1|bat|env|lock|proto|graphql|tf))(?=$|[\s`'"),:;.])/g
 };
 // Words that signal a correction say nothing about its topic, so they never anchor one.
 const CUE_WORDS = new Set("actually change changed changes plan correction update updated scratch instead rather switch switched switching moved replace replaced replaces longer anymore decision decided noted confirm confirmed".split(" "));
+// Units name a magnitude, not a topic: "800 MB" and "a 1 MB buffer" are about different things.
+const UNITS = new Set("kb mb gb tb pb kib mib gib ms sec secs min mins hr hrs px pt em rem usd eur gbp rpm rps qps".split(" "));
 const STOP = new Set("about after again against because before being below between could doing during each from further having here into itself just more most other ought ours over same should some such than that their them then there these they this those through under until very were what when where which while whom with would your yours also will shall must the and for are but not you all any can had her was one our out has him his how its may new now old see two way who did get let put say she too use".split(" "));
 
 export function splitSentences(text) {
   const out = [];
+  let fenced = false;
   for (const raw of String(text ?? "").split(/\r?\n/)) {
-    const line = raw.replace(/^\s*(?:[-*•]|\d+[.)])\s+/, "").trim();
-    if (!line || /^```/.test(line)) continue;
+    // Fenced code is not prose: its lines are neither facts nor decisions.
+    if (/^\s*```/.test(raw)) { fenced = !fenced; continue; }
+    if (fenced) continue;
+    // Markdown headings label sections; they state nothing. Bold markers are formatting ("__" is left alone: it starts identifiers like __Host-sid).
+    if (/^\s*#{1,6}\s/.test(raw)) continue;
+    const line = raw.replace(/^\s*(?:[-*•]|\d+[.)])\s+/, "").replace(/\*\*/g, "").trim();
+    if (!line) continue;
     for (const s of line.split(/(?<=[.!?])\s+(?=[A-Z0-9`"'(\[])/)) { const t = s.trim(); if (t.length > 2) out.push(t); }
   }
   return out;
@@ -36,20 +50,25 @@ export function splitSentences(text) {
 // Significant terms used to match a superseding sentence to what it replaces.
 export function anchors(sentence) {
   const out = new Set();
-  const words = sentence.replace(/[`"'(),:;!?]/g, " ").split(/\s+/).filter(Boolean);
+  /** Lowercase subject words ("offsite", "buffer"), as opposed to values (names, paths). */
+  const topic = new Set();
+  // Keep a trailing ":" on a word ("Update:") so the next word is known to start a clause.
+  const words = sentence.replace(/[`"'(),;!?]/g, " ").replace(/:(?=\S)/g, " ").split(/\s+/).filter(Boolean);
   words.forEach((w, i) => {
-    const bare = w.replace(/[.]+$/, "");
+    const bare = w.replace(/[.:]+$/, "");
     if (!bare) return;
     const low = bare.toLowerCase();
-    if (STOP.has(low) || CUE_WORDS.has(low)) return;
-    if (/[A-Z]/.test(bare[0]) && i > 0 && bare.length > 1) out.add(low);
+    if (STOP.has(low) || CUE_WORDS.has(low) || UNITS.has(low)) return;
+    // A capital after "Update:" or a full stop starts a clause; it is not a name.
+    const startsClause = i === 0 || /[:.!?]$/.test(words[i - 1]);
+    if (/[A-Z]/.test(bare[0]) && !startsClause && bare.length > 1) out.add(low);
     else if (/[_/.]/.test(bare) && bare.length > 3) out.add(low);
-    else if (/^[a-z]{5,}$/.test(low) && !RE.supersede.test(low) && !RE.decision.test(low)) out.add(low);
+    else if (/^[a-z]{5,}$/.test(low) && !RE.supersede.test(low) && !RE.decision.test(low)) { out.add(low); topic.add(low); }
   });
-  return out;
+  return Object.assign(out, { topic });
 }
 
-function clip(s) { return s.length > MAX_ITEM ? `${s.slice(0, MAX_ITEM - 1)}…` : s; }
+function clip(s, max = MAX_ITEM) { return s.length > max ? `${s.slice(0, max - 1)}…` : s; }
 
 /**
  * Deterministic skeleton from a session.
@@ -64,7 +83,7 @@ export function buildSkeleton(session, { recentTurns = 6, workspace } = {}) {
     const key = `${section}:${text.toLowerCase().replace(/\s+/g, " ")}`;
     if (seen.has(key)) return;
     seen.add(key);
-    items[section].push({ text: clip(text), anchors: anchors(text), ...meta });
+    items[section].push({ text: clip(text, meta.user ? MAX_USER_ITEM : MAX_ITEM), anchors: anchors(text), ...meta });
   };
   const supersede = (sentence, idx) => {
     const a = anchors(sentence);
@@ -88,8 +107,9 @@ export function buildSkeleton(session, { recentTurns = 6, workspace } = {}) {
       // sentences (numbers, names, identifiers, paths) count, so generic advice stays out.
       if ((user || (!isQuestion && solid)) && !(goalText && s === goalText)) {
         // A user's decision or correction always counts; an assistant's only when concrete.
-        if ((RE.decision.test(s) || RE.supersede.test(s)) && (user || solid || RE.strongDecision.test(s))) add("decisions", s, { turn: idx });
-        else if ((user && RE.constraint.test(s)) || (solid && s.length < 260 && !(turn.role === "assistant" && RE.done.test(s)))) add("facts", s, { turn: idx });
+        if (user && RE.step.test(s)) { /* a step order, not a fact */ }
+        else if ((RE.decision.test(s) || RE.supersede.test(s)) && (user || solid || RE.strongDecision.test(s))) add("decisions", s, { turn: idx, user });
+        else if ((user && RE.constraint.test(s)) || (solid && s.length < 260 && !(turn.role === "assistant" && RE.done.test(s)))) add("facts", s, { turn: idx, user });
       }
       if (!user && solid && RE.done.test(s) && !isQuestion && !RE.open.test(s)) add("done", s, { turn: idx });
       if (RE.open.test(s) || (turn.role === "user" && isQuestion && idx < session.turns.length - 1 && !answered(session, idx))) add("open", s, { turn: idx });
@@ -114,7 +134,7 @@ export function buildSkeleton(session, { recentTurns = 6, workspace } = {}) {
     sections[sec] = [...rest, ...pinned].map((i) => i.text);
   }
   const userTurns = session.turns.filter((t) => t.role === "user");
-  sections.goal = goalNote?.text ?? session.meta?.goal ?? clip(splitSentences(userTurns[0]?.text ?? "").slice(0, 2).join(" ")) ?? null;
+  sections.goal = goalNote?.text ?? session.meta?.goal ?? clip(splitSentences(userTurns[0]?.text ?? "").slice(0, 2).join(" "), MAX_USER_ITEM) ?? null;
   sections.next = next?.text ?? null;
   const older = session.turns.slice(0, Math.max(0, session.turns.length - recentTurns));
   // Condensed older turns: only sentences that carry specifics survive.
@@ -143,7 +163,18 @@ export function isConcrete(s) {
   return false;
 }
 
-function overlap(a, b) { for (const x of a) if (b.has(x)) return true; return false; }
+// Does the newer sentence `a` talk about the same thing as the older `b`? Either they share two
+// anchors, or `a` covers every subject word of `b` ("The offsite moves to Lisbon" covers "The
+// offsite is in Porto"). One shared word that leaves the rest of `b`'s subject out ("savings" in
+// "first savings by May" vs "the savings target per month") is a different topic.
+function overlap(a, b) {
+  let n = 0;
+  for (const x of a) if (b.has(x)) n++;
+  if (n >= 2) return true;
+  const topic = b.topic ?? new Set();
+  if (n === 1 && topic.size) { for (const x of topic) if (!a.has(x)) return false; return true; }
+  return n === 1 && b.size === 1;
+}
 function answered(session, idx) { return session.turns.slice(idx + 1).some((t) => t.role === "assistant"); }
 
 /** Union of a skeleton and model-written sections. The model can add, never remove. */
@@ -152,7 +183,7 @@ export function mergeHandoff(skeleton, enriched) {
   const out = { ...skeleton };
   for (const sec of SECTION_ORDER) {
     const have = new Set((skeleton[sec] ?? []).map((s) => s.toLowerCase()));
-    const extra = (Array.isArray(enriched[sec]) ? enriched[sec] : []).filter((s) => typeof s === "string" && s.trim() && !have.has(s.toLowerCase())).map(clip);
+    const extra = (Array.isArray(enriched[sec]) ? enriched[sec] : []).filter((s) => typeof s === "string" && s.trim() && !have.has(s.toLowerCase())).map((s) => clip(s));
     out[sec] = [...(skeleton[sec] ?? []), ...extra].slice(0, CAPS[sec] * 2);
   }
   if (!out.goal && typeof enriched.goal === "string") out.goal = clip(enriched.goal);

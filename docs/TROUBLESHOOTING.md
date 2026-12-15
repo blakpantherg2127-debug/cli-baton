@@ -1,0 +1,97 @@
+# Troubleshooting
+
+Start with these two commands. Both are read-only and make no model calls:
+
+```bash
+npx cli-baton doctor     # each CLI found: version, what it supports, sign-in state, quota source
+npx cli-baton quota      # each subscription: usage per window, next reset, predicted wall
+```
+
+If you're reporting a problem, `npx cli-baton report` prints a redacted bundle: versions,
+capabilities, target states, and environment variable *names* only. It is printed in full before
+anything is saved, and it is never sent anywhere. Paste the parts you're comfortable sharing
+into the issue.
+
+## Things we hit for real, and what to do
+
+**"Codex: model is not supported when using Codex with a ChatGPT account"** (MODEL_NOT_FOUND)
+Your `~/.codex/config.toml` names a model your plan can't use. cli-baton picks the account's
+default model from `codex app-server` (`model/list`) when it detects Codex, so this only happens
+if you pinned `model` on a target. Run `npx cli-baton doctor` to see the models your account
+offers.
+
+**An agent answers with a warning instead of an answer** (for example "⚠ You do not have a
+valid license"). Some ACP agents report refusals as ordinary messages. cli-baton classifies the
+known shapes as AUTH_REQUIRED and fails over. If you see one that isn't caught, please report it
+with `cli-baton report`.
+
+**`quota` shows "has reset since … no fresh signal yet."** The last snapshot is from a window
+that has already reset. Claude reports usage only as part of a call, so the number refreshes on
+your next Claude call. Codex is read live from `codex app-server`.
+
+**A coding agent says it "could not run npm test".** That's the CLI's own permission system
+working. cli-baton never adds permission flags. If you want an agent to run commands or edit
+files unattended, set that in its config or in the target's `extraArgs`, and do it only in a
+folder you're willing to let it change. Pass `verify` to have cli-baton run your test command
+itself after each agent turn and record the result.
+
+**Every call fails with ALL_TARGETS_COOLING.** Every backend in the alias is waiting out a wall.
+The error carries `retryAt`. `npx cli-baton queue add …` runs the job after the reset, or you
+can add another backend to the alias.
+
+**A CLI updated and calls now fail with FORMAT_CHANGED.** cli-baton saw output it doesn't
+recognize, tried its fallback driver, and is telling you rather than guessing. Update cli-baton,
+or pin the target to the older driver (`driver: "json"`) until a release supports the new
+format.
+
+**Gemini CLI: "This client is no longer supported for Gemini Code Assist for individuals"**
+(AUTH_REQUIRED). Google has ended Gemini CLI sign-in for individual Google accounts and points
+them to Antigravity (`agy`). Run the Gemini CLI with your own `GEMINI_API_KEY`, or with a Google
+Cloud project (`GOOGLE_CLOUD_PROJECT`), or use cli-baton's `gemini-api` adapter with the key directly.
+
+**Windows: an agent CLI isn't found even though it works in your terminal.** Set the
+`*_BIN` variable to the full path (for example `CLAUDE_BIN`), or make sure the folder is on
+the PATH that your Node process inherits.
+
+## Every error code
+
+Every error is a `GatewayError` with a `cls` (which drives failover and cooldowns), a `code`,
+and a `hint`. This table is generated from `packages/core/src/errors.js`; a test fails if a
+code is missing.
+
+| code | class | what to do |
+| --- | --- | --- |
+| `QUOTA_LIMIT` | quota | The backend's usage limit was reached. The gateway waits until the parsed reset; add more targets to the alias to keep working meanwhile. |
+| `RATE_LIMITED` | quota | The provider is rate-limiting this key. Lower concurrency for this target or add another target to the alias. |
+| `AUTH_REQUIRED` | auth | Sign in to the CLI once interactively (for example `claude`, `codex login`, `gemini`), or check the API key. |
+| `INSUFFICIENT_BALANCE` | auth | The API account has no credit left. Top it up or remove the target from the alias. |
+| `MODEL_NOT_FOUND` | auth | The configured model id is not available to this account. Run `npx cli-baton detect` to list models, then fix the target's `model`. |
+| `CLI_NOT_FOUND` | auth | Install the CLI and make sure it is on PATH, or set its *_BIN environment variable (for example CLAUDE_BIN) to the executable. |
+| `API_KEY_CONFLICT` | auth | An API-key variable is set that would make the CLI bill the API instead of your subscription. Unset it, or use the API adapter on purpose. |
+| `BACKEND_UNAVAILABLE` | transient | The backend is overloaded or unreachable. The gateway retries it after a short cooldown; nothing to do unless it persists. |
+| `TIMEOUT` | timeout | The backend took longer than timeoutMs. Raise `timeoutMs`, shorten the input, or prefer a faster target. |
+| `OUTPUT_TOO_LARGE` | bad-output | The CLI printed more than the output cap. Ask for a shorter answer or raise `maxOutputBytes` on the target. |
+| `BAD_JSON` | bad-output | The backend did not return valid JSON. Simplify the schema or move targets with native structured output earlier in the alias. |
+| `SCHEMA_MISMATCH` | bad-output | The JSON did not match the schema. Check the schema, or add an example to the prompt. |
+| `VALIDATION_FAILED` | bad-output | The JSON failed a `validate` rule. Check the rule, or state the constraint in the prompt as well. |
+| `EMPTY_OUTPUT` | bad-output | The backend returned nothing. Try again or check the CLI's own logs. |
+| `PROMPT_TOO_LARGE` | other | The prompt exceeds what this backend accepts (for example a command-line length cap). Use a target with a larger input limit. |
+| `BACKEND_ERROR` | other | The backend reported an error the gateway does not recognize. The message has the backend's own text. |
+| `INVALID_REQUEST` | invalid-request | Fix the call arguments; the message names the field. |
+| `INVALID_SCHEMA` | invalid-request | The JSON Schema could not be compiled (Draft-07). The message names the problem. |
+| `UNKNOWN_MODEL` | invalid-request | Use an alias from `gw.status().aliases` or `@<target-id>`. |
+| `CONFIG_INVALID` | config | Fix the gateway config; the message names the field and file. |
+| `NO_TARGETS` | config | No backend was found. Install a CLI (claude, codex, agy, gemini), set an API key, or pass `config.targets`. |
+| `ADAPTER_MISSING` | config | A target names an adapter that is not registered. Pass it in `createGateway({ adapters })`. |
+| `BUDGET_EXCEEDED` | budget | The call would exceed the budget. Raise `budget`, shorten the input, or choose a cheaper alias. |
+| `CANCELLED` | cancelled | The caller's AbortSignal fired; the backend process tree was stopped. |
+| `GATEWAY_CLOSED` | cancelled | `gw.close()` was called; create a new gateway to keep going. |
+| `CONTEXT_OVERFLOW` | context-overflow | Pinned context alone exceeds the target's window. Unpin something, shrink a file, or use the `long-context` alias. |
+| `STREAM_INTERRUPTED` | stream-interrupted | The backend failed after text was already streamed, so no failover was attempted. `partialText` has what arrived; retry the call. |
+| `ALL_TARGETS_COOLING` | exhausted | Every target is cooling down or over budget. Wait until `retryAt`, or add another backend to the alias. |
+| `ALL_TARGETS_FAILED` | exhausted | Every target was tried and none produced a valid answer. See `attempts` for each backend's reason. |
+| `ALL_TARGETS_UNAVAILABLE` | exhausted | Every target needs sign-in or is missing. Run `npx cli-baton doctor`. |
+| `SESSION_CORRUPT` | config | The session file could not be read. Delete it with `gw.sessions.delete(id)` or restore it from version control. |
+| `MEMORY_CONFLICT` | config | The file is hand-written, so it was left alone. Use block mode (`--block`) to manage only a marked section, or delete the file. |
+| `FORMAT_CHANGED` | other | This CLI version prints output cli-baton does not recognize (it was probably updated). cli-baton tried its fallback driver; update cli-baton, or pin a driver with `driver: "json"` on the target, and run `npx cli-baton doctor`. |
+| `INTERNAL` | other | This looks like a bug in cli-baton. Please report it with the requestId. |

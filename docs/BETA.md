@@ -7,7 +7,7 @@ logins and keys**. Nothing is hosted, and nothing is sent to the maintainers unl
 
 ## Install (about 5 minutes)
 
-You need Node 22 or newer and at least one signed-in CLI (`claude`, `codex`, `agy` or `gemini`) or
+You need Node 22 or newer and at least one signed-in CLI (`claude`, `codex` or `agy`; `gemini` with a GEMINI_API_KEY) or
 an API key.
 
 ```bash

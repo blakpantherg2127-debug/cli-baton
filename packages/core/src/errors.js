@@ -15,7 +15,7 @@ export const ERROR_CLASSES = ["transient", "timeout", "quota", "auth", "bad-outp
 export const ERROR_CODES = {
   QUOTA_LIMIT: { cls: "quota", hint: "The backend's usage limit was reached. The gateway waits until the parsed reset; add more targets to the alias to keep working meanwhile." },
   RATE_LIMITED: { cls: "quota", hint: "The provider is rate-limiting this key. Lower concurrency for this target or add another target to the alias." },
-  AUTH_REQUIRED: { cls: "auth", hint: "Sign in to the CLI once interactively (for example `claude`, `codex login`, `gemini`), or check the API key." },
+  AUTH_REQUIRED: { cls: "auth", hint: "Sign in to the CLI once interactively (for example `claude` or `codex login`), or check the API key (Gemini CLI: GEMINI_API_KEY)." },
   INSUFFICIENT_BALANCE: { cls: "auth", hint: "The API account has no credit left. Top it up or remove the target from the alias." },
   MODEL_NOT_FOUND: { cls: "auth", hint: "The configured model id is not available to this account. Run `npx cli-baton detect` to list models, then fix the target's `model`." },
   CLI_NOT_FOUND: { cls: "auth", hint: "Install the CLI and make sure it is on PATH, or set its *_BIN environment variable (for example CLAUDE_BIN) to the executable." },
@@ -82,9 +82,9 @@ export const gatewayError = (code, message, extra = {}) => new GatewayError(mess
 const BALANCE_RE = /insufficient balance|\b402\b|payment required|credit balance/i;
 const MODEL_RE = /model .{0,60}(?:does not exist|not found|not supported|is not available)|unknown model|invalid model/i;
 const MISSING_RE = /ENOENT|is not recognized as an internal|command not found|could not start/i;
-const AUTH_RE = /\b401\b|\b403\b|unauthori[sz]ed|permission denied|invalid api key|api key not valid|not logged in|not signed in|please (?:run|log ?in|sign in)|login required|failed to authenticate|authentication (?:failed|required|error)|needs login|invalid x-api-key|requires a newer version|not eligible|eligibility check failed|verify your account|login (?:has )?(?:expired|reached its time limit)/i;
+const AUTH_RE = /\b401\b|\b403\b|unauthori[sz]ed|permission denied|invalid api key|api key not valid|not logged in|not signed in|please (?:run|log ?in|sign in)|login required|failed to authenticate|authentication (?:failed|required|error)|needs login|invalid x-api-key|requires a newer version|not eligible|eligibility check failed|verify your account|login (?:has )?(?:expired|reached its time limit)|(?:do not|don't) have a valid license|try (?:using the latest version and )?logging in again|set an auth method|client is no longer supported|migrate to the antigravity/i;
 const RATE_RE = /\b429\b|rate.?limit|too many requests/i;
-const QUOTA_RE = /session limit|usage limit|quota (?:exceeded|reached)|individual quota|resource_exhausted|limit reached|out of (?:credits|usage)|resets? in|try again at|resets? at/i;
+const QUOTA_RE = /session limit|usage limit|quota (?:exceeded|reached)|exhausted (?:your|the) (?:daily |monthly )?quota|resource has been exhausted|individual quota|resource_exhausted|limit reached|out of (?:credits|usage)|resets? in|try again at|resets? at/i;
 const TIMEOUT_RE = /timed? ?out|timeout|deadline exceeded/i;
 const TRANSIENT_RE = /\b(?:500|502|503|504|529)\b|unavailable|high demand|overloaded|ECONNRESET|ECONNREFUSED|EAI_AGAIN|ETIMEDOUT|socket hang up|fetch failed|internal (?:server )?error|bad gateway/i;
 
