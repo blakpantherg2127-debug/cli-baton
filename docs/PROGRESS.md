@@ -170,11 +170,14 @@ agy: 1 refused call.
   agent B continues from the handoff with only "Continue the task."), and a no-context control.
   It scores only the hidden tests and records every run's final diff. `--replay` re-scores
   recorded diffs in CI with no model calls; `--rescore` applies a scorer change to recorded runs.
-- **Tasks:** `refactor-inventory`, `slugify-cli` and `ledger-chat`. In `ledger-chat` the
-  requirements exist only in the conversation. Each task is proven solvable by a reference solution
+- **Tasks:** three coding tasks (`refactor-inventory`, `slugify-cli`, `ledger-chat`) and one
+  research task (`incident-research` v2: answer questions from incident notes). In `ledger-chat`
+  and `incident-research`, some requirements exist only in the conversation. Each task is proven solvable by a reference solution
   in tests.
 
 **Real results (2026-12-14, published in `docs/bench/RESULTS.md`):**
+- **incident-research v2, claude→codex:** baseline 5/5, switch 5/5, control 3/5. Without the
+  handoff, Codex never learned that q4 and q5 existed.
 - **claude→codex, 3 tasks:** baseline 100%, switch 100%, control 92%. In the control, Codex
   without the handoff couldn't know that `ledger-chat`'s change 4 existed. Retention is
   **100%**.
@@ -191,8 +194,15 @@ agy: 1 refused call.
   now lives outside the repo, a guard refuses to record a run that leaked it, and the run was
   repeated from scratch.
 
+- **Research task v1 was excluded (D-51).** Its switch runs scored 0/5 twice with every answer
+  correct. The saved session showed that Claude itself chose keys like `q1_longest` in turn 1, and
+  Codex kept them. The prompt was ambiguous; v2 names the keys. While diagnosing it, three handoff
+  flaws turned up and were fixed (D-53): long user specs were clipped, code lines counted as facts,
+  and step orders appeared as constraints.
+
 **Spend:** 11 bench runs, roughly 22 Claude (haiku) turns and 12 Codex turns. Codex's 5-hour window
-went from 4% to 43%, and its weekly window from 17% to 23%.
+went from 4% to 43%, and its weekly window from 17% to 23%. The research task added 10 more runs
+(v1, v1 repeats, v2), and Codex reached about 60% of its 5-hour window.
 
 ## Next
 - **Open the top PR:** M4 plus the M6 bench, the M9 start, and the demo evidence.
