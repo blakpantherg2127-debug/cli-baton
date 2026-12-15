@@ -70,7 +70,10 @@ export function pickUp(gw, o) {
   if (lin && lin.tool === source.tool && source.mtime >= lin.launchedAt && gw.sessionStore.exists(lin.sessionId)) {
     const since = Math.max(lin.launchedAt - 5000, lin.mergedUpTo?.[source.id] ?? 0);
     const turns = convert(source.tool, readFileSync(source.file, "utf8"))
-      .filter((r) => r.type === "turn" && r.ts && Date.parse(r.ts) > since && !(r.role === "user" && HANDOFF_MESSAGE.test(r.text ?? "")));
+      .filter((r) => r.type === "turn" && r.ts && Date.parse(r.ts) > since)
+      // Our launch message is boilerplate; the user's own "next step" inside it is history.
+      .map((r) => (r.role === "user" && HANDOFF_MESSAGE.test(r.text ?? "") ? { ...r, text: (/Next step from me: ([\s\S]*)$/.exec(r.text)?.[1] ?? "").trim() } : r))
+      .filter((r) => r.text);
     if (turns.length) {
       gw.sessionStore.append(lin.sessionId, ...turns, { type: "native", actor: { tool: source.tool }, id: String(source.id) });
       lin.mergedUpTo = { ...lin.mergedUpTo, [source.id]: Math.max(...turns.map((t) => Date.parse(t.ts))) };

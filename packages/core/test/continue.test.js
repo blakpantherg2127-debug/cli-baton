@@ -219,7 +219,7 @@ test("interactive continue: writes the handoff, opens the next agent's UI, and m
   const require = (await import("node:module")).createRequire(import.meta.url);
   try {
     const info = [];
-    const r = await continueSession(gw, { cwd: f.cwd, env: f.env, interactive: true, spawnFn, out: sink(), info: (s) => info.push(s) });
+    const r = await continueSession(gw, { cwd: f.cwd, env: f.env, interactive: true, spawnFn, prompt: "Add input validation.", out: sink(), info: (s) => info.push(s) });
     assert.equal(r.interactive, true);
     assert.equal(launched.length, 1);
     assert.equal(launched[0].stdio, "inherit", "the user gets the agent's own UI in this terminal");
@@ -235,10 +235,11 @@ test("interactive continue: writes the handoff, opens the next agent's UI, and m
     const info2 = [];
     const back = await continueSession(gw, { cwd: f.cwd, env: f.env, interactive: true, spawnFn, out: sink(), info: (s) => info2.push(s) });
     assert.equal(back.id, r.id, "one history across tools");
-    assert.match(info2[0], /Merged 1 new turn\(s\) from your Codex session/);
+    assert.match(info2[0], /Merged 2 new turn\(s\) from your Codex session/);
     assert.ok(launched[1].args.includes(join(f.home, "claude.js")), "after Codex, it moves to another agent");
     const hist = readFileSync(join(f.cwd, ".clibaton", "transcript.md"), "utf8");
     assert.match(hist, /Added input validation/, "Codex's work is in the history Claude now reads");
     assert.doesNotMatch(hist, /### User\n\nRead \.clibaton\/handoff\.md/, "our own launch message is not history");
+    assert.match(hist, /### User\n\nAdd input validation\./, "but the user's own next step inside it is");
   } finally { await gw.close(); }
 });
