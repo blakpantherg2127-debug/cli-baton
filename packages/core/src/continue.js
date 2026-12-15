@@ -66,8 +66,10 @@ export function pickUp(gw, o) {
       });
     }
   }
+  // File times can trail the clock by a few ms (coarse filesystem timestamps on Linux), so allow
+  // the same 5 s of slack the turn filter uses.
   const lin = o.fresh ? null : readLineage(gw);
-  if (lin && lin.tool === source.tool && source.mtime >= lin.launchedAt && gw.sessionStore.exists(lin.sessionId)) {
+  if (lin && lin.tool === source.tool && source.mtime >= lin.launchedAt - 5000 && gw.sessionStore.exists(lin.sessionId)) {
     const since = Math.max(lin.launchedAt - 5000, lin.mergedUpTo?.[source.id] ?? 0);
     const turns = convert(source.tool, readFileSync(source.file, "utf8"))
       .filter((r) => r.type === "turn" && r.ts && Date.parse(r.ts) > since)
