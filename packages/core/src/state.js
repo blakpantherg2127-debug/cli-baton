@@ -1,6 +1,8 @@
 // Machine-wide gateway state: cooldowns, observed quota walls and spend. Quotas belong to the
 // account, not the process, so every gateway on the machine shares one file. Writes are
-// read-modify-write under a lock directory with atomic rename; reads are cached by mtime.
+// read-modify-write under a lock directory with atomic rename; reads are cached by file identity
+// (inode, size and mtime): two writes inside one clock tick share an mtime on Windows, but every
+// write renames a new file into place, so the inode changes.
 import { mkdirSync, readFileSync, writeFileSync, renameSync, rmSync, statSync, existsSync } from "node:fs";
 import { join } from "node:path";
 import { homedir } from "node:os";
@@ -9,6 +11,11 @@ export function defaultSharedDir(env = process.env) {
   if (process.platform === "win32") return join(env.LOCALAPPDATA ?? join(homedir(), "AppData", "Local"), "cli-baton");
   if (process.platform === "darwin") return join(homedir(), "Library", "Caches", "cli-baton");
   return join(env.XDG_STATE_HOME ?? join(homedir(), ".local", "state"), "cli-baton");
+}
+
+function fileKey(file) {
+  const st = statSync(file, { bigint: true });
+  return `${st.ino}:${st.size}:${st.mtimeNs}`;
 }
 
 const EMPTY = () => ({ version: 1, cooldowns: {}, walls: {}, spend: {}, usage: {}, quota: {} });
@@ -21,17 +28,17 @@ export class StateStore {
     this.file = this.dir ? join(this.dir, "state.json") : null;
     this.mem = EMPTY();
     this.cache = null;
-    this.mtime = 0;
+    this.key = "";
     if (this.dir) mkdirSync(this.dir, { recursive: true });
   }
 
   read() {
     if (!this.file) return this.mem;
-    let m = 0;
-    try { m = statSync(this.file).mtimeMs; } catch { return (this.cache = EMPTY()); }
-    if (this.cache && m === this.mtime) return this.cache;
+    let k;
+    try { k = fileKey(this.file); } catch { this.key = ""; return (this.cache = EMPTY()); }
+    if (this.cache && k === this.key) return this.cache;
     try { this.cache = { ...EMPTY(), ...JSON.parse(readFileSync(this.file, "utf8")) }; } catch { this.cache = EMPTY(); }
-    this.mtime = m;
+    this.key = k;
     return this.cache;
   }
 
@@ -48,7 +55,7 @@ export class StateStore {
       writeFileSync(tmp, JSON.stringify(s));
       renameSync(tmp, this.file);
       this.cache = s;
-      try { this.mtime = statSync(this.file).mtimeMs; } catch { this.mtime = 0; }
+      try { this.key = fileKey(this.file); } catch { this.key = ""; }
       return s;
     } finally { unlock(); }
   }

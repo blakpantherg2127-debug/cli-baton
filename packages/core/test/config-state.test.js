@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, writeFileSync } from "node:fs";
+import { mkdtempSync, writeFileSync, utimesSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { normalizeConfig, defaultAliases, readConfigFile, findConfigFile } from "../src/config.js";
@@ -74,6 +74,20 @@ test("state store: never shortens, persists, tracks walls and spend", () => {
   assert.equal(s.spent("p", "month"), 0.75);
   s.clearCooldown();
   assert.equal(new StateStore({ dir: false }).cooldown("a"), null);
+});
+
+test("state store: another process's write is seen even when it lands in the same clock tick", () => {
+  const dir = mkdtempSync(join(tmpdir(), "cligw-tick-"));
+  const a = new StateStore({ dir });
+  const b = new StateStore({ dir });
+  b.setCooldown(["claude"], { until: Date.now() + 60_000, cls: "quota", code: "QUOTA_LIMIT", reason: "wall" });
+  const file = join(dir, "state.json");
+  const tick = Math.floor(Date.now() / 1000); // both writes get one timestamp, as on Windows within one tick
+  utimesSync(file, tick, tick);
+  assert.equal(a.cooldown("claude")?.code, "QUOTA_LIMIT");
+  b.clearCooldown("claude");
+  utimesSync(file, tick, tick);
+  assert.equal(a.cooldown("claude"), null);
 });
 
 test("adapter helpers: parsers and contract validation", () => {
