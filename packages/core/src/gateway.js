@@ -15,6 +15,7 @@ import { normalizeConfig, readConfigFile, findConfigFile, defaultAliases, DEFAUL
 import { StateStore, defaultSharedDir, nextPeriodStart } from "./state.js";
 import { blockingWindow } from "./quota.js";
 import { SessionStore, checkSessionId, NOTE_KINDS } from "./sessions.js";
+import { SPEC_ID, exportSession, validateSession, parseSessionText, upgradeRecord, fromClaudeCode, fromCodexRollout } from "./spec.js";
 import { buildSkeleton, renderHandoff, renderEarlier, handoffVariants, mergeHandoff, HANDOFF_SCHEMA, enrichmentPrompt, splitSentences } from "./handoff.js";
 import { validateSchema, applyRules, ruleHints, parseJsonPayload, compileSchema } from "./schema.js";
 import { toPrompt, contentText } from "./prompt.js";
@@ -444,13 +445,16 @@ export class Gateway {
       let handoff;
       if (session) {
         const recs = [];
-        if (!session.meta) recs.push({ type: "meta", id: session.id, createdAt: this.now(), mode: opts.mode ?? "completion", cwd: opts.mode === "agent" ? invokeReq.cwd : undefined });
+        const actor = { tool: target.adapter, target: id, model: result.model ?? target.model ?? null };
         if (isSwitch) { handoff = { from: session.lastTarget, to: id, tokens: compiled.tokens }; this.emit("handoff", { requestId, sessionId: session.id, ...handoff }); recs.push({ type: "handoff", from: session.lastTarget, to: id, source: compiled.handoffSource ?? "skeleton", tokens: compiled.tokens }); }
         recs.push({ type: "turn", role: "user", text: req.userRaw });
-        recs.push({ type: "turn", role: "assistant", text, target: id, model: result.model ?? target.model ?? null });
-        if (result.nativeId && caps.nativeResume) recs.push({ type: "native", target: id, nativeId: result.nativeId });
-        this.sessionStore.append(session.id, ...recs);
-        for (const r of recs) session.apply(r);
+        recs.push({ type: "turn", role: "assistant", text, actor });
+        if (result.nativeId && caps.nativeResume) recs.push({ type: "native", actor: { tool: target.adapter, target: id }, id: result.nativeId, kind: target.adapter === "codex" ? "thread" : target.adapter === "agy" ? "conversation" : "session" });
+        if (result.quotaSnapshot) recs.push({ type: "quota", provider: target.provider, source: result.quotaSnapshot.source, allowed: result.quotaSnapshot.allowed, windows: result.quotaSnapshot.windows.map((w) => ({ name: w.name, usedPercent: w.usedPercent, resetsAt: w.resetsAt ? new Date(w.resetsAt).toISOString() : null })) });
+        const headerFields = { mode: opts.mode ?? "completion", cwd: opts.mode === "agent" ? invokeReq.cwd : undefined };
+        const written = this.sessionStore.appendWith(session.id, headerFields, recs);
+        if (!session.meta) session.apply(this.sessionStore.header(session.id, headerFields));
+        for (const r of written) session.apply(r);
         await this.maybeCheckpoint(session, target, caps, result, opts, signal);
       }
 
@@ -560,7 +564,7 @@ export class Gateway {
   // about now), ask it for an enriched handoff while it still has the context.
   async maybeCheckpoint(session, target, caps, result, opts, signal) {
     const pressure = this.state.wallPressure(target.provider);
-    const window = (session.turns.reduce((a, t) => a + (t.tokensEst ?? 0), 0)) / caps.contextWindow;
+    const window = (session.turns.reduce((a, t) => a + (t.tokens ?? t.tokensEst ?? 0), 0)) / caps.contextWindow;
     const reason = result.quota ? `${result.quota.level}: ${result.quota.reason}` : pressure != null && pressure >= 0.85 ? `usage at ${(pressure * 100).toFixed(0)}% of where this provider usually hits its wall` : window >= 0.7 ? `session uses ${(window * 100).toFixed(0)}% of ${target.id}'s context window` : null;
     if (!reason || opts.checkpoint === false || this.settings.session.enrich === false) return;
     const last = session.latestCheckpoint;
@@ -624,7 +628,27 @@ export class Gateway {
         if (enrich) sections = mergeHandoff(sections, await this.enrich(s, model ?? this.settings.session.summarizer ?? (this.config.aliases.cheap ? "cheap" : Object.keys(this.config.aliases)[0]), signal));
         return { sections, text: renderHandoff(sections, { from: s.lastTarget, turns: s.turns.length }) };
       },
-      export: (id) => store.records(id)
+      /** Raw stored records (as written). */
+      records: (id) => store.records(id),
+      /** A conforming cli-baton/session/1 file. stripPaths drops absolute paths for sharing. */
+      export: (id, { stripPaths = false } = {}) => {
+        if (!store.exists(id)) throw new GatewayError(`no session ${id}`, { code: "INVALID_REQUEST" });
+        const toolOf = (t) => this.config.targets[t]?.adapter ?? t;
+        return exportSession(store.records(id), { id, stripPaths, toolOf, now: this.now() });
+      },
+      /**
+       * Imports a session: a cli-baton/session/1 file, or a tool's own log with from: "claude" |
+       * "codex" (converted). Validated before anything is written. Returns { id, records, warnings }.
+       */
+      import: (text, { id, from } = {}) => {
+        const records = from === "claude" ? fromClaudeCode(text, { id }) : from === "codex" ? fromCodexRollout(text, { id }) : parseSessionText(text).map((r) => upgradeRecord(r));
+        if (from == null && records[0]?.type !== "session") records.unshift({ type: "session", spec: SPEC_ID, id: id ?? "imported", created: records.find((r) => r.ts)?.ts ?? new Date(this.now()).toISOString() });
+        const v = validateSession(records);
+        if (!v.ok) throw new GatewayError(`not a valid ${SPEC_ID} session: ${v.errors.slice(0, 3).map((e) => `line ${e.line}: ${e.message}`).join("; ")}`, { code: "INVALID_REQUEST", details: v.errors });
+        const sid = checkSessionId(id ?? records[0].id);
+        const n = store.importRecords(sid, records);
+        return { id: sid, records: n, warnings: v.warnings };
+      }
     };
   }
 }

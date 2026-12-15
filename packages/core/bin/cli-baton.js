@@ -2,11 +2,12 @@
 // cli-baton command line: detect, doctor, serve, token, memory, sessions, status.
 import { createGateway } from "../src/index.js";
 import { serve, resolveToken } from "../src/server.js";
+import { readFileSync, writeFileSync } from "node:fs";
 
 const [cmd = "help", ...rest] = process.argv.slice(2);
 const flags = new Set(rest.filter((a) => a.startsWith("--")));
 const flag = (name, dflt) => { const i = rest.indexOf(name); return i >= 0 && rest[i + 1] && !rest[i + 1].startsWith("--") ? rest[i + 1] : dflt; };
-const positional = rest.filter((a, i) => !a.startsWith("--") && !(i > 0 && rest[i - 1].startsWith("--") && ["--port", "--config", "--tools", "--host"].includes(rest[i - 1])));
+const positional = rest.filter((a, i) => !a.startsWith("--") && !(i > 0 && rest[i - 1].startsWith("--") && ["--port", "--config", "--tools", "--host", "--out", "--from", "--id"].includes(rest[i - 1])));
 const gwOpts = () => ({ ...(flag("--config") ? { config: flag("--config") } : {}) });
 const when = (ms) => (ms ? new Date(ms).toLocaleString() : "");
 
@@ -24,6 +25,10 @@ const HELP = `cli-baton <command>
   memory render [--block] [--dry-run] [--tools claude,codex,gemini]
                          write the tool files from .clibaton/memory.md (never overwrites hand-written files)
   sessions list | show <id> | handoff <id> | delete <id>
+  sessions export <id> [--out file] [--strip-paths]   write a cli-baton/session/1 file
+  sessions import <file> [--from claude|codex] [--id name]
+                         import a session file, or convert a Claude Code / Codex session log
+  sessions validate <file>                            check a file against the session format
   cooldowns clear [<target>]
 
 Common: --config <file>   (default: ./clibaton.config.{json,yaml} or auto-detect)`;
@@ -130,6 +135,24 @@ async function main() {
       if (sub === "show") { const s = gw.sessions.get(id); if (!s) { console.error("no such session"); return 1; } for (const t of s.turns) console.log(`\n[${t.role}${t.target ? ` @${t.target}` : ""}] ${t.text}`); return 0; }
       if (sub === "handoff") { console.log((await gw.sessions.handoff(id)).text); return 0; }
       if (sub === "delete") { console.log(gw.sessions.delete(id) ? "deleted" : "no such session"); return 0; }
+      if (sub === "export") {
+        const text = gw.sessions.export(id, { stripPaths: flags.has("--strip-paths") });
+        if (flag("--out")) { writeFileSync(flag("--out"), text); console.log(`wrote ${flag("--out")} (${text.split(/\r?\n/).filter(Boolean).length} records)`); } else process.stdout.write(text);
+        return 0;
+      }
+      if (sub === "import") {
+        const r = gw.sessions.import(readFileSync(id, "utf8"), { from: flag("--from"), id: flag("--id") });
+        console.log(`imported session ${r.id} (${r.records} records${r.warnings.length ? `, ${r.warnings.length} preserved unknown record(s)` : ""})`);
+        return 0;
+      }
+      if (sub === "validate") {
+        const { validateSession } = await import("../src/spec.js");
+        const v = validateSession(readFileSync(id, "utf8"));
+        for (const e of v.errors) console.log(`✗ line ${e.line}: ${e.message}`);
+        for (const w of v.warnings) console.log(`· line ${w.line}: ${w.message}`);
+        console.log(v.ok ? `✓ valid cli-baton/session/1 (${v.records.length} records)` : "✗ not a valid cli-baton/session/1 file");
+        return v.ok ? 0 : 1;
+      }
       console.error(`unknown sessions command ${sub}`);
       return 2;
     }

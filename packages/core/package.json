@@ -19,6 +19,10 @@
     "./testing": {
       "types": "./types/testing.d.ts",
       "default": "./src/testing/index.js"
+    },
+    "./spec": {
+      "types": "./types/spec.d.ts",
+      "default": "./src/spec-kit.js"
     }
   },
   "bin": {
@@ -26,6 +30,7 @@
   },
   "files": [
     "src",
+    "spec",
     "types",
     "bin",
     "examples",

@@ -1,0 +1,181 @@
+// cli-baton/session/1: the open session format (docs/spec/session-v1.md).
+// Validation, upgrade of 0.1 records, export/import, and converters from tools' own session logs.
+import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
+import { compileSchema } from "./schema.js";
+import { GatewayError } from "./errors.js";
+
+export const SPEC_ID = "cli-baton/session/1";
+export const RECORD_TYPES = ["session", "turn", "native", "note", "handoff", "checkpoint", "workspace", "command", "quota"];
+export const SCHEMA = JSON.parse(readFileSync(fileURLToPath(new URL("../spec/session-v1.schema.json", import.meta.url)), "utf8"));
+const PRODUCER = { name: "cli-baton", version: "0.2.0" };
+
+const validators = new Map();
+function validatorFor(type) {
+  if (!validators.has(type)) validators.set(type, compileSchema({ definitions: SCHEMA.definitions, $ref: `#/definitions/${type}` }));
+  return validators.get(type);
+}
+
+const iso = (t) => (typeof t === "number" ? new Date(t).toISOString() : t);
+
+/**
+ * Upgrades one record to v1 (0.1 wrote numeric ts, `target`/`model` on turns and
+ * `{ target, nativeId }` natives). v1 records pass through unchanged; unknown fields are kept.
+ * The 0.1 `meta` record becomes a header patch: { type: "session", ... } without spec/id.
+ */
+export function upgradeRecord(r, { toolOf = (t) => t } = {}) {
+  if (!r || typeof r !== "object") return r;
+  const out = { ...r };
+  if (out.ts != null) out.ts = iso(out.ts);
+  if (out.type === "meta") {
+    const { type, ts, createdAt, id, ...rest } = out;
+    return { type: "session", ...(createdAt ? { created: iso(createdAt) } : {}), ...rest, legacyMeta: true };
+  }
+  if (out.type === "turn" && !out.actor && (out.target || out.model)) {
+    out.actor = { tool: toolOf(out.target) ?? out.target ?? "unknown", ...(out.target ? { target: out.target } : {}), ...(out.model !== undefined ? { model: out.model } : {}) };
+    delete out.target; delete out.model;
+  }
+  if (out.type === "turn" && out.tokensEst != null && out.tokens == null) { out.tokens = out.tokensEst; delete out.tokensEst; }
+  if (out.type === "native" && out.nativeId != null) {
+    out.actor = { tool: toolOf(out.target) ?? out.target ?? "unknown", target: out.target };
+    out.id = out.nativeId;
+    out.kind = out.kind ?? "session";
+    delete out.nativeId; delete out.target;
+  }
+  if (out.type === "handoff" && !out.source) out.source = "skeleton";
+  if (out.type === "quota" && Array.isArray(out.windows)) out.windows = out.windows.map((w) => ({ ...w, resetsAt: w.resetsAt == null ? null : iso(w.resetsAt) }));
+  return out;
+}
+
+/** Parses NDJSON. A torn final line is ignored; a malformed line elsewhere is an error. */
+export function parseSessionText(text) {
+  const lines = String(text ?? "").split(/\r?\n/);
+  while (lines.length && !lines[lines.length - 1].trim()) lines.pop();
+  const records = [];
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i].trim();
+    if (!line) continue;
+    try { records.push(JSON.parse(line)); } catch {
+      if (i === lines.length - 1) break;
+      throw new GatewayError(`session line ${i + 1} is not valid JSON`, { code: "SESSION_CORRUPT" });
+    }
+  }
+  return records;
+}
+
+/**
+ * Validates a v1 session (text or records). Errors make it non-conforming; warnings (unknown
+ * record types) do not, since readers must ignore and preserve them.
+ * @returns {{ ok: boolean, errors: Array<{line:number, message:string}>, warnings: Array<{line:number, message:string}>, records: object[] }}
+ */
+export function validateSession(input) {
+  let records;
+  try { records = typeof input === "string" ? parseSessionText(input) : input; } catch (e) { return { ok: false, errors: [{ line: 0, message: e.message }], warnings: [], records: [] }; }
+  const errors = [], warnings = [];
+  if (!records.length) errors.push({ line: 1, message: "empty session: the first line must be the session header" });
+  records.forEach((r, i) => {
+    const line = i + 1;
+    if (!r || typeof r !== "object" || Array.isArray(r) || typeof r.type !== "string") { errors.push({ line, message: "every record must be an object with a string `type`" }); return; }
+    if (i === 0 && r.type !== "session") errors.push({ line, message: "the first record must be the header (type \"session\")" });
+    if (i > 0 && r.type === "session") errors.push({ line, message: "only one header is allowed, on the first line" });
+    if (r.type === "session" && r.spec && r.spec !== SPEC_ID) {
+      const major = String(r.spec).match(/\/(\d+)$/)?.[1];
+      errors.push({ line, message: `unsupported spec ${r.spec}${major && major !== "1" ? " (a different major version)" : ""}` });
+      return;
+    }
+    if (!RECORD_TYPES.includes(r.type)) {
+      warnings.push({ line, message: r.type.startsWith("x-") ? `extension record ${r.type} (preserved)` : `unknown record type ${r.type} (ignored and preserved)` });
+      return;
+    }
+    const v = validatorFor(r.type);
+    if (!v(r)) for (const e of v.errors.slice(0, 5)) errors.push({ line, message: `${r.type}${e.instancePath}: ${e.keyword === "required" ? `missing ${e.params.missingProperty}` : e.message}` });
+  });
+  return { ok: errors.length === 0, errors, warnings, records };
+}
+
+/**
+ * Builds a conforming v1 file from stored records (0.1 or v1). Unknown fields and records are kept.
+ * stripPaths drops absolute paths (header cwd, absolute changedFiles) for sharing.
+ */
+export function exportSession(records, { id, producer = PRODUCER, stripPaths = false, toolOf, now = Date.now() } = {}) {
+  const up = records.map((r) => upgradeRecord(r, { toolOf }));
+  const headerIn = up.find((r) => r.type === "session" && !r.legacyMeta) ?? {};
+  const patches = up.filter((r) => r.type === "session" && r.legacyMeta);
+  const firstTs = up.find((r) => r.ts)?.ts ?? new Date(now).toISOString();
+  const header = { type: "session", spec: SPEC_ID, id: headerIn.id ?? id, created: headerIn.created ?? patches[0]?.created ?? firstTs, producer: headerIn.producer ?? producer };
+  for (const p of [headerIn, ...patches]) for (const [k, v] of Object.entries(p)) if (!["type", "spec", "legacyMeta", "id", "created", "producer"].includes(k) && v !== undefined) header[k] = v;
+  if (!header.id) throw new GatewayError("export needs a session id", { code: "INVALID_REQUEST" });
+  if (stripPaths) delete header.cwd;
+  const body = up.filter((r) => r.type !== "session").map((r) => {
+    if (stripPaths && r.type === "workspace" && Array.isArray(r.changedFiles)) return { ...r, changedFiles: r.changedFiles.filter((f) => !/^([A-Za-z]:[\\/]|\/)/.test(f.path)) };
+    return r;
+  });
+  return [header, ...body].map((r) => JSON.stringify(r)).join("\n") + "\n";
+}
+
+// ---------------------------------------------------------------- converters (explicit import only)
+
+const textOfBlocks = (content) => (typeof content === "string" ? content : Array.isArray(content) ? content.filter((c) => c?.type === "text" || c?.type === "input_text" || c?.type === "output_text").map((c) => c.text ?? "").join("\n") : "");
+
+/** Claude Code local session log (one JSON object per line) -> v1 records. */
+export function fromClaudeCode(text, { id } = {}) {
+  const src = parseSessionText(text);
+  const out = [];
+  let sessionId = null, created = null, cwd = null, branch = null, lastModel = null;
+  for (const m of src) {
+    const ts = m.timestamp ?? null;
+    if (m.sessionId) sessionId ??= m.sessionId;
+    if (ts) created ??= ts;
+    if (m.cwd) cwd ??= m.cwd;
+    if (m.gitBranch) branch = m.gitBranch;
+    if (!ts || m.isSidechain) continue;
+    if (m.type === "user" && m.message) {
+      const t = textOfBlocks(m.message.content);
+      if (t.trim()) out.push({ type: "turn", ts, role: "user", text: t });
+    } else if (m.type === "assistant" && m.message) {
+      lastModel = m.message.model ?? lastModel;
+      const t = textOfBlocks(m.message.content);
+      if (t.trim()) out.push({ type: "turn", ts, role: "assistant", text: t, actor: { tool: "claude", model: lastModel } });
+      for (const c of Array.isArray(m.message.content) ? m.message.content : []) {
+        if (c.type !== "tool_use") continue;
+        if (c.name === "Bash" && c.input?.command) out.push({ type: "command", ts, command: String(c.input.command) });
+        if (c.name === "TodoWrite" && Array.isArray(c.input?.todos)) out.push({ type: "workspace", ts, todos: c.input.todos.map((x) => ({ text: x.content ?? "", status: x.status ?? "pending" })) });
+      }
+    }
+  }
+  const header = { type: "session", spec: SPEC_ID, id: id ?? sessionId ?? "imported-claude", created: created ?? new Date().toISOString(), producer: { ...PRODUCER, importedFrom: "claude" }, ...(cwd ? { cwd } : {}) };
+  const tail = [];
+  if (sessionId) tail.push({ type: "native", ts: out.at(-1)?.ts ?? header.created, actor: { tool: "claude" }, id: sessionId, kind: "session" });
+  if (branch) tail.push({ type: "workspace", ts: out.at(-1)?.ts ?? header.created, branch });
+  return [header, ...out, ...tail];
+}
+
+/** Codex rollout file (~/.codex/sessions/**\/rollout-*.jsonl) -> v1 records. */
+export function fromCodexRollout(text, { id } = {}) {
+  const src = parseSessionText(text);
+  const out = [];
+  let threadId = null, created = null, cwd = null, git = null;
+  for (const m of src) {
+    const ts = m.timestamp ?? null;
+    const p = m.payload ?? {};
+    if (m.type === "session_meta") { threadId = p.id ?? p.session_id ?? threadId; created = p.timestamp ?? ts ?? created; cwd = p.cwd ?? cwd; git = p.git ?? git; continue; }
+    if (!ts) continue;
+    if (m.type === "response_item" && p.type === "message" && (p.role === "user" || p.role === "assistant")) {
+      const t = textOfBlocks(p.content);
+      if (t.trim() && !/^<(environment_context|user_instructions|permissions)/.test(t.trim())) out.push({ type: "turn", ts, role: p.role, text: t, ...(p.role === "assistant" ? { actor: { tool: "codex" } } : {}) });
+    } else if (m.type === "response_item" && (p.type === "function_call" || p.type === "custom_tool_call") && /shell|exec/.test(p.name ?? "")) {
+      let cmd = p.input ?? p.arguments ?? "";
+      try { const a = JSON.parse(p.arguments ?? "{}"); cmd = Array.isArray(a.command) ? a.command.join(" ") : a.cmd ?? a.command ?? cmd; } catch { /* plain input */ }
+      if (cmd) out.push({ type: "command", ts, command: String(cmd).slice(0, 2000) });
+    } else if (m.type === "event_msg" && p.type === "token_count" && p.rate_limits) {
+      const r = p.rate_limits;
+      const windows = [["primary", r.primary], ["secondary", r.secondary]].filter(([, w]) => w).map(([name, w]) => ({ name, usedPercent: w.used_percent ?? w.usedPercent ?? null, resetsAt: w.resets_at ? new Date(Number(w.resets_at) * 1000).toISOString() : null }));
+      if (windows.length) out.push({ type: "quota", ts, provider: "openai", source: "codex rollout token_count", allowed: null, windows });
+    }
+  }
+  const header = { type: "session", spec: SPEC_ID, id: id ?? threadId ?? "imported-codex", created: created ?? out[0]?.ts ?? new Date().toISOString(), producer: { ...PRODUCER, importedFrom: "codex" }, ...(cwd ? { cwd } : {}) };
+  const tail = [];
+  if (threadId) tail.push({ type: "native", ts: out.at(-1)?.ts ?? header.created, actor: { tool: "codex" }, id: threadId, kind: "thread" });
+  if (git?.branch || git?.commit_hash) tail.push({ type: "workspace", ts: out.at(-1)?.ts ?? header.created, branch: git.branch ?? null, head: git.commit_hash ?? null });
+  return [header, ...out, ...tail];
+}

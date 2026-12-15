@@ -92,6 +92,7 @@ Packages in this repo:
 - [API reference](docs/API.md)
 - [Writing an adapter](docs/ADAPTERS.md) (and the conformance kit)
 - [Context design: sessions, handoffs, the compiler, memory](docs/CONTEXT.md)
+- [Session format spec (cli-baton/session/1)](docs/spec/session-v1.md): an open, versioned NDJSON format with a JSON Schema and conformance examples, so other tools can read and continue sessions
 - [Design](docs/DESIGN.md) · [Decisions](docs/DECISIONS.md)
 - [Examples](packages/core/examples)
 

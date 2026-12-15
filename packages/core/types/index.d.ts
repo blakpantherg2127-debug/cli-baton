@@ -274,7 +274,12 @@ export interface SessionApi {
   /** Pinned facts that every rehydration carries verbatim. */
   note(id: string, note: SessionNote): void;
   handoff(id: string, opts?: { enrich?: boolean; model?: string; signal?: AbortSignal }): Promise<{ sections: HandoffSections; text: string }>;
-  export(id: string): unknown[];
+  /** Raw stored records. */
+  records(id: string): unknown[];
+  /** A conforming cli-baton/session/1 file (see cli-baton/spec). */
+  export(id: string, opts?: { stripPaths?: boolean }): string;
+  /** Import a session file, or convert a tool log with from: "claude" | "codex". Validated first. */
+  import(text: string, opts?: { id?: string; from?: "claude" | "codex" }): { id: string; records: number; warnings: Array<{ line: number; message: string }> };
 }
 
 export interface MemoryApi {

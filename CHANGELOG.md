@@ -12,6 +12,7 @@ before 1.0, minor versions may change the API.
 - A provider that officially reports "refused" is cooled until its reset instead of being called.
 - Redaction covers sign-in links and OAuth parameters.
 - Nightly CI checks the latest Claude Code, Codex and Gemini CLIs for interface drift.
+- **Open session format `cli-baton/session/1`**: spec, JSON Schema and conformance examples. Sessions are stored in it, and 0.1 files are upgraded on read. New `cli-baton/spec` entry point (validator, export/import, converters from Claude Code and Codex logs) and `cli-baton sessions export | import | validate`.
 
 ## 0.1.0 (2026-12-09)
 

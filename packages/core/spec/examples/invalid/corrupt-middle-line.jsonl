@@ -1,0 +1,3 @@
+{"type":"session","spec":"cli-baton/session/1","id":"x","created":"2026-12-11T09:00:00Z"}
+not json
+{"type":"turn","ts":"2026-12-11T09:00:01Z","role":"user","text":"after a corrupt line"}

@@ -5,8 +5,8 @@ then continue at "Next". One branch and one pull request per milestone.
 
 | # | Milestone | State |
 | --- | --- | --- |
-| M1 | Drivers + probes + doctor | **in review** (branch `m1-drivers`) |
-| M2 | Session format v1 | not started |
+| M1 | Drivers + probes + doctor | **in review**: PR #1 |
+| M2 | Session format v1 | **in review** (branch `m2-session-format`, stacked on M1) |
 | M3 | MCP server | not started |
 | M4 | ACP + Gemini | not started |
 | M5 | Coding handoff | not started |
@@ -56,5 +56,29 @@ then continue at "Next". One branch and one pull request per milestone.
 **Real spend for M1:** 4 Claude haiku calls (tiny). Codex: 0 model calls (account reads only).
 agy: 1 refused call.
 
+## M2: session format v1
+
+**Built:**
+- **Spec and schema:** [docs/spec/session-v1.md](spec/session-v1.md) plus a JSON Schema (draft-07,
+  shipped in the package and copied next to the spec).
+- **Native storage:** cli-baton writes every session in this format, and 0.1 files are upgraded on read.
+- **cli-baton/spec:** validator, export (optionally path-stripped), import, and converters from
+  Claude Code logs and Codex rollout files.
+- **CLI:** `sessions export | import | validate`.
+- **Conformance examples:** 3 valid and 8 invalid.
+
+**Verified for real:**
+- **Native resume through a round trip:** a real Claude session (2 turns) was exported (9
+  records, valid), imported into a separate state folder, and continued. The next turn resumed
+  Claude's own session natively and recalled all facts.
+- **Converters on real logs:** one real Codex rollout and one real Claude Code log converted into
+  valid sessions, run on the maintainer's machine and checked by counts only.
+
+**Fakes only:** none for M2 (the format is local code; the real round trip covers the gateway path).
+
+**Tests:** core 166 pass (8 new spec tests). Types pass.
+
+**Real spend for M2:** 3 tiny Claude haiku calls.
+
 ## Next
-Open the M1 pull request and watch CI on 3 OSes. Then M2 (session format v1).
+Open the M2 pull request (stacked on #1). Then M3 (MCP server).

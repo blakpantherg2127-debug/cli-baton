@@ -1,0 +1,2 @@
+{"type":"session","spec":"cli-baton/session/1","id":"x","created":"2026-12-11T09:00:00Z"}
+{"type":"turn","ts":1797000000000,"role":"user","text":"numeric ts is 0.1, not v1"}
