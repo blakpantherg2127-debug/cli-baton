@@ -18,6 +18,29 @@ function installExitHook() {
 
 export function liveProcessCount() { return live.size; }
 
+/**
+ * Start a long-lived process (JSON-RPC servers such as `codex app-server` or `agy acp`).
+ * It is tracked like every other child: its whole tree dies on stop(), on gateway close and if
+ * this process exits.
+ * @returns {{ child: import("node:child_process").ChildProcess, stop: () => Promise<void>, exited: Promise<number|null> }}
+ */
+export function startProcess({ bin, args = [], cwd, env }) {
+  const r = resolveCommand(bin, args);
+  let child;
+  try {
+    child = spawn(r.command, r.args, { stdio: ["pipe", "pipe", "pipe"], windowsHide: true, cwd, env: env ?? process.env, detached: !isWin });
+  } catch (e) {
+    throw new GatewayError(`${shortName(bin)} could not start: ${e.message}`, { code: "CLI_NOT_FOUND" });
+  }
+  installExitHook();
+  live.add(child);
+  const exited = new Promise((res) => child.once("close", (code) => { live.delete(child); res(code); }));
+  child.once("error", () => live.delete(child));
+  let stopping = null;
+  const stop = () => (stopping ??= (child.exitCode !== null || child.signalCode !== null ? Promise.resolve() : killTree(child)).then(() => exited).then(() => {}));
+  return { child, stop, exited };
+}
+
 // A ".js"/".mjs"/".cjs" entry point runs through this Node; native executables run directly.
 // Windows .cmd/.bat wrappers are resolved to their Node entry point when they are npm shims,
 // and refused otherwise (running them needs a shell, which would re-parse arguments).

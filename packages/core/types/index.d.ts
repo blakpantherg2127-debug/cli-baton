@@ -67,6 +67,8 @@ export interface TargetConfig {
   /** Pass the CLI's API-key env var through instead of refusing (bills the API, not the subscription). */
   allowApiKey?: boolean;
   extraArgs?: string[];
+  /** Pin a driver instead of the probed one, e.g. "json" (claude), "app-server" (codex), "text". */
+  driver?: string;
   tier?: string;
   tags?: string[];
   [key: string]: unknown;
@@ -225,7 +227,34 @@ export interface GatewayStatus {
   detected: Array<{ adapter: string; found: boolean; targets?: string[]; reason?: string }>;
 }
 
-export type GatewayEventName = "attempt" | "cooldown" | "handoff" | "checkpoint" | "result" | "error" | "*";
+export type GatewayEventName = "attempt" | "cooldown" | "handoff" | "checkpoint" | "quota" | "result" | "error" | "*";
+
+/** One quota model for every backend, from official signals (Claude rate_limit_event, Codex account/rateLimits). */
+export interface QuotaSnapshot {
+  provider: string;
+  vendor?: string;
+  source: string;
+  at: number;
+  /** false = the provider says calls are refused until a reset; null = unknown. */
+  allowed: boolean | null;
+  plan?: string | null;
+  windows: Array<{ name: string; usedPercent: number | null; resetsAt: number | null; windowMins?: number | null; status?: string | null }>;
+}
+
+/** What the installed version of a CLI supports (probed with --version/--help; no model calls). */
+export interface CapabilityRecord {
+  adapter?: string;
+  tool: string;
+  installed: boolean | null;
+  bin?: string;
+  version?: string | null;
+  versionText?: string;
+  reason?: string;
+  targets?: string[];
+  drivers?: Array<{ id: string; available: boolean; reason: string }>;
+  selected?: string | null;
+  features?: { nativeResume: boolean; structuredOutput: boolean; streaming: boolean; quotaSignal: string | null; agentMode: boolean; acp: boolean };
+}
 export interface GatewayEvent { type: string; ts: number; [key: string]: unknown }
 
 export interface SessionNote { kind: "goal" | "decision" | "done" | "open" | "next" | "file" | "fact"; text: string; pinned?: boolean }
@@ -269,6 +298,10 @@ export class Gateway {
   on(event: GatewayEventName, fn: (event: GatewayEvent) => void): () => void;
   clearCooldown(targetId?: string): void;
   setRoutingPolicy(policy: RoutingPolicy | null): void;
+  /** Capability record per installed tool: version, drivers, selected driver, features. */
+  doctor(): Promise<CapabilityRecord[]>;
+  /** Quota per provider; refresh asks adapters with an official account read (Codex) now. */
+  quota(opts?: { refresh?: boolean }): Promise<Array<{ provider: string; adapter: string; snapshot: QuotaSnapshot | null; history: QuotaSnapshot[]; cooldowns: Array<{ target: string; until: number; cls?: string; code?: string }>; error: string | null }>>;
   /** Aborts in-flight calls, kills their process trees and waits for them. */
   close(): Promise<void>;
 }
@@ -315,6 +348,14 @@ export interface InvokeResult {
   model?: string;
   /** Near-limit signal (usage warnings, rate-limit headers): triggers a pre-wall checkpoint. */
   quota?: { level: "warn" | "critical"; reason: string } | null;
+  /** Official quota snapshot seen during the call; recorded machine-wide. */
+  quotaSnapshot?: QuotaSnapshot | null;
+  /** Agent plan/todo list, when the driver exposes it (Claude TodoWrite, Codex todo_list / plan). */
+  todos?: Array<{ text: string; status: string }> | null;
+  commands?: Array<{ command: string; exitCode: number | null; status: string | null }>;
+  fileChanges?: Array<{ path: string; kind: string }>;
+  /** Which driver produced the result, e.g. "stream-json", "exec-json", "app-server", "json". */
+  driver?: string;
 }
 
 export interface ProcessResult { code: number | null; signal: string | null; stdout: string; stderr: string }
@@ -347,6 +388,10 @@ export interface Adapter {
   detect?(ctx: InvokeContext): Promise<DetectedTarget[]>;
   classifyError?(err: unknown, ctx: InvokeContext): Partial<{ cls: ErrorClass; code: ErrorCode; untilMs: number }> | undefined;
   parseReset?(text: string, now: Date): number | null;
+  /** What the installed version supports. */
+  probe?(ctx: InvokeContext, target?: Partial<TargetConfig>): Promise<CapabilityRecord>;
+  /** Official quota snapshot without a model call (e.g. Codex account/rateLimits/read). */
+  quota?(ctx: InvokeContext, target?: Partial<TargetConfig>): Promise<QuotaSnapshot | null>;
 }
 
 export function defineAdapter<A extends Adapter>(adapter: A): Readonly<A>;

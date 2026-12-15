@@ -73,7 +73,21 @@ const QUOTA = {
 };
 const AUTH = { claude: "Invalid API key · Please run /login", codex: "Not logged in. Please run `codex login`.", agy: "not signed in: please log in", gemini: "Please set an Auth method: login required" };
 
+// --version / --help: what the probes read. FAKE_CLI_LEGACY=1 mimics older versions without the
+// structured formats, to exercise fallback drivers.
+const LEGACY = process.env.FAKE_CLI_LEGACY === "1";
+const HELP = {
+  claude: LEGACY ? "Usage: claude [options]\n  --output-format <format>  text, json\n  --resume [value]\n  --session-id <uuid>\n  --json-schema <schema>\n" : "Usage: claude [options]\n  --output-format <format>  \"text\", \"json\" or \"stream-json\"\n  --input-format <format>  \"text\" or \"stream-json\"\n  --include-partial-messages\n  --resume [value]\n  --session-id <uuid>\n  --json-schema <schema>\n",
+  codexTop: LEGACY ? "Commands:\n  exec  Run Codex non-interactively\n" : "Commands:\n  exec  Run Codex non-interactively\n  app-server  [experimental] Run the app server\n",
+  codexExec: LEGACY ? "Usage: codex exec [OPTIONS] [PROMPT]\n  --output-schema <FILE>\n  -o, --output-last-message <FILE>\n" : "Usage: codex exec [OPTIONS] [PROMPT]\nCommands:\n  resume  Resume a previous session\n  --json  Print events to stdout as JSONL\n  --output-schema <FILE>\n",
+  agy: LEGACY ? "Usage: agy [options]\n  -p  prompt\n" : "Usage: agy [options]\n  --output-format  Output format for print mode (text, json, stream-json)\n  --json-schema  schema\n  --conversation  Resume a previous conversation by ID\n  acp             Start the Agent Client Protocol (ACP) stdio server\n",
+  gemini: "Usage: gemini [options]\n  --output-format  text, json\n"
+};
+const VERSION = { claude: LEGACY ? "1.0.0 (Claude Code)" : "2.1.319 (Claude Code)", codex: LEGACY ? "codex-cli 0.40.0" : "codex-cli 0.162.1", agy: LEGACY ? "1.0.0" : "1.5.29", gemini: "0.73.0" };
+
 async function main() {
+  if (args.includes("--version")) { process.stdout.write(VERSION[kind] + "\n"); return 0; }
+  if (args.includes("--help")) { process.stdout.write(kind === "codex" ? (args[0] === "exec" ? HELP.codexExec : HELP.codexTop) : HELP[kind]); return 0; }
   let stdin = "";
   if (kind !== "agy") { for await (const c of process.stdin) stdin += c; }
   if (kind === "agy" && args[0] === "models") { process.stdout.write("gemini-3-flash\tGemini 3 Flash\n"); return 0; }
@@ -96,6 +110,24 @@ async function main() {
   if (mode === "empty") answer = "";
   const fail = mode === "quota" ? (step.resetText ?? QUOTA[kind]) : mode === "auth" ? AUTH[kind] : mode === "transient" ? "API Error: 529 Overloaded" : null;
 
+  if (kind === "claude" && argVal("--output-format") === "stream-json") {
+    const sessionId = argVal("--resume") ?? argVal("--session-id") ?? randomUUID();
+    const out = (o) => process.stdout.write(JSON.stringify({ ...o, session_id: sessionId }) + "\n");
+    const resetsAt = Math.floor(Date.now() / 1000) + 3600;
+    const util = step.utilization ?? (mode === "warn" ? 0.96 : mode === "quota" ? 1 : 0.1);
+    const rl = { status: mode === "quota" ? "rejected" : util >= 0.75 ? "allowed_warning" : "allowed", resetsAt, rateLimitType: "five_hour", isUsingOverage: false, unifiedWindows: { five_hour: { utilization: util, resetsAt, status: mode === "quota" ? "rejected" : "allowed" }, seven_day: { utilization: 0.05, resetsAt: resetsAt + 86400 * 3, status: "allowed" } } };
+    out({ type: "system", subtype: "init", model: argVal("--model"), claude_code_version: "2.1.319" });
+    if (fail) { out({ type: "rate_limit_event", rate_limit_info: rl }); out({ type: "result", subtype: "error", is_error: true, result: fail }); return 1; }
+    if (args.includes("--include-partial-messages")) for (const part of answer.match(/[\s\S]{1,5}/g) ?? []) out({ type: "stream_event", event: { type: "content_block_delta", index: 0, delta: { type: "text_delta", text: part } } });
+    const content = [{ type: "text", text: answer }];
+    if (step.todos) content.push({ type: "tool_use", name: "TodoWrite", input: { todos: step.todos.map((t) => ({ content: t.text, status: t.status })) } });
+    out({ type: "assistant", message: { content } });
+    out({ type: "rate_limit_event", rate_limit_info: rl });
+    const res = { type: "result", subtype: "success", is_error: false, result: schema ? "" : answer, usage: { input_tokens: Math.ceil(prompt.length / 4), output_tokens: Math.ceil(answer.length / 4), cache_read_input_tokens: 0 }, modelUsage: { [argVal("--model") ?? "fake"]: {} } };
+    if (schema) res.structured_output = JSON.parse(answer);
+    if (mode !== "noresult") out(res);
+    return 0;
+  }
   if (kind === "claude") {
     const sessionId = argVal("--resume") ?? argVal("--session-id") ?? randomUUID();
     if (mode === "warn") process.stderr.write("Approaching usage limit · resets 5:10am\n");
@@ -112,10 +144,20 @@ async function main() {
     out({ type: "thread.started", thread_id: threadId });
     if (mode === "warn") process.stderr.write("Warning: approaching your usage limit\n");
     if (fail) { out({ type: "turn.failed", error: { message: fail } }); process.stderr.write(`ERROR: ${fail}\n`); return 1; }
+    if (step.todos) out({ type: "item.completed", item: { id: "t1", type: "todo_list", items: step.todos.map((t) => ({ text: t.text, completed: t.status === "completed" })) } });
+    if (step.commands) for (const c of step.commands) out({ type: "item.completed", item: { id: "c1", type: "command_execution", command: c, exit_code: 0, status: "completed" } });
     out({ type: "item.completed", item: { id: "i1", type: "agent_message", text: answer } });
     out({ type: "turn.completed", usage: { input_tokens: Math.ceil(prompt.length / 4), cached_input_tokens: 0, output_tokens: Math.ceil(answer.length / 4) } });
     const o = argVal("-o");
     if (o) writeFileSync(o, answer);
+    return 0;
+  }
+  if (kind === "agy" && argVal("--output-format") === "json") {
+    const conv = argVal("--conversation") ?? randomUUID();
+    if (fail) { process.stdout.write(JSON.stringify({ conversation_id: "", status: "ERROR", response: "", error: fail })); return mode === "quota" ? 3 : 1; }
+    const agySchema = argVal("--json-schema");
+    const resp = step.text ?? (agySchema ? JSON.stringify(exampleFor(JSON.parse(agySchema))) : answer);
+    process.stdout.write(JSON.stringify({ conversation_id: conv, status: "SUCCESS", response: resp, error: "" }));
     return 0;
   }
   if (kind === "agy") {

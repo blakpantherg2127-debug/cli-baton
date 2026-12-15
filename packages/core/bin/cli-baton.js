@@ -14,7 +14,9 @@ const HELP = `cli-baton <command>
 
   detect                 list the CLIs and API keys found on this machine, and the aliases built from them
   status                 target states (ready / cooling until … / unavailable) and aliases
-  doctor [--live]        environment checks; --live also makes one tiny real call per backend (uses quota)
+  doctor [--live]        environment checks and what each installed CLI version supports;
+                         --live also makes one tiny real call per backend (uses quota)
+  quota [--cached]       usage, resets and blocking windows per provider (Codex read live; no model calls)
   serve [--port 4100] [--allow-agent]
                          OpenAI-compatible server on 127.0.0.1 (bearer token required)
   token                  print the server token (and where it is stored)
@@ -51,6 +53,15 @@ async function main() {
       const gw = await createGateway({ ...gwOpts(), stateDir: false });
       for (const d of gw.detected) console.log(`${d.found ? "✓" : "·"} ${d.adapter.padEnd(18)} ${d.found ? d.targets.join(", ") : d.reason}`);
       if (!Object.keys(gw.config.targets).length) line(false, "no backends found: install a CLI (claude, codex, agy, gemini) or set an API key");
+      console.log("\nWhat each installed version supports (probed with --version/--help; no model calls):");
+      for (const p of await gw.doctor()) {
+        if (!p.installed) { console.log(`· ${p.adapter.padEnd(10)} ${p.reason ?? "not installed"}`); continue; }
+        console.log(`✓ ${p.adapter.padEnd(10)} ${p.version ?? "?"}  driver: ${p.selected ?? "none"}`);
+        for (const d of p.drivers ?? []) console.log(`     ${d.available ? (d.id === p.selected ? "▶" : "·") : "✗"} ${d.id.padEnd(11)} ${d.reason}`);
+        const f = p.features ?? {};
+        console.log(`     native resume: ${f.nativeResume ? "yes" : "no"} · structured output: ${f.structuredOutput ? "native" : "prompt"} · streaming: ${f.streaming ? "yes" : "no"} · quota signal: ${f.quotaSignal ?? "none"} · ACP: ${f.acp ? "yes" : "no"}`);
+      }
+      console.log("");
       for (const t of gw.status().targets) if (t.state !== "ready") console.log(`! ${t.target} is ${t.state}${t.until ? ` until ${when(t.until)}` : ""}: ${t.reason ?? ""}`.slice(0, 300));
       if (flags.has("--live")) {
         const schema = { type: "object", additionalProperties: false, required: ["answer"], properties: { answer: { type: "integer" } } };
@@ -66,6 +77,21 @@ async function main() {
       }
       await gw.close();
       return bad ? 1 : 0;
+    }
+    case "quota": {
+      const gw = await createGateway({ ...gwOpts(), stateDir: false });
+      const rows = await gw.quota({ refresh: !flags.has("--cached") });
+      const { blockingWindow } = await import("../src/quota.js");
+      for (const r of rows) {
+        const s = r.snapshot;
+        const head = s ? (s.allowed === false ? "✗ refused" : s.allowed ? "✓ allowed" : "? unknown") : "· no signal yet";
+        console.log(`${r.provider.padEnd(24)} ${head}${s ? `  (${s.source}, ${when(s.at)})` : ""}${r.error ? `  [refresh failed: ${r.error}]` : ""}`);
+        for (const w of s?.windows ?? []) console.log(`    ${String(w.name).padEnd(10)} ${String(w.usedPercent ?? "?").padStart(3)}% used${w.resetsAt ? `, resets ${when(w.resetsAt)}` : ""}${blockingWindow(s) === w && s.allowed === false ? "  ← blocking" : ""}`);
+        for (const c of r.cooldowns) console.log(`    cooldown ${c.target} until ${when(c.until)} [${c.code ?? c.cls}]`);
+        if (!s && !r.cooldowns.length) console.log("    (Claude reports quota during calls; Codex is read live; others report only walls)");
+      }
+      await gw.close();
+      return 0;
     }
     case "token": {
       const t = resolveToken();

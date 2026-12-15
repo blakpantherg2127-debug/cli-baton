@@ -59,3 +59,28 @@ and why. P-entries were provisional choices made while the design awaited approv
   state in `.clibaton/`, config `clibaton.config.{json,yaml}`.
 - **D-27 Public history starts fresh.** The public repository begins with a single commit of the
   released tree; the prototype's history stays private.
+
+## 1.0 (roadmap approved 2026-12-11)
+
+- **D-28 Claude: speak stream-json directly; the Agent SDK is not a dependency.** It's the same
+  protocol, with zero dependencies and no lag behind SDK releases. The SDK can be added later as an
+  optional driver.
+- **D-29 The quota view is a local web page, not a tray app.** No Electron/Tauri dependency on 3 OSes.
+- **D-30 This public repository is the working home**, with one pull request per milestone.
+- **D-31 Never call anything that spends or extends quota.** The Codex app-server client refuses
+  `account/rateLimitResetCredit/consume` (and login/logout) before anything is sent.
+- **D-32 Bench coding tasks are scored only by hidden tests.** LLM judges are used for research tasks
+  only, and never the same model as the agents.
+- **D-33 Codex turns default to `exec --json`, and `app-server` is opt-in.** exec-json is documented and
+  stable. The app-server is labelled experimental by Codex, so cli-baton uses it for the official
+  quota read (which spends no model quota) and as an opt-in driver until nightly CI shows it's stable.
+- **D-34 Approval requests from a CLI are declined, never approved.** cli-baton can't ask a human, and
+  approving would add permissions. The user's own CLI config decides what runs unattended.
+- **D-35 An official "refused" quota signal cools the provider until its reset.** For example
+  Codex `ordinaryUsageAllowed: false`. That respects the limit and saves a wasted call. Per the
+  protocol, recovery is never inferred from percentages.
+- **D-36 Probes use `--version`/`--help` only, and the cache is keyed by executable, arguments and
+  mtime.** A real bug (one cache entry per executable) hid Codex's app-server; it's fixed and
+  covered by a test.
+- **D-37 Fixtures are sanitized before commit** (`scripts/sanitize-fixture.mjs`): local paths, ids,
+  account data, sign-in links and secrets are removed. A test scans every fixture.

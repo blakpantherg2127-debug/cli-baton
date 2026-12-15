@@ -1,16 +1,19 @@
-// Antigravity CLI: `agy --print-timeout <s>s --model "<M>" --sandbox -p "<prompt>"`.
-// Headless agy denies tools, so all input travels in the prompt argument and the answer is read
-// from stdout. The prompt is a command-line argument, so it is capped (Windows ~32k chars).
+// Antigravity CLI. Drivers, chosen by probing the installed version:
+//   json  `agy -p <prompt> --output-format json [--json-schema S] [--conversation <id>]`
+//         -> { conversation_id, status, response, error }: native resume + native structured output
+//   text  `agy --print-timeout <s>s --model M --sandbox -p <prompt>`, answer on stdout (older versions)
+// The prompt is a command-line argument either way, so it is capped (Windows ~32k chars).
 // Exit code 3 = quota wall ("Individual quota reached … Resets in 163h20m53s").
-// No native resume in print mode: sessions always rehydrate.
 import { join } from "node:path";
 import { defineAdapter } from "../adapter.js";
 import { GatewayError } from "../errors.js";
 import { findCli } from "../process.js";
 import { schemaInstructions, lastLines } from "../prompt.js";
 import { estimateTokens } from "../tokens.js";
+import { probeCli, helpHas } from "../probe.js";
 
 export const AGY_MAX_PROMPT_CHARS = process.platform === "win32" ? 30000 : 120000;
+const NO_TOOLS = "\n\nDo not use any tools: no files, no shell commands, no web search. Answer from your own knowledge.";
 const readiness = new Map(); // bin -> true | GatewayError, checked once per process
 
 export function agyBin(env) {
@@ -21,6 +24,40 @@ export function resetAgyReadiness() { readiness.clear(); }
 
 export function parseAgyModels(stdout) {
   return String(stdout ?? "").split(/\r?\n/).map((l) => l.split("\t")).filter((p) => p.length >= 2 && /^[a-z0-9][\w.-]+$/i.test(p[0].trim())).map(([id, name]) => ({ id: id.trim(), name: name.trim() }));
+}
+
+/** Parses `agy --output-format json`. Returns null when the output is not that shape. */
+export function parseAgyJson(stdout) {
+  const s = String(stdout ?? "").trim();
+  const start = s.indexOf("{");
+  if (start < 0) return null;
+  try {
+    const j = JSON.parse(s.slice(start));
+    if (!j || typeof j !== "object" || !("status" in j || "response" in j)) return null;
+    return {
+      conversationId: j.conversation_id || null,
+      status: String(j.status ?? ""),
+      response: typeof j.response === "string" ? j.response : j.response != null ? JSON.stringify(j.response) : "",
+      error: j.error ? String(j.error) : null
+    };
+  } catch { return null; }
+}
+
+/** Capability record for the installed agy. */
+export async function probeAgy(bin, env) {
+  const p = await probeCli(bin, { env });
+  const json = helpHas(p.help, "--output-format") && /\bjson\b/.test(p.help);
+  const acp = /^\s*acp\s/m.test(p.help);
+  const drivers = [
+    { id: "json", available: json, reason: json ? "--output-format json with conversation_id" : "this version has no JSON output" },
+    { id: "acp", available: acp, reason: acp ? "agy acp (Agent Client Protocol); driver arrives in milestone 4" : "no ACP server in this version" },
+    { id: "text", available: true, reason: "plain stdout" }
+  ];
+  return {
+    tool: "agy", version: p.version, versionText: p.versionText,
+    drivers, selected: json ? "json" : "text",
+    features: { nativeResume: json && helpHas(p.help, "--conversation"), structuredOutput: helpHas(p.help, "--json-schema"), streaming: false, quotaSignal: null, agentMode: false, acp }
+  };
 }
 
 async function ensureReady(bin, ctx) {
@@ -40,6 +77,23 @@ async function ensureReady(bin, ctx) {
   }
 }
 
+async function invokeJson(req, ctx, bin, prompt, secs) {
+  const args = ["--print-timeout", `${secs}s`, "--model", req.target.model, "--sandbox", "--output-format", "json"];
+  if (req.schema) args.push("--json-schema", JSON.stringify(req.schema));
+  if (req.native?.resumeId) args.push("--conversation", req.native.resumeId);
+  args.push("-p", prompt);
+  const r = await ctx.spawn({ bin, args, cwd: ctx.workDir });
+  const j = parseAgyJson(r.stdout);
+  if (!j) {
+    if (r.code !== 0) throw new GatewayError(`agy exited with code ${r.code}: ${lastLines(`${r.stderr}\n${r.stdout}`)}`, r.code === 3 ? { code: "QUOTA_LIMIT" } : {});
+    throw new GatewayError(`agy printed output that is not its JSON format: ${lastLines(r.stdout, 3, 200)}`, { code: "FORMAT_CHANGED" });
+  }
+  if (j.error || /error/i.test(j.status)) throw new GatewayError(`agy returned an error: ${j.error ?? j.status}`, r.code === 3 ? { code: "QUOTA_LIMIT" } : {});
+  const text = j.response.trim();
+  if (!text) throw new GatewayError("agy returned an empty response", { code: "EMPTY_OUTPUT" });
+  return { text, usage: { input: estimateTokens(prompt, "gemini"), output: estimateTokens(text, "gemini") }, model: req.target.model, nativeId: j.conversationId, driver: "json" };
+}
+
 export default defineAdapter({
   id: "agy",
   kind: "cli",
@@ -47,8 +101,8 @@ export default defineAdapter({
     return {
       contextWindow: 1000000,
       maxOutput: 32000,
-      structuredOutput: "prompt",
-      nativeResume: false,
+      structuredOutput: "native",
+      nativeResume: true,
       streaming: false,
       agentMode: false,
       maxPromptChars: AGY_MAX_PROMPT_CHARS,
@@ -56,6 +110,11 @@ export default defineAdapter({
       cost: { billing: "subscription" },
       quotaScope: "provider"
     };
+  },
+  async probe(ctx, target = {}) {
+    const bin = target.bin ?? agyBin(ctx.env);
+    if (!bin) return { tool: "agy", installed: false, reason: "agy not found (set AGY_BIN)" };
+    return { installed: true, bin, ...(await probeAgy(bin, ctx.env)) };
   },
   async detect(ctx) {
     const bin = agyBin(ctx.env);
@@ -78,19 +137,23 @@ export default defineAdapter({
   async invoke(req, ctx) {
     const bin = req.target.bin ?? agyBin(ctx.env);
     if (!bin) throw new GatewayError("agy CLI not found", { code: "CLI_NOT_FOUND" });
-    let prompt = `${req.prompt}\n\nDo not use any tools: no files, no shell commands, no web search. Answer from your own knowledge.`;
-    if (req.schema) prompt += `\n${schemaInstructions(req.schema)}`;
+    const cap = req.target.driver ? { selected: req.target.driver, features: { structuredOutput: true } } : await probeAgy(bin, ctx.env);
+    const json = cap.selected === "json";
+    let prompt = req.prompt + NO_TOOLS;
+    // With the JSON driver the schema is enforced natively; the text driver needs it in the prompt.
+    if (req.schema && !(json && cap.features.structuredOutput)) prompt += `\n${schemaInstructions(req.schema)}`;
     if (prompt.length > AGY_MAX_PROMPT_CHARS) {
       throw new GatewayError(`prompt is ${prompt.length} chars but agy takes at most ${AGY_MAX_PROMPT_CHARS} on the command line`, { code: "PROMPT_TOO_LARGE" });
     }
     await ensureReady(bin, ctx);
     const secs = Math.max(1, Math.ceil(ctx.timeoutMs / 1000));
+    if (json) return invokeJson(req, ctx, bin, prompt, secs);
     const r = await ctx.spawn({ bin, args: ["--print-timeout", `${secs}s`, "--model", req.target.model, "--sandbox", "-p", prompt], cwd: ctx.workDir });
     if (r.code !== 0) {
       throw new GatewayError(`agy exited with code ${r.code}: ${lastLines(`${r.stderr}\n${r.stdout}`)}`, r.code === 3 ? { code: "QUOTA_LIMIT" } : {});
     }
     const text = r.stdout.trim();
     if (!text) throw new GatewayError("agy printed nothing", { code: "EMPTY_OUTPUT" });
-    return { text, usage: { input: estimateTokens(prompt, "gemini"), output: estimateTokens(text, "gemini") }, model: req.target.model };
+    return { text, usage: { input: estimateTokens(prompt, "gemini"), output: estimateTokens(text, "gemini") }, model: req.target.model, driver: "text" };
   }
 });

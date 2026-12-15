@@ -13,6 +13,7 @@ import { estimateTokens, Calibration } from "./tokens.js";
 import { capabilitiesOf } from "./adapter.js";
 import { normalizeConfig, readConfigFile, findConfigFile, defaultAliases, DEFAULTS } from "./config.js";
 import { StateStore, defaultSharedDir, nextPeriodStart } from "./state.js";
+import { blockingWindow } from "./quota.js";
 import { SessionStore, checkSessionId, NOTE_KINDS } from "./sessions.js";
 import { buildSkeleton, renderHandoff, renderEarlier, handoffVariants, mergeHandoff, HANDOFF_SCHEMA, enrichmentPrompt, splitSentences } from "./handoff.js";
 import { validateSchema, applyRules, ruleHints, parseJsonPayload, compileSchema } from "./schema.js";
@@ -106,8 +107,8 @@ export class Gateway {
       try {
         const found = await a.detect(ctx);
         const ok = found.filter((t) => !t.skip);
-        for (const s of found.filter((t) => t.skip)) this.detected.push({ adapter: a.id, found: false, reason: s.skip });
-        this.detected.push(ok.length ? { adapter: a.id, found: true, targets: ok.map((t) => t.id) } : { adapter: a.id, found: false, reason: "not installed / no key" });
+        const skip = found.find((t) => t.skip);
+        this.detected.push(ok.length ? { adapter: a.id, found: true, targets: ok.map((t) => t.id) } : { adapter: a.id, found: false, reason: skip?.skip ?? "not installed / no key" });
         out.push(...ok.map((t) => ({ adapter: a.id, ...t })));
       } catch (e) {
         this.detected.push({ adapter: a.id, found: false, reason: this.redact(e.message) });
@@ -149,6 +150,12 @@ export class Gateway {
     const base = { target: id, adapter: t.adapter, provider: t.provider, model: t.model ?? null };
     const c = this.state.cooldown(id);
     if (c) return { ...base, state: c.cls === "auth" ? "unavailable" : "cooling", until: c.until, cls: c.cls, code: c.code, reason: c.reason };
+    // The provider's own quota signal says calls are refused: cool until its official reset.
+    const q = this.state.quota(t.provider);
+    if (q?.allowed === false) {
+      const w = blockingWindow(q, this.now());
+      if (w?.resetsAt && w.resetsAt > this.now()) return { ...base, state: "cooling", until: w.resetsAt, cls: "quota", code: "QUOTA_LIMIT", reason: `${q.source}: ${w.name} window at ${w.usedPercent ?? "?"}%, refused until reset` };
+    }
     const b = this.budgetBlock(t);
     if (b) return { ...base, state: "over-budget", until: b.until, cls: "budget", code: "BUDGET_EXCEEDED", reason: `${b.period} cap $${b.cap} reached ($${b.spent.toFixed(4)})` };
     return { ...base, state: "ready" };
@@ -166,6 +173,53 @@ export class Gateway {
   }
 
   clearCooldown(targetId) { this.state.clearCooldown(targetId); }
+
+  /**
+   * Capability report per installed tool: version, drivers (available / selected) and features.
+   * Probes run the CLI's --version and --help only; no model calls.
+   */
+  async doctor() {
+    const ctx = this.baseCtx(this.closer.signal, 30000);
+    const out = [];
+    const seen = new Set();
+    // Every adapter that can probe, with or without targets (an installed but signed-out CLI too).
+    const candidates = [...Object.values(this.config.targets), ...[...this.adapters.values()].filter((a) => a.probe && !Object.values(this.config.targets).some((t) => t.adapter === a.id)).map((a) => ({ adapter: a.id }))];
+    for (const t of candidates) {
+      const a = this.adapters.get(t.adapter);
+      if (!a?.probe) continue;
+      const key = `${a.id}|${t.bin ?? ""}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      try { out.push({ adapter: a.id, targets: Object.values(this.config.targets).filter((x) => x.adapter === a.id).map((x) => x.id), ...(await a.probe(ctx, t)) }); }
+      catch (e) { out.push({ adapter: a.id, installed: null, reason: this.redact(e.message) }); }
+    }
+    ctx.cleanup();
+    return out;
+  }
+
+  /**
+   * Quota per provider. With refresh, adapters that expose an official account read (Codex
+   * app-server) are asked now; otherwise the last snapshot seen in a call is returned.
+   * @returns {Promise<Array<{provider, snapshot, history, cooldown}>>}
+   */
+  async quota({ refresh = false } = {}) {
+    const providers = new Map();
+    for (const t of Object.values(this.config.targets)) if (!providers.has(t.provider)) providers.set(t.provider, t);
+    const out = [];
+    for (const [provider, t] of providers) {
+      const a = this.adapters.get(t.adapter);
+      let error = null;
+      if (refresh && a?.quota) {
+        try {
+          const snap = await a.quota(this.baseCtx(this.closer.signal, 45000), t);
+          if (snap) this.recordQuota(t, snap);
+        } catch (e) { error = this.redact(e.message).slice(0, 300); }
+      }
+      const cooldowns = Object.values(this.config.targets).filter((x) => x.provider === provider).map((x) => ({ target: x.id, ...this.state.cooldown(x.id) })).filter((c) => c.until);
+      out.push({ provider, adapter: t.adapter, snapshot: this.state.quota(provider), history: this.state.quotaHistory(provider), cooldowns, error });
+    }
+    return out;
+  }
 
   resolveModel(name) {
     if (typeof name !== "string" || !name) throw new GatewayError("model must be an alias name or @target-id", { code: "INVALID_REQUEST" });
@@ -344,6 +398,7 @@ export class Gateway {
         sem.release();
         ctx.cleanup();
         if (signal.aborted) throw abortError(signal);
+        if (error?.quotaSnapshot) this.recordQuota(target, error.quotaSnapshot);
         const custom = adapter.classifyError?.(error, ctx);
         const c = custom ? { ...classifyError(error, { now: this.now(), cooldowns: this.settings.cooldowns, parseReset: adapter.parseReset }), ...custom } : classifyError(error, { now: this.now(), cooldowns: this.settings.cooldowns, parseReset: adapter.parseReset });
         const message = this.redact(c.message).slice(0, 1000);
@@ -372,6 +427,7 @@ export class Gateway {
       }
       const usage = { input: Number(result.usage?.input) || compiled.tokens, output: Number(result.usage?.output) || estimateTokens(text, caps.tokenFamily), estimated: !(result.usage?.input > 0) };
       const usd = this.cost(caps, usage);
+      if (result.quotaSnapshot) this.recordQuota(target, result.quotaSnapshot);
       if (caps.cost.billing === "metered") this.state.addSpend(target.provider, usd);
       else if (caps.cost.billing === "subscription") this.state.recordUsage(target.provider, usage.input + usage.output);
       if (caps.usageIsPromptOnly && !usage.estimated) this.calibration.observe(id, compiled.tokens, usage.input);
@@ -415,6 +471,12 @@ export class Gateway {
       return out;
     }
     throw this.exhausted(alias ?? model, attempts, requestId);
+  }
+
+  recordQuota(target, snapshot) {
+    const snap = { ...snapshot, vendor: snapshot.provider, provider: target.provider };
+    this.state.recordQuota(snap);
+    this.emit("quota", { target: target.id, provider: target.provider, allowed: snap.allowed, windows: snap.windows, source: snap.source });
   }
 
   coolDown(target, caps, c, message) {

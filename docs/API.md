@@ -47,7 +47,7 @@ ledger: false
 Target fields: `adapter` (required), `model`, `provider` (targets with the same provider share
 walls and budgets), `bin`, `baseUrl`, `apiKeyEnv`, `effort`, `timeoutMs`, `concurrency`,
 `contextWindow`, `maxOutput`, `maxPromptChars`, `tokenFamily`, `quotaScope`, `cost`,
-`allowApiKey`, `extraArgs`.
+`allowApiKey`, `extraArgs`, `driver` (pin a driver instead of the probed one: `stream-json`/`json` for claude, `exec-json`/`app-server`/`text` for codex, `json`/`text` for agy).
 
 **Subscription safety:** the `claude` and `codex` adapters refuse to run while `ANTHROPIC_API_KEY`
 or `CODEX_API_KEY` is set (`API_KEY_CONFLICT`). With those set, the CLI would bill the API instead
@@ -109,12 +109,14 @@ native streaming deliver the validated answer as one delta.
 ## Other methods
 
 - `gw.status()`: `{ targets: [{ target, state, until, code, reason, capabilities }], aliases: [{ alias, ready, available, nextReadyAt }], detected }`
-- `gw.on(event, fn) → unsubscribe`: events `attempt`, `cooldown`, `handoff`, `checkpoint`,
+- `gw.on(event, fn) → unsubscribe`: events `attempt`, `cooldown`, `handoff`, `checkpoint`, `quota` (an official snapshot was recorded),
   `result`, `error`, or `"*"`. Payloads are redacted.
 - `gw.sessions`: `get(id)`, `list()`, `delete(id)`,
   `note(id, { kind: "goal"|"decision"|"fact"|"done"|"open"|"next"|"file", text, pinned })`,
   `handoff(id, { enrich })`, `export(id)`
 - `gw.memory`: `path`, `read()`, `forTool(tool)`, `render({ tools, block, dryRun })`, `status()`
+- `gw.doctor()`: one capability record per installed tool (version, drivers, the selected driver, features). Probes run `--version`/`--help` only.
+- `gw.quota({ refresh })`: the latest official quota snapshot per provider, plus cooldowns. `refresh` reads Codex live from its app-server, with no model quota spent. Claude reports quota in every call, and other backends only report walls.
 - `gw.setRoutingPolicy(policy | null)`, `gw.clearCooldown(id?)`
 - `gw.close()`: aborts in-flight calls, kills their process trees, and waits for them
 
@@ -158,6 +160,7 @@ Every failure is a `GatewayError` with `cls`, `code`, `message`, `hint` and, whe
 | `ALL_TARGETS_UNAVAILABLE` | exhausted | Every target needs sign-in or is missing. Run `npx cli-baton doctor`. |
 | `SESSION_CORRUPT` | config | The session file could not be read. Delete it with `gw.sessions.delete(id)` or restore it from version control. |
 | `MEMORY_CONFLICT` | config | The file is hand-written, so it was left alone. Use block mode (`--block`) to manage only a marked section, or delete the file. |
+| `FORMAT_CHANGED` | other | This CLI version prints output cli-baton does not recognize (it was probably updated). cli-baton tried its fallback driver; update cli-baton, or pin a driver with `driver: "json"` on the target, and run `npx cli-baton doctor`. |
 | `INTERNAL` | other | This looks like a bug in cli-baton. Please report it with the requestId. |
 <!-- ERROR_CODES:END -->
 
@@ -185,7 +188,7 @@ as the API key. For Python there is also `clients/python` (stdlib only).
 ## CLI
 
 ```
-npx cli-baton detect | status | doctor [--live] | serve | token
+npx cli-baton detect | status | doctor [--live] | quota [--cached] | serve | token
 npx cli-baton memory status | memory render [--block] [--dry-run] [--tools claude,codex,gemini]
 npx cli-baton sessions list | show <id> | handoff <id> | delete <id>
 npx cli-baton cooldowns clear [<target>]
