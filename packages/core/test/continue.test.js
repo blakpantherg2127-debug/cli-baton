@@ -10,7 +10,13 @@ import { createGateway, defineAdapter } from "../src/index.js";
 
 const sink = () => { const o = { text: "", write: (s) => { o.text += s; } }; return o; };
 
+// Dates are relative to the real clock: Codex rollouts are found by scanning the last 30 days of
+// sessions/YYYY/MM/DD folders, so a fixed date would stop being found a month later.
+const codexDayDir = (home, t) => { const d = new Date(t); return join(home, ".codex", "sessions", String(d.getFullYear()), String(d.getMonth() + 1).padStart(2, "0"), String(d.getDate()).padStart(2, "0")); };
+
 function fakeHome() {
+  const base = Date.now() - 2 * 3600_000;
+  const iso = (ms) => new Date(base + ms).toISOString();
   const home = mkdtempSync(join(tmpdir(), "cont-home-"));
   const cwd = mkdtempSync(join(tmpdir(), "cont-repo-"));
   // A Claude Code log for this folder.
@@ -18,20 +24,20 @@ function fakeHome() {
   mkdirSync(cdir, { recursive: true });
   const claudeLog = join(cdir, "11111111-aaaa-bbbb-cccc-000000000000.jsonl");
   writeFileSync(claudeLog, [
-    { type: "user", sessionId: "11111111-aaaa", cwd, timestamp: "2026-12-14T10:00:00Z", message: { role: "user", content: "Rename calc to computeTotals in src/inventory.js. The deadline is March 3." } },
-    { type: "assistant", sessionId: "11111111-aaaa", cwd, timestamp: "2026-12-14T10:00:05Z", message: { role: "assistant", model: "claude-haiku", content: [{ type: "text", text: "Renamed calc to computeTotals; tests pass." }] } }
+    { type: "user", sessionId: "11111111-aaaa", cwd, timestamp: iso(0), message: { role: "user", content: "Rename calc to computeTotals in src/inventory.js. The deadline is March 3." } },
+    { type: "assistant", sessionId: "11111111-aaaa", cwd, timestamp: iso(5000), message: { role: "assistant", model: "claude-haiku", content: [{ type: "text", text: "Renamed calc to computeTotals; tests pass." }] } }
   ].map((r) => JSON.stringify(r)).join("\n") + "\n");
-  utimesSync(claudeLog, new Date("2026-12-14T10:00:05Z"), new Date("2026-12-14T10:00:05Z"));
+  utimesSync(claudeLog, new Date(base + 5000), new Date(base + 5000));
   // A Codex rollout for the same folder (older) and one for another folder.
-  const now = new Date("2026-12-14T12:00:00Z");
-  const xdir = join(home, ".codex", "sessions", "2026", "12", "14");
+  const now = new Date(base + 2 * 3600_000);
+  const xdir = codexDayDir(home, base);
   mkdirSync(xdir, { recursive: true });
-  const codexLog = join(xdir, "rollout-2026-12-14T09-00-00-abc.jsonl");
-  writeFileSync(codexLog, JSON.stringify({ timestamp: "2026-12-14T09:00:00Z", type: "session_meta", payload: { id: "codex-sess-1", cwd } }) + "\n");
-  utimesSync(codexLog, new Date("2026-12-14T09:00:00Z"), new Date("2026-12-14T09:00:00Z"));
-  writeFileSync(join(xdir, "rollout-2026-12-14T09-30-00-other.jsonl"), JSON.stringify({ type: "session_meta", payload: { id: "elsewhere", cwd: join(cwd, "..", "other") } }) + "\n");
+  const codexLog = join(xdir, "rollout-t09-abc.jsonl");
+  writeFileSync(codexLog, JSON.stringify({ timestamp: iso(-3600_000), type: "session_meta", payload: { id: "codex-sess-1", cwd } }) + "\n");
+  utimesSync(codexLog, new Date(base - 3600_000), new Date(base - 3600_000));
+  writeFileSync(join(xdir, "rollout-t0930-other.jsonl"), JSON.stringify({ type: "session_meta", payload: { id: "elsewhere", cwd: join(cwd, "..", "other") } }) + "\n");
   writeFileSync(join(xdir, "rollout-broken.jsonl"), "not json\n");
-  return { home, cwd, env: { HOME: home, USERPROFILE: home }, now: now.getTime(), claudeLog };
+  return { home, cwd, env: { HOME: home, USERPROFILE: home }, now: now.getTime(), claudeLog, xdir };
 }
 
 test("locate: Claude Code logs by folder slug, Codex rollouts by recorded cwd, newest first", () => {
@@ -135,8 +141,7 @@ test("continue twice: the agent's own log from the last continue keeps the same 
     const first = await continueSession(gw, { cwd: f.cwd, env: f.env, out: sink(), info: () => {} });
     assert.equal(first.target, "codex");
     // Codex wrote its own rollout for this folder; it is now the newest log here.
-    const xdir = join(f.home, ".codex", "sessions", "2026", "12", "14");
-    writeFileSync(join(xdir, "rollout-2026-12-14T11-00-00-new.jsonl"), JSON.stringify({ type: "session_meta", payload: { id: "codex-thread-9", cwd: f.cwd } }) + "\n");
+    writeFileSync(join(f.xdir, "rollout-t11-new.jsonl"), JSON.stringify({ type: "session_meta", payload: { id: "codex-thread-9", cwd: f.cwd } }) + "\n");
     const info = [];
     const second = await continueSession(gw, { cwd: f.cwd, env: { ...f.env }, out: sink(), info: (s) => info.push(s) });
     assert.equal(second.id, first.id, "same cli-baton session, not a new import");
@@ -204,9 +209,8 @@ test("interactive continue: writes the handoff, opens the next agent's UI, and m
   // Stands in for the user working in Codex's own UI: Codex writes its rollout for this folder.
   const spawnFn = (command, args, o) => {
     launched.push({ command, args, cwd: o.cwd, stdio: o.stdio });
-    const xdir = join(f.home, ".codex", "sessions", "2026", "12", "14");
     const t0 = Date.now();
-    writeFileSync(join(xdir, "rollout-interactive.jsonl"), [
+    writeFileSync(join(f.xdir, "rollout-interactive.jsonl"), [
       { timestamp: new Date(t0).toISOString(), type: "session_meta", payload: { id: "codex-ui-1", cwd: f.cwd } },
       { timestamp: new Date(t0 + 1000).toISOString(), type: "response_item", payload: { type: "message", role: "user", content: [{ type: "input_text", text: args.at(-1) }] } },
       { timestamp: new Date(t0 + 2000).toISOString(), type: "response_item", payload: { type: "message", role: "assistant", content: [{ type: "output_text", text: "Added input validation in computeTotals." }] } }

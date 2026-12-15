@@ -18,10 +18,15 @@ test("a rate_limit StopFailure records the wall until the parsed reset, notifies
   const gw = await createGateway({ stateDir: join(cwd, ".clibaton"), sharedStateDir: false, detect: false, env: {}, adapters: [agent("claude"), agent("codex")], config: { targets: { "claude-opus": { adapter: "claude", provider: "anthropic" }, codex: { adapter: "codex", provider: "openai" } }, aliases: { best: ["claude-opus", "codex"] } } });
   const notes = [];
   try {
-    const now = Date.parse("2026-12-15T10:00:00");
-    const r = await handleWall(gw, { hook_event_name: "StopFailure", error: "rate_limit", error_details: "429 Too Many Requests", last_assistant_message: "Claude usage limit reached. Your limit will reset at 3pm." }, { notify: async (n) => notes.push(n), now });
+    // The gateway judges cooldowns by the real clock, so the reset must be in the real future
+    // (a fixed date here broke on the day it named, once that hour had passed).
+    const now = Date.now();
+    const hour = (new Date(now).getHours() + 2) % 24;
+    const said = `${hour % 12 || 12}${hour < 12 ? "am" : "pm"}`;
+    const r = await handleWall(gw, { hook_event_name: "StopFailure", error: "rate_limit", error_details: "429 Too Many Requests", last_assistant_message: `Claude usage limit reached. Your limit will reset at ${said}.` }, { notify: async (n) => notes.push(n), now });
     assert.equal(r.handled, true);
-    assert.equal(new Date(r.until).getHours(), 15);
+    assert.equal(new Date(r.until).getHours(), hour);
+    assert.ok(r.until > now && r.until - now <= 3 * 3600_000, "next occurrence of that hour");
     assert.match(notes[0].message, /npx cli-baton continue/);
     assert.match(JSON.parse(r.output).terminalSequence, /^\u001b\]9;.*cli-baton continue/);
     const st = gw.status().targets;
