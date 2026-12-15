@@ -150,3 +150,17 @@ test("the handoff carries the user's latest real request, not only the first mes
   assert.ok(!v.at(-1).includes("Latest request"), "the tightest variant spends its room on facts");
   assert.equal(buildSkeleton(session([["user", "Only one message."], ["assistant", "ok"]])).latest, null);
 });
+
+test("assistant offers, lead-ins and fragments are not decisions or facts (seen in real logs)", () => {
+  const sk = buildSkeleton(session([
+    ["user", "Build the CSV importer. Rows must be UTF-8."],
+    ["assistant", "If you'd like me to count the CLI bookkeeping as acceptable instead, tell me. Choose option `1`. Housekeeping. And the Vercel Marketplace names you actually got:\n- Upstash for Redis\nWe switched to Postgres 17 instead of MySQL. Merged #12."],
+    ["user", "Should I keep `mode=strict`? Use tabs instead of commas."]
+  ]));
+  const all = [...sk.decisions, ...sk.facts].join("\n");
+  assert.doesNotMatch(all, /If you'd like|Housekeeping|names you actually got/);
+  assert.match(all, /Postgres 17 instead of MySQL/, "a concrete assistant decision still counts");
+  assert.match(all, /Rows must be UTF-8/);
+  assert.match(all, /tabs instead of commas/, "the user's own sentences are never filtered");
+  assert.ok(sk.done.some((d) => /Merged #12/.test(d)), "short done lines still count");
+});

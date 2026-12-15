@@ -10,9 +10,9 @@ then continue at "Next". One branch and one pull request per milestone.
 | M3 | MCP server | **merged** (#3); verified in Claude Code, Codex and Gemini CLI |
 | M4 | ACP + Gemini | **merged** (#7); ACP verified on Gemini CLI 0.73 (API key); agy prompts blocked by its license check |
 | M5 | Coding handoff | **merged** (#4); real demo passed; `cli-baton continue` verified |
-| M6 | HandoffBench | **merged** (#7); 34 runs, retention 100% both directions, fact retention 97.9–98.3% |
+| M6 | HandoffBench | **merged** (#7, #11); 44 runs over 6 tasks, completion after a switch 100% of baseline both directions, fact retention 97.5–98.3% |
 | M7 | Quota view + scheduler | **merged** (#5) |
-| M8 | Beta kit | **merged** (#6); needs 5+ testers |
+| M8 | Beta kit | **merged** (#6, #13); guide rewritten around `continue`; needs 5+ testers |
 | M9 | 1.0 hardening | **largely done**: coverage 91.9%, clean-room quickstart in CI, troubleshooting; npm publish and 1.0 approval pending |
 
 ## M1: drivers, probes, doctor
@@ -282,9 +282,26 @@ went from 4% to 43%, and its weekly window from 17% to 23%. The research task ad
   baseline in both directions, and 76% without the handoff.
 - **Spend:** 10 runs, about 15 Claude haiku turns and 12 Codex turns.
 
+## Day-one polish from real logs (2026-12-15)
+
+- **Install like a tester:** the packed package was installed into a throwaway prefix and run on
+  real Claude Code and Codex logs (`continue --show`, no model calls).
+- **Found and fixed:**
+  - Imports kept Claude Code's own injections (slash-command markup as the goal, hook text, local
+    image paths) and the Codex app's context (AGENTS.md text, browser state, attachment paths).
+    Now only what the user said is kept (#13).
+  - `--file` imported a Codex rollout as `codex-rollout-` (#13).
+  - Assistant offers and lead-ins showed up as "decisions" (#15). Retention and replays unchanged.
+- **Main CI went red after #10.** The causes were my own:
+  - A test with a fixed date that expired that afternoon (#14).
+  - A real race where shared cooldowns were cached by mtime only. On Windows, a second write in the
+    same clock tick was invisible to other gateways, so a cleared cooldown could look stale (#12).
+- **Merges:** since 2026-12-15 the maintainer lets me merge my own green PRs. Publishing, tags,
+  releases and visibility still need asking.
+
 ## Next
 - **npm publish:** cli-baton has never been published. The maintainer chose "not yet" on 2026-12-15.
-- **Beta:** recruit 5+ testers (`docs/BETA.md`) and fix what they hit.
+- **Beta:** recruit 5+ testers (`docs/BETA.md`: clone, `npm ci`, `npm install -g ./packages/core`) and fix what they hit.
 - **agy:** prompts are refused by its license check on the maintainer's account. Retest when that changes.
 - **1.0:** release approval by the maintainer after the beta.
 - **Bench:** more tasks and repeated runs as quota allows. Add a Gemini pair once the key's daily quota allows.
