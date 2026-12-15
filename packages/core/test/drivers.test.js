@@ -260,3 +260,14 @@ test("codex model/list: the account default comes first (detection pins it inste
   assert.deepEqual(models.map((m) => m.id), ["gpt-account-default", "gpt-old"]);
   assert.equal(liveProcessCount(), 0);
 });
+
+test("gemini 0.73.0 (real fixture): an unauthenticated headless run is AUTH_REQUIRED, read from stderr", async () => {
+  const { readFileSync } = await import("node:fs");
+  const { geminiError } = await import("../src/adapters/gemini-cli.js");
+  const fx = JSON.parse(readFileSync(new URL("../fixtures/gemini/0.73.0/headless-unauthenticated.json", import.meta.url), "utf8"));
+  const e = geminiError({ code: fx.exitCode, stdout: fx.stdout, stderr: fx.stderr });
+  assert.equal(e.code, "AUTH_REQUIRED");
+  assert.match(e.hint, /gemini/);
+  assert.equal(geminiError({ code: 0, stdout: "{\"response\":\"OK\"}", stderr: "" }), null);
+  assert.equal(geminiError({ code: 53, stdout: "", stderr: "" }).code, "QUOTA_LIMIT");
+});

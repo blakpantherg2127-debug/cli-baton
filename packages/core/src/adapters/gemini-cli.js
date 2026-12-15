@@ -20,6 +20,20 @@ export function parseGeminiJson(stdout) {
   try { return JSON.parse(s.slice(start)); } catch { return null; }
 }
 
+// Gemini CLI exit codes (its FatalError classes). Verified for real on 0.73.0: an unauthenticated
+// headless run exits 41 and prints {session_id, error: {type, message, code: 41}} on stderr.
+export const GEMINI_EXIT = { 41: "AUTH_REQUIRED", 42: "INVALID_REQUEST", 44: "BACKEND_ERROR", 52: "CONFIG_INVALID", 53: "QUOTA_LIMIT", 130: "CANCELLED" };
+
+/** The error a Gemini headless run reported, from whichever stream it used. */
+export function geminiError(r) {
+  const j = parseGeminiJson(r.stdout)?.error ? parseGeminiJson(r.stdout) : parseGeminiJson(r.stderr);
+  const err = j?.error;
+  if (!err && r.code === 0) return null;
+  const code = GEMINI_EXIT[err?.code ?? r.code];
+  const message = err ? `gemini: ${err.message ?? JSON.stringify(err)}` : `gemini exited with code ${r.code}: ${lastLines(`${r.stderr}\n${r.stdout}`)}`;
+  return new GatewayError(message, code ? { code } : {});
+}
+
 export default defineAdapter({
   id: "gemini-cli",
   kind: "cli",
@@ -45,8 +59,8 @@ export default defineAdapter({
     if (req.schema) prompt += `\n\n${schemaInstructions(req.schema)}`;
     const r = await ctx.spawn({ bin, args, stdin: prompt, cwd: req.mode === "agent" ? req.cwd : ctx.workDir });
     const j = parseGeminiJson(r.stdout);
-    if (j?.error) throw new GatewayError(`gemini returned an error: ${j.error.message ?? JSON.stringify(j.error)}`);
-    if (r.code !== 0) throw new GatewayError(`gemini exited with code ${r.code}: ${lastLines(`${r.stderr}\n${r.stdout}`)}`);
+    const failure = geminiError(r);
+    if (failure) throw failure;
     if (!j) throw new GatewayError(`gemini printed output that is not JSON: ${lastLines(r.stdout, 3, 300)}`, { code: "BAD_JSON" });
     const text = String(j.response ?? "").trim();
     if (!text) throw new GatewayError("gemini returned an empty response", { code: "EMPTY_OUTPUT" });
