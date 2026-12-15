@@ -4,17 +4,32 @@
 import { readFileSync, writeFileSync, mkdirSync } from "node:fs";
 import { join, dirname, basename } from "node:path";
 import { fileURLToPath } from "node:url";
-import { summarize } from "./run.mjs";
+import { summarize, loadTasks } from "./run.mjs";
 
 const files = process.argv.slice(2);
 if (!files.length) { console.error("usage: node bench/report.mjs <results.json> [...]"); process.exit(2); }
 const all = files.map((f) => ({ file: basename(f), ...JSON.parse(readFileSync(f, "utf8")) }));
-const runs = all.flatMap((d) => d.runs);
+// Only runs of each task's current version count; older versions are listed as excluded.
+const current = Object.fromEntries(loadTasks().map((t) => [t.id, t.version ?? 1]));
+const everyRun = all.flatMap((d) => d.runs);
+const runs = everyRun.filter((r) => (r.taskVersion ?? 1) === current[r.task]);
+const excluded = everyRun.filter((r) => (r.taskVersion ?? 1) !== current[r.task]);
 const summary = summarize(runs);
 const pct = (x) => (x == null ? "–" : `${Math.round(x * 100)}%`);
 const tasks = [...new Set(runs.map((r) => r.task))];
 const turnsOf = (r) => r.turns.length;
 const by = (pair, cond) => runs.filter((r) => r.pair === pair && r.condition === cond);
+
+const EXCLUDED_WHY = {
+  "incident-research": "the prompt's \"(q1) longest:\" was ambiguous. On some runs agent A (Claude haiku) wrote keys like \"q1_longest\" in its first turn, before any switch, and agent B then kept that format. The saved session shows this. The switch-vs-baseline difference therefore came from agent A's first turn, not from the handoff. v2 names the exact top-level keys. In every v1 switch run, the conversation-only correction (q5) did reach agent B."
+};
+
+function gradingChanges() {
+  const changes = all.flatMap((d) => d.gradingChanges ?? []);
+  if (!changes.length) return [];
+  return ["## Grading changes made after seeing results", "", "Listed so nobody has to trust that re-scoring was fair. Recorded diffs are unchanged; `--rescore` reapplies the current hidden tests.", "",
+    ...changes.map((c) => `- **${c.task}** (${c.decision}, ${c.date}): ${c.what} ${c.why} Original scores: ${Object.entries(c.originalScores).map(([k, v]) => `${k} ${Math.round(v * 100)}%`).join(", ")}.`), ""];
+}
 
 // Fact retention: the offline handoff eval (30 scripted sessions, 240 probe facts, superseded values).
 function factRetention() {
@@ -64,6 +79,8 @@ const lines = [
   "| --- | --- | --- | --- | --- | --- |",
   ...runs.map((r) => `| ${r.task} | ${r.pair.replace(":", "→")} | ${r.condition} | ${r.pass}/${r.pass + r.fail}${r.failed.length ? ` (failing: ${r.failed.slice(0, 3).join(", ")})` : ""} | ${turnsOf(r)} | ${r.seconds} |`),
   "",
+  ...gradingChanges(),
+  ...(excluded.length ? ["## Excluded runs", "", "These runs used an earlier version of their task and don't count in the tables above. They stay in the results files.", "", ...[...new Set(excluded.map((x) => x.task))].map((t) => `- **${t}** v1 (${excluded.filter((x) => x.task === t).length} runs): ${EXCLUDED_WHY[t] ?? "superseded by a newer task version."}`), ""] : []),
   ...factRetention(),
   "## Limits (read before citing)",
   "",

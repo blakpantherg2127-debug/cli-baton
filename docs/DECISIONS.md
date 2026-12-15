@@ -134,3 +134,19 @@ and why. P-entries were provisional choices made while the design awaited approv
   a constraint. The eval scorer matches whole words only: a superseded name "Ana" had been found
   inside "canary". Offline fact retention went from 94.6–95.8% to 97.9–98.3%, and the CI gate is
   now 95%.
+- **D-51 Bench tasks are versioned; only the current version counts.** `incident-research` v1
+  asked for "(q1) longest: …", which Claude haiku sometimes wrote as `q1_longest` in its first
+  turn, before any switch. Codex then kept that format. The saved session showed that the
+  switch-vs-baseline gap came from agent A's first turn, not from the handoff. v2 names the exact
+  top-level keys. The v1 runs stay in the results files and are listed as excluded on the results
+  page, together with an earlier grader change on v1 and its original scores. Lesson: a bench
+  prompt must leave one reasonable reading of the output format.
+- **D-52 Each bench run stores its redacted session.** It holds what each agent was told and
+  answered, and the workspace state after each turn. Without it, the v1 failure above couldn't be
+  diagnosed. Exports now also scrub the system temp folder, and a test scans every committed
+  result for personal paths.
+- **D-53 Handoff summaries respect long user specs.** User sentences are clipped at 900 characters,
+  not 320, so a list of required keys survives whole. Lines inside fenced code blocks are no longer
+  extracted as facts, and short step orders ("Do q1 and q2 now.") aren't listed as standing
+  constraints. These were found while diagnosing D-51. They didn't cause it, but each one made the
+  handoff worse.

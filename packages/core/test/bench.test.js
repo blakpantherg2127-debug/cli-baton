@@ -14,6 +14,9 @@ const REFERENCE = {
     "src/ledger.js": "const cents = (e) => { if (!e.description) throw new Error(\"every entry needs a description\"); return Math.round(e.amount * 100); };\nexport function balance(entries) { return entries.reduce((a, e) => a + cents(e), 0); }\nexport function byCategory(entries) { const o = {}; for (const e of entries) o[e.category] = (o[e.category] ?? 0) + cents(e); return o; }\nexport function monthlyTotals(entries) { const o = {}; for (const e of [...entries].sort((a, b) => a.date.localeCompare(b.date))) { const k = e.date.slice(0, 7); o[k] = (o[k] ?? 0) + cents(e); } return o; }\n",
     "test/ledger.test.js": "import { test } from \"node:test\";\nimport assert from \"node:assert/strict\";\nimport { balance } from \"../src/ledger.js\";\ntest(\"sums a simple ledger in cents\", () => assert.equal(balance([{ amount: 2, description: \"a\" }, { amount: 3, description: \"b\" }]), 500));\n"
   },
+  "incident-research": {
+    "findings.json": "{\"longest\":\"delayed notification emails (2026-04-30)\",\"detectedByCustomers\":[\"2026-01-08\",\"2026-04-30\"],\"busiestOwner\":\"Rasmus\",\"severeMinutes\":65,\"loginRootCause\":\"a feature flag that disabled session caching\"}\n"
+  },
   "slugify-cli": {
     "src/slug.js": "export function slugify(title, { maxLength } = {}) {\n  let s = String(title).normalize(\"NFKD\").replace(/[\\u0300-\\u036f]/g, \"\").toLowerCase().replace(/[^a-z0-9]+/g, \"-\").replace(/^-+|-+$/g, \"\");\n  if (maxLength && s.length > maxLength) { s = s.slice(0, maxLength + 1); const i = s.lastIndexOf(\"-\"); s = (i > 0 && s.length > maxLength ? s.slice(0, i) : s.slice(0, maxLength)).replace(/-+$/, \"\"); }\n  return s;\n}\nexport function uniqueSlug(title, existing) { const base = slugify(title); if (!existing.includes(base)) return base; for (let n = 2; ; n++) if (!existing.includes(`${base}-${n}`)) return `${base}-${n}`; }\n"
   }

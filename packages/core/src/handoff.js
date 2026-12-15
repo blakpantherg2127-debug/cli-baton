@@ -6,6 +6,9 @@
 export const SECTION_ORDER = ["decisions", "facts", "done", "open", "files"];
 const CAPS = { decisions: 30, facts: 50, done: 25, open: 15, files: 30 };
 const MAX_ITEM = 320;
+// What the user asked for is the spec: their sentences may run longer before being clipped, so a
+// list of required keys or steps survives whole.
+const MAX_USER_ITEM = 900;
 
 const RE = {
   decision: /\b(?:decided|decision|we(?:'ll| will| should) (?:use|go with|keep|stick with|adopt|migrate)|let'?s (?:use|go with)|(?:chose|choose|chosen)\b|going with|settled on|switch(?:ed|ing)? to|instead of|prefer|agreed|use \S+ instead|the plan is)\b/i,
@@ -15,6 +18,9 @@ const RE = {
   open: /\b(?:todo|to-do|open question|unclear|not sure|tbd|undecided|blocked on|still need to decide|need(?:s)? (?:a|to make a) decision)\b/i,
   next: /\b(?:next(?: step)?(?: is\b|:)|then we\b|after that\b|now (?:we|i) (?:will|should|need to)\b|plan:|the next thing\b)/i,
   supersede: /\b(?:actually|instead|change of plan|no longer|scratch that|correction|switch(?:ed|ing)? to|rather than|not .{1,40} any ?more|update:|changed to|moved to|replace[sd]? .{1,40} with)\b/i,
+  // A short step order ("Do q1 and q2 now.", "Now do step 3.", "Continue the task.") moves the work
+  // along; it is not a standing fact or constraint.
+  step: /^(?:(?:ok(?:ay)?|now|next|then|please|great|thanks),?\s+)*(?:do|continue|proceed|go ahead(?: and)?|start|finish|keep going|move on to)\b[^.!?]{0,60}[.!]?$/i,
   number: /\d/,
   ident: /`[^`]+`|\b[A-Z][a-zA-Z0-9]*[A-Z0-9][a-zA-Z0-9]*\b|\b\w+_\w+\b/,
   file: /(?:^|[\s`'"(])((?:\.{0,2}\/)?(?:[\w@.-]+\/)+[\w@.-]+\.[A-Za-z0-9]{1,8}|[\w@-]+\.(?:js|mjs|cjs|ts|tsx|jsx|py|go|rs|java|kt|rb|php|cs|cpp|c|h|sql|md|json|ya?ml|toml|ini|css|scss|html|sh|ps1|bat|env|lock|proto|graphql|tf))(?=$|[\s`'"),:;.])/g
@@ -27,9 +33,13 @@ const STOP = new Set("about after again against because before being below betwe
 
 export function splitSentences(text) {
   const out = [];
+  let fenced = false;
   for (const raw of String(text ?? "").split(/\r?\n/)) {
+    // Fenced code is not prose: its lines are neither facts nor decisions.
+    if (/^\s*```/.test(raw)) { fenced = !fenced; continue; }
+    if (fenced) continue;
     const line = raw.replace(/^\s*(?:[-*•]|\d+[.)])\s+/, "").trim();
-    if (!line || /^```/.test(line)) continue;
+    if (!line) continue;
     for (const s of line.split(/(?<=[.!?])\s+(?=[A-Z0-9`"'(\[])/)) { const t = s.trim(); if (t.length > 2) out.push(t); }
   }
   return out;
@@ -56,7 +66,7 @@ export function anchors(sentence) {
   return Object.assign(out, { topic });
 }
 
-function clip(s) { return s.length > MAX_ITEM ? `${s.slice(0, MAX_ITEM - 1)}…` : s; }
+function clip(s, max = MAX_ITEM) { return s.length > max ? `${s.slice(0, max - 1)}…` : s; }
 
 /**
  * Deterministic skeleton from a session.
@@ -71,7 +81,7 @@ export function buildSkeleton(session, { recentTurns = 6, workspace } = {}) {
     const key = `${section}:${text.toLowerCase().replace(/\s+/g, " ")}`;
     if (seen.has(key)) return;
     seen.add(key);
-    items[section].push({ text: clip(text), anchors: anchors(text), ...meta });
+    items[section].push({ text: clip(text, meta.user ? MAX_USER_ITEM : MAX_ITEM), anchors: anchors(text), ...meta });
   };
   const supersede = (sentence, idx) => {
     const a = anchors(sentence);
@@ -95,8 +105,9 @@ export function buildSkeleton(session, { recentTurns = 6, workspace } = {}) {
       // sentences (numbers, names, identifiers, paths) count, so generic advice stays out.
       if ((user || (!isQuestion && solid)) && !(goalText && s === goalText)) {
         // A user's decision or correction always counts; an assistant's only when concrete.
-        if ((RE.decision.test(s) || RE.supersede.test(s)) && (user || solid || RE.strongDecision.test(s))) add("decisions", s, { turn: idx });
-        else if ((user && RE.constraint.test(s)) || (solid && s.length < 260 && !(turn.role === "assistant" && RE.done.test(s)))) add("facts", s, { turn: idx });
+        if (user && RE.step.test(s)) { /* a step order, not a fact */ }
+        else if ((RE.decision.test(s) || RE.supersede.test(s)) && (user || solid || RE.strongDecision.test(s))) add("decisions", s, { turn: idx, user });
+        else if ((user && RE.constraint.test(s)) || (solid && s.length < 260 && !(turn.role === "assistant" && RE.done.test(s)))) add("facts", s, { turn: idx, user });
       }
       if (!user && solid && RE.done.test(s) && !isQuestion && !RE.open.test(s)) add("done", s, { turn: idx });
       if (RE.open.test(s) || (turn.role === "user" && isQuestion && idx < session.turns.length - 1 && !answered(session, idx))) add("open", s, { turn: idx });
@@ -121,7 +132,7 @@ export function buildSkeleton(session, { recentTurns = 6, workspace } = {}) {
     sections[sec] = [...rest, ...pinned].map((i) => i.text);
   }
   const userTurns = session.turns.filter((t) => t.role === "user");
-  sections.goal = goalNote?.text ?? session.meta?.goal ?? clip(splitSentences(userTurns[0]?.text ?? "").slice(0, 2).join(" ")) ?? null;
+  sections.goal = goalNote?.text ?? session.meta?.goal ?? clip(splitSentences(userTurns[0]?.text ?? "").slice(0, 2).join(" "), MAX_USER_ITEM) ?? null;
   sections.next = next?.text ?? null;
   const older = session.turns.slice(0, Math.max(0, session.turns.length - recentTurns));
   // Condensed older turns: only sentences that carry specifics survive.
@@ -170,7 +181,7 @@ export function mergeHandoff(skeleton, enriched) {
   const out = { ...skeleton };
   for (const sec of SECTION_ORDER) {
     const have = new Set((skeleton[sec] ?? []).map((s) => s.toLowerCase()));
-    const extra = (Array.isArray(enriched[sec]) ? enriched[sec] : []).filter((s) => typeof s === "string" && s.trim() && !have.has(s.toLowerCase())).map(clip);
+    const extra = (Array.isArray(enriched[sec]) ? enriched[sec] : []).filter((s) => typeof s === "string" && s.trim() && !have.has(s.toLowerCase())).map((s) => clip(s));
     out[sec] = [...(skeleton[sec] ?? []), ...extra].slice(0, CAPS[sec] * 2);
   }
   if (!out.goal && typeof enriched.goal === "string") out.goal = clip(enriched.goal);

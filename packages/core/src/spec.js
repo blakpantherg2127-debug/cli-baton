@@ -2,7 +2,7 @@
 // Validation, upgrade of 0.1 records, export/import, and converters from tools' own session logs.
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
-import { homedir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import { compileSchema } from "./schema.js";
 import { GatewayError } from "./errors.js";
 
@@ -113,7 +113,7 @@ export function exportSession(records, { id, producer = PRODUCER, stripPaths = f
     return r;
   });
   if (stripPaths) {
-    const scrub = pathScrubber([[cwd, "."], [homedir(), "~"]]);
+    const scrub = pathScrubber([[cwd, "."], [tmpdir(), "<tmp>"], [homedir(), "~"]]);
     body = body.map((r) => deepMapStrings(r, scrub));
   }
   return [header, ...body].map((r) => JSON.stringify(r)).join("\n") + "\n";

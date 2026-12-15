@@ -22,6 +22,7 @@ import { join, dirname, basename } from "node:path";
 import { fileURLToPath } from "node:url";
 import { spawnSync } from "node:child_process";
 import { createGateway } from "../src/index.js";
+import { pathScrubber } from "../src/spec.js";
 import { listCodexModels } from "../src/adapters/codex-app-server.js";
 import { codexBin } from "../src/adapters/codex.js";
 
@@ -113,7 +114,11 @@ export async function runOne(task, pair, condition, { log = console.log } = {}) 
     for (let i = 0; i < (task.continueTurns ?? 0) && h.fail > 0; i++) { await say(who, "Continue.", condition === "control" ? "fresh" : "s"); h = scoreHidden(task, repo); }
     const diff = finalDiff(repo);
     if (/^diff --git a\/\.clibaton/m.test(diff)) throw new Error("bench state leaked into the task repo; refusing to record this run");
-    return { task: task.id, pair: `${a}:${b}`, condition, score: h.score, pass: h.pass, fail: h.fail, failed: h.failed, turns, seconds: Math.round((Date.now() - t0) / 1000), diff };
+    // The redacted session (cli-baton/session/1) for each conversation, so a surprising score can be
+    // diagnosed later: what each agent was told, what it answered, and what the handoff held.
+    const scrub = pathScrubber([[repo, "<repo>"], [stateDir, "<state>"]]);
+    const sessions = Object.fromEntries(["s", "fresh"].filter((id) => { try { return gw.sessions.records(id).length > 0; } catch { return false; } }).map((id) => [id, scrub(gw.sessions.export(id, { stripPaths: true }))]));
+    return { task: task.id, taskVersion: task.version ?? 1, pair: `${a}:${b}`, condition, score: h.score, pass: h.pass, fail: h.fail, failed: h.failed, turns, seconds: Math.round((Date.now() - t0) / 1000), diff, sessions };
   } finally { await gw.close(); rmSync(repo, { recursive: true, force: true }); rmSync(stateDir, { recursive: true, force: true }); }
 }
 

@@ -1,6 +1,6 @@
 # HandoffBench results
 
-Generated from `2026-12-14-claude-codex.json`, `2026-12-14-codex-claude.json` on 2026-12-14. Raw results, including every run's final diff, are in `packages/core/bench/results/`; `node bench/run.mjs --replay <file>` re-scores them with no model calls (CI does this on every push).
+Generated from `2026-12-14-claude-codex.json`, `2026-12-14-codex-claude.json`, `2026-12-14-research-claude-codex-r2.json`, `2026-12-14-research-claude-codex-r3.json`, `2026-12-14-research-claude-codex.json`, `2026-12-14-research-v2-claude-codex.json` on 2026-12-15. Raw results, including every run's final diff, are in `packages/core/bench/results/`; `node bench/run.mjs --replay <file>` re-scores them with no model calls (CI does this on every push).
 
 ## The question
 
@@ -20,7 +20,7 @@ When a coding agent hits a usage wall halfway through a task, does a **different
 
 | pair (A→B) | tasks | baseline | switch | control | retention (switch ÷ baseline) |
 | --- | --- | --- | --- | --- | --- |
-| claude → codex | 3 | 100% | 100% | 92% | **100%** |
+| claude → codex | 4 | 100% | 100% | 84% | **100%** |
 | codex → claude | 1 | 100% | 100% | – | **100%** |
 
 ### Per task
@@ -38,6 +38,21 @@ When a coding agent hits a usage wall halfway through a task, does a **different
 | slugify-cli | claude→codex | control | 4/4 | 3 | 90 |
 | ledger-chat | codex→claude | baseline | 4/4 | 3 | 66 |
 | ledger-chat | codex→claude | switch | 4/4 | 3 | 57 |
+| incident-research | claude→codex | baseline | 5/5 | 3 | 42 |
+| incident-research | claude→codex | switch | 5/5 | 3 | 66 |
+| incident-research | claude→codex | control | 3/5 (failing: q4: total minutes of SEV-1 and SEV-2 incidents, q5: root cause of the login incident, as corrected in the conversation) | 4 | 75 |
+
+## Grading changes made after seeing results
+
+Listed so nobody has to trust that re-scoring was fair. Recorded diffs are unchanged; `--rescore` reapplies the current hidden tests.
+
+- **incident-research** (D-51, 2026-12-14): Hidden tests now accept answers nested under their question ("q1": {"longest": ...}) as well as top-level keys, and q5 no longer fails an answer that mentions the note's wrong cause to refute it. The prompt's "(q1) longest:" reads both ways, and the q5 check rejected a correct answer. The change was made after seeing these results, so the original scores are kept here. Original scores: baseline 80%, switch 0%, control 60%.
+
+## Excluded runs
+
+These runs used an earlier version of their task and don't count in the tables above. They stay in the results files.
+
+- **incident-research** v1 (6 runs): the prompt's "(q1) longest:" was ambiguous. On some runs agent A (Claude haiku) wrote keys like "q1_longest" in its first turn, before any switch, and agent B then kept that format. The saved session shows this. The switch-vs-baseline difference therefore came from agent A's first turn, not from the handoff. v2 names the exact top-level keys. In every v1 switch run, the conversation-only correction (q5) did reach agent B.
 
 ## Fact retention
 
@@ -51,7 +66,7 @@ Does a backend that never saw the conversation still get the *current* facts rig
 
 ## Limits (read before citing)
 
-- **Small n:** 3 task(s), one run per cell. Real subscription quota bounds the sample size, so treat these numbers as a first signal, not a ranking.
+- **Small n:** 4 task(s), one run per cell. Real subscription quota bounds the sample size, so treat these numbers as a first signal, not a ranking.
 - **The wall is simulated** (a cooldown), so the switch happens at a fixed point. Real walls happen mid-turn, which this run doesn't measure.
 - **Model versions:** Claude ran as the CLI's `haiku` alias, and Codex as the account's default model at the time. Both change over time.
 - **The control can't isolate everything:** B in the control still sees the repo, which already contains A's work. The gap between switch and control is the value of the handoff on top of the code.

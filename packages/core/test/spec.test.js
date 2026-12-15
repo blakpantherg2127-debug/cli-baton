@@ -160,7 +160,7 @@ test("export --strip-paths scrubs the working folder and home in every spelling,
 });
 
 test("committed evidence (fixtures, demo results) has no personal paths in any spelling", () => {
-  const roots = [fileURLToPath(new URL("../fixtures/", import.meta.url)), fileURLToPath(new URL("../../../examples/coding-handoff/results/", import.meta.url))];
+  const roots = [fileURLToPath(new URL("../fixtures/", import.meta.url)), fileURLToPath(new URL("../../../examples/coding-handoff/results/", import.meta.url)), fileURLToPath(new URL("../bench/results/", import.meta.url))];
   const files = roots.flatMap((r) => readdirSync(r, { recursive: true }).map((f) => join(r, String(f)))).filter((f) => /\.(jsonl?|json)$/.test(f));
   assert.ok(files.length >= 3);
   for (const f of files) assert.ok(!/[A-Za-z]:(\\{1,4}|\/)Users(\\{1,4}|\/)(?!user\b)|AppData|@gmail\.com/i.test(read(f)), f);

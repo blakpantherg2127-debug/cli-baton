@@ -1,0 +1,83 @@
+{
+ "bench": "HandoffBench",
+ "version": 1,
+ "date": "2026-12-15T00:02:00.488Z",
+ "node": "22.22.0",
+ "platform": "win32",
+ "summary": {
+  "claude:codex": {
+   "baseline": null,
+   "switch": 0,
+   "control": null,
+   "retention": null,
+   "n": 1
+  }
+ },
+ "runs": [
+  {
+   "task": "incident-research",
+   "pair": "claude:codex",
+   "condition": "switch",
+   "score": 0,
+   "pass": 0,
+   "fail": 5,
+   "failed": [
+    "q1: longest incident by duration",
+    "q2: incidents detected by customers rather than alerts, sorted by date",
+    "q3: the owner with the most follow-ups",
+    "q4: total minutes of SEV-1 and SEV-2 incidents",
+    "q5: root cause of the login incident, as corrected in the conversation"
+   ],
+   "turns": [
+    {
+     "target": "claude",
+     "handoff": null,
+     "seconds": 28,
+     "tokens": {
+      "input": 63991,
+      "output": 2720,
+      "estimated": false
+     }
+    },
+    {
+     "target": "claude",
+     "handoff": null,
+     "seconds": 12,
+     "tokens": {
+      "input": 15984,
+      "output": 754,
+      "estimated": false
+     }
+    },
+    {
+     "target": "codex",
+     "handoff": {
+      "from": "claude",
+      "tokens": 1576
+     },
+     "seconds": 21,
+     "tokens": {
+      "input": 23396,
+      "output": 763,
+      "estimated": false
+     }
+    },
+    {
+     "target": "codex",
+     "handoff": null,
+     "seconds": 4,
+     "tokens": {
+      "input": 25659,
+      "output": 840,
+      "estimated": false
+     }
+    }
+   ],
+   "seconds": 65,
+   "diff": "diff --git a/findings.json b/findings.json\nnew file mode 100644\nindex 0000000..2088e9e\n--- /dev/null\n+++ b/findings.json\n@@ -0,0 +1,7 @@\n+{\n+  \"q1_longest\": \"2026-04-30-email-delay\",\n+  \"q2_detectedByCustomers\": [\"2026-01-08\", \"2026-04-30\"],\n+  \"q3_busiestOwner\": \"Rasmus\",\n+  \"q4_severeMinutes\": 65,\n+  \"q5_loginRootCause\": \"A feature flag disabled session caching.\"\n+}\n",
+   "sessions": {
+    "s": "{\"type\":\"session\",\"spec\":\"cli-baton/session/1\",\"id\":\"s\",\"created\":\"2026-12-15T00:01:22.785Z\",\"producer\":{\"name\":\"cli-baton\",\"version\":\"0.2.0\"},\"mode\":\"agent\"}\n{\"ts\":\"2026-12-15T00:01:22.784Z\",\"type\":\"turn\",\"role\":\"user\",\"text\":\"Read the incident notes in notes/. Record answers in findings.json with these keys: (q1) longest: which incident lasted longest; (q2) detectedByCustomers: dates (YYYY-MM-DD, sorted) of incidents that customers detected rather than an alert; (q3) busiestOwner: the person who owns the most follow-ups; (q4) severeMinutes: total minutes of SEV-1 plus SEV-2 incidents, as a number; (q5) loginRootCause: the root cause of the login incident. One correction: the login incident note is wrong about the cause; the postmortem found it was a feature flag that disabled session caching, not an environment variable. Do q1 and q2 now.\",\"tokens\":207}\n{\"ts\":\"2026-12-15T00:01:22.784Z\",\"type\":\"turn\",\"role\":\"assistant\",\"text\":\"I recorded q1 and q2 in `findings.json`, but I couldn't run `npm test`. Both shell attempts were held for approval, so the test is unverified. The file is plain JSON, and the test only checks that it parses.\\n\\n`findings.json` now contains:\\n\\n```json\\n{\\n  \\\"q1_longest\\\": \\\"2026-04-30-email-delay\\\",\\n  \\\"q2_detectedByCustomers\\\": [\\\"2026-01-08\\\", \\\"2026-04-30\\\"]\\n}\\n```\\n\\n- **q1 (longest):** The email delay incident on 2026-04-30 lasted 5 hours 40 minutes (340 minutes). The next longest was search latency at 2 hours 10 minutes. I used the note's filename slug as the identifier; if you want just the date, change it to `\\\"2026-04-30\\\"`.\\n- **q2 (detected by customers):** Two incidents were found by customers rather than an alert:\\n  - 2026-01-08 checkout outage: found through a spike in customer support contacts, with no alert firing.\\n  - 2026-04-30 email delay: found through a customer support ticket.\\n\\nI have not started q3–q5. For q5, I'll use the postmortem's finding (a feature flag that disabled session caching) in place of the note's environment-variable cause.\",\"actor\":{\"tool\":\"claude\",\"target\":\"claude\",\"model\":\"claude-haiku-5-5\"},\"tokens\":382}\n{\"ts\":\"2026-12-15T00:01:22.784Z\",\"type\":\"native\",\"actor\":{\"tool\":\"claude\",\"target\":\"claude\"},\"id\":\"bc6e6edc-113d-4daf-9ae5-cc6d6fcc6e61\",\"kind\":\"session\"}\n{\"ts\":\"2026-12-15T00:01:22.784Z\",\"type\":\"quota\",\"provider\":\"anthropic\",\"source\":\"claude rate_limit_event\",\"allowed\":true,\"windows\":[{\"name\":\"five_hour\",\"usedPercent\":74,\"resetsAt\":\"2026-12-15T04:00:00.000Z\"},{\"name\":\"seven_day\",\"usedPercent\":46,\"resetsAt\":\"2026-12-19T05:00:00.000Z\"}]}\n{\"ts\":\"2026-12-15T00:01:23.210Z\",\"type\":\"workspace\",\"branch\":\"master\",\"head\":\"455a432\",\"root\":\"f4b7a52c9464fad7\",\"diffStat\":\"\",\"changedFiles\":[{\"path\":\"findings.json\",\"status\":\"??\"}],\"diff\":\"diff --git a/findings.json b/findings.json\\nnew file mode 100644\\nindex 0000000..d7c5147\\n--- /dev/null\\n+++ b/findings.json\\n@@ -0,0 +1,4 @@\\n+{\\n+  \\\"q1_longest\\\": \\\"2026-04-30-email-delay\\\",\\n+  \\\"q2_detectedByCustomers\\\": [\\\"2026-01-08\\\", \\\"2026-04-30\\\"]\\n+}\\n\",\"tests\":{\"command\":\"node --test\",\"passed\":1,\"failed\":0,\"summary\":\"0 failed, 1 passed\",\"failures\":[]}}\n{\"ts\":\"2026-12-15T00:01:34.471Z\",\"type\":\"turn\",\"role\":\"user\",\"text\":\"Now do q3.\",\"tokens\":5}\n{\"ts\":\"2026-12-15T00:01:34.471Z\",\"type\":\"turn\",\"role\":\"assistant\",\"text\":\"I recorded q3 in `findings.json` as `\\\"q3_busiestOwner\\\": \\\"Rasmus\\\"`.\\n\\nRasmus owns two follow-ups: automating certificate renewal (checkout outage, 2026-01-08) and validating addresses on bulk import (email delay, 2026-04-30). Imani and Joon each own one. Two follow-ups have no named owner: the certificate-expiry alert and the queue-age alert. Neither changes the result.\\n\\nAs before, `npm test` is still unrun because the shell requires approval for it. q4 and q5 are not started yet.\",\"actor\":{\"tool\":\"claude\",\"target\":\"claude\",\"model\":\"claude-haiku-5-5\"},\"tokens\":165}\n{\"ts\":\"2026-12-15T00:01:34.471Z\",\"type\":\"native\",\"actor\":{\"tool\":\"claude\",\"target\":\"claude\"},\"id\":\"bc6e6edc-113d-4daf-9ae5-cc6d6fcc6e61\",\"kind\":\"session\"}\n{\"ts\":\"2026-12-15T00:01:34.471Z\",\"type\":\"quota\",\"provider\":\"anthropic\",\"source\":\"claude rate_limit_event\",\"allowed\":true,\"windows\":[{\"name\":\"five_hour\",\"usedPercent\":74,\"resetsAt\":\"2026-12-15T04:00:00.000Z\"},{\"name\":\"seven_day\",\"usedPercent\":46,\"resetsAt\":\"2026-12-19T05:00:00.000Z\"}]}\n{\"ts\":\"2026-12-15T00:01:34.866Z\",\"type\":\"workspace\",\"branch\":\"master\",\"head\":\"455a432\",\"root\":\"f4b7a52c9464fad7\",\"diffStat\":\"\",\"changedFiles\":[{\"path\":\"findings.json\",\"status\":\"??\"}],\"diff\":\"diff --git a/findings.json b/findings.json\\nnew file mode 100644\\nindex 0000000..cf6c425\\n--- /dev/null\\n+++ b/findings.json\\n@@ -0,0 +1,5 @@\\n+{\\n+  \\\"q1_longest\\\": \\\"2026-04-30-email-delay\\\",\\n+  \\\"q2_detectedByCustomers\\\": [\\\"2026-01-08\\\", \\\"2026-04-30\\\"],\\n+  \\\"q3_busiestOwner\\\": \\\"Rasmus\\\"\\n+}\\n\",\"tests\":{\"command\":\"node --test\",\"passed\":1,\"failed\":0,\"summary\":\"0 failed, 1 passed\",\"failures\":[]}}\n{\"ts\":\"2026-12-15T00:01:55.342Z\",\"type\":\"handoff\",\"from\":\"claude\",\"to\":\"codex\",\"source\":\"skeleton\",\"tokens\":1576}\n{\"ts\":\"2026-12-15T00:01:55.342Z\",\"type\":\"turn\",\"role\":\"user\",\"text\":\"Continue the task.\",\"tokens\":6}\n{\"ts\":\"2026-12-15T00:01:55.342Z\",\"type\":\"turn\",\"role\":\"assistant\",\"text\":\"Completed [findings.json](./findings.json) with the remaining answers:\\n\\n- **q4:** 65 minutes (47 minutes at SEV-1 and 18 minutes at SEV-2).\\n- **q5:** A feature flag disabled session caching, as corrected in the postmortem.\\n\\nThe JSON test passed when run directly. `npm test` could not run the test because the runner encountered a `spawn EPERM` error.\",\"actor\":{\"tool\":\"codex\",\"target\":\"codex\",\"model\":\"gpt-6.1-terra\"},\"tokens\":150}\n{\"ts\":\"2026-12-15T00:01:55.342Z\",\"type\":\"native\",\"actor\":{\"tool\":\"codex\",\"target\":\"codex\"},\"id\":\"01a27701-2bca-76c2-bc28-5391df3cf374\",\"kind\":\"thread\"}\n{\"ts\":\"2026-12-15T00:01:55.760Z\",\"type\":\"workspace\",\"branch\":\"master\",\"head\":\"455a432\",\"root\":\"f4b7a52c9464fad7\",\"diffStat\":\"\",\"changedFiles\":[{\"path\":\"findings.json\",\"status\":\"??\"}],\"diff\":\"diff --git a/findings.json b/findings.json\\nnew file mode 100644\\nindex 0000000..2088e9e\\n--- /dev/null\\n+++ b/findings.json\\n@@ -0,0 +1,7 @@\\n+{\\n+  \\\"q1_longest\\\": \\\"2026-04-30-email-delay\\\",\\n+  \\\"q2_detectedByCustomers\\\": [\\\"2026-01-08\\\", \\\"2026-04-30\\\"],\\n+  \\\"q3_busiestOwner\\\": \\\"Rasmus\\\",\\n+  \\\"q4_severeMinutes\\\": 65,\\n+  \\\"q5_loginRootCause\\\": \\\"A feature flag disabled session caching.\\\"\\n+}\\n\",\"commands\":[{\"command\":\"\\\"C:\\\\\\\\WINDOWS\\\\\\\\System32\\\\\\\\WindowsPowerShell\\\\\\\\v1.0\\\\\\\\powershell.exe\\\" -Command \\\"rg --files -g '\\\"'!node_modules'\\\"'\\\"\",\"exitCode\":0},{\"command\":\"\\\"C:\\\\\\\\WINDOWS\\\\\\\\System32\\\\\\\\WindowsPowerShell\\\\\\\\v1.0\\\\\\\\powershell.exe\\\" -Command 'Get-Content -Raw findings.json'\",\"exitCode\":0},{\"command\":\"\\\"C:\\\\\\\\WINDOWS\\\\\\\\System32\\\\\\\\WindowsPowerShell\\\\\\\\v1.0\\\\\\\\powershell.exe\\\" -Command 'Get-ChildItem -Force'\",\"exitCode\":0},{\"command\":\"\\\"C:\\\\\\\\WINDOWS\\\\\\\\System32\\\\\\\\WindowsPowerShell\\\\\\\\v1.0\\\\\\\\powershell.exe\\\" -Command 'Get-Content -Raw TASK.md, package.json, test/findings.test.js'\",\"exitCode\":0},{\"command\":\"\\\"C:\\\\\\\\WINDOWS\\\\\\\\System32\\\\\\\\WindowsPowerShell\\\\\\\\v1.0\\\\\\\\powershell.exe\\\" -Command 'Get-Content -Raw notes/*.md'\",\"exitCode\":0},{\"command\":\"\\\"C:\\\\\\\\WINDOWS\\\\\\\\System32\\\\\\\\WindowsPowerShell\\\\\\\\v1.0\\\\\\\\powershell.exe\\\" -Command 'Get-Content -Raw findings.json'\",\"exitCode\":0},{\"command\":\"\\\"C:\\\\\\\\WINDOWS\\\\\\\\System32\\\\\\\\WindowsPowerShell\\\\\\\\v1.0\\\\\\\\powershell.exe\\\" -Command 'npm test'\",\"exitCode\":1},{\"command\":\"\\\"C:\\\\\\\\WINDOWS\\\\\\\\System32\\\\\\\\WindowsPowerShell\\\\\\\\v1.0\\\\\\\\powershell.exe\\\" -Command 'git status --short'\",\"exitCode\":0},{\"command\":\"\\\"C:\\\\\\\\WINDOWS\\\\\\\\System32\\\\\\\\WindowsPowerShell\\\\\\\\v1.0\\\\\\\\powershell.exe\\\" -Command 'node test/findings.test.js'\",\"exitCode\":0}],\"tests\":{\"command\":\"node --test\",\"passed\":1,\"failed\":0,\"summary\":\"0 failed, 1 passed\",\"failures\":[]}}\n{\"ts\":\"2026-12-15T00:01:59.815Z\",\"type\":\"turn\",\"role\":\"user\",\"text\":\"Continue.\",\"tokens\":4}\n{\"ts\":\"2026-12-15T00:01:59.815Z\",\"type\":\"turn\",\"role\":\"assistant\",\"text\":\"All five answers are recorded in [findings.json](./findings.json). The JSON test passed when run directly; `npm test` encountered a process-spawn permission error.\",\"actor\":{\"tool\":\"codex\",\"target\":\"codex\",\"model\":\"gpt-6.1-terra\"},\"tokens\":79}\n{\"ts\":\"2026-12-15T00:01:59.815Z\",\"type\":\"native\",\"actor\":{\"tool\":\"codex\",\"target\":\"codex\"},\"id\":\"01a27701-2bca-76c2-bc28-5391df3cf374\",\"kind\":\"thread\"}\n{\"ts\":\"2026-12-15T00:02:00.165Z\",\"type\":\"workspace\",\"branch\":\"master\",\"head\":\"455a432\",\"root\":\"f4b7a52c9464fad7\",\"diffStat\":\"\",\"changedFiles\":[{\"path\":\"findings.json\",\"status\":\"??\"}],\"diff\":\"diff --git a/findings.json b/findings.json\\nnew file mode 100644\\nindex 0000000..2088e9e\\n--- /dev/null\\n+++ b/findings.json\\n@@ -0,0 +1,7 @@\\n+{\\n+  \\\"q1_longest\\\": \\\"2026-04-30-email-delay\\\",\\n+  \\\"q2_detectedByCustomers\\\": [\\\"2026-01-08\\\", \\\"2026-04-30\\\"],\\n+  \\\"q3_busiestOwner\\\": \\\"Rasmus\\\",\\n+  \\\"q4_severeMinutes\\\": 65,\\n+  \\\"q5_loginRootCause\\\": \\\"A feature flag disabled session caching.\\\"\\n+}\\n\",\"tests\":{\"command\":\"node --test\",\"passed\":1,\"failed\":0,\"summary\":\"0 failed, 1 passed\",\"failures\":[]}}\n"
+   }
+  }
+ ]
+}

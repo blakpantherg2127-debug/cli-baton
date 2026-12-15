@@ -113,3 +113,18 @@ test("'requires' states a constraint, so a plain requirement sentence is kept as
   const sk = buildSkeleton(session([["user", "Help with the project."], ["assistant", "Sure."], ["user", "The style guide requires second person and present tense."], ["assistant", "Ok."]]));
   assert.match(sk.facts.join(" | "), /second person/);
 });
+
+test("handoff summary of a long instruction turn: spec kept whole, code and step orders left out", () => {
+  const spec = "Record answers in findings.json with these keys: (q1) longest: which incident lasted longest; (q2) detectedByCustomers: dates (YYYY-MM-DD, sorted) of incidents that customers detected rather than an alert; (q3) busiestOwner: the person who owns the most follow-ups; (q4) severeMinutes: total minutes of SEV-1 plus SEV-2 incidents, as a number; (q5) loginRootCause: the root cause of the login incident.";
+  const sk = buildSkeleton(session([
+    ["user", "Help with the incident review."], ["assistant", "Sure."],
+    ["user", `${spec} Do q1 and q2 now.`],
+    ["assistant", "Created findings.json:\n\n```json\n{\n  \"longest\": \"2026-04-30\",\n  \"detectedByCustomers\": [\"2026-01-08\"]\n}\n```\n\nThe email incident ran 5h40m, the longest."],
+    ["user", "Now do q3."]
+  ]));
+  const all = [...sk.decisions, ...sk.facts];
+  assert.ok(all.some((x) => x.includes("(q5) loginRootCause")), "the whole key list survives");
+  assert.ok(!all.some((x) => /"longest":/.test(x)), "lines inside a code block are not facts");
+  assert.ok(!all.some((x) => /^(Do q1 and q2 now|Now do q3)\.$/.test(x)), "step orders are not standing facts");
+  assert.ok(sk.facts.some((x) => x.includes("5h40m")));
+});
