@@ -256,6 +256,20 @@ went from 4% to 43%, and its weekly window from 17% to 23%. The research task ad
 - **codex→claude on all 4 tasks** (baseline and switch, 8 runs): all 100%, with real handoffs to
   Claude of 1.5–2.4k tokens. Both directions now cover every task. Total: 34 current-version runs.
 
+## Interactive continue, verified for real (2026-12-15)
+
+- **The run:** a fresh throwaway repo, where a real `claude -p` session did steps 1–2 of the
+  refactor. `cli-baton continue --prompt "Do the remaining steps in TASK.md."` then opened **Codex
+  0.162's own interactive UI** in that repo, with the account's model and the handoff as its first
+  message.
+- **Folder trust:** Codex asked to trust the folder, and the maintainer answered in Codex's UI. The
+  first attempt hit a Codex-side error ("remote app-server worker channel is closed") after the
+  prompt had sat open for about 40 minutes. cli-baton handled the exit cleanly, and a retry worked.
+- **Result:** Codex read the handoff, did steps 3–5 and added tests. **Hidden tests: 5/5.**
+- **The way back:** the next `continue` merged Codex's 3 turns into the same cli-baton session
+  (7 turns across Claude and Codex). That run exposed that the user's "next step" was being dropped
+  together with the launch message. It is now kept (tested).
+
 ## Next
 - **npm publish:** cli-baton has never been published. The maintainer chose "not yet" on 2026-12-15.
 - **Beta:** recruit 5+ testers (`docs/BETA.md`) and fix what they hit.

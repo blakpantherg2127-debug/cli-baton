@@ -52,6 +52,7 @@ function baseArgs(req, format) {
   else if (req.native?.newId) args.push("--session-id", req.native.newId);
   else args.push("--no-session-persistence");
   if (req.schema) args.push("--json-schema", JSON.stringify(req.schema));
+  if (req.allowEdits) args.push("--permission-mode", "acceptEdits");
   for (const a of req.target.extraArgs ?? []) args.push(a);
   return args;
 }

@@ -163,3 +163,83 @@ test("MCP baton_pickup: imports the latest agent session for the folder and retu
     assert.match(none.content[0].text, /INVALID_REQUEST/);
   } finally { await gw.close(); }
 });
+
+test("allowEdits maps to each vendor's official edit mode, only in agent mode; ACP approves edits only", async () => {
+  const { createFakeCli } = await import("../src/testing/index.js");
+  const { clearProbeCache } = await import("../src/probe.js");
+  const { permissionAnswer } = await import("../src/adapters/acp.js");
+  const cwd = mkdtempSync(join(tmpdir(), "edits-"));
+  for (const [kind, flag] of [["claude", "acceptEdits"], ["codex", 'sandbox_mode="workspace-write"'], ["gemini", "auto_edit"]]) {
+    clearProbeCache();
+    const fake = createFakeCli();
+    const adapter = kind === "gemini" ? "gemini-cli" : kind;
+    const gw = await createGateway({ detect: false, stateDir: false, sharedStateDir: false, env: { PATH: process.env.PATH, SystemRoot: process.env.SystemRoot, ...fake.env, FAKE_CLI_KIND: kind }, config: { targets: { t: { adapter, model: "m", bin: fake.bin } }, aliases: { a: ["t"] } } });
+    try {
+      await gw.run("a", "edit something", { mode: "agent", cwd, allowEdits: true });
+      await gw.run("a", "just read", { mode: "agent", cwd });
+      await gw.run("a", "plain question", { allowEdits: true });
+      const calls = fake.calls().filter((c) => !c.args.includes("--version") && !c.args.includes("--help"));
+      const has = (c) => c.args.join(" ").includes(flag);
+      assert.equal(has(calls.at(-3)), true, `${kind}: allowEdits in agent mode`);
+      assert.equal(has(calls.at(-2)), false, `${kind}: no edits unless asked`);
+      assert.equal(has(calls.at(-1)), false, `${kind}: never outside agent mode`);
+    } finally { await gw.close(); }
+  }
+  const opts = [{ optionId: "a1", kind: "allow_once" }, { optionId: "a2", kind: "allow_always" }];
+  assert.deepEqual(permissionAnswer({ toolCall: { kind: "edit" }, options: opts }, true), { outcome: { outcome: "selected", optionId: "a1" } });
+  assert.deepEqual(permissionAnswer({ toolCall: { kind: "execute" }, options: opts }, true), { outcome: { outcome: "cancelled" } }, "commands stay refused");
+  assert.deepEqual(permissionAnswer({ toolCall: { kind: "edit" }, options: opts }, false), { outcome: { outcome: "cancelled" } });
+});
+
+test("interactive continue: writes the handoff, opens the next agent's UI, and merges that session back later", async () => {
+  const f = fakeHome();
+  const { readFileSync, existsSync } = await import("node:fs");
+  const gw = await gatewayFor(f, {
+    claude: () => ({ text: "x", usage: { input: 1, output: 1 } }),
+    codex: () => ({ text: "x", usage: { input: 1, output: 1 } })
+  });
+  gw.config.targets.codex.bin = join(f.home, "codex.js");
+  gw.config.targets.claude.bin = join(f.home, "claude.js");
+  const launched = [];
+  // Stands in for the user working in Codex's own UI: Codex writes its rollout for this folder.
+  const spawnFn = (command, args, o) => {
+    launched.push({ command, args, cwd: o.cwd, stdio: o.stdio });
+    const xdir = join(f.home, ".codex", "sessions", "2026", "12", "14");
+    const t0 = Date.now();
+    writeFileSync(join(xdir, "rollout-interactive.jsonl"), [
+      { timestamp: new Date(t0).toISOString(), type: "session_meta", payload: { id: "codex-ui-1", cwd: f.cwd } },
+      { timestamp: new Date(t0 + 1000).toISOString(), type: "response_item", payload: { type: "message", role: "user", content: [{ type: "input_text", text: args.at(-1) }] } },
+      { timestamp: new Date(t0 + 2000).toISOString(), type: "response_item", payload: { type: "message", role: "assistant", content: [{ type: "output_text", text: "Added input validation in computeTotals." }] } }
+    ].map((r) => JSON.stringify(r)).join("\n") + "\n");
+    const { EventEmitter } = require("node:events");
+    const child = new EventEmitter();
+    setTimeout(() => child.emit("exit", 0), 5);
+    return child;
+  };
+  const require = (await import("node:module")).createRequire(import.meta.url);
+  try {
+    const info = [];
+    const r = await continueSession(gw, { cwd: f.cwd, env: f.env, interactive: true, spawnFn, prompt: "Add input validation.", out: sink(), info: (s) => info.push(s) });
+    assert.equal(r.interactive, true);
+    assert.equal(launched.length, 1);
+    assert.equal(launched[0].stdio, "inherit", "the user gets the agent's own UI in this terminal");
+    assert.equal(launched[0].cwd, f.cwd);
+    assert.match(launched[0].args.at(-1), /Read \.clibaton\/handoff\.md first/);
+    assert.ok(launched[0].args.includes(join(f.home, "codex.js")), "Codex chosen for a Claude session");
+    const handoff = readFileSync(join(f.cwd, ".clibaton", "handoff.md"), "utf8");
+    assert.match(handoff, /computeTotals/);
+    assert.match(handoff, /March 3/);
+    assert.match(readFileSync(join(f.cwd, ".clibaton", "transcript.md"), "utf8"), /Rename calc to computeTotals/);
+    assert.ok(existsSync(join(f.cwd, ".clibaton", ".gitignore")), ".clibaton keeps itself out of git");
+    // Back from Codex: the next continue merges Codex's turns into the same session and moves on.
+    const info2 = [];
+    const back = await continueSession(gw, { cwd: f.cwd, env: f.env, interactive: true, spawnFn, out: sink(), info: (s) => info2.push(s) });
+    assert.equal(back.id, r.id, "one history across tools");
+    assert.match(info2[0], /Merged 2 new turn\(s\) from your Codex session/);
+    assert.ok(launched[1].args.includes(join(f.home, "claude.js")), "after Codex, it moves to another agent");
+    const hist = readFileSync(join(f.cwd, ".clibaton", "transcript.md"), "utf8");
+    assert.match(hist, /Added input validation/, "Codex's work is in the history Claude now reads");
+    assert.doesNotMatch(hist, /### User\n\nRead \.clibaton\/handoff\.md/, "our own launch message is not history");
+    assert.match(hist, /### User\n\nAdd input validation\./, "but the user's own next step inside it is");
+  } finally { await gw.close(); }
+});

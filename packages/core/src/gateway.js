@@ -381,7 +381,10 @@ export class Gateway {
       const invokeReq = {
         target, system: compiled.system, messages: compiled.messages, prompt: toPrompt(compiled),
         schema: opts.schema ?? null, temperature: opts.temperature, maxTokens: opts.maxTokens,
-        mode: opts.mode ?? "completion", cwd: opts.cwd ? resolve(opts.cwd) : this.cwd, native
+        mode: opts.mode ?? "completion", cwd: opts.cwd ? resolve(opts.cwd) : this.cwd, native,
+        // Opt-in, agent mode only: the vendor's official "edit files in this folder" mode. Never
+        // a bypass of command approvals (D-59).
+        allowEdits: opts.allowEdits === true && opts.mode === "agent"
       };
       const t0 = this.now();
       this.emit("attempt", { requestId, target: id, alias, native: native.resumeId ? "resume" : native.newId ? "new" : "none", contextTokens: compiled.tokens, sessionId: session?.id });
@@ -697,6 +700,7 @@ function validateOptions(o) {
   if (o.maxTokens != null && !(Number.isInteger(o.maxTokens) && o.maxTokens > 0)) bad("maxTokens must be a positive integer");
   if (o.temperature != null && !(o.temperature >= 0 && o.temperature <= 2)) bad("temperature must be between 0 and 2");
   if (o.mode != null && !["completion", "agent"].includes(o.mode)) bad('mode must be "completion" or "agent"');
+  if (o.allowEdits != null && typeof o.allowEdits !== "boolean") bad("allowEdits must be a boolean");
   if (o.budget != null && (typeof o.budget !== "object" || Object.values(o.budget).some((v) => !(typeof v === "number" && v >= 0)))) bad("budget values must be non-negative numbers");
   if (o.context != null && !Array.isArray(o.context)) bad("context must be an array of sources");
   if (o.verify != null && (typeof o.verify !== "string" || !o.verify.trim())) bad('verify must be a command string, e.g. "npm test"');
