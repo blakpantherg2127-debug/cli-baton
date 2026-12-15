@@ -7,11 +7,17 @@ import { readFileSync, writeFileSync } from "node:fs";
 const [cmd = "help", ...rest] = process.argv.slice(2);
 const flags = new Set(rest.filter((a) => a.startsWith("--")));
 const flag = (name, dflt) => { const i = rest.indexOf(name); return i >= 0 && rest[i + 1] && !rest[i + 1].startsWith("--") ? rest[i + 1] : dflt; };
-const positional = rest.filter((a, i) => !a.startsWith("--") && !(i > 0 && rest[i - 1].startsWith("--") && ["--port", "--config", "--tools", "--host", "--out", "--from", "--id", "--model", "--session", "--below"].includes(rest[i - 1])));
+const positional = rest.filter((a, i) => !a.startsWith("--") && !(i > 0 && rest[i - 1].startsWith("--") && ["--port", "--config", "--tools", "--host", "--out", "--from", "--id", "--model", "--session", "--below", "--on", "--file", "--prompt", "--verify"].includes(rest[i - 1])));
 const gwOpts = () => ({ ...(flag("--config") ? { config: flag("--config") } : {}) });
 const when = (ms) => (ms ? new Date(ms).toLocaleString() : "");
 
 const HELP = `cli-baton <command>
+
+  continue [--on codex] [--from claude|codex] [--show] [--fresh] [--verify "npm test"]
+                         pick up your latest Claude Code or Codex session for this folder on another
+                         agent, in this repo, with a handoff (--show prints the handoff, no model call)
+  run "<prompt>" [--model best] [--session id] [--agent] [--verify "npm test"] [--json]
+                         one prompt with failover across your backends, streamed
 
   detect                 list the CLIs and API keys found on this machine, and the aliases built from them
   status                 target states (ready / cooling until … / unavailable) and aliases
@@ -41,6 +47,22 @@ Common: --config <file>   (default: ./clibaton.config.{json,yaml} or auto-detect
 
 async function main() {
   switch (cmd) {
+    case "continue": {
+      const { continueSession } = await import("../src/continue.js");
+      const gw = await createGateway(gwOpts());
+      try {
+        await continueSession(gw, { cwd: process.cwd(), from: flag("--from"), file: flag("--file"), on: flag("--on"), prompt: flag("--prompt"), show: flags.has("--show"), fresh: flags.has("--fresh"), verify: flag("--verify") });
+      } finally { await gw.close(); }
+      return 0;
+    }
+    case "run": {
+      const { runPrompt } = await import("../src/continue.js");
+      const gw = await createGateway(gwOpts());
+      try {
+        await runPrompt(gw, { prompt: positional.join(" "), model: flag("--model", "best"), sessionId: flag("--session"), agent: flags.has("--agent"), cwd: process.cwd(), verify: flag("--verify"), json: flags.has("--json") });
+      } finally { await gw.close(); }
+      return 0;
+    }
     case "detect": {
       const gw = await createGateway({ ...gwOpts(), stateDir: false });
       for (const d of gw.detected) console.log(`${d.found ? "✓" : "·"} ${d.adapter.padEnd(18)} ${d.found ? d.targets.join(", ") : d.reason}`);

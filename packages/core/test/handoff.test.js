@@ -128,3 +128,10 @@ test("handoff summary of a long instruction turn: spec kept whole, code and step
   assert.ok(!all.some((x) => /^(Do q1 and q2 now|Now do q3)\.$/.test(x)), "step orders are not standing facts");
   assert.ok(sk.facts.some((x) => x.includes("5h40m")));
 });
+
+test("markdown in agent transcripts: headings are not facts, bold markers are dropped", () => {
+  const ss = splitSentences("## The problem nobody has solved\n**Portable sessions.** The gateway keeps one copy of every conversation.\n- **Windows-only code.** `taskkill` assumes Windows.");
+  assert.ok(!ss.some((x) => x.includes("##") || x.includes("**")));
+  assert.ok(ss.includes("Portable sessions.") && ss.includes("The gateway keeps one copy of every conversation."));
+  assert.ok(ss.some((x) => x.includes("`taskkill` assumes Windows")));
+});

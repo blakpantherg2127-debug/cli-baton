@@ -38,7 +38,9 @@ export function splitSentences(text) {
     // Fenced code is not prose: its lines are neither facts nor decisions.
     if (/^\s*```/.test(raw)) { fenced = !fenced; continue; }
     if (fenced) continue;
-    const line = raw.replace(/^\s*(?:[-*•]|\d+[.)])\s+/, "").trim();
+    // Markdown headings label sections; they state nothing. Bold markers are formatting ("__" is left alone: it starts identifiers like __Host-sid).
+    if (/^\s*#{1,6}\s/.test(raw)) continue;
+    const line = raw.replace(/^\s*(?:[-*•]|\d+[.)])\s+/, "").replace(/\*\*/g, "").trim();
     if (!line) continue;
     for (const s of line.split(/(?<=[.!?])\s+(?=[A-Z0-9`"'(\[])/)) { const t = s.trim(); if (t.length > 2) out.push(t); }
   }

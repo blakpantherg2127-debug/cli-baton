@@ -1,0 +1,147 @@
+// `cli-baton continue` / `run`: locating the agents' own logs, importing, and continuing elsewhere.
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { mkdtempSync, mkdirSync, writeFileSync, utimesSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { claudeSlug, claudeSessions, codexSessions, latestSession } from "../src/locate.js";
+import { continueSession, continuationTargets, runPrompt } from "../src/continue.js";
+import { createGateway, defineAdapter } from "../src/index.js";
+
+const sink = () => { const o = { text: "", write: (s) => { o.text += s; } }; return o; };
+
+function fakeHome() {
+  const home = mkdtempSync(join(tmpdir(), "cont-home-"));
+  const cwd = mkdtempSync(join(tmpdir(), "cont-repo-"));
+  // A Claude Code log for this folder.
+  const cdir = join(home, ".claude", "projects", claudeSlug(cwd));
+  mkdirSync(cdir, { recursive: true });
+  const claudeLog = join(cdir, "11111111-aaaa-bbbb-cccc-000000000000.jsonl");
+  writeFileSync(claudeLog, [
+    { type: "user", sessionId: "11111111-aaaa", cwd, timestamp: "2026-12-14T10:00:00Z", message: { role: "user", content: "Rename calc to computeTotals in src/inventory.js. The deadline is March 3." } },
+    { type: "assistant", sessionId: "11111111-aaaa", cwd, timestamp: "2026-12-14T10:00:05Z", message: { role: "assistant", model: "claude-haiku", content: [{ type: "text", text: "Renamed calc to computeTotals; tests pass." }] } }
+  ].map((r) => JSON.stringify(r)).join("\n") + "\n");
+  utimesSync(claudeLog, new Date("2026-12-14T10:00:05Z"), new Date("2026-12-14T10:00:05Z"));
+  // A Codex rollout for the same folder (older) and one for another folder.
+  const now = new Date("2026-12-14T12:00:00Z");
+  const xdir = join(home, ".codex", "sessions", "2026", "12", "14");
+  mkdirSync(xdir, { recursive: true });
+  const codexLog = join(xdir, "rollout-2026-12-14T09-00-00-abc.jsonl");
+  writeFileSync(codexLog, JSON.stringify({ timestamp: "2026-12-14T09:00:00Z", type: "session_meta", payload: { id: "codex-sess-1", cwd } }) + "\n");
+  utimesSync(codexLog, new Date("2026-12-14T09:00:00Z"), new Date("2026-12-14T09:00:00Z"));
+  writeFileSync(join(xdir, "rollout-2026-12-14T09-30-00-other.jsonl"), JSON.stringify({ type: "session_meta", payload: { id: "elsewhere", cwd: join(cwd, "..", "other") } }) + "\n");
+  writeFileSync(join(xdir, "rollout-broken.jsonl"), "not json\n");
+  return { home, cwd, env: { HOME: home, USERPROFILE: home }, now: now.getTime(), claudeLog };
+}
+
+test("locate: Claude Code logs by folder slug, Codex rollouts by recorded cwd, newest first", () => {
+  const f = fakeHome();
+  assert.equal(claudeSessions(f.cwd, f.env).length, 1);
+  const codex = codexSessions(f.cwd, f.env, { now: f.now });
+  assert.deepEqual(codex.map((x) => x.id), ["codex-sess-1"], "other folders and broken files are skipped");
+  assert.equal(latestSession(f.cwd, { env: f.env, now: f.now }).tool, "claude");
+  assert.equal(latestSession(f.cwd, { from: "codex", env: f.env, now: f.now }).id, "codex-sess-1");
+  assert.equal(latestSession(join(f.cwd, "nope"), { env: f.env, now: f.now }), null);
+  // CLAUDE_CONFIG_DIR / CODEX_HOME override the defaults.
+  assert.equal(claudeSessions(f.cwd, { ...f.env, CLAUDE_CONFIG_DIR: join(f.home, "elsewhere") }).length, 0);
+  assert.equal(codexSessions(f.cwd, { ...f.env, CODEX_HOME: join(f.home, "elsewhere") }, { now: f.now }).length, 0);
+});
+
+const agent = (id, behavior) => defineAdapter({
+  id, kind: "cli",
+  capabilities: () => ({ contextWindow: 200000, maxOutput: 4096, agentMode: true, nativeResume: true, tokenFamily: "generic", cost: { billing: "subscription" } }),
+  async invoke(req) { return behavior(req); }
+});
+
+async function gatewayFor(f, behaviors) {
+  const adapters = Object.entries(behaviors).map(([id, b]) => agent(id, b));
+  const targets = Object.fromEntries(Object.keys(behaviors).map((id) => [id, { adapter: id, provider: `p-${id}` }]));
+  return createGateway({ stateDir: join(f.cwd, ".clibaton"), sharedStateDir: false, detect: false, env: f.env, adapters, config: { targets, aliases: { best: Object.keys(behaviors) } } });
+}
+
+test("continue: imports the latest Claude Code session and continues on a different agent with the handoff", async () => {
+  const f = fakeHome();
+  const seen = [];
+  const gw = await gatewayFor(f, {
+    claude: () => ({ text: "should not be used for a Claude session", usage: { input: 1, output: 1 } }),
+    codex: (req) => { seen.push(req); return { text: "Continued: added validation.", usage: { input: 1, output: 1 } }; }
+  });
+  try {
+    assert.deepEqual(continuationTargets(gw, "claude"), ["codex"]);
+    const out = sink(), info = [];
+    const r = await continueSession(gw, { cwd: f.cwd, env: f.env, out, info: (s) => info.push(s) });
+    assert.equal(r.target, "codex");
+    assert.match(out.text, /Continued: added validation/);
+    assert.equal(seen[0].mode, "agent");
+    assert.equal(seen[0].cwd, f.cwd);
+    assert.match(seen[0].prompt, /computeTotals/, "the handoff carries the earlier work");
+    assert.match(seen[0].prompt, /March 3/);
+    assert.match(info.join("\n"), /Imported your Claude Code session/);
+    // Running it again keeps going in the same cli-baton session; --show prints the handoff.
+    const shown = sink();
+    const s = await continueSession(gw, { cwd: f.cwd, env: f.env, out: shown, info: (x) => info.push(x), show: true });
+    assert.equal(s.shown, true);
+    assert.match(shown.text, /Session handoff/);
+    assert.match(info.at(-1), /already imported/);
+    await continueSession(gw, { cwd: f.cwd, env: f.env, out: sink(), info: (x) => info.push(x), show: true, fresh: true });
+    assert.match(info.at(-1), /Imported your Claude Code session/, "--fresh re-reads the log");
+  } finally { await gw.close(); }
+});
+
+test("continue: falls through to the next agent when one fails; clear errors when nothing can continue", async () => {
+  const f = fakeHome();
+  const gw = await gatewayFor(f, {
+    claude: () => ({ text: "unused", usage: { input: 1, output: 1 } }),
+    codex: () => { throw Object.assign(new Error("Not logged in"), {}); },
+    "gemini-cli": () => ({ text: "Gemini continued.", usage: { input: 1, output: 1 } })
+  });
+  try {
+    const out = sink(), info = [];
+    const r = await continueSession(gw, { cwd: f.cwd, env: f.env, out, info: (s) => info.push(s) });
+    assert.equal(r.target, "gemini-cli");
+    assert.match(info.join("\n"), /codex could not continue: AUTH_REQUIRED/);
+  } finally { await gw.close(); }
+  const lonely = await gatewayFor(f, { claude: () => ({ text: "x", usage: { input: 1, output: 1 } }) });
+  try {
+    await assert.rejects(continueSession(lonely, { cwd: f.cwd, env: f.env, out: sink(), info: () => {}, fresh: true }), (e) => e.code === "ALL_TARGETS_UNAVAILABLE" && /Install and sign in/.test(e.hint));
+    await assert.rejects(continueSession(lonely, { cwd: join(f.cwd, "elsewhere"), env: f.env, out: sink(), info: () => {} }), (e) => e.code === "INVALID_REQUEST" && /--file/.test(e.hint));
+    await assert.rejects(continueSession(lonely, { cwd: f.cwd, env: f.env, file: f.claudeLog, out: sink(), info: () => {} }), /--from/);
+  } finally { await lonely.close(); }
+});
+
+test("run: streams one prompt with failover; --json prints a machine-readable result", async () => {
+  const f = fakeHome();
+  const gw = await gatewayFor(f, { codex: () => ({ text: "four", usage: { input: 1, output: 1 } }) });
+  try {
+    const out = sink(), info = [];
+    await runPrompt(gw, { prompt: "2+2 in words", out, info: (s) => info.push(s) });
+    assert.match(out.text, /four/);
+    assert.match(info[0], /codex/);
+    const j = sink();
+    await runPrompt(gw, { prompt: "again", json: true, sessionId: "s1", out: j });
+    assert.deepEqual(JSON.parse(j.text).text, "four");
+    await assert.rejects(runPrompt(gw, { prompt: "" }), (e) => e.code === "INVALID_REQUEST");
+  } finally { await gw.close(); }
+});
+
+test("continue twice: the agent's own log from the last continue keeps the same cli-baton session and agent", async () => {
+  const f = fakeHome();
+  const calls = [];
+  const gw = await gatewayFor(f, {
+    claude: (req) => { calls.push(["claude", req]); return { text: "claude turn", usage: { input: 1, output: 1 } }; },
+    codex: (req) => { calls.push(["codex", req]); return { text: "codex turn", usage: { input: 1, output: 1 }, nativeId: "codex-thread-9" }; }
+  });
+  try {
+    const first = await continueSession(gw, { cwd: f.cwd, env: f.env, out: sink(), info: () => {} });
+    assert.equal(first.target, "codex");
+    // Codex wrote its own rollout for this folder; it is now the newest log here.
+    const xdir = join(f.home, ".codex", "sessions", "2026", "12", "14");
+    writeFileSync(join(xdir, "rollout-2026-12-14T11-00-00-new.jsonl"), JSON.stringify({ type: "session_meta", payload: { id: "codex-thread-9", cwd: f.cwd } }) + "\n");
+    const info = [];
+    const second = await continueSession(gw, { cwd: f.cwd, env: { ...f.env }, out: sink(), info: (s) => info.push(s) });
+    assert.equal(second.id, first.id, "same cli-baton session, not a new import");
+    assert.equal(second.target, "codex", "stays with the agent doing the work");
+    assert.match(info[0], /came from cli-baton's last run/);
+    assert.equal(calls.filter(([t]) => t === "claude").length, 0);
+  } finally { await gw.close(); }
+});
