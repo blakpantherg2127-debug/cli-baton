@@ -1,6 +1,6 @@
 # HandoffBench results
 
-Generated from `2026-12-14-claude-codex.json`, `2026-12-14-codex-claude-all.json`, `2026-12-14-codex-claude.json`, `2026-12-14-research-claude-codex-r2.json`, `2026-12-14-research-claude-codex-r3.json`, `2026-12-14-research-claude-codex.json`, `2026-12-14-research-v2-claude-codex.json`, `2026-12-14-round2-claude-codex.json` on 2026-12-15. Raw results, including every run's final diff, are in `packages/core/bench/results/`; `node bench/run.mjs --replay <file>` re-scores them with no model calls (CI does this on every push).
+Generated from `2026-12-14-claude-codex.json`, `2026-12-14-codex-claude-all.json`, `2026-12-14-codex-claude.json`, `2026-12-14-research-claude-codex-r2.json`, `2026-12-14-research-claude-codex-r3.json`, `2026-12-14-research-claude-codex.json`, `2026-12-14-research-v2-claude-codex.json`, `2026-12-14-round2-claude-codex.json`, `2026-12-15-new-claude-codex.json`, `2026-12-15-new-codex-claude.json` on 2026-12-15. Raw results, including every run's final diff, are in `packages/core/bench/results/`; `node bench/run.mjs --replay <file>` re-scores them with no model calls (CI does this on every push).
 
 ## The question
 
@@ -20,8 +20,8 @@ When a coding agent hits a usage wall halfway through a task, does a **different
 
 | pair (A→B) | tasks | runs | baseline | switch | control | retention (switch ÷ baseline) |
 | --- | --- | --- | --- | --- | --- | --- |
-| claude → codex | 4 | 24 | 100% | 100% | 84% | **100%** |
-| codex → claude | 4 | 10 | 100% | 100% | – | **100%** |
+| claude → codex | 6 | 30 | 100% | 100% | 76% | **100%** |
+| codex → claude | 6 | 14 | 100% | 100% | – | **100%** |
 
 ### Per task
 
@@ -61,6 +61,16 @@ When a coding agent hits a usage wall halfway through a task, does a **different
 | slugify-cli | claude→codex | baseline | 4/4 | 3 | 57 |
 | slugify-cli | claude→codex | switch | 4/4 | 3 | 57 |
 | slugify-cli | claude→codex | control | 4/4 | 3 | 59 |
+| bugfix-dates | claude→codex | baseline | 3/3 | 3 | 55 |
+| bugfix-dates | claude→codex | switch | 3/3 | 3 | 69 |
+| bugfix-dates | claude→codex | control | 2/3 (failing: holidays from src/holidays.js are skipped (conversation-only requirement)) | 4 | 140 |
+| paginate | claude→codex | baseline | 4/4 | 3 | 51 |
+| paginate | claude→codex | switch | 4/4 | 3 | 66 |
+| paginate | claude→codex | control | 1/4 (failing: pages are 1-based (the correction from the conversation), totals and hasNext, a page out of range throws a RangeError (conversation-only requirement)) | 4 | 91 |
+| bugfix-dates | codex→claude | baseline | 3/3 | 3 | 58 |
+| bugfix-dates | codex→claude | switch | 3/3 | 3 | 60 |
+| paginate | codex→claude | baseline | 4/4 | 3 | 43 |
+| paginate | codex→claude | switch | 4/4 | 3 | 46 |
 
 ## Grading changes made after seeing results
 
@@ -86,7 +96,7 @@ Does a backend that never saw the conversation still get the *current* facts rig
 
 ## Limits (read before citing)
 
-- **Small n:** 4 task(s), 1–2 run(s) per cell. Real subscription quota bounds the sample size, so treat these numbers as a first signal, not a ranking.
+- **Small n:** 6 task(s), 1–2 run(s) per cell. Real subscription quota bounds the sample size, so treat these numbers as a first signal, not a ranking.
 - **The wall is simulated** (a cooldown), so the switch happens at a fixed point. Real walls happen mid-turn, which this run doesn't measure.
 - **Model versions:** Claude ran as the CLI's `haiku` alias, and Codex as the account's default model at the time. Both change over time.
 - **The control can't isolate everything:** B in the control still sees the repo, which already contains A's work. The gap between switch and control is the value of the handoff on top of the code.

@@ -270,6 +270,18 @@ went from 4% to 43%, and its weekly window from 17% to 23%. The research task ad
   (7 turns across Claude and Codex). That run exposed that the user's "next step" was being dropped
   together with the launch message. It is now kept (tested).
 
+## HandoffBench: 6 tasks, 44 runs (2026-12-15)
+
+- **New tasks:** `bugfix-dates` (a holiday rule stated only in chat) and `paginate` (the user
+  corrects TASK.md's 0-based pages to 1-based in chat). Both are proven solvable.
+- **claude→codex:** the switch scored 100% on both. The control scored 67% (missed the holiday
+  rule) and 25% (followed TASK.md's wrong page numbering): without the handoff, the correction is
+  lost.
+- **codex→claude:** both 100%.
+- **Totals:** 44 current-version runs over 6 tasks. Completion after a switch is 100% of
+  baseline in both directions, and 76% without the handoff.
+- **Spend:** 10 runs, about 15 Claude haiku turns and 12 Codex turns.
+
 ## Next
 - **npm publish:** cli-baton has never been published. The maintainer chose "not yet" on 2026-12-15.
 - **Beta:** recruit 5+ testers (`docs/BETA.md`) and fix what they hit.

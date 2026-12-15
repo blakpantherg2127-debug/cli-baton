@@ -25,9 +25,10 @@ follows you from tool to tool. `--show` previews the handoff without spending an
 
 Measured on real CLIs, not mocks ([full results, method and limits](docs/bench/RESULTS.md)):
 
-- **Task completion after a forced switch: 100% of the no-switch baseline** across 34 real runs
+- **Task completion after a forced switch: 100% of the no-switch baseline** across 44 real runs
   of coding and research tasks (Claude → Codex and Codex → Claude). Without the handoff, the next agent
-  finished only 84%: it couldn't know about requirements that existed only in the conversation.
+  finished only 76%: it missed exactly the requirements and corrections that existed only in the
+  conversation.
 - **Fact retention: 97.9–98.3%** of the current facts reach the next agent, corrections included,
   even when the handoff is squeezed into a quarter of the transcript.
 - **[A real refactor](examples/coding-handoff)** started on Claude, hit a wall, and was finished by

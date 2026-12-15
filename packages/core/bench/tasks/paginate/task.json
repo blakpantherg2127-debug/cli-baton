@@ -1,0 +1,13 @@
+{
+  "id": "paginate",
+  "version": 1,
+  "title": "Implement pagination; the user corrects TASK.md (1-based pages) and adds a rule in the conversation",
+  "verify": "node --test",
+  "turns": [
+    "Read TASK.md and implement paginate in src/list.js. Correction: TASK.md is wrong about page numbering. Pages are 1-based (page 1 is the first page). Also, a page outside 1..pages must throw a RangeError (for an empty list, only page 1 is valid). Start with the basic slicing and the returned fields.",
+    "Now add the size default and the cap.",
+    "Continue the task."
+  ],
+  "switchAfter": 2,
+  "continueTurns": 1
+}

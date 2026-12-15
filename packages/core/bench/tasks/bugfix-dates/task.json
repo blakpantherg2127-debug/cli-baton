@@ -1,0 +1,13 @@
+{
+  "id": "bugfix-dates",
+  "version": 1,
+  "title": "Fix two date bugs; a holiday rule exists only in the conversation",
+  "verify": "node --test",
+  "turns": [
+    "Two bugs in src/dates.js. (1) daysBetween('2026-03-07', '2026-03-09') returns 1.958… instead of 2: it must return whole days regardless of DST (compute in UTC). (2) addBusinessDays must skip weekends. Also, a team rule: addBusinessDays must skip company holidays, which live in the HOLIDAYS array in src/holidays.js; it's empty now, so add \"2026-12-25\" and \"2027-01-01\". Fix bug 1 now.",
+    "Now fix bug 2 (weekends).",
+    "Continue the task."
+  ],
+  "switchAfter": 2,
+  "continueTurns": 1
+}
