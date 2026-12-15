@@ -150,3 +150,15 @@ and why. P-entries were provisional choices made while the design awaited approv
   extracted as facts, and short step orders ("Do q1 and q2 now.") aren't listed as standing
   constraints. These were found while diagnosing D-51. They didn't cause it, but each one made the
   handoff worse.
+- **D-54 `cli-baton continue` is the front door.** The moment people need this product is "my agent
+  walled mid-task", so one command covers it. It finds the latest Claude Code or Codex log for the
+  current folder (read-only, on explicit command, per D-41), imports it, and runs a different ready
+  agent in agent mode in the same repo with the handoff. A log written by an agent cli-baton itself
+  ran is recognized by its native session id, so a second `continue` stays in the same cli-baton
+  session, with the same agent while it is ready. Found for real: without this, the second run
+  imported Codex's own log and produced a handoff of a handoff. cli-baton adds no permission flags;
+  editing is allowed by the agent's own config or a project config's `extraArgs`.
+- **D-55 The clean-room quickstart runs sealed and proves its backend.** PATH holds only Node, HOME
+  is empty and no keys are set, and the fake must actually serve the calls. Found the hard way: the
+  first local "pass" had silently used the maintainer's real CLIs, because the script's synchronous
+  spawn blocked its own fake server. In a clean container that became a silent deadlock.

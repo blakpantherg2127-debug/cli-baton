@@ -204,6 +204,30 @@ agy: 1 refused call.
 went from 4% to 43%, and its weekly window from 17% to 23%. The research task added 10 more runs
 (v1, v1 repeats, v2), and Codex reached about 60% of its 5-hour window.
 
+## Day-one usability (2026-12-14)
+
+- **`cli-baton continue`, verified for real** in a throwaway repo:
+  - A real `claude -p` session did steps 1–2 of the refactor.
+  - `cli-baton continue` imported it, picked Codex by itself, and continued from a 1.1k-token
+    handoff. Codex correctly stopped, because the original instruction was "steps 1 and 2 only".
+  - `continue --prompt "Now do the remaining steps"` finished the task. Hidden tests: 5/5.
+  - That run also exposed the handoff-of-a-handoff problem, now fixed (D-54).
+- **`cli-baton run`:** one prompt with failover, streamed.
+- **`detect` with nothing installed:** now prints setup steps instead of an empty list.
+- **Clean-room quickstart:** now sealed and honest (D-55).
+- **ACP driver:** tested against a scripted agent. `acp.js` coverage went from 35% to 99%, and core
+  is now at 91.9%.
+- **Node 23+ test output:** the default reporter changed to "spec", which broke bench scoring on
+  Node 24. Fixed by forcing TAP.
+- **Gemini CLI 0.73:** installed with the maintainer's OK. The real unauthenticated error (exit 41,
+  JSON on stderr) is now classified, with a pinned fixture. Sign-in is pending, so headless, ACP and
+  MCP aren't verified yet.
+- **README:** rewritten around the continue story, real results and three entry points.
+- **npm:** cli-baton has never been published. `npm view cli-baton` returns 404, so the 0.1.0
+  publish never happened. A launch needs a publish, and that's the maintainer's decision.
+
+**Spend today, on top of the earlier runs:** 1 Claude turn and 2 `continue` turns (Codex, then Claude).
+
 ## Next
 - **Open the top PR:** M4 plus the M6 bench, the M9 start, and the demo evidence.
 - **More bench data:** more tasks and pairs, and repeated runs, as quota allows. agy and Gemini
