@@ -25,7 +25,7 @@ follows you from tool to tool. `--show` previews the handoff without spending an
 
 Measured on real CLIs, not mocks ([full results, method and limits](docs/bench/RESULTS.md)):
 
-- **Task completion after a forced switch: 100% of the no-switch baseline** across 40 real runs
+- **Task completion after a forced switch: 100% of the no-switch baseline** across 44 real runs
   of coding and research tasks (Claude → Codex and Codex → Claude). Without the handoff, the next agent
   finished only 76%: it missed exactly the requirements and corrections that existed only in the
   conversation.
