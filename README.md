@@ -1,41 +1,63 @@
 # cli-baton
 
-One call surface for the AI CLIs and APIs you already have (`claude`, `codex`, `agy`, `gemini`,
-the Gemini API, DeepSeek, any OpenAI-compatible endpoint, Ollama), with:
+**Your coding agent hit its usage limit halfway through a task. Keep going on another one, in the same repo, without re-explaining anything.**
 
-- **failover that understands quota walls**: "resets 5:10am", "try again at 4:42 AM" and
-  "Resets in 163h20m53s" are parsed, and the backend sits out until exactly then, for every process
-  on the machine;
-- **portable sessions**: the gateway owns the transcript, so when Claude hits its limit mid-task
-  the next turn continues on Codex with a structured handoff instead of a blank slate;
-- **a context compiler** that fits every request to each backend's window and your budget, never
-  drops pinned items, and tells you what it kept and cut;
-- **correct process handling**: prompts on stdin, output caps, and the whole process tree killed on
-  timeout or abort, on Windows, macOS and Linux.
+cli-baton is a session layer for the AI agents you already use: Claude Code, Codex, Gemini CLI, agy,
+and API models. It owns the conversation instead of any one vendor, so a long task survives any
+single model, account or tool.
 
-It's a library first (`createGateway()` runs in your process, no server needed), with an optional
-OpenAI-compatible local server and a Python client.
+```bash
+npx cli-baton continue
+```
+
+That's the whole move. It finds your latest Claude Code (or Codex) session for this folder and
+hands it to another agent that's ready. The handoff carries what you asked for, the decisions,
+the corrections, the files changed, and failing tests, and the new agent keeps working in your
+repo. Run it again to keep going. `--show` previews the handoff without spending anything.
 
 > **Your accounts, your terms.** cli-baton runs on your machine with your own CLI logins and API
-> keys. It is not a hosted service, it does not rotate accounts, and it respects every limit it
-> sees. You are responsible for using each provider within its terms of service.
+> keys. It is not a hosted service, it does not rotate accounts, it adds no permission flags, and it
+> respects every limit it sees. You are responsible for using each provider within its terms.
 
-## 5-minute quickstart
+## Does it actually work?
 
-Requires Node 22+ and at least one of: `claude` (Claude Code), `codex`, `agy`, `gemini` signed in,
-or an API key (`GEMINI_API_KEY`, `DEEPSEEK_API_KEY`, `OPENAI_API_KEY` + `OPENAI_MODEL`), or a local
-Ollama.
+Measured on real CLIs, not mocks ([full results, method and limits](docs/bench/RESULTS.md)):
+
+- **Task completion after a forced switch: 100% of the no-switch baseline** on real coding and
+  research tasks (Claude → Codex and Codex → Claude). Without the handoff, the next agent
+  finished only 84%: it couldn't know about requirements that existed only in the conversation.
+- **Fact retention: 97.9–98.3%** of the current facts reach the next agent, corrections included,
+  even when the handoff is squeezed into a quarter of the transcript.
+- **[A real refactor](examples/coding-handoff)** started on Claude, hit a wall, and was finished by
+  Codex from "Continue the task." alone. Hidden tests: 9/9.
+
+## Three ways to use it
+
+**1. From your terminal**, when an agent walls:
+
+```bash
+npx cli-baton continue                     # latest Claude Code / Codex session here → another agent
+npx cli-baton continue --on codex --verify "npm test"
+npx cli-baton run "summarize what changed in src/" --model fast
+npx cli-baton quota                        # usage, next reset and predicted wall per subscription
+```
+
+The agent runs with its own permission settings. To let it edit files unattended, allow that in
+its config, or in a `clibaton.config.json` target's `extraArgs` (see [Troubleshooting](docs/TROUBLESHOOTING.md)).
+
+**2. Inside Claude Code, Codex or Gemini CLI**, as an MCP server: your agent can hand work to
+another model, continue a session elsewhere, or check quota before a long job.
+[Setup for each CLI](docs/MCP.md):
+
+```bash
+claude mcp add baton -- npx -y cli-baton mcp
+```
+
+**3. In your own code**, as a library (`createGateway()` runs in your process, no server):
 
 ```bash
 npm install cli-baton
 ```
-
-```bash
-npx cli-baton detect
-```
-
-`detect` lists what it found and the aliases it built (`best`, `fast`, `cheap`, `code`,
-`long-context`). Then:
 
 ```js
 // quickstart.mjs
@@ -61,10 +83,19 @@ await gw.close();
 node quickstart.mjs
 ```
 
-Sessions and project memory live in `.clibaton/` in your project; add it to `.gitignore`.
+What the library handles for you:
 
-If every backend is cooling down you get a `GatewayError` with `code: "ALL_TARGETS_COOLING"`, the
-earliest `retryAt`, and a `hint`. Every error has a class, a code and a hint.
+- **Failover that understands quota walls.** It parses "resets 5:10am" and "Resets in 163h20m",
+  and the backend sits out until exactly then, for every process on the machine.
+- **Portable sessions** in an [open format](docs/spec/session-v1.md), so other tools can read and
+  continue them too.
+- **A context compiler** that fits each request to each backend's window and your budget, never
+  drops pinned items, and tells you what it kept.
+- **Correct process handling.** Prompts go on stdin, output is capped, and the whole process tree
+  is killed on timeout or abort, on Windows, macOS and Linux.
+
+Sessions and project memory live in `.clibaton/` in your project; add it to `.gitignore`. Every
+error has a class, a code and a fix hint; `npx cli-baton doctor` checks your setup.
 
 ## What you get
 
@@ -103,9 +134,15 @@ Packages in this repo:
 
 ## Status
 
-Pre-1.0. Verified against real `claude`, `codex` and `agy` CLIs on Windows; macOS and Linux are
-covered by CI with scripted fakes. The `gemini` CLI and Ollama adapters are verified against fakes
-only so far. See [CHANGELOG](CHANGELOG.md).
+Pre-1.0. What has been verified on real CLIs (Windows):
+- **Claude Code 2.1 and Codex 0.162:** everything, including `continue`, MCP hosting, the coding
+  demo and HandoffBench.
+- **agy 1.5:** the ACP handshake. Prompts are refused by its license check, which cli-baton
+  classifies as AUTH_REQUIRED.
+- **Gemini CLI 0.73:** the error paths so far. A signed-in check is pending.
+
+macOS and Linux are covered by CI (3 OSes × Node 22/24) with scripted fakes and a clean-container
+quickstart. See [CHANGELOG](CHANGELOG.md) and [PROGRESS](docs/PROGRESS.md).
 
 ## License
 
