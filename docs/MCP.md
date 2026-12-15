@@ -69,6 +69,17 @@ codex exec -c 'mcp_servers.baton.command="npx"' -c 'mcp_servers.baton.args=["-y"
 { "mcpServers": { "baton": { "command": "npx", "args": ["-y", "cli-baton", "mcp"] } } }
 ```
 
+In interactive Gemini CLI you approve each tool call. For headless runs (`gemini -p`), either
+approve the server with `"trust": true` on its entry (only if you're comfortable with Gemini calling
+cli-baton's tools without asking), or keep the default and run interactively.
+
+Notes from testing on 0.73.0:
+- **Sign-in:** Google has ended Gemini CLI sign-in for individual accounts. Use a `GEMINI_API_KEY`,
+  and select "Use Gemini API Key" under `/auth`, because a saved Google sign-in takes priority over
+  the key.
+- **Folder trust:** headless runs refuse untrusted folders. Trust your project once by running
+  `gemini` there.
+
 ## Verification status
 
 | Host | Status |
@@ -76,7 +87,7 @@ codex exec -c 'mcp_servers.baton.command="npx"' -c 'mcp_servers.baton.args=["-y"
 | MCP Inspector (official, 2.18.0) | ✅ `tools/list` and `tools/call` run in CI on every push |
 | Claude Code 2.1.319 | ✅ verified for real: connected, `baton_status`, and a nested `baton_run` to `@claude-haiku` answered "42" |
 | Codex 0.162.1 | ✅ verified for real, loaded with per-run `-c mcp_servers.baton.*` overrides. Codex called `baton_status` and reported the ready targets. In a repo where a real Claude Code session had done half a refactor, Codex called `baton_pickup` and correctly summarized the task and what Claude had finished |
-| Gemini CLI 0.73.0 | ⏳ installed; waiting for sign-in on the development machine |
+| Gemini CLI 0.73.0 | ✅ verified for real with API-key auth, headless (`gemini -p`) in a repo where a real Claude Code session had done a refactor. Gemini called `baton_pickup` (1 call, success, no other tools) and correctly reported the task and what Claude finished |
 
 ## Notes
 

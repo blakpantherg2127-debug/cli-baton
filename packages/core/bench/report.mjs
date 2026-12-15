@@ -31,6 +31,15 @@ function gradingChanges() {
     ...changes.map((c) => `- **${c.task}** (${c.decision}, ${c.date}): ${c.what} ${c.why} Original scores: ${Object.entries(c.originalScores).map(([k, v]) => `${k} ${Math.round(v * 100)}%`).join(", ")}.`), ""];
 }
 
+// How many runs back each (task, pair, condition) cell: "1" or "1–2".
+function cellRange() {
+  const counts = {};
+  for (const x of runs) { const k = `${x.task}|${x.pair}|${x.condition}`; counts[k] = (counts[k] ?? 0) + 1; }
+  const v = Object.values(counts);
+  const lo = Math.min(...v), hi = Math.max(...v);
+  return lo === hi ? String(lo) : `${lo}–${hi}`;
+}
+
 // Fact retention: the offline handoff eval (30 scripted sessions, 240 probe facts, superseded values).
 function factRetention() {
   let r;
@@ -69,9 +78,9 @@ const lines = [
   "",
   "## Results",
   "",
-  "| pair (A→B) | tasks | baseline | switch | control | retention (switch ÷ baseline) |",
-  "| --- | --- | --- | --- | --- | --- |",
-  ...Object.entries(summary).map(([pair, s]) => `| ${pair.replace(":", " → ")} | ${s.n} | ${pct(s.baseline)} | ${pct(s.switch)} | ${pct(s.control)} | **${pct(s.retention)}** |`),
+  "| pair (A→B) | tasks | runs | baseline | switch | control | retention (switch ÷ baseline) |",
+  "| --- | --- | --- | --- | --- | --- | --- |",
+  ...Object.entries(summary).map(([pair, s]) => `| ${pair.replace(":", " → ")} | ${new Set(runs.filter((x) => x.pair === pair).map((x) => x.task)).size} | ${runs.filter((x) => x.pair === pair).length} | ${pct(s.baseline)} | ${pct(s.switch)} | ${pct(s.control)} | **${pct(s.retention)}** |`),
   "",
   "### Per task",
   "",
@@ -84,7 +93,7 @@ const lines = [
   ...factRetention(),
   "## Limits (read before citing)",
   "",
-  `- **Small n:** ${tasks.length} task(s), one run per cell. Real subscription quota bounds the sample size, so treat these numbers as a first signal, not a ranking.`,
+  `- **Small n:** ${tasks.length} task(s), ${cellRange()} run(s) per cell. Real subscription quota bounds the sample size, so treat these numbers as a first signal, not a ranking.`,
   "- **The wall is simulated** (a cooldown), so the switch happens at a fixed point. Real walls happen mid-turn, which this run doesn't measure.",
   "- **Model versions:** Claude ran as the CLI's `haiku` alias, and Codex as the account's default model at the time. Both change over time.",
   "- **The control can't isolate everything:** B in the control still sees the repo, which already contains A's work. The gap between switch and control is the value of the handoff on top of the code.",

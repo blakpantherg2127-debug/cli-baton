@@ -84,7 +84,7 @@ const MODEL_RE = /model .{0,60}(?:does not exist|not found|not supported|is not 
 const MISSING_RE = /ENOENT|is not recognized as an internal|command not found|could not start/i;
 const AUTH_RE = /\b401\b|\b403\b|unauthori[sz]ed|permission denied|invalid api key|api key not valid|not logged in|not signed in|please (?:run|log ?in|sign in)|login required|failed to authenticate|authentication (?:failed|required|error)|needs login|invalid x-api-key|requires a newer version|not eligible|eligibility check failed|verify your account|login (?:has )?(?:expired|reached its time limit)|(?:do not|don't) have a valid license|try (?:using the latest version and )?logging in again|set an auth method|client is no longer supported|migrate to the antigravity/i;
 const RATE_RE = /\b429\b|rate.?limit|too many requests/i;
-const QUOTA_RE = /session limit|usage limit|quota (?:exceeded|reached)|individual quota|resource_exhausted|limit reached|out of (?:credits|usage)|resets? in|try again at|resets? at/i;
+const QUOTA_RE = /session limit|usage limit|quota (?:exceeded|reached)|exhausted (?:your|the) (?:daily |monthly )?quota|resource has been exhausted|individual quota|resource_exhausted|limit reached|out of (?:credits|usage)|resets? in|try again at|resets? at/i;
 const TIMEOUT_RE = /timed? ?out|timeout|deadline exceeded/i;
 const TRANSIENT_RE = /\b(?:500|502|503|504|529)\b|unavailable|high demand|overloaded|ECONNRESET|ECONNREFUSED|EAI_AGAIN|ETIMEDOUT|socket hang up|fetch failed|internal (?:server )?error|bad gateway/i;
 

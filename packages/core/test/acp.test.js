@@ -31,6 +31,10 @@ test("ACP native resume: session/load when the agent supports it; replayed histo
   assert.equal(r.sessionId, "sess-old-7");
   assert.doesNotMatch(r.text, /OLD HISTORY/);
   assert.match(r.text, /session sess-old-7/);
+  // Gemini CLI 0.73 replays history *after* answering session/load: it must not leak into the answer.
+  const late = await turn("load-late", { resumeId: "sess-old-7" });
+  assert.doesNotMatch(late.text, /OLD HISTORY/);
+  assert.match(late.text, /session sess-old-7/);
   // An agent without loadSession starts a new session instead.
   assert.equal((await turn("normal", { resumeId: "sess-old-7" })).sessionId, "sess-new-1");
 });

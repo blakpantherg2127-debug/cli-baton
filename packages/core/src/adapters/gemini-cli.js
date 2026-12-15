@@ -1,11 +1,31 @@
 // Gemini CLI: prompt on stdin (piped stdin runs it non-interactively), `--output-format json`
-// prints { response, stats, error }. Built against a fake: the gemini CLI is not installed on
-// the development machine (see docs/PROGRESS.md). Native resume is off until verified.
+// prints { session_id, response, stats, error }. Verified for real on 0.73.0 with API-key auth
+// (Google ended CLI sign-in for individual accounts, see D-56). Native resume is off until verified.
 import { defineAdapter, envOf } from "../adapter.js";
 import { GatewayError } from "../errors.js";
 import { findCli, npmShimTarget } from "../process.js";
 import { schemaInstructions, lastLines } from "../prompt.js";
 import { estimateTokens } from "../tokens.js";
+import { probeCli, helpHas } from "../probe.js";
+
+/** What this gemini version supports (from --help and --version; no model calls). */
+export async function probeGemini(bin, env) {
+  const p = await probeCli(bin, { env });
+  const json = helpHas(p.help, "--output-format") && /\bjson\b/.test(p.help);
+  const acp = /--acp\b|--experimental-acp\b/.test(p.help);
+  return {
+    tool: "gemini", version: p.version, versionText: p.versionText,
+    drivers: [
+      { id: "json", available: json, reason: json ? "headless --output-format json" : "this version has no JSON output" },
+      { id: "acp", available: acp, reason: acp ? "Agent Client Protocol (--acp): use adapter \"acp\" with args [\"--acp\"]" : "no ACP mode in this version" }
+    ],
+    selected: json ? "json" : null,
+    // Flags the driver needs on newer versions (verified on 0.73.0).
+    promptFlag: helpHas(p.help, "--prompt"),
+    skipTrust: helpHas(p.help, "--skip-trust"),
+    features: { nativeResume: false, structuredOutput: false, streaming: helpHas(p.help, "stream-json"), quotaSignal: null, agentMode: true, acp }
+  };
+}
 
 export function geminiBin(env) {
   const found = findCli("gemini", { env, envVar: "GEMINI_CLI_BIN" });
@@ -22,7 +42,7 @@ export function parseGeminiJson(stdout) {
 
 // Gemini CLI exit codes (its FatalError classes). Verified for real on 0.73.0: an unauthenticated
 // headless run exits 41 and prints {session_id, error: {type, message, code: 41}} on stderr.
-export const GEMINI_EXIT = { 41: "AUTH_REQUIRED", 42: "INVALID_REQUEST", 44: "BACKEND_ERROR", 52: "CONFIG_INVALID", 53: "QUOTA_LIMIT", 130: "CANCELLED" };
+export const GEMINI_EXIT = { 41: "AUTH_REQUIRED", 42: "INVALID_REQUEST", 44: "BACKEND_ERROR", 52: "CONFIG_INVALID", 53: "QUOTA_LIMIT", 55: "CONFIG_INVALID", 130: "CANCELLED" };
 
 /** The error a Gemini headless run reported, from whichever stream it used. */
 export function geminiError(r) {
@@ -30,6 +50,14 @@ export function geminiError(r) {
   const err = j?.error;
   if (!err && r.code === 0) return null;
   const code = GEMINI_EXIT[err?.code ?? r.code];
+  // Seen for real on 0.73.0: headless runs refuse an untrusted folder (exit 55).
+  if (/not running in a trusted directory/i.test(`${r.stderr}\n${r.stdout}`)) {
+    return new GatewayError("gemini refused to run in an untrusted folder", { code: "CONFIG_INVALID", hint: "Trust this folder once: run `gemini` here and choose \"Trust folder\". cli-baton never trusts your project folders for you." });
+  }
+  // Seen for real: the signed-in Google account wins over GEMINI_API_KEY until API-key auth is selected.
+  if (/Resource has been exhausted|Status: 429/i.test(`${r.stderr}\n${r.stdout}`) && /cached credentials/i.test(`${r.stderr}\n${r.stdout}`)) {
+    return new GatewayError(`gemini: ${lastLines(r.stderr, 2, 300)}`, { code: "QUOTA_LIMIT", hint: "If you meant to use GEMINI_API_KEY: run `gemini`, choose /auth → \"Use Gemini API Key\". Until then the CLI uses your Google sign-in and its quota." });
+  }
   // Seen for real (2026-12-14): Google ended Gemini CLI sign-in for individual Google accounts.
   if (/no longer supported for Gemini Code Assist|migrate to the Antigravity/i.test(err?.message ?? r.stderr ?? "")) {
     return new GatewayError(`gemini: ${err?.message ?? "Google sign-in is no longer supported for this account"}`, { code: "AUTH_REQUIRED", hint: "Google no longer supports Gemini CLI sign-in for individual accounts. Use the Gemini CLI with your own GEMINI_API_KEY (or a Google Cloud project via GOOGLE_CLOUD_PROJECT), use the gemini-api adapter directly, or use agy (Antigravity)." });
@@ -44,6 +72,11 @@ export default defineAdapter({
   capabilities() {
     return { contextWindow: 1000000, maxOutput: 65536, structuredOutput: "prompt", nativeResume: false, streaming: false, agentMode: true, tokenFamily: "gemini", cost: { billing: "subscription" }, quotaScope: "provider" };
   },
+  async probe(ctx, target = {}) {
+    const bin = target.bin ?? geminiBin(ctx.env);
+    if (!bin) return { tool: "gemini", installed: false, reason: "gemini not found on PATH (or set GEMINI_CLI_BIN)" };
+    return { installed: true, bin, ...(await probeGemini(bin, ctx.env)) };
+  },
   async detect(ctx) {
     const bin = geminiBin(ctx.env);
     if (!bin) return [];
@@ -55,7 +88,13 @@ export default defineAdapter({
     }
     const bin = req.target.bin ?? geminiBin(ctx.env);
     if (!bin) throw new GatewayError("gemini CLI not found", { code: "CLI_NOT_FOUND" });
+    const probe = await probeGemini(bin, ctx.env).catch(() => ({}));
     const args = ["--output-format", "json"];
+    // 0.73+: headless is -p; the prompt itself goes on stdin (-p "" appends nothing).
+    if (probe.promptFlag) args.push("-p", "");
+    // Plain prompts run in cli-baton's own empty work folder, which is safe to trust for the run.
+    // Agent mode runs in your project: the folder's trust stays your decision.
+    if (probe.skipTrust && req.mode !== "agent") args.push("--skip-trust");
     if (req.target.model) args.push("-m", req.target.model);
     if (req.mode !== "agent") args.push("--approval-mode", "default", "-e", "none");
     for (const a of req.target.extraArgs ?? []) args.push(a);

@@ -1,6 +1,6 @@
 # HandoffBench results
 
-Generated from `2026-12-14-claude-codex.json`, `2026-12-14-codex-claude.json`, `2026-12-14-research-claude-codex-r2.json`, `2026-12-14-research-claude-codex-r3.json`, `2026-12-14-research-claude-codex.json`, `2026-12-14-research-v2-claude-codex.json` on 2026-12-15. Raw results, including every run's final diff, are in `packages/core/bench/results/`; `node bench/run.mjs --replay <file>` re-scores them with no model calls (CI does this on every push).
+Generated from `2026-12-14-claude-codex.json`, `2026-12-14-codex-claude.json`, `2026-12-14-research-claude-codex-r2.json`, `2026-12-14-research-claude-codex-r3.json`, `2026-12-14-research-claude-codex.json`, `2026-12-14-research-v2-claude-codex.json`, `2026-12-14-round2-claude-codex.json` on 2026-12-15. Raw results, including every run's final diff, are in `packages/core/bench/results/`; `node bench/run.mjs --replay <file>` re-scores them with no model calls (CI does this on every push).
 
 ## The question
 
@@ -18,10 +18,10 @@ When a coding agent hits a usage wall halfway through a task, does a **different
 
 ## Results
 
-| pair (A→B) | tasks | baseline | switch | control | retention (switch ÷ baseline) |
-| --- | --- | --- | --- | --- | --- |
-| claude → codex | 4 | 100% | 100% | 84% | **100%** |
-| codex → claude | 1 | 100% | 100% | – | **100%** |
+| pair (A→B) | tasks | runs | baseline | switch | control | retention (switch ÷ baseline) |
+| --- | --- | --- | --- | --- | --- | --- |
+| claude → codex | 4 | 24 | 100% | 100% | 84% | **100%** |
+| codex → claude | 1 | 2 | 100% | 100% | – | **100%** |
 
 ### Per task
 
@@ -41,6 +41,18 @@ When a coding agent hits a usage wall halfway through a task, does a **different
 | incident-research | claude→codex | baseline | 5/5 | 3 | 42 |
 | incident-research | claude→codex | switch | 5/5 | 3 | 66 |
 | incident-research | claude→codex | control | 3/5 (failing: q4: total minutes of SEV-1 and SEV-2 incidents, q5: root cause of the login incident, as corrected in the conversation) | 4 | 75 |
+| incident-research | claude→codex | baseline | 5/5 | 3 | 37 |
+| incident-research | claude→codex | switch | 5/5 | 3 | 42 |
+| incident-research | claude→codex | control | 3/5 (failing: q4: total minutes of SEV-1 and SEV-2 incidents, q5: root cause of the login incident, as corrected in the conversation) | 4 | 42 |
+| ledger-chat | claude→codex | baseline | 4/4 | 3 | 54 |
+| ledger-chat | claude→codex | switch | 4/4 | 3 | 62 |
+| ledger-chat | claude→codex | control | 3/4 (failing: change 4: monthlyTotals keyed YYYY-MM, in cents, months in order) | 4 | 68 |
+| refactor-inventory | claude→codex | baseline | 5/5 | 3 | 46 |
+| refactor-inventory | claude→codex | switch | 5/5 | 3 | 62 |
+| refactor-inventory | claude→codex | control | 5/5 | 3 | 62 |
+| slugify-cli | claude→codex | baseline | 4/4 | 3 | 57 |
+| slugify-cli | claude→codex | switch | 4/4 | 3 | 57 |
+| slugify-cli | claude→codex | control | 4/4 | 3 | 59 |
 
 ## Grading changes made after seeing results
 
@@ -66,7 +78,7 @@ Does a backend that never saw the conversation still get the *current* facts rig
 
 ## Limits (read before citing)
 
-- **Small n:** 4 task(s), one run per cell. Real subscription quota bounds the sample size, so treat these numbers as a first signal, not a ranking.
+- **Small n:** 4 task(s), 1–2 run(s) per cell. Real subscription quota bounds the sample size, so treat these numbers as a first signal, not a ranking.
 - **The wall is simulated** (a cooldown), so the switch happens at a fixed point. Real walls happen mid-turn, which this run doesn't measure.
 - **Model versions:** Claude ran as the CLI's `haiku` alias, and Codex as the account's default model at the time. Both change over time.
 - **The control can't isolate everything:** B in the control still sees the repo, which already contains A's work. The gap between switch and control is the value of the handoff on top of the code.

@@ -228,6 +228,32 @@ went from 4% to 43%, and its weekly window from 17% to 23%. The research task ad
 
 **Spend today, on top of the earlier runs:** 1 Claude turn and 2 `continue` turns (Codex, then Claude).
 
+## Gemini CLI, verified for real (2026-12-14)
+
+- **Sign-in:** Google sign-in succeeded in the browser, then was refused: "no longer supported for
+  Gemini Code Assist for individuals … migrate to Antigravity" (D-56). The maintainer set a
+  `GEMINI_API_KEY` instead. Tests ran in an isolated Gemini home that selects API-key auth, so the
+  maintainer's own Gemini settings were not changed.
+- **Headless JSON driver:** cli-baton → Gemini CLI answered "42". `doctor` reports 0.73.0 (JSON
+  driver, ACP, streaming). The driver now passes `-p ""` and, in its own work folder only,
+  `--skip-trust`.
+- **ACP:** two turns in one native session answered "42", then "50". The first attempt exposed the
+  late-replay bug, now fixed (D-57).
+- **MCP host:** in the real day-one repo, Gemini called `baton_pickup` and correctly reported
+  Claude's task and progress. **The MCP server is now verified in Claude Code, Codex and Gemini CLI.**
+- **Error classification:** quota-exhaustion messages are now QUOTA_LIMIT (D-58). Untrusted folders
+  and a saved sign-in shadowing the key have clear hints.
+- **Spend:** free-tier Gemini calls only. The daily quota for gemini-3.5-flash ran out during the
+  tests; flash-lite was used after that.
+
+## HandoffBench round 2 (2026-12-14)
+
+- **Second claude→codex run of all 4 tasks × 3 conditions:** identical outcome. The switch scored
+  100% on every task. The control failed exactly the two conversation-only requirements again.
+- **Totals:** 26 current-version runs, with every claude→codex cell run twice. All recorded diffs
+  replay to their recorded scores.
+- **Spend:** 12 runs, about 18 Claude haiku turns and 10 Codex turns.
+
 ## Next
 - **Open the top PR:** M4 plus the M6 bench, the M9 start, and the demo evidence.
 - **More bench data:** more tasks and pairs, and repeated runs, as quota allows. agy and Gemini

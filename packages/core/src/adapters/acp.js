@@ -23,12 +23,13 @@ function textOf(content) {
  * onDelta receives text chunks as they arrive.
  */
 export async function runAcpTurn({ bin, args = [], env, cwd, prompt, resumeId, signal, timeoutMs = 300000, onDelta }) {
-  let text = "", plan = null;
+  let text = "", plan = null, lastUpdate = 0;
   const toolCalls = [];
   const rpc = new RpcClient({
     bin, args, env, cwd, jsonrpc: true, label: "acp agent",
     onNotification: (method, params) => {
       if (method !== "session/update") return;
+      lastUpdate = Date.now();
       const u = params?.update ?? {};
       const kind = u.sessionUpdate ?? u.session_update;
       if (kind === "agent_message_chunk") { const t = textOf(u.content); if (t) { text += t; onDelta?.(t); } }
@@ -46,7 +47,11 @@ export async function runAcpTurn({ bin, args = [], env, cwd, prompt, resumeId, s
     if (resumeId && (caps.loadSession || caps.load_session)) {
       await rpc.request("session/load", { sessionId: resumeId, cwd, mcpServers: [] }, { timeoutMs: 60000, signal });
       sessionId = resumeId;
-      text = ""; plan = null; // load replays history as updates; only this turn's output counts
+      // load replays the old conversation as updates, and some agents (Gemini CLI 0.73, seen for
+      // real) send that replay after answering. Wait until the replay goes quiet, then start clean:
+      // only this turn's output counts.
+      await settle(() => lastUpdate, { quietMs: 300, maxMs: 5000, signal });
+      text = ""; plan = null; toolCalls.length = 0;
     } else {
       const s = await rpc.request("session/new", { cwd, mcpServers: [] }, { timeoutMs: 60000, signal });
       sessionId = s?.sessionId;
@@ -62,6 +67,12 @@ export async function runAcpTurn({ bin, args = [], env, cwd, prompt, resumeId, s
     signal?.removeEventListener("abort", onAbort);
     await rpc.close();
   }
+}
+
+async function settle(last, { quietMs, maxMs, signal }) {
+  const start = Date.now();
+  await new Promise((r) => setTimeout(r, quietMs));
+  while (!signal?.aborted && Date.now() - start < maxMs && Date.now() - last() < quietMs) await new Promise((r) => setTimeout(r, 50));
 }
 
 /**

@@ -169,3 +169,13 @@ and why. P-entries were provisional choices made while the design awaited approv
   error. The Gemini half of the done-criteria ("works in Gemini CLI") therefore needs a
   `GEMINI_API_KEY` or a Cloud project. cli-baton classifies the refusal as AUTH_REQUIRED, with a hint
   naming those routes.
+- **D-57 ACP: wait for the session/load replay to go quiet.** Gemini CLI 0.73 answers
+  `session/load` first and then replays the old conversation. The first real two-turn ACP session
+  returned "4250" for "add 8" (the replayed "42" plus the new "50"). The driver now waits until
+  updates have been quiet for 300 ms (at most 5 s) before sending the prompt. The scripted agent
+  reproduces the late replay with model-like latency, and the real retest answered "42", then "50".
+- **D-58 Gemini quota messages are QUOTA_LIMIT.** Found for real: "You have exhausted your daily
+  quota on this model" and "Resource has been exhausted (… 429)" were classified as generic
+  backend errors. A walled backend must wait for its reset rather than be retried, so both are
+  now QUOTA_LIMIT. Gemini 0.73's headless driver also passes `-p ""` (the prompt goes on stdin),
+  and passes `--skip-trust` only in cli-baton's own empty work folder, never in a project.

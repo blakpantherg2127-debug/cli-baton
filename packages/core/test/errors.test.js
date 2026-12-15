@@ -79,3 +79,9 @@ test("docs/TROUBLESHOOTING.md lists every error code", async () => {
   const { ERROR_CODES } = await import("../src/errors.js");
   for (const code of Object.keys(ERROR_CODES)) assert.ok(doc.includes(`\`${code}\``), code);
 });
+
+test("Gemini quota messages seen for real are QUOTA_LIMIT, not generic errors", async () => {
+  const { classifyText } = await import("../src/errors.js");
+  assert.equal(classifyText("acp agent session/prompt failed: You have exhausted your daily quota on this model.").code, "QUOTA_LIMIT");
+  assert.equal(classifyText("An unexpected critical error occurred: Resource has been exhausted (e.g. check quota). (Status: 429)").code, "QUOTA_LIMIT");
+});

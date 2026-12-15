@@ -17,18 +17,22 @@ async function handle(msg) {
   const { id, method, params } = msg;
   if (method === "initialize") {
     if (mode === "crash") process.exit(3);
-    return send({ id, result: { protocolVersion: 1, agentCapabilities: { loadSession: mode === "load" }, agentInfo: { name: "fake-acp", version: "0.0.1" } } });
+    return send({ id, result: { protocolVersion: 1, agentCapabilities: { loadSession: mode === "load" || mode === "load-late" }, agentInfo: { name: "fake-acp", version: "0.0.1" } } });
   }
   if (method === "session/new") return send({ id, result: mode === "nosession" ? {} : { sessionId: "sess-new-1" } });
   if (method === "session/load") {
-    // A real agent replays the old conversation as updates before answering.
-    update(params.sessionId, { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "OLD HISTORY " } });
+    // Agents replay the old conversation as updates. Most do it before answering; Gemini CLI 0.73
+    // answers first and replays afterwards (mode "load-late"), seen for real.
+    const replay = () => { update(params.sessionId, { sessionUpdate: "user_message_chunk", content: { type: "text", text: "old question" } }); update(params.sessionId, { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "OLD HISTORY " } }); };
+    if (mode === "load-late") { send({ id, result: null }); setTimeout(replay, 60); return; }
+    replay();
     return send({ id, result: null });
   }
   if (method === "session/cancel") { cancelled?.(); return; }
   if (method === "session/prompt") {
     const sid = params.sessionId;
     const said = params.prompt.map((p) => p.text).join("");
+    if (mode === "load-late") await new Promise((r) => setTimeout(r, 250)); // model time: the late replay lands mid-turn
     if (mode === "license") {
       update(sid, { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "⚠ You do not have a valid license for this product. (#3501)" } });
       return send({ id, result: { stopReason: "end_turn" } });

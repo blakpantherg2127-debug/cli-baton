@@ -23,8 +23,8 @@ repo. Run it again to keep going. `--show` previews the handoff without spending
 
 Measured on real CLIs, not mocks ([full results, method and limits](docs/bench/RESULTS.md)):
 
-- **Task completion after a forced switch: 100% of the no-switch baseline** on real coding and
-  research tasks (Claude → Codex and Codex → Claude). Without the handoff, the next agent
+- **Task completion after a forced switch: 100% of the no-switch baseline** across 26 real runs
+  of coding and research tasks (Claude → Codex and Codex → Claude). Without the handoff, the next agent
   finished only 84%: it couldn't know about requirements that existed only in the conversation.
 - **Fact retention: 97.9–98.3%** of the current facts reach the next agent, corrections included,
   even when the handoff is squeezed into a quarter of the transcript.
@@ -140,10 +140,9 @@ Pre-1.0. What has been verified on real CLIs (Windows):
   demo and HandoffBench.
 - **agy 1.5:** the ACP handshake. Prompts are refused by its license check, which cli-baton
   classifies as AUTH_REQUIRED.
-- **Gemini CLI 0.73:** the error paths. Google has ended Gemini CLI sign-in for individual
-  Google accounts (it now points them to Antigravity, i.e. agy). Gemini CLI therefore needs your own
-  `GEMINI_API_KEY` or a Google Cloud project, and its signed-in paths are verified only against
-  fakes so far.
+- **Gemini CLI 0.73**, with your own `GEMINI_API_KEY`: the headless JSON driver, ACP (two turns
+  in one native session), and MCP hosting (`baton_pickup`). Google has ended Gemini CLI sign-in for
+  individual Google accounts, so an API key (or a Cloud project) is required.
 
 macOS and Linux are covered by CI (3 OSes × Node 22/24) with scripted fakes and a clean-container
 quickstart. See [CHANGELOG](CHANGELOG.md) and [PROGRESS](docs/PROGRESS.md).
