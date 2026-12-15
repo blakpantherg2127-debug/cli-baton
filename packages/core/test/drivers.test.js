@@ -267,7 +267,7 @@ test("gemini 0.73.0 (real fixture): an unauthenticated headless run is AUTH_REQU
   const fx = JSON.parse(readFileSync(new URL("../fixtures/gemini/0.73.0/headless-unauthenticated.json", import.meta.url), "utf8"));
   const e = geminiError({ code: fx.exitCode, stdout: fx.stdout, stderr: fx.stderr });
   assert.equal(e.code, "AUTH_REQUIRED");
-  assert.match(e.hint, /gemini/);
+  assert.match(e.hint, /gemini/i);
   assert.equal(geminiError({ code: 0, stdout: "{\"response\":\"OK\"}", stderr: "" }), null);
   assert.equal(geminiError({ code: 53, stdout: "", stderr: "" }).code, "QUOTA_LIMIT");
 });

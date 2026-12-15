@@ -15,7 +15,7 @@ export const ERROR_CLASSES = ["transient", "timeout", "quota", "auth", "bad-outp
 export const ERROR_CODES = {
   QUOTA_LIMIT: { cls: "quota", hint: "The backend's usage limit was reached. The gateway waits until the parsed reset; add more targets to the alias to keep working meanwhile." },
   RATE_LIMITED: { cls: "quota", hint: "The provider is rate-limiting this key. Lower concurrency for this target or add another target to the alias." },
-  AUTH_REQUIRED: { cls: "auth", hint: "Sign in to the CLI once interactively (for example `claude`, `codex login`, `gemini`), or check the API key." },
+  AUTH_REQUIRED: { cls: "auth", hint: "Sign in to the CLI once interactively (for example `claude` or `codex login`), or check the API key (Gemini CLI: GEMINI_API_KEY)." },
   INSUFFICIENT_BALANCE: { cls: "auth", hint: "The API account has no credit left. Top it up or remove the target from the alias." },
   MODEL_NOT_FOUND: { cls: "auth", hint: "The configured model id is not available to this account. Run `npx cli-baton detect` to list models, then fix the target's `model`." },
   CLI_NOT_FOUND: { cls: "auth", hint: "Install the CLI and make sure it is on PATH, or set its *_BIN environment variable (for example CLAUDE_BIN) to the executable." },

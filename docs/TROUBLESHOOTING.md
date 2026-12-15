@@ -44,6 +44,11 @@ recognize, tried its fallback driver, and is telling you rather than guessing. U
 or pin the target to the older driver (`driver: "json"`) until a release supports the new
 format.
 
+**Gemini CLI: "This client is no longer supported for Gemini Code Assist for individuals"**
+(AUTH_REQUIRED). Google has ended Gemini CLI sign-in for individual Google accounts and points
+them to Antigravity (`agy`). Run the Gemini CLI with your own `GEMINI_API_KEY`, or with a Google
+Cloud project (`GOOGLE_CLOUD_PROJECT`), or use cli-baton's `gemini-api` adapter with the key directly.
+
 **Windows: an agent CLI isn't found even though it works in your terminal.** Set the
 `*_BIN` variable to the full path (for example `CLAUDE_BIN`), or make sure the folder is on
 the PATH that your Node process inherits.

@@ -140,7 +140,10 @@ Pre-1.0. What has been verified on real CLIs (Windows):
   demo and HandoffBench.
 - **agy 1.5:** the ACP handshake. Prompts are refused by its license check, which cli-baton
   classifies as AUTH_REQUIRED.
-- **Gemini CLI 0.73:** the error paths so far. A signed-in check is pending.
+- **Gemini CLI 0.73:** the error paths. Google has ended Gemini CLI sign-in for individual
+  Google accounts (it now points them to Antigravity, i.e. agy). Gemini CLI therefore needs your own
+  `GEMINI_API_KEY` or a Google Cloud project, and its signed-in paths are verified only against
+  fakes so far.
 
 macOS and Linux are covered by CI (3 OSes × Node 22/24) with scripted fakes and a clean-container
 quickstart. See [CHANGELOG](CHANGELOG.md) and [PROGRESS](docs/PROGRESS.md).

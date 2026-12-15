@@ -73,7 +73,7 @@ No backend found yet. cli-baton uses the AI tools you already have; set up any o
 
   Claude Code   npm install -g @anthropic-ai/claude-code   then run \`claude\` once to sign in
   Codex         npm install -g @openai/codex               then run \`codex login\`
-  Gemini CLI    npm install -g @google/gemini-cli          then run \`gemini\` once to sign in
+  Gemini CLI    npm install -g @google/gemini-cli          with your own GEMINI_API_KEY (Google ended personal sign-in)
   An API key    GEMINI_API_KEY, DEEPSEEK_API_KEY, or OPENAI_API_KEY + OPENAI_MODEL
   Local model   Ollama running on this machine
 
