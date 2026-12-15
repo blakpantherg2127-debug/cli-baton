@@ -149,6 +149,30 @@ function deepMapStrings(v, fn) {
 const textOfBlocks = (content) => (typeof content === "string" ? content : Array.isArray(content) ? content.filter((c) => c?.type === "text" || c?.type === "input_text" || c?.type === "output_text").map((c) => c.text ?? "").join("\n") : "");
 
 /** Claude Code local session log (one JSON object per line) -> v1 records. */
+// Claude Code logs more than the user's words as "user" records: hook and skill injections
+// (isMeta, which also carries pasted-image paths), background-task notices, local command output,
+// slash-command markup and system reminders. Keep what the user said. A slash command becomes its
+// arguments (for /goal, the goal itself); a bare one (/clear, /model) is dropped. A compaction
+// summary becomes a system turn: it informs the handoff but is not the goal or the latest request.
+const CLAUDE_NOISE = /^\s*(?:<(?:task-notification|local-command-(?:stdout|stderr|caveat)|bash-(?:input|stdout|stderr))>|\[Request interrupted)/;
+export function claudeUserTurn(m, raw) {
+  if (m.isMeta) return null;
+  let t = String(raw ?? "");
+  const cmd = t.match(/<command-name>\s*\/?([^<]*?)\s*<\/command-name>/);
+  if (cmd) {
+    const args = (t.match(/<command-args>([\s\S]*?)<\/command-args>/)?.[1] ?? "").trim();
+    return args ? { role: "user", text: cmd[1] === "goal" ? args : `/${cmd[1]} ${args}` } : null;
+  }
+  if (CLAUDE_NOISE.test(t)) return null;
+  t = t.replace(/<system-reminder>[\s\S]*?<\/system-reminder>/g, "")
+    .replace(/<!--[\s\S]*?-->/g, "")
+    .replace(/<\/?pasted_content\b[^>]*>/g, "")
+    .replace(/\[Image(?: #\d+)?(?::[^\]\n]*)?\]/g, "")
+    .trim();
+  if (!t) return null;
+  return { role: m.isCompactSummary ? "system" : "user", text: t };
+}
+
 export function fromClaudeCode(text, { id } = {}) {
   const src = parseSessionText(text);
   const out = [];
@@ -161,8 +185,8 @@ export function fromClaudeCode(text, { id } = {}) {
     if (m.gitBranch) branch = m.gitBranch;
     if (!ts || m.isSidechain) continue;
     if (m.type === "user" && m.message) {
-      const t = textOfBlocks(m.message.content);
-      if (t.trim()) out.push({ type: "turn", ts, role: "user", text: t });
+      const u = claudeUserTurn(m, textOfBlocks(m.message.content));
+      if (u) out.push({ type: "turn", ts, ...u });
     } else if (m.type === "assistant" && m.message) {
       lastModel = m.message.model ?? lastModel;
       const t = textOfBlocks(m.message.content);

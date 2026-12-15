@@ -42,7 +42,7 @@ export async function writeHandoffFiles(gw, id, { fromName }) {
   const h = await gw.sessions.handoff(id);
   const ws = session.workspace ? `\n\n## Workspace state (last recorded)\n${renderWorkspace(session.workspace, { diff: false })}` : "";
   const handoff = `# Handoff: continue this task\n\nThis work started in ${fromName}. Below is what you need to carry on: the goal, decisions and corrections (the later one wins), what's done, what's open, and the files involved. The full earlier conversation is in \`.clibaton/transcript.md\` if you need a detail. Check the repo's current state before changing anything.\n\n${h.text}${ws}\n`;
-  let transcript = session.turns.map((t) => `### ${t.role === "user" ? "User" : `Assistant${t.target ? ` (${t.target})` : ""}`}\n\n${t.text}`).join("\n\n");
+  let transcript = session.turns.map((t) => `### ${t.role === "user" ? "User" : t.role === "system" ? "Summary of earlier conversation" : `Assistant${t.target ? ` (${t.target})` : ""}`}\n\n${t.text}`).join("\n\n");
   if (transcript.length > MAX_TRANSCRIPT_CHARS) transcript = `(earlier turns omitted)\n\n${transcript.slice(-MAX_TRANSCRIPT_CHARS)}`;
   writeFileSync(join(gw.stateDir, "handoff.md"), handoff);
   writeFileSync(join(gw.stateDir, "transcript.md"), `# Earlier conversation (${session.turns.length} turns)\n\n${transcript}\n`);
