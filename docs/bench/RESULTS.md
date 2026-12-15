@@ -1,6 +1,6 @@
 # HandoffBench results
 
-Generated from `2026-12-14-claude-codex.json`, `2026-12-14-codex-claude.json`, `2026-12-14-research-claude-codex-r2.json`, `2026-12-14-research-claude-codex-r3.json`, `2026-12-14-research-claude-codex.json`, `2026-12-14-research-v2-claude-codex.json`, `2026-12-14-round2-claude-codex.json` on 2026-12-15. Raw results, including every run's final diff, are in `packages/core/bench/results/`; `node bench/run.mjs --replay <file>` re-scores them with no model calls (CI does this on every push).
+Generated from `2026-12-14-claude-codex.json`, `2026-12-14-codex-claude-all.json`, `2026-12-14-codex-claude.json`, `2026-12-14-research-claude-codex-r2.json`, `2026-12-14-research-claude-codex-r3.json`, `2026-12-14-research-claude-codex.json`, `2026-12-14-research-v2-claude-codex.json`, `2026-12-14-round2-claude-codex.json` on 2026-12-15. Raw results, including every run's final diff, are in `packages/core/bench/results/`; `node bench/run.mjs --replay <file>` re-scores them with no model calls (CI does this on every push).
 
 ## The question
 
@@ -21,7 +21,7 @@ When a coding agent hits a usage wall halfway through a task, does a **different
 | pair (A→B) | tasks | runs | baseline | switch | control | retention (switch ÷ baseline) |
 | --- | --- | --- | --- | --- | --- | --- |
 | claude → codex | 4 | 24 | 100% | 100% | 84% | **100%** |
-| codex → claude | 1 | 2 | 100% | 100% | – | **100%** |
+| codex → claude | 4 | 10 | 100% | 100% | – | **100%** |
 
 ### Per task
 
@@ -36,6 +36,14 @@ When a coding agent hits a usage wall halfway through a task, does a **different
 | slugify-cli | claude→codex | baseline | 4/4 | 3 | 50 |
 | slugify-cli | claude→codex | switch | 4/4 | 3 | 59 |
 | slugify-cli | claude→codex | control | 4/4 | 3 | 90 |
+| incident-research | codex→claude | baseline | 5/5 | 3 | 39 |
+| incident-research | codex→claude | switch | 5/5 | 3 | 52 |
+| ledger-chat | codex→claude | baseline | 4/4 | 3 | 62 |
+| ledger-chat | codex→claude | switch | 4/4 | 3 | 68 |
+| refactor-inventory | codex→claude | baseline | 5/5 | 3 | 124 |
+| refactor-inventory | codex→claude | switch | 5/5 | 3 | 99 |
+| slugify-cli | codex→claude | baseline | 4/4 | 3 | 77 |
+| slugify-cli | codex→claude | switch | 4/4 | 3 | 95 |
 | ledger-chat | codex→claude | baseline | 4/4 | 3 | 66 |
 | ledger-chat | codex→claude | switch | 4/4 | 3 | 57 |
 | incident-research | claude→codex | baseline | 5/5 | 3 | 42 |

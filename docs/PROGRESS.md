@@ -253,6 +253,8 @@ went from 4% to 43%, and its weekly window from 17% to 23%. The research task ad
 - **Totals:** 26 current-version runs, with every claude→codex cell run twice. All recorded diffs
   replay to their recorded scores.
 - **Spend:** 12 runs, about 18 Claude haiku turns and 10 Codex turns.
+- **codex→claude on all 4 tasks** (baseline and switch, 8 runs): all 100%, with real handoffs to
+  Claude of 1.5–2.4k tokens. Both directions now cover every task. Total: 34 current-version runs.
 
 ## Next
 - **Open the top PR:** M4 plus the M6 bench, the M9 start, and the demo evidence.
