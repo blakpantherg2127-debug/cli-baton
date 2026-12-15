@@ -19,6 +19,7 @@ import { SPEC_ID, exportSession, validateSession, parseSessionText, upgradeRecor
 import { buildSkeleton, renderHandoff, renderEarlier, handoffVariants, mergeHandoff, HANDOFF_SCHEMA, enrichmentPrompt, splitSentences } from "./handoff.js";
 import { validateSchema, applyRules, ruleHints, parseJsonPayload, compileSchema } from "./schema.js";
 import { toPrompt, contentText } from "./prompt.js";
+import { captureGit, runVerify, workspaceRecord, renderWorkspace } from "./workspace.js";
 import { builtinAdapters } from "./adapters/index.js";
 import { MemoryStore } from "./memory.js";
 
@@ -455,6 +456,7 @@ export class Gateway {
         const written = this.sessionStore.appendWith(session.id, headerFields, recs);
         if (!session.meta) session.apply(this.sessionStore.header(session.id, headerFields));
         for (const r of written) session.apply(r);
+        if (opts.mode === "agent" || opts.verify) await this.recordWorkspace(session, invokeReq.cwd, result, opts, signal);
         await this.maybeCheckpoint(session, target, caps, result, opts, signal);
       }
 
@@ -525,13 +527,19 @@ export class Gateway {
       if (system) sources.push({ id: "system", kind: "system", text: system });
       if (memory) sources.push({ id: "memory", kind: "memory", text: memory, pinned: opts.pinMemory ?? false });
       if (session?.turns.length) {
-        const workspace = opts.mode === "agent" ? await this.workspaceState(opts.cwd ? resolve(opts.cwd) : this.cwd) : undefined;
-        const sk = buildSkeleton(session, { recentTurns: this.settings.session.recent_turns, workspace });
+        const sk = buildSkeleton(session, { recentTurns: this.settings.session.recent_turns });
         const cp = session.latestCheckpoint;
         const merged = cp?.sections ? mergeHandoff(sk, cp.sections) : sk;
         // The structured handoff is the densest source: it outranks raw history. The condensed
         // digest of older turns is separate and goes first when the budget is tight.
         sources.push({ id: "handoff", kind: "handoff", text: renderHandoff(merged, { from: session.lastTarget, turns: session.turns.length, earlier: false }), priority: 95, variants: handoffVariants(merged, { from: session.lastTarget }) });
+        // Coding handoff: the latest workspace state (plan, failing tests, changed files, commands)
+        // right after the handoff; the diff itself is a separate, cuttable source.
+        if (session.workspace) {
+          const ws = session.workspace;
+          sources.push({ id: "workspace", kind: "handoff", text: renderWorkspace(ws, { diff: false }), priority: 93, variants: [renderWorkspace({ ...ws, commands: undefined }, { diff: false }), renderWorkspace({ todos: ws.todos, tests: ws.tests }, { diff: false })] });
+          if (ws.diff) sources.push({ id: "workspace-diff", kind: "file", title: "current diff (git diff HEAD)", text: ws.diff, priority: 75, shrink: ["truncate-middle"] });
+        }
         const digest = renderEarlier(merged);
         if (digest) sources.push({ id: "handoff-earlier", kind: "handoff", text: digest, priority: 45, shrink: ["tail"] });
         for (const n of session.notes.filter((x) => x.pinned)) sources.push({ id: `note-${n.ts}`, kind: "note", text: `${n.kind}: ${n.text}`, pinned: true });
@@ -549,6 +557,20 @@ export class Gateway {
     const compiled = await compileContext({ sources, budget, family: caps.tokenFamily });
     if (session?.latestCheckpoint && !native.resumeId) compiled.handoffSource = "checkpoint";
     return compiled;
+  }
+
+  /** After an agent turn: git state, the agent's plan and commands, and the user's verify command. */
+  async recordWorkspace(session, cwd, result, opts, signal) {
+    try {
+      const gitState = await captureGit(cwd, { signal });
+      const tests = opts.verify ? await runVerify(opts.verify, cwd, { signal, env: this.env }) : null;
+      const prev = session.workspace ?? {};
+      const rec = workspaceRecord({ git: gitState, todos: result.todos ?? prev.todos, commands: result.commands, fileChanges: result.fileChanges, tests });
+      if (Object.keys(rec).length <= 1) return;
+      const written = this.sessionStore.append(session.id, rec);
+      for (const r of written) session.apply(r);
+      if (tests) this.emit("verify", { sessionId: session.id, command: tests.command, passed: tests.passed, failed: tests.failed, exitCode: tests.exitCode });
+    } catch (e) { this.log.warn(`workspace capture failed: ${this.redact(e.message)}`); }
   }
 
   async workspaceState(cwd) {
@@ -677,6 +699,7 @@ function validateOptions(o) {
   if (o.mode != null && !["completion", "agent"].includes(o.mode)) bad('mode must be "completion" or "agent"');
   if (o.budget != null && (typeof o.budget !== "object" || Object.values(o.budget).some((v) => !(typeof v === "number" && v >= 0)))) bad("budget values must be non-negative numbers");
   if (o.context != null && !Array.isArray(o.context)) bad("context must be an array of sources");
+  if (o.verify != null && (typeof o.verify !== "string" || !o.verify.trim())) bad('verify must be a command string, e.g. "npm test"');
 }
 
 function throwIfAborted(signal) { if (signal.aborted) throw abortError(signal); }
