@@ -151,7 +151,7 @@ export class Gateway {
     if (!t) return { target: id, state: "unknown" };
     const base = { target: id, adapter: t.adapter, provider: t.provider, model: t.model ?? null };
     const c = this.state.cooldown(id);
-    if (c) return { ...base, state: c.cls === "auth" ? "unavailable" : "cooling", until: c.until, cls: c.cls, code: c.code, reason: c.reason };
+    if (c) return { ...base, state: c.cls === "auth" ? "unavailable" : "cooling", until: c.until, cls: c.cls, code: c.code, reason: c.reason, ...(c.hint ? { hint: c.hint } : {}) };
     // The provider's own quota signal says calls are refused: cool until its official reset.
     const q = this.state.quota(t.provider);
     if (q?.allowed === false) {
@@ -344,7 +344,7 @@ export class Gateway {
       const caps = this.caps(target);
       const st = this.targetState(id);
       if (st.state !== "ready") {
-        attempts.push({ target: id, outcome: "skipped", state: st.state, cls: st.cls, code: st.code, until: st.until, reason: st.reason });
+        attempts.push({ target: id, outcome: "skipped", state: st.state, cls: st.cls, code: st.code, until: st.until, reason: st.reason, hint: st.hint });
         continue;
       }
       if (opts.mode === "agent" && !caps.agentMode) {
@@ -372,7 +372,7 @@ export class Gateway {
       const sem = this.semaphoreFor(target);
       await sem.acquire(signal);
       const st2 = this.targetState(id); // another call may have hit a wall while we waited
-      if (st2.state !== "ready") { sem.release(); attempts.push({ target: id, outcome: "skipped", state: st2.state, cls: st2.cls, code: st2.code, until: st2.until, reason: st2.reason }); continue; }
+      if (st2.state !== "ready") { sem.release(); attempts.push({ target: id, outcome: "skipped", state: st2.state, cls: st2.cls, code: st2.code, until: st2.until, reason: st2.reason, hint: st2.hint }); continue; }
 
       const timeoutMs = opts.timeoutMs ?? target.timeoutMs ?? (adapter.kind === "cli" ? this.settings.timeouts.cli_ms : this.settings.timeouts.http_ms);
       const attemptCtl = new AbortController();
@@ -492,7 +492,7 @@ export class Gateway {
     const scope = (c.cls === "quota" || c.cls === "auth") && caps.quotaScope === "provider"
       ? Object.values(this.config.targets).filter((t) => t.provider === target.provider).map((t) => t.id)
       : [target.id];
-    this.state.setCooldown(scope, { until: c.untilMs, cls: c.cls, code: c.code, reason: message, provider: target.provider });
+    this.state.setCooldown(scope, { until: c.untilMs, cls: c.cls, code: c.code, reason: message, hint: c.hint, provider: target.provider });
     this.emit("cooldown", { target: target.id, scope, until: c.untilMs, cls: c.cls, code: c.code, parsedReset: c.parsedReset });
   }
 
@@ -501,7 +501,8 @@ export class Gateway {
     const retryAt = waits.length ? Math.min(...waits) : null;
     const tried = attempts.filter((a) => a.outcome === "error");
     let code = "ALL_TARGETS_COOLING";
-    if (tried.length && tried.every((a) => a.cls === "auth")) code = "ALL_TARGETS_UNAVAILABLE";
+    // Sign-in problems, whether hit now or remembered from an earlier call, don't fix themselves by waiting.
+    if ((tried.length && tried.every((a) => a.cls === "auth")) || (attempts.length && attempts.every((a) => a.cls === "auth"))) code = "ALL_TARGETS_UNAVAILABLE";
     else if (tried.some((a) => ["bad-output", "other"].includes(a.cls))) code = "ALL_TARGETS_FAILED";
     else if (attempts.length && attempts.every((a) => a.code === "CONTEXT_OVERFLOW")) code = "CONTEXT_OVERFLOW";
     else if (attempts.length && attempts.every((a) => a.cls === "budget")) code = "BUDGET_EXCEEDED";

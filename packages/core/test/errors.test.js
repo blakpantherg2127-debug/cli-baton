@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { parseResetTime, classifyError, classifyText, parseDuration, GatewayError, ERROR_CODES, ERROR_CLASSES } from "../src/errors.js";
+import { parseResetTime, classifyError, classifyText, parseDuration, GatewayError, ERROR_CODES, ERROR_CLASSES, describeError } from "../src/errors.js";
 
 const NOW = new Date(2026, 9, 11, 13, 0, 0);
 
@@ -84,4 +84,22 @@ test("Gemini quota messages seen for real are QUOTA_LIMIT, not generic errors", 
   const { classifyText } = await import("../src/errors.js");
   assert.equal(classifyText("acp agent session/prompt failed: You have exhausted your daily quota on this model.").code, "QUOTA_LIMIT");
   assert.equal(classifyText("An unexpected critical error occurred: Resource has been exhausted (e.g. check quota). (Status: 429)").code, "QUOTA_LIMIT");
+});
+
+test("a sign-in failure keeps the backend's own fix hint: shown per target, and still there while it is unavailable", async () => {
+  const { createGateway, defineAdapter } = await import("../src/index.js");
+  const FIX = "Run `gemini`, type /auth and choose \"Use Gemini API Key\".";
+  const gem = defineAdapter({ id: "gem", kind: "cli", capabilities: () => ({ contextWindow: 1000, maxOutput: 100, tokenFamily: "generic", cost: { billing: "subscription" } }), async invoke() { throw new GatewayError("gemini: Google sign-in is no longer supported", { code: "AUTH_REQUIRED", hint: FIX }); } });
+  const gw = await createGateway({ detect: false, stateDir: false, sharedStateDir: false, env: {}, adapters: [gem], config: { targets: { g: { adapter: "gem", provider: "google" } }, aliases: { x: ["g"] } } });
+  try {
+    for (const round of ["first call", "while unavailable"]) {
+      const e = await gw.run("x", "hi").then(() => null, (err) => err);
+      assert.equal(e.code, "ALL_TARGETS_UNAVAILABLE", `${round}: waiting does not fix a sign-in problem`);
+      const text = describeError(e);
+      assert.match(text, /^\[ALL_TARGETS_UNAVAILABLE\]/);
+      assert.match(text, /\n {2}g: AUTH_REQUIRED: gemini: Google sign-in is no longer supported/, round);
+      assert.ok(text.includes(`    hint: ${FIX}`), `${round}: the backend's fix is shown, not only "run doctor"`);
+    }
+  } finally { await gw.close(); }
+  assert.equal(describeError(new GatewayError("plain", { code: "INVALID_REQUEST", hint: "do x" })), "[INVALID_REQUEST] plain\nhint: do x");
 });

@@ -86,12 +86,12 @@ export class StateStore {
     return c && c.until > this.now() ? c : null;
   }
 
-  setCooldown(targetIds, { until, cls, code, reason, provider }) {
+  setCooldown(targetIds, { until, cls, code, reason, hint, provider }) {
     this.update((s) => {
       for (const id of targetIds) {
         const prev = s.cooldowns[id];
         if (prev && prev.until > until) continue; // never shorten an existing cooldown
-        s.cooldowns[id] = { until, cls, code, reason: String(reason ?? "").slice(0, 300), setAt: this.now() };
+        s.cooldowns[id] = { until, cls, code, reason: String(reason ?? "").slice(0, 300), ...(hint ? { hint: String(hint).slice(0, 600) } : {}), setAt: this.now() };
       }
       if (cls === "quota" && provider) {
         // Remember how much was used before the wall: input for pre-wall checkpoints.

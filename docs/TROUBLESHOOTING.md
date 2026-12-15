@@ -54,6 +54,10 @@ format.
 (AUTH_REQUIRED). Google has ended Gemini CLI sign-in for individual Google accounts and points
 them to Antigravity (`agy`). Run the Gemini CLI with your own `GEMINI_API_KEY`, or with a Google
 Cloud project (`GOOGLE_CLOUD_PROJECT`), or use cli-baton's `gemini-api` adapter with the key directly.
+If `GEMINI_API_KEY` is already set and you still get this error, Gemini CLI is using the Google
+sign-in it saved before. Switch it once: run `gemini`, type `/auth` and choose "Use Gemini API
+Key". The other way is to set `security.auth.selectedType` to `"gemini-api-key"` in
+`~/.gemini/settings.json`. cli-baton names this case in its hint.
 
 **Windows: an agent CLI isn't found even though it works in your terminal.** Set the
 `*_BIN` variable to the full path (for example `CLAUDE_BIN`), or make sure the folder is on
