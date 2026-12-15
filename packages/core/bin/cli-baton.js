@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 // cli-baton command line: detect, doctor, serve, token, memory, sessions, status.
 import { createGateway } from "../src/index.js";
+import { describeError } from "../src/errors.js";
 import { serve, resolveToken } from "../src/server.js";
 import { readFileSync, writeFileSync } from "node:fs";
 
@@ -308,4 +309,4 @@ Then run \`npx cli-baton detect\` again. \`npx cli-baton doctor\` explains anyth
   }
 }
 
-main().then((code) => { if (code !== undefined) process.exitCode = code; }, (e) => { console.error(`${e.code ? `[${e.code}] ` : ""}${e.message}${e.hint ? `\nhint: ${e.hint}` : ""}`); process.exitCode = 1; });
+main().then((code) => { if (code !== undefined) process.exitCode = code; }, (e) => { console.error(describeError(e)); process.exitCode = 1; });

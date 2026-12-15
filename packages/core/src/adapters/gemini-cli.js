@@ -45,7 +45,7 @@ export function parseGeminiJson(stdout) {
 export const GEMINI_EXIT = { 41: "AUTH_REQUIRED", 42: "INVALID_REQUEST", 44: "BACKEND_ERROR", 52: "CONFIG_INVALID", 53: "QUOTA_LIMIT", 55: "CONFIG_INVALID", 130: "CANCELLED" };
 
 /** The error a Gemini headless run reported, from whichever stream it used. */
-export function geminiError(r) {
+export function geminiError(r, { hasApiKey = false } = {}) {
   const j = parseGeminiJson(r.stdout)?.error ? parseGeminiJson(r.stdout) : parseGeminiJson(r.stderr);
   const err = j?.error;
   if (!err && r.code === 0) return null;
@@ -60,7 +60,11 @@ export function geminiError(r) {
   }
   // Seen for real (2026-12-14): Google ended Gemini CLI sign-in for individual Google accounts.
   if (/no longer supported for Gemini Code Assist|migrate to the Antigravity/i.test(err?.message ?? r.stderr ?? "")) {
-    return new GatewayError(`gemini: ${err?.message ?? "Google sign-in is no longer supported for this account"}`, { code: "AUTH_REQUIRED", hint: "Google no longer supports Gemini CLI sign-in for individual accounts. Use the Gemini CLI with your own GEMINI_API_KEY (or a Google Cloud project via GOOGLE_CLOUD_PROJECT), use the gemini-api adapter directly, or use agy (Antigravity)." });
+    // Seen for real: with GEMINI_API_KEY set, the CLI still tries the Google sign-in saved earlier.
+    const hint = hasApiKey
+      ? "Your GEMINI_API_KEY is set, but Gemini CLI is still using the Google sign-in it saved earlier, which Google no longer supports for individual accounts. Switch it once: run `gemini`, type /auth and choose \"Use Gemini API Key\" (or set security.auth.selectedType to \"gemini-api-key\" in ~/.gemini/settings.json)."
+      : "Google no longer supports Gemini CLI sign-in for individual accounts. Use the Gemini CLI with your own GEMINI_API_KEY (then /auth → \"Use Gemini API Key\"), a Google Cloud project via GOOGLE_CLOUD_PROJECT, the gemini-api adapter directly, or agy (Antigravity).";
+    return new GatewayError(`gemini: ${err?.message ?? "Google sign-in is no longer supported for this account"}`, { code: "AUTH_REQUIRED", hint });
   }
   const message = err ? `gemini: ${err.message ?? JSON.stringify(err)}` : `gemini exited with code ${r.code}: ${lastLines(`${r.stderr}\n${r.stdout}`)}`;
   return new GatewayError(message, code ? { code } : {});
@@ -103,7 +107,7 @@ export default defineAdapter({
     if (req.schema) prompt += `\n\n${schemaInstructions(req.schema)}`;
     const r = await ctx.spawn({ bin, args, stdin: prompt, cwd: req.mode === "agent" ? req.cwd : ctx.workDir });
     const j = parseGeminiJson(r.stdout);
-    const failure = geminiError(r);
+    const failure = geminiError(r, { hasApiKey: Boolean(envOf(ctx, "GEMINI_API_KEY")) });
     if (failure) throw failure;
     if (!j) throw new GatewayError(`gemini printed output that is not JSON: ${lastLines(r.stdout, 3, 300)}`, { code: "BAD_JSON" });
     const text = String(j.response ?? "").trim();

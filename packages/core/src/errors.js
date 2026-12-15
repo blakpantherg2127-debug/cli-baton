@@ -77,6 +77,21 @@ export class GatewayError extends Error {
   }
 }
 
+/**
+ * Text for a person: the error, then each target that was tried with its own code, reason and
+ * hint. The wrapper's hint alone ("Run doctor") hides the fix the backend actually needs.
+ */
+export function describeError(e) {
+  const lines = [`${e?.code ? `[${e.code}] ` : ""}${e?.message ?? String(e)}`];
+  const tried = (e?.attempts ?? []).filter((a) => a && a.reason);
+  for (const a of tried) {
+    lines.push(`  ${a.target}: ${a.code ?? a.state ?? a.outcome ?? "error"}: ${String(a.reason).replace(/\s+/g, " ").slice(0, 300)}`);
+    if (a.hint) lines.push(`    hint: ${a.hint}`);
+  }
+  if (e?.hint && !tried.some((a) => a.hint === e.hint)) lines.push(`hint: ${e.hint}`);
+  return lines.join("\n");
+}
+
 export const gatewayError = (code, message, extra = {}) => new GatewayError(message, { code, ...extra });
 
 const BALANCE_RE = /insufficient balance|\b402\b|payment required|credit balance/i;

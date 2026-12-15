@@ -279,4 +279,8 @@ test("gemini: Google's 'no longer supported for individuals' sign-in refusal is 
   assert.equal(e.code, "AUTH_REQUIRED");
   assert.match(e.hint, /GEMINI_API_KEY/);
   assert.match(e.hint, /agy/);
+  // With the key already set, the fix is to switch the CLI's saved auth method, not to get a key.
+  const withKey = geminiError({ code: 41, stdout: "", stderr: JSON.stringify({ error: { message: msg, code: 41 } }) }, { hasApiKey: true });
+  assert.equal(withKey.code, "AUTH_REQUIRED");
+  assert.match(withKey.hint, /is set, but .*\/auth.*Use Gemini API Key/);
 });
