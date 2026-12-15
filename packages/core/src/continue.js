@@ -42,6 +42,13 @@ async function streamTurn(gw, model, prompt, opts, out) {
   return result;
 }
 
+// Claude Code names its log <session-uuid>.jsonl; Codex names it rollout-<time>-<thread-uuid>.jsonl.
+// Both ids are what the tool itself uses, so --file and auto-discovery agree.
+export function sessionIdOfFile(file) {
+  const base = String(file).replace(/^.*[\\/]/, "").replace(/\.jsonl$/, "");
+  return /([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/i.exec(base)?.[1] ?? base;
+}
+
 function convert(tool, text) { return tool === "claude" ? fromClaudeCode(text) : fromCodexRollout(text); }
 
 /**
@@ -56,7 +63,7 @@ export function pickUp(gw, o) {
   let source;
   if (o.file) {
     if (!o.from) throw new GatewayError("--file needs --from claude|codex", { code: "INVALID_REQUEST" });
-    source = { tool: o.from, file: o.file, id: o.file.replace(/^.*[\\/]/, "").replace(/\.jsonl$/, ""), mtime: statSync(o.file).mtimeMs };
+    source = { tool: o.from, file: o.file, id: sessionIdOfFile(o.file), mtime: statSync(o.file).mtimeMs };
   } else {
     source = latestSession(o.cwd, { from: o.from, env });
     if (!source) {

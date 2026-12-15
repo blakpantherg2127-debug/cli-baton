@@ -173,6 +173,35 @@ test("Claude Code import keeps only what the user said (shapes seen in real logs
   assert.doesNotMatch(JSON.stringify(c), /someone|internal|Cleared|task-id/);
 });
 
+test("Codex import keeps the user's request, not injected context (shapes seen in real rollouts)", () => {
+  const at = (n) => `2026-12-11T09:00:${String(n).padStart(2, "0")}.000Z`;
+  const u = (n, text) => ({ type: "response_item", timestamp: at(n), payload: { type: "message", role: "user", content: [{ type: "input_text", text }] } });
+  const log = [
+    { type: "session_meta", timestamp: at(0), payload: { id: "019f-thread", cwd: "/work/p" } },
+    u(1, "# AGENTS.md instructions for /work/p\n\n<INSTRUCTIONS>\nBe brief.\n</INSTRUCTIONS>"),
+    u(2, "<environment_context>\n  <cwd>/work/p</cwd>\n</environment_context>"),
+    u(3, "Add a queue screen."),
+    u(4, "<turn_aborted>\nThe user interrupted the previous turn on purpose.\n</turn_aborted>"),
+    u(5, "\n# In app browser:\n- Current URL: http://127.0.0.1:5173/\n\n## My request for Codex:\nThe client id is in .env.local now\n"),
+    u(6, "\n# Selected text:\n\n## Selection 1\nnpm run precache -- --only-queue\n\n## My request for Codex:\nShould this be a button?\n"),
+    u(7, "\n# Files pasted by the user:\n\n## \"notes\": /home/someone/.codex/attachments/p.txt\n\n## My request:\nUse these notes.\n"),
+    u(8, "\n# Response annotations:\nEach item contains text selected from an earlier Codex response.\n<response-annotations>\n[{\"text\":\"429 during song 3/7\",\"comment\":\"why?\"}]\n</response-annotations>\n\n## My request for Codex:\nthen shift to codex\n"),
+    u(9, "<send_user_message_question_reply>\n[{\"questionItemId\":\"q1\",\"question\":\"Keep the add-on or restore Steam?\",\"answer\":\"Keep the add-on\"}]\n</send_user_message_question_reply>"),
+    u(10, "<external_codex_apps_open_page>{\"page_id\":null}</external_codex_apps_open_page>")
+  ].map((l) => JSON.stringify(l)).join("\n");
+  const x = fromCodexRollout(log);
+  assert.equal(validateSession(x).ok, true, JSON.stringify(validateSession(x).errors));
+  assert.deepEqual(x.filter((r) => r.type === "turn").map((r) => r.text), [
+    "Add a queue screen.",
+    "The client id is in .env.local now",
+    "Should this be a button?\n\n(Referring to \"npm run precache -- --only-queue\")",
+    "Use these notes.",
+    "then shift to codex\n\n(Referring to \"429 during song 3/7 (why?)\")",
+    "Answer to \"Keep the add-on or restore Steam?\": Keep the add-on"
+  ]);
+  assert.doesNotMatch(JSON.stringify(x), /someone|INSTRUCTIONS|127\.0\.0\.1|turn_aborted/);
+});
+
 test("export --strip-paths scrubs the working folder and home in every spelling, incl. JSON-escaped", async () => {
   const { homedir } = await import("node:os");
   const home = homedir();

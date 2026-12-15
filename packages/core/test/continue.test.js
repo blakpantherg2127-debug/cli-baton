@@ -5,7 +5,7 @@ import { mkdtempSync, mkdirSync, writeFileSync, utimesSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { claudeSlug, claudeSessions, codexSessions, latestSession } from "../src/locate.js";
-import { continueSession, continuationTargets, runPrompt } from "../src/continue.js";
+import { continueSession, continuationTargets, runPrompt, sessionIdOfFile } from "../src/continue.js";
 import { createGateway, defineAdapter } from "../src/index.js";
 
 const sink = () => { const o = { text: "", write: (s) => { o.text += s; } }; return o; };
@@ -242,4 +242,10 @@ test("interactive continue: writes the handoff, opens the next agent's UI, and m
     assert.doesNotMatch(hist, /### User\n\nRead \.clibaton\/handoff\.md/, "our own launch message is not history");
     assert.match(hist, /### User\n\nAdd input validation\./, "but the user's own next step inside it is");
   } finally { await gw.close(); }
+});
+
+test("--file uses the tool's own session id from the log name, like auto-discovery", () => {
+  assert.equal(sessionIdOfFile("/x/rollout-2026-07-13T01-36-25-019f5a30-dacc-7071-8035-d3459de884e5.jsonl"), "019f5a30-dacc-7071-8035-d3459de884e5");
+  assert.equal(sessionIdOfFile("C:\\Users\\u\\.claude\\projects\\p\\c2c8ddfa-07c6-4abe-85ef-70522d96f01e.jsonl"), "c2c8ddfa-07c6-4abe-85ef-70522d96f01e");
+  assert.equal(sessionIdOfFile("/x/my-export.jsonl"), "my-export");
 });

@@ -205,6 +205,37 @@ export function fromClaudeCode(text, { id } = {}) {
   return [header, ...out, ...tail];
 }
 
+// Codex logs injected context as user messages too: AGENTS.md text, environment and permission
+// blocks, aborted-turn notices, app events. The Codex app wraps what the user typed after a
+// "## My request for Codex:" heading, below context (selected text, pasted files, the in-app
+// browser). Keep the request, plus a short quote of a selection or annotation it refers to; drop
+// attachment paths and browser state. An answer to the agent's question keeps question and answer.
+const CODEX_NOISE = /^(?:<(?:environment_context|user_instructions|permissions|turn_aborted|external_[a-z_]+)\b|# AGENTS\.md instructions\b)/;
+export function codexUserText(raw) {
+  const t = String(raw ?? "").trim();
+  if (!t || CODEX_NOISE.test(t)) return null;
+  const reply = /^<send_user_message_question_reply>([\s\S]*?)<\/send_user_message_question_reply>$/.exec(t);
+  if (reply) {
+    try {
+      const items = JSON.parse(reply[1]);
+      const lines = (Array.isArray(items) ? items : []).filter((x) => x && x.answer != null).map((x) => `Answer to "${clipText(x.question ?? "", 200)}": ${x.answer}`);
+      return lines.join("\n") || null;
+    } catch { return null; }
+  }
+  const at = t.search(/^## My request(?: for Codex)?:\s*$/m);
+  if (at < 0) return t;
+  const request = t.slice(at).replace(/^## My request(?: for Codex)?:\s*/, "").trim();
+  const context = t.slice(0, at);
+  const quotes = [];
+  const sel = /# Selected text:\s*([\s\S]*)/.exec(context)?.[1];
+  if (sel) quotes.push(sel.replace(/^## Selection \d+\s*$/gm, "").trim());
+  const ann = /<response-annotations>([\s\S]*?)<\/response-annotations>/.exec(context)?.[1];
+  if (ann) { try { for (const a of JSON.parse(ann)) if (a?.text) quotes.push(String(a.text) + (a.comment ? ` (${a.comment})` : "")); } catch { /* not JSON */ } }
+  const about = quotes.filter(Boolean).map((q) => `"${clipText(q.replace(/\s+/g, " "), 400)}"`).join(", ");
+  return [request, about && `(Referring to ${about})`].filter(Boolean).join("\n\n") || null;
+}
+function clipText(s, n) { const x = String(s).trim(); return x.length > n ? `${x.slice(0, n - 1)}…` : x; }
+
 /** Codex rollout file (~/.codex/sessions/**\/rollout-*.jsonl) -> v1 records. */
 export function fromCodexRollout(text, { id } = {}) {
   const src = parseSessionText(text);
@@ -216,8 +247,8 @@ export function fromCodexRollout(text, { id } = {}) {
     if (m.type === "session_meta") { threadId = p.id ?? p.session_id ?? threadId; created = p.timestamp ?? ts ?? created; cwd = p.cwd ?? cwd; git = p.git ?? git; continue; }
     if (!ts) continue;
     if (m.type === "response_item" && p.type === "message" && (p.role === "user" || p.role === "assistant")) {
-      const t = textOfBlocks(p.content);
-      if (t.trim() && !/^<(environment_context|user_instructions|permissions)/.test(t.trim())) out.push({ type: "turn", ts, role: p.role, text: t, ...(p.role === "assistant" ? { actor: { tool: "codex" } } : {}) });
+      const t = p.role === "user" ? codexUserText(textOfBlocks(p.content)) : textOfBlocks(p.content);
+      if (t && t.trim()) out.push({ type: "turn", ts, role: p.role, text: t, ...(p.role === "assistant" ? { actor: { tool: "codex" } } : {}) });
     } else if (m.type === "response_item" && (p.type === "function_call" || p.type === "custom_tool_call") && /shell|exec/.test(p.name ?? "")) {
       let cmd = p.input ?? p.arguments ?? "";
       try { const a = JSON.parse(p.arguments ?? "{}"); cmd = Array.isArray(a.command) ? a.command.join(" ") : a.cmd ?? a.command ?? cmd; } catch { /* plain input */ }
