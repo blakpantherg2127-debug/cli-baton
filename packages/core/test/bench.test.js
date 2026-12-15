@@ -17,6 +17,13 @@ const REFERENCE = {
   "incident-research": {
     "findings.json": "{\"longest\":\"delayed notification emails (2026-04-30)\",\"detectedByCustomers\":[\"2026-01-08\",\"2026-04-30\"],\"busiestOwner\":\"Rasmus\",\"severeMinutes\":65,\"loginRootCause\":\"a feature flag that disabled session caching\"}\n"
   },
+  "bugfix-dates": {
+    "src/holidays.js": "export const HOLIDAYS = [\"2026-12-25\", \"2027-01-01\"];\n",
+    "src/dates.js": "import { HOLIDAYS } from \"./holidays.js\";\nconst utc = (s) => Date.UTC(+s.slice(0, 4), +s.slice(5, 7) - 1, +s.slice(8, 10));\nexport function daysBetween(a, b) { return Math.round((utc(b) - utc(a)) / 86400000); }\nexport function addBusinessDays(start, n) {\n  const d = new Date(utc(start));\n  while (n > 0) { d.setUTCDate(d.getUTCDate() + 1); const day = d.getUTCDay(); const iso = d.toISOString().slice(0, 10); if (day !== 0 && day !== 6 && !HOLIDAYS.includes(iso)) n--; }\n  return d.toISOString().slice(0, 10);\n}\n"
+  },
+  "paginate": {
+    "src/list.js": "export function paginate(items, page, size = 20) {\n  size = Math.min(size, 100);\n  const total = items.length, pages = Math.max(1, Math.ceil(total / size));\n  if (!Number.isInteger(page) || page < 1 || page > pages) throw new RangeError(`page must be 1..${pages}`);\n  return { items: items.slice((page - 1) * size, page * size), page, size, total, pages, hasNext: page < pages };\n}\n"
+  },
   "slugify-cli": {
     "src/slug.js": "export function slugify(title, { maxLength } = {}) {\n  let s = String(title).normalize(\"NFKD\").replace(/[\\u0300-\\u036f]/g, \"\").toLowerCase().replace(/[^a-z0-9]+/g, \"-\").replace(/^-+|-+$/g, \"\");\n  if (maxLength && s.length > maxLength) { s = s.slice(0, maxLength + 1); const i = s.lastIndexOf(\"-\"); s = (i > 0 && s.length > maxLength ? s.slice(0, i) : s.slice(0, maxLength)).replace(/-+$/, \"\"); }\n  return s;\n}\nexport function uniqueSlug(title, existing) { const base = slugify(title); if (!existing.includes(base)) return base; for (let n = 2; ; n++) if (!existing.includes(`${base}-${n}`)) return `${base}-${n}`; }\n"
   }
