@@ -21,6 +21,9 @@ const RE = {
   // A short step order ("Do q1 and q2 now.", "Now do step 3.", "Continue the task.") moves the work
   // along; it is not a standing fact or constraint.
   step: /^(?:(?:ok(?:ay)?|now|next|then|please|great|thanks),?\s+)*(?:do|continue|proceed|go ahead(?: and)?|start|finish|keep going|move on to)\b[^.!?]{0,60}[.!]?$/i,
+  // An assistant sentence that hands the turn back to the user (an offer, a question, a lead-in to
+  // a list) records nothing about the task. Found on real Claude Code logs.
+  chatter: /(?::\s*$|\b(?:if you(?:'d| would)? (?:like|want|prefer)|let me know|tell me (?:if|whether|when|which)|do you want|want me to|shall i|should i)\b)/i,
   number: /\d/,
   ident: /`[^`]+`|\b[A-Z][a-zA-Z0-9]*[A-Z0-9][a-zA-Z0-9]*\b|\b\w+_\w+\b/,
   file: /(?:^|[\s`'"(])((?:\.{0,2}\/)?(?:[\w@.-]+\/)+[\w@.-]+\.[A-Za-z0-9]{1,8}|[\w@-]+\.(?:js|mjs|cjs|ts|tsx|jsx|py|go|rs|java|kt|rb|php|cs|cpp|c|h|sql|md|json|ya?ml|toml|ini|css|scss|html|sh|ps1|bat|env|lock|proto|graphql|tf))(?=$|[\s`'"),:;.])/g
@@ -105,7 +108,9 @@ export function buildSkeleton(session, { recentTurns = 6, workspace } = {}) {
       const solid = isConcrete(s);
       // Users state requirements; assistants mostly explain. From assistant turns only concrete
       // sentences (numbers, names, identifiers, paths) count, so generic advice stays out.
-      if ((user || (!isQuestion && solid)) && !(goalText && s === goalText)) {
+      // Offers, lead-ins and fragments under three words from the assistant are not decisions or facts.
+      const chatter = !user && (RE.chatter.test(s) || !/\s\S+\s/.test(s));
+      if (!chatter && (user || (!isQuestion && solid)) && !(goalText && s === goalText)) {
         // A user's decision or correction always counts; an assistant's only when concrete.
         if (user && RE.step.test(s)) { /* a step order, not a fact */ }
         else if ((RE.decision.test(s) || RE.supersede.test(s)) && (user || solid || RE.strongDecision.test(s))) add("decisions", s, { turn: idx, user });
