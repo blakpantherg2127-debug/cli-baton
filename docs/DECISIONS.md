@@ -162,3 +162,10 @@ and why. P-entries were provisional choices made while the design awaited approv
   is empty and no keys are set, and the fake must actually serve the calls. Found the hard way: the
   first local "pass" had silently used the maintainer's real CLIs, because the script's synchronous
   spawn blocked its own fake server. In a clean container that became a silent deadlock.
+- **D-56 Gemini CLI is verified through an API key, not Google sign-in.** Found for real on
+  2026-12-14 with Gemini CLI 0.73.0: Google sign-in succeeded in the browser, then was refused with
+  "This client is no longer supported for Gemini Code Assist for individuals … migrate to the
+  Antigravity suite". Antigravity is agy, which refuses prompts on this account with a license
+  error. The Gemini half of the done-criteria ("works in Gemini CLI") therefore needs a
+  `GEMINI_API_KEY` or a Cloud project. cli-baton classifies the refusal as AUTH_REQUIRED, with a hint
+  naming those routes.

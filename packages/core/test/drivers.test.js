@@ -271,3 +271,12 @@ test("gemini 0.73.0 (real fixture): an unauthenticated headless run is AUTH_REQU
   assert.equal(geminiError({ code: 0, stdout: "{\"response\":\"OK\"}", stderr: "" }), null);
   assert.equal(geminiError({ code: 53, stdout: "", stderr: "" }).code, "QUOTA_LIMIT");
 });
+
+test("gemini: Google's 'no longer supported for individuals' sign-in refusal is AUTH_REQUIRED with a migration hint", async () => {
+  const { geminiError } = await import("../src/adapters/gemini-cli.js");
+  const msg = "Failed to sign in. Message: This client is no longer supported for Gemini Code Assist for individuals. To continue using Gemini, please migrate to the Antigravity suite of products: https://antigravity.google";
+  const e = geminiError({ code: 41, stdout: "", stderr: JSON.stringify({ error: { message: msg, code: 41 } }) });
+  assert.equal(e.code, "AUTH_REQUIRED");
+  assert.match(e.hint, /GEMINI_API_KEY/);
+  assert.match(e.hint, /agy/);
+});

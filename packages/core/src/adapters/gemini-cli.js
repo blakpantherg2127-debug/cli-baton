@@ -30,6 +30,10 @@ export function geminiError(r) {
   const err = j?.error;
   if (!err && r.code === 0) return null;
   const code = GEMINI_EXIT[err?.code ?? r.code];
+  // Seen for real (2026-12-14): Google ended Gemini CLI sign-in for individual Google accounts.
+  if (/no longer supported for Gemini Code Assist|migrate to the Antigravity/i.test(err?.message ?? r.stderr ?? "")) {
+    return new GatewayError(`gemini: ${err?.message ?? "Google sign-in is no longer supported for this account"}`, { code: "AUTH_REQUIRED", hint: "Google no longer supports Gemini CLI sign-in for individual accounts. Use the Gemini CLI with your own GEMINI_API_KEY (or a Google Cloud project via GOOGLE_CLOUD_PROJECT), use the gemini-api adapter directly, or use agy (Antigravity)." });
+  }
   const message = err ? `gemini: ${err.message ?? JSON.stringify(err)}` : `gemini exited with code ${r.code}: ${lastLines(`${r.stderr}\n${r.stdout}`)}`;
   return new GatewayError(message, code ? { code } : {});
 }
