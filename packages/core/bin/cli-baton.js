@@ -7,7 +7,7 @@ import { readFileSync, writeFileSync } from "node:fs";
 const [cmd = "help", ...rest] = process.argv.slice(2);
 const flags = new Set(rest.filter((a) => a.startsWith("--")));
 const flag = (name, dflt) => { const i = rest.indexOf(name); return i >= 0 && rest[i + 1] && !rest[i + 1].startsWith("--") ? rest[i + 1] : dflt; };
-const positional = rest.filter((a, i) => !a.startsWith("--") && !(i > 0 && rest[i - 1].startsWith("--") && ["--port", "--config", "--tools", "--host", "--out", "--from", "--id", "--model", "--session", "--below", "--on", "--file", "--prompt", "--verify"].includes(rest[i - 1])));
+const positional = rest.filter((a, i) => !a.startsWith("--") && !(i > 0 && rest[i - 1].startsWith("--") && ["--port", "--config", "--tools", "--host", "--out", "--from", "--id", "--model", "--session", "--below", "--on", "--file", "--prompt", "--verify", "--matcher"].includes(rest[i - 1])));
 const gwOpts = () => ({ ...(flag("--config") ? { config: flag("--config") } : {}) });
 const when = (ms) => (ms ? new Date(ms).toLocaleString() : "");
 
@@ -18,6 +18,10 @@ const HELP = `cli-baton <command>
                          next agent in this terminal with the handoff loaded; run it again later to
                          carry on elsewhere (the history follows). --show: print the handoff only.
            --print [--allow-edits] [--verify "npm test"]   one headless agent turn instead
+  hooks install|uninstall|status [--user]
+                         opt-in Claude Code hook: when Claude hits its usage limit you get a desktop
+                         notification to run \`cli-baton continue\`, and cli-baton routes around Claude
+                         until the reset (default: this project's .claude/settings.local.json)
   run "<prompt>" [--model best] [--session id] [--agent [--allow-edits]] [--verify "npm test"] [--json]
                          one prompt with failover across your backends, streamed
 
@@ -49,6 +53,31 @@ Common: --config <file>   (default: ./clibaton.config.{json,yaml} or auto-detect
 
 async function main() {
   switch (cmd) {
+    case "hooks": {
+      const w = await import("../src/wall.js");
+      const file = w.settingsPath({ user: flags.has("--user") });
+      const sub = positional[0] ?? "status";
+      if (sub === "install") {
+        const r = w.installHook({ file, command: w.hookCommand(), matcher: flag("--matcher", "rate_limit") });
+        console.log(r.added ? `Installed the cli-baton StopFailure hook in ${file}.\nWhen Claude Code hits its usage limit, you'll get a notification to run \`npx cli-baton continue\`. Remove it with \`cli-baton hooks uninstall${flags.has("--user") ? " --user" : ""}\`.` : `Already installed in ${file}.`);
+      } else if (sub === "uninstall") {
+        const r = w.uninstallHook({ file });
+        console.log(r.removed ? `Removed the cli-baton hook from ${file}.` : `No cli-baton hook in ${file}.`);
+      } else console.log(`${w.hookStatus({ file }) ? "installed" : "not installed"}: ${file}`);
+      return 0;
+    }
+    case "wall": {
+      // Run by the Claude Code StopFailure hook with the event JSON on stdin.
+      const w = await import("../src/wall.js");
+      let input = {};
+      try { input = JSON.parse(readFileSync(0, "utf8") || "{}"); } catch { /* no or bad input: nothing to do */ }
+      const gw = await createGateway({ ...gwOpts(), cwd: input.cwd ?? process.cwd(), stateDir: input.cwd ? `${input.cwd}/.clibaton` : undefined });
+      try {
+        const r = await w.handleWall(gw, input);
+        if (r.output) process.stdout.write(r.output);
+      } finally { await gw.close(); }
+      return 0;
+    }
     case "continue": {
       const { continueSession } = await import("../src/continue.js");
       const gw = await createGateway(gwOpts());

@@ -194,3 +194,12 @@ and why. P-entries were provisional choices made while the design awaited approv
   the user approves things there as usual. A lineage file (`.clibaton/continue.json`) lets the next
   `continue` merge that interactive session's turns back into the same cli-baton session. `.clibaton/`
   writes its own `.gitignore`. `--print` keeps the headless turn.
+- **D-61 The wall notice is an opt-in Claude Code hook plus a desktop notification.** Claude Code's
+  `StopFailure` event (matcher `rate_limit`) is the official signal that a turn ended on the usage
+  limit. Its docs say its output can't reach Claude Code's UI (only `terminalSequence` is honored),
+  so `cli-baton wall` records the wall in cli-baton's shared state, shows an OS notification and
+  emits OSC 9. `hooks install` writes the project's `.claude/settings.local.json` by default (not
+  committed, and the command holds a local path), or `--user`. It is idempotent, and uninstall
+  keeps everything else. Verified for real: Claude Code runs project hooks in headless mode and
+  `cli-baton wall` records the event; the Windows toast displays. Not triggerable on demand: a
+  real usage-limit `StopFailure`, so that path is tested against the documented event shape.

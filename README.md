@@ -45,6 +45,11 @@ npx cli-baton run "summarize what changed in src/" --model fast
 npx cli-baton quota                        # usage, next reset and predicted wall per subscription
 ```
 
+Want a heads-up when Claude walls? `npx cli-baton hooks install` adds an opt-in Claude Code hook
+to this project. When Claude hits its usage limit, you get a desktop notification to run
+`npx cli-baton continue`, and cli-baton routes around Claude until the reset. `hooks uninstall`
+removes it.
+
 In the interactive agent, approvals work as they always do: the agent asks you. Headless
 (`--print`, `run --agent`) there's no one to ask, so the agent can only read unless you add
 `--allow-edits`. That turns on each vendor's official edit mode for this folder (Claude

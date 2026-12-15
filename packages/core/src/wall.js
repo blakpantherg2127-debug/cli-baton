@@ -1,0 +1,111 @@
+// Noticing the wall for you. `cli-baton hooks install` registers an opt-in Claude Code
+// `StopFailure` hook (matcher `rate_limit`) that runs `cli-baton wall`. When Claude Code's turn ends
+// on its usage limit, cli-baton records the wall (so it routes around Claude until the reset), shows
+// a desktop notification, and sends a terminal notification sequence, all pointing at
+// `npx cli-baton continue`. StopFailure output can't appear in Claude Code's own UI (its docs: only
+// `terminalSequence` is honored), hence the desktop notification.
+import { spawn } from "node:child_process";
+import { existsSync, readFileSync, writeFileSync, mkdirSync } from "node:fs";
+import { homedir } from "node:os";
+import { join, dirname } from "node:path";
+import { parseResetTime, classifyText } from "./errors.js";
+
+export const WALL_MESSAGE = "Claude Code hit its usage limit. Continue on another agent: npx cli-baton continue";
+const MARK = /cli-baton(?:\.js)?"?\s+wall\b/;
+
+/** Desktop notification on Windows (toast), macOS (osascript) or Linux (notify-send). Never throws. */
+export function desktopNotify({ title, message, platform = process.platform, spawnFn = spawn }) {
+  let cmd, args, env = process.env;
+  if (platform === "win32") {
+    // Text travels in env vars, never interpolated into the script.
+    cmd = "powershell.exe";
+    args = ["-NoProfile", "-NonInteractive", "-Command", [
+      "[Windows.UI.Notifications.ToastNotificationManager, Windows.UI.Notifications, ContentType = WindowsRuntime] > $null",
+      "$t = [Windows.UI.Notifications.ToastNotificationManager]::GetTemplateContent([Windows.UI.Notifications.ToastTemplateType]::ToastText02)",
+      "$x = $t.GetElementsByTagName('text')",
+      "$x.Item(0).AppendChild($t.CreateTextNode($env:BATON_TOAST_TITLE)) > $null",
+      "$x.Item(1).AppendChild($t.CreateTextNode($env:BATON_TOAST_BODY)) > $null",
+      "[Windows.UI.Notifications.ToastNotificationManager]::CreateToastNotifier('{1AC14E77-02E7-4E5D-B744-2EB1AE5198B7}\\WindowsPowerShell\\v1.0\\powershell.exe').Show([Windows.UI.Notifications.ToastNotification]::new($t))"
+    ].join("; ")];
+    env = { ...process.env, BATON_TOAST_TITLE: title.slice(0, 120), BATON_TOAST_BODY: message.slice(0, 400) };
+  } else if (platform === "darwin") {
+    cmd = "osascript";
+    args = ["-e", "on run argv", "-e", "display notification (item 2 of argv) with title (item 1 of argv)", "-e", "end run", title, message];
+  } else {
+    cmd = "notify-send";
+    args = [title, message];
+  }
+  return new Promise((done) => {
+    try {
+      const p = spawnFn(cmd, args, { windowsHide: true, stdio: "ignore", env });
+      p.on("error", () => done(false));
+      p.on("close", (code) => done(code === 0));
+    } catch { done(false); }
+  });
+}
+
+/**
+ * Handles one StopFailure event (the JSON Claude Code passes on stdin). Returns
+ * { handled, until, output } where output is the hook's stdout (a terminalSequence), or null.
+ */
+export async function handleWall(gw, input, { notify = desktopNotify, now = Date.now() } = {}) {
+  const text = [input?.last_assistant_message, input?.error_details].filter(Boolean).join(" ");
+  if (gw.stateDir) {
+    mkdirSync(gw.stateDir, { recursive: true });
+    writeFileSync(join(gw.stateDir, "last-wall.json"), JSON.stringify({ at: new Date(now).toISOString(), error: input?.error ?? null, text }, null, 2));
+  }
+  const isWall = input?.error === "rate_limit" || classifyText(text).cls === "quota";
+  if (!isWall) return { handled: false, until: null, output: null };
+  const reset = parseResetTime(text, new Date(now));
+  const until = reset ?? now + (gw.settings?.cooldowns?.quota_fallback_ms ?? 1800000);
+  const claudeTargets = Object.entries(gw.config.targets).filter(([, t]) => t.adapter === "claude");
+  for (const [id, t] of claudeTargets) gw.state.setCooldown([id], { until, cls: "quota", code: "QUOTA_LIMIT", reason: text || "Claude Code usage limit (StopFailure rate_limit)", provider: t.provider ?? "anthropic" });
+  const when = new Date(until).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+  const message = `${WALL_MESSAGE}${reset ? ` (Claude resets at ${when})` : ""}`;
+  await notify({ title: "cli-baton", message });
+  // OSC 9 is a terminal notification (iTerm2, Windows Terminal, WezTerm, Kitty); BEL as a fallback.
+  return { handled: true, until, output: JSON.stringify({ terminalSequence: `\u001b]9;${message}\u0007` }) };
+}
+
+/** Where the hook goes: project-local (default, not committed) or user-wide. */
+export function settingsPath({ user = false, cwd = process.cwd(), env = process.env } = {}) {
+  return user ? join(env.CLAUDE_CONFIG_DIR || join(env.HOME || env.USERPROFILE || homedir(), ".claude"), "settings.json") : join(cwd, ".claude", "settings.local.json");
+}
+
+/** The command the hook runs: npx when cli-baton came from npx, else this exact install. */
+export function hookCommand({ entry = process.argv[1], node = process.execPath } = {}) {
+  if (!entry || /[\\/]_npx[\\/]/.test(entry)) return "npx -y cli-baton wall --from claude";
+  const fwd = (p) => p.replace(/\\/g, "/");
+  return `"${fwd(node)}" "${fwd(entry)}" wall --from claude`;
+}
+
+const readJson = (file) => (existsSync(file) ? JSON.parse(readFileSync(file, "utf8") || "{}") : {});
+
+/** Adds the StopFailure hook (idempotent). Returns { file, added }. */
+export function installHook({ file, command, matcher = "rate_limit" }) {
+  const s = readJson(file);
+  s.hooks ??= {};
+  s.hooks.StopFailure ??= [];
+  const exists = s.hooks.StopFailure.some((g) => (g.hooks ?? []).some((h) => MARK.test(h.command ?? "")));
+  if (!exists) s.hooks.StopFailure.push({ matcher, hooks: [{ type: "command", command, timeout: 30 }] });
+  mkdirSync(dirname(file), { recursive: true });
+  writeFileSync(file, `${JSON.stringify(s, null, 2)}\n`);
+  return { file, added: !exists };
+}
+
+/** Removes cli-baton's StopFailure hook, leaving everything else as it was. Returns { file, removed }. */
+export function uninstallHook({ file }) {
+  if (!existsSync(file)) return { file, removed: 0 };
+  const s = readJson(file);
+  const groups = s.hooks?.StopFailure ?? [];
+  let removed = 0;
+  const kept = groups.map((g) => ({ ...g, hooks: (g.hooks ?? []).filter((h) => { const ours = MARK.test(h.command ?? ""); if (ours) removed++; return !ours; }) })).filter((g) => g.hooks.length);
+  if (s.hooks) { if (kept.length) s.hooks.StopFailure = kept; else delete s.hooks.StopFailure; if (!Object.keys(s.hooks).length) delete s.hooks; }
+  writeFileSync(file, `${JSON.stringify(s, null, 2)}\n`);
+  return { file, removed };
+}
+
+export function hookStatus({ file }) {
+  const s = existsSync(file) ? readJson(file) : {};
+  return (s.hooks?.StopFailure ?? []).some((g) => (g.hooks ?? []).some((h) => MARK.test(h.command ?? "")));
+}

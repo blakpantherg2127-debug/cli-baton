@@ -1,0 +1,80 @@
+// Wall notice: the Claude Code StopFailure hook, recording the wall, and the desktop notification.
+// A real usage limit can't be triggered on demand; the event shape follows Claude Code's hooks docs.
+// Verified for real: Claude Code runs project hooks in headless mode and `cli-baton wall` records
+// the event; the Windows toast is shown.
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { mkdtempSync, writeFileSync, readFileSync, existsSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { EventEmitter } from "node:events";
+import { handleWall, installHook, uninstallHook, hookStatus, hookCommand, settingsPath, desktopNotify } from "../src/wall.js";
+import { createGateway, defineAdapter } from "../src/index.js";
+
+const agent = (id) => defineAdapter({ id, kind: "cli", capabilities: () => ({ contextWindow: 1000, maxOutput: 100, agentMode: true, tokenFamily: "generic", cost: { billing: "subscription" } }), async invoke() { return { text: "x", usage: { input: 1, output: 1 } }; } });
+
+test("a rate_limit StopFailure records the wall until the parsed reset, notifies, and emits a terminal notification", async () => {
+  const cwd = mkdtempSync(join(tmpdir(), "wall-"));
+  const gw = await createGateway({ stateDir: join(cwd, ".clibaton"), sharedStateDir: false, detect: false, env: {}, adapters: [agent("claude"), agent("codex")], config: { targets: { "claude-opus": { adapter: "claude", provider: "anthropic" }, codex: { adapter: "codex", provider: "openai" } }, aliases: { best: ["claude-opus", "codex"] } } });
+  const notes = [];
+  try {
+    const now = Date.parse("2026-12-15T10:00:00");
+    const r = await handleWall(gw, { hook_event_name: "StopFailure", error: "rate_limit", error_details: "429 Too Many Requests", last_assistant_message: "Claude usage limit reached. Your limit will reset at 3pm." }, { notify: async (n) => notes.push(n), now });
+    assert.equal(r.handled, true);
+    assert.equal(new Date(r.until).getHours(), 15);
+    assert.match(notes[0].message, /npx cli-baton continue/);
+    assert.match(JSON.parse(r.output).terminalSequence, /^\u001b\]9;.*cli-baton continue/);
+    const st = gw.status().targets;
+    assert.equal(st.find((t) => t.target === "claude-opus").state, "cooling", "cli-baton routes around Claude until the reset");
+    assert.equal(st.find((t) => t.target === "codex").state, "ready");
+    assert.ok(existsSync(join(cwd, ".clibaton", "last-wall.json")));
+    // Other API errors are recorded for diagnosis but are not a wall.
+    const other = await handleWall(gw, { error: "server_error", last_assistant_message: "API Error: overloaded" }, { notify: async (n) => notes.push(n), now });
+    assert.equal(other.handled, false);
+    assert.equal(notes.length, 1);
+  } finally { await gw.close(); }
+});
+
+test("hooks install is idempotent and uninstall removes only cli-baton's entry", () => {
+  const dir = mkdtempSync(join(tmpdir(), "hooks-"));
+  const file = join(dir, ".claude", "settings.local.json");
+  writeFileSync(join(dir, "x"), "");
+  const cmd = hookCommand({ entry: "C:\\tools\\cli-baton\\bin\\cli-baton.js", node: "C:\\Program Files\\nodejs\\node.exe" });
+  assert.equal(cmd, '"C:/Program Files/nodejs/node.exe" "C:/tools/cli-baton/bin/cli-baton.js" wall --from claude');
+  assert.equal(hookCommand({ entry: "/home/u/.npm/_npx/abc/node_modules/cli-baton/bin/cli-baton.js" }), "npx -y cli-baton wall --from claude");
+  assert.equal(installHook({ file, command: cmd }).added, true);
+  assert.equal(installHook({ file, command: cmd }).added, false);
+  const s = JSON.parse(readFileSync(file, "utf8"));
+  assert.equal(s.hooks.StopFailure.length, 1);
+  assert.equal(s.hooks.StopFailure[0].matcher, "rate_limit");
+  // Someone else's hooks and settings survive uninstall.
+  s.permissions = { allow: ["Bash(npm test)"] };
+  s.hooks.StopFailure[0].hooks.push({ type: "command", command: "my-own-script.sh" });
+  s.hooks.Stop = [{ hooks: [{ type: "command", command: "echo done" }] }];
+  writeFileSync(file, JSON.stringify(s));
+  assert.equal(hookStatus({ file }), true);
+  assert.equal(uninstallHook({ file }).removed, 1);
+  const after = JSON.parse(readFileSync(file, "utf8"));
+  assert.deepEqual(after.permissions, { allow: ["Bash(npm test)"] });
+  assert.deepEqual(after.hooks.StopFailure[0].hooks, [{ type: "command", command: "my-own-script.sh" }]);
+  assert.ok(after.hooks.Stop);
+  assert.equal(hookStatus({ file }), false);
+  assert.equal(uninstallHook({ file: join(dir, "missing.json") }).removed, 0);
+  assert.match(settingsPath({ cwd: dir }), /\.claude[\\/]settings\.local\.json$/);
+  assert.match(settingsPath({ user: true, env: { HOME: dir } }), /\.claude[\\/]settings\.json$/);
+});
+
+test("desktop notification uses each platform's own tool and never throws", async () => {
+  const seen = [];
+  const spawnFn = (cmd, args, o) => { seen.push({ cmd, args, env: o.env }); const p = new EventEmitter(); setTimeout(() => p.emit("close", 0), 1); return p; };
+  for (const platform of ["win32", "darwin", "linux"]) assert.equal(await desktopNotify({ title: "t", message: "m$(rm -rf /)", platform, spawnFn }), true);
+  assert.equal(seen[0].cmd, "powershell.exe");
+  assert.equal(seen[0].env.BATON_TOAST_BODY, "m$(rm -rf /)", "text goes through env vars, not the script");
+  assert.ok(!seen[0].args.join(" ").includes("rm -rf"));
+  assert.equal(seen[1].cmd, "osascript");
+  assert.equal(seen[1].args.at(-1), "m$(rm -rf /)", "macOS: text passed as an argument, not interpolated");
+  assert.equal(seen[2].cmd, "notify-send");
+  const failing = () => { const p = new EventEmitter(); setTimeout(() => p.emit("error", new Error("ENOENT")), 1); return p; };
+  assert.equal(await desktopNotify({ title: "t", message: "m", platform: "linux", spawnFn: failing }), false);
+  assert.equal(await desktopNotify({ title: "t", message: "m", platform: "linux", spawnFn: () => { throw new Error("boom"); } }), false);
+});
