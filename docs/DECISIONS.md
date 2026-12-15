@@ -179,3 +179,18 @@ and why. P-entries were provisional choices made while the design awaited approv
   backend errors. A walled backend must wait for its reset rather than be retried, so both are
   now QUOTA_LIMIT. Gemini 0.73's headless driver also passes `-p ""` (the prompt goes on stdin),
   and passes `--skip-trust` only in cli-baton's own empty work folder, never in a project.
+- **D-59 `--allow-edits` is an opt-in mapped to official edit modes, never a bypass.** Found in a
+  usability review: with default settings, the headless agent that `continue --print` runs could
+  only read, because Claude `-p` and Codex `exec` can't ask anyone for approval. The maintainer
+  approved an explicit flag (2026-12-15). It maps to Claude `--permission-mode acceptEdits`, Codex
+  `sandbox_mode="workspace-write"` and Gemini `--approval-mode auto_edit`, in agent mode only. ACP
+  agents get "allow once" for edit-kind permission requests only. Commands, network and "skip all
+  permissions" modes are never enabled by cli-baton.
+- **D-60 `continue` opens the next agent interactively by default.** People work inside the
+  agents' own UIs, not in a one-shot command. In a terminal, `continue` writes
+  `.clibaton/handoff.md` (summary plus workspace state) and `.clibaton/transcript.md` (the full
+  earlier conversation, so long, messy sessions lose nothing the summary missed). It then opens
+  Codex, Claude Code or Gemini CLI with "read the handoff and continue" as the first message, and
+  the user approves things there as usual. A lineage file (`.clibaton/continue.json`) lets the next
+  `continue` merge that interactive session's turns back into the same cli-baton session. `.clibaton/`
+  writes its own `.gitignore`. `--print` keeps the headless turn.
