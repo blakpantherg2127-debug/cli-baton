@@ -136,6 +136,11 @@ export function buildSkeleton(session, { recentTurns = 6, workspace } = {}) {
   const userTurns = session.turns.filter((t) => t.role === "user");
   sections.goal = goalNote?.text ?? session.meta?.goal ?? clip(splitSentences(userTurns[0]?.text ?? "").slice(0, 2).join(" "), MAX_USER_ITEM) ?? null;
   sections.next = next?.text ?? null;
+  // The user's most recent real instruction. The goal comes from the first message ("do steps 1 and
+  // 2, then stop"), so without this the next agent can stop early (seen for real). Bare step orders
+  // ("Continue.") say nothing new and are skipped.
+  const lastAsk = [...userTurns].reverse().find((t) => !RE.step.test(String(t.text ?? "").trim()) && t !== userTurns[0]);
+  sections.latest = lastAsk ? clip(String(lastAsk.text).trim(), MAX_USER_ITEM) : null;
   const older = session.turns.slice(0, Math.max(0, session.turns.length - recentTurns));
   // Condensed older turns: only sentences that carry specifics survive.
   sections.earlier = older.map((t) => {
@@ -196,6 +201,7 @@ export function renderHandoff(sections, { from, turns, earlier = true } = {}) {
   const lines = [`## Session handoff`];
   lines.push(`You are continuing an existing session${from ? ` that was running on ${from}` : ""}${turns ? ` (${turns} turns so far)` : ""}. Treat this as your own working memory. When items conflict, the later one wins.`);
   if (sections.goal) lines.push(`Goal: ${sections.goal}`);
+  if (sections.latest) lines.push(`Latest request from the user: ${sections.latest}`);
   const titles = { decisions: "Decisions", facts: "Facts and constraints", done: "Done", open: "Open items", files: "Key files" };
   for (const sec of SECTION_ORDER) {
     const list = sections[sec] ?? [];
@@ -223,9 +229,10 @@ export function handoffVariants(sections, { from } = {}) {
   }
   // Facts and decisions interleave in time; re-sort is not possible without turn indexes, so the
   // facts block keeps its order and decisions (which include later changes) come after it.
-  const render = (items, withExtras) => {
+  const render = (items, withExtras, withLatest = true) => {
     const lines = [`## Session handoff (compact)`, `Continuing a session${from ? ` from ${from}` : ""}. Later items override earlier ones.`];
     if (sections.goal) lines.push(`Goal: ${clip(sections.goal).slice(0, 200)}`);
+    if (withLatest && sections.latest) lines.push(`Latest request: ${(splitSentences(sections.latest)[0] ?? sections.latest).slice(0, 160)}`);
     if (items.length) lines.push(`Known:\n${items.map((s) => `- ${s}`).join("\n")}`);
     if (sections.files?.length) lines.push(`Files: ${sections.files.join(", ")}`);
     if (sections.next) lines.push(`Next: ${sections.next}`);
@@ -233,7 +240,9 @@ export function handoffVariants(sections, { from } = {}) {
     return lines.join("\n");
   };
   const out = [render(known, true), render(known, false)];
-  for (const keep of [0.85, 0.7, 0.55, 0.4]) out.push(render(known.slice(Math.floor(known.length * (1 - keep))), false));
+  // The tightest variants give the latest request's line back to facts (the request is usually
+  // still among the recent turns); losing several facts for one line is the worse trade.
+  for (const keep of [0.85, 0.7, 0.55, 0.4]) out.push(render(known.slice(Math.floor(known.length * (1 - keep))), false, false));
   return out;
 }
 

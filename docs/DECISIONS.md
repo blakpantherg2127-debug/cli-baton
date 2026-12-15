@@ -203,3 +203,10 @@ and why. P-entries were provisional choices made while the design awaited approv
   keeps everything else. Verified for real: Claude Code runs project hooks in headless mode and
   `cli-baton wall` records the event; the Windows toast displays. Not triggerable on demand: a
   real usage-limit `StopFailure`, so that path is tested against the documented event shape.
+- **D-62 Handoffs carry the user's latest request.** The goal comes from the first message, so a
+  session that began with "do steps 1 and 2, then stop" told the next agent to stop. Codex did
+  stop in a real run. The handoff now has "Latest request from the user", the most recent user
+  message that isn't a bare step order like "Continue.". In compact variants it's the first
+  sentence (at most 160 characters), and the tightest variants leave it out to keep facts. Offline
+  fact retention is 97.5–98.3% (it was 97.9–98.3%): a small cost at the tightest budget for not
+  losing the user's current instruction.
