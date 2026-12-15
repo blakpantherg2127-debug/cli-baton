@@ -45,8 +45,9 @@ npx cli-baton quota                        # usage, next reset and predicted wal
 The agent runs with its own permission settings. To let it edit files unattended, allow that in
 its config, or in a `clibaton.config.json` target's `extraArgs` (see [Troubleshooting](docs/TROUBLESHOOTING.md)).
 
-**2. Inside Claude Code, Codex or Gemini CLI**, as an MCP server: your agent can hand work to
-another model, continue a session elsewhere, or check quota before a long job.
+**2. Inside Claude Code, Codex or Gemini CLI**, as an MCP server. Tell Codex "continue where
+Claude left off" and it picks up the Claude Code session for this folder (`baton_pickup`). Your
+agent can also hand work to another model, or check quota before a long job.
 [Setup for each CLI](docs/MCP.md):
 
 ```bash
