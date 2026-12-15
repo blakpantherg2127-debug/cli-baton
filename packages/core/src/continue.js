@@ -1,13 +1,17 @@
 // `cli-baton continue`: pick up the latest Claude Code or Codex session for this folder on another
-// agent, in the same repo, with cli-baton's handoff. `cli-baton run`: one prompt with failover.
-// Both stream the answer as it arrives.
+// agent, in the same repo. In a terminal it opens that agent's own interactive UI with the handoff
+// loaded; with --print it runs one headless agent turn and streams it. `cli-baton run`: one prompt
+// with failover.
 import { readFileSync, statSync } from "node:fs";
 import { latestSession, claudeProjectsDir, codexSessionsDir, claudeSlug } from "./locate.js";
 import { GatewayError } from "./errors.js";
+import { fromClaudeCode, fromCodexRollout } from "./spec.js";
+import { readLineage, writeLineage, writeHandoffFiles, firstMessage, interactiveCommand, runInteractive, INTERACTIVE } from "./interactive.js";
 
-const TOOL_NAMES = { claude: "Claude Code", codex: "Codex" };
+const TOOL_NAMES = { claude: "Claude Code", codex: "Codex", gemini: "Gemini CLI" };
 // Agents that work best for continuing a coding task, in order. Anything else agent-capable follows.
 const PREFERENCE = ["codex", "claude", "gemini-cli", "agy", "acp"];
+const HANDOFF_MESSAGE = /^Read \.clibaton\/handoff\.md first/;
 
 /** Ready agent-capable targets other than the tool the session came from, best first. */
 export function continuationTargets(gw, fromTool) {
@@ -16,6 +20,15 @@ export function continuationTargets(gw, fromTool) {
     .filter((t) => t.state === "ready" && t.capabilities?.agentMode && gw.config.targets[t.target]?.adapter !== fromTool)
     .sort((a, b) => rank(gw.config.targets[a.target].adapter) - rank(gw.config.targets[b.target].adapter))
     .map((t) => t.target);
+}
+
+/** `--on codex` may name a target id or an agent (adapter); returns matching target ids. */
+function resolveOn(gw, on) {
+  const name = on.replace(/^@/, "");
+  if (gw.config.targets[name]) return [name];
+  const byAdapter = Object.entries(gw.config.targets).filter(([, t]) => t.adapter === name || (name === "gemini" && t.adapter === "gemini-cli")).map(([id]) => id);
+  if (byAdapter.length) return byAdapter;
+  throw new GatewayError(`unknown agent or target "${on}"`, { code: "UNKNOWN_MODEL", hint: `Known targets: ${Object.keys(gw.config.targets).join(", ")}` });
 }
 
 async function streamTurn(gw, model, prompt, opts, out) {
@@ -29,13 +42,14 @@ async function streamTurn(gw, model, prompt, opts, out) {
   return result;
 }
 
+function convert(tool, text) { return tool === "claude" ? fromClaudeCode(text) : fromCodexRollout(text); }
+
 /**
- * @param {import("./gateway.js").Gateway} gw
- * @param {{cwd: string, from?: "claude"|"codex", file?: string, on?: string, prompt?: string, show?: boolean, fresh?: boolean, verify?: string, env?: object, out?: {write(s:string):void}, info?: (s:string)=>void}} o
- */
-/**
- * Imports the latest Claude Code / Codex session for a folder (or reuses the cli-baton session that
- * already holds it). Returns { id, source, owner, session, message }.
+ * Imports the latest Claude Code / Codex session for a folder, or finds the cli-baton session it
+ * belongs to. Returns { id, source, owner, session, message, switchFrom }.
+ * - A log written by an agent cli-baton ran headless (`--print`) belongs to that session (native id).
+ * - A log from an interactive session that `continue` opened is merged back into its session
+ *   (lineage), so the history spans every tool the task went through.
  */
 export function pickUp(gw, o) {
   const env = o.env ?? process.env;
@@ -52,8 +66,19 @@ export function pickUp(gw, o) {
       });
     }
   }
-  // A log written by an agent cli-baton itself ran (the last `continue`) belongs to that cli-baton
-  // session: keep going there instead of importing a handoff of a handoff.
+  const lin = o.fresh ? null : readLineage(gw);
+  if (lin && lin.tool === source.tool && source.mtime >= lin.launchedAt && gw.sessionStore.exists(lin.sessionId)) {
+    const since = Math.max(lin.launchedAt - 5000, lin.mergedUpTo?.[source.id] ?? 0);
+    const turns = convert(source.tool, readFileSync(source.file, "utf8"))
+      .filter((r) => r.type === "turn" && r.ts && Date.parse(r.ts) > since && !(r.role === "user" && HANDOFF_MESSAGE.test(r.text ?? "")));
+    if (turns.length) {
+      gw.sessionStore.append(lin.sessionId, ...turns, { type: "native", actor: { tool: source.tool }, id: String(source.id) });
+      lin.mergedUpTo = { ...lin.mergedUpTo, [source.id]: Math.max(...turns.map((t) => Date.parse(t.ts))) };
+      writeLineage(gw, lin);
+    }
+    return { id: lin.sessionId, source, owner: lin.sessionId, session: gw.sessionStore.load(lin.sessionId), switchFrom: source.tool, merged: turns.length,
+      message: `Merged ${turns.length} new turn(s) from your ${TOOL_NAMES[source.tool]} session into cli-baton session ${lin.sessionId}.` };
+  }
   const owner = o.fresh ? null : ownerSession(gw, source.id);
   const id = owner ?? `${source.tool}-${String(source.id).replace(/[^A-Za-z0-9_-]/g, "").slice(0, 8)}`;
   if (o.fresh && gw.sessionStore.exists(id)) gw.sessions.delete(id);
@@ -64,53 +89,73 @@ export function pickUp(gw, o) {
     const r = gw.sessions.import(readFileSync(source.file, "utf8"), { from: source.tool, id });
     message = `Imported your ${TOOL_NAMES[source.tool]} session from ${new Date(source.mtime).toLocaleString()} (${r.records} records) as ${id}.`;
   }
-  return { id, source, owner, session: gw.sessionStore.load(id), message };
+  // Imported from a tool: continue on a different agent. Our own headless session: stay with the
+  // agent that was doing the work while it is ready.
+  return { id, source, owner, session: gw.sessionStore.load(id), message, switchFrom: owner ? null : source.tool };
 }
 
+const NONE_READY = (from) => new GatewayError(`no other agent is ready to continue a ${TOOL_NAMES[from] ?? from} session`, {
+  code: "ALL_TARGETS_UNAVAILABLE",
+  hint: "Install and sign in to another agent CLI (codex, claude, gemini), then run `npx cli-baton detect`. `npx cli-baton status` shows which ones are cooling down."
+});
+
+/**
+ * @param {import("./gateway.js").Gateway} gw
+ * @param {{cwd: string, from?: "claude"|"codex", file?: string, on?: string, prompt?: string, show?: boolean, fresh?: boolean,
+ *   verify?: string, allowEdits?: boolean, interactive?: boolean, env?: object, out?: {write(s:string):void}, info?: (s:string)=>void, spawnFn?: Function}} o
+ */
 export async function continueSession(gw, o) {
   const out = o.out ?? process.stdout, info = o.info ?? ((s) => process.stderr.write(`${s}\n`));
-  const { id, source, owner, session, message } = pickUp(gw, o);
+  const { id, source, owner, session, message, switchFrom } = pickUp(gw, o);
   info(message);
   if (o.show) {
     const h = await gw.sessions.handoff(id);
     out.write(`${h.text}\n`);
     return { id, shown: true, turns: session.turns.length };
   }
-  // Imported from a tool: continue on a different agent. Our own session: stay with the agent that
-  // was doing the work while it is ready (native resume, no handoff), else switch.
-  const last = owner ? session.lastTarget : null;
-  const ready = continuationTargets(gw, owner ? null : source.tool);
+  const last = owner && !switchFrom ? session.lastTarget : null;
+  const ready = o.on ? resolveOn(gw, o.on) : continuationTargets(gw, switchFrom);
   const ordered = last && ready.includes(last) ? [last, ...ready.filter((t) => t !== last)] : ready;
-  const candidates = o.on ? [o.on] : ordered.map((t) => `@${t}`);
-  if (!candidates.length) {
-    throw new GatewayError(`no other agent is ready to continue a ${TOOL_NAMES[source.tool]} session`, {
-      code: "ALL_TARGETS_UNAVAILABLE",
-      hint: "Install and sign in to another agent CLI (codex, claude, gemini), then run `npx cli-baton detect`. `npx cli-baton status` shows which ones are cooling down."
-    });
+  if (!ordered.length) throw NONE_READY(source.tool);
+
+  if (o.interactive) {
+    const pick = ordered.map((t) => interactiveCommand(gw, t, firstMessage(o.prompt))).find(Boolean);
+    if (!pick) {
+      throw new GatewayError(`none of the ready agents (${ordered.join(", ")}) has an interactive UI cli-baton can open`, { code: "ALL_TARGETS_UNAVAILABLE", hint: `Use --print to continue headless, or install one of: ${Object.values(INTERACTIVE).map((x) => x.name).join(", ")}.` });
+    }
+    const files = await writeHandoffFiles(gw, id, { fromName: TOOL_NAMES[source.tool] });
+    writeLineage(gw, { sessionId: id, tool: pick.tool, target: pick.target, launchedAt: Date.now(), mergedUpTo: {} });
+    info(`Opening ${pick.name} with the handoff (${files.turns} earlier turns: .clibaton/handoff.md, full conversation in .clibaton/transcript.md).\nWork there as usual. When you leave it, or it hits a limit, run \`npx cli-baton continue\` again to carry on elsewhere.\n`);
+    const r = await runInteractive(pick, { cwd: o.cwd, env: gw.env, spawnFn: o.spawnFn });
+    if (r.error) throw new GatewayError(`could not open ${pick.name}: ${r.error.message}`, { code: "CLI_NOT_FOUND" });
+    info(`\n${pick.name} closed. Session ${id} continues: run \`npx cli-baton continue\` to pick it up on another agent.`);
+    return { id, target: pick.target, interactive: true, exitCode: r.code };
   }
+
   const prompt = o.prompt ?? "Continue the task where we left off. Check the current state of the repo first.";
   let lastError;
-  for (const model of candidates) {
+  for (const target of ordered) {
+    const model = `@${target}`;
     try {
-      info(`Continuing on ${model.replace(/^@/, "")} in ${o.cwd} …\n`);
-      const r = await streamTurn(gw, model, prompt, { sessionId: id, mode: "agent", cwd: o.cwd, ...(o.verify ? { verify: o.verify } : {}) }, out);
-      info(`\n↪ ${r?.handoff ? `handoff from ${r.handoff.from} (${r.handoff.tokens} tokens)` : "continued"} on ${r?.target ?? model} · session ${id}. Run again to keep going, or \`npx cli-baton run "<next step>" --session ${id} --agent\`.`);
+      info(`Continuing on ${target} in ${o.cwd} …\n`);
+      const r = await streamTurn(gw, model, prompt, { sessionId: id, mode: "agent", cwd: o.cwd, ...(o.verify ? { verify: o.verify } : {}), ...(o.allowEdits ? { allowEdits: true } : {}) }, out);
+      info(`\n↪ ${r?.handoff ? `handoff from ${r.handoff.from} (${r.handoff.tokens} tokens)` : "continued"} on ${r?.target ?? target} · session ${id}.${o.allowEdits ? "" : " (Without --allow-edits the agent may only be able to read; add it to let it edit files here.)"} Run again to keep going.`);
       return { id, target: r?.target, handoff: r?.handoff ?? null };
     } catch (e) {
       lastError = e;
-      if (o.on) throw e;
+      if (o.on && ordered.length === 1) throw e;
       // Show the backend's own reason (e.g. AUTH_REQUIRED: Not logged in), not the wrapper code.
       const a = e.attempts?.[0];
-      info(`  ${model.replace(/^@/, "")} could not continue: ${a?.code ?? e.code ?? "error"}${a?.reason ? `: ${a.reason}` : ""}${(a?.hint ?? e.hint) ? `\n    hint: ${a?.hint ?? e.hint}` : ""}`);
+      info(`  ${target} could not continue: ${a?.code ?? e.code ?? "error"}${a?.reason ? `: ${a.reason}` : ""}${(a?.hint ?? e.hint) ? `\n    hint: ${a?.hint ?? e.hint}` : ""}`);
     }
   }
   throw lastError;
 }
 
 /** `cli-baton run`: one prompt (optionally in a session and in agent mode), streamed. */
-export async function runPrompt(gw, { prompt, model = "best", sessionId, agent = false, cwd, verify, json = false, out = process.stdout, info = (s) => process.stderr.write(`${s}\n`) }) {
-  if (!prompt) throw new GatewayError('usage: cli-baton run "<prompt>" [--model best] [--session id] [--agent] [--verify "npm test"]', { code: "INVALID_REQUEST" });
-  const opts = { ...(sessionId ? { sessionId } : {}), ...(agent ? { mode: "agent", cwd } : {}), ...(verify ? { verify } : {}) };
+export async function runPrompt(gw, { prompt, model = "best", sessionId, agent = false, allowEdits = false, cwd, verify, json = false, out = process.stdout, info = (s) => process.stderr.write(`${s}\n`) }) {
+  if (!prompt) throw new GatewayError('usage: cli-baton run "<prompt>" [--model best] [--session id] [--agent [--allow-edits]] [--verify "npm test"]', { code: "INVALID_REQUEST" });
+  const opts = { ...(sessionId ? { sessionId } : {}), ...(agent ? { mode: "agent", cwd, ...(allowEdits ? { allowEdits: true } : {}) } : {}), ...(verify ? { verify } : {}) };
   if (json) {
     const r = await gw.run(model, prompt, opts);
     out.write(`${JSON.stringify({ text: r.text, target: r.target, usage: r.usage, handoff: r.handoff ?? null, sessionId: sessionId ?? null })}\n`);

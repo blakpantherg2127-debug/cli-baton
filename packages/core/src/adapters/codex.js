@@ -122,6 +122,7 @@ export default defineAdapter({
       args.push("--ignore-user-config", "-c", 'sandbox_mode="read-only"', "-c", 'approval_policy="never"', "-c", 'web_search="disabled"', "--disable", "shell_tool");
     }
     if (req.target.effort) args.push("-c", `model_reasoning_effort="${req.target.effort}"`);
+    if (req.allowEdits) args.push("-c", 'sandbox_mode="workspace-write"');
     if (req.schema) {
       const schemaPath = join(dir, "schema.json");
       // Codex enforces OpenAI strict mode: send a strict-compatible version of the schema.
@@ -162,7 +163,7 @@ async function invokeAppServer(req, ctx, bin) {
     bin, env: ctx.env, cwd: agent ? req.cwd : ctx.workDir, model: req.target.model ?? null, prompt: req.prompt,
     threadId: req.native?.resumeId ?? null,
     outputSchema: req.schema ? toStrictSchema(req.schema) : null,
-    sandbox: agent ? null : "read-only", approvalPolicy: agent ? null : "never",
+    sandbox: agent ? (req.allowEdits ? "workspace-write" : null) : "read-only", approvalPolicy: agent ? null : "never",
     signal: ctx.signal, timeoutMs: ctx.timeoutMs, now: ctx.now
   });
   let text = String(r.text ?? "").trim();

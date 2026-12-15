@@ -22,7 +22,7 @@ function textOf(content) {
  * Runs one ACP turn. Returns { text, sessionId, plan, toolCalls, stopReason, agentInfo }.
  * onDelta receives text chunks as they arrive.
  */
-export async function runAcpTurn({ bin, args = [], env, cwd, prompt, resumeId, signal, timeoutMs = 300000, onDelta }) {
+export async function runAcpTurn({ bin, args = [], env, cwd, prompt, resumeId, signal, timeoutMs = 300000, onDelta, allowEdits = false }) {
   let text = "", plan = null, lastUpdate = 0;
   const toolCalls = [];
   const rpc = new RpcClient({
@@ -37,7 +37,7 @@ export async function runAcpTurn({ bin, args = [], env, cwd, prompt, resumeId, s
       else if (kind === "tool_call") toolCalls.push({ id: u.toolCallId, title: u.title, kind: u.kind, status: u.status });
     },
     // Permission requests: refuse. Other client methods (fs, terminal) were not advertised.
-    onRequest: (method) => (method === "session/request_permission" ? { outcome: { outcome: "cancelled" } } : Promise.reject(new Error(`cli-baton does not provide ${method}`)))
+    onRequest: (method, params) => (method === "session/request_permission" ? permissionAnswer(params, allowEdits) : Promise.reject(new Error(`cli-baton does not provide ${method}`)))
   });
   const onAbort = () => { if (sessionId) rpc.notify("session/cancel", { sessionId }); };
   let sessionId = null;
@@ -67,6 +67,19 @@ export async function runAcpTurn({ bin, args = [], env, cwd, prompt, resumeId, s
     signal?.removeEventListener("abort", onAbort);
     await rpc.close();
   }
+}
+
+/**
+ * Permission requests are refused, except file edits when the caller opted in with allowEdits:
+ * then the agent's own "allow once" option is chosen for edit-kind tool calls only. Commands,
+ * fetches and everything else stay refused.
+ */
+export function permissionAnswer(params, allowEdits) {
+  if (allowEdits && params?.toolCall?.kind === "edit") {
+    const once = (params.options ?? []).find((o) => o.kind === "allow_once");
+    if (once) return { outcome: { outcome: "selected", optionId: once.optionId } };
+  }
+  return { outcome: { outcome: "cancelled" } };
 }
 
 async function settle(last, { quietMs, maxMs, signal }) {
@@ -114,14 +127,14 @@ export default defineAdapter({
   async invoke(req, ctx) {
     if (!req.target.bin) throw new GatewayError(`acp target ${req.target.id} has no bin`, { code: "CONFIG_INVALID" });
     const prompt = acpPrompt(req);
-    const r = await runAcpTurn({ bin: req.target.bin, args: req.target.args ?? [], env: ctx.env, cwd: req.mode === "agent" ? req.cwd : ctx.workDir, prompt, resumeId: req.native?.resumeId, signal: ctx.signal, timeoutMs: ctx.timeoutMs });
+    const r = await runAcpTurn({ bin: req.target.bin, args: req.target.args ?? [], env: ctx.env, cwd: req.mode === "agent" ? req.cwd : ctx.workDir, prompt, resumeId: req.native?.resumeId, signal: ctx.signal, timeoutMs: ctx.timeoutMs, allowEdits: req.allowEdits === true });
     return toResult(r, req, prompt);
   },
   async *stream(req, ctx) {
     const prompt = acpPrompt(req);
     const queue = [];
     let wake = null, done = false, result, failure;
-    runAcpTurn({ bin: req.target.bin, args: req.target.args ?? [], env: ctx.env, cwd: req.mode === "agent" ? req.cwd : ctx.workDir, prompt, resumeId: req.native?.resumeId, signal: ctx.signal, timeoutMs: ctx.timeoutMs, onDelta: (d) => { queue.push(d); wake?.(); } })
+    runAcpTurn({ bin: req.target.bin, args: req.target.args ?? [], env: ctx.env, cwd: req.mode === "agent" ? req.cwd : ctx.workDir, prompt, resumeId: req.native?.resumeId, signal: ctx.signal, timeoutMs: ctx.timeoutMs, allowEdits: req.allowEdits === true, onDelta: (d) => { queue.push(d); wake?.(); } })
       .then((r) => { result = toResult(r, req, prompt); done = true; wake?.(); }, (e) => { failure = e; done = true; wake?.(); });
     for (;;) {
       while (queue.length) yield { type: "text", delta: queue.shift() };

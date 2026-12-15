@@ -13,10 +13,12 @@ const when = (ms) => (ms ? new Date(ms).toLocaleString() : "");
 
 const HELP = `cli-baton <command>
 
-  continue [--on codex] [--from claude|codex] [--show] [--fresh] [--verify "npm test"]
-                         pick up your latest Claude Code or Codex session for this folder on another
-                         agent, in this repo, with a handoff (--show prints the handoff, no model call)
-  run "<prompt>" [--model best] [--session id] [--agent] [--verify "npm test"] [--json]
+  continue [--on codex|claude|gemini] [--from claude|codex] [--prompt "next step"]
+                         pick up your latest Claude Code or Codex session for this folder: opens the
+                         next agent in this terminal with the handoff loaded; run it again later to
+                         carry on elsewhere (the history follows). --show: print the handoff only.
+           --print [--allow-edits] [--verify "npm test"]   one headless agent turn instead
+  run "<prompt>" [--model best] [--session id] [--agent [--allow-edits]] [--verify "npm test"] [--json]
                          one prompt with failover across your backends, streamed
 
   detect                 list the CLIs and API keys found on this machine, and the aliases built from them
@@ -51,7 +53,9 @@ async function main() {
       const { continueSession } = await import("../src/continue.js");
       const gw = await createGateway(gwOpts());
       try {
-        await continueSession(gw, { cwd: process.cwd(), from: flag("--from"), file: flag("--file"), on: flag("--on"), prompt: flag("--prompt"), show: flags.has("--show"), fresh: flags.has("--fresh"), verify: flag("--verify") });
+        // Interactive by default in a terminal; --print (or no terminal, e.g. in scripts) runs headless.
+        const interactive = !flags.has("--print") && Boolean(process.stdin.isTTY && process.stdout.isTTY);
+        await continueSession(gw, { cwd: process.cwd(), from: flag("--from"), file: flag("--file"), on: flag("--on"), prompt: flag("--prompt"), show: flags.has("--show"), fresh: flags.has("--fresh"), verify: flag("--verify"), allowEdits: flags.has("--allow-edits"), interactive });
       } finally { await gw.close(); }
       return 0;
     }
@@ -59,7 +63,7 @@ async function main() {
       const { runPrompt } = await import("../src/continue.js");
       const gw = await createGateway(gwOpts());
       try {
-        await runPrompt(gw, { prompt: positional.join(" "), model: flag("--model", "best"), sessionId: flag("--session"), agent: flags.has("--agent"), cwd: process.cwd(), verify: flag("--verify"), json: flags.has("--json") });
+        await runPrompt(gw, { prompt: positional.join(" "), model: flag("--model", "best"), sessionId: flag("--session"), agent: flags.has("--agent"), allowEdits: flags.has("--allow-edits"), cwd: process.cwd(), verify: flag("--verify"), json: flags.has("--json") });
       } finally { await gw.close(); }
       return 0;
     }
