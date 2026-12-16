@@ -101,14 +101,19 @@ async function invokeJson(req, ctx, bin, prompt, secs) {
 export default defineAdapter({
   id: "agy",
   kind: "cli",
-  capabilities() {
+  capabilities(target = {}) {
     return {
       contextWindow: 1000000,
       maxOutput: 32000,
       structuredOutput: "native",
       nativeResume: true,
       streaming: false,
-      agentMode: false,
+      // Agent mode (work in your folder) only over ACP, where each tool call asks permission and
+      // cli-baton approves file edits only, and only with allowEdits.
+      agentMode: target.driver === "acp",
+      // agy applies the user's own agy permission settings (seen for real: "default" mode edited
+      // without asking), so agent mode is used only with allowEdits, in agy's "accept-edits" mode.
+      readOnlyAgent: false,
       maxPromptChars: AGY_MAX_PROMPT_CHARS,
       tokenFamily: "gemini",
       cost: { billing: "subscription" },
@@ -151,12 +156,12 @@ export default defineAdapter({
     }
     if (cap.selected === "acp") {
       // agy's own ACP server: native sessions (session/load), plan updates, token streaming.
-      const r = await runAcpTurn({ bin, args: ["acp"], env: ctx.env, cwd: req.mode === "agent" ? req.cwd : ctx.workDir, prompt: req.schema ? `${req.prompt}\n${schemaInstructions(req.schema)}` : req.prompt, resumeId: req.native?.resumeId, signal: ctx.signal, timeoutMs: ctx.timeoutMs });
+      const r = await runAcpTurn({ bin, args: ["acp"], env: ctx.env, cwd: req.mode === "agent" ? req.cwd : ctx.workDir, prompt: req.schema ? `${req.prompt}\n${schemaInstructions(req.schema)}` : req.prompt, resumeId: req.native?.resumeId, signal: ctx.signal, timeoutMs: ctx.timeoutMs, allowEdits: req.allowEdits === true, ...(req.mode === "agent" && req.allowEdits === true ? { modeId: "accept-edits" } : {}) });
       const text = r.text.trim();
       if (!text) throw new GatewayError(`agy acp returned no message (stopReason=${r.stopReason ?? "unknown"})`, { code: "EMPTY_OUTPUT" });
       const disguised = agentErrorFromText(text);
       if (disguised) throw disguised;
-      return { text, usage: { input: estimateTokens(req.prompt, "gemini"), output: estimateTokens(text, "gemini") }, model: req.target.model, nativeId: r.sessionId, todos: r.plan, driver: "acp" };
+      return { text, usage: r.usage ?? { input: estimateTokens(req.prompt, "gemini"), output: estimateTokens(text, "gemini") }, model: req.target.model, nativeId: r.sessionId, todos: r.plan, driver: "acp" };
     }
     await ensureReady(bin, ctx);
     const secs = Math.max(1, Math.ceil(ctx.timeoutMs / 1000));

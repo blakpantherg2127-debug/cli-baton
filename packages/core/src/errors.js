@@ -31,6 +31,7 @@ export const ERROR_CODES = {
   BACKEND_ERROR: { cls: "other", hint: "The backend reported an error the gateway does not recognize. The message has the backend's own text." },
   INVALID_REQUEST: { cls: "invalid-request", hint: "Fix the call arguments; the message names the field." },
   INVALID_SCHEMA: { cls: "invalid-request", hint: "The JSON Schema could not be compiled (Draft-07). The message names the problem." },
+  UNSUPPORTED_MODE: { cls: "invalid-request", hint: "No target here can run this call as asked (agent mode). Add one that can (claude, codex, gemini-cli, or agy with driver \"acp\"), or pass allowEdits where a target needs it; each target's reason says which." },
   UNKNOWN_MODEL: { cls: "invalid-request", hint: "Use an alias from `gw.status().aliases` or `@<target-id>`." },
   CONFIG_INVALID: { cls: "config", hint: "Fix the gateway config; the message names the field and file." },
   NO_TARGETS: { cls: "config", hint: "No backend was found. Install a CLI (claude, codex, agy, gemini), set an API key, or pass `config.targets`." },

@@ -146,6 +146,7 @@ Every failure is a `GatewayError` with `cls`, `code`, `message`, `hint` and, whe
 | `BACKEND_ERROR` | other | The backend reported an error the gateway does not recognize. The message has the backend's own text. |
 | `INVALID_REQUEST` | invalid-request | Fix the call arguments; the message names the field. |
 | `INVALID_SCHEMA` | invalid-request | The JSON Schema could not be compiled (Draft-07). The message names the problem. |
+| `UNSUPPORTED_MODE` | invalid-request | No target here can run this call as asked (agent mode). Add one that can (claude, codex, gemini-cli, or agy with driver "acp"), or pass allowEdits where a target needs it; each target's reason says which. |
 | `UNKNOWN_MODEL` | invalid-request | Use an alias from `gw.status().aliases` or `@<target-id>`. |
 | `CONFIG_INVALID` | config | Fix the gateway config; the message names the field and file. |
 | `NO_TARGETS` | config | No backend was found. Install a CLI (claude, codex, agy, gemini), set an API key, or pass `config.targets`. |

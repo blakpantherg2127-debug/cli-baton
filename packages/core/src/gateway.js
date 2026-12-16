@@ -351,6 +351,10 @@ export class Gateway {
         attempts.push({ target: id, outcome: "skipped", state: "unsupported", cls: "other", reason: "agent mode not supported by this adapter" });
         continue;
       }
+      if (opts.mode === "agent" && caps.readOnlyAgent === false && opts.allowEdits !== true) {
+        attempts.push({ target: id, outcome: "skipped", state: "unsupported", cls: "other", reason: `${target.adapter} applies its own permission settings in agent mode and may edit files, so it is only used with allowEdits`, hint: "Pass allowEdits (CLI: --allow-edits) to let it work in this folder." });
+        continue;
+      }
 
       // Context for this target: native resume (same backend continues its own session) or full compile.
       const native = this.nativePlan(session, id, caps);
@@ -504,6 +508,7 @@ export class Gateway {
     // Sign-in problems, whether hit now or remembered from an earlier call, don't fix themselves by waiting.
     if ((tried.length && tried.every((a) => a.cls === "auth")) || (attempts.length && attempts.every((a) => a.cls === "auth"))) code = "ALL_TARGETS_UNAVAILABLE";
     else if (tried.some((a) => ["bad-output", "other"].includes(a.cls))) code = "ALL_TARGETS_FAILED";
+    else if (attempts.length && attempts.every((a) => a.state === "unsupported")) code = "UNSUPPORTED_MODE";
     else if (attempts.length && attempts.every((a) => a.code === "CONTEXT_OVERFLOW")) code = "CONTEXT_OVERFLOW";
     else if (attempts.length && attempts.every((a) => a.cls === "budget")) code = "BUDGET_EXCEEDED";
     const summary = attempts.map((a) => `${a.target}: ${a.outcome === "skipped" ? `skipped (${a.state ?? a.cls})` : `${a.code ?? a.cls}`}`).join("; ");

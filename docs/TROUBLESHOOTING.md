@@ -59,6 +59,16 @@ sign-in it saved before. Switch it once: run `gemini`, type `/auth` and choose "
 Key". The other way is to set `security.auth.selectedType` to `"gemini-api-key"` in
 `~/.gemini/settings.json`. cli-baton names this case in its hint.
 
+For a Google subscription, use **Antigravity (`agy`)** instead. On a free API key, Gemini CLI gets
+about 20 requests a day per model, and one agent turn uses several, so it runs out within a few
+turns (cli-baton cools it until the reset).
+
+**agy in agent mode needs `allowEdits`** (`UNSUPPORTED_MODE`, "only used with allowEdits"). Over ACP
+(`driver: "acp"`), agy applies **your own agy permission settings**. In testing it edited files
+without asking, so cli-baton can't keep it read-only. It uses agy in your folder only when you
+allow edits, and then switches the session to agy's `accept-edits` mode. Commands still need agy's
+approval, and cli-baton refuses them. Plain prompts are unaffected: they run in an empty folder.
+
 **Windows: an agent CLI isn't found even though it works in your terminal.** Set the
 `*_BIN` variable to the full path (for example `CLAUDE_BIN`), or make sure the folder is on
 the PATH that your Node process inherits.
@@ -89,6 +99,7 @@ code is missing.
 | `BACKEND_ERROR` | other | The backend reported an error the gateway does not recognize. The message has the backend's own text. |
 | `INVALID_REQUEST` | invalid-request | Fix the call arguments; the message names the field. |
 | `INVALID_SCHEMA` | invalid-request | The JSON Schema could not be compiled (Draft-07). The message names the problem. |
+| `UNSUPPORTED_MODE` | invalid-request | No target here can run this call as asked (agent mode). Add one that can (claude, codex, gemini-cli, or agy with driver "acp"), or pass allowEdits where a target needs it; each target's reason says which. |
 | `UNKNOWN_MODEL` | invalid-request | Use an alias from `gw.status().aliases` or `@<target-id>`. |
 | `CONFIG_INVALID` | config | Fix the gateway config; the message names the field and file. |
 | `NO_TARGETS` | config | No backend was found. Install a CLI (claude, codex, agy, gemini), set an API key, or pass `config.targets`. |

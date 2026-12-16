@@ -2,8 +2,9 @@
 // (agy `acp`, Gemini CLI `--experimental-acp`, Claude Code / Codex through Zed's ACP adapters, …).
 // Flow per turn: initialize → session/load (native resume, when supported) or session/new →
 // session/prompt, collecting `session/update` notifications (message chunks, plan, tool calls).
-// Permission requests are refused (outcome "cancelled"): cli-baton adds no permissions, and it
-// never switches the agent into a more permissive mode.
+// Permission requests are refused (outcome "cancelled") unless the caller passed allowEdits, and
+// then only for file edits. A session mode is set only when an adapter asks for one (agy in agent
+// mode with allowEdits: "accept-edits").
 import { defineAdapter } from "../adapter.js";
 import { GatewayError, classifyText } from "../errors.js";
 import { RpcClient } from "../rpc.js";
@@ -22,8 +23,8 @@ function textOf(content) {
  * Runs one ACP turn. Returns { text, sessionId, plan, toolCalls, stopReason, agentInfo }.
  * onDelta receives text chunks as they arrive.
  */
-export async function runAcpTurn({ bin, args = [], env, cwd, prompt, resumeId, signal, timeoutMs = 300000, onDelta, allowEdits = false }) {
-  let text = "", plan = null, lastUpdate = 0;
+export async function runAcpTurn({ bin, args = [], env, cwd, prompt, resumeId, signal, timeoutMs = 300000, onDelta, allowEdits = false, modeId }) {
+  let text = "", plan = null, lastUpdate = 0, modes = null;
   const toolCalls = [];
   const rpc = new RpcClient({
     bin, args, env, cwd, jsonrpc: true, label: "acp agent",
@@ -45,7 +46,8 @@ export async function runAcpTurn({ bin, args = [], env, cwd, prompt, resumeId, s
     const init = await rpc.request("initialize", { protocolVersion: ACP_PROTOCOL_VERSION, clientCapabilities: { fs: { readTextFile: false, writeTextFile: false }, terminal: false } }, { timeoutMs: 30000, signal });
     const caps = init?.agentCapabilities ?? {};
     if (resumeId && (caps.loadSession || caps.load_session)) {
-      await rpc.request("session/load", { sessionId: resumeId, cwd, mcpServers: [] }, { timeoutMs: 60000, signal });
+      const l = await rpc.request("session/load", { sessionId: resumeId, cwd, mcpServers: [] }, { timeoutMs: 60000, signal });
+      modes = l?.modes ?? null;
       sessionId = resumeId;
       // load replays the old conversation as updates, and some agents (Gemini CLI 0.73, seen for
       // real) send that replay after answering. Wait until the replay goes quiet, then start clean:
@@ -55,14 +57,22 @@ export async function runAcpTurn({ bin, args = [], env, cwd, prompt, resumeId, s
     } else {
       const s = await rpc.request("session/new", { cwd, mcpServers: [] }, { timeoutMs: 60000, signal });
       sessionId = s?.sessionId;
+      modes = s?.modes ?? null;
       if (!sessionId) throw new GatewayError("ACP agent did not return a sessionId from session/new", { code: "FORMAT_CHANGED" });
+    }
+    // A caller-chosen session mode (agy: "accept-edits"), set only when the agent offers it.
+    if (modeId) {
+      if (!(modes?.availableModes ?? []).some((m) => m.id === modeId)) throw new GatewayError(`the ACP agent has no "${modeId}" mode`, { code: "FORMAT_CHANGED" });
+      if (modes.currentModeId !== modeId) await rpc.request("session/set_mode", { sessionId, modeId }, { timeoutMs: 30000, signal });
     }
     signal?.addEventListener("abort", onAbort, { once: true });
     const res = await rpc.request("session/prompt", { sessionId, prompt: [{ type: "text", text: prompt }] }, { timeoutMs, signal });
     const stopReason = res?.stopReason ?? res?.stop_reason ?? null;
     if (stopReason === "refusal") throw new GatewayError("the ACP agent refused the prompt", { code: "BACKEND_ERROR" });
     if (stopReason === "cancelled" && signal?.aborted) throw new GatewayError("cancelled by the caller", { code: "CANCELLED" });
-    return { text, sessionId, plan, toolCalls, stopReason, agentInfo: init?.agentInfo ?? null };
+    const u = res?.usage;
+    const usage = u && Number.isFinite(u.inputTokens) ? { input: u.inputTokens + (u.cachedReadTokens ?? 0), output: u.outputTokens ?? 0 } : null;
+    return { text, sessionId, plan, toolCalls, stopReason, usage, agentInfo: init?.agentInfo ?? null };
   } finally {
     signal?.removeEventListener("abort", onAbort);
     await rpc.close();
@@ -106,7 +116,7 @@ function toResult(r, req, prompt) {
   if (!text) throw new GatewayError(`ACP agent returned no message (stopReason=${r.stopReason ?? "unknown"})`, { code: "EMPTY_OUTPUT" });
   const disguised = agentErrorFromText(text);
   if (disguised) throw disguised;
-  return { text, usage: { input: estimateTokens(prompt), output: estimateTokens(text) }, nativeId: r.sessionId, model: req.target.model ?? r.agentInfo?.name ?? null, todos: r.plan, driver: "acp" };
+  return { text, usage: r.usage ?? { input: estimateTokens(prompt), output: estimateTokens(text) }, nativeId: r.sessionId, model: req.target.model ?? r.agentInfo?.name ?? null, todos: r.plan, driver: "acp" };
 }
 
 /** Builds the prompt for an ACP turn: the schema contract goes in the text (ACP has no schema field). */

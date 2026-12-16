@@ -11,6 +11,8 @@ let nextId = 1000;
 const pending = new Map();
 const ask = (method, params) => new Promise((resolve) => { const id = nextId++; pending.set(id, resolve); send({ id, method, params }); });
 let cancelled = null;
+let currentMode = "default";
+const MODES = [{ id: "default", name: "Default" }, { id: "accept-edits", name: "Accept edits" }];
 
 async function handle(msg) {
   if (msg.method === undefined && pending.has(msg.id)) { pending.get(msg.id)(msg.result ?? msg.error); pending.delete(msg.id); return; }
@@ -19,7 +21,7 @@ async function handle(msg) {
     if (mode === "crash") process.exit(3);
     return send({ id, result: { protocolVersion: 1, agentCapabilities: { loadSession: mode === "load" || mode === "load-late" }, agentInfo: { name: "fake-acp", version: "0.0.1" } } });
   }
-  if (method === "session/new") return send({ id, result: mode === "nosession" ? {} : { sessionId: "sess-new-1" } });
+  if (method === "session/new") return send({ id, result: mode === "nosession" ? {} : { sessionId: "sess-new-1", modes: { currentModeId: currentMode, availableModes: MODES } } });
   if (method === "session/load") {
     // Agents replay the old conversation as updates. Most do it before answering; Gemini CLI 0.73
     // answers first and replays afterwards (mode "load-late"), seen for real.
@@ -28,6 +30,7 @@ async function handle(msg) {
     replay();
     return send({ id, result: null });
   }
+  if (method === "session/set_mode") { currentMode = params.modeId; return send({ id, result: {} }); }
   if (method === "session/cancel") { cancelled?.(); return; }
   if (method === "session/prompt") {
     const sid = params.sessionId;
@@ -45,10 +48,10 @@ async function handle(msg) {
     update(sid, { sessionUpdate: "plan", entries: [{ content: "read the code", status: "completed" }, { content: "write the answer", status: "in_progress" }] });
     update(sid, { sessionUpdate: "tool_call", toolCallId: "t1", title: "Read file", kind: "read", status: "pending" });
     const perm = await ask("session/request_permission", { sessionId: sid, toolCall: { toolCallId: "t1" }, options: [{ optionId: "allow", kind: "allow_once", name: "Allow" }] });
-    update(sid, { sessionUpdate: "agent_message_chunk", content: { type: "text", text: `session ${sid}; ` } });
+    update(sid, { sessionUpdate: "agent_message_chunk", content: { type: "text", text: `session ${sid}; mode ${currentMode}; ` } });
     update(sid, { sessionUpdate: "agent_message_chunk", content: [{ type: "text", text: `permission ${perm?.outcome?.outcome}; ` }] });
     update(sid, { sessionUpdate: "agent_message_chunk", content: { type: "text", text: /JSON/.test(said) ? "{\"answer\":42}" : `heard ${said.length} chars` } });
-    return send({ id, result: { stopReason: "end_turn" } });
+    return send({ id, result: { stopReason: "end_turn", usage: { inputTokens: 120, outputTokens: 7, cachedReadTokens: 30 } } });
   }
   if (id !== undefined) send({ id, error: { code: -32601, message: `unknown method ${method}` } });
 }

@@ -210,3 +210,15 @@ and why. P-entries were provisional choices made while the design awaited approv
   sentence (at most 160 characters), and the tightest variants leave it out to keep facts. Offline
   fact retention is 97.5–98.3% (it was 97.9–98.3%): a small cost at the tightest budget for not
   losing the user's current instruction.
+- **D-63 Antigravity (`agy`) is the Google subscription route; it works in your folder only with
+  allowEdits.** Google ended Gemini CLI sign-in for individual accounts (June 2026) and moved
+  consumer developers to Antigravity. The maintainer reports that Antigravity's terms now allow
+  wrapping the unmodified binary as a subprocess (headless or ACP), which is all cli-baton does.
+  cli-baton has not reviewed those terms itself. Gemini CLI stays supported with your own API key,
+  but a free key's ~20 requests/day is only a few agent turns. Verified for real on agy 1.5.32: over ACP, agy's
+  `default` mode follows the user's own agy settings and edited a file with no permission
+  request. So cli-baton can't promise read-only there. `agentMode` for agy is on only with
+  `driver: "acp"`, and the gateway skips it in agent mode unless the call has `allowEdits`
+  (new capability `readOnlyAgent: false`, new code `UNSUPPORTED_MODE`). With allowEdits,
+  cli-baton sets agy's `accept-edits` session mode itself. ACP turns now keep the agent's
+  reported token usage (agy reports it per turn) instead of estimating it.
