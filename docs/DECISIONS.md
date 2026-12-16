@@ -222,3 +222,27 @@ and why. P-entries were provisional choices made while the design awaited approv
   (new capability `readOnlyAgent: false`, new code `UNSUPPORTED_MODE`). With allowEdits,
   cli-baton sets agy's `accept-edits` session mode itself. ACP turns now keep the agent's
   reported token usage (agy reports it per turn) instead of estimating it.
+- **D-64 `relay`: the task finishes even when you don't come back.** `continue` saves a task when
+  you run it. The higher promise is that no one has to: start a task (or pick up the session that
+  just walled) and cli-baton drives it to "tests pass" across every agent, waiting out resets
+  instead of evading them. The design choices:
+  - **Your tests define done.** `--verify` is required; nothing else counts.
+  - **Work goes on its own branch, with a checkpoint commit after every turn**, using your git
+    identity, or a clearly automated no-reply one when the repo has none. No work is lost to a
+    wall or a crash, and you review one branch.
+  - **`.clibaton/` is always excluded** from checkpoints.
+  - **Edits are allowed** (each vendor's official edit mode); permission-bypass modes are never
+    used.
+  - **Stopping:**
+    - when the tests pass;
+    - when nothing changes for 3 turns (same tree, same failing count);
+    - after 3 rounds in a row where agents fail without being at a limit;
+    - or at `--max-turns` / `--max-hours`.
+  - **State is saved after every step** (`.clibaton/relay.json`), so `--resume` survives Ctrl-C or
+    a reboot, and judges progress from the resume.
+  - **`--pickup` treats uncommitted work as the picked-up session's**, so it becomes the first
+    checkpoint. A fresh start refuses a dirty tree, so your own edits are never swept up.
+  - **Verified for real:** Claude Code (Haiku) did steps 1–2, then a simulated wall, then
+    `relay --pickup` ran Codex for steps 3–5, with 8/8 tests in 30 s. The wall itself can't be
+    triggered on demand, so all-walled waiting, resets and stalls are covered by scripted agents
+    in CI.

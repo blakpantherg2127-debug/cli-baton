@@ -6,6 +6,8 @@ before 1.0, minor versions may change the API.
 ## Unreleased
 
 ### cli-baton
+- **`cli-baton relay`: start a long task once and let it finish across your agents.** Each turn goes to the best ready agent in agent mode with edits allowed, on a branch of its own (`baton/relay-…`). After every turn it runs your `--verify` command and commits a checkpoint. When an agent hits its limit, the next one continues from the handoff. When every agent is at its limit, it waits for the earliest official reset and carries on. It stops when the tests pass, when it makes no progress, or at `--max-turns` / `--max-hours`. `--pickup` finishes your latest Claude Code or Codex session for this folder (its uncommitted work becomes the first checkpoint), and `--resume` carries on after Ctrl-C, a closed terminal or a reboot. Desktop notifications fire when it finishes or starts waiting for a reset.
+- The session format's `workspace.tests` gains an optional `exitCode`, the verify command's own exit code. This is additive; v1 files stay valid.
 - Structured drivers chosen by probing the installed version. Claude uses `stream-json` (token streaming, official quota windows), Codex keeps `exec --json` as the default with an opt-in app-server driver, and agy uses `--output-format json` with native resume. Text drivers remain as fallbacks.
 - `cli-baton doctor` shows what each installed version supports, and the new `cli-baton quota` shows usage, resets and blocking windows from official signals.
 - New error code `FORMAT_CHANGED`, with automatic fallback to the next driver.

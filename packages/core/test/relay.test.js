@@ -1,0 +1,146 @@
+// `cli-baton relay` with stand-in agents that edit a real git repo. Real agents are verified on the
+// maintainer's machine; walls and resets can't be triggered on demand, so they are scripted here.
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { mkdtempSync, writeFileSync, readFileSync, existsSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { execFileSync } from "node:child_process";
+import { createGateway } from "../src/index.js";
+import { GatewayError } from "../src/errors.js";
+import { relay, readRelay, turnPrompt } from "../src/relay.js";
+
+const git = (cwd, ...args) => execFileSync("git", args, { cwd, encoding: "utf8" }).trim();
+
+function repo() {
+  const dir = mkdtempSync(join(tmpdir(), "relay-repo-"));
+  git(dir, "init", "-q", "-b", "main");
+  git(dir, "config", "user.name", "Test");
+  git(dir, "config", "user.email", "test@example.invalid");
+  writeFileSync(join(dir, "steps.txt"), "");
+  // "Tests": pass once three steps are written.
+  writeFileSync(join(dir, "check.js"), "const n = require('fs').readFileSync('steps.txt','utf8').split('\\n').filter(Boolean).length;\nif (n >= 3) { console.log('# pass 1\\n# fail 0'); } else { console.log('not ok 1 - needs 3 steps, has ' + n + '\\n# pass 0\\n# fail 1'); process.exit(1); }\n");
+  git(dir, "add", "-A");
+  git(dir, "commit", "-q", "-m", "init");
+  return dir;
+}
+
+/** An agent that writes one step per turn; `wallAfter` turns, it reports a usage limit until `resetIn`. */
+function agent(id, { wallAfter = Infinity, resetIn = 3600000, clock, log }) {
+  let turns = 0;
+  return {
+    id, kind: "cli",
+    reset() { wallAfter = Infinity; },
+    capabilities: () => ({ agentMode: true, cost: { billing: "subscription" }, quotaScope: "target" }),
+    async invoke(req) {
+      log.push({ id, prompt: req.prompt, allowEdits: req.allowEdits });
+      if (turns >= wallAfter) throw new GatewayError(`${id}: usage limit reached`, { code: "QUOTA_LIMIT", untilMs: clock.t + resetIn });
+      turns++;
+      const f = join(req.cwd, "steps.txt");
+      writeFileSync(f, `${readFileSync(f, "utf8")}${id} step\n`);
+      return { text: `${id} wrote a step`, usage: { input: 10, output: 5 } };
+    }
+  };
+}
+
+async function setup(agents, clock) {
+  const dir = repo();
+  const gw = await createGateway({
+    adapters: agents, detect: false, now: () => clock.t,
+    stateDir: join(dir, ".clibaton"), sharedStateDir: false,
+    config: { targets: Object.fromEntries(agents.map((a) => [a.id, { adapter: a.id, provider: a.id }])) }
+  });
+  return { dir, gw };
+}
+
+const quiet = { out: { write() {} }, info: process.env.RELAY_DEBUG ? (s) => console.error(s) : () => {} };
+
+test("relay: a wall mid-task hands off to the next agent, tests decide when it's done, every turn is a checkpoint", async () => {
+  const clock = { t: Date.parse("2026-12-16T10:00:00Z") }, log = [], notes = [];
+  const { dir, gw } = await setup([agent("aa", { wallAfter: 1, clock, log }), agent("bb", { clock, log })], clock);
+  try {
+    const r = await relay(gw, { ...quiet, cwd: dir, goal: "Write three steps.", verify: "node check.js", on: ["aa", "bb"], now: () => clock.t, notify: (n) => notes.push(n), sleep: async () => assert.fail("no wait needed") });
+    assert.equal(r.status, "done");
+    assert.equal(r.turns, 3);
+    assert.equal(git(dir, "branch", "--show-current"), r.branch);
+    assert.match(r.branch, /^baton\/relay-/);
+    const st = readRelay(gw);
+    assert.deepEqual(st.turns.map((t) => t.target), ["aa", "bb", "bb"]);
+    assert.equal(st.turns[1].handoffFrom, "aa", "bb continued from aa's session");
+    assert.ok(log.every((l) => l.allowEdits === true));
+    assert.match(log[0].prompt, /Write three steps\.[\s\S]*node check\.js/);
+    assert.match(log.at(-1).prompt, /does not pass yet[\s\S]*needs 3 steps/, "later turns carry the failing tests");
+    assert.equal(git(dir, "rev-list", "--count", "main..HEAD"), "3", "one checkpoint commit per turn");
+    assert.equal(git(dir, "status", "--porcelain"), "", ".clibaton stays out of the checkpoints");
+    assert.equal(notes.at(-1).title, "cli-baton relay: done");
+  } finally { await gw.close(); }
+});
+
+test("relay: when every agent is at its limit it waits for the earliest reset, then finishes", async () => {
+  const clock = { t: Date.parse("2026-12-16T10:00:00Z") }, log = [], waits = [];
+  const aa = agent("aa", { wallAfter: 1, resetIn: 2 * 3600000, clock, log }), bb = agent("bb", { wallAfter: 1, resetIn: 3600000, clock, log });
+  const { dir, gw } = await setup([aa, bb], clock);
+  try {
+    // aa: 1 turn, then walls for 2 h; bb: 1 turn, then walls for 1 h. The relay waits for the
+    // earliest reset (bb, 1 h + margin); after it, bb's limit is over and it finishes the task.
+    const r = await relay(gw, { ...quiet, cwd: dir, goal: "Write three steps.", verify: "node check.js", on: ["aa", "bb"], now: () => clock.t,
+      sleep: async (ms) => { waits.push(ms); clock.t += ms; bb.reset(); } });
+    assert.equal(waits.length, 1);
+    assert.ok(waits[0] >= 3600000 && waits[0] <= 3600000 + 120000, `waited ${waits[0]} ms`);
+    assert.equal(r.status, "done");
+    assert.deepEqual(readRelay(gw).turns.map((t) => t.target), ["aa", "bb", "bb"]);
+  } finally { await gw.close(); }
+});
+
+test("relay: stops when nothing changes, refuses a dirty tree, needs --verify, and resumes after an interruption", async () => {
+  const clock = { t: Date.parse("2026-12-16T10:00:00Z") }, log = [];
+  const idle = { id: "idle", kind: "cli", capabilities: () => ({ agentMode: true }), invoke: async () => ({ text: "thinking", usage: { input: 1, output: 1 } }) };
+  const { dir, gw } = await setup([idle], clock);
+  try {
+    await assert.rejects(relay(gw, { ...quiet, cwd: dir, goal: "x" }), (e) => e.code === "INVALID_REQUEST" && /--verify/.test(e.message));
+    writeFileSync(join(dir, "mine.txt"), "uncommitted");
+    await assert.rejects(relay(gw, { ...quiet, cwd: dir, goal: "x", verify: "node check.js" }), (e) => /uncommitted/.test(e.message));
+    git(dir, "add", "-A"); git(dir, "commit", "-q", "-m", "mine");
+    const r = await relay(gw, { ...quiet, cwd: dir, goal: "x", verify: "node check.js", now: () => clock.t, stallTurns: 2 });
+    assert.equal(r.status, "stuck");
+    assert.equal(r.turns, 2);
+    // Resume: a finished-or-stopped relay continues from its saved state on the same branch.
+    git(dir, "switch", "-q", "main");
+    const again = await relay(gw, { ...quiet, cwd: dir, resume: true, now: () => clock.t, stallTurns: 2, maxTurns: 3 });
+    assert.equal(git(dir, "branch", "--show-current"), r.branch);
+    assert.equal(again.turns, 3);
+    assert.equal(again.status, "limit");
+  } finally { await gw.close(); }
+  assert.ok(existsSync(join(dir, ".clibaton", "relay.json")));
+});
+
+test("relay prompts: the goal first, then the failing tests", () => {
+  const st = { goal: "Do X.", verify: "npm test", turns: [] };
+  assert.match(turnPrompt(st, null), /^Do X\.[\s\S]*`npm test` must pass/);
+  assert.equal(turnPrompt({ ...st, turns: [{}] }, { summary: "2 failed", failures: [{ name: "a" }, { name: "b" }] }), "Continue the task. `npm test` does not pass yet (2 failed). Failing: a; b.");
+});
+
+test("relay --pickup: finishes an agent's session on another agent; its uncommitted work is the first checkpoint", async () => {
+  const clock = { t: Date.now() }, log = [];
+  const claudeLike = { id: "claude", kind: "cli", capabilities: () => ({ agentMode: true }), invoke: async () => assert.fail("the tool that stopped is not picked first") };
+  const other = agent("bb", { clock, log });
+  const dir = repo();
+  const gw = await createGateway({ adapters: [claudeLike, other], detect: false, now: () => clock.t, stateDir: join(dir, ".clibaton"), sharedStateDir: false,
+    config: { targets: { claude: { adapter: "claude", provider: "anthropic" }, bb: { adapter: "bb", provider: "b" } } } });
+  try {
+    // The agent did one step and stopped (its limit): uncommitted work plus its session log.
+    writeFileSync(join(dir, "steps.txt"), "claude step\n");
+    const logFile = join(mkdtempSync(join(tmpdir(), "relay-log-")), "11111111-aaaa-bbbb-cccc-000000000000.jsonl");
+    writeFileSync(logFile, [
+      { type: "user", sessionId: "11111111-aaaa", cwd: dir, timestamp: new Date(clock.t - 60000).toISOString(), message: { role: "user", content: "Write three steps into steps.txt, one per line. The rule: each line ends with the word step." } },
+      { type: "assistant", sessionId: "11111111-aaaa", cwd: dir, timestamp: new Date(clock.t - 30000).toISOString(), message: { role: "assistant", content: [{ type: "text", text: "Wrote the first step." }] } }
+    ].map((r) => JSON.stringify(r)).join("\n") + "\n");
+    const r = await relay(gw, { ...quiet, cwd: dir, pickup: true, from: "claude", file: logFile, verify: "node check.js", now: () => clock.t });
+    assert.equal(r.status, "done");
+    assert.equal(r.sessionId, "claude-11111111");
+    assert.match(git(dir, "log", "--format=%s", "-1", "HEAD~2"), /work in progress from the claude session/);
+    assert.match(log[0].prompt, /Continue the task where we left off/);
+    assert.match(log[0].prompt, /each line ends with the word step/, "the next agent gets the handoff from the picked-up session");
+    assert.deepEqual(readRelay(gw).turns.map((t) => t.target), ["bb", "bb"]);
+  } finally { await gw.close(); }
+});

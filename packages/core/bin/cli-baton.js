@@ -8,12 +8,20 @@ import { readFileSync, writeFileSync } from "node:fs";
 const [cmd = "help", ...rest] = process.argv.slice(2);
 const flags = new Set(rest.filter((a) => a.startsWith("--")));
 const flag = (name, dflt) => { const i = rest.indexOf(name); return i >= 0 && rest[i + 1] && !rest[i + 1].startsWith("--") ? rest[i + 1] : dflt; };
-const positional = rest.filter((a, i) => !a.startsWith("--") && !(i > 0 && rest[i - 1].startsWith("--") && ["--port", "--config", "--tools", "--host", "--out", "--from", "--id", "--model", "--session", "--below", "--on", "--file", "--prompt", "--verify", "--matcher"].includes(rest[i - 1])));
+const positional = rest.filter((a, i) => !a.startsWith("--") && !(i > 0 && rest[i - 1].startsWith("--") && ["--port", "--config", "--tools", "--host", "--out", "--from", "--id", "--model", "--session", "--below", "--on", "--file", "--prompt", "--verify", "--matcher", "--max-turns", "--max-hours"].includes(rest[i - 1])));
 const gwOpts = () => ({ ...(flag("--config") ? { config: flag("--config") } : {}) });
 const when = (ms) => (ms ? new Date(ms).toLocaleString() : "");
 
 const HELP = `cli-baton <command>
 
+  relay "<goal>" --verify "npm test" [--on codex,claude] [--max-turns 30] [--max-hours 24]
+  relay --pickup --verify "npm test" [--from claude|codex]
+                         finish your latest Claude Code / Codex session for this folder unattended
+                         start a long task once and let it finish across your agents: each turn goes
+                         to the best ready agent (edits allowed) on a new branch, with a checkpoint
+                         commit and your tests after every turn. At a usage limit the next agent
+                         continues from the handoff; when all are at their limits it waits for the
+                         earliest reset. Stops when the tests pass. --resume carries on after Ctrl-C.
   continue [--on codex|claude|gemini] [--from claude|codex] [--prompt "next step"]
                          pick up your latest Claude Code or Codex session for this folder: opens the
                          next agent in this terminal with the handoff loaded; run it again later to
@@ -88,6 +96,21 @@ async function main() {
         await continueSession(gw, { cwd: process.cwd(), from: flag("--from"), file: flag("--file"), on: flag("--on"), prompt: flag("--prompt"), show: flags.has("--show"), fresh: flags.has("--fresh"), verify: flag("--verify"), allowEdits: flags.has("--allow-edits"), interactive });
       } finally { await gw.close(); }
       return 0;
+    }
+    case "relay": {
+      const { relay } = await import("../src/relay.js");
+      const { desktopNotify } = await import("../src/wall.js");
+      const gw = await createGateway(gwOpts());
+      const ac = new AbortController();
+      const stop = () => { if (!ac.signal.aborted) { process.stderr.write("\nStopping after cleanup… (the relay can be resumed)\n"); ac.abort(); } };
+      process.once("SIGINT", stop);
+      try {
+        const num = (n) => (flag(n) != null ? Number(flag(n)) : undefined);
+        const r = await relay(gw, { cwd: process.cwd(), goal: positional.join(" ") || undefined, verify: flag("--verify"), resume: flags.has("--resume"), pickup: flags.has("--pickup"), from: flag("--from"), file: flag("--file"),
+          on: flag("--on")?.split(",").map((x) => x.trim()).filter(Boolean), maxTurns: num("--max-turns"), maxHours: num("--max-hours"),
+          notify: (n) => desktopNotify(n), signal: ac.signal });
+        return ["done", "paused"].includes(r.status) ? 0 : 1;
+      } finally { process.off("SIGINT", stop); await gw.close(); }
     }
     case "run": {
       const { runPrompt } = await import("../src/continue.js");
