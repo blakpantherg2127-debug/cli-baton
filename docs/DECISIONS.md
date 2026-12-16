@@ -323,3 +323,11 @@ and why. P-entries were provisional choices made while the design awaited approv
   Verified for real on Windows by running the generated launcher (not installing it): hidden
   start, log written, second watcher refused, stale lock taken over. macOS and Linux are covered
   by the generated files' tests.
+- **D-71 RelayBench tasks ship a reference solution.** The two longer tasks (`bench/relay-tasks/`:
+  an argument parser to an 8-part spec, and a job queue to a 7-part spec with one rule given only
+  in the goal) each carry `reference/`. A CI test copies it over the fixture and requires every
+  hidden test to pass, and requires the bare fixture to fail them. A low score then can't come
+  from an impossible or broken task. They are RelayBench-only (not in `bench/tasks/`), so
+  HandoffBench's task set and recorded results stay unchanged. Real runs: Claude alone 2/2 (the
+  parser took two turns), walled 0/2, relay 2/2, with both agents walled and a reset waited out
+  in each.

@@ -1,6 +1,6 @@
 # RelayBench results
 
-Generated from `2026-12-16-claude-single.json`, `2026-12-16-claude-codex.json`. Raw runs, with each run's final diff, are in `packages/core/bench/relay-results/`; `node bench/relay-bench.mjs --replay <file>` re-scores them with no model calls.
+Generated from `2026-12-16-claude-single.json`, `2026-12-16-claude-codex.json`, `2026-12-16-claude-codex-hard.json`. Raw runs, with each run's final diff, are in `packages/core/bench/relay-results/`; `node bench/relay-bench.mjs --replay <file>` re-scores them with no model calls.
 
 ## The question
 
@@ -17,9 +17,9 @@ Start a long coding task once and walk away. Agents hit their usage limits **in 
 
 | setup | runs | finished unattended | mean hidden-test score | walls hit | handoffs | waits for a reset |
 | --- | --- | --- | --- | --- | --- | --- |
-| claude single | 6 | **100%** (6/6) | 100% | 0 | 0 | 0 |
-| claude walled | 6 | **17%** (1/6) | 17% | 6 | 0 | 0 |
-| claude→codex relay | 6 | **100%** (6/6) | 100% | 11 | 0 | 5 |
+| claude single | 8 | **100%** (8/8) | 100% | 0 | 0 | 0 |
+| claude walled | 8 | **13%** (1/8) | 13% | 8 | 0 | 0 |
+| claude→codex relay | 8 | **100%** (8/8) | 100% | 15 | 0 | 7 |
 
 ### Per run
 
@@ -43,12 +43,18 @@ Start a long coding task once and walk away. Agents hit their usage limits **in 
 | refactor-inventory | claude→codex relay | done | 5/5 | claude | claude at 9s; codex at 20s | 5.01 h |
 | slugify-cli | claude walled | limit | 0/1 (failing: test\\zz-hidden-slug.test.js) |  | claude at 15s | – |
 | slugify-cli | claude→codex relay | done | 4/4 | codex | claude at 15s; codex not reached | – |
+| cli-args | claude single | done | 8/8 | claude, claude | – | – |
+| cli-args | claude walled | limit | 0/1 (failing: test\\zz-hidden-args.test.js) |  | claude at 64s | – |
+| cli-args | claude→codex relay | done | 8/8 | claude | claude at 64s; codex at 32s | 5.01 h |
+| job-queue | claude single | done | 9/9 | claude | – | – |
+| job-queue | claude walled | limit | 0/9 (failing: 1 ids and priority order (ties in order added), 2 tick respects concurrency and settles when its jobs finish) |  | claude at 10s | – |
+| job-queue | claude→codex relay | done | 9/9 | claude | claude at 10s; codex at 25s | 5.01 h |
 
 ## Limits (read before citing)
 
 - **Small n**, real subscription quota: a first signal, not a ranking.
 - **The walls are simulated**: a time budget stops the CLI mid-turn, and the 5 h limit is a cooldown. The process kill and the partial work are real. The vendor's own limit message isn't, so the gateway's limit parsing isn't exercised here. It's tested separately, and `watch` was checked on real logs.
 - **A first wall scheme was discarded:** walls at 15–45 s of working time landed after the code was already written in most runs (5 of 6 tasks finished even with nobody continuing), so they didn't test anything. Walls are now placed inside the time the agent needs for the task. Those first runs aren't counted; their single (no-wall) runs are kept as the timing reference.
-- **Easy tasks:** a single agent finishes each of these in one turn, so the walls all land in the first turn and the next agent starts from the goal. The conversation handoff after several turns is measured by HandoffBench, not here.
+- **Task size:** the six HandoffBench fixtures are small (one agent finishes each in one turn). The two longer tasks in `bench/relay-tasks/` (an argument parser and a job queue, 8 and 7 interacting parts, each with a reference solution that CI proves passes the hidden tests) are bigger but still finish within one or two turns. So the walls land in the first turn, and the next agent continues from the goal plus the half-done repo. The conversation handoff after several turns is measured by HandoffBench, not here.
 - **The reset wait is virtual:** the relay's clock jumps ahead instead of waiting hours, which is the only part that differs from a real overnight run.
 - **Model versions:** Claude ran as the CLI's `haiku` alias, and Codex as the account's default model at the time.

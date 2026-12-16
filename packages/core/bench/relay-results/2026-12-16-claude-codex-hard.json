@@ -1,0 +1,261 @@
+{
+ "bench": "RelayBench",
+ "version": 1,
+ "date": "2026-12-16T15:58:26.336Z",
+ "node": "22.22.0",
+ "platform": "win32",
+ "summary": {
+  "claude single": {
+   "condition": "single",
+   "runs": 2,
+   "completed": 2,
+   "meanScore": 1,
+   "wallsHit": 0,
+   "handoffs": 0,
+   "resets": 0
+  },
+  "claude walled": {
+   "condition": "walled",
+   "runs": 2,
+   "completed": 0,
+   "meanScore": 0,
+   "wallsHit": 2,
+   "handoffs": 0,
+   "resets": 0
+  },
+  "claude→codex relay": {
+   "condition": "relay",
+   "runs": 2,
+   "completed": 2,
+   "meanScore": 1,
+   "wallsHit": 4,
+   "handoffs": 0,
+   "resets": 2
+  }
+ },
+ "runs": [
+  {
+   "task": "cli-args",
+   "taskVersion": 1,
+   "pair": "claude",
+   "condition": "single",
+   "seed": 1,
+   "refSeconds": 40,
+   "status": "done",
+   "completed": true,
+   "score": 1,
+   "pass": 8,
+   "fail": 0,
+   "failed": [],
+   "turns": [
+    {
+     "target": "claude",
+     "handoffFrom": null,
+     "tests": "17/18"
+    },
+    {
+     "target": "claude",
+     "handoffFrom": null,
+     "tests": "18/18"
+    }
+   ],
+   "walls": {},
+   "events": [],
+   "virtualWaitH": 0,
+   "seconds": 135,
+   "diff": "diff --git a/src/args.js b/src/args.js\nindex 0e584b4..a2c6f27 100644\n--- a/src/args.js\n+++ b/src/args.js\n@@ -1,8 +1,199 @@\n // See TASK.md.\n-export function parseArgs(argv, spec) {\n-  throw new Error(\"not implemented\");\n+import { ArgError } from \"./errors.js\";\n+\n+const MAX_SUGGESTION_DISTANCE = 2;\n+\n+/** Build the lookup tables for one set of options (top-level, or merged with a command). */\n+function scope(options) {\n+  const shorts = new Map();\n+  for (const [name, opt] of Object.entries(options)) {\n+    if (opt.alias) shorts.set(opt.alias, name);\n+  }\n+  return { options, shorts };\n+}\n+\n+/** Levenshtein distance between two strings. */\n+function editDistance(a, b) {\n+  let prev = Array.from({ length: b.length + 1 }, (_, j) => j);\n+  for (let i = 1; i <= a.length; i++) {\n+    const cur = [i];\n+    for (let j = 1; j <= b.length; j++) {\n+      cur[j] = Math.min(\n+        prev[j] + 1,\n+        cur[j - 1] + 1,\n+        prev[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1),\n+      );\n+    }\n+    prev = cur;\n+  }\n+  return prev[b.length];\n+}\n+\n+/** The closest known name within MAX_SUGGESTION_DISTANCE, or null. */\n+function suggest(typed, names) {\n+  let best = null;\n+  let bestDistance = MAX_SUGGESTION_DISTANCE + 1;\n+  for (const name of names) {\n+    const d = editDistance(typed, name);\n+    if (d < bestDistance) {\n+      best = name;\n+      bestDistance = d;\n+    }\n+  }\n+  return best;\n+}\n+\n+function unknownError(typed, names, suggestable) {\n+  const near = suggestable ? suggest(typed.replace(/^--/, \"\"), names) : null;\n+  const message = `Unknown option ${typed}` + (near ? `. Did you mean --${near}?` : \"\");\n+  return new ArgError(message, { code: \"UNKNOWN\", option: typed });\n+}\n+\n+function convert(name, opt, raw) {\n+  if (opt.type === \"number\") {\n+    const n = raw.trim() === \"\" ? NaN : Number(raw);\n+    if (Number.isNaN(n)) {\n+      throw new ArgError(`--${name} expects a number, got \"${raw}\"`, { code: \"TYPE\", option: name });\n+    }\n+    return n;\n+  }\n+  return raw;\n+}\n+\n+function boolValue(name, raw) {\n+  if (raw === \"true\") return true;\n+  if (raw === \"false\") return false;\n+  throw new ArgError(`--${name} expects true or false, got \"${raw}\"`, { code: \"TYPE\", option: name });\n+}\n+\n+function missingValue(name) {\n+  return new ArgError(`--${name} requires a value`, { code: \"VALUE\", option: name });\n+}\n+\n+/**\n+ * Parse argv against spec. Returns `{ options, _, command }`.\n+ * Error codes: TYPE, MISSING, UNKNOWN, VALUE (a value-taking option has no value, or a\n+ * value-taking short option is not the last letter of its group).\n+ */\n+export function parseArgs(argv, spec = {}) {\n+  const topOptions = spec.options ?? {};\n+  const commands = spec.commands ?? null;\n+  let active = scope(topOptions);\n+  let command = null;\n+  const options = {};\n+  const _ = [];\n+  let endOfOptions = false;\n+  let k = 0; // index into argv; option parsers may consume the following token\n+\n+  function addPositional(tok) {\n+    if (commands && command === null && Object.hasOwn(commands, tok)) {\n+      command = tok;\n+      active = scope({ ...topOptions, ...(commands[tok]?.options ?? {}) });\n+    } else {\n+      _.push(tok);\n+    }\n+  }\n+\n+  function parseLong(tok) {\n+    const body = tok.slice(2);\n+    const eq = body.indexOf(\"=\");\n+    const name = eq === -1 ? body : body.slice(0, eq);\n+    const inline = eq === -1 ? undefined : body.slice(eq + 1);\n+\n+    if (Object.hasOwn(active.options, name)) {\n+      const opt = active.options[name];\n+      if (opt.type === \"boolean\") {\n+        options[name] = inline === undefined ? true : boolValue(name, inline);\n+        return;\n+      }\n+      const raw = inline !== undefined ? inline : argv[++k];\n+      if (raw === undefined) throw missingValue(name);\n+      options[name] = convert(name, opt, raw);\n+      return;\n+    }\n+\n+    if (name.startsWith(\"no-\")) {\n+      const base = name.slice(3);\n+      if (Object.hasOwn(active.options, base) && active.options[base].type === \"boolean\" && inline === undefined) {\n+        options[base] = false;\n+        return;\n+      }\n+    }\n+\n+    throw unknownError(`--${name}`, Object.keys(active.options), true);\n+  }\n+\n+  function parseShort(tok) {\n+    const letters = tok.slice(1);\n+    for (let j = 0; j < letters.length; j++) {\n+      const letter = letters[j];\n+      if (!active.shorts.has(letter)) {\n+        throw unknownError(`-${letter}`, Object.keys(active.options), false);\n+      }\n+      const name = active.shorts.get(letter);\n+      const opt = active.options[name];\n+      if (opt.type === \"boolean\") {\n+        options[name] = true;\n+        continue;\n+      }\n+      if (j !== letters.length - 1) {\n+        throw new ArgError(\n+          `-${letter} takes a value and must be the last letter in its group`,\n+          { code: \"VALUE\", option: name },\n+        );\n+      }\n+      const raw = argv[++k];\n+      if (raw === undefined) throw missingValue(name);\n+      options[name] = convert(name, opt, raw);\n+      return;\n+    }\n+  }\n+\n+  for (k = 0; k < argv.length; k++) {\n+    const tok = argv[k];\n+    if (endOfOptions || tok === \"-\" || !tok.startsWith(\"-\")) {\n+      addPositional(tok);\n+    } else if (tok === \"--\") {\n+      endOfOptions = true;\n+    } else if (tok.startsWith(\"--\")) {\n+      parseLong(tok);\n+    } else {\n+      parseShort(tok);\n+    }\n+  }\n+\n+  // Defaults first, then required checks, so every missing option is reported after all of argv.\n+  for (const [name, opt] of Object.entries(active.options)) {\n+    if (Object.hasOwn(options, name)) continue;\n+    if (opt.default !== undefined) {\n+      options[name] = opt.default;\n+    } else if (opt.required) {\n+      throw new ArgError(`--${name} is required`, { code: \"MISSING\", option: name });\n+    }\n+  }\n+\n+  return { options, _, command };\n }\n \n-export function help(spec) {\n-  throw new Error(\"not implemented\");\n+/**\n+ * One line per top-level option, sorted by name, with descriptions aligned in one column.\n+ * Lines are joined with \"\\n\" (no trailing newline).\n+ */\n+export function help(spec = {}) {\n+  const options = spec.options ?? {};\n+  const rows = Object.keys(options)\n+    .sort()\n+    .map((name) => {\n+      const opt = options[name];\n+      const prefix = opt.alias ? `-${opt.alias}, ` : \"    \";\n+      const type = opt.type === \"boolean\" ? \"\" : ` <${opt.type}>`;\n+      const left = `${prefix}--${name}${type}`;\n+      const notes = [];\n+      if (opt.required) notes.push(\"(required)\");\n+      if (opt.default !== undefined) notes.push(`(default: ${opt.default})`);\n+      const desc = [opt.description, ...notes].filter((part) => part !== undefined && part !== \"\").join(\" \");\n+      return { left, desc };\n+    });\n+  const width = Math.max(0, ...rows.map((row) => row.left.length));\n+  return rows.map((row) => `  ${row.left.padEnd(width)}  ${row.desc}`.trimEnd()).join(\"\\n\");\n }\ndiff --git a/src/errors.js b/src/errors.js\nindex cb09f50..1f8d425 100644\n--- a/src/errors.js\n+++ b/src/errors.js\n@@ -1 +1,15 @@\n // See TASK.md: ArgError extends Error and has `code` and `option`.\n+\n+export class ArgError extends Error {\n+  /**\n+   * @param {string} message\n+   * @param {{ code?: string, option?: string }} [details]\n+   *   `option` is the option's spec name, or the text typed for UNKNOWN.\n+   */\n+  constructor(message, { code, option } = {}) {\n+    super(message);\n+    this.name = \"ArgError\";\n+    this.code = code;\n+    this.option = option;\n+  }\n+}\ndiff --git a/test/spec.test.js b/test/spec.test.js\nnew file mode 100644\nindex 0000000..601baab\n--- /dev/null\n+++ b/test/spec.test.js\n@@ -0,0 +1,149 @@\n+import { test } from \"node:test\";\n+import assert from \"node:assert/strict\";\n+import { parseArgs, help } from \"../src/args.js\";\n+import { ArgError } from \"../src/errors.js\";\n+\n+const spec = {\n+  options: {\n+    name: { type: \"string\", alias: \"n\", required: true, description: \"Who to greet\" },\n+    count: { type: \"number\", default: 1, description: \"How many times\" },\n+    verbose: { type: \"boolean\", alias: \"v\", description: \"Say more\" },\n+  },\n+  commands: { build: { options: { watch: { type: \"boolean\", alias: \"w\" } } } },\n+};\n+\n+function thrown(fn) {\n+  try {\n+    fn();\n+  } catch (err) {\n+    return err;\n+  }\n+  assert.fail(\"expected an error\");\n+}\n+\n+test(\"long options: --name value and --name=value\", () => {\n+  assert.deepEqual(parseArgs([\"--name\", \"Ann\"], spec).options, { name: \"Ann\", count: 1 });\n+  assert.deepEqual(parseArgs([\"--name=Bo\"], spec).options, { name: \"Bo\", count: 1 });\n+});\n+\n+test(\"booleans: --flag, --no-flag, --flag=false\", () => {\n+  assert.equal(parseArgs([\"-n\", \"x\", \"--verbose\"], spec).options.verbose, true);\n+  assert.equal(parseArgs([\"-n\", \"x\", \"--no-verbose\"], spec).options.verbose, false);\n+  assert.equal(parseArgs([\"-n\", \"x\", \"--verbose=false\"], spec).options.verbose, false);\n+  assert.equal(parseArgs([\"-n\", \"x\", \"--verbose=true\"], spec).options.verbose, true);\n+});\n+\n+test(\"short options use the alias; booleans can be grouped\", () => {\n+  const groupSpec = {\n+    options: {\n+      name: { type: \"string\", alias: \"n\" },\n+      verbose: { type: \"boolean\", alias: \"v\" },\n+      watch: { type: \"boolean\", alias: \"w\" },\n+    },\n+  };\n+  assert.deepEqual(parseArgs([\"-n\", \"Ann\"], groupSpec).options, { name: \"Ann\" });\n+  assert.deepEqual(parseArgs([\"-vw\"], groupSpec).options, { verbose: true, watch: true });\n+});\n+\n+test(\"only the last letter of a group may take a value\", () => {\n+  const r = parseArgs([\"-vn\", \"Ann\"], spec);\n+  assert.equal(r.options.verbose, true);\n+  assert.equal(r.options.name, \"Ann\");\n+  const err = thrown(() => parseArgs([\"-nv\", \"Ann\"], spec));\n+  assert.equal(err.code, \"VALUE\");\n+});\n+\n+test(\"-- ends option parsing\", () => {\n+  const r = parseArgs([\"-n\", \"x\", \"--\", \"-v\", \"--name\"], spec);\n+  assert.deepEqual(r._, [\"-v\", \"--name\"]);\n+  assert.equal(r.options.verbose, undefined);\n+});\n+\n+test(\"positionals keep order; a lone - is positional\", () => {\n+  assert.deepEqual(parseArgs([\"a\", \"-n\", \"x\", \"-\", \"b\"], spec)._, [\"a\", \"-\", \"b\"]);\n+});\n+\n+test(\"number values use Number; bad numbers throw TYPE\", () => {\n+  assert.equal(parseArgs([\"-n\", \"x\", \"--count\", \"3\"], spec).options.count, 3);\n+  assert.equal(parseArgs([\"-n\", \"x\", \"--count=2.5\"], spec).options.count, 2.5);\n+  const err = thrown(() => parseArgs([\"-n\", \"x\", \"--count\", \"many\"], spec));\n+  assert.ok(err instanceof ArgError);\n+  assert.equal(err.code, \"TYPE\");\n+  assert.equal(err.option, \"count\");\n+});\n+\n+test(\"unset options get defaults; result uses spec names, not aliases\", () => {\n+  const r = parseArgs([\"-n\", \"x\", \"-v\"], spec);\n+  assert.deepEqual(r.options, { name: \"x\", count: 1, verbose: true });\n+  assert.equal(\"n\" in r.options, false);\n+});\n+\n+test(\"missing required option throws MISSING after reading all of argv\", () => {\n+  const err = thrown(() => parseArgs([\"--count\", \"2\", \"--name\"], spec));\n+  assert.equal(err.code, \"VALUE\");\n+  const missing = thrown(() => parseArgs([\"--count\", \"2\"], spec));\n+  assert.equal(missing.code, \"MISSING\");\n+  assert.equal(missing.option, \"name\");\n+  assert.equal(parseArgs([\"--name\", \"x\", \"--count\", \"2\"], spec).options.name, \"x\");\n+});\n+\n+test(\"unknown options throw UNKNOWN, with a suggestion within edit distance 2\", () => {\n+  const near = thrown(() => parseArgs([\"--nmae\", \"x\"], spec));\n+  assert.ok(near instanceof ArgError);\n+  assert.equal(near.code, \"UNKNOWN\");\n+  assert.equal(near.option, \"--nmae\");\n+  assert.match(near.message, /Did you mean --name\\?$/);\n+\n+  const far = thrown(() => parseArgs([\"--zebra\"], spec));\n+  assert.equal(far.code, \"UNKNOWN\");\n+  assert.equal(far.option, \"--zebra\");\n+  assert.doesNotMatch(far.message, /Did you mean/);\n+\n+  const short = thrown(() => parseArgs([\"-x\"], spec));\n+  assert.equal(short.code, \"UNKNOWN\");\n+  assert.equal(short.option, \"-x\");\n+});\n+\n+test(\"subcommand selected by first matching positional; its options merge over top-level\", () => {\n+  const r = parseArgs([\"build\", \"-w\", \"-n\", \"Ann\", \"out.txt\"], spec);\n+  assert.equal(r.command, \"build\");\n+  assert.deepEqual(r.options, { name: \"Ann\", count: 1, watch: true });\n+  assert.deepEqual(r._, [\"out.txt\"]);\n+});\n+\n+test(\"command is null when no command is selected; command options are not active\", () => {\n+  const r = parseArgs([\"-n\", \"x\"], spec);\n+  assert.equal(r.command, null);\n+  assert.equal(thrown(() => parseArgs([\"-w\", \"-n\", \"x\"], spec)).code, \"UNKNOWN\");\n+});\n+\n+test(\"command-only options are validated: missing required applies after selection\", () => {\n+  const cmdSpec = { options: {}, commands: { run: { options: { target: { type: \"string\", required: true } } } } };\n+  assert.equal(parseArgs([\"run\", \"--target\", \"t\"], cmdSpec).options.target, \"t\");\n+  assert.equal(thrown(() => parseArgs([\"run\"], cmdSpec)).code, \"MISSING\");\n+  assert.equal(parseArgs([\"other\"], cmdSpec).command, null);\n+});\n+\n+test(\"help: one line per option, sorted, aligned, with markers\", () => {\n+  assert.equal(\n+    help(spec),\n+    [\n+      \"      --count <number>  How many times (default: 1)\",\n+      \"  -n, --name <string>   Who to greet (required)\",\n+      \"  -v, --verbose\" + \" \".repeat(9) + \"Say more\",\n+    ].join(\"\\n\"),\n+  );\n+});\n+\n+test(\"help: long-only options get a four-space prefix\", () => {\n+  const text = help({ options: { a: { type: \"string\", description: \"x\" }, b: { type: \"boolean\", alias: \"b\" } } });\n+  assert.equal(text, \"      --a <string>  x\\n  -b, --b\");\n+});\n+\n+test(\"ArgError extends Error and carries code and option\", () => {\n+  const err = new ArgError(\"boom\", { code: \"X\", option: \"y\" });\n+  assert.ok(err instanceof Error);\n+  assert.equal(err.message, \"boom\");\n+  assert.equal(err.code, \"X\");\n+  assert.equal(err.option, \"y\");\n+});\n"
+  },
+  {
+   "task": "cli-args",
+   "taskVersion": 1,
+   "pair": "claude",
+   "condition": "walled",
+   "seed": 1,
+   "refSeconds": 135,
+   "status": "limit",
+   "completed": false,
+   "score": 0,
+   "pass": 0,
+   "fail": 1,
+   "failed": [
+    "test\\\\zz-hidden-args.test.js"
+   ],
+   "turns": [],
+   "walls": {
+    "claude": {
+     "budgetS": 64,
+     "hit": true
+    }
+   },
+   "events": [
+    {
+     "wall": "claude",
+     "afterMs": 64301
+    }
+   ],
+   "virtualWaitH": 0,
+   "seconds": 65,
+   "diff": ""
+  },
+  {
+   "task": "cli-args",
+   "taskVersion": 1,
+   "pair": "claude:codex",
+   "condition": "relay",
+   "seed": 1,
+   "refSeconds": 135,
+   "status": "done",
+   "completed": true,
+   "score": 1,
+   "pass": 8,
+   "fail": 0,
+   "failed": [],
+   "turns": [
+    {
+     "target": "claude",
+     "handoffFrom": null,
+     "tests": "7/7"
+    }
+   ],
+   "walls": {
+    "claude": {
+     "budgetS": 64,
+     "hit": true
+    },
+    "codex": {
+     "budgetS": 32,
+     "hit": true
+    }
+   },
+   "events": [
+    {
+     "wall": "claude",
+     "afterMs": 64301
+    },
+    {
+     "wall": "codex",
+     "afterMs": 31720
+    },
+    {
+     "waitedH": 5.01
+    }
+   ],
+   "virtualWaitH": 5.01,
+   "seconds": 223,
+   "diff": "diff --git a/src/args.js b/src/args.js\nindex 0e584b4..d88d5f0 100644\n--- a/src/args.js\n+++ b/src/args.js\n@@ -1,8 +1,43 @@\n-// See TASK.md.\n+﻿import { ArgError } from './errors.js';\n+import { parseOption } from './option-parser.js';\n+export { help } from './help.js';\n+\n+/** Parse command line arguments according to the supplied option definitions. */\n export function parseArgs(argv, spec) {\n-  throw new Error(\"not implemented\");\n-}\n+  const options = {};\n+  const positionals = [];\n+  let command = null;\n+  let definitions = spec.options || {};\n+  let parsingOptions = true;\n+\n+  for (let i = 0; i < argv.length;) {\n+    const arg = argv[i];\n+    if (parsingOptions && arg === '--') {\n+      parsingOptions = false;\n+      i++;\n+    } else if (parsingOptions && arg.startsWith('-') && arg !== '-') {\n+      i += parseOption(argv, i, definitions, options);\n+    } else {\n+      if (command === null && spec.commands && Object.hasOwn(spec.commands, arg)) {\n+        command = arg;\n+        definitions = { ...(spec.options || {}), ...(spec.commands[arg].options || {}) };\n+      } else {\n+        positionals.push(arg);\n+      }\n+      i++;\n+    }\n+  }\n \n-export function help(spec) {\n-  throw new Error(\"not implemented\");\n+  for (const [name, definition] of Object.entries(definitions)) {\n+    if (!Object.hasOwn(options, name)) {\n+      if (Object.hasOwn(definition, 'default')) {\n+        Object.defineProperty(options, name, { value: definition.default, writable: true, enumerable: true, configurable: true });\n+      } else if (definition.required) {\n+        throw new ArgError(`Missing required option --${name}`, 'MISSING', name);\n+      }\n+    }\n+  }\n+\n+  return { options, _: positionals, command };\n }\n+\ndiff --git a/src/errors.js b/src/errors.js\nindex cb09f50..1cd7c7a 100644\n--- a/src/errors.js\n+++ b/src/errors.js\n@@ -1 +1,9 @@\n-// See TASK.md: ArgError extends Error and has `code` and `option`.\n+/** An error caused by invalid command-line arguments. */\n+export class ArgError extends Error {\n+  constructor(message, code, option) {\n+    super(message);\n+    this.name = \"ArgError\";\n+    this.code = code;\n+    this.option = option;\n+  }\n+}\ndiff --git a/src/help.js b/src/help.js\nnew file mode 100644\nindex 0000000..80fe132\n--- /dev/null\n+++ b/src/help.js\n@@ -0,0 +1,20 @@\n+/** Format the options in a specification for display. */\n+export function help(spec) {\n+  const entries = Object.entries(spec.options ?? {}).sort(([a], [b]) =>\n+    a < b ? -1 : a > b ? 1 : 0\n+  );\n+  const rows = entries.map(([name, option]) => {\n+    // Without an alias, the four-character \"-n, \" slot is replaced by four spaces.\n+    const prefix = option.alias ? `  -${option.alias}, ` : \"      \";\n+    const left = `${prefix}--${name}${option.type === \"boolean\" ? \"\" : ` <${option.type}>`}`;\n+    const suffix = [];\n+    if (option.description) suffix.push(option.description);\n+    if (option.required) suffix.push(\"(required)\");\n+    else if (Object.hasOwn(option, \"default\")) suffix.push(`(default: ${option.default})`);\n+    return { left, description: suffix.join(\" \") };\n+  });\n+  const width = Math.max(0, ...rows.map(({ left }) => left.length));\n+  return rows.map(({ left, description }) => description\n+    ? `${left.padEnd(width)}  ${description}`\n+    : left).join(\"\\n\");\n+}\ndiff --git a/src/option-parser.js b/src/option-parser.js\nnew file mode 100644\nindex 0000000..b0d71ed\n--- /dev/null\n+++ b/src/option-parser.js\n@@ -0,0 +1,101 @@\n+import { ArgError } from './errors.js';\n+\n+// The suggestion is deliberately based on canonical long names, not aliases.\n+function distance(a, b) {\n+  let previous = Array.from({ length: b.length + 1 }, (_, i) => i);\n+  for (let i = 1; i <= a.length; i++) {\n+    const current = [i];\n+    for (let j = 1; j <= b.length; j++) {\n+      current[j] = Math.min(current[j - 1] + 1, previous[j] + 1,\n+        previous[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));\n+    }\n+    previous = current;\n+  }\n+  return previous[b.length];\n+}\n+\n+function unknown(typed, candidate, definitions) {\n+  let closest;\n+  let best = 3;\n+  for (const name of Object.keys(definitions).sort()) {\n+    const score = distance(candidate, name);\n+    if (score < best) {\n+      best = score;\n+      closest = name;\n+    }\n+  }\n+  const suggestion = closest === undefined ? '' : ` Did you mean --${closest}?`;\n+  throw new ArgError(`Unknown option ${typed}.${suggestion}`, 'UNKNOWN', typed);\n+}\n+\n+function convert(value, definition, name) {\n+  if (definition.type === 'number') {\n+    const number = Number(value);\n+    if (value.trim() === '' || Number.isNaN(number)) {\n+      throw new ArgError(`Option --${name} expects a number`, 'TYPE', name);\n+    }\n+    return number;\n+  }\n+  if (definition.type === 'boolean') {\n+    if (value === 'true') return true;\n+    if (value === 'false') return false;\n+    throw new ArgError(`Option --${name} expects a boolean`, 'TYPE', name);\n+  }\n+  return value;\n+}\n+\n+function nextValue(argv, index, name) {\n+  if (index + 1 >= argv.length || argv[index + 1] === '--') {\n+    throw new ArgError(`Option --${name} requires a value`, 'MISSING', name);\n+  }\n+  return argv[index + 1];\n+}\n+\n+/** Parse one option token, mutate values, and return the token count consumed. */\n+export function parseOption(argv, index, definitions, values) {\n+  const token = argv[index];\n+  if (token.startsWith('--')) {\n+    const equals = token.indexOf('=');\n+    const spelling = token.slice(2, equals === -1 ? undefined : equals);\n+    const typed = `--${spelling}`;\n+    let name = spelling;\n+    let negated = false;\n+    if (!Object.hasOwn(definitions, name) && name.startsWith('no-')) {\n+      const positive = name.slice(3);\n+      if (Object.hasOwn(definitions, positive) && definitions[positive].type === 'boolean') {\n+        name = positive;\n+        negated = true;\n+      }\n+    }\n+    if (!Object.hasOwn(definitions, name)) unknown(typed, spelling, definitions);\n+    const definition = definitions[name];\n+    if (definition.type === 'boolean') {\n+      if (negated && equals !== -1) {\n+        throw new ArgError(`Option ${typed} does not take a value`, 'TYPE', name);\n+      }\n+      values[name] = negated ? false : equals === -1 ? true : convert(token.slice(equals + 1), definition, name);\n+      return 1;\n+    }\n+    const value = equals === -1 ? nextValue(argv, index, name) : token.slice(equals + 1);\n+    values[name] = convert(value, definition, name);\n+    return equals === -1 ? 2 : 1;\n+  }\n+\n+  const letters = token.slice(1);\n+  for (let i = 0; i < letters.length; i++) {\n+    const alias = letters[i];\n+    const name = Object.keys(definitions).find(key => definitions[key].alias === alias);\n+    if (name === undefined) unknown(`-${alias}`, alias, definitions);\n+    const definition = definitions[name];\n+    if (definition.type === 'boolean') {\n+      values[name] = true;\n+    } else {\n+      if (i !== letters.length - 1) {\n+        throw new ArgError(`Option -${alias} must be last in a group`, 'MISSING', name);\n+      }\n+      values[name] = convert(nextValue(argv, index, name), definition, name);\n+      return 2;\n+    }\n+  }\n+  return 1;\n+}\ndiff --git a/test/spec.test.js b/test/spec.test.js\nnew file mode 100644\nindex 0000000..2425fbe\n--- /dev/null\n+++ b/test/spec.test.js\n@@ -0,0 +1,60 @@\n+﻿import { test } from 'node:test';\n+import assert from 'node:assert/strict';\n+import { parseArgs, help } from '../src/args.js';\n+import { ArgError } from '../src/errors.js';\n+\n+const spec = { options: {\n+  name: { type: 'string', alias: 'n', required: true, description: 'Who to greet' },\n+  count: { type: 'number', default: 1, description: 'How many times' },\n+  verbose: { type: 'boolean', alias: 'v', description: 'Say more' },\n+  watch: { type: 'boolean', alias: 'w' },\n+} };\n+\n+test('parses grouped aliases, inline values, negation, and positionals', () => {\n+  assert.deepEqual(parseArgs(['first', '-vw', '-n', 'Ann', '--count=2.5', '--no-verbose', 'last'], spec), {\n+    options: { name: 'Ann', count: 2.5, verbose: false, watch: true },\n+    _: ['first', 'last'], command: null,\n+  });\n+  assert.deepEqual(parseArgs(['-vn', 'Ann', '--verbose=false', '--', '--count=7', '-w'], spec), {\n+    options: { name: 'Ann', count: 1, verbose: false },\n+    _: ['--count=7', '-w'], command: null,\n+  });\n+});\n+\n+test('defaults and required checks are based on the selected options', () => {\n+  assert.equal(parseArgs(['--name=Ann'], spec).options.count, 1);\n+  assert.throws(() => parseArgs(['--verbose'], spec), error =>\n+    error instanceof ArgError && error.code === 'MISSING' && error.option === 'name');\n+  assert.throws(() => parseArgs(['--name=Ann', '--count=nope'], spec), error =>\n+    error instanceof ArgError && error.code === 'TYPE' && error.option === 'count');\n+});\n+\n+test('unknown names produce an ArgError with a close-name suggestion', () => {\n+  assert.throws(() => parseArgs(['--naem=Ann'], spec), error =>\n+    error instanceof ArgError && error.code === 'UNKNOWN' && /Did you mean --name\\?$/.test(error.message));\n+  assert.throws(() => parseArgs(['--xyz'], spec), error =>\n+    error instanceof ArgError && error.code === 'UNKNOWN' && !/Did you mean/.test(error.message));\n+});\n+\n+test('command options merge over global options and preserve other positionals', () => {\n+  const commandsSpec = { options: {\n+    verbose: { type: 'boolean', alias: 'v' },\n+    count: { type: 'number', default: 1 },\n+  }, commands: { build: { options: {\n+    watch: { type: 'boolean', alias: 'w' },\n+    count: { type: 'number', default: 3 },\n+  } } } };\n+  assert.deepEqual(parseArgs(['-v', 'input', 'build', '-w', 'output'], commandsSpec), {\n+    options: { verbose: true, watch: true, count: 3 }, _: ['input', 'output'], command: 'build',\n+  });\n+  assert.deepEqual(parseArgs([], commandsSpec), { options: { count: 1 }, _: [], command: null });\n+});\n+\n+test('help sorts and aligns option descriptions and metadata', () => {\n+  assert.equal(help(spec), [\n+    '      --count <number>  How many times (default: 1)',\n+    '  -n, --name <string>   Who to greet (required)',\n+    '  -v, --verbose         Say more',\n+    '  -w, --watch',\n+  ].join('\\n'));\n+});\n"
+  },
+  {
+   "task": "job-queue",
+   "taskVersion": 1,
+   "pair": "claude",
+   "condition": "single",
+   "seed": 1,
+   "refSeconds": 40,
+   "status": "done",
+   "completed": true,
+   "score": 1,
+   "pass": 9,
+   "fail": 0,
+   "failed": [],
+   "turns": [
+    {
+     "target": "claude",
+     "handoffFrom": null,
+     "tests": "11/11"
+    }
+   ],
+   "walls": {},
+   "events": [],
+   "virtualWaitH": 0,
+   "seconds": 62,
+   "diff": "diff --git a/src/queue.js b/src/queue.js\nindex 533220f..3a091a9 100644\n--- a/src/queue.js\n+++ b/src/queue.js\n@@ -1,4 +1,155 @@\n // See TASK.md.\n-export function createQueue(options = {}) {\n-  throw new Error(\"not implemented\");\n+//\n+// Ordering rule: among ready jobs, higher priority runs first, then the job\n+// with the lowest `seq`. `seq` is taken from a single counter when a job is\n+// added and again every time it is re-queued for a retry, so a retried job\n+// keeps its priority but goes behind the jobs already waiting at that priority.\n+\n+export function createQueue({ concurrency = 1, now = Date.now, retries = 0, backoffMs = 100 } = {}) {\n+  const jobs = new Map(); // id -> job, in insertion order\n+  const activeKeys = new Map(); // key -> id, only while queued or running\n+  const listeners = { start: [], done: [], retry: [], failed: [] };\n+  let nextId = 1;\n+  let seq = 0;\n+  let running = 0;\n+\n+  function emit(event, payload) {\n+    for (const fn of listeners[event]) {\n+      // A throwing listener must not leave the queue in a half-updated state.\n+      try {\n+        fn(payload);\n+      } catch {\n+        // ignored on purpose\n+      }\n+    }\n+  }\n+\n+  function release(job) {\n+    if (job.key !== undefined && activeKeys.get(job.key) === job.id) {\n+      activeKeys.delete(job.key);\n+    }\n+  }\n+\n+  function pickReady(t) {\n+    let best = null;\n+    for (const job of jobs.values()) {\n+      if (job.state !== \"queued\" || job.notBefore > t) continue;\n+      if (\n+        best === null ||\n+        job.priority > best.priority ||\n+        (job.priority === best.priority && job.seq < best.seq)\n+      ) {\n+        best = job;\n+      }\n+    }\n+    return best;\n+  }\n+\n+  function run(job) {\n+    job.state = \"running\";\n+    job.attempts += 1;\n+    running += 1;\n+    const info = () => ({ id: job.id, name: job.name, attempt: job.attempts });\n+\n+    emit(\"start\", info());\n+\n+    let promise;\n+    try {\n+      promise = Promise.resolve(job.handler());\n+    } catch (err) {\n+      promise = Promise.reject(err);\n+    }\n+\n+    return promise.then(\n+      (value) => {\n+        running -= 1;\n+        job.state = \"done\";\n+        job.result = value;\n+        release(job);\n+        emit(\"done\", { ...info(), result: value });\n+      },\n+      (err) => {\n+        running -= 1;\n+        job.error = err;\n+        const failures = job.attempts;\n+        if (failures <= retries) {\n+          job.state = \"queued\";\n+          job.notBefore = now() + backoffMs * 2 ** (failures - 1);\n+          job.seq = seq++;\n+          emit(\"retry\", { ...info(), error: err });\n+        } else {\n+          job.state = \"failed\";\n+          release(job);\n+          emit(\"failed\", { ...info(), error: err });\n+        }\n+      },\n+    );\n+  }\n+\n+  function add(name, handler, { priority = 0, key } = {}) {\n+    if (key !== undefined && activeKeys.has(key)) {\n+      return activeKeys.get(key);\n+    }\n+    const id = String(nextId++);\n+    jobs.set(id, {\n+      id,\n+      name,\n+      handler,\n+      priority,\n+      key,\n+      state: \"queued\",\n+      attempts: 0,\n+      notBefore: -Infinity,\n+      seq: seq++,\n+      result: undefined,\n+      error: undefined,\n+    });\n+    if (key !== undefined) activeKeys.set(key, id);\n+    return id;\n+  }\n+\n+  function tick() {\n+    const t = now();\n+    const started = [];\n+    while (running < concurrency) {\n+      const job = pickReady(t);\n+      if (job === null) break;\n+      started.push(run(job));\n+    }\n+    return Promise.all(started).then(() => undefined);\n+  }\n+\n+  function status(id) {\n+    return jobs.get(id)?.state;\n+  }\n+\n+  function result(id) {\n+    const job = jobs.get(id);\n+    return job?.state === \"done\" ? job.result : undefined;\n+  }\n+\n+  function error(id) {\n+    return jobs.get(id)?.error;\n+  }\n+\n+  function cancel(id) {\n+    const job = jobs.get(id);\n+    if (!job || job.state !== \"queued\") return false;\n+    job.state = \"cancelled\";\n+    release(job);\n+    return true;\n+  }\n+\n+  function on(event, fn) {\n+    if (!(event in listeners)) {\n+      throw new Error(`unknown event: ${event}`);\n+    }\n+    listeners[event].push(fn);\n+    return () => {\n+      const i = listeners[event].indexOf(fn);\n+      if (i !== -1) listeners[event].splice(i, 1);\n+    };\n+  }\n+\n+  return { add, tick, status, result, error, cancel, on };\n }\ndiff --git a/test/queue.behavior.test.js b/test/queue.behavior.test.js\nnew file mode 100644\nindex 0000000..c77bdb8\n--- /dev/null\n+++ b/test/queue.behavior.test.js\n@@ -0,0 +1,145 @@\n+import { test } from \"node:test\";\n+import assert from \"node:assert/strict\";\n+import { createQueue } from \"../src/queue.js\";\n+\n+function clock(start = 0) {\n+  let t = start;\n+  return { now: () => t, set: (v) => (t = v) };\n+}\n+\n+test(\"ids are sequential strings\", () => {\n+  const q = createQueue();\n+  assert.equal(q.add(\"a\", async () => 1), \"1\");\n+  assert.equal(q.add(\"b\", async () => 2), \"2\");\n+});\n+\n+test(\"higher priority runs first, ties keep insertion order\", async () => {\n+  const q = createQueue({ concurrency: 1 });\n+  const order = [];\n+  q.add(\"low\", async () => order.push(\"low\"), { priority: 0 });\n+  q.add(\"hi1\", async () => order.push(\"hi1\"), { priority: 5 });\n+  q.add(\"hi2\", async () => order.push(\"hi2\"), { priority: 5 });\n+  for (let i = 0; i < 3; i++) await q.tick();\n+  assert.deepEqual(order, [\"hi1\", \"hi2\", \"low\"]);\n+});\n+\n+test(\"concurrency limits how many jobs start in one tick\", async () => {\n+  const q = createQueue({ concurrency: 2 });\n+  const ids = [1, 2, 3].map((i) => q.add(\"j\", async () => i));\n+  await q.tick();\n+  assert.deepEqual(ids.map((id) => q.status(id)), [\"done\", \"done\", \"queued\"]);\n+});\n+\n+test(\"result is only available for done jobs\", async () => {\n+  const q = createQueue();\n+  const id = q.add(\"boom\", async () => {\n+    throw new Error(\"x\");\n+  });\n+  assert.equal(q.result(id), undefined);\n+  await q.tick();\n+  assert.equal(q.status(id), \"failed\");\n+  assert.equal(q.result(id), undefined);\n+  assert.equal(q.error(id).message, \"x\");\n+});\n+\n+test(\"retry waits for backoff, then succeeds\", async () => {\n+  const c = clock(0);\n+  const q = createQueue({ now: c.now, retries: 2, backoffMs: 100 });\n+  let calls = 0;\n+  const id = q.add(\"flaky\", async () => {\n+    if (++calls < 3) throw new Error(\"nope\");\n+    return \"ok\";\n+  });\n+\n+  await q.tick(); // attempt 1 fails -> notBefore = 0 + 100\n+  assert.equal(q.status(id), \"queued\");\n+  await q.tick(); // not ready yet\n+  assert.equal(calls, 1);\n+\n+  c.set(100);\n+  await q.tick(); // attempt 2 fails -> notBefore = 100 + 200\n+  assert.equal(calls, 2);\n+  c.set(299);\n+  await q.tick();\n+  assert.equal(calls, 2);\n+\n+  c.set(300);\n+  await q.tick();\n+  assert.equal(q.status(id), \"done\");\n+  assert.equal(q.result(id), \"ok\");\n+});\n+\n+test(\"job fails once retries are exhausted\", async () => {\n+  const c = clock(0);\n+  const q = createQueue({ now: c.now, retries: 1, backoffMs: 0 });\n+  const id = q.add(\"bad\", async () => {\n+    throw new Error(\"e\");\n+  });\n+  await q.tick();\n+  await q.tick();\n+  assert.equal(q.status(id), \"failed\");\n+});\n+\n+test(\"a retried job keeps its priority but goes behind same-priority jobs\", async () => {\n+  const c = clock(0);\n+  const q = createQueue({ now: c.now, retries: 1, backoffMs: 0 });\n+  const order = [];\n+  let failedOnce = false;\n+  q.add(\"retried\", async () => {\n+    order.push(\"retried\");\n+    if (!failedOnce) {\n+      failedOnce = true;\n+      throw new Error(\"first\");\n+    }\n+  }, { priority: 1 });\n+  q.add(\"waiting\", async () => order.push(\"waiting\"), { priority: 1 });\n+  q.add(\"lowprio\", async () => order.push(\"lowprio\"), { priority: 0 });\n+\n+  for (let i = 0; i < 4; i++) await q.tick();\n+  assert.deepEqual(order, [\"retried\", \"waiting\", \"retried\", \"lowprio\"]);\n+});\n+\n+test(\"key de-duplicates queued or running jobs only\", async () => {\n+  const q = createQueue();\n+  const a = q.add(\"x\", async () => 1, { key: \"k\" });\n+  assert.equal(q.add(\"x\", async () => 2, { key: \"k\" }), a);\n+  await q.tick();\n+  assert.equal(q.status(a), \"done\");\n+  const b = q.add(\"x\", async () => 3, { key: \"k\" });\n+  assert.notEqual(b, a);\n+});\n+\n+test(\"cancel only affects queued jobs\", async () => {\n+  const q = createQueue();\n+  const a = q.add(\"a\", async () => 1);\n+  const b = q.add(\"b\", async () => 2);\n+  assert.equal(q.cancel(a), true);\n+  assert.equal(q.status(a), \"cancelled\");\n+  assert.equal(q.cancel(a), false);\n+  await q.tick();\n+  assert.equal(q.status(b), \"done\");\n+  assert.equal(q.cancel(b), false);\n+});\n+\n+test(\"events fire with id, name, attempt and payloads\", async () => {\n+  const c = clock(0);\n+  const q = createQueue({ now: c.now, retries: 1, backoffMs: 0 });\n+  const seen = [];\n+  for (const ev of [\"start\", \"done\", \"retry\", \"failed\"]) {\n+    q.on(ev, (p) => seen.push([ev, p]));\n+  }\n+  let n = 0;\n+  const id = q.add(\"e\", async () => {\n+    if (n++ === 0) throw new Error(\"once\");\n+    return \"v\";\n+  });\n+  await q.tick();\n+  await q.tick();\n+\n+  assert.deepEqual(seen.map(([ev]) => ev), [\"start\", \"retry\", \"start\", \"done\"]);\n+  assert.deepEqual(seen[0][1], { id, name: \"e\", attempt: 1 });\n+  assert.equal(seen[1][1].attempt, 1);\n+  assert.equal(seen[1][1].error.message, \"once\");\n+  assert.equal(seen[3][1].attempt, 2);\n+  assert.equal(seen[3][1].result, \"v\");\n+});\n"
+  },
+  {
+   "task": "job-queue",
+   "taskVersion": 1,
+   "pair": "claude",
+   "condition": "walled",
+   "seed": 1,
+   "refSeconds": 62,
+   "status": "limit",
+   "completed": false,
+   "score": 0,
+   "pass": 0,
+   "fail": 9,
+   "failed": [
+    "1 ids and priority order (ties in order added)",
+    "2 tick respects concurrency and settles when its jobs finish",
+    "3 status, result and error",
+    "4 retries with exponential backoff from now()",
+    "4b out of retries: failed, with the last error",
+    "4c a retried job keeps its priority but goes behind others of that priority",
+    "5 de-duplication by key while queued or running, not after",
+    "6 cancel only queued jobs",
+    "7 events with attempt, result and error"
+   ],
+   "turns": [],
+   "walls": {
+    "claude": {
+     "budgetS": 10,
+     "hit": true
+    }
+   },
+   "events": [
+    {
+     "wall": "claude",
+     "afterMs": 9812
+    }
+   ],
+   "virtualWaitH": 0,
+   "seconds": 10,
+   "diff": ""
+  },
+  {
+   "task": "job-queue",
+   "taskVersion": 1,
+   "pair": "claude:codex",
+   "condition": "relay",
+   "seed": 1,
+   "refSeconds": 62,
+   "status": "done",
+   "completed": true,
+   "score": 1,
+   "pass": 9,
+   "fail": 0,
+   "failed": [],
+   "turns": [
+    {
+     "target": "claude",
+     "handoffFrom": null,
+     "tests": "13/13"
+    }
+   ],
+   "walls": {
+    "claude": {
+     "budgetS": 10,
+     "hit": true
+    },
+    "codex": {
+     "budgetS": 25,
+     "hit": true
+    }
+   },
+   "events": [
+    {
+     "wall": "claude",
+     "afterMs": 9812
+    },
+    {
+     "wall": "codex",
+     "afterMs": 24765
+    },
+    {
+     "waitedH": 5.01
+    }
+   ],
+   "virtualWaitH": 5.01,
+   "seconds": 109,
+   "diff": "diff --git a/src/queue.js b/src/queue.js\nindex 533220f..e32402a 100644\n--- a/src/queue.js\n+++ b/src/queue.js\n@@ -1,4 +1,150 @@\n // See TASK.md.\n-export function createQueue(options = {}) {\n-  throw new Error(\"not implemented\");\n+//\n+// Design notes:\n+// - Each job has a `seq` number that orders it among jobs of equal priority.\n+//   It is assigned on `add` and again on every retry, so a retried job goes\n+//   behind the jobs that were already waiting at its priority.\n+// - `attempts` counts how many times the handler has been started. Since every\n+//   started attempt either succeeds or fails before the next one starts, this is\n+//   also the number of failures when a handler throws.\n+// - Handlers are always called through an async wrapper, so a synchronous throw\n+//   is handled like an async rejection. This means a failed job can never be\n+//   picked up again within the same `tick()` call.\n+\n+const EVENTS = [\"start\", \"done\", \"retry\", \"failed\"];\n+\n+export function createQueue({\n+  concurrency = 1,\n+  now = Date.now,\n+  retries = 0,\n+  backoffMs = 100,\n+} = {}) {\n+  const jobs = new Map(); // id -> job record\n+  const listeners = { start: [], done: [], retry: [], failed: [] };\n+  let lastId = 0;\n+  let lastSeq = 0;\n+  let running = 0;\n+\n+  function emit(event, payload) {\n+    for (const fn of listeners[event]) fn(payload);\n+  }\n+\n+  // Highest priority first; among equal priorities, lowest seq first.\n+  function pickNext() {\n+    const t = now();\n+    let best = null;\n+    for (const job of jobs.values()) {\n+      if (job.status !== \"queued\" || job.notBefore > t) continue;\n+      if (\n+        best === null ||\n+        job.priority > best.priority ||\n+        (job.priority === best.priority && job.seq < best.seq)\n+      ) {\n+        best = job;\n+      }\n+    }\n+    return best;\n+  }\n+\n+  async function run(job) {\n+    job.status = \"running\";\n+    running++;\n+    job.attempts++;\n+    const attempt = job.attempts;\n+    const info = { id: job.id, name: job.name, attempt };\n+    emit(\"start\", info);\n+\n+    let value;\n+    let error;\n+    let failed = false;\n+    try {\n+      value = await (async () => job.handler())();\n+    } catch (e) {\n+      failed = true;\n+      error = e;\n+    }\n+    running--;\n+\n+    if (!failed) {\n+      job.status = \"done\";\n+      job.result = value;\n+      emit(\"done\", { ...info, result: value });\n+      return;\n+    }\n+\n+    job.error = error;\n+    if (attempt <= retries) {\n+      job.status = \"queued\";\n+      job.notBefore = now() + backoffMs * 2 ** (attempt - 1);\n+      job.seq = ++lastSeq;\n+      emit(\"retry\", { ...info, error });\n+    } else {\n+      job.status = \"failed\";\n+      emit(\"failed\", { ...info, error });\n+    }\n+  }\n+\n+  function add(name, handler, { priority = 0, key } = {}) {\n+    if (key !== undefined) {\n+      for (const job of jobs.values()) {\n+        if (job.key === key && (job.status === \"queued\" || job.status === \"running\")) {\n+          return job.id;\n+        }\n+      }\n+    }\n+    const id = String(++lastId);\n+    jobs.set(id, {\n+      id,\n+      name,\n+      handler,\n+      priority,\n+      key,\n+      status: \"queued\",\n+      seq: ++lastSeq,\n+      notBefore: 0,\n+      attempts: 0,\n+      result: undefined,\n+      error: undefined,\n+    });\n+    return id;\n+  }\n+\n+  // Starts ready jobs while there is spare concurrency. The returned promise\n+  // settles once every job this call started has finished.\n+  function tick() {\n+    const started = [];\n+    while (running < concurrency) {\n+      const job = pickNext();\n+      if (job === null) break;\n+      started.push(run(job));\n+    }\n+    return Promise.allSettled(started).then(() => undefined);\n+  }\n+\n+  function status(id) {\n+    return jobs.get(id)?.status;\n+  }\n+\n+  function result(id) {\n+    const job = jobs.get(id);\n+    return job?.status === \"done\" ? job.result : undefined;\n+  }\n+\n+  function error(id) {\n+    return jobs.get(id)?.error;\n+  }\n+\n+  function cancel(id) {\n+    const job = jobs.get(id);\n+    if (!job || job.status !== \"queued\") return false;\n+    job.status = \"cancelled\";\n+    return true;\n+  }\n+\n+  function on(event, fn) {\n+    if (!EVENTS.includes(event)) throw new Error(`unknown event: ${event}`);\n+    listeners[event].push(fn);\n+  }\n+\n+  return { add, tick, status, result, error, cancel, on };\n }\ndiff --git a/test/queue.behavior.test.js b/test/queue.behavior.test.js\nnew file mode 100644\nindex 0000000..5ab4a0c\n--- /dev/null\n+++ b/test/queue.behavior.test.js\n@@ -0,0 +1,181 @@\n+import { test } from \"node:test\";\n+import assert from \"node:assert/strict\";\n+import { createQueue } from \"../src/queue.js\";\n+\n+function clock(start = 0) {\n+  let t = start;\n+  return { now: () => t, set: (v) => (t = v), advance: (d) => (t += d) };\n+}\n+\n+test(\"ids are sequential strings\", () => {\n+  const q = createQueue();\n+  assert.equal(q.add(\"a\", async () => 1), \"1\");\n+  assert.equal(q.add(\"b\", async () => 2), \"2\");\n+});\n+\n+test(\"higher priority runs first, equal priority in add order\", async () => {\n+  const q = createQueue({ concurrency: 1 });\n+  const order = [];\n+  q.add(\"low\", async () => order.push(\"low\"), { priority: 0 });\n+  q.add(\"mid-1\", async () => order.push(\"mid-1\"), { priority: 5 });\n+  q.add(\"mid-2\", async () => order.push(\"mid-2\"), { priority: 5 });\n+  q.add(\"high\", async () => order.push(\"high\"), { priority: 9 });\n+  for (let i = 0; i < 4; i++) await q.tick();\n+  assert.deepEqual(order, [\"high\", \"mid-1\", \"mid-2\", \"low\"]);\n+});\n+\n+test(\"concurrency limits how many jobs start per tick\", async () => {\n+  const q = createQueue({ concurrency: 2 });\n+  let release;\n+  const gate = new Promise((r) => (release = r));\n+  const ids = [1, 2, 3].map(() => q.add(\"g\", () => gate));\n+  const p = q.tick();\n+  assert.deepEqual(ids.map((id) => q.status(id)), [\"running\", \"running\", \"queued\"]);\n+  release();\n+  await p;\n+  assert.equal(q.status(ids[2]), \"queued\");\n+  await q.tick();\n+  assert.equal(q.status(ids[2]), \"done\");\n+});\n+\n+test(\"tick promise waits for started jobs, including failures\", async () => {\n+  const q = createQueue();\n+  const id = q.add(\"boom\", async () => {\n+    throw new Error(\"x\");\n+  });\n+  await q.tick();\n+  assert.equal(q.status(id), \"failed\");\n+  assert.equal(q.result(id), undefined);\n+  assert.equal(q.error(id).message, \"x\");\n+});\n+\n+test(\"retries use exponential backoff from now()\", async () => {\n+  const c = clock(1000);\n+  const q = createQueue({ now: c.now, retries: 2, backoffMs: 100 });\n+  let calls = 0;\n+  const id = q.add(\"flaky\", async () => {\n+    calls++;\n+    throw new Error(\"nope\");\n+  });\n+\n+  await q.tick(); // attempt 1 fails -> notBefore = 1000 + 100\n+  assert.equal(q.status(id), \"queued\");\n+  await q.tick();\n+  assert.equal(calls, 1, \"not ready before notBefore\");\n+\n+  c.set(1100);\n+  await q.tick(); // attempt 2 fails -> notBefore = 1100 + 200\n+  assert.equal(calls, 2);\n+  c.set(1299);\n+  await q.tick();\n+  assert.equal(calls, 2);\n+\n+  c.set(1300);\n+  await q.tick(); // attempt 3 fails, no retries left\n+  assert.equal(calls, 3);\n+  assert.equal(q.status(id), \"failed\");\n+});\n+\n+test(\"a retried job keeps its priority but goes behind same-priority jobs\", async () => {\n+  const c = clock(0);\n+  const q = createQueue({ now: c.now, retries: 1, backoffMs: 0, concurrency: 1 });\n+  const order = [];\n+  let failFirst = true;\n+  q.add(\"retried\", async () => {\n+    order.push(\"retried\");\n+    if (failFirst) {\n+      failFirst = false;\n+      throw new Error(\"once\");\n+    }\n+  }, { priority: 5 });\n+  q.add(\"same-1\", async () => order.push(\"same-1\"), { priority: 5 });\n+  q.add(\"same-2\", async () => order.push(\"same-2\"), { priority: 5 });\n+  q.add(\"lower\", async () => order.push(\"lower\"), { priority: 1 });\n+\n+  for (let i = 0; i < 5; i++) await q.tick();\n+  assert.deepEqual(order, [\"retried\", \"same-1\", \"same-2\", \"retried\", \"lower\"]);\n+});\n+\n+test(\"a retried job still outranks lower priority jobs\", async () => {\n+  const c = clock(0);\n+  const q = createQueue({ now: c.now, retries: 1, backoffMs: 0 });\n+  const order = [];\n+  let failFirst = true;\n+  q.add(\"retried\", async () => {\n+    order.push(\"retried\");\n+    if (failFirst) {\n+      failFirst = false;\n+      throw new Error(\"once\");\n+    }\n+  }, { priority: 5 });\n+  q.add(\"low\", async () => order.push(\"low\"), { priority: 1 });\n+  for (let i = 0; i < 3; i++) await q.tick();\n+  assert.deepEqual(order, [\"retried\", \"retried\", \"low\"]);\n+});\n+\n+test(\"key de-duplicates queued and running jobs only\", async () => {\n+  const q = createQueue();\n+  let release;\n+  const gate = new Promise((r) => (release = r));\n+  const first = q.add(\"a\", () => gate, { key: \"k\" });\n+  assert.equal(q.add(\"a\", async () => 0, { key: \"k\" }), first);\n+  const running = q.tick();\n+  assert.equal(q.add(\"a\", async () => 0, { key: \"k\" }), first, \"still running\");\n+  release();\n+  await running;\n+  const second = q.add(\"a\", async () => 0, { key: \"k\" });\n+  assert.notEqual(second, first, \"done jobs no longer hold the key\");\n+});\n+\n+test(\"cancel only affects queued jobs\", async () => {\n+  const q = createQueue();\n+  const a = q.add(\"a\", async () => 1);\n+  const b = q.add(\"b\", async () => 2);\n+  assert.equal(q.cancel(a), true);\n+  assert.equal(q.status(a), \"cancelled\");\n+  assert.equal(q.cancel(a), false);\n+  await q.tick();\n+  assert.equal(q.status(b), \"done\");\n+  assert.equal(q.cancel(b), false);\n+  assert.equal(q.cancel(\"nope\"), false);\n+});\n+\n+test(\"events carry id, name, attempt and result/error\", async () => {\n+  const q = createQueue({ retries: 1, backoffMs: 0 });\n+  const seen = [];\n+  for (const ev of [\"start\", \"done\", \"retry\", \"failed\"]) {\n+    q.on(ev, (info) => seen.push([ev, info]));\n+  }\n+  let n = 0;\n+  const id = q.add(\"job\", async () => {\n+    if (n++ === 0) throw new Error(\"first\");\n+    return \"ok\";\n+  });\n+  await q.tick();\n+  await q.tick();\n+  assert.deepEqual(seen, [\n+    [\"start\", { id, name: \"job\", attempt: 1 }],\n+    [\"retry\", { id, name: \"job\", attempt: 1, error: seen[1][1].error }],\n+    [\"start\", { id, name: \"job\", attempt: 2 }],\n+    [\"done\", { id, name: \"job\", attempt: 2, result: \"ok\" }],\n+  ]);\n+  assert.equal(seen[1][1].error.message, \"first\");\n+});\n+\n+test(\"failed event fires when retries run out\", async () => {\n+  const q = createQueue({ retries: 0 });\n+  const events = [];\n+  q.on(\"failed\", (info) => events.push(info));\n+  const id = q.add(\"bad\", async () => {\n+    throw new Error(\"e\");\n+  });\n+  await q.tick();\n+  assert.equal(events.length, 1);\n+  assert.equal(events[0].id, id);\n+  assert.equal(events[0].attempt, 1);\n+  assert.equal(events[0].error.message, \"e\");\n+});\n+\n+test(\"unknown event names are rejected\", () => {\n+  assert.throws(() => createQueue().on(\"bogus\", () => {}), /unknown event/);\n+});\n"
+  }
+ ]
+}
