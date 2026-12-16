@@ -164,3 +164,32 @@ test("assistant offers, lead-ins and fragments are not decisions or facts (seen 
   assert.match(all, /tabs instead of commas/, "the user's own sentences are never filtered");
   assert.ok(sk.done.some((d) => /Merged #12/.test(d)), "short done lines still count");
 });
+
+test("handoff from a long real session that hit its limit (patterns from a real 170-turn Claude Code log)", () => {
+  const sk = buildSkeleton(session([
+    ["user", "Rewrite the app in Rust and finish the job."],
+    ["assistant", "Checking the Rust gate now. Next: the automation preview, then the outcome page."],
+    ["assistant", "Each remaining item is blocked on you: sign in to Gmail."],
+    ["assistant", "The full check passes: format, clippy and 218 tests."],
+    ["user", "i grant you all permission"],
+    ["assistant", "Server is up. I'll start a fresh request and listener. Choosing the account that matches the settings."],
+    ["assistant", "The full check passes: format, clippy with warnings as errors, 218 tests and a locked build. Bulk review works: both leads now show REVIEWED in `leads.rs`."],
+    ["assistant", "The automation preview is now a readable summary. The last fix: a failed sign-in should show the login page with a message, not raw JSON. Testing a deliberately wrong token first."],
+    ["assistant", "You've hit your 5-hour limit · resets 10pm (America/Chicago)"],
+    ["user", "continue, don't stop, and record a demo video at the end"],
+    ["assistant", "You've hit your 5-hour limit · resets 10pm (America/Chicago)"]
+  ]));
+  const kept = [...sk.decisions, ...sk.facts].join(" | ");
+  assert.doesNotMatch(kept, /hit your 5-hour limit/, "a usage-limit message is not a fact");
+  assert.match(sk.stopped, /5-hour limit/);
+  assert.doesNotMatch(kept, /Server is up|I'll start a fresh|Choosing the account|Checking the Rust gate/, "narration is not a decision or fact");
+  assert.equal(sk.next, null, "the agent moved past its old 'Next:'");
+  assert.match(sk.inProgress, /failed sign-in should show the login page[\s\S]*wrong token/);
+  assert.deepEqual(sk.open, [], "'blocked on you' was answered by the user's later instruction");
+  assert.equal(sk.done.filter((d) => /218 tests/.test(d)).length, 1, "the same status said twice is kept once (the latest)");
+  assert.match(sk.done.join(" | "), /locked build/);
+  assert.match(sk.latest, /demo video/);
+  const text = renderHandoff(sk, { from: "claude", turns: 11 });
+  assert.match(text, /In progress when the session stopped: .*failed sign-in/);
+  assert.match(text, /stopped here because it hit its usage limit/);
+});

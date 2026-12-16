@@ -24,6 +24,12 @@ const RE = {
   // An assistant sentence that hands the turn back to the user (an offer, a question, a lead-in to
   // a list) records nothing about the task. Found on real Claude Code logs.
   chatter: /(?::\s*$|\b(?:if you(?:'d| would)? (?:like|want|prefer)|let me know|tell me (?:if|whether|when|which)|do you want|want me to|shall i|should i)\b)/i,
+  // A vendor's usage-limit message ("You've hit your 5-hour limit · resets 10pm"): the agent
+  // stopped here. It is not a fact about the task (seen in a real Claude Code session).
+  limit: /\b(?:(?:hit|reached|exceeded) (?:your |the )?(?:\S+ )?(?:usage |session |weekly |daily |rate )?limit|usage limit|quota (?:exceeded|reached)|rate.?limited)\b/i,
+  // An agent narrating what it is about to do ("Checking …", "Now the form.", "Server is up.").
+  // Useful as "what was in progress", never as a decision or a fact.
+  narration: /^(?:(?:I'?ll|I will|I'm going to|let me)\b|goal:|[A-Z][a-z]+ing\b(?! (?:works|passes|is|was|are|were|fails)\b)|.*\bnext\.$|(?:(?:ok(?:ay)?|good|great|done|so)[,.!]?\s+)?(?:now|next|then|first|still|also|again|checking|reading|looking|going|filling|signing|switching|testing|restarting|running|trying|retrying|opening|clicking|writing|adding|building|wiring|porting|making|doing|starting|continuing|resuming|pausing|waiting|creating|updating|fixing|moving|re-?checking|verifying|confirming|registering|installing|loading|fetching|searching|submitting|investigating|re-?running|working|pinpointing|mapping|preparing|choosing|selecting|previewing)\b)/i,
   number: /\d/,
   ident: /`[^`]+`|\b[A-Z][a-zA-Z0-9]*[A-Z0-9][a-zA-Z0-9]*\b|\b\w+_\w+\b/,
   file: /(?:^|[\s`'"(])((?:\.{0,2}\/)?(?:[\w@.-]+\/)+[\w@.-]+\.[A-Za-z0-9]{1,8}|[\w@-]+\.(?:js|mjs|cjs|ts|tsx|jsx|py|go|rs|java|kt|rb|php|cs|cpp|c|h|sql|md|json|ya?ml|toml|ini|css|scss|html|sh|ps1|bat|env|lock|proto|graphql|tf))(?=$|[\s`'"),:;.])/g
@@ -80,7 +86,7 @@ function clip(s, max = MAX_ITEM) { return s.length > max ? `${s.slice(0, max - 1
  */
 export function buildSkeleton(session, { recentTurns = 6, workspace } = {}) {
   const items = { decisions: [], facts: [], done: [], open: [], files: [] };
-  let next = null;
+  let next = null, wall = null;
   const seen = new Set();
   const add = (section, text, meta) => {
     const key = `${section}:${text.toLowerCase().replace(/\s+/g, " ")}`;
@@ -102,6 +108,7 @@ export function buildSkeleton(session, { recentTurns = 6, workspace } = {}) {
   session.turns.forEach((turn, idx) => {
     const user = turn.role === "user";
     for (const s of splitSentences(turn.text)) {
+      if (!user && RE.limit.test(s) && s.length < 200) { wall = { text: clip(s), turn: idx }; continue; }
       if (RE.supersede.test(s)) supersede(s, idx);
       for (const m of s.matchAll(RE.file)) add("files", m[1].replace(/^\.\//, ""), { turn: idx });
       const isQuestion = /\?$/.test(s);
@@ -109,14 +116,17 @@ export function buildSkeleton(session, { recentTurns = 6, workspace } = {}) {
       // Users state requirements; assistants mostly explain. From assistant turns only concrete
       // sentences (numbers, names, identifiers, paths) count, so generic advice stays out.
       // Offers, lead-ins and fragments under three words from the assistant are not decisions or facts.
-      const chatter = !user && (RE.chatter.test(s) || !/\s\S+\s/.test(s));
+      // Narration and offers are never decisions, facts or "done"; a short status ("Server is up.")
+      // isn't a decision or fact either, but a short "done" ("Merged #12.") is.
+      const talk = !user && (RE.chatter.test(s) || RE.narration.test(s));
+      const chatter = talk || (!user && s.split(/\s+/).length < 5);
       if (!chatter && (user || (!isQuestion && solid)) && !(goalText && s === goalText)) {
         // A user's decision or correction always counts; an assistant's only when concrete.
-        if (user && RE.step.test(s)) { /* a step order, not a fact */ }
+        if (user && isStep(s)) { /* a step order, not a fact */ }
         else if ((RE.decision.test(s) || RE.supersede.test(s)) && (user || solid || RE.strongDecision.test(s))) add("decisions", s, { turn: idx, user });
         else if ((user && RE.constraint.test(s)) || (solid && s.length < 260 && !(turn.role === "assistant" && RE.done.test(s)))) add("facts", s, { turn: idx, user });
       }
-      if (!user && solid && RE.done.test(s) && !isQuestion && !RE.open.test(s)) add("done", s, { turn: idx });
+      if (!user && !talk && solid && RE.done.test(s) && !isQuestion && !RE.open.test(s)) add("done", s, { turn: idx });
       if (RE.open.test(s) || (turn.role === "user" && isQuestion && idx < session.turns.length - 1 && !answered(session, idx))) add("open", s, { turn: idx });
       if (RE.next.test(s)) next = { text: clip(s), turn: idx };
     }
@@ -130,6 +140,18 @@ export function buildSkeleton(session, { recentTurns = 6, workspace } = {}) {
     if (n.kind === "next") next = { text: n.text, turn: Infinity };
   }
 
+  const userTurns = session.turns.filter((t) => t.role === "user");
+  // The user's most recent real instruction. The goal comes from the first message ("do steps 1 and
+  // 2, then stop"), so without this the next agent can stop early (seen for real). Bare step orders
+  // ("Continue.") say nothing new and are skipped.
+  const lastAsk = [...userTurns].reverse().find((t) => !isStep(String(t.text ?? "").trim()) && t !== userTurns[0]);
+  const lastAskIdx = lastAsk ? session.turns.indexOf(lastAsk) : -1;
+  // The agent's open items from before the user's latest real instruction were answered by it
+  // (seen for real: "still blocked on you" after the user had granted what was needed).
+  for (const it of items.open) if (!it.user && !it.pinned && it.turn < lastAskIdx) it.superseded = true;
+  // "Done" lines that say the same thing again: keep the latest (seen for real: one status six times).
+  dedupeSimilar(items.done);
+
   const sections = {};
   for (const sec of SECTION_ORDER) {
     const live = items[sec].filter((i) => !i.superseded);
@@ -138,25 +160,58 @@ export function buildSkeleton(session, { recentTurns = 6, workspace } = {}) {
     const rest = live.filter((i) => !i.pinned).slice(-(Math.max(0, CAPS[sec] - pinned.length)));
     sections[sec] = [...rest, ...pinned].map((i) => i.text);
   }
-  const userTurns = session.turns.filter((t) => t.role === "user");
   sections.goal = goalNote?.text ?? session.meta?.goal ?? clip(splitSentences(userTurns[0]?.text ?? "").slice(0, 2).join(" "), MAX_USER_ITEM) ?? null;
-  sections.next = next?.text ?? null;
-  // The user's most recent real instruction. The goal comes from the first message ("do steps 1 and
-  // 2, then stop"), so without this the next agent can stop early (seen for real). Bare step orders
-  // ("Continue.") say nothing new and are skipped.
-  const lastAsk = [...userTurns].reverse().find((t) => !RE.step.test(String(t.text ?? "").trim()) && t !== userTurns[0]);
+  // A "next step" the agent moved past (two or more of its turns came after it) is stale. What it
+  // was doing last is then the better pointer (seen for real).
+  // Agent turns with real content: a turn that is only a limit message (it can repeat, seen for real) isn't one.
+  const agentTurns = session.turns.map((t, i) => (t.role === "assistant" && !splitSentences(t.text).every((x) => RE.limit.test(x)) ? i : -1)).filter((i) => i >= 0);
+  const after = next && next.turn !== Infinity ? agentTurns.filter((i) => i > next.turn).length : 0;
+  sections.next = next && after < 2 ? next.text : null;
+  const lastAgent = agentTurns.at(-1);
+  if (!sections.next && lastAgent != null) {
+    // The last few sentences across the agent's last two turns: what it was fixing, and how far it got.
+    const said = agentTurns.slice(-2).flatMap((i) => splitSentences(session.turns[i].text)).filter((x) => !RE.limit.test(x));
+    if (said.length) sections.inProgress = clip(said.slice(-3).join(" "));
+  }
+  if (wall && wall.turn >= (agentTurns.at(-1) ?? -1) - 1) sections.stopped = wall.text;
   sections.latest = lastAsk ? clip(String(lastAsk.text).trim(), MAX_USER_ITEM) : null;
   const older = session.turns.slice(0, Math.max(0, session.turns.length - recentTurns));
   // Condensed older turns: only sentences that carry specifics survive.
+  let prevGist = null;
   sections.earlier = older.map((t) => {
     const ss = splitSentences(t.text);
     const keep = ss.filter(isConcrete).slice(0, 3);
     const gist = keep.length ? keep.join(" ") : t.role === "user" ? ss[0] ?? "" : "";
-    return gist ? `${t.role === "assistant" ? "Assistant" : "User"}: ${clip(gist)}` : null;
+    if (!gist) return null;
+    // A run of near-identical turns (an agent repeating "still waiting") is said once.
+    if (t.role === "assistant" && prevGist && similar(gist, prevGist)) return null;
+    prevGist = t.role === "assistant" ? gist : null;
+    return `${t.role === "assistant" ? "Assistant" : "User"}: ${clip(gist)}`;
   }).filter(Boolean);
   if (workspace) sections.workspace = workspace;
   return sections;
 }
+
+const words = (s) => new Set(String(s).toLowerCase().match(/[a-z0-9_.-]{3,}/g) ?? []);
+/** Two lines that say nearly the same thing (word-set Jaccard >= 0.6). */
+export function similar(a, b) {
+  const x = words(a), y = words(b);
+  if (!x.size || !y.size) return false;
+  let n = 0;
+  for (const w of x) if (y.has(w)) n++;
+  // Near-equal, or the shorter line says nothing the longer one doesn't.
+  return n / (x.size + y.size - n) >= 0.6 || n / Math.min(x.size, y.size) >= 0.85;
+}
+function dedupeSimilar(list) {
+  for (let i = 0; i < list.length; i++) {
+    if (list[i].pinned || list[i].superseded) continue;
+    if (list.slice(i + 1).some((later) => !later.superseded && similar(list[i].text, later.text))) list[i].superseded = true;
+  }
+}
+
+// A bare step order ("Continue.", "Now do step 3.") says nothing new. A longer message that starts
+// the same way usually adds instructions ("continue, don't stop, and record a demo video"): it counts.
+const isStep = (t) => RE.step.test(t) && t.split(/\s+/).length <= 6;
 
 const STARTERS = new Set("the this that these those we it its let's lets use our a an in on at before after each please actually correction update scratch got noted understood make if when then so and but also yes no ok okay sure thanks thank i you they there here what which who how why where all any some every most more many keep monitoring communication documentation edge automating rollback".split(" "));
 
@@ -215,6 +270,8 @@ export function renderHandoff(sections, { from, turns, earlier = true } = {}) {
     lines.push(sec === "files" ? list.join(", ") : list.map((s) => `- ${s}`).join("\n"));
   }
   if (sections.next) lines.push(`Next step: ${sections.next}`);
+  if (sections.inProgress) lines.push(`In progress when the session stopped: ${sections.inProgress}`);
+  if (sections.stopped) lines.push(`The previous agent stopped here because it hit its usage limit ("${sections.stopped}"). Pick up the work in progress; don't start over.`);
   if (sections.workspace) lines.push(`### Workspace\n${sections.workspace}`);
   if (sections.summary) lines.push(`### Summary\n${sections.summary}`);
   if (earlier && sections.earlier?.length) lines.push(renderEarlier(sections));

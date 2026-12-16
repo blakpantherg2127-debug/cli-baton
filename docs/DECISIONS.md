@@ -347,3 +347,23 @@ and why. P-entries were provisional choices made while the design awaited approv
   `node --test`. Each fix has a regression test, including verifying with Node's own path
   (`C:\Program Files\…`, quoted, with a space). The lesson: keep testing on real repos with their
   own toolchains, not only on fixtures.
+- **D-73 Judge handoffs by reading real ones.** The fact-retention eval scores synthetic sessions.
+  Reading the handoff of a real 170-turn Claude Code session showed what it can't:
+  - The vendor's limit message landed in "Facts".
+  - "Next step" pointed at work done many turns earlier.
+  - "Still blocked on you" survived the user granting exactly that.
+  - Agent narration filled the decisions.
+  - One status appeared six times.
+  - A latest instruction that began "continue, …" was nearly lost as a bare step order.
+
+  The fixes are narrow rules, each tied to a pattern seen in that log and pinned by a regression
+  test built from it:
+  - Limit messages become a "stopped here" marker.
+  - "In progress" takes the agent's last sentences when its "Next:" is stale.
+  - Narration and short statuses aren't decisions or facts, but a short "done" (`Merged #12.`) still is.
+  - The agent's open items from before the user's latest real instruction are dropped.
+  - Near-duplicates are dropped by word overlap.
+  - Bare step orders are at most 6 words.
+
+  Fact retention stays at 97.9–98.3%. The real handoff is now about the work: what's done,
+  what's in progress, and why it stopped.
