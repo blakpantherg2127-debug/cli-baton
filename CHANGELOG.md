@@ -6,6 +6,14 @@ before 1.0, minor versions may change the API.
 ## 0.2.0 (not yet published)
 
 ### cli-baton
+- **Handoffs from long real sessions read like a colleague's notes, not a log.** Found by reading the handoff of a real 170-turn Claude Code session that hit its 5-hour limit:
+  - A usage-limit message is no longer listed as a fact. The handoff says the previous agent stopped there, and to pick up the work in progress.
+  - **"In progress when the session stopped"** gives the agent's last few sentences when its old "Next:" was already behind it. A stale "Next step" is dropped.
+  - Agent narration ("Checking …", "I'll …", "Server is up.", "Choosing …") is no longer counted as a decision or fact.
+  - The agent's open items from before your latest real instruction are dropped, because your reply addressed them.
+  - The same status said repeatedly is kept once in "Done" and in the condensed history.
+  - A longer message that starts with "continue" ("continue, don't stop, and record a demo video") counts as your latest request, not as a bare step order.
+  - Fact retention is unchanged (97.9–98.3%).
 - **README first screen: one path.** Install, run `watch --install` once, then `continue` or `relay --pickup` when a limit hits, followed by **what `relay` can and can't do**: its own branch, no pushes, every turn a commit, official edit modes only, your tests decide, and when it stops. Everything else moved under "More ways to use it". Version 0.2.0; `cli-baton-jobs` and `cli-baton-learn` now depend on `^0.2.0`.
 - Fixes found by an honest test on a real project (a Python repo with a 7-minute test suite), none of which the benchmarks hit:
   - **Verify commands with quotes broke on Windows.** For example `"C:\path with spaces\python.exe" -m pytest`: Node escaped the quotes, cmd couldn't find the program, and every turn was told "exit code 1" while the tests were actually passing. Commands now reach `cmd /s /c` exactly as written.
