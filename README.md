@@ -1,39 +1,54 @@
 # cli-baton
 
-**Your coding agent hit its usage limit halfway through a task. Keep going on another one, in the same repo, without re-explaining anything.**
+**When your coding agent hits its usage limit, the task keeps going on your other agents, and it
+finishes even if you've walked away.**
 
-cli-baton is a session layer for the AI agents you already use: Claude Code, Codex, Gemini CLI, agy,
-and API models. It owns the conversation instead of any one vendor, so a long task survives any
-single model, account or tool.
+Works with Claude Code, Codex and Antigravity (and Gemini CLI with an API key), on your own
+subscriptions and logins. It runs on your machine; nothing is hosted.
 
-```bash
-npx cli-baton continue
-```
-
-That's the whole move. It finds your latest Claude Code, Codex or Antigravity session for this
-folder, writes a handoff, and opens the next ready agent (Codex, Claude Code, Antigravity or
-Gemini CLI) right in your terminal, already reading it. The handoff carries what you asked for, the decisions, the
-corrections, the files changed and the test state, and the full earlier conversation sits next to
-it. You keep working there as usual. When that agent walls too, run `continue` again: the history
-follows you from tool to tool. `--show` previews the handoff without spending anything.
-
-**Or don't come back at all.** `relay` finishes the task by itself:
+## Start here
 
 ```bash
-npx cli-baton relay --pickup --verify "npm test"       # finish the session that just walled, unattended
-npx cli-baton relay "Migrate the API client to v2" --verify "npm test"   # or start a long task fresh
+npm install -g cli-baton     # not on npm yet: until then, install from this repo (docs/BETA.md)
+cli-baton watch --install    # once: from now on, cli-baton notices when Claude Code or Codex hits its limit
 ```
 
-Each turn goes to the best ready agent, on a branch of its own, with a checkpoint commit and your
-tests after every turn. When an agent hits its limit, the next one continues from the handoff. When
-every agent is at its limit, the relay waits for the earliest official reset and carries on. It
-stops when your tests pass, and tells you which branch to review. If it's interrupted,
-`relay --resume` picks it back up. Add `--review` for team mode: once the tests pass, a *different*
-agent (another vendor when one is ready) reviews the whole diff against the goal in a fresh,
-read-only session. Real problems it finds are fixed before the task counts as done, with at most
-2 review rounds. Verified for real: a Claude Code session did steps 1–2 of a
-refactor and was walled (simulated). `relay --pickup` then had Codex finish steps 3–5 unattended,
-with 8/8 tests passing in 30 seconds.
+Then work as usual. When an agent hits its limit, you get a notification. Then either:
+
+```bash
+cli-baton continue                              # carry on yourself in the next agent, handoff loaded
+cli-baton relay --pickup --verify "npm test"    # or let it finish unattended; review the branch later
+```
+
+- **`continue`** finds your latest Claude Code, Codex or Antigravity session for this folder,
+  writes a handoff (what you asked for, decisions and corrections, files changed, test state) and
+  opens the next ready agent in your terminal, already reading it. `--show` previews the handoff
+  for free.
+- **`relay`** works on a branch of its own. Each turn goes to the best ready agent, with your
+  tests and a checkpoint commit after every turn. When an agent hits its limit, the next one
+  continues. When every agent is at its limit, it waits for the earliest official reset. It stops
+  when your tests pass. Add `--review` and a *different* agent reviews the whole diff before it
+  counts as done.
+
+## What `relay` can and can't do
+
+It edits code without you watching, so here is exactly what it does:
+
+- **Its own branch only.** It creates `baton/relay-…` from your current commit and works there. It
+  never touches your other branches, and it never pushes or merges.
+- **Your changes stay yours.** It refuses to start on uncommitted changes. The exception is
+  `--pickup`, where they are the walled agent's work and become the first checkpoint.
+- **Every turn is a commit**, including a turn cut off by a limit or Ctrl-C. Review it with
+  `git log` and `git diff main...baton/relay-…`, and keep it or delete the branch.
+- **Official edit modes, no bypass flags.** Edits go through each vendor's own edit mode (Claude
+  `acceptEdits`, Codex `workspace-write`, Antigravity `accept-edits`). Whether an agent may run
+  shell commands is up to that agent's own settings, not cli-baton.
+- **Your tests decide "done".** It runs your `--verify` command after every turn, on your machine.
+- **It stops on its own** when the tests pass; when nothing changes for 3 turns; when agents keep
+  failing for reasons other than a limit; or at `--max-turns` (30) / `--max-hours` (24).
+  `relay --resume` carries on.
+- **Limits are waited out, never evaded.** No account rotation, and nothing runs on an agent
+  that is at its limit.
 
 > **Your accounts, your terms.** cli-baton runs on your machine with your own CLI logins and API
 > keys. It is not a hosted service, it does not rotate accounts, it adds no permission flags, and it
@@ -60,7 +75,7 @@ Measured on real CLIs, not mocks ([full results, method and limits](docs/bench/R
 - **[A real refactor](examples/coding-handoff)** started on Claude, hit a wall, and was finished by
   Codex from "Continue the task." alone. Hidden tests: 9/9.
 
-## Three ways to use it
+## More ways to use it
 
 **1. From your terminal**, when an agent walls:
 
