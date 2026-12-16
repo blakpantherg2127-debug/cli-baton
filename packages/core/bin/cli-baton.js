@@ -4,6 +4,7 @@ import { createGateway } from "../src/index.js";
 import { describeError } from "../src/errors.js";
 import { serve, resolveToken } from "../src/server.js";
 import { readFileSync, writeFileSync } from "node:fs";
+import { SELF } from "../src/self.js";
 
 const [cmd = "help", ...rest] = process.argv.slice(2);
 const flags = new Set(rest.filter((a) => a.startsWith("--")));
@@ -74,7 +75,7 @@ async function main() {
       const sub = positional[0] ?? "status";
       if (sub === "install") {
         const r = w.installHook({ file, command: w.hookCommand(), matcher: flag("--matcher", "rate_limit") });
-        console.log(r.added ? `Installed the cli-baton StopFailure hook in ${file}.\nWhen Claude Code hits its usage limit, you'll get a notification to run \`npx cli-baton continue\`. Remove it with \`cli-baton hooks uninstall${flags.has("--user") ? " --user" : ""}\`.` : `Already installed in ${file}.`);
+        console.log(r.added ? `Installed the cli-baton StopFailure hook in ${file}.\nWhen Claude Code hits its usage limit, you'll get a notification to run \`${SELF} continue\`. Remove it with \`cli-baton hooks uninstall${flags.has("--user") ? " --user" : ""}\`.` : `Already installed in ${file}.`);
       } else if (sub === "uninstall") {
         const r = w.uninstallHook({ file });
         console.log(r.removed ? `Removed the cli-baton hook from ${file}.` : `No cli-baton hook in ${file}.`);
@@ -172,7 +173,7 @@ No backend found yet. cli-baton uses the AI tools you already have; set up any o
   An API key    GEMINI_API_KEY, DEEPSEEK_API_KEY, or OPENAI_API_KEY + OPENAI_MODEL
   Local model   Ollama running on this machine
 
-Then run \`npx cli-baton detect\` again. \`npx cli-baton doctor\` explains anything that looks wrong.`);
+Then run \`${SELF} detect\` again. \`${SELF} doctor\` explains anything that looks wrong.`);
         return 0;
       }
       console.log("\naliases:");
@@ -306,7 +307,7 @@ Then run \`npx cli-baton detect\` again. \`npx cli-baton doctor\` explains anyth
       const { token, source, generated } = resolveToken();
       const s = await serve({ gateway: gw, token, port: Number(flag("--port", 4100)), host: flag("--host", "127.0.0.1"), allowAgent: flags.has("--allow-agent") });
       console.log(`cli-baton listening on ${s.url}  (OpenAI base URL: ${s.url}/v1)`);
-      console.log(`token: ${generated ? "generated and stored in" : "from"} ${source}  (print it with: npx cli-baton token)`);
+      console.log(`token: ${generated ? "generated and stored in" : "from"} ${source}  (print it with: ${SELF} token)`);
       console.log(`models: ${gw.status().aliases.map((a) => a.alias).join(", ")}`);
       const stop = async () => { await s.close(); await gw.close(); process.exit(0); };
       process.once("SIGINT", stop);

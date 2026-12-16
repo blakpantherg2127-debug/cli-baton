@@ -9,8 +9,9 @@ import { existsSync, readFileSync, writeFileSync, mkdirSync } from "node:fs";
 import { homedir } from "node:os";
 import { join, dirname } from "node:path";
 import { parseResetTime, classifyText } from "./errors.js";
+import { SELF } from "./self.js";
 
-export const WALL_MESSAGE = "Claude Code hit its usage limit. Continue on another agent: npx cli-baton continue";
+export const WALL_MESSAGE = `Claude Code hit its usage limit. Continue on another agent: ${SELF} continue`;
 const MARK = /cli-baton(?:\.js)?"?\s+wall\b/;
 
 /** Desktop notification on Windows (toast), macOS (osascript) or Linux (notify-send). Never throws. */
