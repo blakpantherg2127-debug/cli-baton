@@ -262,6 +262,10 @@ export function renderHandoff(sections, { from, turns, earlier = true } = {}) {
   lines.push(`You are continuing an existing session${from ? ` that was running on ${from}` : ""}${turns ? ` (${turns} turns so far)` : ""}. Treat this as your own working memory. When items conflict, the later one wins.`);
   if (sections.goal) lines.push(`Goal: ${sections.goal}`);
   if (sections.latest) lines.push(`Latest request from the user: ${sections.latest}`);
+  // Where the work stands comes before the lists: an agent reads the top first (seen for real: with
+  // this at the bottom, the next agent took up the latest request and left a half-done fix unfinished).
+  if (sections.inProgress) lines.push(`In progress when the session stopped (finish this first): ${sections.inProgress}`);
+  if (sections.stopped) lines.push(`The previous agent stopped here because it hit its usage limit ("${sections.stopped}"). Pick up the work in progress; don't start over.`);
   const titles = { decisions: "Decisions", facts: "Facts and constraints", done: "Done", open: "Open items", files: "Key files" };
   for (const sec of SECTION_ORDER) {
     const list = sections[sec] ?? [];
@@ -270,8 +274,6 @@ export function renderHandoff(sections, { from, turns, earlier = true } = {}) {
     lines.push(sec === "files" ? list.join(", ") : list.map((s) => `- ${s}`).join("\n"));
   }
   if (sections.next) lines.push(`Next step: ${sections.next}`);
-  if (sections.inProgress) lines.push(`In progress when the session stopped: ${sections.inProgress}`);
-  if (sections.stopped) lines.push(`The previous agent stopped here because it hit its usage limit ("${sections.stopped}"). Pick up the work in progress; don't start over.`);
   if (sections.workspace) lines.push(`### Workspace\n${sections.workspace}`);
   if (sections.summary) lines.push(`### Summary\n${sections.summary}`);
   if (earlier && sections.earlier?.length) lines.push(renderEarlier(sections));

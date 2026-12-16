@@ -233,3 +233,28 @@ test("checkpoints leave out build output the project's .gitignore misses, and hu
   assert.ok(files.includes("steps.txt"), files.join(","));
   assert.ok(!files.some((f) => f.startsWith("target/") || f === "huge.bin"), files.join(","));
 });
+
+test("pickup never resumes the user's own tool session, even when a target shares the tool's name and it was imported before (found for real)", async () => {
+  const { pickUp } = await import("../src/continue.js");
+  const clock = { t: Date.now() }, log = [], claudeReqs = [];
+  const claudeLike = { id: "claude", kind: "cli", capabilities: () => ({ agentMode: true, nativeResume: true }), invoke: async (req) => { claudeReqs.push(req.native ?? {}); return { text: "claude here", usage: { input: 1, output: 1 } }; } };
+  const dir = repo();
+  const gw = await createGateway({ adapters: [claudeLike, agent("bb", { clock, log })], detect: false, now: () => clock.t, stateDir: join(dir, ".clibaton"), sharedStateDir: false,
+    config: { targets: { claude: { adapter: "claude", provider: "anthropic" }, bb: { adapter: "bb", provider: "b" } } } });
+  try {
+    const logFile = join(mkdtempSync(join(tmpdir(), "relay-log-")), "22222222-aaaa-bbbb-cccc-000000000000.jsonl");
+    writeFileSync(logFile, [
+      { type: "user", sessionId: "22222222-aaaa", cwd: dir, timestamp: new Date(clock.t - 60000).toISOString(), message: { role: "user", content: "Write three steps into steps.txt, one per line." } },
+      { type: "assistant", sessionId: "22222222-aaaa", cwd: dir, timestamp: new Date(clock.t - 30000).toISOString(), message: { role: "assistant", content: [{ type: "text", text: "Wrote nothing yet." }] } }
+    ].map((r) => JSON.stringify(r)).join("\n") + "\n");
+    await pickUp(gw, { cwd: dir, from: "claude", file: logFile }); // imported once already (e.g. by `continue --show`)
+    const r = await relay(gw, { ...quiet, cwd: dir, pickup: true, from: "claude", file: logFile, verify: "node check.js", now: () => clock.t });
+    assert.equal(r.status, "done");
+    assert.equal(readRelay(gw).turns[0].target, "bb", "the first turn goes to an agent other than the one that stopped");
+    const s = gw.sessionStore.load(r.sessionId);
+    assert.equal(s.natives.claude, undefined, "an imported id is not a resumable native session");
+    assert.equal(s.sources.claude, "22222222-aaaa");
+    await gw.run("@claude", "one more thing", { sessionId: r.sessionId, mode: "agent", cwd: dir, allowEdits: true });
+    assert.equal(claudeReqs.at(-1).resumeId, undefined, "Claude starts fresh from the handoff, never inside the user's own session");
+  } finally { await gw.close(); }
+});

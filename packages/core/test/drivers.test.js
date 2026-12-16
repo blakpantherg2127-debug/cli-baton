@@ -318,3 +318,19 @@ test("agent turns get their own, longer default time limit; plain prompts keep t
     assert.deepEqual(seen, [["completion", 300000], ["agent", 1800000], ["agent", 1234]]);
   } finally { await gw.close(); }
 });
+
+test("claude: an empty final result after the agent wrote text uses its own words; a tool-only agent turn still counts (found for real)", async () => {
+  const { resultFrom } = await import("../src/adapters/claude.js");
+  const lines = [
+    { type: "system", subtype: "init", session_id: "s1", model: "claude-x" },
+    { type: "assistant", message: { content: [{ type: "text", text: "Fixed the login page." }, { type: "tool_use", name: "Edit", input: {} }] } },
+    { type: "assistant", message: { content: [{ type: "tool_use", name: "Bash", input: { command: "cargo test" } }] } },
+    { type: "result", subtype: "success", is_error: false, result: "", session_id: "s1" }
+  ].map((m) => JSON.stringify(m)).join("\n");
+  const parsed = parseClaudeStream(lines);
+  assert.equal(parsed.text, "");
+  assert.equal(resultFrom(parsed, { target: {}, prompt: "p" }).text, "Fixed the login page.");
+  const toolsOnly = parseClaudeStream(lines.replace(/"Fixed the login page\."/, '""'));
+  assert.match(resultFrom(toolsOnly, { target: {}, prompt: "p", mode: "agent" }).text, /without a message\. Tools used: Edit, Bash/);
+  assert.throws(() => resultFrom(toolsOnly, { target: {}, prompt: "p" }), (e) => e.code === "EMPTY_OUTPUT", "a plain prompt with no answer is still empty");
+});

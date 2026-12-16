@@ -107,7 +107,10 @@ export async function pickUp(gw, o) {
       message: `Merged ${turns.length} new turn(s) from your ${TOOL_NAMES[source.tool]} session into cli-baton session ${lin.sessionId}.` };
   }
   const owner = o.fresh ? null : ownerSession(gw, source.id);
-  const id = owner ?? `${source.tool}-${String(source.id).replace(/[^A-Za-z0-9_-]/g, "").slice(0, 8)}`;
+  // A session imported earlier is continued under its id, but it is still the tool's session: the
+  // next turn moves to another agent (switchFrom below), it doesn't "stay" as with our own runs.
+  const prior = owner || o.fresh ? null : importedSession(gw, source.id);
+  const id = owner ?? prior ?? `${source.tool}-${String(source.id).replace(/[^A-Za-z0-9_-]/g, "").slice(0, 8)}`;
   if (o.fresh && gw.sessionStore.exists(id)) gw.sessions.delete(id);
   let message;
   if (owner) message = `Continuing cli-baton session ${id} (the latest ${TOOL_NAMES[source.tool]} log came from cli-baton's last run).`;
@@ -193,6 +196,15 @@ export async function runPrompt(gw, { prompt, model = "best", sessionId, agent =
   const r = await streamTurn(gw, model, prompt, opts, out);
   info(`— ${r?.target ?? model}${r?.handoff ? `, continued from ${r.handoff.from}` : ""}${sessionId ? ` · session ${sessionId}` : ""}`);
   return r;
+}
+
+/** The cli-baton session that imported this tool session id earlier, if any. */
+export function importedSession(gw, sourceId) {
+  if (!sourceId) return null;
+  for (const { id } of gw.sessionStore.list()) {
+    try { if (Object.values(gw.sessionStore.load(id).sources ?? {}).includes(String(sourceId))) return id; } catch { /* unreadable session: skip */ }
+  }
+  return null;
 }
 
 /** The cli-baton session that recorded this native session id (from an agent it ran), if any. */

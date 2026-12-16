@@ -6,6 +6,11 @@ before 1.0, minor versions may change the API.
 ## 0.2.0 (not yet published)
 
 ### cli-baton
+- Fixes from continuing a **real** walled Claude Code session (a 170-turn Rust rewrite) with `relay --pickup`:
+  - **A pickup never resumes your own tool session.** Ids imported from a tool's log are now provenance only. Before, when a target was named after its tool (`claude`), the imported id was taken as cli-baton's own: Claude resumed the user's real session, old `/goal` loop included, and "send the first turn to a different agent" was switched off.
+  - **Finish what was in progress first.** The handoff puts "In progress when the session stopped (finish this first)" and the usage-limit note right after the latest request, and a pickup's first prompt says to finish that before the latest request. With it at the bottom, the next agent took up the latest request and left a half-done fix unfinished.
+  - **Claude turns that wrote text but ended on a tool call** no longer count as an empty failure: Claude's own words are the answer. A tool-only agent turn counts as done.
+  - **Cargo's per-binary `test result` lines are summed** (two test files were reported as 3 tests instead of 10).
 - **Handoffs from long real sessions read like a colleague's notes, not a log.** Found by reading the handoff of a real 170-turn Claude Code session that hit its 5-hour limit:
   - A usage-limit message is no longer listed as a fact. The handoff says the previous agent stopped there, and to pick up the work in progress.
   - **"In progress when the session stopped"** gives the agent's last few sentences when its old "Next:" was already behind it. A stale "Next step" is dropped.

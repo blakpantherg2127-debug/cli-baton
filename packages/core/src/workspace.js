@@ -86,16 +86,18 @@ export function parseTestOutput(text) {
   }
   // pytest: "=== 2 failed, 10 passed in 0.5s ===", or with -q the bare "2 failed, 10 passed in 0.5s".
   // Errors (a test file that can't be imported) count as failures.
-  else if (/^(?:=+ )?[^\n=]*\b\d+ (?:passed|failed|errors?)\b[^\n=]* in [\d.]+s/m.test(s)) {
+  // (cargo's "test result: ok. 3 passed; … finished in 0.49s" is cargo's, not pytest's: excluded.)
+  else if (!/^test result: /m.test(s) && /^(?:=+ )?[^\n=]*\b\d+ (?:passed|failed|errors?)\b[^\n=]* in [\d.]+s/m.test(s)) {
     const line = s.match(/^(?:=+ )?([^\n=]*\b\d+ (?:passed|failed|errors?)\b[^\n=]*) in [\d.]+s/m)?.[1] ?? "";
     passed = Number(line.match(/(\d+) passed/)?.[1] ?? 0);
     failed = Number(line.match(/(\d+) failed/)?.[1] ?? 0) + Number(line.match(/(\d+) errors?\b/)?.[1] ?? 0);
     for (const m of s.matchAll(/^(?:FAILED|ERROR) (\S+)(?: - (.*))?$/gm)) failures.push({ name: m[1], message: (m[2] ?? "").slice(0, 300) });
   }
-  // cargo: "test result: FAILED. 10 passed; 2 failed;"
+  // cargo: "test result: FAILED. 10 passed; 2 failed;", one line per test binary: summed (found for
+  // real: two test files reported as 3 tests instead of 10).
   else if (/test result: (ok|FAILED)\. \d+ passed; \d+ failed/.test(s)) {
-    passed = num(/test result: \w+\. (\d+) passed/);
-    failed = num(/(\d+) failed;/);
+    passed = 0; failed = 0;
+    for (const m of s.matchAll(/test result: \w+\. (\d+) passed; (\d+) failed/g)) { passed += Number(m[1]); failed += Number(m[2]); }
     for (const m of s.matchAll(/^---- (\S+) stdout ----$/gm)) failures.push({ name: m[1], message: "" });
   }
   // go test: "--- FAIL: TestX" / "--- PASS: TestY"

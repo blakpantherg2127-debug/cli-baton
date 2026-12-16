@@ -190,6 +190,7 @@ test("handoff from a long real session that hit its limit (patterns from a real 
   assert.match(sk.done.join(" | "), /locked build/);
   assert.match(sk.latest, /demo video/);
   const text = renderHandoff(sk, { from: "claude", turns: 11 });
-  assert.match(text, /In progress when the session stopped: .*failed sign-in/);
+  assert.match(text, /In progress when the session stopped \(finish this first\): .*failed sign-in/);
+  assert.ok(text.indexOf("In progress when") < text.indexOf("### Done"), "where the work stands comes before the lists");
   assert.match(text, /stopped here because it hit its usage limit/);
 });
