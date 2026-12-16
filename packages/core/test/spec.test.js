@@ -223,3 +223,38 @@ test("committed evidence (fixtures, demo results) has no personal paths in any s
   assert.ok(files.length >= 3);
   for (const f of files) assert.ok(!/[A-Za-z]:(\\{1,4}|\/)Users(\\{1,4}|\/)(?!user\b)|AppData|@gmail\.com/i.test(read(f)), f);
 });
+
+test("JSONL reading: CRLF, blank lines, a truncated last line; a corrupt middle line is SESSION_CORRUPT", async () => {
+  const { jsonLines } = await import("../src/spec.js");
+  assert.deepEqual([...jsonLines('{"a":1}\r\n\r\n{"a":2}\r\n{"a":3}')], [{ a: 1 }, { a: 2 }, { a: 3 }], "no newline after the last record");
+  assert.deepEqual([...jsonLines('{"a":1}\n{"a":2\n\n')], [{ a: 1 }], "a log cut mid-write keeps what's complete");
+  assert.throws(() => [...jsonLines('{"a":1}\nnot json\n{"a":3}\n')], (e) => e.code === "SESSION_CORRUPT" && /line 2/.test(e.message));
+  assert.deepEqual([...jsonLines('{"k":"x"}\n{"k":"y"}\n', (l) => l.includes('"y"'))], [{ k: "y" }], "only kept lines are parsed");
+});
+
+test("imports skip what they never read, without missing anything", async () => {
+  const { fromClaudeCode, fromCodexRollout } = await import("../src/spec.js");
+  const ts = "2026-12-16T10:00:00Z";
+  const claude = [
+    { type: "user", timestamp: ts, sessionId: "s", cwd: "/w", message: { role: "user", content: "Fix the bug in a.js" } },
+    { type: "user", timestamp: ts, sessionId: "s", toolUseResult: { stdout: "huge" }, message: { role: "user", content: [{ type: "tool_result", content: "huge output" }] } },
+    { type: "attachment", timestamp: ts, attachment: { body: "x".repeat(1000) } },
+    "not json, but not a turn either: \"type\":\"api-request-blob\"",
+    { type: "assistant", timestamp: ts, message: { role: "assistant", content: [{ type: "text", text: "Fixed it." }] } }
+  ].map((r) => (typeof r === "string" ? r : JSON.stringify(r))).join("\n");
+  const c = fromClaudeCode(claude);
+  assert.deepEqual(c.filter((r) => r.type === "turn").map((r) => r.text), ["Fix the bug in a.js", "Fixed it."]);
+  const codex = [
+    { timestamp: ts, type: "session_meta", payload: { id: "t1", cwd: "/w" } },
+    { timestamp: ts, type: "compacted", payload: { replacement_history: [{ type: "message", role: "user", content: [{ type: "input_text", text: "OLD" }] }] } },
+    { timestamp: ts, type: "response_item", payload: { type: "reasoning", summary: [] } },
+    { timestamp: ts, ordinal: 7, type: "response_item", payload: { type: "function_call_output", output: "big" } },
+    { timestamp: ts, ordinal: 8, type: "response_item", payload: { type: "message", role: "assistant", content: [{ type: "output_text", text: "Looking." }] } },
+    { timestamp: ts, type: "response_item", payload: { type: "message", role: "user", content: [{ type: "input_text", text: "Rename calc" }] } },
+    // A different key order (a future format): parsed anyway, so it isn't missed.
+    { payload: { role: "assistant", type: "message", content: [{ type: "output_text", text: "Renamed." }] }, type: "response_item", timestamp: ts }
+  ].map((r) => JSON.stringify(r)).join("\n");
+  const x = fromCodexRollout(codex);
+  assert.deepEqual(x.filter((r) => r.type === "turn").map((r) => r.text), ["Looking.", "Rename calc", "Renamed."]);
+  assert.equal(x[0].cwd, "/w");
+});
