@@ -154,6 +154,16 @@ test("streaming: native deltas, emulation, and no failover after the first delta
   await assert.rejects((async () => { for await (const ev of s) if (ev.type === "text") got += ev.delta; })(), (e) => e.code === "STREAM_INTERRUPTED");
   assert.equal(got, "partial ");
   assert.equal(n, 1);
+  // A usage limit that lands mid-stream still cools the target (found with RelayBench), and is reported.
+  assert.notEqual(gw.status().targets.find((t) => t.target === "f").state, "ready", "a mid-stream 503 cools the target briefly too");
+  gw.clearCooldown("f");
+  const errs = [];
+  gw.on("error", (e) => errs.push(e));
+  flaky.stream = async function* () { yield { type: "text", delta: "half a turn " }; throw new GatewayError("usage limit reached, resets in 3 hours", { code: "QUOTA_LIMIT" }); };
+  await assert.rejects((async () => { for await (const ev of gw.stream("a", "go")) void ev; })(), (e) => e.code === "STREAM_INTERRUPTED" && e.attempts.at(-1).code === "QUOTA_LIMIT");
+  assert.notEqual(gw.status().targets.find((t) => t.target === "f").state, "ready", "the walled target is cooling");
+  assert.equal(errs.at(-1).code, "QUOTA_LIMIT");
+  assert.equal(errs.at(-1).streamed, true);
   await gw.close();
   const { gw: cgw } = await cliGateway();
   let out = "";

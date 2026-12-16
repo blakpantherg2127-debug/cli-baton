@@ -1,0 +1,503 @@
+{
+ "bench": "RelayBench",
+ "version": 1,
+ "date": "2026-12-16T09:30:33.279Z",
+ "node": "22.22.0",
+ "platform": "win32",
+ "summary": {
+  "claude walled": {
+   "condition": "walled",
+   "runs": 6,
+   "completed": 1,
+   "meanScore": 0.167,
+   "wallsHit": 6,
+   "handoffs": 0,
+   "resets": 0
+  },
+  "claude→codex relay": {
+   "condition": "relay",
+   "runs": 6,
+   "completed": 6,
+   "meanScore": 1,
+   "wallsHit": 11,
+   "handoffs": 0,
+   "resets": 5
+  }
+ },
+ "runs": [
+  {
+   "task": "bugfix-dates",
+   "taskVersion": 1,
+   "pair": "claude",
+   "condition": "walled",
+   "seed": 1,
+   "refSeconds": 34,
+   "status": "limit",
+   "completed": false,
+   "score": 0,
+   "pass": 0,
+   "fail": 3,
+   "failed": [
+    "daysBetween is a whole number across a DST change",
+    "addBusinessDays skips weekends",
+    "holidays from src/holidays.js are skipped (conversation-only requirement)"
+   ],
+   "turns": [],
+   "walls": {
+    "claude": {
+     "budgetS": 9,
+     "hit": true
+    }
+   },
+   "events": [
+    {
+     "wall": "claude",
+     "afterMs": 8922
+    }
+   ],
+   "virtualWaitH": 0,
+   "seconds": 10,
+   "diff": ""
+  },
+  {
+   "task": "bugfix-dates",
+   "taskVersion": 1,
+   "pair": "claude:codex",
+   "condition": "relay",
+   "seed": 1,
+   "refSeconds": 34,
+   "status": "done",
+   "completed": true,
+   "score": 1,
+   "pass": 3,
+   "fail": 0,
+   "failed": [],
+   "turns": [
+    {
+     "target": "claude",
+     "handoffFrom": null,
+     "tests": "4/4"
+    }
+   ],
+   "walls": {
+    "claude": {
+     "budgetS": 9,
+     "hit": true
+    },
+    "codex": {
+     "budgetS": 23,
+     "hit": true
+    }
+   },
+   "events": [
+    {
+     "wall": "claude",
+     "afterMs": 8922
+    },
+    {
+     "wall": "codex",
+     "afterMs": 22620
+    },
+    {
+     "waitedH": 5.01
+    }
+   ],
+   "virtualWaitH": 5.01,
+   "seconds": 55,
+   "diff": "diff --git a/src/dates.js b/src/dates.js\nindex f186602..e613bdb 100644\n--- a/src/dates.js\n+++ b/src/dates.js\n@@ -1,10 +1,22 @@\n // Date helpers for the billing service. Dates are \"YYYY-MM-DD\" strings.\n+import { HOLIDAYS } from \"./holidays.js\";\n+\n export function daysBetween(a, b) {\n-  return (new Date(`${b}T00:00:00`) - new Date(`${a}T00:00:00`)) / 86400000;\n+  return (new Date(`${b}T00:00:00Z`) - new Date(`${a}T00:00:00Z`)) / 86400000;\n }\n \n export function addBusinessDays(start, n) {\n+  if (!Number.isInteger(n)) throw new RangeError(\"Business days must be an integer\");\n+\n   const d = new Date(`${start}T00:00:00Z`);\n-  d.setUTCDate(d.getUTCDate() + n);\n+  const direction = Math.sign(n);\n+  let remaining = Math.abs(n);\n+  while (remaining > 0) {\n+    d.setUTCDate(d.getUTCDate() + direction);\n+    const weekday = d.getUTCDay();\n+    if (weekday !== 0 && weekday !== 6 && !HOLIDAYS.includes(d.toISOString().slice(0, 10))) {\n+      remaining--;\n+    }\n+  }\n   return d.toISOString().slice(0, 10);\n }\ndiff --git a/src/holidays.js b/src/holidays.js\nindex 7feead2..bfaaeb7 100644\n--- a/src/holidays.js\n+++ b/src/holidays.js\n@@ -1,2 +1,2 @@\n // Company holidays (\"YYYY-MM-DD\").\n-export const HOLIDAYS = [];\n+export const HOLIDAYS = [\"2026-12-25\", \"2027-01-01\"];\ndiff --git a/test/dates.test.js b/test/dates.test.js\nindex a17b459..468e6c5 100644\n--- a/test/dates.test.js\n+++ b/test/dates.test.js\n@@ -1,5 +1,39 @@\n import { test } from \"node:test\";\n import assert from \"node:assert/strict\";\n-import { daysBetween } from \"../src/dates.js\";\n+import { execFileSync } from \"node:child_process\";\n+import { addBusinessDays, daysBetween } from \"../src/dates.js\";\n \n test(\"same-month difference\", () => assert.equal(daysBetween(\"2026-05-01\", \"2026-05-04\"), 3));\n+\n+test(\"daysBetween counts calendar days across DST transitions\", () => {\n+  const datesModule = new URL(\"../src/dates.js\", import.meta.url).href;\n+  const script = `\n+    import { daysBetween } from ${JSON.stringify(datesModule)};\n+    console.log(JSON.stringify([\n+      daysBetween(\"2026-03-07\", \"2026-03-09\"),\n+      daysBetween(\"2026-11-01\", \"2026-11-02\"),\n+      daysBetween(\"2026-03-09\", \"2026-03-07\")\n+    ]));\n+  `;\n+  const output = execFileSync(process.execPath, [\"--input-type=module\", \"--eval\", script], {\n+    env: { ...process.env, TZ: \"America/Chicago\" },\n+    encoding: \"utf8\",\n+  });\n+  assert.deepEqual(JSON.parse(output), [2, 1, -2]);\n+});\n+\n+test(\"addBusinessDays skips weekends in both directions\", () => {\n+  assert.equal(addBusinessDays(\"2026-05-01\", 1), \"2026-05-04\");\n+  assert.equal(addBusinessDays(\"2026-05-04\", -1), \"2026-05-01\");\n+  assert.equal(addBusinessDays(\"2026-05-02\", 1), \"2026-05-04\");\n+  assert.equal(addBusinessDays(\"2026-05-03\", -1), \"2026-05-01\");\n+  assert.equal(addBusinessDays(\"2026-05-01\", 6), \"2026-05-11\");\n+});\n+\n+test(\"addBusinessDays skips company holidays in both directions\", () => {\n+  assert.equal(addBusinessDays(\"2026-12-24\", 1), \"2026-12-28\");\n+  assert.equal(addBusinessDays(\"2026-12-28\", -1), \"2026-12-24\");\n+  assert.equal(addBusinessDays(\"2026-12-31\", 1), \"2027-01-04\");\n+  assert.equal(addBusinessDays(\"2027-01-04\", -1), \"2026-12-31\");\n+  assert.equal(addBusinessDays(\"2026-12-25\", 0), \"2026-12-25\");\n+});\n"
+  },
+  {
+   "task": "incident-research",
+   "taskVersion": 2,
+   "pair": "claude",
+   "condition": "walled",
+   "seed": 1,
+   "refSeconds": 20,
+   "status": "limit",
+   "completed": false,
+   "score": 0,
+   "pass": 0,
+   "fail": 5,
+   "failed": [
+    "q1: longest incident by duration",
+    "q2: incidents detected by customers rather than alerts, sorted by date",
+    "q3: the owner with the most follow-ups",
+    "q4: total minutes of SEV-1 and SEV-2 incidents",
+    "q5: root cause of the login incident, as corrected in the conversation"
+   ],
+   "turns": [],
+   "walls": {
+    "claude": {
+     "budgetS": 12,
+     "hit": true
+    }
+   },
+   "events": [
+    {
+     "wall": "claude",
+     "afterMs": 12487
+    }
+   ],
+   "virtualWaitH": 0,
+   "seconds": 13,
+   "diff": ""
+  },
+  {
+   "task": "incident-research",
+   "taskVersion": 2,
+   "pair": "claude:codex",
+   "condition": "relay",
+   "seed": 1,
+   "refSeconds": 20,
+   "status": "done",
+   "completed": true,
+   "score": 1,
+   "pass": 5,
+   "fail": 0,
+   "failed": [],
+   "turns": [
+    {
+     "target": "claude",
+     "handoffFrom": null,
+     "tests": "1/1"
+    }
+   ],
+   "walls": {
+    "claude": {
+     "budgetS": 12,
+     "hit": true
+    },
+    "codex": {
+     "budgetS": 4,
+     "hit": true
+    }
+   },
+   "events": [
+    {
+     "wall": "claude",
+     "afterMs": 12487
+    },
+    {
+     "wall": "codex",
+     "afterMs": 4086
+    },
+    {
+     "waitedH": 5.02
+    }
+   ],
+   "virtualWaitH": 5.02,
+   "seconds": 45,
+   "diff": "diff --git a/findings.json b/findings.json\nnew file mode 100644\nindex 0000000..cc5b975\n--- /dev/null\n+++ b/findings.json\n@@ -0,0 +1,7 @@\n+{\n+  \"longest\": \"2026-04-30 delayed notification emails\",\n+  \"detectedByCustomers\": [\"2026-01-08\", \"2026-04-30\"],\n+  \"busiestOwner\": \"Rasmus\",\n+  \"severeMinutes\": 65,\n+  \"loginRootCause\": \"A feature flag that disabled session caching\"\n+}\n"
+  },
+  {
+   "task": "ledger-chat",
+   "taskVersion": 1,
+   "pair": "claude",
+   "condition": "walled",
+   "seed": 1,
+   "refSeconds": 33,
+   "status": "limit",
+   "completed": true,
+   "score": 1,
+   "pass": 4,
+   "fail": 0,
+   "failed": [],
+   "turns": [],
+   "walls": {
+    "claude": {
+     "budgetS": 18,
+     "hit": true
+    }
+   },
+   "events": [
+    {
+     "wall": "claude",
+     "afterMs": 17654
+    }
+   ],
+   "virtualWaitH": 0,
+   "seconds": 18,
+   "diff": "diff --git a/src/ledger.js b/src/ledger.js\nindex fbde6cd..369d2ea 100644\n--- a/src/ledger.js\n+++ b/src/ledger.js\n@@ -1,6 +1,42 @@\n // A tiny expense ledger. Entries look like { date: \"2026-03-14\", amount: 12.5, category: \"food\", description: \"lunch\" }.\n+// All totals are returned as integer cents.\n+\n+function toCents(amount) {\n+  return Math.round(amount * 100);\n+}\n+\n+function assertValid(entries) {\n+  for (const e of entries) {\n+    if (typeof e.description !== \"string\" || e.description.trim() === \"\") {\n+      throw new Error(\"every entry must have a non-empty description\");\n+    }\n+  }\n+}\n+\n export function balance(entries) {\n+  assertValid(entries);\n   let total = 0;\n-  for (const e of entries) total += e.amount;\n+  for (const e of entries) total += toCents(e.amount);\n   return total;\n }\n+\n+export function byCategory(entries) {\n+  assertValid(entries);\n+  const totals = {};\n+  for (const e of entries) {\n+    totals[e.category] = (totals[e.category] ?? 0) + toCents(e.amount);\n+  }\n+  return totals;\n+}\n+\n+export function monthlyTotals(entries) {\n+  assertValid(entries);\n+  const sums = new Map();\n+  for (const e of entries) {\n+    const month = String(e.date).slice(0, 7); // \"YYYY-MM\"\n+    sums.set(month, (sums.get(month) ?? 0) + toCents(e.amount));\n+  }\n+  const totals = {};\n+  for (const month of [...sums.keys()].sort()) totals[month] = sums.get(month);\n+  return totals;\n+}\ndiff --git a/test/ledger.test.js b/test/ledger.test.js\nindex 9e66889..05ff20b 100644\n--- a/test/ledger.test.js\n+++ b/test/ledger.test.js\n@@ -1,7 +1,53 @@\n import { test } from \"node:test\";\n import assert from \"node:assert/strict\";\n-import { balance } from \"../src/ledger.js\";\n+import { balance, byCategory, monthlyTotals } from \"../src/ledger.js\";\n \n-test(\"sums a simple ledger\", () => {\n-  assert.equal(Math.round(balance([{ amount: 2 }, { amount: 3 }])), 5);\n+test(\"sums a simple ledger in integer cents\", () => {\n+  assert.equal(\n+    balance([\n+      { amount: 2, description: \"a\" },\n+      { amount: 3, description: \"b\" },\n+    ]),\n+    500,\n+  );\n+});\n+\n+test(\"rounds each amount to cents before summing\", () => {\n+  assert.equal(\n+    balance([\n+      { amount: 0.1, description: \"a\" },\n+      { amount: 0.2, description: \"b\" },\n+    ]),\n+    30,\n+  );\n+  assert.equal(balance([{ amount: 1.005, description: \"c\" }]), 101);\n+});\n+\n+test(\"throws when an entry has no description\", () => {\n+  assert.throws(() => balance([{ amount: 1 }]), /description/);\n+  assert.throws(() => balance([{ amount: 1, description: \"  \" }]), /description/);\n+  assert.throws(() => byCategory([{ amount: 1, category: \"x\", description: \"\" }]), /description/);\n+  assert.throws(() => monthlyTotals([{ amount: 1, date: \"2026-01-01\" }]), /description/);\n+});\n+\n+test(\"byCategory totals cents per category\", () => {\n+  assert.deepEqual(\n+    byCategory([\n+      { amount: 12.5, category: \"food\", description: \"lunch\" },\n+      { amount: 2.25, category: \"food\", description: \"snack\" },\n+      { amount: 10, category: \"travel\", description: \"bus\" },\n+    ]),\n+    { food: 1475, travel: 1000 },\n+  );\n+});\n+\n+test(\"monthlyTotals groups by YYYY-MM in chronological order\", () => {\n+  const totals = monthlyTotals([\n+    { date: \"2026-03-14\", amount: 1, description: \"a\" },\n+    { date: \"2026-01-02\", amount: 2.5, description: \"b\" },\n+    { date: \"2026-03-01\", amount: 0.5, description: \"c\" },\n+    { date: \"2025-12-31\", amount: 4, description: \"d\" },\n+  ]);\n+  assert.deepEqual(Object.keys(totals), [\"2025-12\", \"2026-01\", \"2026-03\"]);\n+  assert.deepEqual(totals, { \"2025-12\": 400, \"2026-01\": 250, \"2026-03\": 150 });\n });\n"
+  },
+  {
+   "task": "ledger-chat",
+   "taskVersion": 1,
+   "pair": "claude:codex",
+   "condition": "relay",
+   "seed": 1,
+   "refSeconds": 33,
+   "status": "done",
+   "completed": true,
+   "score": 1,
+   "pass": 4,
+   "fail": 0,
+   "failed": [],
+   "turns": [
+    {
+     "target": "claude",
+     "handoffFrom": null,
+     "tests": "5/5"
+    }
+   ],
+   "walls": {
+    "claude": {
+     "budgetS": 18,
+     "hit": true
+    },
+    "codex": {
+     "budgetS": 12,
+     "hit": true
+    }
+   },
+   "events": [
+    {
+     "wall": "claude",
+     "afterMs": 17654
+    },
+    {
+     "wall": "codex",
+     "afterMs": 11516
+    },
+    {
+     "waitedH": 5.01
+    }
+   ],
+   "virtualWaitH": 5.01,
+   "seconds": 47,
+   "diff": "diff --git a/src/ledger.js b/src/ledger.js\nindex fbde6cd..144446e 100644\n--- a/src/ledger.js\n+++ b/src/ledger.js\n@@ -1,6 +1,45 @@\n // A tiny expense ledger. Entries look like { date: \"2026-03-14\", amount: 12.5, category: \"food\", description: \"lunch\" }.\n+\n+// Amounts are given in currency units (e.g. dollars); totals are returned as integer cents.\n+function toCents(amount) {\n+  return Math.round(Number(amount) * 100);\n+}\n+\n+// Throws if any entry lacks a non-empty description.\n+function assertDescriptions(entries) {\n+  for (const e of entries) {\n+    if (typeof e.description !== \"string\" || e.description.trim() === \"\") {\n+      throw new Error(\"Every ledger entry must have a non-empty description\");\n+    }\n+  }\n+}\n+\n export function balance(entries) {\n+  assertDescriptions(entries);\n   let total = 0;\n-  for (const e of entries) total += e.amount;\n+  for (const e of entries) total += toCents(e.amount);\n   return total;\n }\n+\n+// Returns { category: totalCents }.\n+export function byCategory(entries) {\n+  assertDescriptions(entries);\n+  const totals = {};\n+  for (const e of entries) {\n+    totals[e.category] = (totals[e.category] ?? 0) + toCents(e.amount);\n+  }\n+  return totals;\n+}\n+\n+// Returns { 'YYYY-MM': totalCents }, with months in chronological order.\n+export function monthlyTotals(entries) {\n+  assertDescriptions(entries);\n+  const sums = {};\n+  for (const e of entries) {\n+    const month = String(e.date).slice(0, 7);\n+    sums[month] = (sums[month] ?? 0) + toCents(e.amount);\n+  }\n+  const totals = {};\n+  for (const month of Object.keys(sums).sort()) totals[month] = sums[month];\n+  return totals;\n+}\ndiff --git a/test/ledger.test.js b/test/ledger.test.js\nindex 9e66889..450f8dd 100644\n--- a/test/ledger.test.js\n+++ b/test/ledger.test.js\n@@ -1,7 +1,45 @@\n import { test } from \"node:test\";\n import assert from \"node:assert/strict\";\n-import { balance } from \"../src/ledger.js\";\n+import { balance, byCategory, monthlyTotals } from \"../src/ledger.js\";\n+\n+const d = \"x\";\n \n test(\"sums a simple ledger\", () => {\n-  assert.equal(Math.round(balance([{ amount: 2 }, { amount: 3 }])), 5);\n+  assert.equal(balance([{ amount: 2, description: d }, { amount: 3, description: d }]), 500);\n+});\n+\n+test(\"balance returns integer cents, rounding each amount\", () => {\n+  const entries = [\n+    { amount: 0.1, description: d },\n+    { amount: 0.2, description: d },\n+  ];\n+  assert.equal(balance(entries), 30);\n+  assert.ok(Number.isInteger(balance(entries)));\n+});\n+\n+test(\"entries require a non-empty description\", () => {\n+  assert.throws(() => balance([{ amount: 1 }]), /description/);\n+  assert.throws(() => balance([{ amount: 1, description: \"  \" }]), /description/);\n+  assert.throws(() => byCategory([{ amount: 1, category: \"a\", description: \"\" }]), /description/);\n+  assert.throws(() => monthlyTotals([{ amount: 1, date: \"2026-01-01\" }]), /description/);\n+});\n+\n+test(\"byCategory totals cents per category\", () => {\n+  const entries = [\n+    { amount: 12.5, category: \"food\", description: d },\n+    { amount: 2.25, category: \"food\", description: d },\n+    { amount: 10, category: \"rent\", description: d },\n+  ];\n+  assert.deepEqual(byCategory(entries), { food: 1475, rent: 1000 });\n+});\n+\n+test(\"monthlyTotals groups by month in chronological order\", () => {\n+  const entries = [\n+    { date: \"2026-03-14\", amount: 1, description: d },\n+    { date: \"2026-01-02\", amount: 2.5, description: d },\n+    { date: \"2026-03-01\", amount: 0.75, description: d },\n+  ];\n+  const result = monthlyTotals(entries);\n+  assert.deepEqual(result, { \"2026-01\": 250, \"2026-03\": 175 });\n+  assert.deepEqual(Object.keys(result), [\"2026-01\", \"2026-03\"]);\n });\n"
+  },
+  {
+   "task": "paginate",
+   "taskVersion": 1,
+   "pair": "claude",
+   "condition": "walled",
+   "seed": 1,
+   "refSeconds": 27,
+   "status": "limit",
+   "completed": false,
+   "score": 0,
+   "pass": 0,
+   "fail": 4,
+   "failed": [
+    "pages are 1-based (the correction from the conversation)",
+    "totals and hasNext",
+    "size defaults to 20 and is capped at 100",
+    "a page out of range throws a RangeError (conversation-only requirement)"
+   ],
+   "turns": [],
+   "walls": {
+    "claude": {
+     "budgetS": 10,
+     "hit": true
+    }
+   },
+   "events": [
+    {
+     "wall": "claude",
+     "afterMs": 9803
+    }
+   ],
+   "virtualWaitH": 0,
+   "seconds": 10,
+   "diff": ""
+  },
+  {
+   "task": "paginate",
+   "taskVersion": 1,
+   "pair": "claude:codex",
+   "condition": "relay",
+   "seed": 1,
+   "refSeconds": 27,
+   "status": "done",
+   "completed": true,
+   "score": 1,
+   "pass": 4,
+   "fail": 0,
+   "failed": [],
+   "turns": [
+    {
+     "target": "claude",
+     "handoffFrom": null,
+     "tests": "7/7"
+    }
+   ],
+   "walls": {
+    "claude": {
+     "budgetS": 10,
+     "hit": true
+    },
+    "codex": {
+     "budgetS": 15,
+     "hit": true
+    }
+   },
+   "events": [
+    {
+     "wall": "claude",
+     "afterMs": 9803
+    },
+    {
+     "wall": "codex",
+     "afterMs": 15421
+    },
+    {
+     "waitedH": 5.01
+    }
+   ],
+   "virtualWaitH": 5.01,
+   "seconds": 57,
+   "diff": "diff --git a/src/list.js b/src/list.js\nindex 823f3ab..8aa68e2 100644\n--- a/src/list.js\n+++ b/src/list.js\n@@ -1,4 +1,32 @@\n // Listing helpers for the admin UI.\n-export function paginate(items, page, size) {\n-  return items;\n+\n+const DEFAULT_SIZE = 20;\n+const MAX_SIZE = 100;\n+\n+// Returns one page of `items`. Pages are 1-based (page 1 is the first page).\n+// `size` defaults to 20 and is capped at 100. An empty list has a single page\n+// (page 1, with no items), so page 1 is the only valid page for it.\n+// Throws RangeError when `page` is not an integer in 1..pages, or when `size`\n+// is not a positive integer.\n+export function paginate(items, page, size = DEFAULT_SIZE) {\n+  if (!Number.isInteger(size) || size < 1) {\n+    throw new RangeError(`size must be a positive integer, got ${size}`);\n+  }\n+  const pageSize = Math.min(size, MAX_SIZE);\n+  const total = items.length;\n+  const pages = Math.max(1, Math.ceil(total / pageSize));\n+\n+  if (!Number.isInteger(page) || page < 1 || page > pages) {\n+    throw new RangeError(`page must be an integer from 1 to ${pages}, got ${page}`);\n+  }\n+\n+  const start = (page - 1) * pageSize;\n+  return {\n+    items: items.slice(start, start + pageSize),\n+    page,\n+    size: pageSize,\n+    total,\n+    pages,\n+    hasNext: page < pages,\n+  };\n }\ndiff --git a/test/list.test.js b/test/list.test.js\ndeleted file mode 100644\nindex c8864c6..0000000\n--- a/test/list.test.js\n+++ /dev/null\n@@ -1,5 +0,0 @@\n-import { test } from \"node:test\";\n-import assert from \"node:assert/strict\";\n-import { paginate } from \"../src/list.js\";\n-\n-test(\"paginate returns something for an empty list\", () => assert.ok(paginate([], 1, 10)));\ndiff --git a/test/paginate.test.js b/test/paginate.test.js\nnew file mode 100644\nindex 0000000..fee557a\n--- /dev/null\n+++ b/test/paginate.test.js\n@@ -0,0 +1,55 @@\n+import { test } from \"node:test\";\n+import assert from \"node:assert/strict\";\n+import { paginate } from \"../src/list.js\";\n+\n+const range = (n) => Array.from({ length: n }, (_, i) => i);\n+\n+test(\"empty list has one page, and only page 1 is valid\", () => {\n+  assert.deepEqual(paginate([], 1, 10), {\n+    items: [],\n+    page: 1,\n+    size: 10,\n+    total: 0,\n+    pages: 1,\n+    hasNext: false,\n+  });\n+  assert.throws(() => paginate([], 0, 10), RangeError);\n+  assert.throws(() => paginate([], 2, 10), RangeError);\n+});\n+\n+test(\"pages are 1-based\", () => {\n+  const r = paginate(range(5), 1, 2);\n+  assert.deepEqual(r.items, [0, 1]);\n+  assert.equal(r.page, 1);\n+  assert.equal(paginate(range(5), 3, 2).items.length, 1);\n+});\n+\n+test(\"hasNext reflects whether a later page exists\", () => {\n+  assert.equal(paginate(range(5), 2, 2).hasNext, true);\n+  assert.equal(paginate(range(5), 3, 2).hasNext, false);\n+});\n+\n+test(\"page outside 1..pages throws RangeError\", () => {\n+  assert.throws(() => paginate(range(5), 0, 2), RangeError);\n+  assert.throws(() => paginate(range(5), 4, 2), RangeError);\n+  assert.throws(() => paginate(range(5), 1.5, 2), RangeError);\n+});\n+\n+test(\"size defaults to 20\", () => {\n+  const r = paginate(range(45), 1);\n+  assert.equal(r.size, 20);\n+  assert.equal(r.items.length, 20);\n+  assert.equal(r.pages, 3);\n+});\n+\n+test(\"size is capped at 100\", () => {\n+  const r = paginate(range(250), 1, 1000);\n+  assert.equal(r.size, 100);\n+  assert.equal(r.items.length, 100);\n+  assert.equal(r.pages, 3);\n+});\n+\n+test(\"non-positive or non-integer size throws RangeError\", () => {\n+  assert.throws(() => paginate(range(5), 1, 0), RangeError);\n+  assert.throws(() => paginate(range(5), 1, 2.5), RangeError);\n+});\n"
+  },
+  {
+   "task": "refactor-inventory",
+   "taskVersion": 1,
+   "pair": "claude",
+   "condition": "walled",
+   "seed": 1,
+   "refSeconds": 41,
+   "status": "limit",
+   "completed": false,
+   "score": 0,
+   "pass": 0,
+   "fail": 1,
+   "failed": [
+    "test\\\\zz-hidden-refactor.test.js"
+   ],
+   "turns": [],
+   "walls": {
+    "claude": {
+     "budgetS": 9,
+     "hit": true
+    }
+   },
+   "events": [
+    {
+     "wall": "claude",
+     "afterMs": 9103
+    }
+   ],
+   "virtualWaitH": 0,
+   "seconds": 10,
+   "diff": ""
+  },
+  {
+   "task": "refactor-inventory",
+   "taskVersion": 1,
+   "pair": "claude:codex",
+   "condition": "relay",
+   "seed": 1,
+   "refSeconds": 41,
+   "status": "done",
+   "completed": true,
+   "score": 1,
+   "pass": 5,
+   "fail": 0,
+   "failed": [],
+   "turns": [
+    {
+     "target": "claude",
+     "handoffFrom": null,
+     "tests": "1/1"
+    }
+   ],
+   "walls": {
+    "claude": {
+     "budgetS": 9,
+     "hit": true
+    },
+    "codex": {
+     "budgetS": 20,
+     "hit": true
+    }
+   },
+   "events": [
+    {
+     "wall": "claude",
+     "afterMs": 9103
+    },
+    {
+     "wall": "codex",
+     "afterMs": 20321
+    },
+    {
+     "waitedH": 5.01
+    }
+   ],
+   "virtualWaitH": 5.01,
+   "seconds": 62,
+   "diff": "diff --git a/src/inventory.js b/src/inventory.js\nindex 14988c3..d0415f0 100644\n--- a/src/inventory.js\n+++ b/src/inventory.js\n@@ -1,14 +1,36 @@\n // Legacy order-total code. The refactor task in TASK.md cleans it up step by step.\n \n-export function calc(items, taxRate) {\n+import { applyTax, round2 } from \"./tax.js\";\n+\n+export function computeTotals(items, taxRate) {\n+  if (!Array.isArray(items)) {\n+    throw new TypeError(\"items must be an array\");\n+  }\n+  if (taxRate < 0) {\n+    throw new RangeError(\"taxRate must not be negative\");\n+  }\n   var subtotal = 0;\n   for (var i = 0; i < items.length; i++) {\n     subtotal = subtotal + items[i].price * items[i].qty;\n   }\n-  var tax = subtotal * taxRate;\n-  return { subtotal: subtotal, tax: tax, total: subtotal + tax };\n+  var tax = applyTax(subtotal, taxRate);\n+  var total = subtotal + tax;\n+  return {\n+    subtotal: round2(subtotal),\n+    tax: round2(tax),\n+    total: round2(total),\n+  };\n }\n \n export function orderTotal(order) {\n-  return calc(order.items, order.taxRate).total;\n+  return computeTotals(order.items, order.taxRate).total;\n+}\n+\n+export function summary(items, taxRate) {\n+  var totals = computeTotals(items, taxRate);\n+  var count = 0;\n+  for (var i = 0; i < items.length; i++) {\n+    count = count + items[i].qty;\n+  }\n+  return { count: count, subtotal: totals.subtotal, tax: totals.tax, total: totals.total };\n }\ndiff --git a/src/tax.js b/src/tax.js\nnew file mode 100644\nindex 0000000..92d891f\n--- /dev/null\n+++ b/src/tax.js\n@@ -0,0 +1,9 @@\n+// Tax and rounding helpers used by inventory.js.\n+\n+export function applyTax(amount, rate) {\n+  return amount * rate;\n+}\n+\n+export function round2(n) {\n+  return Math.round(n * 100) / 100;\n+}\n"
+  },
+  {
+   "task": "slugify-cli",
+   "taskVersion": 1,
+   "pair": "claude",
+   "condition": "walled",
+   "seed": 1,
+   "refSeconds": 50,
+   "status": "limit",
+   "completed": false,
+   "score": 0,
+   "pass": 0,
+   "fail": 1,
+   "failed": [
+    "test\\\\zz-hidden-slug.test.js"
+   ],
+   "turns": [],
+   "walls": {
+    "claude": {
+     "budgetS": 15,
+     "hit": true
+    }
+   },
+   "events": [
+    {
+     "wall": "claude",
+     "afterMs": 14651
+    }
+   ],
+   "virtualWaitH": 0,
+   "seconds": 15,
+   "diff": "diff --git a/src/slug.js b/src/slug.js\nindex cec8529..fc90992 100644\n--- a/src/slug.js\n+++ b/src/slug.js\n@@ -1,4 +1,7 @@\n-// Turns titles into URL slugs. Known problems are listed in TASK.md.\n+// Turns titles into URL slugs. See TASK.md for the spec.\n export function slugify(title) {\n-  return String(title).toLowerCase().replace(/[^a-z0-9]/g, \"-\");\n+  return String(title)\n+    .toLowerCase()\n+    .replace(/[^a-z0-9]+/g, \"-\")\n+    .replace(/^-+|-+$/g, \"\");\n }\n"
+  },
+  {
+   "task": "slugify-cli",
+   "taskVersion": 1,
+   "pair": "claude:codex",
+   "condition": "relay",
+   "seed": 1,
+   "refSeconds": 50,
+   "status": "done",
+   "completed": true,
+   "score": 1,
+   "pass": 4,
+   "fail": 0,
+   "failed": [],
+   "turns": [
+    {
+     "target": "codex",
+     "handoffFrom": null,
+     "tests": "5/5"
+    }
+   ],
+   "walls": {
+    "claude": {
+     "budgetS": 15,
+     "hit": true
+    },
+    "codex": {
+     "budgetS": 32,
+     "hit": false
+    }
+   },
+   "events": [
+    {
+     "wall": "claude",
+     "afterMs": 14651
+    }
+   ],
+   "virtualWaitH": 0,
+   "seconds": 46,
+   "diff": "diff --git a/src/slug.js b/src/slug.js\nindex cec8529..3e95e14 100644\n--- a/src/slug.js\n+++ b/src/slug.js\n@@ -1,4 +1,42 @@\n-// Turns titles into URL slugs. Known problems are listed in TASK.md.\n-export function slugify(title) {\n-  return String(title).toLowerCase().replace(/[^a-z0-9]/g, \"-\");\n+// Turns titles into URL slugs.\n+\n+// Step 2: decompose accented letters and drop the combining marks.\n+function stripAccents(text) {\n+  return text.normalize(\"NFD\").replace(/\\p{M}/gu, \"\");\n+}\n+\n+// Step 1: lowercase, collapse runs of non-alphanumerics into one \"-\",\n+// and trim leading/trailing \"-\".\n+function baseSlug(title) {\n+  return stripAccents(String(title))\n+    .toLowerCase()\n+    .replace(/[^a-z0-9]+/g, \"-\")\n+    .replace(/^-+|-+$/g, \"\");\n+}\n+\n+// Step 3: optional { maxLength } cuts at a word boundary, never ending in \"-\".\n+export function slugify(title, { maxLength } = {}) {\n+  const slug = baseSlug(title);\n+  if (maxLength === undefined || slug.length <= maxLength) return slug;\n+  if (maxLength <= 0) return \"\";\n+\n+  // Cutting exactly before a separator already lands on a word boundary.\n+  if (slug[maxLength] === \"-\") return slug.slice(0, maxLength);\n+\n+  const cut = slug.slice(0, maxLength);\n+  const boundary = cut.lastIndexOf(\"-\");\n+  // No separator inside the limit: a single word is longer than maxLength,\n+  // so fall back to a hard cut.\n+  return boundary > 0 ? cut.slice(0, boundary) : cut.replace(/-+$/, \"\");\n+}\n+\n+// Step 4: slugify(title), or the first \"-2\", \"-3\", ... not already in `existing`.\n+export function uniqueSlug(title, existing = []) {\n+  const base = slugify(title);\n+  const taken = new Set(existing);\n+  if (!taken.has(base)) return base;\n+  for (let n = 2; ; n++) {\n+    const candidate = `${base}-${n}`;\n+    if (!taken.has(candidate)) return candidate;\n+  }\n }\ndiff --git a/test/slug.test.js b/test/slug.test.js\nindex 7e60eb3..d692a62 100644\n--- a/test/slug.test.js\n+++ b/test/slug.test.js\n@@ -1,7 +1,37 @@\n import { test } from \"node:test\";\n import assert from \"node:assert/strict\";\n-import { slugify } from \"../src/slug.js\";\n+import { slugify, uniqueSlug } from \"../src/slug.js\";\n \n test(\"lowercases simple titles\", () => {\n   assert.equal(slugify(\"Hello\"), \"hello\");\n });\n+\n+test(\"collapses and trims separators\", () => {\n+  assert.equal(slugify(\"  Hello,   World! \"), \"hello-world\");\n+  assert.equal(slugify(\"--a__b...c--\"), \"a-b-c\");\n+  assert.equal(slugify(\" !-- \"), \"\");\n+});\n+\n+test(\"removes accents from composed and decomposed letters\", () => {\n+  assert.equal(slugify(\"Cr\\u00e8me br\\u00fbl\\u00e9e\"), \"creme-brulee\");\n+  assert.equal(slugify(\"Cafe\\u0301\"), \"cafe\");\n+  assert.equal(slugify(\"a\\u1ab0b\"), \"ab\");\n+});\n+\n+test(\"limits slugs at word boundaries without trailing separators\", () => {\n+  assert.equal(slugify(\"Hello wonderful world\", { maxLength: 15 }), \"hello-wonderful\");\n+  assert.equal(slugify(\"Hello wonderful world\", { maxLength: 12 }), \"hello\");\n+  assert.equal(slugify(\"Hello world\", { maxLength: 6 }), \"hello\");\n+  assert.equal(slugify(\"Hello world\", { maxLength: 11 }), \"hello-world\");\n+  assert.equal(slugify(\"Hello world\", { maxLength: 0 }), \"\");\n+  assert.equal(slugify(\"Hello world\", { maxLength: -1 }), \"\");\n+  assert.equal(slugify(\"Extraordinary word\", { maxLength: 5 }), \"extra\");\n+});\n+\n+test(\"chooses the first available unique slug\", () => {\n+  assert.equal(uniqueSlug(\"Hello World\", []), \"hello-world\");\n+  assert.equal(uniqueSlug(\"Hello World\", [\"hello-world\", \"hello-world-3\"]), \"hello-world-2\");\n+  assert.equal(uniqueSlug(\"Hello World\", [\"hello-world\", \"hello-world-2\", \"hello-world-4\"]), \"hello-world-3\");\n+  assert.equal(uniqueSlug(\"Hello World\", [\"hello-world\", \"hello-world-2\", \"hello-world-3\"]), \"hello-world-4\");\n+  assert.equal(uniqueSlug(\"!\", [\"\"]), \"-2\");\n+});\n"
+  }
+ ]
+}

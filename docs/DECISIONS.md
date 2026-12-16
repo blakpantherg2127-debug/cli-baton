@@ -270,3 +270,19 @@ and why. P-entries were provisional choices made while the design awaited approv
   already imported. agy is spawned outside the project: the folder travels as a protocol parameter.
   ACP updates carry no times, so imported turns get ascending times ending at the session's
   `updatedAt`.
+- **D-68 RelayBench measures "finished unattended", with walls inside the work.** HandoffBench
+  measures how much of a task survives one switch. RelayBench measures what the relay promises:
+  with no human input, does the task end with the hidden tests passing?
+  - **Placing the walls.** Each agent is walled once, at a seeded random point between 10% and
+    70% of the time agent A needed for the same task alone. A first scheme (15–45 s) was
+    discarded: those walls landed after the code was written.
+  - **Mid-turn walls are real kills.** The gateway's timeout stops the CLI's process tree, the
+    partial edits stay, and the agent is cooled for 5 h. Only the vendor's limit message is
+    simulated.
+  - **The all-walled wait uses a virtual clock** (the relay's injected `now`/`sleep`), so no real
+    hours pass.
+  - **Three conditions.** `single` (no walls), `walled` (same wall, nobody continues: what you
+    come back to today) and `relay`.
+  - **It found a real bug:** a limit hit after streaming had started skipped the cooldown.
+  - **Result:** relay 6/6, walled 1/6, single 6/6. The tasks are small: walls land in the first
+    turn, so multi-turn handoff quality stays HandoffBench's job.

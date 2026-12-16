@@ -35,6 +35,9 @@ jobs:
       - name: HandoffBench replay (recorded real runs re-scored, no model calls)
         shell: bash
         run: for f in packages/core/bench/results/*.json; do [ -e "$f" ] || continue; node packages/core/bench/run.mjs --replay "$f" || exit 1; done
+      - name: RelayBench replay (recorded real relay runs re-scored, no model calls)
+        shell: bash
+        run: for f in packages/core/bench/relay-results/*.json; do [ -e "$f" ] || continue; node packages/core/bench/relay-bench.mjs --replay "$f" || exit 1; done
       - name: Types
         run: npm run typecheck
       - name: Docs are current

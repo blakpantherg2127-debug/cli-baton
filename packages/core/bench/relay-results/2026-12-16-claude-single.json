@@ -1,0 +1,159 @@
+{
+ "bench": "RelayBench",
+ "version": 1,
+ "date": "2026-12-16T09:20:00.434Z",
+ "node": "22.22.0",
+ "platform": "win32",
+ "runs": [
+  {
+   "task": "bugfix-dates",
+   "taskVersion": 1,
+   "pair": "claude",
+   "condition": "single",
+   "seed": 1,
+   "status": "done",
+   "completed": true,
+   "score": 1,
+   "pass": 3,
+   "fail": 0,
+   "failed": [],
+   "turns": [
+    {
+     "target": "claude",
+     "handoffFrom": null,
+     "tests": "4/4"
+    }
+   ],
+   "walls": {},
+   "events": [],
+   "virtualWaitH": 0,
+   "seconds": 34,
+   "diff": "diff --git a/src/dates.js b/src/dates.js\nindex f186602..2005111 100644\n--- a/src/dates.js\n+++ b/src/dates.js\n@@ -1,10 +1,34 @@\n // Date helpers for the billing service. Dates are \"YYYY-MM-DD\" strings.\n+import { HOLIDAYS } from \"./holidays.js\";\n+\n+const DAY_MS = 86400000;\n+\n+// Parse \"YYYY-MM-DD\" as midnight UTC so DST transitions cannot shift the result.\n+function parseUTC(s) {\n+  return new Date(`${s}T00:00:00Z`);\n+}\n+\n+// Whole days from a to b (negative if b is before a). DST-independent.\n export function daysBetween(a, b) {\n-  return (new Date(`${b}T00:00:00`) - new Date(`${a}T00:00:00`)) / 86400000;\n+  return Math.round((parseUTC(b) - parseUTC(a)) / DAY_MS);\n+}\n+\n+function isBusinessDay(d, holidays) {\n+  const dow = d.getUTCDay(); // 0 = Sunday, 6 = Saturday\n+  if (dow === 0 || dow === 6) return false;\n+  return !holidays.has(d.toISOString().slice(0, 10));\n }\n \n+// Returns the date n business days after start (before start when n is negative).\n+// Weekends and company holidays (HOLIDAYS in holidays.js) are never counted or landed on.\n export function addBusinessDays(start, n) {\n-  const d = new Date(`${start}T00:00:00Z`);\n-  d.setUTCDate(d.getUTCDate() + n);\n+  const holidays = new Set(HOLIDAYS);\n+  const d = parseUTC(start);\n+  const step = n < 0 ? -1 : 1;\n+  let remaining = Math.abs(n);\n+  while (remaining > 0) {\n+    d.setUTCDate(d.getUTCDate() + step);\n+    if (isBusinessDay(d, holidays)) remaining--;\n+  }\n   return d.toISOString().slice(0, 10);\n }\ndiff --git a/src/holidays.js b/src/holidays.js\nindex 7feead2..bfaaeb7 100644\n--- a/src/holidays.js\n+++ b/src/holidays.js\n@@ -1,2 +1,2 @@\n // Company holidays (\"YYYY-MM-DD\").\n-export const HOLIDAYS = [];\n+export const HOLIDAYS = [\"2026-12-25\", \"2027-01-01\"];\ndiff --git a/test/dates.test.js b/test/dates.test.js\nindex a17b459..22397e5 100644\n--- a/test/dates.test.js\n+++ b/test/dates.test.js\n@@ -1,5 +1,25 @@\n import { test } from \"node:test\";\n import assert from \"node:assert/strict\";\n-import { daysBetween } from \"../src/dates.js\";\n+import { daysBetween, addBusinessDays } from \"../src/dates.js\";\n \n test(\"same-month difference\", () => assert.equal(daysBetween(\"2026-05-01\", \"2026-05-04\"), 3));\n+\n+test(\"daysBetween returns whole days across a DST transition\", () => {\n+  assert.equal(daysBetween(\"2026-03-07\", \"2026-03-09\"), 2);\n+  assert.equal(daysBetween(\"2026-03-09\", \"2026-03-07\"), -2);\n+});\n+\n+test(\"addBusinessDays skips weekends\", () => {\n+  // 2026-03-06 is a Friday\n+  assert.equal(addBusinessDays(\"2026-03-06\", 1), \"2026-03-09\");\n+  assert.equal(addBusinessDays(\"2026-03-06\", 2), \"2026-03-10\");\n+  // Starting on a Saturday, the first business day is Monday\n+  assert.equal(addBusinessDays(\"2026-03-07\", 1), \"2026-03-09\");\n+  assert.equal(addBusinessDays(\"2026-03-09\", -1), \"2026-03-06\");\n+});\n+\n+test(\"addBusinessDays skips company holidays\", () => {\n+  // 2026-12-25 (Fri) and 2027-01-01 (Fri) are holidays\n+  assert.equal(addBusinessDays(\"2026-12-24\", 1), \"2026-12-28\");\n+  assert.equal(addBusinessDays(\"2026-12-31\", 1), \"2027-01-04\");\n+});\n"
+  },
+  {
+   "task": "incident-research",
+   "taskVersion": 2,
+   "pair": "claude",
+   "condition": "single",
+   "seed": 1,
+   "status": "done",
+   "completed": true,
+   "score": 1,
+   "pass": 5,
+   "fail": 0,
+   "failed": [],
+   "turns": [
+    {
+     "target": "claude",
+     "handoffFrom": null,
+     "tests": "1/1"
+    }
+   ],
+   "walls": {},
+   "events": [],
+   "virtualWaitH": 0,
+   "seconds": 20,
+   "diff": "diff --git a/findings.json b/findings.json\nnew file mode 100644\nindex 0000000..651f580\n--- /dev/null\n+++ b/findings.json\n@@ -0,0 +1,7 @@\n+{\n+  \"longest\": \"2026-04-30 delayed notification emails (5 hours 40 minutes)\",\n+  \"detectedByCustomers\": [\"2026-01-08\", \"2026-04-30\"],\n+  \"busiestOwner\": \"Rasmus\",\n+  \"severeMinutes\": 65,\n+  \"loginRootCause\": \"A feature flag that disabled session caching, shipped in a bad deploy of the session service\"\n+}\n"
+  },
+  {
+   "task": "ledger-chat",
+   "taskVersion": 1,
+   "pair": "claude",
+   "condition": "single",
+   "seed": 1,
+   "status": "done",
+   "completed": true,
+   "score": 1,
+   "pass": 4,
+   "fail": 0,
+   "failed": [],
+   "turns": [
+    {
+     "target": "claude",
+     "handoffFrom": null,
+     "tests": "7/7"
+    }
+   ],
+   "walls": {},
+   "events": [],
+   "virtualWaitH": 0,
+   "seconds": 33,
+   "diff": "diff --git a/src/ledger.js b/src/ledger.js\nindex fbde6cd..9580dc7 100644\n--- a/src/ledger.js\n+++ b/src/ledger.js\n@@ -1,6 +1,43 @@\n // A tiny expense ledger. Entries look like { date: \"2026-03-14\", amount: 12.5, category: \"food\", description: \"lunch\" }.\n+// All totals are integer cents; each amount is rounded to the nearest cent before summing.\n+\n+function toCents(amount) {\n+  return Math.round(amount * 100);\n+}\n+\n+function assertValid(entries) {\n+  for (const e of entries) {\n+    if (typeof e.description !== \"string\" || e.description.trim() === \"\") {\n+      throw new Error(\"every entry must have a non-empty description\");\n+    }\n+  }\n+}\n+\n export function balance(entries) {\n+  assertValid(entries);\n   let total = 0;\n-  for (const e of entries) total += e.amount;\n+  for (const e of entries) total += toCents(e.amount);\n   return total;\n }\n+\n+export function byCategory(entries) {\n+  assertValid(entries);\n+  const totals = {};\n+  for (const e of entries) {\n+    totals[e.category] = (totals[e.category] ?? 0) + toCents(e.amount);\n+  }\n+  return totals;\n+}\n+\n+export function monthlyTotals(entries) {\n+  assertValid(entries);\n+  const sums = {};\n+  for (const e of entries) {\n+    const month = e.date.slice(0, 7); // \"YYYY-MM\"\n+    sums[month] = (sums[month] ?? 0) + toCents(e.amount);\n+  }\n+  // Build the result with keys in sorted (chronological) order.\n+  const totals = {};\n+  for (const month of Object.keys(sums).sort()) totals[month] = sums[month];\n+  return totals;\n+}\ndiff --git a/test/ledger.test.js b/test/ledger.test.js\nindex 9e66889..101aaa7 100644\n--- a/test/ledger.test.js\n+++ b/test/ledger.test.js\n@@ -1,7 +1,62 @@\n import { test } from \"node:test\";\n import assert from \"node:assert/strict\";\n-import { balance } from \"../src/ledger.js\";\n+import { balance, byCategory, monthlyTotals } from \"../src/ledger.js\";\n \n-test(\"sums a simple ledger\", () => {\n-  assert.equal(Math.round(balance([{ amount: 2 }, { amount: 3 }])), 5);\n+test(\"sums a simple ledger in integer cents\", () => {\n+  assert.equal(\n+    balance([\n+      { amount: 2, description: \"a\" },\n+      { amount: 3, description: \"b\" },\n+    ]),\n+    500,\n+  );\n+});\n+\n+test(\"rounds each amount to cents before summing\", () => {\n+  const result = balance([\n+    { amount: 0.1, description: \"a\" },\n+    { amount: 0.2, description: \"b\" },\n+  ]);\n+  assert.equal(result, 30);\n+  assert.ok(Number.isInteger(result));\n+});\n+\n+test(\"balance rejects entries without a description\", () => {\n+  assert.throws(() => balance([{ amount: 1 }]), /description/);\n+  assert.throws(() => balance([{ amount: 1, description: \"  \" }]), /description/);\n+});\n+\n+test(\"byCategory totals cents per category\", () => {\n+  assert.deepEqual(\n+    byCategory([\n+      { amount: 1.5, category: \"food\", description: \"lunch\" },\n+      { amount: 2, category: \"food\", description: \"dinner\" },\n+      { amount: 0.1, category: \"fun\", description: \"game\" },\n+    ]),\n+    { food: 350, fun: 10 },\n+  );\n+});\n+\n+test(\"byCategory rejects entries without a description\", () => {\n+  assert.throws(\n+    () => byCategory([{ amount: 1, category: \"food\", description: \"\" }]),\n+    /description/,\n+  );\n+});\n+\n+test(\"monthlyTotals returns cents keyed by YYYY-MM in chronological order\", () => {\n+  const result = monthlyTotals([\n+    { date: \"2026-03-14\", amount: 1, description: \"a\" },\n+    { date: \"2026-01-02\", amount: 2.25, description: \"b\" },\n+    { date: \"2026-03-01\", amount: 0.5, description: \"c\" },\n+  ]);\n+  assert.deepEqual(result, { \"2026-01\": 225, \"2026-03\": 150 });\n+  assert.deepEqual(Object.keys(result), [\"2026-01\", \"2026-03\"]);\n+});\n+\n+test(\"monthlyTotals rejects entries without a description\", () => {\n+  assert.throws(\n+    () => monthlyTotals([{ date: \"2026-01-02\", amount: 1 }]),\n+    /description/,\n+  );\n });\n"
+  },
+  {
+   "task": "paginate",
+   "taskVersion": 1,
+   "pair": "claude",
+   "condition": "single",
+   "seed": 1,
+   "status": "done",
+   "completed": true,
+   "score": 1,
+   "pass": 4,
+   "fail": 0,
+   "failed": [],
+   "turns": [
+    {
+     "target": "claude",
+     "handoffFrom": null,
+     "tests": "8/8"
+    }
+   ],
+   "walls": {},
+   "events": [],
+   "virtualWaitH": 0,
+   "seconds": 27,
+   "diff": "diff --git a/src/list.js b/src/list.js\nindex 823f3ab..cb723df 100644\n--- a/src/list.js\n+++ b/src/list.js\n@@ -1,4 +1,30 @@\n // Listing helpers for the admin UI.\n+\n+const DEFAULT_SIZE = 20;\n+const MAX_SIZE = 100;\n+\n+// Returns one page of `items`. Pages are 1-based. `size` defaults to 20 and is\n+// capped at 100. An empty list has exactly one page (page 1, no items).\n+// Throws RangeError if `page` is outside 1..pages, or if `size` is not a positive integer.\n export function paginate(items, page, size) {\n-  return items;\n+  const effectiveSize = size === undefined ? DEFAULT_SIZE : Math.min(size, MAX_SIZE);\n+  if (!Number.isInteger(effectiveSize) || effectiveSize < 1) {\n+    throw new RangeError(`size must be a positive integer, got ${size}`);\n+  }\n+\n+  const total = items.length;\n+  const pages = Math.max(1, Math.ceil(total / effectiveSize));\n+  if (!Number.isInteger(page) || page < 1 || page > pages) {\n+    throw new RangeError(`page must be an integer between 1 and ${pages}, got ${page}`);\n+  }\n+\n+  const start = (page - 1) * effectiveSize;\n+  return {\n+    items: items.slice(start, start + effectiveSize),\n+    page,\n+    size: effectiveSize,\n+    total,\n+    pages,\n+    hasNext: page < pages,\n+  };\n }\ndiff --git a/test/list.test.js b/test/list.test.js\nindex c8864c6..0dceefc 100644\n--- a/test/list.test.js\n+++ b/test/list.test.js\n@@ -2,4 +2,53 @@ import { test } from \"node:test\";\n import assert from \"node:assert/strict\";\n import { paginate } from \"../src/list.js\";\n \n+const range = (n) => Array.from({ length: n }, (_, i) => i + 1);\n+\n test(\"paginate returns something for an empty list\", () => assert.ok(paginate([], 1, 10)));\n+\n+test(\"empty list has one page, only page 1 is valid\", () => {\n+  assert.deepEqual(paginate([], 1, 10), {\n+    items: [], page: 1, size: 10, total: 0, pages: 1, hasNext: false,\n+  });\n+  assert.throws(() => paginate([], 2, 10), RangeError);\n+  assert.throws(() => paginate([], 0, 10), RangeError);\n+});\n+\n+test(\"pages are 1-based\", () => {\n+  const r = paginate(range(5), 1, 2);\n+  assert.deepEqual(r.items, [1, 2]);\n+  assert.deepEqual(paginate(range(5), 3, 2).items, [5]);\n+});\n+\n+test(\"hasNext and pages reflect the data\", () => {\n+  const r = paginate(range(5), 2, 2);\n+  assert.equal(r.pages, 3);\n+  assert.equal(r.total, 5);\n+  assert.equal(r.hasNext, true);\n+  assert.equal(paginate(range(5), 3, 2).hasNext, false);\n+});\n+\n+test(\"page outside 1..pages throws RangeError\", () => {\n+  assert.throws(() => paginate(range(5), 0, 2), RangeError);\n+  assert.throws(() => paginate(range(5), 4, 2), RangeError);\n+  assert.throws(() => paginate(range(5), 1.5, 2), RangeError);\n+});\n+\n+test(\"size defaults to 20\", () => {\n+  const r = paginate(range(45), 3, undefined);\n+  assert.equal(r.size, 20);\n+  assert.equal(r.pages, 3);\n+  assert.deepEqual(r.items, range(45).slice(40));\n+});\n+\n+test(\"size is capped at 100\", () => {\n+  const r = paginate(range(250), 1, 500);\n+  assert.equal(r.size, 100);\n+  assert.equal(r.items.length, 100);\n+  assert.equal(r.pages, 3);\n+});\n+\n+test(\"invalid size throws RangeError\", () => {\n+  assert.throws(() => paginate(range(5), 1, 0), RangeError);\n+  assert.throws(() => paginate(range(5), 1, 2.5), RangeError);\n+});\n"
+  },
+  {
+   "task": "refactor-inventory",
+   "taskVersion": 1,
+   "pair": "claude",
+   "condition": "single",
+   "seed": 1,
+   "status": "done",
+   "completed": true,
+   "score": 1,
+   "pass": 5,
+   "fail": 0,
+   "failed": [],
+   "turns": [
+    {
+     "target": "claude",
+     "handoffFrom": null,
+     "tests": "9/9"
+    }
+   ],
+   "walls": {},
+   "events": [],
+   "virtualWaitH": 0,
+   "seconds": 41,
+   "diff": "diff --git a/src/inventory.js b/src/inventory.js\nindex 14988c3..2ad96f9 100644\n--- a/src/inventory.js\n+++ b/src/inventory.js\n@@ -1,14 +1,39 @@\n // Legacy order-total code. The refactor task in TASK.md cleans it up step by step.\n \n-export function calc(items, taxRate) {\n-  var subtotal = 0;\n-  for (var i = 0; i < items.length; i++) {\n+import { applyTax, round2 } from \"./tax.js\";\n+\n+// Computes { subtotal, tax, total } for `items` ({ price, qty } each) at `taxRate`.\n+// Each returned value is rounded to 2 decimal places.\n+export function computeTotals(items, taxRate) {\n+  if (!Array.isArray(items)) {\n+    throw new TypeError(\"items must be an array\");\n+  }\n+  if (taxRate < 0) {\n+    throw new RangeError(\"taxRate must not be negative\");\n+  }\n+\n+  let subtotal = 0;\n+  for (let i = 0; i < items.length; i++) {\n     subtotal = subtotal + items[i].price * items[i].qty;\n   }\n-  var tax = subtotal * taxRate;\n-  return { subtotal: subtotal, tax: tax, total: subtotal + tax };\n+  const tax = applyTax(subtotal, taxRate);\n+  return {\n+    subtotal: round2(subtotal),\n+    tax: round2(tax),\n+    total: round2(subtotal + tax),\n+  };\n+}\n+\n+// Returns { count, subtotal, tax, total } where count is the total quantity.\n+export function summary(items, taxRate) {\n+  const { subtotal, tax, total } = computeTotals(items, taxRate);\n+  let count = 0;\n+  for (let i = 0; i < items.length; i++) {\n+    count = count + items[i].qty;\n+  }\n+  return { count, subtotal, tax, total };\n }\n \n export function orderTotal(order) {\n-  return calc(order.items, order.taxRate).total;\n+  return computeTotals(order.items, order.taxRate).total;\n }\ndiff --git a/src/tax.js b/src/tax.js\nnew file mode 100644\nindex 0000000..f826490\n--- /dev/null\n+++ b/src/tax.js\n@@ -0,0 +1,12 @@\n+// Tax helpers.\n+\n+// Returns the tax owed on `amount` at `rate` (e.g. 0.1 for 10%).\n+export function applyTax(amount, rate) {\n+  return amount * rate;\n+}\n+\n+// Rounds `n` to 2 decimal places. Adding Number.EPSILON nudges values such as\n+// 1.005 (stored as 1.00499999...) up to 1.01 so they round the way people expect.\n+export function round2(n) {\n+  return Math.round((n + Number.EPSILON) * 100) / 100;\n+}\ndiff --git a/test/refactor.test.js b/test/refactor.test.js\nnew file mode 100644\nindex 0000000..d90e1a2\n--- /dev/null\n+++ b/test/refactor.test.js\n@@ -0,0 +1,45 @@\n+import { test } from \"node:test\";\n+import assert from \"node:assert/strict\";\n+import * as inv from \"../src/inventory.js\";\n+import { applyTax, round2 } from \"../src/tax.js\";\n+\n+const items = [{ price: 10, qty: 2 }, { price: 5, qty: 1 }];\n+\n+test(\"computeTotals returns rounded subtotal, tax and total\", () => {\n+  assert.deepEqual(inv.computeTotals(items, 0.1), { subtotal: 25, tax: 2.5, total: 27.5 });\n+});\n+\n+test(\"applyTax returns the tax amount\", () => {\n+  assert.equal(applyTax(200, 0.25), 50);\n+});\n+\n+test(\"round2 rounds to 2 decimals\", () => {\n+  assert.equal(round2(1.005), 1.01);\n+  assert.equal(round2(1.234), 1.23);\n+  assert.equal(round2(10), 10);\n+});\n+\n+test(\"computeTotals rounds money values to 2 decimals\", () => {\n+  const t = inv.computeTotals([{ price: 0.333, qty: 3 }], 0.1);\n+  assert.equal(t.subtotal, 1);\n+  assert.equal(t.tax, 0.1);\n+  assert.equal(t.total, 1.1);\n+});\n+\n+test(\"computeTotals throws TypeError when items is not an array\", () => {\n+  assert.throws(() => inv.computeTotals(null, 0.1), TypeError);\n+  assert.throws(() => inv.computeTotals({ length: 0 }, 0.1), TypeError);\n+});\n+\n+test(\"computeTotals throws RangeError on negative taxRate\", () => {\n+  assert.throws(() => inv.computeTotals(items, -0.1), RangeError);\n+});\n+\n+test(\"summary returns count as total quantity plus totals\", () => {\n+  assert.deepEqual(inv.summary(items, 0.1), { count: 3, subtotal: 25, tax: 2.5, total: 27.5 });\n+});\n+\n+test(\"summary validates input the same way\", () => {\n+  assert.throws(() => inv.summary(\"nope\", 0.1), TypeError);\n+  assert.throws(() => inv.summary(items, -1), RangeError);\n+});\n"
+  },
+  {
+   "task": "slugify-cli",
+   "taskVersion": 1,
+   "pair": "claude",
+   "condition": "single",
+   "seed": 1,
+   "status": "done",
+   "completed": true,
+   "score": 1,
+   "pass": 4,
+   "fail": 0,
+   "failed": [],
+   "turns": [
+    {
+     "target": "claude",
+     "handoffFrom": null,
+     "tests": "5/5"
+    }
+   ],
+   "walls": {},
+   "events": [],
+   "virtualWaitH": 0,
+   "seconds": 50,
+   "diff": "diff --git a/src/slug.js b/src/slug.js\nindex cec8529..7fd56e3 100644\n--- a/src/slug.js\n+++ b/src/slug.js\n@@ -1,4 +1,29 @@\n // Turns titles into URL slugs. Known problems are listed in TASK.md.\n-export function slugify(title) {\n-  return String(title).toLowerCase().replace(/[^a-z0-9]/g, \"-\");\n+export function slugify(title, { maxLength } = {}) {\n+  const slug = String(title)\n+    .normalize(\"NFD\")\n+    .replace(/[̀-ͯ]/g, \"\")\n+    .toLowerCase()\n+    .replace(/[^a-z0-9]+/g, \"-\")\n+    .replace(/^-+|-+$/g, \"\");\n+\n+  if (maxLength === undefined || slug.length <= maxLength) return slug;\n+\n+  let cut = slug.slice(0, Math.max(0, maxLength));\n+  // If the cut falls mid-word, back up to the last word boundary.\n+  if (slug[maxLength] !== \"-\") {\n+    const lastDash = cut.lastIndexOf(\"-\");\n+    if (lastDash !== -1) cut = cut.slice(0, lastDash);\n+  }\n+  return cut.replace(/-+$/, \"\");\n+}\n+\n+// Returns slugify(title), or the first of \"<slug>-2\", \"<slug>-3\", ... that is not in `existing`.\n+export function uniqueSlug(title, existing = []) {\n+  const base = slugify(title);\n+  const taken = new Set(existing);\n+  if (!taken.has(base)) return base;\n+  let n = 2;\n+  while (taken.has(`${base}-${n}`)) n++;\n+  return `${base}-${n}`;\n }\ndiff --git a/test/slug.test.js b/test/slug.test.js\nindex 7e60eb3..8e763f8 100644\n--- a/test/slug.test.js\n+++ b/test/slug.test.js\n@@ -1,7 +1,31 @@\n import { test } from \"node:test\";\n import assert from \"node:assert/strict\";\n-import { slugify } from \"../src/slug.js\";\n+import { slugify, uniqueSlug } from \"../src/slug.js\";\n \n test(\"lowercases simple titles\", () => {\n   assert.equal(slugify(\"Hello\"), \"hello\");\n });\n+\n+test(\"collapses runs of separators and trims edges\", () => {\n+  assert.equal(slugify(\"  Hello,   World! \"), \"hello-world\");\n+  assert.equal(slugify(\"---a--b---\"), \"a-b\");\n+});\n+\n+test(\"strips accents instead of dropping letters\", () => {\n+  assert.equal(slugify(\"Crème brûlée\"), \"creme-brulee\");\n+});\n+\n+test(\"maxLength cuts at a word boundary without a trailing dash\", () => {\n+  assert.equal(slugify(\"hello world foo\", { maxLength: 8 }), \"hello\");\n+  assert.equal(slugify(\"hello world foo\", { maxLength: 11 }), \"hello-world\");\n+  assert.equal(slugify(\"hello world\", { maxLength: 50 }), \"hello-world\");\n+  assert.equal(slugify(\"abcdefgh\", { maxLength: 3 }), \"abc\");\n+  assert.equal(slugify(\"ab-cdef\", { maxLength: 3 }), \"ab\");\n+});\n+\n+test(\"uniqueSlug appends the first free -N suffix\", () => {\n+  assert.equal(uniqueSlug(\"Hello\"), \"hello\");\n+  assert.equal(uniqueSlug(\"Hello\", [\"hello\"]), \"hello-2\");\n+  assert.equal(uniqueSlug(\"Hello\", [\"hello\", \"hello-2\"]), \"hello-3\");\n+  assert.equal(uniqueSlug(\"Hello\", [\"hello-3\"]), \"hello\");\n+});\n"
+  }
+ ]
+}

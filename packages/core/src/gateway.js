@@ -411,11 +411,13 @@ export class Gateway {
         const custom = adapter.classifyError?.(error, ctx);
         const c = custom ? { ...classifyError(error, { now: this.now(), cooldowns: this.settings.cooldowns, parseReset: adapter.parseReset }), ...custom } : classifyError(error, { now: this.now(), cooldowns: this.settings.cooldowns, parseReset: adapter.parseReset });
         const message = this.redact(c.message).slice(0, 1000);
-        if (streamed) throw new GatewayError(`${id} failed after streaming had started: ${message}`, { code: "STREAM_INTERRUPTED", target: id, attempts: [...attempts, { target: id, outcome: "error", cls: c.cls, code: c.code, reason: message.slice(0, 300) }], partialText: error.partialText });
+        // A limit hit mid-stream is still a limit: cool the target and report it before deciding
+        // whether failover is possible (it isn't once text was streamed).
         if (coolsTarget(c.cls) && c.untilMs) this.coolDown(target, caps, c, message);
         attempts.push({ target: id, outcome: "error", cls: c.cls, code: c.code, until: coolsTarget(c.cls) ? c.untilMs : null, parsedReset: c.parsedReset, reason: message.slice(0, 300), hint: c.hint, latencyMs: this.now() - t0 });
         this.ledger({ requestId, target: id, outcome: "error", cls: c.cls, code: c.code, reason: message.slice(0, 300) });
-        this.emit("error", { requestId, target: id, alias, slice, cls: c.cls, code: c.code, message: message.slice(0, 300) });
+        this.emit("error", { requestId, target: id, alias, slice, cls: c.cls, code: c.code, message: message.slice(0, 300), streamed });
+        if (streamed) throw new GatewayError(`${id} failed after streaming had started: ${message}`, { code: "STREAM_INTERRUPTED", target: id, attempts, partialText: error.partialText });
         if (onEvent) onEvent({ type: "attempt", target: id, outcome: "error", cls: c.cls, code: c.code });
         continue;
       }
