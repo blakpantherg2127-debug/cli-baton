@@ -8,7 +8,7 @@ import { readFileSync, writeFileSync } from "node:fs";
 const [cmd = "help", ...rest] = process.argv.slice(2);
 const flags = new Set(rest.filter((a) => a.startsWith("--")));
 const flag = (name, dflt) => { const i = rest.indexOf(name); return i >= 0 && rest[i + 1] && !rest[i + 1].startsWith("--") ? rest[i + 1] : dflt; };
-const positional = rest.filter((a, i) => !a.startsWith("--") && !(i > 0 && rest[i - 1].startsWith("--") && ["--port", "--config", "--tools", "--host", "--out", "--from", "--id", "--model", "--session", "--below", "--on", "--file", "--prompt", "--verify", "--matcher", "--max-turns", "--max-hours"].includes(rest[i - 1])));
+const positional = rest.filter((a, i) => !a.startsWith("--") && !(i > 0 && rest[i - 1].startsWith("--") && ["--port", "--config", "--tools", "--host", "--out", "--from", "--id", "--model", "--session", "--below", "--on", "--file", "--prompt", "--verify", "--matcher", "--max-turns", "--max-hours", "--relay"].includes(rest[i - 1])));
 const gwOpts = () => ({ ...(flag("--config") ? { config: flag("--config") } : {}) });
 const when = (ms) => (ms ? new Date(ms).toLocaleString() : "");
 
@@ -27,6 +27,10 @@ const HELP = `cli-baton <command>
                          next agent in this terminal with the handoff loaded; run it again later to
                          carry on elsewhere (the history follows). --show: print the handoff only.
            --print [--allow-edits] [--verify "npm test"]   one headless agent turn instead
+  watch [--relay "npm test"]
+                         notice when Claude Code or Codex hits its usage limit, even used directly
+                         (from their own log records): cli-baton routes around it until the reset
+                         and notifies you. --relay also starts \`relay --pickup\` in that folder.
   hooks install|uninstall|status [--user]
                          opt-in Claude Code hook: when Claude hits its usage limit you get a desktop
                          notification to run \`cli-baton continue\`, and cli-baton routes around Claude
@@ -95,6 +99,37 @@ async function main() {
         const interactive = !flags.has("--print") && Boolean(process.stdin.isTTY && process.stdout.isTTY);
         await continueSession(gw, { cwd: process.cwd(), from: flag("--from"), file: flag("--file"), on: flag("--on"), prompt: flag("--prompt"), show: flags.has("--show"), fresh: flags.has("--fresh"), verify: flag("--verify"), allowEdits: flags.has("--allow-edits"), interactive });
       } finally { await gw.close(); }
+      return 0;
+    }
+    case "watch": {
+      const { watchWalls, actOnWall } = await import("../src/watch.js");
+      const { desktopNotify } = await import("../src/wall.js");
+      const { spawn } = await import("node:child_process");
+      const { openSync, mkdirSync } = await import("node:fs");
+      const { join } = await import("node:path");
+      const gw = await createGateway(gwOpts());
+      const verify = flag("--relay");
+      const startRelay = verify ? (wall) => {
+        mkdirSync(join(wall.cwd, ".clibaton"), { recursive: true });
+        const log = openSync(join(wall.cwd, ".clibaton", "relay.log"), "a");
+        const child = spawn(process.execPath, [process.argv[1], "relay", "--pickup", "--from", wall.tool, "--verify", verify], { cwd: wall.cwd, stdio: ["ignore", log, log], detached: true, windowsHide: true });
+        child.unref();
+        console.log(`  started relay (pid ${child.pid}) in ${wall.cwd}; log: .clibaton/relay.log`);
+        return true;
+      } : null;
+      const w = watchWalls({
+        onWall: (wall) => {
+          const r = actOnWall(gw, wall, { notify: (n) => desktopNotify(n), startRelay });
+          console.log(`${new Date().toLocaleTimeString()}  ${r.message}`);
+        },
+        onError: (e) => console.error(`watch: ${e.message}`)
+      });
+      if (!w.watching) { await gw.close(); throw Object.assign(new Error("no Claude Code or Codex log folder found to watch"), { code: "CLI_NOT_FOUND" }); }
+      const how = verify ? `; a wall starts "relay --pickup --verify ${JSON.stringify(verify)}" in that folder` : "";
+      console.log(`Watching Claude Code and Codex for usage limits${how}. Ctrl-C to stop.`);
+      await new Promise((res) => process.once("SIGINT", res));
+      w.close();
+      await gw.close();
       return 0;
     }
     case "relay": {

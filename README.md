@@ -65,6 +65,15 @@ npx cli-baton run "summarize what changed in src/" --model fast
 npx cli-baton quota                        # usage, next reset and predicted wall per subscription
 ```
 
+**Never miss a wall:** `npx cli-baton watch` notices when Claude Code **or Codex** hits its usage
+limit, even when you use them directly. It reads their own structured log records (Claude's
+`quotaLimits`, Codex's rate-limit windows), so it gets the exact reset time. cli-baton then routes
+around that agent until the reset and notifies you. With `watch --relay "npm test"`, a wall also
+starts `relay --pickup` in that folder, and the task carries on without you. It uses native file
+events and reads only newly written bytes, so it costs nothing while you work. On this
+maintainer's real logs (1.9 GB) it found every Claude and Codex wall, with the vendors' own reset
+times.
+
 Want a heads-up when Claude walls? `npx cli-baton hooks install` adds an opt-in Claude Code hook
 to this project. When Claude hits its usage limit, you get a desktop notification to run
 `npx cli-baton continue`, and cli-baton routes around Claude until the reset. `hooks uninstall`
