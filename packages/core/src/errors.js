@@ -7,6 +7,7 @@
 //   other      -> anything else                     -> skip for this request only
 // Request-level classes (never cool a target): invalid-request, config, budget, cancelled,
 // context-overflow, stream-interrupted, exhausted.
+import { SELF } from "./self.js";
 
 export const ERROR_CLASSES = ["transient", "timeout", "quota", "auth", "bad-output", "other", "invalid-request", "config", "budget", "cancelled", "context-overflow", "stream-interrupted", "exhausted"];
 
@@ -17,7 +18,7 @@ export const ERROR_CODES = {
   RATE_LIMITED: { cls: "quota", hint: "The provider is rate-limiting this key. Lower concurrency for this target or add another target to the alias." },
   AUTH_REQUIRED: { cls: "auth", hint: "Sign in to the CLI once interactively (for example `claude` or `codex login`), or check the API key (Gemini CLI: GEMINI_API_KEY)." },
   INSUFFICIENT_BALANCE: { cls: "auth", hint: "The API account has no credit left. Top it up or remove the target from the alias." },
-  MODEL_NOT_FOUND: { cls: "auth", hint: "The configured model id is not available to this account. Run `npx cli-baton detect` to list models, then fix the target's `model`." },
+  MODEL_NOT_FOUND: { cls: "auth", hint: `The configured model id is not available to this account. Run \`${SELF} detect\` to list models, then fix the target's \`model\`.` },
   CLI_NOT_FOUND: { cls: "auth", hint: "Install the CLI and make sure it is on PATH, or set its *_BIN environment variable (for example CLAUDE_BIN) to the executable." },
   API_KEY_CONFLICT: { cls: "auth", hint: "An API-key variable is set that would make the CLI bill the API instead of your subscription. Unset it, or use the API adapter on purpose." },
   BACKEND_UNAVAILABLE: { cls: "transient", hint: "The backend is overloaded or unreachable. The gateway retries it after a short cooldown; nothing to do unless it persists." },
@@ -43,10 +44,10 @@ export const ERROR_CODES = {
   STREAM_INTERRUPTED: { cls: "stream-interrupted", hint: "The backend failed after text was already streamed, so no failover was attempted. `partialText` has what arrived; retry the call." },
   ALL_TARGETS_COOLING: { cls: "exhausted", hint: "Every target is cooling down or over budget. Wait until `retryAt`, or add another backend to the alias." },
   ALL_TARGETS_FAILED: { cls: "exhausted", hint: "Every target was tried and none produced a valid answer. See `attempts` for each backend's reason." },
-  ALL_TARGETS_UNAVAILABLE: { cls: "exhausted", hint: "Every target needs sign-in or is missing. Run `npx cli-baton doctor`." },
+  ALL_TARGETS_UNAVAILABLE: { cls: "exhausted", hint: `Every target needs sign-in or is missing. Run \`${SELF} doctor\`.` },
   SESSION_CORRUPT: { cls: "config", hint: "The session file could not be read. Delete it with `gw.sessions.delete(id)` or restore it from version control." },
   MEMORY_CONFLICT: { cls: "config", hint: "The file is hand-written, so it was left alone. Use block mode (`--block`) to manage only a marked section, or delete the file." },
-  FORMAT_CHANGED: { cls: "other", hint: "This CLI version prints output cli-baton does not recognize (it was probably updated). cli-baton tried its fallback driver; update cli-baton, or pin a driver with `driver: \"json\"` on the target, and run `npx cli-baton doctor`." },
+  FORMAT_CHANGED: { cls: "other", hint: `This CLI version prints output cli-baton does not recognize (it was probably updated). cli-baton tried its fallback driver; update cli-baton, or pin a driver with \`driver: \"json\"\` on the target, and run \`${SELF} doctor\`.` },
   INTERNAL: { cls: "other", hint: "This looks like a bug in cli-baton. Please report it with the requestId." }
 };
 

@@ -2,6 +2,7 @@
 // agent, in the same repo. In a terminal it opens that agent's own interactive UI with the handoff
 // loaded; with --print it runs one headless agent turn and streams it. `cli-baton run`: one prompt
 // with failover.
+import { join } from "node:path";
 import { readFileSync, statSync } from "node:fs";
 import { latestSession, claudeProjectsDir, codexSessionsDir, claudeSlug } from "./locate.js";
 import { GatewayError } from "./errors.js";
@@ -9,6 +10,7 @@ import { fromClaudeCode, fromCodexRollout } from "./spec.js";
 import { agyActivityMs, pickAgySession } from "./acp-sessions.js";
 import { agyBin } from "./adapters/agy.js";
 import { readLineage, writeLineage, writeHandoffFiles, firstMessage, interactiveCommand, runInteractive, INTERACTIVE } from "./interactive.js";
+import { SELF } from "./self.js";
 
 const TOOL_NAMES = { claude: "Claude Code", codex: "Codex", gemini: "Gemini CLI", agy: "Antigravity" };
 // Agents that work best for continuing a coding task, in order. Anything else agent-capable follows.
@@ -82,7 +84,7 @@ export async function pickUp(gw, o) {
     if (!source) {
       throw new GatewayError(`no ${o.from ? TOOL_NAMES[o.from] : "Claude Code, Codex or Antigravity"} session found for ${o.cwd}`, {
         code: "INVALID_REQUEST",
-        hint: `cli-baton looked in ${claudeProjectsDir(env)}/${claudeSlug(o.cwd)}, ${codexSessionsDir(env)}${agyBin(env) ? " and Antigravity's session list" : ""}. Run it from the folder where you used the agent, or pass --file <log> --from claude|codex.`
+        hint: `cli-baton looked in ${join(claudeProjectsDir(env), claudeSlug(o.cwd))}, ${codexSessionsDir(env)}${agyBin(env) ? " and Antigravity's session list" : ""}. Run it from the folder where you used the agent, or pass --file <log> --from claude|codex.`
       });
     }
   }
@@ -123,7 +125,7 @@ export async function pickUp(gw, o) {
 
 const NONE_READY = (from) => new GatewayError(`no other agent is ready to continue a ${TOOL_NAMES[from] ?? from} session`, {
   code: "ALL_TARGETS_UNAVAILABLE",
-  hint: "Install and sign in to another agent CLI (codex, claude, gemini), then run `npx cli-baton detect`. `npx cli-baton status` shows which ones are cooling down."
+  hint: `Install and sign in to another agent CLI (codex, claude, gemini), then run \`${SELF} detect\`. \`${SELF} status\` shows which ones are cooling down.`
 });
 
 /**
@@ -152,10 +154,10 @@ export async function continueSession(gw, o) {
     }
     const files = await writeHandoffFiles(gw, id, { fromName: TOOL_NAMES[source.tool] });
     writeLineage(gw, { sessionId: id, tool: pick.tool, target: pick.target, launchedAt: Date.now(), mergedUpTo: {} });
-    info(`Opening ${pick.name} with the handoff (${files.turns} earlier turns: .clibaton/handoff.md, full conversation in .clibaton/transcript.md).\nWork there as usual. When you leave it, or it hits a limit, run \`npx cli-baton continue\` again to carry on elsewhere.\n`);
+    info(`Opening ${pick.name} with the handoff (${files.turns} earlier turns: .clibaton/handoff.md, full conversation in .clibaton/transcript.md).\nWork there as usual. When you leave it, or it hits a limit, run \`${SELF} continue\` again to carry on elsewhere.\n`);
     const r = await runInteractive(pick, { cwd: o.cwd, env: gw.env, spawnFn: o.spawnFn });
     if (r.error) throw new GatewayError(`could not open ${pick.name}: ${r.error.message}`, { code: "CLI_NOT_FOUND" });
-    info(`\n${pick.name} closed. Session ${id} continues: run \`npx cli-baton continue\` to pick it up on another agent.`);
+    info(`\n${pick.name} closed. Session ${id} continues: run \`${SELF} continue\` to pick it up on another agent.`);
     return { id, target: pick.target, interactive: true, exitCode: r.code };
   }
 

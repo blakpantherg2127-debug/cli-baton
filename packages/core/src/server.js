@@ -6,6 +6,7 @@ import { readFileSync, writeFileSync, mkdirSync, existsSync, chmodSync } from "n
 import { join } from "node:path";
 import { GatewayError } from "./errors.js";
 import { defaultSharedDir } from "./state.js";
+import { SELF } from "./self.js";
 
 const LOOPBACK = new Set(["127.0.0.1", "::1", "localhost"]);
 const BODY_LIMIT = 8 * 1024 * 1024;
@@ -114,7 +115,7 @@ export async function serve({ gateway, token, host = "127.0.0.1", port = 4100, a
       // Browsers must not be able to drive the server from another origin.
       if (req.headers.origin && !/^https?:\/\/(127\.0\.0\.1|localhost|\[::1\])(:\d+)?$/.test(req.headers.origin)) return send(res, 403, errorBody(new GatewayError("cross-origin requests are not allowed", { code: "INVALID_REQUEST" })));
       if (req.method === "GET" && url.pathname === "/health") return send(res, 200, { ok: true });
-      if (!tokenMatches(req.headers.authorization, token)) return send(res, 401, errorBody(new GatewayError("missing or wrong bearer token", { code: "AUTH_REQUIRED", hint: "Send Authorization: Bearer <token>; `npx cli-baton token` prints it." })));
+      if (!tokenMatches(req.headers.authorization, token)) return send(res, 401, errorBody(new GatewayError("missing or wrong bearer token", { code: "AUTH_REQUIRED", hint: `Send Authorization: Bearer <token>; \`${SELF} token\` prints it.` })));
       if (req.method === "GET" && url.pathname === "/v1/models") {
         const s = gateway.status();
         const data = [...s.aliases.map((a) => ({ id: a.alias, object: "model", owned_by: "cli-baton", ready: a.available })), ...s.targets.map((t) => ({ id: `@${t.target}`, object: "model", owned_by: t.adapter, ready: t.state === "ready" }))];
