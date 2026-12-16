@@ -6,18 +6,23 @@ import { readFileSync, statSync } from "node:fs";
 import { latestSession, claudeProjectsDir, codexSessionsDir, claudeSlug } from "./locate.js";
 import { GatewayError } from "./errors.js";
 import { fromClaudeCode, fromCodexRollout } from "./spec.js";
+import { agyActivityMs, pickAgySession } from "./acp-sessions.js";
+import { agyBin } from "./adapters/agy.js";
 import { readLineage, writeLineage, writeHandoffFiles, firstMessage, interactiveCommand, runInteractive, INTERACTIVE } from "./interactive.js";
 
-const TOOL_NAMES = { claude: "Claude Code", codex: "Codex", gemini: "Gemini CLI" };
+const TOOL_NAMES = { claude: "Claude Code", codex: "Codex", gemini: "Gemini CLI", agy: "Antigravity" };
 // Agents that work best for continuing a coding task, in order. Anything else agent-capable follows.
 const PREFERENCE = ["codex", "claude", "gemini-cli", "agy", "acp"];
 const HANDOFF_MESSAGE = /^Read \.clibaton\/handoff\.md first/;
 
-/** Ready agent-capable targets other than the tool the session came from, best first. */
-export function continuationTargets(gw, fromTool) {
+/**
+ * Ready targets that can carry on the work, other than the tool the session came from, best
+ * first. Headless needs agent mode; opening an agent's own UI (interactive) needs only that UI.
+ */
+export function continuationTargets(gw, fromTool, { interactive = false } = {}) {
   const rank = (a) => { const i = PREFERENCE.indexOf(a); return i < 0 ? PREFERENCE.length : i; };
   return gw.status().targets
-    .filter((t) => t.state === "ready" && t.capabilities?.agentMode && gw.config.targets[t.target]?.adapter !== fromTool)
+    .filter((t) => t.state === "ready" && (t.capabilities?.agentMode || (interactive && INTERACTIVE[gw.config.targets[t.target]?.adapter])) && gw.config.targets[t.target]?.adapter !== fromTool)
     .sort((a, b) => rank(gw.config.targets[a.target].adapter) - rank(gw.config.targets[b.target].adapter))
     .map((t) => t.target);
 }
@@ -58,24 +63,32 @@ function convert(tool, text) { return tool === "claude" ? fromClaudeCode(text) :
  * - A log from an interactive session that `continue` opened is merged back into its session
  *   (lineage), so the history spans every tool the task went through.
  */
-export function pickUp(gw, o) {
+export async function pickUp(gw, o) {
   const env = o.env ?? process.env;
   let source;
   if (o.file) {
-    if (!o.from) throw new GatewayError("--file needs --from claude|codex", { code: "INVALID_REQUEST" });
+    if (!["claude", "codex"].includes(o.from)) throw new GatewayError("--file needs --from claude|codex", { code: "INVALID_REQUEST" });
     source = { tool: o.from, file: o.file, id: sessionIdOfFile(o.file), mtime: statSync(o.file).mtimeMs };
   } else {
-    source = latestSession(o.cwd, { from: o.from, env });
+    source = o.from === "agy" ? null : latestSession(o.cwd, { from: o.from, env });
+    // Antigravity: asked over ACP only when it may hold the newest session (one stat call decides).
+    const agy = (o.from === "agy" || !o.from) ? agyBin(env) : null;
+    if (agy && (o.from === "agy" || agyActivityMs(env) > (source?.mtime ?? 0))) {
+      // One agy process lists and, only if this session isn't imported yet, replays it.
+      const known = (s) => !o.fresh && (ownerSession(gw, s.id) || gw.sessionStore.exists(`agy-${String(s.id).replace(/[^A-Za-z0-9_-]/g, "").slice(0, 8)}`));
+      const a = await pickAgySession({ bin: agy, env, cwd: o.cwd, since: source?.mtime ?? 0, wantRecords: (s) => !known(s) }).catch(() => null);
+      if (a) source = { ...a.source, records: a.records };
+    }
     if (!source) {
-      throw new GatewayError(`no ${o.from ? TOOL_NAMES[o.from] : "Claude Code or Codex"} session found for ${o.cwd}`, {
+      throw new GatewayError(`no ${o.from ? TOOL_NAMES[o.from] : "Claude Code, Codex or Antigravity"} session found for ${o.cwd}`, {
         code: "INVALID_REQUEST",
-        hint: `cli-baton looked in ${claudeProjectsDir(env)}/${claudeSlug(o.cwd)} and ${codexSessionsDir(env)}. Run it from the folder where you used the agent, or pass --file <log> --from claude|codex.`
+        hint: `cli-baton looked in ${claudeProjectsDir(env)}/${claudeSlug(o.cwd)}, ${codexSessionsDir(env)}${agyBin(env) ? " and Antigravity's session list" : ""}. Run it from the folder where you used the agent, or pass --file <log> --from claude|codex.`
       });
     }
   }
   // File times can trail the clock by a few ms (coarse filesystem timestamps on Linux), so allow
   // the same 5 s of slack the turn filter uses.
-  const lin = o.fresh ? null : readLineage(gw);
+  const lin = o.fresh || source.tool === "agy" ? null : readLineage(gw);
   if (lin && lin.tool === source.tool && source.mtime >= lin.launchedAt - 5000 && gw.sessionStore.exists(lin.sessionId)) {
     const since = Math.max(lin.launchedAt - 5000, lin.mergedUpTo?.[source.id] ?? 0);
     const turns = convert(source.tool, readFileSync(source.file, "utf8"))
@@ -98,7 +111,9 @@ export function pickUp(gw, o) {
   if (owner) message = `Continuing cli-baton session ${id} (the latest ${TOOL_NAMES[source.tool]} log came from cli-baton's last run).`;
   else if (gw.sessionStore.exists(id)) message = `Continuing cli-baton session ${id} (already imported; add --fresh to re-read the ${TOOL_NAMES[source.tool]} log).`;
   else {
-    const r = gw.sessions.import(readFileSync(source.file, "utf8"), { from: source.tool, id });
+    const r = source.tool === "agy"
+      ? gw.sessions.import(source.records.map((x, i) => JSON.stringify(i === 0 ? { ...x, id } : x)).join("\n"), { id })
+      : gw.sessions.import(readFileSync(source.file, "utf8"), { from: source.tool, id });
     message = `Imported your ${TOOL_NAMES[source.tool]} session from ${new Date(source.mtime).toLocaleString()} (${r.records} records) as ${id}.`;
   }
   // Imported from a tool: continue on a different agent. Our own headless session: stay with the
@@ -118,7 +133,7 @@ const NONE_READY = (from) => new GatewayError(`no other agent is ready to contin
  */
 export async function continueSession(gw, o) {
   const out = o.out ?? process.stdout, info = o.info ?? ((s) => process.stderr.write(`${s}\n`));
-  const { id, source, owner, session, message, switchFrom } = pickUp(gw, o);
+  const { id, source, owner, session, message, switchFrom } = await pickUp(gw, o);
   info(message);
   if (o.show) {
     const h = await gw.sessions.handoff(id);
@@ -126,7 +141,7 @@ export async function continueSession(gw, o) {
     return { id, shown: true, turns: session.turns.length };
   }
   const last = owner && !switchFrom ? session.lastTarget : null;
-  const ready = o.on ? resolveOn(gw, o.on) : continuationTargets(gw, switchFrom);
+  const ready = o.on ? resolveOn(gw, o.on) : continuationTargets(gw, switchFrom, { interactive: Boolean(o.interactive) });
   const ordered = last && ready.includes(last) ? [last, ...ready.filter((t) => t !== last)] : ready;
   if (!ordered.length) throw NONE_READY(source.tool);
 
