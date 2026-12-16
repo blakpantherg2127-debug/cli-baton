@@ -299,6 +299,30 @@ went from 4% to 43%, and its weekly window from 17% to 23%. The research task ad
 - **Merges:** since 2026-12-15 the maintainer lets me merge my own green PRs. Publishing, tags,
   releases and visibility still need asking.
 
+## The relay plan: the task finishes without you (2026-12-16)
+The maintainer asked for a higher promise rather than a lower one, then said "build all 5, step
+by step, efficient". Each step is its own PR.
+
+1. **`relay`** (#19): start a task once, or `--pickup` the session that just walled, and it
+   finishes across agents. It works on its own branch with checkpoints, runs your verify command
+   after every turn, waits out resets, and supports `--resume`. Real: Claude Code did steps 1–2,
+   then a simulated wall, then Codex finished steps 3–5 unattended (8/8 tests, 30 s).
+2. **`watch`** (#21): live wall detection for Claude Code and Codex from their own structured log
+   records. Real: 46 Claude and 5 Codex walls found in 1.9 GB of logs, with exact reset times,
+   at about 300 MB/s. Tailing uses only appended bytes.
+3. **Antigravity as a source** (#22): pickup through agy's ACP `session/list` / `session/load`
+   (no model call, works on an empty quota), gated by one stat call, in one agy process (1.9 s
+   real). `continue` can open agy's UI.
+4. **RelayBench** (#23): relay 6/6 finished unattended against 1/6 for the same walls with nobody
+   continuing (11 mid-turn walls, 5 all-walled resets). It found a gateway bug: a limit hit
+   mid-stream skipped the cooldown.
+5. **Team mode** (`relay --review`): a different agent reviews the diff before "done". Real:
+   Codex's review caught `round2(1.255)` returning 1.25, and Claude fixed it in the next turn.
+   Reviewers now also get the files the goal names.
+
+Spend for the plan: about 60 Claude Haiku turns and about 20 Codex turns (subscriptions). The agy
+Starter quota was used up by the agy bench (it resets in about 6 days); Gemini free tier only.
+
 ## Next
 - **npm publish:** cli-baton has never been published. The maintainer chose "not yet" on 2026-12-15.
 - **Beta:** recruit 5+ testers (`docs/BETA.md`: clone, `npm ci`, `npm install -g ./packages/core`) and fix what they hit.
