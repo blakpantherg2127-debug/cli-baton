@@ -1,0 +1,119 @@
+// Picking up sessions from an ACP agent (agy) through its own protocol: `session/list` finds the
+// newest session for a folder, `session/load` replays its history as structured updates. No log
+// parsing and no model call. A one-stat gate keeps `continue` fast: agy is asked only when its
+// conversation store changed after the newest Claude Code / Codex session for the folder.
+import { statSync } from "node:fs";
+import { join, resolve } from "node:path";
+import { homedir } from "node:os";
+import { RpcClient } from "./rpc.js";
+import { SPEC_ID } from "./spec.js";
+import { ACP_PROTOCOL_VERSION } from "./adapters/acp.js";
+
+const PRODUCER = { name: "cli-baton", importedFrom: "agy" };
+
+/** Last time agy wrote its conversation store (ms), or 0. One stat call per file, no parsing. */
+export function agyActivityMs(env = process.env) {
+  const dir = join(env.USERPROFILE || env.HOME || homedir(), ".gemini", "antigravity");
+  let t = 0;
+  for (const f of ["conversation_summaries.db", "conversations"]) {
+    try { t = Math.max(t, statSync(join(dir, f)).mtimeMs); } catch { /* not there */ }
+  }
+  return t;
+}
+
+const samePath = (a, b) => {
+  const n = (p) => resolve(String(p ?? "")).replace(/[\\/]+$/, "");
+  return process.platform === "win32" ? n(a).toLowerCase() === n(b).toLowerCase() : n(a) === n(b);
+};
+
+async function withAcp({ bin, args = ["acp"], env, timeoutMs = 30000 }, fn) {
+  const updates = [];
+  let last = 0;
+  // The folder travels as a protocol parameter; the agent process itself needn't start in it.
+  const rpc = new RpcClient({ bin, args, env, cwd: homedir(), jsonrpc: true, label: "agy acp",
+    onNotification: (method, params) => { if (method === "session/update" && params?.update) { updates.push(params.update); last = Date.now(); } },
+    onRequest: () => Promise.reject(new Error("cli-baton only reads sessions here")) });
+  try {
+    await rpc.request("initialize", { protocolVersion: ACP_PROTOCOL_VERSION, clientCapabilities: { fs: { readTextFile: false, writeTextFile: false }, terminal: false } }, { timeoutMs });
+    return await fn(rpc, { updates, lastUpdate: () => last, timeoutMs });
+  } finally { await rpc.close(); }
+}
+
+/** The newest agy session whose folder is `cwd`, or null: { tool, id, mtime, title }. */
+export async function latestAgySession({ bin, args, env, cwd }) {
+  return withAcp({ bin, args, env }, async (rpc, { timeoutMs }) => {
+    const r = await rpc.request("session/list", { cwd }, { timeoutMs });
+    const mine = (r?.sessions ?? []).filter((s) => s.sessionId && samePath(s.cwd, cwd));
+    if (!mine.length) return null;
+    const best = mine.reduce((a, b) => ((Date.parse(b.updatedAt) || 0) > (Date.parse(a.updatedAt) || 0) ? b : a));
+    return { tool: "agy", id: best.sessionId, mtime: Date.parse(best.updatedAt) || 0, title: best.title ?? null };
+  });
+}
+
+/**
+ * One connection for the whole pickup: list, and when the newest session for `cwd` is newer than
+ * `since` and `wantRecords(source)` says it isn't imported yet, load it too.
+ * @returns {Promise<{source: object, records: object[]|null}|null>}
+ */
+export async function pickAgySession({ bin, args, env, cwd, since = 0, wantRecords = () => true }) {
+  return withAcp({ bin, args, env }, async (rpc, ctx) => {
+    const r = await rpc.request("session/list", { cwd }, { timeoutMs: ctx.timeoutMs });
+    const mine = (r?.sessions ?? []).filter((s) => s.sessionId && samePath(s.cwd, cwd));
+    if (!mine.length) return null;
+    const best = mine.reduce((a, b) => ((Date.parse(b.updatedAt) || 0) > (Date.parse(a.updatedAt) || 0) ? b : a));
+    const source = { tool: "agy", id: best.sessionId, mtime: Date.parse(best.updatedAt) || 0, title: best.title ?? null };
+    if (source.mtime <= since) return null;
+    if (!wantRecords(source)) return { source, records: null };
+    await replay(rpc, ctx, best.sessionId, cwd);
+    return { source, records: fromAcpHistory(ctx.updates, { sessionId: best.sessionId, cwd, updatedAt: best.updatedAt, tool: "agy" }) };
+  });
+}
+
+async function replay(rpc, ctx, sessionId, cwd) {
+  await rpc.request("session/load", { sessionId, cwd, mcpServers: [] }, { timeoutMs: 60000 });
+  // The replay can trail the response (seen with Gemini CLI): wait until it goes quiet.
+  const start = Date.now();
+  await new Promise((r) => setTimeout(r, 250));
+  while (Date.now() - start < 5000 && Date.now() - ctx.lastUpdate() < 250) await new Promise((r) => setTimeout(r, 50));
+}
+
+/** Replays an agy session and returns it as cli-baton/session/1 records. */
+export async function loadAgySession({ bin, args, env, cwd, sessionId, updatedAt, id }) {
+  const updates = await withAcp({ bin, args, env }, async (rpc, ctx) => { await replay(rpc, ctx, sessionId, cwd); return ctx.updates; });
+  return fromAcpHistory(updates, { sessionId, cwd, updatedAt, id, tool: "agy" });
+}
+
+/**
+ * ACP history updates → session records. Consecutive chunks of one role form one turn; tool calls
+ * are summarized on the assistant turn they belong to. Updates carry no times, so turns get
+ * ascending times ending at the session's `updatedAt`.
+ */
+export function fromAcpHistory(updates, { sessionId, cwd, updatedAt, id, tool = "acp" } = {}) {
+  const turns = [];
+  let cur = null;
+  const open = (role) => { cur = { role, text: "", tools: [] }; turns.push(cur); };
+  for (const u of updates) {
+    const kind = u?.sessionUpdate ?? u?.session_update;
+    if (kind === "user_message_chunk" || kind === "agent_message_chunk") {
+      const role = kind === "user_message_chunk" ? "user" : "assistant";
+      if (cur?.role !== role) open(role);
+      const c = u.content;
+      cur.text += Array.isArray(c) ? c.map((x) => (x?.type === "text" ? x.text ?? "" : "")).join("") : c?.type === "text" ? c.text ?? "" : "";
+    } else if (kind === "tool_call") {
+      if (cur?.role !== "assistant") open("assistant");
+      const what = u.title || u.toolSummary || u.args?.toolSummary || u.name || u.kind;
+      if (what) cur.tools.push(String(what).slice(0, 120));
+    }
+  }
+  const end = Date.parse(updatedAt) || Date.now();
+  const kept = turns.map((t) => ({ ...t, text: t.text.trim() })).filter((t) => t.text || t.tools.length);
+  const records = kept.map((t, i) => ({
+    type: "turn", ts: new Date(end - (kept.length - i) * 1000).toISOString(), role: t.role,
+    text: t.text || `(worked without a message: ${t.tools.join("; ")})`,
+    ...(t.role === "assistant" ? { actor: { tool } } : {})
+  }));
+  const created = records[0]?.ts ?? new Date(end).toISOString();
+  const header = { type: "session", spec: SPEC_ID, id: id ?? `${tool}-${String(sessionId ?? "session").slice(0, 8)}`, created, producer: { ...PRODUCER, importedFrom: tool }, ...(cwd ? { cwd } : {}) };
+  const tail = sessionId ? [{ type: "native", ts: records.at(-1)?.ts ?? created, actor: { tool }, id: String(sessionId), kind: "session" }] : [];
+  return [header, ...records, ...tail];
+}

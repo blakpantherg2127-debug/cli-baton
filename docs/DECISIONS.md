@@ -259,3 +259,14 @@ and why. P-entries were provisional choices made while the design awaited approv
     cli-baton runs it (its ACP quota message, verified for real).
   - `--relay` starts a detached `relay --pickup` only if no live relay (PID check) is already
     running in that folder.
+- **D-66 Antigravity sessions come in through ACP, not its files.** agy keeps conversations in
+  undocumented binary files, but its ACP server offers `session/list` (id, folder, title, updated
+  time) and `session/load` (the history replayed as structured updates). Both are official,
+  read-only and make no model call, so pickup works even while the agy quota is used up (verified
+  for real on 1.5.32: 486 sessions listed; the newest for a folder imported, with its goal and
+  files in the handoff). Starting agy takes about 1 s, so auto-discovery asks it only when a single
+  stat of agy's conversation store shows activity newer than the newest Claude Code / Codex
+  session. List and replay share one process, and the replay is skipped when the session is
+  already imported. agy is spawned outside the project: the folder travels as a protocol parameter.
+  ACP updates carry no times, so imported turns get ascending times ending at the session's
+  `updatedAt`.

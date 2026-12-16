@@ -15,14 +15,14 @@ const when = (ms) => (ms ? new Date(ms).toLocaleString() : "");
 const HELP = `cli-baton <command>
 
   relay "<goal>" --verify "npm test" [--on codex,claude] [--max-turns 30] [--max-hours 24]
-  relay --pickup --verify "npm test" [--from claude|codex]
+  relay --pickup --verify "npm test" [--from claude|codex|agy]
                          finish your latest Claude Code / Codex session for this folder unattended
                          start a long task once and let it finish across your agents: each turn goes
                          to the best ready agent (edits allowed) on a new branch, with a checkpoint
                          commit and your tests after every turn. At a usage limit the next agent
                          continues from the handoff; when all are at their limits it waits for the
                          earliest reset. Stops when the tests pass. --resume carries on after Ctrl-C.
-  continue [--on codex|claude|gemini] [--from claude|codex] [--prompt "next step"]
+  continue [--on codex|claude|gemini] [--from claude|codex|agy] [--prompt "next step"]
                          pick up your latest Claude Code or Codex session for this folder: opens the
                          next agent in this terminal with the handoff loaded; run it again later to
                          carry on elsewhere (the history follows). --show: print the handoff only.

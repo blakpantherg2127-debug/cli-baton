@@ -41,7 +41,7 @@ export function toolDefinitions({ allowAgent = false } = {}) {
       name: "baton_pickup",
       title: "Pick up where another agent left off",
       description: "Finds the latest Claude Code or Codex session for a folder (default: this server's working directory), imports it into cli-baton, and returns its handoff: the goal, decisions, corrections, files changed, workspace state and recent turns. Read it and continue the work yourself. Use when the user says something like \"continue where Claude left off\".",
-      inputSchema: { type: "object", properties: { from: { type: "string", enum: ["claude", "codex"], description: "Which agent's session to pick up; default: the most recent of either." }, cwd: { type: "string", description: "The project folder; default: the server's working directory." }, fresh: { type: "boolean", description: "Re-read the agent's log even if it was imported before." } }, additionalProperties: false },
+      inputSchema: { type: "object", properties: { from: { type: "string", enum: ["claude", "codex", "agy"], description: "Which agent's session to pick up; default: the most recent one." }, cwd: { type: "string", description: "The project folder; default: the server's working directory." }, fresh: { type: "boolean", description: "Re-read the agent's log even if it was imported before." } }, additionalProperties: false },
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false }
     },
     {
@@ -119,7 +119,7 @@ export async function callTool(gw, name, args = {}, { allowAgent = false, signal
       }
       case "baton_pickup": {
         const { pickUp } = await import("./continue.js");
-        const p = pickUp(gw, { cwd: args.cwd ?? gw.cwd ?? process.cwd(), from: args.from, fresh: args.fresh === true, env: gw.env });
+        const p = await pickUp(gw, { cwd: args.cwd ?? gw.cwd ?? process.cwd(), from: args.from, fresh: args.fresh === true, env: gw.env });
         const h = await gw.sessions.handoff(p.id);
         const text = `${p.message}\n\n${h.text}\n\nContinue the work from here. cli-baton session: ${p.id}.`;
         return ok({ sessionId: p.id, from: p.source.tool, nativeId: p.source.id, turns: p.session.turns.length, sections: h.sections, text: h.text }, text);

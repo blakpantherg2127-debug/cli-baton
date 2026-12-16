@@ -30,6 +30,13 @@ async function handle(msg) {
     replay();
     return send({ id, result: null });
   }
+  if (method === "session/list") {
+    return send({ id, result: { sessions: [
+      { sessionId: "old-1", cwd: params.cwd, title: "older", updatedAt: "2026-12-01T10:00:00Z" },
+      { sessionId: "new-2", cwd: params.cwd, title: "newest here", updatedAt: "2026-12-16T09:00:00Z" },
+      { sessionId: "else-3", cwd: "/somewhere/else", title: "other folder", updatedAt: "2026-12-17T00:00:00Z" }
+    ] } });
+  }
   if (method === "session/set_mode") { currentMode = params.modeId; return send({ id, result: {} }); }
   if (method === "session/cancel") { cancelled?.(); return; }
   if (method === "session/prompt") {

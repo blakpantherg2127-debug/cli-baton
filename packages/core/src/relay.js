@@ -91,7 +91,7 @@ export async function relay(gw, o) {
     if (!o.verify) throw new GatewayError("relay needs --verify: the command that proves the task is done", { code: "INVALID_REQUEST", hint: 'For example --verify "npm test". The relay stops when it passes.' });
     // --pickup: finish the session an agent was working on (it usually just hit its limit). Its
     // uncommitted work is that session's, so it becomes the relay's first checkpoint.
-    const picked = o.pickup ? pickUp(gw, { cwd: o.cwd, from: o.from, file: o.file, env: o.env }) : null;
+    const picked = o.pickup ? await pickUp(gw, { cwd: o.cwd, from: o.from, file: o.file, env: o.env }) : null;
     if (picked) info(picked.message);
     const dirty = await git(o.cwd, ["status", "--porcelain", "--", ".", ":(exclude).clibaton"], o.signal);
     if (dirty.out && !picked) throw new GatewayError("the working tree has uncommitted changes", { code: "INVALID_REQUEST", hint: "Commit or stash them first: the relay commits a checkpoint after every turn on a branch of its own, and must not sweep your own edits into it. (With --pickup, uncommitted work is taken to be the agent session's, and becomes the first checkpoint.)" });

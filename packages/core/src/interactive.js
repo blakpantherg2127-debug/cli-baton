@@ -9,6 +9,7 @@ import { resolveCommand } from "./process.js";
 import { claudeBin } from "./adapters/claude.js";
 import { codexBin } from "./adapters/codex.js";
 import { geminiBin } from "./adapters/gemini-cli.js";
+import { agyBin } from "./adapters/agy.js";
 import { renderWorkspace } from "./workspace.js";
 import { GatewayError } from "./errors.js";
 
@@ -16,7 +17,8 @@ import { GatewayError } from "./errors.js";
 export const INTERACTIVE = {
   claude: { bin: claudeBin, args: (model, prompt) => [...(model ? ["--model", model] : []), prompt], tool: "claude", name: "Claude Code" },
   codex: { bin: codexBin, args: (model, prompt) => [...(model ? ["-m", model] : []), prompt], tool: "codex", name: "Codex" },
-  "gemini-cli": { bin: geminiBin, args: (model, prompt) => [...(model ? ["-m", model] : []), "-i", prompt], tool: "gemini", name: "Gemini CLI" }
+  "gemini-cli": { bin: geminiBin, args: (model, prompt) => [...(model ? ["-m", model] : []), "-i", prompt], tool: "gemini", name: "Gemini CLI" },
+  agy: { bin: agyBin, args: (model, prompt) => [...(model ? ["--model", model] : []), "-i", prompt], tool: "agy", name: "Antigravity" }
 };
 
 const MAX_TRANSCRIPT_CHARS = 400_000;

@@ -10,9 +10,9 @@ single model, account or tool.
 npx cli-baton continue
 ```
 
-That's the whole move. It finds your latest Claude Code (or Codex) session for this folder, writes
-a handoff, and opens the next ready agent (Codex, Claude Code or Gemini CLI) right in your
-terminal, already reading it. The handoff carries what you asked for, the decisions, the
+That's the whole move. It finds your latest Claude Code, Codex or Antigravity session for this
+folder, writes a handoff, and opens the next ready agent (Codex, Claude Code, Antigravity or
+Gemini CLI) right in your terminal, already reading it. The handoff carries what you asked for, the decisions, the
 corrections, the files changed and the test state, and the full earlier conversation sits next to
 it. You keep working there as usual. When that agent walls too, run `continue` again: the history
 follows you from tool to tool. `--show` previews the handoff without spending anything.
