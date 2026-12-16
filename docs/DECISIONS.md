@@ -246,3 +246,16 @@ and why. P-entries were provisional choices made while the design awaited approv
     `relay --pickup` ran Codex for steps 3–5, with 8/8 tests in 30 s. The wall itself can't be
     triggered on demand, so all-walled waiting, resets and stalls are covered by scripted agents
     in CI.
+- **D-65 Walls are read from the vendors' own structured records, live.** Claude Code writes
+  `quotaLimits: { status: "rejected", resetsAt, rateLimitType }` on the turn that hits a limit.
+  Codex writes its official rate-limit windows (`used_percent`, `resets_at`) with every turn. Both
+  are structured data the tools record themselves, not text scraping, so reset times are exact.
+  `watch` tails the logs with `fs.watch` (recursive, no polling) and reads only the bytes
+  appended since its last read. Lines are matched with a substring test first, then parsed. Old
+  history is skipped by timestamp, and each wall is reported once.
+  - **Real check:** over the maintainer's 1.9 GB of logs it found 46 Claude walls and 5 Codex
+    walls, with reset times matching the vendors' own messages, at about 300 MB/s.
+  - **agy isn't covered** (its logs aren't documented JSON). agy walls are detected when
+    cli-baton runs it (its ACP quota message, verified for real).
+  - `--relay` starts a detached `relay --pickup` only if no live relay (PID check) is already
+    running in that folder.

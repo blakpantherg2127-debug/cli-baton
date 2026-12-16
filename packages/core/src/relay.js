@@ -22,6 +22,12 @@ const COOLING = new Set(["quota", "transient", "timeout"]);
 export const RELAY_DEFAULTS = { maxTurns: 30, maxHours: 24, stallTurns: 3, resetMarginMs: 60000, failedRounds: 3 };
 
 function statePath(gw) { return join(gw.stateDir, "relay.json"); }
+/** True while the relay recorded in this state is running in a live process. */
+export function relayActive(st) {
+  if (st?.status !== "running" || !st.pid) return false;
+  try { process.kill(st.pid, 0); return true; } catch (e) { return e.code === "EPERM"; }
+}
+
 export function readRelay(gw) {
   if (!gw.stateDir || !existsSync(statePath(gw))) return null;
   try { return JSON.parse(readFileSync(statePath(gw), "utf8")); } catch { return null; }
@@ -94,7 +100,7 @@ export async function relay(gw, o) {
     const sw = await git(o.cwd, ["switch", "-c", branch], o.signal);
     if (!sw.ok) throw new GatewayError(`could not create branch ${branch}: ${sw.err}`, { code: "INVALID_REQUEST" });
     if (picked && dirty.out) await checkpoint(o.cwd, info, `relay: work in progress from the ${picked.source.tool} session`, o.signal);
-    st = { version: 1, goal: o.goal ?? null, verify: o.verify, branch, sessionId: picked ? picked.id : `relay-${stamp}`, startedAt: now(), status: "running", turns: [],
+    st = { version: 1, pid: process.pid, goal: o.goal ?? null, verify: o.verify, branch, sessionId: picked ? picked.id : `relay-${stamp}`, startedAt: now(), status: "running", turns: [],
       ...(picked ? { pickedUp: { tool: picked.source.tool, nativeId: String(picked.source.id) }, avoidFirst: picked.switchFrom } : {}) };
     writeRelay(gw, st);
     info(`Relay started on branch ${branch} (session ${st.sessionId}). Stop any time with Ctrl-C; \`cli-baton relay --resume\` carries on.`);
@@ -105,6 +111,7 @@ export async function relay(gw, o) {
       if (!sw.ok) throw new GatewayError(`could not switch back to ${st.branch}: ${sw.err}`, { code: "INVALID_REQUEST", hint: "Commit or stash your changes, then run `cli-baton relay --resume` again." });
     }
     st.status = "running";
+    st.pid = process.pid;
     st.stallFrom = st.turns.length; // a resume usually follows a hint: judge progress from here
     info(`Resuming the relay on ${st.branch} after ${st.turns.length} turn(s).`);
   }
