@@ -70,10 +70,13 @@ export function finalDiff(repo) {
 }
 
 async function makeGateway(stateDir, pair) {
-  const codexModel = process.env.BENCH_CODEX_MODEL ?? (await listCodexModels({ bin: codexBin(process.env), env: process.env }).catch(() => []))[0]?.id;
+  const codexModel = process.env.BENCH_CODEX_MODEL ?? (!pair.includes("codex") ? undefined : (await listCodexModels({ bin: codexBin(process.env), env: process.env }).catch(() => []))[0]?.id);
   const targets = {
     claude: { adapter: "claude", model: process.env.BENCH_CLAUDE_MODEL ?? "haiku", provider: "anthropic", extraArgs: ["--permission-mode", "acceptEdits"] },
-    codex: { adapter: "codex", model: codexModel, provider: "openai", extraArgs: ["-c", 'sandbox_mode="workspace-write"'] }
+    codex: { adapter: "codex", model: codexModel, provider: "openai", extraArgs: ["-c", 'sandbox_mode="workspace-write"'] },
+    // The task repo is a throwaway copy the runner just made, so trusting it for the run is safe.
+    // auto_edit approves file edits only; shell commands stay unapproved (never yolo).
+    gemini: { adapter: "gemini-cli", model: process.env.BENCH_GEMINI_MODEL ?? "gemini-3.5-flash", provider: "google", allowApiKey: true, extraArgs: ["--approval-mode", "auto_edit", "--skip-trust"] }
   };
   const [a, b] = pair;
   return createGateway({ config: { targets, aliases: { A: [a], B: [b], AB: [a, b] } }, stateDir, sharedStateDir: false });

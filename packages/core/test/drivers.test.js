@@ -199,6 +199,17 @@ test("agy json driver: native resume with --conversation and native schema", asy
   await gw.close();
 });
 
+test("agy without a configured model uses the account default (no --model undefined; found for real)", async () => {
+  clearProbeCache();
+  const fake = createFakeCli();
+  const gw = await createGateway({ config: { targets: { a: { adapter: "agy", bin: fake.bin } } }, detect: false, stateDir: false, sharedStateDir: false, env: { PATH: process.env.PATH, SystemRoot: process.env.SystemRoot, ...fake.env, FAKE_CLI_KIND: "agy" } });
+  await gw.run("@a", "hi");
+  const call = fake.calls().filter((c) => c.args.includes("-p")).at(-1);
+  assert.ok(!call.args.includes("--model"), call.args.join(" "));
+  assert.ok(!call.args.includes("undefined"));
+  await gw.close();
+});
+
 test("JSON-RPC client + fake codex app-server: quota read, turn items, approvals declined, clean exit", async () => {
   const log = join(mkdtempSync(join(tmpdir(), "cligw-as-")), "log.jsonl");
   const env = { ...process.env, FAKE_AS_LOG: log };
