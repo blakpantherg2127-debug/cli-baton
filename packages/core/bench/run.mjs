@@ -54,6 +54,9 @@ export function scoreHidden(task, repo) {
   for (const f of readdirSync(hiddenDir)) { const to = join(repo, "test", `zz-hidden-${f}`); copyFileSync(join(hiddenDir, f), to); copied.push(to); }
   const env = { ...process.env };
   delete env.NODE_TEST_CONTEXT;
+  // One timezone everywhere: a task's hidden tests may check DST handling, which a UTC machine
+  // (CI) can't reproduce. America/Chicago is where the runs were recorded.
+  env.TZ = process.env.BENCH_TZ ?? "America/Chicago";
   // Only the hidden files run: tests the agents wrote themselves must not count toward completion.
   const r = spawnSync(process.execPath, ["--test", "--test-reporter=tap", ...copied.map((f) => join("test", basename(f)))], { cwd: repo, encoding: "utf8", env, windowsHide: true, timeout: 120000 });
   for (const f of copied) rmSync(f, { force: true });
@@ -69,7 +72,7 @@ export function finalDiff(repo) {
   return git(repo, "diff", "--cached", "HEAD").stdout;
 }
 
-async function makeGateway(stateDir, pair) {
+export async function makeGateway(stateDir, pair, { now } = {}) {
   const codexModel = process.env.BENCH_CODEX_MODEL ?? (!pair.includes("codex") ? undefined : (await listCodexModels({ bin: codexBin(process.env), env: process.env }).catch(() => []))[0]?.id);
   const targets = {
     claude: { adapter: "claude", model: process.env.BENCH_CLAUDE_MODEL ?? "haiku", provider: "anthropic" },
@@ -80,7 +83,7 @@ async function makeGateway(stateDir, pair) {
     agy: { adapter: "agy", driver: "acp", provider: "antigravity", ...(process.env.BENCH_AGY_MODEL ? { model: process.env.BENCH_AGY_MODEL } : {}) }
   };
   const [a, b] = pair;
-  return createGateway({ config: { targets, aliases: { A: [a], B: [b], AB: [a, b] } }, stateDir, sharedStateDir: false });
+  return createGateway({ config: { targets, aliases: { A: [a], ...(b ? { B: [b], AB: [a, b] } : {}) } }, stateDir, sharedStateDir: false, ...(now ? { now } : {}) });
 }
 
 export async function runOne(task, pair, condition, { log = console.log } = {}) {

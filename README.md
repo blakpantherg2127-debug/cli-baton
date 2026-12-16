@@ -47,6 +47,10 @@ Measured on real CLIs, not mocks ([full results, method and limits](docs/bench/R
 - **Claude → Antigravity (agy): 80% of baseline on 2 tasks** (6 runs), against 63% without the
   handoff. That's below the 85% bar. On the research task the handoff didn't help agy, which is the open
   gap for this pair. More runs wait for agy's quota reset.
+- **Unattended, through walls ([RelayBench](docs/bench/RELAY.md)):** six coding and research tasks,
+  each with walls placed at random points inside the work. With `relay`, **6/6 finished** and
+  passed their hidden tests, even though both agents hit their limits mid-turn in 5 of them and
+  the relay had to wait out a reset. The same walls with nobody carrying on: **1/6**.
 - **Fact retention: 97.9–98.3%** of the current facts reach the next agent, corrections included,
   even when the handoff is squeezed into a quarter of the transcript.
 - **[A real refactor](examples/coding-handoff)** started on Claude, hit a wall, and was finished by
