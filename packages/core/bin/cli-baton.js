@@ -8,7 +8,7 @@ import { readFileSync, writeFileSync } from "node:fs";
 const [cmd = "help", ...rest] = process.argv.slice(2);
 const flags = new Set(rest.filter((a) => a.startsWith("--")));
 const flag = (name, dflt) => { const i = rest.indexOf(name); return i >= 0 && rest[i + 1] && !rest[i + 1].startsWith("--") ? rest[i + 1] : dflt; };
-const positional = rest.filter((a, i) => !a.startsWith("--") && !(i > 0 && rest[i - 1].startsWith("--") && ["--port", "--config", "--tools", "--host", "--out", "--from", "--id", "--model", "--session", "--below", "--on", "--file", "--prompt", "--verify", "--matcher", "--max-turns", "--max-hours", "--relay"].includes(rest[i - 1])));
+const positional = rest.filter((a, i) => !a.startsWith("--") && !(i > 0 && rest[i - 1].startsWith("--") && ["--port", "--config", "--tools", "--host", "--out", "--from", "--id", "--model", "--session", "--below", "--on", "--file", "--prompt", "--verify", "--matcher", "--max-turns", "--max-hours", "--relay", "--review-by", "--review-rounds"].includes(rest[i - 1])));
 const gwOpts = () => ({ ...(flag("--config") ? { config: flag("--config") } : {}) });
 const when = (ms) => (ms ? new Date(ms).toLocaleString() : "");
 
@@ -22,6 +22,8 @@ const HELP = `cli-baton <command>
                          commit and your tests after every turn. At a usage limit the next agent
                          continues from the handoff; when all are at their limits it waits for the
                          earliest reset. Stops when the tests pass. --resume carries on after Ctrl-C.
+           --review [--review-by codex] [--review-rounds 2]   when tests pass, a different agent
+                         reviews the whole diff (fresh session, read-only); its issues are fixed first
   continue [--on codex|claude|gemini] [--from claude|codex|agy] [--prompt "next step"]
                          pick up your latest Claude Code or Codex session for this folder: opens the
                          next agent in this terminal with the handoff loaded; run it again later to
@@ -143,6 +145,7 @@ async function main() {
         const num = (n) => (flag(n) != null ? Number(flag(n)) : undefined);
         const r = await relay(gw, { cwd: process.cwd(), goal: positional.join(" ") || undefined, verify: flag("--verify"), resume: flags.has("--resume"), pickup: flags.has("--pickup"), from: flag("--from"), file: flag("--file"),
           on: flag("--on")?.split(",").map((x) => x.trim()).filter(Boolean), maxTurns: num("--max-turns"), maxHours: num("--max-hours"),
+          review: flags.has("--review") || flags.has("--review-by"), reviewBy: flag("--review-by"), reviewRounds: num("--review-rounds"),
           notify: (n) => desktopNotify(n), signal: ac.signal });
         return ["done", "paused"].includes(r.status) ? 0 : 1;
       } finally { process.off("SIGINT", stop); await gw.close(); }

@@ -19,7 +19,9 @@ import { ignoreStateDir } from "./interactive.js";
 
 const COOLING = new Set(["quota", "transient", "timeout"]);
 
-export const RELAY_DEFAULTS = { maxTurns: 30, maxHours: 24, stallTurns: 3, resetMarginMs: 60000, failedRounds: 3 };
+export const RELAY_DEFAULTS = { maxTurns: 30, maxHours: 24, stallTurns: 3, resetMarginMs: 60000, failedRounds: 3, reviewRounds: 2 };
+const REVIEW_DIFF_CHARS = 80000;
+export const REVIEW_SCHEMA = { type: "object", required: ["approve", "issues"], properties: { approve: { type: "boolean" }, issues: { type: "array", maxItems: 10, items: { type: "string" } } } };
 
 function statePath(gw) { return join(gw.stateDir, "relay.json"); }
 /** True while the relay recorded in this state is running in a live process. */
@@ -50,6 +52,9 @@ export function turnPrompt(st, tests) {
   }
   if (!st.turns.length) {
     return `${st.goal}\n\nWork in this repository until the task is complete. When you are done, \`${st.verify}\` must pass. cli-baton runs it after every turn and commits a checkpoint.`;
+  }
+  if (st.pendingReview) {
+    return `Continue the task. \`${st.verify}\` passes, but a reviewer (${st.pendingReview.by}) found these problems. Fix them, and keep \`${st.verify}\` passing:\n${st.pendingReview.issues.map((i) => `- ${i}`).join("\n")}`;
   }
   const failing = tests?.failures?.length ? ` Failing: ${tests.failures.slice(0, 8).map((f) => f.name ?? f).join("; ")}.` : "";
   return tests
@@ -97,10 +102,11 @@ export async function relay(gw, o) {
     if (dirty.out && !picked) throw new GatewayError("the working tree has uncommitted changes", { code: "INVALID_REQUEST", hint: "Commit or stash them first: the relay commits a checkpoint after every turn on a branch of its own, and must not sweep your own edits into it. (With --pickup, uncommitted work is taken to be the agent session's, and becomes the first checkpoint.)" });
     const stamp = new Date(now()).toISOString().replace(/[-:]/g, "").replace(/\..*$/, "").replace("T", "-");
     const branch = `baton/relay-${stamp}`;
+    const base = (await git(o.cwd, ["rev-parse", "HEAD"], o.signal)).out || null;
     const sw = await git(o.cwd, ["switch", "-c", branch], o.signal);
     if (!sw.ok) throw new GatewayError(`could not create branch ${branch}: ${sw.err}`, { code: "INVALID_REQUEST" });
     if (picked && dirty.out) await checkpoint(o.cwd, info, `relay: work in progress from the ${picked.source.tool} session`, o.signal);
-    st = { version: 1, pid: process.pid, goal: o.goal ?? null, verify: o.verify, branch, sessionId: picked ? picked.id : `relay-${stamp}`, startedAt: now(), status: "running", turns: [],
+    st = { version: 1, pid: process.pid, goal: o.goal ?? null, verify: o.verify, branch, base, review: o.review ? { by: o.reviewBy ?? null } : null, reviews: [], sessionId: picked ? picked.id : `relay-${stamp}`, startedAt: now(), status: "running", turns: [],
       ...(picked ? { pickedUp: { tool: picked.source.tool, nativeId: String(picked.source.id) }, avoidFirst: picked.switchFrom } : {}) };
     writeRelay(gw, st);
     info(`Relay started on branch ${branch} (session ${st.sessionId}). Stop any time with Ctrl-C; \`cli-baton relay --resume\` carries on.`);
@@ -187,7 +193,21 @@ export async function relay(gw, o) {
     writeRelay(gw, st);
     info(`  ${passed ? "✓" : "✗"} ${st.verify}: ${lastTests?.summary ?? "no result"}${commit.sha ? ` · checkpoint ${commit.sha.slice(0, 8)}` : ""}`);
 
-    if (passed) return finish("done", `Done in ${st.turns.length} turn(s) across ${new Set(st.turns.map((t) => t.target)).size} agent(s): \`${st.verify}\` passes. Review and merge branch ${st.branch}.`);
+    delete st.pendingReview;
+    if (passed) {
+      const done = `Done in ${st.turns.length} turn(s) across ${new Set(st.turns.map((t) => t.target)).size} agent(s): \`${st.verify}\` passes.`;
+      if (!st.review) return finish("done", `${done} Review and merge branch ${st.branch}.`);
+      // Team mode: a different agent reviews the whole change before it counts as done.
+      const v = await review(gw, st, o, info, result.target);
+      if (!v) return finish("done", `${done} No other agent was ready to review it, so it is unreviewed. Review and merge branch ${st.branch}.`);
+      st.reviews.push({ by: v.by, approve: v.approve, issues: v.issues, at: now() });
+      writeRelay(gw, st);
+      if (v.approve) return finish("done", `${done} Reviewed and approved by ${v.by}${v.issues.length ? ` (notes: ${v.issues.join("; ")})` : ""}. Merge branch ${st.branch}.`);
+      if (st.reviews.length >= cfg.reviewRounds) return finish("done", `${done} After ${st.reviews.length} review round(s), ${v.by} still reports: ${v.issues.join("; ")}. Check these before merging ${st.branch}.`, { reviewOpen: v.issues });
+      st.pendingReview = { by: v.by, issues: v.issues };
+      writeRelay(gw, st);
+      continue;
+    }
 
     // Stalled: the same failing count and the same tree for stallTurns turns in a row.
     const recent = st.turns.slice(st.stallFrom ?? 0).slice(-cfg.stallTurns);
@@ -227,3 +247,46 @@ async function checkpoint(cwd, info, message, signal) {
 }
 
 function hashOf(s) { return createHash("sha256").update(s).digest("hex").slice(0, 16); }
+
+/**
+ * Asks a different ready agent, in a fresh session and read-only, whether the change does what the
+ * goal asks. Returns { by, approve, issues } or null when no other agent can review.
+ */
+async function review(gw, st, o, info, implementer) {
+  const implAdapter = gw.config.targets[implementer]?.adapter;
+  const ready = gw.status().targets.filter((t) => t.state === "ready");
+  let pool = st.review.by ? resolveOn(gw, st.review.by).filter((id) => ready.some((t) => t.target === id)) : ready.map((t) => t.target).filter((id) => gw.config.targets[id]?.adapter !== implAdapter);
+  // Prefer another vendor: a second opinion from the same model family adds less.
+  const implProvider = gw.config.targets[implementer]?.provider;
+  pool = [...pool.filter((id) => gw.config.targets[id]?.provider !== implProvider), ...pool.filter((id) => gw.config.targets[id]?.provider === implProvider)];
+  if (!pool.length) return null;
+  const range = st.base ? [`${st.base}..HEAD`] : ["HEAD~1..HEAD"];
+  const diff = (await git(o.cwd, ["diff", ...range, "--", ".", ":(exclude).clibaton"], o.signal)).out;
+  const stat = (await git(o.cwd, ["diff", "--stat", ...range, "--", ".", ":(exclude).clibaton"], o.signal)).out;
+  const goal = st.goal ?? (await gw.sessions.handoff(st.sessionId).then((h) => h.text.slice(0, 6000), () => "(see the diff)"));
+  const shown = diff.length > REVIEW_DIFF_CHARS ? `${diff.slice(0, REVIEW_DIFF_CHARS)}\n… (diff cut at ${REVIEW_DIFF_CHARS} characters; the stat above lists every file)` : diff;
+  // Files the task names (TASK.md, a spec) that the diff doesn't show: the reviewer has no repo access.
+  const named = [...new Set(String(goal).match(/[\w./-]+\.(?:md|txt|rst|json|ya?ml|toml)\b/g) ?? [])].filter((f) => !diff.includes(`b/${f}`)).slice(0, 5);
+  let refs = "", budget = 20000;
+  for (const f of named) {
+    const body = (await git(o.cwd, ["show", `HEAD:${f}`], o.signal));
+    if (!body.ok || !body.out || body.out.length > budget) continue;
+    refs += `\n\n## ${f}\n${body.out}`;
+    budget -= body.out.length;
+  }
+  const prompt = `Review this change before it is merged. Approve it unless it fails to do what the task asks, breaks something, or has a real bug. Don't flag style or preferences. List each problem as one concrete sentence a developer can act on.\n\n## Task\n${goal}\n\n## Tests\n\`${st.verify}\` passes.${refs}\n\n## Changed files\n${stat}\n\n## Diff\n${shown}`;
+  for (const id of pool) {
+    try {
+      info(`\n── review by ${id}`);
+      const r = await gw.run(`@${id}`, prompt, { schema: REVIEW_SCHEMA, signal: o.signal });
+      const issues = (r.data.issues ?? []).map((x) => String(x).trim()).filter(Boolean).slice(0, 10);
+      // Approval wins: notes that came with it are kept, but they don't block the merge.
+      const approve = r.data.approve === true;
+      info(`  ${approve ? `✓ approved${issues.length ? ` (notes: ${issues.join("; ")})` : ""}` : `✗ ${issues.length} issue(s): ${issues.join("; ")}`}`);
+      return { by: id, approve, issues: issues.length || approve ? issues : ["The reviewer did not approve but gave no reason."] };
+    } catch (e) {
+      info(`  ${id} could not review: ${e.attempts?.find((a) => a.outcome === "error")?.code ?? e.code}`);
+    }
+  }
+  return null;
+}
