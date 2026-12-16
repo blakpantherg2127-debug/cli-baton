@@ -9,7 +9,7 @@
 //
 // State lives in <stateDir>/relay.json, so `cli-baton relay --resume` picks up after an
 // interruption (Ctrl-C, a closed terminal, a reboot).
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { createHash } from "node:crypto";
 import { GatewayError } from "./errors.js";
@@ -98,7 +98,8 @@ export async function relay(gw, o) {
     // uncommitted work is that session's, so it becomes the relay's first checkpoint.
     const picked = o.pickup ? await pickUp(gw, { cwd: o.cwd, from: o.from, file: o.file, env: o.env }) : null;
     if (picked) info(picked.message);
-    const dirty = await git(o.cwd, ["status", "--porcelain", "--", ".", ":(exclude).clibaton"], o.signal);
+    // Build output the project's .gitignore misses (target/, node_modules/ …) isn't the user's work.
+    const dirty = await git(o.cwd, ["status", "--porcelain", "--", ".", ":(exclude).clibaton", ...(await untrackedExclusions(o.cwd, info, o.signal))], o.signal);
     if (dirty.out && !picked) throw new GatewayError("the working tree has uncommitted changes", { code: "INVALID_REQUEST", hint: "Commit or stash them first: the relay commits a checkpoint after every turn on a branch of its own, and must not sweep your own edits into it. (With --pickup, uncommitted work is taken to be the agent session's, and becomes the first checkpoint.)" });
     const stamp = new Date(now()).toISOString().replace(/[-:]/g, "").replace(/\..*$/, "").replace("T", "-");
     const branch = `baton/relay-${stamp}`;
@@ -235,8 +236,32 @@ async function streamAgentTurn(gw, model, prompt, opts, out) {
 
 /** Commits everything except cli-baton's own folder. Returns the commit and a hash of the tree. */
 // Checkpoints use your own git identity; a repo with none gets a clearly automated one.
+// New untracked folders that are build or dependency output, and very large new files, never go
+// into a checkpoint, even when the project's .gitignore misses them (seen for real: a Rust repo
+// whose .gitignore covered rust/target but not the target/ that `cargo test` at the root writes).
+const BUILD_DIRS = new Set(["target", "node_modules", "dist", "build", "out", ".next", ".nuxt", ".turbo", ".cache", "coverage", ".venv", "venv", "env", "__pycache__", ".pytest_cache", ".mypy_cache", ".ruff_cache", ".tox", ".gradle", "bin", "obj", ".parcel-cache", ".svelte-kit", ".test-tmp"]);
+const BIG_FILE = 25 * 1024 * 1024;
+const warned = new Set();
+
+/** Pathspecs that leave build output and huge new files out of `git add`. Cheap: git collapses untracked folders. */
+export async function untrackedExclusions(cwd, info = () => {}, signal) {
+  const r = await git(cwd, ["ls-files", "--others", "--exclude-standard", "--directory", "--no-empty-directory"], signal);
+  const out = [];
+  for (const entry of r.out.split(/\r?\n/).filter(Boolean)) {
+    const path = entry.replace(/\/$/, "");
+    const base = path.split("/").at(-1);
+    let why = null;
+    if (entry.endsWith("/") && BUILD_DIRS.has(base)) why = "build or dependency output";
+    else if (!entry.endsWith("/")) { try { if (statSync(join(cwd, path)).size > BIG_FILE) why = "over 25 MB"; } catch { /* gone */ } }
+    if (!why) continue;
+    out.push(`:(exclude)${path}`);
+    if (!warned.has(`${cwd}|${path}`)) { warned.add(`${cwd}|${path}`); info(`  (left out of checkpoints: ${path} is ${why}; add it to .gitignore)`); }
+  }
+  return out;
+}
+
 async function checkpoint(cwd, info, message, signal) {
-  await git(cwd, ["add", "-A", "--", ".", ":(exclude).clibaton"], signal);
+  await git(cwd, ["add", "-A", "--", ".", ":(exclude).clibaton", ...(await untrackedExclusions(cwd, info, signal))], signal);
   const staged = await git(cwd, ["diff", "--cached", "--quiet"], signal);
   if (!staged.ok) {
     let c = await git(cwd, ["commit", "-q", "-m", message], signal);
