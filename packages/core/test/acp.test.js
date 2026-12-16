@@ -90,3 +90,41 @@ test("acp adapter: a license warning makes the gateway fail over to the next tar
     await assert.rejects(gw.run("a", "hi"), (e) => /AUTH_REQUIRED|ALL_TARGETS/.test(e.code) && JSON.stringify(e.attempts ?? e.message).includes("license"));
   } finally { await gw.close(); }
 });
+
+test("ACP session mode: set only when asked and offered; the agent's real token usage is kept", async () => {
+  const plain = await turn("normal");
+  assert.match(plain.text, /mode default/, "no mode change unless an adapter asks");
+  assert.deepEqual(plain.usage, { input: 150, output: 7 }, "input includes cached reads");
+  const edits = await turn("normal", { modeId: "accept-edits", allowEdits: true });
+  assert.match(edits.text, /mode accept-edits/);
+  await assert.rejects(turn("normal", { modeId: "yolo" }), (e) => e.code === "FORMAT_CHANGED");
+});
+
+test("agy over ACP: agent mode only with allowEdits, because agy applies its own permission settings (seen for real)", async () => {
+  const agy = (await import("../src/adapters/agy.js")).default;
+  const { capabilitiesOf } = await import("../src/adapter.js");
+  assert.equal(capabilitiesOf(agy, {}).agentMode, false, "json/text drivers run in a neutral folder only");
+  const c = capabilitiesOf(agy, { driver: "acp" });
+  assert.equal(c.agentMode, true);
+  assert.equal(c.readOnlyAgent, false);
+  // The gateway gate, with a stand-in adapter that has the same capabilities.
+  const calls = [];
+  const loose = { id: "loose", kind: "cli", capabilities: () => ({ agentMode: true, readOnlyAgent: false }), invoke: async (req) => { calls.push(req.allowEdits); return { text: "edited", usage: { input: 1, output: 1 } }; } };
+  const gw = await createGateway({ adapters: [loose], detect: false, stateDir: false, sharedStateDir: false, config: { targets: { l: { adapter: "loose", provider: "x" } } } });
+  try {
+    await assert.rejects(gw.run("@l", "fix it", { mode: "agent", cwd: tmpdir() }), (e) => e.code === "UNSUPPORTED_MODE" && JSON.stringify(e.attempts).includes("only used with allowEdits") && JSON.stringify(e.attempts).includes("--allow-edits"));
+    assert.equal(calls.length, 0, "never invoked without allowEdits");
+    assert.equal((await gw.run("@l", "fix it", { mode: "agent", cwd: tmpdir(), allowEdits: true })).text, "edited");
+    assert.equal((await gw.run("@l", "just answer")).text, "edited", "plain prompts are unaffected");
+  } finally { await gw.close(); }
+});
+
+test("ACP agent turn that ends without a message but did work counts as done; plain prompts still need text", async () => {
+  const { acpTurnText } = await import("../src/adapters/acp.js");
+  const r = { text: "", stopReason: "end_turn", toolCalls: [{ title: "Read dates.js", kind: "read", status: "completed" }, { title: "Edit dates.js", kind: "edit", status: "completed" }, { title: "Run tests", kind: "execute", status: "failed" }] };
+  assert.match(acpTurnText(r, { mode: "agent" }), /without a message\. Tool calls: Read dates\.js; Edit dates\.js\.\)/);
+  assert.equal(acpTurnText(r, {}), "", "a plain prompt with no answer is still empty");
+  assert.equal(acpTurnText({ ...r, toolCalls: [] }, { mode: "agent" }), "", "no work and no message is still empty");
+  assert.equal(acpTurnText({ ...r, stopReason: "cancelled" }, { mode: "agent" }), "");
+  assert.equal(acpTurnText({ ...r, text: " ok " }, { mode: "agent" }), "ok");
+});

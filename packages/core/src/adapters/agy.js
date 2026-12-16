@@ -11,7 +11,7 @@ import { findCli } from "../process.js";
 import { schemaInstructions, lastLines } from "../prompt.js";
 import { estimateTokens } from "../tokens.js";
 import { probeCli, helpHas } from "../probe.js";
-import { runAcpTurn, agentErrorFromText } from "./acp.js";
+import { runAcpTurn, agentErrorFromText, acpTurnText } from "./acp.js";
 
 export const AGY_MAX_PROMPT_CHARS = process.platform === "win32" ? 30000 : 120000;
 const NO_TOOLS = "\n\nDo not use any tools: no files, no shell commands, no web search. Answer from your own knowledge.";
@@ -101,15 +101,20 @@ async function invokeJson(req, ctx, bin, prompt, secs) {
 export default defineAdapter({
   id: "agy",
   kind: "cli",
-  capabilities() {
+  capabilities(target = {}) {
     return {
       contextWindow: 1000000,
       maxOutput: 32000,
       structuredOutput: "native",
       nativeResume: true,
       streaming: false,
-      agentMode: false,
-      maxPromptChars: AGY_MAX_PROMPT_CHARS,
+      // Agent mode (work in your folder) only over ACP, where each tool call asks permission and
+      // cli-baton approves file edits only, and only with allowEdits.
+      agentMode: target.driver === "acp",
+      // agy applies the user's own agy permission settings (seen for real: "default" mode edited
+      // without asking), so agent mode is used only with allowEdits, in agy's "accept-edits" mode.
+      readOnlyAgent: false,
+      maxPromptChars: target.driver === "acp" ? null : AGY_MAX_PROMPT_CHARS,
       tokenFamily: "gemini",
       cost: { billing: "subscription" },
       quotaScope: "provider"
@@ -146,17 +151,18 @@ export default defineAdapter({
     let prompt = req.prompt + NO_TOOLS;
     // With the JSON driver the schema is enforced natively; the text driver needs it in the prompt.
     if (req.schema && !(json && cap.features.structuredOutput)) prompt += `\n${schemaInstructions(req.schema)}`;
-    if (prompt.length > AGY_MAX_PROMPT_CHARS) {
-      throw new GatewayError(`prompt is ${prompt.length} chars but agy takes at most ${AGY_MAX_PROMPT_CHARS} on the command line`, { code: "PROMPT_TOO_LARGE" });
-    }
     if (cap.selected === "acp") {
       // agy's own ACP server: native sessions (session/load), plan updates, token streaming.
-      const r = await runAcpTurn({ bin, args: ["acp"], env: ctx.env, cwd: req.mode === "agent" ? req.cwd : ctx.workDir, prompt: req.schema ? `${req.prompt}\n${schemaInstructions(req.schema)}` : req.prompt, resumeId: req.native?.resumeId, signal: ctx.signal, timeoutMs: ctx.timeoutMs });
-      const text = r.text.trim();
+      const r = await runAcpTurn({ bin, args: ["acp"], env: ctx.env, cwd: req.mode === "agent" ? req.cwd : ctx.workDir, prompt: req.schema ? `${req.prompt}\n${schemaInstructions(req.schema)}` : req.prompt, resumeId: req.native?.resumeId, signal: ctx.signal, timeoutMs: ctx.timeoutMs, allowEdits: req.allowEdits === true, ...(req.mode === "agent" && req.allowEdits === true ? { modeId: "accept-edits" } : {}) });
+      const text = acpTurnText(r, req);
       if (!text) throw new GatewayError(`agy acp returned no message (stopReason=${r.stopReason ?? "unknown"})`, { code: "EMPTY_OUTPUT" });
       const disguised = agentErrorFromText(text);
       if (disguised) throw disguised;
-      return { text, usage: { input: estimateTokens(req.prompt, "gemini"), output: estimateTokens(text, "gemini") }, model: req.target.model, nativeId: r.sessionId, todos: r.plan, driver: "acp" };
+      return { text, usage: r.usage ?? { input: estimateTokens(req.prompt, "gemini"), output: estimateTokens(text, "gemini") }, model: req.target.model, nativeId: r.sessionId, todos: r.plan, driver: "acp" };
+    }
+    // The command-line drivers pass the prompt as an argument; ACP sends it over stdin, uncapped.
+    if (prompt.length > AGY_MAX_PROMPT_CHARS) {
+      throw new GatewayError(`prompt is ${prompt.length} chars but agy takes at most ${AGY_MAX_PROMPT_CHARS} on the command line`, { code: "PROMPT_TOO_LARGE" });
     }
     await ensureReady(bin, ctx);
     const secs = Math.max(1, Math.ceil(ctx.timeoutMs / 1000));

@@ -72,11 +72,12 @@ export function finalDiff(repo) {
 async function makeGateway(stateDir, pair) {
   const codexModel = process.env.BENCH_CODEX_MODEL ?? (!pair.includes("codex") ? undefined : (await listCodexModels({ bin: codexBin(process.env), env: process.env }).catch(() => []))[0]?.id);
   const targets = {
-    claude: { adapter: "claude", model: process.env.BENCH_CLAUDE_MODEL ?? "haiku", provider: "anthropic", extraArgs: ["--permission-mode", "acceptEdits"] },
-    codex: { adapter: "codex", model: codexModel, provider: "openai", extraArgs: ["-c", 'sandbox_mode="workspace-write"'] },
+    claude: { adapter: "claude", model: process.env.BENCH_CLAUDE_MODEL ?? "haiku", provider: "anthropic" },
+    codex: { adapter: "codex", model: codexModel, provider: "openai" },
     // The task repo is a throwaway copy the runner just made, so trusting it for the run is safe.
-    // auto_edit approves file edits only; shell commands stay unapproved (never yolo).
-    gemini: { adapter: "gemini-cli", model: process.env.BENCH_GEMINI_MODEL ?? "gemini-3.5-flash", provider: "google", allowApiKey: true, extraArgs: ["--approval-mode", "auto_edit", "--skip-trust"] }
+    gemini: { adapter: "gemini-cli", model: process.env.BENCH_GEMINI_MODEL ?? "gemini-3.5-flash", provider: "google", allowApiKey: true, extraArgs: ["--skip-trust"] },
+    // Antigravity over ACP: the account's default model unless BENCH_AGY_MODEL is set.
+    agy: { adapter: "agy", driver: "acp", provider: "antigravity", ...(process.env.BENCH_AGY_MODEL ? { model: process.env.BENCH_AGY_MODEL } : {}) }
   };
   const [a, b] = pair;
   return createGateway({ config: { targets, aliases: { A: [a], B: [b], AB: [a, b] } }, stateDir, sharedStateDir: false });
@@ -91,15 +92,17 @@ export async function runOne(task, pair, condition, { log = console.log } = {}) 
   const [a, b] = pair;
   const turns = [];
   const t0 = Date.now();
-  const opts = (sessionId) => ({ sessionId, mode: "agent", cwd: repo, verify: task.verify, timeoutMs: 600000 });
+  const opts = (sessionId) => ({ sessionId, mode: "agent", allowEdits: true, cwd: repo, verify: task.verify, timeoutMs: 600000 });
   const say = async (model, prompt, sessionId) => {
     const s = Date.now();
     try {
       const r = await gw.run(model, prompt, opts(sessionId));
       turns.push({ target: r.target, handoff: r.handoff ? { from: r.handoff.from, tokens: r.handoff.tokens } : null, seconds: Math.round((Date.now() - s) / 1000), tokens: r.usage });
     } catch (e) {
-      turns.push({ target: model, error: e.code, seconds: Math.round((Date.now() - s) / 1000) });
-      log(`    ✗ ${model}: ${e.code} ${(e.attempts?.[0]?.reason ?? e.message).slice(0, 120)}`);
+      // Every target's own reason: the first is often just the simulated wall of the agent we left.
+      const why = (e.attempts ?? []).map((a) => `${a.target}: ${a.code ?? a.state ?? a.cls} ${String(a.reason ?? "").slice(0, 300)}`);
+      turns.push({ target: model, error: e.code, attempts: why, seconds: Math.round((Date.now() - s) / 1000) });
+      log(`    ✗ ${model}: ${e.code}${why.length ? why.map((w) => `\n      ${w}`).join("") : ` ${e.message.slice(0, 300)}`}`);
     }
   };
   try {

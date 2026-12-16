@@ -31,6 +31,9 @@ export const DEFAULT_CAPABILITIES = {
   nativeResume: false,
   streaming: false,
   agentMode: false,
+  // false: in agent mode the CLI applies its own permission settings and may edit files, so
+  // cli-baton can't keep it read-only. The gateway then needs allowEdits to use it in agent mode.
+  readOnlyAgent: true,
   maxPromptChars: null,
   tokenFamily: "generic",
   cost: { billing: "metered", inputPerM: 0, outputPerM: 0 },
