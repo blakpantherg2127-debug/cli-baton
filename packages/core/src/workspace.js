@@ -101,7 +101,8 @@ export function parseTestOutput(text) {
   }
   // pytest: "=== 2 failed, 10 passed in 0.5s ===", or with -q the bare "2 failed, 10 passed in 0.5s".
   // Errors (a test file that can't be imported) count as failures.
-  else if (/^(?:=+ )?[^\n=]*\b\d+ (?:passed|failed|errors?)\b[^\n=]* in [\d.]+s/m.test(s)) {
+  // (cargo's "test result: ok. 3 passed; … finished in 0.49s" is cargo's, not pytest's: excluded.)
+  else if (!/^test result: /m.test(s) && /^(?:=+ )?[^\n=]*\b\d+ (?:passed|failed|errors?)\b[^\n=]* in [\d.]+s/m.test(s)) {
     const line = s.match(/^(?:=+ )?([^\n=]*\b\d+ (?:passed|failed|errors?)\b[^\n=]*) in [\d.]+s/m)?.[1] ?? "";
     passed = Number(line.match(/(\d+) passed/)?.[1] ?? 0);
     failed = Number(line.match(/(\d+) failed/)?.[1] ?? 0) + Number(line.match(/(\d+) errors?\b/)?.[1] ?? 0);
