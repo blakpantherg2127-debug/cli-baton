@@ -295,3 +295,18 @@ and why. P-entries were provisional choices made while the design awaited approv
   - **It found a real bug:** a limit hit after streaming had started skipped the cooldown.
   - **Result:** relay 6/6, walled 1/6, single 6/6. The tasks are small: walls land in the first
     turn, so multi-turn handoff quality stays HandoffBench's job.
+- **D-69 Imports parse only what they read.** A real 33 MB Claude Code log is mostly records an
+  import never uses: about 18 MB of API request blobs, attachments and snapshots, plus 6.5 MB of
+  tool output. A 30 MB Codex rollout is about 22 MB of compaction snapshots, tool output and
+  reasoning. Both importers now walk the text by index (no array of every line) and skip those
+  lines before `JSON.parse`.
+  - **Claude** uses a substring test. Claude writes compact JSON, so a record's own type always
+    reads `"type":"user"` / `"type":"assistant"`.
+  - **Codex** uses a prefix pattern anchored on the shape Codex writes, including the `ordinal`
+    field newer versions add. Any other line shape is parsed, so a format change can slow the
+    import but never drop records.
+  - **Checked:** identical output on the maintainer's 6 Claude logs and 25 largest Codex
+    rollouts. Heap growth on the largest dropped 49 → 4 MB (Claude) and 37 → 15 MB (Codex), and
+    time roughly halved and quartered.
+  - **A mistake the tests caught:** a first unanchored pattern read a payload's type as the
+    record's own.

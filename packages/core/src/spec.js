@@ -50,18 +50,7 @@ export function upgradeRecord(r, { toolOf = (t) => t } = {}) {
 
 /** Parses NDJSON. A torn final line is ignored; a malformed line elsewhere is an error. */
 export function parseSessionText(text) {
-  const lines = String(text ?? "").split(/\r?\n/);
-  while (lines.length && !lines[lines.length - 1].trim()) lines.pop();
-  const records = [];
-  for (let i = 0; i < lines.length; i++) {
-    const line = lines[i].trim();
-    if (!line) continue;
-    try { records.push(JSON.parse(line)); } catch {
-      if (i === lines.length - 1) break;
-      throw new GatewayError(`session line ${i + 1} is not valid JSON`, { code: "SESSION_CORRUPT" });
-    }
-  }
-  return records;
+  return [...jsonLines(text)];
 }
 
 /**
@@ -173,11 +162,39 @@ export function claudeUserTurn(m, raw) {
   return { role: m.isCompactSummary ? "system" : "user", text: t };
 }
 
+/**
+ * Yields the parsed records of a JSONL text whose line passes `keep(line)`, walking the text by
+ * index (no array of every line) and parsing only the lines kept. A bad line is SESSION_CORRUPT,
+ * except a truncated last line (a log still being written).
+ */
+export function* jsonLines(text, keep = () => true) {
+  const s = String(text ?? "");
+  let i = 0, n = 0;
+  while (i < s.length) {
+    let j = s.indexOf("\n", i);
+    if (j < 0) j = s.length;
+    n++;
+    const line = s.slice(i, s.charCodeAt(j - 1) === 13 ? j - 1 : j);
+    i = j + 1;
+    if (!line.trim() || !keep(line)) continue;
+    try { yield JSON.parse(line); } catch {
+      if (!s.slice(i).trim()) return; // a truncated last line: a log still being written
+      throw new GatewayError(`session line ${n} is not valid JSON`, { code: "SESSION_CORRUPT" });
+    }
+  }
+}
+
+// Claude Code logs are mostly records an import never reads (API request blobs, attachments,
+// snapshots, tool output). Only user and assistant records are parsed; tool results (user records
+// carrying toolUseResult) are skipped before parsing too. Claude writes compact JSON, so a
+// record's own type always appears as "type":"user" / "type":"assistant".
+const claudeTurnLine = (l) => (l.includes('"type":"assistant"') || (l.includes('"type":"user"') && !l.includes('"toolUseResult"')));
+
 export function fromClaudeCode(text, { id } = {}) {
-  const src = parseSessionText(text);
   const out = [];
   let sessionId = null, created = null, cwd = null, branch = null, lastModel = null;
-  for (const m of src) {
+  for (const m of jsonLines(text, claudeTurnLine)) {
+    if (m.type !== "user" && m.type !== "assistant") continue;
     const ts = m.timestamp ?? null;
     if (m.sessionId) sessionId ??= m.sessionId;
     if (ts) created ??= ts;
@@ -237,11 +254,27 @@ export function codexUserText(raw) {
 function clipText(s, n) { const x = String(s).trim(); return x.length > n ? `${x.slice(0, n - 1)}…` : x; }
 
 /** Codex rollout file (~/.codex/sessions/**\/rollout-*.jsonl) -> v1 records. */
+// Codex rollouts are mostly compaction snapshots, tool output and reasoning, none of which an
+// import reads. Codex writes each record's type (and its payload's) at the start of the line, so
+// the first bytes decide; a line in any other shape is parsed, so nothing is missed.
+// Only the exact shapes Codex writes are trusted: {"timestamp":"…",["ordinal":N,]"type":"…","payload":{"type":"…"
+// (the ordinal arrived in later versions; seen in real rollouts).
+const CODEX_HEAD = /^\{"timestamp":"[^"]*",(?:"ordinal":\d+,)?"type":"(\w+)"(?:,"payload":\{"type":"(\w+)")?/;
+const CODEX_ITEMS = new Set(["message", "function_call", "custom_tool_call"]);
+function codexTurnLine(l) {
+  const m = CODEX_HEAD.exec(l.slice(0, 160));
+  if (!m) return true;
+  const [, t, pt] = m;
+  if (t === "session_meta") return true;
+  if (t === "response_item") return pt === undefined || CODEX_ITEMS.has(pt);
+  if (t === "event_msg") return pt === undefined || pt === "token_count";
+  return false;
+}
+
 export function fromCodexRollout(text, { id } = {}) {
-  const src = parseSessionText(text);
   const out = [];
   let threadId = null, created = null, cwd = null, git = null;
-  for (const m of src) {
+  for (const m of jsonLines(text, codexTurnLine)) {
     const ts = m.timestamp ?? null;
     const p = m.payload ?? {};
     if (m.type === "session_meta") { threadId = p.id ?? p.session_id ?? threadId; created = p.timestamp ?? ts ?? created; cwd = p.cwd ?? cwd; git = p.git ?? git; continue; }
