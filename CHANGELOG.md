@@ -3,9 +3,10 @@
 All notable changes to the packages in this repo. Versions follow [semver](https://semver.org);
 before 1.0, minor versions may change the API.
 
-## Unreleased
+## 0.2.0 (not yet published)
 
 ### cli-baton
+- **README first screen: one path.** Install, run `watch --install` once, then `continue` or `relay --pickup` when a limit hits, followed by **what `relay` can and can't do**: its own branch, no pushes, every turn a commit, official edit modes only, your tests decide, and when it stops. Everything else moved under "More ways to use it". Version 0.2.0; `cli-baton-jobs` and `cli-baton-learn` now depend on `^0.2.0`.
 - Fixes found by an honest test on a real project (a Python repo with a 7-minute test suite), none of which the benchmarks hit:
   - **Verify commands with quotes broke on Windows.** For example `"C:\path with spaces\python.exe" -m pytest`: Node escaped the quotes, cmd couldn't find the program, and every turn was told "exit code 1" while the tests were actually passing. Commands now reach `cmd /s /c` exactly as written.
   - **pytest's `-q` summary** (`14 passed in 3.01s`, no `===` line) and import errors are now understood, so agents are told which test failed.
