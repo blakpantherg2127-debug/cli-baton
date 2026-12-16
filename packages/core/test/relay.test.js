@@ -208,3 +208,28 @@ test("relay: edits from a turn cut off mid-way are committed before the next age
     assert.equal(readFileSync(join(dir, "steps.txt"), "utf8").split("\n").filter(Boolean)[0], "aa step", "bb built on aa's partial work");
   } finally { await gw.close(); }
 });
+
+test("checkpoints leave out build output the project's .gitignore misses, and huge new files", async () => {
+  const { untrackedExclusions } = await import("../src/relay.js");
+  const { mkdirSync } = await import("node:fs");
+  const dir = repo();
+  mkdirSync(join(dir, "target", "debug", "deps"), { recursive: true });
+  writeFileSync(join(dir, "target", "debug", "deps", "big.rlib"), "x");
+  mkdirSync(join(dir, "src"), { recursive: true });
+  writeFileSync(join(dir, "src", "new.rs"), "fn main() {}");
+  writeFileSync(join(dir, "huge.bin"), Buffer.alloc(26 * 1024 * 1024));
+  const notes = [];
+  const ex = await untrackedExclusions(dir, (s) => notes.push(s));
+  assert.deepEqual(ex.sort(), [":(exclude)huge.bin", ":(exclude)target"]);
+  assert.match(notes.join("\n"), /target is build or dependency output; add it to .gitignore/);
+  // Through a real relay checkpoint: the source file is committed, the build output and the huge file aren't.
+  const clock = { t: Date.now() }, log = [];
+  const gw = await createGateway({ adapters: [agent("aa", { clock, log })], detect: false, now: () => clock.t, stateDir: join(dir, ".clibaton"), sharedStateDir: false, config: { targets: { aa: { adapter: "aa", provider: "a" } } } });
+  try {
+    git(dir, "add", "-A", "--", "src"); git(dir, "commit", "-q", "-m", "src");
+    await relay(gw, { ...quiet, cwd: dir, goal: "Write three steps.", verify: "node check.js", now: () => clock.t, maxTurns: 1 }).catch(() => {});
+  } finally { await gw.close(); }
+  const files = git(dir, "show", "--name-only", "--format=", "HEAD").split("\n").filter(Boolean);
+  assert.ok(files.includes("steps.txt"), files.join(","));
+  assert.ok(!files.some((f) => f.startsWith("target/") || f === "huge.bin"), files.join(","));
+});
