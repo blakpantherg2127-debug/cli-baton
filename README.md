@@ -28,7 +28,10 @@ Each turn goes to the best ready agent, on a branch of its own, with a checkpoin
 tests after every turn. When an agent hits its limit, the next one continues from the handoff. When
 every agent is at its limit, the relay waits for the earliest official reset and carries on. It
 stops when your tests pass, and tells you which branch to review. If it's interrupted,
-`relay --resume` picks it back up. Verified for real: a Claude Code session did steps 1–2 of a
+`relay --resume` picks it back up. Add `--review` for team mode: once the tests pass, a *different*
+agent (another vendor when one is ready) reviews the whole diff against the goal in a fresh,
+read-only session. Real problems it finds are fixed before the task counts as done, with at most
+2 review rounds. Verified for real: a Claude Code session did steps 1–2 of a
 refactor and was walled (simulated). `relay --pickup` then had Codex finish steps 3–5 unattended,
 with 8/8 tests passing in 30 seconds.
 

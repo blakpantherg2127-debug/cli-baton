@@ -270,6 +270,15 @@ and why. P-entries were provisional choices made while the design awaited approv
   already imported. agy is spawned outside the project: the folder travels as a protocol parameter.
   ACP updates carry no times, so imported turns get ascending times ending at the session's
   `updatedAt`.
+- **D-67 Team mode reviews before "done", cheaply.** Passing tests prove what the tests check,
+  not that the goal was met. With `--review`, a different agent (another vendor first) gets the
+  goal, the test status and the whole diff from the relay's base commit (capped at 80k
+  characters, with a full `--stat`). It runs as a plain read-only prompt in a fresh session, so
+  it has no edit rights and doesn't anchor on the implementer's reasoning, and it costs a fraction
+  of an agent turn. It must answer in a schema (`approve`, `issues[]`), validated by the gateway.
+  Approval wins (notes are kept). Rejections become the next turn's prompt, and the tests must
+  still pass. Rounds are capped (default 2) so two models can't ping-pong forever. An unresolved
+  review ends as "done, with open issues" and the list, never silently.
 - **D-68 RelayBench measures "finished unattended", with walls inside the work.** HandoffBench
   measures how much of a task survives one switch. RelayBench measures what the relay promises:
   with no human input, does the task end with the hidden tests passing?
