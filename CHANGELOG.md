@@ -25,6 +25,7 @@ before 1.0, minor versions may change the API.
 - Errors list each target that was tried with its own code, reason and fix hint, not only the wrapper's "run doctor". The hint stays while the target is unavailable, and a remembered sign-in failure is reported as `ALL_TARGETS_UNAVAILABLE`, not "cooling". Gemini CLI with `GEMINI_API_KEY` set but an old Google sign-in saved now says to switch with `/auth`.
 - agy targets without a `model` now use the account's default model; before, cli-baton passed `--model undefined` and agy refused the call. (Found for real on agy 1.5.31.)
 - HandoffBench can run Gemini CLI as either side of a pair (`--pairs claude:gemini`, model from `BENCH_GEMINI_MODEL`, default `gemini-3.5-flash`). Gemini runs with `auto_edit` (file edits only) in the throwaway task repo.
+- `bench/drip.mjs` runs HandoffBench on a small daily quota, such as a free-tier key. Each run does the next unrecorded task(s), keeps a task only if every turn succeeded, and stops at the first failure. Run it again after the reset.
 - `cli-baton --version`; `doctor` prints where state is kept.
 - **`cli-baton run "<prompt>"`**: one prompt with failover, streamed (`--session`, `--agent`, `--json`).
 - **Coding handoff**: agent sessions record workspace state (git diff, changed files, plan/todos, commands, your `verify` result) and carry it across a switch.
