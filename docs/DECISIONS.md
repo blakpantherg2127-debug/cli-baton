@@ -310,3 +310,16 @@ and why. P-entries were provisional choices made while the design awaited approv
     time roughly halved and quartered.
   - **A mistake the tests caught:** a first unanchored pattern read a payload's type as the
     record's own.
+- **D-70 `watch` at login: one file per platform, per user, reversible.** A watcher you have to
+  remember to start misses the wall it exists for. `watch --install` writes exactly one per-user
+  file, with no admin rights and no scheduled-task or registry changes:
+  - **Windows:** a `.vbs` launcher in the Startup folder (window style 0, so no console).
+  - **macOS:** a LaunchAgent, restarted only if it fails.
+  - **Linux:** a systemd user unit (`Restart=on-failure`), or an XDG autostart entry when systemd
+    isn't there.
+  `--uninstall` removes it. The watcher logs to a file (`--log`) instead of relying on shell
+  redirection, so the launchers need no quoting tricks. A PID lock in the machine state folder keeps
+  one watcher per user: a second exits, and a lock whose process is gone is taken over.
+  Verified for real on Windows by running the generated launcher (not installing it): hidden
+  start, log written, second watcher refused, stale lock taken over. macOS and Linux are covered
+  by the generated files' tests.
