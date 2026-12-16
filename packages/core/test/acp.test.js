@@ -118,3 +118,13 @@ test("agy over ACP: agent mode only with allowEdits, because agy applies its own
     assert.equal((await gw.run("@l", "just answer")).text, "edited", "plain prompts are unaffected");
   } finally { await gw.close(); }
 });
+
+test("ACP agent turn that ends without a message but did work counts as done; plain prompts still need text", async () => {
+  const { acpTurnText } = await import("../src/adapters/acp.js");
+  const r = { text: "", stopReason: "end_turn", toolCalls: [{ title: "Read dates.js", kind: "read", status: "completed" }, { title: "Edit dates.js", kind: "edit", status: "completed" }, { title: "Run tests", kind: "execute", status: "failed" }] };
+  assert.match(acpTurnText(r, { mode: "agent" }), /without a message\. Tool calls: Read dates\.js; Edit dates\.js\.\)/);
+  assert.equal(acpTurnText(r, {}), "", "a plain prompt with no answer is still empty");
+  assert.equal(acpTurnText({ ...r, toolCalls: [] }, { mode: "agent" }), "", "no work and no message is still empty");
+  assert.equal(acpTurnText({ ...r, stopReason: "cancelled" }, { mode: "agent" }), "");
+  assert.equal(acpTurnText({ ...r, text: " ok " }, { mode: "agent" }), "ok");
+});

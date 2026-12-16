@@ -36,6 +36,7 @@ export async function runAcpTurn({ bin, args = [], env, cwd, prompt, resumeId, s
       if (kind === "agent_message_chunk") { const t = textOf(u.content); if (t) { text += t; onDelta?.(t); } }
       else if (kind === "plan" && Array.isArray(u.entries)) plan = u.entries.map((e) => ({ text: e.content ?? "", status: e.status ?? "pending" }));
       else if (kind === "tool_call") toolCalls.push({ id: u.toolCallId, title: u.title, kind: u.kind, status: u.status });
+      else if (kind === "tool_call_update") { const t = toolCalls.find((c) => c.id === u.toolCallId); if (t && u.status) t.status = u.status; }
     },
     // Permission requests: refuse. Other client methods (fs, terminal) were not advertised.
     onRequest: (method, params) => (method === "session/request_permission" ? permissionAnswer(params, allowEdits) : Promise.reject(new Error(`cli-baton does not provide ${method}`)))
@@ -111,8 +112,20 @@ export function agentErrorFromText(text) {
   return null;
 }
 
+/**
+ * The turn's answer text. In agent mode an agent may finish its work (edits, reads) and end the turn
+ * without a closing message (agy 1.5.32, seen for real in HandoffBench). That is a completed turn,
+ * not an empty one: the result says what it did. Plain prompts still need a message.
+ */
+export function acpTurnText(r, req) {
+  const text = String(r.text ?? "").trim();
+  if (text || req.mode !== "agent" || r.stopReason !== "end_turn" || !r.toolCalls?.length) return text;
+  const done = r.toolCalls.filter((t) => t.status !== "failed").map((t) => t.title || t.kind || "tool call");
+  return `(The agent finished the turn without a message. Tool calls: ${done.slice(0, 20).join("; ")}${done.length > 20 ? `; … ${done.length - 20} more` : ""}.)`;
+}
+
 function toResult(r, req, prompt) {
-  const text = r.text.trim();
+  const text = acpTurnText(r, req);
   if (!text) throw new GatewayError(`ACP agent returned no message (stopReason=${r.stopReason ?? "unknown"})`, { code: "EMPTY_OUTPUT" });
   const disguised = agentErrorFromText(text);
   if (disguised) throw disguised;

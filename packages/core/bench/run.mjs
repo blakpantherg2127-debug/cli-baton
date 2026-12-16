@@ -99,8 +99,10 @@ export async function runOne(task, pair, condition, { log = console.log } = {}) 
       const r = await gw.run(model, prompt, opts(sessionId));
       turns.push({ target: r.target, handoff: r.handoff ? { from: r.handoff.from, tokens: r.handoff.tokens } : null, seconds: Math.round((Date.now() - s) / 1000), tokens: r.usage });
     } catch (e) {
-      turns.push({ target: model, error: e.code, seconds: Math.round((Date.now() - s) / 1000) });
-      log(`    ✗ ${model}: ${e.code} ${(e.attempts?.[0]?.reason ?? e.message).slice(0, 120)}`);
+      // Every target's own reason: the first is often just the simulated wall of the agent we left.
+      const why = (e.attempts ?? []).map((a) => `${a.target}: ${a.code ?? a.state ?? a.cls} ${String(a.reason ?? "").slice(0, 300)}`);
+      turns.push({ target: model, error: e.code, attempts: why, seconds: Math.round((Date.now() - s) / 1000) });
+      log(`    ✗ ${model}: ${e.code}${why.length ? why.map((w) => `\n      ${w}`).join("") : ` ${e.message.slice(0, 300)}`}`);
     }
   };
   try {
