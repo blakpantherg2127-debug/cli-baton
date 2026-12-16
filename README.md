@@ -17,6 +17,21 @@ corrections, the files changed and the test state, and the full earlier conversa
 it. You keep working there as usual. When that agent walls too, run `continue` again: the history
 follows you from tool to tool. `--show` previews the handoff without spending anything.
 
+**Or don't come back at all.** `relay` finishes the task by itself:
+
+```bash
+npx cli-baton relay --pickup --verify "npm test"       # finish the session that just walled, unattended
+npx cli-baton relay "Migrate the API client to v2" --verify "npm test"   # or start a long task fresh
+```
+
+Each turn goes to the best ready agent, on a branch of its own, with a checkpoint commit and your
+tests after every turn. When an agent hits its limit, the next one continues from the handoff. When
+every agent is at its limit, the relay waits for the earliest official reset and carries on. It
+stops when your tests pass, and tells you which branch to review. If it's interrupted,
+`relay --resume` picks it back up. Verified for real: a Claude Code session did steps 1–2 of a
+refactor and was walled (simulated). `relay --pickup` then had Codex finish steps 3–5 unattended,
+with 8/8 tests passing in 30 seconds.
+
 > **Your accounts, your terms.** cli-baton runs on your machine with your own CLI logins and API
 > keys. It is not a hosted service, it does not rotate accounts, it adds no permission flags, and it
 > respects every limit it sees. You are responsible for using each provider within its terms.
@@ -40,6 +55,7 @@ Measured on real CLIs, not mocks ([full results, method and limits](docs/bench/R
 
 ```bash
 npx cli-baton continue                     # open the next agent here, with the handoff loaded
+npx cli-baton relay --pickup --verify "npm test"   # or let cli-baton finish it unattended
 npx cli-baton continue --on gemini --prompt "finish step 4"
 npx cli-baton continue --print --allow-edits --verify "npm test"   # headless: one agent turn, edits allowed
 npx cli-baton run "summarize what changed in src/" --model fast

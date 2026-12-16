@@ -155,7 +155,7 @@ export function workspaceRecord({ git, todos, commands, fileChanges, tests }) {
   else if (fileChanges?.length) rec.changedFiles = fileChanges.map((f) => ({ path: f.path, status: f.kind ?? "M" }));
   if (todos?.length) rec.todos = todos.map((t) => ({ text: t.text, status: t.status ?? "pending" }));
   if (commands?.length) rec.commands = commands.slice(-20).map((c) => ({ command: String(c.command ?? "").slice(0, 500), exitCode: c.exitCode ?? null }));
-  if (tests) rec.tests = { command: tests.command, passed: tests.passed, failed: tests.failed, summary: tests.summary, failures: tests.failures };
+  if (tests) rec.tests = { command: tests.command, ...(Number.isInteger(tests.exitCode) ? { exitCode: tests.exitCode } : {}), passed: tests.passed, failed: tests.failed, summary: tests.summary, failures: tests.failures };
   return rec;
 }
 

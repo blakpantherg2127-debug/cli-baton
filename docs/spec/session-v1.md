@@ -68,8 +68,8 @@ when written). It's written by the tool that still has the context, before a lim
 ### `workspace`: state of the files the agent is working on
 All fields optional: `branch`, `head` (commit id), `root` (an opaque repository identity, not a
 path), `diffStat`, `changedFiles: [{ path, status }]` (status as in `git status --porcelain`),
-`diff` (bounded unified diff), `tests: { command, passed, failed, summary, failures: [{ name,
-message }] }`, `todos: [{ text, status }]` (`pending`, `in_progress`, `completed`), `commands: [{
+`diff` (bounded unified diff), `tests: { command, exitCode?, passed, failed, summary, failures: [{ name,
+message }] }` (`exitCode` is the verify command's own exit code; 0 means it passed), `todos: [{ text, status }]` (`pending`, `in_progress`, `completed`), `commands: [{
 command, exitCode, durationMs }]`.
 
 ### `command`: a command the agent ran

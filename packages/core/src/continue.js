@@ -23,7 +23,7 @@ export function continuationTargets(gw, fromTool) {
 }
 
 /** `--on codex` may name a target id or an agent (adapter); returns matching target ids. */
-function resolveOn(gw, on) {
+export function resolveOn(gw, on) {
   const name = on.replace(/^@/, "");
   if (gw.config.targets[name]) return [name];
   const byAdapter = Object.entries(gw.config.targets).filter(([, t]) => t.adapter === name || (name === "gemini" && t.adapter === "gemini-cli")).map(([id]) => id);

@@ -33,11 +33,17 @@ export function writeLineage(gw, lineage) {
 }
 
 /** Writes .clibaton/handoff.md and .clibaton/transcript.md (and keeps .clibaton out of git). */
-export async function writeHandoffFiles(gw, id, { fromName }) {
-  if (!gw.stateDir) throw new GatewayError("interactive continue needs a state folder (stateDir)", { code: "CONFIG_INVALID" });
+/** Keeps cli-baton's state folder out of git (it holds sessions and handoffs). */
+export function ignoreStateDir(gw) {
+  if (!gw.stateDir) return;
   mkdirSync(gw.stateDir, { recursive: true });
   const ignore = join(gw.stateDir, ".gitignore");
   if (!existsSync(ignore)) writeFileSync(ignore, "# cli-baton state: sessions, handoffs, memory. Not for version control.\n*\n");
+}
+
+export async function writeHandoffFiles(gw, id, { fromName }) {
+  if (!gw.stateDir) throw new GatewayError("interactive continue needs a state folder (stateDir)", { code: "CONFIG_INVALID" });
+  ignoreStateDir(gw);
   const session = gw.sessionStore.load(id);
   const h = await gw.sessions.handoff(id);
   const ws = session.workspace ? `\n\n## Workspace state (last recorded)\n${renderWorkspace(session.workspace, { diff: false })}` : "";
