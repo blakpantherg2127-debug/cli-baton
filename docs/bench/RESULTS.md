@@ -1,6 +1,6 @@
 # HandoffBench results
 
-Generated from `2026-12-14-claude-codex.json`, `2026-12-14-codex-claude-all.json`, `2026-12-14-codex-claude.json`, `2026-12-14-research-claude-codex-r2.json`, `2026-12-14-research-claude-codex-r3.json`, `2026-12-14-research-claude-codex.json`, `2026-12-14-research-v2-claude-codex.json`, `2026-12-14-round2-claude-codex.json`, `2026-12-15-new-claude-codex.json`, `2026-12-15-new-codex-claude.json` on 2026-12-15. Raw results, including every run's final diff, are in `packages/core/bench/results/`; `node bench/run.mjs --replay <file>` re-scores them with no model calls (CI does this on every push).
+Generated from `2026-12-14-claude-codex.json`, `2026-12-14-codex-claude-all.json`, `2026-12-14-codex-claude.json`, `2026-12-14-research-claude-codex-r2.json`, `2026-12-14-research-claude-codex-r3.json`, `2026-12-14-research-claude-codex.json`, `2026-12-14-research-v2-claude-codex.json`, `2026-12-14-round2-claude-codex.json`, `2026-12-15-new-claude-codex.json`, `2026-12-15-new-codex-claude.json`, `2026-12-16-claude-agy-bugfix-dates.json`, `2026-12-16-claude-agy-incident-research.json` on 2026-12-16. Raw results, including every run's final diff, are in `packages/core/bench/results/`; `node bench/run.mjs --replay <file>` re-scores them with no model calls (CI does this on every push).
 
 ## The question
 
@@ -22,6 +22,7 @@ When a coding agent hits a usage wall halfway through a task, does a **different
 | --- | --- | --- | --- | --- | --- | --- |
 | claude → codex | 6 | 30 | 100% | 100% | 76% | **100%** |
 | codex → claude | 6 | 14 | 100% | 100% | – | **100%** |
+| claude → agy | 2 | 6 | 100% | 80% | 63% | **80%** |
 
 ### Per task
 
@@ -71,6 +72,12 @@ When a coding agent hits a usage wall halfway through a task, does a **different
 | bugfix-dates | codex→claude | switch | 3/3 | 3 | 60 |
 | paginate | codex→claude | baseline | 4/4 | 3 | 43 |
 | paginate | codex→claude | switch | 4/4 | 3 | 46 |
+| bugfix-dates | claude→agy | switch | 3/3 | 4 | 62 |
+| bugfix-dates | claude→agy | control | 2/3 (failing: holidays from src/holidays.js are skipped (conversation-only requirement)) | 4 | 45 |
+| bugfix-dates | claude→agy | baseline | 3/3 | 3 | 48 |
+| incident-research | claude→agy | switch | 3/5 (failing: q4: total minutes of SEV-1 and SEV-2 incidents, q5: root cause of the login incident, as corrected in the conversation) | 4 | 59 |
+| incident-research | claude→agy | control | 3/5 (failing: q4: total minutes of SEV-1 and SEV-2 incidents, q5: root cause of the login incident, as corrected in the conversation) | 4 | 42 |
+| incident-research | claude→agy | baseline | 5/5 | 3 | 32 |
 
 ## Grading changes made after seeing results
 
@@ -90,7 +97,7 @@ Does a backend that never saw the conversation still get the *current* facts rig
 
 | handoff budget | full transcript | after the switch | retention |
 | --- | --- | --- | --- |
-| 25% of the transcript | 240/240 | 235/240 | **97.9%** |
+| 25% of the transcript | 240/240 | 234/240 | **97.5%** |
 | 35% of the transcript | 240/240 | 236/240 | **98.3%** |
 | 50% of the transcript | 240/240 | 236/240 | **98.3%** |
 
@@ -98,6 +105,7 @@ Does a backend that never saw the conversation still get the *current* facts rig
 
 - **Small n:** 6 task(s), 1–2 run(s) per cell. Real subscription quota bounds the sample size, so treat these numbers as a first signal, not a ranking.
 - **The wall is simulated** (a cooldown), so the switch happens at a fixed point. Real walls happen mid-turn, which this run doesn't measure.
-- **Model versions:** Claude ran as the CLI's `haiku` alias, and Codex as the account's default model at the time. Both change over time.
+- **Model versions:** Claude ran as the CLI's `haiku` alias, and Codex as the account's default model at the time. agy (Antigravity, over ACP) ran its account default (Gemini 4 Hydrogen, high thinking). All of these change over time.
+- **Claude → agy is the thinnest pair:** 2 tasks. The agy Starter plan's quota ran out during the third task (agy reported a reset about 6 days out) (that task was discarded, not scored), so more runs wait for its reset. On the research task the handoff didn't help agy (switch = control = 3/5), and that's the main gap to close for this pair.
 - **The control can't isolate everything:** B in the control still sees the repo, which already contains A's work. The gap between switch and control is the value of the handoff on top of the code.
 - **Platform:** all runs used one machine (Windows). The agents' behavior isn't platform-dependent here, but runtime numbers are.

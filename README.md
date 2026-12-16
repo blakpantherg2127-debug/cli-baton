@@ -29,6 +29,9 @@ Measured on real CLIs, not mocks ([full results, method and limits](docs/bench/R
   of coding and research tasks (Claude → Codex and Codex → Claude). Without the handoff, the next agent
   finished only 76%: it missed exactly the requirements and corrections that existed only in the
   conversation.
+- **Claude → Antigravity (agy): 80% of baseline on 2 tasks** (6 runs), against 63% without the
+  handoff. That's below the 85% bar. On the research task the handoff didn't help agy, which is the open
+  gap for this pair. More runs wait for agy's quota reset.
 - **Fact retention: 97.9–98.3%** of the current facts reach the next agent, corrections included,
   even when the handoff is squeezed into a quarter of the transcript.
 - **[A real refactor](examples/coding-handoff)** started on Claude, hit a wall, and was finished by

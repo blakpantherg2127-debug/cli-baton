@@ -95,7 +95,8 @@ const lines = [
   "",
   `- **Small n:** ${tasks.length} task(s), ${cellRange()} run(s) per cell. Real subscription quota bounds the sample size, so treat these numbers as a first signal, not a ranking.`,
   "- **The wall is simulated** (a cooldown), so the switch happens at a fixed point. Real walls happen mid-turn, which this run doesn't measure.",
-  "- **Model versions:** Claude ran as the CLI's `haiku` alias, and Codex as the account's default model at the time. Both change over time.",
+  "- **Model versions:** Claude ran as the CLI's `haiku` alias, and Codex as the account's default model at the time. agy (Antigravity, over ACP) ran its account default (Gemini 4 Hydrogen, high thinking). All of these change over time.",
+  "- **Claude → agy is the thinnest pair:** 2 tasks. The agy Starter plan's quota ran out during the third task (agy reported a reset about 6 days out) (that task was discarded, not scored), so more runs wait for its reset. On the research task the handoff didn't help agy (switch = control = 3/5), and that's the main gap to close for this pair.",
   "- **The control can't isolate everything:** B in the control still sees the repo, which already contains A's work. The gap between switch and control is the value of the handoff on top of the code.",
   "- **Platform:** all runs used one machine (Windows). The agents' behavior isn't platform-dependent here, but runtime numbers are.",
   ""
