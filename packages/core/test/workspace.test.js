@@ -124,3 +124,23 @@ test("verify must be a command string", async () => {
   await assert.rejects(gw.run("x", "y", { verify: 42 }), (e) => e.code === "INVALID_REQUEST");
   await gw.close();
 });
+
+test("pytest -q summaries (no === line) and import errors are understood (found on a real project)", () => {
+  assert.deepEqual(parseTestOutput("..............   [100%]\n14 passed in 3.01s\n"), { passed: 14, failed: 0, summary: "0 failed, 14 passed", failures: [] });
+  const f = parseTestOutput("F.\nFAILED tests/test_preflight.py::test_x - AssertionError: boom\n1 failed, 13 passed, 1 skipped in 2.1s\n");
+  assert.equal(f.failed, 1);
+  assert.deepEqual(f.failures[0], { name: "tests/test_preflight.py::test_x", message: "AssertionError: boom" });
+  const e = parseTestOutput("ERROR tests/test_a.py\n1 error in 0.25s\n");
+  assert.equal(e.failed, 1);
+  assert.equal(e.failures[0].name, "tests/test_a.py");
+});
+
+test("verify commands run exactly as written, quotes and spaces included (found on a real project)", async () => {
+  const { runVerify } = await import("../src/workspace.js");
+  // On Windows process.execPath is usually C:\Program Files\nodejs\node.exe: quoted, with a space.
+  const ok = await runVerify(`"${process.execPath}" -e "console.log('a & b'); process.exit(0)"`, process.cwd());
+  assert.equal(ok.exitCode, 0, ok.output);
+  assert.match(ok.output, /a & b/);
+  const bad = await runVerify(`"${process.execPath}" -e "process.exit(3)"`, process.cwd());
+  assert.equal(bad.exitCode, 3);
+});
