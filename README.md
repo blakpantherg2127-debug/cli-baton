@@ -76,7 +76,10 @@ npx cli-baton quota                        # usage, next reset and predicted wal
 limit, even when you use them directly. It reads their own structured log records (Claude's
 `quotaLimits`, Codex's rate-limit windows), so it gets the exact reset time. cli-baton then routes
 around that agent until the reset and notifies you. With `watch --relay "npm test"`, a wall also
-starts `relay --pickup` in that folder, and the task carries on without you. It uses native file
+starts `relay --pickup` in that folder, and the task carries on without you. `watch --install`
+starts it at every login (per user, no admin rights: your Startup folder on Windows, a LaunchAgent on
+macOS, a systemd user service on Linux), and `watch --uninstall` removes it. Only one watcher runs at
+a time. It uses native file
 events and reads only newly written bytes, so it costs nothing while you work. On this
 maintainer's real logs (1.9 GB) it found every Claude and Codex wall, with the vendors' own reset
 times.
