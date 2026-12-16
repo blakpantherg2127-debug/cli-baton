@@ -78,8 +78,11 @@ async function ensureReady(bin, ctx) {
   }
 }
 
+// No model configured: let agy use the account's default rather than passing a bogus id.
+const modelArgs = (target) => (target.model ? ["--model", target.model] : []);
+
 async function invokeJson(req, ctx, bin, prompt, secs) {
-  const args = ["--print-timeout", `${secs}s`, "--model", req.target.model, "--sandbox", "--output-format", "json"];
+  const args = ["--print-timeout", `${secs}s`, ...modelArgs(req.target), "--sandbox", "--output-format", "json"];
   if (req.schema) args.push("--json-schema", JSON.stringify(req.schema));
   if (req.native?.resumeId) args.push("--conversation", req.native.resumeId);
   args.push("-p", prompt);
@@ -158,7 +161,7 @@ export default defineAdapter({
     await ensureReady(bin, ctx);
     const secs = Math.max(1, Math.ceil(ctx.timeoutMs / 1000));
     if (json) return invokeJson(req, ctx, bin, prompt, secs);
-    const r = await ctx.spawn({ bin, args: ["--print-timeout", `${secs}s`, "--model", req.target.model, "--sandbox", "-p", prompt], cwd: ctx.workDir });
+    const r = await ctx.spawn({ bin, args: ["--print-timeout", `${secs}s`, ...modelArgs(req.target), "--sandbox", "-p", prompt], cwd: ctx.workDir });
     if (r.code !== 0) {
       throw new GatewayError(`agy exited with code ${r.code}: ${lastLines(`${r.stderr}\n${r.stdout}`)}`, r.code === 3 ? { code: "QUOTA_LIMIT" } : {});
     }

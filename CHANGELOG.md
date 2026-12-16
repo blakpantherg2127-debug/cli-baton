@@ -23,6 +23,8 @@ before 1.0, minor versions may change the API.
 - `continue --file` uses the tool's own session id from the log name (a Codex rollout was imported as `codex-rollout-`).
 - Handoffs leave out the assistant's offers ("if you'd like me to…"), lead-ins ending in ":" and two-word fragments from decisions and facts. Fact retention is unchanged (97.5–98.3%), and every recorded bench run re-scores the same.
 - Errors list each target that was tried with its own code, reason and fix hint, not only the wrapper's "run doctor". The hint stays while the target is unavailable, and a remembered sign-in failure is reported as `ALL_TARGETS_UNAVAILABLE`, not "cooling". Gemini CLI with `GEMINI_API_KEY` set but an old Google sign-in saved now says to switch with `/auth`.
+- agy targets without a `model` now use the account's default model; before, cli-baton passed `--model undefined` and agy refused the call. (Found for real on agy 1.5.31.)
+- HandoffBench can run Gemini CLI as either side of a pair (`--pairs claude:gemini`, model from `BENCH_GEMINI_MODEL`, default `gemini-3.5-flash`). Gemini runs with `auto_edit` (file edits only) in the throwaway task repo.
 - `cli-baton --version`; `doctor` prints where state is kept.
 - **`cli-baton run "<prompt>"`**: one prompt with failover, streamed (`--session`, `--agent`, `--json`).
 - **Coding handoff**: agent sessions record workspace state (git diff, changed files, plan/todos, commands, your `verify` result) and carry it across a switch.

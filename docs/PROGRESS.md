@@ -302,6 +302,7 @@ went from 4% to 43%, and its weekly window from 17% to 23%. The research task ad
 ## Next
 - **npm publish:** cli-baton has never been published. The maintainer chose "not yet" on 2026-12-15.
 - **Beta:** recruit 5+ testers (`docs/BETA.md`: clone, `npm ci`, `npm install -g ./packages/core`) and fix what they hit.
-- **agy:** prompts are refused by its license check on the maintainer's account. Retest when that changes.
+- **agy:** works again on the maintainer's account (agy 1.5.31, 2026-12-16): real calls through cli-baton answered with and without a configured model. That run found and fixed `--model undefined` being passed when no model was set.
 - **1.0:** release approval by the maintainer after the beta.
-- **Bench:** more tasks and repeated runs as quota allows. Add a Gemini pair once the key's daily quota allows.
+- **Bench:** more tasks and repeated runs as quota allows. The runner now supports Gemini (`--pairs claude:gemini`). A first Claude→Gemini run on 2026-12-16 was discarded: Gemini answered no turns because the key is on the free tier (20 requests/day, and Gemini CLI makes several per turn). cli-baton correctly cooled Gemini until the reset. It needs a paid-tier key, or two or three days of free quota, one task per day.
+- **Gemini CLI 0.74:** verified for real with API-key auth through cli-baton (2026-12-16). Node's requests to Google stalled intermittently on the maintainer's network (about 1 in 3), so slow Gemini turns there are network, not cli-baton.
