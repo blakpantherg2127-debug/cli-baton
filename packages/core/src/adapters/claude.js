@@ -70,7 +70,7 @@ function usageOf(u, req, text) {
  * output, usage, session id, the latest quota snapshot, todos (TodoWrite) and tool uses.
  */
 export function parseClaudeStream(stdout, { now = Date.now() } = {}) {
-  const out = { sessionId: null, model: null, version: null, text: "", structured: null, usage: null, isError: false, error: null, quota: null, todos: null, toolUses: [], sawInit: false, sawResult: false, events: 0 };
+  const out = { sessionId: null, model: null, version: null, text: "", said: "", structured: null, usage: null, isError: false, error: null, quota: null, todos: null, toolUses: [], sawInit: false, sawResult: false, events: 0 };
   for (const line of String(stdout ?? "").split(/\r?\n/)) {
     if (!line.startsWith("{")) continue;
     let m;
@@ -80,6 +80,7 @@ export function parseClaudeStream(stdout, { now = Date.now() } = {}) {
     if (m.type === "system" && m.subtype === "init") { out.sawInit = true; out.model = m.model ?? out.model; out.version = m.claude_code_version ?? null; }
     else if (m.type === "assistant" && m.message?.content) {
       for (const c of m.message.content) {
+        if (c.type === "text" && c.text) out.said += `${out.said ? "\n" : ""}${c.text}`;
         if (c.type === "tool_use") {
           out.toolUses.push({ name: c.name, input: c.input });
           if (c.name === "TodoWrite" && Array.isArray(c.input?.todos)) out.todos = c.input.todos.map((t) => ({ text: t.content ?? t.text ?? "", status: t.status ?? "pending" }));
@@ -99,8 +100,13 @@ export function parseClaudeStream(stdout, { now = Date.now() } = {}) {
   return out;
 }
 
-function resultFrom(parsed, req) {
-  const text = parsed.structured != null ? JSON.stringify(parsed.structured) : parsed.text;
+export function resultFrom(parsed, req) {
+  // The final result can be empty when the turn's last step was a tool call, though the agent did
+  // write along the way (found for real): its own words are the answer then. An agent turn that only
+  // used tools is a finished turn too.
+  let text = parsed.structured != null ? JSON.stringify(parsed.structured) : parsed.text;
+  if (!text.trim() && parsed.said.trim()) text = parsed.said.split("\n").slice(-12).join("\n");
+  if (!text.trim() && req.mode === "agent" && parsed.toolUses.length) text = `(The agent finished the turn without a message. Tools used: ${[...new Set(parsed.toolUses.map((t) => t.name))].join(", ")}.)`;
   if (!text.trim()) throw new GatewayError("claude returned an empty result", { code: "EMPTY_OUTPUT" });
   const level = parsed.quota ? quotaLevel(parsed.quota) : null;
   return {

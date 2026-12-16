@@ -114,7 +114,7 @@ async function git(cwd, args, signal) {
 /** The prompt for a turn: the goal first, then short "continue" prompts that carry the test state. */
 export function turnPrompt(st, tests) {
   if (!st.turns.length && st.pickedUp) {
-    return `Continue the task where we left off. Check the current state of the repo first. When the task is complete, \`${st.verify}\` must pass. cli-baton runs it after every turn and commits a checkpoint. ${UNATTENDED}`;
+    return `Continue the task where we left off. Check the current state of the repo first. If the handoff says something was in progress when the session stopped, finish that first; then continue with the latest request. When the task is complete, \`${st.verify}\` must pass. cli-baton runs it after every turn and commits a checkpoint.`;
   }
   if (!st.turns.length) {
     return `${st.goal}\n\nWork in this repository until the task is complete. When you are done, \`${st.verify}\` must pass. cli-baton runs it after every turn and commits a checkpoint. ${UNATTENDED}`;
