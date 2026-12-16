@@ -226,3 +226,9 @@ test("runVerify: a check that doesn't finish (output over its limit, a timeout) 
   assert.equal(rec.tests.runId, "r1");
   assert.equal(rec.tests.exitCode, undefined);
 });
+
+test("cargo: one 'test result' line per test binary is summed (found for real)", () => {
+  const r = parseTestOutput("running 3 tests\ntest result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.49s\n\nrunning 7 tests\ntest result: FAILED. 6 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.34s\n");
+  assert.equal(r.passed, 9);
+  assert.equal(r.failed, 1);
+});
