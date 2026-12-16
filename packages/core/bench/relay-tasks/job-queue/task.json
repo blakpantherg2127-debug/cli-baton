@@ -1,0 +1,7 @@
+{
+  "id": "job-queue",
+  "version": 1,
+  "title": "Build an in-memory job queue to a 7-part spec (priorities, retries with backoff, dedupe, concurrency, events)",
+  "verify": "node --test",
+  "goal": "Read TASK.md and implement the whole queue in src/queue.js, keeping the tests passing. All seven parts. One rule that isn't in TASK.md: a job that is retried keeps its original priority, but it goes behind other jobs of the same priority."
+}

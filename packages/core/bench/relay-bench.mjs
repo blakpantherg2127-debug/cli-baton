@@ -14,7 +14,7 @@
 //   node bench/relay-bench.mjs [--tasks a,b] [--pair claude:codex] [--conditions single,relay] [--seed 1]
 //   node bench/relay-bench.mjs --replay <file>     re-score a results file (no model calls)
 //   node bench/relay-bench.mjs --report <files…>   write docs/bench/RELAY.md
-import { mkdtempSync, mkdirSync, readFileSync, writeFileSync, rmSync } from "node:fs";
+import { mkdtempSync, mkdirSync, readFileSync, writeFileSync, rmSync, readdirSync, existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, basename } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -24,6 +24,17 @@ import { relay, readRelay } from "../src/relay.js";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const GOALS = JSON.parse(readFileSync(join(HERE, "relay-goals.json"), "utf8"));
+
+/**
+ * RelayBench tasks: the HandoffBench fixtures (goals in relay-goals.json) plus the longer tasks in
+ * bench/relay-tasks/, which carry their goal and a reference solution.
+ */
+export function loadRelayTasks(filter) {
+  const dir = join(HERE, "relay-tasks");
+  const own = existsSync(dir) ? readdirSync(dir).filter((d) => existsSync(join(dir, d, "task.json"))).map((d) => ({ ...JSON.parse(readFileSync(join(dir, d, "task.json"), "utf8")), dir: join(dir, d) })) : [];
+  for (const t of own) GOALS[t.id] = t.goal;
+  return [...loadTasks().filter((t) => GOALS[t.id]), ...own].filter((t) => !filter || filter.includes(t.id));
+}
 const WALL_MS = 5 * 3600000;
 // Each agent's wall lands at a random point inside the work: a fraction of the time agent A needed
 // for the same task alone (its "single" run), so it always interrupts real work.
@@ -127,7 +138,7 @@ function report(files) {
     "- **Small n**, real subscription quota: a first signal, not a ranking.",
     "- **The walls are simulated**: a time budget stops the CLI mid-turn, and the 5 h limit is a cooldown. The process kill and the partial work are real. The vendor's own limit message isn't, so the gateway's limit parsing isn't exercised here. It's tested separately, and `watch` was checked on real logs.",
     "- **A first wall scheme was discarded:** walls at 15–45 s of working time landed after the code was already written in most runs (5 of 6 tasks finished even with nobody continuing), so they didn't test anything. Walls are now placed inside the time the agent needs for the task. Those first runs aren't counted; their single (no-wall) runs are kept as the timing reference.",
-    "- **Easy tasks:** a single agent finishes each of these in one turn, so the walls all land in the first turn and the next agent starts from the goal. The conversation handoff after several turns is measured by HandoffBench, not here.",
+    "- **Task size:** the six HandoffBench fixtures are small (one agent finishes each in one turn). The two longer tasks in `bench/relay-tasks/` (an argument parser and a job queue, 8 and 7 interacting parts, each with a reference solution that CI proves passes the hidden tests) are bigger but still finish within one or two turns. So the walls land in the first turn, and the next agent continues from the goal plus the half-done repo. The conversation handoff after several turns is measured by HandoffBench, not here.",
     "- **The reset wait is virtual:** the relay's clock jumps ahead instead of waiting hours, which is the only part that differs from a real overnight run.",
     "- **Model versions:** Claude ran as the CLI's `haiku` alias, and Codex as the account's default model at the time.", ""
   ];
@@ -143,7 +154,7 @@ async function main() {
   if (args[0] === "--report") return report(args.slice(1));
   if (args[0] === "--replay") {
     const data = JSON.parse(readFileSync(args[1], "utf8"));
-    const tasks = Object.fromEntries(loadTasks().map((t) => [t.id, t]));
+    const tasks = Object.fromEntries(loadRelayTasks().map((t) => [t.id, t]));
     let bad = 0;
     for (const run of data.runs) {
       const x = replayOne(tasks[run.task], run);
@@ -153,7 +164,7 @@ async function main() {
     process.exitCode = bad ? 1 : 0;
     return;
   }
-  const tasks = loadTasks(opt("--tasks")?.split(",")).filter((t) => GOALS[t.id]);
+  const tasks = loadRelayTasks(opt("--tasks")?.split(","));
   const pair = opt("--pair", "claude:codex").split(":");
   const conditions = opt("--conditions", "single,walled,relay").split(",");
   const seed = Number(opt("--seed", "1"));

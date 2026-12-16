@@ -1,0 +1,7 @@
+{
+  "id": "cli-args",
+  "version": 1,
+  "title": "Build a command-line argument parser to an 8-part spec (multi-file, interacting rules)",
+  "verify": "node --test",
+  "goal": "Read TASK.md and implement everything it describes in src/, keeping the tests passing. The spec has eight parts; do all of them."
+}
