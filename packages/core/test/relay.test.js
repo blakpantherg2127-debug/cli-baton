@@ -189,3 +189,22 @@ test("relay --review: review rounds are capped, and with no other agent the resu
     assert.match(readRelay(gw2).summary, /unreviewed/);
   } finally { await gw2.close(); }
 });
+
+test("relay: edits from a turn cut off mid-way are committed before the next agent continues", async () => {
+  const clock = { t: Date.now() }, log = [];
+  const halfway = { id: "aa", kind: "cli", capabilities: () => ({ agentMode: true }), invoke: async (req) => {
+    writeFileSync(join(req.cwd, "steps.txt"), "aa step\n"); // real work done...
+    throw new GatewayError("aa: usage limit reached", { code: "QUOTA_LIMIT", untilMs: clock.t + 3600000 }); // ...then the wall
+  } };
+  const dir = repo();
+  const gw = await createGateway({ adapters: [halfway, agent("bb", { clock, log })], detect: false, now: () => clock.t, stateDir: join(dir, ".clibaton"), sharedStateDir: false,
+    config: { targets: { aa: { adapter: "aa", provider: "a" }, bb: { adapter: "bb", provider: "b" } } } });
+  try {
+    const r = await relay(gw, { ...quiet, cwd: dir, goal: "Write three steps.", verify: "node check.js", on: ["aa", "bb"], now: () => clock.t });
+    assert.equal(r.status, "done");
+    const subjects = git(dir, "log", "--format=%s", "main..HEAD").split("\n");
+    assert.ok(subjects.includes("relay: partial work from interrupted turn 1 (aa)"), subjects.join(" | "));
+    assert.equal(readRelay(gw).partials.length, 1);
+    assert.equal(readFileSync(join(dir, "steps.txt"), "utf8").split("\n").filter(Boolean)[0], "aa step", "bb built on aa's partial work");
+  } finally { await gw.close(); }
+});

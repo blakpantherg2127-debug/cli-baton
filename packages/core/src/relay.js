@@ -167,6 +167,11 @@ export async function relay(gw, o) {
         break;
       } catch (e) {
         failure = e;
+        // A turn cut off by a limit, a timeout or Ctrl-C may have left real edits: commit them before
+        // anyone else works, so the next agent starts from a saved state, "work so far is on the
+        // branch" is true, and a crash while waiting for a reset loses nothing.
+        const partial = await checkpoint(o.cwd, info, `relay: partial work from interrupted turn ${st.turns.length + 1} (${target})`); // even after Ctrl-C
+        if (partial.sha) { (st.partials ??= []).push({ at: now(), target, commit: partial.sha }); writeRelay(gw, st); info(`  partial work from ${target} saved · checkpoint ${partial.sha.slice(0, 8)}`); }
         if (o.signal?.aborted) break;
         const a = e.attempts?.find((x) => x.outcome === "error") ?? e.attempts?.[0];
         info(`  ${target} stopped: ${a?.code ?? e.code}${a?.reason ? `: ${a.reason}` : ""}`);

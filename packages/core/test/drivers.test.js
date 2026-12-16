@@ -295,3 +295,26 @@ test("gemini: Google's 'no longer supported for individuals' sign-in refusal is 
   assert.equal(withKey.code, "AUTH_REQUIRED");
   assert.match(withKey.hint, /is set, but .*\/auth.*Use Gemini API Key/);
 });
+
+test("claude without a configured model uses the account default (no --model undefined; found on a real project)", async () => {
+  clearProbeCache();
+  const fake = createFakeCli();
+  const gw = await createGateway({ config: { targets: { c: { adapter: "claude", bin: fake.bin } } }, detect: false, stateDir: false, sharedStateDir: false, env: { PATH: process.env.PATH, SystemRoot: process.env.SystemRoot, ...fake.env } });
+  await gw.run("@c", "hi");
+  const call = fake.calls().filter((c) => c.args.includes("-p")).at(-1);
+  assert.ok(!call.args.includes("--model"), call.args.join(" "));
+  assert.ok(!call.args.includes("undefined"));
+  await gw.close();
+});
+
+test("agent turns get their own, longer default time limit; plain prompts keep the short one", async () => {
+  const seen = [];
+  const a = { id: "t", kind: "cli", capabilities: () => ({ agentMode: true }), invoke: async (req, ctx) => { seen.push([req.mode ?? "completion", ctx.timeoutMs]); return { text: "ok", usage: { input: 1, output: 1 } }; } };
+  const gw = await createGateway({ adapters: [a], detect: false, stateDir: false, sharedStateDir: false, config: { targets: { t: { adapter: "t", provider: "x" } } } });
+  try {
+    await gw.run("@t", "quick question");
+    await gw.run("@t", "do the work", { mode: "agent", cwd: process.cwd() });
+    await gw.run("@t", "do it fast", { mode: "agent", cwd: process.cwd(), timeoutMs: 1234 });
+    assert.deepEqual(seen, [["completion", 300000], ["agent", 1800000], ["agent", 1234]]);
+  } finally { await gw.close(); }
+});

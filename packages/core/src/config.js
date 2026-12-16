@@ -6,7 +6,8 @@ import { GatewayError } from "./errors.js";
 
 export const DEFAULTS = {
   cooldowns: { transient_ms: 300000, timeout_ms: 120000, quota_fallback_ms: 1800000, auth_ms: 600000 },
-  timeouts: { cli_ms: 300000, http_ms: 180000 },
+  // Agent turns do real work in a repo (minutes, not seconds): their own, longer default.
+  timeouts: { cli_ms: 300000, http_ms: 180000, agent_ms: 1800000 },
   concurrency: { cli: 2, http: 8 },
   cache: { enabled: true, ttl_ms: 3600000, max_entries: 500 },
   output_reserve_tokens: 4096,

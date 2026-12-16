@@ -84,12 +84,13 @@ export function parseTestOutput(text) {
     failed = Number(line.match(/(\d+) failed/)?.[1] ?? 0);
     for (const m of s.matchAll(/^\s*(?:●|FAIL|×|✕)\s+(.+)$/gm)) failures.push({ name: m[1].trim().slice(0, 200), message: "" });
   }
-  // pytest: "=== 2 failed, 10 passed in 0.5s ==="
-  else if (/=+ .*(passed|failed).* in [\d.]+s/.test(s)) {
-    const line = s.match(/=+ ([^=]*(?:passed|failed)[^=]*) =+/)?.[1] ?? "";
+  // pytest: "=== 2 failed, 10 passed in 0.5s ===", or with -q the bare "2 failed, 10 passed in 0.5s".
+  // Errors (a test file that can't be imported) count as failures.
+  else if (/^(?:=+ )?[^\n=]*\b\d+ (?:passed|failed|errors?)\b[^\n=]* in [\d.]+s/m.test(s)) {
+    const line = s.match(/^(?:=+ )?([^\n=]*\b\d+ (?:passed|failed|errors?)\b[^\n=]*) in [\d.]+s/m)?.[1] ?? "";
     passed = Number(line.match(/(\d+) passed/)?.[1] ?? 0);
-    failed = Number(line.match(/(\d+) failed/)?.[1] ?? 0);
-    for (const m of s.matchAll(/^FAILED (\S+)(?: - (.*))?$/gm)) failures.push({ name: m[1], message: (m[2] ?? "").slice(0, 300) });
+    failed = Number(line.match(/(\d+) failed/)?.[1] ?? 0) + Number(line.match(/(\d+) errors?\b/)?.[1] ?? 0);
+    for (const m of s.matchAll(/^(?:FAILED|ERROR) (\S+)(?: - (.*))?$/gm)) failures.push({ name: m[1], message: (m[2] ?? "").slice(0, 300) });
   }
   // cargo: "test result: FAILED. 10 passed; 2 failed;"
   else if (/test result: (ok|FAILED)\. \d+ passed; \d+ failed/.test(s)) {
@@ -127,13 +128,16 @@ export function parseTestOutput(text) {
 export async function runVerify(command, cwd, { signal, timeoutMs = 300000, env } = {}) {
   const isWin = process.platform === "win32";
   const bin = isWin ? (process.env.ComSpec || "cmd.exe") : "/bin/sh";
-  const args = isWin ? ["/d", "/s", "/c", command] : ["-c", command];
+  // Windows: cmd /s /c "<command>" with verbatim arguments, as Node's own shell option does, so a
+  // command with quotes ("C:\path with spaces\python.exe" -m pytest) reaches cmd as written. Without
+  // it Node escapes the quotes and cmd can't find the program (found on a real project).
+  const args = isWin ? ["/d", "/s", "/c", `"${command}"`] : ["-c", command];
   const t0 = Date.now();
   // A parent `node --test` sets NODE_TEST_CONTEXT, which makes a child test run report to the
   // parent instead of printing results. The verify command must run as if started by hand.
   const childEnv = { ...(env ?? process.env) };
   delete childEnv.NODE_TEST_CONTEXT;
-  const r = await runProcess({ bin, args, cwd, signal, timeoutMs, env: childEnv, maxOutputBytes: 8 * 1024 * 1024 });
+  const r = await runProcess({ bin, args, cwd, signal, timeoutMs, env: childEnv, maxOutputBytes: 8 * 1024 * 1024, verbatim: isWin });
   const out = `${r.stdout}\n${r.stderr}`;
   const parsed = parseTestOutput(out);
   return {

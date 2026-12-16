@@ -378,7 +378,7 @@ export class Gateway {
       const st2 = this.targetState(id); // another call may have hit a wall while we waited
       if (st2.state !== "ready") { sem.release(); attempts.push({ target: id, outcome: "skipped", state: st2.state, cls: st2.cls, code: st2.code, until: st2.until, reason: st2.reason, hint: st2.hint }); continue; }
 
-      const timeoutMs = opts.timeoutMs ?? target.timeoutMs ?? (adapter.kind === "cli" ? this.settings.timeouts.cli_ms : this.settings.timeouts.http_ms);
+      const timeoutMs = opts.timeoutMs ?? target.timeoutMs ?? (opts.mode === "agent" ? this.settings.timeouts.agent_ms ?? 1800000 : adapter.kind === "cli" ? this.settings.timeouts.cli_ms : this.settings.timeouts.http_ms);
       const attemptCtl = new AbortController();
       const attemptSignal = AbortSignal.any([signal, attemptCtl.signal]);
       const ctx = this.baseCtx(attemptSignal, timeoutMs);

@@ -6,6 +6,12 @@ before 1.0, minor versions may change the API.
 ## Unreleased
 
 ### cli-baton
+- Fixes found by an honest test on a real project (a Python repo with a 7-minute test suite), none of which the benchmarks hit:
+  - **Verify commands with quotes broke on Windows.** For example `"C:\path with spaces\python.exe" -m pytest`: Node escaped the quotes, cmd couldn't find the program, and every turn was told "exit code 1" while the tests were actually passing. Commands now reach `cmd /s /c` exactly as written.
+  - **pytest's `-q` summary** (`14 passed in 3.01s`, no `===` line) and import errors are now understood, so agents are told which test failed.
+  - **Claude with no model configured** passed `--model undefined` (a 404). It now uses the account's default model.
+  - **Agent turns** get their own default time limit of 30 minutes (`timeouts.agent_ms`). Real repo work was cut off at the 5-minute limit meant for single prompts.
+  - **`relay` commits a turn's partial work** as soon as the turn is cut off (limit, timeout or Ctrl-C), before the next agent starts. Before, the stop message said "work so far is on the branch" while those edits were still uncommitted.
 - **`watch --install` / `--uninstall` / `--status`:** `watch` starts at login, per user, with no admin rights. Windows gets a hidden launcher in the Startup folder, macOS a LaunchAgent, Linux a systemd user service (or an XDG autostart entry without systemd). A PID lock keeps one watcher per user (a second exits; a stale lock is taken over), and `watch --log <file>` writes the background watcher's log.
 - RelayBench gains two longer tasks (`bench/relay-tasks/`): an argument parser and a job queue, with 8 and 7 interacting parts. Each ships a reference solution, and CI proves it passes every hidden test while the bare fixture doesn't. Results over all eight tasks: the relay finished 8/8 (15 mid-turn walls, 7 waits for a reset), against 1/8 with the same walls and nobody continuing.
 - cli-baton's own hints and notifications name the command the way you started it: `cli-baton …` after a global install (as in the beta), `npx cli-baton …` from npx or a project dependency. Before, they always said `npx cli-baton`, which fails until the package is on npm. The "no session found" hint also uses the platform's path separators.

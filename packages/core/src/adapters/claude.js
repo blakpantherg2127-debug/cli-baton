@@ -44,7 +44,8 @@ export async function probeClaude(bin, env) {
 }
 
 function baseArgs(req, format) {
-  const args = ["-p", "--output-format", format, "--model", req.target.model];
+  // No model configured: Claude Code uses the account's default (found for real: "--model undefined" was a 404).
+  const args = ["-p", "--output-format", format, ...(req.target.model ? ["--model", req.target.model] : [])];
   if (format === "stream-json") args.push("--verbose");
   if (req.target.effort) args.push("--effort", req.target.effort);
   if (req.mode !== "agent") args.push("--tools", "", "--strict-mcp-config", "--disallowedTools", "mcp__*");

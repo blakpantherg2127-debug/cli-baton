@@ -94,13 +94,15 @@ export function findCli(name, { env = process.env, envVar, candidates = [] } = {
  * settles only after the tree is gone.
  * @returns {Promise<{code:number|null, signal:string|null, stdout:string, stderr:string}>}
  */
-export function runProcess({ bin, args = [], stdin = "", timeoutMs, cwd, env, signal, maxOutputBytes = 8 * 1024 * 1024, onStdout, graceMs = 1500 }) {
+export function runProcess({ bin, args = [], stdin = "", timeoutMs, cwd, env, signal, maxOutputBytes = 8 * 1024 * 1024, onStdout, graceMs = 1500, verbatim = false }) {
   return new Promise((resolvePromise, reject) => {
     if (signal?.aborted) { reject(abortReason(signal)); return; }
     let r, child;
     try {
       r = resolveCommand(bin, args);
-      child = spawn(r.command, r.args, { stdio: ["pipe", "pipe", "pipe"], windowsHide: true, cwd, env: env ?? process.env, detached: !isWin });
+      // verbatim (Windows): arguments go to the program exactly as given, unquoted by Node. Used to
+      // hand cmd.exe a whole command line the user wrote.
+      child = spawn(r.command, r.args, { stdio: ["pipe", "pipe", "pipe"], windowsHide: true, cwd, env: env ?? process.env, detached: !isWin, windowsVerbatimArguments: verbatim });
     } catch (e) {
       reject(e instanceof GatewayError ? e : new GatewayError(`${shortName(bin)} could not start: ${e.message}`, { code: "CLI_NOT_FOUND" }));
       return;

@@ -331,3 +331,19 @@ and why. P-entries were provisional choices made while the design awaited approv
   HandoffBench's task set and recorded results stay unchanged. Real runs: Claude alone 2/2 (the
   parser took two turns), walled 0/2, relay 2/2, with both agents walled and a reset waited out
   in each.
+- **D-72 A real project finds what benchmarks don't.** The first honest test ran on the
+  maintainer's drone-harness, in a scratch clone (a Python repo with 251 tests and a 7-minute
+  suite). The task was a real one: fix two bugs in `drone/preflight.py` and add its first tests,
+  scored afterwards by acceptance tests written before any agent ran. It failed twice, both
+  times because of cli-baton, never because of the agents:
+  - Claude with no pinned model got `--model undefined`.
+  - Agent turns were cut at the 5-minute prompt timeout.
+  - A quoted verify command was mangled on Windows, so the agents' passing tests were reported as
+    "exit code 1" four turns in a row.
+  - pytest's `-q` summary wasn't parsed, so the agents never saw which test failed.
+  - A cut-off turn's partial edits weren't committed.
+
+  The benchmarks never hit these because they pin `haiku`, use small fast tasks, and verify with
+  `node --test`. Each fix has a regression test, including verifying with Node's own path
+  (`C:\Program Files\…`, quoted, with a space). The lesson: keep testing on real repos with their
+  own toolchains, not only on fixtures.
