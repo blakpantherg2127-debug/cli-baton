@@ -10,6 +10,7 @@
   ],
   "scripts": {
     "test": "npm test --workspaces",
+    "test:relay": "node --test --test-concurrency=2 packages/core/test/relay.test.js packages/core/test/relay-integrity.test.js packages/core/test/continue.test.js packages/core/test/watch.test.js packages/core/test/workspace.test.js",
     "test:coverage": "npm run test:coverage -w cli-baton",
     "eval": "npm run eval -w cli-baton",
     "typecheck": "npm run typecheck -w cli-baton",

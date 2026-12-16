@@ -22,9 +22,10 @@ const HELP = `cli-baton <command>
                          to the best ready agent (edits allowed) on a new branch, with a checkpoint
                          commit and your tests after every turn. At a usage limit the next agent
                          continues from the handoff; when all are at their limits it waits for the
-                         earliest reset. Stops when the tests pass. --resume carries on after Ctrl-C.
+                         earliest reset. Only a verified commit with any required approval exits 0.
+                         --resume retries unfinished checks or carries on after Ctrl-C.
            --review [--review-by codex] [--review-rounds 2]   when tests pass, a different agent
-                         reviews the whole diff (fresh session, read-only); its issues are fixed first
+                         reviews the change. Missing approval stops the relay with needs_review.
   continue [--on codex|claude|gemini] [--from claude|codex|agy] [--prompt "next step"]
                          pick up your latest Claude Code or Codex session for this folder: opens the
                          next agent in this terminal with the handoff loaded; run it again later to
@@ -127,7 +128,7 @@ async function main() {
       const { desktopNotify } = await import("../src/wall.js");
       const { defaultSharedDir } = await import("../src/state.js");
       const { spawn } = await import("node:child_process");
-      const { openSync, mkdirSync, appendFileSync } = await import("node:fs");
+      const { openSync, closeSync, mkdirSync, appendFileSync } = await import("node:fs");
       const { join, dirname } = await import("node:path");
       const logFile = flag("--log");
       if (logFile) {
@@ -139,13 +140,17 @@ async function main() {
       const lock = auto.takeWatchLock(defaultSharedDir());
       if (!lock.ok) { console.log(`watch is already running (pid ${lock.pid}); nothing to do.`); return 0; }
       const gw = await createGateway(gwOpts());
-      const startRelay = verify ? (wall) => {
+      const startRelay = verify ? (wall, pickupArgs) => {
         mkdirSync(join(wall.cwd, ".clibaton"), { recursive: true });
         const log = openSync(join(wall.cwd, ".clibaton", "relay.log"), "a");
-        const child = spawn(process.execPath, [process.argv[1], "relay", "--pickup", "--from", wall.tool, "--verify", verify], { cwd: wall.cwd, stdio: ["ignore", log, log], detached: true, windowsHide: true });
-        child.unref();
-        console.log(`  started relay (pid ${child.pid}) in ${wall.cwd}; log: .clibaton/relay.log`);
-        return true;
+        try {
+          const child = spawn(process.execPath, [process.argv[1], ...pickupArgs, "--verify", verify], { cwd: wall.cwd, stdio: ["ignore", log, log], detached: true, windowsHide: true });
+          child.on("error", (e) => console.error(`watch: could not start relay: ${e.message}`));
+          if (!child.pid) return false;
+          child.unref();
+          console.log(`  started relay (pid ${child.pid}) in ${wall.cwd}; log: .clibaton/relay.log`);
+          return true;
+        } finally { closeSync(log); }
       } : null;
       const w = watchWalls({
         onWall: (wall) => {
@@ -155,7 +160,7 @@ async function main() {
         onError: (e) => console.error(`watch: ${e.message}`)
       });
       if (!w.watching) { lock.release(); await gw.close(); throw Object.assign(new Error("no Claude Code or Codex log folder found to watch"), { code: "CLI_NOT_FOUND" }); }
-      const how = verify ? `; a wall starts "relay --pickup --verify ${JSON.stringify(verify)}" in that folder` : "";
+      const how = verify ? `; a wall starts "relay --pickup --verify ${JSON.stringify(verify)}" with the exact session log` : "";
       console.log(`Watching Claude Code and Codex for usage limits${how}. Ctrl-C to stop.`);
       await new Promise((res) => { process.once("SIGINT", res); process.once("SIGTERM", res); });
       w.close();
@@ -176,7 +181,7 @@ async function main() {
           on: flag("--on")?.split(",").map((x) => x.trim()).filter(Boolean), maxTurns: num("--max-turns"), maxHours: num("--max-hours"),
           review: flags.has("--review") || flags.has("--review-by"), reviewBy: flag("--review-by"), reviewRounds: num("--review-rounds"),
           notify: (n) => desktopNotify(n), signal: ac.signal });
-        return ["done", "paused"].includes(r.status) ? 0 : 1;
+        return r.status === "done" ? 0 : r.status === "paused" ? 130 : 1;
       } finally { process.off("SIGINT", stop); await gw.close(); }
     }
     case "run": {

@@ -1,12 +1,14 @@
 // `cli-baton continue` / `run`: locating the agents' own logs, importing, and continuing elsewhere.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, mkdirSync, writeFileSync, utimesSync } from "node:fs";
+import { appendFileSync, mkdtempSync, mkdirSync, statSync, writeFileSync, utimesSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { claudeSlug, claudeSessions, codexSessions, latestSession } from "../src/locate.js";
-import { continueSession, continuationTargets, runPrompt, sessionIdOfFile } from "../src/continue.js";
+import { continueSession, continuationTargets, pickUp, runPrompt, sessionIdOfFile } from "../src/continue.js";
 import { createGateway, defineAdapter } from "../src/index.js";
+import { validateSession } from "../src/spec.js";
 
 const sink = () => { const o = { text: "", write: (s) => { o.text += s; } }; return o; };
 
@@ -37,7 +39,7 @@ function fakeHome() {
   utimesSync(codexLog, new Date(base - 3600_000), new Date(base - 3600_000));
   writeFileSync(join(xdir, "rollout-t0930-other.jsonl"), JSON.stringify({ type: "session_meta", payload: { id: "elsewhere", cwd: join(cwd, "..", "other") } }) + "\n");
   writeFileSync(join(xdir, "rollout-broken.jsonl"), "not json\n");
-  return { home, cwd, env: { HOME: home, USERPROFILE: home }, now: now.getTime(), claudeLog, xdir };
+  return { home, cwd, env: { HOME: home, USERPROFILE: home }, now: now.getTime(), claudeLog, codexLog, xdir };
 }
 
 test("locate: Claude Code logs by folder slug, Codex rollouts by recorded cwd, newest first", () => {
@@ -91,6 +93,120 @@ test("continue: imports the latest Claude Code session and continues on a differ
     assert.match(info.at(-1), /already imported/);
     await continueSession(gw, { cwd: f.cwd, env: f.env, out: sink(), info: (x) => info.push(x), show: true, fresh: true });
     assert.match(info.at(-1), /Imported your Claude Code session/, "--fresh re-reads the log");
+  } finally { await gw.close(); }
+});
+
+test("a Claude preview stays current through a partial write, coarse mtime and repeated pickup", async () => {
+  const f = fakeHome();
+  const seen = [];
+  const gw = await gatewayFor(f, { codex: (req) => { seen.push(req); return { text: "Changed the schedule." }; } });
+  try {
+    const opts = { cwd: f.cwd, env: f.env, from: "claude", info: () => {}, out: sink() };
+    const first = await continueSession(gw, { ...opts, show: true });
+    const t = statSync(f.claudeLog).mtime;
+    const fix = "Correction: move the deadline to April 9.";
+    const line = JSON.stringify({ type: "user", sessionId: "11111111-aaaa", timestamp: t.toISOString(), message: { role: "user", content: fix } });
+    appendFileSync(f.claudeLog, line.slice(0, -4));
+    assert.equal((await pickUp(gw, opts)).session.turns.length, 2, "do not import a partial last line");
+    appendFileSync(f.claudeLog, line.slice(-4) + "\n");
+    utimesSync(f.claudeLog, t, t);
+    // A relay from watch passes the log explicitly. It must find the same import as --show.
+    const next = await pickUp(gw, { ...opts, file: f.claudeLog });
+    assert.equal(next.id, first.id);
+    assert.equal(next.switchFrom, "claude");
+    assert.deepEqual(next.session.natives, {}, "a source log never grants native resume");
+    assert.equal(next.session.turns.at(-1).text, fix);
+    const again = await pickUp(gw, opts);
+    assert.equal(again.merged, 0);
+    assert.equal(again.session.turns.length, 3);
+    await continueSession(gw, opts);
+    assert.match(seen[0].prompt, /Latest request from the user: Correction: move the deadline to April 9/);
+    assert.equal(validateSession(gw.sessions.export(first.id)).ok, true);
+  } finally { await gw.close(); }
+});
+
+test("Codex corrections survive intervening work and override stale checkpoints and native resumes", async () => {
+  const f = fakeHome(), seen = [];
+  const gw = await gatewayFor(f, { claude: (req) => {
+    seen.push(req);
+    return { text: "Added input validation.", nativeId: "owned-claude-thread" };
+  } });
+  try {
+    const opts = { cwd: f.cwd, env: f.env, from: "codex", info: () => {}, out: sink() };
+    const add = (text) => appendFileSync(f.codexLog, JSON.stringify({ timestamp: new Date(f.now).toISOString(), type: "response_item",
+      payload: { type: "message", role: "user", content: [{ type: "input_text", text }] } }) + "\n");
+    add("Fix validation in the CSV importer.");
+    const first = await continueSession(gw, opts);
+    gw.sessions.note(first.id, { kind: "file", text: "src/csv.js" });
+    gw.sessionStore.append(first.id, { type: "checkpoint", target: "claude", reason: "pre-wall", turns: 3, sections: { next: "Use the old parser." } });
+    add("Actually use the new parser and keep quoted fields.");
+    const shown = sink();
+    await continueSession(gw, { ...opts, show: true, out: shown });
+    assert.match(shown.text, /keep quoted fields/);
+    assert.doesNotMatch(shown.text, /Use the old parser/);
+    const second = await continueSession(gw, { ...opts, file: f.codexLog });
+    assert.equal(second.id, first.id, "the internal thread id also works for a renamed log");
+    assert.equal(seen[1].native.resumeId, undefined, "the old native thread has never seen this correction");
+    assert.match(seen[1].prompt, /keep quoted fields/);
+    assert.doesNotMatch(seen[1].prompt, /Use the old parser/);
+    assert.match(seen[1].prompt, /src\/csv.js/);
+    const saved = gw.sessions.get(first.id);
+    assert.equal(saved.turns.length, 6, "both cli-baton turns retained, correction appended only once");
+    assert.equal(saved.checkpoints.length, 1);
+    assert.equal(saved.natives.claude, "owned-claude-thread");
+    assert.equal(saved.sources.codex, "codex-sess-1");
+    assert.equal(validateSession(gw.sessions.export(first.id)).ok, true);
+    await continueSession(gw, opts);
+    assert.equal(seen[2].native.resumeId, "owned-claude-thread", "native resume works again once the agent has seen it");
+  } finally { await gw.close(); }
+});
+
+test("repeated source records at identical timestamps count by occurrence after redaction", async () => {
+  const f = fakeHome();
+  f.env.TEST_TOKEN = "fixture-placeholder";
+  const gw = await gatewayFor(f, { codex: () => assert.fail("pickup makes no model call") });
+  try {
+    const opts = { cwd: f.cwd, env: f.env, from: "claude" };
+    const line = JSON.stringify({ type: "user", sessionId: "11111111-aaaa", timestamp: new Date().toISOString(), message: { content: f.env.TEST_TOKEN } }) + "\n";
+    appendFileSync(f.claudeLog, line);
+    const first = await pickUp(gw, opts);
+    appendFileSync(f.claudeLog, line);
+    assert.equal((await pickUp(gw, opts)).merged, 1);
+    assert.equal((await pickUp(gw, opts)).merged, 0);
+    assert.deepEqual(gw.sessions.get(first.id).turns.slice(2).map((t) => t.text), ["<redacted>", "<redacted>"]);
+  } finally { await gw.close(); }
+});
+
+test("watch --file does not attach an unrelated same-prefix session to a preview or open UI", async () => {
+  const f = fakeHome();
+  const gw = await gatewayFor(f, { codex: () => assert.fail("pickup makes no model call") });
+  try {
+    const opts = { cwd: f.cwd, env: f.env, from: "claude" };
+    const first = await pickUp(gw, opts);
+    writeFileSync(join(f.cwd, ".clibaton", "continue.json"), JSON.stringify({ tool: "claude", sessionId: first.id, launchedAt: Date.now() }));
+    const file = join(f.home, "11111111-bbbb.jsonl");
+    writeFileSync(file, JSON.stringify({ type: "user", sessionId: "11111111-bbbb", timestamp: new Date().toISOString(), message: { content: "Unrelated task." } }) + "\n");
+    const other = await pickUp(gw, { ...opts, file });
+    assert.notEqual(other.id, first.id);
+    assert.deepEqual(other.session.turns.map((t) => t.text), ["Unrelated task."]);
+    assert.equal((await pickUp(gw, { ...opts, file })).id, other.id);
+    assert.equal(gw.sessions.get(first.id).turns.length, 2);
+  } finally { await gw.close(); }
+});
+
+test("agy replay refreshes a prior import even though ACP reassigns all timestamps", async () => {
+  const { fromAcpHistory } = await import("../src/acp-sessions.js");
+  const f = fakeHome();
+  const gw = await gatewayFor(f, { codex: () => assert.fail("pickup makes no model call") });
+  try {
+    const recs = fromAcpHistory([{ sessionUpdate: "user_message_chunk", content: { type: "text", text: "old question" } }],
+      { sessionId: "new-2", cwd: f.cwd, updatedAt: "2026-12-15T10:00:00Z", tool: "agy" });
+    const { id } = gw.sessions.import(recs.map((r) => JSON.stringify(r)).join("\n"));
+    const opts = { cwd: f.cwd, from: "agy", env: { ...f.env, AGY_BIN: fileURLToPath(new URL("./fakes/fake-acp.mjs", import.meta.url)), FAKE_ACP_MODE: "load" } };
+    const next = await pickUp(gw, opts);
+    assert.equal(next.id, id);
+    assert.deepEqual(next.session.turns.map((t) => t.text), ["old question", "OLD HISTORY"]);
+    assert.equal((await pickUp(gw, opts)).merged, 0);
   } finally { await gw.close(); }
 });
 

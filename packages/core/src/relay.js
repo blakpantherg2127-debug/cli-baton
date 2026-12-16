@@ -1,17 +1,16 @@
 // `cli-baton relay`: start a long coding task once and let it finish across every agent you have.
 //
 // Each turn goes to the best ready agent (staying on the one doing the work while it can), in agent
-// mode with edits allowed, on a branch of its own. After every turn cli-baton runs your verify
-// command and commits a checkpoint, so no work is lost to a wall, a crash or a reboot. When the
-// tests pass, the task is done. When an agent hits its limit, the next one continues from
-// cli-baton's handoff. When every agent is at its limit, the relay waits for the earliest official
+// mode with edits allowed, on a branch of its own. Each turn is checkpointed before verification.
+// A successful relay requires a clean, verified HEAD and any requested review. When an agent
+// hits its limit, the next uses the handoff. If all are cooling, relay waits for the first official
 // reset and carries on. Limits are respected, never evaded: nothing runs on a cooling agent.
 //
 // State lives in <stateDir>/relay.json, so `cli-baton relay --resume` picks up after an
 // interruption (Ctrl-C, a closed terminal, a reboot).
-import { existsSync, readFileSync, writeFileSync, statSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync, statSync, renameSync } from "node:fs";
 import { join } from "node:path";
-import { createHash } from "node:crypto";
+import { runVerify, workspaceRecord, incompleteVerification } from "./workspace.js";
 import { GatewayError } from "./errors.js";
 import { runProcess } from "./process.js";
 import { continuationTargets, resolveOn, pickUp } from "./continue.js";
@@ -21,6 +20,7 @@ const COOLING = new Set(["quota", "transient", "timeout"]);
 
 export const RELAY_DEFAULTS = { maxTurns: 30, maxHours: 24, stallTurns: 3, resetMarginMs: 60000, failedRounds: 3, reviewRounds: 2 };
 const REVIEW_DIFF_CHARS = 80000;
+const EXCLUDE_STATE = ":(exclude,glob)**/.clibaton/**";
 export const REVIEW_SCHEMA = { type: "object", required: ["approve", "issues"], properties: { approve: { type: "boolean" }, issues: { type: "array", maxItems: 10, items: { type: "string" } } } };
 
 function statePath(gw) { return join(gw.stateDir, "relay.json"); }
@@ -37,12 +37,14 @@ export function readRelay(gw) {
 function writeRelay(gw, st) {
   if (!gw.stateDir) return;
   ignoreStateDir(gw);
-  writeFileSync(statePath(gw), JSON.stringify(st, null, 2));
+  const temp = `${statePath(gw)}.${process.pid}.tmp`;
+  writeFileSync(temp, JSON.stringify(st, null, 2), { flush: true });
+  renameSync(temp, statePath(gw));
 }
 
 async function git(cwd, args, signal) {
   const r = await runProcess({ bin: "git", args, cwd, timeoutMs: 60000, signal });
-  return { ok: r.code === 0, out: `${r.stdout}`.trim(), err: `${r.stderr}`.trim() };
+  return { ok: r.code === 0, code: r.code, out: `${r.stdout}`.trim(), err: `${r.stderr}`.trim() };
 }
 
 /** The prompt for a turn: the goal first, then short "continue" prompts that carry the test state. */
@@ -75,7 +77,7 @@ export function nextReset(gw) {
  * @param {{cwd: string, goal?: string, verify?: string, resume?: boolean, on?: string[], maxTurns?: number, maxHours?: number,
  *   stallTurns?: number, out?: {write(s:string):void}, info?: (s:string)=>void, notify?: (n:{title:string,message:string})=>void,
  *   sleep?: (ms:number, signal?:AbortSignal)=>Promise<void>, now?: ()=>number, signal?: AbortSignal}} o
- * @returns {Promise<{status: "done"|"stuck"|"limit"|"unavailable", turns: number, branch: string, sessionId: string, tests?: object}>}
+ * @returns {Promise<{status: string, turns: number, branch: string, sessionId: string, tests?: object}>}
  */
 export async function relay(gw, o) {
   const info = o.info ?? ((s) => process.stderr.write(`${s}\n`));
@@ -88,27 +90,49 @@ export async function relay(gw, o) {
   const top = await git(o.cwd, ["rev-parse", "--show-toplevel"], o.signal);
   if (!top.ok) throw new GatewayError(`${o.cwd} is not a git repository`, { code: "INVALID_REQUEST", hint: "relay works on a branch of its own and commits a checkpoint after every turn, so it needs git. Run `git init` and commit first." });
 
-  let st = o.resume ? readRelay(gw) : null;
+  const previous = readRelay(gw);
+  if (relayActive(previous)) throw new GatewayError("This relay is already running.", { code: "INVALID_REQUEST" });
+  let st = o.resume ? previous : null;
   if (o.resume && !st) throw new GatewayError("no relay to resume in this folder", { code: "INVALID_REQUEST", hint: 'Start one with `cli-baton relay "<goal>" --verify "npm test"`.' });
-  if (st?.status === "done" && o.resume) { info(`The relay on ${st.branch} already finished: ${st.summary ?? "tests pass"}.`); return { status: "done", turns: st.turns.length, branch: st.branch, sessionId: st.sessionId }; }
+  if (st?.status === "done" || st?.status === "stale") {
+    const turn = st.turns.at(-1);
+    const result = { turns: st.turns.length, branch: st.branch, sessionId: st.sessionId };
+    try {
+      if (!turn?.head || turn.tests?.exitCode !== 0 || turn.tests.command !== st.verify || turn.tests.head !== turn.head) throw new Error("Missing verification for this checkpoint.");
+      const approval = st.reviews.at(-1);
+      if (st.review && (!approval?.approve || approval.head !== turn.head)) throw new Error("Missing approval for this checkpoint.");
+      await checkRevision(o.cwd, st.branch, turn.head, o.signal);
+    } catch (e) {
+      st.status = "stale";
+      st.summary = `Cannot confirm completion: ${e.message} Leave later edits intact and verify the branch before merging.`;
+      writeRelay(gw, st);
+      info(st.summary);
+      return { ...result, status: st.status };
+    }
+    st.status = "done";
+    st.summary = `Already verified ${turn.head.slice(0, 8)} on ${st.branch}.`;
+    writeRelay(gw, st);
+    info(st.summary);
+    return { ...result, status: "done", tests: turn.tests };
+  }
   if (!st) {
     if (!o.goal && !o.pickup) throw new GatewayError('usage: cli-baton relay "<goal>" --verify "<test command>"   (or --pickup to finish your latest Claude Code, Codex or Antigravity session)', { code: "INVALID_REQUEST" });
-    if (!o.verify) throw new GatewayError("relay needs --verify: the command that proves the task is done", { code: "INVALID_REQUEST", hint: 'For example --verify "npm test". The relay stops when it passes.' });
+    if (typeof o.verify !== "string" || !o.verify.trim()) throw new GatewayError("relay needs --verify: the command that proves the task is done", { code: "INVALID_REQUEST", hint: 'For example --verify "npm test". The relay stops when it passes.' });
     // --pickup: finish the session an agent was working on (it usually just hit its limit). Its
     // uncommitted work is that session's, so it becomes the relay's first checkpoint.
     const picked = o.pickup ? await pickUp(gw, { cwd: o.cwd, from: o.from, file: o.file, env: o.env }) : null;
     if (picked) info(picked.message);
     // Build output the project's .gitignore misses (target/, node_modules/ …) isn't the user's work.
-    const dirty = await git(o.cwd, ["status", "--porcelain", "--", ".", ":(exclude).clibaton", ...(await untrackedExclusions(o.cwd, info, o.signal))], o.signal);
-    if (dirty.out && !picked) throw new GatewayError("the working tree has uncommitted changes", { code: "INVALID_REQUEST", hint: "Commit or stash them first: the relay commits a checkpoint after every turn on a branch of its own, and must not sweep your own edits into it. (With --pickup, uncommitted work is taken to be the agent session's, and becomes the first checkpoint.)" });
+    const dirty = await dirtyFiles(o.cwd, info, o.signal);
+    if (dirty && !picked) throw new GatewayError("the working tree has uncommitted changes", { code: "INVALID_REQUEST", hint: "Commit or stash them first: the relay commits a checkpoint after every turn on a branch of its own, and must not sweep your own edits into it. (With --pickup, uncommitted work is taken to be the agent session's, and becomes the first checkpoint.)" });
     const stamp = new Date(now()).toISOString().replace(/[-:]/g, "").replace(/\..*$/, "").replace("T", "-");
     const branch = `baton/relay-${stamp}`;
-    const base = (await git(o.cwd, ["rev-parse", "HEAD"], o.signal)).out || null;
+    const base = await mustGit(o.cwd, ["rev-parse", "HEAD"], o.signal);
     const sw = await git(o.cwd, ["switch", "-c", branch], o.signal);
     if (!sw.ok) throw new GatewayError(`could not create branch ${branch}: ${sw.err}`, { code: "INVALID_REQUEST" });
-    if (picked && dirty.out) await checkpoint(o.cwd, info, `relay: work in progress from the ${picked.source.tool} session`, o.signal);
-    st = { version: 1, pid: process.pid, goal: o.goal ?? null, verify: o.verify, branch, base, review: o.review ? { by: o.reviewBy ?? null } : null, reviews: [], sessionId: picked ? picked.id : `relay-${stamp}`, startedAt: now(), status: "running", turns: [],
+    st = { version: 2, pid: process.pid, on: o.on, goal: o.goal ?? null, verify: o.verify, branch, base, review: o.review ? { by: o.reviewBy ?? null } : null, reviews: [], sessionId: picked ? picked.id : `relay-${stamp}`, startedAt: now(), status: "running", turns: [],
       ...(picked ? { pickedUp: { tool: picked.source.tool, nativeId: String(picked.source.id) }, avoidFirst: picked.switchFrom } : {}) };
+    if (picked && dirty) st.pendingSave = { message: `relay: work in progress from the ${picked.source.tool} session` };
     writeRelay(gw, st);
     info(`Relay started on branch ${branch} (session ${st.sessionId}). Stop any time with Ctrl-C; \`cli-baton relay --resume\` carries on.`);
   } else {
@@ -118,15 +142,19 @@ export async function relay(gw, o) {
       if (!sw.ok) throw new GatewayError(`could not switch back to ${st.branch}: ${sw.err}`, { code: "INVALID_REQUEST", hint: "Commit or stash your changes, then run `cli-baton relay --resume` again." });
     }
     st.status = "running";
+    delete st.endedAt;
+    delete st.summary;
     st.pid = process.pid;
     st.stallFrom = st.turns.length; // a resume usually follows a hint: judge progress from here
+    writeRelay(gw, st);
     info(`Resuming the relay on ${st.branch} after ${st.turns.length} turn(s).`);
   }
 
   const deadline = st.startedAt + cfg.maxHours * 3600000;
   let lastTests = st.turns.at(-1)?.tests ?? null;
   let failedRounds = 0;
-  const onTargets = o.on?.length ? o.on.flatMap((n) => resolveOn(gw, n)) : null;
+  const on = o.on ?? st.on;
+  const onTargets = on?.length ? on.flatMap((n) => resolveOn(gw, n)) : null;
   const finish = (status, summary, extra = {}) => {
     st.status = status; st.summary = summary; st.endedAt = now();
     writeRelay(gw, st);
@@ -135,8 +163,80 @@ export async function relay(gw, o) {
     return { status, turns: st.turns.length, branch: st.branch, sessionId: st.sessionId, tests: lastTests, ...extra };
   };
 
+  const savePendingCheckpoint = async () => {
+    const { message, target } = st.pendingSave;
+    try {
+      const commit = await checkpoint(o.cwd, st.branch, info, message);
+      if (target && commit.sha) {
+        (st.partials ??= []).push({ at: now(), target, commit: commit.sha });
+        info(`  partial work from ${target} saved · checkpoint ${commit.sha.slice(0, 8)}`);
+      }
+      delete st.pendingSave;
+      writeRelay(gw, st);
+    } catch (e) {
+      return finish("checkpoint_failed", `Checkpoint failed: ${gw.redact(e.message)} Resolve it and run \`relay --resume\`.`);
+    }
+  };
+
   while (true) {
-    if (o.signal?.aborted) { st.status = "paused"; writeRelay(gw, st); info("Relay paused. `cli-baton relay --resume` carries on."); return { status: "paused", turns: st.turns.length, branch: st.branch, sessionId: st.sessionId }; }
+    if (st.pendingSave) {
+      const stopped = await savePendingCheckpoint();
+      if (stopped) return stopped;
+    }
+    if (st.pendingTurn) {
+      const turn = st.turns.at(-1);
+      lastTests = null;
+      if (!turn.head) {
+        try {
+          const commit = await checkpoint(o.cwd, st.branch, info, `relay turn ${turn.n} (${turn.target})`);
+          Object.assign(turn, { head: commit.head, commit: commit.sha, diffHash: commit.treeHash });
+          writeRelay(gw, st);
+        } catch (e) {
+          return finish("checkpoint_failed", `Checkpoint failed: ${gw.redact(e.message)} Resolve it and run \`relay --resume\`.`);
+        }
+      }
+      if (o.signal?.aborted) return finish("paused", "Relay paused after checkpoint. Run `relay --resume` to verify.");
+      const remaining = deadline - now();
+      if (remaining <= 0) return finish("limit", "Time limit reached before verification. Resume with a larger --max-hours.");
+      lastTests = turn.tests = await verifyTurn(gw, st, turn, o, remaining);
+      writeRelay(gw, st);
+      const passed = lastTests.exitCode === 0;
+      info(`  ${passed ? "✓" : "✗"} ${st.verify}: ${lastTests.summary} · checkpoint ${turn.head.slice(0, 8)}`);
+      if (o.signal?.aborted) return finish("paused", "Relay paused. Run `relay --resume` to continue.");
+      if (lastTests.exitCode == null) return finish("verification_failed", `${lastTests.summary} Fix the check and run \`relay --resume\` to retry this revision.`);
+      if (passed) {
+        let approval = "";
+        if (st.review) {
+          let v;
+          try { v = await review(gw, st, o, info, turn.target); }
+          catch (e) { return finish("needs_review", `Review incomplete: ${gw.redact(e.message).slice(0, 250)}`); }
+          if (o.signal?.aborted) return finish("paused", "Relay paused. Run `relay --resume` to continue.");
+          if (!v) return finish("needs_review", "Tests passed but the change is unreviewed. Resume when a different reviewer is ready.");
+          st.reviews.push({ by: v.by, approve: v.approve, issues: v.issues, at: now(), head: turn.head });
+          if (!v.approve) {
+            st.pendingReview = { by: v.by, issues: v.issues };
+            delete st.pendingTurn;
+            writeRelay(gw, st);
+            if (st.reviews.length >= cfg.reviewRounds) return finish("needs_review", `Review changes requested by ${v.by}: ${v.issues.join("; ")}. Resume to address them.`, { reviewOpen: v.issues });
+            continue;
+          }
+          approval = ` Reviewed and approved by ${v.by}.`;
+        }
+        if (st.review) {
+          try { await checkRevision(o.cwd, st.branch, turn.head, o.signal); }
+          catch (e) { return finish("verification_failed", `Cannot confirm reviewed revision: ${e.message}`); }
+        }
+        delete st.pendingTurn;
+        return finish("done", `Done in ${st.turns.length} turn(s) across ${new Set(st.turns.map((t) => t.target)).size} agent(s): \`${st.verify}\` passes on ${turn.head.slice(0, 8)}.${approval} Review and merge branch ${st.branch}.`);
+      }
+      delete st.pendingTurn;
+      writeRelay(gw, st);
+      const recent = st.turns.slice(st.stallFrom ?? 0).slice(-cfg.stallTurns);
+      if (recent.length === cfg.stallTurns && recent.every((t) => t.diffHash === recent[0].diffHash && t.tests?.failed === recent[0].tests?.failed)) {
+        return finish("stuck", `No progress in ${cfg.stallTurns} turns (same code, same failing count). Work is on ${st.branch}. Give the next agent a hint and run \`relay --resume\`.`);
+      }
+    }
+    if (o.signal?.aborted) return finish("paused", "Relay paused. Run `relay --resume` to continue.");
     if (st.turns.length >= cfg.maxTurns) return finish("limit", `Stopped after ${st.turns.length} turns (--max-turns ${cfg.maxTurns}) without \`${st.verify}\` passing. Work so far is on ${st.branch}.`);
     if (now() >= deadline) return finish("limit", `Stopped after ${cfg.maxHours} h (--max-hours) without \`${st.verify}\` passing. Work so far is on ${st.branch}.`);
 
@@ -159,27 +259,31 @@ export async function relay(gw, o) {
       continue;
     }
 
+    try { await checkBranch(o.cwd, st.branch, o.signal); }
+    catch (e) { return finish("checkpoint_failed", e.message); }
     const prompt = turnPrompt(st, lastTests);
     let result = null, failure = null;
     for (const target of ordered) {
       info(`\n── turn ${st.turns.length + 1} on ${target}${last && target !== last ? ` (handoff from ${last})` : ""}`);
       try {
-        result = await streamAgentTurn(gw, `@${target}`, prompt, { sessionId: st.sessionId, mode: "agent", allowEdits: true, cwd: o.cwd, verify: st.verify, signal: o.signal }, out);
+        result = await streamAgentTurn(gw, `@${target}`, prompt, { sessionId: st.sessionId, mode: "agent", allowEdits: true, cwd: o.cwd, signal: o.signal }, out);
         break;
       } catch (e) {
         failure = e;
         // A turn cut off by a limit, a timeout or Ctrl-C may have left real edits: commit them before
         // anyone else works, so the next agent starts from a saved state, "work so far is on the
         // branch" is true, and a crash while waiting for a reset loses nothing.
-        const partial = await checkpoint(o.cwd, info, `relay: partial work from interrupted turn ${st.turns.length + 1} (${target})`); // even after Ctrl-C
-        if (partial.sha) { (st.partials ??= []).push({ at: now(), target, commit: partial.sha }); writeRelay(gw, st); info(`  partial work from ${target} saved · checkpoint ${partial.sha.slice(0, 8)}`); }
+        st.pendingSave = { message: `relay: partial work from interrupted turn ${st.turns.length + 1} (${target})`, target };
+        writeRelay(gw, st);
+        const stopped = await savePendingCheckpoint();
+        if (stopped) return stopped;
         if (o.signal?.aborted) break;
         const a = e.attempts?.find((x) => x.outcome === "error") ?? e.attempts?.[0];
         info(`  ${target} stopped: ${a?.code ?? e.code}${a?.reason ? `: ${a.reason}` : ""}`);
       }
     }
     if (!result) {
-      if (o.signal?.aborted) continue;
+      if (o.signal?.aborted) return finish("paused", "Relay paused. Run `relay --resume` to continue.");
       // Every candidate failed this round. Agents at a limit are waited out at the top of the loop.
       // Other failures (sign-in, bad output) don't fix themselves: retry a few rounds, then stop.
       const stillReady = ordered.filter((t) => gw.status().targets.some((s) => s.target === t && s.state === "ready"));
@@ -189,38 +293,34 @@ export async function relay(gw, o) {
     }
 
     failedRounds = 0;
-    const session = gw.sessionStore.load(st.sessionId);
-    const tests = session.workspace?.tests ?? null;
-    lastTests = tests ? { command: tests.command, exitCode: tests.exitCode, passed: tests.passed, failed: tests.failed, summary: tests.summary, failures: (tests.failures ?? []).slice(0, 20) } : null;
-    // The verify command's exit code decides; older records without one fall back to the counts.
-    const passed = tests ? (Number.isInteger(tests.exitCode) ? tests.exitCode === 0 : tests.failed === 0 && tests.passed > 0) : false;
-    const commit = await checkpoint(o.cwd, info, `relay turn ${st.turns.length + 1} (${result.target}): ${passed ? "tests pass" : tests ? tests.summary ?? `${tests.failed} failing` : "no test result"}`, o.signal);
-    st.turns.push({ n: st.turns.length + 1, target: result.target, handoffFrom: result.handoff?.from ?? null, at: now(), tests: lastTests, commit: commit.sha, diffHash: commit.treeHash });
-    writeRelay(gw, st);
-    info(`  ${passed ? "✓" : "✗"} ${st.verify}: ${lastTests?.summary ?? "no result"}${commit.sha ? ` · checkpoint ${commit.sha.slice(0, 8)}` : ""}`);
-
     delete st.pendingReview;
-    if (passed) {
-      const done = `Done in ${st.turns.length} turn(s) across ${new Set(st.turns.map((t) => t.target)).size} agent(s): \`${st.verify}\` passes.`;
-      if (!st.review) return finish("done", `${done} Review and merge branch ${st.branch}.`);
-      // Team mode: a different agent reviews the whole change before it counts as done.
-      const v = await review(gw, st, o, info, result.target);
-      if (!v) return finish("done", `${done} No other agent was ready to review it, so it is unreviewed. Review and merge branch ${st.branch}.`);
-      st.reviews.push({ by: v.by, approve: v.approve, issues: v.issues, at: now() });
-      writeRelay(gw, st);
-      if (v.approve) return finish("done", `${done} Reviewed and approved by ${v.by}${v.issues.length ? ` (notes: ${v.issues.join("; ")})` : ""}. Merge branch ${st.branch}.`);
-      if (st.reviews.length >= cfg.reviewRounds) return finish("done", `${done} After ${st.reviews.length} review round(s), ${v.by} still reports: ${v.issues.join("; ")}. Check these before merging ${st.branch}.`, { reviewOpen: v.issues });
-      st.pendingReview = { by: v.by, issues: v.issues };
-      writeRelay(gw, st);
-      continue;
-    }
-
-    // Stalled: the same failing count and the same tree for stallTurns turns in a row.
-    const recent = st.turns.slice(st.stallFrom ?? 0).slice(-cfg.stallTurns);
-    if (recent.length === cfg.stallTurns && recent.every((t) => t.diffHash === recent[0].diffHash && t.tests?.failed === recent[0].tests?.failed)) {
-      return finish("stuck", `No progress in ${cfg.stallTurns} turns (same code, same ${recent[0].tests?.failed ?? "?"} failing). Work so far is on ${st.branch}; give the next agent a hint with \`cli-baton run --session ${st.sessionId} --agent --allow-edits "<hint>"\`, then \`cli-baton relay --resume\`.`);
-    }
+    st.turns.push({ n: st.turns.length + 1, target: result.target, handoffFrom: result.handoff?.from ?? null, at: now(), tests: null });
+    st.pendingTurn = true;
+    writeRelay(gw, st);
   }
+}
+
+// Only the current subprocess can certify this turn. Session history contains older
+// verification summaries too, and is never consulted to decide completion.
+async function verifyTurn(gw, st, turn, o, remaining) {
+  let tests;
+  try {
+    await checkRevision(o.cwd, st.branch, turn.head, o.signal);
+    tests = await runVerify(st.verify, o.cwd, {
+      signal: o.signal, env: gw.env, timeoutMs: Math.min(remaining, gw.settings.timeouts.agent_ms)
+    });
+    if (!Number.isInteger(tests.exitCode)) throw new Error("Verification ended without an exit code.");
+    await checkRevision(o.cwd, st.branch, turn.head, o.signal);
+  } catch (e) {
+    tests = incompleteVerification(st.verify, gw.redact(e.message));
+  }
+  // Use the same bounded, redacted summary for the next handoff and the relay audit.
+  const record = workspaceRecord({ tests });
+  record.head = record.tests.head = turn.head;
+  if (tests.durationMs != null) record.tests.durationMs = tests.durationMs;
+  const [written] = gw.sessionStore.append(st.sessionId, record);
+  gw.emit("verify", { sessionId: st.sessionId, command: st.verify, passed: tests.passed, failed: tests.failed, exitCode: tests.exitCode });
+  return written.tests;
 }
 
 async function streamAgentTurn(gw, model, prompt, opts, out) {
@@ -245,9 +345,9 @@ const warned = new Set();
 
 /** Pathspecs that leave build output and huge new files out of `git add`. Cheap: git collapses untracked folders. */
 export async function untrackedExclusions(cwd, info = () => {}, signal) {
-  const r = await git(cwd, ["ls-files", "--others", "--exclude-standard", "--directory", "--no-empty-directory"], signal);
+  const files = await mustGit(cwd, ["ls-files", "--others", "--exclude-standard", "--directory", "--no-empty-directory", "-z"], signal);
   const out = [];
-  for (const entry of r.out.split(/\r?\n/).filter(Boolean)) {
+  for (const entry of files.split("\0").filter(Boolean)) {
     const path = entry.replace(/\/$/, "");
     const base = path.split("/").at(-1);
     let why = null;
@@ -260,23 +360,44 @@ export async function untrackedExclusions(cwd, info = () => {}, signal) {
   return out;
 }
 
-async function checkpoint(cwd, info, message, signal) {
-  await git(cwd, ["add", "-A", "--", ".", ":(exclude).clibaton", ...(await untrackedExclusions(cwd, info, signal))], signal);
-  const staged = await git(cwd, ["diff", "--cached", "--quiet"], signal);
-  if (!staged.ok) {
-    let c = await git(cwd, ["commit", "-q", "-m", message], signal);
-    if (!c.ok && /tell me who you are|user\.email|user\.name/i.test(c.err)) c = await git(cwd, ["-c", "user.name=cli-baton relay", "-c", "user.email=cli-baton-relay@users.noreply.github.com", "commit", "-q", "-m", message], signal);
-    if (!c.ok) {
-      info(`  (checkpoint commit failed, changes stay staged: ${c.err.split("\n")[0].slice(0, 200)})`);
-      return { sha: null, treeHash: hashOf((await git(cwd, ["diff", "--cached"], signal)).out) };
-    }
-  }
-  const sha = (await git(cwd, ["rev-parse", "HEAD"], signal)).out;
-  const tree = (await git(cwd, ["rev-parse", "HEAD^{tree}"], signal)).out;
-  return { sha: staged.ok ? null : sha, treeHash: tree };
+async function mustGit(cwd, args, signal) {
+  const r = await git(cwd, args, signal);
+  if (!r.ok) throw new Error(`git ${args[0]} failed (${r.code}): ${r.err.split("\n")[0].slice(0, 200)}`);
+  return r.out;
 }
 
-function hashOf(s) { return createHash("sha256").update(s).digest("hex").slice(0, 16); }
+async function dirtyFiles(cwd, info, signal) {
+  return mustGit(cwd, ["status", "--porcelain", "--untracked-files=normal", "--", ".", EXCLUDE_STATE, ...(await untrackedExclusions(cwd, info, signal))], signal);
+}
+
+async function checkBranch(cwd, branch, signal) {
+  if (await mustGit(cwd, ["branch", "--show-current"], signal) !== branch) throw new Error(`Expected branch ${branch}. Check the current branch before resuming.`);
+}
+
+// A successful command is evidence only for the revision it actually ran on. Re-check after
+// verification and review, which can both take long enough for the checkout to change.
+async function checkRevision(cwd, branch, head, signal) {
+  if (!head) throw new Error("No verified revision was recorded.");
+  await checkBranch(cwd, branch, signal);
+  if (await mustGit(cwd, ["rev-parse", "HEAD"], signal) !== head) throw new Error("HEAD changed since the checkpoint.");
+  if (await dirtyFiles(cwd, undefined, signal)) throw new Error("The working tree changed since the checkpoint.");
+}
+
+async function checkpoint(cwd, branch, info, message) {
+  // Even an interrupted turn must finish saving its edits. Never bypass a failing Git hook.
+  await checkBranch(cwd, branch);
+  // A literal exclusion for a gitignored .clibaton directory makes git add exit 1 on Windows.
+  await mustGit(cwd, ["add", "-A", "--", ".", EXCLUDE_STATE, ...(await untrackedExclusions(cwd, info))]);
+  const staged = await git(cwd, ["diff", "--cached", "--quiet"]);
+  if (staged.code === 1) {
+    let c = await git(cwd, ["commit", "-q", "-m", message]);
+    if (!c.ok && /tell me who you are|user\.email|user\.name/i.test(c.err)) c = await git(cwd, ["-c", "user.name=cli-baton relay", "-c", "user.email=cli-baton-relay@users.noreply.github.com", "commit", "-q", "-m", message]);
+    if (!c.ok) throw new Error(`git commit failed (${c.code}). Check staged changes and hooks. ${c.err.split("\n")[0].slice(0, 200)}`);
+  } else if (!staged.ok) throw new Error("git diff could not inspect the index.");
+  const head = await mustGit(cwd, ["rev-parse", "HEAD"]);
+  await checkRevision(cwd, branch, head);
+  return { head, sha: staged.ok ? null : head, treeHash: await mustGit(cwd, ["rev-parse", "HEAD^{tree}"]) };
+}
 
 /**
  * Asks a different ready agent, in a fresh session and read-only, whether the change does what the
@@ -285,14 +406,15 @@ function hashOf(s) { return createHash("sha256").update(s).digest("hex").slice(0
 async function review(gw, st, o, info, implementer) {
   const implAdapter = gw.config.targets[implementer]?.adapter;
   const ready = gw.status().targets.filter((t) => t.state === "ready");
-  let pool = st.review.by ? resolveOn(gw, st.review.by).filter((id) => ready.some((t) => t.target === id)) : ready.map((t) => t.target).filter((id) => gw.config.targets[id]?.adapter !== implAdapter);
+  let pool = st.review.by ? resolveOn(gw, st.review.by).filter((id) => ready.some((t) => t.target === id)) : ready.map((t) => t.target);
+  pool = pool.filter((id) => gw.config.targets[id]?.adapter !== implAdapter);
   // Prefer another vendor: a second opinion from the same model family adds less.
   const implProvider = gw.config.targets[implementer]?.provider;
   pool = [...pool.filter((id) => gw.config.targets[id]?.provider !== implProvider), ...pool.filter((id) => gw.config.targets[id]?.provider === implProvider)];
   if (!pool.length) return null;
   const range = st.base ? [`${st.base}..HEAD`] : ["HEAD~1..HEAD"];
-  const diff = (await git(o.cwd, ["diff", ...range, "--", ".", ":(exclude).clibaton"], o.signal)).out;
-  const stat = (await git(o.cwd, ["diff", "--stat", ...range, "--", ".", ":(exclude).clibaton"], o.signal)).out;
+  const diff = await mustGit(o.cwd, ["diff", ...range, "--", ".", EXCLUDE_STATE], o.signal);
+  const stat = await mustGit(o.cwd, ["diff", "--stat", ...range, "--", ".", EXCLUDE_STATE], o.signal);
   const goal = st.goal ?? (await gw.sessions.handoff(st.sessionId).then((h) => h.text.slice(0, 6000), () => "(see the diff)"));
   const shown = diff.length > REVIEW_DIFF_CHARS ? `${diff.slice(0, REVIEW_DIFF_CHARS)}\n… (diff cut at ${REVIEW_DIFF_CHARS} characters; the stat above lists every file)` : diff;
   // Files the task names (TASK.md, a spec) that the diff doesn't show: the reviewer has no repo access.

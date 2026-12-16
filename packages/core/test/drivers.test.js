@@ -9,7 +9,7 @@ import { fileURLToPath } from "node:url";
 import { createGateway } from "../src/index.js";
 import { createFakeCli } from "../src/testing/index.js";
 import { parseClaudeStream } from "../src/adapters/claude.js";
-import { parseCodexEvents } from "../src/adapters/codex.js";
+import { parseCodexEvents, codexChildEnv } from "../src/adapters/codex.js";
 import { parseAgyJson } from "../src/adapters/agy.js";
 import { readCodexQuota, runAppServerTurn, declineRequest, openAppServer, listCodexModels } from "../src/adapters/codex-app-server.js";
 import { fromClaudeRateLimit, fromCodexRateLimits, blockingWindow, quotaLevel, predictWall } from "../src/quota.js";
@@ -48,6 +48,12 @@ test("claude stream-json: todos from TodoWrite, errors, missing result", () => {
   assert.equal(p.isError, true);
   assert.match(p.error, /429 Claude AI usage limit/);
   assert.equal(parseClaudeStream('{"type":"system","subtype":"init"}\n').sawResult, false);
+});
+
+test("a nested Codex CLI gets its own Windows sandbox registration", () => {
+  const parent = { CODEX_WINDOWS_REGISTERED_CORE: "host", CODEX_HOME: "workspace", CODEX_PERMISSION_PROFILE: "read-only" };
+  assert.deepEqual(codexChildEnv(parent), { CODEX_HOME: "workspace", CODEX_PERMISSION_PROFILE: "read-only" });
+  assert.equal(parent.CODEX_WINDOWS_REGISTERED_CORE, "host");
 });
 
 test("codex exec --json: todos, commands and file changes", () => {

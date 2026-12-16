@@ -6,6 +6,13 @@ before 1.0, minor versions may change the API.
 ## 0.2.0 (not yet published)
 
 ### cli-baton
+- Relay checkpoints changes before running `--verify`. Failed Git commands, incomplete checks,
+  stale results and missing review approval now stop with a nonzero exit. Resume retries unfinished
+  checkpoints and checks without spending another agent turn. Each result records its Git revision.
+- Pickup refreshes previewed Claude, Codex and Antigravity sessions. Watch passes the exact log
+  that reported a limit, even when other sessions in the same folder are newer.
+- Fixed Windows startup of a nested Codex CLI and Git staging in repos that ignore `.clibaton/`.
+  Node TAP and spec reporter counts now include every workspace.
 - Fixes from continuing a **real** walled Claude Code session (a 170-turn Rust rewrite) with `relay --pickup`:
   - **A pickup never resumes your own tool session.** Ids imported from a tool's log are now provenance only. Before, when a target was named after its tool (`claude`), the imported id was taken as cli-baton's own: Claude resumed the user's real session, old `/goal` loop included, and "send the first turn to a different agent" was switched off.
   - **Finish what was in progress first.** The handoff puts "In progress when the session stopped (finish this first)" and the usage-limit note right after the latest request, and a pickup's first prompt says to finish that before the latest request. With it at the bottom, the next agent took up the latest request and left a half-done fix unfinished.

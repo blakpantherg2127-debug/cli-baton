@@ -4,12 +4,12 @@
 //   Codex        token_count event { rate_limits: { primary|secondary: { used_percent, resets_at } } }
 // On a wall it records the cooldown (so relay, continue and the gateway route around that agent
 // until the reset), sends a desktop notification, and with `relay` set starts
-// `cli-baton relay --pickup` in that folder.
+// `cli-baton relay --pickup` in that folder with the exact log that hit the wall.
 //
 // Cost: native file events (no polling); per file only the bytes appended since the last read;
 // a substring test before any JSON.parse; per-file state is a few numbers, evicted when idle.
-import { watch as fsWatch, openSync, readSync, closeSync, fstatSync, existsSync } from "node:fs";
-import { join } from "node:path";
+import { watch as fsWatch, openSync, readSync, closeSync, fstatSync, statSync, lstatSync, existsSync } from "node:fs";
+import { isAbsolute, join, resolve } from "node:path";
 import { claudeProjectsDir, codexSessionsDir } from "./locate.js";
 import { readRelay, relayActive } from "./relay.js";
 
@@ -63,13 +63,14 @@ export function watchWalls(o) {
   const seen = new Set();    // tool|until|cwd: one notification per wall
   const watchers = [];
 
-  const emit = (w, st) => {
+  const emit = (w, st, file) => {
     if (w.ts && w.ts < startedAt - SKEW_MS) return;     // history, not news
     const cwd = w.cwd ?? st.cwd ?? null;
     const key = `${w.tool}|${w.until ?? ""}|${cwd ?? ""}`;
     if (seen.has(key)) return;
     seen.add(key);
-    o.onWall({ ...w, cwd, sessionId: w.sessionId ?? st.sessionId ?? null });
+    o.onWall({ ...w, cwd, file: resolve(file), sessionId: w.sessionId ?? st.sessionId ?? null,
+      fileIdentity: { dev: st.dev, ino: st.ino, size: st.offset } });
   };
 
   function scan(file, tool) {
@@ -77,11 +78,12 @@ export function watchWalls(o) {
     let fd;
     try { fd = openSync(file, "r"); } catch { files.delete(file); return; }
     try {
-      const size = fstatSync(fd).size;
-      if (!st) {
+      const { size, dev, ino } = fstatSync(fd);
+      // A new rollout at an old path must never inherit a previous session's working directory.
+      if (!st || size < st.offset || st.dev !== dev || st.ino !== ino) {
         // First sight: read at most its last 64 KB (older lines are dropped by timestamp anyway).
         // A Codex rollout's first line names its folder, so that one line is read too.
-        st = { offset: 0, carry: "", cwd: null, sessionId: null, seen: now() };
+        st = { dev, ino, offset: 0, carry: "", cwd: null, sessionId: null, seen: now() };
         if (tool === "codex") {
           const head = readChunk(fd, 0, Math.min(size, 64 * 1024));
           const first = head.split("\n", 1)[0];
@@ -92,7 +94,6 @@ export function watchWalls(o) {
         if (st.offset > 0) st.carry = null;           // mid-line: drop the first partial line
         files.set(file, st);
       }
-      if (size < st.offset) { st.offset = 0; st.carry = ""; } // truncated or replaced
       if (size === st.offset) return;
       let start = st.offset;
       if (size - start > MAX_READ) { start = size - MAX_READ; st.carry = null; }
@@ -104,10 +105,10 @@ export function watchWalls(o) {
       st.carry = lines.pop() ?? "";
       if (st.carry.length > 1024 * 1024) st.carry = null; // a runaway line: resync at the next newline
       for (const line of lines) {
-        if (tool === "claude") { const w = claudeWall(line); if (w) emit(w, st); }
+        if (tool === "claude") { const w = claudeWall(line); if (w) emit(w, st, file); }
         else {
           const r = codexLine(line);
-          if (r?.meta) { st.cwd = r.meta.cwd; st.sessionId = r.meta.sessionId; } else if (r) emit(r, st);
+          if (r?.meta) { st.cwd = r.meta.cwd; st.sessionId = r.meta.sessionId; } else if (r) emit(r, st, file);
         }
       }
     } catch (e) { o.onError?.(e); } finally { closeSync(fd); }
@@ -143,6 +144,20 @@ function readChunk(fd, position, length) {
 
 const TOOL_NAMES = { claude: "Claude Code", codex: "Codex" };
 
+// The most recently modified log for the folder may belong to another task. Never fall
+// back to discovery when a watched source disappears or its folder can't be established.
+function pickupArgs({ tool, cwd, file, fileIdentity }) {
+  if (!Object.hasOwn(TOOL_NAMES, tool) || typeof cwd !== "string" || !isAbsolute(cwd) ||
+      typeof file !== "string" || !isAbsolute(file) || !file.endsWith(".jsonl")) return null;
+  try {
+    const log = lstatSync(file);
+    if (!log.isFile() || !log.size || !statSync(cwd).isDirectory()) return null;
+    // Appends are expected. A replaced or truncated log no longer identifies this wall.
+    if (fileIdentity && (fileIdentity.dev !== log.dev || fileIdentity.ino !== log.ino || log.size < fileIdentity.size)) return null;
+  } catch { return null; }
+  return ["relay", "--pickup", "--from", tool, "--file", file];
+}
+
 /**
  * What `cli-baton watch` does with a wall: cool that agent's targets until the reset (so every
  * cli-baton command routes around it), notify, and optionally start a relay in that folder.
@@ -155,14 +170,17 @@ export function actOnWall(gw, wall, { notify = () => {}, startRelay = null, now 
   const name = TOOL_NAMES[wall.tool] ?? wall.tool;
   const when = new Date(until).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
   let relay = null;
-  if (startRelay && wall.cwd) {
-    if (relayActive(readRelay({ stateDir: join(wall.cwd, ".clibaton") }))) relay = "running";
-    else relay = startRelay(wall) ? "started" : "skipped";
+  if (startRelay) {
+    const args = pickupArgs(wall);
+    if (!args) relay = "skipped";
+    else if (relayActive(readRelay({ stateDir: join(wall.cwd, ".clibaton") }))) relay = "running";
+    else relay = startRelay(wall, args) ? "started" : "skipped";
   }
   const where = wall.cwd ? ` in ${wall.cwd}` : "";
   const message = relay === "started"
     ? `${name} hit its limit (resets ${when}). A relay is finishing the task on your other agents${where}.`
     : relay === "running" ? `${name} hit its limit (resets ${when}). The relay${where} carries on with your other agents.`
+    : relay === "skipped" ? `${name} hit its limit (resets ${when}). Auto-relay skipped. Check the session log and working folder before continuing.`
     : `${name} hit its limit (resets ${when}). Continue elsewhere: cli-baton continue, or cli-baton relay --pickup --verify "<tests>"${where}.`;
   notify({ title: `cli-baton: ${name} hit its limit`, message });
   return { cooled: ids, relay, until, message };

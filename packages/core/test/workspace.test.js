@@ -38,6 +38,41 @@ test("test output parsers: node:test, jest/vitest, pytest, cargo, go", () => {
   assert.deepEqual(parsePorcelain(" M src/a.js\n?? src/new.js\nR  old.js -> new2.js\n"), [{ path: "src/a.js", status: "M" }, { path: "src/new.js", status: "??" }, { path: "new2.js", status: "R" }]);
 });
 
+test("node:test sums TAP summaries across workspace runs and retains failures", () => {
+  const output = [
+    "TAP version 13\nnot ok 1 - first failure\n  error: 'expected first'\n# tests 3\n# pass 2\n# fail 1",
+    "TAP version 13\n# tests 4\n# pass 4\n# fail 0",
+    "TAP version 13\nnot ok 2 - last failure\n  error: 'expected last'\n# tests 3\n# pass 2\n# fail 1"
+  ].join("\n");
+  const result = parseTestOutput(output);
+  assert.deepEqual([result.passed, result.failed, result.summary], [8, 2, "2 failed, 8 passed"]);
+  assert.deepEqual(result.failures, [
+    { name: "first failure", message: "expected first" },
+    { name: "last failure", message: "expected last" }
+  ]);
+});
+
+test("node:test sums spec reporter summaries across runs", () => {
+  const output = "✖ first spec (1.25ms)\nℹ tests 2\nℹ pass 1\nℹ fail 1\n" +
+    "✖ second spec (2ms)\nℹ tests 4\nℹ pass 3\nℹ fail 1\n";
+  const result = parseTestOutput(output);
+  assert.deepEqual([result.passed, result.failed, result.summary], [4, 2, "2 failed, 4 passed"]);
+  assert.deepEqual(result.failures.map((failure) => failure.name), ["first spec", "second spec"]);
+});
+
+test("node:test sums mixed reporters with CRLF and zero counts", () => {
+  const output = [
+    "not ok 1 - TAP failure", "# tests 1", "# pass 0", "# fail 1",
+    "✖ spec failure (1ms)", "ℹ tests 3", "ℹ pass 2", "ℹ fail 1",
+    "# tests 0", "# pass 0", "# fail 0", ""
+  ].join("\r\n");
+  const result = parseTestOutput(output);
+  assert.deepEqual([result.passed, result.failed, result.summary], [2, 2, "2 failed, 2 passed"]);
+  assert.deepEqual(result.failures.map((failure) => failure.name), ["TAP failure", "spec failure"]);
+  assert.deepEqual(parseTestOutput("ℹ tests 0\r\nℹ pass 0\r\nℹ fail 0\r\n"),
+    { passed: 0, failed: 0, summary: "0 failed, 0 passed", failures: [] });
+});
+
 test("captureGit: branch, head, changed files, bounded diff incl. new files; root is a hash, not a path", async () => {
   const dir = repo();
   writeFileSync(join(dir, "src", "a.js"), "export const add = (a, b) => a + b + 0;\n");

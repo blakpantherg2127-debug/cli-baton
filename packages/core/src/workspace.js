@@ -69,11 +69,13 @@ export function parseTestOutput(text) {
   const s = String(text ?? "");
   let passed = null, failed = null;
   const failures = [];
-  const num = (re) => { const m = s.match(re); return m ? Number(m[1]) : null; };
   // node:test (TAP / spec reporter)
   if (/^# (pass|tests) \d+/m.test(s) || /ℹ (pass|tests) \d+/.test(s)) {
-    passed = num(/^# pass (\d+)/m) ?? num(/ℹ pass (\d+)/);
-    failed = num(/^# fail (\d+)/m) ?? num(/ℹ fail (\d+)/) ?? 0;
+    passed = 0; failed = 0;
+    for (const m of s.matchAll(/^(?:#|ℹ) (pass|fail) (\d+)[ \t]*\r?$/gm)) {
+      if (m[1] === "pass") passed += Number(m[2]);
+      else failed += Number(m[2]);
+    }
     for (const m of s.matchAll(/^not ok \d+ - (.+)$/gm)) failures.push({ name: m[1].trim(), message: "" });
     for (const m of s.matchAll(/^✖ (.+?)(?: \([\d.]+ms\))?$/gm)) if (!failures.some((f) => f.name === m[1].trim())) failures.push({ name: m[1].trim(), message: "" });
   }
@@ -152,6 +154,12 @@ export async function runVerify(command, cwd, { signal, timeoutMs = 300000, env 
     failures: parsed?.failures ?? [],
     output: out.trim().split(/\r?\n/).slice(-30).join("\n").slice(-4000)
   };
+}
+
+// An incomplete check has no exit code. Persist it explicitly so the next handoff
+// cannot inherit the previous turn's success when capture fails.
+export function incompleteVerification(command, reason) {
+  return { command, summary: `Verification incomplete: ${reason.slice(0, 250)}`, passed: 0, failed: 1, failures: [] };
 }
 
 /** Builds the `workspace` record for a turn from git state, agent activity and an optional verify run. */

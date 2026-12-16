@@ -3,10 +3,12 @@
 // loaded; with --print it runs one headless agent turn and streams it. `cli-baton run`: one prompt
 // with failover.
 import { join } from "node:path";
+import { randomUUID } from "node:crypto";
 import { readFileSync, statSync } from "node:fs";
 import { latestSession, claudeProjectsDir, codexSessionsDir, claudeSlug } from "./locate.js";
 import { GatewayError } from "./errors.js";
-import { fromClaudeCode, fromCodexRollout } from "./spec.js";
+import { fromClaudeCode, fromCodexRollout, validateSession } from "./spec.js";
+import { redactDeep } from "./redact.js";
 import { agyActivityMs, pickAgySession } from "./acp-sessions.js";
 import { agyBin } from "./adapters/agy.js";
 import { readLineage, writeLineage, writeHandoffFiles, firstMessage, interactiveCommand, runInteractive, INTERACTIVE } from "./interactive.js";
@@ -58,6 +60,33 @@ export function sessionIdOfFile(file) {
 
 function convert(tool, text) { return tool === "claude" ? fromClaudeCode(text) : fromCodexRollout(text); }
 
+// A preview imports a snapshot. The original tool may keep writing it, even in the same clock
+// tick. Compare the *redacted* records by occurrence, not by timestamp or transcript length:
+// repeated messages are legitimate and cli-baton's own turns may now be interleaved. ACP
+// synthesizes new timestamps for the entire transcript every time the conversation grows.
+function mergeSource(gw, id, source, records) {
+  const stored = gw.sessions.records(id);
+  const marker = stored.findIndex((r) => r.type === "native" && !r.actor?.target && r.actor.tool === source.tool && r.id === source.id);
+  const seen = new Map();
+  const key = (r) => JSON.stringify([r.type, source.tool === "agy" ? null : r.ts, r.role, r.text, r.command, r.todos, r.windows]);
+  // Older imports have no sourceId on the individual records. Their native record ends the import.
+  stored.forEach((r, i) => {
+    if (r.sourceId !== source.id && !(i < marker && !r.sourceId && !r.actor?.target)) return;
+    const k = key(r);
+    seen.set(k, (seen.get(k) ?? 0) + 1);
+  });
+  const added = [];
+  for (const r of records) {
+    if (!["turn", "command", "quota"].includes(r.type) && !(r.type === "workspace" && r.todos)) continue;
+    const k = key(redactDeep(r, gw.redact));
+    if (seen.get(k)) seen.set(k, seen.get(k) - 1);
+    else added.push({ ...r, sourceId: source.id });
+  }
+  if (marker === -1) added.push(records.find((r) => r.type === "native"));
+  if (added.length) gw.sessionStore.appendWith(id, {}, added);
+  return added.filter((r) => r.type === "turn").length;
+}
+
 /**
  * Imports the latest Claude Code / Codex session for a folder, or finds the cli-baton session it
  * belongs to. Returns { id, source, owner, session, message, switchFrom }.
@@ -76,9 +105,8 @@ export async function pickUp(gw, o) {
     // Antigravity: asked over ACP only when it may hold the newest session (one stat call decides).
     const agy = (o.from === "agy" || !o.from) ? agyBin(env) : null;
     if (agy && (o.from === "agy" || agyActivityMs(env) > (source?.mtime ?? 0))) {
-      // One agy process lists and, only if this session isn't imported yet, replays it.
-      const known = (s) => !o.fresh && (ownerSession(gw, s.id) || gw.sessionStore.exists(`agy-${String(s.id).replace(/[^A-Za-z0-9_-]/g, "").slice(0, 8)}`));
-      const a = await pickAgySession({ bin: agy, env, cwd: o.cwd, since: source?.mtime ?? 0, wantRecords: (s) => !known(s) }).catch(() => null);
+      // An imported agy session may have grown since the preview. Only our own runs are complete locally.
+      const a = await pickAgySession({ bin: agy, env, cwd: o.cwd, since: source?.mtime ?? 0, wantRecords: (s) => o.fresh || !ownerSession(gw, s.id) }).catch(() => null);
       if (a) source = { ...a.source, records: a.records };
     }
     if (!source) {
@@ -88,42 +116,41 @@ export async function pickUp(gw, o) {
       });
     }
   }
-  // File times can trail the clock by a few ms (coarse filesystem timestamps on Linux), so allow
-  // the same 5 s of slack the turn filter uses.
-  const lin = o.fresh || source.tool === "agy" ? null : readLineage(gw);
-  if (lin && lin.tool === source.tool && source.mtime >= lin.launchedAt - 5000 && gw.sessionStore.exists(lin.sessionId)) {
-    const since = Math.max(lin.launchedAt - 5000, lin.mergedUpTo?.[source.id] ?? 0);
-    const turns = convert(source.tool, readFileSync(source.file, "utf8"))
-      .filter((r) => r.type === "turn" && r.ts && Date.parse(r.ts) > since)
-      // Our launch message is boilerplate; the user's own "next step" inside it is history.
-      .map((r) => (r.role === "user" && HANDOFF_MESSAGE.test(r.text ?? "") ? { ...r, text: (/Next step from me: ([\s\S]*)$/.exec(r.text)?.[1] ?? "").trim() } : r))
-      .filter((r) => r.text);
-    if (turns.length) {
-      gw.sessionStore.append(lin.sessionId, ...turns, { type: "native", actor: { tool: source.tool }, id: String(source.id) });
-      lin.mergedUpTo = { ...lin.mergedUpTo, [source.id]: Math.max(...turns.map((t) => Date.parse(t.ts))) };
-      writeLineage(gw, lin);
-    }
-    return { id: lin.sessionId, source, owner: lin.sessionId, session: gw.sessionStore.load(lin.sessionId), switchFrom: source.tool, merged: turns.length,
-      message: `Merged ${turns.length} new turn(s) from your ${TOOL_NAMES[source.tool]} session into cli-baton session ${lin.sessionId}.` };
-  }
+  // Prefer the tool's own id even for --file (e.g. a copied/renamed log).
+  const records = source.file ? convert(source.tool, readFileSync(source.file, "utf8")) : source.records;
+  const native = records?.find((r) => r.type === "native");
+  if (native) source.id = native.id;
   const owner = o.fresh ? null : ownerSession(gw, source.id);
-  // A session imported earlier is continued under its id, but it is still the tool's session: the
-  // next turn moves to another agent (switchFrom below), it doesn't "stay" as with our own runs.
-  const prior = owner || o.fresh ? null : importedSession(gw, source.id);
-  const id = owner ?? prior ?? `${source.tool}-${String(source.id).replace(/[^A-Za-z0-9_-]/g, "").slice(0, 8)}`;
-  if (o.fresh && gw.sessionStore.exists(id)) gw.sessions.delete(id);
-  let message;
-  if (owner) message = `Continuing cli-baton session ${id} (the latest ${TOOL_NAMES[source.tool]} log came from cli-baton's last run).`;
-  else if (gw.sessionStore.exists(id)) message = `Continuing cli-baton session ${id} (already imported; add --fresh to re-read the ${TOOL_NAMES[source.tool]} log).`;
-  else {
-    const r = source.tool === "agy"
-      ? gw.sessions.import(source.records.map((x, i) => JSON.stringify(i === 0 ? { ...x, id } : x)).join("\n"), { id })
-      : gw.sessions.import(readFileSync(source.file, "utf8"), { from: source.tool, id });
-    message = `Imported your ${TOOL_NAMES[source.tool]} session from ${new Date(source.mtime).toLocaleString()} (${r.records} records) as ${id}.`;
+  if (owner) return { id: owner, source, owner, session: gw.sessionStore.load(owner), switchFrom: null,
+    message: `Continuing cli-baton session ${owner} (the latest ${TOOL_NAMES[source.tool]} log came from cli-baton's last run).` };
+
+  // A concurrent session for the same tool and folder is not necessarily the UI we opened.
+  const prior = o.fresh ? null : importedSession(gw, source.id, source.tool);
+  const lin = o.fresh ? null : readLineage(gw);
+  const launch = records.find((r) => r.role === "user" && HANDOFF_MESSAGE.test(r.text));
+  const linked = lin?.tool === source.tool && launch && Date.parse(launch.ts) >= lin.launchedAt - 5000 && gw.sessionStore.exists(lin.sessionId);
+  // A short display id is not identity. Nearby Codex sessions can share the first 8 UUID digits.
+  const short = `${source.tool}-${String(source.id).replace(/[^A-Za-z0-9_-]/g, "").slice(0, 8)}`;
+  const id = prior ?? (linked ? lin.sessionId : gw.sessionStore.exists(short) ? `${short}-${randomUUID()}` : short);
+  records[0] = { ...records[0], id };
+  if (!native) records.push({ type: "native", ts: records[0].created, actor: { tool: source.tool }, id: source.id, kind: "session" });
+  if (launch) {
+    // Keep the user's next step, not the launch boilerplate.
+    launch.text = (/Next step from me: ([\s\S]*)$/.exec(launch.text)?.[1] ?? "").trim();
+    if (!launch.text) records.splice(records.indexOf(launch), 1);
   }
-  // Imported from a tool: continue on a different agent. Our own headless session: stay with the
-  // agent that was doing the work while it is ready.
-  return { id, source, owner, session: gw.sessionStore.load(id), message, switchFrom: owner ? null : source.tool };
+  const v = validateSession(records);
+  if (!v.ok) throw new GatewayError(`not a valid imported session: ${v.errors[0].message}`, { code: "INVALID_REQUEST", details: v.errors });
+  let message, merged;
+  if (prior || linked) {
+    merged = mergeSource(gw, id, source, records);
+    message = merged ? `Merged ${merged} new turn(s) from your ${TOOL_NAMES[source.tool]} session into cli-baton session ${id}.`
+      : `Continuing cli-baton session ${id} (already imported, no new turns).`;
+  } else {
+    const count = gw.sessionStore.importRecords(id, records);
+    message = `Imported your ${TOOL_NAMES[source.tool]} session from ${new Date(source.mtime).toLocaleString()} (${count} records) as ${id}.`;
+  }
+  return { id, source, owner: linked ? id : null, session: gw.sessionStore.load(id), message, switchFrom: source.tool, merged };
 }
 
 const NONE_READY = (from) => new GatewayError(`no other agent is ready to continue a ${TOOL_NAMES[from] ?? from} session`, {
@@ -199,10 +226,10 @@ export async function runPrompt(gw, { prompt, model = "best", sessionId, agent =
 }
 
 /** The cli-baton session that imported this tool session id earlier, if any. */
-export function importedSession(gw, sourceId) {
+export function importedSession(gw, sourceId, tool) {
   if (!sourceId) return null;
   for (const { id } of gw.sessionStore.list()) {
-    try { if (Object.values(gw.sessionStore.load(id).sources ?? {}).includes(String(sourceId))) return id; } catch { /* unreadable session: skip */ }
+    try { if (gw.sessions.records(id).some((r) => r.type === "native" && !r.actor?.target && (!tool || r.actor?.tool === tool) && r.id === String(sourceId))) return id; } catch { /* unreadable session: skip */ }
   }
   return null;
 }

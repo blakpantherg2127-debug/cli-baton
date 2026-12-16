@@ -1,7 +1,7 @@
 # cli-baton
 
-**When your coding agent hits its usage limit, the task keeps going on your other agents, and it
-finishes even if you've walked away.**
+**When your coding agent hits its usage limit, another agent can pick up the task and
+work until your checks pass, even while you're away.**
 
 Works with Claude Code, Codex and Antigravity (and Gemini CLI with an API key), on your own
 subscriptions and logins. It runs on your machine; nothing is hosted.
@@ -23,12 +23,11 @@ cli-baton relay --pickup --verify "npm test"    # or let it finish unattended; r
 - **`continue`** finds your latest Claude Code, Codex or Antigravity session for this folder,
   writes a handoff (what you asked for, decisions and corrections, files changed, test state) and
   opens the next ready agent in your terminal, already reading it. `--show` previews the handoff
-  for free.
+  for free. If you keep working in the source session, the next pickup merges your new turns.
 - **`relay`** works on a branch of its own. Each turn goes to the best ready agent, with your
   tests and a checkpoint commit after every turn. When an agent hits its limit, the next one
   continues. When every agent is at its limit, it waits for the earliest official reset. It stops
-  when your tests pass. Add `--review` and a *different* agent reviews the whole diff before it
-  counts as done.
+  when verification passes on the saved commit. Add `--review` to require approval from a different agent.
 
 ## What `relay` can and can't do
 
@@ -38,17 +37,36 @@ It edits code without you watching, so here is exactly what it does:
   never touches your other branches, and it never pushes or merges.
 - **Your changes stay yours.** It refuses to start on uncommitted changes. The exception is
   `--pickup`, where they are the walled agent's work and become the first checkpoint.
-- **Every turn is a commit**, including a turn cut off by a limit or Ctrl-C. Review it with
+- **Checkpoints save edits**, including changes left by an interrupted turn. A turn with no edits
+  can reuse the current commit. Inspect the result with
   `git log` and `git diff main...baton/relay-…`, and keep it or delete the branch.
 - **Official edit modes, no bypass flags.** Edits go through each vendor's own edit mode (Claude
   `acceptEdits`, Codex `workspace-write`, Antigravity `accept-edits`). Whether an agent may run
   shell commands is up to that agent's own settings, not cli-baton.
-- **Your tests decide "done".** It runs your `--verify` command after every turn, on your machine.
+- **Verification runs after the checkpoint.** Use a command that fails when the requested behavior
+  is missing. Relay checks the branch, commit and working tree before and after the command.
+  Only a verified result with any required approval exits 0.
 - **It stops on its own** when the tests pass; when nothing changes for 3 turns; when agents keep
   failing for reasons other than a limit; or at `--max-turns` (30) / `--max-hours` (24).
   `relay --resume` carries on.
 - **Limits are waited out, never evaded.** No account rotation, and nothing runs on an agent
   that is at its limit.
+
+### If a relay stops
+
+Check `.clibaton/relay.json` for the status, branch and per-turn results. Each check names the
+commit it ran against. Use `cli-baton relay --resume` from the same repo with the same config.
+
+| Status | What to do |
+| --- | --- |
+| `checkpoint_failed` | Inspect `git status` and resolve the Git error. Resume retries the pending checkpoint before another agent edits. |
+| `verification_failed` | Check the saved summary for a timeout, excessive output or a changed checkout. Restore the checkpoint if needed and resume to recheck it. |
+| `needs_review` | Resume when another reviewer is ready or let the next turn address the requested changes. |
+| `stale` | The old completion no longer matches this checkout or lacks commit evidence. Inspect your changes. Resuming leaves them alone. |
+
+A successful command can only prove what it checks. Keep acceptance checks outside the agent's
+editable files when possible, and inspect the branch before merging.
+[See the live run and recovery tests](docs/bench/RELAY-INTEGRITY.md).
 
 > **Your accounts, your terms.** cli-baton runs on your machine with your own CLI logins and API
 > keys. It is not a hosted service, it does not rotate accounts, it adds no permission flags, and it
@@ -92,7 +110,7 @@ npx cli-baton quota                        # usage, next reset and predicted wal
 limit, even when you use them directly. It reads their own structured log records (Claude's
 `quotaLimits`, Codex's rate-limit windows), so it gets the exact reset time. cli-baton then routes
 around that agent until the reset and notifies you. With `watch --relay "npm test"`, a wall also
-starts `relay --pickup` in that folder, and the task carries on without you. `watch --install`
+starts `relay --pickup` with the exact log that reported the limit. `watch --install`
 starts it at every login (per user, no admin rights: your Startup folder on Windows, a LaunchAgent on
 macOS, a systemd user service on Linux), and `watch --uninstall` removes it. Only one watcher runs at
 a time. It uses native file

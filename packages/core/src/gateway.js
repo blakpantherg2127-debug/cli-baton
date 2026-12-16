@@ -19,7 +19,7 @@ import { SPEC_ID, exportSession, validateSession, parseSessionText, upgradeRecor
 import { buildSkeleton, renderHandoff, renderEarlier, handoffVariants, mergeHandoff, HANDOFF_SCHEMA, enrichmentPrompt, splitSentences } from "./handoff.js";
 import { validateSchema, applyRules, ruleHints, parseJsonPayload, compileSchema } from "./schema.js";
 import { toPrompt, contentText } from "./prompt.js";
-import { captureGit, runVerify, workspaceRecord, renderWorkspace } from "./workspace.js";
+import { captureGit, runVerify, workspaceRecord, renderWorkspace, incompleteVerification } from "./workspace.js";
 import { builtinAdapters } from "./adapters/index.js";
 import { MemoryStore } from "./memory.js";
 
@@ -520,7 +520,8 @@ export class Gateway {
   nativePlan(session, id, caps) {
     if (!session || !caps.nativeResume) return {};
     const nativeId = session.natives[id];
-    if (nativeId && session.lastTarget === id) return { resumeId: nativeId };
+    // A newer turn from an imported log is missing from the agent's own native thread.
+    if (nativeId && session.lastTarget === id && !session.turns.at(-1)?.sourceId) return { resumeId: nativeId };
     return { newId: randomUUID() };
   }
 
@@ -539,7 +540,7 @@ export class Gateway {
       if (memory) sources.push({ id: "memory", kind: "memory", text: memory, pinned: opts.pinMemory ?? false });
       if (session?.turns.length) {
         const sk = buildSkeleton(session, { recentTurns: this.settings.session.recent_turns });
-        const cp = session.latestCheckpoint;
+        const cp = currentCheckpoint(session);
         const merged = cp?.sections ? mergeHandoff(sk, cp.sections) : sk;
         // The structured handoff is the densest source: it outranks raw history. The condensed
         // digest of older turns is separate and goes first when the budget is tight.
@@ -566,7 +567,7 @@ export class Gateway {
       sources.push({ id: "user", kind: "user", text: req.user });
     }
     const compiled = await compileContext({ sources, budget, family: caps.tokenFamily });
-    if (session?.latestCheckpoint && !native.resumeId) compiled.handoffSource = "checkpoint";
+    if (currentCheckpoint(session) && !native.resumeId) compiled.handoffSource = "checkpoint";
     return compiled;
   }
 
@@ -574,7 +575,13 @@ export class Gateway {
   async recordWorkspace(session, cwd, result, opts, signal) {
     try {
       const gitState = await captureGit(cwd, { signal });
-      const tests = opts.verify ? await runVerify(opts.verify, cwd, { signal, env: this.env }) : null;
+      let tests;
+      if (opts.verify) {
+        try {
+          tests = await runVerify(opts.verify, cwd, { signal, env: this.env });
+          if (!Number.isInteger(tests.exitCode)) throw new Error("Verification ended without an exit code.");
+        } catch (e) { tests = incompleteVerification(opts.verify, this.redact(e.message)); }
+      }
       const prev = session.workspace ?? {};
       const rec = workspaceRecord({ git: gitState, todos: result.todos ?? prev.todos, commands: result.commands, fileChanges: result.fileChanges, tests });
       if (Object.keys(rec).length <= 1) return;
@@ -657,7 +664,8 @@ export class Gateway {
       handoff: async (id, { enrich = false, model, signal } = {}) => {
         const s = store.load(id);
         let sections = buildSkeleton(s, { recentTurns: this.settings.session.recent_turns });
-        if (s.latestCheckpoint?.sections) sections = mergeHandoff(sections, s.latestCheckpoint.sections);
+        const cp = currentCheckpoint(s);
+        if (cp?.sections) sections = mergeHandoff(sections, cp.sections);
         if (enrich) sections = mergeHandoff(sections, await this.enrich(s, model ?? this.settings.session.summarizer ?? (this.config.aliases.cheap ? "cheap" : Object.keys(this.config.aliases)[0]), signal));
         return { sections, text: renderHandoff(sections, { from: s.lastTarget, turns: s.turns.length }) };
       },
@@ -684,6 +692,13 @@ export class Gateway {
       }
     };
   }
+}
+
+// An external correction may supersede the old checkpoint's facts and recommended next step.
+// Preserve it in history, but rebuild the handoff from the updated conversation.
+function currentCheckpoint(session) {
+  const cp = session?.latestCheckpoint;
+  return cp && session.turns.slice(cp.turns ?? 0).some((t) => t.sourceId) ? null : cp;
 }
 
 function normalizeInput(input) {

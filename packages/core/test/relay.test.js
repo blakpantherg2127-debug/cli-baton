@@ -177,7 +177,7 @@ test("relay --review: review rounds are capped, and with no other agent the resu
     config: { targets: { aa: { adapter: "aa", provider: "a" }, rev: { adapter: "rev", provider: "r" } } } });
   try {
     const r = await relay(gw, { ...quiet, cwd: dir, goal: "Write three steps.", verify: "node check.js", on: ["aa"], review: true, reviewRounds: 2, now: () => clock.t });
-    assert.equal(r.status, "done");
+    assert.equal(r.status, "needs_review");
     assert.deepEqual(r.reviewOpen, ["never happy"]);
     assert.equal(readRelay(gw).reviews.length, 2);
   } finally { await gw.close(); }
@@ -185,7 +185,7 @@ test("relay --review: review rounds are capped, and with no other agent the resu
   const gw2 = await createGateway({ adapters: [agent("aa", { clock, log })], detect: false, now: () => clock.t, stateDir: join(dir2, ".clibaton"), sharedStateDir: false, config: { targets: { aa: { adapter: "aa", provider: "a" } } } });
   try {
     const r = await relay(gw2, { ...quiet, cwd: dir2, goal: "Write three steps.", verify: "node check.js", review: true, now: () => clock.t });
-    assert.equal(r.status, "done");
+    assert.equal(r.status, "needs_review");
     assert.match(readRelay(gw2).summary, /unreviewed/);
   } finally { await gw2.close(); }
 });

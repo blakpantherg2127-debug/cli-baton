@@ -19,6 +19,15 @@ export function codexBin(env) {
   return found;
 }
 
+// A new Codex CLI is a separate process. The desktop host's Windows registration belongs
+// to that host alone. Let the CLI start its own sandbox with the requested mode intact.
+export function codexChildEnv(env) {
+  if (!env?.CODEX_WINDOWS_REGISTERED_CORE) return env;
+  const child = { ...env };
+  delete child.CODEX_WINDOWS_REGISTERED_CORE;
+  return child;
+}
+
 // Parses `codex exec --json` output. Unknown event types are ignored. Besides the answer it keeps
 // the items a coding handoff needs: the todo list, commands run and file changes.
 export function parseCodexEvents(stdout) {
@@ -133,7 +142,7 @@ export default defineAdapter({
     args.push("-");
     const cwd = req.mode === "agent" ? req.cwd : ctx.workDir;
     mkdirSync(cwd, { recursive: true });
-    const r = await ctx.spawn({ bin, args, stdin: req.prompt, cwd });
+    const r = await ctx.spawn({ bin, args, stdin: req.prompt, cwd, env: codexChildEnv(ctx.env) });
     const ev = parseCodexEvents(r.stdout);
     const combined = `${r.stderr}\n${ev.error ?? ""}`;
     if (r.code === 0 && !ev.error && ev.events > 0 && !ev.threadId && !ev.text) throw new GatewayError(`codex printed ${ev.events} JSON events but none this version of cli-baton recognizes: the exec --json format may have changed`, { code: "FORMAT_CHANGED" });
@@ -160,7 +169,7 @@ export default defineAdapter({
 async function invokeAppServer(req, ctx, bin) {
   const agent = req.mode === "agent";
   const r = await runAppServerTurn({
-    bin, env: ctx.env, cwd: agent ? req.cwd : ctx.workDir, model: req.target.model ?? null, prompt: req.prompt,
+    bin, env: codexChildEnv(ctx.env), cwd: agent ? req.cwd : ctx.workDir, model: req.target.model ?? null, prompt: req.prompt,
     threadId: req.native?.resumeId ?? null,
     outputSchema: req.schema ? toStrictSchema(req.schema) : null,
     sandbox: agent ? (req.allowEdits ? "workspace-write" : null) : "read-only", approvalPolicy: agent ? null : "never",
