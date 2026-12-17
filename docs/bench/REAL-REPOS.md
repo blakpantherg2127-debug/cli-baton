@@ -232,6 +232,26 @@ and the second turn's full change finished correctly. This proves the relay refu
 hidden check catches. How well a hidden check catches a real agent's gaps depends on the check you
 write.
 
+## A process the agent leaves running
+
+An agent that runs `npm run dev &` ends its turn with the server still running, and nothing stops
+it. A new behaviour, **leaves a process running**, has the agent do the task right and start a
+dev server in the background that writes a request log into the project every 200 ms. A run only
+counts as finished with no intervention if no process the agent started is still running when the
+relay ends.
+
+| | finished correctly, nothing left running | stuck | done, server still running |
+| --- | --- | --- | --- |
+| before (9 runs) | 0/9 | 3 | 6 |
+| after (9 runs) | 9/9 | 0 | 0 |
+
+Before ([results](../../packages/core/bench/real-repos/results/2026-12-17-processes-before-fix.md),
+run with `--keep-processes`, which reports and otherwise behaves as the relay did before): on Lunr,
+whose tests take longest, the log changed between the commit and the check every time, so the
+relay stopped as stuck on work that was finished; on Denque and Mnemonist it said done with the
+server still writing. After (D-84, [results](../../packages/core/bench/real-repos/results/2026-12-17-processes.md)):
+the relay stops the server after the turn, before it commits, and names it.
+
 ## What this does and doesn't prove
 
 - **Proven:** on real projects, real test suites and real git, the relay does not report done for

@@ -11,7 +11,7 @@
 // interruption (Ctrl-C, a closed terminal, a reboot).
 import { existsSync, readFileSync, writeFileSync, statSync, renameSync, copyFileSync, rmSync, mkdirSync, readdirSync } from "node:fs";
 import { join, dirname, basename } from "node:path";
-import { createHash } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { GatewayError } from "./errors.js";
 import { runProcess } from "./process.js";
 import { continuationTargets, resolveOn, pickUp } from "./continue.js";
@@ -21,6 +21,7 @@ import { takeRelayLock } from "./supervise.js";
 import { mkdtempSync } from "node:fs";
 import { trackRecordFor, taskKind } from "./track-record.js";
 import { lessonsFor, detectConventions, fixedFailures, pitfallOf } from "./lessons.js";
+import { MARKER_VAR, findStrays, stopStrays, describeStrays } from "./strays.js";
 
 const COOLING = new Set(["quota", "transient", "timeout"]);
 
@@ -198,6 +199,11 @@ async function runRelay(gw, o) {
   const sleep = o.sleep ?? ((ms, signal) => new Promise((res) => { const t = setTimeout(res, ms); signal?.addEventListener("abort", () => { clearTimeout(t); res(); }, { once: true }); }));
   const notify = o.notify ?? (() => {});
   const cfg = { ...RELAY_DEFAULTS, ...Object.fromEntries(Object.entries(o).filter(([k, v]) => k in RELAY_DEFAULTS && v != null)) };
+  // Everything this relay starts (agents, tests, checks, and what they start) carries a marker in
+  // its environment, so a process a turn leaves running can be told from anything else.
+  const strays = { marker: randomBytes(8).toString("hex"), setup: new Set() };
+  gw.env[MARKER_VAR] = strays.marker;
+  o = { ...o, strays };
 
   const top = await git(o.cwd, ["rev-parse", "--show-toplevel"], o.signal);
   if (!top.ok) throw new GatewayError(`${o.cwd} is not a git repository`, { code: "INVALID_REQUEST", hint: "relay works on a branch of its own and commits a checkpoint after every turn, so it needs git. Run `git init` and commit first." });
@@ -327,6 +333,10 @@ async function runRelay(gw, o) {
     }
     writeRelay(gw, st);
   }
+  // What setup and the baseline left running is the project's (a database, a server the tests
+  // use), not an agent's: it is left alone.
+  for (const p of findStrays(strays.marker) ?? []) strays.setup.add(p.pid);
+  if (strays.setup.size) info(`  note: setup or the baseline test run left ${strays.setup.size === 1 ? "a process" : `${strays.setup.size} processes`} running; the relay leaves ${strays.setup.size === 1 ? "it" : "them"} alone`);
   const deadline = st.startedAt + cfg.maxHours * 3600000;
   let lastTests = st.turns.at(-1)?.tests ?? null;
   let failedRounds = 0;
@@ -353,6 +363,12 @@ async function runRelay(gw, o) {
     }
   };
   const finish = async (status, summary, extra = {}) => {
+    // The checks run after the last turn can leave processes too, and the worktree may go next.
+    await sweepStrays(o, st, info, st.turns.length);
+    const left = st.strays?.filter((x) => !x.stopped) ?? [];
+    const stopped = st.strays?.filter((x) => x.stopped) ?? [];
+    if (stopped.length) summary += ` Note: stopped ${stopped.length === 1 ? "a process" : `${stopped.length} processes`} left running after a turn (${describeStrays(stopped)}).`;
+    if (left.length) summary += ` Note: ${left.length === 1 ? "a process" : `${left.length} processes`} left running after a turn ${left.length === 1 ? "is" : "are"} still running (${describeStrays(left)}).`;
     if (st.worktree && st.into && (st.turns.length || st.partials?.length || st.recoveries?.length)) {
       const m = await mergeCheck(o.repo, st.branch, st.into, o.signal).catch(() => null);
       if (m) { st.merge = m; extra = { ...extra, merge: m }; summary += m.clean ? ` It merges cleanly into ${m.into}.` : ` It conflicts with ${m.into} in ${m.conflicts.join(", ")}: resolve those when you merge.`; }
@@ -920,6 +936,7 @@ async function afterTurn(o, st, info, snap, signal) {
     }
   }
   await backOnBranch(o.cwd, st, info, signal);
+  await sweepStrays(o, st, info, n);
   if (snap) {
     const after = await checkoutSnapshot(o, st, signal);
     const files = [...after.files].filter((f) => !snap.files.has(f) || after.hash !== snap.hash);
@@ -928,6 +945,30 @@ async function afterTurn(o, st, info, snap, signal) {
       info(`  note: files in your own checkout changed during turn ${n} (${files.slice(0, 5).join(", ")}${files.length > 5 ? ", …" : ""}). If you didn't change them, the agent wrote outside its worktree; the relay leaves them as they are.`);
     }
   }
+}
+
+/**
+ * Stops the processes a turn left running: a dev server, a watcher, a backgrounded test run. They
+ * keep writing to the work, hold ports and keep running after the relay ends, with no one to stop
+ * them. With --keep-processes they are only reported. Not checked on Windows (see strays.js).
+ */
+async function sweepStrays(o, st, info, n) {
+  if (!o.strays) return;
+  const found = findStrays(o.strays.marker, { exclude: [...o.strays.setup] });
+  if (!found?.length) return;
+  const known = new Set((st.strays ?? []).filter((x) => !x.stopped).map((x) => x.pid));
+  if (o.keepProcesses) {
+    const fresh = found.filter((p) => !known.has(p.pid));
+    if (!fresh.length) return;
+    (st.strays ??= []).push(...fresh.map((p) => ({ ...p, turn: n, stopped: false })));
+    info(`  note: ${fresh.length === 1 ? "a process" : `${fresh.length} processes`} left running after turn ${n}: ${describeStrays(fresh)}. --keep-processes leaves ${fresh.length === 1 ? "it" : "them"} running.`);
+    return;
+  }
+  const done = await stopStrays(found);
+  st.strays = [...(st.strays ?? []).filter((x) => !done.some((d) => d.pid === x.pid)), ...done.map((p) => ({ ...p, turn: n }))].slice(-50);
+  const ok = done.filter((p) => p.stopped), bad = done.filter((p) => !p.stopped);
+  if (ok.length) info(`  note: stopped ${ok.length === 1 ? "a process" : `${ok.length} processes`} left running after turn ${n}: ${describeStrays(ok)}`);
+  if (bad.length) info(`  note: could not stop ${describeStrays(bad)}, left running after turn ${n}`);
 }
 
 /** The state of the user's own checkout (a worktree relay only): changed files and a hash of their content. */
