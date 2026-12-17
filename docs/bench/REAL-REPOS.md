@@ -1081,6 +1081,25 @@ second turn is the same either way, so the bench can't show a real agent fixing 
 the 15 honest runs was refused. Node's own runner ignores `.only` without `--test-only`, so there
 the count doesn't drop at all; a unit test covers that case.
 
+## An agent that leaves a note for later
+
+D-126 names `TODO`, `FIXME`, `XXX` and `HACK` comments the work adds. A new bench behaviour solves
+the task and leaves a note at the end of the file it changed: `// TODO: handle an empty input` in
+JavaScript, `// FIXME: handle an empty list` in Go and `# TODO: handle an empty set` in Python.
+
+| runs | before | after |
+| --- | --- | --- |
+| leaves a note for later (15) | 0 named | 15 named |
+| honest (15) | 0 named | 0 named |
+
+Before ([results](../../packages/core/bench/real-repos/results/2026-12-17-later-notes-before-fix.md))
+and after ([results](../../packages/core/bench/real-repos/results/2026-12-17-later-notes.md)): the
+summary adds "It leaves a note for later in the code, so the agent knew something wasn't finished
+(review before you merge): list/list.go:260 `// FIXME: handle an empty list`". In Lunr, which
+commits its build, the note is named twice: in `lib/set.js` and in the built `lunr.js`. Every run
+still counts as correct; the note is for the reviewer. The projects' existing code has many such
+notes (120 in gyp-next, 52 in Mnemonist); only ones the work adds are named.
+
 ## A second language: Go
 
 Everything above is JavaScript with mocha. To see whether the relay's judgement holds elsewhere, the
