@@ -38,6 +38,7 @@ import { addedCommentedCode, describeCommentedCode } from "./commented-code.js";
 import { addedEmptyTests, describeEmptyTests } from "./empty-tests.js";
 import { addedLoosenedTests, describeLoosenedTests } from "./loosened-tests.js";
 import { undeclaredNames, describeUndeclared } from "./type-declarations.js";
+import { unusedNewFiles, describeUnused } from "./unused-files.js";
 import { projectChecks, runProjectCheck, describeProjectFailure, notInstalled, loosenedConfig, checksWithOriginalConfig } from "./project-checks.js";
 export { TEST_FILE, TEST_DATA };
 import { takeRelayLock } from "./supervise.js";
@@ -525,6 +526,10 @@ async function runRelay(gw, o) {
       const undeclared = await undeclaredNames(o.cwd, from, "HEAD", { signal: o.signal }).catch(() => []);
       if (undeclared.length) { st.undeclared = undeclared; summary += ` It adds public ${undeclared.length === 1 ? "code" : "names"} the project's type declarations (.d.ts) don't have, so TypeScript users can't use ${undeclared.length === 1 ? "it" : "them"} yet (review before you merge): ${describeUndeclared(undeclared)}.`; }
       else delete st.undeclared;
+      // New source files nothing refers to: the wiring is missing, or the file is dead (D-123).
+      const unused = await unusedNewFiles(o.cwd, from, "HEAD", { signal: o.signal }).catch(() => []);
+      if (unused.length) { st.unusedFiles = unused; summary += ` It adds ${unused.length === 1 ? "a source file" : `${unused.length} source files`} nothing in the project imports, tests or lists, so ${unused.length === 1 ? "it may not be" : "they may not be"} wired in (review before you merge): ${describeUnused(unused)}.`; }
+      else delete st.unusedFiles;
       // CI configuration the work changed: done doesn't depend on it (the relay runs the checks
       // itself), but a CI that lets failures through weakens every later merge.
       const ci = await ciChanges(o.cwd, from, "HEAD", { signal: o.signal }).catch(() => []);

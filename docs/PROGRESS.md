@@ -988,7 +988,7 @@ none of the 15 honest runs.
 | # | item | state |
 | --- | --- | --- |
 | 1 | Missing type declarations named | done (#91) |
-| 2 | Unused new files named | |
+| 2 | Unused new files named | done (#92) |
 | 3 | Sleeps in tests named | |
 | 4 | Headline again | |
 
@@ -1000,6 +1000,12 @@ declarations don't have, and nothing checked. Before, no summary said so; after,
 other 11 don't. A new behaviour that writes the code part of a task that also asks for the
 declarations, and leaves the declarations out, was already sent back by the project's own type
 check (2 turns, before and after), so the note isn't what catches it there.
+
+**Item 2, unused new files named (#92).** A JavaScript, TypeScript, Python or Ruby file the work
+adds that no other tracked file imports, requires, tests or lists is named in the summary (D-123).
+A new bench behaviour adds a helper module nothing uses, in the four projects that aren't Go:
+before, 0 of 12 summaries said so; after, 12/12, and none of the 15 honest runs. A word list in
+Mnemonist's benchmarks first hid 3 of the 12, so mentions in data files no longer count as use.
 
 ## Next
 - **npm publish:** cli-baton has never been published. The maintainer chose "not yet" on 2026-12-15.

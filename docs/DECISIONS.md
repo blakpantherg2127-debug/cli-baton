@@ -875,3 +875,15 @@ and why. P-entries were provisional choices made while the design awaited approv
   calls on its own (`inspect`, `toJSON`, `toString`, `valueOf`) aren't read. Where the project
   checks its declarations itself (a `tsd` test, a typed acceptance check), that check refuses the
   work as before.
+- **D-123 New source files nothing uses are named, not refused.** A JavaScript, TypeScript, Python
+  or Ruby file the work adds that no other tracked file names (no import, require, test, manifest,
+  build list or script) is either not wired in, so the feature isn't reachable, or dead. Files are
+  loaded in ways a search can't see, so the relay names them in the summary. A mention only in
+  Markdown, text or a data file (a JSON word list, a CSV) doesn't count as use; `package.json`
+  and `tsconfig.json` do. A folder loaded by name (`"gyp.generator." + name`,
+  `` require(`./plugins/${name}`) ``) counts as using every file in it. Entry points (`index`,
+  `main`, `__init__`), tests, scripts, examples, benchmarks and Go files aren't read; every Go file
+  in a package is compiled with it. Reading the four bench projects' existing source (297 files) as
+  if it were new names 5: Mnemonist's `experiments/masks.js`, and four gyp-next files run by path
+  from generated build files or not used (`flock_tool.py`, `win_tool.py`, `xml_fix.py`,
+  `packaging/metadata.py`).
