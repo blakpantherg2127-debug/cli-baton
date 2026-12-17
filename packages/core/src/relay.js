@@ -110,6 +110,12 @@ export function nextReset(gw) {
   return waits.length ? Math.min(...waits) : null;
 }
 
+/** Why no agent is ready: usage limits, or a short cooldown after timeouts or a service outage. */
+function waitWhy(gw) {
+  const cooling = gw.status().targets.filter((t) => t.capabilities?.agentMode && t.state !== "ready" && t.until && COOLING.has(t.cls));
+  return cooling.some((t) => t.cls === "quota") ? { what: "at its usage limit", until: "the earliest reset" } : { what: "cooling down after a timeout or an outage", until: "the cooldown ends" };
+}
+
 /**
  * @param {import("./gateway.js").Gateway} gw
  * @param {{cwd: string, goal?: string, verify?: string, resume?: boolean, on?: string[], maxTurns?: number, maxHours?: number,
@@ -450,10 +456,11 @@ async function runRelay(gw, o) {
       if (o.yieldOnWait) {
         // In a queue: don't hold a worker slot while waiting; the queue resumes this relay after the reset.
         st.status = "waiting"; st.waitingUntil = now() + wait; writeRelay(gw, st);
-        info(`Every agent is at its usage limit until ${new Date(now() + wait).toLocaleString()}; this task waits and frees its worker.`);
+        info(`Every agent is ${waitWhy(gw).what} until ${new Date(now() + wait).toLocaleString()}; this task waits and frees its worker.`);
         return { status: "waiting", until: now() + wait, turns: st.turns.length, branch: st.branch, sessionId: st.sessionId, id: st.id };
       }
-      info(`Every agent is at its usage limit. Waiting until ${new Date(now() + wait).toLocaleString()} (the earliest reset), then continuing.`);
+      const why = waitWhy(gw);
+      info(`Every agent is ${why.what}. Waiting until ${new Date(now() + wait).toLocaleString()} (${why.until}), then continuing.`);
       notify({ title: "cli-baton relay: waiting for a reset", message: `Every agent is at its limit. Continuing at ${new Date(now() + wait).toLocaleTimeString()}.` });
       st.waitingUntil = now() + wait; writeRelay(gw, st);
       await sleep(wait, o.signal);
@@ -480,6 +487,7 @@ async function runRelay(gw, o) {
         // A turn cut off by a limit, a timeout or Ctrl-C may have left real edits: commit them before
         // anyone else works, so the next agent starts from a saved state, "work so far is on the
         // branch" is true, and a crash while waiting for a reset loses nothing.
+        await backOnBranch(o.cwd, st, info);
         const partial = await checkpoint(o.cwd, info, `relay: partial work from interrupted turn ${st.turns.length + 1} (${target})`); // even after Ctrl-C
         if (partial.sha) { (st.partials ??= []).push({ at: now(), target, commit: partial.sha }); info(`  partial work from ${target} saved · checkpoint ${partial.sha.slice(0, 8)}`); }
         if (partial.ok) delete st.inFlight; // otherwise the next start retries the commit
@@ -509,6 +517,7 @@ async function runRelay(gw, o) {
     // would pass a regression (reproduced: verify output over its limit reused the last pass).
     lastTests = summarize(ws && ws.runId === runId ? ws : null) ?? { command: st.verify, exitCode: null, incomplete: "NO_RESULT", passed: 0, failed: 0, summary: "no result for this turn", failures: [] };
     const passed = passes(lastTests);
+    await backOnBranch(o.cwd, st, info, o.signal);
     const commit = await checkpoint(o.cwd, info, `relay turn ${st.turns.length + 1} (${result.target}): ${passed ? "tests pass" : lastTests.summary ?? `${lastTests.failed} failing`}`, o.signal);
     addSpend(st, result);
     delete st.inFlight;
@@ -790,6 +799,27 @@ export async function untrackedExclusions(cwd, info = () => {}, signal) {
     if (!warned.has(`${cwd}|${path}`)) { warned.add(`${cwd}|${path}`); info(`  (left out of checkpoints: ${path} is ${why}; add it to .gitignore)`); }
   }
   return out;
+}
+
+/**
+ * An agent may switch branches during its turn (`git checkout -b my-fix`, a detached HEAD) and
+ * commit there. The relay's branch is what gets verified and handed back, so bring the agent's
+ * work onto it: fast-forward when it builds on the branch, otherwise take the agent's files as they
+ * are (committed or not) and let the checkpoint commit them. The agent's branch is left in place.
+ */
+async function backOnBranch(cwd, st, info, signal) {
+  if (!st.branch) return;
+  const cur = await git(cwd, ["symbolic-ref", "--quiet", "--short", "HEAD"], signal);
+  if (cur.ok && cur.out === st.branch) return;
+  const where = cur.ok ? `branch ${cur.out}` : "a detached HEAD";
+  // Save whatever is uncommitted where the agent left it, so switching back loses nothing.
+  await checkpoint(cwd, () => {}, "relay: the agent's uncommitted work, before returning to the relay's branch", signal);
+  const theirs = (await git(cwd, ["rev-parse", "HEAD"], signal)).out;
+  const sw = await git(cwd, ["switch", "-q", st.branch], signal);
+  if (!sw.ok) { info(`  note: the agent left the work on ${where}, and switching back to ${st.branch} failed: ${firstLine(sw.err)}`); return; }
+  const ff = await git(cwd, ["merge", "-q", "--ff-only", theirs], signal);
+  if (!ff.ok) await git(cwd, ["restore", "--source", theirs, "--staged", "--worktree", "--", "."], signal);
+  info(`  note: the agent moved to ${where}; its work is back on ${st.branch}${ff.ok ? "" : " (taken as it stood, since it didn't build on the branch)"}`);
 }
 
 /**
