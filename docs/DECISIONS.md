@@ -918,3 +918,10 @@ and why. P-entries were provisional choices made while the design awaited approv
   do (a release task bumps the version), so the relay names each change with its old and new value
   in the summary. Scripts and dependencies aren't listed here (dependencies are D-88), and new,
   deleted and vendored manifests aren't read.
+- **D-128 Tests that reach the internet are named, not refused.** A line the work adds in a test
+  file that requests an `http(s)://` or `ws(s)://` address that isn't this machine (`fetch(`,
+  `axios.get(`, `requests.get(`, `http.Get(`, `urlopen(` and the like) makes the test pass here and
+  fail without network, behind a proxy, in CI with no egress, or when the site changes. Some
+  projects keep such tests on purpose, so the relay names each line in the summary. Requests to
+  `localhost`, `127.x`, `::1` and the reserved `.test`, `.invalid`, `.localhost`, `.local` and
+  `.internal` names aren't named, and neither is a URL that is only parsed (`new URL(`).

@@ -676,3 +676,11 @@ test("a version, license or engines change nobody asked for is named in the summ
   assert.equal(r.status, "done");
   assert.match(st.summary, /It changes what the package ships or who can install it \(review before you merge\): package\.json version 1\.2\.0 → 2\.0\.0, package\.json engines \(none\) → \{"node":">=22"\}\./);
 });
+
+test("a test the work adds that reaches the internet is named in the summary; one that stays on this machine isn't", async () => {
+  const dir = repo();
+  const t = "const t = require(\"node:test\");\nconst assert = require(\"node:assert\");\nconst remote = () => fetch(\"https://api.example.com/v1/items\");\nconst local = () => fetch(\"http://localhost:8080/items\");\nconst parsed = new URL(\"https://example.com/a\");\nt.test(\"has loaders\", () => assert.ok(remote && local && parsed));\n";
+  const { r, st } = await run(dir, [both(write("lib.js", GOOD_LIB), write("tests/remote.js", t))], { check: ["node accept.js"] });
+  assert.equal(r.status, "done");
+  assert.match(st.summary, /It adds a test that reaches the internet, which fails without network or when the site changes \(review before you merge\): tests\/remote\.js:3 `const remote = \(\) => fetch\("https:\/\/api\.example\.com\/v1\/items"\);`\./);
+});
