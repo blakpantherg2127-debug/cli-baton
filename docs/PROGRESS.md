@@ -664,10 +664,16 @@ CI fails on the branch. So:
 
 | # | item | state |
 | --- | --- | --- |
-| 1 | Dependencies from more manifests | |
+| 1 | Dependencies from more manifests | done (#64) |
 | 2 | Snapshots and golden files | |
 | 3 | The project's own checks | |
 | 4 | Headline again | |
+
+**Item 1, dependencies from more manifests (#64).** The relay now reads pyproject.toml (PEP 621
+dependencies and optional dependencies, PEP 735 dependency groups, Poetry's tables), Pipfile, and
+Gemfile and gemspecs, without a TOML parser (D-95); build requirements and lock files aren't read.
+The bench's dependency behaviour now runs on Go and Python too: before, 3/6 named the new package
+(Go 3/3, Python 0/3); after, 6/6.
 
 ## Next
 - **npm publish:** cli-baton has never been published. The maintainer chose "not yet" on 2026-12-15.
