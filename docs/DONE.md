@@ -203,6 +203,9 @@ Each of these prints a `note:` line, so you can see it happened.
 - **Notes left for later**, in the summary: "It leaves a note for later in the code, so the agent
   knew something wasn't finished (review before you merge): list/list.go:260 `// FIXME: handle an
   empty list`". A `TODO` can be a fair note of what's out of scope, so it is named, not refused.
+- **Changes to what the package ships**, in the summary: "It changes what the package ships or
+  who can install it (review before you merge): package.json version 2.1.0 → 3.0.0". The fields
+  are a manifest's name, version, license, supported runtimes, entry points and published files.
 - **Output that looks left over from debugging**, in library code, with its files and lines, in
   the summary: `console.log(`, `print(`, `fmt.Println(`, `dbg!(` and the like on a line of its
   own, outside tests, commands, scripts, examples and benchmarks. Every caller of the library
