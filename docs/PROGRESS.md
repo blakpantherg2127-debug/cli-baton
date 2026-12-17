@@ -423,7 +423,7 @@ past cli-baton, prove each on the real-repo bench, and fix it in the code. In or
 | 1 | Harder behaviours, round 1 | PR open (D-80) |
 | 2 | Harder behaviours, round 2 | PR open (D-81) |
 | 3 | Bigger tasks | PR open |
-| 4 | Docs: how "done" is decided, troubleshooting | |
+| 4 | Docs: how "done" is decided, troubleshooting | PR open |
 
 **1. Round 1 (D-80).** Of the eight, one got through: an agent that committed on a branch of its
 own. The relay verified what was checked out but handed back its own branch, so all 6 runs were
@@ -441,6 +441,11 @@ checkout. 36/36 after. Not handled: a background process an agent leaves running
 **3. Bigger tasks.** Three two-file tasks (one per project) and an agent that does one file per
 turn. 75/75 as expected over all 25 behaviours, 0 false dones; no relay change needed. Scripted
 agents can't show whether real agents split work this way; they show the relay handles it.
+
+**4. Docs.** `docs/DONE.md` explains, for users, every check behind "done", what the relay puts
+right on its own, what it only reports, what it can't know, and what the dashboard's labels mean.
+`docs/TROUBLESHOOTING.md` gains a relay section: why a relay stopped and what each `note:` line
+means. Linked from the README and the beta guide.
 
 ## Next
 - **npm publish:** cli-baton has never been published. The maintainer chose "not yet" on 2026-12-15.
