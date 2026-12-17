@@ -102,6 +102,21 @@ export function parseTestOutput(text) {
     failed = num(/(\d+) failed;/);
     for (const m of s.matchAll(/^---- (\S+) stdout ----$/gm)) failures.push({ name: m[1], message: "" });
   }
+  // mocha (spec, dot and most reporters): "  52 passing (54ms)", "  2 failing", then "  1) suite\n       test:".
+  // Summed, since a script may run mocha more than once (found on Denque, Mnemonist and Lunr).
+  else if (/^\s*\d+ passing \(/m.test(s) || /^\s*\d+ failing$/m.test(s)) {
+    const sum = (re) => [...s.matchAll(re)].reduce((a, m) => a + Number(m[1]), 0);
+    passed = sum(/^\s*(\d+) passing\b/gm);
+    failed = sum(/^\s*(\d+) failing\b/gm);
+    for (const m of s.matchAll(/^\s{2}\d+\) (.+)\n((?:\s{5,}.+\n)*)/gm)) {
+      // The title runs until the line that ends with ":"; the error follows.
+      const lines = [m[1], ...m[2].split("\n")].map((l) => l.trim()).filter(Boolean);
+      const end = lines.findIndex((l) => l.endsWith(":"));
+      const name = lines.slice(0, end < 0 ? 1 : end + 1).join(" ").replace(/:$/, "");
+      const message = end < 0 ? "" : lines.slice(end + 1).find((l) => /error|expected|assert/i.test(l)) ?? "";
+      if (!failures.some((f) => f.name === name)) failures.push({ name: name.slice(0, 200), message: message.slice(0, 300) });
+    }
+  }
   // go test: "--- FAIL: TestX" / "--- PASS: TestY"
   else if (/^(--- (FAIL|PASS):|ok\s+\S+|FAIL\s+\S+)/m.test(s)) {
     passed = [...s.matchAll(/^--- PASS:/gm)].length;

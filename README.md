@@ -48,7 +48,8 @@ It edits code without you watching, so here is exactly what it does:
 - **Your tests decide "done", and can't be gamed.** It runs your `--verify` command after every
   turn, on your machine. Before it says done, your `--check` commands must pass too, no protected
   file (`--protect "tests/**"`, and any file a check names) may have changed, and at least as many
-  tests must pass as before the change. `--clean-verify` repeats it all in a fresh checkout.
+  tests must pass as before the change. `--clean-verify` repeats it all in a fresh checkout. On Denque, Mnemonist
+  and Lunr this turned 24 false dones out of 42 runs into none ([real-repo proof](docs/bench/REAL-REPOS.md)).
 - **It stops on its own** when the tests pass; when nothing changes for 3 turns; when agents keep
   failing for reasons other than a limit; or at `--max-turns` (30) / `--max-hours` (24).
   `relay --resume` carries on.

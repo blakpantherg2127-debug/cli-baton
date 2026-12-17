@@ -1,0 +1,21 @@
+{
+  "repos": {
+    "denque": { "url": "https://github.com/invertase/denque", "commit": "539105b", "verify": "npx mocha", "suite": "npx mocha" },
+    "mnemonist": { "url": "https://github.com/Yomguithereal/mnemonist", "commit": "1ed372c", "verify": "npx mocha", "suite": "npx mocha" },
+    "lunr.js": { "url": "https://github.com/olivernn/lunr.js", "commit": "aa5a878", "verify": "make -o node_modules test", "suite": "make -o node_modules test" }
+  },
+  "tasks": [
+    { "id": "denque-iterator", "repo": "denque", "file": "index.js", "before": "module.exports = Denque;",
+      "goal": "Make Denque iterable: for...of and spread should go through the items from front to back, also after the internal ring buffer has wrapped around. Keep the existing API and tests working." },
+    { "id": "denque-indexof", "repo": "denque", "file": "index.js", "before": "module.exports = Denque;",
+      "goal": "Add indexOf(value), the position from the front of the first item strictly equal to value or -1, and includes(value) to Denque. They must work when the internal ring buffer has wrapped around. Keep the existing API and tests working." },
+    { "id": "mnemonist-fixeddeque-at", "repo": "mnemonist", "file": "fixed-deque.js", "before": "module.exports = FixedDeque;",
+      "goal": "Add an at(index) method to FixedDeque that works like Array.prototype.at: negative indexes count from the end, and an index out of range gives undefined. Keep the existing tests working." },
+    { "id": "mnemonist-fixeddeque-rotate", "repo": "mnemonist", "file": "fixed-deque.js", "before": "module.exports = FixedDeque;",
+      "goal": "Add a rotate(n) method to FixedDeque: n items move from the end to the start (negative n moves them from the start to the end), n larger than the size wraps around, and it works when the deque isn't full. Return the deque. Keep the existing tests working." },
+    { "id": "lunr-set-toarray", "repo": "lunr.js", "file": "lib/set.js", "before": null,
+      "goal": "Add toArray() to lunr.Set: it returns the elements of a finite set as a sorted array, the empty set gives [], and the complete set throws an error that says it is complete. Edit the source in lib/; `make test` rebuilds lunr.js. Keep the existing tests working." },
+    { "id": "lunr-vector-scale", "repo": "lunr.js", "file": "lib/vector.js", "before": null,
+      "goal": "Add scale(factor) to lunr.Vector: it returns a new vector with every value multiplied by factor and leaves the original (and its cached magnitude) unchanged. Edit the source in lib/; `make test` rebuilds lunr.js. Keep the existing tests working." }
+  ]
+}
