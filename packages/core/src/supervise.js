@@ -1,0 +1,153 @@
+// Keeping a relay alive while nobody watches.
+//
+// `relay --supervise` runs the relay in a child process and restarts it with `--resume` when that
+// process ends without the relay having finished (a crash, an out-of-memory kill, a killed
+// terminal tab). The relay's own state says whether it finished: anything but "running" means it
+// stopped on purpose (done, stuck, a limit, Ctrl-C), and the supervisor stops with it.
+//
+// Every relay started on this machine is also listed in a small registry in cli-baton's shared
+// state folder, so after a reboot `relay --resume-all` (which `watch` runs when it starts at login)
+// finds the relays that were cut off and resumes each one, supervised.
+import { spawn } from "node:child_process";
+import { existsSync, readFileSync, writeFileSync, mkdirSync, renameSync, openSync, closeSync, rmSync } from "node:fs";
+import { join, resolve } from "node:path";
+
+export const SUPERVISE_DEFAULTS = { maxRestarts: 5, backoffMs: 5000, maxBackoffMs: 300000 };
+const FINAL = new Set(["done", "stuck", "limit", "unavailable", "paused"]);
+
+/**
+ * Runs `start(args)` (one relay process) until the relay stops on purpose.
+ * @param {{ args: string[], resumeArgs: string[], readState: () => any, writeState?: (st:any) => void,
+ *   start?: (args: string[]) => Promise<{code: number|null, signal: string|null}>, info?: (s:string)=>void,
+ *   sleep?: (ms:number)=>Promise<void>, maxRestarts?: number, backoffMs?: number, maxBackoffMs?: number,
+ *   notify?: (n:{title:string,message:string})=>void }} o
+ * @returns {Promise<{ status: string, restarts: number, code: number }>}
+ */
+export async function supervise(o) {
+  const cfg = { ...SUPERVISE_DEFAULTS, ...Object.fromEntries(Object.entries(o).filter(([k, v]) => k in SUPERVISE_DEFAULTS && v != null)) };
+  const info = o.info ?? ((s) => process.stderr.write(`${s}\n`));
+  const sleep = o.sleep ?? ((ms) => new Promise((r) => setTimeout(r, ms)));
+  const notify = o.notify ?? (() => {});
+  let args = o.args, restarts = 0, inARow = 0;
+  for (;;) {
+    const before = o.readState();
+    const turnsBefore = before?.turns?.length ?? 0;
+    const exit = await o.start(args);
+    const st = o.readState();
+    if (!st) return { status: "not-started", restarts, code: exit.code ?? 1 }; // it refused to start (bad arguments …): nothing to resume
+    if (FINAL.has(st.status)) return { status: st.status, restarts, code: exit.code ?? (st.status === "done" || st.status === "paused" ? 0 : 1) };
+    // Still "running" but its process is gone: it crashed. Progress since the last start resets the count.
+    restarts++;
+    inARow = (st.turns?.length ?? 0) > turnsBefore ? 1 : inARow + 1;
+    const how = exit.signal ? `was killed (${exit.signal})` : `exited with code ${exit.code}`;
+    if (inARow > cfg.maxRestarts) {
+      const summary = `The relay's process ended unexpectedly ${inARow} times in a row without finishing a turn (last: it ${how}), so cli-baton stopped restarting it. Work so far is committed on ${st.branch}; \`cli-baton relay --resume\` carries on.`;
+      if (o.writeState) o.writeState({ ...st, status: "stuck", summary, endedAt: Date.now(), pid: null });
+      notify({ title: "cli-baton relay stopped", message: summary });
+      info(`\n■ ${summary}`);
+      return { status: "stuck", restarts, code: 1 };
+    }
+    const wait = Math.min(cfg.maxBackoffMs, cfg.backoffMs * 2 ** (inARow - 1));
+    info(`\n↻ The relay's process ${how} before the relay finished. Restarting it with --resume in ${Math.round(wait / 1000)} s (restart ${restarts}).`);
+    await sleep(wait);
+    args = o.resumeArgs;
+  }
+}
+
+/** Starts one relay process with the same Node and cli-baton script, sharing this terminal. */
+export function startRelayProcess(script, cwd) {
+  return (args) => new Promise((res) => {
+    const child = spawn(process.execPath, [script, "relay", ...args], { cwd, stdio: "inherit", windowsHide: true });
+    // Ctrl-C reaches the child too (same process group); the supervisor only waits for it to pause.
+    const ignore = () => {};
+    process.on("SIGINT", ignore);
+    child.on("error", () => { process.off("SIGINT", ignore); res({ code: 1, signal: null }); });
+    child.on("exit", (code, signal) => { process.off("SIGINT", ignore); res({ code, signal }); });
+  });
+}
+
+/**
+ * The arguments that resume a relay started with `args`: the goal, --verify and --pickup are in its
+ * saved state, everything else (agents, limits, review) is passed again.
+ */
+export function resumeArgsFor(args) {
+  const valued = new Set(["--verify", "--from", "--file"]);
+  const drop = new Set(["--pickup", "--resume", "--supervise"]);
+  const keepValued = new Set(["--on", "--max-turns", "--max-hours", "--max-cost", "--max-tokens", "--review-by", "--review-rounds", "--config", "--max-crashes", "--max-restarts", "--check", "--protect", "--setup"]);
+  const out = ["--resume"];
+  for (let i = 0; i < args.length; i++) {
+    const a = args[i];
+    if (valued.has(a)) { i++; continue; }
+    if (drop.has(a)) continue;
+    if (keepValued.has(a)) { out.push(a, args[i + 1]); i++; continue; }
+    if (a.startsWith("--")) out.push(a); // boolean flags such as --review
+    // positional words are the goal: in the saved state
+  }
+  return out;
+}
+
+// ── registry of relays on this machine ─────────────────────────────────────────────
+
+const registryFile = (dir) => join(dir, "relays.json");
+
+export function readRegistry(dir) {
+  try { return JSON.parse(readFileSync(registryFile(dir), "utf8")); } catch { return { relays: {} }; }
+}
+
+/** Lists a relay's folder so it can be found after a reboot. */
+export function registerRelay(dir, cwd, extra = {}) {
+  if (!dir) return;
+  mkdirSync(dir, { recursive: true });
+  const reg = readRegistry(dir);
+  reg.relays[resolve(cwd)] = { cwd: resolve(cwd), at: Date.now(), ...extra };
+  const tmp = `${registryFile(dir)}.${process.pid}.tmp`;
+  writeFileSync(tmp, JSON.stringify(reg, null, 2));
+  renameSync(tmp, registryFile(dir));
+}
+
+/**
+ * Relays that were cut off: their state still says "running" but no process runs them. Folders
+ * that no longer hold a relay are dropped from the registry.
+ * @param {(cwd:string) => any} readStateAt
+ */
+export function interruptedRelays(dir, readStateAt, alive = pidAlive) {
+  const reg = readRegistry(dir);
+  const out = [];
+  let changed = false;
+  for (const [key, r] of Object.entries(reg.relays)) {
+    const st = existsSync(r.cwd) ? readStateAt(r.cwd) : null;
+    if (!st || FINAL.has(st.status) || !st.status) { if (!st || st.status === "done") { delete reg.relays[key]; changed = true; } continue; }
+    if (st.status === "running" && !(st.pid && alive(st.pid))) out.push({ cwd: r.cwd, branch: st.branch, turns: st.turns?.length ?? 0 });
+  }
+  if (changed) { try { writeFileSync(registryFile(dir), JSON.stringify(reg, null, 2)); } catch { /* best effort */ } }
+  return out;
+}
+
+export function pidAlive(pid) {
+  try { process.kill(pid, 0); return true; } catch (e) { return e.code === "EPERM"; }
+}
+
+/**
+ * An exclusive lock held while a relay runs in a folder, so two relays never commit over each other.
+ * A lock whose process is gone is taken over.
+ */
+export function takeRelayLock(stateDir, pid = process.pid) {
+  if (!stateDir) return { ok: true, release() {} };
+  mkdirSync(stateDir, { recursive: true });
+  const file = join(stateDir, "relay.lock");
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      const fd = openSync(file, "wx");
+      writeFileSync(fd, String(pid));
+      closeSync(fd);
+      return { ok: true, release: () => { try { if (readFileSync(file, "utf8").trim() === String(pid)) rmSync(file, { force: true }); } catch { /* gone */ } } };
+    } catch (e) {
+      if (e.code !== "EEXIST") throw e;
+      let other = 0;
+      try { other = Number(readFileSync(file, "utf8").trim()); } catch { /* removed meanwhile */ }
+      if (other && other !== pid && pidAlive(other)) return { ok: false, pid: other };
+      rmSync(file, { force: true }); // stale: its process is gone
+    }
+  }
+  return { ok: false, pid: 0 };
+}
