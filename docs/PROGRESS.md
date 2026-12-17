@@ -323,6 +323,28 @@ by step, efficient". Each step is its own PR.
 Spend for the plan: about 60 Claude Haiku turns and about 20 Codex turns (subscriptions). The agy
 Starter quota was used up by the agy bench (it resets in about 6 days); Gemini free tier only.
 
+## Phase 2: automatic switching, project memory, dashboard (started 2026-12-17)
+Approved goal: build Phase 2 unattended, one branch and PR per item, each proven on Denque and
+Mnemonist with `bench/real-repos.mjs`, then the in-repo Phase 3 work (install, first-run setup,
+upgrade, uninstall, beta guide), then keep raising "real tasks finished correctly with no
+intervention". Publishing to npm, releases, posts and contacting anyone are not part of it and
+are listed for the maintainer under "Next" instead. Resume here: the table says what is merged.
+
+| # | Item | State |
+| --- | --- | --- |
+| 1 | Flaky macOS `watchWalls` | PR #38: fixed in the code (D-74), waiting for CI |
+| 2 | Automatic switching (run, continue, relay) + learning which agent finishes which task | next |
+| 3 | Persistent project intelligence handed to every later agent | |
+| 4 | `cli-baton dashboard` | |
+| 5 | Phase 3 in-repo: one-command install, first-run setup, upgrade, uninstall, beta guide | |
+
+**1. Flaky `watchWalls` (macOS).** The failing CI run showed "Claude wall seen" timing out after
+8 s. Cause: FSEvents starts its stream asynchronously and can coalesce events, so a log written
+right after `watch` started was never reported. That is a real bug (a missed wall), so the code
+was fixed, not the test: a 2 s sweep backs up native events. A new test runs with native events
+off and still sees every wall. Real-repo proof doesn't apply to this item (it's about log
+tailing, not tasks).
+
 ## Next
 - **npm publish:** cli-baton has never been published. The maintainer chose "not yet" on 2026-12-15.
 - **Beta:** recruit 5+ testers (`docs/BETA.md`: clone, `npm ci`, `npm install -g ./packages/core`) and fix what they hit.
