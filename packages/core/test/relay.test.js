@@ -733,3 +733,32 @@ test("relay in a worktree: a clean change on the branch it goes into is merged i
   assert.equal(off.r.merge.clean, false);
   assert.ok(off.lines.some((l) => /It conflicts with main in steps\.txt/.test(l)));
 });
+
+test("relay in a worktree: a change on the branch it goes into that merges cleanly but breaks the tests goes back to the agents, who are told it was merged", async () => {
+  const clock = { t: Date.parse("2026-12-17T10:00:00Z") };
+  const prompts = [];
+  let dir = null, n = 0;
+  const a = { id: "aa", kind: "cli", capabilities: () => ({ agentMode: true }), invoke: async (req) => {
+    prompts.push(req.prompt);
+    const f = join(req.cwd, "steps.txt");
+    if (n++ === 0) {
+      writeFileSync(f, "a step\nb step\nc step\n");
+      // Meanwhile main raises the bar to four steps, in another file: a clean merge that fails.
+      writeFileSync(join(dir, "check.js"), readFileSync(join(dir, "check.js"), "utf8").replaceAll("n >= 3", "n >= 4").replace("needs 3 steps", "needs 4 steps"));
+      git(dir, "add", "-A"); git(dir, "commit", "-q", "-m", "main wants four steps");
+    } else writeFileSync(f, `${readFileSync(f, "utf8")}d step\n`);
+    return { text: "ok", usage: { input: 1, output: 1 } };
+  } };
+  const s = await setup([a], clock);
+  dir = s.dir;
+  const lines = [];
+  try {
+    const r = await relay(s.gw, { ...quiet, info: (x) => lines.push(x), cwd: dir, worktree: true, goal: "three steps", verify: "node check.js", setup: "none", now: () => clock.t, sleep: async () => assert.fail("no wait") });
+    assert.equal(r.status, "done", lines.join("\n"));
+    assert.equal(r.turns, 2);
+    assert.ok(lines.some((l) => /✗ not done yet: after merging the latest main, `node check\.js` 1 failed/.test(l)), lines.join("\n"));
+    assert.match(prompts[1], /does not pass yet .*cli-baton merged the latest `main` into this branch, because it changed while you worked: make the task's change work with what changed there/);
+    assert.equal(git(dir, "show", `${r.branch}:steps.txt`).split("\n").length, 4);
+    assert.equal(r.merge.clean, true);
+  } finally { await s.gw.close(); }
+});
