@@ -552,6 +552,22 @@ test("files the work deletes are named in the summary, and deleted tests and out
   assert.equal(describeDeleted(["a", "b", "c"], 2), "a, b, and 1 more");
 });
 
+test("a test timeout or retry the work sets is named in the summary", async () => {
+  const dir = repo();
+  const { r, st } = await run(dir, [both(write("lib.js", GOOD_LIB), write("tests/slow.js", "// this.timeout(5) in a comment isn't one\nconst ctx = { timeout() {} };\nctx.timeout(60000);\n"))], { check: ["node accept.js"] });
+  assert.equal(r.status, "done");
+  assert.doesNotMatch(st.summary, /more time or more tries/);
+  const dir2 = repo();
+  const { st: st2 } = await run(dir2, [both(write("lib.js", GOOD_LIB), write("tests/slow.js", "const self = { timeout() {} };\n(function () { this.timeout(60000); }).call(self);\n"))], { check: ["node accept.js"] });
+  assert.match(st2.summary, /It gives tests more time or more tries, which can hide a slower or flaky change \(review before you merge\): tests\/slow\.js:2 `\(function \(\) \{ this\.timeout\(60000\); \}\)\.call\(self\);`\./);
+});
+
+test("timeouts and retries are told apart from other numbers", async () => {
+  const { LOOSENED } = await import("../src/loosened-tests.js");
+  for (const l of ["    this.timeout(20000);", "jest.setTimeout(30000)", "this.retries(3);", "  testTimeout: 60000,", "  \"timeout\": 10000,", "@pytest.mark.flaky(reruns=3)", "\tgo test -timeout 30m ./...", "  mocha --timeout 60000", "test('x', { timeout: 10_000 }, () => {})", "  retries: 2,"]) assert.ok(LOOSENED.test(l), l);
+  for (const l of ["setTimeout(done, 10)", "const timeout = 5;", "clearTimeout(t)", "  \"version\": 2,", "await sleep(100)"]) assert.ok(!LOOSENED.test(l), l);
+});
+
 test("a new test that checks nothing is named in the summary, one that asserts isn't", async () => {
   const dir = repo();
   const t = "const assert = require(\"node:assert\"); const it = (n, f) => f();\nit(\"adds { braces }\", () => {\n  const r = require(\"../lib.js\").add(1, 2);\n});\nit(\"adds\", () => {\n  assert.equal(require(\"../lib.js\").add(1, 2), 3);\n});\n";

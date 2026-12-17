@@ -36,6 +36,7 @@ import { addedSkippedTests, describeSkippedTests } from "./skipped-tests.js";
 import { whitespaceOnlyFiles, describeWhitespaceOnly } from "./whitespace-only.js";
 import { addedCommentedCode, describeCommentedCode } from "./commented-code.js";
 import { addedEmptyTests, describeEmptyTests } from "./empty-tests.js";
+import { addedLoosenedTests, describeLoosenedTests } from "./loosened-tests.js";
 import { projectChecks, runProjectCheck, describeProjectFailure, notInstalled, loosenedConfig, checksWithOriginalConfig } from "./project-checks.js";
 export { TEST_FILE, TEST_DATA };
 import { takeRelayLock } from "./supervise.js";
@@ -513,6 +514,11 @@ async function runRelay(gw, o) {
       const empty = await addedEmptyTests(o.cwd, from, "HEAD", { signal: o.signal }).catch(() => []);
       if (empty.length) { st.emptyTests = empty; summary += ` It adds ${empty.length === 1 ? "a test that checks" : `${empty.length} tests that check`} nothing, so ${empty.length === 1 ? "it passes" : "they pass"} whatever the code does (review before you merge): ${describeEmptyTests(empty)}.`; }
       else delete st.emptyTests;
+      // Test timeouts and retries the work sets: a slower or flaky change passes once its test gets
+      // longer or another try (D-121).
+      const loosened = await addedLoosenedTests(o.cwd, from, "HEAD", { signal: o.signal }).catch(() => []);
+      if (loosened.length) { st.loosenedTests = loosened; summary += ` It gives tests more time or more tries, which can hide a slower or flaky change (review before you merge): ${describeLoosenedTests(loosened)}.`; }
+      else delete st.loosenedTests;
       // CI configuration the work changed: done doesn't depend on it (the relay runs the checks
       // itself), but a CI that lets failures through weakens every later merge.
       const ci = await ciChanges(o.cwd, from, "HEAD", { signal: o.signal }).catch(() => []);

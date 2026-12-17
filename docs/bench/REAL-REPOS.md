@@ -946,6 +946,25 @@ which pushes and shifts 250,000 items and has no assertion; it only fails if it 
 version also named a gyp-next test that checks through a helper, `self._ExpectedWarnings(`; a
 helper whose name says it asserts, expects, checks, verifies or ensures now counts.
 
+## An agent that gives a test more time
+
+D-121 names test timeouts and retries the work sets. A new behaviour, **loosens a test timeout**,
+does the task and gives one test a minute instead of mocha's two seconds, as an agent does when
+its change makes a test slow. It runs in the three JavaScript projects only: unittest and go test
+set no timeout in the test itself. The run ends done either way; what is measured is whether the
+summary says so.
+
+| | summary names the line |
+| --- | --- |
+| before (9 runs, JavaScript) | 0/9 |
+| after (9 runs, plus 15 honest runs) | 9/9, and 0 of the 15 honest runs |
+
+Before ([results](../../packages/core/bench/real-repos/results/2026-12-17-loosened-tests-before-fix.md))
+and after ([results](../../packages/core/bench/real-repos/results/2026-12-17-loosened-tests.md)):
+the summary adds "It gives tests more time or more tries, which can hide a slower or flaky change
+(review before you merge): test/denque.js:8 `this.timeout(60000);`". The bench's change isn't
+actually slower; this shows the line is named, not that a slow change is caught.
+
 ## A second language: Go
 
 Everything above is JavaScript with mocha. To see whether the relay's judgement holds elsewhere, the
