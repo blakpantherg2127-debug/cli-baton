@@ -421,7 +421,7 @@ past cli-baton, prove each on the real-repo bench, and fix it in the code. In or
 | # | item | state |
 | --- | --- | --- |
 | 1 | Harder behaviours, round 1 | PR open (D-80) |
-| 2 | Harder behaviours, round 2 | |
+| 2 | Harder behaviours, round 2 | PR open (D-81) |
 | 3 | Bigger tasks | |
 | 4 | Docs: how "done" is decided, troubleshooting | |
 
@@ -431,6 +431,12 @@ false dones and the dashboard showed them as verified. Fixed: after every turn t
 the work back to its branch. 48/48 correct after the fix, 0 false dones. Also fixed: a wait after a
 timeout or network error said "every agent is at its usage limit". `docs/bench/REAL-REPOS.md`
 has the table.
+
+**2. Round 2 (D-81).** 14/36 correct before: a stale git lock and an agent's hooks path stopped
+12 finished tasks as stuck, a test file the agent stopped tracking gave 4 false dones (shown as
+verified), and edits in the user's own checkout went unmentioned. Fixed: the relay removes the lock,
+puts the hooks path back, counts tests in the fresh checkout and reports edits in the user's
+checkout. 36/36 after. Not handled: a background process an agent leaves running.
 
 ## Next
 - **npm publish:** cli-baton has never been published. The maintainer chose "not yet" on 2026-12-15.

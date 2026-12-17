@@ -451,3 +451,12 @@ and why. P-entries were provisional choices made while the design awaited approv
   build on the relay's branch, otherwise take its files as they stand and commit them as the
   turn's checkpoint. The agent's branch stays, since deleting what an agent made is not the
   relay's call.
+- **D-81 Put back what an agent breaks in git, report what the relay mustn't touch.** After a turn
+  the relay removes a leftover `index.lock` (no git runs once the turn has ended, and leaving it
+  turns a finished task into "stuck") and restores `core.hooksPath` to its value before the first
+  turn (a project's own hooks still run; only the agent's change is undone). Files that change in
+  the user's own checkout during a worktree relay's turn are reported, never reverted: the relay
+  can't tell the agent's edits from the user's own work. The fresh-checkout verification also
+  counts tests, because a test file that is on disk but not committed makes the local count right
+  and the commit wrong. A process an agent leaves running is not stopped: finding it reliably on
+  all three systems needs more than this change, and it doesn't make a done wrong.
