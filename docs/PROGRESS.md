@@ -333,8 +333,8 @@ are listed for the maintainer under "Next" instead. Resume here: the table says 
 | # | Item | State |
 | --- | --- | --- |
 | 1 | Flaky macOS `watchWalls` | merged (#38): fixed in the code (D-74) |
-| 2 | Automatic switching (run, continue, relay) + learning which agent finishes which task | PR open, waiting for CI |
-| 3 | Persistent project intelligence handed to every later agent | PR open, after #39 |
+| 2 | Automatic switching (run, continue, relay) + learning which agent finishes which task | merged (#39): D-75, D-76 |
+| 3 | Persistent project intelligence handed to every later agent | PR open, waiting for CI (D-77) |
 | 4 | `cli-baton dashboard` | |
 | 5 | Phase 3 in-repo: one-command install, first-run setup, upgrade, uninstall, beta guide | |
 
