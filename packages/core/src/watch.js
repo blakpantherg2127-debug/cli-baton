@@ -204,6 +204,28 @@ function readChunk(fd, position, length) {
   return buf.toString("utf8", 0, n);
 }
 
+/**
+ * The latest usage wall recorded in one agent log at or after `since` (ms), or null. Reads only the
+ * log's last 256 KB: a wall is the last thing a session writes before it stops.
+ */
+export function wallInLog(file, tool, since = 0) {
+  let fd;
+  try { fd = openSync(file, "r"); } catch { return null; }
+  try {
+    const size = fstatSync(fd).size;
+    const start = Math.max(0, size - 256 * 1024);
+    let lines = readChunk(fd, start, size - start).split("\n");
+    if (start > 0) lines = lines.slice(1);
+    let found = null, meta = null;
+    for (const line of lines) {
+      const r = tool === "claude" ? claudeWall(line) : codexLine(line);
+      if (r?.meta) { meta = r.meta; continue; }
+      if (r && (r.ts ?? 0) >= since - SKEW_MS) found = r;
+    }
+    return found ? { ...found, cwd: found.cwd ?? meta?.cwd ?? null } : null;
+  } finally { closeSync(fd); }
+}
+
 const TOOL_NAMES = { claude: "Claude Code", codex: "Codex" };
 
 /**

@@ -19,10 +19,11 @@ import { ignoreStateDir } from "./interactive.js";
 import { runVerify } from "./workspace.js";
 import { takeRelayLock } from "./supervise.js";
 import { mkdtempSync } from "node:fs";
+import { trackRecordFor, taskKind } from "./track-record.js";
 
 const COOLING = new Set(["quota", "transient", "timeout"]);
 
-export const RELAY_DEFAULTS = { maxTurns: 30, maxHours: 24, stallTurns: 3, resetMarginMs: 60000, failedRounds: 3, reviewRounds: 2, maxCrashes: 3, cycleTurns: 2, maxCost: null, maxTokens: null };
+export const RELAY_DEFAULTS = { maxTurns: 30, maxHours: 24, stallTurns: 3, resetMarginMs: 60000, failedRounds: 3, reviewRounds: 2, maxCrashes: 3, cycleTurns: 2, maxCost: null, maxTokens: null, switchAfter: 2 };
 const REVIEW_DIFF_CHARS = 80000;
 export const REVIEW_SCHEMA = { type: "object", required: ["approve", "issues"], properties: { approve: { type: "boolean" }, issues: { type: "array", maxItems: 10, items: { type: "string" } } } };
 
@@ -298,6 +299,27 @@ async function runRelay(gw, o) {
   let lastTests = st.turns.at(-1)?.tests ?? null;
   let failedRounds = 0;
   const onTargets = o.on?.length ? o.on.flatMap((n) => resolveOn(gw, n)) : null;
+  // Automatic switching and learning: what kind of task this is, and each agent's track record on it.
+  const adapterOf = (t) => gw.config.targets[t]?.adapter ?? t;
+  if (!st.kind) { st.kind = taskKind(st.goal ?? firstUserText(gw, st.sessionId), o.cwd); writeRelay(gw, st); }
+  const record = o.learn === false ? null : (o.trackRecord ?? trackRecordFor(gw));
+  const agentTargets = onTargets ?? Object.keys(gw.config.targets).filter((id) => gw.status().targets.find((s) => s.target === id)?.capabilities?.agentMode);
+  const agentCount = new Set(agentTargets.map(adapterOf)).size;
+  // With other agents to switch to, "stuck" waits until the next agent has had its turns too.
+  const stallWindow = cfg.switchAfter > 0 && agentCount >= 2 ? cfg.stallTurns + cfg.switchAfter - 1 : cfg.stallTurns;
+  /** Records how a finished turn went, and tracks agents that keep failing (switchAfter turns without progress). */
+  const noteTurn = (target, outcome) => {
+    record?.record(st.kind, adapterOf(target), outcome);
+    const t = st.turns.at(-1);
+    if (t && t.target === target) t.progress = outcome;
+    if (outcome === "none") {
+      st.streak = st.streak?.target === target ? { target, turns: st.streak.turns + 1 } : { target, turns: 1 };
+      if (cfg.switchAfter > 0 && st.streak.turns >= cfg.switchAfter && !(st.demoted ?? []).includes(target)) st.demoted = [...(st.demoted ?? []), target];
+    } else {
+      st.streak = null;
+      if (st.demoted?.includes(target)) st.demoted = st.demoted.filter((x) => x !== target);
+    }
+  };
   const finish = async (status, summary, extra = {}) => {
     if (st.worktree && st.into && (st.turns.length || st.partials?.length || st.recoveries?.length)) {
       const m = await mergeCheck(o.repo, st.branch, st.into, o.signal).catch(() => null);
@@ -330,12 +352,13 @@ async function runRelay(gw, o) {
       st.pendingVerification = ver.problems;
       writeRelay(gw, st);
       info(`  ✗ not done yet: ${ver.problems.join("; ")}`);
-      if (st.verifyFailures >= cfg.stallTurns) return await finish("stuck", `\`${st.verify}\` passes, but the task isn't verified after ${st.verifyFailures} tries on the same code: ${ver.problems.join("; ")}. Work so far is on ${st.branch}.`);
+      if (st.verifyFailures >= stallWindow) return await finish("stuck", `\`${st.verify}\` passes, but the task isn't verified after ${st.verifyFailures} tries on the same code: ${ver.problems.join("; ")}. Work so far is on ${st.branch}.`);
       return null;
     }
     delete st.pendingVerification; delete st.verifyFailures; delete st.lastFailedTree;
     const head = (await git(o.cwd, ["rev-parse", "--short", "HEAD"], o.signal)).out;
-    const done = `Done in ${st.turns.length} turn(s) across ${new Set(st.turns.map((t) => t.target)).size} agent(s): \`${st.verify}\` passes${head ? ` on commit ${head}` : ""}${ver.note ? ` (${ver.note})` : ""}.`;
+    const sw = st.switches?.length ? `, switching agents ${st.switches.length} time(s) on its own` : "";
+    const done = `Done in ${st.turns.length} turn(s) across ${new Set(st.turns.map((t) => t.target)).size} agent(s)${sw}: \`${st.verify}\` passes${head ? ` on commit ${head}` : ""}${ver.note ? ` (${ver.note})` : ""}.`;
     if (!st.review) return await finish("done", `${done} Review and merge branch ${st.branch}.`);
     // Team mode: a different agent reviews the whole change before it counts as done.
     const v = await review(gw, st, o, info, implementer);
@@ -390,7 +413,19 @@ async function runRelay(gw, o) {
     let ready = onTargets ? onTargets.filter((t) => gw.status().targets.some((s) => s.target === t && s.state === "ready" && s.capabilities?.agentMode)) : continuationTargets(gw, null);
     // Picked up from a tool that just stopped: the first turn goes elsewhere when it can.
     if (!st.turns.length && st.avoidFirst) { const other = ready.filter((t) => gw.config.targets[t]?.adapter !== st.avoidFirst); if (other.length) ready = other; }
-    const ordered = last && ready.includes(last) ? [last, ...ready.filter((t) => t !== last)] : ready;
+    // Learned: the agent with the best track record on this kind of task goes first (an explicit
+    // --on list keeps its order).
+    if (record && !onTargets && ready.length > 1) {
+      const r = record.rank(st.kind, ready.map((t) => ({ target: t, agent: adapterOf(t) })));
+      if (r.reason && r.order.join() !== st.rankNote) { info(`  (${r.reason}; ${r.order[0]} first)`); st.rankNote = r.order.join(); }
+      ready = r.order;
+    }
+    // An agent that keeps failing goes to the back: the work moves to the next agent with no command.
+    const demoted = (st.demoted ?? []).filter((t) => ready.includes(t));
+    const fresh_ = ready.filter((t) => !demoted.includes(t));
+    const lead = last && fresh_.includes(last) ? [last, ...fresh_.filter((t) => t !== last)] : fresh_;
+    const ordered = [...lead, ...demoted];
+    if (last && ordered.length && ordered[0] !== last && demoted.includes(last)) info(`\n  ↪ ${last} made no progress in ${st.streak?.target === last ? st.streak.turns : cfg.switchAfter} turns in a row; the work moves to ${ordered[0]}.`);
 
     if (!ordered.length) {
       const at = nextReset(gw);
@@ -415,6 +450,7 @@ async function runRelay(gw, o) {
     // Each turn's verify run gets an id of its own, so its result can't be confused with an earlier one.
     const runId = `${st.sessionId}#${st.turns.length + 1}@${now()}-${Math.random().toString(36).slice(2, 8)}`;
     let result = null, failure = null;
+    const stops = {};
     for (const target of ordered) {
       info(`\n── turn ${st.turns.length + 1} on ${target}${last && target !== last ? ` (handoff from ${last})` : ""}`);
       // Written before the agent may edit anything: if this process dies mid-turn, the next start
@@ -436,6 +472,8 @@ async function runRelay(gw, o) {
         if (o.signal?.aborted) break;
         const a = e.attempts?.find((x) => x.outcome === "error") ?? e.attempts?.[0];
         info(`  ${target} stopped: ${a?.code ?? e.code}${a?.reason ? `: ${a.reason}` : ""}`);
+        stops[target] = COOLING.has(a?.cls) ? "limit" : "error";
+        record?.record(st.kind, adapterOf(target), stops[target]);
       }
     }
     if (!result) {
@@ -463,6 +501,8 @@ async function runRelay(gw, o) {
     st.turns.push({ n: st.turns.length + 1, target: result.target, handoffFrom: result.handoff?.from ?? null, at: now(), tests: lastTests, commit: commit.sha, diffHash: commit.treeHash, ...(result.usage ? { usage: { input: result.usage.input ?? 0, output: result.usage.output ?? 0, usd: result.cost?.usd ?? 0 } } : {}), ...(commit.ok ? {} : { uncommitted: true }) });
     if (commit.ok) delete st.uncommitted;
     else st.uncommitted = { error: commit.error, failures: (st.uncommitted?.failures ?? 0) + 1 };
+    const from = last ?? ordered[0];
+    if (from && result.target !== from) (st.switches ??= []).push({ turn: st.turns.length, from, to: result.target, reason: stops[from] ?? (demoted.includes(from) ? "no progress" : ordered.includes(from) ? "error" : "limit") });
     writeRelay(gw, st);
     info(`  ${passed ? "✓" : "✗"} ${st.verify}: ${lastTests.summary}${commit.sha ? ` · checkpoint ${commit.sha.slice(0, 8)}` : ""}`);
 
@@ -472,18 +512,30 @@ async function runRelay(gw, o) {
       if (st.uncommitted.failures >= cfg.stallTurns) return commitStuck();
       continue;
     }
+    const hadReview = Boolean(st.pendingReview);
+    const prevProblems = st.pendingVerification?.length ?? null;
     delete st.pendingReview;
     delete st.pendingVerification; // re-judged below when verify passes
+    const prevTurn = st.turns.at(-2);
+    const sameTree = Boolean(prevTurn?.diffHash) && prevTurn.diffHash === commit.treeHash;
     if (passed) {
       const r = await onPass(result.target);
-      if (r) return r;
+      if (r) { noteTurn(result.target, r.status === "done" ? "finish" : "none"); writeRelay(gw, st); return r; }
+      // Tests pass but the work isn't verified (or a reviewer wants changes): progress if the
+      // suite just turned green, or fewer problems remain than before.
+      const problems = st.pendingVerification?.length ?? 0;
+      const moved = !sameTree && (!passes(prevTurn?.tests ?? st.baseline?.tests) || hadReview || st.pendingReview || (prevProblems != null && problems < prevProblems));
+      noteTurn(result.target, moved ? "progress" : "none");
+      writeRelay(gw, st);
       continue;
     }
+    noteTurn(result.target, !sameTree && improved(prevTurn?.tests ?? st.baseline?.tests, lastTests) ? "progress" : "none");
+    writeRelay(gw, st);
 
     // Stalled: the same failing count and the same tree for stallTurns turns in a row.
-    const recent = st.turns.slice(st.stallFrom ?? 0).slice(-cfg.stallTurns);
-    if (recent.length === cfg.stallTurns && recent.every((t) => t.diffHash === recent[0].diffHash && t.tests?.failed === recent[0].tests?.failed)) {
-      return await finish("stuck", `No progress in ${cfg.stallTurns} turns (same code, same ${recent[0].tests?.failed ?? "?"} failing). Work so far is on ${st.branch}; give the next agent a hint with \`cli-baton run --session ${st.sessionId} --agent --allow-edits "<hint>"\`, then \`cli-baton relay --resume\`.`);
+    const recent = st.turns.slice(st.stallFrom ?? 0).slice(-stallWindow);
+    if (recent.length === stallWindow && recent.every((t) => t.diffHash === recent[0].diffHash && t.tests?.failed === recent[0].tests?.failed)) {
+      return await finish("stuck", `No progress in ${stallWindow} turns${new Set(recent.map((t) => t.target)).size > 1 ? ` across ${[...new Set(recent.map((t) => t.target))].join(" and ")}` : ""} (same code, same ${recent[0].tests?.failed ?? "?"} failing). Work so far is on ${st.branch}; give the next agent a hint with \`cli-baton run --session ${st.sessionId} --agent --allow-edits "<hint>"\`, then \`cli-baton relay --resume\`.`);
     }
     const cycle = findCycle(st.turns.slice(st.stallFrom ?? 0), cfg.cycleTurns);
     if (cycle) return await finish("stuck", `The agents are going in circles: the code went back to exactly what it was after turn ${cycle.firstTurn} ${cycle.count} times, with no fewer failing tests. Work so far is on ${st.branch}; give the next agent a hint with \`cli-baton run --session ${st.sessionId} --agent --allow-edits "<hint>"\`, then \`cli-baton relay --resume\`.`);
@@ -508,6 +560,24 @@ export async function recoverInFlight(gw, st, o, info, now = Date.now) {
   writeRelay(gw, st);
   info(c.sha ? `  recovered the unfinished edits of turn ${f.n} (${f.target}) · checkpoint ${c.sha.slice(0, 8)}` : c.ok ? `  turn ${f.n} (${f.target}) was cut off before it changed anything` : `  turn ${f.n} (${f.target}) left edits that could not be committed yet: ${String(c.error).slice(0, 200)}`);
   return c;
+}
+
+/**
+ * Whether a failing turn moved the task forward from the one before: fewer failing tests, or as
+ * many failing and more passing. When the counts aren't known (a suite without parsable output,
+ * or a check that didn't finish), a changed tree counts as progress: there's nothing to judge by.
+ */
+export function improved(prev, cur) {
+  if (!prev || !cur) return true;
+  const n = (x) => Number.isInteger(x);
+  if (cur.incomplete || prev.incomplete || !n(cur.failed) || !n(prev.failed)) return true;
+  if (passes(prev)) return false;
+  if (cur.failed < prev.failed) return true;
+  return cur.failed === prev.failed && n(cur.passed) && n(prev.passed) && cur.passed > prev.passed;
+}
+
+function firstUserText(gw, id) {
+  try { return gw.sessionStore.load(id).turns?.find((t) => t.role === "user")?.text ?? ""; } catch { return ""; }
 }
 
 /** Adds a run's reported usage to the relay's running total (kept in the state, so it survives restarts). */
