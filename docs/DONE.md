@@ -37,7 +37,10 @@ A relay is **done** only when all of these hold for one committed revision on it
    <name>`), a `build` script that is only `tsc` when there is no other type check (Vitest and
    tsx strip types without checking them), a `typecheck`, `lint` or `vet` target in the Makefile, `go vet ./...` in a Go
    module, and `ruff check`, `flake8` or `mypy` where a Python project configures them (mypy
-   when its config names the files to check). Those that pass then must still pass at done, and a failing one goes to the next agent
+   when its config names the files to check). Formatting too: a `format:check`, `check-format`,
+   `prettier:check` or similar script (one that writes files doesn't count), a `format-check` or
+   `fmt-check` Makefile target, `gofmt -l .` in a Go module (any file it lists fails it), and
+   `black --check .` or `ruff format --check` where a Python project configures them. Those that pass then must still pass at done, and a failing one goes to the next agent
    with the end of its output. One your test command already runs is left out, and so is one that
    already fails, isn't installed or writes into your checkout. `--no-project-checks` turns this off.
    **And not by turning them off.** A check can be made to pass by changing its configuration: a

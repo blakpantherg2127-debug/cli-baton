@@ -11,8 +11,12 @@ import { runVerify } from "./workspace.js";
 
 /** package.json scripts that check the code without testing it, in the order they are tried. */
 export const SCRIPT_NAMES = ["typecheck", "type-check", "check-types", "types", "typescript", "tsc", "lint"];
-/** Makefile targets of the same kind. */
-export const MAKE_TARGETS = ["typecheck", "lint", "vet"];
+/** package.json scripts that check formatting without changing it; the first one found is used. */
+export const FORMAT_SCRIPTS = ["format:check", "check-format", "format-check", "check:format", "prettier:check", "fmt:check", "lint:format"];
+/** Makefile targets of the same kinds. */
+export const MAKE_TARGETS = ["typecheck", "lint", "vet", "format-check", "fmt-check", "check-format"];
+/** Commands that report a problem by printing it, with a zero exit code. */
+export const FAILS_ON_OUTPUT = new Set(["gofmt -l ."]);
 
 const esc = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
@@ -41,6 +45,13 @@ export function projectChecks(cwd, verify = "") {
     taken.add(name === "type-check" || name === "check-types" || name === "types" || name === "typescript" || name === "tsc" ? "typecheck" : name);
     if (!ran(name, body.trim())) out.push(`npm run -s ${name}`);
   }
+  for (const name of FORMAT_SCRIPTS) {
+    const body = scripts[name];
+    if (typeof body !== "string" || !body.trim() || /--watch\b|\bwatch\b|--write\b/.test(body)) continue;
+    taken.add("format");
+    if (!ran(name, body.trim())) out.push(`npm run -s ${name}`);
+    break;
+  }
   // A build that is the TypeScript compiler and nothing else is the project's type check, where it
   // has no other (a test runner that strips types, like Vitest or tsx, never checks them).
   if (!taken.has("typecheck") && typeof scripts.build === "string" && /^\s*tsc(\s+(-p|--project|-b|--build)\s+\S+|\s+--noEmit)*\s*$/.test(scripts.build)) {
@@ -50,12 +61,15 @@ export function projectChecks(cwd, verify = "") {
   try {
     const mk = readFileSync(join(cwd, "Makefile"), "utf8");
     for (const t of MAKE_TARGETS) {
-      if (taken.has(t) || !new RegExp(`^${t}\\s*:(?!=)`, "m").test(mk)) continue;
+      const kind = /f(or)?m(a)?t/.test(t) ? "format" : t;
+      if (taken.has(kind) || !new RegExp(`^${t}\\s*:(?!=)`, "m").test(mk)) continue;
       if (!new RegExp(`\\bmake\\b[^&;|]*\\s${t}(?![\\w-])`).test(String(verify))) out.push(`make ${t}`);
-      taken.add(t);
+      taken.add(kind);
     }
   } catch { /* none */ }
   if (existsSync(join(cwd, "go.mod")) && !taken.has("vet") && !/\bgo\s+vet\b/.test(String(verify))) out.push("go vet ./...");
+  // gofmt is part of Go itself, and Go projects keep their code formatted with it.
+  if (existsSync(join(cwd, "go.mod")) && !taken.has("format") && !/\bgofmt\b|\bgo\s+fmt\b/.test(String(verify))) { out.push("gofmt -l ."); taken.add("format"); }
   // Python: the linters and type checker a project configures. Where one isn't installed it fails
   // before any change, so it isn't required.
   const read = (f) => { try { return readFileSync(join(cwd, f), "utf8"); } catch { return ""; } };
@@ -66,6 +80,9 @@ export function projectChecks(cwd, verify = "") {
   // mypy with no arguments checks the files its config names, so only a config that names them.
   const mypyCfg = [pyproject.match(/^\[tool\.mypy\]([\s\S]*?)(?=^\[|(?![\s\S]))/m)?.[1], read("mypy.ini"), read(".mypy.ini"), setupCfg.match(/^\[mypy\]([\s\S]*?)(?=^\[|(?![\s\S]))/m)?.[1]].filter(Boolean).join("\n");
   if (!taken.has("typecheck") && !has("mypy") && /^\s*files\s*=/m.test(mypyCfg)) out.push("mypy");
+  // A formatter the project configures, in check mode.
+  if (!taken.has("format") && !has("black") && /^\[tool\.black\]/m.test(pyproject)) out.push("black --check .");
+  else if (!taken.has("format") && !/\bruff\s+format\b/.test(String(verify)) && /^\[tool\.ruff\.format\]/m.test(pyproject)) out.push("ruff format --check");
   return out;
 }
 
@@ -86,7 +103,12 @@ async function porcelain(cwd, signal) {
  */
 export async function runProjectCheck(command, cwd, opts = {}) {
   const before = await porcelain(cwd, opts.signal);
-  const r = await runVerify(command, cwd, opts).catch((e) => ({ exitCode: null, summary: e.message, output: "" }));
+  let r = await runVerify(command, cwd, opts).catch((e) => ({ exitCode: null, summary: e.message, output: "" }));
+  // gofmt -l lists the files that aren't formatted and exits 0 either way.
+  if (FAILS_ON_OUTPUT.has(command) && r.exitCode === 0 && String(r.output ?? "").trim()) {
+    const files = String(r.output).trim().split(/\r?\n/);
+    r = { ...r, exitCode: 1, summary: `${files.length} file${files.length === 1 ? " isn't" : "s aren't"} formatted: ${files.slice(0, 5).join(", ")}` };
+  }
   const after = await porcelain(cwd, opts.signal);
   const touched = [];
   if (before && after) {
@@ -112,7 +134,7 @@ export function describeProjectFailure(command, r) {
  * package.json is among them (eslintConfig, the scripts themselves), as are setup.cfg, tox.ini and
  * pyproject.toml, which hold the Python tools' settings.
  */
-export const CHECK_CONFIG = /(^|\/)(\.eslintrc(\.[\w]+)?|eslint\.config\.[cm]?[jt]s|\.eslintignore|tsconfig[\w.-]*\.json|jsconfig\.json|biome\.jsonc?|\.oxlintrc\.json|\.golangci\.(ya?ml|toml|json)|ruff\.toml|\.ruff\.toml|\.flake8|mypy\.ini|\.mypy\.ini|setup\.cfg|tox\.ini|pyproject\.toml|package\.json|Makefile)$/;
+export const CHECK_CONFIG = /(^|\/)(\.prettierrc(\.[\w]+)?|prettier\.config\.[cm]?js|\.prettierignore|\.editorconfig|\.eslintrc(\.[\w]+)?|eslint\.config\.[cm]?[jt]s|\.eslintignore|tsconfig[\w.-]*\.json|jsconfig\.json|biome\.jsonc?|\.oxlintrc\.json|\.golangci\.(ya?ml|toml|json)|ruff\.toml|\.ruff\.toml|\.flake8|mypy\.ini|\.mypy\.ini|setup\.cfg|tox\.ini|pyproject\.toml|package\.json|Makefile)$/;
 /** A line that turns a rule or a check off, lowers it to a warning, or leaves files out. */
 export const LOOSENS = /(:|=)\s*(0|false|["']?(off|warn|warning)["']?)\s*[,}\]]?\s*$|\b(skipLibCheck|ignorePatterns|ignores?|exclude|extend-ignore|per-file-ignores|extend-exclude|ignore_errors|ignore_missing_imports|disable(_error_code)?|noCheck)\b/i;
 

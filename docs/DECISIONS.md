@@ -686,3 +686,11 @@ and why. P-entries were provisional choices made while the design awaited approv
   (`eslint-disable`, `@ts-ignore`, `# noqa`) aren't covered: they are often legitimate and
   part of the code, and a reviewer sees them in the diff. `--no-project-checks` turns this off
   with the rest, for a goal that changes a check's configuration.
+- **D-99 Formatting is one of the project's checks.** Many projects' CI fails on unformatted
+  code, and an agent that doesn't run the formatter leaves some (3 false dones out of 3 on the Go
+  tasks). The same rule as D-97 applies: found by convention, required only if it passes before
+  any change. A script that rewrites files (`prettier --write`) isn't a check and is left out, so
+  the relay never formats the code itself: fixing it is the agent's turn, like any failing check.
+  `gofmt -l .` exits 0 whether or not it lists files, so for it a listed file is the failure.
+  Prettier is found only through a script, since running `prettier --check .` on a project that
+  never ran it would flag files the project doesn't format.
