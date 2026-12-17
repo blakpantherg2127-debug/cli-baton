@@ -332,8 +332,8 @@ are listed for the maintainer under "Next" instead. Resume here: the table says 
 
 | # | Item | State |
 | --- | --- | --- |
-| 1 | Flaky macOS `watchWalls` | PR #38: fixed in the code (D-74), waiting for CI |
-| 2 | Automatic switching (run, continue, relay) + learning which agent finishes which task | next |
+| 1 | Flaky macOS `watchWalls` | merged (#38): fixed in the code (D-74) |
+| 2 | Automatic switching (run, continue, relay) + learning which agent finishes which task | PR open, waiting for CI |
 | 3 | Persistent project intelligence handed to every later agent | |
 | 4 | `cli-baton dashboard` | |
 | 5 | Phase 3 in-repo: one-command install, first-run setup, upgrade, uninstall, beta guide | |
@@ -343,7 +343,18 @@ are listed for the maintainer under "Next" instead. Resume here: the table says 
 right after `watch` started was never reported. That is a real bug (a missed wall), so the code
 was fixed, not the test: a 2 s sweep backs up native events. A new test runs with native events
 off and still sees every wall. Real-repo proof doesn't apply to this item (it's about log
-tailing, not tasks).
+tailing, not tasks). Windows CI then showed a folder whose mtime didn't move when a log
+appeared in it, so every 15th sweep lists every folder anyway; the test pins a folder's mtime to
+reproduce that on every platform.
+
+**2. Automatic switching and learning (D-75, D-76).** `relay` moves the work off an agent after
+2 turns without measured progress; `run` and `continue` move it when an agent stops at a limit,
+an error or a timeout, carrying over what was done. Every relay turn goes into a per-machine track
+record by task kind, and with enough evidence the agent that finishes that kind goes first.
+Real-repo proof: keeps-failing tasks went from 0/6 finished (no switching) to 6/6; with the
+learned record, 1.3 turns per task instead of 3. All 54 scripted runs as expected, no false done.
+What it doesn't show: how real agents fail, or which real agent is better at what (no CLI is
+signed in on the build machines); scripted agents prove the relay's side only.
 
 ## Next
 - **npm publish:** cli-baton has never been published. The maintainer chose "not yet" on 2026-12-15.
