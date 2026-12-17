@@ -40,7 +40,8 @@ const gw = await createGateway({
   config: { targets: Object.fromEntries(agents.map((a) => [a.id, { adapter: a.id, provider: a.id }])) }
 });
 try {
-  const r = await relay(gw, { cwd: dir, goal: "Write three steps.", verify: "node check.js", on: ["aa", "bb"], resume: flags.includes("--resume"), out: { write() {} }, info: () => {} });
+  const wt = process.env.RELAY_ID ? { worktree: true, id: process.env.RELAY_ID, worktreeDir: process.env.WORKTREE_DIR, setup: "none" } : {};
+  const r = await relay(gw, { cwd: dir, goal: "Write three steps.", verify: "node check.js", on: ["aa", "bb"], resume: flags.includes("--resume"), ...wt, out: { write() {} }, info: () => {} });
   process.stdout.write(JSON.stringify(r) + "\n");
   process.exitCode = r.status === "done" ? 0 : 1;
 } finally { await gw.close(); }

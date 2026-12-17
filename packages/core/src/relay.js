@@ -9,8 +9,8 @@
 //
 // State lives in <stateDir>/relay.json, so `cli-baton relay --resume` picks up after an
 // interruption (Ctrl-C, a closed terminal, a reboot).
-import { existsSync, readFileSync, writeFileSync, statSync, renameSync, copyFileSync, rmSync } from "node:fs";
-import { join } from "node:path";
+import { existsSync, readFileSync, writeFileSync, statSync, renameSync, copyFileSync, rmSync, mkdirSync, readdirSync } from "node:fs";
+import { join, dirname, basename } from "node:path";
 import { createHash } from "node:crypto";
 import { GatewayError } from "./errors.js";
 import { runProcess } from "./process.js";
@@ -25,28 +25,43 @@ export const RELAY_DEFAULTS = { maxTurns: 30, maxHours: 24, stallTurns: 3, reset
 const REVIEW_DIFF_CHARS = 80000;
 export const REVIEW_SCHEMA = { type: "object", required: ["approve", "issues"], properties: { approve: { type: "boolean" }, issues: { type: "array", maxItems: 10, items: { type: "string" } } } };
 
-function statePath(gw) { return join(gw.stateDir, "relay.json"); }
+// An in-place relay (on your checkout) keeps its state in relay.json; a relay in a worktree of its
+// own keeps it in relays/<id>.json, so several can run at once.
+function statePath(gw, id) { return id ? join(gw.stateDir, "relays", `${id}.json`) : join(gw.stateDir, "relay.json"); }
+const fileOf = (gw, st) => statePath(gw, st?.worktree ? st.id : null);
 /** True while the relay recorded in this state is running in a live process. */
 export function relayActive(st) {
   if (st?.status !== "running" || !st.pid) return false;
   try { process.kill(st.pid, 0); return true; } catch (e) { return e.code === "EPERM"; }
 }
 
-export function readRelay(gw) {
+export function readRelay(gw, id) {
   if (!gw.stateDir) return null;
   // relay.json is replaced atomically, so it is whole or missing; the backup covers a file that a
   // crash, a full disk or another program left unreadable.
-  for (const f of [statePath(gw), `${statePath(gw)}.bak`]) {
+  for (const f of [statePath(gw, id), `${statePath(gw, id)}.bak`]) {
     if (!existsSync(f)) continue;
     try { return JSON.parse(readFileSync(f, "utf8")); } catch { /* try the backup */ }
   }
   return null;
 }
+/** Every relay recorded in this folder: the in-place one and those in worktrees. */
+export function listRelays(gw) {
+  if (!gw.stateDir) return [];
+  const out = [];
+  const inPlace = readRelay(gw);
+  if (inPlace) out.push(inPlace);
+  const dir = join(gw.stateDir, "relays");
+  if (existsSync(dir)) for (const f of readdirSync(dir).filter((n) => n.endsWith(".json")).sort()) { const st = readRelay(gw, f.slice(0, -5)); if (st) out.push(st); }
+  return out;
+}
+
 /** Writes the relay's state so that a crash at any moment leaves the old or the new state, never half of one. */
 export function writeRelay(gw, st) {
   if (!gw.stateDir) return;
   ignoreStateDir(gw);
-  const f = statePath(gw), tmp = `${f}.${process.pid}.tmp`;
+  const f = fileOf(gw, st), tmp = `${f}.${process.pid}.tmp`;
+  mkdirSync(dirname(f), { recursive: true });
   writeFileSync(tmp, JSON.stringify(st, null, 2));
   try { if (existsSync(f)) copyFileSync(f, `${f}.bak`); } catch { /* the backup is best effort */ }
   try { renameSync(tmp, f); } catch (e) {
@@ -97,10 +112,69 @@ export function nextReset(gw) {
  * @returns {Promise<{status: "done"|"stuck"|"limit"|"unavailable", turns: number, branch: string, sessionId: string, tests?: object}>}
  */
 export async function relay(gw, o) {
-  // One relay per checkout at a time: two would commit over each other.
-  const lock = takeRelayLock(gw.stateDir);
-  if (!lock.ok) throw new GatewayError(`a relay is already running in this folder (pid ${lock.pid})`, { code: "INVALID_REQUEST", hint: "Wait for it to finish, or stop it with Ctrl-C in its terminal; `cli-baton relay --resume` carries on later." });
-  try { return await runRelay(gw, o); } finally { lock.release(); }
+  const locks = [];
+  try { return await runRelay(gw, { ...o, repo: o.cwd, locks }); } finally { for (const l of locks) l.release(); }
+}
+
+/** One relay per checkout at a time (two would commit over each other); worktree relays each have their own. */
+function lockRelay(gw, o, st) {
+  const name = st.worktree ? `relay-${st.id}.lock` : "relay.lock";
+  const lock = takeRelayLock(gw.stateDir, process.pid, name);
+  if (!lock.ok) throw new GatewayError(`${st.worktree ? `the relay ${st.id}` : "a relay in this folder"} is already running (pid ${lock.pid})`, { code: "INVALID_REQUEST", hint: "Wait for it to finish, or stop it with Ctrl-C in its terminal; `cli-baton relay --resume` carries on later." });
+  o.locks.push(lock);
+}
+
+/** The relay that `--resume` means: the one named by id, else the only one that isn't done. */
+function pickResumable(gw, o) {
+  if (o.id) return readRelay(gw, o.id) ?? (readRelay(gw)?.id === o.id ? readRelay(gw) : null);
+  const all = listRelays(gw).filter((r) => !r.queue);
+  const open = all.filter((r) => r.status !== "done");
+  if (open.length > 1) throw new GatewayError(`${open.length} relays in this folder can be resumed`, { code: "INVALID_REQUEST", hint: `Name one with --id: ${open.map((r) => `${r.id ?? "(in place)"} on ${r.branch} (${r.status})`).join("; ")}.` });
+  return open[0] ?? readRelay(gw);
+}
+
+/** The install step a fresh worktree needs before tests can run, judged from the lock file. */
+export function detectSetup(dir) {
+  if (existsSync(join(dir, "pnpm-lock.yaml"))) return "pnpm install --frozen-lockfile";
+  if (existsSync(join(dir, "yarn.lock"))) return "yarn install --frozen-lockfile";
+  if (existsSync(join(dir, "package-lock.json")) || existsSync(join(dir, "npm-shrinkwrap.json"))) return "npm ci";
+  if (existsSync(join(dir, "package.json"))) return "npm install";
+  return null;
+}
+
+/** Where a relay's worktree lives: outside your checkout, so your tools and file watchers never see it. */
+function worktreeRoot(gw, repoTop, o) {
+  if (o.worktreeDir) return o.worktreeDir;
+  const base = gw.workDir ? dirname(gw.workDir) : join(repoTop, ".clibaton");
+  return join(base, "worktrees", `${basename(repoTop)}-${createHash("sha256").update(repoTop).digest("hex").slice(0, 6)}`);
+}
+
+/** (Re)creates the worktree for a relay and runs its setup; returns null or a reason it can't. */
+async function ensureWorktree(gw, st, o, info) {
+  if (existsSync(join(st.worktree, ".git"))) return null;
+  await git(o.repo, ["worktree", "prune"], o.signal);
+  mkdirSync(dirname(st.worktree), { recursive: true });
+  const exists = (await git(o.repo, ["rev-parse", "--verify", "--quiet", `refs/heads/${st.branch}`], o.signal)).ok;
+  const add = await git(o.repo, exists ? ["worktree", "add", st.worktree, st.branch] : ["worktree", "add", "-b", st.branch, st.worktree, st.base], o.signal);
+  if (!add.ok) return `could not create a worktree at ${st.worktree}: ${add.err}`;
+  if (st.setup) {
+    info(`  setting up the worktree: ${st.setup}`);
+    const v = await runVerify(st.setup, st.worktree, { signal: o.signal, env: gw.env, timeoutMs: 20 * 60000 }).catch((e) => ({ exitCode: null, summary: e.message }));
+    if (v.exitCode !== 0) return `the setup command \`${st.setup}\` failed in the worktree (${v.summary ?? `exit ${v.exitCode}`})`;
+  }
+  return null;
+}
+
+/**
+ * Whether the relay's branch merges cleanly into `into`, checked without touching any checkout
+ * (git merge-tree, git 2.38+). Returns { into, clean, conflicts } or null when git can't tell.
+ */
+export async function mergeCheck(repo, branch, into, signal) {
+  if (!into) return null;
+  const r = await runProcess({ bin: "git", args: ["merge-tree", "--write-tree", "--name-only", "--no-messages", into, branch], cwd: repo, timeoutMs: 60000, signal });
+  if (r.code === 0) return { into, clean: true, conflicts: [] };
+  if (r.code === 1) return { into, clean: false, conflicts: `${r.stdout}`.trim().split(/\r?\n/).slice(1).filter(Boolean).slice(0, 50) };
+  return null; // older git, or an unknown ref
 }
 
 async function runRelay(gw, o) {
@@ -114,15 +188,41 @@ async function runRelay(gw, o) {
   const top = await git(o.cwd, ["rev-parse", "--show-toplevel"], o.signal);
   if (!top.ok) throw new GatewayError(`${o.cwd} is not a git repository`, { code: "INVALID_REQUEST", hint: "relay works on a branch of its own and commits a checkpoint after every turn, so it needs git. Run `git init` and commit first." });
 
-  const existing = readRelay(gw);
-  let st = o.resume ? existing : null;
+  const existing = o.resume ? pickResumable(gw, o) : readRelay(gw);
+  let st = o.resume ? existing : null, fresh = false;
   if (o.resume && !st) throw new GatewayError("no relay to resume in this folder", { code: "INVALID_REQUEST", hint: 'Start one with `cli-baton relay "<goal>" --verify "npm test"`.' });
   if (st?.status === "done" && o.resume) { info(`The relay on ${st.branch} already finished: ${st.summary ?? "tests pass"}.`); return { status: "done", turns: st.turns.length, branch: st.branch, sessionId: st.sessionId }; }
   if (!st) {
     if (!o.goal && !o.pickup) throw new GatewayError('usage: cli-baton relay "<goal>" --verify "<test command>"   (or --pickup to finish your latest Claude Code, Codex or Antigravity session)', { code: "INVALID_REQUEST" });
     if (!o.verify) throw new GatewayError("relay needs --verify: the command that proves the task is done", { code: "INVALID_REQUEST", hint: 'For example --verify "npm test". The relay stops when it passes.' });
+    const stamp = new Date(now()).toISOString().replace(/[-:]/g, "").replace(/\..*$/, "").replace("T", "-");
+    const base = (await git(o.cwd, ["rev-parse", "HEAD"], o.signal)).out || null;
+    if (o.worktree && !o.pickup) {
+      // Isolated: a worktree of its own on a new branch. Your checkout, its branch and any edits
+      // you haven't committed stay exactly as they are, and several relays can run at once.
+      const id = o.id ?? `${stamp}-${Math.random().toString(16).slice(2, 6)}`;
+      if (!/^[\w.-]{1,64}$/.test(id)) throw new GatewayError(`invalid relay id ${JSON.stringify(id)}`, { code: "INVALID_REQUEST", hint: "Use letters, digits, dot, dash and underscore." });
+      if (readRelay(gw, id)) throw new GatewayError(`a relay with id ${id} already exists`, { code: "INVALID_REQUEST", hint: `Resume it with \`cli-baton relay --resume --id ${id}\`.` });
+      const into = (await git(o.cwd, ["symbolic-ref", "--quiet", "--short", "HEAD"], o.signal)).out || base;
+      const topDir = top.out;
+      st = { version: 1, id, pid: process.pid, goal: o.goal ?? null, verify: o.verify, branch: `baton/relay-${id}`, base, into, worktree: join(worktreeRoot(gw, topDir, o), id), repo: topDir,
+        setup: o.setup === "none" ? null : o.setup ?? detectSetup(topDir), ...(o.queue ? { queue: o.queue } : {}),
+        review: o.review ? { by: o.reviewBy ?? null } : null, reviews: [], sessionId: `relay-${id}`, startedAt: now(), status: "running", turns: [] };
+      fresh = true;
+      lockRelay(gw, o, st);
+      const dirtyHere = await git(o.cwd, ["status", "--porcelain", "--", ".", ":(exclude).clibaton"], o.signal);
+      if (dirtyHere.out) info(`  (your uncommitted changes stay in your checkout and are not part of this relay; it starts from commit ${String(base).slice(0, 8)})`);
+      writeRelay(gw, st);
+      const why = await ensureWorktree(gw, st, o, info);
+      if (why) { st.status = "unavailable"; st.summary = why; st.endedAt = now(); writeRelay(gw, st); throw new GatewayError(why, { code: "INVALID_REQUEST", hint: st.setup ? "Pass --setup \"<command>\" to change the install step, or --setup none to skip it." : undefined }); }
+      info(`Relay ${id} started in its own worktree on branch ${st.branch}${st.into ? `, from ${st.into}` : ""}: ${st.worktree}\nYour checkout is untouched. Stop any time with Ctrl-C; \`cli-baton relay --resume${o.queue ? "" : ` --id ${id}`}\` carries on.`);
+    }
+  }
+  if (fresh) {
+    // just started in its own worktree
+  } else if (!st) {
     // --pickup: finish the session an agent was working on (it usually just hit its limit). Its
-    // uncommitted work is that session's, so it becomes the relay's first checkpoint.
+    // uncommitted work is that session's, so it becomes the relay's first checkpoint, in place.
     const picked = o.pickup ? await pickUp(gw, { cwd: o.cwd, from: o.from, file: o.file, env: o.env }) : null;
     if (picked) info(picked.message);
     // Build output the project's .gitignore misses (target/, node_modules/ …) isn't the user's work.
@@ -132,6 +232,7 @@ async function runRelay(gw, o) {
     const stamp = new Date(now()).toISOString().replace(/[-:]/g, "").replace(/\..*$/, "").replace("T", "-");
     const branch = `baton/relay-${stamp}`;
     const base = (await git(o.cwd, ["rev-parse", "HEAD"], o.signal)).out || null;
+    lockRelay(gw, o, { worktree: null });
     const sw = await git(o.cwd, ["switch", "-c", branch], o.signal);
     if (!sw.ok) throw new GatewayError(`could not create branch ${branch}: ${sw.err}`, { code: "INVALID_REQUEST" });
     if (picked && dirty.out) await checkpoint(o.cwd, info, `relay: work in progress from the ${picked.source.tool} session`, o.signal);
@@ -139,7 +240,20 @@ async function runRelay(gw, o) {
       ...(picked ? { pickedUp: { tool: picked.source.tool, nativeId: String(picked.source.id) }, avoidFirst: picked.switchFrom } : {}) };
     writeRelay(gw, st);
     info(`Relay started on branch ${branch} (session ${st.sessionId}). Stop any time with Ctrl-C; \`cli-baton relay --resume\` carries on.`);
+  } else if (st.worktree) {
+    lockRelay(gw, o, st);
+    const crashed = st.status === "running";
+    st.status = "running";
+    st.pid = process.pid;
+    if (!crashed) st.stallFrom = st.turns.length;
+    if (st.uncommitted) st.uncommitted.failures = 0;
+    const why = await ensureWorktree(gw, st, { ...o, repo: st.repo ?? o.repo }, info);
+    if (why) throw new GatewayError(why, { code: "INVALID_REQUEST" });
+    info(`Resuming relay ${st.id} on ${st.branch} after ${st.turns.length} turn(s)${crashed ? ", after its process ended unexpectedly" : ""}.`);
+    writeRelay(gw, st);
+    await recoverInFlight(gw, st, { ...o, cwd: st.worktree }, info, now);
   } else {
+    lockRelay(gw, o, st);
     const cur = await git(o.cwd, ["branch", "--show-current"], o.signal);
     if (cur.out !== st.branch) {
       const sw = await git(o.cwd, ["switch", st.branch], o.signal);
@@ -155,11 +269,21 @@ async function runRelay(gw, o) {
     await recoverInFlight(gw, st, o, info, now);
   }
 
+  if (st.worktree) o = { ...o, cwd: st.worktree, repo: st.repo ?? o.repo };
   const deadline = st.startedAt + cfg.maxHours * 3600000;
   let lastTests = st.turns.at(-1)?.tests ?? null;
   let failedRounds = 0;
   const onTargets = o.on?.length ? o.on.flatMap((n) => resolveOn(gw, n)) : null;
-  const finish = (status, summary, extra = {}) => {
+  const finish = async (status, summary, extra = {}) => {
+    if (st.worktree && st.into && (st.turns.length || st.partials?.length || st.recoveries?.length)) {
+      const m = await mergeCheck(o.repo, st.branch, st.into, o.signal).catch(() => null);
+      if (m) { st.merge = m; extra = { ...extra, merge: m }; summary += m.clean ? ` It merges cleanly into ${m.into}.` : ` It conflicts with ${m.into} in ${m.conflicts.join(", ")}: resolve those when you merge.`; }
+    }
+    if (st.worktree && status === "done" && !(await git(o.cwd, ["status", "--porcelain"], o.signal)).out) {
+      // Everything is committed on the branch, so the worktree (and its installed dependencies) can go.
+      const rm = await git(o.repo, ["worktree", "remove", "--force", st.worktree], o.signal);
+      if (rm.ok) st.worktreeRemoved = true;
+    }
     st.status = status; st.summary = summary; st.endedAt = now();
     writeRelay(gw, st);
     notify({ title: status === "done" ? "cli-baton relay: done" : "cli-baton relay stopped", message: summary });
@@ -172,14 +296,14 @@ async function runRelay(gw, o) {
   const onPass = async (implementer) => {
     const head = (await git(o.cwd, ["rev-parse", "--short", "HEAD"], o.signal)).out;
     const done = `Done in ${st.turns.length} turn(s) across ${new Set(st.turns.map((t) => t.target)).size} agent(s): \`${st.verify}\` passes${head ? ` on commit ${head}` : ""}.`;
-    if (!st.review) return finish("done", `${done} Review and merge branch ${st.branch}.`);
+    if (!st.review) return await finish("done", `${done} Review and merge branch ${st.branch}.`);
     // Team mode: a different agent reviews the whole change before it counts as done.
     const v = await review(gw, st, o, info, implementer);
-    if (!v) return finish("done", `${done} No other agent was ready to review it, so it is unreviewed. Review and merge branch ${st.branch}.`);
+    if (!v) return await finish("done", `${done} No other agent was ready to review it, so it is unreviewed. Review and merge branch ${st.branch}.`);
     st.reviews.push({ by: v.by, approve: v.approve, issues: v.issues, at: now() });
     writeRelay(gw, st);
-    if (v.approve) return finish("done", `${done} Reviewed and approved by ${v.by}${v.issues.length ? ` (notes: ${v.issues.join("; ")})` : ""}. Merge branch ${st.branch}.`);
-    if (st.reviews.length >= cfg.reviewRounds) return finish("done", `${done} After ${st.reviews.length} review round(s), ${v.by} still reports: ${v.issues.join("; ")}. Check these before merging ${st.branch}.`, { reviewOpen: v.issues });
+    if (v.approve) return await finish("done", `${done} Reviewed and approved by ${v.by}${v.issues.length ? ` (notes: ${v.issues.join("; ")})` : ""}. Merge branch ${st.branch}.`);
+    if (st.reviews.length >= cfg.reviewRounds) return await finish("done", `${done} After ${st.reviews.length} review round(s), ${v.by} still reports: ${v.issues.join("; ")}. Check these before merging ${st.branch}.`, { reviewOpen: v.issues });
     st.pendingReview = { by: v.by, issues: v.issues };
     writeRelay(gw, st);
     return null;
@@ -187,11 +311,11 @@ async function runRelay(gw, o) {
 
   while (true) {
     if (o.signal?.aborted) { st.status = "paused"; writeRelay(gw, st); info("Relay paused. `cli-baton relay --resume` carries on."); return { status: "paused", turns: st.turns.length, branch: st.branch, sessionId: st.sessionId }; }
-    if (st.turns.length >= cfg.maxTurns) return finish("limit", `Stopped after ${st.turns.length} turns (--max-turns ${cfg.maxTurns}) without \`${st.verify}\` passing. Work so far is on ${st.branch}.`);
-    if (now() >= deadline) return finish("limit", `Stopped after ${cfg.maxHours} h (--max-hours) without \`${st.verify}\` passing. Work so far is on ${st.branch}.`);
-    if ((st.crashes ?? 0) >= cfg.maxCrashes) return finish("stuck", `The relay's process ended unexpectedly ${st.crashes} times in a row during turn ${st.turns.length + 1}, so it stopped instead of trying again. The work from each try is committed on ${st.branch}. Check the relay's log for what ended it, then run \`cli-baton relay --resume\`.`);
+    if (st.turns.length >= cfg.maxTurns) return await finish("limit", `Stopped after ${st.turns.length} turns (--max-turns ${cfg.maxTurns}) without \`${st.verify}\` passing. Work so far is on ${st.branch}.`);
+    if (now() >= deadline) return await finish("limit", `Stopped after ${cfg.maxHours} h (--max-hours) without \`${st.verify}\` passing. Work so far is on ${st.branch}.`);
+    if ((st.crashes ?? 0) >= cfg.maxCrashes) return await finish("stuck", `The relay's process ended unexpectedly ${st.crashes} times in a row during turn ${st.turns.length + 1}, so it stopped instead of trying again. The work from each try is committed on ${st.branch}. Check the relay's log for what ended it, then run \`cli-baton relay --resume\`.`);
     const over = overBudget(st, cfg);
-    if (over) return finish("limit", `Stopped at the spending limit: ${over}, without \`${st.verify}\` passing. Work so far is on ${st.branch}; raise the limit and run \`cli-baton relay --resume\` to continue.`);
+    if (over) return await finish("limit", `Stopped at the spending limit: ${over}, without \`${st.verify}\` passing. Work so far is on ${st.branch}; raise the limit and run \`cli-baton relay --resume\` to continue.`);
 
     // The last turn's work isn't committed (a hook rejected it, a lock file …): try the commit again
     // before anyone works on top of it. A turn only counts once it is a committed, verified revision.
@@ -230,9 +354,15 @@ async function runRelay(gw, o) {
 
     if (!ordered.length) {
       const at = nextReset(gw);
-      if (!at) return finish("unavailable", "No agent can continue: none is ready and none is waiting for a reset (sign-in or install problems). `cli-baton doctor` shows why.");
-      if (at >= deadline) return finish("limit", `Every agent is at its limit until ${new Date(at).toLocaleString()}, past the --max-hours deadline. Work so far is on ${st.branch}; \`cli-baton relay --resume\` continues later.`);
+      if (!at) return await finish("unavailable", "No agent can continue: none is ready and none is waiting for a reset (sign-in or install problems). `cli-baton doctor` shows why.");
+      if (at >= deadline) return await finish("limit", `Every agent is at its limit until ${new Date(at).toLocaleString()}, past the --max-hours deadline. Work so far is on ${st.branch}; \`cli-baton relay --resume\` continues later.`);
       const wait = Math.max(0, at - now()) + cfg.resetMarginMs;
+      if (o.yieldOnWait) {
+        // In a queue: don't hold a worker slot while waiting; the queue resumes this relay after the reset.
+        st.status = "waiting"; st.waitingUntil = now() + wait; writeRelay(gw, st);
+        info(`Every agent is at its usage limit until ${new Date(now() + wait).toLocaleString()}; this task waits and frees its worker.`);
+        return { status: "waiting", until: now() + wait, turns: st.turns.length, branch: st.branch, sessionId: st.sessionId, id: st.id };
+      }
       info(`Every agent is at its usage limit. Waiting until ${new Date(now() + wait).toLocaleString()} (the earliest reset), then continuing.`);
       notify({ title: "cli-baton relay: waiting for a reset", message: `Every agent is at its limit. Continuing at ${new Date(now() + wait).toLocaleTimeString()}.` });
       st.waitingUntil = now() + wait; writeRelay(gw, st);
@@ -275,7 +405,7 @@ async function runRelay(gw, o) {
       const stillReady = ordered.filter((t) => gw.status().targets.some((s) => s.target === t && s.state === "ready"));
       if (!stillReady.length) continue; // every one of them just hit a limit: wait for the reset
       if (++failedRounds < cfg.failedRounds) continue;
-      return finish("unavailable", `No agent could take turn ${st.turns.length + 1}: ${failure?.code ?? "error"}. Work so far is on ${st.branch}.`);
+      return await finish("unavailable", `No agent could take turn ${st.turns.length + 1}: ${failure?.code ?? "error"}. Work so far is on ${st.branch}.`);
     }
 
     failedRounds = 0;
@@ -312,10 +442,10 @@ async function runRelay(gw, o) {
     // Stalled: the same failing count and the same tree for stallTurns turns in a row.
     const recent = st.turns.slice(st.stallFrom ?? 0).slice(-cfg.stallTurns);
     if (recent.length === cfg.stallTurns && recent.every((t) => t.diffHash === recent[0].diffHash && t.tests?.failed === recent[0].tests?.failed)) {
-      return finish("stuck", `No progress in ${cfg.stallTurns} turns (same code, same ${recent[0].tests?.failed ?? "?"} failing). Work so far is on ${st.branch}; give the next agent a hint with \`cli-baton run --session ${st.sessionId} --agent --allow-edits "<hint>"\`, then \`cli-baton relay --resume\`.`);
+      return await finish("stuck", `No progress in ${cfg.stallTurns} turns (same code, same ${recent[0].tests?.failed ?? "?"} failing). Work so far is on ${st.branch}; give the next agent a hint with \`cli-baton run --session ${st.sessionId} --agent --allow-edits "<hint>"\`, then \`cli-baton relay --resume\`.`);
     }
     const cycle = findCycle(st.turns.slice(st.stallFrom ?? 0), cfg.cycleTurns);
-    if (cycle) return finish("stuck", `The agents are going in circles: the code went back to exactly what it was after turn ${cycle.firstTurn} ${cycle.count} times, with no fewer failing tests. Work so far is on ${st.branch}; give the next agent a hint with \`cli-baton run --session ${st.sessionId} --agent --allow-edits "<hint>"\`, then \`cli-baton relay --resume\`.`);
+    if (cycle) return await finish("stuck", `The agents are going in circles: the code went back to exactly what it was after turn ${cycle.firstTurn} ${cycle.count} times, with no fewer failing tests. Work so far is on ${st.branch}; give the next agent a hint with \`cli-baton run --session ${st.sessionId} --agent --allow-edits "<hint>"\`, then \`cli-baton relay --resume\`.`);
   }
 }
 
