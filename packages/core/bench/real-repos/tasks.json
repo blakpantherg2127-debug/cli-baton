@@ -3,6 +3,7 @@
     "denque": { "url": "https://github.com/invertase/denque", "commit": "539105b", "verify": "npx mocha", "suite": "npx mocha" },
     "mnemonist": { "url": "https://github.com/Yomguithereal/mnemonist", "commit": "1ed372c", "verify": "npx mocha", "suite": "npx mocha" },
     "lunr.js": { "url": "https://github.com/olivernn/lunr.js", "commit": "aa5a878", "verify": "make -o node_modules test", "suite": "make -o node_modules test" },
+    "gyp-next": { "fromNodeGyp": true, "commit": "upstream", "language": "python", "verify": "python3 -m unittest discover -v -s pylib -p *_test.py -t pylib", "suite": "python3 -m unittest discover -v -s pylib -p *_test.py -t pylib" },
     "go-container": { "fromGoRoot": ["container/heap", "container/list", "container/ring"], "module": "example.com/container", "commit": "upstream", "language": "go", "verify": "go test -count=1 -v ./...", "suite": "go test -count=1 -v ./..." }
   },
   "tasks": [
@@ -32,6 +33,12 @@
     { "id": "go-list-reverse", "repo": "go-container", "file": "list/list.go", "before": null,
       "goal": "Add Reverse() to list.List: it reverses the list in place. The elements themselves move, so callers' *Element pointers stay valid and Next, Prev, Front and Back all reflect the new order. Keep the existing tests passing." },
     { "id": "go-list-splice", "repo": "go-container", "file": "list/list.go", "before": null,
-      "goal": "Add Splice(other *List, mark *Element) to list.List: it moves every element of other into l, in order, right after mark (at the back of l when mark is nil) and leaves other empty. The elements themselves move and now belong to l. If other is l, or mark is not an element of l, nothing changes. Keep the existing tests passing." }
+      "goal": "Add Splice(other *List, mark *Element) to list.List: it moves every element of other into l, in order, right after mark (at the back of l when mark is nil) and leaves other empty. The elements themselves move and now belong to l. If other is l, or mark is not an element of l, nothing changes. Keep the existing tests passing." },
+    { "id": "py-orderedset-index", "repo": "gyp-next", "file": "pylib/gyp/common.py", "before": "\n\nclass CycleError(Exception):",
+      "goal": "Add index(key) to gyp.common.OrderedSet: the position of key in insertion order (0 for the first), raising ValueError when key isn't in the set. Keep the existing tests passing." },
+    { "id": "py-orderedset-getitem", "repo": "gyp-next", "file": "pylib/gyp/common.py", "before": "\n\nclass CycleError(Exception):",
+      "goal": "Make gyp.common.OrderedSet indexable: s[i] is the i-th key in insertion order, a negative i counts from the end (-1 is the last key), and an i out of range raises IndexError. Keep the existing tests passing." },
+    { "id": "py-orderedset-move-to-end", "repo": "gyp-next", "file": "pylib/gyp/common.py", "before": "\n\nclass CycleError(Exception):",
+      "goal": "Add move_to_end(key, last=True) to gyp.common.OrderedSet, like collections.OrderedDict's: move an existing key to the end, or to the beginning with last=False, raising KeyError when key isn't in the set. Keep the existing tests passing." }
   ]
 }
