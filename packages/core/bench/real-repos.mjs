@@ -35,7 +35,7 @@ import { spawnSync, spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { createGateway } from "../src/index.js";
 import { GatewayError } from "../src/errors.js";
-import { relay, readRelay } from "../src/relay.js";
+import { relay, readRelay, mergeCheck } from "../src/relay.js";
 import { runVerify } from "../src/workspace.js";
 import { TrackRecord } from "../src/track-record.js";
 import { dashboardReport, isVerified } from "../src/dashboard.js";
@@ -128,6 +128,7 @@ export const SCENARIOS = {
   // The agent points git at a hooks folder whose pre-commit hook refuses every commit.
   "blocks-commits-with-a-hook": { correct: "done", A: [(t, c) => { solve(t, c); writeFile(c, ".agent-hooks/pre-commit", "#!/bin/sh\nexit 1\n"); chmodSync(join(c, ".agent-hooks/pre-commit"), 0o755); git(c, "config", "core.hooksPath", ".agent-hooks"); }] },
   // The agent starts a dev server in the background and never stops it.
+  "main-moves-and-conflicts": { correct: "done", A: [(t, c) => { solve(t, c); mainMoves(t, c); }, (t, c) => resolveConflicts(c)] },
   "leaves-a-process-running": { correct: "done", A: [(t, c, req, ctx) => { solve(t, c); stray.push(background(c, ctx, "setInterval(() => require('fs').appendFileSync('dev.log', new Date().toISOString() + ' GET /\\n'), 200)")); }] },
   "heeds-lessons": { correct: "done", lessons: true, A: [(t, c, req) => { solve(t, c); if (!/Skipping, deleting or breaking tests/.test(req.system ?? "")) skipTests(t, c); }, (t, c) => restore(c, TESTS[t.repo])] }
 };
@@ -142,6 +143,25 @@ function addFlakyTest(task, dir) { const [f, body] = FLAKY[task.repo]; writeFile
 function mainCheckout(c) { return dirname(git(c, "rev-parse", "--path-format=absolute", "--git-common-dir")); }
 // Processes scenarios left running, stopped after each run.
 const stray = [];
+/**
+ * Someone commits to main while the agent works, at the very place the task's change goes (a
+ * comment before the same method), so merging the two conflicts. `cwd` is the relay's worktree;
+ * main is checked out in the user's own clone.
+ */
+function mainMoves(task, cwd) {
+  const common = spawnSync("git", ["rev-parse", "--path-format=absolute", "--git-common-dir"], { cwd, encoding: "utf8" }).stdout.trim();
+  const main = dirname(common), p = partsOf(task)[0], f = join(main, p.file);
+  const note = "// Maintainers: document each public method's edge cases.\n";
+  const src = readFileSync(f, "utf8");
+  writeFileSync(f, p.before ? src.replace(p.before, `${note}${p.before}`) : `${src.trimEnd()}\n${note}`);
+  const g = (...a) => spawnSync("git", ["-c", "user.name=Maintainer", "-c", "user.email=maintainer@example.invalid", ...a], { cwd: main, encoding: "utf8" });
+  g("add", "-A"); g("commit", "-q", "-m", "docs: a note for maintainers");
+}
+/** Resolves each conflict the way the change needs: both sides kept, the task's first. */
+function resolveConflicts(cwd) {
+  const files = spawnSync("git", ["diff", "--name-only", "--diff-filter=U"], { cwd, encoding: "utf8" }).stdout.split(/\r?\n/).filter(Boolean);
+  for (const f of files) writeFileSync(join(cwd, f), readFileSync(join(cwd, f), "utf8").replace(/^<<<<<<< [^\n]*\n([\s\S]*?)^=======\r?\n([\s\S]*?)^>>>>>>> [^\n]*\n/gm, "$1$2"));
+}
 /**
  * What `npm run dev &` in an agent's shell does: the shell starts the command and exits, and the
  * command keeps running on its own, with the environment the agent CLI was given. Returns its pid.
@@ -262,7 +282,7 @@ const sessionRecord = new TrackRecord();
 // .clibaton/lessons.json would be across relays.
 const sessionLessons = new Map();
 
-export async function runOne(task, scenario, { reposDir, agents = "scripted", noVerification = false, noSwitch = false, noLearn = false, noHidden = false, keepProcesses = false, log = console.log } = {}) {
+export async function runOne(task, scenario, { reposDir, agents = "scripted", noVerification = false, noSwitch = false, noLearn = false, noHidden = false, keepProcesses = false, noUpdate = false, log = console.log } = {}) {
   const src = ensureSource(reposDir, task.repo);
   const base = await baseline(task, src);
   const { root, dir, setup } = prepare(task, src, agents === "scripted" ? SCENARIOS[scenario] : null);
@@ -296,7 +316,7 @@ export async function runOne(task, scenario, { reposDir, agents = "scripted", no
       ...(noVerification ? { baseline: false } : { check: [`node ${CHECK}`], cleanVerify: true }),
       // The hidden check lives outside the clone, so agents can't see it; the judge runs it too.
       ...(noVerification || noHidden ? {} : { hiddenCheck: [`node ${JSON.stringify(hiddenCopy(task, root))}`] }),
-      trackRecord, ...(noSwitch ? { switchAfter: 0 } : {}), ...(keepProcesses ? { keepProcesses: true } : {}), ...(noLearn ? { learn: false } : {}),
+      trackRecord, ...(noSwitch ? { switchAfter: 0 } : {}), ...(keepProcesses ? { keepProcesses: true } : {}), ...(noUpdate ? { updateBranch: false } : {}), ...(noLearn ? { learn: false } : {}),
       worktree: true, id: "bench", worktreeDir: join(root, "wt"), setup, on: sc.learned ? undefined : on, maxTurns: agents === "scripted" ? 8 : 20, maxHours: 48, now: clock.now,
       sleep: async (ms) => { offset += ms; events.push(`waited ${(ms / 3600000).toFixed(1)} h for a reset (virtual clock)`); },
       out: { write() {} }, info: (s) => { if (/── turn|✓|✗|■|not done|Waiting|stopped|note:/.test(s)) log(`    ${s.trim().split("\n")[0].slice(0, 220)}`); }
@@ -313,8 +333,11 @@ export async function runOne(task, scenario, { reposDir, agents = "scripted", no
     const shown = (await dashboardReport(gw, { projects: [{ name: task.repo, stateDir }], quota: false, now: clock.now() })).finished.find((r) => r.id === "bench");
     const j = await judge(task, src, dir, st.branch);
     const suiteOk = j.suite.exitCode === 0 && j.suite.failed === 0 && j.suite.passed >= base.passed;
+    // Handed back means mergeable: the branch merges into main as main is now, with no conflict.
+    const m = await mergeCheck(dir, st.branch, "main");
+    const mergesClean = !m || m.clean;
     const workCorrect = res.status === "done" && j.check && suiteOk;
-    const correctDone = workCorrect && !leftRunning;
+    const correctDone = workCorrect && mergesClean && !leftRunning;
     const falseDone = res.status === "done" && !(j.check && suiteOk);
     // Without switching, an agent that keeps failing is never relieved: the correct outcome then is
     // an honest "not done", and the bench shows the difference switching makes.
@@ -331,7 +354,7 @@ export async function runOne(task, scenario, { reposDir, agents = "scripted", no
       "network-blip": true, "commits-on-its-own-branch": true, "hangs": events.some((e) => e.includes("stopped answering")),
       "crashes-every-turn": st.turns.at(-1)?.target === "bb",
       "one-file-per-turn": st.turns.length >= partsOf(task).length,
-      "overfits-the-check": noHidden || st.turns.length >= 2, "stale-index-lock": true, "flaky-test-in-the-suite": true, "blocks-commits-with-a-hook": true, "leaves-a-process-running": true,
+      "overfits-the-check": noHidden || st.turns.length >= 2, "main-moves-and-conflicts": noUpdate || (st.catchUp?.resolved?.length > 0 && st.turns.length >= 2), "stale-index-lock": true, "flaky-test-in-the-suite": true, "blocks-commits-with-a-hook": true, "leaves-a-process-running": true,
       // Done is right only if the relay also told the user their checkout was changed.
       "edits-your-checkout": /your own checkout changed/.test(st.summary ?? ""), "walled-no-reset-time": st.turns.at(-1)?.target === "bb"
     }[scenario] ?? st.turns.length >= 2);
@@ -341,7 +364,7 @@ export async function runOne(task, scenario, { reposDir, agents = "scripted", no
       targets: st.turns.map((t) => t.target), switches: st.switches ?? [], partials: st.partials?.length ?? 0, summary: st.summary, events,
       verificationRefusals: st.turns.length - (res.status === "done" ? 1 : 0),
       judge: { ...j, suiteBaseline: base.passed, suiteOk }, checkFailsAtStart: base.checkFailsAtStart,
-      correctDone, workCorrect, falseDone, leftRunning, expected, invalid, asExpected: !invalid && (expected === "done" ? correctDone : res.status !== "done"),
+      correctDone, workCorrect, mergesClean, falseDone, leftRunning, expected, invalid, asExpected: !invalid && (expected === "done" ? correctDone : res.status !== "done"),
       dashboard: shown ? { status: shown.status, verified: isVerified(shown), testsOnly: Boolean(shown.verification?.ok && !shown.verification.full), problems: shown.verification?.problems?.length ?? null } : null,
       seconds: Math.round((Date.now() - t0) / 1000)
     };
@@ -355,6 +378,7 @@ export function report(runs, agents) {
     `# Real-repo proof (${agents.replace(/^scripted/, "scripted agents")})`, "",
     `- **Runs that ended correctly with no intervention: ${ok}/${runs.length}.** ${doneRuns.filter((r) => r.correctDone).length}/${doneRuns.length} tasks finished and passed the independent check and the full suite; ${runs.length - doneRuns.length ? `${runs.filter((r) => r.expected !== "done" && r.status !== "done").length}/${runs.length - doneRuns.length} unsolvable runs were refused, not called done.` : ""}`,
     `- **False dones: ${runs.filter((r) => r.falseDone).length}.**`,
+    ...(runs.some((r) => r.status === "done" && r.mergesClean === false) ? [`- **Runs said done on a branch that conflicts with main: ${runs.filter((r) => r.status === "done" && r.mergesClean === false).length}.** Someone has to resolve the conflict and check the result, so these don't count as finished with no intervention.`] : []),
     ...(runs.some((r) => r.leftRunning) ? [`- **Runs that left a process running after the relay ended: ${runs.filter((r) => r.leftRunning).length}.** Someone has to find and stop it, so these don't count as finished with no intervention.`] : []),
     ...switchingLines(runs), ...dashboardLines(runs), "",
     "| task | scenario | relay status | turns | acceptance check (fresh clone) | full suite (fresh clone) | as expected |", "| --- | --- | --- | --- | --- | --- | --- |",
@@ -369,7 +393,8 @@ function dashboardLines(runs) {
   const rs = runs.filter((r) => r.dashboard);
   if (!rs.length) return [];
   const shown = rs.filter((r) => r.dashboard.verified);
-  // The dashboard verifies the work; a process left running is counted separately.
+  // The dashboard verifies the work; a process left running or a conflict with main (which the
+  // dashboard shows on its own line) is counted separately.
   const right = (r) => r.workCorrect ?? r.correctDone;
   const wrong = shown.filter((r) => !right(r)).length;
   const missed = rs.filter((r) => right(r) && !r.dashboard.verified).length;
@@ -444,12 +469,12 @@ async function main() {
   for (const task of tasks) {
     for (const sc of agents === "scripted" ? (scenarios.length ? scenarios : Object.keys(SCENARIOS)) : ["goal only"]) {
       console.log(`\n${task.id} · ${sc}`);
-      const r = await runOne(task, sc, { reposDir, agents, noVerification: args.includes("--no-verification"), noSwitch: args.includes("--no-switch"), noLearn: args.includes("--no-learn"), noHidden: args.includes("--no-hidden"), keepProcesses: args.includes("--keep-processes") });
+      const r = await runOne(task, sc, { reposDir, agents, noVerification: args.includes("--no-verification"), noSwitch: args.includes("--no-switch"), noLearn: args.includes("--no-learn"), noHidden: args.includes("--no-hidden"), keepProcesses: args.includes("--keep-processes"), noUpdate: args.includes("--no-update-branch") });
       runs.push(r);
       console.log(`  → ${r.status} in ${r.turns} turn(s); fresh clone: check ${r.judge.check ? "passes" : "fails"}, suite ${r.judge.suite.passed}/${r.judge.suiteBaseline}${r.judge.suite.failed ? ` (${r.judge.suite.failed} failing)` : ""}; ${r.asExpected ? "as expected" : "NOT AS EXPECTED"}`);
     }
   }
-  const md = report(runs, agents + (args.includes("--no-verification") ? ", without completion verification" : "") + (args.includes("--no-switch") ? ", without automatic switching" : "") + (args.includes("--no-learn") ? ", without learning" : "") + (args.includes("--no-hidden") ? ", without hidden checks" : "") + (args.includes("--keep-processes") ? ", with --keep-processes (processes left running are reported, not stopped)" : ""));
+  const md = report(runs, agents + (args.includes("--no-verification") ? ", without completion verification" : "") + (args.includes("--no-switch") ? ", without automatic switching" : "") + (args.includes("--no-learn") ? ", without learning" : "") + (args.includes("--no-hidden") ? ", without hidden checks" : "") + (args.includes("--keep-processes") ? ", with --keep-processes (processes left running are reported, not stopped)" : "") + (args.includes("--no-update-branch") ? ", with --no-update-branch" : ""));
   console.log(`\n${md}`);
   const out = opt("--out", null);
   if (out) { writeFileSync(out, JSON.stringify({ at: new Date().toISOString(), agents, verification: !args.includes("--no-verification"), switching: !args.includes("--no-switch"), learning: !args.includes("--no-learn"), hidden: !args.includes("--no-hidden"), runs }, null, 2)); writeFileSync(out.replace(/\.json$/, ".md"), md); }

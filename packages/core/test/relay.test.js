@@ -663,3 +663,102 @@ test("relay in a worktree: a process the setup command starts is the project's, 
     assert.doesNotMatch(readRelay(gw, r.id ?? readRelay(gw)?.id)?.summary ?? r.summary ?? "", /Note: stopped/);
   } finally { if (db) { try { process.kill(db); } catch {} } await gw.close(); }
 });
+
+/** Resolves every conflict block in `file` by keeping both sides, ours first. */
+function keepBoth(file) {
+  writeFileSync(file, readFileSync(file, "utf8").replace(/^<<<<<<< [^\n]*\n([\s\S]*?)^=======\r?\n([\s\S]*?)^>>>>>>> [^\n]*\n/gm, "$1$2"));
+}
+
+test("relay in a worktree: when the branch it goes into moves and conflicts, the next agent resolves the merge, and the work handed back merges cleanly", async () => {
+  const clock = { t: Date.parse("2026-12-17T10:00:00Z") };
+  const prompts = [];
+  let dir = null, n = 0;
+  const a = { id: "aa", kind: "cli", capabilities: () => ({ agentMode: true }), invoke: async (req) => {
+    prompts.push(req.prompt);
+    if (n++ === 0) {
+      writeFileSync(join(req.cwd, "steps.txt"), "a step\nb step\nc step\n");
+      writeFileSync(join(req.cwd, "notes.md"), "relay notes\n");
+      // Meanwhile, someone commits to main: the same files, so merging conflicts.
+      writeFileSync(join(dir, "steps.txt"), "main step\n");
+      writeFileSync(join(dir, "notes.md"), "main notes\n");
+      git(dir, "add", "-A"); git(dir, "commit", "-q", "-m", "main moves on");
+    } else if (n === 2) {
+      keepBoth(join(req.cwd, "steps.txt")); // notes.md keeps its markers; the tests don't read it
+    } else keepBoth(join(req.cwd, "notes.md"));
+    return { text: "ok", usage: { input: 1, output: 1 } };
+  } };
+  const s = await setup([a], clock);
+  dir = s.dir;
+  const lines = [];
+  try {
+    const r = await relay(s.gw, { ...quiet, info: (x) => lines.push(x), cwd: dir, worktree: true, goal: "three steps", verify: "node check.js", setup: "none", now: () => clock.t, sleep: async () => assert.fail("no wait") });
+    const st = readRelay(s.gw, readRelay(s.gw)?.id ?? r.branch.replace("baton/relay-", ""));
+    assert.equal(r.status, "done", lines.join("\n"));
+    assert.equal(r.turns, 3);
+    assert.match(prompts[1], /`main`, changed while you worked \(1 new commit\), and merging it into this branch conflicts in notes\.md, steps\.txt\. The merge is in progress here/);
+    assert.match(prompts[2], /conflict markers from merging main are still in notes\.md/);
+    assert.equal(git(dir, "show", `${r.branch}:steps.txt`), "a step\nb step\nc step\nmain step");
+    assert.ok(git(dir, "merge-base", "--is-ancestor", "main", r.branch) === "", "main is in the branch");
+    assert.deepEqual(r.merge, { into: "main", clean: true, conflicts: [] });
+    assert.match(st?.summary ?? lines.join("\n"), /The latest main was merged in once while it ran, and an agent resolved the conflicts \(notes\.md, steps\.txt\)/);
+  } finally { await s.gw.close(); }
+});
+
+test("relay in a worktree: a clean change on the branch it goes into is merged in and checked again; --no-update-branch only reports a conflict", async () => {
+  const clock = { t: Date.parse("2026-12-17T10:00:00Z") };
+  const run = async (o, mainChange) => {
+    let dir = null;
+    const a = { id: "aa", kind: "cli", capabilities: () => ({ agentMode: true }), invoke: async (req) => {
+      writeFileSync(join(req.cwd, "steps.txt"), "a step\nb step\nc step\n");
+      const [f, text] = mainChange; writeFileSync(join(dir, f), text);
+      git(dir, "add", "-A"); git(dir, "commit", "-q", "-m", "main moves on");
+      return { text: "ok", usage: { input: 1, output: 1 } };
+    } };
+    const s = await setup([a], clock);
+    dir = s.dir;
+    const lines = [];
+    try {
+      const r = await relay(s.gw, { ...quiet, info: (x) => lines.push(x), cwd: dir, worktree: true, goal: "three steps", verify: "node check.js", setup: "none", ...o, now: () => clock.t, sleep: async () => assert.fail("no wait") });
+      return { r, lines, dir };
+    } finally { await s.gw.close(); }
+  };
+  const clean = await run({}, ["README.md", "hello\n"]);
+  assert.equal(clean.r.status, "done", clean.lines.join("\n"));
+  assert.equal(clean.r.turns, 1);
+  assert.ok(clean.lines.some((l) => /note: main changed since the relay started \(1 new commit\); merged it in cleanly, checking again/.test(l)));
+  assert.equal(git(clean.dir, "show", `${clean.r.branch}:README.md`), "hello");
+  assert.ok(clean.lines.some((l) => /The latest main was merged in once while it ran\./.test(l)));
+  const off = await run({ updateBranch: false }, ["steps.txt", "main step\n"]);
+  assert.equal(off.r.status, "done");
+  assert.equal(off.r.merge.clean, false);
+  assert.ok(off.lines.some((l) => /It conflicts with main in steps\.txt/.test(l)));
+});
+
+test("relay in a worktree: a change on the branch it goes into that merges cleanly but breaks the tests goes back to the agents, who are told it was merged", async () => {
+  const clock = { t: Date.parse("2026-12-17T10:00:00Z") };
+  const prompts = [];
+  let dir = null, n = 0;
+  const a = { id: "aa", kind: "cli", capabilities: () => ({ agentMode: true }), invoke: async (req) => {
+    prompts.push(req.prompt);
+    const f = join(req.cwd, "steps.txt");
+    if (n++ === 0) {
+      writeFileSync(f, "a step\nb step\nc step\n");
+      // Meanwhile main raises the bar to four steps, in another file: a clean merge that fails.
+      writeFileSync(join(dir, "check.js"), readFileSync(join(dir, "check.js"), "utf8").replaceAll("n >= 3", "n >= 4").replace("needs 3 steps", "needs 4 steps"));
+      git(dir, "add", "-A"); git(dir, "commit", "-q", "-m", "main wants four steps");
+    } else writeFileSync(f, `${readFileSync(f, "utf8")}d step\n`);
+    return { text: "ok", usage: { input: 1, output: 1 } };
+  } };
+  const s = await setup([a], clock);
+  dir = s.dir;
+  const lines = [];
+  try {
+    const r = await relay(s.gw, { ...quiet, info: (x) => lines.push(x), cwd: dir, worktree: true, goal: "three steps", verify: "node check.js", setup: "none", now: () => clock.t, sleep: async () => assert.fail("no wait") });
+    assert.equal(r.status, "done", lines.join("\n"));
+    assert.equal(r.turns, 2);
+    assert.ok(lines.some((l) => /✗ not done yet: after merging the latest main, `node check\.js` 1 failed/.test(l)), lines.join("\n"));
+    assert.match(prompts[1], /does not pass yet .*cli-baton merged the latest `main` into this branch, because it changed while you worked: make the task's change work with what changed there/);
+    assert.equal(git(dir, "show", `${r.branch}:steps.txt`).split("\n").length, 4);
+    assert.equal(r.merge.clean, true);
+  } finally { await s.gw.close(); }
+});
