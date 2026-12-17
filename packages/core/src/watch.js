@@ -6,9 +6,16 @@
 // until the reset), sends a desktop notification, and with `relay` set starts
 // `cli-baton relay --pickup` in that folder.
 //
-// Cost: native file events (no polling); per file only the bytes appended since the last read;
-// a substring test before any JSON.parse; per-file state is a few numbers, evicted when idle.
-import { watch as fsWatch, openSync, readSync, closeSync, fstatSync, existsSync } from "node:fs";
+// Cost: native file events, per file only the bytes appended since the last read, a substring
+// test before any JSON.parse, and per-file state of a few numbers, evicted when idle.
+//
+// Native events are not enough on their own. On macOS, FSEvents starts its stream asynchronously,
+// so a file created or written in the first moments after the watch starts can go unreported,
+// and FSEvents may coalesce or drop events under load. A light sweep backs the events up: every
+// few seconds it stats the files already being tailed and re-lists only the folders whose own
+// modification time changed (that is where new logs appear). A missed event costs a delay of one
+// sweep, never a missed wall.
+import { watch as fsWatch, openSync, readSync, closeSync, fstatSync, existsSync, readdirSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { claudeProjectsDir, codexSessionsDir } from "./locate.js";
 import { readRelay, relayActive } from "./relay.js";
@@ -19,6 +26,9 @@ const META_HINT = '"session_meta"';
 const MAX_READ = 4 * 1024 * 1024;   // a burst larger than this is skipped to its tail
 const IDLE_MS = 30 * 60000;          // forget files idle this long
 const SKEW_MS = 5000;
+const POLL_MS = 2000;                // the sweep that backs up native file events
+const MAX_DIRS = 5000;               // a folder tree larger than this is not swept (events only)
+const FULL_EVERY = 15;               // every 15th sweep lists every folder, whatever its mtime says
 
 /** A Claude Code log line → { tool, until, cwd, sessionId, reason } when it records a usage wall. */
 export function claudeWall(line) {
@@ -52,8 +62,10 @@ export function codexLine(line) {
 
 /**
  * Tails the agents' log folders and calls onWall(wall) once per wall.
- * @param {{env?: object, onWall: (w: object) => void, onError?: (e: Error) => void, now?: () => number, dirs?: {claude?: string, codex?: string}}} o
- * @returns {{close(): void, scan(file: string, tool: "claude"|"codex"): void}}
+ * Native file events do most of the work; a sweep every `pollMs` (default 2 s; 0 turns it off)
+ * catches what the events miss. `events: false` turns native events off (tests, network drives).
+ * @param {{env?: object, onWall: (w: object) => void, onError?: (e: Error) => void, now?: () => number, dirs?: {claude?: string, codex?: string}, pollMs?: number, events?: boolean}} o
+ * @returns {{watching: number, close(): void, scan(file: string, tool: "claude"|"codex"): void, sweep(): void}}
  */
 export function watchWalls(o) {
   const env = o.env ?? process.env;
@@ -81,7 +93,7 @@ export function watchWalls(o) {
       if (!st) {
         // First sight: read at most its last 64 KB (older lines are dropped by timestamp anyway).
         // A Codex rollout's first line names its folder, so that one line is read too.
-        st = { offset: 0, carry: "", cwd: null, sessionId: null, seen: now() };
+        st = { offset: 0, carry: "", cwd: null, sessionId: null, seen: now(), tool };
         if (tool === "codex") {
           const head = readChunk(fd, 0, Math.min(size, 64 * 1024));
           const first = head.split("\n", 1)[0];
@@ -114,24 +126,75 @@ export function watchWalls(o) {
   }
 
   const roots = [["claude", o.dirs?.claude ?? claudeProjectsDir(env)], ["codex", o.dirs?.codex ?? codexSessionsDir(env)]];
-  for (const [tool, root] of roots) {
-    if (!existsSync(root)) continue;
-    try {
-      const w = fsWatch(root, { recursive: true }, (_event, name) => {
-        if (name && String(name).endsWith(".jsonl")) scan(join(root, String(name)), tool);
-      });
-      w.on("error", (e) => o.onError?.(e));
-      watchers.push(w);
-    } catch (e) { o.onError?.(e); }
+  const live = roots.filter(([, root]) => existsSync(root));
+  if (o.events !== false) {
+    for (const [tool, root] of live) {
+      try {
+        const w = fsWatch(root, { recursive: true }, (_event, name) => {
+          if (name && String(name).endsWith(".jsonl")) scan(join(root, String(name)), tool);
+        });
+        w.on("error", (e) => o.onError?.(e));
+        watchers.push(w);
+      } catch (e) { o.onError?.(e); }
+    }
   }
-  const sweep = setInterval(() => { const cut = now() - IDLE_MS; for (const [f, st] of files) if (st.seen < cut) files.delete(f); if (seen.size > 1000) seen.clear(); }, IDLE_MS);
-  sweep.unref();
+
+  // The sweep. Folder mtimes change when an entry is added or removed, never when a file inside
+  // is appended to, so: list a folder again only when its mtime moved; stat only tailed files.
+  // Not every file system moves a folder's mtime on time (Windows CI showed one that didn't), so
+  // every FULL_EVERY-th sweep lists every known folder anyway: a new log is found within ~30 s.
+  const dirs = new Map();     // folder → { mtime, tool }
+  let tooBig = false;
+  function listDir(dir, tool, baseline) {
+    if (dirs.size >= MAX_DIRS) { tooBig = true; return; }
+    let entries;
+    try { entries = readdirSync(dir, { withFileTypes: true }); } catch { dirs.delete(dir); return; }
+    for (const e of entries) {
+      const p = join(dir, e.name);
+      if (e.isDirectory()) {
+        if (!dirs.has(p)) { dirs.set(p, { mtime: mtimeOf(p), tool }); listDir(p, tool, baseline); }
+      } else if (!baseline && e.name.endsWith(".jsonl") && !files.has(p)) {
+        // A log that appeared since the last sweep: new to us, so read it from the start.
+        const m = mtimeOf(p);
+        if (m >= startedAt - SKEW_MS) scan(p, tool);
+      }
+    }
+  }
+  let ticks = 0;
+  function sweep() {
+    const full = ++ticks % FULL_EVERY === 0;
+    for (const [f, st] of files) {
+      let size;
+      try { size = statSync(f).size; } catch { files.delete(f); continue; }
+      if (size !== st.offset) scan(f, st.tool);
+    }
+    if (tooBig) return;
+    for (const [dir, d] of dirs) {
+      const m = mtimeOf(dir);
+      if (m === null) { dirs.delete(dir); continue; }
+      if (full || m !== d.mtime) { d.mtime = m; listDir(dir, d.tool, false); }
+    }
+  }
+  const pollMs = o.pollMs ?? POLL_MS;
+  let poll = null;
+  if (pollMs > 0) {
+    for (const [tool, root] of live) { dirs.set(root, { mtime: mtimeOf(root), tool }); listDir(root, tool, true); }
+    poll = setInterval(() => { try { sweep(); } catch (e) { o.onError?.(e); } }, pollMs);
+    poll.unref();
+  }
+  const evict = setInterval(() => { const cut = now() - IDLE_MS; for (const [f, st] of files) if (st.seen < cut) files.delete(f); if (seen.size > 1000) seen.clear(); }, IDLE_MS);
+  evict.unref();
 
   return {
-    watching: watchers.length,
+    watching: o.events === false ? live.length : watchers.length,
     scan,
-    close() { clearInterval(sweep); for (const w of watchers) w.close(); files.clear(); }
+    sweep,
+    close() { clearInterval(evict); if (poll) clearInterval(poll); for (const w of watchers) w.close(); files.clear(); dirs.clear(); }
   };
+}
+
+function mtimeOf(p) {
+  try { return statSync(p).mtimeMs; } catch { return null; }
 }
 
 function readChunk(fd, position, length) {

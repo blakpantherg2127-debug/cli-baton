@@ -250,7 +250,7 @@ and why. P-entries were provisional choices made while the design awaited approv
   `quotaLimits: { status: "rejected", resetsAt, rateLimitType }` on the turn that hits a limit.
   Codex writes its official rate-limit windows (`used_percent`, `resets_at`) with every turn. Both
   are structured data the tools record themselves, not text scraping, so reset times are exact.
-  `watch` tails the logs with `fs.watch` (recursive, no polling) and reads only the bytes
+  `watch` tails the logs with `fs.watch` (recursive; a light sweep backs it up, see D-74) and reads only the bytes
   appended since its last read. Lines are matched with a substring test first, then parsed. Old
   history is skipped by timestamp, and each wall is reported once.
   - **Real check:** over the maintainer's 1.9 GB of logs it found 46 Claude walls and 5 Codex
@@ -367,3 +367,16 @@ and why. P-entries were provisional choices made while the design awaited approv
 
   Fact retention stays at 97.9–98.3%. The real handoff is now about the work: what's done,
   what's in progress, and why it stopped.
+- **D-74 `watch` backs up native file events with a light sweep.** macOS CI failed
+  `watchWalls` now and then: a Claude log written right after the watch started was never
+  reported. FSEvents starts its stream asynchronously and can coalesce events into a folder-level
+  one, so a wall written in the first moments, or in a burst, could be missed for good until that
+  file was written again. A missed wall is the one thing `watch` exists to prevent, so the fix is
+  in the code, not the test: every 2 s a sweep stats the files already being tailed and re-lists
+  only folders whose own mtime moved (new logs appear there; appends don't move it). The cost is a
+  few stat calls per sweep, and a missed event now delays a wall by one sweep instead of losing it.
+  Windows CI then showed a folder whose mtime did not move when a log appeared in it, so every
+  15th sweep (about 30 s) lists every known folder anyway; a few hundred `readdir` calls per half
+  minute is still cheap. A tree of more than 5,000 folders isn't re-listed (tailed files are still
+  statted). A new test turns native events off entirely, pins a folder's mtime, and requires every
+  wall to arrive through the sweep alone.
