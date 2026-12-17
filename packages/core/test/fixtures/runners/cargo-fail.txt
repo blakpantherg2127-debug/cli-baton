@@ -1,0 +1,41 @@
+   Compiling crate1 v0.1.0 (/work/crate1)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.11s
+     Running unittests src/lib.rs (target/debug/deps/crate1-735d74f549fee43b)
+
+running 2 tests
+test tests::adds_neg ... ok
+test tests::adds ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/it.rs (target/debug/deps/it-82d2820bbdfafe88)
+
+running 2 tests
+test it_fails ... FAILED
+test it_adds ... FAILED
+
+failures:
+
+---- it_fails stdout ----
+
+thread 'it_fails' (6682) panicked at tests/it.rs:3:25:
+assertion `left == right` failed
+  left: 2
+ right: 3
+
+---- it_adds stdout ----
+
+thread 'it_adds' (6681) panicked at tests/it.rs:2:24:
+assertion `left == right` failed
+  left: 2
+ right: 3
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    it_adds
+    it_fails
+
+test result: FAILED. 0 passed; 2 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+error: test failed, to rerun pass `--test it`

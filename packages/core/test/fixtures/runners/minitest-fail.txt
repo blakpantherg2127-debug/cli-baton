@@ -1,0 +1,21 @@
+Run options: --seed 64715
+
+# Running:
+
+..SFE
+
+Finished in 0.001714s, 2917.6755 runs/s, 1750.6053 assertions/s.
+
+  1) Failure:
+TestB#test_bad [rb/t.rb:8]:
+Expected: 1
+  Actual: 2
+
+  2) Error:
+TestB#test_err:
+RuntimeError: boom
+    rb/t.rb:9:in `test_err'
+
+5 runs, 3 assertions, 1 failures, 1 errors, 1 skips
+
+You have skipped tests. Run with --verbose for details.

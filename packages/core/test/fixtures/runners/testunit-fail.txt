@@ -1,0 +1,31 @@
+Loaded suite rb/tu
+Started
+F
+===============================================================================
+Failure: test_bad(TU)
+rb/tu.rb:5:in `test_bad'
+     2: class TU < Test::Unit::TestCase
+     3:   def test_one; assert_equal 1, 1; end
+     4:   def test_two; assert_equal 2, 2; end
+  => 5:   def test_bad; assert_equal 1, 2; end
+     6:   def test_pend; pend("later"); end
+     7: end
+<1> expected but was
+<2>
+===============================================================================
+P
+===============================================================================
+Pending: test_pend(TU): later
+rb/tu.rb:6:in `test_pend'
+     3:   def test_one; assert_equal 1, 1; end
+     4:   def test_two; assert_equal 2, 2; end
+     5:   def test_bad; assert_equal 1, 2; end
+  => 6:   def test_pend; pend("later"); end
+     7: end
+===============================================================================
+Finished in 0.006555665 seconds.
+-------------------------------------------------------------------------------
+4 tests, 3 assertions, 1 failures, 0 errors, 1 pendings, 0 omissions, 0 notifications
+50% passed
+-------------------------------------------------------------------------------
+610.16 tests/s, 457.62 assertions/s
