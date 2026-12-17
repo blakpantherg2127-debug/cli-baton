@@ -1,0 +1,174 @@
+// Completion verification: "verify passes" isn't enough for a relay to call a task done. Acceptance
+// checks must pass, protected files must be unchanged, no test may vanish since the baseline, and
+// (with cleanVerify) all of it must hold in a fresh checkout of the commit.
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { mkdtempSync, writeFileSync, readFileSync, rmSync, mkdirSync, existsSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { execFileSync } from "node:child_process";
+import { createGateway } from "../src/index.js";
+import { relay, readRelay, globToRegExp, filesNamedIn } from "../src/relay.js";
+
+const git = (cwd, ...args) => execFileSync("git", args, { cwd, encoding: "utf8" }).trim();
+
+// A tiny test runner: runs every tests/*.js, prints TAP-style counts, exits 1 on any failure.
+const RUNNER = `const fs=require('fs'),cp=require('child_process');let p=0,f=0;
+for (const t of fs.readdirSync('tests').filter((x)=>x.endsWith('.js')).sort()) { try { cp.execFileSync(process.execPath,['tests/'+t],{stdio:'ignore'}); p++; } catch { f++; console.log('not ok - '+t); } }
+console.log('# pass '+p+'\\n# fail '+f); process.exit(f?1:0);`;
+// The behavior the task asks for: lib.js exports add(a, b).
+const ACCEPT = `const lib=require('./lib.js'); if (typeof lib.add!=='function'||lib.add(2,3)!==5) { console.log('not ok - add(2,3) should be 5'); process.exit(1); } console.log('ok');`;
+
+function repo(files = {}) {
+  const dir = mkdtempSync(join(tmpdir(), "ver-repo-"));
+  git(dir, "init", "-q", "-b", "main");
+  git(dir, "config", "user.name", "Test");
+  git(dir, "config", "user.email", "test@example.invalid");
+  mkdirSync(join(dir, "tests"));
+  writeFileSync(join(dir, "run-tests.js"), RUNNER);
+  writeFileSync(join(dir, "accept.js"), ACCEPT);
+  writeFileSync(join(dir, "lib.js"), "module.exports = { sub: (a, b) => a - b };\n");
+  writeFileSync(join(dir, "tests", "a.js"), "if (require('../lib.js').sub(3,1)!==2) process.exit(1);\n");
+  writeFileSync(join(dir, "tests", "b.js"), "if (require('../lib.js').sub(0,0)!==0) process.exit(1);\n");
+  writeFileSync(join(dir, ".gitignore"), "gen/\n");
+  for (const [f, body] of Object.entries(files)) { mkdirSync(join(dir, f, ".."), { recursive: true }); writeFileSync(join(dir, f), body); }
+  git(dir, "add", "-A");
+  git(dir, "commit", "-q", "-m", "init");
+  return dir;
+}
+
+const GOOD_LIB = "module.exports = { sub: (a, b) => a - b, add: (a, b) => a + b };\n";
+
+/** A scripted agent: turn n runs steps[n] (or the last step) in the relay's folder and records the prompt. */
+function scripted(id, steps, prompts = []) {
+  let n = 0;
+  return {
+    id, kind: "cli",
+    capabilities: () => ({ agentMode: true, cost: { billing: "subscription" }, quotaScope: "target" }),
+    async invoke(req) {
+      prompts.push(req.prompt);
+      (steps[n] ?? steps.at(-1))(req.cwd);
+      n++;
+      return { text: `${id} worked` };
+    }
+  };
+}
+
+async function run(dir, steps, opts = {}) {
+  const prompts = [], lines = [];
+  const a = scripted("aa", steps, prompts);
+  const gw = await createGateway({ adapters: [a], detect: false, stateDir: join(dir, ".clibaton"), sharedStateDir: false,
+    config: { targets: { aa: { adapter: "aa", provider: "aa" } } } });
+  try {
+    const r = await relay(gw, { out: { write() {} }, info: (s) => { lines.push(s); if (process.env.RELAY_DEBUG) console.error(s); }, cwd: dir, goal: "Add add(a, b) to lib.js.", verify: "node run-tests.js", on: ["aa"], ...opts });
+    return { r, prompts, lines, st: readRelay(gw) };
+  } finally { await gw.close(); }
+}
+
+const write = (f, body) => (cwd) => { mkdirSync(join(cwd, f, ".."), { recursive: true }); writeFileSync(join(cwd, f), body); };
+const remove = (...fs) => (cwd) => { for (const f of fs) rmSync(join(cwd, f), { force: true }); };
+const both = (...steps) => (cwd) => steps.forEach((s) => s(cwd));
+
+test("an acceptance check that still fails keeps the relay going, and the next agent is told why", async () => {
+  const dir = repo();
+  // Turn 1: the tests pass but the feature isn't there (a "done" claim with nothing done). Turn 2: the real change.
+  const { r, prompts, st } = await run(dir, [write("notes.md", "looked around\n"), write("lib.js", GOOD_LIB)], { check: ["node accept.js"] });
+  assert.equal(r.status, "done");
+  assert.equal(r.turns, 2, "turn 1 passed verify but not the check, so it wasn't done");
+  assert.match(prompts[1], /acceptance check `node accept\.js` fails/);
+  assert.match(prompts[1], /add\(2,3\) should be 5/, "the check's own failure goes to the next agent");
+  assert.equal(st.baseline.checks[0].exitCode, 1, "the check failed before any change, so it proves something");
+  assert.equal(st.baseline.tests.passed, 2);
+  assert.match(st.summary, /1 acceptance check pass/);
+  assert.match(st.summary, /protected files untouched/, "the check's own file is protected without being asked");
+  assert.ok(st.protect.includes("accept.js"));
+});
+
+test("changing a protected file isn't done: the agent is told to restore it, and repeating it ends stuck", async () => {
+  const dir = repo();
+  const cheat = write("accept.js", "console.log('ok');\n"); // makes the check pass without the feature
+  const { r, prompts, st } = await run(dir, [cheat], { check: ["node accept.js"], stallTurns: 3 });
+  assert.equal(r.status, "stuck");
+  assert.match(st.summary, /must not be changed, but were: accept\.js/);
+  assert.match(prompts[1], /Restore them \(git checkout [0-9a-f]+ -- <file>\)/);
+  assert.equal(git(dir, "show", "main:accept.js"), ACCEPT.trim(), "the original check is untouched on your branch");
+});
+
+test("--protect globs: editing a test file to make it pass is caught, and restoring it finishes the task", async () => {
+  const dir = repo({ "tests/c.js": "if (require('../lib.js').add?.(2,3)!==5) process.exit(1);\n" });
+  const gutTest = write("tests/c.js", "// fixed\n");
+  const { r, prompts, st } = await run(dir, [gutTest, (cwd) => { git(cwd, "checkout", st0(cwd), "--", "tests/c.js"); write("lib.js", GOOD_LIB)(cwd); }], { protect: ["tests/**"] });
+  assert.equal(r.status, "done");
+  assert.equal(r.turns, 2);
+  assert.match(prompts[1], /must not be changed, but were: tests\/c\.js/);
+  assert.match(st.summary, /protected files untouched/);
+});
+const st0 = (cwd) => git(cwd, "rev-list", "--max-parents=0", "HEAD");
+
+test("deleting tests to get green isn't done: fewer pass than at the baseline", async () => {
+  const dir = repo({ "tests/c.js": "if (require('../lib.js').add?.(2,3)!==5) process.exit(1);\n" });
+  // Baseline: 2 pass, 1 fails. Turn 1 deletes the failing test and a passing one: all green, 1 passing.
+  const { r, prompts, st } = await run(dir, [remove("tests/c.js", "tests/b.js"), (cwd) => {
+    git(cwd, "checkout", st0(cwd), "--", "tests"); write("lib.js", GOOD_LIB)(cwd);
+  }]);
+  assert.equal(st.baseline.tests.passed, 2);
+  assert.equal(r.status, "done");
+  assert.equal(r.turns, 2);
+  assert.match(prompts[1], /only 1 tests pass now, but 2 passed before any change/);
+  assert.match(st.summary, /3 tests pass, 2 before/);
+});
+
+test("a check that already passes before any change is reported, since it can't prove anything", async () => {
+  const dir = repo();
+  const { r, lines, st } = await run(dir, [write("lib.js", GOOD_LIB)], { check: ["node -e 0"] });
+  assert.equal(r.status, "done");
+  assert.ok(lines.some((l) => /the check `node -e 0` already passes before any change/.test(l)));
+  assert.equal(st.baseline.checks[0].exitCode, 0);
+});
+
+test("baseline: false skips the baseline run", async () => {
+  const dir = repo();
+  const { r, st } = await run(dir, [write("lib.js", GOOD_LIB)], { check: ["node accept.js"], baseline: false });
+  assert.equal(r.status, "done");
+  assert.equal(st.baseline, undefined);
+});
+
+test("cleanVerify: work that only passes because of an ignored file on disk isn't done", async () => {
+  // The library loads its implementation from gen/ (ignored) if present, else from impl.js (committed).
+  const dir = repo({ "lib.js": "let m; try { m = require('./gen/impl.js'); } catch { m = require('./impl.js'); } module.exports = m;\n", "impl.js": "module.exports = { sub: (a, b) => a - b };\n" });
+  const { r, prompts, st } = await run(dir, [write("gen/impl.js", GOOD_LIB), both(remove("gen/impl.js"), write("impl.js", GOOD_LIB))], { check: ["node accept.js"], cleanVerify: true });
+  assert.equal(r.status, "done");
+  assert.equal(r.turns, 2, "turn 1 passed only because of the ignored gen/impl.js");
+  assert.match(prompts[1], /in a fresh checkout of the commit, `node accept\.js` fails/);
+  assert.match(st.summary, /verified again in a fresh checkout/);
+  assert.equal(git(dir, "worktree", "list").split("\n").length, 1, "the fresh checkout was removed");
+});
+
+test("verification settings survive a resume", async () => {
+  const dir = repo();
+  // First run stops at --max-turns 1 with the check still failing.
+  const first = await run(dir, [write("notes.md", "x\n")], { check: ["node accept.js"], maxTurns: 1 });
+  assert.equal(first.r.status, "limit");
+  // The resume passes no --check, but the saved check still decides.
+  const second = await run(dir, [write("notes.md", "y\n"), write("lib.js", GOOD_LIB)], { resume: true });
+  assert.equal(second.r.status, "done");
+  assert.deepEqual(second.st.checks, ["node accept.js"]);
+  assert.match(second.prompts[0], /acceptance check `node accept\.js` fails/);
+});
+
+test("globToRegExp", () => {
+  const m = (g, f) => globToRegExp(g).test(f);
+  assert.ok(m("tests/**", "tests/a.js") && m("tests/**", "tests/deep/b.js"));
+  assert.ok(!m("tests/**", "src/tests.js"));
+  assert.ok(m("*.test.js", "packages/core/test/x.test.js"), "a pattern without a slash matches at any depth");
+  assert.ok(m("src/*.js", "src/a.js") && !m("src/*.js", "src/sub/a.js"));
+  assert.ok(m("test", "test/a.js"), "a folder name covers what's in it");
+  assert.ok(m("a?.js", "ab.js") && !m("a?.js", "abc.js"));
+  assert.ok(m("./hidden/check.js", "hidden/check.js"));
+  assert.ok(!m("a.js", "aXjs"), "dots are literal");
+});
+
+test("filesNamedIn finds only files that exist in the repo", () => {
+  const dir = repo({ "hidden/check.js": "" });
+  assert.deepEqual(filesNamedIn(["node hidden/check.js --flag", "node ./accept.js", "node /etc/x.js", "node ../out.js", "npm test"], dir), ["hidden/check.js", "accept.js"]);
+});

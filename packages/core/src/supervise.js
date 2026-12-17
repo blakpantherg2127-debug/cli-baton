@@ -72,12 +72,13 @@ export function startRelayProcess(script, cwd) {
  */
 export function resumeArgsFor(args) {
   const valued = new Set(["--verify", "--from", "--file"]);
-  const drop = new Set(["--pickup", "--resume", "--supervise"]);
-  const keepValued = new Set(["--id", "--queue", "--workers", "--on", "--max-turns", "--max-hours", "--max-cost", "--max-tokens", "--review-by", "--review-rounds", "--config", "--max-crashes", "--max-restarts", "--check", "--protect", "--setup"]);
+  const drop = new Set(["--pickup", "--resume", "--supervise", "--check", "--protect", "--setup", "--clean-verify", "--no-baseline"]);
+  const dropValued = new Set(["--check", "--protect", "--setup"]); // in the saved state
+  const keepValued = new Set(["--id", "--queue", "--workers", "--on", "--max-turns", "--max-hours", "--max-cost", "--max-tokens", "--review-by", "--review-rounds", "--config", "--max-crashes", "--max-restarts"]);
   const out = ["--resume"];
   for (let i = 0; i < args.length; i++) {
     const a = args[i];
-    if (valued.has(a)) { i++; continue; }
+    if (valued.has(a) || dropValued.has(a)) { i++; continue; }
     if (drop.has(a)) continue;
     if (keepValued.has(a)) { out.push(a, args[i + 1]); i++; continue; }
     if (a.startsWith("--")) out.push(a); // boolean flags such as --review
