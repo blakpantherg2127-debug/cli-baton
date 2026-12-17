@@ -515,7 +515,7 @@ overnight runs on real projects meet next:
 | 2 | Agents that stop to ask | PR open (D-86) |
 | 3 | Slow and watching suites | PR open (D-87) |
 | 4 | Headline again | |
-| 5 | A new dependency | |
+| 5 | A new dependency | PR open (D-88) |
 
 **1. Main moves on (D-85).** Once everything passes, a relay in a worktree merges the latest
 version of the branch the work goes into into its own branch, checks the result again, and hands
@@ -537,6 +537,11 @@ run with `CI=true`. A first run that never finishes stops the relay before any a
 behaviours, with 2 seconds standing in for 5 minutes: a 2.5-second test, and a suite that watches
 for changes unless CI is set. Before (old code, its fixed limit scaled the same way): 0/18, all
 stuck. After: 18/18 in 1 turn.
+
+**5. A new dependency (D-88).** The summary names every dependency the work adds or changes, with
+its version and file (`package.json`, `requirements*.txt`, `go.mod`, `Cargo.toml`), measured against
+where the branch meets the one it goes into. A bench behaviour adds `left-pad` with the work, and
+a run counts only if the summary names it. Before: 0/9. After: 9/9. Nothing is installed or judged.
 
 ## Next
 - **npm publish:** cli-baton has never been published. The maintainer chose "not yet" on 2026-12-15.

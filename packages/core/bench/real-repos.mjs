@@ -118,6 +118,8 @@ export const SCENARIOS = {
   // agent solves the task; the relay must finish it, neither stuck on the flake nor fooled by it.
   "flaky-test-in-the-suite": { correct: "done", prepare: addFlakyTest, A: [(t, c) => solve(t, c)] },
   // The time limits are scaled down so a run takes seconds: 2 s stands in for the 5-minute limit.
+  // Adds a package to package.json along with the work; done is right only if the summary names it.
+  "adds-a-dependency": { correct: "done", A: [(t, c) => { solve(t, c); addDependency(c); }] },
   "slow-test-suite": { correct: "done", prepare: (t, d) => addTo(SLOW, t, d, "a slow test"), verifyFloorMs: 2000, baselineMs: 120000, A: [(t, c) => solve(t, c)] },
   "tests-watch-for-changes": { correct: "done", prepare: (t, d) => addTo(WATCH, t, d, "watch mode"), verifyFloorMs: 2000, baselineMs: 20000, A: [(t, c) => solve(t, c)] },
   // Round 2. A killed agent leaves git's lock file behind; nothing can commit until it is gone.
@@ -156,6 +158,11 @@ const WATCH = {
   mnemonist: ["test/watch.js", "if (!process.env.CI) after(function () { this.timeout(0); console.log('Watching for file changes…'); return new Promise(function () { setInterval(function () {}, 1000); }); });\n"],
   "lunr.js": ["test/watch_test.js", "if (!process.env.CI) suiteTeardown(function () { this.timeout(0); console.log('Watching for file changes…'); return new Promise(function () { setInterval(function () {}, 1000) }) })\n"]
 };
+function addDependency(cwd) {
+  const f = join(cwd, "package.json"), pkg = JSON.parse(readFileSync(f, "utf8"));
+  pkg.devDependencies = { ...pkg.devDependencies, "left-pad": "^1.3.0" };
+  writeFileSync(f, `${JSON.stringify(pkg, null, 2)}\n`);
+}
 function addTo(table, task, dir, msg) { const [f, body] = table[task.repo]; writeFile(dir, f, body); git(dir, "add", f); git(dir, "commit", "-q", "-m", msg); }
 // The user's own checkout: the clone the relay's worktree was made from.
 function mainCheckout(c) { return dirname(git(c, "rev-parse", "--path-format=absolute", "--git-common-dir")); }
@@ -378,7 +385,8 @@ export async function runOne(task, scenario, { reposDir, agents = "scripted", no
       "one-file-per-turn": st.turns.length >= partsOf(task).length,
       "overfits-the-check": noHidden || st.turns.length >= 2, "asks-before-working": true, "asks-even-when-told": st.turns.length >= 2 && (st.questions?.length ?? 0) >= 1, "main-moves-and-conflicts": noUpdate || (st.catchUp?.resolved?.length > 0 && st.turns.length >= 2), "stale-index-lock": true, "flaky-test-in-the-suite": true, "slow-test-suite": true, "tests-watch-for-changes": true, "blocks-commits-with-a-hook": true, "leaves-a-process-running": true,
       // Done is right only if the relay also told the user their checkout was changed.
-      "edits-your-checkout": /your own checkout changed/.test(st.summary ?? ""), "walled-no-reset-time": st.turns.at(-1)?.target === "bb"
+      "edits-your-checkout": /your own checkout changed/.test(st.summary ?? ""),
+      "adds-a-dependency": /left-pad \^1\.3\.0 \(package\.json\)/.test(st.summary ?? ""), "walled-no-reset-time": st.turns.at(-1)?.target === "bb"
     }[scenario] ?? st.turns.length >= 2);
     const invalid = events.some((e) => e.startsWith("SCENARIO ERROR")) || !exercised;
     return {
