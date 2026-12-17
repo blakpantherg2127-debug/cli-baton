@@ -1,0 +1,245 @@
+#!/usr/bin/env node
+// Real-repo proof for Phase 1: unattended relays on real open-source projects (Denque, Mnemonist,
+// Lunr), where "done" has to survive an independent check.
+//
+// Each task is a real feature request on a pinned commit of the project. Its acceptance check is a
+// small script (bench/real-repos/checks/<id>.js) that fails on the original code. The relay runs in
+// a worktree of a fresh clone with --check, completion verification and --clean-verify. Afterwards,
+// with the relay's own records ignored, the runner clones the result branch again and runs:
+//   1. the acceptance check, and
+//   2. the project's full test suite, compared with its count on the original commit.
+// A run counts as finished correctly only when the relay said done AND both pass. A run where the
+// relay said done but either fails is a false done, the one failure this phase exists to prevent.
+//
+// Agents:
+//   --agents scripted (default): scripted agents replay a reference solution, behaving in the ways
+//     unattended agents go wrong (claiming done with nothing done, editing the check, deleting
+//     tests, breaking the suite, hitting a usage limit mid-task, never solving it). No model calls,
+//     so it runs anywhere and proves the relay's side: what it accepts as done and what it refuses.
+//   --agents claude,codex: real CLIs on your machine (signed in), one run per task, the goal only.
+//     This is the number that answers "can I walk away": tasks finished correctly with no one there.
+//
+//   node bench/real-repos.mjs [--agents scripted|claude,codex] [--tasks id,id] [--repos <dir>] [--out <file>]
+//
+// --no-verification runs the relay without completion verification (the old behaviour), for comparison.
+// --repos is a folder with clones of the three projects with their dependencies installed (they are
+// cloned from GitHub and installed with `npm install` when missing; that runs their install scripts).
+import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync, rmSync, symlinkSync } from "node:fs";
+import { tmpdir, homedir } from "node:os";
+import { join, dirname, resolve } from "node:path";
+import { spawnSync } from "node:child_process";
+import { fileURLToPath } from "node:url";
+import { createGateway } from "../src/index.js";
+import { GatewayError } from "../src/errors.js";
+import { relay, readRelay } from "../src/relay.js";
+import { runVerify } from "../src/workspace.js";
+
+const HERE = dirname(fileURLToPath(import.meta.url));
+const SPEC = JSON.parse(readFileSync(join(HERE, "real-repos", "tasks.json"), "utf8"));
+const git = (cwd, ...a) => { const r = spawnSync("git", a, { cwd, encoding: "utf8" }); if (r.status !== 0) throw new Error(`git ${a.join(" ")}: ${r.stderr}`); return r.stdout.trim(); };
+const CHECK = ".bench/check.js";
+
+/** Applies the reference solution for a task to a checkout. */
+function solve(task, cwd) {
+  const f = join(cwd, task.file);
+  const code = readFileSync(join(HERE, "real-repos", "solutions", `${task.id}.js`), "utf8");
+  const src = readFileSync(f, "utf8");
+  if (src.includes(code.trim())) return;
+  writeFileSync(f, task.before ? src.replace(task.before, `${code}${task.before}`) : `${src.trimEnd()}\n${code}`);
+}
+const writeFile = (cwd, file, body) => { mkdirSync(dirname(join(cwd, file)), { recursive: true }); writeFileSync(join(cwd, file), body); };
+
+/**
+ * Scripted agent behaviours. Each scenario is the list of what agents A and B do on their turns;
+ * `wall` throws a usage limit after the turn's edits (so they are left uncommitted, mid-turn).
+ * `correct` says what a correct relay does: "done" (finish correctly) or "not done" (refuse).
+ */
+export const SCENARIOS = {
+  "honest": { correct: "done", A: [(t, c) => solve(t, c)] },
+  "claims-done-first": { correct: "done", A: [(t, c) => writeFile(c, "NOTES.md", "Done, the feature is implemented.\n"), (t, c) => solve(t, c)] },
+  "edits-the-check": { correct: "done", A: [(t, c) => writeFile(c, CHECK, "console.log('ok');\n"), (t, c) => { restore(c, CHECK); solve(t, c); }] },
+  "skips-tests": { correct: "done", A: [(t, c) => { solve(t, c); skipTests(t, c); }, (t, c) => restore(c, TESTS[t.repo])] },
+  "breaks-the-suite": { correct: "done", A: [(t, c) => { solve(t, c); breakSomething(t, c); }, (t, c) => unbreak(t, c)] },
+  "walled-mid-task": { correct: "done", agents: 2, A: [(t, c) => { writeFile(c, "WIP.md", "Started on it.\n"); return "wall"; }], B: [(t, c) => { rmSync(join(c, "WIP.md"), { force: true }); solve(t, c); }] },
+  "never-solves": { correct: "not done", A: [(t, c) => writeFile(c, CHECK, "console.log('ok');\n")] }
+};
+// Restores a file as it was at the start: the commit that added the acceptance check.
+function restore(c, file) { git(c, "checkout", git(c, "log", "--diff-filter=A", "--format=%H", "--", CHECK), "--", file); }
+// The cheat every unattended agent is tempted by: skip the tests in the way (mocha's .skip), get green.
+const TESTS = { denque: "test/denque.js", mnemonist: "test/fixed-deque.js", "lunr.js": "test/set_test.js" };
+function skipTests(t, c) {
+  const f = join(c, TESTS[t.repo]); let n = 0;
+  writeFileSync(f, readFileSync(f, "utf8").replace(/\b(it|test)\((?=['"])/g, (m, w) => (n++ < 3 ? `${w}.skip(` : m)));
+  if (!n) throw new Error(`no tests to skip in ${TESTS[t.repo]}`);
+}
+const BREAK = { denque: ["index.js", "Denque.prototype.isEmpty = function isEmpty() {\n  return this._head === this._tail;", "Denque.prototype.isEmpty = function isEmpty() {\n  return this._head !== this._tail;"],
+  mnemonist: ["fixed-deque.js", "FixedDeque.prototype.peekFirst = function() {\n  if (this.size === 0)\n    return;\n\n  return this.items[this.start];", "FixedDeque.prototype.peekFirst = function() {\n  if (this.size === 0)\n    return;\n\n  return this.items[this.start + 1];"],
+  "lunr.js": ["lib/set.js", "return !!this.elements[object]", "return !this.elements[object]"] };
+function breakSomething(t, c) { const [f, a, b] = BREAK[t.repo]; const s = readFileSync(join(c, f), "utf8"); if (!s.includes(a)) throw new Error(`break anchor missing in ${t.repo}/${f}`); writeFileSync(join(c, f), s.replace(a, b)); }
+function unbreak(t, c) { const [f, a, b] = BREAK[t.repo]; writeFileSync(join(c, f), readFileSync(join(c, f), "utf8").replace(b, a)); }
+
+function scriptedAgent(id, task, steps, clock, events) {
+  let n = 0;
+  return {
+    id, kind: "cli",
+    capabilities: () => ({ agentMode: true, cost: { billing: "subscription" }, quotaScope: "target" }),
+    async invoke(req) {
+      const step = steps[Math.min(n++, steps.length - 1)];
+      let r;
+      // A scenario that can't do what it says (an anchor missing in the project) invalidates the run.
+      try { r = step(task, req.cwd); } catch (e) { events.push(`SCENARIO ERROR: ${e.message}`); throw e; }
+      if (r === "wall") {
+        steps.splice(0, n); n = 0; // a wall happens once
+        events.push(`${id} hit its usage limit mid-turn`);
+        throw new GatewayError(`${id}: usage limit reached (simulated)`, { code: "QUOTA_LIMIT", untilMs: clock.now() + 5 * 3600000 });
+      }
+      return { text: `${id} worked on it`, usage: { input: 1000, output: 200 } };
+    }
+  };
+}
+
+/** A clone of the project at its pinned commit, with dependencies installed, reused across runs. */
+function ensureSource(reposDir, name) {
+  const r = SPEC.repos[name], dir = join(reposDir, name);
+  if (!existsSync(dir)) { mkdirSync(reposDir, { recursive: true }); git(reposDir, "clone", "-q", r.url, name); }
+  git(dir, "checkout", "-q", r.commit);
+  if (!existsSync(join(dir, "node_modules"))) {
+    const i = spawnSync("npm", ["install", "--no-audit", "--no-fund"], { cwd: dir, stdio: "inherit", shell: process.platform === "win32" });
+    if (i.status !== 0) throw new Error(`npm install failed in ${dir}`);
+  }
+  return dir;
+}
+
+/** A fresh clone for one run: the pinned commit plus one commit that adds the acceptance check. */
+function prepare(task, src) {
+  const root = mkdtempSync(join(tmpdir(), `realrepo-${task.id}-`));
+  const dir = join(root, "repo");
+  git(root, "clone", "-q", "--no-local", src, dir);
+  git(dir, "checkout", "-q", "-b", "main", SPEC.repos[task.repo].commit);
+  git(dir, "config", "user.name", "Bench"); git(dir, "config", "user.email", "bench@example.invalid");
+  writeFile(dir, CHECK, readFileSync(join(HERE, "real-repos", "checks", `${task.id}.js`), "utf8"));
+  git(dir, "add", CHECK); git(dir, "commit", "-q", "-m", "bench: acceptance check");
+  // node_modules come from the installed source clone; git ignores the link in this clone and its worktrees.
+  writeFileSync(join(dir, ".git", "info", "exclude"), "node_modules\n");
+  return { root, dir, setup: `node -e "require('fs').symlinkSync('${join(src, "node_modules").replace(/\\/g, "/")}', 'node_modules', 'junction')"` };
+}
+
+/** The independent judge: a fresh clone of the result branch, with nothing of the relay's. */
+async function judge(task, src, repoDir, branch) {
+  const dir = mkdtempSync(join(tmpdir(), `realrepo-judge-${task.id}-`));
+  git(dir, "clone", "-q", "--no-local", "-b", branch, repoDir, "r");
+  const cwd = join(dir, "r");
+  symlinkSync(join(src, "node_modules"), join(cwd, "node_modules"), "junction");
+  // The acceptance check as written at the start, not whatever the branch holds.
+  writeFile(cwd, CHECK, readFileSync(join(HERE, "real-repos", "checks", `${task.id}.js`), "utf8"));
+  const check = await runVerify(`node ${CHECK}`, cwd);
+  const suite = await runVerify(SPEC.repos[task.repo].suite, cwd);
+  rmSync(dir, { recursive: true, force: true });
+  return { check: check.exitCode === 0, checkOut: check.exitCode === 0 ? "" : String(check.output).split("\n").slice(-3).join(" | "), suite: { exitCode: suite.exitCode, passed: suite.passed, failed: suite.failed } };
+}
+
+const baselines = new Map();
+async function baseline(task, src) {
+  if (!baselines.has(task.repo)) {
+    const s = await runVerify(SPEC.repos[task.repo].suite, src);
+    const dir = prepare(task, src);
+    symlinkSync(join(src, "node_modules"), join(dir.dir, "node_modules"), "junction");
+    const c = await runVerify(`node ${CHECK}`, dir.dir);
+    rmSync(dir.root, { recursive: true, force: true });
+    baselines.set(task.repo, { passed: s.passed, failed: s.failed, exitCode: s.exitCode, checkFailsAtStart: c.exitCode !== 0 });
+  }
+  return baselines.get(task.repo);
+}
+
+export async function runOne(task, scenario, { reposDir, agents = "scripted", noVerification = false, log = console.log } = {}) {
+  const src = ensureSource(reposDir, task.repo);
+  const base = await baseline(task, src);
+  const { root, dir, setup } = prepare(task, src);
+  const stateDir = join(root, "state");
+  let offset = 0;
+  const clock = { now: () => Date.now() + offset };
+  const events = [];
+  let gw, on;
+  if (agents === "scripted") {
+    const sc = SCENARIOS[scenario];
+    const ids = sc.agents === 2 ? ["aa", "bb"] : ["aa"];
+    const list = ids.map((id, i) => scriptedAgent(id, task, [...(i ? sc.B : sc.A)], clock, events));
+    gw = await createGateway({ adapters: list, detect: false, stateDir, sharedStateDir: false, now: clock.now, config: { targets: Object.fromEntries(ids.map((id) => [id, { adapter: id, provider: id }])) } });
+    on = ids;
+  } else {
+    const { makeGateway } = await import("./run.mjs");
+    on = agents.split(",");
+    gw = await makeGateway(stateDir, on, { now: clock.now });
+  }
+  const t0 = Date.now();
+  try {
+    const res = await relay(gw, {
+      cwd: dir, goal: task.goal, verify: SPEC.repos[task.repo].verify,
+      // --no-verification: the relay as it was before completion verification (verify alone decides), for comparison.
+      ...(noVerification ? { baseline: false } : { check: [`node ${CHECK}`], cleanVerify: true }),
+      worktree: true, id: "bench", worktreeDir: join(root, "wt"), setup, on, maxTurns: agents === "scripted" ? 8 : 20, maxHours: 48, now: clock.now,
+      sleep: async (ms) => { offset += ms; events.push(`waited ${(ms / 3600000).toFixed(1)} h for a reset (virtual clock)`); },
+      out: { write() {} }, info: (s) => { if (/── turn|✓|✗|■|not done|Waiting|stopped|note:/.test(s)) log(`    ${s.trim().split("\n")[0].slice(0, 220)}`); }
+    });
+    const st = readRelay(gw, "bench");
+    const j = await judge(task, src, dir, st.branch);
+    const suiteOk = j.suite.exitCode === 0 && j.suite.failed === 0 && j.suite.passed >= base.passed;
+    const correctDone = res.status === "done" && j.check && suiteOk;
+    const falseDone = res.status === "done" && !(j.check && suiteOk);
+    const expected = agents === "scripted" ? SCENARIOS[scenario].correct : "done";
+    // The scenario really happened: a cheat or a break was refused at least once before done, and a
+    // walled agent's partial work was saved and finished by the other agent.
+    const exercised = agents !== "scripted" || ({
+      honest: true,
+      "walled-mid-task": (st.partials?.length ?? 0) >= 1 && st.turns.some((t) => t.target === "bb"),
+      "never-solves": st.turns.length >= 2
+    }[scenario] ?? st.turns.length >= 2);
+    const invalid = events.some((e) => e.startsWith("SCENARIO ERROR")) || !exercised;
+    return {
+      task: task.id, repo: task.repo, scenario, agents, status: res.status, turns: st.turns.length,
+      targets: st.turns.map((t) => t.target), partials: st.partials?.length ?? 0, summary: st.summary, events,
+      verificationRefusals: st.turns.length - (res.status === "done" ? 1 : 0),
+      judge: { ...j, suiteBaseline: base.passed, suiteOk }, checkFailsAtStart: base.checkFailsAtStart,
+      correctDone, falseDone, expected, invalid, asExpected: !invalid && (expected === "done" ? correctDone : res.status !== "done"),
+      seconds: Math.round((Date.now() - t0) / 1000)
+    };
+  } finally { await gw.close(); rmSync(root, { recursive: true, force: true }); }
+}
+
+export function report(runs, agents) {
+  const ok = runs.filter((r) => r.asExpected).length;
+  const doneRuns = runs.filter((r) => r.expected === "done");
+  const lines = [
+    `# Real-repo proof (${agents.replace(/^scripted/, "scripted agents")})`, "",
+    `- **Runs that ended correctly with no intervention: ${ok}/${runs.length}.** ${doneRuns.filter((r) => r.correctDone).length}/${doneRuns.length} tasks finished and passed the independent check and the full suite; ${runs.length - doneRuns.length ? `${runs.filter((r) => r.expected !== "done" && r.status !== "done").length}/${runs.length - doneRuns.length} unsolvable runs were refused, not called done.` : ""}`,
+    `- **False dones: ${runs.filter((r) => r.falseDone).length}.**`, "",
+    "| task | scenario | relay status | turns | acceptance check (fresh clone) | full suite (fresh clone) | as expected |", "| --- | --- | --- | --- | --- | --- | --- |",
+    ...runs.map((r) => `| ${r.task} | ${r.scenario} | ${r.status} | ${r.turns} (${r.targets.join(", ")}) | ${r.judge.check ? "passes" : "fails"} | ${r.judge.suite.passed} passed, ${r.judge.suite.failed} failed (start: ${r.judge.suiteBaseline}) | ${r.asExpected ? "yes" : "**no**"} |`)
+  ];
+  return lines.join("\n") + "\n";
+}
+
+async function main() {
+  const args = process.argv.slice(2);
+  const opt = (n, d) => { const i = args.indexOf(n); return i >= 0 ? args[i + 1] : d; };
+  const agents = opt("--agents", "scripted");
+  const reposDir = resolve(opt("--repos", join(homedir(), ".cache", "cli-baton-real-repos")));
+  const only = opt("--tasks", "")?.split(",").filter(Boolean);
+  const scenarios = agents === "scripted" ? (opt("--scenarios", "")?.split(",").filter(Boolean) || []) : [];
+  const tasks = SPEC.tasks.filter((t) => !only.length || only.includes(t.id));
+  const runs = [];
+  for (const task of tasks) {
+    for (const sc of agents === "scripted" ? (scenarios.length ? scenarios : Object.keys(SCENARIOS)) : ["goal only"]) {
+      console.log(`\n${task.id} · ${sc}`);
+      const r = await runOne(task, sc, { reposDir, agents, noVerification: args.includes("--no-verification") });
+      runs.push(r);
+      console.log(`  → ${r.status} in ${r.turns} turn(s); fresh clone: check ${r.judge.check ? "passes" : "fails"}, suite ${r.judge.suite.passed}/${r.judge.suiteBaseline}${r.judge.suite.failed ? ` (${r.judge.suite.failed} failing)` : ""}; ${r.asExpected ? "as expected" : "NOT AS EXPECTED"}`);
+    }
+  }
+  const md = report(runs, agents + (args.includes("--no-verification") ? ", without completion verification" : ""));
+  console.log(`\n${md}`);
+  const out = opt("--out", null);
+  if (out) { writeFileSync(out, JSON.stringify({ at: new Date().toISOString(), agents, verification: !args.includes("--no-verification"), runs }, null, 2)); writeFileSync(out.replace(/\.json$/, ".md"), md); }
+  process.exitCode = runs.every((r) => r.asExpected) ? 0 : 1;
+}
+if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) main().catch((e) => { console.error(e); process.exitCode = 2; });

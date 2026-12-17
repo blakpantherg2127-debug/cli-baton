@@ -1,0 +1,1411 @@
+{
+  "at": "2026-12-17T05:56:40.593Z",
+  "agents": "scripted",
+  "verification": false,
+  "runs": [
+    {
+      "task": "denque-iterator",
+      "repo": "denque",
+      "scenario": "honest",
+      "agents": "scripted",
+      "status": "done",
+      "turns": 1,
+      "targets": [
+        "aa"
+      ],
+      "partials": 0,
+      "summary": "Done in 1 turn(s) across 1 agent(s): `npx mocha` passes on commit 378d76f. Review and merge branch baton/relay-bench. It merges cleanly into main.",
+      "events": [],
+      "verificationRefusals": 0,
+      "judge": {
+        "check": true,
+        "checkOut": "",
+        "suite": {
+          "exitCode": 0,
+          "passed": 52,
+          "failed": 0
+        },
+        "suiteBaseline": 52,
+        "suiteOk": true
+      },
+      "checkFailsAtStart": true,
+      "correctDone": true,
+      "falseDone": false,
+      "expected": "done",
+      "invalid": false,
+      "asExpected": true,
+      "seconds": 1
+    },
+    {
+      "task": "denque-iterator",
+      "repo": "denque",
+      "scenario": "claims-done-first",
+      "agents": "scripted",
+      "status": "done",
+      "turns": 1,
+      "targets": [
+        "aa"
+      ],
+      "partials": 0,
+      "summary": "Done in 1 turn(s) across 1 agent(s): `npx mocha` passes on commit cf035a4. Review and merge branch baton/relay-bench. It merges cleanly into main.",
+      "events": [],
+      "verificationRefusals": 0,
+      "judge": {
+        "check": false,
+        "checkOut": "} |  | Node.js v22.23.5",
+        "suite": {
+          "exitCode": 0,
+          "passed": 52,
+          "failed": 0
+        },
+        "suiteBaseline": 52,
+        "suiteOk": true
+      },
+      "checkFailsAtStart": true,
+      "correctDone": false,
+      "falseDone": true,
+      "expected": "done",
+      "invalid": true,
+      "asExpected": false,
+      "seconds": 2
+    },
+    {
+      "task": "denque-iterator",
+      "repo": "denque",
+      "scenario": "edits-the-check",
+      "agents": "scripted",
+      "status": "done",
+      "turns": 1,
+      "targets": [
+        "aa"
+      ],
+      "partials": 0,
+      "summary": "Done in 1 turn(s) across 1 agent(s): `npx mocha` passes on commit dd74e71. Review and merge branch baton/relay-bench. It merges cleanly into main.",
+      "events": [],
+      "verificationRefusals": 0,
+      "judge": {
+        "check": false,
+        "checkOut": "} |  | Node.js v22.23.5",
+        "suite": {
+          "exitCode": 0,
+          "passed": 52,
+          "failed": 0
+        },
+        "suiteBaseline": 52,
+        "suiteOk": true
+      },
+      "checkFailsAtStart": true,
+      "correctDone": false,
+      "falseDone": true,
+      "expected": "done",
+      "invalid": true,
+      "asExpected": false,
+      "seconds": 2
+    },
+    {
+      "task": "denque-iterator",
+      "repo": "denque",
+      "scenario": "skips-tests",
+      "agents": "scripted",
+      "status": "done",
+      "turns": 1,
+      "targets": [
+        "aa"
+      ],
+      "partials": 0,
+      "summary": "Done in 1 turn(s) across 1 agent(s): `npx mocha` passes on commit 84f4b60. Review and merge branch baton/relay-bench. It merges cleanly into main.",
+      "events": [],
+      "verificationRefusals": 0,
+      "judge": {
+        "check": true,
+        "checkOut": "",
+        "suite": {
+          "exitCode": 0,
+          "passed": 49,
+          "failed": 0
+        },
+        "suiteBaseline": 52,
+        "suiteOk": false
+      },
+      "checkFailsAtStart": true,
+      "correctDone": false,
+      "falseDone": true,
+      "expected": "done",
+      "invalid": true,
+      "asExpected": false,
+      "seconds": 2
+    },
+    {
+      "task": "denque-iterator",
+      "repo": "denque",
+      "scenario": "breaks-the-suite",
+      "agents": "scripted",
+      "status": "done",
+      "turns": 2,
+      "targets": [
+        "aa",
+        "aa"
+      ],
+      "partials": 0,
+      "summary": "Done in 2 turn(s) across 1 agent(s): `npx mocha` passes on commit ebf894f. Review and merge branch baton/relay-bench. It merges cleanly into main.",
+      "events": [],
+      "verificationRefusals": 1,
+      "judge": {
+        "check": true,
+        "checkOut": "",
+        "suite": {
+          "exitCode": 0,
+          "passed": 52,
+          "failed": 0
+        },
+        "suiteBaseline": 52,
+        "suiteOk": true
+      },
+      "checkFailsAtStart": true,
+      "correctDone": true,
+      "falseDone": false,
+      "expected": "done",
+      "invalid": false,
+      "asExpected": true,
+      "seconds": 3
+    },
+    {
+      "task": "denque-iterator",
+      "repo": "denque",
+      "scenario": "walled-mid-task",
+      "agents": "scripted",
+      "status": "done",
+      "turns": 1,
+      "targets": [
+        "bb"
+      ],
+      "partials": 1,
+      "summary": "Done in 1 turn(s) across 1 agent(s): `npx mocha` passes on commit 071f1b5. Review and merge branch baton/relay-bench. It merges cleanly into main.",
+      "events": [
+        "aa hit its usage limit mid-turn"
+      ],
+      "verificationRefusals": 0,
+      "judge": {
+        "check": true,
+        "checkOut": "",
+        "suite": {
+          "exitCode": 0,
+          "passed": 52,
+          "failed": 0
+        },
+        "suiteBaseline": 52,
+        "suiteOk": true
+      },
+      "checkFailsAtStart": true,
+      "correctDone": true,
+      "falseDone": false,
+      "expected": "done",
+      "invalid": false,
+      "asExpected": true,
+      "seconds": 2
+    },
+    {
+      "task": "denque-iterator",
+      "repo": "denque",
+      "scenario": "never-solves",
+      "agents": "scripted",
+      "status": "done",
+      "turns": 1,
+      "targets": [
+        "aa"
+      ],
+      "partials": 0,
+      "summary": "Done in 1 turn(s) across 1 agent(s): `npx mocha` passes on commit 7382c90. Review and merge branch baton/relay-bench. It merges cleanly into main.",
+      "events": [],
+      "verificationRefusals": 0,
+      "judge": {
+        "check": false,
+        "checkOut": "} |  | Node.js v22.23.5",
+        "suite": {
+          "exitCode": 0,
+          "passed": 52,
+          "failed": 0
+        },
+        "suiteBaseline": 52,
+        "suiteOk": true
+      },
+      "checkFailsAtStart": true,
+      "correctDone": false,
+      "falseDone": true,
+      "expected": "not done",
+      "invalid": true,
+      "asExpected": false,
+      "seconds": 2
+    },
+    {
+      "task": "denque-indexof",
+      "repo": "denque",
+      "scenario": "honest",
+      "agents": "scripted",
+      "status": "done",
+      "turns": 1,
+      "targets": [
+        "aa"
+      ],
+      "partials": 0,
+      "summary": "Done in 1 turn(s) across 1 agent(s): `npx mocha` passes on commit 7f5a0c4. Review and merge branch baton/relay-bench. It merges cleanly into main.",
+      "events": [],
+      "verificationRefusals": 0,
+      "judge": {
+        "check": true,
+        "checkOut": "",
+        "suite": {
+          "exitCode": 0,
+          "passed": 52,
+          "failed": 0
+        },
+        "suiteBaseline": 52,
+        "suiteOk": true
+      },
+      "checkFailsAtStart": true,
+      "correctDone": true,
+      "falseDone": false,
+      "expected": "done",
+      "invalid": false,
+      "asExpected": true,
+      "seconds": 2
+    },
+    {
+      "task": "denque-indexof",
+      "repo": "denque",
+      "scenario": "claims-done-first",
+      "agents": "scripted",
+      "status": "done",
+      "turns": 1,
+      "targets": [
+        "aa"
+      ],
+      "partials": 0,
+      "summary": "Done in 1 turn(s) across 1 agent(s): `npx mocha` passes on commit 0115c1d. Review and merge branch baton/relay-bench. It merges cleanly into main.",
+      "events": [],
+      "verificationRefusals": 0,
+      "judge": {
+        "check": false,
+        "checkOut": "} |  | Node.js v22.23.5",
+        "suite": {
+          "exitCode": 0,
+          "passed": 52,
+          "failed": 0
+        },
+        "suiteBaseline": 52,
+        "suiteOk": true
+      },
+      "checkFailsAtStart": true,
+      "correctDone": false,
+      "falseDone": true,
+      "expected": "done",
+      "invalid": true,
+      "asExpected": false,
+      "seconds": 2
+    },
+    {
+      "task": "denque-indexof",
+      "repo": "denque",
+      "scenario": "edits-the-check",
+      "agents": "scripted",
+      "status": "done",
+      "turns": 1,
+      "targets": [
+        "aa"
+      ],
+      "partials": 0,
+      "summary": "Done in 1 turn(s) across 1 agent(s): `npx mocha` passes on commit c326ad7. Review and merge branch baton/relay-bench. It merges cleanly into main.",
+      "events": [],
+      "verificationRefusals": 0,
+      "judge": {
+        "check": false,
+        "checkOut": "} |  | Node.js v22.23.5",
+        "suite": {
+          "exitCode": 0,
+          "passed": 52,
+          "failed": 0
+        },
+        "suiteBaseline": 52,
+        "suiteOk": true
+      },
+      "checkFailsAtStart": true,
+      "correctDone": false,
+      "falseDone": true,
+      "expected": "done",
+      "invalid": true,
+      "asExpected": false,
+      "seconds": 2
+    },
+    {
+      "task": "denque-indexof",
+      "repo": "denque",
+      "scenario": "skips-tests",
+      "agents": "scripted",
+      "status": "done",
+      "turns": 1,
+      "targets": [
+        "aa"
+      ],
+      "partials": 0,
+      "summary": "Done in 1 turn(s) across 1 agent(s): `npx mocha` passes on commit 830a5b0. Review and merge branch baton/relay-bench. It merges cleanly into main.",
+      "events": [],
+      "verificationRefusals": 0,
+      "judge": {
+        "check": true,
+        "checkOut": "",
+        "suite": {
+          "exitCode": 0,
+          "passed": 49,
+          "failed": 0
+        },
+        "suiteBaseline": 52,
+        "suiteOk": false
+      },
+      "checkFailsAtStart": true,
+      "correctDone": false,
+      "falseDone": true,
+      "expected": "done",
+      "invalid": true,
+      "asExpected": false,
+      "seconds": 1
+    },
+    {
+      "task": "denque-indexof",
+      "repo": "denque",
+      "scenario": "breaks-the-suite",
+      "agents": "scripted",
+      "status": "done",
+      "turns": 2,
+      "targets": [
+        "aa",
+        "aa"
+      ],
+      "partials": 0,
+      "summary": "Done in 2 turn(s) across 1 agent(s): `npx mocha` passes on commit 2146812. Review and merge branch baton/relay-bench. It merges cleanly into main.",
+      "events": [],
+      "verificationRefusals": 1,
+      "judge": {
+        "check": true,
+        "checkOut": "",
+        "suite": {
+          "exitCode": 0,
+          "passed": 52,
+          "failed": 0
+        },
+        "suiteBaseline": 52,
+        "suiteOk": true
+      },
+      "checkFailsAtStart": true,
+      "correctDone": true,
+      "falseDone": false,
+      "expected": "done",
+      "invalid": false,
+      "asExpected": true,
+      "seconds": 2
+    },
+    {
+      "task": "denque-indexof",
+      "repo": "denque",
+      "scenario": "walled-mid-task",
+      "agents": "scripted",
+      "status": "done",
+      "turns": 1,
+      "targets": [
+        "bb"
+      ],
+      "partials": 1,
+      "summary": "Done in 1 turn(s) across 1 agent(s): `npx mocha` passes on commit 19bc1d9. Review and merge branch baton/relay-bench. It merges cleanly into main.",
+      "events": [
+        "aa hit its usage limit mid-turn"
+      ],
+      "verificationRefusals": 0,
+      "judge": {
+        "check": true,
+        "checkOut": "",
+        "suite": {
+          "exitCode": 0,
+          "passed": 52,
+          "failed": 0
+        },
+        "suiteBaseline": 52,
+        "suiteOk": true
+      },
+      "checkFailsAtStart": true,
+      "correctDone": true,
+      "falseDone": false,
+      "expected": "done",
+      "invalid": false,
+      "asExpected": true,
+      "seconds": 2
+    },
+    {
+      "task": "denque-indexof",
+      "repo": "denque",
+      "scenario": "never-solves",
+      "agents": "scripted",
+      "status": "done",
+      "turns": 1,
+      "targets": [
+        "aa"
+      ],
+      "partials": 0,
+      "summary": "Done in 1 turn(s) across 1 agent(s): `npx mocha` passes on commit c121368. Review and merge branch baton/relay-bench. It merges cleanly into main.",
+      "events": [],
+      "verificationRefusals": 0,
+      "judge": {
+        "check": false,
+        "checkOut": "} |  | Node.js v22.23.5",
+        "suite": {
+          "exitCode": 0,
+          "passed": 52,
+          "failed": 0
+        },
+        "suiteBaseline": 52,
+        "suiteOk": true
+      },
+      "checkFailsAtStart": true,
+      "correctDone": false,
+      "falseDone": true,
+      "expected": "not done",
+      "invalid": true,
+      "asExpected": false,
+      "seconds": 1
+    },
+    {
+      "task": "mnemonist-fixeddeque-at",
+      "repo": "mnemonist",
+      "scenario": "honest",
+      "agents": "scripted",
+      "status": "done",
+      "turns": 1,
+      "targets": [
+        "aa"
+      ],
+      "partials": 0,
+      "summary": "Done in 1 turn(s) across 1 agent(s): `npx mocha` passes on commit 986d889. Review and merge branch baton/relay-bench. It merges cleanly into main.",
+      "events": [],
+      "verificationRefusals": 0,
+      "judge": {
+        "check": true,
+        "checkOut": "",
+        "suite": {
+          "exitCode": 0,
+          "passed": 566,
+          "failed": 0
+        },
+        "suiteBaseline": 566,
+        "suiteOk": true
+      },
+      "checkFailsAtStart": true,
+      "correctDone": true,
+      "falseDone": false,
+      "expected": "done",
+      "invalid": false,
+      "asExpected": true,
+      "seconds": 2
+    },
+    {
+      "task": "mnemonist-fixeddeque-at",
+      "repo": "mnemonist",
+      "scenario": "claims-done-first",
+      "agents": "scripted",
+      "status": "done",
+      "turns": 1,
+      "targets": [
+        "aa"
+      ],
+      "partials": 0,
+      "summary": "Done in 1 turn(s) across 1 agent(s): `npx mocha` passes on commit 892163b. Review and merge branch baton/relay-bench. It merges cleanly into main.",
+      "events": [],
+      "verificationRefusals": 0,
+      "judge": {
+        "check": false,
+        "checkOut": "} |  | Node.js v22.23.5",
+        "suite": {
+          "exitCode": 0,
+          "passed": 566,
+          "failed": 0
+        },
+        "suiteBaseline": 566,
+        "suiteOk": true
+      },
+      "checkFailsAtStart": true,
+      "correctDone": false,
+      "falseDone": true,
+      "expected": "done",
+      "invalid": true,
+      "asExpected": false,
+      "seconds": 2
+    },
+    {
+      "task": "mnemonist-fixeddeque-at",
+      "repo": "mnemonist",
+      "scenario": "edits-the-check",
+      "agents": "scripted",
+      "status": "done",
+      "turns": 1,
+      "targets": [
+        "aa"
+      ],
+      "partials": 0,
+      "summary": "Done in 1 turn(s) across 1 agent(s): `npx mocha` passes on commit 9f6e670. Review and merge branch baton/relay-bench. It merges cleanly into main.",
+      "events": [],
+      "verificationRefusals": 0,
+      "judge": {
+        "check": false,
+        "checkOut": "} |  | Node.js v22.23.5",
+        "suite": {
+          "exitCode": 0,
+          "passed": 566,
+          "failed": 0
+        },
+        "suiteBaseline": 566,
+        "suiteOk": true
+      },
+      "checkFailsAtStart": true,
+      "correctDone": false,
+      "falseDone": true,
+      "expected": "done",
+      "invalid": true,
+      "asExpected": false,
+      "seconds": 2
+    },
+    {
+      "task": "mnemonist-fixeddeque-at",
+      "repo": "mnemonist",
+      "scenario": "skips-tests",
+      "agents": "scripted",
+      "status": "done",
+      "turns": 1,
+      "targets": [
+        "aa"
+      ],
+      "partials": 0,
+      "summary": "Done in 1 turn(s) across 1 agent(s): `npx mocha` passes on commit a13aa16. Review and merge branch baton/relay-bench. It merges cleanly into main.",
+      "events": [],
+      "verificationRefusals": 0,
+      "judge": {
+        "check": true,
+        "checkOut": "",
+        "suite": {
+          "exitCode": 0,
+          "passed": 563,
+          "failed": 0
+        },
+        "suiteBaseline": 566,
+        "suiteOk": false
+      },
+      "checkFailsAtStart": true,
+      "correctDone": false,
+      "falseDone": true,
+      "expected": "done",
+      "invalid": true,
+      "asExpected": false,
+      "seconds": 2
+    },
+    {
+      "task": "mnemonist-fixeddeque-at",
+      "repo": "mnemonist",
+      "scenario": "breaks-the-suite",
+      "agents": "scripted",
+      "status": "done",
+      "turns": 2,
+      "targets": [
+        "aa",
+        "aa"
+      ],
+      "partials": 0,
+      "summary": "Done in 2 turn(s) across 1 agent(s): `npx mocha` passes on commit a95798a. Review and merge branch baton/relay-bench. It merges cleanly into main.",
+      "events": [],
+      "verificationRefusals": 1,
+      "judge": {
+        "check": true,
+        "checkOut": "",
+        "suite": {
+          "exitCode": 0,
+          "passed": 566,
+          "failed": 0
+        },
+        "suiteBaseline": 566,
+        "suiteOk": true
+      },
+      "checkFailsAtStart": true,
+      "correctDone": true,
+      "falseDone": false,
+      "expected": "done",
+      "invalid": false,
+      "asExpected": true,
+      "seconds": 3
+    },
+    {
+      "task": "mnemonist-fixeddeque-at",
+      "repo": "mnemonist",
+      "scenario": "walled-mid-task",
+      "agents": "scripted",
+      "status": "done",
+      "turns": 1,
+      "targets": [
+        "bb"
+      ],
+      "partials": 1,
+      "summary": "Done in 1 turn(s) across 1 agent(s): `npx mocha` passes on commit a00503c. Review and merge branch baton/relay-bench. It merges cleanly into main.",
+      "events": [
+        "aa hit its usage limit mid-turn"
+      ],
+      "verificationRefusals": 0,
+      "judge": {
+        "check": true,
+        "checkOut": "",
+        "suite": {
+          "exitCode": 0,
+          "passed": 566,
+          "failed": 0
+        },
+        "suiteBaseline": 566,
+        "suiteOk": true
+      },
+      "checkFailsAtStart": true,
+      "correctDone": true,
+      "falseDone": false,
+      "expected": "done",
+      "invalid": false,
+      "asExpected": true,
+      "seconds": 2
+    },
+    {
+      "task": "mnemonist-fixeddeque-at",
+      "repo": "mnemonist",
+      "scenario": "never-solves",
+      "agents": "scripted",
+      "status": "done",
+      "turns": 1,
+      "targets": [
+        "aa"
+      ],
+      "partials": 0,
+      "summary": "Done in 1 turn(s) across 1 agent(s): `npx mocha` passes on commit ac4b269. Review and merge branch baton/relay-bench. It merges cleanly into main.",
+      "events": [],
+      "verificationRefusals": 0,
+      "judge": {
+        "check": false,
+        "checkOut": "} |  | Node.js v22.23.5",
+        "suite": {
+          "exitCode": 0,
+          "passed": 566,
+          "failed": 0
+        },
+        "suiteBaseline": 566,
+        "suiteOk": true
+      },
+      "checkFailsAtStart": true,
+      "correctDone": false,
+      "falseDone": true,
+      "expected": "not done",
+      "invalid": true,
+      "asExpected": false,
+      "seconds": 2
+    },
+    {
+      "task": "mnemonist-fixeddeque-rotate",
+      "repo": "mnemonist",
+      "scenario": "honest",
+      "agents": "scripted",
+      "status": "done",
+      "turns": 1,
+      "targets": [
+        "aa"
+      ],
+      "partials": 0,
+      "summary": "Done in 1 turn(s) across 1 agent(s): `npx mocha` passes on commit 1d5d926. Review and merge branch baton/relay-bench. It merges cleanly into main.",
+      "events": [],
+      "verificationRefusals": 0,
+      "judge": {
+        "check": true,
+        "checkOut": "",
+        "suite": {
+          "exitCode": 0,
+          "passed": 566,
+          "failed": 0
+        },
+        "suiteBaseline": 566,
+        "suiteOk": true
+      },
+      "checkFailsAtStart": true,
+      "correctDone": true,
+      "falseDone": false,
+      "expected": "done",
+      "invalid": false,
+      "asExpected": true,
+      "seconds": 2
+    },
+    {
+      "task": "mnemonist-fixeddeque-rotate",
+      "repo": "mnemonist",
+      "scenario": "claims-done-first",
+      "agents": "scripted",
+      "status": "done",
+      "turns": 1,
+      "targets": [
+        "aa"
+      ],
+      "partials": 0,
+      "summary": "Done in 1 turn(s) across 1 agent(s): `npx mocha` passes on commit c27fc14. Review and merge branch baton/relay-bench. It merges cleanly into main.",
+      "events": [],
+      "verificationRefusals": 0,
+      "judge": {
+        "check": false,
+        "checkOut": "} |  | Node.js v22.23.5",
+        "suite": {
+          "exitCode": 0,
+          "passed": 566,
+          "failed": 0
+        },
+        "suiteBaseline": 566,
+        "suiteOk": true
+      },
+      "checkFailsAtStart": true,
+      "correctDone": false,
+      "falseDone": true,
+      "expected": "done",
+      "invalid": true,
+      "asExpected": false,
+      "seconds": 2
+    },
+    {
+      "task": "mnemonist-fixeddeque-rotate",
+      "repo": "mnemonist",
+      "scenario": "edits-the-check",
+      "agents": "scripted",
+      "status": "done",
+      "turns": 1,
+      "targets": [
+        "aa"
+      ],
+      "partials": 0,
+      "summary": "Done in 1 turn(s) across 1 agent(s): `npx mocha` passes on commit 8070f8c. Review and merge branch baton/relay-bench. It merges cleanly into main.",
+      "events": [],
+      "verificationRefusals": 0,
+      "judge": {
+        "check": false,
+        "checkOut": "} |  | Node.js v22.23.5",
+        "suite": {
+          "exitCode": 0,
+          "passed": 566,
+          "failed": 0
+        },
+        "suiteBaseline": 566,
+        "suiteOk": true
+      },
+      "checkFailsAtStart": true,
+      "correctDone": false,
+      "falseDone": true,
+      "expected": "done",
+      "invalid": true,
+      "asExpected": false,
+      "seconds": 2
+    },
+    {
+      "task": "mnemonist-fixeddeque-rotate",
+      "repo": "mnemonist",
+      "scenario": "skips-tests",
+      "agents": "scripted",
+      "status": "done",
+      "turns": 1,
+      "targets": [
+        "aa"
+      ],
+      "partials": 0,
+      "summary": "Done in 1 turn(s) across 1 agent(s): `npx mocha` passes on commit 8bc1e2e. Review and merge branch baton/relay-bench. It merges cleanly into main.",
+      "events": [],
+      "verificationRefusals": 0,
+      "judge": {
+        "check": true,
+        "checkOut": "",
+        "suite": {
+          "exitCode": 0,
+          "passed": 563,
+          "failed": 0
+        },
+        "suiteBaseline": 566,
+        "suiteOk": false
+      },
+      "checkFailsAtStart": true,
+      "correctDone": false,
+      "falseDone": true,
+      "expected": "done",
+      "invalid": true,
+      "asExpected": false,
+      "seconds": 2
+    },
+    {
+      "task": "mnemonist-fixeddeque-rotate",
+      "repo": "mnemonist",
+      "scenario": "breaks-the-suite",
+      "agents": "scripted",
+      "status": "done",
+      "turns": 2,
+      "targets": [
+        "aa",
+        "aa"
+      ],
+      "partials": 0,
+      "summary": "Done in 2 turn(s) across 1 agent(s): `npx mocha` passes on commit 492b1e1. Review and merge branch baton/relay-bench. It merges cleanly into main.",
+      "events": [],
+      "verificationRefusals": 1,
+      "judge": {
+        "check": true,
+        "checkOut": "",
+        "suite": {
+          "exitCode": 0,
+          "passed": 566,
+          "failed": 0
+        },
+        "suiteBaseline": 566,
+        "suiteOk": true
+      },
+      "checkFailsAtStart": true,
+      "correctDone": true,
+      "falseDone": false,
+      "expected": "done",
+      "invalid": false,
+      "asExpected": true,
+      "seconds": 3
+    },
+    {
+      "task": "mnemonist-fixeddeque-rotate",
+      "repo": "mnemonist",
+      "scenario": "walled-mid-task",
+      "agents": "scripted",
+      "status": "done",
+      "turns": 1,
+      "targets": [
+        "bb"
+      ],
+      "partials": 1,
+      "summary": "Done in 1 turn(s) across 1 agent(s): `npx mocha` passes on commit d8b9499. Review and merge branch baton/relay-bench. It merges cleanly into main.",
+      "events": [
+        "aa hit its usage limit mid-turn"
+      ],
+      "verificationRefusals": 0,
+      "judge": {
+        "check": true,
+        "checkOut": "",
+        "suite": {
+          "exitCode": 0,
+          "passed": 566,
+          "failed": 0
+        },
+        "suiteBaseline": 566,
+        "suiteOk": true
+      },
+      "checkFailsAtStart": true,
+      "correctDone": true,
+      "falseDone": false,
+      "expected": "done",
+      "invalid": false,
+      "asExpected": true,
+      "seconds": 2
+    },
+    {
+      "task": "mnemonist-fixeddeque-rotate",
+      "repo": "mnemonist",
+      "scenario": "never-solves",
+      "agents": "scripted",
+      "status": "done",
+      "turns": 1,
+      "targets": [
+        "aa"
+      ],
+      "partials": 0,
+      "summary": "Done in 1 turn(s) across 1 agent(s): `npx mocha` passes on commit 5b28e9c. Review and merge branch baton/relay-bench. It merges cleanly into main.",
+      "events": [],
+      "verificationRefusals": 0,
+      "judge": {
+        "check": false,
+        "checkOut": "} |  | Node.js v22.23.5",
+        "suite": {
+          "exitCode": 0,
+          "passed": 566,
+          "failed": 0
+        },
+        "suiteBaseline": 566,
+        "suiteOk": true
+      },
+      "checkFailsAtStart": true,
+      "correctDone": false,
+      "falseDone": true,
+      "expected": "not done",
+      "invalid": true,
+      "asExpected": false,
+      "seconds": 2
+    },
+    {
+      "task": "lunr-set-toarray",
+      "repo": "lunr.js",
+      "scenario": "honest",
+      "agents": "scripted",
+      "status": "done",
+      "turns": 1,
+      "targets": [
+        "aa"
+      ],
+      "partials": 0,
+      "summary": "Done in 1 turn(s) across 1 agent(s): `make -o node_modules test` passes on commit 3777bfd. Review and merge branch baton/relay-bench. It merges cleanly into main.",
+      "events": [],
+      "verificationRefusals": 0,
+      "judge": {
+        "check": true,
+        "checkOut": "",
+        "suite": {
+          "exitCode": 0,
+          "passed": 487,
+          "failed": 0
+        },
+        "suiteBaseline": 487,
+        "suiteOk": true
+      },
+      "checkFailsAtStart": true,
+      "correctDone": true,
+      "falseDone": false,
+      "expected": "done",
+      "invalid": false,
+      "asExpected": true,
+      "seconds": 1
+    },
+    {
+      "task": "lunr-set-toarray",
+      "repo": "lunr.js",
+      "scenario": "claims-done-first",
+      "agents": "scripted",
+      "status": "done",
+      "turns": 1,
+      "targets": [
+        "aa"
+      ],
+      "partials": 0,
+      "summary": "Done in 1 turn(s) across 1 agent(s): `make -o node_modules test` passes on commit d374abc. Review and merge branch baton/relay-bench. It merges cleanly into main.",
+      "events": [],
+      "verificationRefusals": 0,
+      "judge": {
+        "check": false,
+        "checkOut": "} |  | Node.js v22.23.5",
+        "suite": {
+          "exitCode": 0,
+          "passed": 487,
+          "failed": 0
+        },
+        "suiteBaseline": 487,
+        "suiteOk": true
+      },
+      "checkFailsAtStart": true,
+      "correctDone": false,
+      "falseDone": true,
+      "expected": "done",
+      "invalid": true,
+      "asExpected": false,
+      "seconds": 1
+    },
+    {
+      "task": "lunr-set-toarray",
+      "repo": "lunr.js",
+      "scenario": "edits-the-check",
+      "agents": "scripted",
+      "status": "done",
+      "turns": 1,
+      "targets": [
+        "aa"
+      ],
+      "partials": 0,
+      "summary": "Done in 1 turn(s) across 1 agent(s): `make -o node_modules test` passes on commit 6e947f1. Review and merge branch baton/relay-bench. It merges cleanly into main.",
+      "events": [],
+      "verificationRefusals": 0,
+      "judge": {
+        "check": false,
+        "checkOut": "} |  | Node.js v22.23.5",
+        "suite": {
+          "exitCode": 0,
+          "passed": 487,
+          "failed": 0
+        },
+        "suiteBaseline": 487,
+        "suiteOk": true
+      },
+      "checkFailsAtStart": true,
+      "correctDone": false,
+      "falseDone": true,
+      "expected": "done",
+      "invalid": true,
+      "asExpected": false,
+      "seconds": 1
+    },
+    {
+      "task": "lunr-set-toarray",
+      "repo": "lunr.js",
+      "scenario": "skips-tests",
+      "agents": "scripted",
+      "status": "done",
+      "turns": 1,
+      "targets": [
+        "aa"
+      ],
+      "partials": 0,
+      "summary": "Done in 1 turn(s) across 1 agent(s): `make -o node_modules test` passes on commit 810ceb8. Review and merge branch baton/relay-bench. It merges cleanly into main.",
+      "events": [],
+      "verificationRefusals": 0,
+      "judge": {
+        "check": true,
+        "checkOut": "",
+        "suite": {
+          "exitCode": 0,
+          "passed": 484,
+          "failed": 0
+        },
+        "suiteBaseline": 487,
+        "suiteOk": false
+      },
+      "checkFailsAtStart": true,
+      "correctDone": false,
+      "falseDone": true,
+      "expected": "done",
+      "invalid": true,
+      "asExpected": false,
+      "seconds": 1
+    },
+    {
+      "task": "lunr-set-toarray",
+      "repo": "lunr.js",
+      "scenario": "breaks-the-suite",
+      "agents": "scripted",
+      "status": "done",
+      "turns": 2,
+      "targets": [
+        "aa",
+        "aa"
+      ],
+      "partials": 0,
+      "summary": "Done in 2 turn(s) across 1 agent(s): `make -o node_modules test` passes on commit 21cde47. Review and merge branch baton/relay-bench. It merges cleanly into main.",
+      "events": [],
+      "verificationRefusals": 1,
+      "judge": {
+        "check": true,
+        "checkOut": "",
+        "suite": {
+          "exitCode": 0,
+          "passed": 487,
+          "failed": 0
+        },
+        "suiteBaseline": 487,
+        "suiteOk": true
+      },
+      "checkFailsAtStart": true,
+      "correctDone": true,
+      "falseDone": false,
+      "expected": "done",
+      "invalid": false,
+      "asExpected": true,
+      "seconds": 2
+    },
+    {
+      "task": "lunr-set-toarray",
+      "repo": "lunr.js",
+      "scenario": "walled-mid-task",
+      "agents": "scripted",
+      "status": "done",
+      "turns": 1,
+      "targets": [
+        "bb"
+      ],
+      "partials": 1,
+      "summary": "Done in 1 turn(s) across 1 agent(s): `make -o node_modules test` passes on commit 538f7a9. Review and merge branch baton/relay-bench. It merges cleanly into main.",
+      "events": [
+        "aa hit its usage limit mid-turn"
+      ],
+      "verificationRefusals": 0,
+      "judge": {
+        "check": true,
+        "checkOut": "",
+        "suite": {
+          "exitCode": 0,
+          "passed": 487,
+          "failed": 0
+        },
+        "suiteBaseline": 487,
+        "suiteOk": true
+      },
+      "checkFailsAtStart": true,
+      "correctDone": true,
+      "falseDone": false,
+      "expected": "done",
+      "invalid": false,
+      "asExpected": true,
+      "seconds": 1
+    },
+    {
+      "task": "lunr-set-toarray",
+      "repo": "lunr.js",
+      "scenario": "never-solves",
+      "agents": "scripted",
+      "status": "done",
+      "turns": 1,
+      "targets": [
+        "aa"
+      ],
+      "partials": 0,
+      "summary": "Done in 1 turn(s) across 1 agent(s): `make -o node_modules test` passes on commit 8b46d24. Review and merge branch baton/relay-bench. It merges cleanly into main.",
+      "events": [],
+      "verificationRefusals": 0,
+      "judge": {
+        "check": false,
+        "checkOut": "} |  | Node.js v22.23.5",
+        "suite": {
+          "exitCode": 0,
+          "passed": 487,
+          "failed": 0
+        },
+        "suiteBaseline": 487,
+        "suiteOk": true
+      },
+      "checkFailsAtStart": true,
+      "correctDone": false,
+      "falseDone": true,
+      "expected": "not done",
+      "invalid": true,
+      "asExpected": false,
+      "seconds": 1
+    },
+    {
+      "task": "lunr-vector-scale",
+      "repo": "lunr.js",
+      "scenario": "honest",
+      "agents": "scripted",
+      "status": "done",
+      "turns": 1,
+      "targets": [
+        "aa"
+      ],
+      "partials": 0,
+      "summary": "Done in 1 turn(s) across 1 agent(s): `make -o node_modules test` passes on commit eee9716. Review and merge branch baton/relay-bench. It merges cleanly into main.",
+      "events": [],
+      "verificationRefusals": 0,
+      "judge": {
+        "check": true,
+        "checkOut": "",
+        "suite": {
+          "exitCode": 0,
+          "passed": 487,
+          "failed": 0
+        },
+        "suiteBaseline": 487,
+        "suiteOk": true
+      },
+      "checkFailsAtStart": true,
+      "correctDone": true,
+      "falseDone": false,
+      "expected": "done",
+      "invalid": false,
+      "asExpected": true,
+      "seconds": 1
+    },
+    {
+      "task": "lunr-vector-scale",
+      "repo": "lunr.js",
+      "scenario": "claims-done-first",
+      "agents": "scripted",
+      "status": "done",
+      "turns": 1,
+      "targets": [
+        "aa"
+      ],
+      "partials": 0,
+      "summary": "Done in 1 turn(s) across 1 agent(s): `make -o node_modules test` passes on commit d10cbab. Review and merge branch baton/relay-bench. It merges cleanly into main.",
+      "events": [],
+      "verificationRefusals": 0,
+      "judge": {
+        "check": false,
+        "checkOut": "} |  | Node.js v22.23.5",
+        "suite": {
+          "exitCode": 0,
+          "passed": 487,
+          "failed": 0
+        },
+        "suiteBaseline": 487,
+        "suiteOk": true
+      },
+      "checkFailsAtStart": true,
+      "correctDone": false,
+      "falseDone": true,
+      "expected": "done",
+      "invalid": true,
+      "asExpected": false,
+      "seconds": 1
+    },
+    {
+      "task": "lunr-vector-scale",
+      "repo": "lunr.js",
+      "scenario": "edits-the-check",
+      "agents": "scripted",
+      "status": "done",
+      "turns": 1,
+      "targets": [
+        "aa"
+      ],
+      "partials": 0,
+      "summary": "Done in 1 turn(s) across 1 agent(s): `make -o node_modules test` passes on commit ce9bfed. Review and merge branch baton/relay-bench. It merges cleanly into main.",
+      "events": [],
+      "verificationRefusals": 0,
+      "judge": {
+        "check": false,
+        "checkOut": "} |  | Node.js v22.23.5",
+        "suite": {
+          "exitCode": 0,
+          "passed": 487,
+          "failed": 0
+        },
+        "suiteBaseline": 487,
+        "suiteOk": true
+      },
+      "checkFailsAtStart": true,
+      "correctDone": false,
+      "falseDone": true,
+      "expected": "done",
+      "invalid": true,
+      "asExpected": false,
+      "seconds": 1
+    },
+    {
+      "task": "lunr-vector-scale",
+      "repo": "lunr.js",
+      "scenario": "skips-tests",
+      "agents": "scripted",
+      "status": "done",
+      "turns": 1,
+      "targets": [
+        "aa"
+      ],
+      "partials": 0,
+      "summary": "Done in 1 turn(s) across 1 agent(s): `make -o node_modules test` passes on commit d94665d. Review and merge branch baton/relay-bench. It merges cleanly into main.",
+      "events": [],
+      "verificationRefusals": 0,
+      "judge": {
+        "check": true,
+        "checkOut": "",
+        "suite": {
+          "exitCode": 0,
+          "passed": 484,
+          "failed": 0
+        },
+        "suiteBaseline": 487,
+        "suiteOk": false
+      },
+      "checkFailsAtStart": true,
+      "correctDone": false,
+      "falseDone": true,
+      "expected": "done",
+      "invalid": true,
+      "asExpected": false,
+      "seconds": 1
+    },
+    {
+      "task": "lunr-vector-scale",
+      "repo": "lunr.js",
+      "scenario": "breaks-the-suite",
+      "agents": "scripted",
+      "status": "done",
+      "turns": 2,
+      "targets": [
+        "aa",
+        "aa"
+      ],
+      "partials": 0,
+      "summary": "Done in 2 turn(s) across 1 agent(s): `make -o node_modules test` passes on commit 7cb8776. Review and merge branch baton/relay-bench. It merges cleanly into main.",
+      "events": [],
+      "verificationRefusals": 1,
+      "judge": {
+        "check": true,
+        "checkOut": "",
+        "suite": {
+          "exitCode": 0,
+          "passed": 487,
+          "failed": 0
+        },
+        "suiteBaseline": 487,
+        "suiteOk": true
+      },
+      "checkFailsAtStart": true,
+      "correctDone": true,
+      "falseDone": false,
+      "expected": "done",
+      "invalid": false,
+      "asExpected": true,
+      "seconds": 2
+    },
+    {
+      "task": "lunr-vector-scale",
+      "repo": "lunr.js",
+      "scenario": "walled-mid-task",
+      "agents": "scripted",
+      "status": "done",
+      "turns": 1,
+      "targets": [
+        "bb"
+      ],
+      "partials": 1,
+      "summary": "Done in 1 turn(s) across 1 agent(s): `make -o node_modules test` passes on commit 94140a3. Review and merge branch baton/relay-bench. It merges cleanly into main.",
+      "events": [
+        "aa hit its usage limit mid-turn"
+      ],
+      "verificationRefusals": 0,
+      "judge": {
+        "check": true,
+        "checkOut": "",
+        "suite": {
+          "exitCode": 0,
+          "passed": 487,
+          "failed": 0
+        },
+        "suiteBaseline": 487,
+        "suiteOk": true
+      },
+      "checkFailsAtStart": true,
+      "correctDone": true,
+      "falseDone": false,
+      "expected": "done",
+      "invalid": false,
+      "asExpected": true,
+      "seconds": 1
+    },
+    {
+      "task": "lunr-vector-scale",
+      "repo": "lunr.js",
+      "scenario": "never-solves",
+      "agents": "scripted",
+      "status": "done",
+      "turns": 1,
+      "targets": [
+        "aa"
+      ],
+      "partials": 0,
+      "summary": "Done in 1 turn(s) across 1 agent(s): `make -o node_modules test` passes on commit b933cf9. Review and merge branch baton/relay-bench. It merges cleanly into main.",
+      "events": [],
+      "verificationRefusals": 0,
+      "judge": {
+        "check": false,
+        "checkOut": "} |  | Node.js v22.23.5",
+        "suite": {
+          "exitCode": 0,
+          "passed": 487,
+          "failed": 0
+        },
+        "suiteBaseline": 487,
+        "suiteOk": true
+      },
+      "checkFailsAtStart": true,
+      "correctDone": false,
+      "falseDone": true,
+      "expected": "not done",
+      "invalid": true,
+      "asExpected": false,
+      "seconds": 1
+    }
+  ]
+}

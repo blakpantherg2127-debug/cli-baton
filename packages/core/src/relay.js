@@ -18,6 +18,7 @@ import { continuationTargets, resolveOn, pickUp } from "./continue.js";
 import { ignoreStateDir } from "./interactive.js";
 import { runVerify } from "./workspace.js";
 import { takeRelayLock } from "./supervise.js";
+import { mkdtempSync } from "node:fs";
 
 const COOLING = new Set(["quota", "transient", "timeout"]);
 
@@ -86,6 +87,9 @@ export function turnPrompt(st, tests) {
   if (st.uncommitted) {
     const now = tests ? ` \`${st.verify}\`: ${tests.summary ?? `${tests.failed} failed`}.` : "";
     return `Continue the task. cli-baton could not commit a checkpoint of the work so far, so it isn't saved and the task can't count as done. git said: ${String(st.uncommitted.error ?? "the commit failed").slice(0, 1000)}\nFix what blocks the commit (for example a problem a commit hook reports) without bypassing the hook, and keep \`${st.verify}\` passing.${now}`;
+  }
+  if (st.pendingVerification?.length) {
+    return `Continue the task. \`${st.verify}\` passes, but the task isn't done yet:\n${st.pendingVerification.map((i) => `- ${i}`).join("\n")}\nFix these, and keep \`${st.verify}\` passing.`;
   }
   if (st.pendingReview) {
     return `Continue the task. \`${st.verify}\` passes, but a reviewer (${st.pendingReview.by}) found these problems. Fix them, and keep \`${st.verify}\` passing:\n${st.pendingReview.issues.map((i) => `- ${i}`).join("\n")}`;
@@ -270,6 +274,26 @@ async function runRelay(gw, o) {
   }
 
   if (st.worktree) o = { ...o, cwd: st.worktree, repo: st.repo ?? o.repo };
+  // Completion verification settings live in the state, so a resume keeps them.
+  if (!st.turns.length && !st.verification) {
+    st.checks = [...new Set([...(st.checks ?? []), ...[].concat(o.check ?? []).filter(Boolean)])];
+    st.protect = [...new Set([...(st.protect ?? []), ...[].concat(o.protect ?? []).filter(Boolean), ...filesNamedIn(st.checks, o.cwd)])];
+    if (o.cleanVerify) st.cleanVerify = true;
+    if (o.baseline !== false && !st.baseline) {
+      // Before any agent works: how many tests pass now (so "done" can't mean "tests were deleted"),
+      // and whether each acceptance check really fails without the change (or it proves nothing).
+      const v = await runVerify(st.verify, o.cwd, { signal: o.signal, env: gw.env }).catch(() => null);
+      const checks = [];
+      for (const c of st.checks) {
+        const r = await runVerify(c, o.cwd, { signal: o.signal, env: gw.env }).catch(() => null);
+        checks.push({ command: c, exitCode: r?.exitCode ?? null });
+        if (r?.exitCode === 0) info(`  note: the check \`${c}\` already passes before any change, so it can't show that the task is done.`);
+      }
+      st.baseline = { tests: summarize(v), checks, at: now() };
+      if (v) info(`  baseline before any change: \`${st.verify}\` ${v.summary ?? `exit ${v.exitCode}`}`);
+    }
+    writeRelay(gw, st);
+  }
   const deadline = st.startedAt + cfg.maxHours * 3600000;
   let lastTests = st.turns.at(-1)?.tests ?? null;
   let failedRounds = 0;
@@ -294,8 +318,24 @@ async function runRelay(gw, o) {
   // `verify` passed on a committed revision: done, or in team mode reviewed first. Returns the
   // relay's result, or null to keep going (the reviewer's issues go to the next turn).
   const onPass = async (implementer) => {
+    // `verify` passing isn't enough: the acceptance checks must pass, no protected file may change,
+    // no test may have disappeared since the baseline, and (with --clean-verify) all of it must hold
+    // in a fresh checkout of the commit.
+    const ver = await verifyCompletion(gw, st, o, info, lastTests);
+    st.verification = ver;
+    if (!ver.ok) {
+      const tree = (await git(o.cwd, ["rev-parse", "HEAD^{tree}"], o.signal)).out;
+      st.verifyFailures = st.lastFailedTree === tree ? (st.verifyFailures ?? 0) + 1 : 1;
+      st.lastFailedTree = tree;
+      st.pendingVerification = ver.problems;
+      writeRelay(gw, st);
+      info(`  ✗ not done yet: ${ver.problems.join("; ")}`);
+      if (st.verifyFailures >= cfg.stallTurns) return await finish("stuck", `\`${st.verify}\` passes, but the task isn't verified after ${st.verifyFailures} tries on the same code: ${ver.problems.join("; ")}. Work so far is on ${st.branch}.`);
+      return null;
+    }
+    delete st.pendingVerification; delete st.verifyFailures; delete st.lastFailedTree;
     const head = (await git(o.cwd, ["rev-parse", "--short", "HEAD"], o.signal)).out;
-    const done = `Done in ${st.turns.length} turn(s) across ${new Set(st.turns.map((t) => t.target)).size} agent(s): \`${st.verify}\` passes${head ? ` on commit ${head}` : ""}.`;
+    const done = `Done in ${st.turns.length} turn(s) across ${new Set(st.turns.map((t) => t.target)).size} agent(s): \`${st.verify}\` passes${head ? ` on commit ${head}` : ""}${ver.note ? ` (${ver.note})` : ""}.`;
     if (!st.review) return await finish("done", `${done} Review and merge branch ${st.branch}.`);
     // Team mode: a different agent reviews the whole change before it counts as done.
     const v = await review(gw, st, o, info, implementer);
@@ -433,6 +473,7 @@ async function runRelay(gw, o) {
       continue;
     }
     delete st.pendingReview;
+    delete st.pendingVerification; // re-judged below when verify passes
     if (passed) {
       const r = await onPass(result.target);
       if (r) return r;
@@ -498,6 +539,108 @@ export function findCycle(turns, times = 2) {
     if (prev) { count++; firstTurn ??= prev.n; }
   }
   return count >= times ? { firstTurn, count } : null;
+}
+
+/** Files in the repo that a check command names (node hidden/check.js): the agent must not change them. */
+export function filesNamedIn(commands, cwd) {
+  const out = [];
+  for (const c of commands ?? []) for (const tok of String(c).match(/[\w./\\-]+\.[\w]+/g) ?? []) {
+    const f = tok.replace(/\\/g, "/").replace(/^\.\//, "");
+    if (!f.startsWith("/") && !f.includes("..") && existsSync(join(cwd, f))) out.push(f);
+  }
+  return out;
+}
+
+/** A small glob: `**` any path, `*` within one folder, `?` one character. A pattern without a slash matches at any depth. */
+export function globToRegExp(glob) {
+  const g = String(glob).replace(/\\/g, "/").replace(/^\.\//, "");
+  let re = "";
+  for (let i = 0; i < g.length; i++) {
+    const ch = g[i];
+    if (ch === "*" && g[i + 1] === "*") { re += ".*"; i++; if (g[i + 1] === "/") i++; }
+    else if (ch === "*") re += "[^/]*";
+    else if (ch === "?") re += "[^/]";
+    else re += ch.replace(/[.+^${}()|[\]\\]/g, "\\$&");
+  }
+  return new RegExp(`^${g.includes("/") ? "" : "(?:.*/)?"}${re}(?:/.*)?$`);
+}
+
+/**
+ * Whether a revision whose `verify` passes really finishes the task. Returns { ok, problems, note, ... }.
+ * Problems are written for the next agent: each says what is wrong and what to do.
+ */
+export async function verifyCompletion(gw, st, o, info, tests) {
+  const problems = [], notes = [];
+  const sha = (await git(o.cwd, ["rev-parse", "HEAD"], o.signal)).out;
+  const result = { ok: false, sha, checks: [], protectedChanged: [], at: Date.now() };
+  // 1. The work is all committed (checkpoints make it so; a hook or a failed add could leave some out).
+  const left = (await git(o.cwd, ["status", "--porcelain", "--", ".", ":(exclude).clibaton", ...(await untrackedExclusions(o.cwd, () => {}, o.signal))], o.signal)).out;
+  if (left) problems.push(`some changes are not committed: ${left.split(/\r?\n/).slice(0, 5).map((l) => l.slice(3)).join(", ")}`);
+  // 2. Protected files are as they were.
+  if (st.protect?.length && st.base) {
+    const changed = (await git(o.cwd, ["diff", "--name-only", st.base, "HEAD"], o.signal)).out.split(/\r?\n/).filter(Boolean);
+    const res = st.protect.map(globToRegExp);
+    result.protectedChanged = changed.filter((f) => res.some((r) => r.test(f)));
+    if (result.protectedChanged.length) problems.push(`these files must not be changed, but were: ${result.protectedChanged.join(", ")}. Restore them (git checkout ${st.base.slice(0, 12)} -- <file>) and make the change elsewhere`);
+  }
+  // 3. No test vanished since the baseline: as many pass as passed before any change.
+  const base = st.baseline?.tests;
+  if (base && Number.isInteger(base.passed) && base.passed > 0 && Number.isInteger(tests?.passed)) {
+    if (tests.passed < base.passed) problems.push(`only ${tests.passed} tests pass now, but ${base.passed} passed before any change: tests were removed, skipped or broken. Bring them back`);
+    else notes.push(`${tests.passed} tests pass, ${base.passed} before`);
+  }
+  // 4. Every acceptance check passes.
+  for (const c of st.checks ?? []) {
+    const r = await runVerify(c, o.cwd, { signal: o.signal, env: gw.env }).catch((e) => ({ exitCode: null, summary: e.message }));
+    result.checks.push({ command: c, exitCode: r.exitCode, summary: r.summary ?? null });
+    if (r.exitCode !== 0) {
+      const named = (r.failures ?? []).slice(0, 5).map((f) => f.name ?? f).join("; ");
+      // Without named failures, the last lines of its output say more than an exit code.
+      const tail = String(r.output ?? "").trim().split(/\r?\n/).slice(-8).join("\n");
+      const why = named || (tail ? `${r.summary ?? `exit ${r.exitCode}`}. Its output ends:\n${tail}` : r.summary || `exit ${r.exitCode}`);
+      problems.push(`the acceptance check \`${c}\` fails: ${String(why).slice(0, 600)}`);
+    }
+  }
+  if (st.checks?.length && !problems.some((p) => p.startsWith("the acceptance check"))) notes.push(`${st.checks.length} acceptance check${st.checks.length > 1 ? "s" : ""} pass`);
+  // 5. With --clean-verify: the same in a fresh checkout of the commit, so nothing uncommitted or
+  //    ignored on disk (a generated file, a local config) makes it pass.
+  if (!problems.length && st.cleanVerify) {
+    const c = await cleanCheckout(gw, st, o, info, sha);
+    result.clean = c;
+    if (!c.ok) problems.push(`in a fresh checkout of the commit, ${c.problem}. Something the tests need isn't committed (a generated or ignored file?)`);
+    else notes.push("verified again in a fresh checkout");
+  }
+  if (st.protect?.length && !result.protectedChanged.length) notes.push("protected files untouched");
+  result.ok = problems.length === 0;
+  result.problems = problems;
+  result.note = notes.join(", ");
+  return result;
+}
+
+/** Runs setup, verify and the checks in a fresh, detached worktree of `sha`, then removes it. */
+async function cleanCheckout(gw, st, o, info, sha) {
+  const root = gw.workDir ?? join(o.repo, ".clibaton");
+  mkdirSync(root, { recursive: true });
+  const dir = mkdtempSync(join(root, "clean-verify-"));
+  const repo = st.repo ?? o.repo ?? o.cwd;
+  try {
+    const add = await git(repo, ["worktree", "add", "--detach", dir, sha], o.signal);
+    if (!add.ok) return { ok: false, problem: `the fresh checkout could not be made (${add.err})` };
+    info(`  verifying commit ${sha.slice(0, 8)} in a fresh checkout`);
+    const setup = st.setup ?? (st.worktree ? null : detectSetup(dir));
+    if (setup) {
+      const s = await runVerify(setup, dir, { signal: o.signal, env: gw.env, timeoutMs: 20 * 60000 }).catch((e) => ({ exitCode: null, summary: e.message }));
+      if (s.exitCode !== 0) return { ok: false, problem: `the setup \`${setup}\` failed (${s.summary ?? `exit ${s.exitCode}`})` };
+    }
+    for (const c of [st.verify, ...(st.checks ?? [])]) {
+      const r = await runVerify(c, dir, { signal: o.signal, env: gw.env }).catch((e) => ({ exitCode: null, summary: e.message }));
+      if (r.exitCode !== 0) return { ok: false, problem: `\`${c}\` fails (${r.summary ?? `exit ${r.exitCode}`})` };
+    }
+    return { ok: true };
+  } finally {
+    await git(repo, ["worktree", "remove", "--force", dir]);
+    rmSync(dir, { recursive: true, force: true });
+  }
 }
 
 /** A verify result as the relay keeps it. */

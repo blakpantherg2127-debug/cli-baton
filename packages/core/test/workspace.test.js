@@ -38,6 +38,16 @@ test("test output parsers: node:test, jest/vitest, pytest, cargo, go", () => {
   assert.deepEqual(parsePorcelain(" M src/a.js\n?? src/new.js\nR  old.js -> new2.js\n"), [{ path: "src/a.js", status: "M" }, { path: "src/new.js", status: "??" }, { path: "new2.js", status: "R" }]);
 });
 
+test("parseTestOutput: mocha's summary and numbered failures, summed across runs", () => {
+  const out = "\n  Deque\n    ✓ pushes\n\n  51 passing (54ms)\n  1 pending\n  2 failing\n\n  1) Deque\n       peekAt:\n     AssertionError: expected 3 to equal 4\n\n  2) Deque remove\n       works:\n     Error: boom\n\n> npm run typescript\n\n  1 passing (2ms)\n";
+  const r = parseTestOutput(out);
+  assert.equal(r.passed, 52);
+  assert.equal(r.failed, 2);
+  assert.deepEqual(r.failures.map((f) => f.name), ["Deque peekAt", "Deque remove works"]);
+  assert.match(r.failures[0].message, /expected 3 to equal 4/);
+  assert.equal(parseTestOutput("  ․․․\n\n  487 passing (151ms)\n").passed, 487);
+});
+
 test("captureGit: branch, head, changed files, bounded diff incl. new files; root is a hash, not a path", async () => {
   const dir = repo();
   writeFileSync(join(dir, "src", "a.js"), "export const add = (a, b) => a + b + 0;\n");

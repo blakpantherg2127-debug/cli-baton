@@ -10,6 +10,8 @@ const [cmd = "help", ...rest] = process.argv.slice(2);
 const flags = new Set(rest.filter((a) => a.startsWith("--")));
 const flag = (name, dflt) => { const i = rest.indexOf(name); return i >= 0 && rest[i + 1] && !rest[i + 1].startsWith("--") ? rest[i + 1] : dflt; };
 const positional = rest.filter((a, i) => !a.startsWith("--") && !(i > 0 && rest[i - 1].startsWith("--") && ["--port", "--config", "--tools", "--host", "--out", "--from", "--id", "--model", "--session", "--below", "--on", "--file", "--prompt", "--verify", "--matcher", "--max-turns", "--max-hours", "--relay", "--review-by", "--review-rounds", "--log", "--max-cost", "--max-tokens", "--max-crashes", "--max-restarts", "--queue", "--workers", "--setup", "--check", "--protect"].includes(rest[i - 1])));
+/** Every value of a flag that may be given more than once (--check a --check b). */
+const all = (name) => rest.flatMap((a, i) => (a === name && rest[i + 1] && !rest[i + 1].startsWith("--") ? [rest[i + 1]] : []));
 const gwOpts = () => ({ ...(flag("--config") ? { config: flag("--config") } : {}) });
 const when = (ms) => (ms ? new Date(ms).toLocaleString() : "");
 
@@ -32,6 +34,12 @@ const HELP = `cli-baton <command>
                          several relays can run at once. --in-place works on your checkout instead.
            --setup "<cmd>"       install step for a fresh worktree (default from the lock file: npm ci …; none to skip)
            --resume [--id <id>]  carry on; --id picks one when several relays can be resumed
+           --check "<cmd>"       an acceptance check that must pass too (repeat for more); it should fail
+                         before the change, and the files it names may not be changed by the agents
+           --protect "<glob>"    files the agents must not change (tests/**, repeat for more)
+           --clean-verify        before done, run setup, verify and checks again in a fresh checkout
+           Done means: verify and every check pass on a committed revision, no protected file changed,
+                         and at least as many tests pass as before any change (--no-baseline to skip).
   relay --queue tasks.json [--workers 2] [--verify "npm test"]
                          run several tasks, each a relay in its own worktree. A task whose agents are
                          all at their limit frees its worker for the next task until the reset. At the
@@ -222,6 +230,7 @@ async function main() {
       const common = { on: flag("--on")?.split(",").map((x) => x.trim()).filter(Boolean), maxTurns: num("--max-turns"), maxHours: num("--max-hours"),
         review: flags.has("--review") || flags.has("--review-by"), reviewBy: flag("--review-by"), reviewRounds: num("--review-rounds"),
         maxCost: num("--max-cost"), maxTokens: num("--max-tokens"), maxCrashes: num("--max-crashes"), setup: flag("--setup"),
+        check: all("--check"), protect: all("--protect"), cleanVerify: flags.has("--clean-verify"), baseline: !flags.has("--no-baseline"),
         notify: (n) => desktopNotify(n) };
       try {
         if (queueFile) {
