@@ -200,6 +200,9 @@ Each of these prints a `note:` line, so you can see it happened.
   slow every run and flaky on a busy machine (review before you merge): list/zz_wait_test.go:11
   `time.Sleep(50 * time.Millisecond)`". A wait can be what a test is about, so it is named, not
   refused.
+- **Notes left for later**, in the summary: "It leaves a note for later in the code, so the agent
+  knew something wasn't finished (review before you merge): list/list.go:260 `// FIXME: handle an
+  empty list`". A `TODO` can be a fair note of what's out of scope, so it is named, not refused.
 - **Output that looks left over from debugging**, in library code, with its files and lines, in
   the summary: `console.log(`, `print(`, `fmt.Println(`, `dbg!(` and the like on a line of its
   own, outside tests, commands, scripts, examples and benchmarks. Every caller of the library

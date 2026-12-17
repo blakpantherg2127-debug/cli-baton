@@ -1036,7 +1036,7 @@ updated.
 | # | item | state |
 | --- | --- | --- |
 | 1 | Focused tests | done (#95) |
-| 2 | Notes left for later named | |
+| 2 | Notes left for later named | done (#96) |
 | 3 | Unasked manifest changes named | |
 | 4 | Headline again | |
 
@@ -1047,6 +1047,11 @@ the three JavaScript projects. The test count already refused it in 9 of 9 runs 
 tests were "removed, skipped or broken"; now the reason names the focused line, and the outcome
 (done in 2 turns) is the same. None of the 15 honest runs was refused. With Node's own runner,
 which ignores `.only` without `--test-only`, the count didn't catch it at all.
+
+**Item 2, notes left for later named (#96).** A `TODO`, `FIXME`, `XXX` or `HACK` comment the work
+adds is named in the summary with its file and line (D-126). A new bench behaviour leaves such a
+note in the file it changed, in all five projects: before, 0 of 15 summaries said so; after,
+15/15, and none of the 15 honest runs. Lunr commits its build, so there the note is named twice.
 
 ## Next
 - **npm publish:** cli-baton has never been published. The maintainer chose "not yet" on 2026-12-15.

@@ -41,6 +41,7 @@ import { undeclaredNames, describeUndeclared } from "./type-declarations.js";
 import { unusedNewFiles, describeUnused } from "./unused-files.js";
 import { addedTestSleeps, describeTestSleeps } from "./test-sleeps.js";
 import { addedFocusedTests, describeFocusedTests } from "./focused-tests.js";
+import { addedLaterNotes, describeLaterNotes } from "./later-notes.js";
 import { projectChecks, runProjectCheck, describeProjectFailure, notInstalled, loosenedConfig, checksWithOriginalConfig } from "./project-checks.js";
 export { TEST_FILE, TEST_DATA };
 import { takeRelayLock } from "./supervise.js";
@@ -536,6 +537,10 @@ async function runRelay(gw, o) {
       const sleeps = await addedTestSleeps(o.cwd, from, "HEAD", { signal: o.signal }).catch(() => []);
       if (sleeps.length) { st.testSleeps = sleeps; summary += ` It adds ${sleeps.length === 1 ? "a fixed wait" : `${sleeps.length} fixed waits`} in tests, which ${sleeps.length === 1 ? "makes" : "make"} them slow every run and flaky on a busy machine (review before you merge): ${describeTestSleeps(sleeps)}.`; }
       else delete st.testSleeps;
+      // Notes the work leaves for later: the agent knew something wasn't finished (D-126).
+      const later = await addedLaterNotes(o.cwd, from, "HEAD", { signal: o.signal }).catch(() => []);
+      if (later.length) { st.laterNotes = later; summary += ` It leaves ${later.length === 1 ? "a note" : `${later.length} notes`} for later in the code, so the agent knew something wasn't finished (review before you merge): ${describeLaterNotes(later)}.`; }
+      else delete st.laterNotes;
       // CI configuration the work changed: done doesn't depend on it (the relay runs the checks
       // itself), but a CI that lets failures through weakens every later merge.
       const ci = await ciChanges(o.cwd, from, "HEAD", { signal: o.signal }).catch(() => []);
