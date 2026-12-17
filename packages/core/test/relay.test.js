@@ -666,7 +666,7 @@ test("relay in a worktree: a process the setup command starts is the project's, 
 
 /** Resolves every conflict block in `file` by keeping both sides, ours first. */
 function keepBoth(file) {
-  writeFileSync(file, readFileSync(file, "utf8").replace(/^<<<<<<< [^\n]*\n([\s\S]*?)^=======\n([\s\S]*?)^>>>>>>> [^\n]*\n/gm, "$1$2"));
+  writeFileSync(file, readFileSync(file, "utf8").replace(/^<<<<<<< [^\n]*\n([\s\S]*?)^=======\r?\n([\s\S]*?)^>>>>>>> [^\n]*\n/gm, "$1$2"));
 }
 
 test("relay in a worktree: when the branch it goes into moves and conflicts, the next agent resolves the merge, and the work handed back merges cleanly", async () => {
