@@ -99,8 +99,9 @@ export function turnPrompt(st, tests) {
   }
   const failing = tests?.failures?.length ? ` Failing: ${tests.failures.slice(0, 8).map((f) => f.name ?? f).join("; ")}.` : "";
   const flaky = st.flaky?.length ? ` These tests are flaky (they failed and then passed with no change), so cli-baton re-runs them and doesn't count them; leave them alone: ${st.flaky.slice(0, 5).join("; ")}.` : "";
+  const merged = st.catchUp?.pending ? ` cli-baton merged the latest \`${st.catchUp.into}\` into this branch, because it changed while you worked${st.catchUp.conflicts?.length ? ` (with conflicts in ${st.catchUp.conflicts.slice(0, 5).join(", ")})` : ""}: make the task's change work with what changed there, and don't undo those changes.` : "";
   return tests
-    ? `Continue the task. \`${st.verify}\` does not pass yet (${tests.summary ?? `${tests.failed} failed`}).${failing}${flaky}`
+    ? `Continue the task. \`${st.verify}\` does not pass yet (${tests.summary ?? `${tests.failed} failed`}).${failing}${flaky}${merged}`
     : "Continue the task.";
 }
 
@@ -304,6 +305,7 @@ async function runRelay(gw, o) {
     for (const f of filesNamedIn(st.hiddenChecks ?? [], o.cwd)) info(`  note: the hidden check names ${f}, which is in the repository, so agents can read it. Keep a hidden check's files outside the repository.`);
     st.protect = [...new Set([...(st.protect ?? []), ...[].concat(o.protect ?? []).filter(Boolean), ...filesNamedIn(st.checks, o.cwd), ...filesNamedIn(st.hiddenChecks ?? [], o.cwd)])];
     if (o.cleanVerify) st.cleanVerify = true;
+    if (o.updateBranch === false) st.updateBranch = false;
     if (o.baseline !== false && !st.baseline) {
       // Before any agent works: how many tests pass now (so "done" can't mean "tests were deleted"),
       // and whether each acceptance check really fails without the change (or it proves nothing).
@@ -373,6 +375,7 @@ async function runRelay(gw, o) {
       const m = await mergeCheck(o.repo, st.branch, st.into, o.signal).catch(() => null);
       if (m) { st.merge = m; extra = { ...extra, merge: m }; summary += m.clean ? ` It merges cleanly into ${m.into}.` : ` It conflicts with ${m.into} in ${m.conflicts.join(", ")}: resolve those when you merge.`; }
     }
+    if (st.catchUp?.merges) summary += ` The latest ${st.catchUp.into} was merged in ${st.catchUp.merges === 1 ? "once" : `${st.catchUp.merges} times`} while it ran${st.catchUp.resolved ? `, and an agent resolved the conflicts (${st.catchUp.resolved.slice(0, 5).join(", ")})` : ""}.`;
     if (st.flaky?.length) summary += ` Note: ${st.flaky.length === 1 ? "a test" : `${st.flaky.length} tests`} failed and then passed when run again on the same code (flaky): ${st.flaky.slice(0, 5).map((n) => `\`${n}\``).join(", ")}${st.flaky.length > 5 ? ", …" : ""}. The relay didn't count ${st.flaky.length === 1 ? "it" : "them"} as failures; worth fixing separately.`;
     if (st.outside?.length) {
       const files = [...new Set(st.outside.flatMap((x) => x.files))];
@@ -396,7 +399,9 @@ async function runRelay(gw, o) {
     // `verify` passing isn't enough: the acceptance checks must pass, no protected file may change,
     // no test may have disappeared since the baseline, and (with --clean-verify) all of it must hold
     // in a fresh checkout of the commit.
-    const ver = await verifyCompletion(gw, st, o, info, lastTests);
+    let ver;
+    for (let round = 0; ; round++) {
+    ver = await verifyCompletion(gw, st, o, info, lastTests);
     st.verification = ver;
     if (!ver.ok) {
       const tree = (await git(o.cwd, ["rev-parse", "HEAD^{tree}"], o.signal)).out;
@@ -409,7 +414,27 @@ async function runRelay(gw, o) {
       if (st.verifyFailures >= stallWindow) return await finish("stuck", `\`${st.verify}\` passes, but the task isn't verified after ${st.verifyFailures} tries on the same code: ${ver.problems.join("; ")}. Work so far is on ${st.branch}.`);
       return null;
     }
+    // The branch it will be merged into may have moved while the agents worked. Bring its changes
+    // in now, so the work handed back merges cleanly and is verified with them; a conflict goes
+    // to the next agent to resolve, as you would have had to.
+    if (round || !st.worktree || !st.into || st.updateBranch === false) break;
+    const u = await catchUp(st, o, info, now);
+    if (u?.conflicts) {
+      st.pendingVerification = [catchUpProblem(st)];
+      writeRelay(gw, st);
+      info(`  ✗ not done yet: ${st.into} changed since the relay started, and merging it conflicts in ${u.conflicts.slice(0, 5).join(", ")}; the next turn resolves it`);
+      return null;
+    }
+    if (!u?.merged) break;
+    lastTests = summarize(await rerunIfFlaky(st, await runVerify(st.verify, o.cwd, { signal: o.signal, env: gw.env }).catch(() => null), () => runVerify(st.verify, o.cwd, { signal: o.signal, env: gw.env }).catch(() => null), info));
+    if (!passes(lastTests)) {
+      writeRelay(gw, st);
+      info(`  ✗ not done yet: after merging the latest ${st.into}, \`${st.verify}\` ${lastTests?.summary ?? "fails"}`);
+      return null;
+    }
+    }
     delete st.pendingVerification; delete st.verifyFailures; delete st.lastFailedTree;
+    if (st.catchUp) st.catchUp.pending = false;
     const head = (await git(o.cwd, ["rev-parse", "--short", "HEAD"], o.signal)).out;
     const sw = st.switches?.length ? `, switching agents ${st.switches.length} time(s) on its own` : "";
     const done = `Done in ${st.turns.length} turn(s) across ${new Set(st.turns.map((t) => t.target)).size} agent(s)${sw}: \`${st.verify}\` passes${head ? ` on commit ${head}` : ""}${ver.note ? ` (${ver.note})` : ""}.`;
@@ -760,6 +785,12 @@ export async function verifyCompletion(gw, st, o, info, tests) {
     }
     if (!failed) notes.push(`${st.hiddenChecks.length} hidden check${st.hiddenChecks.length > 1 ? "s" : ""} pass`);
   }
+  // 4c. A merge of the branch it goes into: no conflict markers left in the files that conflicted.
+  if (st.catchUp?.conflicts?.length) {
+    const g = await git(o.cwd, ["grep", "-l", "-E", "^(<<<<<<<|>>>>>>>)( |$)", "HEAD", "--", ...st.catchUp.conflicts], o.signal);
+    const left = g.out ? g.out.split(/\r?\n/).map((l) => l.replace(/^HEAD:/, "")) : [];
+    if (left.length) problems.push(`conflict markers from merging ${st.catchUp.into} are still in ${left.slice(0, 5).join(", ")}: resolve them`);
+  }
   // 5. With --clean-verify: the same in a fresh checkout of the commit, so nothing uncommitted or
   //    ignored on disk (a generated file, a local config) makes it pass.
   if (!problems.length && st.cleanVerify) {
@@ -971,6 +1002,34 @@ async function sweepStrays(o, st, info, n) {
   if (bad.length) info(`  note: could not stop ${describeStrays(bad)}, left running after turn ${n}`);
 }
 
+/**
+ * Merges the branch the work goes into (st.into) into the relay's branch when it has moved.
+ * Returns null when there is nothing to bring in, { merged: true } after a clean merge commit, or
+ * { conflicts } with the merge left in progress for the next agent to resolve.
+ */
+async function catchUp(st, o, info, now) {
+  const tip = (await git(o.cwd, ["rev-parse", "--verify", "-q", `${st.into}^{commit}`], o.signal)).out;
+  if (!tip) return null;
+  if ((await git(o.cwd, ["merge-base", "--is-ancestor", tip, "HEAD"], o.signal)).ok) return null;
+  const count = Number((await git(o.cwd, ["rev-list", "--count", `HEAD..${tip}`], o.signal)).out) || 0;
+  const m = await git(o.cwd, ["-c", "user.name=cli-baton relay", "-c", "user.email=cli-baton-relay@users.noreply.github.com", "merge", "--no-edit", "--no-ff", "-m", `relay: merge the latest ${st.into} (${count} new commit${count === 1 ? "" : "s"})`, tip], o.signal);
+  st.catchUp = { into: st.into, tip, commits: count, merges: (st.catchUp?.merges ?? 0) + 1, at: now(), pending: true, conflicts: [], ...(st.catchUp?.resolved ? { resolved: st.catchUp.resolved } : {}) };
+  if (m.ok) {
+    info(`  note: ${st.into} changed since the relay started (${count} new commit${count === 1 ? "" : "s"}); merged it in cleanly, checking again`);
+    return { merged: true };
+  }
+  const unmerged = (await git(o.cwd, ["diff", "--name-only", "--diff-filter=U"], o.signal)).out.split(/\r?\n/).filter(Boolean);
+  if (!unmerged.length) { await git(o.cwd, ["merge", "--abort"], o.signal); delete st.catchUp; info(`  note: could not merge the latest ${st.into}: ${firstLine(m.err || m.out)}`); return null; }
+  st.catchUp.conflicts = unmerged.slice(0, 50);
+  st.catchUp.resolved = [...new Set([...(st.catchUp.resolved ?? []), ...unmerged])].slice(0, 50);
+  return { conflicts: st.catchUp.conflicts };
+}
+
+function catchUpProblem(st) {
+  const c = st.catchUp;
+  return `the branch this work goes into, \`${c.into}\`, changed while you worked (${c.commits} new commit${c.commits === 1 ? "" : "s"}), and merging it into this branch conflicts in ${c.conflicts.slice(0, 10).join(", ")}. The merge is in progress here: resolve the conflict markers in those files so that both the task's change and the changes from \`${c.into}\` are kept, and leave the rest to cli-baton (don't abort the merge or reset the branch)`;
+}
+
 /** The state of the user's own checkout (a worktree relay only): changed files and a hash of their content. */
 async function checkoutSnapshot(o, st, signal) {
   if (!st.worktree || !st.repo) return null;
@@ -1013,7 +1072,8 @@ async function checkpoint(cwd, info, message, signal) {
   const add = await git(cwd, ["add", "-A", ...paths], signal);
   let error = null, sha = null;
   const staged = await git(cwd, ["diff", "--cached", "--quiet"], signal);
-  if (!staged.ok) {
+  const merging = (await git(cwd, ["rev-parse", "-q", "--verify", "MERGE_HEAD"], signal)).ok;
+  if (!staged.ok || merging) {
     let c = await git(cwd, ["commit", "-q", "-m", message], signal);
     if (!c.ok && /tell me who you are|user\.email|user\.name/i.test(c.err)) c = await git(cwd, ["-c", "user.name=cli-baton relay", "-c", "user.email=cli-baton-relay@users.noreply.github.com", "commit", "-q", "-m", message], signal);
     if (c.ok) sha = (await git(cwd, ["rev-parse", "HEAD"], signal)).out;
