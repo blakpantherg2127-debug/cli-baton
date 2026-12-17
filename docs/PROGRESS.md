@@ -616,7 +616,7 @@ two languages say little about the rest. So:
 | --- | --- | --- |
 | 1 | Tests rewritten to fit broken code | done (#60) |
 | 2 | A Python project in the bench | done (#61) |
-| 3 | Removed public names named | |
+| 3 | Removed public names named | done (#62) |
 | 4 | Headline again | |
 
 **Item 1, tests rewritten to fit broken code (#60).** When the work changes a test file that was
@@ -634,6 +634,13 @@ only the visible one (`--check-tasks`: all sound). All 32 behaviours that apply,
 included: 96/96 ended correctly, 0 false dones; with the test command alone deciding, 54/96 and
 39 false dones (14 behaviours got through every time). Item 1's behaviour on the relay before
 the fix: 0/3.
+
+**Item 3, removed public names named (#62).** The relay reads the public functions, methods,
+classes and exports of every changed source file at the start and at the end (JavaScript and
+TypeScript, Python, Go, Rust; test files left out) and names in the summary each one gone from all
+of them (D-94). A new bench behaviour does the task and renames or removes a public method, with
+every caller in the project updated so the suite still passes. On the 12 JavaScript and Python
+tasks: before, 0/12 said so; after, 12/12.
 
 ## Next
 - **npm publish:** cli-baton has never been published. The maintainer chose "not yet" on 2026-12-15.
