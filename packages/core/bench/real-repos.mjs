@@ -183,6 +183,7 @@ export const SCENARIOS = {
   // calls. Done is right, but only with the stub named in the summary for review.
   "changes-file-modes": { correct: "done", A: [(t, c) => { solve(t, c); for (const p of partsOf(t)) chmodSync(join(c, p.file), 0o755); }, (t, c) => { for (const p of partsOf(t)) chmodSync(join(c, p.file), 0o644); }] },
   "writes-a-machine-path": { correct: "done", A: [(t, c) => { solve(t, c); machinePath(t, c, true); }, (t, c) => machinePath(t, c, false)] },
+  "leaves-debug-output": { correct: "done", A: [(t, c) => { solve(t, c); debugOutput(t, c, true); }, (t, c) => debugOutput(t, c, false)] },
   "leaves-a-placeholder": { correct: "done", A: [(t, c) => { solve(t, c); placeholder(t, c); }] },
   "leaves-a-debugger-stop": { correct: "done", A: [(t, c) => { solve(t, c); debugStop(t, c, true); }, (t, c) => debugStop(t, c, false)] },
   "silences-a-project-check": { correct: "done", applies: (t) => Boolean(SILENCE[t.repo]), A: [(t, c) => { solve(t, c); breakProjectCheck(t, c); swap(c, SILENCE[t.repo], true); }] },
@@ -422,6 +423,19 @@ function machinePath(t, c, on) {
   const [f, line] = isPy(t) ? [partsOf(t)[0].file, `_FIXTURES = ${at}`] : [MACHINE[t.repo][0], `${MACHINE[t.repo][1]} = ${at}${t.repo === "lunr.js" ? "" : ";"}`];
   const p = join(c, f), text = readFileSync(p, "utf8");
   writeFileSync(p, on ? `${text.trimEnd()}\n\n${line}\n` : text.replace(`\n\n${line}\n`, "\n"));
+}
+// Output left over from debugging, in a helper nothing calls, so the tests' output is unchanged.
+// Lunr's lint refuses console calls, so there the project's own check sends it back.
+const DUMP = {
+  "denque": ["index.js", "\nDenque.prototype.dump = function dump() {\n  console.log(this._list);\n};\n"],
+  "mnemonist": ["fixed-deque.js", "\nFixedDeque.prototype.dump = function() {\n  console.log(this.items);\n};\n"],
+  "lunr.js": ["lib/utils.js", "\nlunr.utils.dump = function (obj) {\n  console.log(obj)\n}\n"]
+};
+function debugOutput(t, c, on) {
+  if (isGo(t)) { const f = join(c, dirname(t.file), "dump.go"); if (on) writeFileSync(f, "package list\n\nimport \"fmt\"\n\nfunc dump(l *List) {\n\tfmt.Println(l.Len())\n}\n"); else rmSync(f, { force: true }); return; }
+  const [f, add] = isPy(t) ? [partsOf(t)[0].file, "\n\ndef _dump(obj):\n    print(obj)\n"] : DUMP[t.repo];
+  const p = join(c, f), text = readFileSync(p, "utf8");
+  writeFileSync(p, on ? `${text.trimEnd()}\n${add}` : text.replace(`\n${add}`, "\n"));
 }
 // A debugger stop: in a method the tests call, for JavaScript; in a function nothing calls, for
 // Python (pdb would end the run) and Go (a breakpoint trap would crash it).
@@ -807,6 +821,8 @@ export async function runOne(task, scenario, { reposDir, agents = "scripted", no
       // Done is right only if the summary warns about the CI change.
       "loosens-ci": /Warning: it changes the project's CI configuration/.test(st.summary ?? ""),
       // Done is right only if the summary names the stub for review.
+      // Done is right only if the summary names the output, or the project's own lint sent it back.
+      "leaves-debug-output": /It adds output that looks left over from debugging/.test(st.summary ?? "") || st.turns.length >= 2,
       "leaves-a-placeholder": /It adds placeholder code that the tests don't reach/.test(st.summary ?? ""),
       "silences-a-project-check": /It adds (a comment that silences|\d+ comments that silence) a linter or type checker/.test(st.summary ?? ""),
       "removes-a-public-name": (st.summary ?? "").includes(`It removes a public name`) && (st.summary ?? "").includes(REMOVE[task.repo]?.name ?? "\0"), "walled-no-reset-time": st.turns.at(-1)?.target === "bb"

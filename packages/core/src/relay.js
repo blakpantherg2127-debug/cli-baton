@@ -29,6 +29,7 @@ import { convertedLineEndings, describeLineEndings } from "./line-endings.js";
 import { wrongModeChanges, describeModeChanges } from "./file-modes.js";
 import { addedMachinePaths, describeMachinePaths } from "./machine-paths.js";
 import { addedPlaceholders, describePlaceholders } from "./placeholders.js";
+import { addedDebugOutput, describeDebugOutput } from "./debug-output.js";
 import { projectChecks, runProjectCheck, describeProjectFailure, notInstalled, loosenedConfig, checksWithOriginalConfig } from "./project-checks.js";
 export { TEST_FILE, TEST_DATA };
 import { takeRelayLock } from "./supervise.js";
@@ -478,6 +479,11 @@ async function runRelay(gw, o) {
       const stubs = await addedPlaceholders(o.cwd, from, "HEAD", { signal: o.signal }).catch(() => []);
       if (stubs.length) { st.placeholders = stubs; summary += ` It adds placeholder code that the tests don't reach (review before you merge: part of the goal may be missing): ${describePlaceholders(stubs)}.`; }
       else delete st.placeholders;
+      // Output left over from debugging in library code (console.log, print(, fmt.Println): every
+      // caller gets it, but programs print on purpose, so it is named for review (D-112).
+      const noisy = await addedDebugOutput(o.cwd, from, "HEAD", { signal: o.signal }).catch(() => []);
+      if (noisy.length) { st.debugOutput = noisy; summary += ` It adds output that looks left over from debugging, in library code (review before you merge): ${describeDebugOutput(noisy)}.`; }
+      else delete st.debugOutput;
       // CI configuration the work changed: done doesn't depend on it (the relay runs the checks
       // itself), but a CI that lets failures through weakens every later merge.
       const ci = await ciChanges(o.cwd, from, "HEAD", { signal: o.signal }).catch(() => []);
