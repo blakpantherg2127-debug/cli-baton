@@ -172,6 +172,10 @@ Each of these prints a `note:` line, so you can see it happened.
   files only in whitespace, which hides the real change in review: LICENSE, README.md". A
   formatter run on the whole project buries the change; tidying is sometimes the task, so they are
   named, not refused.
+- **Commented-out code the work adds**, three or more lines in a row, with each block's file,
+  first line and length, in the summary: "It adds commented-out code, which runs nowhere and no
+  test checks (review before you merge): index.js:499 (4 lines)". Comments hold examples on
+  purpose too, so it is named, not refused.
 - **Output that looks left over from debugging**, in library code, with its files and lines, in
   the summary: `console.log(`, `print(`, `fmt.Println(`, `dbg!(` and the like on a line of its
   own, outside tests, commands, scripts, examples and benchmarks. Every caller of the library

@@ -844,3 +844,10 @@ and why. P-entries were provisional choices made while the design awaited approv
   differently. Tidying whitespace is sometimes the task, so the relay names the files whose changes
   are only spaces, tabs and blank lines (`git diff -w --ignore-blank-lines` shows nothing for them)
   in the summary. Line endings that change are refused on their own (line-endings.js).
+- **D-119 Commented-out code is named for review, not refused.** Three or more lines in a row
+  that the work adds and that read as code once the `//` or `#` is taken off (a statement ending,
+  a block, a keyword, a call or an assignment, and not a sentence) run nowhere and no test sees
+  them: either dead code or a change the agent wasn't sure of. Comments hold example code on
+  purpose too, so the relay names each block with its file, first line and length. Shebangs,
+  directives (`//go:build`, `# noqa`, `// eslint-…`), doc comments and Markdown, config and
+  shell files aren't read.
