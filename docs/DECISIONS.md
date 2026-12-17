@@ -380,3 +380,27 @@ and why. P-entries were provisional choices made while the design awaited approv
   minute is still cheap. A tree of more than 5,000 folders isn't re-listed (tailed files are still
   statted). A new test turns native events off entirely, pins a folder's mtime, and requires every
   wall to arrive through the sweep alone.
+- **D-75 Switch agents on "no progress", not only on limits.** A limit is easy: the agent says so.
+  The costlier failure is an agent that answers every turn and gets nowhere, and before this the
+  relay kept giving it turns until the stall check stopped the whole run as stuck, with other
+  agents idle. Now 2 turns in a row without progress (`--switch-after`) move that agent to the
+  back of the line. "Progress" is measured, not claimed: a different committed tree is not enough
+  when the test counts are known; it needs fewer failing tests, the suite turning green, or fewer
+  completion-verification problems. When a runner gives no counts, any change counts as progress.
+  The stall stop waits one extra turn when there is someone to switch to (4 instead of 3), so
+  switching gets its chance before the relay gives up, and the message names every agent tried.
+  - **`run` and `continue` switch on walls only.** Neither has a test to judge progress, so a
+    limit, a transient error or a timeout is the signal. `run` hands over what was already streamed
+    so the answer isn't started again; `continue` waits for the interactive agent to exit, reads its
+    own log for a wall written since launch, and opens the next agent on a fresh handoff. Up to 3
+    switches, so a machine where every agent is walled can't loop.
+- **D-76 A track record of who finishes what, used only with evidence.** Each relay turn records
+  finish, progress, none, limit or error for its agent under a task kind (`fix/js`,
+  `feature/python`, …), from the goal's wording and the repo's root files. Ranking uses a shrunk
+  rate (finish 1, progress 0.5): the kind's rate is pulled toward the agent's overall rate, which
+  is pulled toward 0.5, so 2 lucky turns can't reorder anything. An agent needs 3 turns of the
+  kind or 5 overall to be ranked at all, and scores within 5 points keep the default order.
+  Limits and errors are recorded but don't lower the score: a quota wall says nothing about
+  ability. `--on` always wins over the record. The file lives in the shared state folder, so every
+  project on the machine teaches it, and `track-record --reset` forgets it.
+

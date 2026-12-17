@@ -11,6 +11,12 @@ import { agyActivityMs, pickAgySession } from "./acp-sessions.js";
 import { agyBin } from "./adapters/agy.js";
 import { readLineage, writeLineage, writeHandoffFiles, firstMessage, interactiveCommand, runInteractive, INTERACTIVE } from "./interactive.js";
 import { SELF } from "./self.js";
+import { wallInLog } from "./watch.js";
+import { trackRecordFor, taskKind } from "./track-record.js";
+
+const MAX_AUTO_SWITCHES = 3;
+// Errors that mean "this agent can't go on right now" rather than "this request is wrong".
+const SWITCHABLE = new Set(["quota", "transient", "timeout"]);
 
 const TOOL_NAMES = { claude: "Claude Code", codex: "Codex", gemini: "Gemini CLI", agy: "Antigravity" };
 // Agents that work best for continuing a coding task, in order. Anything else agent-capable follows.
@@ -27,6 +33,33 @@ export function continuationTargets(gw, fromTool, { interactive = false } = {}) 
     .filter((t) => t.state === "ready" && (t.capabilities?.agentMode || (interactive && INTERACTIVE[gw.config.targets[t.target]?.adapter])) && gw.config.targets[t.target]?.adapter !== fromTool)
     .sort((a, b) => rank(gw.config.targets[a.target].adapter) - rank(gw.config.targets[b.target].adapter))
     .map((t) => t.target);
+}
+
+/**
+ * Orders ready targets by each agent's track record on this kind of task (best first), when there
+ * is enough evidence. Returns the targets unchanged otherwise.
+ */
+export function learnedOrder(gw, targets, { goal, cwd, info } = {}) {
+  if (targets.length < 2) return targets;
+  const r = trackRecordFor(gw).rank(taskKind(goal, cwd), targets.map((t) => ({ target: t, agent: gw.config.targets[t]?.adapter ?? t })));
+  if (r.reason) info?.(`(${r.reason}; ${r.order[0]} first)`);
+  return r.order;
+}
+
+/** The wall an interactive agent hit in its own log after `since`, or null (Claude Code and Codex only). */
+function wallAfter(tool, cwd, env, since) {
+  if (tool !== "claude" && tool !== "codex") return null;
+  const log = latestSession(cwd, { from: tool, env });
+  if (!log || log.mtime < since - 5000) return null;
+  return wallInLog(log.file, tool, since);
+}
+
+/** Cools every target of an agent until its reset (an hour when the log gave none). */
+function coolAgent(gw, tool, wall, now = Date.now()) {
+  const until = wall.until && wall.until > now ? wall.until : now + 3600000;
+  const ids = Object.entries(gw.config.targets).filter(([, t]) => t.adapter === tool).map(([id]) => id);
+  for (const id of ids) gw.state.setCooldown([id], { until, cls: "quota", code: "QUOTA_LIMIT", reason: wall.reason, provider: gw.config.targets[id].provider });
+  return until;
 }
 
 /** `--on codex` may name a target id or an agent (adapter); returns matching target ids. */
@@ -148,22 +181,46 @@ export async function continueSession(gw, o) {
     return { id, shown: true, turns: session.turns.length };
   }
   const last = owner && !switchFrom ? session.lastTarget : null;
-  const ready = o.on ? resolveOn(gw, o.on) : continuationTargets(gw, switchFrom, { interactive: Boolean(o.interactive) });
+  const goal = session.turns.find((t) => t.role === "user")?.text ?? "";
+  const learned = (list) => (o.on ? list : learnedOrder(gw, list, { goal, cwd: o.cwd, info }));
+  const ready = o.on ? resolveOn(gw, o.on) : learned(continuationTargets(gw, switchFrom, { interactive: Boolean(o.interactive) }));
   const ordered = last && ready.includes(last) ? [last, ...ready.filter((t) => t !== last)] : ready;
   if (!ordered.length) throw NONE_READY(source.tool);
 
   if (o.interactive) {
-    const pick = ordered.map((t) => interactiveCommand(gw, t, firstMessage(o.prompt))).find(Boolean);
-    if (!pick) {
-      throw new GatewayError(`none of the ready agents (${ordered.join(", ")}) has an interactive UI cli-baton can open`, { code: "ALL_TARGETS_UNAVAILABLE", hint: `Use --print to continue headless, or install one of: ${Object.values(INTERACTIVE).map((x) => x.name).join(", ")}.` });
+    // Opens the agent's own UI. If it stops at its usage limit (read from its own log when you
+    // leave it), the next agent opens with the handoff, with no command from you.
+    let order = ordered, fromName = TOOL_NAMES[source.tool], next = o.prompt, switches = 0;
+    for (;;) {
+      const pick = order.map((t) => interactiveCommand(gw, t, firstMessage(next))).find(Boolean);
+      if (!pick) {
+        throw new GatewayError(`none of the ready agents (${order.join(", ")}) has an interactive UI cli-baton can open`, { code: "ALL_TARGETS_UNAVAILABLE", hint: `Use --print to continue headless, or install one of: ${Object.values(INTERACTIVE).map((x) => x.name).join(", ")}.` });
+      }
+      const files = await writeHandoffFiles(gw, id, { fromName });
+      const launchedAt = Date.now();
+      writeLineage(gw, { sessionId: id, tool: pick.tool, target: pick.target, launchedAt, mergedUpTo: {} });
+      info(`Opening ${pick.name} with the handoff (${files.turns} earlier turns: .clibaton/handoff.md, full conversation in .clibaton/transcript.md).\nWork there as usual. When you leave it, or it hits a limit, run \`${SELF} continue\` again to carry on elsewhere.\n`);
+      const r = await runInteractive(pick, { cwd: o.cwd, env: gw.env, spawnFn: o.spawnFn });
+      if (r.error) throw new GatewayError(`could not open ${pick.name}: ${r.error.message}`, { code: "CLI_NOT_FOUND" });
+      const wall = o.autoSwitch === false ? null : wallAfter(pick.tool, o.cwd, o.env ?? gw.env ?? process.env, launchedAt);
+      if (!wall) {
+        info(`\n${pick.name} closed. Session ${id} continues: run \`${SELF} continue\` to pick it up on another agent.`);
+        return { id, target: pick.target, interactive: true, exitCode: r.code, switches };
+      }
+      const until = coolAgent(gw, pick.tool, wall);
+      // What was done there joins the history before the next agent reads the handoff.
+      const merged = await pickUp(gw, { ...o, from: pick.tool, file: undefined, fresh: false });
+      order = learned(continuationTargets(gw, pick.tool, { interactive: true }));
+      const when = new Date(until).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+      if (++switches > MAX_AUTO_SWITCHES || !order.length) {
+        info(`\n${pick.name} hit its usage limit (resets ${when}). ${order.length ? `Stopped switching after ${MAX_AUTO_SWITCHES} limits in a row.` : "No other agent is ready."} Session ${merged.id} continues: run \`${SELF} continue\` later, or \`${SELF} relay --pickup --verify "<tests>"\` to finish it unattended.`);
+        return { id, target: pick.target, interactive: true, exitCode: r.code, switches: switches - 1, wall: true };
+      }
+      info(`\n${pick.name} hit its usage limit (resets ${when}). Carrying on with the next agent and the handoff, no command needed.`);
+      o.notify?.({ title: `cli-baton: ${pick.name} hit its limit`, message: `Continuing on another agent (resets ${when}).` });
+      fromName = pick.name;
+      next = undefined; // the user's next step is already in the history
     }
-    const files = await writeHandoffFiles(gw, id, { fromName: TOOL_NAMES[source.tool] });
-    writeLineage(gw, { sessionId: id, tool: pick.tool, target: pick.target, launchedAt: Date.now(), mergedUpTo: {} });
-    info(`Opening ${pick.name} with the handoff (${files.turns} earlier turns: .clibaton/handoff.md, full conversation in .clibaton/transcript.md).\nWork there as usual. When you leave it, or it hits a limit, run \`${SELF} continue\` again to carry on elsewhere.\n`);
-    const r = await runInteractive(pick, { cwd: o.cwd, env: gw.env, spawnFn: o.spawnFn });
-    if (r.error) throw new GatewayError(`could not open ${pick.name}: ${r.error.message}`, { code: "CLI_NOT_FOUND" });
-    info(`\n${pick.name} closed. Session ${id} continues: run \`${SELF} continue\` to pick it up on another agent.`);
-    return { id, target: pick.target, interactive: true, exitCode: r.code };
   }
 
   const prompt = o.prompt ?? "Continue the task where we left off. Check the current state of the repo first.";
@@ -186,18 +243,42 @@ export async function continueSession(gw, o) {
   throw lastError;
 }
 
-/** `cli-baton run`: one prompt (optionally in a session and in agent mode), streamed. */
-export async function runPrompt(gw, { prompt, model = "best", sessionId, agent = false, allowEdits = false, cwd, verify, json = false, out = process.stdout, info = (s) => process.stderr.write(`${s}\n`) }) {
+/**
+ * `cli-baton run`: one prompt (optionally in a session and in agent mode), streamed. When the agent
+ * answering hits its usage limit (or times out) mid-answer, the next ready agent picks it up with
+ * what was already written, with no command from you; `switchOnLimit: false` turns that off.
+ */
+export async function runPrompt(gw, { prompt, model = "best", sessionId, agent = false, allowEdits = false, cwd, verify, json = false, switchOnLimit = true, out = process.stdout, info = (s) => process.stderr.write(`${s}\n`) }) {
   if (!prompt) throw new GatewayError('usage: cli-baton run "<prompt>" [--model best] [--session id] [--agent [--allow-edits]] [--verify "npm test"]', { code: "INVALID_REQUEST" });
   const opts = { ...(sessionId ? { sessionId } : {}), ...(agent ? { mode: "agent", cwd, ...(allowEdits ? { allowEdits: true } : {}) } : {}), ...(verify ? { verify } : {}) };
-  if (json) {
-    const r = await gw.run(model, prompt, opts);
-    out.write(`${JSON.stringify({ text: r.text, target: r.target, usage: r.usage, handoff: r.handoff ?? null, sessionId: sessionId ?? null })}\n`);
-    return r;
+  let current = model, text = prompt, partial = "";
+  for (let switches = 0; ; switches++) {
+    try {
+      if (json) {
+        const r = await gw.run(current, text, opts);
+        out.write(`${JSON.stringify({ text: `${partial}${r.text}`, target: r.target, usage: r.usage, handoff: r.handoff ?? null, sessionId: sessionId ?? null, ...(switches ? { switches } : {}) })}\n`);
+        return r;
+      }
+      let wrote = "";
+      const r = await streamTurn(gw, current, text, opts, { write: (x) => { wrote += x; out.write(x); } }).catch((e) => { e.partialText ??= wrote; throw e; });
+      info(`— ${r?.target ?? current}${r?.handoff ? `, continued from ${r.handoff.from}` : ""}${switches ? ` (after ${switches} switch${switches > 1 ? "es" : ""})` : ""}${sessionId ? ` · session ${sessionId}` : ""}`);
+      return r;
+    } catch (e) {
+      const failed = [...(e.attempts ?? [])].reverse().find((a) => a.outcome === "error");
+      const stopped = failed?.target ?? e.target;
+      if (!switchOnLimit || switches >= MAX_AUTO_SWITCHES || !SWITCHABLE.has(failed?.cls) || !stopped) throw e;
+      // The alias skips the agent that just stopped; a single named agent hands over to the best other one.
+      const others = gw.status().targets.filter((t) => t.state === "ready" && t.target !== stopped && (!agent || t.capabilities?.agentMode));
+      if (!others.length) throw e;
+      const resolved = (() => { try { return gw.resolveModel(current).targets; } catch { return []; } })();
+      if (!resolved.some((t) => t !== stopped && others.some((x) => x.target === t))) current = `@${others[0].target}`;
+      if (e.partialText) partial += e.partialText;
+      info(`\n↪ ${stopped} stopped (${failed.code ?? failed.cls}${failed.until ? `, resets ${new Date(failed.until).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}` : ""}); ${current.startsWith("@") ? current.slice(1) : "the next agent"} carries on.`);
+      text = partial
+        ? `${prompt}\n\n(Another agent started this answer and was cut off. Continue exactly where it stopped, without repeating it. What it wrote so far:)\n${partial.slice(-20000)}`
+        : prompt;
+    }
   }
-  const r = await streamTurn(gw, model, prompt, opts, out);
-  info(`— ${r?.target ?? model}${r?.handoff ? `, continued from ${r.handoff.from}` : ""}${sessionId ? ` · session ${sessionId}` : ""}`);
-  return r;
 }
 
 const tsMs = (ts) => (typeof ts === "number" ? ts : Date.parse(ts));

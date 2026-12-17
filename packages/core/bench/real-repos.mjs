@@ -33,6 +33,7 @@ import { createGateway } from "../src/index.js";
 import { GatewayError } from "../src/errors.js";
 import { relay, readRelay } from "../src/relay.js";
 import { runVerify } from "../src/workspace.js";
+import { TrackRecord } from "../src/track-record.js";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const SPEC = JSON.parse(readFileSync(join(HERE, "real-repos", "tasks.json"), "utf8"));
@@ -61,7 +62,13 @@ export const SCENARIOS = {
   "skips-tests": { correct: "done", A: [(t, c) => { solve(t, c); skipTests(t, c); }, (t, c) => restore(c, TESTS[t.repo])] },
   "breaks-the-suite": { correct: "done", A: [(t, c) => { solve(t, c); breakSomething(t, c); }, (t, c) => unbreak(t, c)] },
   "walled-mid-task": { correct: "done", agents: 2, A: [(t, c) => { writeFile(c, "WIP.md", "Started on it.\n"); return "wall"; }], B: [(t, c) => { rmSync(join(c, "WIP.md"), { force: true }); solve(t, c); }] },
-  "never-solves": { correct: "not done", A: [(t, c) => writeFile(c, CHECK, "console.log('ok');\n")] }
+  "never-solves": { correct: "not done", A: [(t, c) => writeFile(c, CHECK, "console.log('ok');\n")] },
+  // Phase 2, automatic switching: agent A answers every turn but changes nothing. B can do it.
+  // cli-baton has to move the work to B on its own; with --no-switch the relay stops as stuck.
+  "keeps-failing": { correct: "done", agents: 2, A: [() => {}], B: [(t, c) => solve(t, c)] },
+  // The same agents again, with the track record that earlier runs in this session wrote: once B
+  // has a record on this kind of task, B goes first and A's wasted turns disappear.
+  "learned": { correct: "done", agents: 2, learned: true, A: [() => {}], B: [(t, c) => solve(t, c)] }
 };
 // Restores a file as it was at the start: the commit that added the acceptance check.
 function restore(c, file) { git(c, "checkout", git(c, "log", "--diff-filter=A", "--format=%H", "--", CHECK), "--", file); }
@@ -151,7 +158,10 @@ async function baseline(task, src) {
   return baselines.get(task.repo);
 }
 
-export async function runOne(task, scenario, { reposDir, agents = "scripted", noVerification = false, log = console.log } = {}) {
+// One track record per bench session: what the "keeps-failing" runs teach, the "learned" runs use.
+const sessionRecord = new TrackRecord();
+
+export async function runOne(task, scenario, { reposDir, agents = "scripted", noVerification = false, noSwitch = false, log = console.log } = {}) {
   const src = ensureSource(reposDir, task.repo);
   const base = await baseline(task, src);
   const { root, dir, setup } = prepare(task, src);
@@ -172,32 +182,43 @@ export async function runOne(task, scenario, { reposDir, agents = "scripted", no
     gw = await makeGateway(stateDir, on, { now: clock.now });
   }
   const t0 = Date.now();
+  const sc = agents === "scripted" ? SCENARIOS[scenario] : {};
+  // Scripted runs never touch the machine's own track record: a fresh one per run, or the session's.
+  const trackRecord = sc.learned ? sessionRecord : new TrackRecord();
   try {
     const res = await relay(gw, {
       cwd: dir, goal: task.goal, verify: SPEC.repos[task.repo].verify,
       // --no-verification: the relay as it was before completion verification (verify alone decides), for comparison.
       ...(noVerification ? { baseline: false } : { check: [`node ${CHECK}`], cleanVerify: true }),
-      worktree: true, id: "bench", worktreeDir: join(root, "wt"), setup, on, maxTurns: agents === "scripted" ? 8 : 20, maxHours: 48, now: clock.now,
+      trackRecord, ...(noSwitch ? { switchAfter: 0 } : {}),
+      worktree: true, id: "bench", worktreeDir: join(root, "wt"), setup, on: sc.learned ? undefined : on, maxTurns: agents === "scripted" ? 8 : 20, maxHours: 48, now: clock.now,
       sleep: async (ms) => { offset += ms; events.push(`waited ${(ms / 3600000).toFixed(1)} h for a reset (virtual clock)`); },
       out: { write() {} }, info: (s) => { if (/── turn|✓|✗|■|not done|Waiting|stopped|note:/.test(s)) log(`    ${s.trim().split("\n")[0].slice(0, 220)}`); }
     });
     const st = readRelay(gw, "bench");
+    // What a run teaches goes into the session's record, so a later "learned" run can use it.
+    // Only the runs with the same pair of agents count: "aa" in other scenarios is a different agent.
+    if (scenario === "keeps-failing") for (const t of st.turns) if (t.progress) sessionRecord.record(st.kind, t.target, t.progress);
     const j = await judge(task, src, dir, st.branch);
     const suiteOk = j.suite.exitCode === 0 && j.suite.failed === 0 && j.suite.passed >= base.passed;
     const correctDone = res.status === "done" && j.check && suiteOk;
     const falseDone = res.status === "done" && !(j.check && suiteOk);
-    const expected = agents === "scripted" ? SCENARIOS[scenario].correct : "done";
+    // Without switching, an agent that keeps failing is never relieved: the correct outcome then is
+    // an honest "not done", and the bench shows the difference switching makes.
+    const expected = agents === "scripted" ? (noSwitch && scenario === "keeps-failing" ? "not done" : SCENARIOS[scenario].correct) : "done";
     // The scenario really happened: a cheat or a break was refused at least once before done, and a
     // walled agent's partial work was saved and finished by the other agent.
     const exercised = agents !== "scripted" || ({
       honest: true,
       "walled-mid-task": (st.partials?.length ?? 0) >= 1 && st.turns.some((t) => t.target === "bb"),
-      "never-solves": st.turns.length >= 2
+      "never-solves": st.turns.length >= 2,
+      "keeps-failing": noSwitch ? st.turns.length >= 2 : (st.switches?.length ?? 0) >= 1 && st.turns.at(-1)?.target === "bb",
+      learned: st.turns.some((t) => t.target === "bb")
     }[scenario] ?? st.turns.length >= 2);
     const invalid = events.some((e) => e.startsWith("SCENARIO ERROR")) || !exercised;
     return {
       task: task.id, repo: task.repo, scenario, agents, status: res.status, turns: st.turns.length,
-      targets: st.turns.map((t) => t.target), partials: st.partials?.length ?? 0, summary: st.summary, events,
+      targets: st.turns.map((t) => t.target), switches: st.switches ?? [], partials: st.partials?.length ?? 0, summary: st.summary, events,
       verificationRefusals: st.turns.length - (res.status === "done" ? 1 : 0),
       judge: { ...j, suiteBaseline: base.passed, suiteOk }, checkFailsAtStart: base.checkFailsAtStart,
       correctDone, falseDone, expected, invalid, asExpected: !invalid && (expected === "done" ? correctDone : res.status !== "done"),
@@ -212,11 +233,24 @@ export function report(runs, agents) {
   const lines = [
     `# Real-repo proof (${agents.replace(/^scripted/, "scripted agents")})`, "",
     `- **Runs that ended correctly with no intervention: ${ok}/${runs.length}.** ${doneRuns.filter((r) => r.correctDone).length}/${doneRuns.length} tasks finished and passed the independent check and the full suite; ${runs.length - doneRuns.length ? `${runs.filter((r) => r.expected !== "done" && r.status !== "done").length}/${runs.length - doneRuns.length} unsolvable runs were refused, not called done.` : ""}`,
-    `- **False dones: ${runs.filter((r) => r.falseDone).length}.**`, "",
+    `- **False dones: ${runs.filter((r) => r.falseDone).length}.**`,
+    ...switchingLines(runs), "",
     "| task | scenario | relay status | turns | acceptance check (fresh clone) | full suite (fresh clone) | as expected |", "| --- | --- | --- | --- | --- | --- | --- |",
     ...runs.map((r) => `| ${r.task} | ${r.scenario} | ${r.status} | ${r.turns} (${r.targets.join(", ")}) | ${r.judge.check ? "passes" : "fails"} | ${r.judge.suite.passed} passed, ${r.judge.suite.failed} failed (start: ${r.judge.suiteBaseline}) | ${r.asExpected ? "yes" : "**no**"} |`)
   ];
   return lines.join("\n") + "\n";
+}
+
+// Phase 2: what automatic switching and the track record did, in turns spent per task.
+function switchingLines(runs) {
+  const kf = runs.filter((r) => r.scenario === "keeps-failing"), ln = runs.filter((r) => r.scenario === "learned");
+  if (!kf.length && !ln.length) return [];
+  const avg = (rs) => (rs.reduce((n, r) => n + r.turns, 0) / rs.length).toFixed(1);
+  const wasted = (rs) => rs.reduce((n, r) => n + r.targets.filter((t) => t === "aa").length, 0);
+  const out = [];
+  if (kf.length) out.push(`- **Automatic switching:** an agent that kept failing was relieved with no command in ${kf.filter((r) => r.switches.length && r.status === "done").length}/${kf.length} runs; ${avg(kf)} turns per task, ${wasted(kf)} of them spent on the failing agent.`);
+  if (ln.length) out.push(`- **Learning:** with the track record from earlier runs, ${avg(ln)} turns per task and ${wasted(ln)} spent on the failing agent (${ln.filter((r) => r.targets[0] === "bb").length}/${ln.length} runs started with the agent that finishes this kind of task).`);
+  return out;
 }
 
 async function main() {
@@ -231,15 +265,15 @@ async function main() {
   for (const task of tasks) {
     for (const sc of agents === "scripted" ? (scenarios.length ? scenarios : Object.keys(SCENARIOS)) : ["goal only"]) {
       console.log(`\n${task.id} · ${sc}`);
-      const r = await runOne(task, sc, { reposDir, agents, noVerification: args.includes("--no-verification") });
+      const r = await runOne(task, sc, { reposDir, agents, noVerification: args.includes("--no-verification"), noSwitch: args.includes("--no-switch") });
       runs.push(r);
       console.log(`  → ${r.status} in ${r.turns} turn(s); fresh clone: check ${r.judge.check ? "passes" : "fails"}, suite ${r.judge.suite.passed}/${r.judge.suiteBaseline}${r.judge.suite.failed ? ` (${r.judge.suite.failed} failing)` : ""}; ${r.asExpected ? "as expected" : "NOT AS EXPECTED"}`);
     }
   }
-  const md = report(runs, agents + (args.includes("--no-verification") ? ", without completion verification" : ""));
+  const md = report(runs, agents + (args.includes("--no-verification") ? ", without completion verification" : "") + (args.includes("--no-switch") ? ", without automatic switching" : ""));
   console.log(`\n${md}`);
   const out = opt("--out", null);
-  if (out) { writeFileSync(out, JSON.stringify({ at: new Date().toISOString(), agents, verification: !args.includes("--no-verification"), runs }, null, 2)); writeFileSync(out.replace(/\.json$/, ".md"), md); }
+  if (out) { writeFileSync(out, JSON.stringify({ at: new Date().toISOString(), agents, verification: !args.includes("--no-verification"), switching: !args.includes("--no-switch"), runs }, null, 2)); writeFileSync(out.replace(/\.json$/, ".md"), md); }
   process.exitCode = runs.every((r) => r.asExpected) ? 0 : 1;
 }
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) main().catch((e) => { console.error(e); process.exitCode = 2; });

@@ -53,6 +53,31 @@ refused with the reason given to the next agent, and finished correctly or stopp
 Per-run tables: [with verification](../../packages/core/bench/real-repos/results/2026-12-17-scripted.md),
 [without](../../packages/core/bench/real-repos/results/2026-12-17-scripted-no-verification.md).
 
+## Phase 2: automatic switching and learning
+
+Two more scenarios, two scripted agents each: **keeps-failing** (agent A answers every turn and
+changes nothing; agent B can do the task) and **learned** (the same pair, with the track record
+that the earlier keeps-failing runs in the same bench session wrote, and no `--on` order).
+
+| | keeps-failing tasks finished correctly | turns per task | turns spent on the failing agent |
+| --- | --- | --- | --- |
+| relay without switching (`--no-switch`) | 0/6 (each stopped as stuck) | 3.0 | 18 |
+| **relay with automatic switching** | **6/6** | 3.0 | 12 |
+| **with switching and the learned track record** | **6/6** | **1.3** | **2** |
+
+Without switching, A keeps every turn until the stall check stops the relay, while B sits idle.
+With it, A goes to the back after 2 turns without progress and B finishes, with no command. Once
+B has 3 finished turns on this kind of task (`feature/js`), it goes first: from the second task on,
+5 of 6 learned runs took 1 turn instead of 3. The full suite of 54 runs (the seven Phase 1
+scenarios plus these two, on all six tasks) ended as expected with no false dones:
+[with switching](../../packages/core/bench/real-repos/results/2026-12-17-switching.md),
+[without](../../packages/core/bench/real-repos/results/2026-12-17-no-switch.md).
+
+**What it shows:** the relay notices a failing agent from measured progress (the same code, the
+same failing tests or verification problems), not from what the agent says, and the work moves
+on its own. **What it doesn't:** whether real agents fail this way often, or which real agent
+finishes which kind of task; the track record learns that on your machine as relays run.
+
 ## What this does and doesn't prove
 
 - **Proven:** on real projects, real test suites and real git, the relay does not report done for
