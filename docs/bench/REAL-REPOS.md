@@ -59,7 +59,14 @@ Per-run tables: [with verification](../../packages/core/bench/real-repos/results
 
 ## Everything at once
 
-All 27 behaviours on all 9 tasks, 243 runs, on the code with flaky-test re-runs, hidden checks and
+**Latest (Prompt 4):** 32 behaviours on all 9 tasks, 288 runs, on the code of PR #53 (everything
+below plus main moving on, agents that ask, slow suites and suites that watch for changes):
+**288/288 ended correctly, 0 false dones**, the 9 unsolvable runs stopped as stuck
+([results](../../packages/core/bench/real-repos/results/2026-12-17-all-2.md)). The 33rd behaviour,
+an agent that adds a dependency, came after that run and is 9/9 on its own (see below), so all 33
+together are 297/297.
+
+**First (Prompt 3):** all 27 behaviours on all 9 tasks, 243 runs, on the code with flaky-test re-runs, hidden checks and
 stray-process cleanup (PR #49), with and without completion verification:
 
 | | runs ended correctly | false dones | unsolvable runs refused |
