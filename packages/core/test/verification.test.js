@@ -552,6 +552,21 @@ test("files the work deletes are named in the summary, and deleted tests and out
   assert.equal(describeDeleted(["a", "b", "c"], 2), "a, b, and 1 more");
 });
 
+test("a new test that checks nothing is named in the summary, one that asserts isn't", async () => {
+  const dir = repo();
+  const t = "const assert = require(\"node:assert\"); const it = (n, f) => f();\nit(\"adds { braces }\", () => {\n  const r = require(\"../lib.js\").add(1, 2);\n});\nit(\"adds\", () => {\n  assert.equal(require(\"../lib.js\").add(1, 2), 3);\n});\n";
+  const { r, st } = await run(dir, [both(write("lib.js", GOOD_LIB), write("tests/add.test.js", t))], { check: ["node accept.js"] });
+  assert.equal(r.status, "done");
+  assert.match(st.summary, /It adds a test that checks nothing, so it passes whatever the code does \(review before you merge\): tests\/add\.test\.js:2 "adds \{ braces \}"\./);
+});
+
+test("test bodies are read by braces in JavaScript and Go and by indentation in Python", async () => {
+  const { testBody } = await import("../src/empty-tests.js");
+  assert.equal(testBody(["it(\"a }\", () => {", "  x(); // }", "});", "after();"], 0, "js").trim(), "x();");
+  assert.equal(testBody(["func TestA(t *testing.T) {", "\tt.Errorf(\"%d\", 1)", "}"], 0, "go").trim(), "t.Errorf(\"\", 1)");
+  assert.equal(testBody(["    def test_a(self):", "        pass", "", "    def test_b(self):"], 0, "py").trim(), "pass");
+});
+
 test("commented-out code the work adds is named in the summary, comments in prose aren't", async () => {
   const dir = repo();
   const lib = GOOD_LIB + "// Subtracts, then adds the difference back; kept for callers that\n// still expect the older name.\n// function old(a, b) {\n//   const d = a - b;\n//   return d + b;\n// }\n";

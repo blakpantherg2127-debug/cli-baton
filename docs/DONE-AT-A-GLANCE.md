@@ -45,6 +45,7 @@ page is generated from that one, so the two can't drift (`npm run docs -w cli-ba
 - New tests the work adds but skips
 - Files the work changes only in whitespace
 - Commented-out code the work adds
+- New tests that check nothing
 - Output that looks left over from debugging
 - Placeholder code the tests don't reach
 - Changes to the project's CI configuration
