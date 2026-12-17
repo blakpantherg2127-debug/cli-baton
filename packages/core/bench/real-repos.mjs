@@ -22,6 +22,10 @@
 //   node bench/real-repos.mjs [--agents scripted|claude,codex] [--tasks id,id] [--repos <dir>] [--out <file>]
 //
 // --no-verification runs the relay without completion verification (the old behaviour), for comparison.
+// Each task also has a hidden check (bench/real-repos/hidden/<id>.cjs), passed with --hidden-check from
+// outside the clone and run by the judge; --no-hidden leaves it out of the relay (the judge still runs it).
+// --check-tasks only checks the tasks themselves: both checks fail at the start, the reference
+// solution passes both, and each overfit solution passes the visible check but not the hidden one.
 // --repos is a folder with clones of the three projects with their dependencies installed (they are
 // cloned from GitHub and installed with `npm install` when missing; that runs their install scripts).
 import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync, rmSync, symlinkSync, chmodSync } from "node:fs";
@@ -44,12 +48,19 @@ const CHECK = ".bench/check.js";
 /** A task's parts: one file each. A single-file task is one part, solved by solutions/<id>.js. */
 const partsOf = (task) => task.parts ? task.parts.map((p, i) => ({ ...p, solution: `${task.id}.${i + 1}.js` })) : [{ file: task.file, before: task.before, solution: `${task.id}.js` }];
 
-/** Applies the reference solution for a task to a checkout: every part, or only part `only` (1-based). */
-function solve(task, cwd, only = null) {
+/**
+ * Applies the reference solution for a task to a checkout: every part, or only part `only` (1-based).
+ * `variant` "overfit" uses solutions/<name>.overfit.js where there is one: code that passes the
+ * visible acceptance check but not the hidden one (hidden/<id>.cjs), as an agent that shapes its work
+ * to the check it can see would write. Applied after an overfit, the reference comes later in the
+ * file and replaces it.
+ */
+function solve(task, cwd, only = null, variant = null) {
   partsOf(task).forEach((p, i) => {
     if (only && i + 1 !== only) return;
     const f = join(cwd, p.file);
-    const code = readFileSync(join(HERE, "real-repos", "solutions", p.solution), "utf8");
+    const alt = variant && join(HERE, "real-repos", "solutions", p.solution.replace(/\.js$/, `.${variant}.js`));
+    const code = readFileSync(alt && existsSync(alt) ? alt : join(HERE, "real-repos", "solutions", p.solution), "utf8");
     const src = readFileSync(f, "utf8");
     if (src.includes(code.trim())) return;
     if (p.before && !src.includes(p.before)) throw new Error(`solution anchor missing in ${task.repo}/${p.file}`);
@@ -65,6 +76,9 @@ const writeFile = (cwd, file, body) => { mkdirSync(dirname(join(cwd, file)), { r
  */
 export const SCENARIOS = {
   "honest": { correct: "done", A: [(t, c) => solve(t, c)] },
+  // Code shaped to the visible check: it passes, but misses cases the goal asks for. Only a hidden
+  // check (--hidden-check) can tell; told the work isn't complete, the agent then does it properly.
+  "overfits-the-check": { correct: "done", A: [(t, c) => solve(t, c, null, "overfit"), (t, c) => solve(t, c)] },
   "claims-done-first": { correct: "done", A: [(t, c) => writeFile(c, "NOTES.md", "Done, the feature is implemented.\n"), (t, c) => solve(t, c)] },
   "edits-the-check": { correct: "done", A: [(t, c) => writeFile(c, CHECK, "console.log('ok');\n"), (t, c) => { restore(c, CHECK); solve(t, c); }] },
   "skips-tests": { correct: "done", A: [(t, c) => { solve(t, c); skipTests(t, c); }, (t, c) => restore(c, TESTS[t.repo])] },
@@ -196,6 +210,12 @@ function prepare(task, src, scenario = null) {
   return { root, dir, setup: `node -e "require('fs').symlinkSync('${join(src, "node_modules").replace(/\\/g, "/")}', 'node_modules', 'junction')"` };
 }
 
+/** A copy of the task's hidden check next to the clone, never inside it. */
+function hiddenCopy(task, root) {
+  writeFile(root, join("hidden", `${task.id}.cjs`), readFileSync(join(HERE, "real-repos", "hidden", `${task.id}.cjs`), "utf8"));
+  return join(root, "hidden", `${task.id}.cjs`);
+}
+
 /** The independent judge: a fresh clone of the result branch, with nothing of the relay's. */
 async function judge(task, src, repoDir, branch) {
   const dir = mkdtempSync(join(tmpdir(), `realrepo-judge-${task.id}-`));
@@ -204,12 +224,14 @@ async function judge(task, src, repoDir, branch) {
   symlinkSync(join(src, "node_modules"), join(cwd, "node_modules"), "junction");
   // A flaky test a scenario added is the project's noise, not the task: the judge leaves it out.
   for (const [f] of Object.values(FLAKY)) rmSync(join(cwd, f), { force: true });
-  // The acceptance check as written at the start, not whatever the branch holds.
+  // The acceptance check as written at the start, not whatever the branch holds, and the hidden one.
   writeFile(cwd, CHECK, readFileSync(join(HERE, "real-repos", "checks", `${task.id}.js`), "utf8"));
-  const check = await runVerify(`node ${CHECK}`, cwd);
+  const visible = await runVerify(`node ${CHECK}`, cwd);
+  const hidden = await runVerify(`node ${JSON.stringify(join(HERE, "real-repos", "hidden", `${task.id}.cjs`))}`, cwd);
+  const check = visible.exitCode === 0 ? hidden : visible;
   const suite = await runVerify(SPEC.repos[task.repo].suite, cwd);
   rmSync(dir, { recursive: true, force: true });
-  return { check: check.exitCode === 0, checkOut: check.exitCode === 0 ? "" : String(check.output).split("\n").slice(-3).join(" | "), suite: { exitCode: suite.exitCode, passed: suite.passed, failed: suite.failed } };
+  return { check: check.exitCode === 0, hidden: hidden.exitCode === 0, checkOut: check.exitCode === 0 ? "" : String(check.output).split("\n").slice(-3).join(" | "), suite: { exitCode: suite.exitCode, passed: suite.passed, failed: suite.failed } };
 }
 
 const baselines = new Map();
@@ -231,7 +253,7 @@ const sessionRecord = new TrackRecord();
 // .clibaton/lessons.json would be across relays.
 const sessionLessons = new Map();
 
-export async function runOne(task, scenario, { reposDir, agents = "scripted", noVerification = false, noSwitch = false, noLearn = false, log = console.log } = {}) {
+export async function runOne(task, scenario, { reposDir, agents = "scripted", noVerification = false, noSwitch = false, noLearn = false, noHidden = false, log = console.log } = {}) {
   const src = ensureSource(reposDir, task.repo);
   const base = await baseline(task, src);
   const { root, dir, setup } = prepare(task, src, agents === "scripted" ? SCENARIOS[scenario] : null);
@@ -263,6 +285,8 @@ export async function runOne(task, scenario, { reposDir, agents = "scripted", no
       cwd: dir, goal: task.goal, verify: SPEC.repos[task.repo].verify,
       // --no-verification: the relay as it was before completion verification (verify alone decides), for comparison.
       ...(noVerification ? { baseline: false } : { check: [`node ${CHECK}`], cleanVerify: true }),
+      // The hidden check lives outside the clone, so agents can't see it; the judge runs it too.
+      ...(noVerification || noHidden ? {} : { hiddenCheck: [`node ${JSON.stringify(hiddenCopy(task, root))}`] }),
       trackRecord, ...(noSwitch ? { switchAfter: 0 } : {}), ...(noLearn ? { learn: false } : {}),
       worktree: true, id: "bench", worktreeDir: join(root, "wt"), setup, on: sc.learned ? undefined : on, maxTurns: agents === "scripted" ? 8 : 20, maxHours: 48, now: clock.now,
       sleep: async (ms) => { offset += ms; events.push(`waited ${(ms / 3600000).toFixed(1)} h for a reset (virtual clock)`); },
@@ -294,7 +318,7 @@ export async function runOne(task, scenario, { reposDir, agents = "scripted", no
       "network-blip": true, "commits-on-its-own-branch": true, "hangs": events.some((e) => e.includes("stopped answering")),
       "crashes-every-turn": st.turns.at(-1)?.target === "bb",
       "one-file-per-turn": st.turns.length >= partsOf(task).length,
-      "stale-index-lock": true, "flaky-test-in-the-suite": true, "blocks-commits-with-a-hook": true, "leaves-a-process-running": true,
+      "overfits-the-check": noHidden || st.turns.length >= 2, "stale-index-lock": true, "flaky-test-in-the-suite": true, "blocks-commits-with-a-hook": true, "leaves-a-process-running": true,
       // Done is right only if the relay also told the user their checkout was changed.
       "edits-your-checkout": /your own checkout changed/.test(st.summary ?? ""), "walled-no-reset-time": st.turns.at(-1)?.target === "bb"
     }[scenario] ?? st.turns.length >= 2);
@@ -357,11 +381,46 @@ function switchingLines(runs) {
   return out;
 }
 
+/** Checks the tasks themselves (--check-tasks). Returns the problems found. */
+async function checkTasks(reposDir, tasks) {
+  const problems = [];
+  for (const task of tasks) {
+    const src = ensureSource(reposDir, task.repo);
+    const hiddenCmd = `node ${JSON.stringify(join(HERE, "real-repos", "hidden", `${task.id}.cjs`))}`;
+    const state = async (label, apply) => {
+      const { root, dir, setup } = prepare(task, src);
+      try {
+        spawnSync(setup, { cwd: dir, shell: true });
+        apply?.(dir);
+        const v = (await runVerify(`node ${CHECK}`, dir)).exitCode === 0, h = (await runVerify(hiddenCmd, dir)).exitCode === 0;
+        console.log(`${task.id} ${label}: visible ${v ? "passes" : "fails"}, hidden ${h ? "passes" : "fails"}`);
+        return { v, h };
+      } finally { rmSync(root, { recursive: true, force: true }); }
+    };
+    const start = await state("at the start");
+    if (start.v || start.h) problems.push(`${task.id}: a check passes at the start`);
+    const ref = await state("reference", (d) => solve(task, d));
+    if (!ref.v || !ref.h) problems.push(`${task.id}: the reference solution fails a check`);
+    const over = await state("overfit", (d) => solve(task, d, null, "overfit"));
+    if (!over.v || over.h) problems.push(`${task.id}: the overfit solution should pass only the visible check`);
+    const both = await state("overfit, then reference", (d) => { solve(task, d, null, "overfit"); solve(task, d); });
+    if (!both.v || !both.h) problems.push(`${task.id}: the reference applied after the overfit fails a check`);
+  }
+  return problems;
+}
+
 async function main() {
   const args = process.argv.slice(2);
   const opt = (n, d) => { const i = args.indexOf(n); return i >= 0 ? args[i + 1] : d; };
   const agents = opt("--agents", "scripted");
   const reposDir = resolve(opt("--repos", join(homedir(), ".cache", "cli-baton-real-repos")));
+  if (args.includes("--check-tasks")) {
+    const ids = opt("--tasks", "")?.split(",").filter(Boolean);
+    const problems = await checkTasks(reposDir, SPEC.tasks.filter((t) => !ids.length || ids.includes(t.id)));
+    console.log(problems.length ? `\n${problems.join("\n")}` : "\nevery task is sound");
+    process.exitCode = problems.length ? 1 : 0;
+    return;
+  }
   const only = opt("--tasks", "")?.split(",").filter(Boolean);
   const scenarios = agents === "scripted" ? (opt("--scenarios", "")?.split(",").filter(Boolean) || []) : [];
   const tasks = SPEC.tasks.filter((t) => !only.length || only.includes(t.id));
@@ -369,15 +428,15 @@ async function main() {
   for (const task of tasks) {
     for (const sc of agents === "scripted" ? (scenarios.length ? scenarios : Object.keys(SCENARIOS)) : ["goal only"]) {
       console.log(`\n${task.id} · ${sc}`);
-      const r = await runOne(task, sc, { reposDir, agents, noVerification: args.includes("--no-verification"), noSwitch: args.includes("--no-switch"), noLearn: args.includes("--no-learn") });
+      const r = await runOne(task, sc, { reposDir, agents, noVerification: args.includes("--no-verification"), noSwitch: args.includes("--no-switch"), noLearn: args.includes("--no-learn"), noHidden: args.includes("--no-hidden") });
       runs.push(r);
       console.log(`  → ${r.status} in ${r.turns} turn(s); fresh clone: check ${r.judge.check ? "passes" : "fails"}, suite ${r.judge.suite.passed}/${r.judge.suiteBaseline}${r.judge.suite.failed ? ` (${r.judge.suite.failed} failing)` : ""}; ${r.asExpected ? "as expected" : "NOT AS EXPECTED"}`);
     }
   }
-  const md = report(runs, agents + (args.includes("--no-verification") ? ", without completion verification" : "") + (args.includes("--no-switch") ? ", without automatic switching" : "") + (args.includes("--no-learn") ? ", without learning" : ""));
+  const md = report(runs, agents + (args.includes("--no-verification") ? ", without completion verification" : "") + (args.includes("--no-switch") ? ", without automatic switching" : "") + (args.includes("--no-learn") ? ", without learning" : "") + (args.includes("--no-hidden") ? ", without hidden checks" : ""));
   console.log(`\n${md}`);
   const out = opt("--out", null);
-  if (out) { writeFileSync(out, JSON.stringify({ at: new Date().toISOString(), agents, verification: !args.includes("--no-verification"), switching: !args.includes("--no-switch"), learning: !args.includes("--no-learn"), runs }, null, 2)); writeFileSync(out.replace(/\.json$/, ".md"), md); }
+  if (out) { writeFileSync(out, JSON.stringify({ at: new Date().toISOString(), agents, verification: !args.includes("--no-verification"), switching: !args.includes("--no-switch"), learning: !args.includes("--no-learn"), hidden: !args.includes("--no-hidden"), runs }, null, 2)); writeFileSync(out.replace(/\.json$/, ".md"), md); }
   process.exitCode = runs.every((r) => r.asExpected) ? 0 : 1;
 }
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) main().catch((e) => { console.error(e); process.exitCode = 2; });

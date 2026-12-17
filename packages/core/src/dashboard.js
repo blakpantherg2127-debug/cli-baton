@@ -54,7 +54,7 @@ function relayRow(st, project, now, alive) {
     startedAt: st.startedAt ?? null, endedAt: st.endedAt ?? null, waitingUntil: st.waitingUntil && st.waitingUntil > now ? st.waitingUntil : null,
     tests: st.turns?.at(-1)?.tests?.summary ?? st.baseline?.tests?.summary ?? null,
     spent: st.spent ?? { input: 0, output: 0, usd: 0 },
-    verification: v ? { ok: Boolean(v.ok), full: fullCheck(st, v), note: v.note ?? null, problems: v.problems ?? [], checks: (v.checks ?? []).map((c) => ({ command: c.command, ok: c.exitCode === 0 })), clean: v.clean ? Boolean(v.clean.ok) : null, sha: v.sha ? String(v.sha).slice(0, 12) : null }
+    verification: v ? { ok: Boolean(v.ok), full: fullCheck(st, v), note: v.note ?? null, problems: v.problems ?? [], checks: (v.checks ?? []).map((c) => ({ command: c.hidden ? `hidden: ${c.command}` : c.command, ok: c.exitCode === 0 })), clean: v.clean ? Boolean(v.clean.ok) : null, sha: v.sha ? String(v.sha).slice(0, 12) : null }
       : st.pendingVerification?.length ? { ok: false, full: false, problems: st.pendingVerification, note: null, checks: [], clean: null, sha: null } : null,
     summary: st.summary ?? null,
     merge: st.merge ? { into: st.merge.into, clean: st.merge.clean, conflicts: st.merge.conflicts ?? [] } : null
