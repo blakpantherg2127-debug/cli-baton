@@ -481,6 +481,26 @@ test("mode changes are read from git's raw diff and judged against the file", as
   assert.equal(describeModeChanges([{ path: "a", change: "+x" }, { path: "b", change: "+x" }, { path: "c", change: "-x" }], 1), "a, and 1 more made executable without being a script; c no longer executable though a script");
 });
 
+test("a path from this machine written into the work isn't done, and a relative one finishes", async () => {
+  const dir = repo();
+  const abs = (cwd) => write("lib.js", `${GOOD_LIB}module.exports.FIXTURES = ${JSON.stringify(join(cwd, "tests", "fixtures"))};\n`)(cwd);
+  const rel = write("lib.js", `${GOOD_LIB}module.exports.FIXTURES = require("path").join(__dirname, "tests", "fixtures");\n`);
+  const { r, prompts } = await run(dir, [abs, rel], { check: ["node accept.js"] });
+  assert.equal(r.status, "done");
+  assert.equal(r.turns, 2);
+  assert.match(prompts[1], /the work writes paths from this machine into the project: lib\.js:\d+ \(the folder the agent works in\)\. The code would work here and nowhere else/);
+});
+
+test("machine paths are found in their spellings and not inside longer names", async () => {
+  const { pathForms, pathIn, machinePaths } = await import("../src/machine-paths.js");
+  assert.deepEqual(pathForms("C:\\Users\\ana\\proj").sort(), ["C:/Users/ana/proj", "C:\\Users\\ana\\proj", "C:\\\\Users\\\\ana\\\\proj"].sort());
+  const paths = machinePaths({ cwd: "/work/relay-1", home: "/home/ana" });
+  assert.equal(pathIn('const f = "/work/relay-1/test/x.json";', paths), "the folder the agent works in");
+  assert.equal(pathIn('const f = "/work/relay-10/x";', paths), null);
+  assert.equal(pathIn("open('/home/ana/.config/app')", paths), "your home folder");
+  assert.equal(machinePaths({ home: "/root" }).length, 0);
+});
+
 test("placeholder code the tests don't reach is named in the summary, and code in tests isn't", async () => {
   const dir = repo();
   const lib = `${GOOD_LIB}module.exports.rotate = function () {\n  throw new Error("not implemented");\n};\n`;

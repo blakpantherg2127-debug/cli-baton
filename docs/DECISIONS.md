@@ -793,3 +793,11 @@ and why. P-entries were provisional choices made while the design awaited approv
   becomes executable, or a script with one that stops being executable, sends the work back with
   the files named; a change that agrees with the file is left alone. Windows keeps no mode, so
   there git records none and nothing is counted.
+- **D-111 A path from this machine written into the work isn't done.** An agent that copies a path
+  from a test run's output (`/home/ana/proj/test/fixtures`, or the relay's own worktree) writes
+  code that works only where that path exists, and the relay's checks, its fresh checkout and the
+  agent all run on the same machine, so nothing fails. Added lines that hold the folder the agent
+  works in, your checkout, or your home folder (two path segments or more, so a bare `/root`
+  isn't matched in URLs), in any slash style and JSON-escaped, send the work back. Lock files and
+  vendored folders aren't read, and tests count too, since a test with such a path also runs only
+  here.
