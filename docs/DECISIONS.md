@@ -556,3 +556,17 @@ and why. P-entries were provisional choices made while the design awaited approv
   summary says how it counted and how to get per-test counts. The cost: a test deleted inside a
   package that still has others isn't caught unless the command uses `-v`. RSpec isn't read yet
   (it isn't installed here to check against).
+- **D-90 The Go project in the bench is Go's own `container` packages, copied from the toolchain.**
+  A second language shows whether the relay's judgement depends on JavaScript and mocha. Options
+  were a Go project from GitHub (a download that wasn't approved for this work, and most real
+  ones have dependencies, which need more downloads), a project written for the bench (not real
+  code or real tests), or packages from the Go toolchain already installed here: real code and
+  real tests by the Go team, with no dependencies and no download. `container/heap`, `list` and
+  `ring` were taken because `list` has room for real feature requests with edge cases an agent can
+  miss. The cost: the source depends on the installed Go version, which the generated README and
+  commit message record. The bench runs `go test -count=1 -v ./...`: `-v` so each test is counted
+  (D-89), and `-count=1` because `go test` replays cached results, so a baseline served from the
+  cache would look faster than the runs after a change, and the time limits in D-87 are set from
+  the baseline. That cache effect is real for users too: a suite that takes longer than the
+  5-minute floor and is served from the cache at the start can be stopped later. Behaviours that
+  don't apply to this project (a new dependency, a suite that watches for changes) aren't run on it.

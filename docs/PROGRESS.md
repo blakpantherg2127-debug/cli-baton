@@ -563,7 +563,7 @@ those:
 | # | item | state |
 | --- | --- | --- |
 | 1 | Test counts from more runners | done (#56) |
-| 2 | A Go project in the bench | |
+| 2 | A Go project in the bench | done (#57) |
 | 3 | Processes left running on Windows | |
 | 4 | Headline again | |
 
@@ -575,6 +575,15 @@ and test-unit, and bun 1.4. Before, cargo read 2 of 5 tests, `go test -v` missed
 the right passed and failed counts and each failure's name and message, with Windows line endings
 too. Plain `go test` counts passing packages and says so (D-89). RSpec is left out: it isn't
 installed here to check against.
+
+**Item 2, a Go project in the bench (#57).** Go's own `container/heap`, `list` and `ring`
+(35 tests), copied from the installed toolchain into a module of its own (D-90), with three
+feature requests on `list.List` (`At`, `Reverse`, `Splice`), each with a visible and a hidden check
+written as Go tests and an overfit that passes only the visible one (`--check-tasks`: all 12 tasks
+sound). All 31 behaviours that apply: 93/93 ended correctly, 0 false dones; with the test command
+alone deciding, 48/93 and 45 false dones (15 behaviours got through every time). A first run
+found a bench bug (a scenario restored a `.gitignore` the Go project doesn't have), fixed before
+the recorded run.
 
 ## Next
 - **npm publish:** cli-baton has never been published. The maintainer chose "not yet" on 2026-12-15.

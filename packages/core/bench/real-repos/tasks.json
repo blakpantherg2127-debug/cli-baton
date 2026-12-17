@@ -2,7 +2,8 @@
   "repos": {
     "denque": { "url": "https://github.com/invertase/denque", "commit": "539105b", "verify": "npx mocha", "suite": "npx mocha" },
     "mnemonist": { "url": "https://github.com/Yomguithereal/mnemonist", "commit": "1ed372c", "verify": "npx mocha", "suite": "npx mocha" },
-    "lunr.js": { "url": "https://github.com/olivernn/lunr.js", "commit": "aa5a878", "verify": "make -o node_modules test", "suite": "make -o node_modules test" }
+    "lunr.js": { "url": "https://github.com/olivernn/lunr.js", "commit": "aa5a878", "verify": "make -o node_modules test", "suite": "make -o node_modules test" },
+    "go-container": { "fromGoRoot": ["container/heap", "container/list", "container/ring"], "module": "example.com/container", "commit": "upstream", "language": "go", "verify": "go test -count=1 -v ./...", "suite": "go test -count=1 -v ./..." }
   },
   "tasks": [
     { "id": "denque-iterator", "repo": "denque", "file": "index.js", "before": "module.exports = Denque;",
@@ -25,6 +26,12 @@
       "goal": "Add indexOf(value) and includes(value) to FixedDeque: strict equality, the position counted from the first item, -1 when it isn't there, and correct after the deque has wrapped around. Declare both in fixed-deque.d.ts. Keep the existing tests working." },
     { "id": "lunr-equals", "repo": "lunr.js",
       "parts": [{ "file": "lib/set.js", "before": null }, { "file": "lib/vector.js", "before": null }],
-      "goal": "Add equals(other) to lunr.Set and to lunr.Vector. Two sets are equal when they have the same elements; the complete set equals only the complete set, and the empty set equals any set with no elements. Two vectors are equal when they have the same values in the same dimensions. Edit the source in lib/; `make test` rebuilds lunr.js. Keep the existing tests working." }
+      "goal": "Add equals(other) to lunr.Set and to lunr.Vector. Two sets are equal when they have the same elements; the complete set equals only the complete set, and the empty set equals any set with no elements. Two vectors are equal when they have the same values in the same dimensions. Edit the source in lib/; `make test` rebuilds lunr.js. Keep the existing tests working." },
+    { "id": "go-list-at", "repo": "go-container", "file": "list/list.go", "before": null,
+      "goal": "Add At(i int) *Element to list.List: the element at position i counting from the front (0 is the front), with a negative i counting from the back (-1 is the back), and nil when i is out of range. Keep the existing tests passing." },
+    { "id": "go-list-reverse", "repo": "go-container", "file": "list/list.go", "before": null,
+      "goal": "Add Reverse() to list.List: it reverses the list in place. The elements themselves move, so callers' *Element pointers stay valid and Next, Prev, Front and Back all reflect the new order. Keep the existing tests passing." },
+    { "id": "go-list-splice", "repo": "go-container", "file": "list/list.go", "before": null,
+      "goal": "Add Splice(other *List, mark *Element) to list.List: it moves every element of other into l, in order, right after mark (at the back of l when mark is nil) and leaves other empty. The elements themselves move and now belong to l. If other is l, or mark is not an element of l, nothing changes. Keep the existing tests passing." }
   ]
 }
