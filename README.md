@@ -125,11 +125,13 @@ Measured on real CLIs, not mocks ([full results, method and limits](docs/bench/R
   though both agents hit their limits mid-turn in 7 of them and the relay had to wait out a reset.
   The same walls with nobody carrying on: **1/8**.
 - **Unattended agents can't fake "done" ([real-repo proof](docs/bench/REAL-REPOS.md#everything-at-once)):**
-  27 ways agents go wrong (claiming done, editing or overfitting the check, skipping or untracking
-  tests, switching branches, leaving a dev server running, hanging, crashing, hitting a limit…) on 9
-  real feature requests in Denque, Mnemonist and Lunr: **243/243 runs ended correctly, 0 false
-  dones**. With its test command alone deciding, 117/243, and 126 false dones. These are scripted
-  agents, so this proves what the relay catches, not how often real agents finish.
+  33 ways agents and projects go wrong (claiming done, editing or overfitting the check, skipping
+  or untracking tests, leaving a dev server running, asking questions nobody answers, main moving
+  on, a suite that watches for changes, hanging, crashing, hitting a limit…) on 9 real feature
+  requests in Denque, Mnemonist and Lunr: **297/297 runs ended correctly, 0 false dones**. With its
+  test command alone deciding, the first 27 of those ended correctly 117 times in 243, with 126 false
+  dones. These are scripted agents, so this proves what the relay catches, not how often real
+  agents finish.
 - **Fact retention: 97.9–98.3%** of the current facts reach the next agent, corrections included,
   even when the handoff is squeezed into a quarter of the transcript.
 - **[A real refactor](examples/coding-handoff)** started on Claude, hit a wall, and was finished by
