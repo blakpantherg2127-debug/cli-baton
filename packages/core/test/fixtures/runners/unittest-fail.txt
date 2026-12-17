@@ -1,0 +1,23 @@
+..sEF
+======================================================================
+ERROR: test_err (test_m.U.test_err)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/work/py/test_m.py", line 9, in test_err
+    def test_err(self): raise RuntimeError("boom")
+                        ^^^^^^^^^^^^^^^^^^^^^^^^^^
+RuntimeError: boom
+
+======================================================================
+FAIL: test_fail (test_m.U.test_fail)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/work/py/test_m.py", line 8, in test_fail
+    def test_fail(self): self.assertEqual(1, 2)
+                         ~~~~~~~~~~~~~~~~^^^^^^
+AssertionError: 1 != 2
+
+----------------------------------------------------------------------
+Ran 5 tests in 0.001s
+
+FAILED (failures=1, errors=1, skipped=1)
