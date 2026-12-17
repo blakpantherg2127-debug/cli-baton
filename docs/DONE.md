@@ -55,6 +55,10 @@ Agents working unattended leave things behind. After every turn, before it commi
   stops processes that came from its own agents, tests or checks and whose parent has exited. What
   `--setup` or the first test run started is the project's and stays. `--keep-processes` reports
   them instead. Linux and macOS only: Windows isn't checked.
+- **tells an agent that stops to ask that nobody can answer.** Every prompt already says so. If
+  an agent still ends a turn with a question and changes nothing, the next agent is quoted the
+  question and told to choose what the goal most likely means, say what it chose, and do the
+  task. The summary lists the question, so you can check what was chosen.
 - **moves on from an agent that hangs, crashes or hits a limit.** A turn has a time limit (30
   minutes by default). A crash or a timeout moves the work to the next agent. A usage limit waits
   for the reset or moves to another agent.
