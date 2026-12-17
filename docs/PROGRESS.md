@@ -888,6 +888,11 @@ behaviour leaves a debug helper in: before, 0 of 12 summaries said so, and Lunr'
 refuses console calls) sent the other 3 back; after, 12/12 named, the same 3 sent back by Lunr's
 lint, and none of the 15 honest runs flagged.
 
+**CI runs once per pull request (#82, D-113).** Each stacked branch ran the whole matrix twice
+(push and pull request), and GitHub runs 5 macOS jobs at a time for the repository, so the stack
+waited hours on duplicates. Pushes now run CI only on main, pull requests run it once, and a
+newer push cancels the run it replaces. Every pull request still runs on all three systems.
+
 ## Next
 - **npm publish:** cli-baton has never been published. The maintainer chose "not yet" on 2026-12-15.
 - **Beta:** recruit 5+ testers (`docs/BETA.md`: clone, `npm ci`, `npm install -g ./packages/core`) and fix what they hit.
