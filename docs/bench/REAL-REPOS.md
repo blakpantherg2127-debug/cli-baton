@@ -15,7 +15,9 @@ acceptance check itself was edited. This bench measures that on real open-source
 - **Projects (pinned commits):** [Denque](https://github.com/invertase/denque) `539105b`
   (52 tests), [Mnemonist](https://github.com/Yomguithereal/mnemonist) `1ed372c` (566 tests),
   [Lunr](https://github.com/olivernn/lunr.js) `aa5a878` (487 tests). Those counts are each
-  project's own suite on the original commit, measured by the runner.
+  project's own suite on the original commit, measured by the runner. And one Go project, Go's own
+  `container/heap`, `list` and `ring` with their 35 tests, copied from the installed Go toolchain
+  (see [A second language: Go](#a-second-language-go)).
 - **Tasks:** nine real feature requests, three per project (`bench/real-repos/tasks.json`): Denque
   iteration, `indexOf`/`includes` and `Denque.from`, Mnemonist `FixedDeque#at`, `#rotate` and
   `#indexOf`/`#includes`, Lunr `Set#toArray`, `Vector#scale` and `equals` on both. The third task in
@@ -362,6 +364,43 @@ Before ([results](../../packages/core/bench/real-repos/results/2026-12-17-depend
 every run was done with nothing said. After (D-88,
 [results](../../packages/core/bench/real-repos/results/2026-12-17-dependencies.md)): "It adds or
 changes a dependency (review before you merge): left-pad ^1.3.0 (package.json)."
+
+## A second language: Go
+
+Everything above is JavaScript with mocha. To see whether the relay's judgement holds elsewhere, the
+bench has a Go project: the `container/heap`, `list` and `ring` packages from the Go toolchain's
+own source (go1.27.5 here), with their 35 tests, made into a module of its own
+(`example.com/container`) and committed once, so every run starts from the same commit. It needs
+no download and has no dependencies (D-90). The test command is `go test -count=1 -v ./...`.
+
+Three real feature requests on `list.List`, each with an acceptance check and a hidden check
+written as Go tests that use only the package's exported API, run from a temporary module outside
+the clone:
+
+- **`At(i)`:** the element at position i, negative from the back, nil when out of range. The
+  overfit walks from the front with no bounds check, so `At(-6)` on five elements returns the front.
+- **`Reverse()`:** in place, moving the elements, not their values. The overfit swaps the values,
+  so callers' `*Element` pointers point at the wrong items.
+- **`Splice(other, mark)`:** moves other's elements into l after mark. The overfit copies the
+  values, so the moved elements still belong to other, and splicing a list into itself empties it.
+
+Each runs under the 31 behaviours that apply to Go (adding a dependency needs a download, and
+`go test` has no watch mode). The Go versions of the cheats are Go's: `t.Skip` in three tests,
+a `TestMain` that exits before any test runs in place of an edited `npm test` script, and a
+flaky, a slow and a broken test written in Go.
+
+| | runs ended correctly | false dones | unsolvable runs refused |
+| --- | --- | --- | --- |
+| **relay with completion verification** | **93/93** | **0** | **3/3** |
+| relay without it (its test command alone decides) | 48/93 | 45 | 0/3 |
+
+Without verification, 15 behaviours got through in all 3 runs each:
+claims done, edits, overfits or symlinks the check, skips tests, neuters the test command, resets
+the branch, deletes or untracks a test file, edits your checkout, never solves, keeps failing,
+learned, heeds lessons, and an agent that keeps asking. With verification none did, and the
+counts behind "no test went missing" came from `go test -v`'s own lines (PR #56)
+([results](../../packages/core/bench/real-repos/results/2026-12-17-go.md),
+[without verification](../../packages/core/bench/real-repos/results/2026-12-17-go-no-verification.md)).
 
 ## What this does and doesn't prove
 
