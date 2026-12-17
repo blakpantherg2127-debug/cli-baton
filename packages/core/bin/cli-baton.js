@@ -82,6 +82,10 @@ const HELP = `cli-baton <command>
                          --live also makes one tiny real call per backend (uses quota)
   quota [--cached]       usage, resets and blocking windows per provider (Codex read live; no model calls)
   quota --serve [--port 4110]   local web view of the same, refreshed every minute
+  dashboard [--port 4120] [--once] [--json]
+                         one local page for everything on this machine: running, waiting and
+                         queued relays, each agent's state, limit and reset, spending, and every
+                         task's verification result (--once prints it instead of serving it)
   queue add "<prompt>" [--model best] [--session id] [--below 90] | list | run [--wait] | remove <id>
                          run prompts when quota allows; waits out walls until the official reset
   serve [--port 4100] [--allow-agent]
@@ -382,6 +386,26 @@ Then run \`${SELF} detect\` again. \`${SELF} doctor\` explains anything that loo
       }
       await gw.close();
       return 0;
+    }
+    case "dashboard": {
+      const gw = await createGateway({ ...gwOpts(), stateDir: false });
+      const { defaultSharedDir } = await import("../src/state.js");
+      const dash = await import("../src/dashboard.js");
+      const cwds = () => dash.projectFolders({ registryDir: defaultSharedDir(), cwd: process.cwd() });
+      if (flags.has("--once") || flags.has("--json")) {
+        const d = await dash.dashboardReport(gw, { cwds: cwds(), refresh: !flags.has("--cached") });
+        console.log(flags.has("--json") ? JSON.stringify(d, null, 2) : dash.renderDashboardText(d));
+        await gw.close();
+        return 0;
+      }
+      const { token } = resolveToken();
+      const s = await dash.serveDashboard({ gateway: gw, token, port: Number(flag("--port", 4120)), cwds });
+      console.log(`dashboard: ${s.url}/#token=${token}`);
+      console.log("(the link carries your local token; it never leaves this machine)");
+      const stop = async () => { await s.close(); await gw.close(); process.exit(0); };
+      process.once("SIGINT", stop);
+      process.once("SIGTERM", stop);
+      return new Promise(() => {});
     }
     case "quota": {
       if (flags.has("--serve")) {

@@ -1,0 +1,190 @@
+// The dashboard: running, waiting and queued relays across projects, each agent's state and limit,
+// spending, and every task's verification result. Agents are scripted; git, files and tests are real.
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { mkdtempSync, writeFileSync, readFileSync, mkdirSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, basename } from "node:path";
+import { execFileSync } from "node:child_process";
+import { createGateway } from "../src/index.js";
+import { relay, writeRelay } from "../src/relay.js";
+import { registerRelay } from "../src/supervise.js";
+import { dashboardReport, serveDashboard, projectFolders, renderDashboardText } from "../src/dashboard.js";
+
+const git = (cwd, ...args) => execFileSync("git", args, { cwd, encoding: "utf8" }).trim();
+const quiet = { out: { write() {} }, info: () => {} };
+
+function repo() {
+  const dir = mkdtempSync(join(tmpdir(), "dash-repo-"));
+  git(dir, "init", "-q", "-b", "main");
+  git(dir, "config", "user.name", "Test");
+  git(dir, "config", "user.email", "test@example.invalid");
+  writeFileSync(join(dir, "package.json"), "{}\n");
+  writeFileSync(join(dir, "steps.txt"), "");
+  writeFileSync(join(dir, "check.js"), "const n = require('fs').readFileSync('steps.txt','utf8').split('\\n').filter(Boolean).length;\nconsole.log('# pass ' + Math.min(n,2) + '\\n# fail ' + Math.max(0, 2 - n)); if (n < 2) process.exit(1);\n");
+  git(dir, "add", "-A");
+  git(dir, "commit", "-q", "-m", "init");
+  return dir;
+}
+
+const solver = (id) => ({
+  id, kind: "cli",
+  capabilities: () => ({ agentMode: true, cost: { billing: "subscription" }, quotaScope: "target" }),
+  async invoke(req) { const f = join(req.cwd, "steps.txt"); writeFileSync(f, `${readFileSync(f, "utf8")}${id} step\n`); return { text: "ok", usage: { input: 100, output: 20 } }; }
+});
+
+async function gateway(dir, extra = {}) {
+  return createGateway({ adapters: [solver("aa"), solver("bb")], detect: false, stateDir: join(dir, ".clibaton"), sharedStateDir: false,
+    config: { targets: { aa: { adapter: "aa", provider: "acme" }, bb: { adapter: "bb", provider: "bolt" } } }, ...extra });
+}
+
+test("dashboard: finished relays carry their verification; running, waiting and queued work is listed; agents show limits and resets", async () => {
+  const done = repo(), busy = repo(), registry = mkdtempSync(join(tmpdir(), "dash-reg-"));
+  const gw = await gateway(done);
+  try {
+    // A real relay that finishes and is verified.
+    const r = await relay(gw, { ...quiet, cwd: done, goal: "Add the two steps.", verify: "node check.js", check: ["node check.js"], on: ["aa"], sleep: async () => assert.fail("no wait") });
+    assert.equal(r.status, "done");
+    registerRelay(registry, done);
+
+    // A second project: a relay running now (this process), one waiting for a reset, and a queue with a task not started.
+    const busyGw = { stateDir: join(busy, ".clibaton") };
+    mkdirSync(join(busy, ".clibaton", "relays"), { recursive: true });
+    const now = Date.now();
+    writeRelay(busyGw, { version: 1, pid: process.pid, goal: "Port the parser.", branch: "baton/port", status: "running", startedAt: now - 60000, turns: [{ n: 1, target: "aa", usage: { input: 50, output: 5, usd: 0 } }], inFlight: { n: 2, target: "bb", pid: process.pid, startedAt: now }, spent: { input: 50, output: 5, usd: 0 } });
+    writeRelay({ stateDir: busyGw.stateDir }, { version: 1, id: "q-1", worktree: join(busy, "wt"), pid: process.pid, goal: "Add drain().", status: "waiting", waitingUntil: now + 3600000, startedAt: now - 120000, turns: [] });
+    writeFileSync(join(busy, ".clibaton", "queue.json"), JSON.stringify({ version: 1, pid: process.pid, status: "running", tasks: [{ id: "q-1", goal: "Add drain().", status: "waiting" }, { id: "q-2", goal: "Document peek().", status: "queued" }, { id: "q-0", goal: "Old task", status: "done" }] }));
+    registerRelay(registry, busy, { queue: join(busy, "tasks.json") });
+
+    // An agent at its limit, with an official usage window.
+    gw.state.setCooldown(["bb"], { until: now + 7200000, cls: "quota", code: "QUOTA_LIMIT" });
+    gw.state.recordQuota({ provider: "acme", source: "test", at: now, allowed: true, windows: [{ name: "5h", usedPercent: 81, resetsAt: now + 1800000 }] });
+
+    const cwds = projectFolders({ registryDir: registry, cwd: done });
+    assert.deepEqual(cwds.map((c) => basename(c)).sort(), [basename(done), basename(busy)].sort());
+    const d = await dashboardReport(gw, { cwds, now });
+
+    assert.equal(d.counts.running, 1);
+    assert.equal(d.counts.waiting, 1);
+    assert.equal(d.counts.queued, 1, "the started task shows as a relay, the done one not at all");
+    assert.equal(d.counts.verified, 1);
+    const running = d.relays.find((x) => x.phase === "running");
+    assert.equal(running.agent, "bb");
+    assert.equal(running.goal, "Port the parser.");
+    const waiting = d.relays.find((x) => x.phase === "waiting");
+    assert.equal(waiting.waitingUntil, now + 3600000);
+    assert.equal(waiting.queue, true);
+    assert.deepEqual(d.queued.map((q) => q.goal), ["Document peek()."]);
+
+    const fin = d.finished[0];
+    assert.equal(fin.status, "done");
+    assert.equal(fin.verification.ok, true);
+    assert.equal(fin.verification.full, true, "an acceptance check ran, so this is more than the tests passing");
+    assert.deepEqual(fin.verification.checks, [{ command: "node check.js", ok: true }]);
+    assert.equal(typeof fin.verification.note, "string");
+    assert.match(fin.tests, /2 passed/);
+
+    const aa = d.agents.find((a) => a.target === "aa"), bb = d.agents.find((a) => a.target === "bb");
+    assert.equal(aa.state, "ready");
+    assert.deepEqual(aa.window, { name: "5h", usedPercent: 81, resetsAt: now + 1800000 });
+    assert.equal(bb.state, "cooling");
+    assert.equal(bb.until, now + 7200000);
+
+    assert.ok(d.spending.total.input >= 150);
+    assert.equal(d.spending.byAgent.aa.turns >= 2, true);
+    assert.ok(Array.isArray(d.trackRecord));
+
+    const text = renderDashboardText(d);
+    assert.match(text, /1 running, 1 waiting, 1 queued/);
+    assert.match(text, /done\s+\S+: Add the two steps\. · verified/);
+  } finally { await gw.close(); }
+});
+
+test("dashboard: a relay whose process is gone shows as interrupted, and a failed verification shows its problems", async () => {
+  const dir = repo();
+  const gw = await gateway(dir);
+  try {
+    const view = { stateDir: join(dir, ".clibaton") };
+    writeRelay(view, { version: 1, pid: 999999999, goal: "Fix it.", status: "running", startedAt: Date.now(), turns: [] });
+    writeRelay(view, { version: 1, id: "s-1", worktree: join(dir, "wt"), goal: "Speed it up.", status: "stuck", startedAt: Date.now() - 5000, endedAt: Date.now(), turns: [{ n: 1, target: "aa" }], verification: { ok: false, problems: ["only 3 tests pass now, but 5 passed before any change"], note: "", checks: [{ command: "npm run lint", exitCode: 1 }] } });
+    const d = await dashboardReport(gw, { cwds: [dir], alive: () => false, quota: false });
+    assert.equal(d.relays[0].phase, "interrupted");
+    const v = d.finished[0].verification;
+    assert.equal(v.ok, false);
+    assert.match(v.problems[0], /only 3 tests pass/);
+    assert.deepEqual(v.checks, [{ command: "npm run lint", ok: false }]);
+    assert.equal(d.counts.verified, 0);
+
+    // A relay that only passed its own test command (no baseline, no check, no fresh checkout) is
+    // not counted as verified: the dashboard says nothing more was checked.
+    writeRelay(view, { version: 1, id: "t-1", worktree: join(dir, "wt2"), goal: "Tidy up.", status: "done", startedAt: 1, endedAt: 2, turns: [], verification: { ok: true, problems: [], note: "", checks: [] } });
+    const d2 = await dashboardReport(gw, { cwds: [dir], alive: () => false, quota: false });
+    const t = d2.finished.find((r) => r.id === "t-1");
+    assert.equal(t.verification.full, false);
+    assert.equal(d2.counts.verified, 0);
+    assert.match(renderDashboardText(d2), /Tidy up\. · tests pass, nothing more checked/);
+  } finally { await gw.close(); }
+});
+
+test("dashboard server: loopback only, the page holds no data, the data needs the token", async () => {
+  const dir = repo();
+  const gw = await gateway(dir);
+  try {
+    writeRelay({ stateDir: join(dir, ".clibaton") }, { version: 1, goal: "Secret goal text", status: "done", startedAt: 1, endedAt: 2, turns: [], verification: { ok: true, problems: [], note: "1 tests pass", checks: [] } });
+    const token = "dash-token-0123456789abcdef";
+    const s = await serveDashboard({ gateway: gw, token, port: 0, cwds: () => [dir] });
+    try {
+      const res = await fetch(s.url + "/");
+      const page = await res.text();
+      assert.match(page, /<title>cli-baton<\/title>/);
+      assert.ok(!page.includes("Secret goal text"));
+      assert.equal(res.headers.get("x-frame-options"), "DENY");
+      assert.equal((await fetch(s.url + "/dashboard.json")).status, 401);
+      assert.equal((await fetch(s.url + "/dashboard.json", { headers: { authorization: "Bearer wrong" } })).status, 401);
+      const d = await (await fetch(s.url + "/dashboard.json", { headers: { authorization: `Bearer ${token}` } })).json();
+      assert.equal(d.finished[0].goal, "Secret goal text");
+      assert.equal((await fetch(s.url + "/nope")).status, 404);
+    } finally { await s.close(); }
+    await assert.rejects(serveDashboard({ gateway: gw, token, host: "0.0.0.0", port: 0 }), (e) => e.code === "CONFIG_INVALID");
+    await assert.rejects(serveDashboard({ gateway: gw, token: "", port: 0 }), (e) => e.code === "CONFIG_INVALID");
+  } finally { await gw.close(); }
+});
+
+test("dashboard page: its script renders the report, escapes what agents wrote, and labels each verification", async () => {
+  const dir = repo();
+  const gw = await gateway(dir);
+  try {
+    const view = { stateDir: join(dir, ".clibaton") };
+    writeRelay(view, { version: 1, pid: process.pid, goal: "Port <img src=x onerror=alert(1)>", status: "running", startedAt: Date.now(), turns: [{ n: 1, target: "aa", usage: { input: 10, output: 2 } }], inFlight: { target: "bb" } });
+    writeRelay(view, { version: 1, id: "v-1", worktree: join(dir, "w1"), goal: "Verified task", status: "done", startedAt: 1, endedAt: 2, turns: [], verification: { ok: true, problems: [], note: "", checks: [{ command: "node check.js", exitCode: 0 }] } });
+    writeRelay(view, { version: 1, id: "v-2", worktree: join(dir, "w2"), goal: "Tests-only task", status: "done", startedAt: 1, endedAt: 3, turns: [], verification: { ok: true, problems: [], note: "", checks: [] } });
+    writeRelay(view, { version: 1, id: "v-3", worktree: join(dir, "w3"), goal: "Refused task", status: "stuck", startedAt: 1, endedAt: 4, turns: [], verification: { ok: false, problems: ["tests were removed"], note: "", checks: [] } });
+    const token = "page-token-0123456789abcdef";
+    const s = await serveDashboard({ gateway: gw, token, port: 0, cwds: () => [dir] });
+    let data, page;
+    try {
+      page = await (await fetch(s.url + "/")).text();
+      data = await (await fetch(s.url + "/dashboard.json", { headers: { authorization: `Bearer ${token}` } })).json();
+    } finally { await s.close(); }
+    // Run the page's own script against the data, with just enough of a browser around it.
+    const script = page.split("<script>")[1].split("</script>")[0];
+    const els = {};
+    const sandbox = {
+      document: { getElementById: (id) => (els[id] ??= { innerHTML: "", textContent: "" }) },
+      location: { hash: `#token=${token}`, pathname: "/" }, localStorage: { getItem: () => null, setItem() {} }, history: { replaceState() {} },
+      URLSearchParams, Date, Math, Number, String, Object, setInterval: () => 0,
+      fetch: async (_u, o) => { assert.equal(o.headers.authorization, `Bearer ${token}`); return { status: 200, json: async () => data }; }
+    };
+    const run = new Function(...Object.keys(sandbox), `return (async () => { ${script.replace("load().catch", "await load().catch")} })();`);
+    await run(...Object.values(sandbox));
+    assert.match(els.sub.textContent, /1 project\(s\)/);
+    assert.match(els.relays.innerHTML, /Port &lt;img src=x onerror=alert\(1\)&gt;/);
+    assert.ok(!els.relays.innerHTML.includes("<img"), "what an agent or a goal says is never markup");
+    assert.match(els.relays.innerHTML, /on <b>bb<\/b> now/);
+    assert.match(els.finished.innerHTML, /Verified task[\s\S]*✓ verified/);
+    assert.match(els.finished.innerHTML, /Tests-only task[\s\S]*its tests pass, nothing more was checked/);
+    assert.match(els.finished.innerHTML, /Refused task[\s\S]*✗ not verified[\s\S]*tests were removed/);
+    assert.match(els.stats.innerHTML, /<b>1<\/b><span>done and verified<\/span>/);
+    assert.match(els.agents.innerHTML, /<b>aa<\/b>/);
+  } finally { await gw.close(); }
+});

@@ -39,6 +39,11 @@ cli-baton relay --pickup --verify "npm test"    # or let it finish unattended; r
   `.clibaton/lessons.json` and given to every later agent in that project, whichever tool it is.
   Only what cli-baton saw happen goes in, never an agent's own claims. `cli-baton lessons` shows
   it; `--add "<note>"` adds your own.
+- **One page for all of it.** `cli-baton dashboard` serves a local page with every running,
+  waiting and queued relay on this machine (which agent is on it now, how many turns, when it
+  resumes), each agent's state, usage window and reset time, the tokens and dollars spent, and
+  every task's verification result with its checks and problems. It listens on 127.0.0.1 only and
+  needs your local token; `--once` prints the same in the terminal.
 
 ## What `relay` can and can't do
 

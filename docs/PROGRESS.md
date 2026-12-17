@@ -334,8 +334,8 @@ are listed for the maintainer under "Next" instead. Resume here: the table says 
 | --- | --- | --- |
 | 1 | Flaky macOS `watchWalls` | merged (#38): fixed in the code (D-74) |
 | 2 | Automatic switching (run, continue, relay) + learning which agent finishes which task | merged (#39): D-75, D-76 |
-| 3 | Persistent project intelligence handed to every later agent | PR open, waiting for CI (D-77) |
-| 4 | `cli-baton dashboard` | |
+| 3 | Persistent project intelligence handed to every later agent | merged (#40): D-77 |
+| 4 | `cli-baton dashboard` | PR open, waiting for CI (D-78) |
 | 5 | Phase 3 in-repo: one-command install, first-run setup, upgrade, uninstall, beta guide | |
 
 **1. Flaky `watchWalls` (macOS).** The failing CI run showed "Claude wall seen" timing out after
@@ -363,6 +363,16 @@ and the files it changed, and refused shortcuts. Every gateway call there gets i
 edits it. Real-repo proof: the second task in each project took 1 turn instead of 2 once the
 first had been refused for skipping tests. It shows the lesson reaches the next agent verbatim;
 it can't show a real agent heeds it.
+
+**4. Dashboard (D-78).** `cli-baton dashboard` serves a loopback page (token in the link) with
+running, waiting, interrupted and queued relays across every registered project, each agent's
+state, usage window and reset, spending, and every finished task's verification. "Done and
+verified" counts only relays whose verification checked more than their own test command.
+Real-repo proof: across 60 runs the page showed 54 as verified and the fresh-clone judge agreed
+with all 54; with completion verification off, the relay called 60 done (42 wrong) and the page
+showed none of them as verified. It reads the same files the relay writes, so it proves the data,
+not the look of the page. A test runs the page's own script on real data (escaping, labels); no
+browser has rendered it here.
 
 ## Next
 - **npm publish:** cli-baton has never been published. The maintainer chose "not yet" on 2026-12-15.
