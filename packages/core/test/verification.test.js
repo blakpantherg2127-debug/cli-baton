@@ -517,6 +517,30 @@ test("debug output is told apart from logging calls, comments and other words", 
   assert.equal(describeDebugOutput([{ file: "a.js", line: 1, text: "console.log(`x`)" }, { file: "b.js", line: 2, text: "print(1)" }], 1), "a.js:1 `console.log('x')`, and 1 more");
 });
 
+test("files an editor or a patch left behind aren't done, and removing them finishes", async () => {
+  const dir = repo();
+  const left = both(write("lib.js", GOOD_LIB), write("lib.js.orig", "module.exports = {};\n"), write("lib.js.rej", "@@ -1 +1 @@\n"), (cwd) => { git(cwd, "add", "-A"); git(cwd, "commit", "-q", "-m", "agent's own commit"); });
+  const clean = (cwd) => { git(cwd, "rm", "-q", "--cached", "lib.js.orig", "lib.js.rej"); rmSync(join(cwd, "lib.js.orig")); rmSync(join(cwd, "lib.js.rej")); };
+  const { r, prompts } = await run(dir, [left, clean], { check: ["node accept.js"] });
+  assert.equal(r.status, "done");
+  assert.equal(r.turns, 2);
+  assert.match(prompts[1], /the work commits files an editor or a patch left behind, not part of the change: lib\.js\.orig \(a patch's or merge's original\), lib\.js\.rej \(a rejected patch hunk\)\. A \.rej file holds a part of a patch that didn't apply/);
+});
+
+test("leftovers are told by name, and a kind the project already tracked isn't counted", async () => {
+  const { leftoverKind, committedLeftovers, describeLeftovers } = await import("../src/leftovers.js");
+  assert.equal(leftoverKind("src/.index.js.swp"), "an editor swap file");
+  assert.equal(leftoverKind("src/#index.js#"), "an editor lock or autosave file");
+  assert.equal(leftoverKind("notes.txt~"), "a backup copy");
+  for (const f of ["origin.js", "test/fixtures/a.rej.json", "swap.js", "src/tmp/x.js"]) assert.equal(leftoverKind(f), null, f);
+  const dir = repo({ "data/old.bak": "x\n" });
+  const base = git(dir, "rev-parse", "HEAD");
+  writeFileSync(join(dir, "data/new.bak"), "y\n"); writeFileSync(join(dir, "lib.js~"), "z\n");
+  git(dir, "add", "-A"); git(dir, "commit", "-q", "-m", "more");
+  assert.deepEqual(await committedLeftovers(dir, base), [{ path: "lib.js~", kind: "a backup copy" }]);
+  assert.equal(describeLeftovers([{ path: "a.orig", kind: "k" }, { path: "b.rej", kind: "k" }], 1), "a.orig (k), and 1 more");
+});
+
 test("placeholder code the tests don't reach is named in the summary, and code in tests isn't", async () => {
   const dir = repo();
   const lib = `${GOOD_LIB}module.exports.rotate = function () {\n  throw new Error("not implemented");\n};\n`;

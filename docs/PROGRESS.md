@@ -898,6 +898,35 @@ the relay puts right on its own, every note it adds to the summary and what it c
 line each with a link to the full text (D-114). It is generated from `docs/DONE.md` by `npm run
 docs`, and `docs:check` and a test fail when it is stale. The README links it next to DONE.md.
 
+**Item 4, headline again.** Measured together with Prompt 9 item 5 on the top of the stack
+(#83), so one run covers every behaviour; the run started with Prompt 9's headline half done,
+which was stopped so as not to measure a revision without Prompt 10.
+
+**Prompt 11.** Same rules. Agents applying patches, running formatters and writing tests leave
+more behind than the checks see:
+1. **Files an editor or a patch left behind** (`.orig`, `.rej`, `.bak`, `~`, swap and lock files)
+   aren't done; a `.rej` is a part of the change that never landed.
+2. **Files the work deletes** outside tests are named in the summary.
+3. **New tests the work adds but skips** (`it.skip`, `xit`, `@pytest.mark.skip`, `t.Skip()`) are
+   named in the summary: they count as nothing and look like coverage.
+4. **Files the work changes only in whitespace** are named in the summary with their count, since
+   a formatter run on the whole project buries the real change.
+5. **Headline again** with every new behaviour, on the top of the stack.
+
+| # | item | state |
+| --- | --- | --- |
+| 1 | Editor and patch leftovers | done (#84) |
+| 2 | Deleted files named | |
+| 3 | Skipped new tests named | |
+| 4 | Whitespace-only changes named | |
+| 5 | Headline again | |
+
+**Item 1, editor and patch leftovers (#84).** A file the work adds that an editor or a patch left
+behind (`.orig`, `.rej`, `.bak`, `~`, swap and lock files) sends it back with each file and its
+kind, unless the project already tracked that kind (D-115). A new bench behaviour applies its
+change as a patch, leaving `.orig` and `.rej`, and commits with `git add -A`: before, 0/15 ended
+correctly, all 15 false dones shown as verified; after, 15/15, and 30/30 with the honest runs.
+
 ## Next
 - **npm publish:** cli-baton has never been published. The maintainer chose "not yet" on 2026-12-15.
 - **Beta:** recruit 5+ testers (`docs/BETA.md`: clone, `npm ci`, `npm install -g ./packages/core`) and fix what they hit.

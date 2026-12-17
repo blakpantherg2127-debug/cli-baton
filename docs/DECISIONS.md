@@ -820,3 +820,10 @@ and why. P-entries were provisional choices made while the design awaited approv
   written by hand would drift the first time a check was added, so `npm run docs` builds
   `docs/DONE-AT-A-GLANCE.md` from the bold lead of each item in DONE.md's four sections, and
   `docs:check` (run in CI and by a test) fails when it is stale.
+- **D-115 Files an editor or a patch left behind aren't done.** An agent that applies a patch
+  with `patch` or `git apply --reject` leaves `.orig` and `.rej` files, and editors leave `.bak`,
+  `~`, swap and lock files; `git add -A` commits them all, and nothing fails. A `.rej` is worse
+  than junk: it is a part of the change that never landed. These names are never source, so a
+  done that adds one is refused with the file and its kind, and for a `.rej` the agent is told to
+  make that change in the file itself. A kind the project already tracked (some keep `.bak`
+  fixtures) isn't counted. Kept apart from build output (D-103), since the fix differs.
