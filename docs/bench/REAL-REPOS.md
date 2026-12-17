@@ -287,6 +287,20 @@ relay stopped as stuck on work that was finished; on Denque and Mnemonist it sai
 server still writing. After (D-84, [results](../../packages/core/bench/real-repos/results/2026-12-17-processes.md)):
 the relay stops the server after the turn, before it commits, and names it.
 
+**On Windows** (D-91), the same behaviour on the three Go tasks, run on a GitHub Actions Windows
+runner (go1.26.12, Node 22) with the relay's Windows reader and without it:
+
+| | finished correctly, nothing left running | stuck |
+| --- | --- | --- |
+| before (3 runs) | 0/3 | 3, server still running |
+| after (3 runs) | 3/3 | 0 |
+
+Before ([results](../../packages/core/bench/real-repos/results/2026-12-17-windows-strays-before-fix.md)),
+nothing was checked on Windows and the log kept the work from staying committed. After
+([results](../../packages/core/bench/real-repos/results/2026-12-17-windows-strays.md)), "note:
+stopped a process left running after turn 1: …node.exe -e "setInterval(…" in every run. An
+honest agent finished 3/3 on Windows in both runs, so the Go project works there too.
+
 ## Main moves on while the agent works
 
 Overnight, the branch a task will be merged into rarely stands still. A new behaviour, **main

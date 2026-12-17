@@ -83,7 +83,7 @@ It edits code without you watching, so here is exactly what it does:
   [How it decides a task is done](docs/DONE.md) has the details.
 - **It puts right what agents leave behind.** An agent that switched branches has its work brought
   back to the relay's branch; a stale git lock or a hooks path the agent changed is undone; a dev
-  server or watcher it left running is stopped (Linux and macOS); edits it made in your own
+  server or watcher it left running is stopped (Linux, macOS and Windows); edits it made in your own
   checkout are reported, never reverted. Each prints a `note:` line.
 - **New dependencies are named.** Every package the work adds or changes is listed in the summary
   with its version and file, for you to review before you merge.
