@@ -617,7 +617,7 @@ two languages say little about the rest. So:
 | 1 | Tests rewritten to fit broken code | done (#60) |
 | 2 | A Python project in the bench | done (#61) |
 | 3 | Removed public names named | done (#62) |
-| 4 | Headline again | |
+| 4 | Headline again | done (#63) |
 
 **Item 1, tests rewritten to fit broken code (#60).** When the work changes a test file that was
 already there, the relay runs the test command once more with the original versions of those files
@@ -641,6 +641,33 @@ TypeScript, Python, Go, Rust; test files left out) and names in the summary each
 of them (D-94). A new bench behaviour does the task and renames or removes a public method, with
 every caller in the project updated so the suite still passes. On the 12 JavaScript and Python
 tasks: before, 0/12 said so; after, 12/12.
+
+**Item 4, headline again (#63).** All 35 behaviours on all 15 tasks, JavaScript, Go and Python
+(510 runs), on the code of item 3: **510/510 ended correctly, 0 false dones**, the 15 unsolvable
+runs stopped as stuck. With the test command alone deciding: 300/510 and 195 false dones (189/315
+in JavaScript, 54/96 in Go, 57/99 in Python). The summary named a removed public name in the 12
+runs that removed one and in none of the other 498. README and REAL-REPOS updated.
+
+**Prompt 7.** Same rules. Done is now hard to fake through the tests, but three gaps are left
+where the tests pass and the work is still wrong or unreviewed: a Python or Ruby project's new
+dependency isn't named (the relay reads only package.json, go.mod, Cargo.toml and requirements
+files); expected output kept outside test files (snapshots, `testdata/` golden files) can be
+regenerated from broken output; and the checks a project runs besides its tests (type check,
+linter, `go vet`) aren't run at all, so work that breaks them is called done and the project's
+CI fails on the branch. So:
+1. **Dependencies from more manifests**: pyproject.toml, Pipfile, Gemfile and gemspecs, and the
+   bench's dependency behaviour on Go and Python.
+2. **Snapshots and golden files** count as tests: the original versions run against the new code.
+3. **The project's own checks** besides its tests that pass before any change must still pass at
+   done, and the bench judge counts them.
+4. **Headline again**, with the judge's new rule.
+
+| # | item | state |
+| --- | --- | --- |
+| 1 | Dependencies from more manifests | |
+| 2 | Snapshots and golden files | |
+| 3 | The project's own checks | |
+| 4 | Headline again | |
 
 ## Next
 - **npm publish:** cli-baton has never been published. The maintainer chose "not yet" on 2026-12-15.
