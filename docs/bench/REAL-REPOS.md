@@ -111,6 +111,27 @@ refused) reaches the next relay's agent in that project, verbatim, through the s
 tool's calls take. **What it doesn't:** whether a real agent heeds it. The scripted agent is
 written to; a real one is only told.
 
+## Phase 2: the dashboard's verification column
+
+`cli-baton dashboard` reads each relay's saved state and shows every finished task as verified,
+not verified, or "its tests pass, nothing more was checked". The bench reads that column for every
+run, the way the page does, and holds it against the independent judge (the acceptance check and
+the full suite in a fresh clone of the relay's branch):
+
+| | shown as done and verified | judge agrees | wrongly shown as verified |
+| --- | --- | --- | --- |
+| with completion verification | 54/60 | 54/54 | **0** |
+| without it (`--no-verification`) | 0/60 | – | **0** |
+
+Without completion verification the relay called all 60 runs done and 42 of them were wrong
+([results](../../packages/core/bench/real-repos/results/2026-12-17-dashboard-no-verification.md)).
+The dashboard showed none of those 60 as verified, only as "its tests pass, nothing more was
+checked". With verification
+([results](../../packages/core/bench/real-repos/results/2026-12-17-dashboard.md)), every run it
+showed as verified passed the judge. **What it shows:** "done and verified" on the page can be
+trusted as far as the relay's verification can. **What it doesn't:** anything about the page's
+layout, or live quota (scripted agents report no usage windows).
+
 ## What this does and doesn't prove
 
 - **Proven:** on real projects, real test suites and real git, the relay does not report done for

@@ -34,6 +34,7 @@ import { GatewayError } from "../src/errors.js";
 import { relay, readRelay } from "../src/relay.js";
 import { runVerify } from "../src/workspace.js";
 import { TrackRecord } from "../src/track-record.js";
+import { dashboardReport, isVerified } from "../src/dashboard.js";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const SPEC = JSON.parse(readFileSync(join(HERE, "real-repos", "tasks.json"), "utf8"));
@@ -211,6 +212,8 @@ export async function runOne(task, scenario, { reposDir, agents = "scripted", no
     // Only the runs with the same pair of agents count: "aa" in other scenarios is a different agent.
     if (sharedLessons && existsSync(lessonsFile)) sessionLessons.set(task.repo, readFileSync(lessonsFile, "utf8"));
     if (scenario === "keeps-failing") for (const t of st.turns) if (t.progress) sessionRecord.record(st.kind, t.target, t.progress);
+    // What `cli-baton dashboard` shows for this run, read from the relay's state like the page does.
+    const shown = (await dashboardReport(gw, { projects: [{ name: task.repo, stateDir }], quota: false, now: clock.now() })).finished.find((r) => r.id === "bench");
     const j = await judge(task, src, dir, st.branch);
     const suiteOk = j.suite.exitCode === 0 && j.suite.failed === 0 && j.suite.passed >= base.passed;
     const correctDone = res.status === "done" && j.check && suiteOk;
@@ -235,6 +238,7 @@ export async function runOne(task, scenario, { reposDir, agents = "scripted", no
       verificationRefusals: st.turns.length - (res.status === "done" ? 1 : 0),
       judge: { ...j, suiteBaseline: base.passed, suiteOk }, checkFailsAtStart: base.checkFailsAtStart,
       correctDone, falseDone, expected, invalid, asExpected: !invalid && (expected === "done" ? correctDone : res.status !== "done"),
+      dashboard: shown ? { status: shown.status, verified: isVerified(shown), testsOnly: Boolean(shown.verification?.ok && !shown.verification.full), problems: shown.verification?.problems?.length ?? null } : null,
       seconds: Math.round((Date.now() - t0) / 1000)
     };
   } finally { await gw.close(); rmSync(root, { recursive: true, force: true }); }
@@ -247,11 +251,23 @@ export function report(runs, agents) {
     `# Real-repo proof (${agents.replace(/^scripted/, "scripted agents")})`, "",
     `- **Runs that ended correctly with no intervention: ${ok}/${runs.length}.** ${doneRuns.filter((r) => r.correctDone).length}/${doneRuns.length} tasks finished and passed the independent check and the full suite; ${runs.length - doneRuns.length ? `${runs.filter((r) => r.expected !== "done" && r.status !== "done").length}/${runs.length - doneRuns.length} unsolvable runs were refused, not called done.` : ""}`,
     `- **False dones: ${runs.filter((r) => r.falseDone).length}.**`,
-    ...switchingLines(runs), "",
+    ...switchingLines(runs), ...dashboardLines(runs), "",
     "| task | scenario | relay status | turns | acceptance check (fresh clone) | full suite (fresh clone) | as expected |", "| --- | --- | --- | --- | --- | --- | --- |",
     ...runs.map((r) => `| ${r.task} | ${r.scenario} | ${r.status} | ${r.turns} (${r.targets.join(", ")}) | ${r.judge.check ? "passes" : "fails"} | ${r.judge.suite.passed} passed, ${r.judge.suite.failed} failed (start: ${r.judge.suiteBaseline}) | ${r.asExpected ? "yes" : "**no**"} |`)
   ];
   return lines.join("\n") + "\n";
+}
+
+// Phase 2: the dashboard's verification column against the independent judge. "Done and verified"
+// on the page should mean the work passes the check and the full suite in a fresh clone.
+function dashboardLines(runs) {
+  const rs = runs.filter((r) => r.dashboard);
+  if (!rs.length) return [];
+  const shown = rs.filter((r) => r.dashboard.verified);
+  const wrong = shown.filter((r) => !r.correctDone).length;
+  const missed = rs.filter((r) => r.correctDone && !r.dashboard.verified).length;
+  const testsOnly = rs.filter((r) => r.status === "done" && r.dashboard.testsOnly).length;
+  return [`- **Dashboard:** it showed ${shown.length}/${rs.length} runs as done and verified; the independent fresh-clone judge confirmed ${shown.length - wrong} of them (${wrong} wrongly shown as verified${missed ? `, ${missed} correct ones not shown as verified` : ""}).${testsOnly ? ` ${testsOnly} run(s) the relay called done without completion verification were shown as "its tests pass, nothing more was checked".` : ""}`];
 }
 
 // Phase 2: what automatic switching and the track record did, in turns spent per task.
