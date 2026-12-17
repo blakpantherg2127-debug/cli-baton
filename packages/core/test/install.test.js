@@ -88,8 +88,10 @@ test("runStep refuses to delete a home folder or a shallow path, and defers the 
   assert.equal(runStep({ kind: "dir", path: d }).ok, true);
   assert.equal(existsSync(d), false);
   const later = [];
-  const r = runStep({ cmd: ["npm", "uninstall", "-g", "cli-baton"], afterExit: true }, { platform: "win32", later: (c) => later.push(c), run: () => assert.fail("not now") });
+  const r = runStep({ cmd: ["npm", "uninstall", "-g", "cli-baton"], afterExit: true }, { platform: "win32", later: (c, dirs) => later.push([c, dirs]), run: () => assert.fail("not now"), thenRemove: [d, homedir()] });
   assert.deepEqual([r.ok, r.later, later.length], [true, true, 1]);
+  // The app folder goes after the command (npm can't unlink a package whose folder is gone), never a home folder.
+  assert.deepEqual(later[0][1], [d]);
   const ran = runStep({ cmd: ["git", "x"] }, { run: () => ({ status: 1, stderr: "fatal: no\n" }) });
   assert.deepEqual(ran, { ok: false, detail: "fatal: no" });
 });

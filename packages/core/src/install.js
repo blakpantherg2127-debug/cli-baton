@@ -4,7 +4,7 @@
 // out how this copy was installed and act on that, and only that.
 import { existsSync, readFileSync, writeFileSync, mkdirSync, rmSync, realpathSync } from "node:fs";
 import { join, dirname, resolve, sep, parse } from "node:path";
-import { homedir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import { fileURLToPath } from "node:url";
 import { spawnSync, spawn } from "node:child_process";
 import { defaultSharedDir } from "./state.js";
@@ -87,10 +87,15 @@ export function uninstallPlan(info, { purge = false, env = process.env, npm = "n
 }
 
 /** Runs one step of a plan. Returns { ok, detail }. */
-export function runStep(step, { platform = process.platform, run = (cmd, cwd) => spawnSync(cmd[0], cmd.slice(1), { cwd, encoding: "utf8", shell: process.platform === "win32", timeout: 600000 }), later = laterOnWindows, remove = (p) => rmSync(p, { recursive: true, force: true }) } = {}) {
+export function runStep(step, { platform = process.platform, run = (cmd, cwd) => spawnSync(cmd[0], cmd.slice(1), { cwd, encoding: "utf8", shell: process.platform === "win32", timeout: 600000 }), later = laterOnWindows, remove = (p) => rmSync(p, { recursive: true, force: true }), thenRemove = [] } = {}) {
   // On Windows the command runs from a .cmd shim that cmd.exe is still reading: removing it now
-  // would break this very command, so it is removed a moment after this process exits.
-  if (step.cmd && step.afterExit && platform === "win32") { later(step.cmd); return { ok: true, detail: "", later: true }; }
+  // would break this very command, so it is removed a moment after this process exits. The app
+  // folder the command links to goes after it (npm can't unlink a package whose folder is gone).
+  if (step.cmd && step.afterExit && platform === "win32") {
+    const dirs = thenRemove.filter((p) => safeToDelete(p));
+    later(step.cmd, dirs);
+    return { ok: true, detail: "", later: true };
+  }
   if (step.cmd) {
     const r = run(step.cmd, step.cwd);
     const out = `${r.stderr ?? ""}${r.stdout ?? ""}`.trim().split(/\r?\n/).slice(-6).join("\n");
@@ -98,17 +103,28 @@ export function runStep(step, { platform = process.platform, run = (cmd, cwd) =>
   }
   if (step.kind === "dir") {
     // Never delete a home folder, a drive root or anything shallower than two levels.
-    const p = resolve(step.path), parts = p.slice(parse(p).root.length).split(sep).filter(Boolean);
-    if (parts.length < 2 || p === resolve(homedir())) return { ok: false, detail: `refusing to delete ${p}` };
+    const p = resolve(step.path);
+    if (!safeToDelete(p)) return { ok: false, detail: `refusing to delete ${p}` };
     remove(p);
     return { ok: !existsSync(p), detail: "" };
   }
   return { ok: true, detail: "" };
 }
 
-function laterOnWindows(cmd) {
-  const line = `ping -n 3 127.0.0.1 >nul & ${cmd.map((a) => (/\s/.test(a) ? `"${a}"` : a)).join(" ")} >nul 2>&1`;
-  spawn("cmd.exe", ["/d", "/c", line], { detached: true, stdio: "ignore", windowsHide: true }).unref();
+/** Never a home folder, a drive root or anything shallower than two levels. */
+function safeToDelete(path) {
+  const p = resolve(path), parts = p.slice(parse(p).root.length).split(sep).filter(Boolean);
+  return parts.length >= 2 && p !== resolve(homedir());
+}
+
+/** Where the deferred Windows removal writes what it did, for when something stays behind. */
+export const laterLog = (env = process.env) => join(env.TEMP || tmpdir(), "cli-baton-uninstall.log");
+
+function laterOnWindows(cmd, dirs = []) {
+  const q = (a) => (/[\s&()^]/.test(a) ? `"${a}"` : a);
+  const log = q(laterLog());
+  const line = [`ping -n 3 127.0.0.1 >nul`, `${cmd.map(q).join(" ")} >${log} 2>&1`, ...dirs.map((d) => `rmdir /s /q ${q(d)} >>${log} 2>&1`)].join(" & ");
+  spawn("cmd.exe", ["/d", "/s", "/c", `"${line}"`], { detached: true, stdio: "ignore", windowsHide: true, windowsVerbatimArguments: true }).unref();
 }
 
 /** First-run setup: what's installed, what's signed in, and the one optional step (the watcher). */

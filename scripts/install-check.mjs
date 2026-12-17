@@ -79,11 +79,13 @@ r = baton("uninstall", "--dry-run");
 check(r.status === 0 && /delete the app folder/.test(r.out) && existsSync(app), "uninstall --dry-run lists the steps and removes nothing", r.out);
 r = baton("uninstall", "--yes");
 check(r.status === 0, "uninstall exits 0", r.out);
-check(!existsSync(app), "the app folder is gone", r.out);
-// On Windows the command's shim goes a moment after uninstall exits.
+// On Windows the command's shim, then the app folder, go a moment after uninstall exits.
 const shim = join(binDir, isWin ? "cli-baton.cmd" : "cli-baton");
-for (let i = 0; i < 60 && existsSync(shim); i++) await new Promise((ok) => setTimeout(ok, 500));
-check(!existsSync(shim), "the command is gone", r.out);
+for (let i = 0; i < 60 && (existsSync(shim) || existsSync(app)); i++) await new Promise((ok) => setTimeout(ok, 500));
+const laterLog = join(env.TEMP || tmpdir(), "cli-baton-uninstall.log");
+const why = `${r.out}${isWin && existsSync(laterLog) ? `\n--- the deferred removal's log ---\n${readFileSync(laterLog, "utf8")}` : ""}`;
+check(!existsSync(app), "the app folder is gone", why);
+check(!existsSync(shim), "the command is gone", why);
 check(existsSync(join(other, "keep.txt")) && existsSync(src), "other folders are untouched");
 
 console.log(failed ? `\n${failed} check(s) failed` : "\nAll install checks passed.");

@@ -189,9 +189,13 @@ async function main() {
       if (flags.has("--dry-run")) return 0;
       if (!flags.has("--yes") && !await ask("\nGo ahead?")) { console.log("Nothing removed. (Pass --yes to skip this question.)"); return 0; }
       let bad = 0;
+      // On Windows the command is removed after cli-baton exits, and the app folder it links to after that.
+      const deferred = process.platform === "win32" && p.steps.some((s) => s.afterExit) ? p.steps.find((s) => s.kind === "dir" && s.path === info.appDir) : null;
       for (const s of p.steps) {
         let r;
-        if (s.kind === "login-item") { auto.uninstallLoginItem(plan); r = { ok: !auto.loginItemStatus(plan).installed, detail: "" }; }
+        if (s === deferred) r = { ok: true, later: true };
+        else if (s.afterExit && deferred) r = ins.runStep(s, { thenRemove: [deferred.path] });
+        else if (s.kind === "login-item") { auto.uninstallLoginItem(plan); r = { ok: !auto.loginItemStatus(plan).installed, detail: "" }; }
         else if (s.kind === "hook") { w.uninstallHook({ file: s.path }); r = { ok: true }; }
         else r = ins.runStep(s);
         console.log(`${r.ok ? "✓" : "✗"} ${s.why}${r.later ? " (a moment after this command exits)" : ""}${r.ok || !r.detail ? "" : `: ${r.detail}`}`);
