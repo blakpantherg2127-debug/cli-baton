@@ -101,6 +101,9 @@ re-explaining? What did it miss, get wrong, or redo?
   when one hits a limit or stops making progress, and it calls the task done only after
   completion verification (no test removed or skipped, the work committed). Watch it with
   `cli-baton dashboard`, then review the branch. Tell us whether "done" was really done.
+  [How it decides a task is done](DONE.md) lists every check, and
+  [Troubleshooting](TROUBLESHOOTING.md#relay-why-it-stopped-and-what-its-notes-mean) explains why
+  a relay stopped and what each `note:` line means.
 - **Quota:** `cli-baton quota` shows usage, the next reset and the predicted wall per subscription.
   It makes no model calls.
 

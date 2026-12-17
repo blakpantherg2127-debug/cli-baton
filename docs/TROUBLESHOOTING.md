@@ -73,6 +73,42 @@ approval, and cli-baton refuses them. Plain prompts are unaffected: they run in 
 `*_BIN` variable to the full path (for example `CLAUDE_BIN`), or make sure the folder is on
 the PATH that your Node process inherits.
 
+## Relay: why it stopped, and what its notes mean
+
+[How cli-baton decides a task is done](DONE.md) has the full list of checks.
+
+**"stuck: no progress in 3 turns".** The agents kept handing back the same code with the same
+failing tests. Read the last failure in `cli-baton dashboard --once` (or the relay's output), give the next agent a hint with
+the `cli-baton run --session … --agent --allow-edits "<hint>"` line the relay printed, then
+`cli-baton relay --resume`.
+
+**"not done yet: only N tests pass now, but M passed before any change".** An agent skipped,
+deleted or broke tests to get green. The relay hands that back to the agent; you don't need to do
+anything. If it keeps happening on one project, the relay remembers it as a lesson and tells later
+agents up front.
+
+**"in a fresh checkout of the commit, … fails".** It passes on disk but not from the commit alone:
+a generated, ignored or untracked file. With "only N tests pass", a test file was taken out of git
+(`git rm --cached`, or added to `.gitignore`).
+
+**"the checkpoint commit failed".** A commit hook rejected the turn's commit, or git couldn't
+write. The relay retries and tells the next agent git's error. If it keeps failing it stops as
+stuck, never done. Fix the hook, then `cli-baton relay --resume`.
+
+**"note: the agent moved to branch …; its work is back on baton/relay-…".** The agent switched
+branches. Its work was brought back to the relay's branch, which is the one to review. The agent's
+branch is still there; delete it if you don't want it.
+
+**"note: removed git's index.lock" / "note: the agent changed git's hooks path".** Left behind by
+the agent's turn and put right. Nothing to do.
+
+**"files in your own checkout changed during turn N".** While a worktree relay ran, files changed in
+your own checkout. If you were working there, that's you. If not, an agent wrote outside its
+worktree: check those files. The relay never reverts them.
+
+**"Every agent is cooling down after a timeout or an outage".** Not a usage limit: a backend timed
+out or was unreachable. The relay waits a short cooldown and carries on.
+
 ## Every error code
 
 Every error is a `GatewayError` with a `cls` (which drives failover and cooldowns), a `code`,
