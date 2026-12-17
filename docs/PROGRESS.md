@@ -666,7 +666,7 @@ CI fails on the branch. So:
 | --- | --- | --- |
 | 1 | Dependencies from more manifests | done (#64) |
 | 2 | Snapshots and golden files | done (#65) |
-| 3 | The project's own checks | |
+| 3 | The project's own checks | done (#66) |
 | 4 | Headline again | |
 
 **Item 1, dependencies from more manifests (#64).** The relay now reads pyproject.toml (PEP 621
@@ -681,6 +681,19 @@ rewritten tests: when the work changed one, its original version runs against th
 (D-96). A new bench behaviour adds a golden test in `testdata/`, breaks something only it sees
 (each break checked to pass the project's own suite) and regenerates the golden file: before,
 0/12 ended correctly (12 false dones); after, 12/12.
+
+**Item 3, the project's own checks (#66).** Before any change the relay finds the checks the
+project already has besides its tests (typecheck and lint scripts, a build that is only `tsc`,
+Makefile typecheck, lint and vet targets, `go vet`, and ruff, flake8 or mypy where a Python
+project configures them), and requires at done the ones that passed (D-97); one the test command
+runs, one that already fails or isn't installed, and one that writes into the checkout are left
+out, and `--no-project-checks` turns it off. The bench judge runs the same checks, and
+`--check-tasks` confirms every reference solution keeps them passing. A new behaviour breaks one
+while every test passes (a mistyped type in Denque's declarations, an unused variable in
+Mnemonist, an undefined name in Lunr, a discarded `fmt.Sprintf` that `go vet` reports and
+`go test` doesn't): before, 0/12 ended correctly, all 12 false dones shown as verified on the
+dashboard; after, 12/12. gyp-next configures ruff, but it already reports 2 errors on the pinned
+commit, so it isn't required there.
 
 ## Next
 - **npm publish:** cli-baton has never been published. The maintainer chose "not yet" on 2026-12-15.
