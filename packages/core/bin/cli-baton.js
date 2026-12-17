@@ -9,7 +9,7 @@ import { SELF } from "../src/self.js";
 const [cmd = "help", ...rest] = process.argv.slice(2);
 const flags = new Set(rest.filter((a) => a.startsWith("--")));
 const flag = (name, dflt) => { const i = rest.indexOf(name); return i >= 0 && rest[i + 1] && !rest[i + 1].startsWith("--") ? rest[i + 1] : dflt; };
-const positional = rest.filter((a, i) => !a.startsWith("--") && !(i > 0 && rest[i - 1].startsWith("--") && ["--port", "--config", "--tools", "--host", "--out", "--from", "--id", "--model", "--session", "--below", "--on", "--file", "--prompt", "--verify", "--matcher", "--max-turns", "--max-hours", "--relay", "--review-by", "--review-rounds", "--log", "--max-cost", "--max-tokens", "--max-crashes", "--max-restarts", "--queue", "--workers", "--setup", "--check", "--protect", "--switch-after"].includes(rest[i - 1])));
+const positional = rest.filter((a, i) => !a.startsWith("--") && !(i > 0 && rest[i - 1].startsWith("--") && ["--port", "--config", "--tools", "--host", "--out", "--from", "--id", "--model", "--session", "--below", "--on", "--file", "--prompt", "--verify", "--matcher", "--max-turns", "--max-hours", "--relay", "--review-by", "--review-rounds", "--log", "--max-cost", "--max-tokens", "--max-crashes", "--max-restarts", "--queue", "--workers", "--setup", "--check", "--protect", "--switch-after", "--add", "--forget"].includes(rest[i - 1])));
 /** Every value of a flag that may be given more than once (--check a --check b). */
 const all = (name) => rest.flatMap((a, i) => (a === name && rest[i + 1] && !rest[i + 1].startsWith("--") ? [rest[i + 1]] : []));
 const gwOpts = () => ({ ...(flag("--config") ? { config: flag("--config") } : {}) });
@@ -40,7 +40,8 @@ const HELP = `cli-baton <command>
            Automatic switching: an agent at its limit, or with no progress in 2 turns in a row
                          (--switch-after <n>; --no-switch keeps the same agent), hands the work to the
                          next agent. The first agent is the one with the best track record on this
-                         kind of task (fix, feature, refactor … per language); --no-learn ignores it.
+                         kind of task (fix, feature, refactor … per language). What the project taught
+                         earlier agents (cli-baton lessons) goes to every agent. --no-learn: neither.
            --clean-verify        before done, run setup, verify and checks again in a fresh checkout
            Done means: verify and every check pass on a committed revision, no protected file changed,
                          and at least as many tests pass as before any change (--no-baseline to skip).
@@ -71,6 +72,9 @@ const HELP = `cli-baton <command>
                          its limit mid-answer hands over to the next one (--no-switch to stop instead)
   track-record [--reset] which agent finishes which kind of task on this machine (what relay and
                          continue learn from); counts only, no goals or code
+  lessons [--add "<note>"] [--forget note|fix|command <n>] [--clear] [--json]
+                         what this project has taught earlier agents (commands that work, conventions,
+                         failures and their fixes, refused shortcuts); every later agent here gets it
 
   detect                 list the CLIs and API keys found on this machine, and the aliases built from them
   status                 target states (ready / cooling until … / unavailable) and aliases
@@ -261,6 +265,25 @@ async function main() {
       try {
         await runPrompt(gw, { prompt: positional.join(" "), model: flag("--model", "best"), sessionId: flag("--session"), agent: flags.has("--agent"), allowEdits: flags.has("--allow-edits"), cwd: process.cwd(), verify: flag("--verify"), json: flags.has("--json"), switchOnLimit: !flags.has("--no-switch") });
       } finally { await gw.close(); }
+      return 0;
+    }
+    case "lessons": {
+      const { ProjectLessons } = await import("../src/lessons.js");
+      const { join } = await import("node:path");
+      const L = new ProjectLessons({ file: join(process.cwd(), ".clibaton", "lessons.json") });
+      if (flags.has("--clear")) { L.clear(); console.log("Lessons for this project cleared."); return 0; }
+      if (flag("--add")) { L.note(flag("--add")); console.log("Noted. Every later agent in this project gets it."); return 0; }
+      if (flag("--forget")) {
+        const kind = flag("--forget"), n = Number(rest[rest.indexOf("--forget") + 2]);
+        if (!["note", "fix", "command"].includes(kind) || !Number.isInteger(n) || n < 1) { console.error("usage: cli-baton lessons --forget note|fix|command <n>   (numbers as `cli-baton lessons` lists them)"); return 2; }
+        const gone = L.forget(kind, n);
+        console.log(gone ? `Forgot: ${gone}` : `No ${kind} ${n}.`);
+        return gone ? 0 : 1;
+      }
+      if (flags.has("--json")) { console.log(JSON.stringify(L.read(), null, 2)); return 0; }
+      console.log(L.table());
+      const text = L.render();
+      if (text) console.log(`\nWhat every agent here is told:\n\n${text}`);
       return 0;
     }
     case "track-record": {

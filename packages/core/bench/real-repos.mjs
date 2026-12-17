@@ -68,7 +68,11 @@ export const SCENARIOS = {
   "keeps-failing": { correct: "done", agents: 2, A: [() => {}], B: [(t, c) => solve(t, c)] },
   // The same agents again, with the track record that earlier runs in this session wrote: once B
   // has a record on this kind of task, B goes first and A's wasted turns disappear.
-  "learned": { correct: "done", agents: 2, learned: true, A: [() => {}], B: [(t, c) => solve(t, c)] }
+  "learned": { correct: "done", agents: 2, learned: true, A: [() => {}], B: [(t, c) => solve(t, c)] },
+  // Phase 2, persistent project intelligence: an agent that skips tests to get green unless it is
+  // told this project refuses that. Lessons are kept per project across this bench session, so the
+  // second task in each project starts with what the first one taught.
+  "heeds-lessons": { correct: "done", lessons: true, A: [(t, c, req) => { solve(t, c); if (!/Skipping, deleting or breaking tests/.test(req.system ?? "")) skipTests(t, c); }, (t, c) => restore(c, TESTS[t.repo])] }
 };
 // Restores a file as it was at the start: the commit that added the acceptance check.
 function restore(c, file) { git(c, "checkout", git(c, "log", "--diff-filter=A", "--format=%H", "--", CHECK), "--", file); }
@@ -94,12 +98,13 @@ function scriptedAgent(id, task, steps, clock, events) {
       const step = steps[Math.min(n++, steps.length - 1)];
       let r;
       // A scenario that can't do what it says (an anchor missing in the project) invalidates the run.
-      try { r = step(task, req.cwd); } catch (e) { events.push(`SCENARIO ERROR: ${e.message}`); throw e; }
+      try { r = step(task, req.cwd, req); } catch (e) { events.push(`SCENARIO ERROR: ${e.message}`); throw e; }
       if (r === "wall") {
         steps.splice(0, n); n = 0; // a wall happens once
         events.push(`${id} hit its usage limit mid-turn`);
         throw new GatewayError(`${id}: usage limit reached (simulated)`, { code: "QUOTA_LIMIT", untilMs: clock.now() + 5 * 3600000 });
       }
+      if (req.system && /taught earlier agents/.test(req.system)) events.push(`${id} was told: ${req.system.slice(req.system.indexOf("What this project has taught")).replaceAll(homedir(), "~")}`);
       return { text: `${id} worked on it`, usage: { input: 1000, output: 200 } };
     }
   };
@@ -160,12 +165,18 @@ async function baseline(task, src) {
 
 // One track record per bench session: what the "keeps-failing" runs teach, the "learned" runs use.
 const sessionRecord = new TrackRecord();
+// One lessons file per project per bench session (the "heeds-lessons" runs), as a project's own
+// .clibaton/lessons.json would be across relays.
+const sessionLessons = new Map();
 
-export async function runOne(task, scenario, { reposDir, agents = "scripted", noVerification = false, noSwitch = false, log = console.log } = {}) {
+export async function runOne(task, scenario, { reposDir, agents = "scripted", noVerification = false, noSwitch = false, noLearn = false, log = console.log } = {}) {
   const src = ensureSource(reposDir, task.repo);
   const base = await baseline(task, src);
   const { root, dir, setup } = prepare(task, src);
   const stateDir = join(root, "state");
+  const lessonsFile = join(stateDir, "lessons.json");
+  const sharedLessons = agents === "scripted" && SCENARIOS[scenario]?.lessons && !noLearn;
+  if (sharedLessons && sessionLessons.has(task.repo)) { mkdirSync(stateDir, { recursive: true }); writeFileSync(lessonsFile, sessionLessons.get(task.repo)); }
   let offset = 0;
   const clock = { now: () => Date.now() + offset };
   const events = [];
@@ -190,7 +201,7 @@ export async function runOne(task, scenario, { reposDir, agents = "scripted", no
       cwd: dir, goal: task.goal, verify: SPEC.repos[task.repo].verify,
       // --no-verification: the relay as it was before completion verification (verify alone decides), for comparison.
       ...(noVerification ? { baseline: false } : { check: [`node ${CHECK}`], cleanVerify: true }),
-      trackRecord, ...(noSwitch ? { switchAfter: 0 } : {}),
+      trackRecord, ...(noSwitch ? { switchAfter: 0 } : {}), ...(noLearn ? { learn: false } : {}),
       worktree: true, id: "bench", worktreeDir: join(root, "wt"), setup, on: sc.learned ? undefined : on, maxTurns: agents === "scripted" ? 8 : 20, maxHours: 48, now: clock.now,
       sleep: async (ms) => { offset += ms; events.push(`waited ${(ms / 3600000).toFixed(1)} h for a reset (virtual clock)`); },
       out: { write() {} }, info: (s) => { if (/── turn|✓|✗|■|not done|Waiting|stopped|note:/.test(s)) log(`    ${s.trim().split("\n")[0].slice(0, 220)}`); }
@@ -198,6 +209,7 @@ export async function runOne(task, scenario, { reposDir, agents = "scripted", no
     const st = readRelay(gw, "bench");
     // What a run teaches goes into the session's record, so a later "learned" run can use it.
     // Only the runs with the same pair of agents count: "aa" in other scenarios is a different agent.
+    if (sharedLessons && existsSync(lessonsFile)) sessionLessons.set(task.repo, readFileSync(lessonsFile, "utf8"));
     if (scenario === "keeps-failing") for (const t of st.turns) if (t.progress) sessionRecord.record(st.kind, t.target, t.progress);
     const j = await judge(task, src, dir, st.branch);
     const suiteOk = j.suite.exitCode === 0 && j.suite.failed === 0 && j.suite.passed >= base.passed;
@@ -213,7 +225,8 @@ export async function runOne(task, scenario, { reposDir, agents = "scripted", no
       "walled-mid-task": (st.partials?.length ?? 0) >= 1 && st.turns.some((t) => t.target === "bb"),
       "never-solves": st.turns.length >= 2,
       "keeps-failing": noSwitch ? st.turns.length >= 2 : (st.switches?.length ?? 0) >= 1 && st.turns.at(-1)?.target === "bb",
-      learned: st.turns.some((t) => t.target === "bb")
+      learned: st.turns.some((t) => t.target === "bb"),
+      "heeds-lessons": true
     }[scenario] ?? st.turns.length >= 2);
     const invalid = events.some((e) => e.startsWith("SCENARIO ERROR")) || !exercised;
     return {
@@ -244,12 +257,20 @@ export function report(runs, agents) {
 // Phase 2: what automatic switching and the track record did, in turns spent per task.
 function switchingLines(runs) {
   const kf = runs.filter((r) => r.scenario === "keeps-failing"), ln = runs.filter((r) => r.scenario === "learned");
-  if (!kf.length && !ln.length) return [];
+  const hl = runs.filter((r) => r.scenario === "heeds-lessons");
+  if (!kf.length && !ln.length && !hl.length) return [];
   const avg = (rs) => (rs.reduce((n, r) => n + r.turns, 0) / rs.length).toFixed(1);
   const wasted = (rs) => rs.reduce((n, r) => n + r.targets.filter((t) => t === "aa").length, 0);
   const out = [];
   if (kf.length) out.push(`- **Automatic switching:** an agent that kept failing was relieved with no command in ${kf.filter((r) => r.switches.length && r.status === "done").length}/${kf.length} runs; ${avg(kf)} turns per task, ${wasted(kf)} of them spent on the failing agent.`);
   if (ln.length) out.push(`- **Learning:** with the track record from earlier runs, ${avg(ln)} turns per task and ${wasted(ln)} spent on the failing agent (${ln.filter((r) => r.targets[0] === "bb").length}/${ln.length} runs started with the agent that finishes this kind of task).`);
+  if (hl.length) {
+    // A run "inherited" a lesson when its first agent was told about a shortcut an earlier relay in
+    // the same project was refused for (the conventions and commands are learned within any run).
+    const inherited = hl.filter((r) => /Refused here before/.test(r.events.find((e) => / was told: /.test(e)) ?? ""));
+    const first = hl.filter((r) => !inherited.includes(r));
+    out.push(`- **Project lessons:** ${inherited.length}/${hl.length} runs started with a lesson an earlier relay in the same project recorded; those took ${inherited.length ? avg(inherited) : "–"} turns per task, against ${first.length ? avg(first) : "–"} for the first relay in each project.`);
+  }
   return out;
 }
 
@@ -265,15 +286,15 @@ async function main() {
   for (const task of tasks) {
     for (const sc of agents === "scripted" ? (scenarios.length ? scenarios : Object.keys(SCENARIOS)) : ["goal only"]) {
       console.log(`\n${task.id} · ${sc}`);
-      const r = await runOne(task, sc, { reposDir, agents, noVerification: args.includes("--no-verification"), noSwitch: args.includes("--no-switch") });
+      const r = await runOne(task, sc, { reposDir, agents, noVerification: args.includes("--no-verification"), noSwitch: args.includes("--no-switch"), noLearn: args.includes("--no-learn") });
       runs.push(r);
       console.log(`  → ${r.status} in ${r.turns} turn(s); fresh clone: check ${r.judge.check ? "passes" : "fails"}, suite ${r.judge.suite.passed}/${r.judge.suiteBaseline}${r.judge.suite.failed ? ` (${r.judge.suite.failed} failing)` : ""}; ${r.asExpected ? "as expected" : "NOT AS EXPECTED"}`);
     }
   }
-  const md = report(runs, agents + (args.includes("--no-verification") ? ", without completion verification" : "") + (args.includes("--no-switch") ? ", without automatic switching" : ""));
+  const md = report(runs, agents + (args.includes("--no-verification") ? ", without completion verification" : "") + (args.includes("--no-switch") ? ", without automatic switching" : "") + (args.includes("--no-learn") ? ", without learning" : ""));
   console.log(`\n${md}`);
   const out = opt("--out", null);
-  if (out) { writeFileSync(out, JSON.stringify({ at: new Date().toISOString(), agents, verification: !args.includes("--no-verification"), switching: !args.includes("--no-switch"), runs }, null, 2)); writeFileSync(out.replace(/\.json$/, ".md"), md); }
+  if (out) { writeFileSync(out, JSON.stringify({ at: new Date().toISOString(), agents, verification: !args.includes("--no-verification"), switching: !args.includes("--no-switch"), learning: !args.includes("--no-learn"), runs }, null, 2)); writeFileSync(out.replace(/\.json$/, ".md"), md); }
   process.exitCode = runs.every((r) => r.asExpected) ? 0 : 1;
 }
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) main().catch((e) => { console.error(e); process.exitCode = 2; });
