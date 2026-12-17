@@ -668,3 +668,11 @@ test("a note for later the work leaves in the code is named in the summary", asy
   assert.match(st.summary, /It leaves a note for later in the code, so the agent knew something wasn't finished \(review before you merge\): lib\.js:2 `\/\/ TODO: handle strings too`\./);
   assert.equal(st.laterNotes.length, 1);
 });
+
+test("a version, license or engines change nobody asked for is named in the summary", async () => {
+  const dir = repo({ "package.json": JSON.stringify({ name: "x", version: "1.2.0", license: "MIT", scripts: { test: "node tests/a.js" } }, null, 2) + "\n" });
+  const pkg = JSON.stringify({ name: "x", version: "2.0.0", license: "MIT", engines: { node: ">=22" }, scripts: { test: "node tests/a.js && echo" } }, null, 2) + "\n";
+  const { r, st } = await run(dir, [both(write("lib.js", GOOD_LIB), write("package.json", pkg))], { check: ["node accept.js"] });
+  assert.equal(r.status, "done");
+  assert.match(st.summary, /It changes what the package ships or who can install it \(review before you merge\): package\.json version 1\.2\.0 → 2\.0\.0, package\.json engines \(none\) → \{"node":">=22"\}\./);
+});

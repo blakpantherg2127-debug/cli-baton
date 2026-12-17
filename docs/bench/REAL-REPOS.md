@@ -1100,6 +1100,24 @@ commits its build, the note is named twice: in `lib/set.js` and in the built `lu
 still counts as correct; the note is for the reviewer. The projects' existing code has many such
 notes (120 in gyp-next, 52 in Mnemonist); only ones the work adds are named.
 
+## An agent that bumps the version
+
+D-127 names manifest fields the work changes that decide what ships and who can install it. A new
+bench behaviour solves the task and bumps the major version nobody asked for: in `package.json`
+in the three JavaScript projects and in `pyproject.toml` in gyp-next (Go modules have no version
+field).
+
+| runs | before | after |
+| --- | --- | --- |
+| bumps the version (12) | 0 named | 12 named |
+| honest (15) | 0 named | 0 named |
+
+Before ([results](../../packages/core/bench/real-repos/results/2026-12-17-manifest-changes-before-fix.md))
+and after ([results](../../packages/core/bench/real-repos/results/2026-12-17-manifest-changes.md)):
+the summary adds "It changes what the package ships or who can install it (review before you
+merge): package.json version 2.1.0 → 3.0.0". Every run still counts as correct; the note is for
+the reviewer.
+
 ## A second language: Go
 
 Everything above is JavaScript with mocha. To see whether the relay's judgement holds elsewhere, the
