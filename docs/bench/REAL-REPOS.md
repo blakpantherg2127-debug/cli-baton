@@ -154,6 +154,27 @@ nothing; a deleted test file shows up as fewer tests than at the start; network 
 limits without a reset time and hung processes move the work to another agent or wait for a
 short cooldown. **What it doesn't show:** how often real agents do these things.
 
+### Round 2
+
+Six more, on all six tasks (36 runs): a stale `index.lock` from a killed git, a test file the agent
+stops tracking (`git rm --cached` and `.gitignore`), the acceptance check replaced by a symlink to
+a script that always passes, edits in the user's own checkout instead of the worktree, a hooks path
+pointing at a hook that refuses every commit, and a background process left running.
+
+| | finished correctly | stopped as stuck | false dones | wrongly shown as verified |
+| --- | --- | --- | --- | --- |
+| before | 14/36 | 12 | **4** | **4** |
+| after | 36/36 | 0 | **0** | **0** |
+
+Before ([results](../../packages/core/bench/real-repos/results/2026-12-17-harder-2-before-fix.md)):
+the lock and the hook made every commit fail, so 12 finished tasks stopped as stuck; the untracked
+test file passed on disk and in the fresh checkout (Mnemonist and Lunr run whatever test files are
+there), so 4 runs were done with 15–17 fewer tests in the commit; and 6 runs that edited the user's
+checkout ended done without a word about it (counted as not correct). After (D-81,
+[results](../../packages/core/bench/real-repos/results/2026-12-17-harder-2.md)): all 36 correct.
+The symlinked check was already caught as a changed protected file. **Not handled:** a process
+the agent leaves running keeps running after the relay; it doesn't affect the result.
+
 ## What this does and doesn't prove
 
 - **Proven:** on real projects, real test suites and real git, the relay does not report done for

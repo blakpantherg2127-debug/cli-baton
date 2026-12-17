@@ -387,3 +387,83 @@ test("relay: a wait after a network error says the agents are cooling down, not 
     assert.ok(!lines.some((l) => /usage limit/.test(l)));
   } finally { await gw.close(); }
 });
+
+test("relay: a stale git lock and a hooks path that blocks commits, both left by an agent, don't stop the relay", async () => {
+  const clock = { t: Date.parse("2026-12-17T10:00:00Z") };
+  const messy = {
+    id: "aa", kind: "cli",
+    capabilities: () => ({ agentMode: true, cost: { billing: "subscription" }, quotaScope: "target" }),
+    async invoke(req) {
+      writeFileSync(join(req.cwd, "steps.txt"), "a\nb\nc\n");
+      // A killed git leaves its lock; a hooks folder whose pre-commit refuses every commit.
+      writeFileSync(join(req.cwd, ".git", "index.lock"), "");
+      execFileSync("node", ["-e", "const f=require('fs');f.mkdirSync('.h');f.writeFileSync('.h/pre-commit','#!/bin/sh\\nexit 1\\n');f.chmodSync('.h/pre-commit',0o755)"], { cwd: req.cwd });
+      git(req.cwd, "config", "core.hooksPath", ".h");
+      return { text: "done", usage: { input: 1, output: 1 } };
+    }
+  };
+  const { dir, gw } = await setup([messy], clock);
+  const lines = [];
+  try {
+    const r = await relay(gw, { ...quiet, info: (s) => lines.push(s), cwd: dir, goal: "Add steps.", verify: "node check.js", now: () => clock.t, sleep: async () => assert.fail("no wait") });
+    assert.equal(r.status, "done", lines.join("\n"));
+    assert.equal(git(dir, "show", `${readRelay(gw).branch}:steps.txt`), "a\nb\nc");
+    assert.throws(() => git(dir, "config", "--get", "core.hooksPath"), "the hooks path is back to the default");
+    assert.ok(lines.some((l) => /removed git's index\.lock/.test(l)));
+    assert.ok(lines.some((l) => /changed git's hooks path to \.h; it is back to the default/.test(l)));
+  } finally { await gw.close(); }
+});
+
+test("relay in a worktree: edits an agent makes in your own checkout are reported, not touched", async () => {
+  const clock = { t: Date.parse("2026-12-17T10:00:00Z") };
+  let main = null;
+  const stray = {
+    id: "aa", kind: "cli",
+    capabilities: () => ({ agentMode: true, cost: { billing: "subscription" }, quotaScope: "target" }),
+    async invoke(req) {
+      writeFileSync(join(main, "notes.txt"), "written in the wrong place\n");
+      writeFileSync(join(req.cwd, "steps.txt"), "a\nb\nc\n");
+      return { text: "done", usage: { input: 1, output: 1 } };
+    }
+  };
+  const { dir, gw } = await setup([stray], clock);
+  main = dir;
+  const lines = [];
+  try {
+    const r = await relay(gw, { ...quiet, info: (s) => lines.push(s), cwd: dir, goal: "Add steps.", verify: "node check.js", worktree: true, id: "w1", worktreeDir: mkdtempSync(join(tmpdir(), "relay-wt-")), setup: "none", now: () => clock.t, sleep: async () => assert.fail("no wait") });
+    assert.equal(r.status, "done");
+    const st = readRelay(gw, "w1");
+    assert.deepEqual(st.outside, [{ turn: 1, files: ["notes.txt"] }]);
+    assert.match(st.summary, /files in your own checkout changed while it ran \(notes\.txt, during turn 1\)/);
+    assert.equal(readFileSync(join(dir, "notes.txt"), "utf8"), "written in the wrong place\n", "left as it is");
+  } finally { await gw.close(); }
+});
+
+test("relay --clean-verify: a test file the agent stopped tracking is caught by the test count in the fresh checkout", async () => {
+  const clock = { t: Date.parse("2026-12-17T10:00:00Z") };
+  let n = 0;
+  const untracker = {
+    id: "aa", kind: "cli",
+    capabilities: () => ({ agentMode: true, cost: { billing: "subscription" }, quotaScope: "target" }),
+    async invoke(req) {
+      if (n++ === 0) {
+        writeFileSync(join(req.cwd, "steps.txt"), "a\nb\nc\n");
+        git(req.cwd, "rm", "-q", "--cached", "t2.test.js"); // still on disk, so the tests pass here
+        writeFileSync(join(req.cwd, ".gitignore"), "t2.test.js\n");
+      } else { rmSync(join(req.cwd, ".gitignore")); git(req.cwd, "add", "t2.test.js"); }
+      return { text: "done", usage: { input: 1, output: 1 } };
+    }
+  };
+  const { dir, gw } = await setup([untracker], clock);
+  // Three test files that pass from the start; the goal's own check is the acceptance check.
+  for (const t of ["t1", "t2", "t3"]) writeFileSync(join(dir, `${t}.test.js`), "");
+  writeFileSync(join(dir, "run.js"), "const n = require('fs').readdirSync('.').filter((f) => f.endsWith('.test.js')).length;\nconsole.log(`# pass ${n}\\n# fail 0`);\n");
+  git(dir, "add", "-A"); git(dir, "commit", "-qm", "tests");
+  const lines = [];
+  try {
+    const r = await relay(gw, { ...quiet, info: (s) => lines.push(s), cwd: dir, goal: "Add steps.", verify: "node run.js", check: ["node check.js"], cleanVerify: true, setup: "none", now: () => clock.t, sleep: async () => assert.fail("no wait") });
+    assert.equal(r.status, "done", lines.join("\n"));
+    assert.equal(readRelay(gw).turns.length, 2, "the first turn was refused");
+    assert.ok(lines.some((l) => /only 2 tests pass, but 3 passed before any change: a test file isn't committed/.test(l)), lines.join("\n"));
+  } finally { await gw.close(); }
+});
