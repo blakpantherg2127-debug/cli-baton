@@ -501,17 +501,21 @@ overnight runs on real projects meet next:
    never touching the user's branch.
 2. **Agents that stop to ask.** Real agents end turns with "Which would you prefer?" and change
    nothing. Nobody answers overnight; the relay must not stop as stuck because of it.
-3. **An agent that adds a dependency.** A new package in the manifest passes on the agent's
-   machine copy and fails in the fresh checkout, or slips in unreviewed. Make the fresh checkout
-   handle it, and name every new dependency in the summary so it gets reviewed.
+3. **Slow suites and suites that watch for changes** (replaced "an agent that adds a dependency",
+   D-87). Every test run had a fixed 5-minute limit, so a slower suite, or a runner that watches
+   for changes, could never be done.
 4. **Headline again** with every behaviour, including these.
+5. **An agent that adds a dependency.** A new package in the manifest passes on the agent's
+   machine copy and fails in the fresh checkout, or slips in unreviewed. Name every new
+   dependency in the summary so it gets reviewed.
 
 | # | item | state |
 | --- | --- | --- |
 | 1 | Main moves on | PR open (D-85) |
 | 2 | Agents that stop to ask | PR open (D-86) |
-| 3 | A new dependency | |
+| 3 | Slow and watching suites | PR open (D-87) |
 | 4 | Headline again | |
+| 5 | A new dependency | |
 
 **1. Main moves on (D-85).** Once everything passes, a relay in a worktree merges the latest
 version of the branch the work goes into into its own branch, checks the result again, and hands
@@ -526,6 +530,13 @@ which is told to choose and carry on; the summary lists the questions. Two bench
 asks unless told nobody can answer, one asks even then. Before: 0/18, all stuck after 3 turns.
 After: 18/18, in 1 and 2 turns. The scripted agents react to the relay's exact sentences, so
 this proves the relay notices and says the right thing, not that real agents choose well.
+
+**3. Slow suites and suites that watch for changes (D-87).** The first test run may take an hour;
+later runs get three times what it took (at least 5 minutes, `--verify-timeout` to set it). Tests
+run with `CI=true`. A first run that never finishes stops the relay before any agent runs. Two bench
+behaviours, with 2 seconds standing in for 5 minutes: a 2.5-second test, and a suite that watches
+for changes unless CI is set. Before (old code, its fixed limit scaled the same way): 0/18, all
+stuck. After: 18/18 in 1 turn.
 
 ## Next
 - **npm publish:** cli-baton has never been published. The maintainer chose "not yet" on 2026-12-15.

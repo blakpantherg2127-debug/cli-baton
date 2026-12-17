@@ -88,6 +88,9 @@ It edits code without you watching, so here is exactly what it does:
 - **Nobody has to answer its agents.** Every agent is told nobody can answer questions while it
   runs, so where the goal is unclear it should choose and say what it chose. One that stops to ask
   anyway has its question quoted back and is told to carry on; the summary lists what was asked.
+- **Slow suites are fine.** The first test run may take an hour; later runs get three times what it
+  took (`--verify-timeout` to set it). Tests run with `CI=true`, so a runner that watches for
+  changes runs once.
 - **It stops on its own** when the tests pass; when nothing changes for 3 turns (one agent) or
   4 turns across agents (after the switch has had its chance); when agents keep
   failing for reasons other than a limit; or at `--max-turns` (30) / `--max-hours` (24).
