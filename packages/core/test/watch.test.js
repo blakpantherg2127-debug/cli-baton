@@ -74,6 +74,41 @@ test("watchWalls: tails new lines only, once per wall, ignores old history; Code
   } finally { w.close(); }
 });
 
+test("watchWalls: walls still arrive when native file events are missed (the sweep backs them up)", async () => {
+  // macOS FSEvents can drop events for files written just after the watch starts. With native
+  // events off entirely, every wall must still come through the sweep alone.
+  const root = mkdtempSync(join(tmpdir(), "watch-sweep-"));
+  const claude = join(root, "claude"), codex = join(root, "codex");
+  mkdirSync(join(claude, "proj"), { recursive: true });
+  mkdirSync(join(codex, "2026", "12"), { recursive: true });
+  const old = join(claude, "proj", "old.jsonl");
+  writeFileSync(old, claudeRec({ timestamp: new Date(NOW - 86400000).toISOString() }) + "\n");
+  const walls = [];
+  const w = watchWalls({ dirs: { claude, codex }, onWall: (x) => walls.push(x), now: () => NOW, events: false, pollMs: 100 });
+  try {
+    assert.equal(w.watching, 2);
+    const live = join(claude, "proj", "live.jsonl");
+    writeFileSync(live, '{"type":"user"}\n' + claudeRec() + "\n");
+    assert.ok(await waitFor(() => walls.length >= 1, 5000), "a new Claude log is found by the sweep");
+    // A new day's folder appears with a rollout in it: found through the parent folder's mtime.
+    mkdirSync(join(codex, "2026", "12", "17"));
+    const roll = join(codex, "2026", "12", "17", "rollout-y.jsonl");
+    writeFileSync(roll, codexMeta("/work/api") + "\n" + codexTok(30) + "\n");
+    await new Promise((r) => setTimeout(r, 300));
+    appendFileSync(roll, codexTok(100) + "\n"); // an append to a tailed file: found by its size
+    assert.ok(await waitFor(() => walls.length >= 2, 5000), "Codex wall seen through the sweep");
+    assert.equal(walls[1].cwd, "/work/api");
+    appendFileSync(old, '{"type":"assistant","message":{"content":"ok"}}\n');
+    await new Promise((r) => setTimeout(r, 400));
+    assert.equal(walls.length, 2, "the old file's history is never news");
+    w.sweep(); // a manual sweep with nothing new does nothing
+    assert.equal(walls.length, 2);
+  } finally { w.close(); }
+  // pollMs: 0 and no events: nothing is watched at all, and nothing throws.
+  const idle = watchWalls({ dirs: { claude, codex }, onWall: () => assert.fail("no walls"), events: false, pollMs: 0 });
+  idle.close();
+});
+
 test("watch cost: scanning a burst of ordinary log lines is cheap (substring test before any JSON parse)", () => {
   const root = mkdtempSync(join(tmpdir(), "watch-cost-"));
   const f = join(root, "big.jsonl");

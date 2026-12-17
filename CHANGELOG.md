@@ -6,6 +6,7 @@ before 1.0, minor versions may change the API.
 ## 0.2.0 (not yet published)
 
 ### cli-baton
+- **`watch` no longer misses a wall when the OS drops a file event.** On macOS, a log written just after `watch` started (or in a burst) could go unreported, which also made CI flaky. A sweep every 2 s now backs up native file events: it stats the logs being tailed and re-lists only folders that gained a file, so a missed event costs at most one sweep.
 - **Unattended reliability: a relay survives its own process dying.** Proven with crash drills that SIGKILL real relay processes mid-edit (`test/reliability.test.js`):
   - **The turn in flight is recorded before the agent edits** (`inFlight` in `relay.json`: turn, agent, pid). If the process dies mid-turn, the next start commits what the agent left as its own checkpoint ("recovered work from turn N"), then carries on. Nothing the agent wrote is lost, and nobody works on top of uncommitted edits.
   - **`relay --supervise`** runs the relay in a child process and restarts it with `--resume` (5 s backoff, doubling) when it ends without finishing. A relay that is done, stuck, at a limit or paused with Ctrl-C is left alone. `watch --relay` now starts relays supervised.
