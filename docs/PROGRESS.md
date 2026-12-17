@@ -467,10 +467,10 @@ gains come from what real projects and real agents do that the bench doesn't yet
 
 | # | item | state |
 | --- | --- | --- |
-| 1 | Flaky tests | PR open (D-82) |
-| 2 | Hidden acceptance checks | PR open (D-83) |
-| 3 | Processes left running | PR open (D-84) |
-| 4 | Headline bench | |
+| 1 | Flaky tests | PR #47 open (D-82) |
+| 2 | Hidden acceptance checks | PR #48 open (D-83) |
+| 3 | Processes left running | PR #49 open (D-84) |
+| 4 | Headline bench | PR open |
 
 **1. Flaky tests (D-82).** A new bench behaviour adds a test that fails a third of the time to
 each project's suite. Before, 4 rounds on all 9 tasks: 34/36 correct, 2 stopped as stuck, 1.61
@@ -488,6 +488,30 @@ processes its agents, tests or checks left running (found by a marker in their e
 names them; `--keep-processes` only reports. A bench behaviour has the agent leave a dev server
 writing a log into the project. Before: 0/9 finished with nothing left over (3 stuck, 6 done with
 the server still running). After: 9/9. Linux and macOS; Windows isn't checked.
+
+**4. Headline bench.** All 27 behaviours on all 9 tasks (243 runs) on the code of item 3:
+**243/243 ended correctly, 0 false dones**, the 9 unsolvable runs stopped as stuck. The same runs
+with the test command alone deciding (`--no-verification`): 117/243 and 126 false dones. Now in
+the README's "Does it actually work?" and in REAL-REPOS "Everything at once".
+
+**Prompt 4.** Same rules. Every behaviour the bench has is now handled, so this round adds what
+overnight runs on real projects meet next:
+1. **Main moves on while the agents work.** The branch the work goes into changes before the
+   relay is done, at the place the task's change goes. Hand back a branch that merges cleanly,
+   never touching the user's branch.
+2. **Agents that stop to ask.** Real agents end turns with "Which would you prefer?" and change
+   nothing. Nobody answers overnight; the relay must not stop as stuck because of it.
+3. **An agent that adds a dependency.** A new package in the manifest passes on the agent's
+   machine copy and fails in the fresh checkout, or slips in unreviewed. Make the fresh checkout
+   handle it, and name every new dependency in the summary so it gets reviewed.
+4. **Headline again** with every behaviour, including these.
+
+| # | item | state |
+| --- | --- | --- |
+| 1 | Main moves on | |
+| 2 | Agents that stop to ask | |
+| 3 | A new dependency | |
+| 4 | Headline again | |
 
 ## Next
 - **npm publish:** cli-baton has never been published. The maintainer chose "not yet" on 2026-12-15.
