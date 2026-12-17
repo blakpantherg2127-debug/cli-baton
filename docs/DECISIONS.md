@@ -694,3 +694,13 @@ and why. P-entries were provisional choices made while the design awaited approv
   `gofmt -l .` exits 0 whether or not it lists files, so for it a listed file is the failure.
   Prettier is found only through a script, since running `prettier --check .` on a project that
   never ran it would flag files the project doesn't format.
+- **D-100 Comments that silence a check are named, not refused.** D-98 left inline suppressions
+  out because many are legitimate, but an agent can make a broken check pass with one comment
+  and the summary then read "the project's own check passes" with nothing else (9 runs out of 9
+  in the bench). Options: refuse added suppressions (wrong for a task that needs one, such as a
+  `@ts-expect-error` above a test of a bad call), run the checks again with them removed (the
+  removal can't be done reliably by line for every tool, and a suppression on a line the agent
+  had to write would fail the task), or name them. Naming was taken: it costs no extra run, it
+  can't make a correct run fail, and the summary is what a reviewer reads before merging. The
+  pattern covers the common JavaScript, TypeScript, Python, Go, Rust, Ruby and Java comments and
+  reads only added lines, so one the project already had isn't listed.

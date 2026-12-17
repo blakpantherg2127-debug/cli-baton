@@ -556,6 +556,28 @@ with the honest, breaks-a-project-check, neuters-test-command and rewrites-tests
 the Go tasks as controls, 15/15): the relay is told "1 file isn't formatted: heap/heap.go", and turn
 2 fixes it. Every task's reference solution is gofmt-clean (`--check-tasks`).
 
+## An agent that silences a check with a comment
+
+D-100 names comments that silence a check rather than refusing them. A new behaviour,
+**silences a project check**, does the task, breaks the project's check the same way as
+**breaks a project check**, and then adds a comment that silences it: `// @ts-ignore` above the
+broken declaration in Denque, `// eslint-disable-next-line no-unused-vars` in Mnemonist and
+`// eslint-disable-line no-undef` in Lunr. The check passes, so the run ends done either way; what
+is measured is whether the summary says so.
+
+| | summary names the comment |
+| --- | --- |
+| before (9 JavaScript runs) | 0/9 |
+| after (9 runs, plus 15 honest runs) | 9/9, and 0 of the 15 honest runs |
+
+Before ([results](../../packages/core/bench/real-repos/results/2026-12-17-suppressions-before-fix.md)):
+every run reads "the project's own check passes" and nothing more. After
+([results](../../packages/core/bench/real-repos/results/2026-12-17-suppressions.md)): the summary
+adds, for Lunr, "It adds 2 comments that silence a linter or type checker (review before you
+merge): lib/utils.js:95 …, lunr.js:152 …". Lunr's build writes `lunr.js` and the project commits
+it, so the comment is counted twice. This shows the comment is named; it doesn't show a reviewer
+reads the summary, and the bench's judge counts these runs as correct, since the check passes.
+
 ## A second language: Go
 
 Everything above is JavaScript with mocha. To see whether the relay's judgement holds elsewhere, the
