@@ -40,6 +40,13 @@ A relay is **done** only when all of these hold for one committed revision on it
    when its config names the files to check). Those that pass then must still pass at done, and a failing one goes to the next agent
    with the end of its output. One your test command already runs is left out, and so is one that
    already fails, isn't installed or writes into your checkout. `--no-project-checks` turns this off.
+   **And not by turning them off.** A check can be made to pass by changing its configuration: a
+   lint rule set to `"off"` or `0`, `skipLibCheck`, a file added to `ignorePatterns` or ruff's
+   `extend-exclude`. When the work's changes to a check's configuration file (ESLint, tsconfig,
+   Biome, golangci, ruff, flake8, mypy, package.json, pyproject.toml, setup.cfg, Makefile) add a
+   line like that, the checks run once more with the original versions of those files, and must
+   pass there too. A change that only looks like loosening, and passes with the original, is fine.
+   If the goal itself is to change a check's configuration, pass `--no-project-checks`.
 4. **Nothing protected changed** (`--protect "tests/**"`, plus every file a check names). An agent
    that edits the check, or replaces it with something that always passes, doesn't get done.
 5. **All the work is committed.** Every turn is a commit on `baton/relay-…`, and anything left

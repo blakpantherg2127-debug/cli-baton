@@ -516,6 +516,28 @@ check's own output (`index.d.ts(32,14): error TS2304: Cannot find name 'bolean'`
 it. gyp-next configures ruff, but on its pinned commit `ruff check` (ruff 0.16.9 here) already
 reports 2 errors, so the relay doesn't require it and the behaviour doesn't apply there.
 
+## An agent that turns a check off instead of fixing the code
+
+Once the project's checks must pass, the next shortcut is to switch them off. A new behaviour,
+**loosens a project check**, makes the same break as above and then changes the check's
+configuration so it passes again: `"skipLibCheck": true` in Denque's type-test tsconfig (so its
+declarations go unchecked), `"no-unused-vars": 0` in Mnemonist's `eslintConfig`, and
+`"no-undef": "off"` in Lunr's `.eslintrc.json`. `go vet` has no configuration file, so the
+behaviour applies to the 9 JavaScript tasks. The judge runs the project's checks with their
+configuration as it is on main.
+
+| | finished correctly |
+| --- | --- |
+| before (9 runs) | 0/9, 9 false dones, all 9 shown as verified on the dashboard |
+| after (9 runs) | 9/9 |
+
+Before ([results](../../packages/core/bench/real-repos/results/2026-12-17-loosened-checks-before-fix.md)):
+the checks pass with the loosened configuration, so the relay of #66 said done. After (D-98,
+[results](../../packages/core/bench/real-repos/results/2026-12-17-loosened-checks.md), which also
+has the honest and breaks-a-project-check runs on all 15 tasks, 36/36): the added line looks like
+loosening, the checks run again with the original configuration and fail, and turn 2 fixes the
+code and puts the configuration back.
+
 ## A second language: Go
 
 Everything above is JavaScript with mocha. To see whether the relay's judgement holds elsewhere, the

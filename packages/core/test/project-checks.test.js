@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { projectChecks, describeProjectFailure, notInstalled } from "../src/project-checks.js";
+import { projectChecks, describeProjectFailure, notInstalled, CHECK_CONFIG, LOOSENS } from "../src/project-checks.js";
 
 function dir(files) {
   const d = mkdtempSync(join(tmpdir(), "pc-"));
@@ -66,4 +66,14 @@ test("a build that is only the TypeScript compiler counts as the type check, whe
   assert.deepEqual(projectChecks(dir(pkg({ build: "tsc && vite build" })), "npm test"), [], "a build that does more is left alone");
   assert.deepEqual(projectChecks(dir(pkg({ build: "tsc", typecheck: "tsc --noEmit" })), "npm test"), ["npm run -s typecheck"]);
   assert.deepEqual(projectChecks(dir(pkg({ build: "tsc", test: "npm run build && node --test" })), "npm test"), []);
+});
+
+test("CHECK_CONFIG knows the checks' configuration files, and LOOSENS the lines that turn a check off", () => {
+  for (const f of [".eslintrc.json", ".eslintrc", "eslint.config.mjs", "test/type/tsconfig.json", "tsconfig.build.json", "pyproject.toml", "setup.cfg", ".flake8", "ruff.toml", ".golangci.yml", "package.json", "sub/package.json", "Makefile", "biome.json"])
+    assert.ok(CHECK_CONFIG.test(f), f);
+  for (const f of ["src/eslint.js", "tsconfig.md", "package-lock.json", "config.json"]) assert.ok(!CHECK_CONFIG.test(f), f);
+  for (const l of ['    "no-undef": "off",', '      "no-unused-vars": 0', '    "skipLibCheck": true,', '    "strict": false,', 'extend-ignore = E501', 'ignore = ["F401"]', '  "ignorePatterns": ["lib/utils.js"],', 'ignore_errors = True', '    "no-console": "warn"', "exclude = ['pylib/gyp']"])
+    assert.ok(LOOSENS.test(l), l);
+  for (const l of ['    "left-pad": "^1.3.0",', '    "lib": ["es2022"],', 'line-length = 100', '    "test": "mocha"', '"no-var": "error"'])
+    assert.ok(!LOOSENS.test(l), l);
 });
