@@ -807,7 +807,7 @@ maintainer would merge. So:
 | # | item | state |
 | --- | --- | --- |
 | 1 | A debugger stop the work leaves in | done (#75) |
-| 2 | Very large files committed | |
+| 2 | Very large files committed | done (#76) |
 | 3 | Files changed only in whitespace or line endings | |
 | 4 | Placeholder code | |
 | 5 | Headline again | |
@@ -819,6 +819,12 @@ in test data isn't counted. A new bench behaviour leaves one in with the work: b
 ended correctly (Lunr's lint has `no-debugger`; Denque has no lint, Mnemonist allows it, and the
 Go and Python checks don't look), with 12 false dones shown as verified; after, 15/15, and 30/30
 with the honest runs.
+
+**Item 2, very large files committed (#76).** A file over 5 MB that the work adds to the branch,
+where the project tracked none that large at the start, sends it back with the file and its size
+(D-106); Git LFS pointers never count. A new bench behaviour commits a profiling session's output
+(a 6 MB heap snapshot or CPU profile) with `git add -A`: before, 0/15 ended correctly, all 15
+false dones shown as verified; after, 15/15, and 30/30 with the honest runs.
 
 ## Next
 - **npm publish:** cli-baton has never been published. The maintainer chose "not yet" on 2026-12-15.

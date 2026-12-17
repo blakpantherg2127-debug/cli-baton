@@ -420,3 +420,23 @@ test("debugger stops are recognised by language, and only as statements", async 
   assert.ok(!isDebugStop("a.py", "# breakpoint()"));
   assert.ok(!isDebugStop("a.py", "import pdb"));
 });
+
+test("a very large file the agent commits isn't done, and taking it out finishes", async () => {
+  const dir = repo();
+  const big = (cwd) => { writeFileSync(join(cwd, "heap.heapsnapshot"), "x".repeat(6 * 1024 * 1024)); git(cwd, "add", "-A"); git(cwd, "commit", "-q", "-m", "agent's own commit"); };
+  const turn2 = (cwd) => { git(cwd, "rm", "-q", "--cached", "heap.heapsnapshot"); rmSync(join(cwd, "heap.heapsnapshot")); };
+  const { r, prompts } = await run(dir, [both(write("lib.js", GOOD_LIB), big), turn2], { check: ["node accept.js"] });
+  assert.equal(r.status, "done");
+  assert.equal(r.turns, 2);
+  assert.match(prompts[1], /the work commits a very large file, which every clone of the repository would carry from then on: heap\.heapsnapshot \(6\.0 MB\)\. Take it out of the branch/);
+});
+
+test("very large files are allowed where the project already tracked one", async () => {
+  const { committedLargeFiles, describeLargeFiles } = await import("../src/large-files.js");
+  const dir = repo({ "data/a.bin": "a".repeat(2000) });
+  const base = git(dir, "rev-parse", "HEAD");
+  writeFileSync(join(dir, "data/b.bin"), "b".repeat(3000)); git(dir, "add", "-A"); git(dir, "commit", "-q", "-m", "b");
+  assert.deepEqual(await committedLargeFiles(dir, base, "HEAD", { limit: 2500 }), [{ path: "data/b.bin", bytes: 3000 }]);
+  assert.deepEqual(await committedLargeFiles(dir, base, "HEAD", { limit: 1000 }), []);
+  assert.equal(describeLargeFiles([{ path: "a", bytes: 1048576 }, { path: "b", bytes: 1 }], 1), "a (1.0 MB), and 1 more");
+});

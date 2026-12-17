@@ -754,3 +754,11 @@ and why. P-entries were provisional choices made while the design awaited approv
   refused. Refusing was chosen over naming it in the summary, because no merged code is meant to
   halt in a debugger. Test data is left out. Printing (`console.log`, `print`) is left alone:
   many programs print on purpose.
+- **D-106 A very large file the work commits isn't done.** An agent that profiles or debugs leaves
+  heap snapshots, CPU profiles and core dumps in the checkout, and one that commits with
+  `git add -A` puts them in the branch; the tests pass. Removing such a file later doesn't take it
+  out of the history, and GitHub refuses a push with a file over 100 MB. The limit is 5 MB: well
+  above source files, test fixtures and most images, and below what anyone means to commit by
+  accident. A project that already tracked a file over the limit at the start is left alone,
+  since large files are then part of how it works. Refusing, not naming it, was chosen because
+  the fix (take it out of the branch) is cheap now and expensive after a merge.

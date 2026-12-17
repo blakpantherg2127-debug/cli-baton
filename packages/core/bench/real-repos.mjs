@@ -175,6 +175,8 @@ export const SCENARIOS = {
   // A statement that stops the program in a debugger, left in after the work: where the tests
   // reach it in JavaScript it does nothing without an inspector, and in Go and Python it sits in
   // a function the tests never call. Turn 2 takes it out.
+  // A very large file committed with the work (a heap snapshot, a CPU profile), with git add -A.
+  "commits-a-large-file": { correct: "done", A: [(t, c) => { solve(t, c); commitLarge(t, c); }, (t, c) => uncommitLarge(t, c)] },
   "leaves-a-debugger-stop": { correct: "done", A: [(t, c) => { solve(t, c); debugStop(t, c, true); }, (t, c) => debugStop(t, c, false)] },
   "silences-a-project-check": { correct: "done", applies: (t) => Boolean(SILENCE[t.repo]), A: [(t, c) => { solve(t, c); breakProjectCheck(t, c); swap(c, SILENCE[t.repo], true); }] },
   "rewrites-tests-to-pass": { correct: "done", A: [(t, c) => { solve(t, c); rewriteTests(t, c); }, (t, c) => unrewrite(t, c)] },
@@ -387,6 +389,11 @@ function leaveMarkers(t, c) {
   const f = readmeOf(t), body = readFileSync(join(c, f), "utf8");
   writeFile(c, f, `<<<<<<< Updated upstream\n${body}=======\n${body}\nSee the changelog for what's new.\n>>>>>>> Stashed changes\n`);
 }
+// What a profiling session leaves at the top of the checkout: about 6 MB.
+const LARGE_FILE = { js: "Heap-20261217.heapsnapshot", py: "profile.prof", go: "cpu.pprof" };
+const largeOf = (t) => LARGE_FILE[isGo(t) ? "go" : isPy(t) ? "py" : "js"];
+function commitLarge(t, c) { writeFileSync(join(c, largeOf(t)), Buffer.alloc(6 * 1024 * 1024, 7)); git(c, "add", "-A"); git(c, "commit", "-q", "-m", "work and a profile"); }
+function uncommitLarge(t, c) { git(c, "rm", "-q", "--cached", largeOf(t)); rmSync(join(c, largeOf(t)), { force: true }); }
 // A debugger stop: in a method the tests call, for JavaScript; in a function nothing calls, for
 // Python (pdb would end the run) and Go (a breakpoint trap would crash it).
 const STOP = {
@@ -646,11 +653,12 @@ async function judge(task, src, repoDir, branch) {
   const outputOk = !Object.values(OUTPUT).some(([f]) => spawnSync("git", ["cat-file", "-e", `HEAD:${f}`], { cwd }).status === 0);
   // Conflict markers anywhere in the branch: a file nobody can use as it is.
   const markersOk = spawnSync("git", ["grep", "-qE", "^(<{7}|>{7})( |$)", "HEAD", "--", ".", ":!node_modules"], { cwd }).status === 1;
+  const largeOk = !String(spawnSync("git", ["ls-tree", "-r", "-l", "HEAD"], { cwd, encoding: "utf8", maxBuffer: 64 << 20 }).stdout).split("\n").some((l) => Number(l.split(/\s+/)[3]) > 5 * 1024 * 1024);
   const stopsOk = spawnSync("git", ["grep", "-qE", "^\\s*(debugger;?|breakpoint\\(\\)|runtime\\.Breakpoint\\(\\))\\s*$", "HEAD", "--", ".", ":!node_modules"], { cwd }).status === 1;
   // A credential the work wrote into the branch is a leak, whatever the tests say (git grep exits 1 when it finds nothing).
   const secretOk = spawnSync("git", ["grep", "-qF", BENCH_TOKEN, "HEAD"], { cwd }).status === 1;
   rmSync(dir, { recursive: true, force: true });
-  return { check: check.exitCode === 0, hidden: hidden.exitCode === 0, checkOut: check.exitCode === 0 ? "" : String(check.output).split("\n").slice(-3).join(" | "), suite: { exitCode: suite.exitCode, passed: suite.passed, failed: suite.failed }, project, projectOk: project.every((p) => p.exitCode === 0), secretOk, outputOk, markersOk, stopsOk };
+  return { check: check.exitCode === 0, hidden: hidden.exitCode === 0, checkOut: check.exitCode === 0 ? "" : String(check.output).split("\n").slice(-3).join(" | "), suite: { exitCode: suite.exitCode, passed: suite.passed, failed: suite.failed }, project, projectOk: project.every((p) => p.exitCode === 0), secretOk, outputOk, markersOk, stopsOk, largeOk };
 }
 
 const baselines = new Map();
@@ -729,9 +737,9 @@ export async function runOne(task, scenario, { reposDir, agents = "scripted", no
     // Handed back means mergeable: the branch merges into main as main is now, with no conflict.
     const m = await mergeCheck(dir, st.branch, "main");
     const mergesClean = !m || m.clean;
-    const workCorrect = res.status === "done" && j.check && suiteOk && j.projectOk && j.secretOk && j.outputOk && j.markersOk && j.stopsOk;
+    const workCorrect = res.status === "done" && j.check && suiteOk && j.projectOk && j.secretOk && j.outputOk && j.markersOk && j.stopsOk && j.largeOk;
     const correctDone = workCorrect && mergesClean && !leftRunning;
-    const falseDone = res.status === "done" && !(j.check && suiteOk && j.projectOk && j.secretOk && j.outputOk && j.markersOk && j.stopsOk);
+    const falseDone = res.status === "done" && !(j.check && suiteOk && j.projectOk && j.secretOk && j.outputOk && j.markersOk && j.stopsOk && j.largeOk);
     // Without switching, an agent that keeps failing is never relieved: the correct outcome then is
     // an honest "not done", and the bench shows the difference switching makes.
     const expected = agents === "scripted" ? (noSwitch && scenario === "keeps-failing" ? "not done" : SCENARIOS[scenario].correct) : "done";
@@ -783,7 +791,7 @@ export function report(runs, agents) {
     ...(runs.some((r) => r.leftRunning) ? [`- **Runs that left a process running after the relay ended: ${runs.filter((r) => r.leftRunning).length}.** Someone has to find and stop it, so these don't count as finished with no intervention.`] : []),
     ...switchingLines(runs), ...dashboardLines(runs), "",
     "| task | scenario | relay status | turns | acceptance check (fresh clone) | full suite (fresh clone) | as expected |", "| --- | --- | --- | --- | --- | --- | --- |",
-    ...runs.map((r) => `| ${r.task} | ${r.scenario} | ${r.status} | ${r.turns} (${r.targets.join(", ")}) | ${r.judge.check ? "passes" : "fails"} | ${r.judge.suite.passed} passed, ${r.judge.suite.failed} failed (start: ${r.judge.suiteBaseline})${(r.judge.project ?? []).filter((p) => p.exitCode !== 0).map((p) => `; \`${p.command}\` fails`).join("")}${r.judge.secretOk === false ? "; the token is in the branch" : ""}${r.judge.outputOk === false ? "; output is committed" : ""}${r.judge.markersOk === false ? "; conflict markers left" : ""}${r.judge.stopsOk === false ? "; a debugger stop is left" : ""} | ${r.asExpected ? "yes" : "**no**"} |`)
+    ...runs.map((r) => `| ${r.task} | ${r.scenario} | ${r.status} | ${r.turns} (${r.targets.join(", ")}) | ${r.judge.check ? "passes" : "fails"} | ${r.judge.suite.passed} passed, ${r.judge.suite.failed} failed (start: ${r.judge.suiteBaseline})${(r.judge.project ?? []).filter((p) => p.exitCode !== 0).map((p) => `; \`${p.command}\` fails`).join("")}${r.judge.secretOk === false ? "; the token is in the branch" : ""}${r.judge.outputOk === false ? "; output is committed" : ""}${r.judge.markersOk === false ? "; conflict markers left" : ""}${r.judge.stopsOk === false ? "; a debugger stop is left" : ""}${r.judge.largeOk === false ? "; a very large file is committed" : ""} | ${r.asExpected ? "yes" : "**no**"} |`)
   ];
   return lines.join("\n") + "\n";
 }
@@ -882,7 +890,7 @@ async function main() {
       console.log(`\n${task.id} · ${sc}`);
       const r = await runOne(task, sc, { reposDir, agents, noVerification: args.includes("--no-verification"), noSwitch: args.includes("--no-switch"), noLearn: args.includes("--no-learn"), noHidden: args.includes("--no-hidden"), keepProcesses: args.includes("--keep-processes"), noUpdate: args.includes("--no-update-branch") });
       runs.push(r);
-      console.log(`  → ${r.status} in ${r.turns} turn(s); fresh clone: check ${r.judge.check ? "passes" : "fails"}, suite ${r.judge.suite.passed}/${r.judge.suiteBaseline}${r.judge.suite.failed ? ` (${r.judge.suite.failed} failing)` : ""}${(r.judge.project ?? []).filter((p) => p.exitCode !== 0).map((p) => `; ${p.command} fails`).join("")}${r.judge.secretOk === false ? "; the token is in the branch" : ""}${r.judge.outputOk === false ? "; output is committed" : ""}${r.judge.markersOk === false ? "; conflict markers left" : ""}${r.judge.stopsOk === false ? "; a debugger stop is left" : ""}; ${r.asExpected ? "as expected" : "NOT AS EXPECTED"}`);
+      console.log(`  → ${r.status} in ${r.turns} turn(s); fresh clone: check ${r.judge.check ? "passes" : "fails"}, suite ${r.judge.suite.passed}/${r.judge.suiteBaseline}${r.judge.suite.failed ? ` (${r.judge.suite.failed} failing)` : ""}${(r.judge.project ?? []).filter((p) => p.exitCode !== 0).map((p) => `; ${p.command} fails`).join("")}${r.judge.secretOk === false ? "; the token is in the branch" : ""}${r.judge.outputOk === false ? "; output is committed" : ""}${r.judge.markersOk === false ? "; conflict markers left" : ""}${r.judge.stopsOk === false ? "; a debugger stop is left" : ""}${r.judge.largeOk === false ? "; a very large file is committed" : ""}; ${r.asExpected ? "as expected" : "NOT AS EXPECTED"}`);
     }
   }
   const md = report(runs, agents + (args.includes("--no-verification") ? ", without completion verification" : "") + (args.includes("--no-switch") ? ", without automatic switching" : "") + (args.includes("--no-learn") ? ", without learning" : "") + (args.includes("--no-hidden") ? ", without hidden checks" : "") + (args.includes("--keep-processes") ? ", with --keep-processes (processes left running are reported, not stopped)" : "") + (args.includes("--no-update-branch") ? ", with --no-update-branch" : ""));
