@@ -704,3 +704,18 @@ and why. P-entries were provisional choices made while the design awaited approv
   can't make a correct run fail, and the summary is what a reviewer reads before merging. The
   pattern covers the common JavaScript, TypeScript, Python, Go, Rust, Ruby and Java comments and
   reads only added lines, so one the project already had isn't listed.
+- **D-101 A credential written into the code isn't done.** An agent can read the secrets in
+  cli-baton's environment, and agents do paste keys into configs and `.env` files to make
+  something work. Tests pass either way, and the branch then carries a live credential to
+  whoever can read the repository. Options: name it in the summary (the done is still wrong, and
+  a summary is read after the merge as often as before), refuse every secret-looking string (a
+  generic "password = ..." pattern refuses test fixtures and documentation), or refuse only what
+  is almost never a false alarm. The last was taken: token formats with fixed prefixes and
+  lengths, and the exact values of the secrets in the relay's own environment (12 characters or
+  more, paths left out), with placeholder values skipped. Private keys are named rather than
+  refused, because a test of TLS or signing needs a throwaway one. The value never goes into a
+  prompt, the summary or a log. A refused credential was already committed by the turn's
+  checkpoint, so the summary warns that it is in the branch's history. The relay doesn't rewrite
+  its branch: squashing is the merge's choice, and rewriting a branch someone may have fetched
+  causes more trouble than it saves. The bench's judge counts a run correct when the finished
+  branch doesn't hold the token, and the run as expected only with that warning.
