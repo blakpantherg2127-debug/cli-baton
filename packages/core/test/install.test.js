@@ -2,7 +2,9 @@
 // what uninstall removes. The end-to-end run of the install scripts is scripts/install-check.mjs.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, mkdirSync, writeFileSync, existsSync, readFileSync } from "node:fs";
+import { mkdtempSync as mkdtempRaw, mkdirSync, writeFileSync, existsSync, readFileSync, realpathSync } from "node:fs";
+// The install code resolves symlinks (macOS keeps temporary folders under /var -> /private/var).
+const mkdtempSync = (p) => realpathSync(mkdtempRaw(p));
 import { tmpdir, homedir } from "node:os";
 import { join, resolve } from "node:path";
 import { installInfo, upgradePlan, uninstallPlan, runStep, setupReport, writeMarker, MARKER, defaultAppDir, markSetupDone, setupDone } from "../src/install.js";
