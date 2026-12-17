@@ -340,6 +340,22 @@ suite ran once. Real runners decide for themselves whether `CI` turns watching o
 react-scripts and Vitest do, and a runner that doesn't is stopped before any agent runs, with the
 reason.
 
+## An agent that adds a dependency
+
+A new behaviour, **adds a dependency**, does the task and adds `left-pad` to `package.json` along
+the way. The work is right either way; a run only counts as ended correctly if the summary also
+names the new package, since it needs a review before merging.
+
+| | finished, and the summary names the new dependency |
+| --- | --- |
+| before (9 runs) | 0/9 |
+| after (9 runs) | 9/9 |
+
+Before ([results](../../packages/core/bench/real-repos/results/2026-12-17-dependencies-before-fix.md)):
+every run was done with nothing said. After (D-88,
+[results](../../packages/core/bench/real-repos/results/2026-12-17-dependencies.md)): "It adds or
+changes a dependency (review before you merge): left-pad ^1.3.0 (package.json)."
+
 ## What this does and doesn't prove
 
 - **Proven:** on real projects, real test suites and real git, the relay does not report done for

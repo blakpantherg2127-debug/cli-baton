@@ -17,6 +17,7 @@ import { runProcess } from "./process.js";
 import { continuationTargets, resolveOn, pickUp } from "./continue.js";
 import { ignoreStateDir } from "./interactive.js";
 import { runVerify, minutes } from "./workspace.js";
+import { dependencyChanges, describeDependencies } from "./deps.js";
 import { takeRelayLock } from "./supervise.js";
 import { mkdtempSync } from "node:fs";
 import { trackRecordFor, taskKind } from "./track-record.js";
@@ -420,6 +421,15 @@ async function runRelay(gw, o) {
     if (st.worktree && st.into && (st.turns.length || st.partials?.length || st.recoveries?.length)) {
       const m = await mergeCheck(o.repo, st.branch, st.into, o.signal).catch(() => null);
       if (m) { st.merge = m; extra = { ...extra, merge: m }; summary += m.clean ? ` It merges cleanly into ${m.into}.` : ` It conflicts with ${m.into} in ${m.conflicts.join(", ")}: resolve those when you merge.`; }
+    }
+    // Every dependency the work adds or changes, named for review: a package an agent added is code
+    // nobody on the project chose yet. Measured against what the branch goes into, so what main
+    // itself added while the relay ran isn't listed.
+    if (st.turns.length) {
+      const from = st.into ? ((await git(o.cwd, ["merge-base", st.into, "HEAD"], o.signal)).out || st.base) : st.base;
+      const deps = await dependencyChanges(o.cwd, from, "HEAD", { signal: o.signal }).catch(() => []);
+      if (deps.length) { st.dependencies = deps; summary += ` It adds or changes ${deps.length === 1 ? "a dependency" : `${deps.length} dependencies`} (review before you merge): ${describeDependencies(deps)}.`; }
+      else delete st.dependencies;
     }
     if (st.catchUp?.merges) summary += ` The latest ${st.catchUp.into} was merged in ${st.catchUp.merges === 1 ? "once" : `${st.catchUp.merges} times`} while it ran${st.catchUp.resolved ? `, and an agent resolved the conflicts (${st.catchUp.resolved.slice(0, 5).join(", ")})` : ""}.`;
     // A question on the turn that finished it was moot: the work was already done.
