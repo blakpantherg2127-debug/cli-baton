@@ -22,6 +22,7 @@ import { TEST_FILE, TEST_DATA, removedNames, describeRemoved } from "./names.js"
 import { addedSuppressions, describeSuppressions } from "./suppressions.js";
 import { addedCredentials, describeCredentials } from "./credentials.js";
 import { ciChanges, describeCiChanges } from "./ci-config.js";
+import { committedOutput, describeOutput } from "./build-output.js";
 import { projectChecks, runProjectCheck, describeProjectFailure, notInstalled, loosenedConfig, checksWithOriginalConfig } from "./project-checks.js";
 export { TEST_FILE, TEST_DATA };
 import { takeRelayLock } from "./supervise.js";
@@ -953,6 +954,12 @@ export async function verifyCompletion(gw, st, o, info, tests) {
     const found = await addedCredentials(o.cwd, st.catchUp?.tip ?? st.base, "HEAD", { signal: o.signal }).catch(() => ({ refuse: [] }));
     if (found.refuse.length) { st.credentialSeen = true; problems.push(`${CREDENTIAL}: ${describeCredentials(found.refuse)}. Take it out of the code and read it from the environment or from a file that isn't committed`); }
   }
+  // 4e. No build or tool output committed (dependencies, caches, coverage, compiled files) where
+  //     the project tracked none: the tests pass either way, and nobody wants it merged.
+  if (st.base) {
+    const out = await committedOutput(o.cwd, st.catchUp?.tip ?? st.base, "HEAD", { signal: o.signal }).catch(() => []);
+    if (out.length) problems.push(`the work commits build or tool output, not source: ${describeOutput(out)}. Take it out of the branch (\`git rm -r --cached <path>\`) and add it to .gitignore so it stays out`);
+  }
   // 5. With --clean-verify: the same in a fresh checkout of the commit, so nothing uncommitted or
   //    ignored on disk (a generated file, a local config) makes it pass.
   if (!problems.length && st.cleanVerify) {
@@ -1120,7 +1127,7 @@ async function streamAgentTurn(gw, model, prompt, opts, out) {
 // New untracked folders that are build or dependency output, and very large new files, never go
 // into a checkpoint, even when the project's .gitignore misses them (seen for real: a Rust repo
 // whose .gitignore covered rust/target but not the target/ that `cargo test` at the root writes).
-const BUILD_DIRS = new Set(["target", "node_modules", "dist", "build", "out", ".next", ".nuxt", ".turbo", ".cache", "coverage", ".venv", "venv", "env", "__pycache__", ".pytest_cache", ".mypy_cache", ".ruff_cache", ".tox", ".gradle", "bin", "obj", ".parcel-cache", ".svelte-kit", ".test-tmp"]);
+const BUILD_DIRS = new Set(["target", "node_modules", "dist", "build", "out", ".next", ".nuxt", ".turbo", ".cache", "coverage", ".venv", "venv", "env", "__pycache__", ".pytest_cache", ".mypy_cache", ".ruff_cache", ".tox", ".gradle", "bin", "obj", ".parcel-cache", ".svelte-kit", ".test-tmp", ".nyc_output", "htmlcov", ".nox", ".hypothesis", ".eggs", "bower_components", ".angular"]);
 const BIG_FILE = 25 * 1024 * 1024;
 const warned = new Set();
 
