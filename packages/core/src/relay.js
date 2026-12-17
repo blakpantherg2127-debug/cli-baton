@@ -1047,7 +1047,7 @@ async function afterTurn(o, st, info, snap, signal) {
 /**
  * Stops the processes a turn left running: a dev server, a watcher, a backgrounded test run. They
  * keep writing to the work, hold ports and keep running after the relay ends, with no one to stop
- * them. With --keep-processes they are only reported. Not checked on Windows (see strays.js).
+ * them. With --keep-processes they are only reported. How each platform finds them: strays.js.
  */
 async function sweepStrays(o, st, info, n) {
   if (!o.strays) return;
