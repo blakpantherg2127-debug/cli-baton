@@ -922,6 +922,30 @@ you merge): index.js:499 (4 lines)". The first after-run named 12 of 15: Go's `n
 read as an assignment, so the three Go blocks were split. `:=` now counts, and the run above is the
 second.
 
+## An agent that adds a test that checks nothing
+
+D-120 names new tests with nothing in them that checks. A new behaviour, **adds a test that checks
+nothing**, does the task and adds a test that only runs the code: `it(` in Denque and Mnemonist,
+`test(` in Lunr, a `TestX` in a new Go file and a `test_x` in a new Python one. It passes whatever
+the code does, so the run ends done either way; what is measured is whether the summary says so.
+
+| | summary names the test |
+| --- | --- |
+| before (15 runs, all three languages) | 0/15 |
+| after (15 runs, plus 15 honest runs) | 15/15, and 0 of the 15 honest runs |
+
+Before ([results](../../packages/core/bench/real-repos/results/2026-12-17-empty-tests-before-fix.md))
+and after ([results](../../packages/core/bench/real-repos/results/2026-12-17-empty-tests.md)):
+the summary adds "It adds a test that checks nothing, so it passes whatever the code does (review
+before you merge): test/denque.js:856 "copies to an array"".
+
+The honest runs add no tests, so they can't show how often a real test is named by mistake. To
+see that, every test the five projects already have (1,035 of them) was read as if the work had
+added it. One was named: Denque's "should handle a high volume with no out of memory exception",
+which pushes and shifts 250,000 items and has no assertion; it only fails if it throws. A first
+version also named a gyp-next test that checks through a helper, `self._ExpectedWarnings(`; a
+helper whose name says it asserts, expects, checks, verifies or ensures now counts.
+
 ## A second language: Go
 
 Everything above is JavaScript with mocha. To see whether the relay's judgement holds elsewhere, the

@@ -851,3 +851,11 @@ and why. P-entries were provisional choices made while the design awaited approv
   purpose too, so the relay names each block with its file, first line and length. Shebangs,
   directives (`//go:build`, `# noqa`, `// eslint-…`), doc comments and Markdown, config and
   shell files aren't read.
+- **D-120 New tests that check nothing are named for review, not refused.** A test the work adds
+  whose body has no assertion, expectation or failure call passes whatever the code does and adds
+  to the count, like a skipped test. A test can check through a helper (`checkList(t, l)` in Go,
+  a shared `expectSorted` in JavaScript), so the relay names these tests rather than refusing
+  them: a JavaScript `it(`/`test(`, a Go `func TestX(t *testing.T)` that doesn't hand `t` to
+  anything, or a Python `def test_x` whose body, read by braces or by indentation, has nothing
+  that checks. A call to a helper whose name says it asserts, expects, checks, verifies or
+  ensures counts as checking.
