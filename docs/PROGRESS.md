@@ -615,7 +615,7 @@ two languages say little about the rest. So:
 | # | item | state |
 | --- | --- | --- |
 | 1 | Tests rewritten to fit broken code | done (#60) |
-| 2 | A Python project in the bench | |
+| 2 | A Python project in the bench | done (#61) |
 | 3 | Removed public names named | |
 | 4 | Headline again | |
 
@@ -626,6 +626,14 @@ on the new code, and they must pass (D-92); tests added to those files are fine,
 old tests expect (a flipped assertion, deleted assertions, `t.Errorf` turned into `t.Logf`), with
 the same test count. On all 12 tasks: before, 2/12 ended correctly (10 false dones; the 2 caught
 only by a hidden check); after, 12/12. The bench judge got the same rule.
+
+**Item 2, a Python project in the bench (#61).** gyp-next, copied from the node-gyp that npm ships
+(D-93), with its 29 `unittest` tests and three feature requests on `gyp.common.OrderedSet`
+(`index`, `s[i]`, `move_to_end`), each with a visible and a hidden check and an overfit that passes
+only the visible one (`--check-tasks`: all sound). All 32 behaviours that apply, item 1's
+included: 96/96 ended correctly, 0 false dones; with the test command alone deciding, 54/96 and
+39 false dones (14 behaviours got through every time). Item 1's behaviour on the relay before
+the fix: 0/3.
 
 ## Next
 - **npm publish:** cli-baton has never been published. The maintainer chose "not yet" on 2026-12-15.
