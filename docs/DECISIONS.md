@@ -375,5 +375,8 @@ and why. P-entries were provisional choices made while the design awaited approv
   in the code, not the test: every 2 s a sweep stats the files already being tailed and re-lists
   only folders whose own mtime moved (new logs appear there; appends don't move it). The cost is a
   few stat calls per sweep, and a missed event now delays a wall by one sweep instead of losing it.
-  A tree of more than 5,000 folders isn't re-listed (tailed files are still statted). A new test
-  turns native events off entirely and requires every wall to arrive through the sweep alone.
+  Windows CI then showed a folder whose mtime did not move when a log appeared in it, so every
+  15th sweep (about 30 s) lists every known folder anyway; a few hundred `readdir` calls per half
+  minute is still cheap. A tree of more than 5,000 folders isn't re-listed (tailed files are still
+  statted). A new test turns native events off entirely, pins a folder's mtime, and requires every
+  wall to arrive through the sweep alone.

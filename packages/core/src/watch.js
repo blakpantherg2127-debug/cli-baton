@@ -28,6 +28,7 @@ const IDLE_MS = 30 * 60000;          // forget files idle this long
 const SKEW_MS = 5000;
 const POLL_MS = 2000;                // the sweep that backs up native file events
 const MAX_DIRS = 5000;               // a folder tree larger than this is not swept (events only)
+const FULL_EVERY = 15;               // every 15th sweep lists every folder, whatever its mtime says
 
 /** A Claude Code log line → { tool, until, cwd, sessionId, reason } when it records a usage wall. */
 export function claudeWall(line) {
@@ -140,6 +141,8 @@ export function watchWalls(o) {
 
   // The sweep. Folder mtimes change when an entry is added or removed, never when a file inside
   // is appended to, so: list a folder again only when its mtime moved; stat only tailed files.
+  // Not every file system moves a folder's mtime on time (Windows CI showed one that didn't), so
+  // every FULL_EVERY-th sweep lists every known folder anyway: a new log is found within ~30 s.
   const dirs = new Map();     // folder → { mtime, tool }
   let tooBig = false;
   function listDir(dir, tool, baseline) {
@@ -157,7 +160,9 @@ export function watchWalls(o) {
       }
     }
   }
+  let ticks = 0;
   function sweep() {
+    const full = ++ticks % FULL_EVERY === 0;
     for (const [f, st] of files) {
       let size;
       try { size = statSync(f).size; } catch { files.delete(f); continue; }
@@ -167,7 +172,7 @@ export function watchWalls(o) {
     for (const [dir, d] of dirs) {
       const m = mtimeOf(dir);
       if (m === null) { dirs.delete(dir); continue; }
-      if (m !== d.mtime) { d.mtime = m; listDir(dir, d.tool, false); }
+      if (full || m !== d.mtime) { d.mtime = m; listDir(dir, d.tool, false); }
     }
   }
   const pollMs = o.pollMs ?? POLL_MS;

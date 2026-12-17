@@ -2,7 +2,7 @@
 // values changed), the live tailer on temp folders, and what a wall triggers.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, mkdirSync, writeFileSync, appendFileSync } from "node:fs";
+import { mkdtempSync, mkdirSync, writeFileSync, appendFileSync, utimesSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { claudeWall, codexLine, watchWalls, actOnWall } from "../src/watch.js";
@@ -83,12 +83,17 @@ test("watchWalls: walls still arrive when native file events are missed (the swe
   mkdirSync(join(codex, "2026", "12"), { recursive: true });
   const old = join(claude, "proj", "old.jsonl");
   writeFileSync(old, claudeRec({ timestamp: new Date(NOW - 86400000).toISOString() }) + "\n");
+  const pinned = Math.floor(Date.now() / 1000) - 60; // whole seconds, so the pin is exact everywhere
+  utimesSync(join(claude, "proj"), pinned, pinned);
   const walls = [];
   const w = watchWalls({ dirs: { claude, codex }, onWall: (x) => walls.push(x), now: () => NOW, events: false, pollMs: 100 });
   try {
     assert.equal(w.watching, 2);
     const live = join(claude, "proj", "live.jsonl");
     writeFileSync(live, '{"type":"user"}\n' + claudeRec() + "\n");
+    // Windows CI showed a folder whose mtime didn't move when a log appeared in it. Pin the old
+    // mtime so every platform takes that path: the periodic full listing must still find the log.
+    utimesSync(join(claude, "proj"), pinned, pinned);
     assert.ok(await waitFor(() => walls.length >= 1, 5000), "a new Claude log is found by the sweep");
     // A new day's folder appears with a rollout in it: found through the parent folder's mtime.
     mkdirSync(join(codex, "2026", "12", "17"));
