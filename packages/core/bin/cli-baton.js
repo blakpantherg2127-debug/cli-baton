@@ -40,7 +40,8 @@ const HELP = `cli-baton <command>
            Automatic switching: an agent at its limit, or with no progress in 2 turns in a row
                          (--switch-after <n>; --no-switch keeps the same agent), hands the work to the
                          next agent. The first agent is the one with the best track record on this
-                         kind of task (fix, feature, refactor … per language); --no-learn ignores it.
+                         kind of task (fix, feature, refactor … per language). What the project taught
+                         earlier agents (cli-baton lessons) goes to every agent. --no-learn: neither.
            --clean-verify        before done, run setup, verify and checks again in a fresh checkout
            Done means: verify and every check pass on a committed revision, no protected file changed,
                          and at least as many tests pass as before any change (--no-baseline to skip).
