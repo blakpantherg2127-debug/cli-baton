@@ -35,6 +35,12 @@ Agents working unattended leave things behind. After every turn, before it commi
   has ended, and the lock would make every later commit fail.
 - **puts git's hooks path back** if the agent changed it (`git config core.hooksPath …`). Your
   project's own hooks still run.
+- **runs the tests again when a failure looks like a flake.** If tests fail that weren't failing
+  when the task started, the relay runs the test command once more on the same code (twice in
+  the fresh checkout, since that code has just passed). A test that fails and then passes is
+  flaky: it doesn't count against the turn, the next agent is told to leave it alone, and the
+  summary names it. A failure that repeats is real. The tests the task starts with failing are
+  never re-run, so this costs no time while an agent is still working.
 - **moves on from an agent that hangs, crashes or hits a limit.** A turn has a time limit (30
   minutes by default). A crash or a timeout moves the work to the next agent. A usage limit waits
   for the reset or moves to another agent.
@@ -43,6 +49,9 @@ Each of these prints a `note:` line, so you can see it happened.
 
 ## What it reports but doesn't touch
 
+- **Flaky tests**, by name, in the summary: "a test failed and then passed when run again on the
+  same code (flaky)". The relay doesn't fix them, and can't tell a test that was always flaky from
+  one an agent's change made flaky, so check them.
 - **Files that changed in your own checkout** while a worktree relay ran. The relay can't tell an
   agent that wrote outside its worktree from you working in your checkout, so it lists them after
   the turn and in its summary. It never reverts them.

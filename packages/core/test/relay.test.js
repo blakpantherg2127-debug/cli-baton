@@ -467,3 +467,92 @@ test("relay --clean-verify: a test file the agent stopped tracking is caught by 
     assert.ok(lines.some((l) => /only 2 tests pass, but 3 passed before any change: a test file isn't committed/.test(l)), lines.join("\n"));
   } finally { await gw.close(); }
 });
+
+/** A suite of two tests: the task's own ("needs 3 steps") and one that fails on the runs listed in `failOn`, counted in a file outside the repo. */
+function flakySuite(dir, failOn) {
+  const counter = join(mkdtempSync(join(tmpdir(), "flaky-")), "runs");
+  writeFileSync(counter, "0");
+  writeFileSync(join(dir, "tests.js"), `const fs = require('fs');
+const run = Number(fs.readFileSync(${JSON.stringify(counter)}, 'utf8')); fs.writeFileSync(${JSON.stringify(counter)}, String(run + 1));
+const n = fs.readFileSync('steps.txt','utf8').split('\\n').filter(Boolean).length;
+const fail = []; if (n < 3) fail.push('needs 3 steps'); if (${JSON.stringify(failOn)}.includes(run) || ${JSON.stringify(failOn)}.includes('all')) fail.push('the cache answers in time');
+for (const f of fail) console.log('not ok - ' + f);
+console.log('# pass ' + (2 - fail.length) + '\\n# fail ' + fail.length); process.exit(fail.length ? 1 : 0);
+`.replace("not ok - ' + f", "not ok 1 - ' + f"));
+  git(dir, "add", "-A"); git(dir, "commit", "-qm", "suite");
+  return () => Number(readFileSync(counter, "utf8"));
+}
+
+test("relay: a test that fails and then passes on the same code is flaky: it doesn't hold up a finished task, and it's reported", async () => {
+  const clock = { t: Date.parse("2026-12-17T10:00:00Z") };
+  const log = [];
+  const { dir, gw } = await setup([oneShot(log)], clock);
+  // Runs: 0 baseline, 1 the turn's check (flakes), 2 its re-run, 3 the fresh checkout (flakes), 4 its re-run.
+  const runs = flakySuite(dir, [1, 3]);
+  const lines = [];
+  try {
+    const r = await relay(gw, { ...quiet, info: (s) => lines.push(s), cwd: dir, goal: "Add steps.", verify: "node tests.js", cleanVerify: true, setup: "none", now: () => clock.t, sleep: async () => assert.fail("no wait") });
+    assert.equal(r.status, "done", lines.join("\n"));
+    const st = readRelay(gw);
+    assert.equal(st.turns.length, 1, "one turn did the work; the flake didn't cost another");
+    assert.equal(runs(), 5);
+    assert.deepEqual(st.flaky, ["the cache answers in time"]);
+    assert.match(st.summary, /failed and then passed when run again on the same code \(flaky\): `the cache answers in time`/);
+    assert.ok(lines.some((l) => /↻ `the cache answers in time` failed, then passed when run again/.test(l)), lines.join("\n"));
+  } finally { await gw.close(); }
+});
+
+test("relay: a failure that repeats on a re-run is real, and the task's own failing tests are never re-run", async () => {
+  const clock = { t: Date.parse("2026-12-17T10:00:00Z") };
+  const { dir, gw } = await setup([agent("aa", { clock, log: [] })], clock); // one step a turn
+  const runs = flakySuite(dir, [1, 2, 3, 4, 5, 6, 7, 8]); // the second test breaks after the baseline and stays broken
+  const lines = [];
+  try {
+    const r = await relay(gw, { ...quiet, info: (s) => lines.push(s), cwd: dir, goal: "Add steps.", verify: "node tests.js", maxTurns: 3, setup: "none", now: () => clock.t, sleep: async () => assert.fail("no wait") });
+    assert.notEqual(r.status, "done");
+    const st = readRelay(gw);
+    assert.equal(st.turns.length, 3);
+    assert.equal(st.flaky, undefined);
+    assert.equal(st.turns[2].tests.failed, 1, "the re-run's failure stands");
+    // Baseline, then turns 1 and 2 once each (the task's own test still fails: no re-run), then turn 3 and its one re-run.
+    assert.equal(runs(), 5, lines.join("\n"));
+  } finally { await gw.close(); }
+});
+
+test("relay: a test that flakes before any change isn't taken for part of the task", async () => {
+  const clock = { t: Date.parse("2026-12-17T10:00:00Z") };
+  const { dir, gw } = await setup([oneShot([])], clock);
+  // Runs: 0 baseline (flakes), 1 its re-run, 2 the turn's check (flakes again), 3 its re-run.
+  const runs = flakySuite(dir, [0, 2]);
+  const lines = [];
+  try {
+    const r = await relay(gw, { ...quiet, info: (s) => lines.push(s), cwd: dir, goal: "Add steps.", verify: "node tests.js", setup: "none", now: () => clock.t, sleep: async () => assert.fail("no wait") });
+    assert.equal(r.status, "done", lines.join("\n"));
+    const st = readRelay(gw);
+    assert.equal(st.turns.length, 1);
+    assert.equal(runs(), 4);
+    assert.deepEqual(st.baseline.tests.failures.map((f) => f.name), ["needs 3 steps"], "only the task's own test fails at the start");
+  } finally { await gw.close(); }
+});
+
+test("relay: a turn that changes nothing is re-run before it counts as no progress, so a test that flaked at the start too can't stop a finished task", async () => {
+  const clock = { t: Date.parse("2026-12-17T10:00:00Z") };
+  let n = 0;
+  const once = { id: "aa", kind: "cli", capabilities: () => ({ agentMode: true }), invoke: async (req) => {
+    if (n++ === 0) writeFileSync(join(req.cwd, "steps.txt"), "a\nb\nc\n");
+    return { text: "ok", usage: { input: 1, output: 1 } };
+  } };
+  const { dir, gw } = await setup([once], clock);
+  // Runs 0 and 1: the baseline and its re-run both flake, so the flaky test looks like part of the
+  // task. Run 2: turn 1's check flakes (no re-run: it's "expected"). Run 3: turn 2 changed nothing,
+  // and its check flakes too. Run 4: the re-run of that unchanged code passes.
+  const runs = flakySuite(dir, [0, 1, 2, 3]);
+  const lines = [];
+  try {
+    const r = await relay(gw, { ...quiet, info: (s) => lines.push(s), cwd: dir, goal: "Add steps.", verify: "node tests.js", stallTurns: 2, setup: "none", now: () => clock.t, sleep: async () => assert.fail("no wait") });
+    assert.equal(r.status, "done", lines.join("\n"));
+    assert.equal(readRelay(gw).turns.length, 2);
+    assert.equal(runs(), 5);
+    assert.deepEqual(readRelay(gw).flaky, ["the cache answers in time"]);
+  } finally { await gw.close(); }
+});

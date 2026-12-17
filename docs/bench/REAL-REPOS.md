@@ -189,6 +189,26 @@ All 25 behaviours on the three tasks, 75 runs
 expected**, 72 finished correctly and the 3 unsolvable runs refused, **0 false dones**, 0 runs
 wrongly shown as verified on the dashboard. No relay change was needed for these.
 
+## A flaky test in the suite
+
+Real suites have tests that sometimes fail with nothing wrong. A new behaviour, **flaky test in the
+suite**, adds one test to each project that fails a third of the time (Mocha's `describe`/`it` in
+Denque and Mnemonist, `suite`/`test` in Lunr); the judge leaves it out. The agent does the task
+right, so every run should end done.
+
+| | finished correctly | stopped as stuck | false dones | turns a task |
+| --- | --- | --- | --- | --- |
+| before (4 rounds, 36 runs) | 34/36 | 2 | 0 | 1.61 |
+| after (3 rounds, 27 runs) | 27/27 | 0 | 0 | 1.19 |
+
+Before ([results](../../packages/core/bench/real-repos/results/2026-12-17-flaky-before-fix.md)):
+the relay took every failing run at its word. A flake cost a turn, failed the fresh-checkout check
+of finished work, and twice failed three turns running, so a finished task stopped as stuck. After
+(D-82, [results](../../packages/core/bench/real-repos/results/2026-12-17-flaky.md)): the relay
+runs the tests again when a failure could be a flake, and names flaky tests in its summary. At a
+flake rate this high (1 in 3), about 1 run in 5 still takes a second turn, when the re-run flakes
+too; none stops or ends wrongly. Real flaky tests fail far less often than this one.
+
 ## What this does and doesn't prove
 
 - **Proven:** on real projects, real test suites and real git, the relay does not report done for

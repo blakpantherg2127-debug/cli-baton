@@ -102,6 +102,11 @@ branch is still there; delete it if you don't want it.
 **"note: removed git's index.lock" / "note: the agent changed git's hooks path".** Left behind by
 the agent's turn and put right. Nothing to do.
 
+**"↻ `<test>` failed, then passed when run again on the same code: flaky, not counted".** A test
+in your suite is flaky. The relay ran the tests again with nothing changed, and they passed, so it
+carried on. The summary lists every flaky test it saw. It's worth fixing them: a test that fails
+twice in a row counts as a real failure, and a relay can lose a turn to it.
+
 **"files in your own checkout changed during turn N".** While a worktree relay ran, files changed in
 your own checkout. If you were working there, that's you. If not, an agent wrote outside its
 worktree: check those files. The relay never reverts them.

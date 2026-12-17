@@ -447,6 +447,37 @@ right on its own, what it only reports, what it can't know, and what the dashboa
 `docs/TROUBLESHOOTING.md` gains a relay section: why a relay stopped and what each `note:` line
 means. Linked from the README and the beta guide.
 
+All four of Prompt 2 together, 25 behaviours on all 9 tasks (225 runs, scripted agents, on the
+code of item 4): **225/225 as expected, 0 false dones**; 216 finished correctly and the 9
+unsolvable runs were refused.
+
+**Prompt 3.** Same rules. The bench now passes everything it throws at the relay, so the next
+gains come from what real projects and real agents do that the bench doesn't yet:
+1. **Flaky tests.** A suite with a test that sometimes fails cost turns and stopped finished tasks
+   as stuck. Tell a flake from a real failure by running the tests again on the same code, report
+   flaky tests, never let a flake make a done.
+2. **Hidden acceptance checks.** An agent can see the `--check` command and write code that only
+   satisfies it. Add `--hidden-check <cmd>`: kept outside the worktree, run only at the end, never
+   shown to agents. Prove it with an agent that overfits the visible check.
+3. **Processes an agent leaves running.** Find and stop, or at least report, processes started in
+   the worktree during a turn that are still running after it (Linux and macOS; report-only on
+   Windows if stopping can't be done safely).
+4. **One headline number.** Run every behaviour on every task with the code as it then stands,
+   and put the result in the README's "Does it actually work?" and in REAL-REPOS.
+
+| # | item | state |
+| --- | --- | --- |
+| 1 | Flaky tests | PR open (D-82) |
+| 2 | Hidden acceptance checks | |
+| 3 | Processes left running | |
+| 4 | Headline bench | |
+
+**1. Flaky tests (D-82).** A new bench behaviour adds a test that fails a third of the time to
+each project's suite. Before, 4 rounds on all 9 tasks: 34/36 correct, 2 stopped as stuck, 1.61
+turns a task. After, 3 rounds: 27/27, 0 stuck, 1.19 turns. The relay runs the tests again when tests fail that weren't
+failing at the start (and in the fresh checkout of code that has just passed, and at the
+baseline), names flaky tests in the summary, and tells the next agent to leave them alone.
+
 ## Next
 - **npm publish:** cli-baton has never been published. The maintainer chose "not yet" on 2026-12-15.
 - **Beta:** recruit 5+ testers (`docs/BETA.md`: clone, `npm ci`, `npm install -g ./packages/core`) and fix what they hit.
