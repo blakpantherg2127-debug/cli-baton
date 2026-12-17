@@ -615,3 +615,15 @@ and why. P-entries were provisional choices made while the design awaited approv
   changes. The cost: the code depends on the npm installed; the commit message records the
   node-gyp version (11.5.0 here, carrying gyp-next 0.20.5). A dependency and a watch-mode suite
   don't apply here, as in Go.
+- **D-94 Public names the work removes are named in the summary, not refused.** An agent that
+  renames a method and updates every caller inside the project keeps the suite passing, and the
+  summary said nothing (0 of 12 bench runs), though code outside the project that calls the old
+  name now breaks. Options were refusing done when a public name goes (many goals are a rename or
+  a cleanup, and that stops correct work), asking each language's own tools for the public API
+  (one tool per language, most not installed), or reading the definitions line by line from the
+  changed files at both ends and naming what went. Like dependencies (D-88), the choice belongs to
+  the person who merges, so the relay names and doesn't judge. Line-by-line reading misses unusual
+  definitions, which DONE.md says; it never lists a name that is still defined in a changed file,
+  so a name moved between files isn't reported. Test files are left out, by the same pattern D-92
+  uses. Go isn't in the bench scenario because no exported name in the `container` packages was
+  found that could go without a test noticing.
