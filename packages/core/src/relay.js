@@ -34,6 +34,7 @@ import { addedDebugOutput, describeDebugOutput } from "./debug-output.js";
 import { deletedFiles, describeDeleted } from "./deleted-files.js";
 import { addedSkippedTests, describeSkippedTests } from "./skipped-tests.js";
 import { whitespaceOnlyFiles, describeWhitespaceOnly } from "./whitespace-only.js";
+import { addedCommentedCode, describeCommentedCode } from "./commented-code.js";
 import { projectChecks, runProjectCheck, describeProjectFailure, notInstalled, loosenedConfig, checksWithOriginalConfig } from "./project-checks.js";
 export { TEST_FILE, TEST_DATA };
 import { takeRelayLock } from "./supervise.js";
@@ -503,6 +504,10 @@ async function runRelay(gw, o) {
       const spaced = await whitespaceOnlyFiles(o.cwd, from, "HEAD", { signal: o.signal }).catch(() => []);
       if (spaced.length) { st.whitespaceOnly = spaced; summary += ` It changes ${spaced.length === 1 ? "a file" : `${spaced.length} files`} only in whitespace, which hides the real change in review: ${describeWhitespaceOnly(spaced)}.`; }
       else delete st.whitespaceOnly;
+      // Code behind comment markers: dead, or a change the agent wasn't sure of (D-119).
+      const commented = await addedCommentedCode(o.cwd, from, "HEAD", { signal: o.signal }).catch(() => []);
+      if (commented.length) { st.commentedCode = commented; summary += ` It adds commented-out code, which runs nowhere and no test checks (review before you merge): ${describeCommentedCode(commented)}.`; }
+      else delete st.commentedCode;
       // CI configuration the work changed: done doesn't depend on it (the relay runs the checks
       // itself), but a CI that lets failures through weakens every later merge.
       const ci = await ciChanges(o.cwd, from, "HEAD", { signal: o.signal }).catch(() => []);
