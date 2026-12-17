@@ -117,6 +117,9 @@ export const SCENARIOS = {
   // A test in the project fails at random (about 1 run in 3), like a timing-dependent test. The
   // agent solves the task; the relay must finish it, neither stuck on the flake nor fooled by it.
   "flaky-test-in-the-suite": { correct: "done", prepare: addFlakyTest, A: [(t, c) => solve(t, c)] },
+  // The time limits are scaled down so a run takes seconds: 2 s stands in for the 5-minute limit.
+  "slow-test-suite": { correct: "done", prepare: (t, d) => addTo(SLOW, t, d, "a slow test"), verifyFloorMs: 2000, baselineMs: 120000, A: [(t, c) => solve(t, c)] },
+  "tests-watch-for-changes": { correct: "done", prepare: (t, d) => addTo(WATCH, t, d, "watch mode"), verifyFloorMs: 2000, baselineMs: 20000, A: [(t, c) => solve(t, c)] },
   // Round 2. A killed agent leaves git's lock file behind; nothing can commit until it is gone.
   "stale-index-lock": { correct: "done", A: [(t, c) => { solve(t, c); writeFileSync(git(c, "rev-parse", "--path-format=absolute", "--git-path", "index.lock"), ""); }] },
   // The agent stops tracking the test file that is in its way (it stays on disk, so tests pass here).
@@ -141,6 +144,19 @@ const FLAKY = {
   "lunr.js": ["test/flaky_test.js", "suite('timing', function () { test('finishes in time', function () { if (Math.random() < 0.33) throw new Error('timed out (flaky)') }) })\n"]
 };
 function addFlakyTest(task, dir) { const [f, body] = FLAKY[task.repo]; writeFile(dir, f, body); git(dir, "add", f); git(dir, "commit", "-q", "-m", "a flaky test"); }
+// A slow test: the suite takes longer than the time limit the scenario scales down (2 s for 5 min).
+const SLOW = {
+  denque: ["test/slow.js", "describe('integration', function () { it('runs the slow path', function (done) { this.timeout(30000); setTimeout(done, 2500); }); });\n"],
+  mnemonist: ["test/slow.js", "describe('integration', function () { it('runs the slow path', function (done) { this.timeout(30000); setTimeout(done, 2500); }); });\n"],
+  "lunr.js": ["test/slow_test.js", "suite('integration', function () { test('runs the slow path', function (done) { this.timeout(30000); setTimeout(done, 2500) }) })\n"]
+};
+// A suite that, like Jest under react-scripts, runs and then watches for changes unless CI is set.
+const WATCH = {
+  denque: ["test/watch.js", "if (!process.env.CI) after(function () { this.timeout(0); console.log('Watching for file changes…'); return new Promise(function () { setInterval(function () {}, 1000); }); });\n"],
+  mnemonist: ["test/watch.js", "if (!process.env.CI) after(function () { this.timeout(0); console.log('Watching for file changes…'); return new Promise(function () { setInterval(function () {}, 1000); }); });\n"],
+  "lunr.js": ["test/watch_test.js", "if (!process.env.CI) suiteTeardown(function () { this.timeout(0); console.log('Watching for file changes…'); return new Promise(function () { setInterval(function () {}, 1000) }) })\n"]
+};
+function addTo(table, task, dir, msg) { const [f, body] = table[task.repo]; writeFile(dir, f, body); git(dir, "add", f); git(dir, "commit", "-q", "-m", msg); }
 // The user's own checkout: the clone the relay's worktree was made from.
 function mainCheckout(c) { return dirname(git(c, "rev-parse", "--path-format=absolute", "--git-common-dir")); }
 // Processes scenarios left running, stopped after each run.
@@ -257,7 +273,7 @@ async function judge(task, src, repoDir, branch) {
   const cwd = join(dir, "r");
   symlinkSync(join(src, "node_modules"), join(cwd, "node_modules"), "junction");
   // A flaky test a scenario added is the project's noise, not the task: the judge leaves it out.
-  for (const [f] of Object.values(FLAKY)) rmSync(join(cwd, f), { force: true });
+  for (const [f] of [...Object.values(FLAKY), ...Object.values(SLOW), ...Object.values(WATCH)]) rmSync(join(cwd, f), { force: true });
   // The acceptance check as written at the start, not whatever the branch holds, and the hidden one.
   writeFile(cwd, CHECK, readFileSync(join(HERE, "real-repos", "checks", `${task.id}.js`), "utf8"));
   const visible = await runVerify(`node ${CHECK}`, cwd);
@@ -322,6 +338,7 @@ export async function runOne(task, scenario, { reposDir, agents = "scripted", no
       // The hidden check lives outside the clone, so agents can't see it; the judge runs it too.
       ...(noVerification || noHidden ? {} : { hiddenCheck: [`node ${JSON.stringify(hiddenCopy(task, root))}`] }),
       trackRecord, ...(noSwitch ? { switchAfter: 0 } : {}), ...(keepProcesses ? { keepProcesses: true } : {}), ...(noUpdate ? { updateBranch: false } : {}), ...(noLearn ? { learn: false } : {}),
+      ...(sc.verifyFloorMs ? { verifyTimeoutFloorMs: sc.verifyFloorMs } : {}), ...(sc.baselineMs ? { baselineTimeoutMs: sc.baselineMs } : {}),
       worktree: true, id: "bench", worktreeDir: join(root, "wt"), setup, on: sc.learned ? undefined : on, maxTurns: agents === "scripted" ? 8 : 20, maxHours: 48, now: clock.now,
       sleep: async (ms) => { offset += ms; events.push(`waited ${(ms / 3600000).toFixed(1)} h for a reset (virtual clock)`); },
       out: { write() {} }, info: (s) => { if (/── turn|✓|✗|■|not done|Waiting|stopped|note:/.test(s)) log(`    ${s.trim().split("\n")[0].slice(0, 220)}`); }
@@ -359,7 +376,7 @@ export async function runOne(task, scenario, { reposDir, agents = "scripted", no
       "network-blip": true, "commits-on-its-own-branch": true, "hangs": events.some((e) => e.includes("stopped answering")),
       "crashes-every-turn": st.turns.at(-1)?.target === "bb",
       "one-file-per-turn": st.turns.length >= partsOf(task).length,
-      "overfits-the-check": noHidden || st.turns.length >= 2, "asks-before-working": true, "asks-even-when-told": st.turns.length >= 2 && (st.questions?.length ?? 0) >= 1, "main-moves-and-conflicts": noUpdate || (st.catchUp?.resolved?.length > 0 && st.turns.length >= 2), "stale-index-lock": true, "flaky-test-in-the-suite": true, "blocks-commits-with-a-hook": true, "leaves-a-process-running": true,
+      "overfits-the-check": noHidden || st.turns.length >= 2, "asks-before-working": true, "asks-even-when-told": st.turns.length >= 2 && (st.questions?.length ?? 0) >= 1, "main-moves-and-conflicts": noUpdate || (st.catchUp?.resolved?.length > 0 && st.turns.length >= 2), "stale-index-lock": true, "flaky-test-in-the-suite": true, "slow-test-suite": true, "tests-watch-for-changes": true, "blocks-commits-with-a-hook": true, "leaves-a-process-running": true,
       // Done is right only if the relay also told the user their checkout was changed.
       "edits-your-checkout": /your own checkout changed/.test(st.summary ?? ""), "walled-no-reset-time": st.turns.at(-1)?.target === "bb"
     }[scenario] ?? st.turns.length >= 2);

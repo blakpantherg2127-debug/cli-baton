@@ -318,6 +318,28 @@ next. The scripted agents react to the exact sentences the relay uses, so this p
 notices a question and says the right thing; whether a real agent then chooses well is the
 part only real runs can show.
 
+## Slow suites and suites that watch for changes
+
+Two new behaviours. **Slow test suite** adds a test that takes 2.5 seconds, and **tests watch for
+changes** makes the suite, like Jest under react-scripts, wait for file changes after running
+unless `CI` is set. So that a run takes seconds, not hours, 2 seconds stands in for the 5-minute
+limit in both: the "after" runs pass it as the floor, and the "before" runs use the code before
+this change with its fixed 5-minute limit set to 2 seconds the same way.
+
+| | finished correctly | stopped as stuck | turns a task |
+| --- | --- | --- | --- |
+| before (18 runs) | 0/18 | 18 | 3 |
+| after (18 runs) | 18/18 | 0 | 1 |
+
+Before ([results](../../packages/core/bench/real-repos/results/2026-12-17-time-limits-before-fix.md)):
+every run of the tests was stopped at the limit, the work never counted as passing, and after
+three turns the relay stopped as stuck. After (D-87,
+[results](../../packages/core/bench/real-repos/results/2026-12-17-time-limits.md)): the slow suite
+got three times what its first run took (9 or 10 seconds here), and with `CI=true` the watching
+suite ran once. Real runners decide for themselves whether `CI` turns watching off;
+react-scripts and Vitest do, and a runner that doesn't is stopped before any agent runs, with the
+reason.
+
 ## What this does and doesn't prove
 
 - **Proven:** on real projects, real test suites and real git, the relay does not report done for

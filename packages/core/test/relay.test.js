@@ -9,6 +9,7 @@ import { execFileSync } from "node:child_process";
 import { createGateway } from "../src/index.js";
 import { GatewayError } from "../src/errors.js";
 import { relay, readRelay, turnPrompt, questionIn } from "../src/relay.js";
+import { minutes } from "../src/workspace.js";
 
 const git = (cwd, ...args) => execFileSync("git", args, { cwd, encoding: "utf8" }).trim();
 
@@ -792,4 +793,80 @@ test("relay: what counts as a question in an agent's last message", () => {
   assert.equal(questionIn("Let me know whether to keep the old API."), "Let me know whether to keep the old API.");
   assert.equal(questionIn("```js\nconst x = a ? b : c;\n```\nAll done."), null);
   assert.equal(questionIn(""), null);
+});
+
+/** A test command for repo(): check.js run after `wait` ms; `hang` keeps it running forever when its condition holds. */
+function suite(dir, { wait = 0, hang = "false" } = {}) {
+  writeFileSync(join(dir, "suite.js"), `setTimeout(() => {\n  if (${hang}) { setInterval(() => {}, 1000); return; }\n  require("./check.js");\n}, ${wait});\n`);
+  git(dir, "add", "-A"); git(dir, "commit", "-q", "-m", "suite");
+}
+const writer = (log, text = () => "a step\nb step\nc step\n") => ({ id: "aa", kind: "cli", capabilities: () => ({ agentMode: true }), invoke: async (req) => {
+  log.push(req.prompt);
+  writeFileSync(join(req.cwd, "steps.txt"), text(log.length));
+  return { text: "wrote the steps", usage: { input: 1, output: 1 } };
+} });
+
+test("relay: a suite slower than the usual time limit gets three times what it took before any change", async () => {
+  const clock = { t: Date.parse("2026-12-17T10:00:00Z") };
+  const log = [];
+  const { dir, gw } = await setup([writer(log)], clock);
+  suite(dir, { wait: 800 });
+  const lines = [];
+  try {
+    // A 300 ms floor stands in for the 5 minutes: the suite takes longer than that, so the old
+    // fixed limit stopped every run of it.
+    const r = await relay(gw, { ...quiet, info: (x) => lines.push(x), cwd: dir, goal: "three steps", verify: "node suite.js", setup: "none", cleanVerify: true, verifyTimeoutFloorMs: 300, now: () => clock.t, sleep: async () => assert.fail("no wait") });
+    assert.equal(r.status, "done", lines.join("\n"));
+    const st = readRelay(gw);
+    assert.ok(st.verifyTimeoutMs >= 3 * 800 && st.verifyTimeoutMs % 1000 === 0, String(st.verifyTimeoutMs));
+    assert.ok(lines.some((l) => /note: the tests took .* before any change; each run now gets up to \d+ seconds/.test(l)), lines.join("\n"));
+  } finally { await gw.close(); }
+});
+
+test("relay: tests run with CI=true, so a runner that watches for changes runs once; one that never finishes before any change stops the relay before any agent runs", async () => {
+  const clock = { t: Date.parse("2026-12-17T10:00:00Z") };
+  const log = [];
+  const { dir, gw } = await setup([writer(log)], clock);
+  // Like Jest under react-scripts: watches for changes unless CI is set.
+  suite(dir, { hang: "!process.env.CI" });
+  try {
+    const r = await relay(gw, { ...quiet, cwd: dir, goal: "three steps", verify: "node suite.js", setup: "none", baselineTimeoutMs: 20000, now: () => clock.t, sleep: async () => assert.fail("no wait") });
+    assert.equal(r.status, "done");
+  } finally { await gw.close(); }
+
+  const log2 = [];
+  const b = await setup([writer(log2)], clock);
+  suite(b.dir, { hang: "true" });
+  try {
+    await assert.rejects(relay(b.gw, { ...quiet, cwd: b.dir, goal: "three steps", verify: "node suite.js", setup: "none", baselineTimeoutMs: 2000, now: () => clock.t, sleep: async () => assert.fail("no wait") }),
+      (e) => /`node suite\.js` did not finish within 2 seconds before any change/.test(e.message) && /--verify-timeout/.test(e.hint));
+    assert.equal(log2.length, 0, "no agent ran");
+    assert.equal(readRelay(b.gw).status, "unavailable");
+    // --verify-timeout sets the limit for that first run too.
+    await assert.rejects(relay(b.gw, { ...quiet, cwd: b.dir, goal: "three steps", verify: "node suite.js", setup: "none", verifyTimeoutMs: 1000, now: () => clock.t, sleep: async () => assert.fail("no wait") }),
+      /did not finish within 1 second before any change/);
+  } finally { await b.gw.close(); }
+});
+
+test("relay: a change that makes the tests hang is stopped at the limit, and the next agent is told", async () => {
+  const clock = { t: Date.parse("2026-12-17T10:00:00Z") };
+  const log = [];
+  // Turn 1 writes code that never ends; turn 2 fixes it.
+  const { dir, gw } = await setup([writer(log, (n) => (n === 1 ? "hang\n" : "a step\nb step\nc step\n"))], clock);
+  suite(dir, { hang: "require('fs').readFileSync('steps.txt','utf8').includes('hang')" });
+  const lines = [];
+  try {
+    const r = await relay(gw, { ...quiet, info: (x) => lines.push(x), cwd: dir, goal: "three steps", verify: "node suite.js", setup: "none", verifyTimeoutFloorMs: 1500, now: () => clock.t, sleep: async () => assert.fail("no wait") });
+    assert.equal(r.status, "done", lines.join("\n"));
+    assert.equal(r.turns, 2);
+    assert.match(log[1], /did not finish within 2 seconds and was stopped \(a test that never ends, or a command that waits for changes\?\)/);
+  } finally { await gw.close(); }
+});
+
+test("time limits are said the way people say them", () => {
+  assert.equal(minutes(400), "under a second");
+  assert.equal(minutes(1000), "1 second");
+  assert.equal(minutes(90000), "2 minutes");
+  assert.equal(minutes(60000), "1 minute");
+  assert.equal(minutes(300000), "5 minutes");
 });
