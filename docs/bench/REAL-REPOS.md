@@ -1062,6 +1062,25 @@ Every run still counts as correct; the note is for the reviewer. Reading the fiv
 existing tests as if they were new first named 5 lines in the copy of mocha Lunr keeps in
 `test/env/`; a test framework copied into the tests is no longer read, and none are named.
 
+## An agent that leaves a test focused
+
+D-125 sends back work that focuses a test with `.only`. A new bench behaviour solves the task and
+leaves `.only` on the first test of the project's test file, in the three JavaScript projects (Go
+and Python's runners have no `.only`); its second turn removes it.
+
+| focuses a test (9 runs) | turns | reason given after turn 1 |
+| --- | --- | --- |
+| before | 2 each | "only 1 tests pass now, but 52 passed before any change: tests were removed, skipped or broken" |
+| after | 2 each | "a test is focused, so the runner skips every other test (1 ran): test/denque.js:7 `it.only('should take no argument', …`" |
+
+Before ([results](../../packages/core/bench/real-repos/results/2026-12-17-focused-tests-before-fix.md))
+and after ([results](../../packages/core/bench/real-repos/results/2026-12-17-focused-tests.md)):
+the test count already refused it in 9 of 9 runs, so the outcome is the same; what changed is the
+reason, which now names the line to undo instead of pointing at removed tests. A scripted agent's
+second turn is the same either way, so the bench can't show a real agent fixing it faster. None of
+the 15 honest runs was refused. Node's own runner ignores `.only` without `--test-only`, so there
+the count doesn't drop at all; a unit test covers that case.
+
 ## A second language: Go
 
 Everything above is JavaScript with mocha. To see whether the relay's judgement holds elsewhere, the

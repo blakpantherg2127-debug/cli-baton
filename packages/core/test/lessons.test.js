@@ -201,7 +201,7 @@ test("ProjectLessons: counts, newest first, numbered forgetting, redaction, a si
   const M = new ProjectLessons();
   M.note("only here");
   assert.match(M.render(), /only here/);
-  assert.equal(Object.keys(PITFALLS).length, 5);
+  assert.equal(Object.keys(PITFALLS).length, 6);
 });
 
 test("detectConventions: package manager, modules, runner, tools, indentation; Python, Rust and Go; an empty folder", () => {
@@ -248,6 +248,7 @@ test("fileIndent, fixedFailures and pitfallOf", () => {
   assert.deepEqual(fixedFailures(null, { failed: 0 }), []);
   assert.deepEqual(fixedFailures({ failed: 1, failures: [] }, { failed: 0 }), []);
   assert.deepEqual(pitfallOf("only 3 tests pass now, but 5 passed before any change: tests were removed, skipped or broken. Bring them back"), ["vanished-tests", null]);
+  assert.deepEqual(pitfallOf("a test is focused, so the runner skips every other test (1 ran): test/a.js:3 `it.only(`"), ["focused-tests", null]);
   assert.deepEqual(pitfallOf("these files must not be changed, but were: test/a.js, check.js. Restore them (git checkout abc -- <file>)"), ["protected", "test/a.js, check.js"]);
   assert.deepEqual(pitfallOf("in a fresh checkout of the commit, the setup failed"), ["clean-checkout", null]);
   assert.deepEqual(pitfallOf("some changes are not committed: a.js"), ["not-committed", null]);
