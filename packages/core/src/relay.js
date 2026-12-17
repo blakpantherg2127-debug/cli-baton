@@ -16,6 +16,7 @@ import { GatewayError } from "./errors.js";
 import { runProcess } from "./process.js";
 import { continuationTargets, resolveOn, pickUp } from "./continue.js";
 import { ignoreStateDir } from "./interactive.js";
+import { runVerify } from "./workspace.js";
 
 const COOLING = new Set(["quota", "transient", "timeout"]);
 
@@ -52,6 +53,10 @@ export function turnPrompt(st, tests) {
   }
   if (!st.turns.length) {
     return `${st.goal}\n\nWork in this repository until the task is complete. When you are done, \`${st.verify}\` must pass. cli-baton runs it after every turn and commits a checkpoint.`;
+  }
+  if (st.uncommitted) {
+    const now = tests ? ` \`${st.verify}\`: ${tests.summary ?? `${tests.failed} failed`}.` : "";
+    return `Continue the task. cli-baton could not commit a checkpoint of the work so far, so it isn't saved and the task can't count as done. git said: ${String(st.uncommitted.error ?? "the commit failed").slice(0, 1000)}\nFix what blocks the commit (for example a problem a commit hook reports) without bypassing the hook, and keep \`${st.verify}\` passing.${now}`;
   }
   if (st.pendingReview) {
     return `Continue the task. \`${st.verify}\` passes, but a reviewer (${st.pendingReview.by}) found these problems. Fix them, and keep \`${st.verify}\` passing:\n${st.pendingReview.issues.map((i) => `- ${i}`).join("\n")}`;
@@ -120,6 +125,7 @@ export async function relay(gw, o) {
     st.status = "running";
     st.pid = process.pid;
     st.stallFrom = st.turns.length; // a resume usually follows a hint: judge progress from here
+    if (st.uncommitted) st.uncommitted.failures = 0; // the user may have fixed what blocked the commit
     info(`Resuming the relay on ${st.branch} after ${st.turns.length} turn(s).`);
   }
 
@@ -134,11 +140,58 @@ export async function relay(gw, o) {
     info(`\n${status === "done" ? "✓" : "■"} ${summary}`);
     return { status, turns: st.turns.length, branch: st.branch, sessionId: st.sessionId, tests: lastTests, ...extra };
   };
+  const commitStuck = () => finish("stuck", `The checkpoint commit failed ${st.uncommitted.failures} times in a row (${String(st.uncommitted.error).slice(0, 300)}). The work is on ${st.branch} but not committed, so the task isn't done. Fix what blocks the commit (for example a commit hook), then run \`cli-baton relay --resume\`.`);
+  // `verify` passed on a committed revision: done, or in team mode reviewed first. Returns the
+  // relay's result, or null to keep going (the reviewer's issues go to the next turn).
+  const onPass = async (implementer) => {
+    const head = (await git(o.cwd, ["rev-parse", "--short", "HEAD"], o.signal)).out;
+    const done = `Done in ${st.turns.length} turn(s) across ${new Set(st.turns.map((t) => t.target)).size} agent(s): \`${st.verify}\` passes${head ? ` on commit ${head}` : ""}.`;
+    if (!st.review) return finish("done", `${done} Review and merge branch ${st.branch}.`);
+    // Team mode: a different agent reviews the whole change before it counts as done.
+    const v = await review(gw, st, o, info, implementer);
+    if (!v) return finish("done", `${done} No other agent was ready to review it, so it is unreviewed. Review and merge branch ${st.branch}.`);
+    st.reviews.push({ by: v.by, approve: v.approve, issues: v.issues, at: now() });
+    writeRelay(gw, st);
+    if (v.approve) return finish("done", `${done} Reviewed and approved by ${v.by}${v.issues.length ? ` (notes: ${v.issues.join("; ")})` : ""}. Merge branch ${st.branch}.`);
+    if (st.reviews.length >= cfg.reviewRounds) return finish("done", `${done} After ${st.reviews.length} review round(s), ${v.by} still reports: ${v.issues.join("; ")}. Check these before merging ${st.branch}.`, { reviewOpen: v.issues });
+    st.pendingReview = { by: v.by, issues: v.issues };
+    writeRelay(gw, st);
+    return null;
+  };
 
   while (true) {
     if (o.signal?.aborted) { st.status = "paused"; writeRelay(gw, st); info("Relay paused. `cli-baton relay --resume` carries on."); return { status: "paused", turns: st.turns.length, branch: st.branch, sessionId: st.sessionId }; }
     if (st.turns.length >= cfg.maxTurns) return finish("limit", `Stopped after ${st.turns.length} turns (--max-turns ${cfg.maxTurns}) without \`${st.verify}\` passing. Work so far is on ${st.branch}.`);
     if (now() >= deadline) return finish("limit", `Stopped after ${cfg.maxHours} h (--max-hours) without \`${st.verify}\` passing. Work so far is on ${st.branch}.`);
+
+    // The last turn's work isn't committed (a hook rejected it, a lock file …): try the commit again
+    // before anyone works on top of it. A turn only counts once it is a committed, verified revision.
+    if (st.uncommitted) {
+      const t = st.turns.at(-1);
+      const c = await checkpoint(o.cwd, info, `relay turn ${st.turns.length} (${t?.target ?? "relay"}): checkpoint`, o.signal);
+      if (!c.ok) {
+        st.uncommitted = { error: c.error, failures: (st.uncommitted.failures ?? 0) + 1 };
+        writeRelay(gw, st);
+        if (st.uncommitted.failures >= cfg.stallTurns) return commitStuck();
+        // Otherwise the next agent turn gets git's error to fix (turnPrompt).
+      } else {
+        delete st.uncommitted;
+        if (t) { if (c.sha) t.commit = c.sha; t.diffHash = c.treeHash; delete t.uncommitted; }
+        writeRelay(gw, st);
+        info(`  checkpoint committed on retry${c.sha ? ` · ${c.sha.slice(0, 8)}` : ""}`);
+        if (passes(lastTests)) {
+          // The passing check ran before the commit: run it again on the committed revision.
+          let v;
+          try { v = await runVerify(st.verify, o.cwd, { signal: o.signal, env: gw.env }); } catch (e) { if (o.signal?.aborted) continue; throw e; }
+          lastTests = summarize(v);
+          if (t) t.tests = lastTests;
+          writeRelay(gw, st);
+          info(`  ${passes(lastTests) ? "✓" : "✗"} ${st.verify} on the committed revision: ${lastTests.summary}`);
+          if (passes(lastTests)) { const r = await onPass(t?.target); if (r) return r; }
+        }
+        continue;
+      }
+    }
 
     const last = st.turns.at(-1)?.target;
     let ready = onTargets ? onTargets.filter((t) => gw.status().targets.some((s) => s.target === t && s.state === "ready" && s.capabilities?.agentMode)) : continuationTargets(gw, null);
@@ -160,11 +213,13 @@ export async function relay(gw, o) {
     }
 
     const prompt = turnPrompt(st, lastTests);
+    // Each turn's verify run gets an id of its own, so its result can't be confused with an earlier one.
+    const runId = `${st.sessionId}#${st.turns.length + 1}@${now()}-${Math.random().toString(36).slice(2, 8)}`;
     let result = null, failure = null;
     for (const target of ordered) {
       info(`\n── turn ${st.turns.length + 1} on ${target}${last && target !== last ? ` (handoff from ${last})` : ""}`);
       try {
-        result = await streamAgentTurn(gw, `@${target}`, prompt, { sessionId: st.sessionId, mode: "agent", allowEdits: true, cwd: o.cwd, verify: st.verify, signal: o.signal }, out);
+        result = await streamAgentTurn(gw, `@${target}`, prompt, { sessionId: st.sessionId, mode: "agent", allowEdits: true, cwd: o.cwd, verify: st.verify, verifyRunId: runId, signal: o.signal }, out);
         break;
       } catch (e) {
         failure = e;
@@ -190,28 +245,29 @@ export async function relay(gw, o) {
 
     failedRounds = 0;
     const session = gw.sessionStore.load(st.sessionId);
-    const tests = session.workspace?.tests ?? null;
-    lastTests = tests ? { command: tests.command, exitCode: tests.exitCode, passed: tests.passed, failed: tests.failed, summary: tests.summary, failures: (tests.failures ?? []).slice(0, 20) } : null;
-    // The verify command's exit code decides; older records without one fall back to the counts.
-    const passed = tests ? (Number.isInteger(tests.exitCode) ? tests.exitCode === 0 : tests.failed === 0 && tests.passed > 0) : false;
-    const commit = await checkpoint(o.cwd, info, `relay turn ${st.turns.length + 1} (${result.target}): ${passed ? "tests pass" : tests ? tests.summary ?? `${tests.failed} failing` : "no test result"}`, o.signal);
-    st.turns.push({ n: st.turns.length + 1, target: result.target, handoffFrom: result.handoff?.from ?? null, at: now(), tests: lastTests, commit: commit.sha, diffHash: commit.treeHash });
+    const ws = session.workspace?.tests ?? null;
+    // Only this turn's own result counts. The workspace state is merged across turns, so when the
+    // check didn't run or record this time, an earlier passing result would still be there and
+    // would pass a regression (reproduced: verify output over its limit reused the last pass).
+    lastTests = summarize(ws && ws.runId === runId ? ws : null) ?? { command: st.verify, exitCode: null, incomplete: "NO_RESULT", passed: 0, failed: 0, summary: "no result for this turn", failures: [] };
+    const passed = passes(lastTests);
+    const commit = await checkpoint(o.cwd, info, `relay turn ${st.turns.length + 1} (${result.target}): ${passed ? "tests pass" : lastTests.summary ?? `${lastTests.failed} failing`}`, o.signal);
+    st.turns.push({ n: st.turns.length + 1, target: result.target, handoffFrom: result.handoff?.from ?? null, at: now(), tests: lastTests, commit: commit.sha, diffHash: commit.treeHash, ...(commit.ok ? {} : { uncommitted: true }) });
+    if (commit.ok) delete st.uncommitted;
+    else st.uncommitted = { error: commit.error, failures: (st.uncommitted?.failures ?? 0) + 1 };
     writeRelay(gw, st);
-    info(`  ${passed ? "✓" : "✗"} ${st.verify}: ${lastTests?.summary ?? "no result"}${commit.sha ? ` · checkpoint ${commit.sha.slice(0, 8)}` : ""}`);
+    info(`  ${passed ? "✓" : "✗"} ${st.verify}: ${lastTests.summary}${commit.sha ? ` · checkpoint ${commit.sha.slice(0, 8)}` : ""}`);
 
+    // Done means a committed, verified revision: work that isn't committed isn't saved, whatever the tests say.
+    if (!commit.ok) {
+      info(`  ✗ the checkpoint commit failed, so this turn's work isn't saved yet; the relay isn't done until it is.`);
+      if (st.uncommitted.failures >= cfg.stallTurns) return commitStuck();
+      continue;
+    }
     delete st.pendingReview;
     if (passed) {
-      const done = `Done in ${st.turns.length} turn(s) across ${new Set(st.turns.map((t) => t.target)).size} agent(s): \`${st.verify}\` passes.`;
-      if (!st.review) return finish("done", `${done} Review and merge branch ${st.branch}.`);
-      // Team mode: a different agent reviews the whole change before it counts as done.
-      const v = await review(gw, st, o, info, result.target);
-      if (!v) return finish("done", `${done} No other agent was ready to review it, so it is unreviewed. Review and merge branch ${st.branch}.`);
-      st.reviews.push({ by: v.by, approve: v.approve, issues: v.issues, at: now() });
-      writeRelay(gw, st);
-      if (v.approve) return finish("done", `${done} Reviewed and approved by ${v.by}${v.issues.length ? ` (notes: ${v.issues.join("; ")})` : ""}. Merge branch ${st.branch}.`);
-      if (st.reviews.length >= cfg.reviewRounds) return finish("done", `${done} After ${st.reviews.length} review round(s), ${v.by} still reports: ${v.issues.join("; ")}. Check these before merging ${st.branch}.`, { reviewOpen: v.issues });
-      st.pendingReview = { by: v.by, issues: v.issues };
-      writeRelay(gw, st);
+      const r = await onPass(result.target);
+      if (r) return r;
       continue;
     }
 
@@ -221,6 +277,16 @@ export async function relay(gw, o) {
       return finish("stuck", `No progress in ${cfg.stallTurns} turns (same code, same ${recent[0].tests?.failed ?? "?"} failing). Work so far is on ${st.branch}; give the next agent a hint with \`cli-baton run --session ${st.sessionId} --agent --allow-edits "<hint>"\`, then \`cli-baton relay --resume\`.`);
     }
   }
+}
+
+/** A verify result as the relay keeps it. */
+function summarize(t) {
+  return t ? { command: t.command, exitCode: t.exitCode, ...(t.incomplete ? { incomplete: t.incomplete } : {}), passed: t.passed, failed: t.failed, summary: t.summary, failures: (t.failures ?? []).slice(0, 20) } : null;
+}
+/** The verify command's exit code decides; a check that didn't finish never passes; older records without an exit code fall back to the counts. */
+export function passes(t) {
+  if (!t || t.incomplete) return false;
+  return Number.isInteger(t.exitCode) ? t.exitCode === 0 : t.failed === 0 && t.passed > 0;
 }
 
 async function streamAgentTurn(gw, model, prompt, opts, out) {
@@ -260,21 +326,36 @@ export async function untrackedExclusions(cwd, info = () => {}, signal) {
   return out;
 }
 
+/**
+ * Commits the work. Returns { ok, sha, treeHash, error }: ok means nothing of the work is left
+ * uncommitted (sha is null when there was nothing new to commit).
+ */
 async function checkpoint(cwd, info, message, signal) {
-  await git(cwd, ["add", "-A", "--", ".", ":(exclude).clibaton", ...(await untrackedExclusions(cwd, info, signal))], signal);
+  // Excluding a folder the project's .gitignore already ignores makes `git add` exit 1 ("paths are
+  // ignored"), though it staged everything: only exclude .clibaton when git would otherwise add it.
+  const stateIgnored = (await git(cwd, ["check-ignore", "-q", ".clibaton"], signal)).ok;
+  const paths = ["--", ".", ...(stateIgnored ? [] : [":(exclude).clibaton"]), ...(await untrackedExclusions(cwd, info, signal))];
+  const add = await git(cwd, ["add", "-A", ...paths], signal);
+  let error = null, sha = null;
   const staged = await git(cwd, ["diff", "--cached", "--quiet"], signal);
   if (!staged.ok) {
     let c = await git(cwd, ["commit", "-q", "-m", message], signal);
     if (!c.ok && /tell me who you are|user\.email|user\.name/i.test(c.err)) c = await git(cwd, ["-c", "user.name=cli-baton relay", "-c", "user.email=cli-baton-relay@users.noreply.github.com", "commit", "-q", "-m", message], signal);
-    if (!c.ok) {
-      info(`  (checkpoint commit failed, changes stay staged: ${c.err.split("\n")[0].slice(0, 200)})`);
-      return { sha: null, treeHash: hashOf((await git(cwd, ["diff", "--cached"], signal)).out) };
-    }
+    if (c.ok) sha = (await git(cwd, ["rev-parse", "HEAD"], signal)).out;
+    else error = `git commit failed: ${firstLine(c.err || c.out) || "no reason given"}`;
   }
-  const sha = (await git(cwd, ["rev-parse", "HEAD"], signal)).out;
+  // Whatever git said, anything still changed here is not saved.
+  const left = (await git(cwd, ["status", "--porcelain", ...paths], signal)).out;
+  if (!error && left) error = `${add.ok ? "" : `git add failed: ${firstLine(add.err)}; `}changes remain uncommitted (${left.split(/\r?\n/).slice(0, 3).map((l) => l.slice(3)).join(", ")})`;
+  if (error) {
+    info(`  (checkpoint not committed, changes stay staged: ${error.slice(0, 200)})`);
+    return { ok: false, sha: null, error, treeHash: hashOf((await git(cwd, ["diff", "--cached"], signal)).out) };
+  }
   const tree = (await git(cwd, ["rev-parse", "HEAD^{tree}"], signal)).out;
-  return { sha: staged.ok ? null : sha, treeHash: tree };
+  return { ok: true, sha, treeHash: tree };
 }
+
+function firstLine(s) { return String(s ?? "").split(/\r?\n/).map((l) => l.trim()).find(Boolean)?.slice(0, 300) ?? ""; }
 
 function hashOf(s) { return createHash("sha256").update(s).digest("hex").slice(0, 16); }
 

@@ -144,3 +144,30 @@ test("verify commands run exactly as written, quotes and spaces included (found 
   const bad = await runVerify(`"${process.execPath}" -e "process.exit(3)"`, process.cwd());
   assert.equal(bad.exitCode, 3);
 });
+
+test("parseTestOutput sums every node:test summary (npm test --workspaces prints one per workspace)", () => {
+  const tap = parseTestOutput("> a@1 test\n# tests 258\n# pass 258\n# fail 0\n\n> b@1 test\nnot ok 3 - b breaks\n# tests 5\n# pass 4\n# fail 1\n\n> c@1 test\n# tests 4\n# pass 4\n# fail 0\n");
+  assert.equal(tap.passed, 266);
+  assert.equal(tap.failed, 1);
+  assert.equal(tap.summary, "1 failed, 266 passed");
+  assert.deepEqual(tap.failures.map((f) => f.name), ["b breaks"]);
+  const spec = parseTestOutput("ℹ tests 10\nℹ pass 10\nℹ fail 0\n\nℹ tests 3\nℹ pass 2\nℹ fail 1\n");
+  assert.deepEqual([spec.passed, spec.failed], [12, 1]);
+});
+
+test("runVerify: a check that doesn't finish (output over its limit, a timeout) is incomplete, never a pass", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "ws-verify-limit-"));
+  writeFileSync(join(dir, "loud.js"), "process.stdout.write('x'.repeat(200000)); console.log('\\n# pass 1\\n# fail 0');\n");
+  const loud = await runVerify("node loud.js", dir, { maxOutputBytes: 50000 });
+  assert.equal(loud.incomplete, "OUTPUT_TOO_LARGE");
+  assert.equal(loud.exitCode, null);
+  assert.equal(loud.passed, 0);
+  assert.match(loud.summary, /^did not finish: .*more than 50000 bytes/);
+  writeFileSync(join(dir, "slow.js"), "setTimeout(() => console.log('# pass 1\\n# fail 0'), 5000);\n");
+  const slow = await runVerify("node slow.js", dir, { timeoutMs: 300 });
+  assert.equal(slow.incomplete, "TIMEOUT");
+  const rec = workspaceRecord({ tests: { ...loud, runId: "r1" } });
+  assert.equal(rec.tests.incomplete, "OUTPUT_TOO_LARGE");
+  assert.equal(rec.tests.runId, "r1");
+  assert.equal(rec.tests.exitCode, undefined);
+});

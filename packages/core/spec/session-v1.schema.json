@@ -115,6 +115,8 @@
           "properties": {
             "command": { "type": "string" },
             "exitCode": { "type": "integer" },
+            "incomplete": { "type": "string" },
+            "runId": { "type": "string" },
             "passed": { "type": "integer", "minimum": 0 },
             "failed": { "type": "integer", "minimum": 0 },
             "summary": { "type": "string" },

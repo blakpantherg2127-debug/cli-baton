@@ -575,6 +575,9 @@ export class Gateway {
     try {
       const gitState = await captureGit(cwd, { signal });
       const tests = opts.verify ? await runVerify(opts.verify, cwd, { signal, env: this.env }) : null;
+      // Tags the result with the caller's id for this run (relay: one per turn), so a caller can
+      // tell this turn's result from an earlier one still in the merged workspace state.
+      if (tests && opts.verifyRunId) tests.runId = String(opts.verifyRunId);
       const prev = session.workspace ?? {};
       const rec = workspaceRecord({ git: gitState, todos: result.todos ?? prev.todos, commands: result.commands, fileChanges: result.fileChanges, tests });
       if (Object.keys(rec).length <= 1) return;

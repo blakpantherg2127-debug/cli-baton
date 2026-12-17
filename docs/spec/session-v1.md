@@ -69,7 +69,7 @@ when written). It's written by the tool that still has the context, before a lim
 All fields optional: `branch`, `head` (commit id), `root` (an opaque repository identity, not a
 path), `diffStat`, `changedFiles: [{ path, status }]` (status as in `git status --porcelain`),
 `diff` (bounded unified diff), `tests: { command, exitCode?, passed, failed, summary, failures: [{ name,
-message }] }` (`exitCode` is the verify command's own exit code; 0 means it passed), `todos: [{ text, status }]` (`pending`, `in_progress`, `completed`), `commands: [{
+message }] }` (`exitCode` is the verify command's own exit code; 0 means it passed. Optional `incomplete` names why the command didn't finish, such as `OUTPUT_TOO_LARGE` or `TIMEOUT`; such a result is never a pass. Optional `runId` is the id the caller gave this verify run, so a result can be told apart from an earlier one), `todos: [{ text, status }]` (`pending`, `in_progress`, `completed`), `commands: [{
 command, exitCode, durationMs }]`.
 
 ### `command`: a command the agent ran
