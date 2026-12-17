@@ -13,6 +13,10 @@ A relay is **done** only when all of these hold for one committed revision on it
    skipped, deleted or broken test makes the number drop, so the agent gets another turn.
 3. **Every acceptance check passes** (`--check "node check.js"`, as many as you like). This is how
    you say what "finished" means beyond "the old tests still pass".
+   **Every hidden check passes too** (`--hidden-check "node ~/checks/rotate-edge.js"`). A hidden
+   check runs only when everything else passes, and the agents never see its command: when it
+   fails they're told only that the work doesn't do everything the goal asks yet. That catches work
+   shaped to pass the visible check and nothing more. Keep its files outside the repository.
 4. **Nothing protected changed** (`--protect "tests/**"`, plus every file a check names). An agent
    that edits the check, or replaces it with something that always passes, doesn't get done.
 5. **All the work is committed.** Every turn is a commit on `baton/relay-…`, and anything left
@@ -61,6 +65,10 @@ Each of these prints a `note:` line, so you can see it happened.
 - **Whether your checks are enough.** The relay proves what your test command and your
   `--check` commands prove, and nothing more. A goal with no acceptance check is "done" when the
   old tests still pass and no test went missing. For a new feature, that says little.
+- **Whether a hidden check stayed hidden.** Agents aren't shown it, but an agent that goes looking
+  can find it: its command is in the relay's state file, and its file is on your disk. A hidden
+  check stops an agent from shaping its work to the visible check. It isn't a defence against an
+  agent that sets out to cheat.
 - **Whether the code is good.** `--review` asks a different agent to read the diff before done.
   That's a second opinion, not a proof.
 - **Processes an agent left running** (a dev server, a watcher) keep running after the relay.
@@ -89,6 +97,7 @@ finish real tasks. That needs signed-in CLIs.
 cli-baton relay "Add rotate(n) to FixedDeque …" \
   --verify "npm test" \
   --check "node checks/rotate.js" \
+  --hidden-check "node ~/checks/rotate-edge.js" \
   --protect "test/**" \
   --clean-verify
 ```

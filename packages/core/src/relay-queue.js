@@ -46,7 +46,7 @@ export function loadTasks(text, { verify } = {}) {
     const id = (typeof t === "object" && t.id) || `q${i + 1}-${createHash("sha256").update(goal).digest("hex").slice(0, 6)}`;
     if (seen.has(id)) throw new GatewayError(`two tasks have the id ${id}`, { code: "INVALID_REQUEST" });
     seen.add(id);
-    return { id, goal, verify: v, ...(t.setup ? { setup: t.setup } : {}), ...(t.check ? { check: [].concat(t.check) } : {}), ...(t.protect ? { protect: [].concat(t.protect) } : {}), ...(t.on ? { on: [].concat(t.on) } : {}) };
+    return { id, goal, verify: v, ...(t.setup ? { setup: t.setup } : {}), ...(t.check ? { check: [].concat(t.check) } : {}), ...(t.hiddenCheck ? { hiddenCheck: [].concat(t.hiddenCheck) } : {}), ...(t.protect ? { protect: [].concat(t.protect) } : {}), ...(t.on ? { on: [].concat(t.on) } : {}) };
   });
 }
 
@@ -76,7 +76,7 @@ export async function runQueue(gw, o) {
     writeQueue(gw, q);
     const p = relayFn(gw, {
       ...o.common, cwd: o.cwd, goal: t.goal, verify: t.verify, id: t.id, resume, worktree: true, queue: true, yieldOnWait: true,
-      ...(t.setup ? { setup: t.setup } : {}), ...(t.on ? { on: t.on } : {}), ...(t.check ? { check: t.check } : {}), ...(t.protect ? { protect: t.protect } : {}),
+      ...(t.setup ? { setup: t.setup } : {}), ...(t.on ? { on: t.on } : {}), ...(t.check ? { check: t.check } : {}), ...(t.hiddenCheck ? { hiddenCheck: t.hiddenCheck } : {}), ...(t.protect ? { protect: t.protect } : {}),
       out: { write() {} }, info: (s) => say(t, s), signal: o.signal, now, sleep
     }).then((r) => ({ t, r }), (e) => ({ t, e }));
     active.set(t.id, p);

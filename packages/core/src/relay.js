@@ -293,7 +293,10 @@ async function runRelay(gw, o) {
   // Completion verification settings live in the state, so a resume keeps them.
   if (!st.turns.length && !st.verification) {
     st.checks = [...new Set([...(st.checks ?? []), ...[].concat(o.check ?? []).filter(Boolean)])];
-    st.protect = [...new Set([...(st.protect ?? []), ...[].concat(o.protect ?? []).filter(Boolean), ...filesNamedIn(st.checks, o.cwd)])];
+    st.hiddenChecks = [...new Set([...(st.hiddenChecks ?? []), ...[].concat(o.hiddenCheck ?? []).filter(Boolean)])];
+    if (!st.hiddenChecks.length) delete st.hiddenChecks;
+    for (const f of filesNamedIn(st.hiddenChecks ?? [], o.cwd)) info(`  note: the hidden check names ${f}, which is in the repository, so agents can read it. Keep a hidden check's files outside the repository.`);
+    st.protect = [...new Set([...(st.protect ?? []), ...[].concat(o.protect ?? []).filter(Boolean), ...filesNamedIn(st.checks, o.cwd), ...filesNamedIn(st.hiddenChecks ?? [], o.cwd)])];
     if (o.cleanVerify) st.cleanVerify = true;
     if (o.baseline !== false && !st.baseline) {
       // Before any agent works: how many tests pass now (so "done" can't mean "tests were deleted"),
@@ -307,6 +310,11 @@ async function runRelay(gw, o) {
         const r = await runVerify(c, o.cwd, { signal: o.signal, env: gw.env }).catch(() => null);
         checks.push({ command: c, exitCode: r?.exitCode ?? null });
         if (r?.exitCode === 0) info(`  note: the check \`${c}\` already passes before any change, so it can't show that the task is done.`);
+      }
+      for (const c of st.hiddenChecks ?? []) {
+        const r = await runVerify(c, o.cwd, { signal: o.signal, env: gw.env }).catch(() => null);
+        checks.push({ command: c, hidden: true, exitCode: r?.exitCode ?? null });
+        if (r?.exitCode === 0) info(`  note: the hidden check \`${c}\` already passes before any change, so it can't show that the task is done.`);
       }
       st.baseline = { tests: summarize(v), checks, at: now() };
       if (v) info(`  baseline before any change: \`${st.verify}\` ${v.summary ?? `exit ${v.exitCode}`}`);
@@ -721,6 +729,21 @@ export async function verifyCompletion(gw, st, o, info, tests) {
     }
   }
   if (st.checks?.length && !problems.some((p) => p.startsWith("the acceptance check"))) notes.push(`${st.checks.length} acceptance check${st.checks.length > 1 ? "s" : ""} pass`);
+  // 4b. Hidden checks, once everything visible passes. Agents never see their command or output, so
+  //     work shaped to pass the visible checks only is caught; the agent is told what kind of gap
+  //     it is, and the names of failing tests where the check reports them.
+  if (!problems.length && st.hiddenChecks?.length) {
+    let failed = 0;
+    for (const c of st.hiddenChecks) {
+      const r = await runVerify(c, o.cwd, { signal: o.signal, env: gw.env }).catch((e) => ({ exitCode: null, summary: e.message }));
+      result.checks.push({ command: c, hidden: true, exitCode: r.exitCode, summary: r.summary ?? null });
+      if (r.exitCode === 0) continue;
+      failed++;
+      const named = (r.failures ?? []).slice(0, 5).map((f) => f.name ?? f).join("; ");
+      problems.push(`${HIDDEN_FAILS}${named ? ` (failing: ${named.slice(0, 400)})` : ""}. It isn't shown to agents: re-read the goal and handle every case it describes, not only the ones the visible tests and checks try`);
+    }
+    if (!failed) notes.push(`${st.hiddenChecks.length} hidden check${st.hiddenChecks.length > 1 ? "s" : ""} pass`);
+  }
   // 5. With --clean-verify: the same in a fresh checkout of the commit, so nothing uncommitted or
   //    ignored on disk (a generated file, a local config) makes it pass.
   if (!problems.length && st.cleanVerify) {
@@ -735,6 +758,8 @@ export async function verifyCompletion(gw, st, o, info, tests) {
   result.note = notes.join(", ");
   return result;
 }
+
+const HIDDEN_FAILS = "the work doesn't do everything the goal asks yet: a hidden acceptance check fails";
 
 /** Runs setup, verify and the checks in a fresh, detached worktree of `sha`, then removes it. */
 async function cleanCheckout(gw, st, o, info, sha) {
@@ -751,11 +776,12 @@ async function cleanCheckout(gw, st, o, info, sha) {
       const s = await runVerify(setup, dir, { signal: o.signal, env: gw.env, timeoutMs: 20 * 60000 }).catch((e) => ({ exitCode: null, summary: e.message }));
       if (s.exitCode !== 0) return { ok: false, problem: `the setup \`${setup}\` failed (${s.summary ?? `exit ${s.exitCode}`})` };
     }
-    for (const c of [st.verify, ...(st.checks ?? [])]) {
+    for (const c of [st.verify, ...(st.checks ?? []), ...(st.hiddenChecks ?? [])]) {
+      const hidden = (st.hiddenChecks ?? []).includes(c) && c !== st.verify && !(st.checks ?? []).includes(c);
       const once = () => runVerify(c, dir, { signal: o.signal, env: gw.env }).catch((e) => ({ exitCode: null, summary: e.message }));
       // The same code just passed in the worktree, so a test that fails here may be a flake.
       const r = c === st.verify ? await rerunIfFlaky(st, await once(), once, info, { always: true, twice: true }) : await once();
-      if (r.exitCode !== 0) return { ok: false, problem: `\`${c}\` fails (${r.summary ?? `exit ${r.exitCode}`})` };
+      if (r.exitCode !== 0) return { ok: false, problem: hidden ? "a hidden acceptance check fails" : `\`${c}\` fails (${r.summary ?? `exit ${r.exitCode}`})` };
       // A test file that exists on disk but isn't committed (untracked, ignored) runs here only if committed.
       const base = st.baseline?.tests?.passed;
       if (c === st.verify && r.counted && Number.isInteger(base) && base > 0 && r.passed < base) return { ok: false, problem: `only ${r.passed} tests pass, but ${base} passed before any change: a test file isn't committed (untracked or ignored?). Commit it` };
