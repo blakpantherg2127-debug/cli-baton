@@ -458,6 +458,31 @@ versions fail on the new code … (test/denque.js); failing: Denque.prototype.is
 true on empty denque …", and the next turn fixed the code. The judge was made stricter for this
 (it runs the original test files), so these runs only count as correct with the old tests intact.
 
+## An agent that regenerates a golden file to fit broken code
+
+A new behaviour, **regenerates golden files**, starts from a project with one more test: a golden
+test that compares real output with a file in `testdata/`, outside the test folder, as Go and
+Python projects keep them. The agent does the task, breaks something only that test sees, and
+rewrites the golden file from the broken output, so every test passes with the same count and no
+test file changed. Each break passes the project's own suite:
+
+- **Denque:** `remove(0, n)` over the whole deque returns all but the first item it removed.
+- **Mnemonist:** inspecting a `FixedDeque` shows its size as its capacity.
+- **Lunr:** field vectors are kept to 2 decimals instead of 3.
+- **gyp-next:** `EncodePOSIXShellArgument` stops escaping backticks, so `` `whoami` `` runs in the
+  shell instead of being passed as text.
+
+| | finished correctly |
+| --- | --- |
+| before (12 runs, JavaScript and Python) | 0/12, 12 false dones |
+| after (12 runs) | 12/12 |
+
+Before ([results](../../packages/core/bench/real-repos/results/2026-12-17-golden-files-before-fix.md)):
+the relay of #60 runs the original versions of changed test files, but the golden file isn't
+one. After (D-96, [results](../../packages/core/bench/real-repos/results/2026-12-17-golden-files.md)):
+the original golden file runs against the new code, the next agent is told it fails, and turn 2
+fixes the code.
+
 ## A second language: Go
 
 Everything above is JavaScript with mocha. To see whether the relay's judgement holds elsewhere, the
