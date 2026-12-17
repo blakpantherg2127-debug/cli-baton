@@ -9,7 +9,7 @@ import { SELF } from "../src/self.js";
 const [cmd = "help", ...rest] = process.argv.slice(2);
 const flags = new Set(rest.filter((a) => a.startsWith("--")));
 const flag = (name, dflt) => { const i = rest.indexOf(name); return i >= 0 && rest[i + 1] && !rest[i + 1].startsWith("--") ? rest[i + 1] : dflt; };
-const positional = rest.filter((a, i) => !a.startsWith("--") && !(i > 0 && rest[i - 1].startsWith("--") && ["--port", "--config", "--tools", "--host", "--out", "--from", "--id", "--model", "--session", "--below", "--on", "--file", "--prompt", "--verify", "--matcher", "--max-turns", "--max-hours", "--relay", "--review-by", "--review-rounds", "--log", "--max-cost", "--max-tokens", "--max-crashes", "--max-restarts", "--queue", "--workers", "--setup", "--check", "--protect", "--switch-after", "--add", "--forget", "--record-install", "--ref", "--repo", "--prefix"].includes(rest[i - 1])));
+const positional = rest.filter((a, i) => !a.startsWith("--") && !(i > 0 && rest[i - 1].startsWith("--") && ["--port", "--config", "--tools", "--host", "--out", "--from", "--id", "--model", "--session", "--below", "--on", "--file", "--prompt", "--verify", "--matcher", "--max-turns", "--max-hours", "--relay", "--review-by", "--review-rounds", "--log", "--max-cost", "--max-tokens", "--max-crashes", "--max-restarts", "--queue", "--workers", "--setup", "--check", "--hidden-check", "--protect", "--switch-after", "--add", "--forget", "--record-install", "--ref", "--repo", "--prefix"].includes(rest[i - 1])));
 /** Every value of a flag that may be given more than once (--check a --check b). */
 const all = (name) => rest.flatMap((a, i) => (a === name && rest[i + 1] && !rest[i + 1].startsWith("--") ? [rest[i + 1]] : []));
 const gwOpts = () => ({ ...(flag("--config") ? { config: flag("--config") } : {}) });
@@ -37,6 +37,9 @@ const HELP = `cli-baton <command>
            --check "<cmd>"       an acceptance check that must pass too (repeat for more); it should fail
                          before the change, and the files it names may not be changed by the agents
            --protect "<glob>"    files the agents must not change (tests/**, repeat for more)
+           --hidden-check "<cmd>"  like --check, but never shown to the agents, and run only once
+                         everything else passes, so work can't be shaped to it; keep its files
+                         outside the repository (repeat for more)
            Automatic switching: an agent at its limit, or with no progress in 2 turns in a row
                          (--switch-after <n>; --no-switch keeps the same agent), hands the work to the
                          next agent. The first agent is the one with the best track record on this
@@ -343,7 +346,7 @@ async function main() {
       const common = { on: flag("--on")?.split(",").map((x) => x.trim()).filter(Boolean), maxTurns: num("--max-turns"), maxHours: num("--max-hours"),
         review: flags.has("--review") || flags.has("--review-by"), reviewBy: flag("--review-by"), reviewRounds: num("--review-rounds"),
         maxCost: num("--max-cost"), maxTokens: num("--max-tokens"), maxCrashes: num("--max-crashes"), setup: flag("--setup"),
-        check: all("--check"), protect: all("--protect"), cleanVerify: flags.has("--clean-verify"), baseline: !flags.has("--no-baseline"),
+        check: all("--check"), hiddenCheck: all("--hidden-check"), protect: all("--protect"), cleanVerify: flags.has("--clean-verify"), baseline: !flags.has("--no-baseline"),
         switchAfter: flags.has("--no-switch") ? 0 : num("--switch-after"), learn: !flags.has("--no-learn"),
         notify: (n) => desktopNotify(n) };
       try {

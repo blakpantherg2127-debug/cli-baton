@@ -470,3 +470,14 @@ and why. P-entries were provisional choices made while the design awaited approv
   most for the least time. Done still needs a full passing run, so a flake can't make a false
   done; the risk is that an agent's own change makes a test flaky, which is why every flaky test
   is named in the summary rather than hidden.
+
+- **D-83 Hidden acceptance checks: run last, never shown, failure described only as unmet goal.**
+  An agent that reads `--check` can satisfy that one command and stop (9 of 9 false dones in the
+  bench). Options were to rely on better visible checks (puts the work back on the user), to
+  hide the check's text but print its output (the output names the missing case, so the agent
+  overfits that next), or to run a separate check whose command never reaches a prompt and whose
+  failure is reported only as "doesn't do everything the goal asks yet", plus failing test names
+  when the check gives them. The last raises finished-correctly most (0/9 to 9/9) without asking
+  for intervention. It runs only once everything else passes, so it costs nothing while the work
+  is still failing visibly. Its limit: the command is in the state file and its file on disk, so
+  it guards against work shaped to the visible check, not against an agent that sets out to cheat.
