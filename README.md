@@ -47,6 +47,10 @@ It edits code without you watching, so here is exactly what it does:
 - **It stops on its own** when the tests pass; when nothing changes for 3 turns; when agents keep
   failing for reasons other than a limit; or at `--max-turns` (30) / `--max-hours` (24).
   `relay --resume` carries on.
+- **It survives its own crashes.** It records each turn before the agent starts editing, so if its
+  process dies the next start commits what the agent left and carries on. `--supervise` restarts it
+  by itself, and after a reboot `relay --resume-all` (run by `watch` at login) resumes it. A turn
+  that kills it 3 times stops it; `--max-cost` / `--max-tokens` cap spending across restarts.
 - **Limits are waited out, never evaded.** No account rotation, and nothing runs on an agent
   that is at its limit.
 

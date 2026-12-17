@@ -9,7 +9,7 @@
 //
 // State lives in <stateDir>/relay.json, so `cli-baton relay --resume` picks up after an
 // interruption (Ctrl-C, a closed terminal, a reboot).
-import { existsSync, readFileSync, writeFileSync, statSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync, statSync, renameSync, copyFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { createHash } from "node:crypto";
 import { GatewayError } from "./errors.js";
@@ -17,10 +17,11 @@ import { runProcess } from "./process.js";
 import { continuationTargets, resolveOn, pickUp } from "./continue.js";
 import { ignoreStateDir } from "./interactive.js";
 import { runVerify } from "./workspace.js";
+import { takeRelayLock } from "./supervise.js";
 
 const COOLING = new Set(["quota", "transient", "timeout"]);
 
-export const RELAY_DEFAULTS = { maxTurns: 30, maxHours: 24, stallTurns: 3, resetMarginMs: 60000, failedRounds: 3, reviewRounds: 2 };
+export const RELAY_DEFAULTS = { maxTurns: 30, maxHours: 24, stallTurns: 3, resetMarginMs: 60000, failedRounds: 3, reviewRounds: 2, maxCrashes: 3, cycleTurns: 2, maxCost: null, maxTokens: null };
 const REVIEW_DIFF_CHARS = 80000;
 export const REVIEW_SCHEMA = { type: "object", required: ["approve", "issues"], properties: { approve: { type: "boolean" }, issues: { type: "array", maxItems: 10, items: { type: "string" } } } };
 
@@ -32,13 +33,26 @@ export function relayActive(st) {
 }
 
 export function readRelay(gw) {
-  if (!gw.stateDir || !existsSync(statePath(gw))) return null;
-  try { return JSON.parse(readFileSync(statePath(gw), "utf8")); } catch { return null; }
+  if (!gw.stateDir) return null;
+  // relay.json is replaced atomically, so it is whole or missing; the backup covers a file that a
+  // crash, a full disk or another program left unreadable.
+  for (const f of [statePath(gw), `${statePath(gw)}.bak`]) {
+    if (!existsSync(f)) continue;
+    try { return JSON.parse(readFileSync(f, "utf8")); } catch { /* try the backup */ }
+  }
+  return null;
 }
-function writeRelay(gw, st) {
+/** Writes the relay's state so that a crash at any moment leaves the old or the new state, never half of one. */
+export function writeRelay(gw, st) {
   if (!gw.stateDir) return;
   ignoreStateDir(gw);
-  writeFileSync(statePath(gw), JSON.stringify(st, null, 2));
+  const f = statePath(gw), tmp = `${f}.${process.pid}.tmp`;
+  writeFileSync(tmp, JSON.stringify(st, null, 2));
+  try { if (existsSync(f)) copyFileSync(f, `${f}.bak`); } catch { /* the backup is best effort */ }
+  try { renameSync(tmp, f); } catch (e) {
+    // Windows refuses to replace a file another process has open for a moment: retry once, then write in place.
+    try { renameSync(tmp, f); } catch { writeFileSync(f, JSON.stringify(st, null, 2)); rmSync(tmp, { force: true }); if (e.code !== "EPERM" && e.code !== "EBUSY" && e.code !== "EACCES") throw e; }
+  }
 }
 
 async function git(cwd, args, signal) {
@@ -83,6 +97,13 @@ export function nextReset(gw) {
  * @returns {Promise<{status: "done"|"stuck"|"limit"|"unavailable", turns: number, branch: string, sessionId: string, tests?: object}>}
  */
 export async function relay(gw, o) {
+  // One relay per checkout at a time: two would commit over each other.
+  const lock = takeRelayLock(gw.stateDir);
+  if (!lock.ok) throw new GatewayError(`a relay is already running in this folder (pid ${lock.pid})`, { code: "INVALID_REQUEST", hint: "Wait for it to finish, or stop it with Ctrl-C in its terminal; `cli-baton relay --resume` carries on later." });
+  try { return await runRelay(gw, o); } finally { lock.release(); }
+}
+
+async function runRelay(gw, o) {
   const info = o.info ?? ((s) => process.stderr.write(`${s}\n`));
   const out = o.out ?? process.stdout;
   const now = o.now ?? Date.now;
@@ -93,7 +114,8 @@ export async function relay(gw, o) {
   const top = await git(o.cwd, ["rev-parse", "--show-toplevel"], o.signal);
   if (!top.ok) throw new GatewayError(`${o.cwd} is not a git repository`, { code: "INVALID_REQUEST", hint: "relay works on a branch of its own and commits a checkpoint after every turn, so it needs git. Run `git init` and commit first." });
 
-  let st = o.resume ? readRelay(gw) : null;
+  const existing = readRelay(gw);
+  let st = o.resume ? existing : null;
   if (o.resume && !st) throw new GatewayError("no relay to resume in this folder", { code: "INVALID_REQUEST", hint: 'Start one with `cli-baton relay "<goal>" --verify "npm test"`.' });
   if (st?.status === "done" && o.resume) { info(`The relay on ${st.branch} already finished: ${st.summary ?? "tests pass"}.`); return { status: "done", turns: st.turns.length, branch: st.branch, sessionId: st.sessionId }; }
   if (!st) {
@@ -105,6 +127,7 @@ export async function relay(gw, o) {
     if (picked) info(picked.message);
     // Build output the project's .gitignore misses (target/, node_modules/ …) isn't the user's work.
     const dirty = await git(o.cwd, ["status", "--porcelain", "--", ".", ":(exclude).clibaton", ...(await untrackedExclusions(o.cwd, info, o.signal))], o.signal);
+    if (dirty.out && !picked && existing?.status === "running") throw new GatewayError("a relay in this folder was cut off before it finished, and left uncommitted work", { code: "INVALID_REQUEST", hint: `Run \`cli-baton relay --resume\`: it commits that work as a checkpoint on ${existing.branch} and carries on.` });
     if (dirty.out && !picked) throw new GatewayError("the working tree has uncommitted changes", { code: "INVALID_REQUEST", hint: "Commit or stash them first: the relay commits a checkpoint after every turn on a branch of its own, and must not sweep your own edits into it. (With --pickup, uncommitted work is taken to be the agent session's, and becomes the first checkpoint.)" });
     const stamp = new Date(now()).toISOString().replace(/[-:]/g, "").replace(/\..*$/, "").replace("T", "-");
     const branch = `baton/relay-${stamp}`;
@@ -122,11 +145,14 @@ export async function relay(gw, o) {
       const sw = await git(o.cwd, ["switch", st.branch], o.signal);
       if (!sw.ok) throw new GatewayError(`could not switch back to ${st.branch}: ${sw.err}`, { code: "INVALID_REQUEST", hint: "Commit or stash your changes, then run `cli-baton relay --resume` again." });
     }
+    const crashed = st.status === "running"; // still marked running, yet its process is gone: it crashed
     st.status = "running";
     st.pid = process.pid;
-    st.stallFrom = st.turns.length; // a resume usually follows a hint: judge progress from here
+    if (!crashed) st.stallFrom = st.turns.length; // a resume after a stop usually follows a hint: judge progress from here
     if (st.uncommitted) st.uncommitted.failures = 0; // the user may have fixed what blocked the commit
-    info(`Resuming the relay on ${st.branch} after ${st.turns.length} turn(s).`);
+    info(`Resuming the relay on ${st.branch} after ${st.turns.length} turn(s)${crashed ? ", after its process ended unexpectedly" : ""}.`);
+    writeRelay(gw, st);
+    await recoverInFlight(gw, st, o, info, now);
   }
 
   const deadline = st.startedAt + cfg.maxHours * 3600000;
@@ -163,6 +189,9 @@ export async function relay(gw, o) {
     if (o.signal?.aborted) { st.status = "paused"; writeRelay(gw, st); info("Relay paused. `cli-baton relay --resume` carries on."); return { status: "paused", turns: st.turns.length, branch: st.branch, sessionId: st.sessionId }; }
     if (st.turns.length >= cfg.maxTurns) return finish("limit", `Stopped after ${st.turns.length} turns (--max-turns ${cfg.maxTurns}) without \`${st.verify}\` passing. Work so far is on ${st.branch}.`);
     if (now() >= deadline) return finish("limit", `Stopped after ${cfg.maxHours} h (--max-hours) without \`${st.verify}\` passing. Work so far is on ${st.branch}.`);
+    if ((st.crashes ?? 0) >= cfg.maxCrashes) return finish("stuck", `The relay's process ended unexpectedly ${st.crashes} times in a row during turn ${st.turns.length + 1}, so it stopped instead of trying again. The work from each try is committed on ${st.branch}. Check the relay's log for what ended it, then run \`cli-baton relay --resume\`.`);
+    const over = overBudget(st, cfg);
+    if (over) return finish("limit", `Stopped at the spending limit: ${over}, without \`${st.verify}\` passing. Work so far is on ${st.branch}; raise the limit and run \`cli-baton relay --resume\` to continue.`);
 
     // The last turn's work isn't committed (a hook rejected it, a lock file …): try the commit again
     // before anyone works on top of it. A turn only counts once it is a committed, verified revision.
@@ -218,6 +247,10 @@ export async function relay(gw, o) {
     let result = null, failure = null;
     for (const target of ordered) {
       info(`\n── turn ${st.turns.length + 1} on ${target}${last && target !== last ? ` (handoff from ${last})` : ""}`);
+      // Written before the agent may edit anything: if this process dies mid-turn, the next start
+      // knows a turn was in flight, on which agent, and commits what it left (recoverInFlight).
+      st.inFlight = { n: st.turns.length + 1, target, pid: process.pid, startedAt: now() };
+      writeRelay(gw, st);
       try {
         result = await streamAgentTurn(gw, `@${target}`, prompt, { sessionId: st.sessionId, mode: "agent", allowEdits: true, cwd: o.cwd, verify: st.verify, verifyRunId: runId, signal: o.signal }, out);
         break;
@@ -227,7 +260,9 @@ export async function relay(gw, o) {
         // anyone else works, so the next agent starts from a saved state, "work so far is on the
         // branch" is true, and a crash while waiting for a reset loses nothing.
         const partial = await checkpoint(o.cwd, info, `relay: partial work from interrupted turn ${st.turns.length + 1} (${target})`); // even after Ctrl-C
-        if (partial.sha) { (st.partials ??= []).push({ at: now(), target, commit: partial.sha }); writeRelay(gw, st); info(`  partial work from ${target} saved · checkpoint ${partial.sha.slice(0, 8)}`); }
+        if (partial.sha) { (st.partials ??= []).push({ at: now(), target, commit: partial.sha }); info(`  partial work from ${target} saved · checkpoint ${partial.sha.slice(0, 8)}`); }
+        if (partial.ok) delete st.inFlight; // otherwise the next start retries the commit
+        writeRelay(gw, st);
         if (o.signal?.aborted) break;
         const a = e.attempts?.find((x) => x.outcome === "error") ?? e.attempts?.[0];
         info(`  ${target} stopped: ${a?.code ?? e.code}${a?.reason ? `: ${a.reason}` : ""}`);
@@ -252,7 +287,10 @@ export async function relay(gw, o) {
     lastTests = summarize(ws && ws.runId === runId ? ws : null) ?? { command: st.verify, exitCode: null, incomplete: "NO_RESULT", passed: 0, failed: 0, summary: "no result for this turn", failures: [] };
     const passed = passes(lastTests);
     const commit = await checkpoint(o.cwd, info, `relay turn ${st.turns.length + 1} (${result.target}): ${passed ? "tests pass" : lastTests.summary ?? `${lastTests.failed} failing`}`, o.signal);
-    st.turns.push({ n: st.turns.length + 1, target: result.target, handoffFrom: result.handoff?.from ?? null, at: now(), tests: lastTests, commit: commit.sha, diffHash: commit.treeHash, ...(commit.ok ? {} : { uncommitted: true }) });
+    addSpend(st, result);
+    delete st.inFlight;
+    st.crashes = 0;
+    st.turns.push({ n: st.turns.length + 1, target: result.target, handoffFrom: result.handoff?.from ?? null, at: now(), tests: lastTests, commit: commit.sha, diffHash: commit.treeHash, ...(result.usage ? { usage: { input: result.usage.input ?? 0, output: result.usage.output ?? 0, usd: result.cost?.usd ?? 0 } } : {}), ...(commit.ok ? {} : { uncommitted: true }) });
     if (commit.ok) delete st.uncommitted;
     else st.uncommitted = { error: commit.error, failures: (st.uncommitted?.failures ?? 0) + 1 };
     writeRelay(gw, st);
@@ -276,7 +314,60 @@ export async function relay(gw, o) {
     if (recent.length === cfg.stallTurns && recent.every((t) => t.diffHash === recent[0].diffHash && t.tests?.failed === recent[0].tests?.failed)) {
       return finish("stuck", `No progress in ${cfg.stallTurns} turns (same code, same ${recent[0].tests?.failed ?? "?"} failing). Work so far is on ${st.branch}; give the next agent a hint with \`cli-baton run --session ${st.sessionId} --agent --allow-edits "<hint>"\`, then \`cli-baton relay --resume\`.`);
     }
+    const cycle = findCycle(st.turns.slice(st.stallFrom ?? 0), cfg.cycleTurns);
+    if (cycle) return finish("stuck", `The agents are going in circles: the code went back to exactly what it was after turn ${cycle.firstTurn} ${cycle.count} times, with no fewer failing tests. Work so far is on ${st.branch}; give the next agent a hint with \`cli-baton run --session ${st.sessionId} --agent --allow-edits "<hint>"\`, then \`cli-baton relay --resume\`.`);
   }
+}
+
+/**
+ * After a crash: the process that ran the turn recorded in st.inFlight is gone, and the agent may
+ * have edited files before it died. Those edits are the agent's work, so they become a checkpoint
+ * before anyone works on top of them, and the crash is counted so a turn that kills the relay every
+ * time stops it instead of looping (maxCrashes).
+ */
+export async function recoverInFlight(gw, st, o, info, now = Date.now) {
+  if (!st.inFlight) return null;
+  const f = st.inFlight;
+  if (f.pid && f.pid !== process.pid) { try { process.kill(f.pid, 0); return null; } catch (e) { if (e.code === "EPERM") return null; } }
+  const c = await checkpoint(o.cwd, info, `relay: recovered work from turn ${f.n} (${f.target}), cut off when the relay's process ended`, o.signal);
+  st.crashes = (st.crashes ?? 0) + 1;
+  (st.recoveries ??= []).push({ at: now(), turn: f.n, target: f.target, commit: c.sha ?? null, ok: c.ok });
+  if (c.ok) delete st.inFlight;
+  else st.uncommitted = { error: c.error, failures: (st.uncommitted?.failures ?? 0) + 1 };
+  writeRelay(gw, st);
+  info(c.sha ? `  recovered the unfinished edits of turn ${f.n} (${f.target}) · checkpoint ${c.sha.slice(0, 8)}` : c.ok ? `  turn ${f.n} (${f.target}) was cut off before it changed anything` : `  turn ${f.n} (${f.target}) left edits that could not be committed yet: ${String(c.error).slice(0, 200)}`);
+  return c;
+}
+
+/** Adds a run's reported usage to the relay's running total (kept in the state, so it survives restarts). */
+function addSpend(st, r) {
+  const s = (st.spent ??= { input: 0, output: 0, usd: 0 });
+  s.input += Number(r?.usage?.input) || 0;
+  s.output += Number(r?.usage?.output) || 0;
+  s.usd += Number(r?.cost?.usd) || 0;
+}
+/** A description of the spending limit that was reached, or null. */
+export function overBudget(st, cfg) {
+  const s = st.spent ?? { input: 0, output: 0, usd: 0 };
+  if (cfg.maxCost != null && s.usd >= cfg.maxCost) return `$${s.usd.toFixed(2)} of --max-cost $${cfg.maxCost}`;
+  if (cfg.maxTokens != null && s.input + s.output >= cfg.maxTokens) return `${s.input + s.output} tokens of --max-tokens ${cfg.maxTokens}`;
+  return null;
+}
+
+/**
+ * A multi-turn cycle: the committed tree returned to the exact state of an earlier, non-adjacent
+ * turn without fewer failing tests, `times` times. (The same tree on consecutive turns is a stall,
+ * which the stall check handles.) Returns { firstTurn, count } or null.
+ */
+export function findCycle(turns, times = 2) {
+  let count = 0, firstTurn = null;
+  for (let i = 2; i < turns.length; i++) {
+    const t = turns[i];
+    if (!t.diffHash || passes(t.tests) || turns[i - 1].diffHash === t.diffHash) continue;
+    const prev = turns.slice(0, i - 1).find((u) => u.diffHash === t.diffHash && (u.tests?.failed ?? 0) <= (t.tests?.failed ?? 0));
+    if (prev) { count++; firstTurn ??= prev.n; }
+  }
+  return count >= times ? { firstTurn, count } : null;
 }
 
 /** A verify result as the relay keeps it. */
@@ -390,6 +481,7 @@ async function review(gw, st, o, info, implementer) {
     try {
       info(`\n── review by ${id}`);
       const r = await gw.run(`@${id}`, prompt, { schema: REVIEW_SCHEMA, signal: o.signal });
+      addSpend(st, r);
       const issues = (r.data.issues ?? []).map((x) => String(x).trim()).filter(Boolean).slice(0, 10);
       // Approval wins: notes that came with it are kept, but they don't block the merge.
       const approve = r.data.approve === true;
