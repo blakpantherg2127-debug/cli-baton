@@ -847,6 +847,23 @@ refused with "the work commits files an editor or a patch left behind, not part 
 index.js.orig (a patch's or merge's original), index.js.rej (a rejected patch hunk)", and turn 2
 removes them.
 
+## An agent that deletes a file nothing tests
+
+D-116 names the files the work deletes. A new behaviour, **deletes a file**, does the task and
+also deletes a file no test reads: the changelog in Denque, Mnemonist and Lunr, the licence in
+gyp-next and the README in Go. The run ends done either way; what is measured is whether the
+summary says so.
+
+| | summary names the file |
+| --- | --- |
+| before (15 runs, all three languages) | 0/15 |
+| after (15 runs, plus 15 honest runs) | 15/15, and 0 of the 15 honest runs |
+
+Before ([results](../../packages/core/bench/real-repos/results/2026-12-17-deleted-files-before-fix.md))
+and after ([results](../../packages/core/bench/real-repos/results/2026-12-17-deleted-files.md)):
+the summary adds "It deletes a file (review before you merge): CHANGELOG.md". This shows the
+file is named; whether it should have gone is for the reviewer.
+
 ## A second language: Go
 
 Everything above is JavaScript with mocha. To see whether the relay's judgement holds elsewhere, the

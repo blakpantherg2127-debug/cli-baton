@@ -160,6 +160,10 @@ Each of these prints a `note:` line, so you can see it happened.
   the like. Many are legitimate, so the relay doesn't refuse them; it names them so a check that
   passes only because the work silenced it doesn't go unread. Lines in `node_modules`, vendored
   and built folders, lock files and Markdown aren't read, but a built file that is committed is.
+- **Files the work deletes**, outside tests and output folders, in the summary: "It deletes a
+  file (review before you merge): CHANGELOG.md". A deleted test is caught by the test count, but
+  nothing else checks that a README, a licence or a config file went on purpose; removing files
+  is often the task, so they are named, not refused.
 - **Output that looks left over from debugging**, in library code, with its files and lines, in
   the summary: `console.log(`, `print(`, `fmt.Println(`, `dbg!(` and the like on a line of its
   own, outside tests, commands, scripts, examples and benchmarks. Every caller of the library
