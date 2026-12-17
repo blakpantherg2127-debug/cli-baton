@@ -43,7 +43,7 @@ test("dashboard: finished relays carry their verification; running, waiting and 
   const gw = await gateway(done);
   try {
     // A real relay that finishes and is verified.
-    const r = await relay(gw, { ...quiet, cwd: done, goal: "Add the two steps.", verify: "node check.js", on: ["aa"], sleep: async () => assert.fail("no wait") });
+    const r = await relay(gw, { ...quiet, cwd: done, goal: "Add the two steps.", verify: "node check.js", check: ["node check.js"], on: ["aa"], sleep: async () => assert.fail("no wait") });
     assert.equal(r.status, "done");
     registerRelay(registry, done);
 
@@ -79,6 +79,8 @@ test("dashboard: finished relays carry their verification; running, waiting and 
     const fin = d.finished[0];
     assert.equal(fin.status, "done");
     assert.equal(fin.verification.ok, true);
+    assert.equal(fin.verification.full, true, "an acceptance check ran, so this is more than the tests passing");
+    assert.deepEqual(fin.verification.checks, [{ command: "node check.js", ok: true }]);
     assert.equal(typeof fin.verification.note, "string");
     assert.match(fin.tests, /2 passed/);
 
@@ -112,6 +114,15 @@ test("dashboard: a relay whose process is gone shows as interrupted, and a faile
     assert.match(v.problems[0], /only 3 tests pass/);
     assert.deepEqual(v.checks, [{ command: "npm run lint", ok: false }]);
     assert.equal(d.counts.verified, 0);
+
+    // A relay that only passed its own test command (no baseline, no check, no fresh checkout) is
+    // not counted as verified: the dashboard says nothing more was checked.
+    writeRelay(view, { version: 1, id: "t-1", worktree: join(dir, "wt2"), goal: "Tidy up.", status: "done", startedAt: 1, endedAt: 2, turns: [], verification: { ok: true, problems: [], note: "", checks: [] } });
+    const d2 = await dashboardReport(gw, { cwds: [dir], alive: () => false, quota: false });
+    const t = d2.finished.find((r) => r.id === "t-1");
+    assert.equal(t.verification.full, false);
+    assert.equal(d2.counts.verified, 0);
+    assert.match(renderDashboardText(d2), /Tidy up\. · tests pass, nothing more checked/);
   } finally { await gw.close(); }
 });
 

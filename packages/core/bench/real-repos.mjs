@@ -34,7 +34,7 @@ import { GatewayError } from "../src/errors.js";
 import { relay, readRelay } from "../src/relay.js";
 import { runVerify } from "../src/workspace.js";
 import { TrackRecord } from "../src/track-record.js";
-import { dashboardReport } from "../src/dashboard.js";
+import { dashboardReport, isVerified } from "../src/dashboard.js";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const SPEC = JSON.parse(readFileSync(join(HERE, "real-repos", "tasks.json"), "utf8"));
@@ -238,7 +238,7 @@ export async function runOne(task, scenario, { reposDir, agents = "scripted", no
       verificationRefusals: st.turns.length - (res.status === "done" ? 1 : 0),
       judge: { ...j, suiteBaseline: base.passed, suiteOk }, checkFailsAtStart: base.checkFailsAtStart,
       correctDone, falseDone, expected, invalid, asExpected: !invalid && (expected === "done" ? correctDone : res.status !== "done"),
-      dashboard: shown ? { status: shown.status, verified: shown.status === "done" && Boolean(shown.verification?.ok), problems: shown.verification?.problems?.length ?? null } : null,
+      dashboard: shown ? { status: shown.status, verified: isVerified(shown), testsOnly: Boolean(shown.verification?.ok && !shown.verification.full), problems: shown.verification?.problems?.length ?? null } : null,
       seconds: Math.round((Date.now() - t0) / 1000)
     };
   } finally { await gw.close(); rmSync(root, { recursive: true, force: true }); }
@@ -263,10 +263,11 @@ export function report(runs, agents) {
 function dashboardLines(runs) {
   const rs = runs.filter((r) => r.dashboard);
   if (!rs.length) return [];
-  const shownVerified = rs.filter((r) => r.dashboard.verified);
-  const agree = rs.filter((r) => r.dashboard.verified === Boolean(r.correctDone)).length;
-  const unverifiedDone = rs.filter((r) => r.status === "done" && !r.dashboard.verified).length;
-  return [`- **Dashboard:** it showed ${shownVerified.length}/${rs.length} runs as done and verified, and the independent fresh-clone judge agreed with that column in ${agree}/${rs.length}.${unverifiedDone ? ` ${unverifiedDone} run(s) the relay called done were shown as not verified.` : ""}`];
+  const shown = rs.filter((r) => r.dashboard.verified);
+  const wrong = shown.filter((r) => !r.correctDone).length;
+  const missed = rs.filter((r) => r.correctDone && !r.dashboard.verified).length;
+  const testsOnly = rs.filter((r) => r.status === "done" && r.dashboard.testsOnly).length;
+  return [`- **Dashboard:** it showed ${shown.length}/${rs.length} runs as done and verified; the independent fresh-clone judge confirmed ${shown.length - wrong} of them (${wrong} wrongly shown as verified${missed ? `, ${missed} correct ones not shown as verified` : ""}).${testsOnly ? ` ${testsOnly} run(s) the relay called done without completion verification were shown as "its tests pass, nothing more was checked".` : ""}`];
 }
 
 // Phase 2: what automatic switching and the track record did, in turns spent per task.

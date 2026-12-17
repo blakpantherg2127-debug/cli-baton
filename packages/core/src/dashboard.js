@@ -34,6 +34,16 @@ function phase(st, alive) {
   return st.status ?? "unknown";
 }
 
+/**
+ * Whether completion verification checked more than the relay's own test command: the test count
+ * against the baseline, an acceptance check, or a fresh checkout. A relay run without it (an old
+ * state, or the library's baseline: false) passed its tests and nothing else, and is shown so.
+ */
+function fullCheck(st, v) {
+  return Boolean((st.baseline?.tests?.passed > 0) || v.checks?.length || v.clean || st.protect?.length);
+}
+const isVerified = (r) => r.status === "done" && Boolean(r.verification?.ok && r.verification.full);
+
 function relayRow(st, project, now, alive) {
   const p = phase(st, alive);
   const v = st.verification;
@@ -44,8 +54,8 @@ function relayRow(st, project, now, alive) {
     startedAt: st.startedAt ?? null, endedAt: st.endedAt ?? null, waitingUntil: st.waitingUntil && st.waitingUntil > now ? st.waitingUntil : null,
     tests: st.turns?.at(-1)?.tests?.summary ?? st.baseline?.tests?.summary ?? null,
     spent: st.spent ?? { input: 0, output: 0, usd: 0 },
-    verification: v ? { ok: Boolean(v.ok), note: v.note ?? null, problems: v.problems ?? [], checks: (v.checks ?? []).map((c) => ({ command: c.command, ok: c.exitCode === 0 })), clean: v.clean ? Boolean(v.clean.ok) : null, sha: v.sha ? String(v.sha).slice(0, 12) : null }
-      : st.pendingVerification?.length ? { ok: false, problems: st.pendingVerification, note: null, checks: [], clean: null, sha: null } : null,
+    verification: v ? { ok: Boolean(v.ok), full: fullCheck(st, v), note: v.note ?? null, problems: v.problems ?? [], checks: (v.checks ?? []).map((c) => ({ command: c.command, ok: c.exitCode === 0 })), clean: v.clean ? Boolean(v.clean.ok) : null, sha: v.sha ? String(v.sha).slice(0, 12) : null }
+      : st.pendingVerification?.length ? { ok: false, full: false, problems: st.pendingVerification, note: null, checks: [], clean: null, sha: null } : null,
     summary: st.summary ?? null,
     merge: st.merge ? { into: st.merge.into, clean: st.merge.clean, conflicts: st.merge.conflicts ?? [] } : null
   };
@@ -112,7 +122,7 @@ export async function dashboardReport(gw, { cwds = [], projects = null, now = Da
   const verified = relays.filter((r) => r.verification);
   return {
     at: now,
-    counts: { running: active.filter((r) => r.phase === "running").length, waiting: active.filter((r) => r.phase === "waiting").length, queued: queued.length, finished: relays.length - active.length, verified: verified.filter((r) => r.verification.ok && r.status === "done").length },
+    counts: { running: active.filter((r) => r.phase === "running").length, waiting: active.filter((r) => r.phase === "waiting").length, queued: queued.length, finished: relays.length - active.length, verified: verified.filter(isVerified).length },
     relays: active, queued, finished, agents, spending,
     trackRecord: (() => { try { return trackRecordFor(gw).table(); } catch { return []; } })(),
     projects: list.map((p) => ({ name: p.name, path: p.path ?? null }))
@@ -149,7 +159,7 @@ const num=(n)=>Number(n||0).toLocaleString();const usd=(n)=>n?"$"+Number(n).toFi
 const PH={running:["ok","running"],waiting:["warn","waiting for a reset"],interrupted:["bad","interrupted"],paused:["warn","paused"]};
 const ST={done:["ok","done"],stuck:["bad","stuck"],limit:["warn","stopped at a limit"],unavailable:["bad","no agent available"]};
 function verif(v,status){if(!v)return'<div class="muted">not verified yet</div>';
- const head=v.ok&&status==="done"?'<span class="ok">✓ verified</span>':v.ok?'<span class="ok">✓ verification passed</span>':'<span class="bad">✗ not verified</span>';
+ const head=v.ok&&!v.full?'<span class="warn">~ its tests pass, nothing more was checked</span>':v.ok&&status==="done"?'<span class="ok">✓ verified</span>':v.ok?'<span class="ok">✓ verification passed</span>':'<span class="bad">✗ not verified</span>';
  const checks=v.checks.map((c)=>'<span class="chip '+(c.ok?"ok":"bad")+'">'+(c.ok?"✓ ":"✗ ")+esc(c.command)+'</span>').join("");
  const clean=v.clean===null?"":'<span class="chip '+(v.clean?"ok":"bad")+'">'+(v.clean?"✓":"✗")+' fresh checkout</span>';
  return '<div>'+head+(v.sha?' <span class="muted">on '+esc(v.sha)+'</span>':'')+(v.note?' <span class="muted">· '+esc(v.note)+'</span>':'')+'</div>'+(checks||clean?'<div>'+checks+clean+'</div>':'')+(v.problems.length?'<ul>'+v.problems.map((p)=>'<li class="muted">'+esc(p)+'</li>').join("")+'</ul>':'')}
@@ -202,6 +212,8 @@ export async function serveDashboard({ gateway, token, host = "127.0.0.1", port 
   return { url: `http://${a.family === "IPv6" ? `[${a.address}]` : a.address}:${a.port}`, close: () => new Promise((r) => server.close(() => r())) };
 }
 
+export { isVerified };
+
 /** A plain-text summary of the same report, for `cli-baton dashboard --once`. */
 export function renderDashboardText(d) {
   const lines = [`${d.counts.running} running, ${d.counts.waiting} waiting, ${d.counts.queued} queued, ${d.counts.finished} finished (${d.counts.verified} done and verified)`];
@@ -212,6 +224,6 @@ export function renderDashboardText(d) {
   const t = d.spending.total;
   lines.push(`Spending: ${t.input + t.output} tokens${t.usd ? `, $${t.usd.toFixed(2)} priced` : ""}`);
   if (d.finished.length) lines.push("Finished:");
-  for (const r of d.finished.slice(0, 10)) lines.push(`  ${r.status.padEnd(11)} ${r.project}: ${r.goal ?? "(picked up)"} · ${r.verification ? (r.verification.ok ? "verified" : `not verified: ${r.verification.problems[0] ?? ""}`) : "no verification"}`);
+  for (const r of d.finished.slice(0, 10)) lines.push(`  ${r.status.padEnd(11)} ${r.project}: ${r.goal ?? "(picked up)"} · ${r.verification ? (r.verification.ok ? (r.verification.full ? "verified" : "tests pass, nothing more checked") : `not verified: ${r.verification.problems[0] ?? ""}`) : "no verification"}`);
   return lines.join("\n");
 }

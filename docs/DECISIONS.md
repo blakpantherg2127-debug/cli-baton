@@ -423,6 +423,9 @@ and why. P-entries were provisional choices made while the design awaited approv
   how relays run. A relay that is "running" with no live process is shown as interrupted, not
   running, because that is what `--resume-all` will find. Verification is shown as the relay
   recorded it (checks, fresh checkout, problems), and "done and verified" counts only relays whose
-  last verification passed, since that is the number to trust. Same safety as `quota --serve`:
+  last verification passed *and* checked more than the relay's own test command: the test count
+  against the baseline, an acceptance check, a fresh checkout or protected files. A relay that only
+  passed its tests is shown as "its tests pass, nothing more was checked": in the real-repo bench
+  run without completion verification, most such dones were wrong. Same safety as `quota --serve`:
   loopback only, the token in the URL fragment, data only from `/dashboard.json` with the token,
   live quota reads at most every 2 minutes.
