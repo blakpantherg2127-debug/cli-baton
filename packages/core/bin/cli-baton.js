@@ -9,7 +9,7 @@ import { SELF } from "../src/self.js";
 const [cmd = "help", ...rest] = process.argv.slice(2);
 const flags = new Set(rest.filter((a) => a.startsWith("--")));
 const flag = (name, dflt) => { const i = rest.indexOf(name); return i >= 0 && rest[i + 1] && !rest[i + 1].startsWith("--") ? rest[i + 1] : dflt; };
-const positional = rest.filter((a, i) => !a.startsWith("--") && !(i > 0 && rest[i - 1].startsWith("--") && ["--port", "--config", "--tools", "--host", "--out", "--from", "--id", "--model", "--session", "--below", "--on", "--file", "--prompt", "--verify", "--matcher", "--max-turns", "--max-hours", "--relay", "--review-by", "--review-rounds", "--log", "--max-cost", "--max-tokens", "--max-crashes", "--max-restarts", "--queue", "--workers", "--setup", "--check", "--protect"].includes(rest[i - 1])));
+const positional = rest.filter((a, i) => !a.startsWith("--") && !(i > 0 && rest[i - 1].startsWith("--") && ["--port", "--config", "--tools", "--host", "--out", "--from", "--id", "--model", "--session", "--below", "--on", "--file", "--prompt", "--verify", "--matcher", "--max-turns", "--max-hours", "--relay", "--review-by", "--review-rounds", "--log", "--max-cost", "--max-tokens", "--max-crashes", "--max-restarts", "--queue", "--workers", "--setup", "--check", "--protect", "--switch-after"].includes(rest[i - 1])));
 /** Every value of a flag that may be given more than once (--check a --check b). */
 const all = (name) => rest.flatMap((a, i) => (a === name && rest[i + 1] && !rest[i + 1].startsWith("--") ? [rest[i + 1]] : []));
 const gwOpts = () => ({ ...(flag("--config") ? { config: flag("--config") } : {}) });
@@ -37,6 +37,10 @@ const HELP = `cli-baton <command>
            --check "<cmd>"       an acceptance check that must pass too (repeat for more); it should fail
                          before the change, and the files it names may not be changed by the agents
            --protect "<glob>"    files the agents must not change (tests/**, repeat for more)
+           Automatic switching: an agent at its limit, or with no progress in 2 turns in a row
+                         (--switch-after <n>; --no-switch keeps the same agent), hands the work to the
+                         next agent. The first agent is the one with the best track record on this
+                         kind of task (fix, feature, refactor … per language); --no-learn ignores it.
            --clean-verify        before done, run setup, verify and checks again in a fresh checkout
            Done means: verify and every check pass on a committed revision, no protected file changed,
                          and at least as many tests pass as before any change (--no-baseline to skip).
@@ -50,6 +54,8 @@ const HELP = `cli-baton <command>
                          next agent in this terminal with the handoff loaded; run it again later to
                          carry on elsewhere (the history follows). --show: print the handoff only.
            --print [--allow-edits] [--verify "npm test"]   one headless agent turn instead
+           When the agent you're in stops at its usage limit, the next one opens with the
+                         handoff by itself (--no-switch: just tell me).
   watch [--relay "npm test"] [--log file]
                          notice when Claude Code or Codex hits its usage limit, even used directly
                          (from their own log records): cli-baton routes around it until the reset
@@ -61,7 +67,10 @@ const HELP = `cli-baton <command>
                          notification to run \`cli-baton continue\`, and cli-baton routes around Claude
                          until the reset (default: this project's .claude/settings.local.json)
   run "<prompt>" [--model best] [--session id] [--agent [--allow-edits]] [--verify "npm test"] [--json]
-                         one prompt with failover across your backends, streamed
+                         one prompt with failover across your backends, streamed; an agent that hits
+                         its limit mid-answer hands over to the next one (--no-switch to stop instead)
+  track-record [--reset] which agent finishes which kind of task on this machine (what relay and
+                         continue learn from); counts only, no goals or code
 
   detect                 list the CLIs and API keys found on this machine, and the aliases built from them
   status                 target states (ready / cooling until … / unavailable) and aliases
@@ -122,7 +131,8 @@ async function main() {
       try {
         // Interactive by default in a terminal; --print (or no terminal, e.g. in scripts) runs headless.
         const interactive = !flags.has("--print") && Boolean(process.stdin.isTTY && process.stdout.isTTY);
-        await continueSession(gw, { cwd: process.cwd(), from: flag("--from"), file: flag("--file"), on: flag("--on"), prompt: flag("--prompt"), show: flags.has("--show"), fresh: flags.has("--fresh"), verify: flag("--verify"), allowEdits: flags.has("--allow-edits"), interactive });
+        await continueSession(gw, { cwd: process.cwd(), from: flag("--from"), file: flag("--file"), on: flag("--on"), prompt: flag("--prompt"), show: flags.has("--show"), fresh: flags.has("--fresh"), verify: flag("--verify"), allowEdits: flags.has("--allow-edits"), interactive,
+          autoSwitch: !flags.has("--no-switch"), notify: async (n) => (await import("../src/wall.js")).desktopNotify(n) });
       } finally { await gw.close(); }
       return 0;
     }
@@ -231,6 +241,7 @@ async function main() {
         review: flags.has("--review") || flags.has("--review-by"), reviewBy: flag("--review-by"), reviewRounds: num("--review-rounds"),
         maxCost: num("--max-cost"), maxTokens: num("--max-tokens"), maxCrashes: num("--max-crashes"), setup: flag("--setup"),
         check: all("--check"), protect: all("--protect"), cleanVerify: flags.has("--clean-verify"), baseline: !flags.has("--no-baseline"),
+        switchAfter: flags.has("--no-switch") ? 0 : num("--switch-after"), learn: !flags.has("--no-learn"),
         notify: (n) => desktopNotify(n) };
       try {
         if (queueFile) {
@@ -248,8 +259,21 @@ async function main() {
       const { runPrompt } = await import("../src/continue.js");
       const gw = await createGateway(gwOpts());
       try {
-        await runPrompt(gw, { prompt: positional.join(" "), model: flag("--model", "best"), sessionId: flag("--session"), agent: flags.has("--agent"), allowEdits: flags.has("--allow-edits"), cwd: process.cwd(), verify: flag("--verify"), json: flags.has("--json") });
+        await runPrompt(gw, { prompt: positional.join(" "), model: flag("--model", "best"), sessionId: flag("--session"), agent: flags.has("--agent"), allowEdits: flags.has("--allow-edits"), cwd: process.cwd(), verify: flag("--verify"), json: flags.has("--json"), switchOnLimit: !flags.has("--no-switch") });
       } finally { await gw.close(); }
+      return 0;
+    }
+    case "track-record": {
+      const { TrackRecord } = await import("../src/track-record.js");
+      const { defaultSharedDir } = await import("../src/state.js");
+      const { join } = await import("node:path");
+      const tr = new TrackRecord({ file: join(defaultSharedDir(), "track-record.json") });
+      if (flags.has("--reset")) { tr.reset(); console.log("Track record cleared."); return 0; }
+      const rows = tr.table();
+      if (!rows.length) { console.log("No track record yet: relays record each agent's turns by kind of task as they run."); return 0; }
+      console.log("kind            agent        turns  finished  progress  none  limits  errors  score");
+      for (const r of rows) console.log(`${r.kind.padEnd(16)}${r.agent.padEnd(13)}${String(r.turns).padStart(5)}${String(r.finishes).padStart(10)}${String(r.progress).padStart(10)}${String(r.none).padStart(6)}${String(r.limits).padStart(8)}${String(r.errors).padStart(8)}  ${r.score == null ? "  (too few turns)" : `${Math.round(r.score * 100)}%`}`);
+      console.log(`\nScore: finished = 1, progress = ½, none = 0, shrunk toward the agent's overall rate. Limits and errors never count against an agent.`);
       return 0;
     }
     case "detect": {

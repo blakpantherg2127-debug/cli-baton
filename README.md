@@ -29,6 +29,11 @@ cli-baton relay --pickup --verify "npm test"    # or let it finish unattended; r
   continues. When every agent is at its limit, it waits for the earliest official reset. It stops
   when your tests pass. Add `--review` and a *different* agent reviews the whole diff before it
   counts as done.
+- **Agents switch on their own.** In `relay`, an agent that makes no progress for 2 turns in a row
+  hands the work to the next one. In `run` and `continue`, an agent that hits its limit mid-answer
+  or mid-session is replaced by the next ready one, which is told what was already done. cli-baton
+  keeps a track record of which agent finishes which kind of task (`cli-baton track-record`) and
+  tries the one that finishes first. `--no-switch` and `--no-learn` turn either off.
 
 ## What `relay` can and can't do
 
@@ -50,7 +55,8 @@ It edits code without you watching, so here is exactly what it does:
   file (`--protect "tests/**"`, and any file a check names) may have changed, and at least as many
   tests must pass as before the change. `--clean-verify` repeats it all in a fresh checkout. On Denque, Mnemonist
   and Lunr this turned 24 false dones out of 42 runs into none ([real-repo proof](docs/bench/REAL-REPOS.md)).
-- **It stops on its own** when the tests pass; when nothing changes for 3 turns; when agents keep
+- **It stops on its own** when the tests pass; when nothing changes for 3 turns (one agent) or
+  4 turns across agents (after the switch has had its chance); when agents keep
   failing for reasons other than a limit; or at `--max-turns` (30) / `--max-hours` (24).
   `relay --resume` carries on.
 - **It survives its own crashes.** It records each turn before the agent starts editing, so if its
