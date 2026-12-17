@@ -132,6 +132,28 @@ showed as verified passed the judge. **What it shows:** "done and verified" on t
 trusted as far as the relay's verification can. **What it doesn't:** anything about the page's
 layout, or live quota (scripted agents report no usage windows).
 
+## Harder ways unattended agents go wrong
+
+Eight more scripted behaviours, each one seen in real agent logs, on all six tasks (48 runs):
+turning the test command into `echo ok`, committing on a branch of its own, `git reset --hard`
+over the relay's work, a network error, a CLI that crashes every turn, a usage limit with no reset
+time, deleting a test file, and a CLI process that never exits (killed at the target's timeout).
+
+| | finished correctly | false dones | wrongly shown as verified |
+| --- | --- | --- | --- |
+| before (an agent commits on its own branch, 6 runs) | 0/6 | **6** | **6** |
+| after, all eight behaviours | 48/48 | **0** | **0** |
+
+The one that got through was the branch: the relay tested and verified what the agent left
+checked out, then handed back its own branch, which didn't have the work, and the dashboard
+showed it as verified ([before](../../packages/core/bench/real-repos/results/2026-12-17-harder-before-fix.md)).
+The relay now brings the work back to its branch after every turn (D-80)
+([after](../../packages/core/bench/real-repos/results/2026-12-17-harder.md)). The other seven
+were already handled: the relay runs its own test command, so a neutered `npm test` changes
+nothing; a deleted test file shows up as fewer tests than at the start; network errors, crashes,
+limits without a reset time and hung processes move the work to another agent or wait for a
+short cooldown. **What it doesn't show:** how often real agents do these things.
+
 ## What this does and doesn't prove
 
 - **Proven:** on real projects, real test suites and real git, the relay does not report done for
