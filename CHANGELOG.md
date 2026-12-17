@@ -6,6 +6,7 @@ before 1.0, minor versions may change the API.
 ## 0.2.0 (not yet published)
 
 ### cli-baton
+- **Two relays started in the same second in one folder no longer collide.** The second in-place relay failed with "a branch named baton/relay-… already exists"; it now takes `-2`, `-3` and so on.
 - **`watch` no longer misses a wall when the OS drops a file event.** On macOS, a log written just after `watch` started (or in a burst) could go unreported, which also made CI flaky. A sweep every 2 s now backs up native file events: it stats the logs being tailed and re-lists only folders that gained a file, so a missed event costs at most one sweep.
 - **Persistent project intelligence: what a project teaches is handed to every later agent there** (`test/lessons.test.js`):
   - **Recorded by the relay, from what actually happened:** the setup and test commands and whether they worked, the project's conventions (package manager and lock file, module system, test runner and folder, lint and format tools, indentation, Node version), failures an agent fixed with the files the fix changed, and every shortcut completion verification refused (skipped or deleted tests, an edited protected file, work that only passes with an uncommitted file) or a commit that failed. Kept in `.clibaton/lessons.json`.

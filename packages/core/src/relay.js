@@ -237,7 +237,9 @@ async function runRelay(gw, o) {
     if (dirty.out && !picked && existing?.status === "running") throw new GatewayError("a relay in this folder was cut off before it finished, and left uncommitted work", { code: "INVALID_REQUEST", hint: `Run \`cli-baton relay --resume\`: it commits that work as a checkpoint on ${existing.branch} and carries on.` });
     if (dirty.out && !picked) throw new GatewayError("the working tree has uncommitted changes", { code: "INVALID_REQUEST", hint: "Commit or stash them first: the relay commits a checkpoint after every turn on a branch of its own, and must not sweep your own edits into it. (With --pickup, uncommitted work is taken to be the agent session's, and becomes the first checkpoint.)" });
     const stamp = new Date(now()).toISOString().replace(/[-:]/g, "").replace(/\..*$/, "").replace("T", "-");
-    const branch = `baton/relay-${stamp}`;
+    // Two relays started in the same second would get the same name: the second takes a suffix.
+    let branch = `baton/relay-${stamp}`;
+    for (let n = 2; (await git(o.cwd, ["rev-parse", "--verify", "--quiet", `refs/heads/${branch}`], o.signal)).ok; n++) branch = `baton/relay-${stamp}-${n}`;
     const base = (await git(o.cwd, ["rev-parse", "HEAD"], o.signal)).out || null;
     lockRelay(gw, o, { worktree: null });
     const sw = await git(o.cwd, ["switch", "-c", branch], o.signal);
