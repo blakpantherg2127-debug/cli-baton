@@ -660,7 +660,10 @@ and why. P-entries were provisional choices made while the design awaited approv
   secrets and services), or find the common ones and require those that pass before any change.
   The last was taken: package.json scripts named typecheck, type-check, check-types, types,
   typescript, tsc and lint, Makefile targets typecheck, lint and vet, and `go vet ./...` in a Go
-  module, and in Python `ruff check`, `flake8` and `mypy` when the project's config sets them
+  module, a `build` script that is only `tsc` when there is no other type check (test runners
+  such as Vitest strip types without checking them, so in many TypeScript projects the build is
+  the only type check; a build that does more, bundling say, is left alone as too slow and too
+  varied), and in Python `ruff check`, `flake8` and `mypy` when the project's config sets them
   up (mypy only when its config names the files, since with no arguments it checks nothing). A
   check that already fails isn't required (the project was already failing it, and
   fixing that isn't the task); one that writes into the checkout isn't either, and what it wrote

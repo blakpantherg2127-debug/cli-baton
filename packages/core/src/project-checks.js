@@ -41,6 +41,12 @@ export function projectChecks(cwd, verify = "") {
     taken.add(name === "type-check" || name === "check-types" || name === "types" || name === "typescript" || name === "tsc" ? "typecheck" : name);
     if (!ran(name, body.trim())) out.push(`npm run -s ${name}`);
   }
+  // A build that is the TypeScript compiler and nothing else is the project's type check, where it
+  // has no other (a test runner that strips types, like Vitest or tsx, never checks them).
+  if (!taken.has("typecheck") && typeof scripts.build === "string" && /^\s*tsc(\s+(-p|--project|-b|--build)\s+\S+|\s+--noEmit)*\s*$/.test(scripts.build)) {
+    taken.add("typecheck");
+    if (!ran("build", scripts.build.trim())) out.push("npm run -s build");
+  }
   try {
     const mk = readFileSync(join(cwd, "Makefile"), "utf8");
     for (const t of MAKE_TARGETS) {

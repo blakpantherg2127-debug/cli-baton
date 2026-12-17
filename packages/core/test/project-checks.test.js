@@ -59,3 +59,11 @@ test("notInstalled tells a missing tool from a failing check", () => {
   assert.ok(notInstalled({ exitCode: 1, output: "'ruff' is not recognized as an internal or external command," }));
   assert.ok(!notInstalled({ exitCode: 1, output: "Found 2 errors." }));
 });
+
+test("a build that is only the TypeScript compiler counts as the type check, where there is no other", () => {
+  assert.deepEqual(projectChecks(dir(pkg({ build: "tsc", test: "vitest run" })), "npx vitest run"), ["npm run -s build"]);
+  assert.deepEqual(projectChecks(dir(pkg({ build: "tsc -p tsconfig.build.json" })), "npm test"), ["npm run -s build"]);
+  assert.deepEqual(projectChecks(dir(pkg({ build: "tsc && vite build" })), "npm test"), [], "a build that does more is left alone");
+  assert.deepEqual(projectChecks(dir(pkg({ build: "tsc", typecheck: "tsc --noEmit" })), "npm test"), ["npm run -s typecheck"]);
+  assert.deepEqual(projectChecks(dir(pkg({ build: "tsc", test: "npm run build && node --test" })), "npm test"), []);
+});
