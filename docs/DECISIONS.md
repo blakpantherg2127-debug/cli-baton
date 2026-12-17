@@ -786,3 +786,10 @@ and why. P-entries were provisional choices made while the design awaited approv
   and a fresh CI run on three systems, one after another, for 35 pull requests. A merge commit
   keeps each item's own commits, needs no rebase, and merges each pull request only once its own
   CI is green on Linux, macOS and Windows, which is the rule that matters.
+- **D-110 A file mode changed against what the file is isn't done.** `chmod -R +x`, a copy
+  through a tool that drops modes, or a checkout on a drive that marks every file executable
+  commits mode changes the tests never notice. Refusing every mode change would also refuse a
+  task that adds a script, so the file's own content decides: a file without a `#!` line that
+  becomes executable, or a script with one that stops being executable, sends the work back with
+  the files named; a change that agrees with the file is left alone. Windows keeps no mode, so
+  there git records none and nothing is counted.

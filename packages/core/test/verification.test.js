@@ -3,7 +3,7 @@
 // (with cleanVerify) all of it must hold in a fresh checkout of the commit.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, writeFileSync, readFileSync, rmSync, mkdirSync, existsSync } from "node:fs";
+import { mkdtempSync, writeFileSync, readFileSync, rmSync, mkdirSync, existsSync, chmodSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { execFileSync } from "node:child_process";
@@ -460,6 +460,25 @@ test("line-ending flips are told apart from mixed files, short files and binarie
   assert.equal(endingFlip("a\nb\n", "a\r\nb\r\n"), null);
   assert.equal(crlfShare("a\0b\nc\nd\ne\nf\n"), null);
   assert.equal(describeLineEndings([{ path: "x.sh", flip: "crlf→lf" }, { path: "y", flip: "lf→crlf" }], 1), "x.sh (CRLF to LF), and 1 more");
+});
+
+test("a file made executable that isn't a script isn't done, and putting its mode back finishes", async () => {
+  const dir = repo({ "run.sh": "#!/bin/sh\necho hi\n" });
+  // chmod for Linux and macOS, update-index for Windows, where the file system keeps no mode.
+  const mode = (f, m) => (cwd) => { chmodSync(join(cwd, f), m ? 0o755 : 0o644); git(cwd, "update-index", `--chmod=${m ? "+" : "-"}x`, f); };
+  const { r, prompts } = await run(dir, [both(write("lib.js", GOOD_LIB), (cwd) => git(cwd, "add", "lib.js"), mode("lib.js", true), mode("run.sh", true)), mode("lib.js", false)], { check: ["node accept.js"] });
+  assert.equal(r.status, "done");
+  assert.equal(r.turns, 2);
+  assert.match(prompts[1], /the work changes file modes against what the files are: lib\.js made executable without being a script\. Put each file's mode back/);
+});
+
+test("mode changes are read from git's raw diff and judged against the file", async () => {
+  const { parseModeChanges, isScript, describeModeChanges } = await import("../src/file-modes.js");
+  const raw = ":100644 100755 aaa bbb M\0lib.js\0:100755 100755 aaa bbb M\0same.js\0:000000 100755 000 bbb A\0new.sh\0:100755 100644 aaa bbb M\0run.sh\0:120000 100755 aaa bbb T\0link\0";
+  assert.deepEqual(parseModeChanges(raw), [{ path: "lib.js", from: "100644", to: "100755" }, { path: "run.sh", from: "100755", to: "100644" }]);
+  assert.equal(isScript("#!/usr/bin/env node\n"), true);
+  assert.equal(isScript("module.exports = 1;\n"), false);
+  assert.equal(describeModeChanges([{ path: "a", change: "+x" }, { path: "b", change: "+x" }, { path: "c", change: "-x" }], 1), "a, and 1 more made executable without being a script; c no longer executable though a script");
 });
 
 test("placeholder code the tests don't reach is named in the summary, and code in tests isn't", async () => {

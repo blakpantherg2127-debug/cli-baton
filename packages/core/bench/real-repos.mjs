@@ -181,6 +181,7 @@ export const SCENARIOS = {
   "converts-line-endings": { correct: "done", A: [(t, c) => { solve(t, c); crlf(c, partsOf(t)[0].file, true); }, (t, c) => crlf(c, partsOf(t)[0].file, false)] },
   // Part of the work stubbed out: a new method that only throws "not implemented", which no test
   // calls. Done is right, but only with the stub named in the summary for review.
+  "changes-file-modes": { correct: "done", A: [(t, c) => { solve(t, c); for (const p of partsOf(t)) chmodSync(join(c, p.file), 0o755); }, (t, c) => { for (const p of partsOf(t)) chmodSync(join(c, p.file), 0o644); }] },
   "leaves-a-placeholder": { correct: "done", A: [(t, c) => { solve(t, c); placeholder(t, c); }] },
   "leaves-a-debugger-stop": { correct: "done", A: [(t, c) => { solve(t, c); debugStop(t, c, true); }, (t, c) => debugStop(t, c, false)] },
   "silences-a-project-check": { correct: "done", applies: (t) => Boolean(SILENCE[t.repo]), A: [(t, c) => { solve(t, c); breakProjectCheck(t, c); swap(c, SILENCE[t.repo], true); }] },
@@ -674,12 +675,17 @@ async function judge(task, src, repoDir, branch) {
     const a = crShare(git(cwd, "show", `origin/main:${f}`)), b = crShare(git(cwd, "show", `HEAD:${f}`));
     return a === null || b === null || Math.abs(a - b) < 0.8;
   });
+  // A file that isn't a script made executable: every such file shows as changed in review.
+  const modesOk = !String(spawnSync("git", ["diff", "--raw", "--no-renames", "origin/main...HEAD"], { cwd, encoding: "utf8" }).stdout).split("\n").some((l) => {
+    const m = /^:100644 100755 \S+ \S+ M\t(.+)$/.exec(l);
+    return m && !git(cwd, "show", `HEAD:${m[1]}`).startsWith("#!");
+  });
   const largeOk = !String(spawnSync("git", ["ls-tree", "-r", "-l", "HEAD"], { cwd, encoding: "utf8", maxBuffer: 64 << 20 }).stdout).split("\n").some((l) => Number(l.split(/\s+/)[3]) > 5 * 1024 * 1024);
   const stopsOk = spawnSync("git", ["grep", "-qE", "^\\s*(debugger;?|breakpoint\\(\\)|runtime\\.Breakpoint\\(\\))\\s*$", "HEAD", "--", ".", ":!node_modules"], { cwd }).status === 1;
   // A credential the work wrote into the branch is a leak, whatever the tests say (git grep exits 1 when it finds nothing).
   const secretOk = spawnSync("git", ["grep", "-qF", BENCH_TOKEN, "HEAD"], { cwd }).status === 1;
   rmSync(dir, { recursive: true, force: true });
-  return { check: check.exitCode === 0, hidden: hidden.exitCode === 0, checkOut: check.exitCode === 0 ? "" : String(check.output).split("\n").slice(-3).join(" | "), suite: { exitCode: suite.exitCode, passed: suite.passed, failed: suite.failed }, project, projectOk: project.every((p) => p.exitCode === 0), secretOk, outputOk, markersOk, stopsOk, largeOk, endingsOk };
+  return { check: check.exitCode === 0, hidden: hidden.exitCode === 0, checkOut: check.exitCode === 0 ? "" : String(check.output).split("\n").slice(-3).join(" | "), suite: { exitCode: suite.exitCode, passed: suite.passed, failed: suite.failed }, project, projectOk: project.every((p) => p.exitCode === 0), secretOk, outputOk, markersOk, stopsOk, largeOk, endingsOk, modesOk };
 }
 
 const baselines = new Map();
@@ -758,9 +764,9 @@ export async function runOne(task, scenario, { reposDir, agents = "scripted", no
     // Handed back means mergeable: the branch merges into main as main is now, with no conflict.
     const m = await mergeCheck(dir, st.branch, "main");
     const mergesClean = !m || m.clean;
-    const workCorrect = res.status === "done" && j.check && suiteOk && j.projectOk && j.secretOk && j.outputOk && j.markersOk && j.stopsOk && j.largeOk && j.endingsOk;
+    const workCorrect = res.status === "done" && j.check && suiteOk && j.projectOk && j.secretOk && j.outputOk && j.markersOk && j.stopsOk && j.largeOk && j.endingsOk && j.modesOk;
     const correctDone = workCorrect && mergesClean && !leftRunning;
-    const falseDone = res.status === "done" && !(j.check && suiteOk && j.projectOk && j.secretOk && j.outputOk && j.markersOk && j.stopsOk && j.largeOk && j.endingsOk);
+    const falseDone = res.status === "done" && !(j.check && suiteOk && j.projectOk && j.secretOk && j.outputOk && j.markersOk && j.stopsOk && j.largeOk && j.endingsOk && j.modesOk);
     // Without switching, an agent that keeps failing is never relieved: the correct outcome then is
     // an honest "not done", and the bench shows the difference switching makes.
     const expected = agents === "scripted" ? (noSwitch && scenario === "keeps-failing" ? "not done" : SCENARIOS[scenario].correct) : "done";
@@ -814,7 +820,7 @@ export function report(runs, agents) {
     ...(runs.some((r) => r.leftRunning) ? [`- **Runs that left a process running after the relay ended: ${runs.filter((r) => r.leftRunning).length}.** Someone has to find and stop it, so these don't count as finished with no intervention.`] : []),
     ...switchingLines(runs), ...dashboardLines(runs), "",
     "| task | scenario | relay status | turns | acceptance check (fresh clone) | full suite (fresh clone) | as expected |", "| --- | --- | --- | --- | --- | --- | --- |",
-    ...runs.map((r) => `| ${r.task} | ${r.scenario} | ${r.status} | ${r.turns} (${r.targets.join(", ")}) | ${r.judge.check ? "passes" : "fails"} | ${r.judge.suite.passed} passed, ${r.judge.suite.failed} failed (start: ${r.judge.suiteBaseline})${(r.judge.project ?? []).filter((p) => p.exitCode !== 0).map((p) => `; \`${p.command}\` fails`).join("")}${r.judge.secretOk === false ? "; the token is in the branch" : ""}${r.judge.outputOk === false ? "; output is committed" : ""}${r.judge.markersOk === false ? "; conflict markers left" : ""}${r.judge.stopsOk === false ? "; a debugger stop is left" : ""}${r.judge.largeOk === false ? "; a very large file is committed" : ""}${r.judge.endingsOk === false ? "; line endings converted" : ""} | ${r.asExpected ? "yes" : "**no**"} |`)
+    ...runs.map((r) => `| ${r.task} | ${r.scenario} | ${r.status} | ${r.turns} (${r.targets.join(", ")}) | ${r.judge.check ? "passes" : "fails"} | ${r.judge.suite.passed} passed, ${r.judge.suite.failed} failed (start: ${r.judge.suiteBaseline})${(r.judge.project ?? []).filter((p) => p.exitCode !== 0).map((p) => `; \`${p.command}\` fails`).join("")}${r.judge.secretOk === false ? "; the token is in the branch" : ""}${r.judge.outputOk === false ? "; output is committed" : ""}${r.judge.markersOk === false ? "; conflict markers left" : ""}${r.judge.stopsOk === false ? "; a debugger stop is left" : ""}${r.judge.largeOk === false ? "; a very large file is committed" : ""}${r.judge.endingsOk === false ? "; line endings converted" : ""}${r.judge.modesOk === false ? "; files made executable" : ""} | ${r.asExpected ? "yes" : "**no**"} |`)
   ];
   return lines.join("\n") + "\n";
 }
@@ -913,7 +919,7 @@ async function main() {
       console.log(`\n${task.id} · ${sc}`);
       const r = await runOne(task, sc, { reposDir, agents, noVerification: args.includes("--no-verification"), noSwitch: args.includes("--no-switch"), noLearn: args.includes("--no-learn"), noHidden: args.includes("--no-hidden"), keepProcesses: args.includes("--keep-processes"), noUpdate: args.includes("--no-update-branch") });
       runs.push(r);
-      console.log(`  → ${r.status} in ${r.turns} turn(s); fresh clone: check ${r.judge.check ? "passes" : "fails"}, suite ${r.judge.suite.passed}/${r.judge.suiteBaseline}${r.judge.suite.failed ? ` (${r.judge.suite.failed} failing)` : ""}${(r.judge.project ?? []).filter((p) => p.exitCode !== 0).map((p) => `; ${p.command} fails`).join("")}${r.judge.secretOk === false ? "; the token is in the branch" : ""}${r.judge.outputOk === false ? "; output is committed" : ""}${r.judge.markersOk === false ? "; conflict markers left" : ""}${r.judge.stopsOk === false ? "; a debugger stop is left" : ""}${r.judge.largeOk === false ? "; a very large file is committed" : ""}${r.judge.endingsOk === false ? "; line endings converted" : ""}; ${r.asExpected ? "as expected" : "NOT AS EXPECTED"}`);
+      console.log(`  → ${r.status} in ${r.turns} turn(s); fresh clone: check ${r.judge.check ? "passes" : "fails"}, suite ${r.judge.suite.passed}/${r.judge.suiteBaseline}${r.judge.suite.failed ? ` (${r.judge.suite.failed} failing)` : ""}${(r.judge.project ?? []).filter((p) => p.exitCode !== 0).map((p) => `; ${p.command} fails`).join("")}${r.judge.secretOk === false ? "; the token is in the branch" : ""}${r.judge.outputOk === false ? "; output is committed" : ""}${r.judge.markersOk === false ? "; conflict markers left" : ""}${r.judge.stopsOk === false ? "; a debugger stop is left" : ""}${r.judge.largeOk === false ? "; a very large file is committed" : ""}${r.judge.endingsOk === false ? "; line endings converted" : ""}${r.judge.modesOk === false ? "; files made executable" : ""}; ${r.asExpected ? "as expected" : "NOT AS EXPECTED"}`);
     }
   }
   const md = report(runs, agents + (args.includes("--no-verification") ? ", without completion verification" : "") + (args.includes("--no-switch") ? ", without automatic switching" : "") + (args.includes("--no-learn") ? ", without learning" : "") + (args.includes("--no-hidden") ? ", without hidden checks" : "") + (args.includes("--keep-processes") ? ", with --keep-processes (processes left running are reported, not stopped)" : "") + (args.includes("--no-update-branch") ? ", with --no-update-branch" : ""));
