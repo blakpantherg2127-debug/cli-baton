@@ -34,7 +34,8 @@ A relay is **done** only when all of these hold for one committed revision on it
    mistake `go vet` reports. Your CI would then fail on the branch. Before any change, the relay
    runs the checks your project already has besides its tests: a `typecheck`, `type-check`,
    `check-types`, `types`, `typescript`, `tsc` or `lint` script in package.json (`npm run -s
-   <name>`), a `typecheck`, `lint` or `vet` target in the Makefile, `go vet ./...` in a Go
+   <name>`), a `build` script that is only `tsc` when there is no other type check (Vitest and
+   tsx strip types without checking them), a `typecheck`, `lint` or `vet` target in the Makefile, `go vet ./...` in a Go
    module, and `ruff check`, `flake8` or `mypy` where a Python project configures them (mypy
    when its config names the files to check). Those that pass then must still pass at done, and a failing one goes to the next agent
    with the end of its output. One your test command already runs is left out, and so is one that
