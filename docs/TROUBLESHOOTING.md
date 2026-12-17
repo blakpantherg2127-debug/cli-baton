@@ -129,6 +129,16 @@ ended its turn with a question instead of working. Nobody answers during a relay
 turn is told to choose and carry on. The summary repeats the question: check that what was
 chosen is what you wanted, and make the goal say it next time.
 
+**"`npm test` did not finish within 60 minutes before any change".** The relay stopped before any
+agent ran, because a test command that never finishes can't show the task is done. The tests
+already run with `CI=true`; if the command still watches for changes, give one that runs once and
+exits (`npx jest`, `npx vitest run`). If the suite is just slow, pass `--verify-timeout <minutes>`.
+
+**"did not finish within N minutes and was stopped".** During the task, a run of the tests took
+longer than its limit (three times the first run, at least 5 minutes). Usually the agent's change
+made a test hang, and the next agent is told. If the suite is sometimes this slow on its own, raise
+the limit with `--verify-timeout <minutes>`.
+
 **"files in your own checkout changed during turn N".** While a worktree relay ran, files changed in
 your own checkout. If you were working there, that's you. If not, an agent wrote outside its
 worktree: check those files. The relay never reverts them.

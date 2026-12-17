@@ -156,6 +156,9 @@ export async function runVerify(command, cwd, { signal, timeoutMs = 300000, env,
   // parent instead of printing results. The verify command must run as if started by hand.
   const childEnv = { ...(env ?? process.env) };
   delete childEnv.NODE_TEST_CONTEXT;
+  // CI=true makes test runners that watch for changes by default (Jest under react-scripts, Vitest
+  // and others) run once and exit, as they do on a CI server. A CI value already set is kept.
+  if (childEnv.CI === undefined) childEnv.CI = "true";
   let r;
   try {
     r = await runProcess({ bin, args, cwd, signal, timeoutMs, env: childEnv, maxOutputBytes, verbatim: isWin });
@@ -163,8 +166,9 @@ export async function runVerify(command, cwd, { signal, timeoutMs = 300000, env,
     if (signal?.aborted) throw e;
     // The check didn't finish (too much output, a timeout, a shell that won't start). That is a
     // result of its own, never a pass, so an earlier passing result can't stand in for it.
+    const timedOut = e.code === "TIMEOUT";
     return { command, exitCode: null, incomplete: e.code ?? "ERROR", durationMs: Date.now() - t0, passed: 0, failed: 0,
-      summary: `did not finish: ${e.message}`, failures: [], output: "" };
+      summary: timedOut ? `did not finish within ${minutes(timeoutMs)} and was stopped (a test that never ends, or a command that waits for changes?)` : `did not finish: ${e.message}`, failures: [], output: "" };
   }
   const out = `${r.stdout}\n${r.stderr}`;
   const parsed = parseTestOutput(out);
@@ -179,6 +183,14 @@ export async function runVerify(command, cwd, { signal, timeoutMs = 300000, env,
     failures: parsed?.failures ?? [],
     output: out.trim().split(/\r?\n/).slice(-30).join("\n").slice(-4000)
   };
+}
+
+/** "5 minutes", "90 seconds": a time limit as people say it. */
+export function minutes(ms) {
+  if (ms < 1000) return "under a second";
+  if (ms < 60000) { const n = Math.round(ms / 1000); return n === 1 ? "1 second" : `${n} seconds`; }
+  const m = Math.round(ms / 60000);
+  return m === 1 ? "1 minute" : `${m} minutes`;
 }
 
 /** Builds the `workspace` record for a turn from git state, agent activity and an optional verify run. */
