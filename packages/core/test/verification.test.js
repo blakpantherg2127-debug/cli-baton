@@ -552,6 +552,19 @@ test("files the work deletes are named in the summary, and deleted tests and out
   assert.equal(describeDeleted(["a", "b", "c"], 2), "a, b, and 1 more");
 });
 
+test("a test the work adds but skips is named in the summary", async () => {
+  const dir = repo();
+  const { r, st } = await run(dir, [both(write("lib.js", GOOD_LIB), write("tests/rotate.js", "// it.skip( in a comment isn't one\nconst t = require(\"node:test\");\nt.test.skip(\"rotates\", () => {});\n"))], { check: ["node accept.js"] });
+  assert.equal(r.status, "done");
+  assert.match(st.summary, /It adds a test that is skipped, so it checks nothing \(review before you merge\): tests\/rotate\.js:3 `t\.test\.skip\("rotates", \(\) => \{\}\);`\./);
+});
+
+test("skip markers are told apart from words that only look like them", async () => {
+  const { SKIP_TEST } = await import("../src/skipped-tests.js");
+  for (const l of ["  it.skip('x', () => {})", "xit('x')", "  test.todo('later')", "@pytest.mark.skip(reason='slow')", "    self.skipTest('no network')", "\tt.Skip(\"flaky\")", "#[ignore]", "  @Disabled", "@unittest.skipIf(sys.platform == 'win32', 'posix')"]) assert.ok(SKIP_TEST.test(l), l);
+  for (const l of ["process.exit(1)", "  skipWhitespace(s)", "const skip = 2;", "it('skips nothing', () => {})", "  t.Skipped()"]) assert.ok(!SKIP_TEST.test(l), l);
+});
+
 test("placeholder code the tests don't reach is named in the summary, and code in tests isn't", async () => {
   const dir = repo();
   const lib = `${GOOD_LIB}module.exports.rotate = function () {\n  throw new Error("not implemented");\n};\n`;
