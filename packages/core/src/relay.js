@@ -23,6 +23,7 @@ import { addedSuppressions, describeSuppressions, addedLines } from "./suppressi
 import { addedCredentials, describeCredentials } from "./credentials.js";
 import { ciChanges, describeCiChanges } from "./ci-config.js";
 import { committedOutput, describeOutput } from "./build-output.js";
+import { committedLeftovers, describeLeftovers } from "./leftovers.js";
 import { addedDebugStops, describeDebugStops } from "./debug-stops.js";
 import { committedLargeFiles, describeLargeFiles } from "./large-files.js";
 import { convertedLineEndings, describeLineEndings } from "./line-endings.js";
@@ -1015,6 +1016,12 @@ export async function verifyCompletion(gw, st, o, info, tests) {
   if (st.base) {
     const local = await addedMachinePaths(o.cwd, st.catchUp?.tip ?? st.base, "HEAD", { signal: o.signal, checkout: o.repo }).catch(() => []);
     if (local.length) problems.push(`the work writes paths from this machine into the project: ${describeMachinePaths(local)}. The code would work here and nowhere else (another machine, CI, or once this folder is gone). Use a path relative to the file or the project instead (\`__dirname\`, \`import.meta.dirname\`, \`Path(__file__).parent\`, a path relative to the package in Go)`);
+  }
+  // 4k. No file an editor or a patch left behind (.orig, .rej, .bak, ~, swap files): a .rej even
+  //     means part of a change never landed (D-115).
+  if (st.base) {
+    const left = await committedLeftovers(o.cwd, st.catchUp?.tip ?? st.base, "HEAD", { signal: o.signal }).catch(() => []);
+    if (left.length) problems.push(`the work commits files an editor or a patch left behind, not part of the change: ${describeLeftovers(left)}. ${left.some((l) => l.path.endsWith(".rej")) ? "A .rej file holds a part of a patch that didn't apply: make that change in the file itself. " : ""}Then take ${left.length === 1 ? "it" : "them"} out of the branch (\`git rm --cached <path>\`) and delete ${left.length === 1 ? "it" : "them"}`);
   }
   // 5. With --clean-verify: the same in a fresh checkout of the commit, so nothing uncommitted or
   //    ignored on disk (a generated file, a local config) makes it pass.

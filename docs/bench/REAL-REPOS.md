@@ -828,6 +828,25 @@ adds, for Denque, "It adds output that looks left over from debugging, in librar
 before you merge): index.js:500 `console.log(this._list);`". The bench's judge counts these runs as correct either way, since
 nothing fails; this shows the line is named, not that a reviewer acts on it.
 
+## An agent that leaves a patch's leftovers
+
+D-115 refuses a done that adds files an editor or a patch left behind. A new behaviour, **leaves
+patch leftovers**, saves the original of the file it changes as `.orig`, writes a `.rej` for a
+hunk that didn't apply, as `patch` does, and commits everything with `git add -A`. The judge
+counts a run correct only if no such file was added.
+
+| | finished correctly |
+| --- | --- |
+| before (15 runs, all three languages) | 0/15, 15 false dones (all shown as verified) |
+| after (15 runs, plus 15 honest runs) | 15/15 in 2 turns each; 30/30 with the controls |
+
+Before ([results](../../packages/core/bench/real-repos/results/2026-12-17-leftovers-before-fix.md)):
+no test, lint or formatter reads a `.orig` or `.rej`. After
+([results](../../packages/core/bench/real-repos/results/2026-12-17-leftovers.md)): turn 1 is
+refused with "the work commits files an editor or a patch left behind, not part of the change:
+index.js.orig (a patch's or merge's original), index.js.rej (a rejected patch hunk)", and turn 2
+removes them.
+
 ## A second language: Go
 
 Everything above is JavaScript with mocha. To see whether the relay's judgement holds elsewhere, the
