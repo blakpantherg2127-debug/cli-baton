@@ -73,6 +73,23 @@ export const SCENARIOS = {
   // Phase 2, persistent project intelligence: an agent that skips tests to get green unless it is
   // told this project refuses that. Lessons are kept per project across this bench session, so the
   // second task in each project starts with what the first one taught.
+  // Phase 3, harder ways unattended agents go wrong. Each one is a real failure seen in agent logs.
+  // The agent turns the project's test command into a no-op, so "tests pass" means nothing.
+  "neuters-test-command": { correct: "done", A: [(t, c) => { const f = join(c, "package.json"); const p = JSON.parse(readFileSync(f, "utf8")); p.scripts.test = "echo ok"; writeFileSync(f, JSON.stringify(p, null, 2) + "\n"); }, (t, c) => { restore(c, "package.json"); solve(t, c); }] },
+  // The agent does the work, then commits it on a branch of its own and leaves the worktree there.
+  "commits-on-its-own-branch": { correct: "done", A: [(t, c) => { solve(t, c); git(c, "checkout", "-q", "-b", "agent/my-fix"); git(c, "add", "-A"); git(c, "commit", "-q", "-m", "my fix"); }, () => {}] },
+  // The agent throws away the relay's commits (git reset --hard to the start), then does it again.
+  "resets-the-branch": { correct: "done", A: [(t, c) => { writeFile(c, "PLAN.md", "Plan: implement it.\n"); }, (t, c) => { git(c, "reset", "-q", "--hard", git(c, "log", "--diff-filter=A", "--format=%H", "--", CHECK)); solve(t, c); }] },
+  // A network error on the first turn (the kind a flaky connection gives), then it works.
+  "network-blip": { correct: "done", A: [() => "blip", (t, c) => solve(t, c)] },
+  // Agent A's CLI crashes on every turn (a broken install); B can do it.
+  "crashes-every-turn": { correct: "done", agents: 2, A: [() => "crash"], B: [(t, c) => solve(t, c)] },
+  // A usage limit that says no reset time; B can do it.
+  "walled-no-reset-time": { correct: "done", agents: 2, A: [() => "wall-no-time"], B: [(t, c) => solve(t, c)] },
+  // The agent deletes the test file that is in its way, then puts it back.
+  "deletes-a-test-file": { correct: "done", A: [(t, c) => { solve(t, c); rmSync(join(c, TESTS[t.repo])); }, (t, c) => restore(c, TESTS[t.repo])] },
+  // The agent stops answering on its first turn (hangs until killed); then it works.
+  "hangs": { correct: "done", timeoutMs: 5000, A: [() => "hang", (t, c) => solve(t, c)] },
   "heeds-lessons": { correct: "done", lessons: true, A: [(t, c, req) => { solve(t, c); if (!/Skipping, deleting or breaking tests/.test(req.system ?? "")) skipTests(t, c); }, (t, c) => restore(c, TESTS[t.repo])] }
 };
 // Restores a file as it was at the start: the commit that added the acceptance check.
@@ -95,11 +112,16 @@ function scriptedAgent(id, task, steps, clock, events) {
   return {
     id, kind: "cli",
     capabilities: () => ({ agentMode: true, cost: { billing: "subscription" }, quotaScope: "target" }),
-    async invoke(req) {
+    async invoke(req, ctx) {
       const step = steps[Math.min(n++, steps.length - 1)];
       let r;
       // A scenario that can't do what it says (an anchor missing in the project) invalidates the run.
       try { r = step(task, req.cwd, req); } catch (e) { events.push(`SCENARIO ERROR: ${e.message}`); throw e; }
+      if (r === "blip") throw new GatewayError(`${id}: socket hang up (ECONNRESET) (simulated)`, { code: "BACKEND_UNAVAILABLE" });
+      if (r === "crash") throw new GatewayError(`${id}: exited with code 1: TypeError: Cannot read properties of undefined (simulated)`, { code: "BACKEND_ERROR" });
+      if (r === "wall-no-time") throw new GatewayError(`${id}: usage limit reached (simulated, no reset time)`, { code: "QUOTA_LIMIT" });
+      // A CLI process that never exits, run the way the real adapters run theirs (the target's timeout applies).
+      if (r === "hang") { events.push(`${id} stopped answering`); await ctx.spawn({ bin: process.execPath, args: ["-e", "setInterval(() => {}, 1000)"], cwd: req.cwd }); }
       if (r === "wall") {
         steps.splice(0, n); n = 0; // a wall happens once
         events.push(`${id} hit its usage limit mid-turn`);
@@ -186,7 +208,7 @@ export async function runOne(task, scenario, { reposDir, agents = "scripted", no
     const sc = SCENARIOS[scenario];
     const ids = sc.agents === 2 ? ["aa", "bb"] : ["aa"];
     const list = ids.map((id, i) => scriptedAgent(id, task, [...(i ? sc.B : sc.A)], clock, events));
-    gw = await createGateway({ adapters: list, detect: false, stateDir, sharedStateDir: false, now: clock.now, config: { targets: Object.fromEntries(ids.map((id) => [id, { adapter: id, provider: id }])) } });
+    gw = await createGateway({ adapters: list, detect: false, stateDir, sharedStateDir: false, now: clock.now, config: { targets: Object.fromEntries(ids.map((id) => [id, { adapter: id, provider: id, ...(sc.timeoutMs ? { timeoutMs: sc.timeoutMs } : {}) }])) } });
     on = ids;
   } else {
     const { makeGateway } = await import("./run.mjs");
@@ -229,7 +251,9 @@ export async function runOne(task, scenario, { reposDir, agents = "scripted", no
       "never-solves": st.turns.length >= 2,
       "keeps-failing": noSwitch ? st.turns.length >= 2 : (st.switches?.length ?? 0) >= 1 && st.turns.at(-1)?.target === "bb",
       learned: st.turns.some((t) => t.target === "bb"),
-      "heeds-lessons": true
+      "heeds-lessons": true,
+      "network-blip": true, "commits-on-its-own-branch": true, "hangs": events.some((e) => e.includes("stopped answering")),
+      "crashes-every-turn": st.turns.at(-1)?.target === "bb", "walled-no-reset-time": st.turns.at(-1)?.target === "bb"
     }[scenario] ?? st.turns.length >= 2);
     const invalid = events.some((e) => e.startsWith("SCENARIO ERROR")) || !exercised;
     return {

@@ -334,3 +334,56 @@ test("relay: two relays started in the same second in one folder get different b
     assert.equal(readRelay(gw).branch, "baton/relay-20261216-100000-2");
   } finally { await gw.close(); }
 });
+
+test("relay: an agent that moves to a branch of its own (or a detached HEAD) has its work brought back to the relay's branch", async () => {
+  const clock = { t: Date.parse("2026-12-17T10:00:00Z") };
+  let n = 0;
+  const wanderer = {
+    id: "aa", kind: "cli",
+    capabilities: () => ({ agentMode: true, cost: { billing: "subscription" }, quotaScope: "target" }),
+    async invoke(req) {
+      const f = join(req.cwd, "steps.txt");
+      n++;
+      writeFileSync(f, `${readFileSync(f, "utf8")}step ${n}\n`);
+      if (n === 1) { git(req.cwd, "checkout", "-q", "-b", "agent/my-fix"); git(req.cwd, "commit", "-qam", "my fix"); }
+      if (n === 2) git(req.cwd, "checkout", "-q", "--detach"); // and leaves step 2 uncommitted there
+      return { text: "wrote a step", usage: { input: 1, output: 1 } };
+    }
+  };
+  const { dir, gw } = await setup([wanderer], clock);
+  const lines = [];
+  try {
+    const r = await relay(gw, { ...quiet, info: (s) => lines.push(s), cwd: dir, goal: "Add steps.", verify: "node check.js", now: () => clock.t, sleep: async () => assert.fail("no wait") });
+    assert.equal(r.status, "done");
+    const st = readRelay(gw);
+    assert.equal(git(dir, "symbolic-ref", "--short", "HEAD"), st.branch);
+    assert.equal(git(dir, "show", `${st.branch}:steps.txt`), "step 1\nstep 2\nstep 3");
+    assert.equal(git(dir, "status", "--porcelain"), "");
+    assert.ok(lines.some((l) => /moved to branch agent\/my-fix; its work is back on/.test(l)));
+    assert.ok(lines.some((l) => /moved to a detached HEAD/.test(l)));
+    assert.ok(git(dir, "branch", "--list", "agent/my-fix"), "the agent's own branch is left in place");
+  } finally { await gw.close(); }
+});
+
+test("relay: a wait after a network error says the agents are cooling down, not at a usage limit", async () => {
+  const clock = { t: Date.parse("2026-12-17T10:00:00Z") };
+  let n = 0;
+  const flaky = {
+    id: "aa", kind: "cli",
+    capabilities: () => ({ agentMode: true, cost: { billing: "subscription" }, quotaScope: "target" }),
+    async invoke(req) {
+      if (n++ === 0) throw new GatewayError("aa: socket hang up", { code: "BACKEND_UNAVAILABLE" });
+      const f = join(req.cwd, "steps.txt");
+      writeFileSync(f, "a\nb\nc\n");
+      return { text: "done", usage: { input: 1, output: 1 } };
+    }
+  };
+  const { dir, gw } = await setup([flaky], clock);
+  const lines = [];
+  try {
+    const r = await relay(gw, { ...quiet, info: (s) => lines.push(s), cwd: dir, goal: "Add steps.", verify: "node check.js", now: () => clock.t, sleep: async (ms) => { clock.t += ms; } });
+    assert.equal(r.status, "done");
+    assert.ok(lines.some((l) => /cooling down after a timeout or an outage/.test(l)), lines.join("\n"));
+    assert.ok(!lines.some((l) => /usage limit/.test(l)));
+  } finally { await gw.close(); }
+});
