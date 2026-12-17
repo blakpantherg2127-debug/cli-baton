@@ -535,3 +535,12 @@ and why. P-entries were provisional choices made while the design awaited approv
   value the user set is kept. The cost: some tools act differently under CI, for example Jest
   doesn't write new snapshots, so a new snapshot test must have its snapshot committed, which the
   fresh checkout would demand anyway.
+- **D-88 New dependencies are named in the summary, not refused or installed.** An agent that adds
+  a package brings in code nobody on the project chose, and a relay's summary said nothing of it
+  (0 of 9 bench runs). Options were to refuse done on any new dependency (many tasks need one, and
+  that stops correct work), to install and audit it (the relay would run a package's install
+  scripts on the user's machine and judge its safety, which it can't), or to name each added or
+  changed dependency with its version and file. Naming it costs nothing at run time and puts the
+  choice where it belongs, with the person who merges. It reads the four commonest manifests
+  (npm, pip requirements, Go, Cargo) from git at both ends, so it doesn't depend on what is
+  installed. The cost: other ecosystems' manifests (pyproject, Gemfile, pom.xml) aren't read yet.

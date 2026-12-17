@@ -70,6 +70,9 @@ Each of these prints a `note:` line, so you can see it happened.
 - **Flaky tests**, by name, in the summary: "a test failed and then passed when run again on the
   same code (flaky)". The relay doesn't fix them, and can't tell a test that was always flaky from
   one an agent's change made flaky, so check them.
+- **Dependencies the work adds or changes**, with their versions and files, in the summary:
+  "left-pad ^1.3.0 (package.json)". Read from `package.json`, `requirements*.txt`, `go.mod` and
+  `Cargo.toml`. The relay doesn't install or judge them: review them before you merge.
 - **Files that changed in your own checkout** while a worktree relay ran. The relay can't tell an
   agent that wrote outside its worktree from you working in your checkout, so it lists them after
   the turn and in its summary. It never reverts them.
