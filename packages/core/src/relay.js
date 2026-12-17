@@ -31,6 +31,7 @@ import { wrongModeChanges, describeModeChanges } from "./file-modes.js";
 import { addedMachinePaths, describeMachinePaths } from "./machine-paths.js";
 import { addedPlaceholders, describePlaceholders } from "./placeholders.js";
 import { addedDebugOutput, describeDebugOutput } from "./debug-output.js";
+import { deletedFiles, describeDeleted } from "./deleted-files.js";
 import { projectChecks, runProjectCheck, describeProjectFailure, notInstalled, loosenedConfig, checksWithOriginalConfig } from "./project-checks.js";
 export { TEST_FILE, TEST_DATA };
 import { takeRelayLock } from "./supervise.js";
@@ -485,6 +486,11 @@ async function runRelay(gw, o) {
       const noisy = await addedDebugOutput(o.cwd, from, "HEAD", { signal: o.signal }).catch(() => []);
       if (noisy.length) { st.debugOutput = noisy; summary += ` It adds output that looks left over from debugging, in library code (review before you merge): ${describeDebugOutput(noisy)}.`; }
       else delete st.debugOutput;
+      // Files deleted outside the tests: often the task, but nothing checks a README or a config
+      // file went on purpose, so they are named for review (D-116).
+      const removedFiles = await deletedFiles(o.cwd, from, "HEAD", { signal: o.signal }).catch(() => []);
+      if (removedFiles.length) { st.deleted = removedFiles; summary += ` It deletes ${removedFiles.length === 1 ? "a file" : `${removedFiles.length} files`} (review before you merge): ${describeDeleted(removedFiles)}.`; }
+      else delete st.deleted;
       // CI configuration the work changed: done doesn't depend on it (the relay runs the checks
       // itself), but a CI that lets failures through weakens every later merge.
       const ci = await ciChanges(o.cwd, from, "HEAD", { signal: o.signal }).catch(() => []);

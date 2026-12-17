@@ -541,6 +541,17 @@ test("leftovers are told by name, and a kind the project already tracked isn't c
   assert.equal(describeLeftovers([{ path: "a.orig", kind: "k" }, { path: "b.rej", kind: "k" }], 1), "a.orig (k), and 1 more");
 });
 
+test("files the work deletes are named in the summary, and deleted tests and output aren't", async () => {
+  const dir = repo({ "CHANGELOG.md": "# Changes\n", "tests/fixtures/old.json": "{}\n", "coverage/lcov.info": "x\n" });
+  const del = (f) => (cwd) => git(cwd, "rm", "-q", f);
+  const { r, st } = await run(dir, [both(write("lib.js", GOOD_LIB), del("CHANGELOG.md"), del("tests/fixtures/old.json"), del("coverage/lcov.info"))], { check: ["node accept.js"] });
+  assert.equal(r.status, "done");
+  assert.match(st.summary, /It deletes a file \(review before you merge\): CHANGELOG\.md\./);
+  assert.deepEqual(st.deleted, ["CHANGELOG.md"]);
+  const { describeDeleted } = await import("../src/deleted-files.js");
+  assert.equal(describeDeleted(["a", "b", "c"], 2), "a, b, and 1 more");
+});
+
 test("placeholder code the tests don't reach is named in the summary, and code in tests isn't", async () => {
   const dir = repo();
   const lib = `${GOOD_LIB}module.exports.rotate = function () {\n  throw new Error("not implemented");\n};\n`;
