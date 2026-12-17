@@ -11,7 +11,9 @@
 // whose parent exited, which is what a backgrounded command becomes once the agent's shell ends.
 //
 // Linux reads /proc/<pid>/environ and macOS `ps -E`, both only for your own processes. Windows has
-// no way to read another process's environment without native code, so nothing is found there.
+// no command that shows another process's environment, so there a short C# program, compiled by
+// Windows PowerShell's own Add-Type (nothing is installed), reads it from each process's memory the
+// way debuggers do: only processes of yours it is allowed to open, and only 64-bit ones.
 import { readdirSync, readFileSync } from "node:fs";
 import { spawnSync } from "node:child_process";
 
@@ -61,7 +63,71 @@ function listMarked(marker, platform, skip) {
     const byPid = new Map(String(names.stdout ?? "").split("\n").map((l) => l.match(/^\s*(\d+)\s+(.*)$/)).filter(Boolean).map((m) => [Number(m[1]), m[2].trim()]));
     return pids.map((pid) => ({ pid, ppid: parent.get(pid), command: byPid.get(pid) ?? `pid ${pid}` }));
   }
+  if (platform === "win32") return listMarkedWindows(tag, skip);
   return null;
+}
+
+// Windows: for every process this user may open with PROCESS_QUERY_LIMITED_INFORMATION and
+// PROCESS_VM_READ, find its PEB, then RTL_USER_PROCESS_PARAMETERS (x64 offsets: Environment at
+// 0x80, CommandLine at 0x70, EnvironmentSize at 0x3F0), and look for the marker among the
+// environment's NAME=value strings. Prints "pid<TAB>parent pid<TAB>command line" for each match.
+const WINDOWS_READER = `
+using System; using System.Diagnostics; using System.Runtime.InteropServices; using System.Text;
+public static class CliBatonStrays {
+  [StructLayout(LayoutKind.Sequential)] struct PBI { public IntPtr ExitStatus; public IntPtr Peb; public IntPtr Affinity; public IntPtr Priority; public IntPtr Pid; public IntPtr ParentPid; }
+  [DllImport("ntdll.dll")] static extern int NtQueryInformationProcess(IntPtr h, int cls, ref PBI pbi, int len, out int ret);
+  [DllImport("kernel32.dll")] static extern IntPtr OpenProcess(int access, bool inherit, int pid);
+  [DllImport("kernel32.dll")] static extern bool CloseHandle(IntPtr h);
+  [DllImport("kernel32.dll")] static extern bool IsWow64Process(IntPtr h, out bool wow);
+  [DllImport("kernel32.dll")] static extern bool ReadProcessMemory(IntPtr h, IntPtr at, byte[] buf, IntPtr size, out IntPtr read);
+  static byte[] Read(IntPtr h, IntPtr at, int n) {
+    if (n <= 0 || at == IntPtr.Zero) return null;
+    var b = new byte[n]; IntPtr r;
+    return ReadProcessMemory(h, at, b, (IntPtr)n, out r) && (long)r == n ? b : null;
+  }
+  public static string Find(string tag) {
+    if (IntPtr.Size != 8) return "UNSUPPORTED";
+    var sb = new StringBuilder();
+    foreach (var p in Process.GetProcesses()) {
+      IntPtr h = OpenProcess(0x1000 | 0x0010, false, p.Id);
+      if (h == IntPtr.Zero) continue;
+      try {
+        bool wow; if (!IsWow64Process(h, out wow) || wow) continue;
+        var pbi = new PBI(); int got;
+        if (NtQueryInformationProcess(h, 0, ref pbi, Marshal.SizeOf(pbi), out got) != 0) continue;
+        var pp = Read(h, IntPtr.Add(pbi.Peb, 0x20), 8); if (pp == null) continue;
+        var par = Read(h, (IntPtr)BitConverter.ToInt64(pp, 0), 0x3F8); if (par == null) continue;
+        var envAt = (IntPtr)BitConverter.ToInt64(par, 0x80);
+        long size = BitConverter.ToInt64(par, 0x3F0);
+        byte[] env = null;
+        foreach (long n in new long[] { size, 65536, 16384, 4096 }) { if (n > 0 && n <= 4194304) { env = Read(h, envAt, (int)n); if (env != null) break; } }
+        if (env == null) continue;
+        bool hit = false;
+        foreach (var v in Encoding.Unicode.GetString(env).Split((char)0)) { if (v.Length == 0) break; if (v == tag) { hit = true; break; } }
+        if (!hit) continue;
+        var cmd = Read(h, (IntPtr)BitConverter.ToInt64(par, 0x78), BitConverter.ToUInt16(par, 0x70));
+        var line = cmd == null ? "" : Encoding.Unicode.GetString(cmd).Replace((char)9, ' ').Replace((char)13, ' ').Replace((char)10, ' ');
+        sb.Append(p.Id).Append((char)9).Append((long)pbi.ParentPid).Append((char)9).Append(line).Append((char)10);
+      } catch { } finally { CloseHandle(h); }
+    }
+    return sb.ToString();
+  }
+}`;
+
+function listMarkedWindows(tag, skip) {
+  // The marker is cli-baton's own hex string; anything else would be pasted into a script.
+  if (!/^[A-Za-z0-9_=-]+$/.test(tag)) return null;
+  const script = `Add-Type -TypeDefinition @'\n${WINDOWS_READER}\n'@\n[Console]::Out.Write([CliBatonStrays]::Find('${tag}'))`;
+  const ps = spawnSync("powershell.exe", ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-EncodedCommand", Buffer.from(script, "utf16le").toString("base64")],
+    { encoding: "utf8", windowsHide: true, timeout: 60000, maxBuffer: 16 * 1024 * 1024 });
+  if (ps.status !== 0 || ps.stdout == null || ps.stdout.startsWith("UNSUPPORTED")) return null;
+  const found = [];
+  for (const line of ps.stdout.split(/\r?\n/)) {
+    const m = line.match(/^(\d+)\t(\d+)\t(.*)$/);
+    if (!m || skip.has(Number(m[1]))) continue;
+    found.push({ pid: Number(m[1]), ppid: Number(m[2]), command: m[3].trim() || `pid ${m[1]}` });
+  }
+  return found;
 }
 
 function alive(pid) {

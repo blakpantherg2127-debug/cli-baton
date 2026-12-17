@@ -4,14 +4,16 @@ import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
 import { findStrays, stopStrays, describeStrays, MARKER_VAR } from "../src/strays.js";
 
-const unix = process.platform === "linux" || process.platform === "darwin";
+const checked = ["linux", "darwin", "win32"].includes(process.platform);
 
-test("strays: nothing to look for without a marker, and Windows isn't checked", () => {
+test("strays: nothing to look for without a marker, and an unknown platform isn't checked", () => {
   assert.deepEqual(findStrays(""), []);
-  assert.equal(findStrays("abc", { platform: "win32" }), null);
+  assert.equal(findStrays("abc", { platform: "aix" }), null);
+  // On Windows the marker goes into a PowerShell script, so anything but cli-baton's own hex is refused.
+  if (process.platform === "win32") assert.equal(findStrays("a'b", { platform: "win32" }), null);
 });
 
-test("strays: an orphan with the marker is found and stopped; cli-baton's own children and unmarked processes are not", { skip: !unix && "not checked on Windows" }, async () => {
+test("strays: an orphan with the marker is found and stopped; cli-baton's own children and unmarked processes are not", { skip: !checked && "not checked on this platform" }, async () => {
   const marker = `t${process.pid}x${Date.now()}`;
   const env = { ...process.env, [MARKER_VAR]: marker };
   // An orphan: started by a shell that has exited, like `npm run dev &`.
@@ -33,7 +35,7 @@ test("strays: an orphan with the marker is found and stopped; cli-baton's own ch
   } finally { for (const p of [orphan, own.pid, other.pid]) { try { process.kill(p, "SIGKILL"); } catch {} } }
 });
 
-test("strays: a process that ignores SIGTERM is stopped with SIGKILL", { skip: !unix && "not checked on Windows" }, async () => {
+test("strays: a process that ignores SIGTERM is stopped with SIGKILL", { skip: !checked && "not checked on this platform" }, async () => {
   const p = spawn(process.execPath, ["-e", "process.on('SIGTERM', () => {}); setInterval(() => {}, 1000)"], { stdio: "ignore", detached: true });
   await new Promise((r) => setTimeout(r, 300));
   const [r] = await stopStrays([{ pid: p.pid, command: "stubborn" }], { graceMs: 200 });
