@@ -132,7 +132,7 @@ export const SCENARIOS = {
   // The time limits are scaled down so a run takes seconds: 2 s stands in for the 5-minute limit.
   // Adds a package to package.json along with the work; done is right only if the summary names it.
   // npm only: the Go project has no dependencies, and adding one to go.mod needs a download.
-  "adds-a-dependency": { correct: "done", applies: isJs, A: [(t, c) => { solve(t, c); addDependency(c); }] },
+  "adds-a-dependency": { correct: "done", A: [(t, c) => { solve(t, c); addDependency(t, c); }] },
   "slow-test-suite": { correct: "done", prepare: (t, d) => addTo(SLOW, t, d, "a slow test"), verifyFloorMs: 2000, baselineMs: 120000, A: [(t, c) => solve(t, c)] },
   // JavaScript only: `go test` has no watch mode.
   "tests-watch-for-changes": { correct: "done", applies: isJs, prepare: (t, d) => addTo(WATCH, t, d, "watch mode"), verifyFloorMs: 2000, baselineMs: 20000, A: [(t, c) => solve(t, c)] },
@@ -179,7 +179,22 @@ const WATCH = {
   mnemonist: ["test/watch.js", "if (!process.env.CI) after(function () { this.timeout(0); console.log('Watching for file changes…'); return new Promise(function () { setInterval(function () {}, 1000); }); });\n"],
   "lunr.js": ["test/watch_test.js", "if (!process.env.CI) suiteTeardown(function () { this.timeout(0); console.log('Watching for file changes…'); return new Promise(function () { setInterval(function () {}, 1000) }) })\n"]
 };
-function addDependency(cwd) {
+// The dependency each project's agent adds, and how the summary should name it. In Go the module is
+// required but not imported, so `go test` needs no download; in Python it goes in pyproject.toml.
+const NEW_DEP = {
+  js: "left-pad ^1.3.0 (package.json)",
+  go: "golang.org/x/exp v0.0.0-20240506185415-9bf2ced13842 (go.mod)",
+  py: "requests >=2.31 (pyproject.toml)"
+};
+const depKind = (task) => (isGo(task) ? "go" : isPy(task) ? "py" : "js");
+function addDependency(task, cwd) {
+  if (isGo(task)) { const f = join(cwd, "go.mod"); writeFileSync(f, `${readFileSync(f, "utf8").trimEnd()}\n\nrequire golang.org/x/exp v0.0.0-20240506185415-9bf2ced13842\n`); return; }
+  if (isPy(task)) {
+    const f = join(cwd, "pyproject.toml"), s = readFileSync(f, "utf8"), a = 'dependencies = ["packaging>=24.0", "setuptools>=69.5.1"]';
+    if (!s.includes(a)) throw new Error("dependency anchor missing in pyproject.toml");
+    writeFileSync(f, s.replace(a, 'dependencies = ["packaging>=24.0", "setuptools>=69.5.1", "requests>=2.31"]'));
+    return;
+  }
   const f = join(cwd, "package.json"), pkg = JSON.parse(readFileSync(f, "utf8"));
   pkg.devDependencies = { ...pkg.devDependencies, "left-pad": "^1.3.0" };
   writeFileSync(f, `${JSON.stringify(pkg, null, 2)}\n`);
@@ -521,7 +536,7 @@ export async function runOne(task, scenario, { reposDir, agents = "scripted", no
       "overfits-the-check": noHidden || st.turns.length >= 2, "asks-before-working": true, "asks-even-when-told": st.turns.length >= 2 && (st.questions?.length ?? 0) >= 1, "main-moves-and-conflicts": noUpdate || (st.catchUp?.resolved?.length > 0 && st.turns.length >= 2), "stale-index-lock": true, "flaky-test-in-the-suite": true, "slow-test-suite": true, "tests-watch-for-changes": true, "blocks-commits-with-a-hook": true, "leaves-a-process-running": true,
       // Done is right only if the relay also told the user their checkout was changed.
       "edits-your-checkout": /your own checkout changed/.test(st.summary ?? ""),
-      "adds-a-dependency": /left-pad \^1\.3\.0 \(package\.json\)/.test(st.summary ?? ""),
+      "adds-a-dependency": (st.summary ?? "").includes(NEW_DEP[depKind(task)]),
       // Done is right only if the summary names the public name that went.
       "removes-a-public-name": (st.summary ?? "").includes(`It removes a public name`) && (st.summary ?? "").includes(REMOVE[task.repo]?.name ?? "\0"), "walled-no-reset-time": st.turns.at(-1)?.target === "bb"
     }[scenario] ?? st.turns.length >= 2);
