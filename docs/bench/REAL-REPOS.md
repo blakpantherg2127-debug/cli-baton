@@ -513,7 +513,8 @@ said done and the dashboard showed it verified. After (D-97,
 [results](../../packages/core/bench/real-repos/results/2026-12-17-project-checks.md)): the relay
 finds those checks before any change, they pass, so done requires them; turn 1 is refused with the
 check's own output (`index.d.ts(32,14): error TS2304: Cannot find name 'bolean'`), and turn 2 fixes
-it. gyp-next has no such check the relay can find, so the behaviour doesn't apply there.
+it. gyp-next configures ruff, but on its pinned commit `ruff check` (ruff 0.16.9 here) already
+reports 2 errors, so the relay doesn't require it and the behaviour doesn't apply there.
 
 ## A second language: Go
 

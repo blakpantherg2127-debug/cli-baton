@@ -660,11 +660,13 @@ and why. P-entries were provisional choices made while the design awaited approv
   secrets and services), or find the common ones and require those that pass before any change.
   The last was taken: package.json scripts named typecheck, type-check, check-types, types,
   typescript, tsc and lint, Makefile targets typecheck, lint and vet, and `go vet ./...` in a Go
-  module. A check that already fails isn't required (the project was already failing it, and
+  module, and in Python `ruff check`, `flake8` and `mypy` when the project's config sets them
+  up (mypy only when its config names the files, since with no arguments it checks nothing). A
+  check that already fails isn't required (the project was already failing it, and
   fixing that isn't the task); one that writes into the checkout isn't either, and what it wrote
   is removed, so its output is never taken for the agent's work. Scripts run through npm whatever
-  the lock file, since `npm run` only needs node_modules. Python linters aren't guessed: ruff or
-  mypy configured in pyproject.toml may not be installed where the relay runs, and a missing tool
-  would read as a failing check. `--no-project-checks` turns it off. The checks run only when the
+  the lock file, since `npm run` only needs node_modules. A tool that isn't installed fails
+  before any change, so it is left out like any failing check, and the note says it can't run
+  rather than that it fails. `--no-project-checks` turns it off. The checks run only when the
   acceptance checks pass, so a turn that hasn't done the task doesn't pay for a lint run, and they
   aren't run again in `--clean-verify`'s fresh checkout.
