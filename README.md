@@ -77,6 +77,10 @@ It edits code without you watching, so here is exactly what it does:
   file (`--protect "tests/**"`, and any file a check names) may have changed, and at least as many
   tests must pass as before the change. `--clean-verify` repeats it all in a fresh checkout. On Denque, Mnemonist
   and Lunr this turned 24 false dones out of 42 runs into none ([real-repo proof](docs/bench/REAL-REPOS.md)).
+  [How it decides a task is done](docs/DONE.md) has the details.
+- **It puts right what agents leave behind.** An agent that switched branches has its work brought
+  back to the relay's branch; a stale git lock or a hooks path the agent changed is undone; edits it
+  made in your own checkout are reported, never reverted. Each prints a `note:` line.
 - **It stops on its own** when the tests pass; when nothing changes for 3 turns (one agent) or
   4 turns across agents (after the switch has had its chance); when agents keep
   failing for reasons other than a limit; or at `--max-turns` (30) / `--max-hours` (24).
@@ -232,6 +236,7 @@ Packages in this repo:
 - [Session format spec (cli-baton/session/1)](docs/spec/session-v1.md): an open, versioned NDJSON format with a JSON Schema and conformance examples, so other tools can read and continue sessions
 - [HandoffBench results](docs/bench/RESULTS.md): does a coding task still get finished when the agent changes mid-task? Method, results and limits
 - [Coding handoff demo](examples/coding-handoff): a real refactor started on Claude and finished on Codex
+- [How cli-baton decides a task is done](docs/DONE.md): the checks, what the relay puts right on its own, and what it can't know
 - [Beta testers](docs/BETA.md) · [Troubleshooting](docs/TROUBLESHOOTING.md)
 - [Design](docs/DESIGN.md) · [Decisions](docs/DECISIONS.md)
 - [Examples](packages/core/examples)
