@@ -514,7 +514,7 @@ overnight runs on real projects meet next:
 | 1 | Main moves on | PR open (D-85) |
 | 2 | Agents that stop to ask | PR open (D-86) |
 | 3 | Slow and watching suites | PR open (D-87) |
-| 4 | Headline again | |
+| 4 | Headline again | PR open |
 | 5 | A new dependency | PR open (D-88) |
 
 **1. Main moves on (D-85).** Once everything passes, a relay in a worktree merges the latest
@@ -542,6 +542,30 @@ stuck. After: 18/18 in 1 turn.
 its version and file (`package.json`, `requirements*.txt`, `go.mod`, `Cargo.toml`), measured against
 where the branch meets the one it goes into. A bench behaviour adds `left-pad` with the work, and
 a run counts only if the summary names it. Before: 0/9. After: 9/9. Nothing is installed or judged.
+
+**4. Headline again.** 32 behaviours on all 9 tasks (288 runs) on the code of item 3: **288/288
+ended correctly, 0 false dones**, the 9 unsolvable runs stopped as stuck. With item 5's 9/9, all
+33 behaviours are 297/297. README and REAL-REPOS updated.
+
+**Prompt 5.** Same rules. Every bench behaviour passes, and the bench is all JavaScript with mocha.
+What decides "done" on other real projects is the test count and the runner, so this round widens
+those:
+1. **Test counts from more runners, checked on real output.** Cargo prints one "test result" per
+   test binary and only the first was counted; `go test` without `-v` counts as one test; Python's
+   unittest, Ruby's minitest and `bun test` aren't read at all. Without a count, "no test went
+   missing" can't be checked. Generate each runner's real output here and parse it.
+2. **A second language in the real-repo bench.** A dependency-free Go project, three real feature
+   requests with acceptance and hidden checks, run under the behaviours that apply.
+3. **Processes left running on Windows.** Report them at least, from the process tree, where the
+   environment marker can't be read.
+4. **Headline again** across both languages.
+
+| # | item | state |
+| --- | --- | --- |
+| 1 | Test counts from more runners | |
+| 2 | A Go project in the bench | |
+| 3 | Processes left running on Windows | |
+| 4 | Headline again | |
 
 ## Next
 - **npm publish:** cli-baton has never been published. The maintainer chose "not yet" on 2026-12-15.
