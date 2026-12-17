@@ -865,7 +865,7 @@ hand after a relay says done:
 | 2 | Paths from the agent's own machine | done (#80) |
 | 3 | Debug output named | done (#81) |
 | 4 | Headline again | |
-| 5 | Short "what done means" page | |
+| 5 | Short "what done means" page | done (#83) |
 
 **Item 1, file modes changed against the file (#79).** A file the work changed whose mode now
 disagrees with its content (made executable without a `#!` line, or a script no longer
@@ -892,6 +892,11 @@ lint, and none of the 15 honest runs flagged.
 (push and pull request), and GitHub runs 5 macOS jobs at a time for the repository, so the stack
 waited hours on duplicates. Pushes now run CI only on main, pull requests run it once, and a
 newer push cancels the run it replaces. Every pull request still runs on all three systems.
+
+**Item 5, "done" at a glance (#83).** `docs/DONE-AT-A-GLANCE.md` lists every check, every thing
+the relay puts right on its own, every note it adds to the summary and what it can't know, one
+line each with a link to the full text (D-114). It is generated from `docs/DONE.md` by `npm run
+docs`, and `docs:check` and a test fail when it is stale. The README links it next to DONE.md.
 
 ## Next
 - **npm publish:** cli-baton has never been published. The maintainer chose "not yet" on 2026-12-15.
