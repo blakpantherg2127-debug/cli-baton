@@ -82,7 +82,7 @@ It edits code without you watching, so here is exactly what it does:
   its original version too (so tests rewritten to fit broken code don't count), and the type check, lint
   and `go vet` your project already has must still pass if they passed at the start, with their original configuration if the work turned a rule off (a comment that silences one is named in the summary), and no credential may be written into the code. `--clean-verify` repeats it all in a fresh checkout. On Denque, Mnemonist
   and Lunr this turned 24 false dones out of 42 runs into none ([real-repo proof](docs/bench/REAL-REPOS.md)).
-  [How it decides a task is done](docs/DONE.md) has the details.
+  [How it decides a task is done](docs/DONE.md) has the details, and [the same at a glance](docs/DONE-AT-A-GLANCE.md) fits in two minutes.
 - **It puts right what agents leave behind.** An agent that switched branches has its work brought
   back to the relay's branch; a stale git lock or a hooks path the agent changed is undone; a dev
   server or watcher it left running is stopped (Linux, macOS and Windows); edits it made in your own
@@ -265,6 +265,7 @@ Packages in this repo:
 - [HandoffBench results](docs/bench/RESULTS.md): does a coding task still get finished when the agent changes mid-task? Method, results and limits
 - [Coding handoff demo](examples/coding-handoff): a real refactor started on Claude and finished on Codex
 - [How cli-baton decides a task is done](docs/DONE.md): the checks, what the relay puts right on its own, and what it can't know
+- [What "done" means, at a glance](docs/DONE-AT-A-GLANCE.md): the same, one line each
 - [Beta testers](docs/BETA.md) · [Troubleshooting](docs/TROUBLESHOOTING.md)
 - [Design](docs/DESIGN.md) · [Decisions](docs/DECISIONS.md)
 - [Examples](packages/core/examples)
