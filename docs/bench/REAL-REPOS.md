@@ -61,12 +61,23 @@ Per-run tables: [with verification](../../packages/core/bench/real-repos/results
 
 ## Everything at once
 
-**Latest (Prompt 4):** 32 behaviours on all 9 tasks, 288 runs, on the code of PR #53 (everything
-below plus main moving on, agents that ask, slow suites and suites that watch for changes):
-**288/288 ended correctly, 0 false dones**, the 9 unsolvable runs stopped as stuck
-([results](../../packages/core/bench/real-repos/results/2026-12-17-all-2.md)). The 33rd behaviour,
-an agent that adds a dependency, came after that run and is 9/9 on its own (see below), so all 33
-together are 297/297.
+**Latest (Prompt 5):** all 33 behaviours on all 12 tasks, 9 in JavaScript and 3 in Go, 390 runs
+(31 behaviours apply to Go), on the code of PR #58, with and without completion verification:
+
+| | runs ended correctly | false dones | unsolvable runs refused |
+| --- | --- | --- | --- |
+| **relay with completion verification** | **390/390** | **0** | **12/12** |
+| relay without it (its test command alone decides) | 210/390 | 180 | 0/12 |
+
+The second row is 162/297 in JavaScript and 48/93 in Go. With verification, an agent that kept
+failing was relieved with no command in 12/12 runs, and with the track record from earlier runs
+the next relays took 1.2 turns per task
+([with verification](../../packages/core/bench/real-repos/results/2026-12-17-all-3.md),
+[without](../../packages/core/bench/real-repos/results/2026-12-17-all-3-no-verification.md)).
+
+**Prompt 4:** 32 behaviours on the 9 JavaScript tasks, 288 runs, on the code of PR #53: 288/288
+ended correctly, 0 false dones
+([results](../../packages/core/bench/real-repos/results/2026-12-17-all-2.md)).
 
 **First (Prompt 3):** all 27 behaviours on all 9 tasks, 243 runs, on the code with flaky-test re-runs, hidden checks and
 stray-process cleanup (PR #49), with and without completion verification:

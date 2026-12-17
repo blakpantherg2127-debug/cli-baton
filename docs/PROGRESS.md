@@ -565,7 +565,7 @@ those:
 | 1 | Test counts from more runners | done (#56) |
 | 2 | A Go project in the bench | done (#57) |
 | 3 | Processes left running on Windows | done (#58) |
-| 4 | Headline again | |
+| 4 | Headline again | done (#59) |
 
 **Item 1, test counts from more runners (#56).** Each runner was run here for real, passing and
 failing, and its output kept as a test fixture: cargo 1.97 with unit, integration and doc-tests,
@@ -593,6 +593,31 @@ a second per check). On a Windows runner, the bench's dev-server behaviour on th
 from 0/3 (stuck, server running) to 3/3. That run used a scratch branch,
 `scratch/win-strays-bench`, holding only a temporary workflow; this session can't delete branches,
 so it is left for Rowan to delete.
+
+**Item 4, headline again (#59).** All 33 behaviours on all 12 tasks, JavaScript and Go (390 runs),
+on the code of item 3: **390/390 ended correctly, 0 false dones**, the 12 unsolvable runs stopped
+as stuck. With the test command alone deciding: 210/390 and 180 false dones (162/297 in
+JavaScript, 48/93 in Go). README and REAL-REPOS updated.
+
+**Prompt 6.** Same rules. Done now rests on the old tests passing and no test going missing, and
+both can be gamed by changing the tests themselves; what a change removes isn't seen at all; and
+two languages say little about the rest. So:
+1. **Tests rewritten to fit broken code.** An agent that breaks something and changes the old
+   tests to expect it keeps the count and a passing suite. The original versions of changed test
+   files must pass on the new code.
+2. **A third language in the bench.** A Python project already on the machine, three feature
+   requests with acceptance and hidden checks, the behaviours that apply.
+3. **Removed public names.** A rename with every caller in the project updated passes, while code
+   outside the project breaks. Name each public name the work removes in the summary, as D-88
+   does for dependencies.
+4. **Headline again** across all three languages.
+
+| # | item | state |
+| --- | --- | --- |
+| 1 | Tests rewritten to fit broken code | |
+| 2 | A Python project in the bench | |
+| 3 | Removed public names named | |
+| 4 | Headline again | |
 
 ## Next
 - **npm publish:** cli-baton has never been published. The maintainer chose "not yet" on 2026-12-15.
