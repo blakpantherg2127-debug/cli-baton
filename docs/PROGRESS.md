@@ -1059,6 +1059,30 @@ named in the summary with its old and new value (D-127). A new bench behaviour b
 version nobody asked for, in the four projects that have one: before, 0 of 12 summaries said so;
 after, 12/12, and none of the 15 honest runs.
 
+**Item 4, headline again.** Running on the top of the stack (#97) with every behaviour, with and
+without completion verification; it goes in with the next headline PR.
+
+**Prompt 15.** Same rules. Tests that pass here and fail somewhere else:
+1. **Tests that reach the internet** (a request to an `http(s)://` address that isn't this
+   machine) are named in the summary: they fail without network or when the site changes.
+2. **Unseeded randomness in tests** (`Math.random()`, `random.randint(`, `rand.Intn(`, faker) is
+   named: a failure can't be reproduced.
+3. **Environment variables the work starts reading in library code** are named: whoever runs the
+   code now has to set them.
+4. **Headline again** with every behaviour from Prompts 14 and 15.
+
+| # | item | state |
+| --- | --- | --- |
+| 1 | Tests that reach the internet named | done (#98) |
+| 2 | Unseeded randomness in tests named | |
+| 3 | New environment variables named | |
+| 4 | Headline again | |
+
+**Item 1, tests that reach the internet named (#98).** A line the work adds in a test file that
+requests an `http(s)://` address that isn't this machine is named in the summary (D-128). A new
+bench behaviour adds a test with a loader that fetches a URL, in all five projects: before, 0 of 15
+summaries said so; after, 15/15, and none of the 15 honest runs.
+
 ## Next
 - **npm publish:** cli-baton has never been published. The maintainer chose "not yet" on 2026-12-15.
 - **Beta:** recruit 5+ testers (`docs/BETA.md`: clone, `npm ci`, `npm install -g ./packages/core`) and fix what they hit.
