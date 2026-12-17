@@ -9,7 +9,7 @@ import { SELF } from "../src/self.js";
 const [cmd = "help", ...rest] = process.argv.slice(2);
 const flags = new Set(rest.filter((a) => a.startsWith("--")));
 const flag = (name, dflt) => { const i = rest.indexOf(name); return i >= 0 && rest[i + 1] && !rest[i + 1].startsWith("--") ? rest[i + 1] : dflt; };
-const positional = rest.filter((a, i) => !a.startsWith("--") && !(i > 0 && rest[i - 1].startsWith("--") && ["--port", "--config", "--tools", "--host", "--out", "--from", "--id", "--model", "--session", "--below", "--on", "--file", "--prompt", "--verify", "--matcher", "--max-turns", "--max-hours", "--relay", "--review-by", "--review-rounds", "--log", "--max-cost", "--max-tokens", "--max-crashes", "--max-restarts"].includes(rest[i - 1])));
+const positional = rest.filter((a, i) => !a.startsWith("--") && !(i > 0 && rest[i - 1].startsWith("--") && ["--port", "--config", "--tools", "--host", "--out", "--from", "--id", "--model", "--session", "--below", "--on", "--file", "--prompt", "--verify", "--matcher", "--max-turns", "--max-hours", "--relay", "--review-by", "--review-rounds", "--log", "--max-cost", "--max-tokens", "--max-crashes", "--max-restarts", "--queue", "--workers", "--setup", "--check", "--protect"].includes(rest[i - 1])));
 const gwOpts = () => ({ ...(flag("--config") ? { config: flag("--config") } : {}) });
 const when = (ms) => (ms ? new Date(ms).toLocaleString() : "");
 
@@ -27,6 +27,15 @@ const HELP = `cli-baton <command>
                          reviews the whole diff (fresh session, read-only); its issues are fixed first
            --supervise           restart the relay with --resume if its process dies before it finishes
            --max-cost <usd> | --max-tokens <n>   stop at a spending limit (kept across restarts)
+           A new relay works in a worktree of its own (outside your checkout, on branch
+                         baton/relay-<id>): your checkout and uncommitted edits are untouched, and
+                         several relays can run at once. --in-place works on your checkout instead.
+           --setup "<cmd>"       install step for a fresh worktree (default from the lock file: npm ci …; none to skip)
+           --resume [--id <id>]  carry on; --id picks one when several relays can be resumed
+  relay --queue tasks.json [--workers 2] [--verify "npm test"]
+                         run several tasks, each a relay in its own worktree. A task whose agents are
+                         all at their limit frees its worker for the next task until the reset. At the
+                         end, branches that would conflict (with yours or each other) are listed.
   relay --resume-all     resume every relay on this machine that a crash or reboot cut off
   continue [--on codex|claude|gemini] [--from claude|codex|agy] [--prompt "next step"]
                          pick up your latest Claude Code or Codex session for this folder: opens the
@@ -143,17 +152,7 @@ async function main() {
       if (!lock.ok) { console.log(`watch is already running (pid ${lock.pid}); nothing to do.`); return 0; }
       const gw = await createGateway(gwOpts());
       // Started at login, maybe after a reboot that cut relays off: resume them before watching.
-      try {
-        const { readRelay } = await import("../src/relay.js");
-        const { interruptedRelays } = await import("../src/supervise.js");
-        for (const r of interruptedRelays(defaultSharedDir(), (cwd) => readRelay({ stateDir: join(cwd, ".clibaton") }))) {
-          mkdirSync(join(r.cwd, ".clibaton"), { recursive: true });
-          const log = openSync(join(r.cwd, ".clibaton", "relay.log"), "a");
-          const child = spawn(process.execPath, [process.argv[1], "relay", "--resume", "--supervise"], { cwd: r.cwd, stdio: ["ignore", log, log], detached: true, windowsHide: true });
-          child.unref();
-          console.log(`resumed the relay on ${r.branch} in ${r.cwd} that was cut off (pid ${child.pid})`);
-        }
-      } catch (e) { console.error(`watch: could not resume cut-off relays: ${e.message}`); }
+      try { await resumeCutOffRelays(); } catch (e) { console.error(`watch: could not resume cut-off relays: ${e.message}`); }
       const startRelay = verify ? (wall) => {
         mkdirSync(join(wall.cwd, ".clibaton"), { recursive: true });
         const log = openSync(join(wall.cwd, ".clibaton", "relay.log"), "a");
@@ -183,47 +182,58 @@ async function main() {
       const { desktopNotify } = await import("../src/wall.js");
       const sup = await import("../src/supervise.js");
       const { defaultSharedDir } = await import("../src/state.js");
+      const { resolve } = await import("node:path");
       const num = (n) => (flag(n) != null ? Number(flag(n)) : undefined);
+      const stateGw = { stateDir: resolve(process.cwd(), ".clibaton") };
       if (flags.has("--resume-all")) {
         // After a reboot: resume every relay on this machine that was cut off, each supervised and detached.
-        const { spawn } = await import("node:child_process");
-        const { openSync, mkdirSync } = await import("node:fs");
-        const { join } = await import("node:path");
-        const found = sup.interruptedRelays(defaultSharedDir(), (cwd) => readRelay({ stateDir: join(cwd, ".clibaton") }));
-        for (const r of found) {
-          mkdirSync(join(r.cwd, ".clibaton"), { recursive: true });
-          const log = openSync(join(r.cwd, ".clibaton", "relay.log"), "a");
-          const child = spawn(process.execPath, [process.argv[1], "relay", "--resume", "--supervise"], { cwd: r.cwd, stdio: ["ignore", log, log], detached: true, windowsHide: true });
-          child.unref();
-          console.log(`resumed the relay on ${r.branch} in ${r.cwd} (pid ${child.pid}); log: .clibaton/relay.log`);
-        }
+        const found = await resumeCutOffRelays();
         if (!found.length) console.log("No relay was cut off; nothing to resume.");
         return 0;
       }
+      const queueFile = flag("--queue");
+      // A new goal relay works in a worktree of its own unless --in-place; --pickup finishes the
+      // walled agent's work where it is.
+      const worktree = !flags.has("--in-place") && !flags.has("--pickup") && !flags.has("--resume") && !queueFile;
+      const { listRelays } = await import("../src/relay.js");
+      const openOne = flags.has("--resume") && !flag("--id") ? listRelays(stateGw).filter((r) => r.status !== "done" && !r.queue) : [];
+      const id = flag("--id") ?? (openOne.length === 1 && openOne[0].worktree ? openOne[0].id : undefined) ?? (worktree ? `${new Date().toISOString().replace(/[-:]/g, "").replace(/\..*$/, "").replace("T", "-")}-${Math.random().toString(16).slice(2, 6)}` : undefined);
       if (flags.has("--supervise")) {
         // A parent that restarts the relay with --resume if its process dies before it finishes.
-        const stateGw = { stateDir: (await import("node:path")).resolve(process.cwd(), ".clibaton") };
+        const { readQueue } = await import("../src/relay-queue.js");
+        const args = [...rest.filter((a) => a !== "--supervise"), ...(id && !flag("--id") ? ["--id", id] : [])];
+        const readState = queueFile
+          ? () => { const q = readQueue(stateGw); return q && { ...q, branch: "queue", turns: { length: q.tasks.filter((t) => t.status === "done").length } }; }
+          : () => readRelay(stateGw, id);
         const r = await sup.supervise({
-          args: rest.filter((a) => a !== "--supervise"), resumeArgs: sup.resumeArgsFor(rest),
-          readState: () => readRelay(stateGw), writeState: (st) => writeRelay(stateGw, st),
+          args, resumeArgs: queueFile ? args : sup.resumeArgsFor(args),
+          readState, writeState: queueFile ? undefined : (st) => writeRelay(stateGw, st),
           start: sup.startRelayProcess(process.argv[1], process.cwd()), maxRestarts: num("--max-restarts"),
           notify: (n) => desktopNotify(n)
         });
         return r.code;
       }
-      sup.registerRelay(defaultSharedDir(), process.cwd());
+      sup.registerRelay(defaultSharedDir(), process.cwd(), queueFile ? { queue: resolve(queueFile) } : id ? { id } : {});
       const gw = await createGateway(gwOpts());
       const ac = new AbortController();
       const stop = () => { if (!ac.signal.aborted) { process.stderr.write("\nStopping after cleanup… (the relay can be resumed)\n"); ac.abort(); } };
       process.once("SIGINT", stop);
+      process.once("SIGTERM", stop);
+      const common = { on: flag("--on")?.split(",").map((x) => x.trim()).filter(Boolean), maxTurns: num("--max-turns"), maxHours: num("--max-hours"),
+        review: flags.has("--review") || flags.has("--review-by"), reviewBy: flag("--review-by"), reviewRounds: num("--review-rounds"),
+        maxCost: num("--max-cost"), maxTokens: num("--max-tokens"), maxCrashes: num("--max-crashes"), setup: flag("--setup"),
+        notify: (n) => desktopNotify(n) };
       try {
-        const r = await relay(gw, { cwd: process.cwd(), goal: positional.join(" ") || undefined, verify: flag("--verify"), resume: flags.has("--resume"), pickup: flags.has("--pickup"), from: flag("--from"), file: flag("--file"),
-          on: flag("--on")?.split(",").map((x) => x.trim()).filter(Boolean), maxTurns: num("--max-turns"), maxHours: num("--max-hours"),
-          review: flags.has("--review") || flags.has("--review-by"), reviewBy: flag("--review-by"), reviewRounds: num("--review-rounds"),
-          maxCost: num("--max-cost"), maxTokens: num("--max-tokens"), maxCrashes: num("--max-crashes"),
-          notify: (n) => desktopNotify(n), signal: ac.signal });
+        if (queueFile) {
+          const { runQueue, loadTasks } = await import("../src/relay-queue.js");
+          const tasks = loadTasks(readFileSync(queueFile, "utf8"), { verify: flag("--verify") });
+          const s = await runQueue(gw, { cwd: process.cwd(), tasks, workers: num("--workers"), common, signal: ac.signal });
+          return s.status === "done" && s.done === s.total ? 0 : s.status === "paused" ? 0 : 1;
+        }
+        const r = await relay(gw, { ...common, cwd: process.cwd(), goal: positional.join(" ") || undefined, verify: flag("--verify"), resume: flags.has("--resume"), pickup: flags.has("--pickup"), from: flag("--from"), file: flag("--file"),
+          worktree, id, signal: ac.signal });
         return ["done", "paused"].includes(r.status) ? 0 : 1;
-      } finally { process.off("SIGINT", stop); await gw.close(); }
+      } finally { process.off("SIGINT", stop); process.off("SIGTERM", stop); await gw.close(); }
     }
     case "run": {
       const { runPrompt } = await import("../src/continue.js");
@@ -446,3 +456,26 @@ Then run \`${SELF} detect\` again. \`${SELF} doctor\` explains anything that loo
 }
 
 main().then((code) => { if (code !== undefined) process.exitCode = code; }, (e) => { console.error(describeError(e)); process.exitCode = 1; });
+
+/** Resumes, supervised and detached, every relay on this machine that a crash or reboot cut off. */
+async function resumeCutOffRelays() {
+  const { mkdirSync, openSync } = await import("node:fs");
+  const { join } = await import("node:path");
+  const { spawn } = await import("node:child_process");
+  const { readRelay } = await import("../src/relay.js");
+  const { interruptedRelays } = await import("../src/supervise.js");
+  const { defaultSharedDir } = await import("../src/state.js");
+  const found = interruptedRelays(defaultSharedDir(), (cwd, entry) => {
+    const stateDir = join(cwd, ".clibaton");
+    if (entry.queue) { try { return JSON.parse(readFileSync(join(stateDir, "queue.json"), "utf8")); } catch { return null; } }
+    return readRelay({ stateDir }, entry.id);
+  });
+  for (const r of found) {
+    mkdirSync(join(r.cwd, ".clibaton"), { recursive: true });
+    const log = openSync(join(r.cwd, ".clibaton", "relay.log"), "a");
+    const child = spawn(process.execPath, [process.argv[1], "relay", ...r.args, "--supervise"], { cwd: r.cwd, stdio: ["ignore", log, log], detached: true, windowsHide: true });
+    child.unref();
+    console.log(`resumed the ${r.branch === "queue" ? "queue" : `relay on ${r.branch}`} in ${r.cwd} that was cut off (pid ${child.pid}); log: .clibaton/relay.log`);
+  }
+  return found;
+}

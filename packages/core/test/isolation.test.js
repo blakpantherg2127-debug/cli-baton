@@ -1,0 +1,213 @@
+// Workspace isolation: relays in worktrees of their own leave your checkout alone, run side by
+// side, survive crashes, free their worker while waiting for a reset, and report merge conflicts.
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { mkdtempSync, writeFileSync, readFileSync, existsSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { execFileSync, spawn } from "node:child_process";
+import { fileURLToPath } from "node:url";
+import { createGateway } from "../src/index.js";
+import { GatewayError } from "../src/errors.js";
+import { relay, readRelay, listRelays, detectSetup } from "../src/relay.js";
+import { runQueue, loadTasks, readQueue } from "../src/relay-queue.js";
+
+const CHILD = fileURLToPath(new URL("./fakes/relay-child.mjs", import.meta.url));
+const git = (cwd, ...args) => execFileSync("git", args, { cwd, encoding: "utf8" }).trim();
+const quiet = { out: { write() {} }, info: process.env.RELAY_DEBUG ? (s) => console.error(s) : () => {} };
+
+function repo(files = {}) {
+  const dir = mkdtempSync(join(tmpdir(), "iso-repo-"));
+  git(dir, "init", "-q", "-b", "main");
+  git(dir, "config", "user.name", "Test");
+  git(dir, "config", "user.email", "test@example.invalid");
+  writeFileSync(join(dir, "steps.txt"), "");
+  writeFileSync(join(dir, "check.js"), "const l = require('fs').readFileSync('steps.txt','utf8').split('\\n').filter(Boolean);\nconst n = l.filter((x) => !x.startsWith('partial')).length;\nif (n >= 3 && l.length === n) { console.log('# pass 1\\n# fail 0'); } else { console.log('not ok 1 - needs 3 clean steps, has ' + n + '\\n# pass 0\\n# fail 1'); process.exit(1); }\n");
+  for (const [f, body] of Object.entries(files)) writeFileSync(join(dir, f), body);
+  git(dir, "add", "-A");
+  git(dir, "commit", "-q", "-m", "init");
+  return dir;
+}
+
+/** An agent that writes `file` one line per turn; walls after `wallAfter` turns until `resetIn`. */
+function agent(id, { file = "steps.txt", line = `${id} step`, wallAfter = Infinity, resetIn = 3600000, clock, log = [] } = {}) {
+  let turns = 0;
+  return {
+    id, kind: "cli",
+    capabilities: () => ({ agentMode: true, cost: { billing: "subscription" }, quotaScope: "target" }),
+    async invoke(req) {
+      log.push({ id, cwd: req.cwd });
+      if (turns >= wallAfter) { wallAfter = Infinity; throw new GatewayError(`${id}: usage limit reached`, { code: "QUOTA_LIMIT", untilMs: (clock?.t ?? Date.now()) + resetIn }); }
+      turns++;
+      const f = join(req.cwd, file);
+      writeFileSync(f, `${existsSync(f) ? readFileSync(f, "utf8") : ""}${line}\n`);
+      await new Promise((r) => setTimeout(r, 5));
+      return { text: `${id} wrote a line` };
+    }
+  };
+}
+
+async function gateway(dir, agents, extra = {}) {
+  return createGateway({ adapters: agents, detect: false, stateDir: join(dir, ".clibaton"), sharedStateDir: false,
+    config: { targets: Object.fromEntries(agents.map((a) => [a.id, { adapter: a.id, provider: a.id }])) }, ...extra });
+}
+
+test("worktree relay: your checkout, its branch and your uncommitted edits stay untouched", async () => {
+  const dir = repo(), wtDir = mkdtempSync(join(tmpdir(), "wts-")), log = [];
+  writeFileSync(join(dir, "notes.txt"), "my own unsaved work\n"); // the user's uncommitted edit
+  const gw = await gateway(dir, [agent("aa", { log })]);
+  try {
+    const r = await relay(gw, { ...quiet, cwd: dir, goal: "Write three steps.", verify: "node check.js", on: ["aa"], worktree: true, id: "t1", worktreeDir: wtDir, setup: "none" });
+    assert.equal(r.status, "done");
+    assert.equal(git(dir, "branch", "--show-current"), "main", "your checkout stays on your branch");
+    assert.equal(readFileSync(join(dir, "steps.txt"), "utf8"), "", "no relay edit reached your checkout");
+    assert.equal(readFileSync(join(dir, "notes.txt"), "utf8"), "my own unsaved work\n");
+    assert.match(git(dir, "status", "--porcelain"), /^\?\? notes\.txt$/m, "your edit is still uncommitted, and nothing else changed");
+    assert.ok(log.every((l) => l.cwd === join(wtDir, "t1")), "every agent turn ran in the worktree");
+    assert.equal(git(dir, "rev-list", "--count", "main..baton/relay-t1"), "3");
+    const st = readRelay(gw, "t1");
+    assert.deepEqual(st.merge, { into: "main", clean: true, conflicts: [] });
+    assert.match(st.summary, /merges cleanly into main/);
+    assert.ok(st.worktreeRemoved && !existsSync(join(wtDir, "t1")), "a finished, fully committed worktree is removed; the branch keeps the work");
+  } finally { await gw.close(); }
+});
+
+test("worktree relays: two run at once on the same repo without touching each other", async () => {
+  const dir = repo(), wtDir = mkdtempSync(join(tmpdir(), "wts-"));
+  const gw = await gateway(dir, [agent("aa"), agent("bb")]);
+  try {
+    const [a, b] = await Promise.all([
+      relay(gw, { ...quiet, cwd: dir, goal: "Write three steps.", verify: "node check.js", on: ["aa"], worktree: true, id: "a", worktreeDir: wtDir, setup: "none" }),
+      relay(gw, { ...quiet, cwd: dir, goal: "Write three steps.", verify: "node check.js", on: ["bb"], worktree: true, id: "b", worktreeDir: wtDir, setup: "none" })
+    ]);
+    assert.equal(a.status, "done");
+    assert.equal(b.status, "done");
+    assert.equal(git(dir, "show", "baton/relay-a:steps.txt"), "aa step\naa step\naa step");
+    assert.equal(git(dir, "show", "baton/relay-b:steps.txt"), "bb step\nbb step\nbb step");
+    assert.deepEqual(listRelays(gw).map((r) => r.id).sort(), ["a", "b"]);
+  } finally { await gw.close(); }
+});
+
+test("worktree relay: the setup command runs in the fresh worktree before any turn", async () => {
+  const dir = repo({ "check.js": "if (!require('fs').existsSync('deps.ok')) { console.log('not ok 1 - deps missing\\n# pass 0\\n# fail 1'); process.exit(1); }\nconst n = require('fs').readFileSync('steps.txt','utf8').split('\\n').filter(Boolean).length; if (n >= 1) console.log('# pass 1\\n# fail 0'); else { console.log('# pass 0\\n# fail 1'); process.exit(1); }\n", ".gitignore": "deps.ok\n" });
+  const wtDir = mkdtempSync(join(tmpdir(), "wts-"));
+  const gw = await gateway(dir, [agent("aa")]);
+  try {
+    const r = await relay(gw, { ...quiet, cwd: dir, goal: "Write one step.", verify: "node check.js", on: ["aa"], worktree: true, id: "s1", worktreeDir: wtDir, setup: "node -e \"require('fs').writeFileSync('deps.ok','')\"" });
+    assert.equal(r.status, "done");
+    assert.equal(r.turns, 1);
+  } finally { await gw.close(); }
+  assert.equal(detectSetup(repo({ "package.json": "{}", "package-lock.json": "{}" })), "npm ci");
+  assert.equal(detectSetup(repo()), null);
+});
+
+test("worktree relay: a failing setup stops it before any agent runs, with the reason", async () => {
+  const dir = repo(), wtDir = mkdtempSync(join(tmpdir(), "wts-")), log = [];
+  const gw = await gateway(dir, [agent("aa", { log })]);
+  try {
+    await assert.rejects(relay(gw, { ...quiet, cwd: dir, goal: "x", verify: "node check.js", on: ["aa"], worktree: true, id: "bad", worktreeDir: wtDir, setup: "node -e \"process.exit(3)\"" }), /setup command .* failed in the worktree/);
+    assert.equal(log.length, 0);
+    assert.equal(readRelay(gw, "bad").status, "unavailable");
+  } finally { await gw.close(); }
+});
+
+test("crash drill in a worktree: SIGKILL mid-edit, resume by id, the edit is recovered there", async () => {
+  const dir = repo(), wtDir = mkdtempSync(join(tmpdir(), "wts-")), marker = mkdtempSync(join(tmpdir(), "marker-"));
+  const run = (extra) => new Promise((res) => {
+    const p = spawn(process.execPath, [CHILD, dir, marker, ...extra], { cwd: dir, env: { ...process.env, RELAY_ID: "c1", WORKTREE_DIR: wtDir }, stdio: "ignore" });
+    p.on("exit", (code, signal) => res({ code, signal }));
+  });
+  const first = await run([]);
+  assert.ok(first.signal === "SIGKILL" || first.code !== 0);
+  assert.match(git(join(wtDir, "c1"), "status", "--porcelain"), /steps\.txt/, "the half-done edit is in the worktree");
+  assert.equal(git(dir, "status", "--porcelain"), "", "and not in your checkout");
+  const second = await run(["--resume"]);
+  assert.equal(second.code, 0);
+  const st = readRelay({ stateDir: join(dir, ".clibaton") }, "c1");
+  assert.equal(st.status, "done");
+  assert.equal(st.recoveries.length, 1);
+  assert.match(git(dir, "log", "--format=%s", "main..baton/relay-c1"), /recovered work from turn 2/);
+});
+
+test("queue: a task waiting for a reset frees its worker, the next task runs, then the first resumes", async () => {
+  const clock = { t: Date.parse("2026-12-17T01:00:00Z") };
+  const dir = repo(), wtDir = mkdtempSync(join(tmpdir(), "wts-"));
+  const order = [];
+  // Task A's only agent walls after one turn for an hour; task B's agent is ready.
+  const gw = await gateway(dir, [agent("aa", { wallAfter: 1, clock, resetIn: 3600000 }), agent("bb")], { now: () => clock.t });
+  try {
+    const tasks = loadTasks(JSON.stringify([{ id: "A", goal: "Write three steps.", on: "aa" }, { id: "B", goal: "Write three steps.", on: "bb" }]), { verify: "node check.js" });
+    const s = await runQueue(gw, { cwd: dir, tasks, workers: 1, now: () => clock.t, common: { worktreeDir: wtDir, setup: "none" },
+      sleep: async (ms) => { order.push(`sleep ${Math.round(ms / 60000)}m`); clock.t += ms; },
+      info: (l) => { const m = l.match(/^\[(\w)\] .*(started|waits and frees|Resuming|✓)/); if (m) order.push(`${m[1]} ${m[2]}`); } });
+    assert.equal(s.done, 2, JSON.stringify(s));
+    assert.deepEqual(order, ["A started", "A waits and frees", "B started", "B ✓", "sleep 61m", "A Resuming", "A ✓"]);
+    const q = readQueue(gw);
+    assert.equal(q.status, "done");
+    assert.deepEqual(q.tasks.map((t) => t.status), ["done", "done"]);
+  } finally { await gw.close(); }
+});
+
+test("queue: running the same queue again skips finished tasks and finishes the rest", async () => {
+  const dir = repo(), wtDir = mkdtempSync(join(tmpdir(), "wts-")), log = [];
+  const tasks = loadTasks(JSON.stringify(["Write three steps.", "Also write three steps."]), { verify: "node check.js" });
+  let gw = await gateway(dir, [agent("aa", { log })]);
+  const ac = new AbortController();
+  try {
+    // Stop the queue as soon as the first task finishes (as if the machine went down).
+    await runQueue(gw, { cwd: dir, tasks, workers: 1, common: { worktreeDir: wtDir, setup: "none", on: ["aa"] }, signal: ac.signal, info: (l) => { if (/✓ Done/.test(l)) ac.abort(); } });
+  } finally { await gw.close(); }
+  assert.deepEqual(readQueue({ stateDir: join(dir, ".clibaton") }).tasks.map((t) => t.status), ["done", "queued"]);
+  const before = log.length;
+  gw = await gateway(dir, [agent("aa", { log })]);
+  try {
+    const s = await runQueue(gw, { cwd: dir, tasks, workers: 1, common: { worktreeDir: wtDir, setup: "none", on: ["aa"] }, info: () => {} });
+    assert.equal(s.done, 2);
+    assert.ok(log.length - before <= 3, "only the unfinished task ran again");
+  } finally { await gw.close(); }
+});
+
+test("queue: branches that conflict with each other, or with your branch, are reported", async () => {
+  const dir = repo({ "shared.txt": "base\n" }), wtDir = mkdtempSync(join(tmpdir(), "wts-"));
+  // Each agent rewrites the same line of shared.txt differently, and writes its steps.
+  const writer = (id) => ({ id, kind: "cli", capabilities: () => ({ agentMode: true, cost: { billing: "subscription" } }),
+    async invoke(req) { writeFileSync(join(req.cwd, "shared.txt"), `${id} version\n`); const f = join(req.cwd, "steps.txt"); writeFileSync(f, `${readFileSync(f, "utf8")}${id}\n`); return { text: "ok" }; } });
+  const gw = await gateway(dir, [writer("aa"), writer("bb")]);
+  try {
+    const tasks = loadTasks(JSON.stringify([{ id: "X", goal: "g1", on: "aa" }, { id: "Y", goal: "g2", on: "bb" }]), { verify: "node check.js" });
+    const s = await runQueue(gw, { cwd: dir, tasks, workers: 2, common: { worktreeDir: wtDir, setup: "none" }, info: () => {} });
+    assert.equal(s.done, 2);
+    assert.deepEqual(s.conflicts, [{ a: "X", b: "Y", files: ["shared.txt", "steps.txt"] }]);
+  } finally { await gw.close(); }
+
+  // Your branch moved on while the relay worked: the relay reports the conflict with it.
+  const dir2 = repo({ "shared.txt": "base\n" }), wt2 = mkdtempSync(join(tmpdir(), "wts-"));
+  const gw2 = await gateway(dir2, [{ id: "cc", kind: "cli", capabilities: () => ({ agentMode: true, cost: { billing: "subscription" } }),
+    async invoke(req) {
+      writeFileSync(join(req.cwd, "shared.txt"), "relay version\n");
+      writeFileSync(join(req.cwd, "steps.txt"), "1\n2\n3\n");
+      writeFileSync(join(dir2, "shared.txt"), "your version\n"); git(dir2, "commit", "-qam", "you changed it too");
+      return { text: "ok" };
+    } }]);
+  try {
+    const r = await relay(gw2, { ...quiet, cwd: dir2, goal: "g", verify: "node check.js", on: ["cc"], worktree: true, id: "m", worktreeDir: wt2, setup: "none" });
+    assert.equal(r.status, "done");
+    assert.deepEqual(r.merge, { into: "main", clean: false, conflicts: ["shared.txt"] });
+    assert.match(readRelay(gw2, "m").summary, /conflicts with main in shared\.txt/);
+  } finally { await gw2.close(); }
+});
+
+test("resume: with several open relays, --resume needs an id", async () => {
+  const dir = repo(), wtDir = mkdtempSync(join(tmpdir(), "wts-"));
+  const gw = await gateway(dir, [agent("aa")]);
+  try {
+    for (const id of ["p", "q"]) {
+      const ac = new AbortController();
+      const r = await relay(gw, { ...quiet, info: (l) => { if (/checkpoint/.test(l)) ac.abort(); }, cwd: dir, goal: "Write three steps.", verify: "node check.js", on: ["aa"], worktree: true, id, worktreeDir: wtDir, setup: "none", signal: ac.signal });
+      assert.equal(r.status, "paused");
+    }
+    await assert.rejects(relay(gw, { ...quiet, cwd: dir, resume: true, on: ["aa"] }), /2 relays in this folder can be resumed/);
+    const r = await relay(gw, { ...quiet, cwd: dir, resume: true, id: "q", on: ["aa"] });
+    assert.equal(r.status, "done");
+  } finally { await gw.close(); }
+});

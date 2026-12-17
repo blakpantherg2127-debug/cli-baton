@@ -73,7 +73,7 @@ export function startRelayProcess(script, cwd) {
 export function resumeArgsFor(args) {
   const valued = new Set(["--verify", "--from", "--file"]);
   const drop = new Set(["--pickup", "--resume", "--supervise"]);
-  const keepValued = new Set(["--on", "--max-turns", "--max-hours", "--max-cost", "--max-tokens", "--review-by", "--review-rounds", "--config", "--max-crashes", "--max-restarts", "--check", "--protect", "--setup"]);
+  const keepValued = new Set(["--id", "--queue", "--workers", "--on", "--max-turns", "--max-hours", "--max-cost", "--max-tokens", "--review-by", "--review-rounds", "--config", "--max-crashes", "--max-restarts", "--check", "--protect", "--setup"]);
   const out = ["--resume"];
   for (let i = 0; i < args.length; i++) {
     const a = args[i];
@@ -94,30 +94,37 @@ export function readRegistry(dir) {
   try { return JSON.parse(readFileSync(registryFile(dir), "utf8")); } catch { return { relays: {} }; }
 }
 
-/** Lists a relay's folder so it can be found after a reboot. */
+/**
+ * Lists a relay so it can be found after a reboot: the in-place relay of a folder, a relay in a
+ * worktree ({ id }) or a queue ({ queue: task file }).
+ */
 export function registerRelay(dir, cwd, extra = {}) {
   if (!dir) return;
   mkdirSync(dir, { recursive: true });
   const reg = readRegistry(dir);
-  reg.relays[resolve(cwd)] = { cwd: resolve(cwd), at: Date.now(), ...extra };
+  const key = `${resolve(cwd)}${extra.id ? `#${extra.id}` : extra.queue ? "#queue" : ""}`;
+  reg.relays[key] = { cwd: resolve(cwd), at: Date.now(), ...extra };
   const tmp = `${registryFile(dir)}.${process.pid}.tmp`;
   writeFileSync(tmp, JSON.stringify(reg, null, 2));
   renameSync(tmp, registryFile(dir));
 }
 
 /**
- * Relays that were cut off: their state still says "running" but no process runs them. Folders
- * that no longer hold a relay are dropped from the registry.
- * @param {(cwd:string) => any} readStateAt
+ * Relays that were cut off: their state still says "running" but no process runs them. Each comes
+ * with the `relay` arguments that resume it. Entries that no longer hold a relay are dropped.
+ * @param {(cwd:string, entry:{id?:string, queue?:string}) => any} readStateAt
  */
 export function interruptedRelays(dir, readStateAt, alive = pidAlive) {
   const reg = readRegistry(dir);
   const out = [];
   let changed = false;
   for (const [key, r] of Object.entries(reg.relays)) {
-    const st = existsSync(r.cwd) ? readStateAt(r.cwd) : null;
+    const st = existsSync(r.cwd) ? readStateAt(r.cwd, r) : null;
     if (!st || FINAL.has(st.status) || !st.status) { if (!st || st.status === "done") { delete reg.relays[key]; changed = true; } continue; }
-    if (st.status === "running" && !(st.pid && alive(st.pid))) out.push({ cwd: r.cwd, branch: st.branch, turns: st.turns?.length ?? 0 });
+    // A queue task waiting for a reset is part of its queue, which resumes it.
+    if (["running", "waiting"].includes(st.status) && !(st.pid && alive(st.pid)) && (r.queue || st.status === "running")) {
+      out.push({ cwd: r.cwd, branch: r.queue ? "queue" : st.branch, args: r.queue ? ["--queue", r.queue] : r.id ? ["--resume", "--id", r.id] : ["--resume"] });
+    }
   }
   if (changed) { try { writeFileSync(registryFile(dir), JSON.stringify(reg, null, 2)); } catch { /* best effort */ } }
   return out;
@@ -131,10 +138,10 @@ export function pidAlive(pid) {
  * An exclusive lock held while a relay runs in a folder, so two relays never commit over each other.
  * A lock whose process is gone is taken over.
  */
-export function takeRelayLock(stateDir, pid = process.pid) {
+export function takeRelayLock(stateDir, pid = process.pid, name = "relay.lock") {
   if (!stateDir) return { ok: true, release() {} };
   mkdirSync(stateDir, { recursive: true });
-  const file = join(stateDir, "relay.lock");
+  const file = join(stateDir, name);
   for (let attempt = 0; attempt < 2; attempt++) {
     try {
       const fd = openSync(file, "wx");
