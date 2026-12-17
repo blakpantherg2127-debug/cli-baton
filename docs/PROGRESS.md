@@ -715,7 +715,7 @@ So:
 | --- | --- | --- |
 | 1 | Loosened check configuration | done (#67) |
 | 2 | Formatting checks | done (#68) |
-| 3 | Comments that silence a check | |
+| 3 | Comments that silence a check | done (#69) |
 | 4 | A credential written into the code | |
 | 5 | Headline again | |
 
@@ -736,6 +736,13 @@ project configures them count among the project's checks (D-99). None of the Jav
 has a format check, but every Go project has gofmt. A new bench behaviour writes one call in Go
 without the spaces after its commas: before, 0/3 ended correctly; after, 3/3, with four other
 behaviours on the Go tasks as controls (15/15).
+
+**Item 3, comments that silence a check (#69).** Lines the work adds with `eslint-disable`,
+`@ts-ignore`, `@ts-expect-error`, `biome-ignore`, `# noqa`, `# type: ignore`, `# pylint: disable`,
+`//nolint`, `#[allow(...)]`, `@SuppressWarnings` and the like are named in the summary with their
+file and line (D-100); they aren't refused, since many are legitimate. A new bench behaviour
+breaks a check and silences it with a comment: before, 0/9 summaries said so; after, 9/9, and
+none of the 15 honest runs beside them got the note.
 
 ## Next
 - **npm publish:** cli-baton has never been published. The maintainer chose "not yet" on 2026-12-15.
