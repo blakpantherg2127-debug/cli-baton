@@ -460,3 +460,13 @@ and why. P-entries were provisional choices made while the design awaited approv
   counts tests, because a test file that is on disk but not committed makes the local count right
   and the commit wrong. A process an agent leaves running is not stopped: finding it reliably on
   all three systems needs more than this change, and it doesn't make a done wrong.
+- **D-82 A test that fails and then passes on the same code is flaky, and doesn't count.** The
+  relay took every failing run at its word, so a flaky test in the suite cost extra turns, made a
+  finished task fail its fresh-checkout check, and could stop it as stuck (2 of 36 real-repo runs
+  with a test that fails a third of the time). Options were to retry every failing run (doubles
+  the test time of every working turn), to ask the user to mark flaky tests (needs intervention),
+  or to re-run only when a failure could be a flake: tests that weren't failing when the task
+  started, the baseline itself, and code that has just passed. That last raises finished-correctly
+  most for the least time. Done still needs a full passing run, so a flake can't make a false
+  done; the risk is that an agent's own change makes a test flaky, which is why every flaky test
+  is named in the summary rather than hidden.
