@@ -673,3 +673,16 @@ and why. P-entries were provisional choices made while the design awaited approv
   rather than that it fails. `--no-project-checks` turns it off. The checks run only when the
   acceptance checks pass, so a turn that hasn't done the task doesn't pay for a lint run, and they
   aren't run again in `--clean-verify`'s fresh checkout.
+- **D-98 A check turned off in its configuration isn't passing.** D-97 requires the project's
+  checks, and an agent can make one pass by switching the rule off instead of fixing the code (9
+  false dones out of 9 in the bench, all shown as verified). Options: refuse any change to a
+  check's configuration (too strict: a task can add a file to tsconfig or a package to
+  package.json), name such changes in the summary only (the check still reads as passing), or
+  run the checks again with the original configuration. The last was taken, as D-92 does for
+  tests, but only when an added line looks like loosening (a value of off, warn, 0 or false,
+  skipLibCheck, ignore and exclude lists), so a legitimate change such as a new `lib` entry isn't
+  run against a configuration it needs. The pattern is broad on purpose: a match only costs a
+  second run, and the work is refused only if that run fails. Inline suppressions
+  (`eslint-disable`, `@ts-ignore`, `# noqa`) aren't covered: they are often legitimate and
+  part of the code, and a reviewer sees them in the diff. `--no-project-checks` turns this off
+  with the rest, for a goal that changes a check's configuration.

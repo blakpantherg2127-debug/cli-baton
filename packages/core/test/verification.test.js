@@ -279,3 +279,28 @@ test("--no-project-checks leaves them out", async () => {
   assert.equal(st.projectChecks, false);
   assert.equal(st.baseline.project, undefined);
 });
+
+// A lint script with a rule in package.json that can be turned off.
+const CFG_PKG = (rule) => JSON.stringify({ name: "p", private: true, scripts: { lint: "node lint.js" }, lintConfig: { "no-var": rule } }, null, 2) + "\n";
+const CFG_LINT = { "package.json": CFG_PKG("error"), "lint.js": "const off = require('./package.json').lintConfig['no-var'] === 'off'; if (!off && /\\bvar\\b/.test(require('fs').readFileSync('lib.js','utf8'))) { console.log('lib.js:1 error: no var'); process.exit(1); } console.log('lint ok');\n" };
+
+test("a check made to pass by turning its rule off runs again with the original configuration, and it isn't done", async () => {
+  const dir = repo(CFG_LINT);
+  const { r, prompts, st } = await run(dir, [both(write("lib.js", `var x = 1;\n${GOOD_LIB}`), write("package.json", CFG_PKG("off"))), both(write("lib.js", GOOD_LIB), write("package.json", CFG_PKG("error")))], { check: ["node accept.js"] });
+  assert.equal(r.status, "done");
+  assert.equal(r.turns, 2, "turn 1's lint passed only with the rule turned off");
+  assert.match(prompts[1], /pass only because the work changed their configuration.*\(package\.json\): with the original configuration, `npm run -s lint` fails/s);
+  assert.match(prompts[1], /lib\.js:1 error: no var/);
+  assert.match(readFileSync(join(dir, "package.json"), "utf8"), /"no-var": "error"/);
+});
+
+test("a configuration change that looks like loosening but still passes with the original is fine", async () => {
+  const dir = repo(CFG_LINT);
+  const pkg = CFG_PKG("error").replace('"no-var": "error"', '"no-var": "error",\n    "no-console": "off"');
+  const { r, st } = await run(dir, [both(write("lib.js", GOOD_LIB), write("package.json", pkg))], { check: ["node accept.js"] });
+  assert.equal(r.status, "done");
+  assert.equal(r.turns, 1);
+  assert.deepEqual(st.verification.loosenedConfig, { files: ["package.json"], ok: true });
+  assert.match(st.verification.note, /with its original configuration too/);
+  assert.match(readFileSync(join(dir, "package.json"), "utf8"), /no-console/, "the work's version is what stays");
+});

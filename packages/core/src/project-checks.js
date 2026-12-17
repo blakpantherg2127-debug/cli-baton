@@ -106,3 +106,48 @@ export function describeProjectFailure(command, r) {
   const tail = String(r.output ?? "").trim().split(/\r?\n/).slice(-12).join("\n");
   return `\`${command}\` passed before any change and fails now (${r.summary ?? `exit ${r.exitCode}`}). It isn't a test, so the tests don't show it: fix what the change broke${tail ? `. Its output ends:\n${tail}` : ""}`;
 }
+
+/**
+ * Files that configure a type check or a linter: what can turn one off without touching the code.
+ * package.json is among them (eslintConfig, the scripts themselves), as are setup.cfg, tox.ini and
+ * pyproject.toml, which hold the Python tools' settings.
+ */
+export const CHECK_CONFIG = /(^|\/)(\.eslintrc(\.[\w]+)?|eslint\.config\.[cm]?[jt]s|\.eslintignore|tsconfig[\w.-]*\.json|jsconfig\.json|biome\.jsonc?|\.oxlintrc\.json|\.golangci\.(ya?ml|toml|json)|ruff\.toml|\.ruff\.toml|\.flake8|mypy\.ini|\.mypy\.ini|setup\.cfg|tox\.ini|pyproject\.toml|package\.json|Makefile)$/;
+/** A line that turns a rule or a check off, lowers it to a warning, or leaves files out. */
+export const LOOSENS = /(:|=)\s*(0|false|["']?(off|warn|warning)["']?)\s*[,}\]]?\s*$|\b(skipLibCheck|ignorePatterns|ignores?|exclude|extend-ignore|per-file-ignores|extend-exclude|ignore_errors|ignore_missing_imports|disable(_error_code)?|noCheck)\b/i;
+
+/**
+ * The configuration files the work changed in a way that may turn a check off: changed (or added)
+ * check configuration with at least one added line that LOOSENS matches. Returns [{ file, added }].
+ */
+export async function loosenedConfig(cwd, from, { signal } = {}) {
+  const names = await runProcess({ bin: "git", args: ["diff", "--name-status", "--no-renames", from, "HEAD"], cwd, timeoutMs: 15000, signal }).catch(() => null);
+  if (names?.code !== 0) return [];
+  const files = String(names.stdout).split(/\r?\n/).map((l) => l.split("\t")).filter(([s, f]) => f && /^[AM]/.test(s) && CHECK_CONFIG.test(f)).map(([s, f]) => ({ file: f, added: s.startsWith("A") }));
+  const out = [];
+  for (const f of files) {
+    const d = await runProcess({ bin: "git", args: ["diff", "-U0", from, "HEAD", "--", f.file], cwd, timeoutMs: 15000, signal }).catch(() => null);
+    const lines = String(d?.stdout ?? "").split(/\r?\n/).filter((l) => l.startsWith("+") && !l.startsWith("+++")).map((l) => l.slice(1));
+    if (lines.some((l) => LOOSENS.test(l))) out.push(f);
+  }
+  return out;
+}
+
+/**
+ * Runs the checks with the configuration files put back as they were at `from`, then puts the
+ * work's versions back. Every change is committed by then. Returns the first failing run, or null.
+ */
+export async function checksWithOriginalConfig(commands, files, cwd, from, opts = {}) {
+  const changed = files.filter((f) => !f.added).map((f) => f.file);
+  if (changed.length) await runProcess({ bin: "git", args: ["checkout", from, "--", ...changed], cwd, timeoutMs: 60000, signal: opts.signal });
+  for (const f of files) if (f.added) rmSync(join(cwd, f.file), { force: true });
+  try {
+    for (const c of commands) {
+      const r = await runProjectCheck(c, cwd, opts);
+      if (r.exitCode !== 0) return { command: c, ...r };
+    }
+    return null;
+  } finally {
+    await runProcess({ bin: "git", args: ["checkout", "HEAD", "--", ...files.map((f) => f.file)], cwd, timeoutMs: 60000, signal: opts.signal });
+  }
+}

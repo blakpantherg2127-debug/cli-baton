@@ -19,7 +19,7 @@ import { ignoreStateDir } from "./interactive.js";
 import { runVerify, minutes } from "./workspace.js";
 import { dependencyChanges, describeDependencies } from "./deps.js";
 import { TEST_FILE, TEST_DATA, removedNames, describeRemoved } from "./names.js";
-import { projectChecks, runProjectCheck, describeProjectFailure, notInstalled } from "./project-checks.js";
+import { projectChecks, runProjectCheck, describeProjectFailure, notInstalled, loosenedConfig, checksWithOriginalConfig } from "./project-checks.js";
 export { TEST_FILE, TEST_DATA };
 import { takeRelayLock } from "./supervise.js";
 import { mkdtempSync } from "node:fs";
@@ -873,7 +873,21 @@ export async function verifyCompletion(gw, st, o, info, tests) {
       failed++;
       problems.push(describeProjectFailure(c, r).slice(0, 1200));
     }
-    if (!failed) notes.push(`the project's own ${st.projectChecks.length === 1 ? "check passes" : `${st.projectChecks.length} checks pass`}`);
+    // A check can be made to pass by turning it off: a rule set to "off", a file excluded,
+    // skipLibCheck. When the work's changes to the checks' configuration do that, the checks run
+    // once more with the original configuration, and must pass there too.
+    const ref = st.catchUp?.tip ?? st.base;
+    const loosened = !failed && ref ? await loosenedConfig(o.cwd, ref, { signal: o.signal }) : [];
+    if (loosened.length) {
+      const r = await checksWithOriginalConfig(st.projectChecks, loosened, o.cwd, ref, vopts(st, o, gw));
+      result.loosenedConfig = { files: loosened.map((f) => f.file), ok: !r };
+      if (r) {
+        failed++;
+        const tail = String(r.output ?? "").trim().split(/\r?\n/).slice(-12).join("\n");
+        problems.push(`${LOOSENED} (${loosened.map((f) => f.file).join(", ")}): with the original configuration, \`${r.command}\` fails (${r.summary ?? `exit ${r.exitCode}`})${tail ? `. Its output ends:\n${tail}` : ""}`.slice(0, 1200));
+      }
+    }
+    if (!failed) notes.push(`the project's own ${st.projectChecks.length === 1 ? "check passes" : `${st.projectChecks.length} checks pass`}${loosened.length ? " with its original configuration too" : ""}`);
   }
   // 4b. Hidden checks, once everything visible passes. Agents never see their command or output, so
   //     work shaped to pass the visible checks only is caught; the agent is told what kind of gap
@@ -925,6 +939,7 @@ export async function verifyCompletion(gw, st, o, info, tests) {
   return result;
 }
 
+const LOOSENED = "the project's checks pass only because the work changed their configuration to let the code through. Fix the code, and leave the checks as they were";
 const HIDDEN_FAILS = "the work doesn't do everything the goal asks yet: a hidden acceptance check fails";
 const OLD_TESTS_FAIL = "tests or the output they expect (snapshots, golden files) were changed, and the original versions fail on the new code: the code was made to fit the tests, not the other way round";
 
