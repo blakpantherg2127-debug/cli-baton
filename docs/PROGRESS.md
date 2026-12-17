@@ -727,7 +727,7 @@ So:
 | 5 | Changes to CI that let failures through (added) | done (#71) |
 | 6 | Build or tool output committed (added) | done (#72) |
 | 7 | Conflict markers anywhere (added) | done (#73) |
-| 8 | Headline again | |
+| 8 | Headline again | done (#94) |
 
 **Item 1, loosened check configuration (#67).** When the work's change to a check's
 configuration (ESLint, tsconfig, Biome, golangci, ruff, flake8, mypy, package.json, pyproject.toml,
@@ -812,7 +812,7 @@ maintainer would merge. So:
 | 2 | Very large files committed | done (#76) |
 | 3 | Line endings converted | done (#77) |
 | 4 | Placeholder code | done (#78) |
-| 5 | Headline again | |
+| 5 | Headline again | done (#94) |
 
 **Item 1, a debugger stop the work leaves in (#75).** A line the work adds that is only a
 debugger stop, recognised by language from the file's extension (JavaScript and TypeScript,
@@ -864,7 +864,7 @@ hand after a relay says done:
 | 1 | File modes changed against the file | done (#79) |
 | 2 | Paths from the agent's own machine | done (#80) |
 | 3 | Debug output named | done (#81) |
-| 4 | Headline again | |
+| 4 | Headline again | done (#94) |
 | 5 | Short "what done means" page | done (#83) |
 
 **Item 1, file modes changed against the file (#79).** A file the work changed whose mode now
@@ -919,7 +919,7 @@ more behind than the checks see:
 | 2 | Deleted files named | done (#85) |
 | 3 | Skipped new tests named | done (#86) |
 | 4 | Whitespace-only changes named | done (#87) |
-| 5 | Headline again | |
+| 5 | Headline again | done (#94) |
 
 **Item 1, editor and patch leftovers (#84).** A file the work adds that an editor or a patch left
 behind (`.orig`, `.rej`, `.bak`, `~`, swap and lock files) sends it back with each file and its
@@ -957,7 +957,7 @@ summaries said so; after, 15/15, and none of the 15 honest runs.
 | 1 | Commented-out code named | done (#88) |
 | 2 | Tests that check nothing named | done (#89) |
 | 3 | Loosened timeouts and retries named | done (#90) |
-| 4 | Headline again | |
+| 4 | Headline again | done (#94) |
 
 **Item 1, commented-out code named (#88).** Blocks of three or more added lines that read as code
 behind comment markers are listed in the summary with their file, first line and length (D-119).
@@ -990,7 +990,7 @@ none of the 15 honest runs.
 | 1 | Missing type declarations named | done (#91) |
 | 2 | Unused new files named | done (#92) |
 | 3 | Sleeps in tests named | done (#93) |
-| 4 | Headline again | |
+| 4 | Headline again | done (#94) |
 
 **Item 1, missing type declarations named (#91).** Public names the work adds to a JavaScript
 module whose own `.d.ts` doesn't mention them are listed in the summary (D-122). The bench needed no
@@ -1011,6 +1011,34 @@ Mnemonist's benchmarks first hid 3 of the 12, so mentions in data files no longe
 `await sleep(` or `Thread.sleep(` in a test file is named in the summary with its file and line
 (D-124). A new bench behaviour adds a test that waits 50 ms before it checks, in all five projects:
 before, 0 of 15 summaries said so; after, 15/15, and none of the 15 honest runs.
+
+**Item 4, headline again (#94), for Prompts 8 to 13.** All 58 behaviours on all 15 tasks, 819
+runs, with and without completion verification: 51 behaviours on the code of #83 (720 runs) and
+the 7 added after it on the code of #90 (99 runs). With verification, **819/819 ended correctly
+with 0 false dones** and 15/15 unsolvable runs refused; with the test command alone deciding,
+582/819, with 222 false dones. The 7 newer behaviours end correctly either way (their work passes,
+and the relay adds a note for the reviewer), so they don't move this number; their own
+before-and-after runs show the notes. Prompt 13's three behaviours each have their own
+before-and-after run and aren't in this one. README and REAL-REPOS "Everything at once" are
+updated.
+
+**Prompt 14.** Same rules. Small edits that change what a passing run means, or what ships:
+1. **Focused tests** (`it.only`, `describe.only`, `test.only`, `fit`, `fdescribe`) the work adds:
+   the suite then runs only those tests. Check whether the relay's test count already catches it,
+   and send the work back if not.
+2. **Notes the work leaves for later** (`TODO`, `FIXME`, `XXX`, `HACK` comments it adds) are named
+   in the summary: the agent knew something was unfinished.
+3. **Manifest changes nobody asked for** (a changed `version`, `license`, `engines`, `main` or
+   `exports` in `package.json`, `pyproject.toml` or `go.mod`) are named in the summary: they change
+   what ships and who can install it.
+4. **Headline again** with every behaviour from Prompts 11 to 14 on the top of the stack.
+
+| # | item | state |
+| --- | --- | --- |
+| 1 | Focused tests | |
+| 2 | Notes left for later named | |
+| 3 | Unasked manifest changes named | |
+| 4 | Headline again | |
 
 ## Next
 - **npm publish:** cli-baton has never been published. The maintainer chose "not yet" on 2026-12-15.
