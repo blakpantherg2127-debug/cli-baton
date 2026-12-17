@@ -63,7 +63,23 @@ Per-run tables: [with verification](../../packages/core/bench/real-repos/results
 
 ## Everything at once
 
-**Latest (Prompt 5):** all 33 behaviours on all 12 tasks, 9 in JavaScript and 3 in Go, 390 runs
+**Latest (Prompt 6):** all 35 behaviours on all 15 tasks, 9 in JavaScript, 3 in Go and 3 in
+Python, 510 runs (32 behaviours apply to Go and 33 to Python), on the code of PR #62, with and
+without completion verification:
+
+| | runs ended correctly | false dones | unsolvable runs refused |
+| --- | --- | --- | --- |
+| **relay with completion verification** | **510/510** | **0** | **15/15** |
+| relay without it (its test command alone decides) | 300/510 | 195 | 0/15 |
+
+The second row is 189/315 in JavaScript, 54/96 in Go and 57/99 in Python. With verification, an
+agent that kept failing was relieved with no command in 15/15 runs; with the track record from
+earlier runs the next relays took 1.1 turns per task; and the summary named a removed public name
+in the 12 runs that removed one and in none of the other 498
+([with verification](../../packages/core/bench/real-repos/results/2026-12-17-all-4.md),
+[without](../../packages/core/bench/real-repos/results/2026-12-17-all-4-no-verification.md)).
+
+**Prompt 5:** all 33 behaviours on all 12 tasks, 9 in JavaScript and 3 in Go, 390 runs
 (31 behaviours apply to Go), on the code of PR #58, with and without completion verification:
 
 | | runs ended correctly | false dones | unsolvable runs refused |
