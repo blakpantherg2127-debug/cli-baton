@@ -838,3 +838,9 @@ and why. P-entries were provisional choices made while the design awaited approv
   skips a test (`it.skip(`, `xit(`, `test.todo(`, `@pytest.mark.skip`, `@unittest.skip`,
   `self.skipTest(`, `t.Skip(`, `#[ignore]`, `@Disabled`) in the summary with its file and line.
   Skipping a test that was already there still fails the test count, as before.
+- **D-118 Files changed only in whitespace are named for review, not refused.** A formatter run
+  on the whole project, or an editor with other settings, re-saves files the task never needed,
+  and the real change is lost among them in review. No check notices, since nothing behaves
+  differently. Tidying whitespace is sometimes the task, so the relay names the files whose changes
+  are only spaces, tabs and blank lines (`git diff -w --ignore-blank-lines` shows nothing for them)
+  in the summary. Line endings that change are refused on their own (line-endings.js).
