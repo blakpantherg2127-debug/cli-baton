@@ -910,3 +910,11 @@ and why. P-entries were provisional choices made while the design awaited approv
   changelog), data files and a test framework copied into the tests aren't read, and the word must
   be in a comment. A project that commits its build output (Lunr's `lunr.js`) shows the note twice,
   once in the source and once in the build, which is what the reviewer will see in the diff.
+- **D-127 Manifest fields that decide what ships are named, not refused.** A change the work makes
+  to `name`, `version`, `license`, `engines`, `main`, `module`, `types`, `exports`, `type`, `bin`,
+  `files`, `private` or `publishConfig` in a `package.json`, to the `[project]` name, version,
+  license or `requires-python` in a `pyproject.toml`, or to the module path or `go` version in a
+  `go.mod` changes what gets published or who can install it. Goals rarely ask for that, but some
+  do (a release task bumps the version), so the relay names each change with its old and new value
+  in the summary. Scripts and dependencies aren't listed here (dependencies are D-88), and new,
+  deleted and vendored manifests aren't read.

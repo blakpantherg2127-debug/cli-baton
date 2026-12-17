@@ -42,6 +42,7 @@ import { unusedNewFiles, describeUnused } from "./unused-files.js";
 import { addedTestSleeps, describeTestSleeps } from "./test-sleeps.js";
 import { addedFocusedTests, describeFocusedTests } from "./focused-tests.js";
 import { addedLaterNotes, describeLaterNotes } from "./later-notes.js";
+import { manifestChanges, describeManifestChanges } from "./manifest-changes.js";
 import { projectChecks, runProjectCheck, describeProjectFailure, notInstalled, loosenedConfig, checksWithOriginalConfig } from "./project-checks.js";
 export { TEST_FILE, TEST_DATA };
 import { takeRelayLock } from "./supervise.js";
@@ -541,6 +542,10 @@ async function runRelay(gw, o) {
       const later = await addedLaterNotes(o.cwd, from, "HEAD", { signal: o.signal }).catch(() => []);
       if (later.length) { st.laterNotes = later; summary += ` It leaves ${later.length === 1 ? "a note" : `${later.length} notes`} for later in the code, so the agent knew something wasn't finished (review before you merge): ${describeLaterNotes(later)}.`; }
       else delete st.laterNotes;
+      // Manifest fields that decide what ships and who can install it (D-127).
+      const manifest = await manifestChanges(o.cwd, from, "HEAD", { signal: o.signal }).catch(() => []);
+      if (manifest.length) { st.manifestChanges = manifest; summary += ` It changes what the package ships or who can install it (review before you merge): ${describeManifestChanges(manifest)}.`; }
+      else delete st.manifestChanges;
       // CI configuration the work changed: done doesn't depend on it (the relay runs the checks
       // itself), but a CI that lets failures through weakens every later merge.
       const ci = await ciChanges(o.cwd, from, "HEAD", { signal: o.signal }).catch(() => []);
