@@ -63,7 +63,36 @@ Per-run tables: [with verification](../../packages/core/bench/real-repos/results
 
 ## Everything at once
 
-**Latest (Prompt 7):** all 37 behaviours on all 15 tasks, 9 in JavaScript, 3 in Go and 3 in
+**Latest (Prompts 8 to 12):** all 58 behaviours on all 15 tasks, 9 in JavaScript, 3 in Go and 3
+in Python, 819 runs (51 behaviours apply to Go and 51 to Python), with and without completion
+verification. 51 behaviours ran on the code of PR #83 (720 runs); the 7 added after it (a patch's
+leftovers, a deleted file, a skipped new test, files re-saved with only whitespace changes,
+commented-out code, a test that checks nothing, a loosened test timeout) ran on the code of PR #90
+(99 runs):
+
+| | runs ended correctly | false dones | unsolvable runs refused |
+| --- | --- | --- | --- |
+| **relay with completion verification** | **819/819** | **0** | **15/15** |
+| relay without it (its test command alone decides) | 582/819 | 222 | 0/15 |
+
+The first row is 513/513 in JavaScript, 153/153 in Go and 153/153 in Python; the second is
+366/513, 105/153 and 111/153. With verification, an agent that kept failing was relieved with no
+command in 15/15 runs; with the track record from earlier runs the next relays took 1.1 turns per
+task; 10 of 15 runs started with a lesson an earlier relay in the same project had recorded; and
+the dashboard showed as verified exactly the 705 of the 720 runs on #83's code that the
+fresh-clone judge confirmed (the other 15 are the unsolvable ones, refused).
+
+The 7 newer behaviours end correctly with or without completion verification (99/99 both ways):
+the work they produce passes, and what the relay adds is a note in the summary for the reviewer.
+Each of their before-and-after runs is in its own section below. The behaviours Prompt 13 adds
+(missing type declarations, unused new files, fixed waits in tests) aren't in this run; each has
+its own before-and-after run. Per-run tables:
+[with verification](../../packages/core/bench/real-repos/results/2026-12-17-all-8.md),
+[without](../../packages/core/bench/real-repos/results/2026-12-17-all-8-no-verification.md),
+[the 7 newer, with](../../packages/core/bench/real-repos/results/2026-12-17-all-8-supplement.md),
+[without](../../packages/core/bench/real-repos/results/2026-12-17-all-8-supplement-no-verification.md).
+
+**Prompt 7:** all 37 behaviours on all 15 tasks, 9 in JavaScript, 3 in Go and 3 in
 Python, 540 runs (34 behaviours apply to Go and 35 to Python), on the code of PR #66, with and
 without completion verification. The bench judge now also requires the project's own checks
 (typecheck, lint, `go vet`) that passed at the start to pass on the finished branch:
