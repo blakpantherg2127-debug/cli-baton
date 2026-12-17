@@ -15,3 +15,6 @@ coverage/
 .clibaton/
 packages/core/eval/results/
 *.tgz
+
+# Left by scripts/install.sh and install.ps1 in the app folder they clone
+.cli-baton-install.json
