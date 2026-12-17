@@ -772,3 +772,17 @@ and why. P-entries were provisional choices made while the design awaited approv
   purpose. Refusing was chosen over naming it, because converting the file back is cheap and
   the merged diff is what everyone reads afterwards. With `core.autocrlf` set, Git stores LF and
   nothing is converted in the commit, so nothing is refused.
+- **D-108 Placeholder code is named for review, not refused.** An agent that runs out of turns or
+  ideas can stub part of the goal (`throw new Error("not implemented")`, `raise
+  NotImplementedError`, `todo!()`, "TODO: implement") on a path the tests and checks don't reach,
+  and the work passes. Refusing would also refuse abstract base classes and interface stubs that
+  are correct, so the relay names each one the work adds outside its tests in the summary, with
+  file and line, as it does for comments that silence a check. A hidden acceptance check
+  (`--hidden-check`) is what makes a missing part fail.
+- **D-109 The stacked pull requests merge with merge commits, not squash.** Each of the Phase 2
+  and Phase 3 items is its own pull request built on the one before. Squash-merging the first
+  rewrote its commits on main, so the next pull request conflicted in the files every item touches
+  (CHANGELOG, DECISIONS, PROGRESS, the relay and its bench), and each would have needed a rebase
+  and a fresh CI run on three systems, one after another, for 35 pull requests. A merge commit
+  keeps each item's own commits, needs no rebase, and merges each pull request only once its own
+  CI is green on Linux, macOS and Windows, which is the rule that matters.
