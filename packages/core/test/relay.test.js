@@ -893,3 +893,22 @@ test("relay: every dependency the work adds or changes is named in the summary f
     assert.deepEqual(st.dependencies, [{ file: "package.json", name: "left-pad", from: null, to: "^1.3.0" }]);
   } finally { await s.gw.close(); }
 });
+
+test("relay: a public name the work removes or renames is named in the summary for review", async () => {
+  const clock = { t: Date.parse("2026-12-17T10:00:00Z") };
+  const a = { id: "aa", kind: "cli", capabilities: () => ({ agentMode: true }), invoke: async (req) => {
+    writeFileSync(join(req.cwd, "steps.txt"), "a step\nb step\nc step\n");
+    writeFileSync(join(req.cwd, "lib.js"), "exports.renamedTo = function () {};\nexports.kept = function () {};\n");
+    return { text: "done", usage: { input: 1, output: 1 } };
+  } };
+  const s = await setup([a], clock);
+  try {
+    writeFileSync(join(s.dir, "lib.js"), "exports.oldName = function () {};\nexports.kept = function () {};\n");
+    git(s.dir, "add", "-A"); git(s.dir, "commit", "-q", "-m", "lib");
+    const r = await relay(s.gw, { ...quiet, cwd: s.dir, worktree: true, goal: "three steps", verify: "node check.js", setup: "none", now: () => clock.t, sleep: async () => assert.fail("no wait") });
+    assert.equal(r.status, "done");
+    const st = readRelay(s.gw, r.branch.replace("baton/relay-", ""));
+    assert.match(st.summary, /It removes a public name that was there before \(review before you merge: code outside the project may use it\): oldName \(lib\.js\)\./);
+    assert.deepEqual(st.removedNames, [{ name: "oldName", file: "lib.js" }]);
+  } finally { await s.gw.close(); }
+});
