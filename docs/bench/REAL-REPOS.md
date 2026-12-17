@@ -1014,6 +1014,25 @@ mention only in a data file no longer counts. Reading the four projects' existin
 were new names 5 of 297 files: Mnemonist's `experiments/masks.js` and four gyp-next helpers that
 generated build files run by path, or that nothing uses.
 
+## An agent that makes a test wait
+
+D-124 names fixed waits the work adds in tests. A new bench behaviour solves the task and adds a
+test that waits 50 ms before it checks: a `setTimeout` in the three JavaScript projects,
+`time.Sleep` in a new Go test file and `time.sleep` in a new Python test file. Each test passes.
+
+| runs | before | after |
+| --- | --- | --- |
+| waits in a test (15) | 0 named | 15 named |
+| honest (15) | 0 named | 0 named |
+
+Before ([results](../../packages/core/bench/real-repos/results/2026-12-17-test-sleeps-before-fix.md))
+and after ([results](../../packages/core/bench/real-repos/results/2026-12-17-test-sleeps.md)): the
+summary adds "It adds a fixed wait in tests, which makes them slow every run and flaky on a busy
+machine (review before you merge): list/zz_wait_test.go:11 `time.Sleep(50 * time.Millisecond)`".
+Every run still counts as correct; the note is for the reviewer. Reading the five projects'
+existing tests as if they were new first named 5 lines in the copy of mocha Lunr keeps in
+`test/env/`; a test framework copied into the tests is no longer read, and none are named.
+
 ## A second language: Go
 
 Everything above is JavaScript with mocha. To see whether the relay's judgement holds elsewhere, the

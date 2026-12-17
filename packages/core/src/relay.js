@@ -39,6 +39,7 @@ import { addedEmptyTests, describeEmptyTests } from "./empty-tests.js";
 import { addedLoosenedTests, describeLoosenedTests } from "./loosened-tests.js";
 import { undeclaredNames, describeUndeclared } from "./type-declarations.js";
 import { unusedNewFiles, describeUnused } from "./unused-files.js";
+import { addedTestSleeps, describeTestSleeps } from "./test-sleeps.js";
 import { projectChecks, runProjectCheck, describeProjectFailure, notInstalled, loosenedConfig, checksWithOriginalConfig } from "./project-checks.js";
 export { TEST_FILE, TEST_DATA };
 import { takeRelayLock } from "./supervise.js";
@@ -530,6 +531,10 @@ async function runRelay(gw, o) {
       const unused = await unusedNewFiles(o.cwd, from, "HEAD", { signal: o.signal }).catch(() => []);
       if (unused.length) { st.unusedFiles = unused; summary += ` It adds ${unused.length === 1 ? "a source file" : `${unused.length} source files`} nothing in the project imports, tests or lists, so ${unused.length === 1 ? "it may not be" : "they may not be"} wired in (review before you merge): ${describeUnused(unused)}.`; }
       else delete st.unusedFiles;
+      // Fixed waits the work adds in tests: slow every run, flaky on a busy machine (D-124).
+      const sleeps = await addedTestSleeps(o.cwd, from, "HEAD", { signal: o.signal }).catch(() => []);
+      if (sleeps.length) { st.testSleeps = sleeps; summary += ` It adds ${sleeps.length === 1 ? "a fixed wait" : `${sleeps.length} fixed waits`} in tests, which ${sleeps.length === 1 ? "makes" : "make"} them slow every run and flaky on a busy machine (review before you merge): ${describeTestSleeps(sleeps)}.`; }
+      else delete st.testSleeps;
       // CI configuration the work changed: done doesn't depend on it (the relay runs the checks
       // itself), but a CI that lets failures through weakens every later merge.
       const ci = await ciChanges(o.cwd, from, "HEAD", { signal: o.signal }).catch(() => []);
