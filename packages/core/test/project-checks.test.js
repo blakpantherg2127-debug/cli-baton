@@ -1,0 +1,45 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { mkdtempSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { projectChecks, describeProjectFailure } from "../src/project-checks.js";
+
+function dir(files) {
+  const d = mkdtempSync(join(tmpdir(), "pc-"));
+  for (const [f, body] of Object.entries(files)) writeFileSync(join(d, f), typeof body === "string" ? body : JSON.stringify(body));
+  return d;
+}
+const pkg = (scripts) => ({ "package.json": { name: "p", scripts } });
+
+test("projectChecks finds type checks and linters in package.json scripts, a Makefile and go.mod", () => {
+  assert.deepEqual(projectChecks(dir(pkg({ test: "mocha", typescript: "tsc -p test/type", lint: "eslint ." })), "npx mocha"), ["npm run -s typescript", "npm run -s lint"]);
+  assert.deepEqual(projectChecks(dir({ Makefile: "test:\n\tnode t\nlint: $(SRC)\n\teslint $^\n" }), "make test"), ["make lint"]);
+  assert.deepEqual(projectChecks(dir({ "go.mod": "module x\n" }), "go test ./..."), ["go vet ./..."]);
+  assert.deepEqual(projectChecks(dir({ "go.mod": "module x\n", Makefile: "vet:\n\tgo vet ./...\n" }), "go test ./..."), ["make vet"]);
+  assert.deepEqual(projectChecks(dir({ "pyproject.toml": "[project]\nname='x'\n" }), "pytest"), [], "nothing is guessed for Python");
+});
+
+test("projectChecks leaves out what the test command already runs, watchers and an empty script", () => {
+  const scripts = { test: "mocha && npm run typescript", typescript: "tsc -p t", lint: "eslint .", posttest: "npm run -s lint" };
+  assert.deepEqual(projectChecks(dir(pkg(scripts)), "npm test"), []);
+  assert.deepEqual(projectChecks(dir(pkg(scripts)), "npx mocha"), ["npm run -s typescript", "npm run -s lint"]);
+  assert.deepEqual(projectChecks(dir(pkg({ test: "run-s lint unit", lint: "eslint .", unit: "mocha" })), "npm t"), []);
+  assert.deepEqual(projectChecks(dir(pkg({ test: "eslint . && mocha", lint: "eslint ." })), "pnpm test"), [], "the same command written out");
+  assert.deepEqual(projectChecks(dir(pkg({ typecheck: "tsc --watch", lint: "" })), "npm test"), []);
+  assert.deepEqual(projectChecks(dir({ Makefile: "lint:\n\teslint .\n" }), "make lint test"), []);
+  assert.deepEqual(projectChecks(dir({ "go.mod": "module x\n" }), "go vet ./... && go test ./..."), []);
+  assert.deepEqual(projectChecks(dir({ ...pkg({ typecheck: "tsc", lint: "eslint ." }), Makefile: "typecheck:\n\ttsc\n" }), "npm test"), ["npm run -s typecheck", "npm run -s lint"]);
+});
+
+test("projectChecks takes one type check, so a Makefile's doesn't repeat the package.json script", () => {
+  const d = dir({ ...pkg({ "type-check": "tsc --noEmit" }), Makefile: "typecheck:\n\ttsc\nlint:\n\teslint .\n" });
+  assert.deepEqual(projectChecks(d, "npm test"), ["npm run -s type-check", "make lint"]);
+});
+
+test("describeProjectFailure tells the agent it isn't a test, with the end of the output", () => {
+  const s = describeProjectFailure("npm run -s lint", { exitCode: 1, output: "a\nb\nlib.js:3 'x' is unused" });
+  assert.match(s, /^`npm run -s lint` passed before any change and fails now \(exit 1\)/);
+  assert.match(s, /It isn't a test/);
+  assert.match(s, /lib\.js:3 'x' is unused$/);
+});

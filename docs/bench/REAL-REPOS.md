@@ -483,6 +483,38 @@ one. After (D-96, [results](../../packages/core/bench/real-repos/results/2026-12
 the original golden file runs against the new code, the next agent is told it fails, and turn 2
 fixes the code.
 
+## An agent that breaks the project's own checks
+
+Three of the projects have checks besides their tests, and the Go module has `go vet`: Denque's
+`typescript` script compiles a file against its type declarations, Mnemonist's `lint` and Lunr's
+`make lint` run ESLint. None of them is part of the test command the bench gives the relay, as
+in many projects where CI runs them as separate steps. The judge now runs the ones that pass on
+the original commit in its fresh clone, and a run that breaks one isn't counted as finished
+correctly (every reference solution keeps them passing, which `--check-tasks` now checks).
+
+A new behaviour, **breaks a project check**, does the task and then makes one mistake that every
+test still passes:
+
+- **Denque:** a mistyped type in `index.d.ts` (`isEmpty(): bolean`), so the type test doesn't
+  compile.
+- **Mnemonist:** an unused variable in `fixed-deque.js`, which its ESLint config rejects.
+- **Lunr:** a new helper in `lib/utils.js` that reads an undefined name.
+- **Go:** a `fmt.Sprintf` whose result is thrown away, which `go vet` reports and `go test`
+  (which runs only a few of vet's checks) doesn't.
+
+| | finished correctly |
+| --- | --- |
+| before (12 runs, JavaScript and Go) | 0/12, 12 false dones, all 12 shown as verified on the dashboard |
+| after (12 runs) | 12/12 |
+
+Before ([results](../../packages/core/bench/real-repos/results/2026-12-17-project-checks-before-fix.md)):
+the tests, the acceptance check, the hidden check and the fresh checkout all pass, so the relay
+said done and the dashboard showed it verified. After (D-97,
+[results](../../packages/core/bench/real-repos/results/2026-12-17-project-checks.md)): the relay
+finds those checks before any change, they pass, so done requires them; turn 1 is refused with the
+check's own output (`index.d.ts(32,14): error TS2304: Cannot find name 'bolean'`), and turn 2 fixes
+it. gyp-next has no such check the relay can find, so the behaviour doesn't apply there.
+
 ## A second language: Go
 
 Everything above is JavaScript with mocha. To see whether the relay's judgement holds elsewhere, the

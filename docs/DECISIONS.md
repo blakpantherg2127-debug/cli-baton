@@ -652,3 +652,19 @@ and why. P-entries were provisional choices made while the design awaited approv
   The patterns are the common conventions; a project that keeps expected output elsewhere isn't
   covered, which DONE.md says. Each of the bench's breaks was checked to pass the project's own
   suite, so only the golden test sees it.
+- **D-97 The project's own checks besides its tests must keep passing.** Work can pass every test
+  and break a type declaration, a lint rule or `go vet`; the project's CI then fails on the
+  branch, so it isn't finished. In the bench that was 12 false dones out of 12, all shown as
+  verified. Options: ask the user to pass each such check as `--check` (most won't, so the gap
+  stays open by default), run whatever CI runs (reading CI files means guessing at runners,
+  secrets and services), or find the common ones and require those that pass before any change.
+  The last was taken: package.json scripts named typecheck, type-check, check-types, types,
+  typescript, tsc and lint, Makefile targets typecheck, lint and vet, and `go vet ./...` in a Go
+  module. A check that already fails isn't required (the project was already failing it, and
+  fixing that isn't the task); one that writes into the checkout isn't either, and what it wrote
+  is removed, so its output is never taken for the agent's work. Scripts run through npm whatever
+  the lock file, since `npm run` only needs node_modules. Python linters aren't guessed: ruff or
+  mypy configured in pyproject.toml may not be installed where the relay runs, and a missing tool
+  would read as a failing check. `--no-project-checks` turns it off. The checks run only when the
+  acceptance checks pass, so a turn that hasn't done the task doesn't pay for a lint run, and they
+  aren't run again in `--clean-verify`'s fresh checkout.
