@@ -46,11 +46,26 @@ export function projectChecks(cwd, verify = "") {
     for (const t of MAKE_TARGETS) {
       if (taken.has(t) || !new RegExp(`^${t}\\s*:(?!=)`, "m").test(mk)) continue;
       if (!new RegExp(`\\bmake\\b[^&;|]*\\s${t}(?![\\w-])`).test(String(verify))) out.push(`make ${t}`);
-      if (t === "vet") taken.add("vet");
+      taken.add(t);
     }
   } catch { /* none */ }
   if (existsSync(join(cwd, "go.mod")) && !taken.has("vet") && !/\bgo\s+vet\b/.test(String(verify))) out.push("go vet ./...");
+  // Python: the linters and type checker a project configures. Where one isn't installed it fails
+  // before any change, so it isn't required.
+  const read = (f) => { try { return readFileSync(join(cwd, f), "utf8"); } catch { return ""; } };
+  const pyproject = read("pyproject.toml"), setupCfg = read("setup.cfg"), tox = read("tox.ini");
+  const has = (word) => new RegExp(`\\b${word}\\b`).test(String(verify));
+  if (!taken.has("lint") && !has("ruff") && (/^\[tool\.ruff[\].]/m.test(pyproject) || existsSync(join(cwd, "ruff.toml")) || existsSync(join(cwd, ".ruff.toml")))) out.push("ruff check");
+  if (!taken.has("lint") && !has("flake8") && (existsSync(join(cwd, ".flake8")) || /^\[flake8\]/m.test(setupCfg) || /^\[flake8\]/m.test(tox))) out.push("flake8");
+  // mypy with no arguments checks the files its config names, so only a config that names them.
+  const mypyCfg = [pyproject.match(/^\[tool\.mypy\]([\s\S]*?)(?=^\[|(?![\s\S]))/m)?.[1], read("mypy.ini"), read(".mypy.ini"), setupCfg.match(/^\[mypy\]([\s\S]*?)(?=^\[|(?![\s\S]))/m)?.[1]].filter(Boolean).join("\n");
+  if (!taken.has("typecheck") && !has("mypy") && /^\s*files\s*=/m.test(mypyCfg)) out.push("mypy");
   return out;
+}
+
+/** Whether a failed run means the tool isn't there at all, rather than that the check failed. */
+export function notInstalled(r) {
+  return r?.exitCode === 127 || /\b(command not found|is not recognized as an internal or external command|No such file or directory|ENOENT)\b/.test(String(r?.output ?? r?.summary ?? ""));
 }
 
 async function porcelain(cwd, signal) {
