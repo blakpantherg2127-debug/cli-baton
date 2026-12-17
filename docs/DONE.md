@@ -65,36 +65,39 @@ A relay is **done** only when all of these hold for one committed revision on it
    `.class`, `.o`) and `.DS_Store`. The relay's own checkpoints already leave such folders out;
    this catches an agent that commits them itself. `dist/`, `build/` and `out/` aren't counted,
    since many projects commit them.
-7. **No merge conflict markers** (`<<<<<<<`, `>>>>>>>`) on any line the work adds, in any file,
+7. **No file an editor or a patch left behind is committed**: a patch's `.orig` or `.rej`, a
+   `.bak` or `~` backup, a Vim swap file or an Emacs lock file, where the project tracked none of
+   that kind. A `.rej` also means part of a change never landed.
+8. **No merge conflict markers** (`<<<<<<<`, `>>>>>>>`) on any line the work adds, in any file,
    loaded by the tests or not: a stash, a rebase or a merge the agent ran itself can leave them
    in a README or a stylesheet. Test data (`fixtures/`, `testdata/`, snapshots, golden files,
    patches) is left out, since markers there may be the point.
-8. **No statement that stops the program in a debugger** on a line the work adds: `debugger;` in
+9. **No statement that stops the program in a debugger** on a line the work adds: `debugger;` in
    JavaScript and TypeScript, `breakpoint()` and `pdb.set_trace()` in Python, `binding.pry` and
    `byebug` in Ruby, `runtime.Breakpoint()` in Go, `xdebug_break()` in PHP. The tests pass when
    they never reach it (or, for `debugger;`, when no inspector is attached), and the program
    halts or waits on its terminal wherever it does. A commented-out one isn't counted.
-9. **No very large file is committed** (over 5 MB) where the project tracked none that large: a
+10. **No very large file is committed** (over 5 MB) where the project tracked none that large: a
    heap snapshot, a profile, a downloaded archive or a dataset passes every test, but every clone
    of the repository carries it from then on, and hosts refuse a push past their limit. Files in
    Git LFS are small pointers in the tree, so they never count.
-10. **No file's line endings are converted** wholesale (LF to CRLF or back), as an editor or a
+11. **No file's line endings are converted** wholesale (LF to CRLF or back), as an editor or a
    tool on Windows can do when it saves a file: every line then shows as changed, review can't
    see the real change, and a shell script with CRLF endings stops running. Short files, binaries
    and Windows-only files (`.bat`, `.cmd`, `.ps1`, `.sln`) aren't counted.
-11. **No file's mode is changed against what the file is.** A file without a `#!` line made
+12. **No file's mode is changed against what the file is.** A file without a `#!` line made
    executable (`chmod -R +x`, or a drive that marks every file executable) shows as changed in
    review for nothing; a script that loses its executable bit fails for whoever runs it next. A
    script made executable, or a file that isn't one made not executable, is left alone.
-12. **No path from this machine is written into the work**: the folder the agent works in, your
+13. **No path from this machine is written into the work**: the folder the agent works in, your
    own checkout, or your home folder. The code and its tests run here, where the path exists, so
    everything passes; on another machine, in CI, or once the worktree is gone, it doesn't.
-13. **All the work is committed.** Every turn is a commit on `baton/relay-…`, and anything left
+14. **All the work is committed.** Every turn is a commit on `baton/relay-…`, and anything left
    uncommitted means not done.
-14. **With `--clean-verify`, all of it again in a fresh checkout** of that commit, so a file that is
+15. **With `--clean-verify`, all of it again in a fresh checkout** of that commit, so a file that is
    only on disk (generated, ignored, never committed) can't make it pass. The test count is
    compared there too.
-15. **In a worktree, the branch merges cleanly into the branch it goes into** (yours, as it is
+16. **In a worktree, the branch merges cleanly into the branch it goes into** (yours, as it is
    now). If yours moved on while the agents worked, the relay merges it in, checks everything
    again on the result, and has the next agent resolve any conflict; done then also needs no
    conflict markers left. Your branch itself is never touched. `--no-update-branch` only reports
