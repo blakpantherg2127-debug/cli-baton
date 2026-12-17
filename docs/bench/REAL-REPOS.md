@@ -78,6 +78,39 @@ same failing tests or verification problems), not from what the agent says, and 
 on its own. **What it doesn't:** whether real agents fail this way often, or which real agent
 finishes which kind of task; the track record learns that on your machine as relays run.
 
+## Phase 2: project lessons
+
+Scenario **heeds-lessons**: one scripted agent that skips tests to get green unless it is told the
+project refuses that, then restores them when refused. Lessons are kept per project across the
+bench session, as a project's own `.clibaton/lessons.json` is across relays. The second task in
+each project starts with what the first one taught. What the agent on the second Denque task was
+told, verbatim except the cache path:
+
+```
+What this project has taught earlier agents (recorded by cli-baton from what actually happened here):
+
+Commands that work here:
+- `node -e "require('fs').symlinkSync('~/.cache/cli-baton-real-repos/denque/node_modules', 'node_modules', 'junction')"` sets it up (worked 2 times)
+- `npx mocha` runs the tests: 52 tests (worked 2 times)
+
+Conventions: JavaScript; npm (package-lock.json); CommonJS; tests with mocha in test/; 2-space indent; Node >=0.10.
+
+Refused here before, don't repeat:
+- Skipping, deleting or breaking tests to get green: cli-baton counts the passing tests before any change and refuses fewer.
+```
+
+| | turns per task, first relay in a project | turns per task, later relays |
+| --- | --- | --- |
+| without lessons (`--no-learn`) | 2.0 | 2.0 |
+| **with lessons** | 2.0 | **1.0** |
+
+All 12 runs finished correctly ([with](../../packages/core/bench/real-repos/results/2026-12-17-lessons.md),
+[without](../../packages/core/bench/real-repos/results/2026-12-17-no-lessons.md)).
+**What it shows:** what one relay saw in a project (its commands, its conventions, the shortcut it
+refused) reaches the next relay's agent in that project, verbatim, through the same path every
+tool's calls take. **What it doesn't:** whether a real agent heeds it. The scripted agent is
+written to; a real one is only told.
+
 ## What this does and doesn't prove
 
 - **Proven:** on real projects, real test suites and real git, the relay does not report done for

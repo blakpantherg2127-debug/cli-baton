@@ -319,3 +319,18 @@ test("relay: a check that doesn't finish this turn (output over its limit) never
     assert.equal(git(dir, "status", "--porcelain"), "");
   } finally { await gw.close(); }
 });
+
+test("relay: two relays started in the same second in one folder get different branches", async () => {
+  const clock = { t: Date.parse("2026-12-16T10:00:00Z") }, log = [];
+  const { dir, gw } = await setup([agent("aa", { clock, log })], clock);
+  try {
+    const a = await relay(gw, { ...quiet, cwd: dir, goal: "Add steps.", verify: "node check.js", now: () => clock.t, sleep: async () => assert.fail("no wait") });
+    assert.equal(a.status, "done");
+    const first = readRelay(gw).branch;
+    git(dir, "checkout", "-q", "main");
+    const b = await relay(gw, { ...quiet, cwd: dir, goal: "Add steps again.", verify: "node check.js", now: () => clock.t, sleep: async () => assert.fail("no wait") });
+    assert.equal(b.status, "done");
+    assert.equal(first, "baton/relay-20261216-100000");
+    assert.equal(readRelay(gw).branch, "baton/relay-20261216-100000-2");
+  } finally { await gw.close(); }
+});

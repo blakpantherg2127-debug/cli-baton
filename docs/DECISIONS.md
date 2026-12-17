@@ -403,4 +403,17 @@ and why. P-entries were provisional choices made while the design awaited approv
   Limits and errors are recorded but don't lower the score: a quota wall says nothing about
   ability. `--on` always wins over the record. The file lives in the shared state folder, so every
   project on the machine teaches it, and `track-record --reset` forgets it.
+- **D-77 Project lessons are observed, not reported.** Every agent here starts cold in each
+  project, and the same project teaches the same things again: which command runs the tests, that
+  the suite is mocha, that skipping tests gets refused. Agents' own memory files are per tool, and
+  what an agent writes about itself is a claim. So cli-baton records only what it saw: an exit
+  code, a test count, a named failure that went away (with the files that turn changed), a
+  verification refusal. Conventions come from the project's own files. Your notes are kept as
+  written. The text is short (about 2,400 characters, newest first), goes after
+  `.clibaton/memory.md` in every call the gateway makes in the project, and into the handoff file
+  of an interactive `continue`, so every tool gets the same lessons. `--no-learn` turns off both
+  recording and injection.
+  - **Not recorded:** the goal, code, or test output beyond a failure's name and first error
+    line (redacted like everything the gateway stores). Acceptance checks aren't listed as
+    commands, since they belong to one task, not the project.
 

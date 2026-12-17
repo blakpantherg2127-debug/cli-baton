@@ -34,6 +34,11 @@ cli-baton relay --pickup --verify "npm test"    # or let it finish unattended; r
   or mid-session is replaced by the next ready one, which is told what was already done. cli-baton
   keeps a track record of which agent finishes which kind of task (`cli-baton track-record`) and
   tries the one that finishes first. `--no-switch` and `--no-learn` turn either off.
+- **Each project remembers what it taught.** The commands that worked, the project's conventions,
+  failures earlier agents fixed (and in which files), and shortcuts the relay refused are kept in
+  `.clibaton/lessons.json` and given to every later agent in that project, whichever tool it is.
+  Only what cli-baton saw happen goes in, never an agent's own claims. `cli-baton lessons` shows
+  it; `--add "<note>"` adds your own.
 
 ## What `relay` can and can't do
 

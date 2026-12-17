@@ -333,8 +333,8 @@ are listed for the maintainer under "Next" instead. Resume here: the table says 
 | # | Item | State |
 | --- | --- | --- |
 | 1 | Flaky macOS `watchWalls` | merged (#38): fixed in the code (D-74) |
-| 2 | Automatic switching (run, continue, relay) + learning which agent finishes which task | PR open, waiting for CI |
-| 3 | Persistent project intelligence handed to every later agent | |
+| 2 | Automatic switching (run, continue, relay) + learning which agent finishes which task | merged (#39): D-75, D-76 |
+| 3 | Persistent project intelligence handed to every later agent | PR open, waiting for CI (D-77) |
 | 4 | `cli-baton dashboard` | |
 | 5 | Phase 3 in-repo: one-command install, first-run setup, upgrade, uninstall, beta guide | |
 
@@ -355,6 +355,14 @@ Real-repo proof: keeps-failing tasks went from 0/6 finished (no switching) to 6/
 learned record, 1.3 turns per task instead of 3. All 54 scripted runs as expected, no false done.
 What it doesn't show: how real agents fail, or which real agent is better at what (no CLI is
 signed in on the build machines); scripted agents prove the relay's side only.
+
+**3. Project lessons (D-77).** `.clibaton/lessons.json` keeps what cli-baton saw in a project:
+commands and whether they worked, conventions from the project's files, failures an agent fixed
+and the files it changed, and refused shortcuts. Every gateway call there gets it after
+`memory.md`, and so does the handoff of an interactive `continue`. `cli-baton lessons` shows and
+edits it. Real-repo proof: the second task in each project took 1 turn instead of 2 once the
+first had been refused for skipping tests. It shows the lesson reaches the next agent verbatim;
+it can't show a real agent heeds it.
 
 ## Next
 - **npm publish:** cli-baton has never been published. The maintainer chose "not yet" on 2026-12-15.

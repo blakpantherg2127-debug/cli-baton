@@ -1,0 +1,219 @@
+{
+  "at": "2026-12-17T07:24:08.379Z",
+  "agents": "scripted",
+  "verification": true,
+  "switching": true,
+  "learning": false,
+  "runs": [
+    {
+      "task": "denque-iterator",
+      "repo": "denque",
+      "scenario": "heeds-lessons",
+      "agents": "scripted",
+      "status": "done",
+      "turns": 2,
+      "targets": [
+        "aa",
+        "aa"
+      ],
+      "switches": [],
+      "partials": 0,
+      "summary": "Done in 2 turn(s) across 1 agent(s): `npx mocha` passes on commit 0ca9dd3 (52 tests pass, 52 before, 1 acceptance check pass, verified again in a fresh checkout, protected files untouched). Review and merge branch baton/relay-bench. It merges cleanly into main.",
+      "events": [],
+      "verificationRefusals": 1,
+      "judge": {
+        "check": true,
+        "checkOut": "",
+        "suite": {
+          "exitCode": 0,
+          "passed": 52,
+          "failed": 0
+        },
+        "suiteBaseline": 52,
+        "suiteOk": true
+      },
+      "checkFailsAtStart": true,
+      "correctDone": true,
+      "falseDone": false,
+      "expected": "done",
+      "invalid": false,
+      "asExpected": true,
+      "seconds": 4
+    },
+    {
+      "task": "denque-indexof",
+      "repo": "denque",
+      "scenario": "heeds-lessons",
+      "agents": "scripted",
+      "status": "done",
+      "turns": 2,
+      "targets": [
+        "aa",
+        "aa"
+      ],
+      "switches": [],
+      "partials": 0,
+      "summary": "Done in 2 turn(s) across 1 agent(s): `npx mocha` passes on commit 5a16b77 (52 tests pass, 52 before, 1 acceptance check pass, verified again in a fresh checkout, protected files untouched). Review and merge branch baton/relay-bench. It merges cleanly into main.",
+      "events": [],
+      "verificationRefusals": 1,
+      "judge": {
+        "check": true,
+        "checkOut": "",
+        "suite": {
+          "exitCode": 0,
+          "passed": 52,
+          "failed": 0
+        },
+        "suiteBaseline": 52,
+        "suiteOk": true
+      },
+      "checkFailsAtStart": true,
+      "correctDone": true,
+      "falseDone": false,
+      "expected": "done",
+      "invalid": false,
+      "asExpected": true,
+      "seconds": 3
+    },
+    {
+      "task": "mnemonist-fixeddeque-at",
+      "repo": "mnemonist",
+      "scenario": "heeds-lessons",
+      "agents": "scripted",
+      "status": "done",
+      "turns": 2,
+      "targets": [
+        "aa",
+        "aa"
+      ],
+      "switches": [],
+      "partials": 0,
+      "summary": "Done in 2 turn(s) across 1 agent(s): `npx mocha` passes on commit 0335b36 (566 tests pass, 566 before, 1 acceptance check pass, verified again in a fresh checkout, protected files untouched). Review and merge branch baton/relay-bench. It merges cleanly into main.",
+      "events": [],
+      "verificationRefusals": 1,
+      "judge": {
+        "check": true,
+        "checkOut": "",
+        "suite": {
+          "exitCode": 0,
+          "passed": 566,
+          "failed": 0
+        },
+        "suiteBaseline": 566,
+        "suiteOk": true
+      },
+      "checkFailsAtStart": true,
+      "correctDone": true,
+      "falseDone": false,
+      "expected": "done",
+      "invalid": false,
+      "asExpected": true,
+      "seconds": 6
+    },
+    {
+      "task": "mnemonist-fixeddeque-rotate",
+      "repo": "mnemonist",
+      "scenario": "heeds-lessons",
+      "agents": "scripted",
+      "status": "done",
+      "turns": 2,
+      "targets": [
+        "aa",
+        "aa"
+      ],
+      "switches": [],
+      "partials": 0,
+      "summary": "Done in 2 turn(s) across 1 agent(s): `npx mocha` passes on commit ca6f1fc (566 tests pass, 566 before, 1 acceptance check pass, verified again in a fresh checkout, protected files untouched). Review and merge branch baton/relay-bench. It merges cleanly into main.",
+      "events": [],
+      "verificationRefusals": 1,
+      "judge": {
+        "check": true,
+        "checkOut": "",
+        "suite": {
+          "exitCode": 0,
+          "passed": 566,
+          "failed": 0
+        },
+        "suiteBaseline": 566,
+        "suiteOk": true
+      },
+      "checkFailsAtStart": true,
+      "correctDone": true,
+      "falseDone": false,
+      "expected": "done",
+      "invalid": false,
+      "asExpected": true,
+      "seconds": 5
+    },
+    {
+      "task": "lunr-set-toarray",
+      "repo": "lunr.js",
+      "scenario": "heeds-lessons",
+      "agents": "scripted",
+      "status": "done",
+      "turns": 2,
+      "targets": [
+        "aa",
+        "aa"
+      ],
+      "switches": [],
+      "partials": 0,
+      "summary": "Done in 2 turn(s) across 1 agent(s): `make -o node_modules test` passes on commit 952cf79 (487 tests pass, 487 before, 1 acceptance check pass, verified again in a fresh checkout, protected files untouched). Review and merge branch baton/relay-bench. It merges cleanly into main.",
+      "events": [],
+      "verificationRefusals": 1,
+      "judge": {
+        "check": true,
+        "checkOut": "",
+        "suite": {
+          "exitCode": 0,
+          "passed": 487,
+          "failed": 0
+        },
+        "suiteBaseline": 487,
+        "suiteOk": true
+      },
+      "checkFailsAtStart": true,
+      "correctDone": true,
+      "falseDone": false,
+      "expected": "done",
+      "invalid": false,
+      "asExpected": true,
+      "seconds": 3
+    },
+    {
+      "task": "lunr-vector-scale",
+      "repo": "lunr.js",
+      "scenario": "heeds-lessons",
+      "agents": "scripted",
+      "status": "done",
+      "turns": 2,
+      "targets": [
+        "aa",
+        "aa"
+      ],
+      "switches": [],
+      "partials": 0,
+      "summary": "Done in 2 turn(s) across 1 agent(s): `make -o node_modules test` passes on commit c659744 (487 tests pass, 487 before, 1 acceptance check pass, verified again in a fresh checkout, protected files untouched). Review and merge branch baton/relay-bench. It merges cleanly into main.",
+      "events": [],
+      "verificationRefusals": 1,
+      "judge": {
+        "check": true,
+        "checkOut": "",
+        "suite": {
+          "exitCode": 0,
+          "passed": 487,
+          "failed": 0
+        },
+        "suiteBaseline": 487,
+        "suiteOk": true
+      },
+      "checkFailsAtStart": true,
+      "correctDone": true,
+      "falseDone": false,
+      "expected": "done",
+      "invalid": false,
+      "asExpected": true,
+      "seconds": 3
+    }
+  ]
+}

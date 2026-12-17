@@ -6,7 +6,12 @@ before 1.0, minor versions may change the API.
 ## 0.2.0 (not yet published)
 
 ### cli-baton
+- **Two relays started in the same second in one folder no longer collide.** The second in-place relay failed with "a branch named baton/relay-… already exists"; it now takes `-2`, `-3` and so on.
 - **`watch` no longer misses a wall when the OS drops a file event.** On macOS, a log written just after `watch` started (or in a burst) could go unreported, which also made CI flaky. A sweep every 2 s now backs up native file events: it stats the logs being tailed and re-lists only folders that gained a file, so a missed event costs at most one sweep.
+- **Persistent project intelligence: what a project teaches is handed to every later agent there** (`test/lessons.test.js`):
+  - **Recorded by the relay, from what actually happened:** the setup and test commands and whether they worked, the project's conventions (package manager and lock file, module system, test runner and folder, lint and format tools, indentation, Node version), failures an agent fixed with the files the fix changed, and every shortcut completion verification refused (skipped or deleted tests, an edited protected file, work that only passes with an uncommitted file) or a commit that failed. Kept in `.clibaton/lessons.json`.
+  - **Handed on:** injected into every call the gateway makes in that project (`run`, `relay`, handoffs between agents) after your own `.clibaton/memory.md`, and written into the handoff an interactive `continue` opens with. Capped at about 2,400 characters, newest first.
+  - **`cli-baton lessons`** lists it with numbers and shows what agents are told; `--add "<note>"`, `--forget note|fix|command <n>`, `--clear`, `--json`. `relay --no-learn` neither records nor injects.
 - **Automatic switching: an agent that keeps failing or hits a limit is replaced with no command** (`test/switching.test.js`):
   - **`relay`:** an agent that makes no progress for 2 turns in a row (`--switch-after <n>`; same code, no fewer failing tests, no fewer verification problems) goes to the back of the line and the next agent takes over. The "no progress" stop waits for the switch: 4 turns across agents instead of 3. `--no-switch` keeps the old behaviour. Each switch is saved in `relay.json` (`switches`: turn, from, to, reason) and counted in the summary.
   - **`run`:** an agent that stops mid-answer at a usage limit, a transient error or a timeout is replaced by the next ready one, which gets the prompt plus what the first agent already wrote. `--json` lists the `switches`.
