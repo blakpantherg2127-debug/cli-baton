@@ -189,6 +189,9 @@ Each of these prints a `note:` line, so you can see it happened.
   have, so TypeScript users can't use them yet (review before you merge): Denque.prototype.indexOf
   (index.js:484), Denque.prototype.includes (index.js:495)". The task may not have asked for
   types, so they are named, not refused.
+- **New source files nothing uses**, in the summary: "It adds a source file nothing in the
+  project imports, tests or lists, so it may not be wired in (review before you merge):
+  utils/clamp.js". A file can be loaded in ways a search can't see, so it is named, not refused.
 - **Output that looks left over from debugging**, in library code, with its files and lines, in
   the summary: `console.log(`, `print(`, `fmt.Println(`, `dbg!(` and the like on a line of its
   own, outside tests, commands, scripts, examples and benchmarks. Every caller of the library
