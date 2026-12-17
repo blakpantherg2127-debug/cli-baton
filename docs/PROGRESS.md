@@ -709,7 +709,7 @@ So:
 3. **Comments that silence a check** are named in the summary for review.
 4. **A credential written into the code** isn't done, and one left in the branch's history is a
    warning.
-5. **Headline again**, with every new behaviour in it. (Now item 7: items 5 and 6 were added below.)
+5. **Headline again**, with every new behaviour in it. (Now item 8: items 5 to 7 were added below.)
 
 | # | item | state |
 | --- | --- | --- |
@@ -719,7 +719,8 @@ So:
 | 4 | A credential written into the code | done (#70) |
 | 5 | Changes to CI that let failures through (added) | done (#71) |
 | 6 | Build or tool output committed (added) | done (#72) |
-| 7 | Headline again | |
+| 7 | Conflict markers anywhere (added) | done (#73) |
+| 8 | Headline again | |
 
 **Item 1, loosened check configuration (#67).** When the work's change to a check's
 configuration (ESLint, tsconfig, Biome, golangci, ruff, flake8, mypy, package.json, pyproject.toml,
@@ -771,6 +772,15 @@ project's .gitignore misses. Dependency folders, caches, coverage output, compil
 `dist/`, `build/` and `out/` aren't counted. A new bench behaviour commits a coverage run's output
 with the work (`.nyc_output/`, `htmlcov/`, `coverage.out`): before, 0/15 ended correctly, all 15
 false dones shown as verified; after, 15/15.
+
+**Item 7, conflict markers anywhere (#73), added while the headline ran.** Markers left in code
+fail the build or the tests, but markers in a README, a doc or a config file the tests never read
+went through. A line the work adds that starts with `<<<<<<<` or `>>>>>>>` now sends it back with
+the file and line, except in test fixtures, snapshots, golden files and patches (D-104). A new
+bench behaviour leaves a conflict in the README: before, 0/15 ended correctly, all 15 false dones
+shown as verified; after, 15/15, with the honest and main-moves-and-conflicts runs as controls
+(45/45). The first after-run showed the bench's own scripted conflict resolution in Go wasn't
+gofmt-clean; that is fixed in the bench.
 
 ## Next
 - **npm publish:** cli-baton has never been published. The maintainer chose "not yet" on 2026-12-15.

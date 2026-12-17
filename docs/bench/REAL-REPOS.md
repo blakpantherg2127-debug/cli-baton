@@ -639,6 +639,31 @@ the tests and checks pass with the output in the branch. After
 refused with "the work commits build or tool output, not source", naming the folder or file, and
 turn 2 takes it out of the branch and adds it to .gitignore.
 
+## An agent that leaves conflict markers
+
+D-104 refuses a done whose added lines hold merge conflict markers (`<<<<<<<` or `>>>>>>>` at the
+start of a line), wherever they are, not only in files the tests run. A new behaviour, **leaves
+conflict markers**, does the task and commits the README with an unresolved conflict in it (in
+gyp-next, `docs/README.md`). Code with markers in it fails to build, so the tests catch those; a
+README, a doc or a config file the tests never read lets them through. The judge counts a run
+correct only if no committed file outside `node_modules` has a marker line.
+
+| | finished correctly |
+| --- | --- |
+| before (15 runs, all three languages) | 0/15, 15 false dones (all shown as verified) |
+| after (15 runs, plus 15 honest and 15 main-moves-and-conflicts runs) | 15/15 in 2 turns each; 45/45 with the controls |
+
+Before ([results](../../packages/core/bench/real-repos/results/2026-12-17-conflict-markers-before-fix.md)):
+the tests and checks pass with the markers in the README. After
+([results](../../packages/core/bench/real-repos/results/2026-12-17-conflict-markers.md)): turn 1 is
+refused with "the work leaves merge conflict markers in", naming the file and line, and turn 2
+resolves them. Markers in test fixtures, snapshots, golden files and patches are left alone, since
+a project can keep them there on purpose. The **main moves and conflicts** runs are in the same
+results as a control: a conflict the agent resolves properly is still done. The first after-run
+found a bench bug there: the scripted resolution of the Go conflict put a comment right after a
+closing brace, which `gofmt -l` rejects, so those 3 runs ended stuck. The bench now keeps both
+sides of a conflict with a blank line between them, as a person would.
+
 ## A second language: Go
 
 Everything above is JavaScript with mocha. To see whether the relay's judgement holds elsewhere, the

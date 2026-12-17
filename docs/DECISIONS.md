@@ -739,3 +739,10 @@ and why. P-entries were provisional choices made while the design awaited approv
   commits its coverage badge isn't refused. `dist/`, `build/` and `out/` are left out, because
   many projects commit them. A task whose point is to start tracking such a folder should commit
   it before the relay starts. The checkpoints' list of folders to leave out grew to match.
+- **D-104 Conflict markers anywhere in the work aren't done.** The relay already required no
+  markers in the files a catch-up merge conflicted in. An agent that runs a stash, a rebase or a
+  merge itself can leave them in any file, and the tests pass when that file is one they never
+  load. Every line the work adds is now read for a line that starts with `<<<<<<<` or `>>>>>>>`;
+  a line of `=======` alone isn't counted, because Markdown and reStructuredText use it for
+  headings. Test data is left out (fixtures, testdata, snapshots, golden files, patches), because
+  a project that tests merging keeps markers there on purpose.
