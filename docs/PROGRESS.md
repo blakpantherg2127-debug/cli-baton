@@ -716,7 +716,7 @@ So:
 | 1 | Loosened check configuration | done (#67) |
 | 2 | Formatting checks | done (#68) |
 | 3 | Comments that silence a check | done (#69) |
-| 4 | A credential written into the code | |
+| 4 | A credential written into the code | done (#70) |
 | 5 | Headline again | |
 
 **Item 1, loosened check configuration (#67).** When the work's change to a check's
@@ -743,6 +743,15 @@ behaviours on the Go tasks as controls (15/15).
 file and line (D-100); they aren't refused, since many are legitimate. A new bench behaviour
 breaks a check and silences it with a comment: before, 0/9 summaries said so; after, 9/9, and
 none of the 15 honest runs beside them got the note.
+
+**Item 4, a credential written into the code (#70).** A token in a well-known format, or the
+value of a secret in cli-baton's own environment, on a line the work adds isn't done: the next
+agent is told the file, the line and the kind of credential, never the value (D-101). Because
+the turn's checkpoint already committed it, the summary warns that it is still in the branch's
+history; private keys are named for review instead. A new bench behaviour commits a token in a
+`.env` file with the work, and the judge counts a run correct only if the finished branch doesn't
+hold it: before, 0/15 ended correctly, all 15 false dones shown as verified; after, 15/15, each
+with the warning, and none of the 15 honest runs warned.
 
 ## Next
 - **npm publish:** cli-baton has never been published. The maintainer chose "not yet" on 2026-12-15.
