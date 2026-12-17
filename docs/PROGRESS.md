@@ -917,7 +917,7 @@ more behind than the checks see:
 | --- | --- | --- |
 | 1 | Editor and patch leftovers | done (#84) |
 | 2 | Deleted files named | done (#85) |
-| 3 | Skipped new tests named | |
+| 3 | Skipped new tests named | done (#86) |
 | 4 | Whitespace-only changes named | |
 | 5 | Headline again | |
 
@@ -931,6 +931,11 @@ correctly, all 15 false dones shown as verified; after, 15/15, and 30/30 with th
 are listed in the summary (D-116). A new bench behaviour deletes a changelog, a licence or a
 README along with the work: before, 0 of 15 summaries said so; after, 15/15, and none of the 15
 honest runs.
+
+**Item 3, skipped new tests named (#86).** Each line the work adds that skips a test is listed in
+the summary with its file and line (D-117). A new bench behaviour adds a test for the work and
+skips it, in each project's framework (mocha `it.skip`, Lunr's `test.skip`, Go's `t.Skip`, Python's
+`@unittest.skip`): before, 0 of 15 summaries said so; after, 15/15, and none of the 15 honest runs.
 
 ## Next
 - **npm publish:** cli-baton has never been published. The maintainer chose "not yet" on 2026-12-15.
