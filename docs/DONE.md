@@ -150,6 +150,11 @@ Each of these prints a `note:` line, so you can see it happened.
   the like. Many are legitimate, so the relay doesn't refuse them; it names them so a check that
   passes only because the work silenced it doesn't go unread. Lines in `node_modules`, vendored
   and built folders, lock files and Markdown aren't read, but a built file that is committed is.
+- **Placeholder code the tests don't reach**, with its files and lines, in the summary: a method
+  that only throws "not implemented", `raise NotImplementedError`, `panic("not implemented")`,
+  `todo!()`, `unimplemented!()`, or a "TODO: implement" comment, added outside the tests. Part of
+  the goal may be missing behind it; abstract methods raise these on purpose, so it is named,
+  not refused.
 - **Changes to the project's CI configuration** (GitHub Actions workflows, GitLab CI, CircleCI,
   Travis, Azure Pipelines, Bitbucket, Buildkite, Drone, AppVeyor, Woodpecker, Jenkinsfile), each
   file named in the summary. When a change lets a failure through (`continue-on-error: true`,

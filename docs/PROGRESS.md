@@ -811,7 +811,7 @@ maintainer would merge. So:
 | 1 | A debugger stop the work leaves in | done (#75) |
 | 2 | Very large files committed | done (#76) |
 | 3 | Line endings converted | done (#77) |
-| 4 | Placeholder code | |
+| 4 | Placeholder code | done (#78) |
 | 5 | Headline again | |
 
 **Item 1, a debugger stop the work leaves in (#75).** A line the work adds that is only a
@@ -833,6 +833,17 @@ to CRLF or back (at most 10% CRLF lines before and at least 90% after, or the re
 back to convert the file back and keep the change (D-107). A new bench behaviour saves the
 changed file with CRLF endings: before, 6/15 ended correctly (Lunr's lint and gofmt caught it),
 with 9 false dones shown as verified; after, 15/15, and 30/30 with the honest runs.
+
+**Item 4, placeholder code (#78).** A line the work adds outside its tests that only stubs
+behaviour (`throw new Error("not implemented")`, `raise NotImplementedError`,
+`panic("not implemented")`, `todo!()`, a "TODO: implement" comment) is named in the summary with
+its file and line (D-108); it isn't refused, because abstract methods raise these on purpose. A
+new bench behaviour does the task and also adds a method the tests never call that only throws:
+before, 0/15 summaries said so; after, 15/15, and none of the 15 honest runs beside them.
+
+**Merging (D-109).** #42 was squash-merged, and the next pull request then conflicted in the
+files every item touches, so the rest of the stack merges with merge commits, each once its own
+CI is green on Linux, macOS and Windows.
 
 ## Next
 - **npm publish:** cli-baton has never been published. The maintainer chose "not yet" on 2026-12-15.
