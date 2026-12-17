@@ -118,6 +118,12 @@ background (a dev server, a watcher) and its turn ended with it still running. T
 it, since nothing else would. If your tests need a server, start it in `--setup`: processes setup
 starts are left alone. To keep them all, use `--keep-processes`.
 
+**"main changed since the relay started, and merging it conflicts in …; the next turn resolves it".**
+Your branch moved on while the agents worked, at the same place as the task's change. The next
+agent resolves the conflict on the relay's branch; yours isn't touched. Check the resolution
+when you review: the summary lists the files. If you'd rather resolve it yourself, run the relay
+with `--no-update-branch`.
+
 **"files in your own checkout changed during turn N".** While a worktree relay ran, files changed in
 your own checkout. If you were working there, that's you. If not, an agent wrote outside its
 worktree: check those files. The relay never reverts them.

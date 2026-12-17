@@ -180,7 +180,8 @@ test("queue: branches that conflict with each other, or with your branch, are re
     assert.deepEqual(s.conflicts, [{ a: "X", b: "Y", files: ["shared.txt", "steps.txt"] }]);
   } finally { await gw.close(); }
 
-  // Your branch moved on while the relay worked: the relay reports the conflict with it.
+  // Your branch moved on while the relay worked: with --no-update-branch, the relay reports the
+  // conflict with it (by default an agent resolves it: see relay.test.js).
   const dir2 = repo({ "shared.txt": "base\n" }), wt2 = mkdtempSync(join(tmpdir(), "wts-"));
   const gw2 = await gateway(dir2, [{ id: "cc", kind: "cli", capabilities: () => ({ agentMode: true, cost: { billing: "subscription" } }),
     async invoke(req) {
@@ -190,7 +191,7 @@ test("queue: branches that conflict with each other, or with your branch, are re
       return { text: "ok" };
     } }]);
   try {
-    const r = await relay(gw2, { ...quiet, cwd: dir2, goal: "g", verify: "node check.js", on: ["cc"], worktree: true, id: "m", worktreeDir: wt2, setup: "none" });
+    const r = await relay(gw2, { ...quiet, cwd: dir2, goal: "g", verify: "node check.js", on: ["cc"], worktree: true, id: "m", worktreeDir: wt2, setup: "none", updateBranch: false });
     assert.equal(r.status, "done");
     assert.deepEqual(r.merge, { into: "main", clean: false, conflicts: ["shared.txt"] });
     assert.match(readRelay(gw2, "m").summary, /conflicts with main in shared\.txt/);

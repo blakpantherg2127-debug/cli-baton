@@ -64,7 +64,9 @@ It edits code without you watching, so here is exactly what it does:
 - **Its own branch, in its own worktree.** It creates `baton/relay-…` from your current commit and
   works there, in a git worktree outside your checkout, so you can keep working and several relays
   can run at once (`relay --queue tasks.json`). It never touches your other branches, and it never
-  pushes or merges. When it's done it tells you whether the branch merges cleanly.
+  pushes or merges into your branches. If your branch moved on while it worked, it merges your
+  latest into its own branch and has an agent resolve any conflict, so the branch it hands back
+  merges cleanly.
 - **Your changes stay yours.** It refuses to start on uncommitted changes. The exception is
   `--pickup`, where they are the walled agent's work and become the first checkpoint.
 - **Every turn is a commit**, including a turn cut off by a limit or Ctrl-C. Review it with
