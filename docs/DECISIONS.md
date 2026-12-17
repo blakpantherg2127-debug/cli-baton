@@ -493,3 +493,17 @@ and why. P-entries were provisional choices made while the design awaited approv
   correctly from 0/9 to 9/9. `--keep-processes` reports only. What setup or the baseline starts
   is the project's and stays. Linux reads `/proc`, macOS `ps -E`; Windows can't read another
   process's environment without native code, so it isn't checked there rather than guessed at.
+
+- **D-85 Before done, a relay in a worktree merges in the branch the work goes into.** When that
+  branch moved on while the agents worked, the relay said done on a branch that conflicts with it
+  (9 of 9 bench runs with a conflicting change on main), so someone had to resolve and re-check
+  by hand. Options were to keep reporting (needs intervention), to rebase the relay's branch
+  (rewrites the turn-by-turn checkpoints the relay and the user rely on, and hands a rebase
+  conflict to an agent one commit at a time), or to merge the branch in on the relay's branch and
+  treat a conflict as the next turn's work. Merging keeps every checkpoint, never touches the
+  user's branch, and raised finished correctly from 0/9 to 9/9. It runs only once everything else
+  passes, so a branch that keeps moving costs a check per move, not a turn; a clean merge is
+  verified again before done, so a change that merges cleanly but breaks the tests is caught.
+  Done also needs no conflict markers left in the files that conflicted, since a marker in a file
+  the tests don't read would pass them. `--no-update-branch` keeps the report-only behaviour.
+  The cost: the branch handed back has merge commits from the user's branch in it.
