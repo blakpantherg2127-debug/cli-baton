@@ -1,0 +1,18 @@
+Loaded suite rb/tu
+Started
+P
+===============================================================================
+Pending: test_pend(TU): later
+rb/tu.rb:5:in `test_pend'
+     2: class TU < Test::Unit::TestCase
+     3:   def test_one; assert_equal 1, 1; end
+     4:   def test_two; assert_equal 2, 2; end
+  => 5:   def test_pend; pend("later"); end
+     6: end
+===============================================================================
+Finished in 0.003354769 seconds.
+-------------------------------------------------------------------------------
+3 tests, 2 assertions, 0 failures, 0 errors, 1 pendings, 0 omissions, 0 notifications
+66.6667% passed
+-------------------------------------------------------------------------------
+894.25 tests/s, 596.17 assertions/s

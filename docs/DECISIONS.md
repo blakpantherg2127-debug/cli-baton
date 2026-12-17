@@ -544,3 +544,15 @@ and why. P-entries were provisional choices made while the design awaited approv
   choice where it belongs, with the person who merges. It reads the four commonest manifests
   (npm, pip requirements, Go, Cargo) from git at both ends, so it doesn't depend on what is
   installed. The cost: other ecosystems' manifests (pyproject, Gemfile, pom.xml) aren't read yet.
+- **D-89 More runners' test counts, and `go test` without `-v` counted by package.** The relay's
+  "at least as many tests pass as before" check needs a count, and without one it falls back to
+  the exit code, which can't see a deleted test. Cargo's count was wrong (only the first of
+  several "test result" lines), and unittest, minitest, test-unit and `bun test` weren't read at
+  all. Each parser was written against output generated here by the real tool, not against
+  examples from memory. For plain `go test`, which prints one line per passing package, options
+  were to treat the run as uncounted (the exit code only), to rerun it with `-v` (changing the
+  user's command, and doubling its time), or to count each passing package as one. Counting
+  packages still catches a deleted package and keeps the user's command as written, and the
+  summary says how it counted and how to get per-test counts. The cost: a test deleted inside a
+  package that still has others isn't caught unless the command uses `-v`. RSpec isn't read yet
+  (it isn't installed here to check against).

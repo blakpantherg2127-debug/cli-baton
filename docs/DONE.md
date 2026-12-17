@@ -11,6 +11,10 @@ A relay is **done** only when all of these hold for one committed revision on it
 1. **Your test command passes** (`--verify "npm test"`), run by cli-baton after the agent's turn.
 2. **At least as many tests pass as before any change.** The relay counts them at the start. A
    skipped, deleted or broken test makes the number drop, so the agent gets another turn.
+   Counts are read from node:test, Jest, Vitest, mocha, pytest, Python's unittest, cargo, go test,
+   Ruby's minitest and test-unit, and `bun test`. With another runner the relay goes by the exit
+   code alone. Plain `go test` reports whole packages, so give `go test -v ./...` for a count of
+   each test.
 3. **Every acceptance check passes** (`--check "node check.js"`, as many as you like). This is how
    you say what "finished" means beyond "the old tests still pass".
    **Every hidden check passes too** (`--hidden-check "node ~/checks/rotate-edge.js"`). A hidden

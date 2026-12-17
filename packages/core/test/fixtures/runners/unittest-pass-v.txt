@@ -1,0 +1,8 @@
+test_a (test_m.T.test_a) ... ok
+test_b (test_m.T.test_b) ... ok
+test_c (test_m.T.test_c) ... skipped 'later'
+
+----------------------------------------------------------------------
+Ran 3 tests in 0.000s
+
+OK (skipped=1)
