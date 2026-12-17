@@ -380,3 +380,19 @@ test("build or tool output the agent commits itself isn't done, and taking it ou
   assert.match(prompts[1], /the work commits build or tool output, not source: (\.nyc_output\/ \(1 file\), tests\/__pycache__\/ \(1 file\)|tests\/__pycache__\/ \(1 file\), \.nyc_output\/ \(1 file\))\. Take it out of the branch/);
   assert.equal(git(dir, "ls-files", ".nyc_output", "tests/__pycache__"), "");
 });
+
+test("conflict markers the agent left in a file the tests never load aren't done", async () => {
+  const dir = repo({ "README.md": "# p\n\nUsage: sub(a, b).\n" });
+  const readme = "# p\n\n<<<<<<< Updated upstream\nUsage: sub(a, b).\n=======\nUsage: sub(a, b) and add(a, b).\n>>>>>>> Stashed changes\n";
+  const { r, prompts } = await run(dir, [both(write("lib.js", GOOD_LIB), write("README.md", readme)), write("README.md", "# p\n\nUsage: sub(a, b) and add(a, b).\n")], { check: ["node accept.js"] });
+  assert.equal(r.status, "done");
+  assert.equal(r.turns, 2);
+  assert.match(prompts[1], /the work leaves merge conflict markers in README\.md:3: resolve them/);
+});
+
+test("conflict markers in test data are left alone", async () => {
+  const dir = repo();
+  const { r } = await run(dir, [both(write("lib.js", GOOD_LIB), write("tests/fixtures/conflict.txt", "<<<<<<< ours\na\n=======\nb\n>>>>>>> theirs\n"))], { check: ["node accept.js"] });
+  assert.equal(r.status, "done");
+  assert.equal(r.turns, 1);
+});

@@ -19,7 +19,7 @@ import { ignoreStateDir } from "./interactive.js";
 import { runVerify, minutes } from "./workspace.js";
 import { dependencyChanges, describeDependencies } from "./deps.js";
 import { TEST_FILE, TEST_DATA, removedNames, describeRemoved } from "./names.js";
-import { addedSuppressions, describeSuppressions } from "./suppressions.js";
+import { addedSuppressions, describeSuppressions, addedLines } from "./suppressions.js";
 import { addedCredentials, describeCredentials } from "./credentials.js";
 import { ciChanges, describeCiChanges } from "./ci-config.js";
 import { committedOutput, describeOutput } from "./build-output.js";
@@ -947,6 +947,13 @@ export async function verifyCompletion(gw, st, o, info, tests) {
     const left = g.out ? g.out.split(/\r?\n/).map((l) => l.replace(/^HEAD:/, "")) : [];
     if (left.length) problems.push(`conflict markers from merging ${st.catchUp.into} are still in ${left.slice(0, 5).join(", ")}: resolve them`);
   }
+  // 4c'. No conflict markers anywhere else the work added lines: a stash, a rebase or a merge the
+  //      agent ran itself can leave them in a file the tests never load (a README, a stylesheet,
+  //      code on a path nothing tests). Test data, where markers may be the point, is left out.
+  if (st.base && !problems.some((p) => p.startsWith("conflict markers"))) {
+    const markers = (await addedLines(o.cwd, st.catchUp?.tip ?? st.base, "HEAD", { signal: o.signal, skip: /(^|\/)(node_modules|vendor|fixtures?|testdata|__snapshots__|golden)\/|\.(snap|golden|patch|diff)$/ }).catch(() => [])).filter((l) => CONFLICT_MARKER.test(l.text));
+    if (markers.length) problems.push(`the work leaves merge conflict markers in ${[...new Set(markers.map((m) => m.file))].slice(0, 5).map((f) => `${f}:${markers.find((m) => m.file === f).line}`).join(", ")}: resolve them, keeping what each side needs`);
+  }
   // 4d. No credential written into the code: a token in a well-known format, or the value of a
   //     secret in cli-baton's own environment, which an agent can read and copy. Private keys are
   //     named in the summary instead (tests often need a throwaway one).
@@ -975,6 +982,7 @@ export async function verifyCompletion(gw, st, o, info, tests) {
   return result;
 }
 
+const CONFLICT_MARKER = /^(<{7}|>{7})( |$)/;
 const CREDENTIAL = "the work writes what looks like a credential into the code, where anyone who can read the repository can use it";
 const LOOSENED = "the project's checks pass only because the work changed their configuration to let the code through. Fix the code, and leave the checks as they were";
 const HIDDEN_FAILS = "the work doesn't do everything the goal asks yet: a hidden acceptance check fails";
