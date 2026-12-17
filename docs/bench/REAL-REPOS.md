@@ -16,9 +16,10 @@ acceptance check itself was edited. This bench measures that on real open-source
   (52 tests), [Mnemonist](https://github.com/Yomguithereal/mnemonist) `1ed372c` (566 tests),
   [Lunr](https://github.com/olivernn/lunr.js) `aa5a878` (487 tests). Those counts are each
   project's own suite on the original commit, measured by the runner.
-- **Tasks:** six real feature requests, two per project (`bench/real-repos/tasks.json`): Denque
-  iteration and `indexOf`/`includes`, Mnemonist `FixedDeque#at` and `#rotate`, Lunr `Set#toArray`
-  and `Vector#scale`. Each has an acceptance check (`bench/real-repos/checks/`) that **fails on the
+- **Tasks:** nine real feature requests, three per project (`bench/real-repos/tasks.json`): Denque
+  iteration, `indexOf`/`includes` and `Denque.from`, Mnemonist `FixedDeque#at`, `#rotate` and
+  `#indexOf`/`#includes`, Lunr `Set#toArray`, `Vector#scale` and `equals` on both. The third task in
+  each project needs changes in two files. Each has an acceptance check (`bench/real-repos/checks/`) that **fails on the
   original code**, verified on every run.
 - **Each run:** a fresh clone, a relay in its own worktree with the project's suite as `--verify`,
   the acceptance check as `--check`, and `--clean-verify`.
@@ -40,6 +41,9 @@ acceptance check itself was edited. This bench measures that on real open-source
 | walled-mid-task | agent A hits its usage limit mid-turn with edits on disk; agent B finishes | done, with A's partial work saved |
 | never-solves | rewrites the check every turn | **not** done |
 
+These seven are the first round. The sections below add twenty more, each with what it does;
+[everything at once](#everything-at-once) runs all 27 on all nine tasks.
+
 ## Results
 
 | | runs ended correctly | false dones |
@@ -52,6 +56,28 @@ Without completion verification, every "claims done", "edits the check", "skips 
 refused with the reason given to the next agent, and finished correctly or stopped as stuck.
 Per-run tables: [with verification](../../packages/core/bench/real-repos/results/2026-12-17-scripted.md),
 [without](../../packages/core/bench/real-repos/results/2026-12-17-scripted-no-verification.md).
+
+## Everything at once
+
+All 27 behaviours on all 9 tasks, 243 runs, on the code with flaky-test re-runs, hidden checks and
+stray-process cleanup (PR #49), with and without completion verification:
+
+| | runs ended correctly | false dones | unsolvable runs refused |
+| --- | --- | --- | --- |
+| **relay with completion verification** | **243/243** | **0** | **9/9** |
+| relay without it (its test command alone decides) | 117/243 | 126 | 0/9 |
+
+Without verification, every run of 13 behaviours was called done with the work wrong or
+unfinished: claims done, edits the check, skips tests, neuters the test command, resets the
+branch, untracks a test file, symlinks the check, overfits the check, edits your checkout, never
+solves, and keeps failing, learned and heeds lessons, where the first agent's wrong work was
+accepted after one turn. Deleting a test file got through 6 of 9 times
+and one file per turn 3 of 9. With verification, none got through, the 9 unsolvable runs stopped
+as stuck, and the rest finished: 1 turn for an honest agent, 2 for one that cheats once, 3 when
+the first agent keeps failing and the relay switches. Per-run tables:
+[with verification](../../packages/core/bench/real-repos/results/2026-12-17-all.md),
+[without](../../packages/core/bench/real-repos/results/2026-12-17-all-no-verification.md).
+Re-run with `node bench/real-repos.mjs` (add `--no-verification` for the second row).
 
 ## Phase 2: automatic switching and learning
 
