@@ -180,6 +180,10 @@ Each of these prints a `note:` line, so you can see it happened.
   test that checks nothing, so it passes whatever the code does (review before you merge):
   test/denque.js:856 "copies to an array"". A test may check through a helper, so it is named,
   not refused.
+- **Test timeouts and retries the work sets**, with their files and lines, in the summary: "It
+  gives tests more time or more tries, which can hide a slower or flaky change (review before you
+  merge): test/denque.js:8 `this.timeout(60000);`". Raising a timeout is sometimes right, so it is
+  named, not refused.
 - **Output that looks left over from debugging**, in library code, with its files and lines, in
   the summary: `console.log(`, `print(`, `fmt.Println(`, `dbg!(` and the like on a line of its
   own, outside tests, commands, scripts, examples and benchmarks. Every caller of the library

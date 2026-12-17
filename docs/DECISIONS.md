@@ -859,3 +859,10 @@ and why. P-entries were provisional choices made while the design awaited approv
   anything, or a Python `def test_x` whose body, read by braces or by indentation, has nothing
   that checks. A call to a helper whose name says it asserts, expects, checks, verifies or
   ensures counts as checking.
+- **D-121 Test timeouts and retries the work sets are named for review, not refused.** A change
+  that makes a test slow or flaky passes once the test gets a minute instead of two seconds, or
+  three tries instead of one, and nothing else says so. Raising a timeout is sometimes the right
+  fix, so the relay names each added line that sets one (`this.timeout(`, `jest.setTimeout(`,
+  `this.retries(`, `jest.retryTimes(`, `testTimeout:`, `@pytest.mark.flaky`, `--timeout`,
+  `-timeout` or `--reruns` on a test command), read in test files, test runner configuration,
+  package.json, Makefiles and CI workflows.
