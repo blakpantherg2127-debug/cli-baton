@@ -399,6 +399,39 @@ and the fallback for an unwritable global npm folder (the build machines run as 
 4. **Beta:** send the beta guide (`docs/BETA.md`) to 5+ testers; the Beta feedback issue form is
    ready.
 
+## After the Phase 2 prompt: raising the metric (started 2026-12-17)
+
+The Phase 2 prompt is done once item 5 merges. Its last line says to keep raising "real tasks
+finished correctly with no intervention" and improving the docs, so this section is the prompt
+Claude wrote for itself to carry on with, under the same rules (one branch and PR per item, tests,
+npm test / typecheck / docs:check / coverage ≥90% before each PR, real-repo proof, merge on green
+CI on all three systems, no Co-Authored-By lines, nothing published, posted or sent).
+
+**Prompt 2.** Find the ways unattended agents still get a wrong "done" or an avoidable "not done"
+past cli-baton, prove each on the real-repo bench, and fix it in the code. In order:
+1. Harder behaviours, round 1: eight more ways agents go wrong, on all six tasks.
+2. Harder behaviours, round 2: a killed agent's stale `.git/index.lock`, an agent that hides its
+   files with `.gitignore`, one that renames or symlinks the acceptance check, one that leaves a
+   background process holding the worktree, one that writes outside its worktree, one that changes
+   git's hooks path or config.
+3. Bigger tasks: two more per project that need changes in several files and more than one turn.
+4. Docs for users: "How cli-baton decides a task is done" and a troubleshooting page, linked from
+   the README and the beta guide.
+
+| # | item | state |
+| --- | --- | --- |
+| 1 | Harder behaviours, round 1 | PR open (D-80) |
+| 2 | Harder behaviours, round 2 | |
+| 3 | Bigger tasks | |
+| 4 | Docs: how "done" is decided, troubleshooting | |
+
+**1. Round 1 (D-80).** Of the eight, one got through: an agent that committed on a branch of its
+own. The relay verified what was checked out but handed back its own branch, so all 6 runs were
+false dones and the dashboard showed them as verified. Fixed: after every turn the relay brings
+the work back to its branch. 48/48 correct after the fix, 0 false dones. Also fixed: a wait after a
+timeout or network error said "every agent is at its usage limit". `docs/bench/REAL-REPOS.md`
+has the table.
+
 ## Next
 - **npm publish:** cli-baton has never been published. The maintainer chose "not yet" on 2026-12-15.
 - **Beta:** recruit 5+ testers (`docs/BETA.md`: clone, `npm ci`, `npm install -g ./packages/core`) and fix what they hit.
