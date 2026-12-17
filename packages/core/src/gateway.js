@@ -22,6 +22,7 @@ import { toPrompt, contentText } from "./prompt.js";
 import { captureGit, runVerify, workspaceRecord, renderWorkspace } from "./workspace.js";
 import { builtinAdapters } from "./adapters/index.js";
 import { MemoryStore } from "./memory.js";
+import { lessonsFor } from "./lessons.js";
 
 class Semaphore {
   constructor(max) { this.max = Math.max(1, max); this.active = 0; this.queue = []; }
@@ -325,7 +326,7 @@ export class Gateway {
     const hints = ruleHints(opts.validate);
     if (hints.length) req.user += `\n\n${hints.join("\n")}`;
     const system = [this.config.aliases[alias]?.system, opts.system, req.system].filter(Boolean).join("\n\n");
-    const memory = await this.memoryStore.injectText();
+    const memory = this.projectMemory(await this.memoryStore.injectText());
     const cacheKey = this.cacheKeyFor(model, req, system, opts, session);
     if (cacheKey) {
       const hit = this.cache.get(cacheKey);
@@ -522,6 +523,13 @@ export class Gateway {
     const nativeId = session.natives[id];
     if (nativeId && session.lastTarget === id) return { resumeId: nativeId };
     return { newId: randomUUID() };
+  }
+
+  /** Project memory for a call: your .clibaton/memory.md, then what the project taught earlier agents. */
+  projectMemory(written) {
+    let learned = null;
+    if (!this.noLessons) { try { learned = lessonsFor(this).render(); } catch { /* unreadable: skip */ } }
+    return [written, learned].filter(Boolean).join("\n\n") || null;
   }
 
   async compileFor({ target, caps, req, system, memory, session, native, opts }) {

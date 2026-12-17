@@ -20,6 +20,7 @@ import { runVerify } from "./workspace.js";
 import { takeRelayLock } from "./supervise.js";
 import { mkdtempSync } from "node:fs";
 import { trackRecordFor, taskKind } from "./track-record.js";
+import { lessonsFor, detectConventions, fixedFailures, pitfallOf } from "./lessons.js";
 
 const COOLING = new Set(["quota", "transient", "timeout"]);
 
@@ -165,6 +166,7 @@ async function ensureWorktree(gw, st, o, info) {
   if (st.setup) {
     info(`  setting up the worktree: ${st.setup}`);
     const v = await runVerify(st.setup, st.worktree, { signal: o.signal, env: gw.env, timeoutMs: 20 * 60000 }).catch((e) => ({ exitCode: null, summary: e.message }));
+    if (o.learn !== false && !o.signal?.aborted) lessonsFor(gw).command(st.setup, "setup", v.exitCode === 0, v.exitCode === 0 ? null : (v.summary ?? `exit ${v.exitCode}`));
     if (v.exitCode !== 0) return `the setup command \`${st.setup}\` failed in the worktree (${v.summary ?? `exit ${v.exitCode}`})`;
   }
   return null;
@@ -275,6 +277,10 @@ async function runRelay(gw, o) {
   }
 
   if (st.worktree) o = { ...o, cwd: st.worktree, repo: st.repo ?? o.repo };
+  // What this project has taught earlier agents: recorded as the relay runs, and handed to every
+  // agent the gateway calls here (--no-learn: neither).
+  const lessons = o.learn === false ? null : lessonsFor(gw);
+  if (o.learn === false) gw.noLessons = true;
   // Completion verification settings live in the state, so a resume keeps them.
   if (!st.turns.length && !st.verification) {
     st.checks = [...new Set([...(st.checks ?? []), ...[].concat(o.check ?? []).filter(Boolean)])];
@@ -292,6 +298,12 @@ async function runRelay(gw, o) {
       }
       st.baseline = { tests: summarize(v), checks, at: now() };
       if (v) info(`  baseline before any change: \`${st.verify}\` ${v.summary ?? `exit ${v.exitCode}`}`);
+      // Persistent intelligence: the test command and how it ran, and the project's conventions.
+      if (lessons && v) {
+        const counted = Number.isInteger(v.passed) && Number.isInteger(v.failed);
+        lessons.command(st.verify, "verify", v.exitCode === 0 || counted, counted ? `${v.passed + v.failed} tests` : v.exitCode === 0 ? null : (v.summary ?? `exit ${v.exitCode}`));
+      }
+      if (lessons) { try { lessons.conventions(detectConventions(o.cwd)); } catch { /* best effort */ } }
     }
     writeRelay(gw, st);
   }
@@ -351,6 +363,7 @@ async function runRelay(gw, o) {
       st.lastFailedTree = tree;
       st.pendingVerification = ver.problems;
       writeRelay(gw, st);
+      for (const p of ver.problems) { const k = pitfallOf(p); if (k) lessons?.pitfall(k[0], k[1]); }
       info(`  ✗ not done yet: ${ver.problems.join("; ")}`);
       if (st.verifyFailures >= stallWindow) return await finish("stuck", `\`${st.verify}\` passes, but the task isn't verified after ${st.verifyFailures} tries on the same code: ${ver.problems.join("; ")}. Work so far is on ${st.branch}.`);
       return null;
@@ -501,6 +514,7 @@ async function runRelay(gw, o) {
     st.turns.push({ n: st.turns.length + 1, target: result.target, handoffFrom: result.handoff?.from ?? null, at: now(), tests: lastTests, commit: commit.sha, diffHash: commit.treeHash, ...(result.usage ? { usage: { input: result.usage.input ?? 0, output: result.usage.output ?? 0, usd: result.cost?.usd ?? 0 } } : {}), ...(commit.ok ? {} : { uncommitted: true }) });
     if (commit.ok) delete st.uncommitted;
     else st.uncommitted = { error: commit.error, failures: (st.uncommitted?.failures ?? 0) + 1 };
+    if (lessons) await learnFromTurn(lessons, st, o, lastTests, commit, adapterOf(result.target));
     const from = last ?? ordered[0];
     if (from && result.target !== from) (st.switches ??= []).push({ turn: st.turns.length, from, to: result.target, reason: stops[from] ?? (demoted.includes(from) ? "no progress" : ordered.includes(from) ? "error" : "limit") });
     writeRelay(gw, st);
@@ -714,6 +728,22 @@ async function cleanCheckout(gw, st, o, info, sha) {
 }
 
 /** A verify result as the relay keeps it. */
+/**
+ * Persistent intelligence from one finished turn: failures it fixed (and in which files), and a
+ * commit the project's hooks rejected. Observed by cli-baton, never taken from the agent's words.
+ */
+async function learnFromTurn(lessons, st, o, tests, commit, agent) {
+  try {
+    if (!commit.ok && commit.error) lessons.pitfall("commit-rejected", String(commit.error).split(/\r?\n/).find((l) => l.trim()) ?? null);
+    const prev = st.turns.at(-2);
+    const fixed = fixedFailures(prev?.tests ?? st.baseline?.tests, tests);
+    if (!fixed.length || !commit.ok) return;
+    const from = prev?.commit ?? st.base;
+    const files = from ? (await git(o.cwd, ["diff", "--name-only", from, "HEAD"], o.signal)).out.split(/\r?\n/).filter(Boolean) : [];
+    for (const f of fixed) lessons.fix({ symptom: `\`${f.name ?? f}\` failed${f.message ? `: ${f.message}` : ""}`, files, agent });
+  } catch { /* learning never breaks a relay */ }
+}
+
 function summarize(t) {
   return t ? { command: t.command, exitCode: t.exitCode, ...(t.incomplete ? { incomplete: t.incomplete } : {}), passed: t.passed, failed: t.failed, summary: t.summary, failures: (t.failures ?? []).slice(0, 20) } : null;
 }

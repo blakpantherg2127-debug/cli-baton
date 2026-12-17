@@ -12,6 +12,7 @@ import { geminiBin } from "./adapters/gemini-cli.js";
 import { agyBin } from "./adapters/agy.js";
 import { renderWorkspace } from "./workspace.js";
 import { GatewayError } from "./errors.js";
+import { lessonsFor } from "./lessons.js";
 
 /** How each agent starts its interactive UI with a first message. */
 export const INTERACTIVE = {
@@ -49,7 +50,9 @@ export async function writeHandoffFiles(gw, id, { fromName }) {
   const session = gw.sessionStore.load(id);
   const h = await gw.sessions.handoff(id);
   const ws = session.workspace ? `\n\n## Workspace state (last recorded)\n${renderWorkspace(session.workspace, { diff: false })}` : "";
-  const handoff = `# Handoff: continue this task\n\nThis work started in ${fromName}. Below is what you need to carry on: the goal, decisions and corrections (the later one wins), what's done, what's open, and the files involved. The full earlier conversation is in \`.clibaton/transcript.md\` if you need a detail. Check the repo's current state before changing anything.\n\n${h.text}${ws}\n`;
+  const learned = gw.noLessons ? null : lessonsFor(gw).render();
+  const lessons = learned ? `\n\n## This project\n${learned}` : "";
+  const handoff = `# Handoff: continue this task\n\nThis work started in ${fromName}. Below is what you need to carry on: the goal, decisions and corrections (the later one wins), what's done, what's open, and the files involved. The full earlier conversation is in \`.clibaton/transcript.md\` if you need a detail. Check the repo's current state before changing anything.\n\n${h.text}${ws}${lessons}\n`;
   let transcript = session.turns.map((t) => `### ${t.role === "user" ? "User" : t.role === "system" ? "Summary of earlier conversation" : `Assistant${t.target ? ` (${t.target})` : ""}`}\n\n${t.text}`).join("\n\n");
   if (transcript.length > MAX_TRANSCRIPT_CHARS) transcript = `(earlier turns omitted)\n\n${transcript.slice(-MAX_TRANSCRIPT_CHARS)}`;
   writeFileSync(join(gw.stateDir, "handoff.md"), handoff);
