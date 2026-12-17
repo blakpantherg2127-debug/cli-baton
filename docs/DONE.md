@@ -82,12 +82,16 @@ A relay is **done** only when all of these hold for one committed revision on it
    tool on Windows can do when it saves a file: every line then shows as changed, review can't
    see the real change, and a shell script with CRLF endings stops running. Short files, binaries
    and Windows-only files (`.bat`, `.cmd`, `.ps1`, `.sln`) aren't counted.
-11. **All the work is committed.** Every turn is a commit on `baton/relay-…`, and anything left
+11. **No file's mode is changed against what the file is.** A file without a `#!` line made
+   executable (`chmod -R +x`, or a drive that marks every file executable) shows as changed in
+   review for nothing; a script that loses its executable bit fails for whoever runs it next. A
+   script made executable, or a file that isn't one made not executable, is left alone.
+12. **All the work is committed.** Every turn is a commit on `baton/relay-…`, and anything left
    uncommitted means not done.
-12. **With `--clean-verify`, all of it again in a fresh checkout** of that commit, so a file that is
+13. **With `--clean-verify`, all of it again in a fresh checkout** of that commit, so a file that is
    only on disk (generated, ignored, never committed) can't make it pass. The test count is
    compared there too.
-13. **In a worktree, the branch merges cleanly into the branch it goes into** (yours, as it is
+14. **In a worktree, the branch merges cleanly into the branch it goes into** (yours, as it is
    now). If yours moved on while the agents worked, the relay merges it in, checks everything
    again on the result, and has the next agent resolve any conflict; done then also needs no
    conflict markers left. Your branch itself is never touched. `--no-update-branch` only reports
