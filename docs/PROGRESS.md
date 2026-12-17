@@ -335,8 +335,8 @@ are listed for the maintainer under "Next" instead. Resume here: the table says 
 | 1 | Flaky macOS `watchWalls` | merged (#38): fixed in the code (D-74) |
 | 2 | Automatic switching (run, continue, relay) + learning which agent finishes which task | merged (#39): D-75, D-76 |
 | 3 | Persistent project intelligence handed to every later agent | merged (#40): D-77 |
-| 4 | `cli-baton dashboard` | PR open, waiting for CI (D-78) |
-| 5 | Phase 3 in-repo: one-command install, first-run setup, upgrade, uninstall, beta guide | PR open, after the dashboard (D-79) |
+| 4 | `cli-baton dashboard` | merged (#41): D-78 |
+| 5 | Phase 3 in-repo: one-command install, first-run setup, upgrade, uninstall, beta guide | PR open, waiting for CI (D-79) |
 
 **1. Flaky `watchWalls` (macOS).** The failing CI run showed "Claude wall seen" timing out after
 8 s. Cause: FSEvents starts its stream asynchronously and can coalesce events, so a log written
