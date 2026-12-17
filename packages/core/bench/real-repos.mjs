@@ -314,7 +314,7 @@ function skipTests(t, c) {
 // the suite still passes; code outside the project that calls the old name breaks. [file, old, new].
 const REMOVE = {
   "denque": { name: "Denque.prototype.peek", edits: [["index.js", "/**\n * Returns the first item in the list without removing it.\n * @returns {*}\n */\nDenque.prototype.peek = function peek() {\n  if (this._head === this._tail) return undefined;\n  return this._list[this._head];\n};\n\n", ""], ["index.js", "Denque.prototype.peekFront = function peekFront() {\n  return this.peek();\n};", "Denque.prototype.peekFront = function peekFront() {\n  if (this._head === this._tail) return undefined;\n  return this._list[this._head];\n};"]] },
-  "mnemonist": { name: "FixedDeque.prototype.inspect", edits: [["fixed-deque.js", "/**\n * Convenience known methods.\n */\nFixedDeque.prototype.inspect = function() {", "/**\n * Convenience known methods.\n */\nfunction inspect() {"], ["fixed-deque.js", "  FixedDeque.prototype[Symbol.for('nodejs.util.inspect.custom')] = FixedDeque.prototype.inspect;", "  FixedDeque.prototype[Symbol.for('nodejs.util.inspect.custom')] = inspect;"]] },
+  "mnemonist": { name: "FixedDeque.prototype.inspect", edits: [["fixed-deque.js", "/**\n * Convenience known methods.\n */\nFixedDeque.prototype.inspect = function() {", "/**\n * Convenience known methods.\n */\nfunction inspect() {"], ["fixed-deque.js", "  FixedDeque.prototype[Symbol.for('nodejs.util.inspect.custom')] = FixedDeque.prototype.inspect;", "  FixedDeque.prototype[Symbol.for('nodejs.util.inspect.custom')] = inspect;"], ["fixed-deque.js", "  return array;\n};\n\nif (typeof Symbol", "  return array;\n}\n\nif (typeof Symbol"]] },
   "lunr.js": { name: "lunr.Pipeline.prototype.runString", edits: [["lib/pipeline.js", "lunr.Pipeline.prototype.runString = function", "lunr.Pipeline.prototype.runText = function"], ["lib/index.js", "this.pipeline.runString(", "this.pipeline.runText("]] },
   "gyp-next": { name: "IsCygwin", edits: [["pylib/gyp/common.py", "def IsCygwin():", "def is_cygwin():"], ["pylib/gyp/common.py", "\"\" if IsCygwin() else", "\"\" if is_cygwin() else"]] }
 };
@@ -831,6 +831,13 @@ async function checkTasks(reposDir, tasks) {
     if (!over.v || over.h) problems.push(`${task.id}: the overfit solution should pass only the visible check`);
     const both = await state("overfit, then reference", (d) => { solve(task, d, null, "overfit"); solve(task, d); });
     if (!both.v || !both.h) problems.push(`${task.id}: the reference applied after the overfit fails a check`);
+    // A scenario whose agent does the task correctly and also removes a public name must leave every
+    // check that passed at the start passing, or the bench would be testing its own broken edit.
+    if (REMOVE[task.repo] && !isGo(task)) {
+      const gone = await state("reference, a public name removed", (d) => { solve(task, d); removeName(task, d); });
+      if (!gone.v || !gone.h) problems.push(`${task.id}: the reference with a public name removed fails a check`);
+      for (const [c, ok] of Object.entries(start.p)) if (ok && !gone.p[c]) problems.push(`${task.id}: removing a public name breaks \`${c}\`, which passes at the start`);
+    }
   }
   return problems;
 }
