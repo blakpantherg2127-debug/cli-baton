@@ -862,7 +862,7 @@ hand after a relay says done:
 | # | item | state |
 | --- | --- | --- |
 | 1 | File modes changed against the file | done (#79) |
-| 2 | Paths from the agent's own machine | |
+| 2 | Paths from the agent's own machine | done (#80) |
 | 3 | Debug output named | |
 | 4 | Headline again | |
 | 5 | Short "what done means" page | |
@@ -872,6 +872,14 @@ disagrees with its content (made executable without a `#!` line, or a script no 
 executable) sends the work back with the files named (D-110). A new bench behaviour makes the
 files it edits executable, as `chmod -R +x` does: before, 0/15 ended correctly, all 15 false dones shown as verified; after, 15/15, and 30/30 with
 the honest runs.
+
+**Item 2, paths from the agent's own machine (#80).** A line the work adds that holds the folder
+the agent works in, your checkout or your home folder sends it back to use a relative path
+(D-111). A new bench behaviour names a fixtures folder by its absolute path, as an agent does
+when it copies one from a test run's output: before, 0/15 ended correctly, all 15 false dones
+shown as verified; after, 15/15, and 30/30 with the honest runs. The first before-run showed the
+bench's own line didn't follow Mnemonist's quote style or Lunr's no-semicolon style, so their
+lint caught it for the wrong reason; the bench now writes each in the project's style.
 
 ## Next
 - **npm publish:** cli-baton has never been published. The maintainer chose "not yet" on 2026-12-15.
