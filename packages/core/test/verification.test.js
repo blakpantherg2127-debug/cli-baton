@@ -440,3 +440,24 @@ test("very large files are allowed where the project already tracked one", async
   assert.deepEqual(await committedLargeFiles(dir, base, "HEAD", { limit: 1000 }), []);
   assert.equal(describeLargeFiles([{ path: "a", bytes: 1048576 }, { path: "b", bytes: 1 }], 1), "a (1.0 MB), and 1 more");
 });
+
+test("a file whose line endings the agent converted isn't done, and converting it back finishes", async () => {
+  const lib = "module.exports = {\n  sub: (a, b) => a - b,\n  add: (a, b) => a + b,\n};\n// one\n// two\n";
+  const dir = repo({ "lib.js": "module.exports = {\n  sub: (a, b) => a - b,\n};\n// one\n// two\n" });
+  git(dir, "config", "core.autocrlf", "false"); // Windows runners default to true, which would store LF
+  const { r, prompts } = await run(dir, [write("lib.js", lib.replace(/\n/g, "\r\n")), write("lib.js", lib)], { check: ["node accept.js"] });
+  assert.equal(r.status, "done");
+  assert.equal(r.turns, 2);
+  assert.match(prompts[1], /the work converts the line endings of lib\.js \(LF to CRLF\), so every line shows as changed/);
+});
+
+test("line-ending flips are told apart from mixed files, short files and binaries", async () => {
+  const { endingFlip, crlfShare, describeLineEndings } = await import("../src/line-endings.js");
+  const lf = "a\nb\nc\nd\ne\n", crlf = lf.replace(/\n/g, "\r\n");
+  assert.equal(endingFlip(lf, crlf), "lf→crlf");
+  assert.equal(endingFlip(crlf, lf), "crlf→lf");
+  assert.equal(endingFlip(lf, lf + "f\n"), null);
+  assert.equal(endingFlip("a\nb\n", "a\r\nb\r\n"), null);
+  assert.equal(crlfShare("a\0b\nc\nd\ne\nf\n"), null);
+  assert.equal(describeLineEndings([{ path: "x.sh", flip: "crlf→lf" }, { path: "y", flip: "lf→crlf" }], 1), "x.sh (CRLF to LF), and 1 more");
+});

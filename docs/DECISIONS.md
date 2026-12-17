@@ -762,3 +762,13 @@ and why. P-entries were provisional choices made while the design awaited approv
   accident. A project that already tracked a file over the limit at the start is left alone,
   since large files are then part of how it works. Refusing, not naming it, was chosen because
   the fix (take it out of the branch) is cheap now and expensive after a merge.
+- **D-107 A file whose line endings the work converted isn't done.** An agent on Windows, or an
+  editor or formatter it runs, can save a file it changed with CRLF endings where the project
+  uses LF (or the reverse). The tests pass; the diff shows every line as changed, so a reviewer
+  can't find the real change, and a shell script with CRLF endings fails with "bad interpreter".
+  A file counts when at most 10% of its lines ended in CRLF before and at least 90% after, or the
+  reverse, and it has at least 5 lines; a file with mixed endings, and Windows-only file types,
+  aren't counted. Whitespace-only changes are left alone: a project's formatter makes them on
+  purpose. Refusing was chosen over naming it, because converting the file back is cheap and
+  the merged diff is what everyone reads afterwards. With `core.autocrlf` set, Git stores LF and
+  nothing is converted in the commit, so nothing is refused.
