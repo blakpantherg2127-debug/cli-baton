@@ -19,7 +19,7 @@ import { ignoreStateDir } from "./interactive.js";
 import { runVerify, minutes } from "./workspace.js";
 import { dependencyChanges, describeDependencies } from "./deps.js";
 import { TEST_FILE, TEST_DATA, removedNames, describeRemoved } from "./names.js";
-import { projectChecks, runProjectCheck, describeProjectFailure } from "./project-checks.js";
+import { projectChecks, runProjectCheck, describeProjectFailure, notInstalled } from "./project-checks.js";
 export { TEST_FILE, TEST_DATA };
 import { takeRelayLock } from "./supervise.js";
 import { mkdtempSync } from "node:fs";
@@ -382,7 +382,7 @@ async function runRelay(gw, o) {
           const keep = r.exitCode === 0 && !r.touched.length;
           project.push({ command: c, exitCode: r.exitCode ?? null, ...(r.touched.length ? { touched: r.touched.slice(0, 5) } : {}) });
           if (keep) continue;
-          info(`  note: the project's check \`${c}\` ${r.exitCode === 0 ? "changes files in the checkout" : "already fails before any change"}, so done doesn't require it`);
+          info(`  note: the project's check \`${c}\` ${r.exitCode === 0 ? "changes files in the checkout" : notInstalled(r) ? "can't run here (is the tool installed?)" : "already fails before any change"}, so done doesn't require it`);
         }
         st.projectChecks = project.filter((p) => p.exitCode === 0 && !p.touched).map((p) => p.command);
         if (st.projectChecks.length) info(`  the project's own ${st.projectChecks.length === 1 ? "check passes" : "checks pass"} before any change and must still pass at done: ${st.projectChecks.map((c) => `\`${c}\``).join(", ")} (--no-project-checks to skip)`);

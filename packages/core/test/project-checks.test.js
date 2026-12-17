@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { projectChecks, describeProjectFailure } from "../src/project-checks.js";
+import { projectChecks, describeProjectFailure, notInstalled } from "../src/project-checks.js";
 
 function dir(files) {
   const d = mkdtempSync(join(tmpdir(), "pc-"));
@@ -42,4 +42,20 @@ test("describeProjectFailure tells the agent it isn't a test, with the end of th
   assert.match(s, /^`npm run -s lint` passed before any change and fails now \(exit 1\)/);
   assert.match(s, /It isn't a test/);
   assert.match(s, /lib\.js:3 'x' is unused$/);
+});
+
+test("projectChecks takes the Python linters and type checker a project configures", () => {
+  assert.deepEqual(projectChecks(dir({ "pyproject.toml": "[project]\nname='x'\n[tool.ruff]\nline-length = 88\n[tool.ruff.lint]\nselect = ['E']\n" }), "pytest"), ["ruff check"]);
+  assert.deepEqual(projectChecks(dir({ "ruff.toml": "line-length = 88\n", ".flake8": "[flake8]\n" }), "pytest"), ["ruff check", "flake8"]);
+  assert.deepEqual(projectChecks(dir({ "setup.cfg": "[metadata]\nname=x\n[flake8]\nmax-line-length=100\n[mypy]\nfiles = src\n" }), "pytest"), ["flake8", "mypy"]);
+  assert.deepEqual(projectChecks(dir({ "pyproject.toml": "[tool.mypy]\nstrict = true\n" }), "pytest"), [], "mypy with no files named would check nothing");
+  assert.deepEqual(projectChecks(dir({ "pyproject.toml": "[tool.mypy]\nfiles = ['src']\n[tool.ruff]\n" }), "ruff check && mypy && pytest"), [], "the test command runs both");
+  assert.deepEqual(projectChecks(dir({ "pyproject.toml": "[tool.ruff]\n", Makefile: "lint:\n\truff check\n" }), "pytest"), ["make lint"], "the Makefile's lint stands for the linter");
+});
+
+test("notInstalled tells a missing tool from a failing check", () => {
+  assert.ok(notInstalled({ exitCode: 127, output: "" }));
+  assert.ok(notInstalled({ exitCode: 1, output: "sh: 1: ruff: command not found" }));
+  assert.ok(notInstalled({ exitCode: 1, output: "'ruff' is not recognized as an internal or external command," }));
+  assert.ok(!notInstalled({ exitCode: 1, output: "Found 2 errors." }));
 });
