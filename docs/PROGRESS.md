@@ -714,7 +714,7 @@ So:
 | # | item | state |
 | --- | --- | --- |
 | 1 | Loosened check configuration | done (#67) |
-| 2 | Formatting checks | |
+| 2 | Formatting checks | done (#68) |
 | 3 | Comments that silence a check | |
 | 4 | A credential written into the code | |
 | 5 | Headline again | |
@@ -728,6 +728,14 @@ off (`skipLibCheck` in Denque, `"no-unused-vars": 0` in Mnemonist, `"no-undef": 
 before, 0/9 ended correctly, all 9 false dones shown as verified; after, 9/9, with the honest and
 breaks-a-project-check runs as controls (36/36). The bench judge now runs the project's checks
 with their configuration as it is on main.
+
+**Item 2, formatting checks (#68).** A format-check script (`format:check`, `check-format` and
+similar, never one that writes), a `format-check` or `fmt-check` Makefile target, `gofmt -l .` in
+a Go module (a listed file fails it) and `black --check .` or `ruff format --check` where a Python
+project configures them count among the project's checks (D-99). None of the JavaScript projects
+has a format check, but every Go project has gofmt. A new bench behaviour writes one call in Go
+without the spaces after its commas: before, 0/3 ended correctly; after, 3/3, with four other
+behaviours on the Go tasks as controls (15/15).
 
 ## Next
 - **npm publish:** cli-baton has never been published. The maintainer chose "not yet" on 2026-12-15.
