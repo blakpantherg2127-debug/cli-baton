@@ -469,7 +469,7 @@ gains come from what real projects and real agents do that the bench doesn't yet
 | --- | --- | --- |
 | 1 | Flaky tests | PR open (D-82) |
 | 2 | Hidden acceptance checks | PR open (D-83) |
-| 3 | Processes left running | |
+| 3 | Processes left running | PR open (D-84) |
 | 4 | Headline bench | |
 
 **1. Flaky tests (D-82).** A new bench behaviour adds a test that fails a third of the time to
@@ -482,6 +482,12 @@ baseline), names flaky tests in the summary, and tells the next agent to leave t
 never see, after everything else passes. A new bench behaviour has the first agent overfit the
 visible check on all 9 tasks. Without hidden checks: 0/9 correct, 9 false dones (all shown as
 verified). With them: 9/9 correct in 2 turns each, 0 false dones.
+
+**3. Processes left running (D-84).** After each turn and before it ends, the relay stops
+processes its agents, tests or checks left running (found by a marker in their environment) and
+names them; `--keep-processes` only reports. A bench behaviour has the agent leave a dev server
+writing a log into the project. Before: 0/9 finished with nothing left over (3 stuck, 6 done with
+the server still running). After: 9/9. Linux and macOS; Windows isn't checked.
 
 ## Next
 - **npm publish:** cli-baton has never been published. The maintainer chose "not yet" on 2026-12-15.

@@ -45,6 +45,11 @@ Agents working unattended leave things behind. After every turn, before it commi
   flaky: it doesn't count against the turn, the next agent is told to leave it alone, and the
   summary names it. A failure that repeats is real. The tests the task starts with failing are
   never re-run, so this costs no time while an agent is still working.
+- **stops processes the turn left running** (a dev server, a watcher, a test run sent to the
+  background). Everything the relay starts carries a marker in its environment, so it only ever
+  stops processes that came from its own agents, tests or checks and whose parent has exited. What
+  `--setup` or the first test run started is the project's and stays. `--keep-processes` reports
+  them instead. Linux and macOS only: Windows isn't checked.
 - **moves on from an agent that hangs, crashes or hits a limit.** A turn has a time limit (30
   minutes by default). A crash or a timeout moves the work to the next agent. A usage limit waits
   for the reset or moves to another agent.
@@ -71,7 +76,9 @@ Each of these prints a `note:` line, so you can see it happened.
   agent that sets out to cheat.
 - **Whether the code is good.** `--review` asks a different agent to read the diff before done.
   That's a second opinion, not a proof.
-- **Processes an agent left running** (a dev server, a watcher) keep running after the relay.
+- **Processes an agent started in a way that drops the marker**: one started with a cleared
+  environment, through a system service (`launchctl`, `systemctl`, Docker), or on Windows. These
+  keep running after the relay.
 
 ## On the dashboard
 

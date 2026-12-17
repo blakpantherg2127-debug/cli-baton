@@ -1,0 +1,48 @@
+// Finding processes a relay's turn left running: only orphans that carry this relay's marker.
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { spawn, spawnSync } from "node:child_process";
+import { findStrays, stopStrays, describeStrays, MARKER_VAR } from "../src/strays.js";
+
+const unix = process.platform === "linux" || process.platform === "darwin";
+
+test("strays: nothing to look for without a marker, and Windows isn't checked", () => {
+  assert.deepEqual(findStrays(""), []);
+  assert.equal(findStrays("abc", { platform: "win32" }), null);
+});
+
+test("strays: an orphan with the marker is found and stopped; cli-baton's own children and unmarked processes are not", { skip: !unix && "not checked on Windows" }, async () => {
+  const marker = `t${process.pid}x${Date.now()}`;
+  const env = { ...process.env, [MARKER_VAR]: marker };
+  // An orphan: started by a shell that has exited, like `npm run dev &`.
+  const out = spawnSync(process.execPath, ["-e", "const c = require('child_process').spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { detached: true, stdio: 'ignore' }); console.log(c.pid); c.unref();"], { env, encoding: "utf8" });
+  const orphan = Number(out.stdout.trim());
+  // Still cli-baton's: a child of this process (a long-lived agent server), with the marker.
+  const own = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"], { env, stdio: "ignore" });
+  // Not the relay's: no marker.
+  const other = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"], { stdio: "ignore", detached: true });
+  try {
+    await new Promise((r) => setTimeout(r, 300));
+    const found = findStrays(marker);
+    assert.deepEqual(found.map((p) => p.pid), [orphan]);
+    assert.match(found[0].command, /setInterval/);
+    assert.deepEqual(findStrays(marker, { exclude: [orphan] }), []);
+    const [r] = await stopStrays(found, { graceMs: 1000 });
+    assert.equal(r.stopped, true);
+    assert.deepEqual(findStrays(marker), []);
+  } finally { for (const p of [orphan, own.pid, other.pid]) { try { process.kill(p, "SIGKILL"); } catch {} } }
+});
+
+test("strays: a process that ignores SIGTERM is stopped with SIGKILL", { skip: !unix && "not checked on Windows" }, async () => {
+  const p = spawn(process.execPath, ["-e", "process.on('SIGTERM', () => {}); setInterval(() => {}, 1000)"], { stdio: "ignore", detached: true });
+  await new Promise((r) => setTimeout(r, 300));
+  const [r] = await stopStrays([{ pid: p.pid, command: "stubborn" }], { graceMs: 200 });
+  assert.equal(r.stopped, true);
+});
+
+test("strays: a short description for a note", () => {
+  const long = `node ${"x".repeat(100)}`;
+  assert.equal(describeStrays([{ pid: 1, command: "npm  run\ndev" }]), "npm run dev (pid 1)");
+  assert.match(describeStrays([{ pid: 2, command: long }]), /^node x+… \(pid 2\)$/);
+  assert.equal(describeStrays([1, 2, 3, 4, 5].map((pid) => ({ pid, command: "a" })), 2), "a (pid 1), a (pid 2), and 3 more");
+});
