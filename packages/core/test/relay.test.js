@@ -870,3 +870,26 @@ test("time limits are said the way people say them", () => {
   assert.equal(minutes(60000), "1 minute");
   assert.equal(minutes(300000), "5 minutes");
 });
+
+test("relay: every dependency the work adds or changes is named in the summary for review; one main added meanwhile isn't", async () => {
+  const clock = { t: Date.parse("2026-12-17T10:00:00Z") };
+  let dir = null;
+  const a = { id: "aa", kind: "cli", capabilities: () => ({ agentMode: true }), invoke: async (req) => {
+    writeFileSync(join(req.cwd, "steps.txt"), "a step\nb step\nc step\n");
+    writeFileSync(join(req.cwd, "package.json"), JSON.stringify({ name: "x", devDependencies: { "left-pad": "^1.3.0" } }, null, 2));
+    // Meanwhile main gets a dependency of its own, in another manifest.
+    writeFileSync(join(dir, "requirements.txt"), "requests>=2.31\n");
+    git(dir, "add", "-A"); git(dir, "commit", "-q", "-m", "main adds requests");
+    return { text: "done", usage: { input: 1, output: 1 } };
+  } };
+  const s = await setup([a], clock);
+  dir = s.dir;
+  try {
+    const r = await relay(s.gw, { ...quiet, cwd: dir, worktree: true, goal: "three steps", verify: "node check.js", setup: "none", now: () => clock.t, sleep: async () => assert.fail("no wait") });
+    assert.equal(r.status, "done");
+    const st = readRelay(s.gw, r.branch.replace("baton/relay-", ""));
+    assert.match(st.summary, /It adds or changes a dependency \(review before you merge\): left-pad \^1\.3\.0 \(package\.json\)\./);
+    assert.doesNotMatch(st.summary, /requests/);
+    assert.deepEqual(st.dependencies, [{ file: "package.json", name: "left-pad", from: null, to: "^1.3.0" }]);
+  } finally { await s.gw.close(); }
+});
