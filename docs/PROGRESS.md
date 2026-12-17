@@ -564,7 +564,7 @@ those:
 | --- | --- | --- |
 | 1 | Test counts from more runners | done (#56) |
 | 2 | A Go project in the bench | done (#57) |
-| 3 | Processes left running on Windows | |
+| 3 | Processes left running on Windows | done (#58) |
 | 4 | Headline again | |
 
 **Item 1, test counts from more runners (#56).** Each runner was run here for real, passing and
@@ -584,6 +584,15 @@ sound). All 31 behaviours that apply: 93/93 ended correctly, 0 false dones; with
 alone deciding, 48/93 and 45 false dones (15 behaviours got through every time). A first run
 found a bench bug (a scenario restored a `.gitignore` the Go project doesn't have), fixed before
 the recorded run.
+
+**Item 3, processes left running on Windows (#58).** Windows can't show another process's
+environment from a command, so a short C# reader compiled by Windows PowerShell's `Add-Type` reads
+it from each 64-bit process's memory (D-91); the rule is the same as on Linux and macOS. The
+stray-process tests now run on Windows too and pass there (a real orphan found and stopped, about
+a second per check). On a Windows runner, the bench's dev-server behaviour on the Go tasks went
+from 0/3 (stuck, server running) to 3/3. That run used a scratch branch,
+`scratch/win-strays-bench`, holding only a temporary workflow; this session can't delete branches,
+so it is left for Rowan to delete.
 
 ## Next
 - **npm publish:** cli-baton has never been published. The maintainer chose "not yet" on 2026-12-15.

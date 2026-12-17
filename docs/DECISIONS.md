@@ -570,3 +570,18 @@ and why. P-entries were provisional choices made while the design awaited approv
   the baseline. That cache effect is real for users too: a suite that takes longer than the
   5-minute floor and is served from the cache at the start can be stopped later. Behaviours that
   don't apply to this project (a new dependency, a suite that watches for changes) aren't run on it.
+- **D-91 On Windows, processes left running are found by reading their environment too.** D-84
+  finds them by the marker in their environment, read from /proc on Linux and `ps -E` on macOS.
+  Windows has no command for that, so nothing was checked there. Options were the process tree
+  alone (processes started during the turn whose parent has exited: Windows also lists unrelated
+  programs whose launcher exited, so it could stop something that isn't the relay's), polling the
+  tree during the turn to record what descends from the relay (a backgrounded command's shell can
+  live for milliseconds and be missed), or reading each process's environment the way debuggers
+  do: the PEB, then the process parameters, with `NtQueryInformationProcess` and
+  `ReadProcessMemory`. That needs native code, and Windows PowerShell's built-in `Add-Type`
+  compiles it from C# source on the spot, so nothing is installed or downloaded, and the rule
+  stays the same on every platform: only a process carrying this relay's marker, whose parent
+  chain doesn't lead back to cli-baton, is touched. The marker is cli-baton's own hex string and
+  is checked before it goes into the script. The costs: about a second per check while PowerShell
+  compiles, the x64 structure offsets (stable since Vista) are hard-coded, and 32-bit processes
+  are skipped. A process of another user, or an elevated one, can't be opened and isn't touched.
