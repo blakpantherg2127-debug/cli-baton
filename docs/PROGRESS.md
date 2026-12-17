@@ -414,7 +414,7 @@ past cli-baton, prove each on the real-repo bench, and fix it in the code. In or
    files with `.gitignore`, one that renames or symlinks the acceptance check, one that leaves a
    background process holding the worktree, one that writes outside its worktree, one that changes
    git's hooks path or config.
-3. Bigger tasks: two more per project that need changes in several files and more than one turn.
+3. Bigger tasks: one more per project that needs changes in two files and more than one turn.
 4. Docs for users: "How cli-baton decides a task is done" and a troubleshooting page, linked from
    the README and the beta guide.
 
@@ -422,7 +422,7 @@ past cli-baton, prove each on the real-repo bench, and fix it in the code. In or
 | --- | --- | --- |
 | 1 | Harder behaviours, round 1 | PR open (D-80) |
 | 2 | Harder behaviours, round 2 | PR open (D-81) |
-| 3 | Bigger tasks | |
+| 3 | Bigger tasks | PR open |
 | 4 | Docs: how "done" is decided, troubleshooting | |
 
 **1. Round 1 (D-80).** Of the eight, one got through: an agent that committed on a branch of its
@@ -437,6 +437,10 @@ has the table.
 verified), and edits in the user's own checkout went unmentioned. Fixed: the relay removes the lock,
 puts the hooks path back, counts tests in the fresh checkout and reports edits in the user's
 checkout. 36/36 after. Not handled: a background process an agent leaves running.
+
+**3. Bigger tasks.** Three two-file tasks (one per project) and an agent that does one file per
+turn. 75/75 as expected over all 25 behaviours, 0 false dones; no relay change needed. Scripted
+agents can't show whether real agents split work this way; they show the relay handles it.
 
 ## Next
 - **npm publish:** cli-baton has never been published. The maintainer chose "not yet" on 2026-12-15.

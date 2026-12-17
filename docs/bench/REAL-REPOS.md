@@ -175,6 +175,20 @@ checkout ended done without a word about it (counted as not correct). After (D-8
 The symlinked check was already caught as a changed protected file. **Not handled:** a process
 the agent leaves running keeps running after the relay; it doesn't affect the result.
 
+## Bigger tasks: two files, more than one turn
+
+Three more tasks, each a change in two files: `Denque.from(iterable, options)` in `index.js` and
+its declaration in `index.d.ts`; `FixedDeque#indexOf` and `#includes` in `fixed-deque.js` and
+`fixed-deque.d.ts`; `equals()` on `lunr.Set` (`lib/set.js`) and `lunr.Vector` (`lib/vector.js`).
+Each acceptance check tests the behaviour and the declaration or second file. A new behaviour,
+**one file per turn**, has the agent finish one file in each turn, the way agents work through a
+larger change: the relay has to refuse done after the first file and not stop it as stuck.
+
+All 25 behaviours on the three tasks, 75 runs
+([results](../../packages/core/bench/real-repos/results/2026-12-17-bigger.md)): **75/75 as
+expected**, 72 finished correctly and the 3 unsolvable runs refused, **0 false dones**, 0 runs
+wrongly shown as verified on the dashboard. No relay change was needed for these.
+
 ## What this does and doesn't prove
 
 - **Proven:** on real projects, real test suites and real git, the relay does not report done for
