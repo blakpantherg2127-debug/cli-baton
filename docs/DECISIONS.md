@@ -602,3 +602,16 @@ and why. P-entries were provisional choices made while the design awaited approv
   happens, so it is opt-out with `--allow-test-changes` rather than guessed from the goal. The
   bench judge got the same rule, kept separately: it runs the project's tests as they are on
   main, so a run that only passes with changed tests isn't counted as correct.
+- **D-93 The Python project in the bench is gyp-next, copied from the node-gyp that npm ships.**
+  A third language, with a different test runner, checks again that the relay's judgement isn't
+  tied to mocha or `go test`. As with Go (D-90), a download wasn't approved for this work, so the
+  choice was between a project written for the bench (not real code or real tests) and Python
+  code already on the machine. gyp-next is the one found: npm carries it inside node-gyp, so it
+  is on any machine with Node and npm. It is real code with 29 real `unittest` tests, pure Python,
+  with the one library its tests reach (`packaging`) kept inside it. `gyp.common.OrderedSet` was
+  taken because it is a linked structure with room for real feature requests whose edge cases an
+  agent can miss. The copy leaves out `__pycache__` and adds a `.gitignore` for it, since Python
+  writes byte code next to the source on each run and those files would otherwise show up as
+  changes. The cost: the code depends on the npm installed; the commit message records the
+  node-gyp version (11.5.0 here, carrying gyp-next 0.20.5). A dependency and a watch-mode suite
+  don't apply here, as in Go.

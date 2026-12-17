@@ -131,8 +131,9 @@ Measured on real CLIs, not mocks ([full results, method and limits](docs/bench/R
   on, a suite that watches for changes, hanging, crashing, hitting a limit…) on 12 real feature
   requests, 9 in Denque, Mnemonist and Lunr and 3 in Go's own `container` packages: **390/390 runs
   ended correctly, 0 false dones**. With its test command alone deciding, 210/390 ended correctly,
-  with 180 false dones. These are scripted agents, so this proves what the relay catches, not how
-  often real agents finish.
+  with 180 false dones. The same in Python, on 3 requests in gyp-next (the copy npm ships inside
+  node-gyp): 96/96 (54/96). These are scripted agents, so this proves what the relay catches, not
+  how often real agents finish.
 - **Fact retention: 97.9–98.3%** of the current facts reach the next agent, corrections included,
   even when the handoff is squeezed into a quarter of the transcript.
 - **[A real refactor](examples/coding-handoff)** started on Claude, hit a wall, and was finished by
