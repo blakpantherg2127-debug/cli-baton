@@ -97,8 +97,9 @@ export function turnPrompt(st, tests) {
     return `Continue the task. \`${st.verify}\` passes, but a reviewer (${st.pendingReview.by}) found these problems. Fix them, and keep \`${st.verify}\` passing:\n${st.pendingReview.issues.map((i) => `- ${i}`).join("\n")}`;
   }
   const failing = tests?.failures?.length ? ` Failing: ${tests.failures.slice(0, 8).map((f) => f.name ?? f).join("; ")}.` : "";
+  const flaky = st.flaky?.length ? ` These tests are flaky (they failed and then passed with no change), so cli-baton re-runs them and doesn't count them; leave them alone: ${st.flaky.slice(0, 5).join("; ")}.` : "";
   return tests
-    ? `Continue the task. \`${st.verify}\` does not pass yet (${tests.summary ?? `${tests.failed} failed`}).${failing}`
+    ? `Continue the task. \`${st.verify}\` does not pass yet (${tests.summary ?? `${tests.failed} failed`}).${failing}${flaky}`
     : "Continue the task.";
 }
 
@@ -297,7 +298,10 @@ async function runRelay(gw, o) {
     if (o.baseline !== false && !st.baseline) {
       // Before any agent works: how many tests pass now (so "done" can't mean "tests were deleted"),
       // and whether each acceptance check really fails without the change (or it proves nothing).
-      const v = await runVerify(st.verify, o.cwd, { signal: o.signal, env: gw.env }).catch(() => null);
+      // A failing baseline runs once more: a test that fails and then passes is flaky, not part of
+      // the task, so it isn't counted among the failures the task starts with.
+      const once = () => runVerify(st.verify, o.cwd, { signal: o.signal, env: gw.env }).catch(() => null);
+      const v = await rerunIfFlaky(st, await once(), once, info, { always: true });
       const checks = [];
       for (const c of st.checks) {
         const r = await runVerify(c, o.cwd, { signal: o.signal, env: gw.env }).catch(() => null);
@@ -345,6 +349,7 @@ async function runRelay(gw, o) {
       const m = await mergeCheck(o.repo, st.branch, st.into, o.signal).catch(() => null);
       if (m) { st.merge = m; extra = { ...extra, merge: m }; summary += m.clean ? ` It merges cleanly into ${m.into}.` : ` It conflicts with ${m.into} in ${m.conflicts.join(", ")}: resolve those when you merge.`; }
     }
+    if (st.flaky?.length) summary += ` Note: ${st.flaky.length === 1 ? "a test" : `${st.flaky.length} tests`} failed and then passed when run again on the same code (flaky): ${st.flaky.slice(0, 5).map((n) => `\`${n}\``).join(", ")}${st.flaky.length > 5 ? ", …" : ""}. The relay didn't count ${st.flaky.length === 1 ? "it" : "them"} as failures; worth fixing separately.`;
     if (st.outside?.length) {
       const files = [...new Set(st.outside.flatMap((x) => x.files))];
       summary += ` Note: files in your own checkout changed while it ran (${files.slice(0, 5).join(", ")}${files.length > 5 ? ", …" : ""}, during turn ${st.outside.map((x) => x.turn).join(", ")}). If you didn't change them, an agent wrote outside its worktree; check them before you merge.`;
@@ -423,7 +428,10 @@ async function runRelay(gw, o) {
         if (passes(lastTests)) {
           // The passing check ran before the commit: run it again on the committed revision.
           let v;
-          try { v = await runVerify(st.verify, o.cwd, { signal: o.signal, env: gw.env }); } catch (e) { if (o.signal?.aborted) continue; throw e; }
+          try {
+            v = await runVerify(st.verify, o.cwd, { signal: o.signal, env: gw.env });
+            v = await rerunIfFlaky(st, v, () => runVerify(st.verify, o.cwd, { signal: o.signal, env: gw.env }), info, { always: true, twice: true });
+          } catch (e) { if (o.signal?.aborted) continue; throw e; }
           lastTests = summarize(v);
           if (t) t.tests = lastTests;
           writeRelay(gw, st);
@@ -524,9 +532,17 @@ async function runRelay(gw, o) {
     // check didn't run or record this time, an earlier passing result would still be there and
     // would pass a regression (reproduced: verify output over its limit reused the last pass).
     lastTests = summarize(ws && ws.runId === runId ? ws : null) ?? { command: st.verify, exitCode: null, incomplete: "NO_RESULT", passed: 0, failed: 0, summary: "no result for this turn", failures: [] };
-    const passed = passes(lastTests);
     await afterTurn(o, st, info, snap, o.signal);
+    if (!passes(lastTests)) lastTests = summarize(await rerunIfFlaky(st, lastTests, () => runVerify(st.verify, o.cwd, { signal: o.signal, env: gw.env }).catch(() => null), info));
+    let passed = passes(lastTests);
     const commit = await checkpoint(o.cwd, info, `relay turn ${st.turns.length + 1} (${result.target}): ${passed ? "tests pass" : lastTests.summary ?? `${lastTests.failed} failing`}`, o.signal);
+    // The agent changed nothing and the tests still fail. Before that counts as no progress, run
+    // them once more on the same code: a test the task started with may be one that flakes.
+    const unchanged = commit.ok && Boolean(st.turns.at(-1)?.diffHash) && st.turns.at(-1).diffHash === commit.treeHash;
+    if (!passed && unchanged) {
+      lastTests = summarize(await rerunIfFlaky(st, lastTests, () => runVerify(st.verify, o.cwd, { signal: o.signal, env: gw.env }).catch(() => null), info, { always: true }));
+      passed = passes(lastTests);
+    }
     addSpend(st, result);
     delete st.inFlight;
     st.crashes = 0;
@@ -736,7 +752,9 @@ async function cleanCheckout(gw, st, o, info, sha) {
       if (s.exitCode !== 0) return { ok: false, problem: `the setup \`${setup}\` failed (${s.summary ?? `exit ${s.exitCode}`})` };
     }
     for (const c of [st.verify, ...(st.checks ?? [])]) {
-      const r = await runVerify(c, dir, { signal: o.signal, env: gw.env }).catch((e) => ({ exitCode: null, summary: e.message }));
+      const once = () => runVerify(c, dir, { signal: o.signal, env: gw.env }).catch((e) => ({ exitCode: null, summary: e.message }));
+      // The same code just passed in the worktree, so a test that fails here may be a flake.
+      const r = c === st.verify ? await rerunIfFlaky(st, await once(), once, info, { always: true, twice: true }) : await once();
       if (r.exitCode !== 0) return { ok: false, problem: `\`${c}\` fails (${r.summary ?? `exit ${r.exitCode}`})` };
       // A test file that exists on disk but isn't committed (untracked, ignored) runs here only if committed.
       const base = st.baseline?.tests?.passed;
@@ -758,7 +776,8 @@ async function learnFromTurn(lessons, st, o, tests, commit, agent) {
   try {
     if (!commit.ok && commit.error) lessons.pitfall("commit-rejected", String(commit.error).split(/\r?\n/).find((l) => l.trim()) ?? null);
     const prev = st.turns.at(-2);
-    const fixed = fixedFailures(prev?.tests ?? st.baseline?.tests, tests);
+    // A flaky test that passed again wasn't fixed by anyone.
+    const fixed = fixedFailures(prev?.tests ?? st.baseline?.tests, tests).filter((f) => !(st.flaky ?? []).includes(f.name ?? f));
     if (!fixed.length || !commit.ok) return;
     const from = prev?.commit ?? st.base;
     const files = from ? (await git(o.cwd, ["diff", "--name-only", from, "HEAD"], o.signal)).out.split(/\r?\n/).filter(Boolean) : [];
@@ -767,12 +786,56 @@ async function learnFromTurn(lessons, st, o, tests, commit, agent) {
 }
 
 function summarize(t) {
-  return t ? { command: t.command, exitCode: t.exitCode, ...(t.incomplete ? { incomplete: t.incomplete } : {}), passed: t.passed, failed: t.failed, summary: t.summary, failures: (t.failures ?? []).slice(0, 20) } : null;
+  return t ? { command: t.command, exitCode: t.exitCode, ...(t.incomplete ? { incomplete: t.incomplete } : {}), ...(t.flaky ? { flaky: t.flaky } : {}), passed: t.passed, failed: t.failed, summary: t.summary, failures: (t.failures ?? []).slice(0, 20) } : null;
 }
 /** The verify command's exit code decides; a check that didn't finish never passes; older records without an exit code fall back to the counts. */
 export function passes(t) {
   if (!t || t.incomplete) return false;
   return Number.isInteger(t.exitCode) ? t.exitCode === 0 : t.failed === 0 && t.passed > 0;
+}
+
+const failNames = (t) => (t?.failures ?? []).map((f) => (typeof f === "string" ? f : f?.name)).filter(Boolean);
+
+/**
+ * Flaky tests. A failing run whose failures could be flakes is run again on the same code; a test
+ * that failed and then passed with nothing changed is flaky. It's recorded in st.flaky and
+ * reported, and a run that passes counts as passing, so a flake can't stop a finished task or
+ * make it look stuck. A failure that repeats is real. Done still needs a full passing run.
+ *
+ * The baseline, when it fails, is run twice, so a flake there isn't taken for part of the task;
+ * a turn that changed nothing is too, before it counts as no progress.
+ * After that, not re-run (each re-run costs a whole test run): failures among the ones the task
+ * started with (`always` aside), since those are the work itself; a run whose failures aren't all named;
+ * and a check that didn't finish. One re-run, or two when every failure has already shown
+ * itself flaky or with `twice` (code that has just passed: a failure there is more likely a flake
+ * than a regression).
+ */
+export async function rerunIfFlaky(st, first, run, info = () => {}, { always = false, twice = false } = {}) {
+  if (!first || passes(first) || first.incomplete) return first;
+  const names = failNames(first);
+  if (!names.length || (Number.isInteger(first.failed) && first.failed > names.length)) return first;
+  const known = () => new Set(st.flaky ?? []);
+  if (!always) {
+    const base = st.baseline?.tests;
+    const expected = new Set(failNames(base));
+    const unnamedBase = Number.isInteger(base?.failed) && base.failed > expected.size;
+    if (names.some((n) => !known().has(n) && (expected.has(n) || unnamedBase))) return first;
+  }
+  let cur = first;
+  for (let i = 0; i < 2; i++) {
+    if (i === 1 && !twice && !failNames(cur).every((n) => known().has(n))) break;
+    const again = await run();
+    if (!again || again.incomplete) break;
+    const still = new Set(failNames(again));
+    const flaked = passes(again) ? failNames(cur) : still.size ? failNames(cur).filter((n) => !still.has(n)) : [];
+    if (flaked.length) {
+      st.flaky = [...new Set([...(st.flaky ?? []), ...flaked])].slice(0, 50);
+      info(`  ↻ ${flaked.slice(0, 3).map((n) => `\`${n}\``).join(", ")}${flaked.length > 3 ? ` and ${flaked.length - 3} more` : ""} failed, then passed when run again on the same code: flaky, not counted.`);
+    }
+    cur = flaked.length ? { ...again, flaky: flaked } : again;
+    if (passes(again)) break;
+  }
+  return cur;
 }
 
 async function streamAgentTurn(gw, model, prompt, opts, out) {
