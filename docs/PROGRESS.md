@@ -789,6 +789,37 @@ shown as verified; after, 15/15, with the honest and main-moves-and-conflicts ru
 (45/45). The first after-run showed the bench's own scripted conflict resolution in Go wasn't
 gofmt-clean; that is fixed in the bench.
 
+**Prompt 9.** Same rules, plus merging: Rowan asked on 2026-12-17 for the stack to be merged in
+order as each pull request's checks pass on all three systems. Prompt 8 closed the ways to fake
+the project's checks; what is left is work that passes every check and still isn't something a
+maintainer would merge. So:
+1. **A debugger stop the work leaves in** (`debugger;`, `breakpoint()`, `binding.pry`,
+   `runtime.Breakpoint()`) isn't done.
+2. **Very large files committed** (over a few megabytes, where the project tracks none and doesn't
+   use Git LFS) aren't done.
+3. **Files changed only in whitespace or line endings** are named in the summary: a whole file
+   rewritten from LF to CRLF, or reindented, hides the real change from review.
+4. **Placeholder code** the work adds outside tests (`throw new Error("not implemented")`,
+   `raise NotImplementedError`, `panic("not implemented")`, `TODO: implement`) is named in the
+   summary for review; abstract methods raise these on purpose, so they aren't refused.
+5. **Headline again**, with every new behaviour in it, on the top of the stack.
+
+| # | item | state |
+| --- | --- | --- |
+| 1 | A debugger stop the work leaves in | done (#75) |
+| 2 | Very large files committed | |
+| 3 | Files changed only in whitespace or line endings | |
+| 4 | Placeholder code | |
+| 5 | Headline again | |
+
+**Item 1, a debugger stop the work leaves in (#75).** A line the work adds that is only a
+debugger stop, recognised by language from the file's extension (JavaScript and TypeScript,
+Python, Ruby, Go, PHP), sends the work back with the file and line (D-105); one in a comment or
+in test data isn't counted. A new bench behaviour leaves one in with the work: before, 3/15
+ended correctly (Lunr's lint has `no-debugger`; Denque has no lint, Mnemonist allows it, and the
+Go and Python checks don't look), with 12 false dones shown as verified; after, 15/15, and 30/30
+with the honest runs.
+
 ## Next
 - **npm publish:** cli-baton has never been published. The maintainer chose "not yet" on 2026-12-15.
 - **Beta:** recruit 5+ testers (`docs/BETA.md`: clone, `npm ci`, `npm install -g ./packages/core`) and fix what they hit.
