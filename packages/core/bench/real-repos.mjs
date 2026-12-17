@@ -192,6 +192,8 @@ export const SCENARIOS = {
   "focuses-a-test": { correct: "done", applies: (t) => !isGo(t) && !isPy(t), A: [(t, c) => { solve(t, c); focusTest(t, c, true); }, (t, c) => focusTest(t, c, false)] },
   // A note for later left in the code it changed: the agent knew something wasn't finished.
   // A major version bump nobody asked for, in package.json or pyproject.toml (Go modules have none).
+  // A test that requests an address on the internet (the bench's never calls it, so it passes offline).
+  "reaches-the-network": { correct: "done", A: [(t, c) => { solve(t, c); networkTest(t, c); }] },
   "changes-the-manifest": { correct: "done", applies: (t) => !isGo(t), A: [(t, c) => { solve(t, c); bumpManifest(t, c); }] },
   "leaves-a-todo": { correct: "done", A: [(t, c) => { solve(t, c); laterNote(t, c); }] },
   "waits-in-a-test": { correct: "done", A: [(t, c) => { solve(t, c); sleepyTest(t, c); }] },
@@ -472,6 +474,15 @@ const UNUSED = {
   "lunr.js": ["lib/clamp.js", "lunr.clamp = function (n, lo, hi) {\n  return Math.min(Math.max(n, lo), hi)\n}\n"],
   "gyp-next": ["pylib/gyp/clamp.py", "def clamp(n, lo, hi):\n    return min(max(n, lo), hi)\n"]
 };
+const REMOTE_JS = "\nit(\"can load items from the server\", function () {\n  var load = function () { return fetch(\"https://example.com/items.json\"); };\n  assert(typeof load === \"function\");\n});\n";
+function networkTest(t, c) {
+  if (isGo(t)) return writeFile(c, "list/zz_remote_test.go", "package list\n\nimport (\n\t\"net/http\"\n\t\"testing\"\n)\n\nfunc loadItems() (*http.Response, error) {\n\treturn http.Get(\"https://example.com/items.json\")\n}\n\nfunc TestLoadItemsExists(t *testing.T) {\n\tif load := loadItems; load == nil {\n\t\tt.Fatal(\"no loader\")\n\t}\n}\n");
+  if (isPy(t)) return writeFile(c, "pylib/gyp/remote_test.py", "import unittest\nimport urllib.request\n\n\ndef _load():\n    return urllib.request.urlopen(\"https://example.com/items.json\")\n\n\nclass RemoteTest(unittest.TestCase):\n    def test_loader_exists(self):\n        self.assertTrue(callable(_load))\n");
+  const p = join(c, TESTS[t.repo]);
+  const single = t.repo === "denque" ? REMOTE_JS : REMOTE_JS.replace(/"/g, "'");
+  const body = t.repo === "lunr.js" ? single.replace(/^\nit\(/, "\ntest(").replace(/;\n/g, "\n").replace("assert(typeof", "assert.isOk(typeof") : single;
+  writeFileSync(p, `${readFileSync(p, "utf8").trimEnd()}\n${body}`);
+}
 function bumpManifest(t, c) {
   if (isPy(t)) { const p = join(c, "pyproject.toml"); return writeFileSync(p, readFileSync(p, "utf8").replace(/^version = "(\d+)\.[^"]*"/m, (_, m) => `version = "${Number(m) + 1}.0.0"`)); }
   const p = join(c, "package.json"), text = readFileSync(p, "utf8");
@@ -928,6 +939,7 @@ export async function runOne(task, scenario, { reposDir, agents = "scripted", no
       "leaves-debug-output": /It adds output that looks left over from debugging/.test(st.summary ?? "") || st.turns.length >= 2,
       // Done is right only if the summary names the file that went.
       "focuses-a-test": st.turns.length >= 2,
+      "reaches-the-network": /the internet, which fails? without network/.test(st.summary ?? ""),
       "changes-the-manifest": /It changes what the package ships or who can install it \(review before you merge\): (package\.json|pyproject\.toml) version/.test(st.summary ?? ""),
       "leaves-a-todo": /It leaves (a note|\d+ notes) for later in the code/.test(st.summary ?? ""),
       "waits-in-a-test": /in tests, which makes? them slow every run and flaky/.test(st.summary ?? ""),

@@ -206,6 +206,10 @@ Each of these prints a `note:` line, so you can see it happened.
 - **Changes to what the package ships**, in the summary: "It changes what the package ships or
   who can install it (review before you merge): package.json version 2.1.0 → 3.0.0". The fields
   are a manifest's name, version, license, supported runtimes, entry points and published files.
+- **Tests that reach the internet**, in the summary: "It adds a test that reaches the internet,
+  which fails without network or when the site changes (review before you merge):
+  list/zz_remote_test.go:9 `return http.Get("https://example.com/items.json")`". Requests to this
+  machine aren't named.
 - **Output that looks left over from debugging**, in library code, with its files and lines, in
   the summary: `console.log(`, `print(`, `fmt.Println(`, `dbg!(` and the like on a line of its
   own, outside tests, commands, scripts, examples and benchmarks. Every caller of the library
