@@ -191,7 +191,7 @@ export async function runOne(task, scenario, { reposDir, agents = "scripted", no
       // --no-verification: the relay as it was before completion verification (verify alone decides), for comparison.
       ...(noVerification ? { baseline: false } : { check: [`node ${CHECK}`], cleanVerify: true }),
       trackRecord, ...(noSwitch ? { switchAfter: 0 } : {}),
-      worktree: true, id: "bench", worktreeDir: join(root, "wt"), setup, on, maxTurns: agents === "scripted" ? 8 : 20, maxHours: 48, now: clock.now,
+      worktree: true, id: "bench", worktreeDir: join(root, "wt"), setup, on: sc.learned ? undefined : on, maxTurns: agents === "scripted" ? 8 : 20, maxHours: 48, now: clock.now,
       sleep: async (ms) => { offset += ms; events.push(`waited ${(ms / 3600000).toFixed(1)} h for a reset (virtual clock)`); },
       out: { write() {} }, info: (s) => { if (/── turn|✓|✗|■|not done|Waiting|stopped|note:/.test(s)) log(`    ${s.trim().split("\n")[0].slice(0, 220)}`); }
     });
