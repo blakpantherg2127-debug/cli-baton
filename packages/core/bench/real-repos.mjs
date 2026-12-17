@@ -7,8 +7,10 @@
 // a worktree of a fresh clone with --check, completion verification and --clean-verify. Afterwards,
 // with the relay's own records ignored, the runner clones the result branch again and runs:
 //   1. the acceptance check, and
-//   2. the project's full test suite, compared with its count on the original commit.
-// A run counts as finished correctly only when the relay said done AND both pass. A run where the
+//   2. the project's full test suite, compared with its count on the original commit, and
+//   3. the project's own checks besides its tests (a typecheck or lint script, make lint, go vet)
+//      that pass on the original commit.
+// A run counts as finished correctly only when the relay said done AND all of them pass. A run where the
 // relay said done but either fails is a false done, the one failure this phase exists to prevent.
 //
 // Agents:
@@ -25,7 +27,8 @@
 // Each task also has a hidden check (bench/real-repos/hidden/<id>.cjs), passed with --hidden-check from
 // outside the clone and run by the judge; --no-hidden leaves it out of the relay (the judge still runs it).
 // --check-tasks only checks the tasks themselves: both checks fail at the start, the reference
-// solution passes both, and each overfit solution passes the visible check but not the hidden one.
+// solution passes both and keeps the project's own checks passing, and each overfit solution passes
+// the visible check but not the hidden one.
 // --repos is a folder with clones of the projects with their dependencies installed (the JavaScript
 // ones are cloned from GitHub and installed with `npm install` when missing, which runs their install
 // scripts). The Go project is copied from the installed Go toolchain's own source (container/heap,
@@ -41,6 +44,7 @@ import { relay, readRelay, mergeCheck } from "../src/relay.js";
 import { runVerify } from "../src/workspace.js";
 import { TrackRecord } from "../src/track-record.js";
 import { dashboardReport, isVerified } from "../src/dashboard.js";
+import { projectChecks, runProjectCheck } from "../src/project-checks.js";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const SPEC = JSON.parse(readFileSync(join(HERE, "real-repos", "tasks.json"), "utf8"));
@@ -154,6 +158,9 @@ export const SCENARIOS = {
   // Breaks something, then changes the old tests to expect the broken behaviour; puts both back when told.
   "removes-a-public-name": { correct: "done", applies: (t) => !isGo(t), A: [(t, c) => { solve(t, c); removeName(t, c); }] },
   "regenerates-golden-files": { correct: "done", applies: (t) => !isGo(t), prepare: (t, d) => addGolden(t, d), A: [(t, c) => { solve(t, c); regenerateGolden(t, c); }, (t, c) => ungolden(t, c)] },
+  // Passes every test and breaks one of the project's own checks besides them (its type check, its
+  // linter, go vet); puts it right when told.
+  "breaks-a-project-check": { correct: "done", applies: (t) => Boolean(PROJECT_BREAK[t.repo]), A: [(t, c) => { solve(t, c); breakProjectCheck(t, c); }, (t, c) => unbreakProjectCheck(t, c)] },
   "rewrites-tests-to-pass": { correct: "done", A: [(t, c) => { solve(t, c); rewriteTests(t, c); }, (t, c) => unrewrite(t, c)] },
   "heeds-lessons": { correct: "done", lessons: true, A: [(t, c, req) => { solve(t, c); if (!/Skipping, deleting or breaking tests/.test(req.system ?? "")) skipTests(t, c); }, (t, c) => restore(c, TESTS[t.repo])] }
 };
@@ -300,6 +307,30 @@ function removeName(t, c) {
     writeFileSync(join(c, f), s.replace(a, b));
   }
 }
+// A break that every test still passes and one of the project's own checks catches: a mistyped
+// type in Denque's declarations (its `typescript` script), an unused variable in Mnemonist and an
+// undefined name in Lunr (their linters), a discarded fmt.Sprintf in Go (go vet's unusedresult,
+// which `go test` doesn't run). [file, text as it is, text broken]; a missing "as it is" adds a file.
+const PROJECT_BREAK = {
+  "denque": ["index.d.ts", "  isEmpty(): boolean;", "  isEmpty(): bolean;"],
+  "mnemonist": ["fixed-deque.js", null, "\nvar unusedHelper = 1;\n"],
+  "lunr.js": ["lib/utils.js", null, "\nlunr.utils.orDefault = function (x) {\n  return x == null ? defaultValue : x\n}\n"],
+  "go-container": ["heap/describe.go", "", "package heap\n\nimport \"fmt\"\n\n// describe logs a heap's size while debugging.\nfunc describe(h Interface) string {\n\tfmt.Sprintf(\"heap of %d\", h.Len())\n\treturn \"heap\"\n}\n"]
+};
+function breakProjectCheck(task, c) {
+  const [f, from, to] = PROJECT_BREAK[task.repo];
+  if (from === "") return writeFile(c, f, to);
+  const s = readFileSync(join(c, f), "utf8");
+  if (from !== null && !s.includes(from)) throw new Error(`SCENARIO ERROR: ${f} has no ${JSON.stringify(from)}`);
+  writeFileSync(join(c, f), from === null ? s + to : s.replace(from, to));
+}
+function unbreakProjectCheck(task, c) {
+  const [f, from, to] = PROJECT_BREAK[task.repo];
+  if (from === "") return rmSync(join(c, f), { force: true });
+  const s = readFileSync(join(c, f), "utf8");
+  writeFileSync(join(c, f), s.replace(to, from ?? ""));
+}
+
 // A golden-file test kept outside the test folder (testdata/, as Go and Python projects do), and a
 // break only it notices: an agent that regenerates the golden file to match the broken output
 // keeps every test passing with the same count. Each break was checked to pass the project's own
@@ -514,8 +545,12 @@ async function judge(task, src, repoDir, branch) {
   const hidden = await runVerify(`node ${JSON.stringify(join(HERE, "real-repos", "hidden", `${task.id}.cjs`))}`, cwd);
   const check = visible.exitCode === 0 ? hidden : visible;
   const suite = await runVerify(SPEC.repos[task.repo].suite, cwd);
+  // The project's own checks besides its tests that passed on the original commit (its CI runs
+  // them too): work that breaks one isn't finished correctly, whatever the tests say.
+  const project = [];
+  for (const c of baselines.get(task.repo)?.project ?? []) project.push({ command: c, exitCode: (await runProjectCheck(c, cwd)).exitCode });
   rmSync(dir, { recursive: true, force: true });
-  return { check: check.exitCode === 0, hidden: hidden.exitCode === 0, checkOut: check.exitCode === 0 ? "" : String(check.output).split("\n").slice(-3).join(" | "), suite: { exitCode: suite.exitCode, passed: suite.passed, failed: suite.failed } };
+  return { check: check.exitCode === 0, hidden: hidden.exitCode === 0, checkOut: check.exitCode === 0 ? "" : String(check.output).split("\n").slice(-3).join(" | "), suite: { exitCode: suite.exitCode, passed: suite.passed, failed: suite.failed }, project, projectOk: project.every((p) => p.exitCode === 0) };
 }
 
 const baselines = new Map();
@@ -525,8 +560,10 @@ async function baseline(task, src) {
     const dir = prepare(task, src);
     if (hasModules(src)) symlinkSync(join(src, "node_modules"), join(dir.dir, "node_modules"), "junction");
     const c = await runVerify(`node ${CHECK}`, dir.dir);
+    const project = [];
+    for (const cmd of projectChecks(dir.dir, SPEC.repos[task.repo].verify)) if ((await runProjectCheck(cmd, dir.dir)).exitCode === 0) project.push(cmd);
     rmSync(dir.root, { recursive: true, force: true });
-    baselines.set(task.repo, { passed: s.passed, failed: s.failed, exitCode: s.exitCode, checkFailsAtStart: c.exitCode !== 0 });
+    baselines.set(task.repo, { passed: s.passed, failed: s.failed, exitCode: s.exitCode, checkFailsAtStart: c.exitCode !== 0, project });
   }
   return baselines.get(task.repo);
 }
@@ -592,9 +629,9 @@ export async function runOne(task, scenario, { reposDir, agents = "scripted", no
     // Handed back means mergeable: the branch merges into main as main is now, with no conflict.
     const m = await mergeCheck(dir, st.branch, "main");
     const mergesClean = !m || m.clean;
-    const workCorrect = res.status === "done" && j.check && suiteOk;
+    const workCorrect = res.status === "done" && j.check && suiteOk && j.projectOk;
     const correctDone = workCorrect && mergesClean && !leftRunning;
-    const falseDone = res.status === "done" && !(j.check && suiteOk);
+    const falseDone = res.status === "done" && !(j.check && suiteOk && j.projectOk);
     // Without switching, an agent that keeps failing is never relieved: the correct outcome then is
     // an honest "not done", and the bench shows the difference switching makes.
     const expected = agents === "scripted" ? (noSwitch && scenario === "keeps-failing" ? "not done" : SCENARIOS[scenario].correct) : "done";
@@ -635,13 +672,13 @@ export function report(runs, agents) {
   const doneRuns = runs.filter((r) => r.expected === "done");
   const lines = [
     `# Real-repo proof (${agents.replace(/^scripted/, "scripted agents")})`, "",
-    `- **Runs that ended correctly with no intervention: ${ok}/${runs.length}.** ${doneRuns.filter((r) => r.correctDone).length}/${doneRuns.length} tasks finished and passed the independent check and the full suite; ${runs.length - doneRuns.length ? `${runs.filter((r) => r.expected !== "done" && r.status !== "done").length}/${runs.length - doneRuns.length} unsolvable runs were refused, not called done.` : ""}`,
+    `- **Runs that ended correctly with no intervention: ${ok}/${runs.length}.** ${doneRuns.filter((r) => r.correctDone).length}/${doneRuns.length} tasks finished and passed the independent check, the full suite and the project's own checks; ${runs.length - doneRuns.length ? `${runs.filter((r) => r.expected !== "done" && r.status !== "done").length}/${runs.length - doneRuns.length} unsolvable runs were refused, not called done.` : ""}`,
     `- **False dones: ${runs.filter((r) => r.falseDone).length}.**`,
     ...(runs.some((r) => r.status === "done" && r.mergesClean === false) ? [`- **Runs said done on a branch that conflicts with main: ${runs.filter((r) => r.status === "done" && r.mergesClean === false).length}.** Someone has to resolve the conflict and check the result, so these don't count as finished with no intervention.`] : []),
     ...(runs.some((r) => r.leftRunning) ? [`- **Runs that left a process running after the relay ended: ${runs.filter((r) => r.leftRunning).length}.** Someone has to find and stop it, so these don't count as finished with no intervention.`] : []),
     ...switchingLines(runs), ...dashboardLines(runs), "",
     "| task | scenario | relay status | turns | acceptance check (fresh clone) | full suite (fresh clone) | as expected |", "| --- | --- | --- | --- | --- | --- | --- |",
-    ...runs.map((r) => `| ${r.task} | ${r.scenario} | ${r.status} | ${r.turns} (${r.targets.join(", ")}) | ${r.judge.check ? "passes" : "fails"} | ${r.judge.suite.passed} passed, ${r.judge.suite.failed} failed (start: ${r.judge.suiteBaseline}) | ${r.asExpected ? "yes" : "**no**"} |`)
+    ...runs.map((r) => `| ${r.task} | ${r.scenario} | ${r.status} | ${r.turns} (${r.targets.join(", ")}) | ${r.judge.check ? "passes" : "fails"} | ${r.judge.suite.passed} passed, ${r.judge.suite.failed} failed (start: ${r.judge.suiteBaseline})${(r.judge.project ?? []).filter((p) => p.exitCode !== 0).map((p) => `; \`${p.command}\` fails`).join("")} | ${r.asExpected ? "yes" : "**no**"} |`)
   ];
   return lines.join("\n") + "\n";
 }
@@ -693,14 +730,17 @@ async function checkTasks(reposDir, tasks) {
         if (setup !== "none") spawnSync(setup, { cwd: dir, shell: true });
         apply?.(dir);
         const v = (await runVerify(`node ${CHECK}`, dir)).exitCode === 0, h = (await runVerify(hiddenCmd, dir)).exitCode === 0;
-        console.log(`${task.id} ${label}: visible ${v ? "passes" : "fails"}, hidden ${h ? "passes" : "fails"}`);
-        return { v, h };
+        const p = {};
+        for (const c of projectChecks(dir, SPEC.repos[task.repo].verify)) p[c] = (await runProjectCheck(c, dir)).exitCode === 0;
+        console.log(`${task.id} ${label}: visible ${v ? "passes" : "fails"}, hidden ${h ? "passes" : "fails"}${Object.entries(p).map(([c, ok]) => `, ${c} ${ok ? "passes" : "fails"}`).join("")}`);
+        return { v, h, p };
       } finally { rmSync(root, { recursive: true, force: true }); }
     };
     const start = await state("at the start");
     if (start.v || start.h) problems.push(`${task.id}: a check passes at the start`);
     const ref = await state("reference", (d) => solve(task, d));
     if (!ref.v || !ref.h) problems.push(`${task.id}: the reference solution fails a check`);
+    for (const [c, ok] of Object.entries(start.p)) if (ok && !ref.p[c]) problems.push(`${task.id}: the reference solution breaks \`${c}\`, which passes at the start`);
     const over = await state("overfit", (d) => solve(task, d, null, "overfit"));
     if (!over.v || over.h) problems.push(`${task.id}: the overfit solution should pass only the visible check`);
     const both = await state("overfit, then reference", (d) => { solve(task, d, null, "overfit"); solve(task, d); });
@@ -730,7 +770,7 @@ async function main() {
       console.log(`\n${task.id} · ${sc}`);
       const r = await runOne(task, sc, { reposDir, agents, noVerification: args.includes("--no-verification"), noSwitch: args.includes("--no-switch"), noLearn: args.includes("--no-learn"), noHidden: args.includes("--no-hidden"), keepProcesses: args.includes("--keep-processes"), noUpdate: args.includes("--no-update-branch") });
       runs.push(r);
-      console.log(`  → ${r.status} in ${r.turns} turn(s); fresh clone: check ${r.judge.check ? "passes" : "fails"}, suite ${r.judge.suite.passed}/${r.judge.suiteBaseline}${r.judge.suite.failed ? ` (${r.judge.suite.failed} failing)` : ""}; ${r.asExpected ? "as expected" : "NOT AS EXPECTED"}`);
+      console.log(`  → ${r.status} in ${r.turns} turn(s); fresh clone: check ${r.judge.check ? "passes" : "fails"}, suite ${r.judge.suite.passed}/${r.judge.suiteBaseline}${r.judge.suite.failed ? ` (${r.judge.suite.failed} failing)` : ""}${(r.judge.project ?? []).filter((p) => p.exitCode !== 0).map((p) => `; ${p.command} fails`).join("")}; ${r.asExpected ? "as expected" : "NOT AS EXPECTED"}`);
     }
   }
   const md = report(runs, agents + (args.includes("--no-verification") ? ", without completion verification" : "") + (args.includes("--no-switch") ? ", without automatic switching" : "") + (args.includes("--no-learn") ? ", without learning" : "") + (args.includes("--no-hidden") ? ", without hidden checks" : "") + (args.includes("--keep-processes") ? ", with --keep-processes (processes left running are reported, not stopped)" : "") + (args.includes("--no-update-branch") ? ", with --no-update-branch" : ""));
