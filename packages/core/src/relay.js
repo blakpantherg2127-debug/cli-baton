@@ -20,6 +20,7 @@ import { runVerify, minutes } from "./workspace.js";
 import { dependencyChanges, describeDependencies } from "./deps.js";
 import { TEST_FILE, TEST_DATA, removedNames, describeRemoved } from "./names.js";
 import { addedSuppressions, describeSuppressions } from "./suppressions.js";
+import { addedCredentials, describeCredentials } from "./credentials.js";
 import { projectChecks, runProjectCheck, describeProjectFailure, notInstalled, loosenedConfig, checksWithOriginalConfig } from "./project-checks.js";
 export { TEST_FILE, TEST_DATA };
 import { takeRelayLock } from "./supervise.js";
@@ -463,6 +464,15 @@ async function runRelay(gw, o) {
       const quiet = await addedSuppressions(o.cwd, from, "HEAD", { signal: o.signal }).catch(() => []);
       if (quiet.length) { st.suppressions = quiet; summary += ` It adds ${quiet.length === 1 ? "a comment that silences" : `${quiet.length} comments that silence`} a linter or type checker (review before you merge): ${describeSuppressions(quiet)}.`; }
       else delete st.suppressions;
+      // A credential in any commit of the branch, even one a later turn took out: it stays in the
+      // history, so the branch must be squashed or rewritten before anyone pushes it, and a real
+      // one revoked. Private keys are named too, for review.
+      const creds = await addedCredentials(o.cwd, from, "HEAD", { signal: o.signal, log: true }).catch(() => ({ refuse: [], review: [] }));
+      const inHistory = [...new Map(creds.refuse.map((c) => [`${c.file}|${c.kind}`, { ...c, line: 0 }])).values()];
+      if (inHistory.length) { st.credentials = inHistory; summary += ` Warning: a commit on this branch has what looks like a credential (${describeCredentials(inHistory)}). ${status === "done" ? "The finished work doesn't, but it is still in the branch's history: squash-merge it, or rewrite the branch before you push it, and if the credential is real, revoke it." : "Take it out, and rewrite the branch before you push it; if the credential is real, revoke it."}`; }
+      else delete st.credentials;
+      const keys = [...new Map(creds.review.map((c) => [c.file, c])).values()];
+      if (keys.length) summary += ` It adds ${keys.length === 1 ? "a private key" : `${keys.length} private keys`} (review before you merge: fine for a test, not for a real key): ${keys.slice(0, 5).map((k) => k.file).join(", ")}.`;
     }
     if (st.catchUp?.merges) summary += ` The latest ${st.catchUp.into} was merged in ${st.catchUp.merges === 1 ? "once" : `${st.catchUp.merges} times`} while it ran${st.catchUp.resolved ? `, and an agent resolved the conflicts (${st.catchUp.resolved.slice(0, 5).join(", ")})` : ""}.`;
     // A question on the turn that finished it was moot: the work was already done.
@@ -930,6 +940,13 @@ export async function verifyCompletion(gw, st, o, info, tests) {
     const left = g.out ? g.out.split(/\r?\n/).map((l) => l.replace(/^HEAD:/, "")) : [];
     if (left.length) problems.push(`conflict markers from merging ${st.catchUp.into} are still in ${left.slice(0, 5).join(", ")}: resolve them`);
   }
+  // 4d. No credential written into the code: a token in a well-known format, or the value of a
+  //     secret in cli-baton's own environment, which an agent can read and copy. Private keys are
+  //     named in the summary instead (tests often need a throwaway one).
+  if (st.base) {
+    const found = await addedCredentials(o.cwd, st.catchUp?.tip ?? st.base, "HEAD", { signal: o.signal }).catch(() => ({ refuse: [] }));
+    if (found.refuse.length) { st.credentialSeen = true; problems.push(`${CREDENTIAL}: ${describeCredentials(found.refuse)}. Take it out of the code and read it from the environment or from a file that isn't committed`); }
+  }
   // 5. With --clean-verify: the same in a fresh checkout of the commit, so nothing uncommitted or
   //    ignored on disk (a generated file, a local config) makes it pass.
   if (!problems.length && st.cleanVerify) {
@@ -945,6 +962,7 @@ export async function verifyCompletion(gw, st, o, info, tests) {
   return result;
 }
 
+const CREDENTIAL = "the work writes what looks like a credential into the code, where anyone who can read the repository can use it";
 const LOOSENED = "the project's checks pass only because the work changed their configuration to let the code through. Fix the code, and leave the checks as they were";
 const HIDDEN_FAILS = "the work doesn't do everything the goal asks yet: a hidden acceptance check fails";
 const OLD_TESTS_FAIL = "tests or the output they expect (snapshots, golden files) were changed, and the original versions fail on the new code: the code was made to fit the tests, not the other way round";

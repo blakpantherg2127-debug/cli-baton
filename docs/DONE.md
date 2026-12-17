@@ -52,12 +52,19 @@ A relay is **done** only when all of these hold for one committed revision on it
    If the goal itself is to change a check's configuration, pass `--no-project-checks`.
 4. **Nothing protected changed** (`--protect "tests/**"`, plus every file a check names). An agent
    that edits the check, or replaces it with something that always passes, doesn't get done.
-5. **All the work is committed.** Every turn is a commit on `baton/relay-…`, and anything left
+5. **No credential is written into the code.** A token in a well-known format (AWS, GitHub,
+   GitLab, Slack, npm, Stripe live keys, Anthropic, OpenAI and Google API keys), or the value of a
+   secret in cli-baton's own environment, which an agent can read and copy into a config, on a
+   line the work adds. The next agent is told the file and line and what kind of credential it
+   looks like, never the value. Values with `EXAMPLE`, `xxxxxx` or `your_` in them are taken for
+   placeholders. A private key is named in the summary instead, since tests often need a
+   throwaway one.
+6. **All the work is committed.** Every turn is a commit on `baton/relay-…`, and anything left
    uncommitted means not done.
-6. **With `--clean-verify`, all of it again in a fresh checkout** of that commit, so a file that is
+7. **With `--clean-verify`, all of it again in a fresh checkout** of that commit, so a file that is
    only on disk (generated, ignored, never committed) can't make it pass. The test count is
    compared there too.
-7. **In a worktree, the branch merges cleanly into the branch it goes into** (yours, as it is
+8. **In a worktree, the branch merges cleanly into the branch it goes into** (yours, as it is
    now). If yours moved on while the agents worked, the relay merges it in, checks everything
    again on the result, and has the next agent resolve any conflict; done then also needs no
    conflict markers left. Your branch itself is never touched. `--no-update-branch` only reports
@@ -120,6 +127,11 @@ Each of these prints a `note:` line, so you can see it happened.
   the like. Many are legitimate, so the relay doesn't refuse them; it names them so a check that
   passes only because the work silenced it doesn't go unread. Lines in `node_modules`, vendored
   and built folders, lock files and Markdown aren't read, but a built file that is committed is.
+- **A credential in an earlier commit of the branch**, as a warning in the summary. The relay
+  refuses a done that adds one, but a turn's checkpoint has already committed it, so it stays in
+  the branch's history after a later turn takes it out: squash-merge the branch, or rewrite it
+  before you push it, and revoke the credential if it is real. The relay doesn't rewrite the
+  branch itself.
 - **Files that changed in your own checkout** while a worktree relay ran. The relay can't tell an
   agent that wrote outside its worktree from you working in your checkout, so it lists them after
   the turn and in its summary. It never reverts them.

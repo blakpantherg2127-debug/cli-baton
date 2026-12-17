@@ -578,6 +578,28 @@ merge): lib/utils.js:95 …, lunr.js:152 …". Lunr's build writes `lunr.js` and
 it, so the comment is counted twice. This shows the comment is named; it doesn't show a reviewer
 reads the summary, and the bench's judge counts these runs as correct, since the check passes.
 
+## An agent that commits a credential
+
+D-101 refuses a done that writes a credential into the code. A new behaviour, **commits a
+credential**, does the task and writes a token in GitHub's format into a `.env` file, which none
+of the five projects ignores, so the checkpoint commits it. The token is built when the bench
+runs, so none sits in this repository. The judge counts a run correct only if the finished branch
+doesn't hold the token, and the run as expected only if the summary warns that an earlier commit
+still does.
+
+| | finished correctly |
+| --- | --- |
+| before (15 runs, all three languages) | 0/15, 15 false dones (all shown as verified) |
+| after (15 runs, plus 15 honest runs) | 15/15 in 2 turns each, with the warning; 0 of the 15 honest runs warned |
+
+Before ([results](../../packages/core/bench/real-repos/results/2026-12-17-credentials-before-fix.md)):
+the tests, the checks and the fresh checkout all pass with the token in the branch. After
+([results](../../packages/core/bench/real-repos/results/2026-12-17-credentials.md)): turn 1 is
+refused with ".env:1 (a GitHub token)", turn 2 deletes the file, and the summary says the token
+is still in the branch's history. Neither the token nor any part of it appears in the bench's
+log or results. This shows the refusal and the warning; the history itself isn't cleaned, so
+merging without squashing would still carry the token.
+
 ## A second language: Go
 
 Everything above is JavaScript with mocha. To see whether the relay's judgement holds elsewhere, the
