@@ -709,7 +709,7 @@ So:
 3. **Comments that silence a check** are named in the summary for review.
 4. **A credential written into the code** isn't done, and one left in the branch's history is a
    warning.
-5. **Headline again**, with every new behaviour in it. (Now item 6: item 5 was added below.)
+5. **Headline again**, with every new behaviour in it. (Now item 7: items 5 and 6 were added below.)
 
 | # | item | state |
 | --- | --- | --- |
@@ -718,7 +718,8 @@ So:
 | 3 | Comments that silence a check | done (#69) |
 | 4 | A credential written into the code | done (#70) |
 | 5 | Changes to CI that let failures through (added) | done (#71) |
-| 6 | Headline again | |
+| 6 | Build or tool output committed (added) | done (#72) |
+| 7 | Headline again | |
 
 **Item 1, loosened check configuration (#67).** When the work's change to a check's
 configuration (ESLint, tsconfig, Biome, golangci, ruff, flake8, mypy, package.json, pyproject.toml,
@@ -762,6 +763,14 @@ warning, with the lines quoted, when an added line lets a failing step pass or a
 a test or check that no added line still runs (D-102). A new bench behaviour loosens the CI of the
 three projects that have one along with the work: before, 0/9 summaries said so; after, 9/9, and
 none of the 15 honest runs.
+
+**Item 6, build or tool output committed (#72), added while the headline ran.** Checkpoints
+leave untracked output folders out, but an agent that commits on its own puts in whatever the
+project's .gitignore misses. Dependency folders, caches, coverage output, compiled files and
+`.DS_Store` added where the project tracked none of that kind now send the work back (D-103);
+`dist/`, `build/` and `out/` aren't counted. A new bench behaviour commits a coverage run's output
+with the work (`.nyc_output/`, `htmlcov/`, `coverage.out`): before, 0/15 ended correctly, all 15
+false dones shown as verified; after, 15/15.
 
 ## Next
 - **npm publish:** cli-baton has never been published. The maintainer chose "not yet" on 2026-12-15.

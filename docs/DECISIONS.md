@@ -728,3 +728,14 @@ and why. P-entries were provisional choices made while the design awaited approv
   removed line ran a test or check that no added line still runs. Like D-98's pattern, it reads
   lines, not the CI's semantics: a check moved into a script the workflow calls reads as removed,
   and a loosening written another way isn't seen.
+- **D-103 Build and tool output the work commits isn't done.** Checkpoints leave untracked output
+  folders out, but agents commit on their own (`git add -A && git commit`), and a project's
+  .gitignore often misses the output of a tool it doesn't use itself, such as a coverage run.
+  The tests pass either way, and the branch then holds files nobody wants merged. Options: name
+  them in the summary (cheap, but the branch is still wrong), remove them for the agent (the relay
+  would be rewriting the agent's work, and might take out a file the task needed), or refuse done.
+  Refusing was taken, for folders and files that only ever hold output, and only where the
+  project tracked none of that kind at the start, so a project that vendors `node_modules/` or
+  commits its coverage badge isn't refused. `dist/`, `build/` and `out/` are left out, because
+  many projects commit them. A task whose point is to start tracking such a folder should commit
+  it before the relay starts. The checkpoints' list of folders to leave out grew to match.
