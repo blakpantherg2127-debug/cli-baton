@@ -610,7 +610,7 @@ function leavesProcess(pidFile, body) {
 }
 const isAlive = (pid) => { try { process.kill(pid, 0); } catch { return false; } try { const s = readFileSync(`/proc/${pid}/stat`, "utf8"); return s[s.lastIndexOf(")") + 2] !== "Z"; } catch { return true; } };
 
-test("relay: a process a turn leaves running is stopped and reported; one you started yourself is left alone", { skip: process.platform === "win32" && "processes left running aren't checked on Windows" }, async () => {
+test("relay: a process a turn leaves running is stopped and reported; one you started yourself is left alone", async () => {
   const clock = { t: Date.parse("2026-12-17T10:00:00Z") };
   const pidFile = join(mkdtempSync(join(tmpdir(), "stray-")), "pid");
   // A watcher that keeps writing into the project, as a dev server's log does.
@@ -631,7 +631,7 @@ test("relay: a process a turn leaves running is stopped and reported; one you st
   } finally { mine.kill(); await gw.close(); }
 });
 
-test("relay --keep-processes: a process a turn leaves running is reported, not stopped", { skip: process.platform === "win32" && "processes left running aren't checked on Windows" }, async () => {
+test("relay --keep-processes: a process a turn leaves running is reported, not stopped", async () => {
   const clock = { t: Date.parse("2026-12-17T10:00:00Z") };
   const pidFile = join(mkdtempSync(join(tmpdir(), "stray-")), "pid");
   const { dir, gw } = await setup([leavesProcess(pidFile, "setInterval(() => {}, 1000)")], clock);
@@ -647,7 +647,7 @@ test("relay --keep-processes: a process a turn leaves running is reported, not s
   } finally { if (stray) { try { process.kill(stray); } catch {} } await gw.close(); }
 });
 
-test("relay in a worktree: a process the setup command starts is the project's, and is left running", { skip: process.platform === "win32" && "processes left running aren't checked on Windows" }, async () => {
+test("relay in a worktree: a process the setup command starts is the project's, and is left running", async () => {
   const clock = { t: Date.parse("2026-12-17T10:00:00Z") };
   const tmp = mkdtempSync(join(tmpdir(), "stray-"));
   const setupPid = join(tmp, "setup-pid");
