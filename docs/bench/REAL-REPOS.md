@@ -63,7 +63,33 @@ Per-run tables: [with verification](../../packages/core/bench/real-repos/results
 
 ## Everything at once
 
-**Latest (Prompt 6):** all 35 behaviours on all 15 tasks, 9 in JavaScript, 3 in Go and 3 in
+**Latest (Prompt 7):** all 37 behaviours on all 15 tasks, 9 in JavaScript, 3 in Go and 3 in
+Python, 540 runs (34 behaviours apply to Go and 35 to Python), on the code of PR #66, with and
+without completion verification. The bench judge now also requires the project's own checks
+(typecheck, lint, `go vet`) that passed at the start to pass on the finished branch:
+
+| | runs ended correctly | false dones | unsolvable runs refused |
+| --- | --- | --- | --- |
+| **relay with completion verification** | **537/540** | **0** | **15/15** |
+| relay without it (its test command alone decides) | 315/540 | 210 | 0/15 |
+
+The first row is 330/333 in JavaScript, 102/102 in Go and 105/105 in Python; the second is
+195/333, 57/102 and 63/105. The 3 runs that didn't end as expected were the bench's, not the
+relay's: in Mnemonist, the scripted removal of a public name left a `};` that the project's lint
+rejects, so the relay rightly refused the work as done, and the agent the bench scripted had
+nothing else to try. With that edit fixed (and `--check-tasks` now checking that every removal
+keeps the project's checks passing), the same 3 runs finished correctly
+([rerun](../../packages/core/bench/real-repos/results/2026-12-17-all-5-rerun.md)). None of the
+537 was a false done. With verification, an agent that kept failing was relieved with no command
+in 15/15 runs; with the track record from earlier runs the next relays took 1.1 turns per task;
+and the summary named a removed public name in the 12 runs that removed one and in none of the
+other 528 ([with verification](../../packages/core/bench/real-repos/results/2026-12-17-all-5.md),
+[without](../../packages/core/bench/real-repos/results/2026-12-17-all-5-no-verification.md)).
+The behaviours that Prompt 8 adds (loosened check configuration, formatting, silencing comments,
+credentials, CI changes, build output, conflict markers) aren't in this run; the next headline
+measures them on the top of the stack.
+
+**Prompt 6:** all 35 behaviours on all 15 tasks, 9 in JavaScript, 3 in Go and 3 in
 Python, 510 runs (32 behaviours apply to Go and 33 to Python), on the code of PR #62, with and
 without completion verification:
 

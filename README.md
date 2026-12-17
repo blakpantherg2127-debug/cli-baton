@@ -130,13 +130,15 @@ Measured on real CLIs, not mocks ([full results, method and limits](docs/bench/R
   though both agents hit their limits mid-turn in 7 of them and the relay had to wait out a reset.
   The same walls with nobody carrying on: **1/8**.
 - **Unattended agents can't fake "done" ([real-repo proof](docs/bench/REAL-REPOS.md#everything-at-once)):**
-  35 ways agents and projects go wrong (claiming done, editing or overfitting the check, skipping,
-  untracking or rewriting tests, leaving a dev server running, asking questions nobody answers,
-  main moving on, a suite that watches for changes, hanging, crashing, hitting a limit…) on 15
-  real feature requests in three languages (Denque, Mnemonist and Lunr in JavaScript, Go's own
-  `container` packages, and gyp-next, the Python copy npm ships inside node-gyp): **510/510 runs
-  ended correctly, 0 false dones**. With its test command alone deciding, 300/510 ended correctly,
-  with 195 false dones. These are scripted agents, so this proves what the relay catches, not how
+  37 ways agents and projects go wrong (claiming done, editing or overfitting the check, skipping,
+  untracking or rewriting tests, breaking lint or a typecheck the tests don't run, leaving a dev
+  server running, asking questions nobody answers, main moving on, a suite that watches for
+  changes, hanging, crashing, hitting a limit…) on 15 real feature requests in three languages
+  (Denque, Mnemonist and Lunr in JavaScript, Go's own `container` packages, and gyp-next, the
+  Python copy npm ships inside node-gyp): **537/540 runs ended correctly, 0 false dones**; the 3
+  others were a bug in the bench's own scripted edit, and finish correctly with it fixed. With its
+  test command alone deciding, 315/540 ended correctly, with 210 false dones. These are scripted
+  agents, so this proves what the relay catches, not how
   often real agents finish.
 - **Fact retention: 97.9–98.3%** of the current facts reach the next agent, corrections included,
   even when the handoff is squeezed into a quarter of the transcript.
