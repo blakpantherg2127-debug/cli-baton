@@ -33,6 +33,7 @@ import { addedPlaceholders, describePlaceholders } from "./placeholders.js";
 import { addedDebugOutput, describeDebugOutput } from "./debug-output.js";
 import { deletedFiles, describeDeleted } from "./deleted-files.js";
 import { addedSkippedTests, describeSkippedTests } from "./skipped-tests.js";
+import { whitespaceOnlyFiles, describeWhitespaceOnly } from "./whitespace-only.js";
 import { projectChecks, runProjectCheck, describeProjectFailure, notInstalled, loosenedConfig, checksWithOriginalConfig } from "./project-checks.js";
 export { TEST_FILE, TEST_DATA };
 import { takeRelayLock } from "./supervise.js";
@@ -497,6 +498,11 @@ async function runRelay(gw, o) {
       const skipped = await addedSkippedTests(o.cwd, from, "HEAD", { signal: o.signal }).catch(() => []);
       if (skipped.length) { st.skippedTests = skipped; summary += ` It adds ${skipped.length === 1 ? "a test that is skipped" : `${skipped.length} lines that skip tests`}, so ${skipped.length === 1 ? "it checks" : "they check"} nothing (review before you merge): ${describeSkippedTests(skipped)}.`; }
       else delete st.skippedTests;
+      // Files changed only in whitespace: a formatter or an editor's settings bury the real change
+      // in review, so they are named (D-118).
+      const spaced = await whitespaceOnlyFiles(o.cwd, from, "HEAD", { signal: o.signal }).catch(() => []);
+      if (spaced.length) { st.whitespaceOnly = spaced; summary += ` It changes ${spaced.length === 1 ? "a file" : `${spaced.length} files`} only in whitespace, which hides the real change in review: ${describeWhitespaceOnly(spaced)}.`; }
+      else delete st.whitespaceOnly;
       // CI configuration the work changed: done doesn't depend on it (the relay runs the checks
       // itself), but a CI that lets failures through weakens every later merge.
       const ci = await ciChanges(o.cwd, from, "HEAD", { signal: o.signal }).catch(() => []);
