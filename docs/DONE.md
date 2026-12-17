@@ -1,0 +1,87 @@
+# How cli-baton decides a task is done
+
+`cli-baton relay` works on a task until it can show the task is finished. An agent saying "done"
+counts for nothing. This page explains what the relay checks, what it puts right on its own, and
+what it can't know.
+
+## The short version
+
+A relay is **done** only when all of these hold for one committed revision on its branch:
+
+1. **Your test command passes** (`--verify "npm test"`), run by cli-baton after the agent's turn.
+2. **At least as many tests pass as before any change.** The relay counts them at the start. A
+   skipped, deleted or broken test makes the number drop, so the agent gets another turn.
+3. **Every acceptance check passes** (`--check "node check.js"`, as many as you like). This is how
+   you say what "finished" means beyond "the old tests still pass".
+4. **Nothing protected changed** (`--protect "tests/**"`, plus every file a check names). An agent
+   that edits the check, or replaces it with something that always passes, doesn't get done.
+5. **All the work is committed.** Every turn is a commit on `baton/relay-…`, and anything left
+   uncommitted means not done.
+6. **With `--clean-verify`, all of it again in a fresh checkout** of that commit, so a file that is
+   only on disk (generated, ignored, never committed) can't make it pass. The test count is
+   compared there too.
+
+If any of these fails, the next turn starts with what failed, in words the agent can act on, for
+example "only 549 tests pass now, but 566 passed before any change: tests were removed, skipped
+or broken. Bring them back."
+
+## What it puts right on its own
+
+Agents working unattended leave things behind. After every turn, before it commits, the relay:
+
+- **brings the work back to its branch** if the agent switched to a branch of its own or a
+  detached HEAD. The agent's branch is left where it is.
+- **removes a stale `index.lock`** left by a git command that was killed. No git runs once a turn
+  has ended, and the lock would make every later commit fail.
+- **puts git's hooks path back** if the agent changed it (`git config core.hooksPath …`). Your
+  project's own hooks still run.
+- **moves on from an agent that hangs, crashes or hits a limit.** A turn has a time limit (30
+  minutes by default). A crash or a timeout moves the work to the next agent. A usage limit waits
+  for the reset or moves to another agent.
+
+Each of these prints a `note:` line, so you can see it happened.
+
+## What it reports but doesn't touch
+
+- **Files that changed in your own checkout** while a worktree relay ran. The relay can't tell an
+  agent that wrote outside its worktree from you working in your checkout, so it lists them after
+  the turn and in its summary. It never reverts them.
+
+## What it can't know
+
+- **Whether your checks are enough.** The relay proves what your test command and your
+  `--check` commands prove, and nothing more. A goal with no acceptance check is "done" when the
+  old tests still pass and no test went missing. For a new feature, that says little.
+- **Whether the code is good.** `--review` asks a different agent to read the diff before done.
+  That's a second opinion, not a proof.
+- **Processes an agent left running** (a dev server, a watcher) keep running after the relay.
+
+## On the dashboard
+
+`cli-baton dashboard` shows every finished relay as:
+
+- **✓ verified**: done, and the relay checked more than its own test command (the test count, an
+  acceptance check, a fresh checkout or protected files).
+- **~ its tests pass, nothing more was checked**: done on the test command alone. Treat it as
+  "probably", not "verified". In the real-repo bench, most such dones were wrong.
+- **✗ not verified**: stopped before done, with the reason.
+
+## How we test this
+
+`packages/core/bench/real-repos.mjs` runs relays on real projects (Denque, Mnemonist, Lunr), with
+scripted agents that go wrong in 25 ways seen in real agent logs. A separate fresh clone of the
+result branch is the judge. [The results](bench/REAL-REPOS.md) list each way and what it caught.
+Scripted agents prove what the relay accepts and refuses. They don't show how often real agents
+finish real tasks. That needs signed-in CLIs.
+
+## Recommended for unattended runs
+
+```bash
+cli-baton relay "Add rotate(n) to FixedDeque …" \
+  --verify "npm test" \
+  --check "node checks/rotate.js" \
+  --protect "test/**" \
+  --clean-verify
+```
+
+Write the acceptance check before the relay starts, and make sure it fails on the current code.
