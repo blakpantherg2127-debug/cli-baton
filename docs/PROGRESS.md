@@ -667,7 +667,7 @@ CI fails on the branch. So:
 | 1 | Dependencies from more manifests | done (#64) |
 | 2 | Snapshots and golden files | done (#65) |
 | 3 | The project's own checks | done (#66) |
-| 4 | Headline again | running, measured on the code of #66; its pull request follows Prompt 8's |
+| 4 | Headline again | done (#74) |
 
 **Item 1, dependencies from more manifests (#64).** The relay now reads pyproject.toml (PEP 621
 dependencies and optional dependencies, PEP 735 dependency groups, Poetry's tables), Pipfile, and
@@ -694,6 +694,13 @@ Mnemonist, an undefined name in Lunr, a discarded `fmt.Sprintf` that `go vet` re
 `go test` doesn't): before, 0/12 ended correctly, all 12 false dones shown as verified on the
 dashboard; after, 12/12. gyp-next configures ruff, but it already reports 2 errors on the pinned
 commit, so it isn't required there.
+
+**Item 4, headline again (#74).** All 37 behaviours on all 15 tasks, 540 runs, on the code of
+#66, with the judge also requiring the project's own checks: 537/540 ended correctly with
+completion verification, 0 false dones and 15/15 unsolvable runs refused; 315/540 without it,
+with 210 false dones. The 3 misses were the bench's: its scripted removal of a public name in
+Mnemonist broke the project's lint, so the relay refused it. With the edit fixed and
+`--check-tasks` checking removals against the project's checks, those 3 runs finish correctly.
 
 **Prompt 8.** Same rules. Item 3 of Prompt 7 made the project's own checks part of done, which
 opens new ways to fake it and leaves two kinds of finished-but-wrong work unchecked. An agent can
