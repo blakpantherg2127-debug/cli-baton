@@ -58,7 +58,8 @@ Agents working unattended leave things behind. After every turn, before it commi
   background). Everything the relay starts carries a marker in its environment, so it only ever
   stops processes that came from its own agents, tests or checks and whose parent has exited. What
   `--setup` or the first test run started is the project's and stays. `--keep-processes` reports
-  them instead. Linux and macOS only: Windows isn't checked.
+  them instead. On Linux, macOS and Windows (on Windows, 64-bit processes only; each check takes
+  a second or two while Windows PowerShell compiles the small reader it uses).
 - **tells an agent that stops to ask that nobody can answer.** Every prompt already says so. If
   an agent still ends a turn with a question and changes nothing, the next agent is quoted the
   question and told to choose what the goal most likely means, say what it chose, and do the
