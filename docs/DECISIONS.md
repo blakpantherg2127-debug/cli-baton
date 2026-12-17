@@ -809,3 +809,9 @@ and why. P-entries were provisional choices made while the design awaited approv
   files that aren't tests, commands, scripts, examples, benchmarks or docs, like comments that
   silence a check (D-100). Projects whose lint refuses console calls, as Lunr's does, already
   send it back.
+- **D-113 CI runs once per pull request.** Every branch with a pull request ran the whole matrix
+  twice, once for the push and once for the pull request, and a force-pushed stack queued a run
+  for every old commit too. GitHub runs 20 jobs at a time for the repository and 5 on macOS, so a
+  stack of 35 pull requests waited hours for duplicates. Pushes now run only on main, pull
+  requests run once, and a newer push to the same pull request cancels the run still going. CI
+  still runs every job on Linux, macOS and Windows for every pull request; nothing is skipped.
