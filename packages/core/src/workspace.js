@@ -61,13 +61,16 @@ export async function captureGit(cwd, { signal } = {}) {
   };
 }
 
+/** Adds up every match of a pattern's first group (a runner that prints one summary per binary or file). */
+function sumOf(s, re) { return [...s.matchAll(re)].reduce((a, m) => a + Number(m[1]), 0); }
+
 /**
  * Summarizes test output from common runners. Returns null when nothing recognizable is found.
  * @returns {{ passed:number, failed:number, summary:string, failures:Array<{name:string,message:string}> } | null}
  */
 export function parseTestOutput(text) {
   const s = String(text ?? "");
-  let passed = null, failed = null;
+  let passed = null, failed = null, packages = 0;
   const failures = [];
   const num = (re) => { const m = s.match(re); return m ? Number(m[1]) : null; };
   // node:test (TAP / spec reporter)
@@ -88,6 +91,14 @@ export function parseTestOutput(text) {
     failed = Number(line.match(/(\d+) failed/)?.[1] ?? 0);
     for (const m of s.matchAll(/^\s*(?:●|FAIL|×|✕)\s+(.+)$/gm)) failures.push({ name: m[1].trim().slice(0, 200), message: "" });
   }
+  // cargo: "test result: FAILED. 10 passed; 2 failed;", one line per test binary (unit tests, each
+  // file in tests/, doc-tests), so they are summed (found on a real crate: only the first was counted).
+  else if (/test result: (ok|FAILED)\. \d+ passed; \d+ failed/.test(s)) {
+    passed = sumOf(s, /test result: \w+\. (\d+) passed/g);
+    failed = sumOf(s, /test result: \w+\. \d+ passed; (\d+) failed/g);
+    for (const m of s.matchAll(/^---- (\S+) stdout ----$/gm)) failures.push({ name: m[1], message: "" });
+    for (const m of s.matchAll(/^test (\S+) \.\.\. FAILED$/gm)) if (!failures.some((f) => f.name === m[1])) failures.push({ name: m[1], message: "" });
+  }
   // pytest: "=== 2 failed, 10 passed in 0.5s ===", or with -q the bare "2 failed, 10 passed in 0.5s".
   // Errors (a test file that can't be imported) count as failures.
   else if (/^(?:=+ )?[^\n=]*\b\d+ (?:passed|failed|errors?)\b[^\n=]* in [\d.]+s/m.test(s)) {
@@ -96,11 +107,49 @@ export function parseTestOutput(text) {
     failed = Number(line.match(/(\d+) failed/)?.[1] ?? 0) + Number(line.match(/(\d+) errors?\b/)?.[1] ?? 0);
     for (const m of s.matchAll(/^(?:FAILED|ERROR) (\S+)(?: - (.*))?$/gm)) failures.push({ name: m[1], message: (m[2] ?? "").slice(0, 300) });
   }
-  // cargo: "test result: FAILED. 10 passed; 2 failed;"
-  else if (/test result: (ok|FAILED)\. \d+ passed; \d+ failed/.test(s)) {
-    passed = num(/test result: \w+\. (\d+) passed/);
-    failed = num(/(\d+) failed;/);
-    for (const m of s.matchAll(/^---- (\S+) stdout ----$/gm)) failures.push({ name: m[1], message: "" });
+  // Python unittest: "Ran 5 tests in 0.001s" then "OK (skipped=1)" or "FAILED (failures=1, errors=1)".
+  else if (/^Ran \d+ tests? in [\d.]+s\s*$/m.test(s)) {
+    passed = 0; failed = 0;
+    for (const m of s.matchAll(/^Ran (\d+) tests? in [\d.]+s\s*\n\s*\n?(OK|FAILED)\b([^\n]*)/gm)) {
+      const n = (k) => Number(m[3].match(new RegExp(`${k}=(\\d+)`))?.[1] ?? 0);
+      const bad = n("failures") + n("errors") + n("unexpected successes");
+      failed += bad;
+      passed += Number(m[1]) - bad - n("skipped") - n("expected failures");
+    }
+    for (const m of s.matchAll(/^(?:FAIL|ERROR): (\w+) \(([^)]+)\)[^\n]*\n-{20,}\n([\s\S]*?)(?=^={20,}|^-{20,})/gm)) {
+      const name = m[2].endsWith(`.${m[1]}`) ? m[2] : `${m[2]}.${m[1]}`;
+      const message = m[3].trim().split(/\r?\n/).pop().trim();
+      failures.push({ name, message: message.slice(0, 300) });
+    }
+  }
+  // Ruby minitest: "5 runs, 3 assertions, 1 failures, 1 errors, 1 skips".
+  else if (/^\d+ runs, \d+ assertions, \d+ failures, \d+ errors, \d+ skips/m.test(s)) {
+    const runs = sumOf(s, /^(\d+) runs, /gm), skips = sumOf(s, /^\d+ runs, \d+ assertions, \d+ failures, \d+ errors, (\d+) skips/gm);
+    failed = sumOf(s, /^\d+ runs, \d+ assertions, (\d+) failures/gm) + sumOf(s, /^\d+ runs, \d+ assertions, \d+ failures, (\d+) errors/gm);
+    passed = runs - failed - skips;
+    for (const m of s.matchAll(/^\s*\d+\) (?:Failure|Error):\r?\n(\S+?)(?: \[[^\]\n]+\])?:\r?\n([^\n]*)/gm)) failures.push({ name: m[1], message: m[2].trim().slice(0, 300) });
+  }
+  // Ruby test-unit: "4 tests, 3 assertions, 1 failures, 0 errors, 1 pendings, 0 omissions, 0 notifications".
+  else if (/^\d+ tests, \d+ assertions, \d+ failures, \d+ errors, \d+ pendings, \d+ omissions/m.test(s)) {
+    const re = /^(\d+) tests, \d+ assertions, (\d+) failures, (\d+) errors, (\d+) pendings, (\d+) omissions/gm;
+    passed = 0; failed = 0;
+    for (const m of s.matchAll(re)) { failed += Number(m[2]) + Number(m[3]); passed += Number(m[1]) - Number(m[2]) - Number(m[3]) - Number(m[4]) - Number(m[5]); }
+    for (const m of s.matchAll(/^(Failure|Error): (\w+)\(([^)]+)\)(?::\s*(.*))?\r?\n([\s\S]*?)(?=^={20,})/gm)) {
+      const message = m[4] || m[5].split(/\r?\n/).map((l) => l.trim()).find((l) => l && !/^(=>\s*)?\d+:/.test(l) && !/:\d+:in /.test(l)) || "";
+      failures.push({ name: `${m[3]}#${m[2]}`, message: message.slice(0, 300) });
+    }
+  }
+  // bun test: " 2 pass", " 1 fail", "Ran 3 tests across 1 file." The error comes before its "(fail) name" line.
+  else if (/^Ran \d+ tests? across \d+ files?\./m.test(s) && /^\s*\d+ pass$/m.test(s)) {
+    passed = sumOf(s, /^\s*(\d+) pass$/gm);
+    failed = sumOf(s, /^\s*(\d+) fail$/gm);
+    let from = 0;
+    for (const m of s.matchAll(/^\(fail\) (.+?)(?: \[[\d.]+m?s\])?$/gm)) {
+      const before = s.slice(from, m.index);
+      const err = [...before.matchAll(/^error: (.*)$/gm)].pop();
+      failures.push({ name: m[1].trim().slice(0, 200), message: (err?.[1] ?? "").trim().slice(0, 300) });
+      from = m.index + m[0].length;
+    }
   }
   // mocha (spec, dot and most reporters): "  52 passing (54ms)", "  2 failing", then "  1) suite\n       test:".
   // Summed, since a script may run mocha more than once (found on Denque, Mnemonist and Lunr).
@@ -117,12 +166,34 @@ export function parseTestOutput(text) {
       if (!failures.some((f) => f.name === name)) failures.push({ name: name.slice(0, 200), message: message.slice(0, 300) });
     }
   }
-  // go test: "--- FAIL: TestX" / "--- PASS: TestY"
-  else if (/^(--- (FAIL|PASS):|ok\s+\S+|FAIL\s+\S+)/m.test(s)) {
-    passed = [...s.matchAll(/^--- PASS:/gm)].length;
-    failed = [...s.matchAll(/^--- FAIL: (\S+)/gm)].length;
-    for (const m of s.matchAll(/^--- FAIL: (\S+)/gm)) failures.push({ name: m[1], message: "" });
-    if (!passed && !failed) { passed = /^ok\s/m.test(s) ? 1 : 0; failed = /^FAIL\s/m.test(s) ? 1 : 0; }
+  // go test. With -v each test prints "--- PASS: TestX" (subtests indented under it); only leaf tests
+  // count, so a test with subtests isn't counted twice. Without -v a passing package prints only
+  // "ok  <tab>example.com/pkg", so each such package counts as one and the summary says so.
+  else if (/^\s*--- (FAIL|PASS|SKIP): |^(ok|FAIL) *\t\S+/m.test(s)) {
+    passed = 0; failed = 0;
+    let tests = [];
+    for (const line of s.split(/\r?\n/)) {
+      const t = line.match(/^\s*--- (PASS|FAIL|SKIP): (\S+)/);
+      if (t) { tests.push({ status: t[1], name: t[2], message: "" }); continue; }
+      // The first "file_test.go:12: message" line under a failing test is its message.
+      const msg = line.match(/^\s+\S+\.go:\d+: (.+)$/);
+      const last = tests.at(-1);
+      if (msg && last?.status === "FAIL" && !last.message) { last.message = msg[1].trim(); continue; }
+      const p = line.match(/^(ok|FAIL) *\t(\S+)(?:\s+(.*))?$/); // go separates with a tab: "ok  \texample.com/pkg\t0.01s"
+      if (!p) continue;
+      const leaves = tests.filter((x) => !tests.some((y) => y.name.startsWith(`${x.name}/`)));
+      const pass = leaves.filter((x) => x.status === "PASS").length, fail = leaves.filter((x) => x.status === "FAIL");
+      passed += pass; failed += fail.length;
+      for (const f of fail) failures.push({ name: f.name, message: f.message.slice(0, 300) });
+      if (!leaves.length && p[1] === "ok" && !/no test files/.test(p[3] ?? "")) { passed += 1; packages += 1; }
+      if (!fail.length && p[1] === "FAIL") { failed += 1; failures.push({ name: p[2], message: (p[3] ?? "").replace(/^[\d.]+s$/, "").trim() }); }
+      tests = [];
+    }
+    // Test lines with no package line after them (output cut short).
+    for (const x of tests.filter((x) => !tests.some((y) => y.name.startsWith(`${x.name}/`)))) {
+      if (x.status === "PASS") passed += 1;
+      if (x.status === "FAIL") { failed += 1; failures.push({ name: x.name, message: x.message.slice(0, 300) }); }
+    }
   }
   if (passed == null && failed == null) return null;
   // Attach a short message to each failure from the lines after its name.
@@ -137,7 +208,8 @@ export function parseTestOutput(text) {
       f.message = (after[0] ?? "").slice(0, 300);
     }
   }
-  return { passed: passed ?? 0, failed: failed ?? 0, summary: `${failed ?? 0} failed, ${passed ?? 0} passed`, failures: failures.slice(0, 20) };
+  const whole = packages ? ` (${packages === 1 ? "a package counted as one test" : `${packages} packages counted as one test each`}; \`go test -v\` counts each test)` : "";
+  return { passed: passed ?? 0, failed: failed ?? 0, summary: `${failed ?? 0} failed, ${passed ?? 0} passed${whole}`, failures: failures.slice(0, 20) };
 }
 
 /**

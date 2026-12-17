@@ -1,0 +1,6 @@
+ok  	example.com/m/a	(cached)
+--- FAIL: TestC (0.00s)
+    b_test.go:4: broken
+FAIL
+FAIL	example.com/m/b	0.002s
+FAIL

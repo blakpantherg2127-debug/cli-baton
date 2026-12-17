@@ -111,7 +111,7 @@ agy: 1 refused call.
 **Built:**
 - **Workspace recorder:** branch, head and changed files, plus a bounded diff that includes new
   files. The repo identity is a hash, never a path.
-- **Test-output parsers:** node:test, jest/vitest, pytest, cargo and go.
+- **Test-output parsers:** node:test, jest/vitest, pytest, cargo and go (more runners in Prompt 5).
 - **`verify`:** a user-specified command (cli-baton runs a command only if you name one).
 - **Handoffs carry workspace state:** the plan, failing tests and changed files, with the diff as
   a separate, cuttable source.
@@ -562,10 +562,19 @@ those:
 
 | # | item | state |
 | --- | --- | --- |
-| 1 | Test counts from more runners | |
+| 1 | Test counts from more runners | done (#56) |
 | 2 | A Go project in the bench | |
 | 3 | Processes left running on Windows | |
 | 4 | Headline again | |
+
+**Item 1, test counts from more runners (#56).** Each runner was run here for real, passing and
+failing, and its output kept as a test fixture: cargo 1.97 with unit, integration and doc-tests,
+go 1.27 with and without `-v` and with subtests, Python 3.13 unittest (plain and `-v`), Ruby 3.3 minitest
+and test-unit, and bun 1.4. Before, cargo read 2 of 5 tests, `go test -v` missed subtests (4 of
+5), and the other four gave no count at all. Now every fixture reads
+the right passed and failed counts and each failure's name and message, with Windows line endings
+too. Plain `go test` counts passing packages and says so (D-89). RSpec is left out: it isn't
+installed here to check against.
 
 ## Next
 - **npm publish:** cli-baton has never been published. The maintainer chose "not yet" on 2026-12-15.

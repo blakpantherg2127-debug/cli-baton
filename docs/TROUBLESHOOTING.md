@@ -102,6 +102,11 @@ branch is still there; delete it if you don't want it.
 **"note: removed git's index.lock" / "note: the agent changed git's hooks path".** Left behind by
 the agent's turn and put right. Nothing to do.
 
+**"… passed (2 packages counted as one test each; `go test -v` counts each test)".** Plain
+`go test` prints one line for each package that passes, so the relay can only count packages, and
+a test deleted from a package that still has others goes unnoticed. Give `--verify "go test -v ./..."`
+to count each test.
+
 **"↻ `<test>` failed, then passed when run again on the same code: flaky, not counted".** A test
 in your suite is flaky. The relay ran the tests again with nothing changed, and they passed, so it
 carried on. The summary lists every flaky test it saw. It's worth fixing them: a test that fails
