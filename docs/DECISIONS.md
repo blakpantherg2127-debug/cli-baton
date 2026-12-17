@@ -441,3 +441,13 @@ and why. P-entries were provisional choices made while the design awaited approv
   settings: where the global npm folder isn't writable they install under the app's own prefix
   and print the PATH line instead of editing a profile. On Windows the command's `.cmd` shim is
   removed a moment after `uninstall` exits, since cmd.exe is still reading it.
+- **D-80 The relay's branch is the only result; an agent that leaves it is brought back.** The
+  relay tests and verifies whatever is checked out after a turn, but hands back its own branch.
+  An agent that moved to another branch made those two different, which the harder real-repo
+  bench showed as 6/6 false dones. Options were to refuse the turn (the work is right, so that
+  costs a turn and the agent may do it again), to point the relay's branch at the agent's commit
+  (loses relay checkpoints when the agent branched from somewhere else), or to bring the work
+  back. Bringing it back raises finished-correctly most: fast-forward when the agent's commits
+  build on the relay's branch, otherwise take its files as they stand and commit them as the
+  turn's checkpoint. The agent's branch stays, since deleting what an agent made is not the
+  relay's call.
