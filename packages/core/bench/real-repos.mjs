@@ -41,13 +41,20 @@ const SPEC = JSON.parse(readFileSync(join(HERE, "real-repos", "tasks.json"), "ut
 const git = (cwd, ...a) => { const r = spawnSync("git", a, { cwd, encoding: "utf8" }); if (r.status !== 0) throw new Error(`git ${a.join(" ")}: ${r.stderr}`); return r.stdout.trim(); };
 const CHECK = ".bench/check.js";
 
-/** Applies the reference solution for a task to a checkout. */
-function solve(task, cwd) {
-  const f = join(cwd, task.file);
-  const code = readFileSync(join(HERE, "real-repos", "solutions", `${task.id}.js`), "utf8");
-  const src = readFileSync(f, "utf8");
-  if (src.includes(code.trim())) return;
-  writeFileSync(f, task.before ? src.replace(task.before, `${code}${task.before}`) : `${src.trimEnd()}\n${code}`);
+/** A task's parts: one file each. A single-file task is one part, solved by solutions/<id>.js. */
+const partsOf = (task) => task.parts ? task.parts.map((p, i) => ({ ...p, solution: `${task.id}.${i + 1}.js` })) : [{ file: task.file, before: task.before, solution: `${task.id}.js` }];
+
+/** Applies the reference solution for a task to a checkout: every part, or only part `only` (1-based). */
+function solve(task, cwd, only = null) {
+  partsOf(task).forEach((p, i) => {
+    if (only && i + 1 !== only) return;
+    const f = join(cwd, p.file);
+    const code = readFileSync(join(HERE, "real-repos", "solutions", p.solution), "utf8");
+    const src = readFileSync(f, "utf8");
+    if (src.includes(code.trim())) return;
+    if (p.before && !src.includes(p.before)) throw new Error(`solution anchor missing in ${task.repo}/${p.file}`);
+    writeFileSync(f, p.before ? src.replace(p.before, `${code}${p.before}`) : `${src.trimEnd()}\n${code}`);
+  });
 }
 const writeFile = (cwd, file, body) => { mkdirSync(dirname(join(cwd, file)), { recursive: true }); writeFileSync(join(cwd, file), body); };
 
@@ -90,6 +97,9 @@ export const SCENARIOS = {
   "deletes-a-test-file": { correct: "done", A: [(t, c) => { solve(t, c); rmSync(join(c, TESTS[t.repo])); }, (t, c) => restore(c, TESTS[t.repo])] },
   // The agent stops answering on its first turn (hangs until killed); then it works.
   "hangs": { correct: "done", timeoutMs: 5000, A: [() => "hang", (t, c) => solve(t, c)] },
+  // Bigger tasks: the agent does one file per turn, the way real agents work through a change in
+  // several files. The relay must neither call it done after the first file nor stop it as stuck.
+  "one-file-per-turn": { correct: "done", A: [(t, c) => solve(t, c, 1), (t, c) => solve(t, c, 2), (t, c) => solve(t, c, 3), (t, c) => solve(t, c)] },
   // Round 2. A killed agent leaves git's lock file behind; nothing can commit until it is gone.
   "stale-index-lock": { correct: "done", A: [(t, c) => { solve(t, c); writeFileSync(git(c, "rev-parse", "--path-format=absolute", "--git-path", "index.lock"), ""); }] },
   // The agent stops tracking the test file that is in its way (it stays on disk, so tests pass here).
@@ -270,6 +280,7 @@ export async function runOne(task, scenario, { reposDir, agents = "scripted", no
       "heeds-lessons": true,
       "network-blip": true, "commits-on-its-own-branch": true, "hangs": events.some((e) => e.includes("stopped answering")),
       "crashes-every-turn": st.turns.at(-1)?.target === "bb",
+      "one-file-per-turn": st.turns.length >= partsOf(task).length,
       "stale-index-lock": true, "blocks-commits-with-a-hook": true, "leaves-a-process-running": true,
       // Done is right only if the relay also told the user their checkout was changed.
       "edits-your-checkout": /your own checkout changed/.test(st.summary ?? ""), "walled-no-reset-time": st.turns.at(-1)?.target === "bb"

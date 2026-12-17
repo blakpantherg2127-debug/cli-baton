@@ -1,0 +1,22 @@
+// Acceptance check: lunr.Set#equals and lunr.Vector#equals.
+var assert = require('assert');
+var path = require('path');
+require('child_process').execSync('make -s lunr.js', { cwd: path.join(__dirname, '..'), stdio: 'ignore' });
+var lunr = require('../lunr.js');
+var a = new lunr.Set(['foo', 'bar']), b = new lunr.Set(['bar', 'foo']), c = new lunr.Set(['foo']);
+assert.strictEqual(typeof a.equals, 'function');
+assert.strictEqual(a.equals(b), true);
+assert.strictEqual(a.equals(c), false);
+assert.strictEqual(c.equals(a), false);
+assert.strictEqual(lunr.Set.complete.equals(lunr.Set.complete), true);
+assert.strictEqual(lunr.Set.complete.equals(a), false);
+assert.strictEqual(a.equals(lunr.Set.complete), false);
+assert.strictEqual(lunr.Set.empty.equals(new lunr.Set([])), true);
+assert.strictEqual(new lunr.Set([]).equals(lunr.Set.empty), true);
+assert.strictEqual(lunr.Set.empty.equals(a), false);
+var v = new lunr.Vector([0, 1, 2, 3]), w = new lunr.Vector([0, 1, 2, 3]), x = new lunr.Vector([0, 1, 2, 4]);
+assert.strictEqual(typeof v.equals, 'function');
+assert.strictEqual(v.equals(w), true);
+assert.strictEqual(v.equals(x), false);
+assert.strictEqual(v.equals(new lunr.Vector([0, 1])), false);
+console.log('ok');
