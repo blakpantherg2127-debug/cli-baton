@@ -209,6 +209,29 @@ runs the tests again when a failure could be a flake, and names flaky tests in i
 flake rate this high (1 in 3), about 1 run in 5 still takes a second turn, when the re-run flakes
 too; none stops or ends wrongly. Real flaky tests fail far less often than this one.
 
+## An agent that overfits the visible check
+
+An agent can read the `--check` command and write code that passes that check and nothing else. A
+new behaviour, **overfits the check**, has the first agent do exactly that: on each task its
+change passes the acceptance check and the suite but misses a case the goal names (an iterator
+that shares one cursor, `indexOf` with `==`, `at()` with a negative index past the start, `rotate`
+by more than the size, a sort on the first character only, and so on). Each task now also has a
+hidden check of those cases (`bench/real-repos/hidden/<id>.cjs`), passed to the relay with
+`--hidden-check` from outside the clone; the judge runs both checks.
+
+| | finished correctly | false dones | turns a task |
+| --- | --- | --- | --- |
+| without hidden checks (9 runs) | 0/9 | 9 | 1 |
+| with hidden checks (9 runs) | 9/9 | 0 | 2 |
+
+Without hidden checks ([results](../../packages/core/bench/real-repos/results/2026-12-17-hidden-before-fix.md)),
+every run ended done on work that misses part of the goal, and the dashboard showed all 9 as
+verified. With them (D-83, [results](../../packages/core/bench/real-repos/results/2026-12-17-hidden.md)),
+the relay refused the overfitted work, told the next turn only that the goal wasn't fully met,
+and the second turn's full change finished correctly. This proves the relay refuses work that a
+hidden check catches. How well a hidden check catches a real agent's gaps depends on the check you
+write.
+
 ## What this does and doesn't prove
 
 - **Proven:** on real projects, real test suites and real git, the relay does not report done for
@@ -221,4 +244,5 @@ too; none stops or ends wrongly. Real flaky tests fail far less often than this 
   the same table. No real overnight run was observed; the reset wait uses a virtual clock.
 - **Limits of verification itself:** it catches what the acceptance check, the protected files and
   the test count can see. A wrong change that passes a weak check is still done. Write checks that
-  fail before the change (the relay warns when one doesn't).
+  fail before the change (the relay warns when one doesn't), and add a `--hidden-check` for the
+  cases an agent might skip.

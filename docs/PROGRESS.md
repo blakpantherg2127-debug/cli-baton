@@ -468,7 +468,7 @@ gains come from what real projects and real agents do that the bench doesn't yet
 | # | item | state |
 | --- | --- | --- |
 | 1 | Flaky tests | PR open (D-82) |
-| 2 | Hidden acceptance checks | |
+| 2 | Hidden acceptance checks | PR open (D-83) |
 | 3 | Processes left running | |
 | 4 | Headline bench | |
 
@@ -477,6 +477,11 @@ each project's suite. Before, 4 rounds on all 9 tasks: 34/36 correct, 2 stopped 
 turns a task. After, 3 rounds: 27/27, 0 stuck, 1.19 turns. The relay runs the tests again when tests fail that weren't
 failing at the start (and in the fresh checkout of code that has just passed, and at the
 baseline), names flaky tests in the summary, and tells the next agent to leave them alone.
+
+**2. Hidden acceptance checks (D-83).** `relay --hidden-check "<cmd>"` runs a check the agents
+never see, after everything else passes. A new bench behaviour has the first agent overfit the
+visible check on all 9 tasks. Without hidden checks: 0/9 correct, 9 false dones (all shown as
+verified). With them: 9/9 correct in 2 turns each, 0 false dones.
 
 ## Next
 - **npm publish:** cli-baton has never been published. The maintainer chose "not yet" on 2026-12-15.
