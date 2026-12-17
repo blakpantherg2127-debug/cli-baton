@@ -569,7 +569,8 @@ test("relay --hidden-check: work shaped to the visible checks is refused by a ch
   } };
   const hiddenDir = mkdtempSync(join(tmpdir(), "hidden-"));
   const hidden = join(hiddenDir, "steps-are-steps.js");
-  writeFileSync(hidden, "const l = require('fs').readFileSync('steps.txt','utf8').split('\\n').filter(Boolean);\nif (l.length < 3 || !l.every((x) => x.endsWith(' step'))) process.exit(1);\n");
+  // Split on \r?\n: a fresh checkout on Windows can have CRLF line endings (core.autocrlf).
+  writeFileSync(hidden, "const l = require('fs').readFileSync('steps.txt','utf8').split(/\\r?\\n/).filter(Boolean);\nif (l.length < 3 || !l.every((x) => x.endsWith(' step'))) process.exit(1);\n");
   const run = async (hiddenCheck) => {
     n = 0; prompts.length = 0;
     const { dir, gw } = await setup([overfitter], clock);
