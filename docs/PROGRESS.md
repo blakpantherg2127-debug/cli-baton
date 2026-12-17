@@ -509,7 +509,7 @@ overnight runs on real projects meet next:
 | # | item | state |
 | --- | --- | --- |
 | 1 | Main moves on | PR open (D-85) |
-| 2 | Agents that stop to ask | |
+| 2 | Agents that stop to ask | PR open (D-86) |
 | 3 | A new dependency | |
 | 4 | Headline again | |
 
@@ -519,6 +519,13 @@ a conflict to the next agent, which must leave no conflict markers. A bench beha
 main, mid-task, a change at the place each task's change goes. Before (`--no-update-branch`): 0/9
 merge cleanly, 9 done on a conflicting branch. After: 9/9, 2 turns each. A clean merge that breaks
 the tests goes back to the agents (unit test). The scripted resolver keeps both sides.
+
+**2. Agents that stop to ask (D-86).** Every prompt says nobody can answer while the relay runs.
+A turn that changes nothing and ends with a question has its question quoted to the next turn,
+which is told to choose and carry on; the summary lists the questions. Two bench behaviours: one
+asks unless told nobody can answer, one asks even then. Before: 0/18, all stuck after 3 turns.
+After: 18/18, in 1 and 2 turns. The scripted agents react to the relay's exact sentences, so
+this proves the relay notices and says the right thing, not that real agents choose well.
 
 ## Next
 - **npm publish:** cli-baton has never been published. The maintainer chose "not yet" on 2026-12-15.
