@@ -18,6 +18,8 @@ import { continuationTargets, resolveOn, pickUp } from "./continue.js";
 import { ignoreStateDir } from "./interactive.js";
 import { runVerify, minutes } from "./workspace.js";
 import { dependencyChanges, describeDependencies } from "./deps.js";
+import { TEST_FILE, removedNames, describeRemoved } from "./names.js";
+export { TEST_FILE };
 import { takeRelayLock } from "./supervise.js";
 import { mkdtempSync } from "node:fs";
 import { trackRecordFor, taskKind } from "./track-record.js";
@@ -431,6 +433,11 @@ async function runRelay(gw, o) {
       const deps = await dependencyChanges(o.cwd, from, "HEAD", { signal: o.signal }).catch(() => []);
       if (deps.length) { st.dependencies = deps; summary += ` It adds or changes ${deps.length === 1 ? "a dependency" : `${deps.length} dependencies`} (review before you merge): ${describeDependencies(deps)}.`; }
       else delete st.dependencies;
+      // Public functions, methods and classes the work removes (renamed ones included): the tests
+      // pass whenever nothing tests them, but code outside the project may still call them.
+      const gone = await removedNames(o.cwd, from, "HEAD", { signal: o.signal }).catch(() => []);
+      if (gone.length) { st.removedNames = gone; summary += ` It removes ${gone.length === 1 ? "a public name" : `${gone.length} public names`} that ${gone.length === 1 ? "was" : "were"} there before (review before you merge: code outside the project may use ${gone.length === 1 ? "it" : "them"}): ${describeRemoved(gone)}.`; }
+      else delete st.removedNames;
     }
     if (st.catchUp?.merges) summary += ` The latest ${st.catchUp.into} was merged in ${st.catchUp.merges === 1 ? "once" : `${st.catchUp.merges} times`} while it ran${st.catchUp.resolved ? `, and an agent resolved the conflicts (${st.catchUp.resolved.slice(0, 5).join(", ")})` : ""}.`;
     // A question on the turn that finished it was moot: the work was already done.
@@ -890,8 +897,6 @@ export async function verifyCompletion(gw, st, o, info, tests) {
 const HIDDEN_FAILS = "the work doesn't do everything the goal asks yet: a hidden acceptance check fails";
 const OLD_TESTS_FAIL = "tests that were there before the work were changed, and their original versions fail on the new code: the code was made to fit the tests, not the other way round";
 
-/** Whether a path looks like a test file, in the languages whose runners the relay reads. */
-export const TEST_FILE = /(^|\/)(tests?|__tests__|specs?)\/|[._-](test|spec)\.[cm]?[jt]sx?$|_test\.(go|py|rb|exs?)$|(^|\/)test_[^/]+\.py$|_spec\.rb$/i;
 
 /**
  * Runs the test command with the test files the work changed put back as they were at the start
