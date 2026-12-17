@@ -113,6 +113,11 @@ command. If it keeps failing, run the check yourself on the relay's branch to se
 and make the goal say it plainly. **"the hidden check names …, which is in the repository"**: move
 that file outside the repository, or the agents can read it.
 
+**"note: stopped a process left running after turn N: …"**. The agent started something in the
+background (a dev server, a watcher) and its turn ended with it still running. The relay stopped
+it, since nothing else would. If your tests need a server, start it in `--setup`: processes setup
+starts are left alone. To keep them all, use `--keep-processes`.
+
 **"files in your own checkout changed during turn N".** While a worktree relay ran, files changed in
 your own checkout. If you were working there, that's you. If not, an agent wrote outside its
 worktree: check those files. The relay never reverts them.
