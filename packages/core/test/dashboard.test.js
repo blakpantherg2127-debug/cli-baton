@@ -149,3 +149,42 @@ test("dashboard server: loopback only, the page holds no data, the data needs th
     await assert.rejects(serveDashboard({ gateway: gw, token: "", port: 0 }), (e) => e.code === "CONFIG_INVALID");
   } finally { await gw.close(); }
 });
+
+test("dashboard page: its script renders the report, escapes what agents wrote, and labels each verification", async () => {
+  const dir = repo();
+  const gw = await gateway(dir);
+  try {
+    const view = { stateDir: join(dir, ".clibaton") };
+    writeRelay(view, { version: 1, pid: process.pid, goal: "Port <img src=x onerror=alert(1)>", status: "running", startedAt: Date.now(), turns: [{ n: 1, target: "aa", usage: { input: 10, output: 2 } }], inFlight: { target: "bb" } });
+    writeRelay(view, { version: 1, id: "v-1", worktree: join(dir, "w1"), goal: "Verified task", status: "done", startedAt: 1, endedAt: 2, turns: [], verification: { ok: true, problems: [], note: "", checks: [{ command: "node check.js", exitCode: 0 }] } });
+    writeRelay(view, { version: 1, id: "v-2", worktree: join(dir, "w2"), goal: "Tests-only task", status: "done", startedAt: 1, endedAt: 3, turns: [], verification: { ok: true, problems: [], note: "", checks: [] } });
+    writeRelay(view, { version: 1, id: "v-3", worktree: join(dir, "w3"), goal: "Refused task", status: "stuck", startedAt: 1, endedAt: 4, turns: [], verification: { ok: false, problems: ["tests were removed"], note: "", checks: [] } });
+    const token = "page-token-0123456789abcdef";
+    const s = await serveDashboard({ gateway: gw, token, port: 0, cwds: () => [dir] });
+    let data, page;
+    try {
+      page = await (await fetch(s.url + "/")).text();
+      data = await (await fetch(s.url + "/dashboard.json", { headers: { authorization: `Bearer ${token}` } })).json();
+    } finally { await s.close(); }
+    // Run the page's own script against the data, with just enough of a browser around it.
+    const script = page.split("<script>")[1].split("</script>")[0];
+    const els = {};
+    const sandbox = {
+      document: { getElementById: (id) => (els[id] ??= { innerHTML: "", textContent: "" }) },
+      location: { hash: `#token=${token}`, pathname: "/" }, localStorage: { getItem: () => null, setItem() {} }, history: { replaceState() {} },
+      URLSearchParams, Date, Math, Number, String, Object, setInterval: () => 0,
+      fetch: async (_u, o) => { assert.equal(o.headers.authorization, `Bearer ${token}`); return { status: 200, json: async () => data }; }
+    };
+    const run = new Function(...Object.keys(sandbox), `return (async () => { ${script.replace("load().catch", "await load().catch")} })();`);
+    await run(...Object.values(sandbox));
+    assert.match(els.sub.textContent, /1 project\(s\)/);
+    assert.match(els.relays.innerHTML, /Port &lt;img src=x onerror=alert\(1\)&gt;/);
+    assert.ok(!els.relays.innerHTML.includes("<img"), "what an agent or a goal says is never markup");
+    assert.match(els.relays.innerHTML, /on <b>bb<\/b> now/);
+    assert.match(els.finished.innerHTML, /Verified task[\s\S]*✓ verified/);
+    assert.match(els.finished.innerHTML, /Tests-only task[\s\S]*its tests pass, nothing more was checked/);
+    assert.match(els.finished.innerHTML, /Refused task[\s\S]*✗ not verified[\s\S]*tests were removed/);
+    assert.match(els.stats.innerHTML, /<b>1<\/b><span>done and verified<\/span>/);
+    assert.match(els.agents.innerHTML, /<b>aa<\/b>/);
+  } finally { await gw.close(); }
+});

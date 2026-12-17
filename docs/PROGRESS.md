@@ -371,7 +371,8 @@ verified" counts only relays whose verification checked more than their own test
 Real-repo proof: across 60 runs the page showed 54 as verified and the fresh-clone judge agreed
 with all 54; with completion verification off, the relay called 60 done (42 wrong) and the page
 showed none of them as verified. It reads the same files the relay writes, so it proves the data,
-not the look of the page; the page's script is checked against sample data in a test harness only.
+not the look of the page. A test runs the page's own script on real data (escaping, labels); no
+browser has rendered it here.
 
 ## Next
 - **npm publish:** cli-baton has never been published. The maintainer chose "not yet" on 2026-12-15.
