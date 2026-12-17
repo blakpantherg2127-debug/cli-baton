@@ -507,3 +507,15 @@ and why. P-entries were provisional choices made while the design awaited approv
   Done also needs no conflict markers left in the files that conflicted, since a marker in a file
   the tests don't read would pass them. `--no-update-branch` keeps the report-only behaviour.
   The cost: the branch handed back has merge commits from the user's branch in it.
+- **D-86 Nobody answers an agent's question during a relay; the agent is told to choose.** A turn
+  that changes nothing and ends with a question ("Which would you prefer?") used to count as a
+  turn that got nowhere, and three of them stopped the relay as stuck: 0 of 18 bench runs
+  finished. Options were to stop and wait for the user (the user is asleep; that is the failure),
+  to answer for the user from the goal (a second model guessing on the user's behalf, and the
+  agent then acts on an answer nobody gave), or to tell agents up front that nobody can answer
+  and, if one asks anyway, quote its question back and tell it to choose what the goal most
+  likely means and say what it chose. That raised finished correctly to 18 of 18 and keeps the
+  choice with the agent doing the work, in the open: the summary quotes each question so the
+  user can check what was chosen. A question is only detected on a turn that changed nothing, so
+  an agent that does the work and then asks a polite follow-up isn't treated as stuck. The cost:
+  a choice the user would have made differently is only caught at review.

@@ -8,7 +8,7 @@ import { join } from "node:path";
 import { execFileSync } from "node:child_process";
 import { createGateway } from "../src/index.js";
 import { GatewayError } from "../src/errors.js";
-import { relay, readRelay, turnPrompt } from "../src/relay.js";
+import { relay, readRelay, turnPrompt, questionIn } from "../src/relay.js";
 
 const git = (cwd, ...args) => execFileSync("git", args, { cwd, encoding: "utf8" }).trim();
 
@@ -761,4 +761,35 @@ test("relay in a worktree: a change on the branch it goes into that merges clean
     assert.equal(git(dir, "show", `${r.branch}:steps.txt`).split("\n").length, 4);
     assert.equal(r.merge.clean, true);
   } finally { await s.gw.close(); }
+});
+
+test("relay: every agent is told nobody can answer questions; one that stops to ask anyway is told so again, quoting its question", async () => {
+  const clock = { t: Date.parse("2026-12-17T10:00:00Z") };
+  const prompts = [];
+  const asker = { id: "aa", kind: "cli", capabilities: () => ({ agentMode: true }), invoke: async (req) => {
+    prompts.push(req.prompt);
+    if (prompts.length === 1) return { text: "I could add the steps as a list or as numbered lines.\n\nWhich format would you like?", usage: { input: 1, output: 1 } };
+    writeFileSync(join(req.cwd, "steps.txt"), "a step\nb step\nc step\n");
+    return { text: "Added three steps, one per line (I chose plain lines).", usage: { input: 1, output: 1 } };
+  } };
+  const { dir, gw } = await setup([asker], clock);
+  const lines = [];
+  try {
+    const r = await relay(gw, { ...quiet, info: (x) => lines.push(x), cwd: dir, goal: "three steps", verify: "node check.js", setup: "none", now: () => clock.t, sleep: async () => assert.fail("no wait") });
+    assert.equal(r.status, "done", lines.join("\n"));
+    assert.equal(r.turns, 2);
+    assert.match(prompts[0], /Nobody can answer questions while this runs: where something is unclear, choose what the goal most likely means/);
+    assert.match(prompts[1], /You ended your last turn with a question and changed nothing \("Which format would you like\?"\)\. Nobody can answer: this runs unattended\.[\s\S]*Continue the task\. `node check\.js` does not pass yet/);
+    assert.ok(lines.some((l) => /note: aa asked "Which format would you like\?" and changed nothing/.test(l)));
+    assert.match(readRelay(gw).summary, /Note: an agent stopped to ask a question nobody could answer \("Which format would you like\?"\); told so, it chose for itself: check what was chosen\./);
+  } finally { await gw.close(); }
+});
+
+test("relay: what counts as a question in an agent's last message", () => {
+  assert.equal(questionIn("I added the method and its tests."), null);
+  assert.equal(questionIn("I can do it as A or B. Which approach do you prefer?"), "Which approach do you prefer?");
+  assert.equal(questionIn("Plan:\n1. a\n2. b\nShall I go ahead"), "Shall I go ahead");
+  assert.equal(questionIn("Let me know whether to keep the old API."), "Let me know whether to keep the old API.");
+  assert.equal(questionIn("```js\nconst x = a ? b : c;\n```\nAll done."), null);
+  assert.equal(questionIn(""), null);
 });

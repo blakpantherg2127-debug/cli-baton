@@ -82,10 +82,15 @@ async function git(cwd, args, signal) {
 /** The prompt for a turn: the goal first, then short "continue" prompts that carry the test state. */
 export function turnPrompt(st, tests) {
   if (!st.turns.length && st.pickedUp) {
-    return `Continue the task where we left off. Check the current state of the repo first. When the task is complete, \`${st.verify}\` must pass. cli-baton runs it after every turn and commits a checkpoint.`;
+    return `Continue the task where we left off. Check the current state of the repo first. When the task is complete, \`${st.verify}\` must pass. cli-baton runs it after every turn and commits a checkpoint. ${UNATTENDED}`;
   }
   if (!st.turns.length) {
-    return `${st.goal}\n\nWork in this repository until the task is complete. When you are done, \`${st.verify}\` must pass. cli-baton runs it after every turn and commits a checkpoint.`;
+    return `${st.goal}\n\nWork in this repository until the task is complete. When you are done, \`${st.verify}\` must pass. cli-baton runs it after every turn and commits a checkpoint. ${UNATTENDED}`;
+  }
+  // The last turn ended on a question and changed nothing: say plainly that no one will answer.
+  if (st.asked) {
+    const rest = turnPrompt({ ...st, asked: null }, tests);
+    return `You ended your last turn with a question and changed nothing ("${st.asked.question}"). Nobody can answer: this runs unattended. Choose what the goal most likely means, say what you chose in your final message, and do the task now.\n\n${rest}`;
   }
   if (st.uncommitted) {
     const now = tests ? ` \`${st.verify}\`: ${tests.summary ?? `${tests.failed} failed`}.` : "";
@@ -103,6 +108,21 @@ export function turnPrompt(st, tests) {
   return tests
     ? `Continue the task. \`${st.verify}\` does not pass yet (${tests.summary ?? `${tests.failed} failed`}).${failing}${flaky}${merged}`
     : "Continue the task.";
+}
+
+const UNATTENDED = "Nobody can answer questions while this runs: where something is unclear, choose what the goal most likely means, say what you chose in your final message, and carry on.";
+
+/**
+ * The question a turn ended on, when its final message asks the user something: the last sentence
+ * with a question mark, or one that asks for permission or a choice. null when it asks nothing.
+ */
+export function questionIn(text) {
+  const tail = String(text ?? "").trim().slice(-1500);
+  if (!tail) return null;
+  const sentences = tail.replace(/```[\s\S]*?```/g, " ").split(/(?<=[.?!])\s+|\n+/).map((x) => x.trim()).filter(Boolean);
+  const asks = /\b(should I|shall I|do you want|would you like|want me to|let me know (if|whether|which|how)|please (confirm|let me know|advise|choose|clarify)|which (one|option|approach) (do|would) you|before I (proceed|continue|start)|waiting for your|awaiting your|can you (confirm|clarify))\b/i;
+  for (const x of sentences.slice(-4).reverse()) if (x.endsWith("?") || asks.test(x)) return x.slice(0, 300);
+  return null;
 }
 
 /** Earliest time any agent-capable target becomes ready again, or null if none will by waiting. */
@@ -376,6 +396,9 @@ async function runRelay(gw, o) {
       if (m) { st.merge = m; extra = { ...extra, merge: m }; summary += m.clean ? ` It merges cleanly into ${m.into}.` : ` It conflicts with ${m.into} in ${m.conflicts.join(", ")}: resolve those when you merge.`; }
     }
     if (st.catchUp?.merges) summary += ` The latest ${st.catchUp.into} was merged in ${st.catchUp.merges === 1 ? "once" : `${st.catchUp.merges} times`} while it ran${st.catchUp.resolved ? `, and an agent resolved the conflicts (${st.catchUp.resolved.slice(0, 5).join(", ")})` : ""}.`;
+    // A question on the turn that finished it was moot: the work was already done.
+    const qs = (st.questions ?? []).filter((q) => !(status === "done" && q.turn === st.turns.length));
+    if (qs.length) summary += ` Note: ${qs.length === 1 ? "an agent" : "agents"} stopped to ask ${qs.length === 1 ? "a question" : `${qs.length} questions`} nobody could answer (${qs.slice(0, 3).map((q) => `"${q.question.slice(0, 120)}"`).join("; ")}); told so, ${qs.length === 1 ? "it chose for itself" : "they chose for themselves"}: check what was chosen.`;
     if (st.flaky?.length) summary += ` Note: ${st.flaky.length === 1 ? "a test" : `${st.flaky.length} tests`} failed and then passed when run again on the same code (flaky): ${st.flaky.slice(0, 5).map((n) => `\`${n}\``).join(", ")}${st.flaky.length > 5 ? ", …" : ""}. The relay didn't count ${st.flaky.length === 1 ? "it" : "them"} as failures; worth fixing separately.`;
     if (st.outside?.length) {
       const files = [...new Set(st.outside.flatMap((x) => x.files))];
@@ -596,6 +619,13 @@ async function runRelay(gw, o) {
     delete st.inFlight;
     st.crashes = 0;
     st.turns.push({ n: st.turns.length + 1, target: result.target, handoffFrom: result.handoff?.from ?? null, at: now(), tests: lastTests, commit: commit.sha, diffHash: commit.treeHash, ...(result.usage ? { usage: { input: result.usage.input ?? 0, output: result.usage.output ?? 0, usd: result.cost?.usd ?? 0 } } : {}), ...(commit.ok ? {} : { uncommitted: true }) });
+    // A turn that changed nothing and ended on a question waited for an answer no one will give.
+    const question = !commit.sha && commit.ok ? questionIn(result.text) : null;
+    if (question) {
+      st.asked = { turn: st.turns.length, question };
+      st.questions = [...(st.questions ?? []), { turn: st.turns.length, target: result.target, question }].slice(-10);
+      info(`  note: ${result.target} asked "${question.slice(0, 160)}" and changed nothing; the next turn is told nobody can answer`);
+    } else delete st.asked;
     if (commit.ok) delete st.uncommitted;
     else st.uncommitted = { error: commit.error, failures: (st.uncommitted?.failures ?? 0) + 1 };
     if (lessons) await learnFromTurn(lessons, st, o, lastTests, commit, adapterOf(result.target));

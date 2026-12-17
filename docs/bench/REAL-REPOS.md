@@ -298,6 +298,26 @@ merged main in, the next turn was told which file conflicted and to keep both ch
 result was checked again. The scripted agent resolves the conflict by keeping both sides, which is
 right here; a real conflict can need more judgement, and the summary lists the files to look at.
 
+## An agent that stops to ask
+
+Real agents often end a turn with a question ("I can see two ways to do this… Which would you
+prefer?") and change nothing. Two new behaviours: **asks before working** asks unless its prompt
+says nobody can answer, and **asks even when told** asks on its first turn whatever the prompt
+says, then works only when its question is quoted back to it.
+
+| | finished correctly | stopped as stuck | turns a task |
+| --- | --- | --- | --- |
+| before (18 runs) | 0/18 | 18 | 3 |
+| after (18 runs) | 18/18 | 0 | 1 (asks before working), 2 (asks even when told) |
+
+Before ([results](../../packages/core/bench/real-repos/results/2026-12-17-asks-before-fix.md)):
+each agent asked, nothing changed, and after three such turns the relay stopped as stuck. After
+(D-86, [results](../../packages/core/bench/real-repos/results/2026-12-17-asks.md)): the first
+prompt says nobody can answer, and a turn that asks anyway has its question quoted back to the
+next. The scripted agents react to the exact sentences the relay uses, so this proves the relay
+notices a question and says the right thing; whether a real agent then chooses well is the
+part only real runs can show.
+
 ## What this does and doesn't prove
 
 - **Proven:** on real projects, real test suites and real git, the relay does not report done for
