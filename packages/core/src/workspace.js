@@ -72,8 +72,12 @@ export function parseTestOutput(text) {
   const num = (re) => { const m = s.match(re); return m ? Number(m[1]) : null; };
   // node:test (TAP / spec reporter)
   if (/^# (pass|tests) \d+/m.test(s) || /ℹ (pass|tests) \d+/.test(s)) {
-    passed = num(/^# pass (\d+)/m) ?? num(/ℹ pass (\d+)/);
-    failed = num(/^# fail (\d+)/m) ?? num(/ℹ fail (\d+)/) ?? 0;
+    // One summary per run: `npm test --workspaces` prints one for each workspace, so they are summed
+    // (found for real: a three-workspace monorepo reported only its first package's totals).
+    const sum = (re) => { const all = [...s.matchAll(re)]; return all.length ? all.reduce((a, m) => a + Number(m[1]), 0) : null; };
+    const tap = /^# pass \d+/m.test(s);
+    passed = tap ? sum(/^# pass (\d+)/gm) : sum(/ℹ pass (\d+)/g);
+    failed = (tap ? sum(/^# fail (\d+)/gm) : sum(/ℹ fail (\d+)/g)) ?? 0;
     for (const m of s.matchAll(/^not ok \d+ - (.+)$/gm)) failures.push({ name: m[1].trim(), message: "" });
     for (const m of s.matchAll(/^✖ (.+?)(?: \([\d.]+ms\))?$/gm)) if (!failures.some((f) => f.name === m[1].trim())) failures.push({ name: m[1].trim(), message: "" });
   }
@@ -125,7 +129,7 @@ export function parseTestOutput(text) {
  * Runs the user's verify command (e.g. "npm test") in cwd and summarizes the result. The command
  * is the user's own choice: cli-baton only runs one when it is configured.
  */
-export async function runVerify(command, cwd, { signal, timeoutMs = 300000, env } = {}) {
+export async function runVerify(command, cwd, { signal, timeoutMs = 300000, env, maxOutputBytes = 8 * 1024 * 1024 } = {}) {
   const isWin = process.platform === "win32";
   const bin = isWin ? (process.env.ComSpec || "cmd.exe") : "/bin/sh";
   // Windows: cmd /s /c "<command>" with verbatim arguments, as Node's own shell option does, so a
@@ -137,7 +141,16 @@ export async function runVerify(command, cwd, { signal, timeoutMs = 300000, env 
   // parent instead of printing results. The verify command must run as if started by hand.
   const childEnv = { ...(env ?? process.env) };
   delete childEnv.NODE_TEST_CONTEXT;
-  const r = await runProcess({ bin, args, cwd, signal, timeoutMs, env: childEnv, maxOutputBytes: 8 * 1024 * 1024, verbatim: isWin });
+  let r;
+  try {
+    r = await runProcess({ bin, args, cwd, signal, timeoutMs, env: childEnv, maxOutputBytes, verbatim: isWin });
+  } catch (e) {
+    if (signal?.aborted) throw e;
+    // The check didn't finish (too much output, a timeout, a shell that won't start). That is a
+    // result of its own, never a pass, so an earlier passing result can't stand in for it.
+    return { command, exitCode: null, incomplete: e.code ?? "ERROR", durationMs: Date.now() - t0, passed: 0, failed: 0,
+      summary: `did not finish: ${e.message}`, failures: [], output: "" };
+  }
   const out = `${r.stdout}\n${r.stderr}`;
   const parsed = parseTestOutput(out);
   return {
@@ -159,7 +172,7 @@ export function workspaceRecord({ git, todos, commands, fileChanges, tests }) {
   else if (fileChanges?.length) rec.changedFiles = fileChanges.map((f) => ({ path: f.path, status: f.kind ?? "M" }));
   if (todos?.length) rec.todos = todos.map((t) => ({ text: t.text, status: t.status ?? "pending" }));
   if (commands?.length) rec.commands = commands.slice(-20).map((c) => ({ command: String(c.command ?? "").slice(0, 500), exitCode: c.exitCode ?? null }));
-  if (tests) rec.tests = { command: tests.command, ...(Number.isInteger(tests.exitCode) ? { exitCode: tests.exitCode } : {}), passed: tests.passed, failed: tests.failed, summary: tests.summary, failures: tests.failures };
+  if (tests) rec.tests = { command: tests.command, ...(Number.isInteger(tests.exitCode) ? { exitCode: tests.exitCode } : {}), ...(tests.incomplete ? { incomplete: tests.incomplete } : {}), ...(tests.runId ? { runId: tests.runId } : {}), passed: tests.passed, failed: tests.failed, summary: tests.summary, failures: tests.failures };
   return rec;
 }
 

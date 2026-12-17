@@ -1,7 +1,7 @@
 // `cli-baton continue` / `run`: locating the agents' own logs, importing, and continuing elsewhere.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, mkdirSync, writeFileSync, utimesSync } from "node:fs";
+import { mkdtempSync, mkdirSync, writeFileSync, appendFileSync, utimesSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { claudeSlug, claudeSessions, codexSessions, latestSession } from "../src/locate.js";
@@ -91,6 +91,35 @@ test("continue: imports the latest Claude Code session and continues on a differ
     assert.match(info.at(-1), /already imported/);
     await continueSession(gw, { cwd: f.cwd, env: f.env, out: sink(), info: (x) => info.push(x), show: true, fresh: true });
     assert.match(info.at(-1), /Imported your Claude Code session/, "--fresh re-reads the log");
+  } finally { await gw.close(); }
+});
+
+test("continue: a session imported earlier (a --show preview) picks up what the user told the tool afterwards, without --fresh", async () => {
+  const f = fakeHome();
+  const seen = [];
+  const gw = await gatewayFor(f, {
+    claude: () => ({ text: "should not be used for a Claude session", usage: { input: 1, output: 1 } }),
+    codex: (req) => { seen.push(req); return { text: "Continued.", usage: { input: 1, output: 1 } }; }
+  });
+  try {
+    const info = [];
+    await continueSession(gw, { cwd: f.cwd, env: f.env, out: sink(), info: (s) => info.push(s), show: true });
+    assert.match(info.at(-1), /Imported your Claude Code session/);
+    // After the preview the user goes back to Claude Code and corrects the plan.
+    const base = f.now - 2 * 3600_000;
+    appendFileSync(f.claudeLog, [
+      { type: "user", sessionId: "11111111-aaaa", cwd: f.cwd, timestamp: new Date(base + 60000).toISOString(), message: { role: "user", content: "Correction: name it computeTotal, singular, not computeTotals." } },
+      { type: "assistant", sessionId: "11111111-aaaa", cwd: f.cwd, timestamp: new Date(base + 65000).toISOString(), message: { role: "assistant", content: [{ type: "text", text: "Understood, computeTotal it is." }] } }
+    ].map((r) => JSON.stringify(r)).join("\n") + "\n");
+    await continueSession(gw, { cwd: f.cwd, env: f.env, out: sink(), info: (s) => info.push(s) });
+    assert.match(info.join("\n"), /with 2 new turn\(s\) from your Claude Code session since it was imported/);
+    assert.match(seen[0].prompt, /computeTotal, singular/, "the next agent gets the latest correction");
+    // Nothing new since: nothing is added twice.
+    await continueSession(gw, { cwd: f.cwd, env: f.env, out: sink(), info: (s) => info.push(s), show: true });
+    assert.match(info.at(-1), /already imported; nothing new/);
+    const turns = gw.sessionStore.load("claude-11111111").turns;
+    assert.equal(turns.filter((t) => /computeTotal, singular/.test(t.text)).length, 1);
+    assert.equal(turns.filter((t) => /Rename calc to computeTotals/.test(t.text)).length, 1);
   } finally { await gw.close(); }
 });
 

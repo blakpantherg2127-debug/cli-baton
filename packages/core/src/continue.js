@@ -111,7 +111,12 @@ export async function pickUp(gw, o) {
   if (o.fresh && gw.sessionStore.exists(id)) gw.sessions.delete(id);
   let message;
   if (owner) message = `Continuing cli-baton session ${id} (the latest ${TOOL_NAMES[source.tool]} log came from cli-baton's last run).`;
-  else if (gw.sessionStore.exists(id)) message = `Continuing cli-baton session ${id} (already imported; add --fresh to re-read the ${TOOL_NAMES[source.tool]} log).`;
+  else if (gw.sessionStore.exists(id)) {
+    const added = refreshImport(gw, id, source);
+    message = added
+      ? `Continuing cli-baton session ${id}, with ${added} new turn(s) from your ${TOOL_NAMES[source.tool]} session since it was imported.`
+      : `Continuing cli-baton session ${id} (already imported; nothing new in the ${TOOL_NAMES[source.tool]} log since).`;
+  }
   else {
     const r = source.tool === "agy"
       ? gw.sessions.import(source.records.map((x, i) => JSON.stringify(i === 0 ? { ...x, id } : x)).join("\n"), { id })
@@ -193,6 +198,31 @@ export async function runPrompt(gw, { prompt, model = "best", sessionId, agent =
   const r = await streamTurn(gw, model, prompt, opts, out);
   info(`— ${r?.target ?? model}${r?.handoff ? `, continued from ${r.handoff.from}` : ""}${sessionId ? ` · session ${sessionId}` : ""}`);
   return r;
+}
+
+const tsMs = (ts) => (typeof ts === "number" ? ts : Date.parse(ts));
+
+/**
+ * Appends what a tool's log gained since cli-baton imported it to the imported session, and returns
+ * how many turns that was. Without it, a session imported earlier (by `continue --show`, say) would
+ * miss what the user told the tool afterwards, such as a correction, until --fresh re-read the log.
+ * The import's native record (the tool's own session id, no target) marks how far the log was read.
+ */
+export function refreshImport(gw, id, source) {
+  if (!source?.file || !["claude", "codex"].includes(source.tool)) return 0;
+  const marks = gw.sessionStore.records(id)
+    .filter((r) => r.type === "native" && !r.actor?.target && r.actor?.tool === source.tool && Number.isFinite(tsMs(r.ts)));
+  if (!marks.length) return 0;
+  const since = Math.max(...marks.map((r) => tsMs(r.ts)));
+  let text;
+  try { text = readFileSync(source.file, "utf8"); } catch { return 0; }
+  const fresh = convert(source.tool, text).filter((r) => ["turn", "note", "workspace", "command"].includes(r.type) && r.ts && tsMs(r.ts) > since);
+  if (!fresh.length) return 0;
+  const upTo = new Date(Math.max(...fresh.map((r) => tsMs(r.ts)))).toISOString();
+  // The new mark repeats the import's own record (same id and kind), so nothing else about the session changes.
+  const mark = marks.at(-1);
+  gw.sessionStore.append(id, ...fresh, { type: "native", ts: upTo, actor: { tool: source.tool }, id: String(mark.id), kind: mark.kind ?? "session" });
+  return fresh.filter((r) => r.type === "turn").length;
 }
 
 /** The cli-baton session that recorded this native session id (from an agent it ran), if any. */

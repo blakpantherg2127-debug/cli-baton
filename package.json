@@ -10,6 +10,7 @@
   ],
   "scripts": {
     "test": "npm test --workspaces",
+    "test:relay": "npm run test:relay -w cli-baton",
     "test:coverage": "npm run test:coverage -w cli-baton",
     "eval": "npm run eval -w cli-baton",
     "typecheck": "npm run typecheck -w cli-baton",

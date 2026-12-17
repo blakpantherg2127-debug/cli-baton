@@ -2,7 +2,7 @@
 // maintainer's machine; walls and resets can't be triggered on demand, so they are scripted here.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, writeFileSync, readFileSync, existsSync } from "node:fs";
+import { mkdtempSync, writeFileSync, readFileSync, existsSync, chmodSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { execFileSync } from "node:child_process";
@@ -232,4 +232,90 @@ test("checkpoints leave out build output the project's .gitignore misses, and hu
   const files = git(dir, "show", "--name-only", "--format=", "HEAD").split("\n").filter(Boolean);
   assert.ok(files.includes("steps.txt"), files.join(","));
   assert.ok(!files.some((f) => f.startsWith("target/") || f === "huge.bin"), files.join(","));
+});
+
+// A pre-commit hook in the repo under test (git runs it with sh, on Windows too).
+function hook(dir, script) { const p = join(dir, ".git", "hooks", "pre-commit"); writeFileSync(p, script); chmodSync(p, 0o755); return p; }
+/** An agent that writes all three steps in one turn. */
+const oneShot = (log) => ({ id: "aa", kind: "cli", capabilities: () => ({ agentMode: true }), invoke: async (req) => {
+  log.push(req.prompt);
+  writeFileSync(join(req.cwd, "steps.txt"), "a step\nb step\nc step\n");
+  return { text: "wrote three steps", usage: { input: 1, output: 1 } };
+} });
+
+test("relay: passing tests on work that isn't committed are not done; the commit is retried, then the committed revision is verified", async () => {
+  const clock = { t: Date.now() }, log = [];
+  const dir = repo();
+  // The hook rejects the first commit only, as a flaky hook or a stale lock file would.
+  hook(dir, '#!/bin/sh\nm="$(git rev-parse --git-dir)/rejected-once"\nif [ ! -f "$m" ]; then touch "$m"; echo "pre-commit: lint failed" >&2; exit 1; fi\nexit 0\n');
+  const gw = await createGateway({ adapters: [oneShot(log)], detect: false, now: () => clock.t, stateDir: join(dir, ".clibaton"), sharedStateDir: false, config: { targets: { aa: { adapter: "aa", provider: "a" } } } });
+  try {
+    const r = await relay(gw, { ...quiet, cwd: dir, goal: "Write three steps.", verify: "node check.js", now: () => clock.t });
+    assert.equal(r.status, "done");
+    assert.equal(log.length, 1, "the same work was committed on retry, without another coding turn");
+    assert.equal(git(dir, "rev-list", "--count", "main..HEAD"), "1", "done means a commit holds the work");
+    assert.equal(git(dir, "status", "--porcelain"), "");
+    const st = readRelay(gw);
+    assert.equal(st.turns[0].commit, git(dir, "rev-parse", "HEAD"));
+    assert.equal(st.uncommitted, undefined);
+    assert.match(st.summary, new RegExp(`passes on commit ${git(dir, "rev-parse", "--short", "HEAD")}`));
+  } finally { await gw.close(); }
+});
+
+test("relay: a commit that keeps failing stops the relay as stuck, never done; the next agent gets git's error; --resume finishes once it's fixed", async () => {
+  const clock = { t: Date.now() }, log = [];
+  const dir = repo();
+  const h = hook(dir, '#!/bin/sh\necho "pre-commit: lint failed in steps.txt" >&2\nexit 1\n');
+  const gw = await createGateway({ adapters: [oneShot(log)], detect: false, now: () => clock.t, stateDir: join(dir, ".clibaton"), sharedStateDir: false, config: { targets: { aa: { adapter: "aa", provider: "a" } } } });
+  try {
+    const r = await relay(gw, { ...quiet, cwd: dir, goal: "Write three steps.", verify: "node check.js", now: () => clock.t, stallTurns: 3 });
+    assert.equal(r.status, "stuck");
+    assert.equal(git(dir, "rev-list", "--count", "main..HEAD"), "0", "nothing was committed");
+    assert.equal(log.length, 2, "turn 1, a commit retry, turn 2: three failed commits");
+    assert.match(log[1], /could not commit a checkpoint[\s\S]*pre-commit: lint failed in steps\.txt[\s\S]*without bypassing the hook/);
+    const st = readRelay(gw);
+    assert.equal(st.status, "stuck");
+    assert.match(st.summary, /checkpoint commit failed 3 times in a row[\s\S]*not committed, so the task isn't done/);
+    assert.ok(st.turns.every((t) => t.uncommitted && t.commit === null));
+    // The user fixes the hook; --resume commits the staged work, verifies that revision and finishes.
+    rmSync(h);
+    const again = await relay(gw, { ...quiet, cwd: dir, resume: true, now: () => clock.t });
+    assert.equal(again.status, "done");
+    assert.equal(log.length, 2, "no new coding turn was needed");
+    assert.equal(git(dir, "rev-list", "--count", "main..HEAD"), "1");
+    assert.equal(git(dir, "status", "--porcelain"), "");
+  } finally { await gw.close(); }
+});
+
+test("relay: a check that doesn't finish this turn (output over its limit) never reuses an earlier pass", async () => {
+  const clock = { t: Date.now() }, log = [];
+  const verdicts = [{ approve: false, issues: ["steps.txt must end with a done line"] }, { approve: true, issues: [] }];
+  const reviewer = { id: "rev", kind: "cli", capabilities: () => ({ agentMode: false }), invoke: async () => ({ text: JSON.stringify(verdicts.shift()), usage: { input: 1, output: 1 } }) };
+  // Turn 1 passes; turn 2 breaks it, and the broken check prints more than verify keeps; turn 3 fixes it.
+  const edits = [() => "a step\nb step\nc step\n", (t) => `${t}BREAK\n`, (t) => t.replace("BREAK\n", "done\n")];
+  const worker = { id: "aa", kind: "cli", capabilities: () => ({ agentMode: true }), invoke: async (req) => {
+    log.push(req.prompt);
+    const f = join(req.cwd, "steps.txt");
+    writeFileSync(f, edits[log.length - 1](readFileSync(f, "utf8")));
+    return { text: "edited", usage: { input: 1, output: 1 } };
+  } };
+  const dir = repo();
+  writeFileSync(join(dir, "check.js"), "const t = require('fs').readFileSync('steps.txt','utf8');\nif (t.includes('BREAK')) { process.stdout.write('noise\\n'.repeat(1700000)); console.log('not ok 1 - broken'); process.exitCode = 1; }\nelse if (t.split('\\n').filter(Boolean).length >= 3) console.log('# pass 1\\n# fail 0');\nelse { console.log('# pass 0\\n# fail 1'); process.exitCode = 1; }\n");
+  // The project's own .gitignore ignores the state folder: checkpoints must still commit cleanly.
+  writeFileSync(join(dir, ".gitignore"), ".clibaton/\n");
+  git(dir, "add", "-A"); git(dir, "commit", "-q", "-m", "loud check");
+  const gw = await createGateway({ adapters: [worker, reviewer], detect: false, now: () => clock.t, stateDir: join(dir, ".clibaton"), sharedStateDir: false,
+    config: { targets: { aa: { adapter: "aa", provider: "a" }, rev: { adapter: "rev", provider: "r" } } } });
+  try {
+    const r = await relay(gw, { ...quiet, cwd: dir, goal: "Write three steps.", verify: "node check.js", on: ["aa"], review: true, now: () => clock.t });
+    assert.equal(r.status, "done");
+    const st = readRelay(gw);
+    assert.equal(st.turns[1].tests.incomplete, "OUTPUT_TOO_LARGE");
+    assert.equal(st.turns.length, 3, "turn 2's unfinished check was not taken as turn 1's pass");
+    assert.match(log[2], /does not pass yet \(did not finish/);
+    assert.equal(st.reviews.length, 2);
+    assert.ok(!readFileSync(join(dir, "steps.txt"), "utf8").includes("BREAK"));
+    assert.equal(git(dir, "rev-list", "--count", "main..HEAD"), "3");
+    assert.equal(git(dir, "status", "--porcelain"), "");
+  } finally { await gw.close(); }
 });
