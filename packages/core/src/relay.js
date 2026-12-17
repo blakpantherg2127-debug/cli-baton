@@ -25,6 +25,7 @@ import { ciChanges, describeCiChanges } from "./ci-config.js";
 import { committedOutput, describeOutput } from "./build-output.js";
 import { addedDebugStops, describeDebugStops } from "./debug-stops.js";
 import { committedLargeFiles, describeLargeFiles } from "./large-files.js";
+import { convertedLineEndings, describeLineEndings } from "./line-endings.js";
 import { projectChecks, runProjectCheck, describeProjectFailure, notInstalled, loosenedConfig, checksWithOriginalConfig } from "./project-checks.js";
 export { TEST_FILE, TEST_DATA };
 import { takeRelayLock } from "./supervise.js";
@@ -981,6 +982,12 @@ export async function verifyCompletion(gw, st, o, info, tests) {
   if (st.base) {
     const big = await committedLargeFiles(o.cwd, st.catchUp?.tip ?? st.base, "HEAD", { signal: o.signal }).catch(() => []);
     if (big.length) problems.push(`the work commits ${big.length === 1 ? "a very large file" : "very large files"}, which every clone of the repository would carry from then on: ${describeLargeFiles(big)}. Take ${big.length === 1 ? "it" : "them"} out of the branch (\`git rm --cached <path>\`), and keep ${big.length === 1 ? "it" : "them"} outside the repository or in Git LFS`);
+  }
+  // 4h. No file whose line endings the work converted wholesale: every line shows as changed,
+  //     so review can't see the real change, and a shell script with CRLF endings stops running.
+  if (st.base) {
+    const flips = await convertedLineEndings(o.cwd, st.catchUp?.tip ?? st.base, "HEAD", { signal: o.signal }).catch(() => []);
+    if (flips.length) problems.push(`the work converts the line endings of ${describeLineEndings(flips)}, so every line shows as changed and the real change can't be reviewed. Put each file's original line endings back, and keep the change`);
   }
   // 5. With --clean-verify: the same in a fresh checkout of the commit, so nothing uncommitted or
   //    ignored on disk (a generated file, a local config) makes it pass.

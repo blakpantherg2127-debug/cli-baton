@@ -78,12 +78,16 @@ A relay is **done** only when all of these hold for one committed revision on it
    heap snapshot, a profile, a downloaded archive or a dataset passes every test, but every clone
    of the repository carries it from then on, and hosts refuse a push past their limit. Files in
    Git LFS are small pointers in the tree, so they never count.
-10. **All the work is committed.** Every turn is a commit on `baton/relay-…`, and anything left
+10. **No file's line endings are converted** wholesale (LF to CRLF or back), as an editor or a
+   tool on Windows can do when it saves a file: every line then shows as changed, review can't
+   see the real change, and a shell script with CRLF endings stops running. Short files, binaries
+   and Windows-only files (`.bat`, `.cmd`, `.ps1`, `.sln`) aren't counted.
+11. **All the work is committed.** Every turn is a commit on `baton/relay-…`, and anything left
    uncommitted means not done.
-11. **With `--clean-verify`, all of it again in a fresh checkout** of that commit, so a file that is
+12. **With `--clean-verify`, all of it again in a fresh checkout** of that commit, so a file that is
    only on disk (generated, ignored, never committed) can't make it pass. The test count is
    compared there too.
-12. **In a worktree, the branch merges cleanly into the branch it goes into** (yours, as it is
+13. **In a worktree, the branch merges cleanly into the branch it goes into** (yours, as it is
    now). If yours moved on while the agents worked, the relay merges it in, checks everything
    again on the result, and has the next agent resolve any conflict; done then also needs no
    conflict markers left. Your branch itself is never touched. `--no-update-branch` only reports

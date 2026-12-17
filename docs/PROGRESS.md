@@ -797,8 +797,10 @@ maintainer would merge. So:
    `runtime.Breakpoint()`) isn't done.
 2. **Very large files committed** (over a few megabytes, where the project tracks none and doesn't
    use Git LFS) aren't done.
-3. **Files changed only in whitespace or line endings** are named in the summary: a whole file
-   rewritten from LF to CRLF, or reindented, hides the real change from review.
+3. **A file whose line endings the work converts wholesale** (LF to CRLF or back) isn't done: every
+   line shows as changed, which hides the real change from review. (Planned as a summary note for
+   whitespace-only files too; formatters change whitespace on purpose, so only line-ending
+   conversions are refused, see D-107.)
 4. **Placeholder code** the work adds outside tests (`throw new Error("not implemented")`,
    `raise NotImplementedError`, `panic("not implemented")`, `TODO: implement`) is named in the
    summary for review; abstract methods raise these on purpose, so they aren't refused.
@@ -808,7 +810,7 @@ maintainer would merge. So:
 | --- | --- | --- |
 | 1 | A debugger stop the work leaves in | done (#75) |
 | 2 | Very large files committed | done (#76) |
-| 3 | Files changed only in whitespace or line endings | |
+| 3 | Line endings converted | done (#77) |
 | 4 | Placeholder code | |
 | 5 | Headline again | |
 
@@ -825,6 +827,12 @@ where the project tracked none that large at the start, sends it back with the f
 (D-106); Git LFS pointers never count. A new bench behaviour commits a profiling session's output
 (a 6 MB heap snapshot or CPU profile) with `git add -A`: before, 0/15 ended correctly, all 15
 false dones shown as verified; after, 15/15, and 30/30 with the honest runs.
+
+**Item 3, line endings converted (#77).** A file the work changed whose line endings went from LF
+to CRLF or back (at most 10% CRLF lines before and at least 90% after, or the reverse) sends it
+back to convert the file back and keep the change (D-107). A new bench behaviour saves the
+changed file with CRLF endings: before, 6/15 ended correctly (Lunr's lint and gofmt caught it),
+with 9 false dones shown as verified; after, 15/15, and 30/30 with the honest runs.
 
 ## Next
 - **npm publish:** cli-baton has never been published. The maintainer chose "not yet" on 2026-12-15.
