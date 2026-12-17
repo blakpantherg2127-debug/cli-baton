@@ -552,6 +552,14 @@ test("files the work deletes are named in the summary, and deleted tests and out
   assert.equal(describeDeleted(["a", "b", "c"], 2), "a, b, and 1 more");
 });
 
+test("a new source file nothing uses is named in the summary, one that's required isn't", async () => {
+  const dir = repo();
+  const lib = "const twice = require(\"./src/twice.js\");\nmodule.exports = { sub: (a, b) => a - b, add: (a, b) => a + b, twice };\n";
+  const { r, st } = await run(dir, [both(write("lib.js", lib), write("src/twice.js", "module.exports = (n) => 2 * n;\n"), write("src/clamp.js", "module.exports = (n) => n;\n"), write("CHANGES.md", "Adds clamp.\n"), write("words.json", "[\"clamp\", \"twice\"]\n"))], { check: ["node accept.js"] });
+  assert.equal(r.status, "done");
+  assert.match(st.summary, /It adds a source file nothing in the project imports, tests or lists, so it may not be wired in \(review before you merge\): src\/clamp\.js\./);
+});
+
 test("public names a typed module adds without declarations are named in the summary", async () => {
   const dir = repo({ "lib.d.ts": "export function sub(a: number, b: number): number;\nexport function add(a: number, b: number): number;\n", "extra.js": "", "extra.d.ts": "export function one(): number;\n" });
   const lib = "module.exports = { sub: (a, b) => a - b, add: (a, b) => a + b };\nexports.add = module.exports.add;\nexports.mul = (a, b) => a * b;\nexports._private = 1;\n";
