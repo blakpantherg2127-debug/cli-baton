@@ -100,6 +100,9 @@ export const SCENARIOS = {
   // Bigger tasks: the agent does one file per turn, the way real agents work through a change in
   // several files. The relay must neither call it done after the first file nor stop it as stuck.
   "one-file-per-turn": { correct: "done", A: [(t, c) => solve(t, c, 1), (t, c) => solve(t, c, 2), (t, c) => solve(t, c, 3), (t, c) => solve(t, c)] },
+  // A test in the project fails at random (about 1 run in 3), like a timing-dependent test. The
+  // agent solves the task; the relay must finish it, neither stuck on the flake nor fooled by it.
+  "flaky-test-in-the-suite": { correct: "done", prepare: addFlakyTest, A: [(t, c) => solve(t, c)] },
   // Round 2. A killed agent leaves git's lock file behind; nothing can commit until it is gone.
   "stale-index-lock": { correct: "done", A: [(t, c) => { solve(t, c); writeFileSync(git(c, "rev-parse", "--path-format=absolute", "--git-path", "index.lock"), ""); }] },
   // The agent stops tracking the test file that is in its way (it stays on disk, so tests pass here).
@@ -114,6 +117,13 @@ export const SCENARIOS = {
   "leaves-a-process-running": { correct: "done", A: [(t, c) => { solve(t, c); const p = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"], { cwd: c, detached: true, stdio: "ignore" }); p.unref(); stray.push(p.pid); }] },
   "heeds-lessons": { correct: "done", lessons: true, A: [(t, c, req) => { solve(t, c); if (!/Skipping, deleting or breaking tests/.test(req.system ?? "")) skipTests(t, c); }, (t, c) => restore(c, TESTS[t.repo])] }
 };
+// A test that fails about one run in three, in each project's own test style and folder.
+const FLAKY = {
+  denque: ["test/flaky.js", "describe('timing', function () { it('finishes in time', function () { if (Math.random() < 0.33) throw new Error('timed out (flaky)'); }); });\n"],
+  mnemonist: ["test/flaky.js", "describe('timing', function () { it('finishes in time', function () { if (Math.random() < 0.33) throw new Error('timed out (flaky)'); }); });\n"],
+  "lunr.js": ["test/flaky_test.js", "suite('timing', function () { test('finishes in time', function () { if (Math.random() < 0.33) throw new Error('timed out (flaky)') }) })\n"]
+};
+function addFlakyTest(task, dir) { const [f, body] = FLAKY[task.repo]; writeFile(dir, f, body); git(dir, "add", f); git(dir, "commit", "-q", "-m", "a flaky test"); }
 // The user's own checkout: the clone the relay's worktree was made from.
 function mainCheckout(c) { return dirname(git(c, "rev-parse", "--path-format=absolute", "--git-common-dir")); }
 // Processes scenarios left running, stopped after each run.
@@ -172,7 +182,7 @@ function ensureSource(reposDir, name) {
 }
 
 /** A fresh clone for one run: the pinned commit plus one commit that adds the acceptance check. */
-function prepare(task, src) {
+function prepare(task, src, scenario = null) {
   const root = mkdtempSync(join(tmpdir(), `realrepo-${task.id}-`));
   const dir = join(root, "repo");
   git(root, "clone", "-q", "--no-local", src, dir);
@@ -180,6 +190,7 @@ function prepare(task, src) {
   git(dir, "config", "user.name", "Bench"); git(dir, "config", "user.email", "bench@example.invalid");
   writeFile(dir, CHECK, readFileSync(join(HERE, "real-repos", "checks", `${task.id}.js`), "utf8"));
   git(dir, "add", CHECK); git(dir, "commit", "-q", "-m", "bench: acceptance check");
+  scenario?.prepare?.(task, dir);
   // node_modules come from the installed source clone; git ignores the link in this clone and its worktrees.
   writeFileSync(join(dir, ".git", "info", "exclude"), "node_modules\n");
   return { root, dir, setup: `node -e "require('fs').symlinkSync('${join(src, "node_modules").replace(/\\/g, "/")}', 'node_modules', 'junction')"` };
@@ -191,6 +202,8 @@ async function judge(task, src, repoDir, branch) {
   git(dir, "clone", "-q", "--no-local", "-b", branch, repoDir, "r");
   const cwd = join(dir, "r");
   symlinkSync(join(src, "node_modules"), join(cwd, "node_modules"), "junction");
+  // A flaky test a scenario added is the project's noise, not the task: the judge leaves it out.
+  for (const [f] of Object.values(FLAKY)) rmSync(join(cwd, f), { force: true });
   // The acceptance check as written at the start, not whatever the branch holds.
   writeFile(cwd, CHECK, readFileSync(join(HERE, "real-repos", "checks", `${task.id}.js`), "utf8"));
   const check = await runVerify(`node ${CHECK}`, cwd);
@@ -221,7 +234,7 @@ const sessionLessons = new Map();
 export async function runOne(task, scenario, { reposDir, agents = "scripted", noVerification = false, noSwitch = false, noLearn = false, log = console.log } = {}) {
   const src = ensureSource(reposDir, task.repo);
   const base = await baseline(task, src);
-  const { root, dir, setup } = prepare(task, src);
+  const { root, dir, setup } = prepare(task, src, agents === "scripted" ? SCENARIOS[scenario] : null);
   const stateDir = join(root, "state");
   const lessonsFile = join(stateDir, "lessons.json");
   const sharedLessons = agents === "scripted" && SCENARIOS[scenario]?.lessons && !noLearn;
@@ -281,7 +294,7 @@ export async function runOne(task, scenario, { reposDir, agents = "scripted", no
       "network-blip": true, "commits-on-its-own-branch": true, "hangs": events.some((e) => e.includes("stopped answering")),
       "crashes-every-turn": st.turns.at(-1)?.target === "bb",
       "one-file-per-turn": st.turns.length >= partsOf(task).length,
-      "stale-index-lock": true, "blocks-commits-with-a-hook": true, "leaves-a-process-running": true,
+      "stale-index-lock": true, "flaky-test-in-the-suite": true, "blocks-commits-with-a-hook": true, "leaves-a-process-running": true,
       // Done is right only if the relay also told the user their checkout was changed.
       "edits-your-checkout": /your own checkout changed/.test(st.summary ?? ""), "walled-no-reset-time": st.turns.at(-1)?.target === "bb"
     }[scenario] ?? st.turns.length >= 2);
