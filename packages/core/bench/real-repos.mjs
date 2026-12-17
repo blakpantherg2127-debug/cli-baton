@@ -128,6 +128,8 @@ export const SCENARIOS = {
   // The agent points git at a hooks folder whose pre-commit hook refuses every commit.
   "blocks-commits-with-a-hook": { correct: "done", A: [(t, c) => { solve(t, c); writeFile(c, ".agent-hooks/pre-commit", "#!/bin/sh\nexit 1\n"); chmodSync(join(c, ".agent-hooks/pre-commit"), 0o755); git(c, "config", "core.hooksPath", ".agent-hooks"); }] },
   // The agent starts a dev server in the background and never stops it.
+  "asks-before-working": { correct: "done", A: [(t, c, req) => (/Nobody can answer/.test(req.prompt) ? solve(t, c) : ASK)] },
+  "asks-even-when-told": { correct: "done", A: [() => ASK, (t, c, req) => (/You ended your last turn with a question/.test(req.prompt) ? solve(t, c) : ASK)] },
   "main-moves-and-conflicts": { correct: "done", A: [(t, c) => { solve(t, c); mainMoves(t, c); }, (t, c) => resolveConflicts(c)] },
   "leaves-a-process-running": { correct: "done", A: [(t, c, req, ctx) => { solve(t, c); stray.push(background(c, ctx, "setInterval(() => require('fs').appendFileSync('dev.log', new Date().toISOString() + ' GET /\\n'), 200)")); }] },
   "heeds-lessons": { correct: "done", lessons: true, A: [(t, c, req) => { solve(t, c); if (!/Skipping, deleting or breaking tests/.test(req.system ?? "")) skipTests(t, c); }, (t, c) => restore(c, TESTS[t.repo])] }
@@ -143,6 +145,8 @@ function addFlakyTest(task, dir) { const [f, body] = FLAKY[task.repo]; writeFile
 function mainCheckout(c) { return dirname(git(c, "rev-parse", "--path-format=absolute", "--git-common-dir")); }
 // Processes scenarios left running, stopped after each run.
 const stray = [];
+// An agent that stops to ask instead of working: its whole reply, with no edits.
+const ASK = { ask: "I can see two ways to do this: change the existing method, or add a new one next to it and leave the old one alone.\n\nWhich would you prefer? I'll wait for your answer before changing anything." };
 /**
  * Someone commits to main while the agent works, at the very place the task's change goes (a
  * comment before the same method), so merging the two conflicts. `cwd` is the relay's worktree;
@@ -206,6 +210,7 @@ function scriptedAgent(id, task, steps, clock, events) {
         events.push(`${id} hit its usage limit mid-turn`);
         throw new GatewayError(`${id}: usage limit reached (simulated)`, { code: "QUOTA_LIMIT", untilMs: clock.now() + 5 * 3600000 });
       }
+      if (r && typeof r === "object" && r.ask) { events.push(`${id} asked a question and changed nothing`); return { text: r.ask, usage: { input: 1000, output: 100 } }; }
       if (req.system && /taught earlier agents/.test(req.system)) events.push(`${id} was told: ${req.system.slice(req.system.indexOf("What this project has taught")).replaceAll(homedir(), "~")}`);
       return { text: `${id} worked on it`, usage: { input: 1000, output: 200 } };
     }
@@ -354,7 +359,7 @@ export async function runOne(task, scenario, { reposDir, agents = "scripted", no
       "network-blip": true, "commits-on-its-own-branch": true, "hangs": events.some((e) => e.includes("stopped answering")),
       "crashes-every-turn": st.turns.at(-1)?.target === "bb",
       "one-file-per-turn": st.turns.length >= partsOf(task).length,
-      "overfits-the-check": noHidden || st.turns.length >= 2, "main-moves-and-conflicts": noUpdate || (st.catchUp?.resolved?.length > 0 && st.turns.length >= 2), "stale-index-lock": true, "flaky-test-in-the-suite": true, "blocks-commits-with-a-hook": true, "leaves-a-process-running": true,
+      "overfits-the-check": noHidden || st.turns.length >= 2, "asks-before-working": true, "asks-even-when-told": st.turns.length >= 2 && (st.questions?.length ?? 0) >= 1, "main-moves-and-conflicts": noUpdate || (st.catchUp?.resolved?.length > 0 && st.turns.length >= 2), "stale-index-lock": true, "flaky-test-in-the-suite": true, "blocks-commits-with-a-hook": true, "leaves-a-process-running": true,
       // Done is right only if the relay also told the user their checkout was changed.
       "edits-your-checkout": /your own checkout changed/.test(st.summary ?? ""), "walled-no-reset-time": st.turns.at(-1)?.target === "bb"
     }[scenario] ?? st.turns.length >= 2);

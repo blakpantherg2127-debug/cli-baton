@@ -85,6 +85,9 @@ It edits code without you watching, so here is exactly what it does:
   back to the relay's branch; a stale git lock or a hooks path the agent changed is undone; a dev
   server or watcher it left running is stopped (Linux and macOS); edits it made in your own
   checkout are reported, never reverted. Each prints a `note:` line.
+- **Nobody has to answer its agents.** Every agent is told nobody can answer questions while it
+  runs, so where the goal is unclear it should choose and say what it chose. One that stops to ask
+  anyway has its question quoted back and is told to carry on; the summary lists what was asked.
 - **It stops on its own** when the tests pass; when nothing changes for 3 turns (one agent) or
   4 turns across agents (after the switch has had its chance); when agents keep
   failing for reasons other than a limit; or at `--max-turns` (30) / `--max-hours` (24).
