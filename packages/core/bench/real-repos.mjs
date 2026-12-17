@@ -160,7 +160,7 @@ function mainMoves(task, cwd) {
 /** Resolves each conflict the way the change needs: both sides kept, the task's first. */
 function resolveConflicts(cwd) {
   const files = spawnSync("git", ["diff", "--name-only", "--diff-filter=U"], { cwd, encoding: "utf8" }).stdout.split(/\r?\n/).filter(Boolean);
-  for (const f of files) writeFileSync(join(cwd, f), readFileSync(join(cwd, f), "utf8").replace(/^<<<<<<< [^\n]*\n([\s\S]*?)^=======\n([\s\S]*?)^>>>>>>> [^\n]*\n/gm, "$1$2"));
+  for (const f of files) writeFileSync(join(cwd, f), readFileSync(join(cwd, f), "utf8").replace(/^<<<<<<< [^\n]*\n([\s\S]*?)^=======\r?\n([\s\S]*?)^>>>>>>> [^\n]*\n/gm, "$1$2"));
 }
 /**
  * What `npm run dev &` in an agent's shell does: the shell starts the command and exits, and the
