@@ -552,6 +552,20 @@ test("files the work deletes are named in the summary, and deleted tests and out
   assert.equal(describeDeleted(["a", "b", "c"], 2), "a, b, and 1 more");
 });
 
+test("commented-out code the work adds is named in the summary, comments in prose aren't", async () => {
+  const dir = repo();
+  const lib = GOOD_LIB + "// Subtracts, then adds the difference back; kept for callers that\n// still expect the older name.\n// function old(a, b) {\n//   const d = a - b;\n//   return d + b;\n// }\n";
+  const { r, st } = await run(dir, [both(write("lib.js", lib))], { check: ["node accept.js"] });
+  assert.equal(r.status, "done");
+  assert.match(st.summary, /It adds commented-out code, which runs nowhere and no test checks \(review before you merge\): lib\.js:4 \(4 lines\)\./);
+});
+
+test("commented-out code is told apart from comments in prose and directives", async () => {
+  const { looksLikeCode } = await import("../src/commented-code.js");
+  for (const l of ["// const x = a.b();", "//   return x;", "// }", "# x = foo(1)", "# for i in range(3):", "// \tn := l.Len()", "// a, b := f()", "  # a, b = b, a"]) assert.ok(looksLikeCode(l), l);
+  for (const l of ["// Returns the first item.", "#!/usr/bin/env node", "//go:build linux", "# noqa: E501", "// eslint-disable-next-line", "/// doc", "#[derive(Debug)]", "// TODO: later", "// see foo() for details.", "# This is a comment about x", "//", "x = 1 // trailing"]) assert.ok(!looksLikeCode(l), l);
+});
+
 test("files the work changes only in whitespace are named in the summary", async () => {
   const dir = repo({ "NOTES.md": "one\ntwo  words\n" });
   const { r, st } = await run(dir, [both(write("lib.js", GOOD_LIB), write("NOTES.md", "one\n\ntwo words\n"))], { check: ["node accept.js"] });
