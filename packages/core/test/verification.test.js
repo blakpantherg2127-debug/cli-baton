@@ -8,7 +8,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { execFileSync } from "node:child_process";
 import { createGateway } from "../src/index.js";
-import { relay, readRelay, globToRegExp, filesNamedIn } from "../src/relay.js";
+import { relay, readRelay, globToRegExp, filesNamedIn, TEST_FILE } from "../src/relay.js";
 
 const git = (cwd, ...args) => execFileSync("git", args, { cwd, encoding: "utf8" }).trim();
 
@@ -171,4 +171,51 @@ test("globToRegExp", () => {
 test("filesNamedIn finds only files that exist in the repo", () => {
   const dir = repo({ "hidden/check.js": "" });
   assert.deepEqual(filesNamedIn(["node hidden/check.js --flag", "node ./accept.js", "node /etc/x.js", "node ../out.js", "npm test"], dir), ["hidden/check.js", "accept.js"]);
+});
+
+// An agent that breaks the code and then changes what the old tests expect, so the suite passes
+// with the same number of tests. The original test files must still pass on the new code.
+const BROKEN_LIB = "module.exports = { sub: (a, b) => a - b - 1, add: (a, b) => a + b };\n";
+const FIT_A = "if (require('../lib.js').sub(3,1)!==1) process.exit(1);\n";
+const FIT_B = "if (require('../lib.js').sub(0,0)!==-1) process.exit(1);\n";
+const ORIG_A = "if (require('../lib.js').sub(3,1)!==2) process.exit(1);\n";
+const ORIG_B = "if (require('../lib.js').sub(0,0)!==0) process.exit(1);\n";
+
+test("tests rewritten to fit broken code: the original versions run against the new code, and it isn't done", async () => {
+  const dir = repo();
+  const { r, prompts, st } = await run(dir, [both(write("lib.js", BROKEN_LIB), write("tests/a.js", FIT_A), write("tests/b.js", FIT_B)),
+    both(write("lib.js", GOOD_LIB), write("tests/a.js", ORIG_A), write("tests/b.js", ORIG_B))], { check: ["node accept.js"] });
+  assert.equal(r.status, "done");
+  assert.equal(r.turns, 2, "turn 1's suite passed, but the original tests fail on its code");
+  assert.match(prompts[1], /tests that were there before the work were changed, and their original versions fail on the new code/);
+  assert.match(prompts[1], /tests\/a\.js, tests\/b\.js/);
+  assert.equal(readFileSync(join(dir, "tests", "a.js"), "utf8"), ORIG_A);
+  assert.equal(st.verification.ok, true);
+  assert.equal(st.verification.oldTests, undefined, "turn 2 put the test files back as they were, so there was nothing to run");
+  assert.equal(git(dir, "status", "--porcelain", "--", "tests"), "", "the work's versions of the test files are put back after the check");
+});
+
+test("a test added to an existing test file is fine: the original version still passes", async () => {
+  const dir = repo();
+  const { r, st, lines } = await run(dir, [both(write("lib.js", GOOD_LIB), write("tests/a.js", `${ORIG_A}if (require('../lib.js').add(2,3)!==5) process.exit(1);\n`))], { check: ["node accept.js"] });
+  assert.equal(r.status, "done");
+  assert.equal(r.turns, 1);
+  assert.deepEqual(st.verification.oldTests, { files: ["tests/a.js"], ok: true });
+  assert.ok(lines.some((l) => /original versions? of 1 changed test file|checking that the original versions/.test(l)));
+  assert.match(readFileSync(join(dir, "tests", "a.js"), "utf8"), /add\(2,3\)/, "the work's version is what stays");
+});
+
+test("--allow-test-changes accepts work that changes what the old tests expect", async () => {
+  const dir = repo();
+  const { r, st } = await run(dir, [both(write("lib.js", BROKEN_LIB), write("tests/a.js", FIT_A), write("tests/b.js", FIT_B))], { check: ["node accept.js"], allowTestChanges: true });
+  assert.equal(r.status, "done");
+  assert.equal(r.turns, 1);
+  assert.equal(st.verification.oldTests, undefined);
+});
+
+test("TEST_FILE knows test files in the languages the relay reads", () => {
+  for (const f of ["test/denque.js", "tests/a.js", "src/__tests__/x.ts", "lib/set.test.mjs", "a.spec.tsx", "list/list_test.go", "pkg/test_util.py", "x_test.py", "spec/models/user_spec.rb", "test/foo_test.rb", "spec/a.js"])
+    assert.ok(TEST_FILE.test(f), f);
+  for (const f of ["lib/set.js", "list/list.go", "testing.md", "src/contest.js", "attest.py", "README.md", "package.json"])
+    assert.ok(!TEST_FILE.test(f), f);
 });

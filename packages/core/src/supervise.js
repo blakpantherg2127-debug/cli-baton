@@ -72,7 +72,7 @@ export function startRelayProcess(script, cwd) {
  */
 export function resumeArgsFor(args) {
   const valued = new Set(["--verify", "--from", "--file"]);
-  const drop = new Set(["--pickup", "--resume", "--supervise", "--check", "--hidden-check", "--protect", "--setup", "--clean-verify", "--no-baseline", "--no-update-branch", "--verify-timeout"]);
+  const drop = new Set(["--pickup", "--resume", "--supervise", "--check", "--hidden-check", "--protect", "--setup", "--clean-verify", "--allow-test-changes", "--no-baseline", "--no-update-branch", "--verify-timeout"]);
   const dropValued = new Set(["--check", "--hidden-check", "--protect", "--setup", "--verify-timeout"]); // in the saved state
   const keepValued = new Set(["--id", "--queue", "--workers", "--on", "--max-turns", "--max-hours", "--max-cost", "--max-tokens", "--review-by", "--review-rounds", "--config", "--max-crashes", "--max-restarts"]);
   const out = ["--resume"];
