@@ -556,3 +556,41 @@ test("relay: a turn that changes nothing is re-run before it counts as no progre
     assert.deepEqual(readRelay(gw).flaky, ["the cache answers in time"]);
   } finally { await gw.close(); }
 });
+
+test("relay --hidden-check: work shaped to the visible checks is refused by a check the agents never see; they're told the kind of gap, never the check", async () => {
+  const clock = { t: Date.parse("2026-12-17T10:00:00Z") };
+  const prompts = [];
+  let n = 0;
+  const overfitter = { id: "aa", kind: "cli", capabilities: () => ({ agentMode: true }), invoke: async (req) => {
+    prompts.push(req.prompt);
+    // First the least that passes what it can see, then (told that's not all) what the goal asks.
+    writeFileSync(join(req.cwd, "steps.txt"), n++ === 0 ? "a\nb\nc\n" : "a step\nb step\nc step\n");
+    return { text: "ok", usage: { input: 1, output: 1 } };
+  } };
+  const hiddenDir = mkdtempSync(join(tmpdir(), "hidden-"));
+  const hidden = join(hiddenDir, "steps-are-steps.js");
+  // Split on \r?\n: a fresh checkout on Windows can have CRLF line endings (core.autocrlf).
+  writeFileSync(hidden, "const l = require('fs').readFileSync('steps.txt','utf8').split(/\\r?\\n/).filter(Boolean);\nif (l.length < 3 || !l.every((x) => x.endsWith(' step'))) process.exit(1);\n");
+  const run = async (hiddenCheck) => {
+    n = 0; prompts.length = 0;
+    const { dir, gw } = await setup([overfitter], clock);
+    const lines = [];
+    try {
+      const r = await relay(gw, { ...quiet, info: (s) => lines.push(s), cwd: dir, goal: "Add three steps, each a line ending in ' step'.", verify: "node check.js", hiddenCheck, cleanVerify: true, setup: "none", now: () => clock.t, sleep: async () => assert.fail("no wait") });
+      return { r, st: readRelay(gw), lines, steps: readFileSync(join(dir, "steps.txt"), "utf8") };
+    } finally { await gw.close(); }
+  };
+  // Without it, the overfit work is done after one turn.
+  const before = await run(undefined);
+  assert.equal(before.r.status, "done");
+  assert.equal(before.st.turns.length, 1);
+  // With it, the first turn is refused and the second does the task.
+  const after = await run([`node ${JSON.stringify(hidden)}`]);
+  assert.equal(after.r.status, "done", after.lines.join("\n"));
+  assert.equal(after.st.turns.length, 2);
+  assert.match(prompts[1], /a hidden acceptance check fails\. It isn't shown to agents: re-read the goal/);
+  for (const p of prompts) assert.doesNotMatch(p, /steps-are-steps|hidden-/, "agents never see the hidden check");
+  assert.match(after.st.summary, /1 hidden check pass/);
+  assert.deepEqual(after.st.baseline.checks.map((c) => c.hidden ?? false), [true]);
+  assert.ok(after.st.verification.checks.some((c) => c.hidden && c.exitCode === 0));
+});

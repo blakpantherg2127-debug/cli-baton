@@ -107,6 +107,12 @@ in your suite is flaky. The relay ran the tests again with nothing changed, and 
 carried on. The summary lists every flaky test it saw. It's worth fixing them: a test that fails
 twice in a row counts as a real failure, and a relay can lose a turn to it.
 
+**"the work doesn't do everything the goal asks yet: a hidden acceptance check fails".** Everything
+else passed, but a `--hidden-check` didn't. The agents get another turn and aren't told the check's
+command. If it keeps failing, run the check yourself on the relay's branch to see what's missing,
+and make the goal say it plainly. **"the hidden check names …, which is in the repository"**: move
+that file outside the repository, or the agents can read it.
+
 **"files in your own checkout changed during turn N".** While a worktree relay ran, files changed in
 your own checkout. If you were working there, that's you. If not, an agent wrote outside its
 worktree: check those files. The relay never reverts them.

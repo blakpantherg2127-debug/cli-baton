@@ -175,4 +175,5 @@ test("resume arguments keep agents and limits and drop what the saved state alre
   assert.deepEqual(resumeArgsFor(["Add", "a", "drain()", "--verify", "npm test", "--on", "codex,claude", "--max-cost", "5", "--review", "--supervise"]),
     ["--resume", "--on", "codex,claude", "--max-cost", "5", "--review"]);
   assert.deepEqual(resumeArgsFor(["--pickup", "--from", "claude", "--verify", "npm test"]), ["--resume"]);
+  assert.deepEqual(resumeArgsFor(["Fix", "it", "--verify", "npm test", "--hidden-check", "node ~/checks/x.js", "--check", "node c.js"]), ["--resume"], "checks, hidden ones too, are in the saved state");
 });
