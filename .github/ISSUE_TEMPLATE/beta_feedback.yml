@@ -7,7 +7,7 @@ body:
     attributes:
       label: What did you use it for?
       multiple: true
-      options: [cli-baton continue (interactive), continue --print (headless), Wall notice hook, MCP from Claude Code / Codex / Gemini, Failover in my own code, Quota view or queue, Batch jobs, Other]
+      options: [One-command install / setup, cli-baton continue (interactive), continue --print (headless), relay (unattended), Dashboard, Wall notice hook, MCP from Claude Code / Codex / Gemini, Failover in my own code, Quota view or queue, Batch jobs, Other]
     validations:
       required: true
   - type: textarea
@@ -28,6 +28,16 @@ body:
     attributes:
       label: What did the next agent miss, get wrong or redo?
       description: Run `cli-baton continue --show` to see the handoff it was given.
+  - type: dropdown
+    id: relaydone
+    attributes:
+      label: If you used relay, when it said done, was the work really done?
+      options: ["Yes", "Mostly, small fixes needed", "No, it wasn't done", "It never said done", "Didn't use relay"]
+  - type: dropdown
+    id: install
+    attributes:
+      label: How did the install go?
+      options: ["The one command worked", "It worked after a fix (say what below)", "It failed (say where below)", "Installed by hand"]
   - type: input
     id: setup
     attributes:

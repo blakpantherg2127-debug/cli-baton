@@ -6,41 +6,59 @@ the next agent (Codex, Claude Code or Gemini CLI) with a handoff it can read. It
 your machine, with your own logins and keys**. Nothing is hosted, and nothing is sent to the
 maintainers unless you post it.
 
-## Install (about 3 minutes)
+## Install (about 2 minutes)
 
 You need Node 22.13 or newer, git, and at least two of these signed in: `claude`, `codex`, or
 `gemini` with your own `GEMINI_API_KEY`. (With only one, `continue` still writes the handoff, but
 there's nowhere to switch to.)
 
-cli-baton isn't on npm yet, so install it from a clone. The link means a later `git pull` gives
-you the fixes, with no reinstall.
+**macOS or Linux:**
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/blakpantherg2127-debug/cli-baton/main/scripts/install.sh | sh
+```
+
+**Windows (PowerShell):**
+
+```powershell
+irm https://raw.githubusercontent.com/blakpantherg2127-debug/cli-baton/main/scripts/install.ps1 | iex
+```
+
+The script clones cli-baton into `~/.cli-baton/app` (Windows: `%LOCALAPPDATA%\cli-baton\app`),
+installs what it needs to run, links the `cli-baton` command and runs `cli-baton setup`. Setup
+lists the agents it found and asks whether to start the watcher at login; say yes, so a usage
+limit is noticed without you. Read the script first if you like: it's short, and it changes no
+npm, shell or PATH settings. If your global npm folder isn't writable, the command goes in
+`~/.cli-baton/bin` and the script prints the one line to add to your shell profile.
+
+**Update:** `cli-baton upgrade` (or run the install command again). **Remove:**
+`cli-baton uninstall` lists what it will remove and asks first: the watcher, the Claude Code hook,
+the command and the app folder. `--purge` also deletes cli-baton's shared state (cooldowns, quota
+history, track record). It never touches your projects' `.clibaton/` folders.
+
+<details><summary>Install by hand instead</summary>
 
 ```bash
 git clone https://github.com/blakpantherg2127-debug/cli-baton.git
-```
-
-```bash
 cd cli-baton
-```
-
-```bash
 npm ci
-```
-
-```bash
 npm install -g ./packages/core
+cli-baton setup
 ```
 
-```bash
-cli-baton doctor
-```
+Update with `git pull` and `npm ci` in the clone; remove with `npm uninstall -g cli-baton` and
+delete the clone.
+</details>
 
-`doctor` shows which CLIs it found, their versions, what each version supports, and how to fix
-anything missing. Where the README says `npx cli-baton …`, type `cli-baton …`.
+`cli-baton doctor` shows which CLIs it found, their versions, what each version supports, and how
+to fix anything missing. Where the README says `npx cli-baton …`, type `cli-baton …`.
 
-**Update:** `git pull` and then `npm ci` in the clone. **Remove:** `npm uninstall -g cli-baton`, then delete the clone.
-cli-baton's only other files are `.clibaton/` in projects where you used it, and its cooldown
-state in your user cache folder (`cli-baton doctor` prints where).
+## Your first 15 minutes
+
+1. `cli-baton setup` (the installer already ran it): are all the agents you use listed with ✓?
+2. In a project of yours, `cli-baton lessons` shows what cli-baton has learned there (empty at
+   first) and `cli-baton dashboard` opens the page with your relays, agents and limits.
+3. Then the main thing below.
 
 ## The main thing to try: survive a usage limit
 
@@ -78,11 +96,16 @@ re-explaining? What did it miss, get wrong, or redo?
 - **From inside your agent (MCP):** follow [MCP.md](MCP.md), then tell Codex "continue where Claude
   left off" (`baton_pickup`). You can also ask any agent to "get a second opinion from Codex with
   baton_run".
+- **Let it finish unattended:** `cli-baton relay "<what to do>" --verify "npm test"` works on a
+  branch in a worktree of its own, so your checkout is untouched. It switches agents on its own
+  when one hits a limit or stops making progress, and it calls the task done only after
+  completion verification (no test removed or skipped, the work committed). Watch it with
+  `cli-baton dashboard`, then review the branch. Tell us whether "done" was really done.
 - **Quota:** `cli-baton quota` shows usage, the next reset and the predicted wall per subscription.
   It makes no model calls.
 
-**Cost:** everything uses your own subscription quota or API credit. `continue --show`, `doctor`
-and `quota` are free.
+**Cost:** everything uses your own subscription quota or API credit. `continue --show`, `doctor`,
+`quota`, `dashboard` and `lessons` are free.
 
 ## Reporting
 

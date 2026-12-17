@@ -9,7 +9,7 @@ import { SELF } from "../src/self.js";
 const [cmd = "help", ...rest] = process.argv.slice(2);
 const flags = new Set(rest.filter((a) => a.startsWith("--")));
 const flag = (name, dflt) => { const i = rest.indexOf(name); return i >= 0 && rest[i + 1] && !rest[i + 1].startsWith("--") ? rest[i + 1] : dflt; };
-const positional = rest.filter((a, i) => !a.startsWith("--") && !(i > 0 && rest[i - 1].startsWith("--") && ["--port", "--config", "--tools", "--host", "--out", "--from", "--id", "--model", "--session", "--below", "--on", "--file", "--prompt", "--verify", "--matcher", "--max-turns", "--max-hours", "--relay", "--review-by", "--review-rounds", "--log", "--max-cost", "--max-tokens", "--max-crashes", "--max-restarts", "--queue", "--workers", "--setup", "--check", "--protect", "--switch-after", "--add", "--forget"].includes(rest[i - 1])));
+const positional = rest.filter((a, i) => !a.startsWith("--") && !(i > 0 && rest[i - 1].startsWith("--") && ["--port", "--config", "--tools", "--host", "--out", "--from", "--id", "--model", "--session", "--below", "--on", "--file", "--prompt", "--verify", "--matcher", "--max-turns", "--max-hours", "--relay", "--review-by", "--review-rounds", "--log", "--max-cost", "--max-tokens", "--max-crashes", "--max-restarts", "--queue", "--workers", "--setup", "--check", "--protect", "--switch-after", "--add", "--forget", "--record-install", "--ref", "--repo", "--prefix"].includes(rest[i - 1])));
 /** Every value of a flag that may be given more than once (--check a --check b). */
 const all = (name) => rest.flatMap((a, i) => (a === name && rest[i + 1] && !rest[i + 1].startsWith("--") ? [rest[i + 1]] : []));
 const gwOpts = () => ({ ...(flag("--config") ? { config: flag("--config") } : {}) });
@@ -82,6 +82,13 @@ const HELP = `cli-baton <command>
                          --live also makes one tiny real call per backend (uses quota)
   quota [--cached]       usage, resets and blocking windows per provider (Codex read live; no model calls)
   quota --serve [--port 4110]   local web view of the same, refreshed every minute
+  setup [--yes] [--no-watch]   first run: checks Node and your agents, offers to start the watcher
+  upgrade [--check]      brings this install up to date (git pull for a script install or a
+                         checkout, npm for a registry install); --check shows the steps only
+  uninstall [--purge] [--yes] [--dry-run]
+                         removes the watcher, the Claude Code hook, the command and the install
+                         script's app folder; --purge also deletes the shared state. Projects'
+                         .clibaton/ folders and a git checkout of your own are never touched
   dashboard [--port 4120] [--once] [--json]
                          one local page for everything on this machine: running, waiting and
                          queued relays, each agent's state, limit and reset, spending, and every
@@ -106,8 +113,96 @@ const HELP = `cli-baton <command>
 
 Common: --config <file>   (default: ./clibaton.config.{json,yaml} or auto-detect)   --version   --help`;
 
+/** Asks a yes/no question on a terminal; anything but y/yes is no. Without a terminal, the default. */
+async function ask(question, dflt = false) {
+  if (!process.stdin.isTTY || !process.stdout.isTTY) return dflt;
+  const { createInterface } = await import("node:readline/promises");
+  const rl = createInterface({ input: process.stdin, output: process.stdout });
+  try { return /^y(es)?$/i.test((await rl.question(`${question} [y/N] `)).trim()); } finally { rl.close(); }
+}
+
 async function main() {
+  // First run: one line pointing at `setup`, on a terminal only, until setup has run once.
+  if (process.stdout.isTTY && !["setup", "help", "--help", "-h", "version", "--version", "-v", "wall", "mcp", "uninstall", "upgrade"].includes(cmd) && !process.env.CLI_BATON_NO_TIP) {
+    try { const ins = await import("../src/install.js"); if (!ins.setupDone()) console.error("Tip: run `cli-baton setup` once to check your agents and start the watcher.\n"); } catch { /* never block a command on the tip */ }
+  }
   switch (cmd) {
+    case "setup": {
+      const ins = await import("../src/install.js");
+      const auto = await import("../src/autostart.js");
+      // The install scripts record how they installed this copy; upgrade and uninstall go by it.
+      if (flag("--record-install")) { ins.writeMarker(flag("--record-install"), { ref: flag("--ref", null), repo: flag("--repo", null), prefix: flag("--prefix", null) }); return 0; }
+      const gw = await createGateway({ ...gwOpts(), stateDir: false });
+      const plan = auto.loginItem({});
+      const before = auto.loginItemStatus(plan).installed;
+      const r = ins.setupReport({ detected: gw.detected, watcherInstalled: before });
+      await gw.close();
+      console.log(`cli-baton ${ins.installInfo().version}\n`);
+      for (const l of r.lines) console.log(l);
+      let watcher = before;
+      if (!before && r.ready && !flags.has("--no-watch")) {
+        const yes = flags.has("--yes") || await ask("\nStart the watcher at login, so a usage limit is noticed without you?");
+        if (yes) {
+          const res = auto.installLoginItem(plan);
+          watcher = true;
+          console.log(`✓ watcher installed (${res.file}); it starts at your next login${res.warning ? `\n! starting it now failed: ${res.warning}` : ""}`);
+        }
+      }
+      ins.markSetupDone();
+      const next = r.next.filter((n) => !(watcher && n.includes("watch --install")));
+      console.log(`\n${r.ready ? "Ready." : "Not ready yet."} Next:`);
+      for (const n of next) console.log(`  - ${n}`);
+      return r.nodeOk ? 0 : 1;
+    }
+    case "upgrade": {
+      const ins = await import("../src/install.js");
+      const info = ins.installInfo();
+      const plan = ins.upgradePlan(info, { ref: flag("--ref", null) });
+      console.log(`cli-baton ${info.version} (${info.method === "script" ? `installed by the install script in ${info.appDir}` : info.method === "git" ? `git checkout in ${info.appDir}` : info.method})`);
+      if (plan.note) console.log(plan.note);
+      if (!plan.steps.length) return 0;
+      if (flags.has("--check") || flags.has("--dry-run")) { for (const s of plan.steps) console.log(`  would run: ${s.cmd.join(" ")}${s.cwd ? `   (in ${s.cwd})` : ""}   # ${s.why}`); return 0; }
+      for (const s of plan.steps) {
+        console.log(`→ ${s.why}: ${s.cmd.join(" ")}`);
+        const r = ins.runStep(s);
+        if (!r.ok) { console.error(`✗ failed${r.detail ? `:\n${r.detail}` : ""}\nNothing after this step ran. Your installed version still works.`); return 1; }
+      }
+      if (info.appDir) ins.writeMarker(info.appDir, {}, Date.now());
+      const now = ins.installInfo();
+      console.log(`✓ cli-baton ${info.version} → ${now.version}`);
+      return 0;
+    }
+    case "uninstall": {
+      const ins = await import("../src/install.js");
+      const auto = await import("../src/autostart.js");
+      const w = await import("../src/wall.js");
+      const info = ins.installInfo();
+      const plan = auto.loginItem({});
+      const hookFile = w.settingsPath({ user: true });
+      const p = ins.uninstallPlan(info, { purge: flags.has("--purge"), loginItemFile: plan.file, hookFile: w.hookStatus({ file: hookFile }) ? hookFile : null });
+      if (info.method === "npx") { console.log("This is a temporary npx copy: there is nothing installed to remove."); }
+      console.log(p.steps.length ? "This removes:" : "Nothing to remove.");
+      for (const s of p.steps) console.log(`  - ${s.why}${s.path ? `: ${s.path}` : s.cmd ? `: ${s.cmd.join(" ")}` : ""}`);
+      console.log("It keeps:");
+      for (const k of p.kept) console.log(`  - ${k}`);
+      if (!p.steps.length) return 0;
+      if (flags.has("--dry-run")) return 0;
+      if (!flags.has("--yes") && !await ask("\nGo ahead?")) { console.log("Nothing removed. (Pass --yes to skip this question.)"); return 0; }
+      let bad = 0;
+      // On Windows the command is removed after cli-baton exits, and the app folder it links to after that.
+      const deferred = process.platform === "win32" && p.steps.some((s) => s.afterExit) ? p.steps.find((s) => s.kind === "dir" && s.path === info.appDir) : null;
+      for (const s of p.steps) {
+        let r;
+        if (s === deferred) r = { ok: true, later: true };
+        else if (s.afterExit && deferred) r = ins.runStep(s, { thenRemove: [deferred.path] });
+        else if (s.kind === "login-item") { auto.uninstallLoginItem(plan); r = { ok: !auto.loginItemStatus(plan).installed, detail: "" }; }
+        else if (s.kind === "hook") { w.uninstallHook({ file: s.path }); r = { ok: true }; }
+        else r = ins.runStep(s);
+        console.log(`${r.ok ? "✓" : "✗"} ${s.why}${r.later ? " (a moment after this command exits)" : ""}${r.ok || !r.detail ? "" : `: ${r.detail}`}`);
+        if (!r.ok) bad++;
+      }
+      return bad ? 1 : 0;
+    }
     case "hooks": {
       const w = await import("../src/wall.js");
       const file = w.settingsPath({ user: flags.has("--user") });

@@ -52,6 +52,8 @@ jobs:
           npx --yes @modelcontextprotocol/inspector@2.18.0 --cli node packages/core/bin/cli-baton.js mcp --method tools/call --tool-name baton_status
       - name: Python client end to end
         run: node packages/core/scripts/python-e2e.mjs
+      - name: One-command install, upgrade and uninstall (temporary folders only)
+        run: node scripts/install-check.mjs
       - name: Packages build
         run: npm run pack:check
       - name: Publish dry run

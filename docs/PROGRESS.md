@@ -335,8 +335,8 @@ are listed for the maintainer under "Next" instead. Resume here: the table says 
 | 1 | Flaky macOS `watchWalls` | merged (#38): fixed in the code (D-74) |
 | 2 | Automatic switching (run, continue, relay) + learning which agent finishes which task | merged (#39): D-75, D-76 |
 | 3 | Persistent project intelligence handed to every later agent | merged (#40): D-77 |
-| 4 | `cli-baton dashboard` | PR open, waiting for CI (D-78) |
-| 5 | Phase 3 in-repo: one-command install, first-run setup, upgrade, uninstall, beta guide | |
+| 4 | `cli-baton dashboard` | merged (#41): D-78 |
+| 5 | Phase 3 in-repo: one-command install, first-run setup, upgrade, uninstall, beta guide | PR open, waiting for CI (D-79) |
 
 **1. Flaky `watchWalls` (macOS).** The failing CI run showed "Claude wall seen" timing out after
 8 s. Cause: FSEvents starts its stream asynchronously and can coalesce events, so a log written
@@ -373,6 +373,31 @@ with all 54; with completion verification off, the relay called 60 done (42 wron
 showed none of them as verified. It reads the same files the relay writes, so it proves the data,
 not the look of the page. A test runs the page's own script on real data (escaping, labels); no
 browser has rendered it here.
+
+**5. Install, setup, upgrade, uninstall, beta guide (D-79).** `scripts/install.sh` (macOS,
+Linux) and `scripts/install.ps1` (Windows) clone into an app folder, link the command and run the
+new `cli-baton setup`; `cli-baton upgrade` and `cli-baton uninstall` act on how the copy was
+installed (script, registry, checkout, npx) and delete only what the installer made.
+`scripts/install-check.mjs` runs install → upgrade → reinstall → refuse a foreign folder →
+uninstall end to end in temporary folders, in CI on all three OSes. `docs/BETA.md` now starts with
+the one command, has a "first 15 minutes" section and asks about relay and the install in the
+feedback form. Real-repo proof doesn't apply (no task runs); the end-to-end check is the proof.
+Not proven: the curl/irm one-liners against GitHub itself (they only work once this is on main),
+and the fallback for an unwritable global npm folder (the build machines run as root).
+
+### Steps only Rowan can take (not done, on purpose)
+1. **Try the one-liner once this is merged**, on a Mac and on Windows:
+   `curl -fsSL https://raw.githubusercontent.com/blakpantherg2127-debug/cli-baton/main/scripts/install.sh | sh`
+   and `irm https://raw.githubusercontent.com/blakpantherg2127-debug/cli-baton/main/scripts/install.ps1 | iex`.
+   The repo must be public for those URLs to work without a sign-in.
+2. **npm:** check that the name `cli-baton` is free on npm (`npm view cli-baton`), then
+   `npm publish -w cli-baton` (and `-w cli-baton-jobs -w cli-baton-learn` if wanted) from a clean
+   main. After publishing, `cli-baton upgrade` already handles registry installs; change the
+   README's first line back to `npm install -g cli-baton` if you prefer it to the script.
+3. **Release:** tag `v0.2.0` on main and create a GitHub release from the CHANGELOG's 0.2.0
+   section.
+4. **Beta:** send the beta guide (`docs/BETA.md`) to 5+ testers; the Beta feedback issue form is
+   ready.
 
 ## Next
 - **npm publish:** cli-baton has never been published. The maintainer chose "not yet" on 2026-12-15.
