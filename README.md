@@ -8,10 +8,22 @@ subscriptions and logins. It runs on your machine; nothing is hosted.
 
 ## Start here
 
+macOS or Linux:
+
 ```bash
-npm install -g cli-baton     # not on npm yet: until then, install from this repo (docs/BETA.md)
-cli-baton watch --install    # once: from now on, cli-baton notices when Claude Code or Codex hits its limit
+curl -fsSL https://raw.githubusercontent.com/blakpantherg2127-debug/cli-baton/main/scripts/install.sh | sh
 ```
+
+Windows (PowerShell):
+
+```powershell
+irm https://raw.githubusercontent.com/blakpantherg2127-debug/cli-baton/main/scripts/install.ps1 | iex
+```
+
+It needs Node 22.13+ and git, installs the `cli-baton` command, and runs `cli-baton setup`, which
+checks your agents and offers to start the watcher at login (so cli-baton notices when Claude Code
+or Codex hits its limit). `cli-baton upgrade` updates it; `cli-baton uninstall` removes it. Prefer
+to see each step? [docs/BETA.md](docs/BETA.md) does the same by hand.
 
 Then work as usual. When an agent hits its limit, you get a notification. Then either:
 

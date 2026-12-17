@@ -1,0 +1,137 @@
+// Install, first-run setup, upgrade and uninstall. The install scripts (scripts/install.sh and
+// scripts/install.ps1 at the repo root) put a clone in an app folder and link the command from
+// it; `setup` checks what's there and offers to start the watcher; `upgrade` and `uninstall` work
+// out how this copy was installed and act on that, and only that.
+import { existsSync, readFileSync, writeFileSync, mkdirSync, rmSync, realpathSync } from "node:fs";
+import { join, dirname, resolve, sep, parse } from "node:path";
+import { homedir } from "node:os";
+import { fileURLToPath } from "node:url";
+import { spawnSync, spawn } from "node:child_process";
+import { defaultSharedDir } from "./state.js";
+
+/** The marker the install scripts leave in the app folder: only a folder with it is ever deleted. */
+export const MARKER = ".cli-baton-install.json";
+const PKG_DIR = resolve(dirname(fileURLToPath(import.meta.url)), "..");
+
+/** Where the install scripts put the app by default. */
+export function defaultAppDir(env = process.env, platform = process.platform) {
+  if (env.CLI_BATON_HOME) return resolve(env.CLI_BATON_HOME);
+  if (platform === "win32") return join(env.LOCALAPPDATA ?? join(env.USERPROFILE ?? homedir(), "AppData", "Local"), "cli-baton", "app");
+  return join(env.HOME ?? homedir(), ".cli-baton", "app");
+}
+
+function readJson(f) { try { return JSON.parse(readFileSync(f, "utf8")); } catch { return null; } }
+function real(p) { try { return realpathSync(p); } catch { return resolve(p); } }
+
+/**
+ * How this copy of cli-baton got here:
+ * - "script": a clone made by the install script (its marker is in the clone's root);
+ * - "git": any other clone of the repo, such as a contributor's checkout linked with npm;
+ * - "npm": a package installed from the registry (no repo around it);
+ * - "npx": a temporary npx copy, which there is nothing to upgrade or remove from.
+ */
+export function installInfo({ pkgDir = PKG_DIR } = {}) {
+  const dir = real(pkgDir);
+  const version = readJson(join(dir, "package.json"))?.version ?? null;
+  if (/[\\/]_npx[\\/]/.test(dir)) return { method: "npx", pkgDir: dir, version };
+  const root = resolve(dir, "..", "..");
+  const isRepo = existsSync(join(root, ".git")) && readJson(join(root, "package.json"))?.name === "cli-baton-monorepo";
+  if (isRepo) {
+    const marker = readJson(join(root, MARKER));
+    return { method: marker ? "script" : "git", pkgDir: dir, appDir: root, version, marker };
+  }
+  return { method: "npm", pkgDir: dir, version };
+}
+
+/** Writes the marker: called by the install scripts through `cli-baton setup --installed <dir>`. */
+export function writeMarker(appDir, extra = {}, now = Date.now()) {
+  const f = join(appDir, MARKER);
+  const prev = readJson(f) ?? {};
+  writeFileSync(f, JSON.stringify({ ...prev, installedAt: prev.installedAt ?? now, updatedAt: now, ...extra }, null, 2) + "\n");
+  return f;
+}
+
+/** The commands that bring this copy up to date. Each is [program, ...args] with a cwd and a why. */
+export function upgradePlan(info, { ref = null, npm = "npm" } = {}) {
+  if (info.method === "npx") return { steps: [], note: "This is a temporary npx copy: npx fetches the newest version itself. Nothing to upgrade." };
+  if (info.method === "npm") return { steps: [{ cmd: [npm, "install", "-g", "cli-baton@latest"], why: "install the newest release from npm" }] };
+  const cwd = info.appDir;
+  const branch = ref ?? info.marker?.ref ?? null;
+  const steps = [
+    { cmd: ["git", "fetch", "--quiet", "origin"], cwd, why: "fetch the newest code" },
+    branch ? { cmd: ["git", "checkout", "--quiet", branch], cwd, why: `stay on ${branch}` } : null,
+    { cmd: ["git", "merge", "--ff-only", "--quiet", branch ? `origin/${branch}` : "@{upstream}"], cwd, why: "move to it (fast-forward only: a clone with your own commits is left alone)" },
+    // A contributor's checkout keeps its dev tools; the script's app folder needs only what runs.
+    info.method === "script" ? { cmd: [npm, "ci", "--omit=dev", "--no-audit", "--no-fund"], cwd, why: "install its dependencies" } : { cmd: [npm, "install", "--no-audit", "--no-fund"], cwd, why: "update its dependencies" }
+  ].filter(Boolean);
+  // A contributor's own checkout gets the same steps, but they may have local work: say so first.
+  return { steps, note: info.method === "git" ? `This copy is the git checkout in ${cwd}. Upgrading fast-forwards it; uncommitted edits or local commits stop the upgrade instead of being overwritten.` : null };
+}
+
+/** What `uninstall` removes. Nothing outside this list is touched. */
+export function uninstallPlan(info, { purge = false, env = process.env, npm = "npm", sharedDir = defaultSharedDir(env), loginItemFile = null, hookFile = null } = {}) {
+  const steps = [];
+  if (loginItemFile && existsSync(loginItemFile)) steps.push({ kind: "login-item", path: loginItemFile, why: "stop and remove the watcher that starts at login" });
+  if (hookFile) steps.push({ kind: "hook", path: hookFile, why: "remove the cli-baton hook from Claude Code's user settings (other hooks stay)" });
+  // The script links into the global npm folder, or into its own prefix when that isn't writable.
+  const prefix = info.marker?.prefix;
+  if (info.method === "script" || info.method === "npm") steps.push({ kind: "command", cmd: [npm, "uninstall", "-g", ...(prefix ? ["--prefix", prefix] : []), "cli-baton"], why: "remove the cli-baton command", afterExit: true });
+  // Only a folder the install script made (it has the marker) is deleted; a contributor's checkout never is.
+  if (info.method === "script" && info.appDir && existsSync(join(info.appDir, MARKER))) steps.push({ kind: "dir", path: info.appDir, why: "delete the app folder the install script made" });
+  if (purge && sharedDir && existsSync(sharedDir)) steps.push({ kind: "dir", path: sharedDir, why: "delete cli-baton's shared state: cooldowns, quota history, track record, relay registry, token" });
+  const kept = [];
+  if (info.method === "git") kept.push(`the git checkout in ${info.appDir} (yours; unlink it with \`npm uninstall -g cli-baton\` and delete it yourself if you want)`);
+  if (!purge && sharedDir && existsSync(sharedDir)) kept.push(`the shared state in ${sharedDir} (add --purge to delete it)`);
+  kept.push("each project's .clibaton/ folder (sessions, relays, lessons): delete those per project if you want");
+  return { steps, kept };
+}
+
+/** Runs one step of a plan. Returns { ok, detail }. */
+export function runStep(step, { platform = process.platform, run = (cmd, cwd) => spawnSync(cmd[0], cmd.slice(1), { cwd, encoding: "utf8", shell: process.platform === "win32", timeout: 600000 }), later = laterOnWindows, remove = (p) => rmSync(p, { recursive: true, force: true }) } = {}) {
+  // On Windows the command runs from a .cmd shim that cmd.exe is still reading: removing it now
+  // would break this very command, so it is removed a moment after this process exits.
+  if (step.cmd && step.afterExit && platform === "win32") { later(step.cmd); return { ok: true, detail: "", later: true }; }
+  if (step.cmd) {
+    const r = run(step.cmd, step.cwd);
+    const out = `${r.stderr ?? ""}${r.stdout ?? ""}`.trim().split(/\r?\n/).slice(-6).join("\n");
+    return { ok: r.status === 0, detail: r.error ? r.error.message : out };
+  }
+  if (step.kind === "dir") {
+    // Never delete a home folder, a drive root or anything shallower than two levels.
+    const p = resolve(step.path), parts = p.slice(parse(p).root.length).split(sep).filter(Boolean);
+    if (parts.length < 2 || p === resolve(homedir())) return { ok: false, detail: `refusing to delete ${p}` };
+    remove(p);
+    return { ok: !existsSync(p), detail: "" };
+  }
+  return { ok: true, detail: "" };
+}
+
+function laterOnWindows(cmd) {
+  const line = `ping -n 3 127.0.0.1 >nul & ${cmd.map((a) => (/\s/.test(a) ? `"${a}"` : a)).join(" ")} >nul 2>&1`;
+  spawn("cmd.exe", ["/d", "/c", line], { detached: true, stdio: "ignore", windowsHide: true }).unref();
+}
+
+/** First-run setup: what's installed, what's signed in, and the one optional step (the watcher). */
+export function setupReport({ detected = [], nodeVersion = process.versions.node, watcherInstalled = false } = {}) {
+  const [major, minor] = nodeVersion.split(".").map(Number);
+  const nodeOk = major > 22 || (major === 22 && minor >= 13);
+  const found = detected.filter((d) => d.found);
+  const agents = found.filter((d) => ["claude", "codex", "gemini", "agy"].includes(d.adapter));
+  const lines = [];
+  lines.push(`${nodeOk ? "✓" : "✗"} Node ${nodeVersion}${nodeOk ? "" : " (cli-baton needs 22.13 or newer: https://nodejs.org)"}`);
+  for (const d of detected) lines.push(`${d.found ? "✓" : "·"} ${d.adapter.padEnd(18)} ${d.found ? d.targets.join(", ") : d.reason ?? "not found"}`);
+  const next = [];
+  if (!agents.length) next.push("Install and sign in to at least one coding agent: Claude Code (`claude`), Codex (`codex`) or Gemini CLI (`gemini`). Two or more let cli-baton switch between them.");
+  else if (agents.length === 1) next.push(`Only ${agents[0].adapter} was found. cli-baton works with one agent, but switching needs a second (claude, codex or gemini).`);
+  if (!watcherInstalled) next.push("Start the watcher at login, so a usage limit in Claude Code or Codex is noticed without you: `cli-baton watch --install`.");
+  next.push("In a project where an agent stopped at its limit: `cli-baton continue` (or `cli-baton relay --pickup --verify \"npm test\"` to let it finish unattended).");
+  next.push("See everything at once: `cli-baton dashboard`.");
+  return { nodeOk, agents: agents.map((a) => a.adapter), lines, next, ready: nodeOk && agents.length > 0 };
+}
+
+/** Remembers that setup ran, so the first-run tip stops showing. */
+export function markSetupDone(sharedDir = defaultSharedDir(), now = Date.now()) {
+  mkdirSync(sharedDir, { recursive: true });
+  writeFileSync(join(sharedDir, "setup.json"), JSON.stringify({ at: now }) + "\n");
+}
+export function setupDone(sharedDir = defaultSharedDir()) { return existsSync(join(sharedDir, "setup.json")); }

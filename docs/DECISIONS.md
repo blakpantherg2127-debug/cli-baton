@@ -429,3 +429,15 @@ and why. P-entries were provisional choices made while the design awaited approv
   run without completion verification, most such dones were wrong. Same safety as `quota --serve`:
   loopback only, the token in the URL fragment, data only from `/dashboard.json` with the token,
   live quota reads at most every 2 minutes.
+- **D-79 Install from a clone, uninstall only what the installer made.** cli-baton isn't on npm,
+  and publishing is the maintainer's call, so the one-command install clones the repo into an app
+  folder and links the command from it (the same thing `docs/BETA.md` did by hand, which testers
+  already used). The install scripts leave a marker file in that folder, and everything after
+  goes by it: `upgrade` fast-forwards only (a clone with its own commits stops the upgrade instead
+  of being reset), and `uninstall` deletes a folder only if it carries the marker, never a home
+  folder or anything shallower than two levels, and never a contributor's checkout or a project's
+  `.clibaton/`. Upgrade and uninstall also handle a registry install (`npm install -g`), so
+  nothing changes for users when cli-baton is published. The scripts change no npm, shell or PATH
+  settings: where the global npm folder isn't writable they install under the app's own prefix
+  and print the PATH line instead of editing a profile. On Windows the command's `.cmd` shim is
+  removed a moment after `uninstall` exits, since cmd.exe is still reading it.
