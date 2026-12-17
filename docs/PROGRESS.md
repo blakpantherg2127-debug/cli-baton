@@ -508,10 +508,17 @@ overnight runs on real projects meet next:
 
 | # | item | state |
 | --- | --- | --- |
-| 1 | Main moves on | |
+| 1 | Main moves on | PR open (D-85) |
 | 2 | Agents that stop to ask | |
 | 3 | A new dependency | |
 | 4 | Headline again | |
+
+**1. Main moves on (D-85).** Once everything passes, a relay in a worktree merges the latest
+version of the branch the work goes into into its own branch, checks the result again, and hands
+a conflict to the next agent, which must leave no conflict markers. A bench behaviour commits to
+main, mid-task, a change at the place each task's change goes. Before (`--no-update-branch`): 0/9
+merge cleanly, 9 done on a conflicting branch. After: 9/9, 2 turns each. A clean merge that breaks
+the tests goes back to the agents (unit test). The scripted resolver keeps both sides.
 
 ## Next
 - **npm publish:** cli-baton has never been published. The maintainer chose "not yet" on 2026-12-15.

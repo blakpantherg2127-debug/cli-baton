@@ -48,6 +48,9 @@ const HELP = `cli-baton <command>
            --clean-verify        before done, run setup, verify and checks again in a fresh checkout
            --keep-processes      report processes a turn leaves running (a dev server, a watcher)
                          instead of stopping them (Linux and macOS; not checked on Windows)
+           --no-update-branch    don't merge in changes made meanwhile to the branch the work goes
+                         into; by default they are merged before done, and an agent resolves any
+                         conflict, so the branch handed back merges cleanly
            Done means: verify and every check pass on a committed revision, no protected file changed,
                          and at least as many tests pass as before any change (--no-baseline to skip).
   relay --queue tasks.json [--workers 2] [--verify "npm test"]
@@ -348,7 +351,7 @@ async function main() {
       const common = { on: flag("--on")?.split(",").map((x) => x.trim()).filter(Boolean), maxTurns: num("--max-turns"), maxHours: num("--max-hours"),
         review: flags.has("--review") || flags.has("--review-by"), reviewBy: flag("--review-by"), reviewRounds: num("--review-rounds"),
         maxCost: num("--max-cost"), maxTokens: num("--max-tokens"), maxCrashes: num("--max-crashes"), setup: flag("--setup"),
-        check: all("--check"), hiddenCheck: all("--hidden-check"), protect: all("--protect"), cleanVerify: flags.has("--clean-verify"), keepProcesses: flags.has("--keep-processes"), baseline: !flags.has("--no-baseline"),
+        check: all("--check"), hiddenCheck: all("--hidden-check"), protect: all("--protect"), cleanVerify: flags.has("--clean-verify"), keepProcesses: flags.has("--keep-processes"), updateBranch: !flags.has("--no-update-branch"), baseline: !flags.has("--no-baseline"),
         switchAfter: flags.has("--no-switch") ? 0 : num("--switch-after"), learn: !flags.has("--no-learn"),
         notify: (n) => desktopNotify(n) };
       try {

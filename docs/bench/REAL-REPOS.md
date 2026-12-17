@@ -278,6 +278,26 @@ relay stopped as stuck on work that was finished; on Denque and Mnemonist it sai
 server still writing. After (D-84, [results](../../packages/core/bench/real-repos/results/2026-12-17-processes.md)):
 the relay stops the server after the turn, before it commits, and names it.
 
+## Main moves on while the agent works
+
+Overnight, the branch a task will be merged into rarely stands still. A new behaviour, **main
+moves and conflicts**, commits to main, while the agent works, a maintainer's comment at the very
+place the task's change goes, so merging the two conflicts. A run only counts as finished with no
+intervention if the branch it hands back merges into main as main is then.
+
+| | finished correctly, merges into main | said done on a branch that conflicts | turns a task |
+| --- | --- | --- | --- |
+| before (9 runs) | 0/9 | 9 | 1 |
+| after (9 runs) | 9/9 | 0 | 2 |
+
+Before ([results](../../packages/core/bench/real-repos/results/2026-12-17-update-branch-before-fix.md),
+run with `--no-update-branch`, which behaves as the relay did before): every run said done and
+noted the conflict, so someone had to resolve it and check the result. After (D-85,
+[results](../../packages/core/bench/real-repos/results/2026-12-17-update-branch.md)): the relay
+merged main in, the next turn was told which file conflicted and to keep both changes, and the
+result was checked again. The scripted agent resolves the conflict by keeping both sides, which is
+right here; a real conflict can need more judgement, and the summary lists the files to look at.
+
 ## What this does and doesn't prove
 
 - **Proven:** on real projects, real test suites and real git, the relay does not report done for

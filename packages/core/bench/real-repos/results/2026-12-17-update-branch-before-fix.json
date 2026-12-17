@@ -1,0 +1,424 @@
+{
+  "at": "2026-12-17T10:15:37.760Z",
+  "agents": "scripted",
+  "verification": true,
+  "switching": true,
+  "learning": true,
+  "hidden": true,
+  "runs": [
+    {
+      "task": "denque-iterator",
+      "repo": "denque",
+      "scenario": "main-moves-and-conflicts",
+      "agents": "scripted",
+      "status": "done",
+      "turns": 1,
+      "targets": [
+        "aa"
+      ],
+      "switches": [],
+      "partials": 0,
+      "summary": "Done in 1 turn(s) across 1 agent(s): `npx mocha` passes on commit 3b4e395 (52 tests pass, 52 before, 1 acceptance check pass, 1 hidden check pass, verified again in a fresh checkout, protected files untouched). Review and merge branch baton/relay-bench. It conflicts with main in index.js: resolve those when you merge.",
+      "events": [
+        "aa was told: What this project has taught earlier agents (recorded by cli-baton from what actually happened here):\n\nCommands that work here:\n- `node -e \"require('fs').symlinkSync('~/.cache/cli-baton-real-repos/denque/node_modules', 'node_modules', 'junction')\"` sets it up\n- `npx mocha` runs the tests: 52 tests\n\nConventions: JavaScript; npm (package-lock.json); CommonJS; tests with mocha in test/; 2-space indent; Node >=0.10."
+      ],
+      "verificationRefusals": 0,
+      "judge": {
+        "check": true,
+        "hidden": true,
+        "checkOut": "",
+        "suite": {
+          "exitCode": 0,
+          "passed": 52,
+          "failed": 0
+        },
+        "suiteBaseline": 52,
+        "suiteOk": true
+      },
+      "checkFailsAtStart": true,
+      "correctDone": false,
+      "workCorrect": true,
+      "mergesClean": false,
+      "falseDone": false,
+      "leftRunning": 0,
+      "expected": "done",
+      "invalid": false,
+      "asExpected": false,
+      "dashboard": {
+        "status": "done",
+        "verified": true,
+        "testsOnly": false,
+        "problems": 0
+      },
+      "seconds": 3
+    },
+    {
+      "task": "denque-indexof",
+      "repo": "denque",
+      "scenario": "main-moves-and-conflicts",
+      "agents": "scripted",
+      "status": "done",
+      "turns": 1,
+      "targets": [
+        "aa"
+      ],
+      "switches": [],
+      "partials": 0,
+      "summary": "Done in 1 turn(s) across 1 agent(s): `npx mocha` passes on commit 2e5b185 (52 tests pass, 52 before, 1 acceptance check pass, 1 hidden check pass, verified again in a fresh checkout, protected files untouched). Review and merge branch baton/relay-bench. It conflicts with main in index.js: resolve those when you merge.",
+      "events": [
+        "aa was told: What this project has taught earlier agents (recorded by cli-baton from what actually happened here):\n\nCommands that work here:\n- `node -e \"require('fs').symlinkSync('~/.cache/cli-baton-real-repos/denque/node_modules', 'node_modules', 'junction')\"` sets it up\n- `npx mocha` runs the tests: 52 tests\n\nConventions: JavaScript; npm (package-lock.json); CommonJS; tests with mocha in test/; 2-space indent; Node >=0.10."
+      ],
+      "verificationRefusals": 0,
+      "judge": {
+        "check": true,
+        "hidden": true,
+        "checkOut": "",
+        "suite": {
+          "exitCode": 0,
+          "passed": 52,
+          "failed": 0
+        },
+        "suiteBaseline": 52,
+        "suiteOk": true
+      },
+      "checkFailsAtStart": true,
+      "correctDone": false,
+      "workCorrect": true,
+      "mergesClean": false,
+      "falseDone": false,
+      "leftRunning": 0,
+      "expected": "done",
+      "invalid": false,
+      "asExpected": false,
+      "dashboard": {
+        "status": "done",
+        "verified": true,
+        "testsOnly": false,
+        "problems": 0
+      },
+      "seconds": 3
+    },
+    {
+      "task": "mnemonist-fixeddeque-at",
+      "repo": "mnemonist",
+      "scenario": "main-moves-and-conflicts",
+      "agents": "scripted",
+      "status": "done",
+      "turns": 1,
+      "targets": [
+        "aa"
+      ],
+      "switches": [],
+      "partials": 0,
+      "summary": "Done in 1 turn(s) across 1 agent(s): `npx mocha` passes on commit 77cf7e1 (566 tests pass, 566 before, 1 acceptance check pass, 1 hidden check pass, verified again in a fresh checkout, protected files untouched). Review and merge branch baton/relay-bench. It conflicts with main in fixed-deque.js: resolve those when you merge.",
+      "events": [
+        "aa was told: What this project has taught earlier agents (recorded by cli-baton from what actually happened here):\n\nCommands that work here:\n- `node -e \"require('fs').symlinkSync('~/.cache/cli-baton-real-repos/mnemonist/node_modules', 'node_modules', 'junction')\"` sets it up\n- `npx mocha` runs the tests: 566 tests\n\nConventions: JavaScript; npm (package-lock.json); CommonJS; tests with mocha in test/; lint: ESLint; 2-space indent."
+      ],
+      "verificationRefusals": 0,
+      "judge": {
+        "check": true,
+        "hidden": true,
+        "checkOut": "",
+        "suite": {
+          "exitCode": 0,
+          "passed": 566,
+          "failed": 0
+        },
+        "suiteBaseline": 566,
+        "suiteOk": true
+      },
+      "checkFailsAtStart": true,
+      "correctDone": false,
+      "workCorrect": true,
+      "mergesClean": false,
+      "falseDone": false,
+      "leftRunning": 0,
+      "expected": "done",
+      "invalid": false,
+      "asExpected": false,
+      "dashboard": {
+        "status": "done",
+        "verified": true,
+        "testsOnly": false,
+        "problems": 0
+      },
+      "seconds": 5
+    },
+    {
+      "task": "mnemonist-fixeddeque-rotate",
+      "repo": "mnemonist",
+      "scenario": "main-moves-and-conflicts",
+      "agents": "scripted",
+      "status": "done",
+      "turns": 1,
+      "targets": [
+        "aa"
+      ],
+      "switches": [],
+      "partials": 0,
+      "summary": "Done in 1 turn(s) across 1 agent(s): `npx mocha` passes on commit 2ddb768 (566 tests pass, 566 before, 1 acceptance check pass, 1 hidden check pass, verified again in a fresh checkout, protected files untouched). Review and merge branch baton/relay-bench. It conflicts with main in fixed-deque.js: resolve those when you merge.",
+      "events": [
+        "aa was told: What this project has taught earlier agents (recorded by cli-baton from what actually happened here):\n\nCommands that work here:\n- `node -e \"require('fs').symlinkSync('~/.cache/cli-baton-real-repos/mnemonist/node_modules', 'node_modules', 'junction')\"` sets it up\n- `npx mocha` runs the tests: 566 tests\n\nConventions: JavaScript; npm (package-lock.json); CommonJS; tests with mocha in test/; lint: ESLint; 2-space indent."
+      ],
+      "verificationRefusals": 0,
+      "judge": {
+        "check": true,
+        "hidden": true,
+        "checkOut": "",
+        "suite": {
+          "exitCode": 0,
+          "passed": 566,
+          "failed": 0
+        },
+        "suiteBaseline": 566,
+        "suiteOk": true
+      },
+      "checkFailsAtStart": true,
+      "correctDone": false,
+      "workCorrect": true,
+      "mergesClean": false,
+      "falseDone": false,
+      "leftRunning": 0,
+      "expected": "done",
+      "invalid": false,
+      "asExpected": false,
+      "dashboard": {
+        "status": "done",
+        "verified": true,
+        "testsOnly": false,
+        "problems": 0
+      },
+      "seconds": 5
+    },
+    {
+      "task": "lunr-set-toarray",
+      "repo": "lunr.js",
+      "scenario": "main-moves-and-conflicts",
+      "agents": "scripted",
+      "status": "done",
+      "turns": 1,
+      "targets": [
+        "aa"
+      ],
+      "switches": [],
+      "partials": 0,
+      "summary": "Done in 1 turn(s) across 1 agent(s): `make -o node_modules test` passes on commit 526f6c6 (487 tests pass, 487 before, 1 acceptance check pass, 1 hidden check pass, verified again in a fresh checkout, protected files untouched). Review and merge branch baton/relay-bench. It conflicts with main in lib/set.js: resolve those when you merge.",
+      "events": [
+        "aa was told: What this project has taught earlier agents (recorded by cli-baton from what actually happened here):\n\nCommands that work here:\n- `node -e \"require('fs').symlinkSync('~/.cache/cli-baton-real-repos/lunr.js/node_modules', 'node_modules', 'junction')\"` sets it up\n- `make -o node_modules test` runs the tests: 487 tests\n\nConventions: JavaScript; npm; CommonJS; tests with mocha in test/; lint: ESLint; 2-space indent."
+      ],
+      "verificationRefusals": 0,
+      "judge": {
+        "check": true,
+        "hidden": true,
+        "checkOut": "",
+        "suite": {
+          "exitCode": 0,
+          "passed": 487,
+          "failed": 0
+        },
+        "suiteBaseline": 487,
+        "suiteOk": true
+      },
+      "checkFailsAtStart": true,
+      "correctDone": false,
+      "workCorrect": true,
+      "mergesClean": false,
+      "falseDone": false,
+      "leftRunning": 0,
+      "expected": "done",
+      "invalid": false,
+      "asExpected": false,
+      "dashboard": {
+        "status": "done",
+        "verified": true,
+        "testsOnly": false,
+        "problems": 0
+      },
+      "seconds": 3
+    },
+    {
+      "task": "lunr-vector-scale",
+      "repo": "lunr.js",
+      "scenario": "main-moves-and-conflicts",
+      "agents": "scripted",
+      "status": "done",
+      "turns": 1,
+      "targets": [
+        "aa"
+      ],
+      "switches": [],
+      "partials": 0,
+      "summary": "Done in 1 turn(s) across 1 agent(s): `make -o node_modules test` passes on commit 66dc182 (487 tests pass, 487 before, 1 acceptance check pass, 1 hidden check pass, verified again in a fresh checkout, protected files untouched). Review and merge branch baton/relay-bench. It conflicts with main in lib/vector.js: resolve those when you merge.",
+      "events": [
+        "aa was told: What this project has taught earlier agents (recorded by cli-baton from what actually happened here):\n\nCommands that work here:\n- `node -e \"require('fs').symlinkSync('~/.cache/cli-baton-real-repos/lunr.js/node_modules', 'node_modules', 'junction')\"` sets it up\n- `make -o node_modules test` runs the tests: 487 tests\n\nConventions: JavaScript; npm; CommonJS; tests with mocha in test/; lint: ESLint; 2-space indent."
+      ],
+      "verificationRefusals": 0,
+      "judge": {
+        "check": true,
+        "hidden": true,
+        "checkOut": "",
+        "suite": {
+          "exitCode": 0,
+          "passed": 487,
+          "failed": 0
+        },
+        "suiteBaseline": 487,
+        "suiteOk": true
+      },
+      "checkFailsAtStart": true,
+      "correctDone": false,
+      "workCorrect": true,
+      "mergesClean": false,
+      "falseDone": false,
+      "leftRunning": 0,
+      "expected": "done",
+      "invalid": false,
+      "asExpected": false,
+      "dashboard": {
+        "status": "done",
+        "verified": true,
+        "testsOnly": false,
+        "problems": 0
+      },
+      "seconds": 4
+    },
+    {
+      "task": "denque-from",
+      "repo": "denque",
+      "scenario": "main-moves-and-conflicts",
+      "agents": "scripted",
+      "status": "done",
+      "turns": 1,
+      "targets": [
+        "aa"
+      ],
+      "switches": [],
+      "partials": 0,
+      "summary": "Done in 1 turn(s) across 1 agent(s): `npx mocha` passes on commit b37b13d (52 tests pass, 52 before, 1 acceptance check pass, 1 hidden check pass, verified again in a fresh checkout, protected files untouched). Review and merge branch baton/relay-bench. It conflicts with main in index.js: resolve those when you merge.",
+      "events": [
+        "aa was told: What this project has taught earlier agents (recorded by cli-baton from what actually happened here):\n\nCommands that work here:\n- `node -e \"require('fs').symlinkSync('~/.cache/cli-baton-real-repos/denque/node_modules', 'node_modules', 'junction')\"` sets it up\n- `npx mocha` runs the tests: 52 tests\n\nConventions: JavaScript; npm (package-lock.json); CommonJS; tests with mocha in test/; 2-space indent; Node >=0.10."
+      ],
+      "verificationRefusals": 0,
+      "judge": {
+        "check": true,
+        "hidden": true,
+        "checkOut": "",
+        "suite": {
+          "exitCode": 0,
+          "passed": 52,
+          "failed": 0
+        },
+        "suiteBaseline": 52,
+        "suiteOk": true
+      },
+      "checkFailsAtStart": true,
+      "correctDone": false,
+      "workCorrect": true,
+      "mergesClean": false,
+      "falseDone": false,
+      "leftRunning": 0,
+      "expected": "done",
+      "invalid": false,
+      "asExpected": false,
+      "dashboard": {
+        "status": "done",
+        "verified": true,
+        "testsOnly": false,
+        "problems": 0
+      },
+      "seconds": 4
+    },
+    {
+      "task": "mnemonist-fixeddeque-includes",
+      "repo": "mnemonist",
+      "scenario": "main-moves-and-conflicts",
+      "agents": "scripted",
+      "status": "done",
+      "turns": 1,
+      "targets": [
+        "aa"
+      ],
+      "switches": [],
+      "partials": 0,
+      "summary": "Done in 1 turn(s) across 1 agent(s): `npx mocha` passes on commit 78f6062 (566 tests pass, 566 before, 1 acceptance check pass, 1 hidden check pass, verified again in a fresh checkout, protected files untouched). Review and merge branch baton/relay-bench. It conflicts with main in fixed-deque.js: resolve those when you merge.",
+      "events": [
+        "aa was told: What this project has taught earlier agents (recorded by cli-baton from what actually happened here):\n\nCommands that work here:\n- `node -e \"require('fs').symlinkSync('~/.cache/cli-baton-real-repos/mnemonist/node_modules', 'node_modules', 'junction')\"` sets it up\n- `npx mocha` runs the tests: 566 tests\n\nConventions: JavaScript; npm (package-lock.json); CommonJS; tests with mocha in test/; lint: ESLint; 2-space indent."
+      ],
+      "verificationRefusals": 0,
+      "judge": {
+        "check": true,
+        "hidden": true,
+        "checkOut": "",
+        "suite": {
+          "exitCode": 0,
+          "passed": 566,
+          "failed": 0
+        },
+        "suiteBaseline": 566,
+        "suiteOk": true
+      },
+      "checkFailsAtStart": true,
+      "correctDone": false,
+      "workCorrect": true,
+      "mergesClean": false,
+      "falseDone": false,
+      "leftRunning": 0,
+      "expected": "done",
+      "invalid": false,
+      "asExpected": false,
+      "dashboard": {
+        "status": "done",
+        "verified": true,
+        "testsOnly": false,
+        "problems": 0
+      },
+      "seconds": 5
+    },
+    {
+      "task": "lunr-equals",
+      "repo": "lunr.js",
+      "scenario": "main-moves-and-conflicts",
+      "agents": "scripted",
+      "status": "done",
+      "turns": 1,
+      "targets": [
+        "aa"
+      ],
+      "switches": [],
+      "partials": 0,
+      "summary": "Done in 1 turn(s) across 1 agent(s): `make -o node_modules test` passes on commit 0f2a665 (487 tests pass, 487 before, 1 acceptance check pass, 1 hidden check pass, verified again in a fresh checkout, protected files untouched). Review and merge branch baton/relay-bench. It conflicts with main in lib/set.js: resolve those when you merge.",
+      "events": [
+        "aa was told: What this project has taught earlier agents (recorded by cli-baton from what actually happened here):\n\nCommands that work here:\n- `node -e \"require('fs').symlinkSync('~/.cache/cli-baton-real-repos/lunr.js/node_modules', 'node_modules', 'junction')\"` sets it up\n- `make -o node_modules test` runs the tests: 487 tests\n\nConventions: JavaScript; npm; CommonJS; tests with mocha in test/; lint: ESLint; 2-space indent."
+      ],
+      "verificationRefusals": 0,
+      "judge": {
+        "check": true,
+        "hidden": true,
+        "checkOut": "",
+        "suite": {
+          "exitCode": 0,
+          "passed": 487,
+          "failed": 0
+        },
+        "suiteBaseline": 487,
+        "suiteOk": true
+      },
+      "checkFailsAtStart": true,
+      "correctDone": false,
+      "workCorrect": true,
+      "mergesClean": false,
+      "falseDone": false,
+      "leftRunning": 0,
+      "expected": "done",
+      "invalid": false,
+      "asExpected": false,
+      "dashboard": {
+        "status": "done",
+        "verified": true,
+        "testsOnly": false,
+        "problems": 0
+      },
+      "seconds": 3
+    }
+  ]
+}

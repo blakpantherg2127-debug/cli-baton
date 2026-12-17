@@ -24,6 +24,11 @@ A relay is **done** only when all of these hold for one committed revision on it
 6. **With `--clean-verify`, all of it again in a fresh checkout** of that commit, so a file that is
    only on disk (generated, ignored, never committed) can't make it pass. The test count is
    compared there too.
+7. **In a worktree, the branch merges cleanly into the branch it goes into** (yours, as it is
+   now). If yours moved on while the agents worked, the relay merges it in, checks everything
+   again on the result, and has the next agent resolve any conflict; done then also needs no
+   conflict markers left. Your branch itself is never touched. `--no-update-branch` only reports
+   a conflict.
 
 If any of these fails, the next turn starts with what failed, in words the agent can act on, for
 example "only 549 tests pass now, but 566 passed before any change: tests were removed, skipped
