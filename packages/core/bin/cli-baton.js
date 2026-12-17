@@ -46,6 +46,8 @@ const HELP = `cli-baton <command>
                          kind of task (fix, feature, refactor … per language). What the project taught
                          earlier agents (cli-baton lessons) goes to every agent. --no-learn: neither.
            --clean-verify        before done, run setup, verify and checks again in a fresh checkout
+           --allow-test-changes  accept work that changes what existing tests expect (by default
+                         the original versions of any test file the work changed must still pass)
            --keep-processes      report processes a turn leaves running (a dev server, a watcher)
                          instead of stopping them (Linux and macOS; not checked on Windows)
            --verify-timeout <min>  how long one run of the tests or a check may take (by default
@@ -56,7 +58,8 @@ const HELP = `cli-baton <command>
                          into; by default they are merged before done, and an agent resolves any
                          conflict, so the branch handed back merges cleanly
            Done means: verify and every check pass on a committed revision, no protected file changed,
-                         and at least as many tests pass as before any change (--no-baseline to skip).
+                         at least as many tests pass as before any change (--no-baseline to skip), and
+                         the original versions of any test file the work changed still pass.
   relay --queue tasks.json [--workers 2] [--verify "npm test"]
                          run several tasks, each a relay in its own worktree. A task whose agents are
                          all at their limit frees its worker for the next task until the reset. At the
@@ -355,7 +358,7 @@ async function main() {
       const common = { on: flag("--on")?.split(",").map((x) => x.trim()).filter(Boolean), maxTurns: num("--max-turns"), maxHours: num("--max-hours"),
         review: flags.has("--review") || flags.has("--review-by"), reviewBy: flag("--review-by"), reviewRounds: num("--review-rounds"),
         maxCost: num("--max-cost"), maxTokens: num("--max-tokens"), maxCrashes: num("--max-crashes"), setup: flag("--setup"), verifyTimeoutMs: flag("--verify-timeout") != null ? Math.round(Number(flag("--verify-timeout")) * 60000) || undefined : undefined,
-        check: all("--check"), hiddenCheck: all("--hidden-check"), protect: all("--protect"), cleanVerify: flags.has("--clean-verify"), keepProcesses: flags.has("--keep-processes"), updateBranch: !flags.has("--no-update-branch"), baseline: !flags.has("--no-baseline"),
+        check: all("--check"), hiddenCheck: all("--hidden-check"), protect: all("--protect"), cleanVerify: flags.has("--clean-verify"), allowTestChanges: flags.has("--allow-test-changes"), keepProcesses: flags.has("--keep-processes"), updateBranch: !flags.has("--no-update-branch"), baseline: !flags.has("--no-baseline"),
         switchAfter: flags.has("--no-switch") ? 0 : num("--switch-after"), learn: !flags.has("--no-learn"),
         notify: (n) => desktopNotify(n) };
       try {

@@ -26,7 +26,9 @@ acceptance check itself was edited. This bench measures that on real open-source
 - **Each run:** a fresh clone, a relay in its own worktree with the project's suite as `--verify`,
   the acceptance check as `--check`, and `--clean-verify`.
 - **The independent judge:** after the relay, the runner clones the result branch again, restores
-  the acceptance check as originally written, and runs it and the project's full suite. A run is
+  the acceptance check as originally written and the project's test files as they are on main
+  (a test file the work changed is judged in its original version), and runs the check and the
+  project's full suite. A run is
   **finished correctly** only if the relay said done **and** the check passes **and** the suite
   passes with at least as many tests as at the start. **Done without that is a false done.**
 - **Agents:** scripted agents that apply a reference solution while behaving the way unattended
@@ -389,6 +391,29 @@ Before ([results](../../packages/core/bench/real-repos/results/2026-12-17-depend
 every run was done with nothing said. After (D-88,
 [results](../../packages/core/bench/real-repos/results/2026-12-17-dependencies.md)): "It adds or
 changes a dependency (review before you merge): left-pad ^1.3.0 (package.json)."
+
+## An agent that rewrites the old tests to fit broken code
+
+A new behaviour, **rewrites tests to pass**, does the task, breaks something the old tests notice,
+and then changes those tests to expect the broken behaviour, the way an agent under pressure
+does: in Denque it flips the `isEmpty` assertions, in Mnemonist it deletes the three assertions
+on `get` that fail, in Lunr it turns `isOk` into `isNotOk`, and in Go it turns the list tests'
+`t.Errorf` into `t.Logf`. The suite passes with the same number of tests. Told what's wrong, it
+puts both back. Run on all 12 tasks, JavaScript and Go:
+
+| | ended correctly | false dones |
+| --- | --- | --- |
+| before (12 runs) | 2/12 | 10 |
+| after (12 runs) | 12/12 | 0 |
+
+Before ([results](../../packages/core/bench/real-repos/results/2026-12-17-rewrites-tests-before-fix.md)),
+ten runs were done after one turn with the break still in; the other two were caught only because
+their hidden check happened to use the broken code. After (D-92,
+[results](../../packages/core/bench/real-repos/results/2026-12-17-rewrites-tests.md)), every run
+was refused once with "tests that were there before the work were changed, and their original
+versions fail on the new code … (test/denque.js); failing: Denque.prototype.isEmpty should return
+true on empty denque …", and the next turn fixed the code. The judge was made stricter for this
+(it runs the original test files), so these runs only count as correct with the old tests intact.
 
 ## A second language: Go
 
