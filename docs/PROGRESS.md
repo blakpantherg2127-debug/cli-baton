@@ -614,10 +614,18 @@ two languages say little about the rest. So:
 
 | # | item | state |
 | --- | --- | --- |
-| 1 | Tests rewritten to fit broken code | |
+| 1 | Tests rewritten to fit broken code | done (#60) |
 | 2 | A Python project in the bench | |
 | 3 | Removed public names named | |
 | 4 | Headline again | |
+
+**Item 1, tests rewritten to fit broken code (#60).** When the work changes a test file that was
+already there, the relay runs the test command once more with the original versions of those files
+on the new code, and they must pass (D-92); tests added to those files are fine, and
+`--allow-test-changes` turns it off. A new bench behaviour breaks the code and rewrites what the
+old tests expect (a flipped assertion, deleted assertions, `t.Errorf` turned into `t.Logf`), with
+the same test count. On all 12 tasks: before, 2/12 ended correctly (10 false dones; the 2 caught
+only by a hidden check); after, 12/12. The bench judge got the same rule.
 
 ## Next
 - **npm publish:** cli-baton has never been published. The maintainer chose "not yet" on 2026-12-15.
