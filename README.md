@@ -80,8 +80,9 @@ It edits code without you watching, so here is exactly what it does:
   and Lunr this turned 24 false dones out of 42 runs into none ([real-repo proof](docs/bench/REAL-REPOS.md)).
   [How it decides a task is done](docs/DONE.md) has the details.
 - **It puts right what agents leave behind.** An agent that switched branches has its work brought
-  back to the relay's branch; a stale git lock or a hooks path the agent changed is undone; edits it
-  made in your own checkout are reported, never reverted. Each prints a `note:` line.
+  back to the relay's branch; a stale git lock or a hooks path the agent changed is undone; a dev
+  server or watcher it left running is stopped (Linux and macOS); edits it made in your own
+  checkout are reported, never reverted. Each prints a `note:` line.
 - **It stops on its own** when the tests pass; when nothing changes for 3 turns (one agent) or
   4 turns across agents (after the switch has had its chance); when agents keep
   failing for reasons other than a limit; or at `--max-turns` (30) / `--max-hours` (24).

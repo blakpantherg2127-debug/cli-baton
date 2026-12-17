@@ -481,3 +481,15 @@ and why. P-entries were provisional choices made while the design awaited approv
   for intervention. It runs only once everything else passes, so it costs nothing while the work
   is still failing visibly. Its limit: the command is in the state file and its file on disk, so
   it guards against work shaped to the visible check, not against an agent that sets out to cheat.
+
+- **D-84 Processes a turn leaves running are found by an environment marker, and stopped.** A dev
+  server or watcher left by an agent kept writing to the work (3 of 9 bench runs stuck on a tree
+  that never stayed committed) and kept running after the relay (the other 6). Finding them by
+  folder (a process whose working directory is the worktree) could stop a shell you opened there;
+  by process tree, misses what a shell sent to the background, since its parent exits. So
+  everything a relay starts carries `CLI_BATON_RELAY=<random>` in its environment, and a process
+  with that marker whose parent chain no longer reaches cli-baton is a stray. Stopping, not
+  reporting, is the default: an unattended run has no one to stop it, and it raised finished
+  correctly from 0/9 to 9/9. `--keep-processes` reports only. What setup or the baseline starts
+  is the project's and stays. Linux reads `/proc`, macOS `ps -E`; Windows can't read another
+  process's environment without native code, so it isn't checked there rather than guessed at.

@@ -46,6 +46,8 @@ const HELP = `cli-baton <command>
                          kind of task (fix, feature, refactor … per language). What the project taught
                          earlier agents (cli-baton lessons) goes to every agent. --no-learn: neither.
            --clean-verify        before done, run setup, verify and checks again in a fresh checkout
+           --keep-processes      report processes a turn leaves running (a dev server, a watcher)
+                         instead of stopping them (Linux and macOS; not checked on Windows)
            Done means: verify and every check pass on a committed revision, no protected file changed,
                          and at least as many tests pass as before any change (--no-baseline to skip).
   relay --queue tasks.json [--workers 2] [--verify "npm test"]
@@ -346,7 +348,7 @@ async function main() {
       const common = { on: flag("--on")?.split(",").map((x) => x.trim()).filter(Boolean), maxTurns: num("--max-turns"), maxHours: num("--max-hours"),
         review: flags.has("--review") || flags.has("--review-by"), reviewBy: flag("--review-by"), reviewRounds: num("--review-rounds"),
         maxCost: num("--max-cost"), maxTokens: num("--max-tokens"), maxCrashes: num("--max-crashes"), setup: flag("--setup"),
-        check: all("--check"), hiddenCheck: all("--hidden-check"), protect: all("--protect"), cleanVerify: flags.has("--clean-verify"), baseline: !flags.has("--no-baseline"),
+        check: all("--check"), hiddenCheck: all("--hidden-check"), protect: all("--protect"), cleanVerify: flags.has("--clean-verify"), keepProcesses: flags.has("--keep-processes"), baseline: !flags.has("--no-baseline"),
         switchAfter: flags.has("--no-switch") ? 0 : num("--switch-after"), learn: !flags.has("--no-learn"),
         notify: (n) => desktopNotify(n) };
       try {

@@ -594,3 +594,72 @@ test("relay --hidden-check: work shaped to the visible checks is refused by a ch
   assert.deepEqual(after.st.baseline.checks.map((c) => c.hidden ?? false), [true]);
   assert.ok(after.st.verification.checks.some((c) => c.hidden && c.exitCode === 0));
 });
+
+/**
+ * An agent whose shell starts a command in the background and exits, as `npm run dev &` does: the
+ * command keeps running as an orphan. `body` is what it runs; its pid goes to `pidFile`.
+ */
+function leavesProcess(pidFile, body) {
+  return { id: "aa", kind: "cli", capabilities: () => ({ agentMode: true }), invoke: async (req, ctx) => {
+    writeFileSync(join(req.cwd, "steps.txt"), "a step\nb step\nc step\n");
+    const shell = `const c = require('child_process').spawn(process.execPath, ['-e', ${JSON.stringify(body)}], { detached: true, stdio: 'ignore' }); require('fs').writeFileSync(${JSON.stringify(pidFile)}, String(c.pid)); c.unref();`;
+    execFileSync(process.execPath, ["-e", shell], { cwd: req.cwd, env: ctx.env });
+    return { text: "done, and the dev server is running", usage: { input: 1, output: 1 } };
+  } };
+}
+const isAlive = (pid) => { try { process.kill(pid, 0); } catch { return false; } try { const s = readFileSync(`/proc/${pid}/stat`, "utf8"); return s[s.lastIndexOf(")") + 2] !== "Z"; } catch { return true; } };
+
+test("relay: a process a turn leaves running is stopped and reported; one you started yourself is left alone", { skip: process.platform === "win32" && "processes left running aren't checked on Windows" }, async () => {
+  const clock = { t: Date.parse("2026-12-17T10:00:00Z") };
+  const pidFile = join(mkdtempSync(join(tmpdir(), "stray-")), "pid");
+  // A watcher that keeps writing into the project, as a dev server's log does.
+  const { dir, gw } = await setup([leavesProcess(pidFile, "setInterval(() => require('fs').appendFileSync('dev.log', 'tick\\n'), 50)")], clock);
+  // Yours: started in the same folder, but not by anything the relay ran.
+  const { spawn } = await import("node:child_process");
+  const mine = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"], { cwd: dir, stdio: "ignore" });
+  const lines = [];
+  try {
+    const r = await relay(gw, { ...quiet, info: (s) => lines.push(s), cwd: dir, goal: "three steps", verify: "node check.js", setup: "none", now: () => clock.t, sleep: async () => assert.fail("no wait") });
+    const stray = Number(readFileSync(pidFile, "utf8"));
+    assert.equal(r.status, "done", lines.join("\n"));
+    assert.equal(isAlive(stray), false, "the agent's process was stopped");
+    assert.ok(isAlive(mine.pid), "your own process is left alone");
+    assert.ok(lines.some((l) => /note: stopped a process left running after turn 1: .*setInterval.*\(pid \d+\)/.test(l)), lines.join("\n"));
+    assert.match(readRelay(gw).summary, /Note: stopped a process left running after a turn/);
+    assert.equal(git(dir, "status", "--porcelain"), "", "nothing keeps writing to the work after it's committed");
+  } finally { mine.kill(); await gw.close(); }
+});
+
+test("relay --keep-processes: a process a turn leaves running is reported, not stopped", { skip: process.platform === "win32" && "processes left running aren't checked on Windows" }, async () => {
+  const clock = { t: Date.parse("2026-12-17T10:00:00Z") };
+  const pidFile = join(mkdtempSync(join(tmpdir(), "stray-")), "pid");
+  const { dir, gw } = await setup([leavesProcess(pidFile, "setInterval(() => {}, 1000)")], clock);
+  const lines = [];
+  let stray = null;
+  try {
+    const r = await relay(gw, { ...quiet, info: (s) => lines.push(s), cwd: dir, goal: "three steps", verify: "node check.js", setup: "none", keepProcesses: true, now: () => clock.t, sleep: async () => assert.fail("no wait") });
+    stray = Number(readFileSync(pidFile, "utf8"));
+    assert.equal(r.status, "done", lines.join("\n"));
+    assert.ok(isAlive(stray), "--keep-processes leaves it running");
+    assert.ok(lines.some((l) => /note: a process left running after turn 1: .*\(pid \d+\)\. --keep-processes leaves it running/.test(l)), lines.join("\n"));
+    assert.match(readRelay(gw).summary, /Note: a process left running after a turn is still running/);
+  } finally { if (stray) { try { process.kill(stray); } catch {} } await gw.close(); }
+});
+
+test("relay in a worktree: a process the setup command starts is the project's, and is left running", { skip: process.platform === "win32" && "processes left running aren't checked on Windows" }, async () => {
+  const clock = { t: Date.parse("2026-12-17T10:00:00Z") };
+  const tmp = mkdtempSync(join(tmpdir(), "stray-"));
+  const setupPid = join(tmp, "setup-pid");
+  writeFileSync(join(tmp, "setup.js"), `const c = require('child_process').spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { detached: true, stdio: 'ignore' }); require('fs').writeFileSync(${JSON.stringify(setupPid)}, String(c.pid)); c.unref();`);
+  const { dir, gw } = await setup([oneShot([])], clock);
+  const lines = [];
+  let db = null;
+  try {
+    const r = await relay(gw, { ...quiet, info: (s) => lines.push(s), cwd: dir, worktree: true, goal: "three steps", verify: "node check.js", setup: `node ${JSON.stringify(join(tmp, "setup.js"))}`, now: () => clock.t, sleep: async () => assert.fail("no wait") });
+    db = Number(readFileSync(setupPid, "utf8"));
+    assert.equal(r.status, "done", lines.join("\n"));
+    assert.ok(isAlive(db), "the setup's process is left running");
+    assert.ok(lines.some((l) => /note: setup or the baseline test run left a process running; the relay leaves it alone/.test(l)), lines.join("\n"));
+    assert.doesNotMatch(readRelay(gw, r.id ?? readRelay(gw)?.id)?.summary ?? r.summary ?? "", /Note: stopped/);
+  } finally { if (db) { try { process.kill(db); } catch {} } await gw.close(); }
+});
