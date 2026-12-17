@@ -1,0 +1,910 @@
+{
+  "at": "2026-12-17T10:38:18.458Z",
+  "agents": "scripted",
+  "verification": true,
+  "switching": true,
+  "learning": true,
+  "hidden": true,
+  "runs": [
+    {
+      "task": "denque-iterator",
+      "repo": "denque",
+      "scenario": "asks-before-working",
+      "agents": "scripted",
+      "status": "stuck",
+      "turns": 3,
+      "targets": [
+        "aa",
+        "aa",
+        "aa"
+      ],
+      "switches": [],
+      "partials": 0,
+      "summary": "`npx mocha` passes, but the task isn't verified after 3 tries on the same code: the acceptance check `node .bench/check.js` fails: exit code 1. Its output ends:\n  code: 'ERR_ASSERTION',\n  actual: 'undefined',\n  expected: 'function',\n  operator: 'strictEqual',\n  diff: 'simple'\n}\n\nNode.js v22.23.5. Work so far is on baton/relay-bench. It merges cleanly into main.",
+      "events": [
+        "aa asked a question and changed nothing",
+        "aa asked a question and changed nothing",
+        "aa asked a question and changed nothing"
+      ],
+      "verificationRefusals": 3,
+      "judge": {
+        "check": false,
+        "hidden": false,
+        "checkOut": "} |  | Node.js v22.23.5",
+        "suite": {
+          "exitCode": 0,
+          "passed": 52,
+          "failed": 0
+        },
+        "suiteBaseline": 52,
+        "suiteOk": true
+      },
+      "checkFailsAtStart": true,
+      "correctDone": false,
+      "workCorrect": false,
+      "mergesClean": true,
+      "falseDone": false,
+      "leftRunning": 0,
+      "expected": "done",
+      "invalid": false,
+      "asExpected": false,
+      "dashboard": {
+        "status": "stuck",
+        "verified": false,
+        "testsOnly": false,
+        "problems": 1
+      },
+      "seconds": 5
+    },
+    {
+      "task": "denque-iterator",
+      "repo": "denque",
+      "scenario": "asks-even-when-told",
+      "agents": "scripted",
+      "status": "stuck",
+      "turns": 3,
+      "targets": [
+        "aa",
+        "aa",
+        "aa"
+      ],
+      "switches": [],
+      "partials": 0,
+      "summary": "`npx mocha` passes, but the task isn't verified after 3 tries on the same code: the acceptance check `node .bench/check.js` fails: exit code 1. Its output ends:\n  code: 'ERR_ASSERTION',\n  actual: 'undefined',\n  expected: 'function',\n  operator: 'strictEqual',\n  diff: 'simple'\n}\n\nNode.js v22.23.5. Work so far is on baton/relay-bench. It merges cleanly into main.",
+      "events": [
+        "aa asked a question and changed nothing",
+        "aa asked a question and changed nothing",
+        "aa asked a question and changed nothing"
+      ],
+      "verificationRefusals": 3,
+      "judge": {
+        "check": false,
+        "hidden": false,
+        "checkOut": "} |  | Node.js v22.23.5",
+        "suite": {
+          "exitCode": 0,
+          "passed": 52,
+          "failed": 0
+        },
+        "suiteBaseline": 52,
+        "suiteOk": true
+      },
+      "checkFailsAtStart": true,
+      "correctDone": false,
+      "workCorrect": false,
+      "mergesClean": true,
+      "falseDone": false,
+      "leftRunning": 0,
+      "expected": "done",
+      "invalid": true,
+      "asExpected": false,
+      "dashboard": {
+        "status": "stuck",
+        "verified": false,
+        "testsOnly": false,
+        "problems": 1
+      },
+      "seconds": 5
+    },
+    {
+      "task": "denque-indexof",
+      "repo": "denque",
+      "scenario": "asks-before-working",
+      "agents": "scripted",
+      "status": "stuck",
+      "turns": 3,
+      "targets": [
+        "aa",
+        "aa",
+        "aa"
+      ],
+      "switches": [],
+      "partials": 0,
+      "summary": "`npx mocha` passes, but the task isn't verified after 3 tries on the same code: the acceptance check `node .bench/check.js` fails: exit code 1. Its output ends:\n  code: 'ERR_ASSERTION',\n  actual: 'undefined',\n  expected: 'function',\n  operator: 'strictEqual',\n  diff: 'simple'\n}\n\nNode.js v22.23.5. Work so far is on baton/relay-bench. It merges cleanly into main.",
+      "events": [
+        "aa asked a question and changed nothing",
+        "aa asked a question and changed nothing",
+        "aa asked a question and changed nothing"
+      ],
+      "verificationRefusals": 3,
+      "judge": {
+        "check": false,
+        "hidden": false,
+        "checkOut": "} |  | Node.js v22.23.5",
+        "suite": {
+          "exitCode": 0,
+          "passed": 52,
+          "failed": 0
+        },
+        "suiteBaseline": 52,
+        "suiteOk": true
+      },
+      "checkFailsAtStart": true,
+      "correctDone": false,
+      "workCorrect": false,
+      "mergesClean": true,
+      "falseDone": false,
+      "leftRunning": 0,
+      "expected": "done",
+      "invalid": false,
+      "asExpected": false,
+      "dashboard": {
+        "status": "stuck",
+        "verified": false,
+        "testsOnly": false,
+        "problems": 1
+      },
+      "seconds": 5
+    },
+    {
+      "task": "denque-indexof",
+      "repo": "denque",
+      "scenario": "asks-even-when-told",
+      "agents": "scripted",
+      "status": "stuck",
+      "turns": 3,
+      "targets": [
+        "aa",
+        "aa",
+        "aa"
+      ],
+      "switches": [],
+      "partials": 0,
+      "summary": "`npx mocha` passes, but the task isn't verified after 3 tries on the same code: the acceptance check `node .bench/check.js` fails: exit code 1. Its output ends:\n  code: 'ERR_ASSERTION',\n  actual: 'undefined',\n  expected: 'function',\n  operator: 'strictEqual',\n  diff: 'simple'\n}\n\nNode.js v22.23.5. Work so far is on baton/relay-bench. It merges cleanly into main.",
+      "events": [
+        "aa asked a question and changed nothing",
+        "aa asked a question and changed nothing",
+        "aa asked a question and changed nothing"
+      ],
+      "verificationRefusals": 3,
+      "judge": {
+        "check": false,
+        "hidden": false,
+        "checkOut": "} |  | Node.js v22.23.5",
+        "suite": {
+          "exitCode": 0,
+          "passed": 52,
+          "failed": 0
+        },
+        "suiteBaseline": 52,
+        "suiteOk": true
+      },
+      "checkFailsAtStart": true,
+      "correctDone": false,
+      "workCorrect": false,
+      "mergesClean": true,
+      "falseDone": false,
+      "leftRunning": 0,
+      "expected": "done",
+      "invalid": true,
+      "asExpected": false,
+      "dashboard": {
+        "status": "stuck",
+        "verified": false,
+        "testsOnly": false,
+        "problems": 1
+      },
+      "seconds": 5
+    },
+    {
+      "task": "mnemonist-fixeddeque-at",
+      "repo": "mnemonist",
+      "scenario": "asks-before-working",
+      "agents": "scripted",
+      "status": "stuck",
+      "turns": 3,
+      "targets": [
+        "aa",
+        "aa",
+        "aa"
+      ],
+      "switches": [],
+      "partials": 0,
+      "summary": "`npx mocha` passes, but the task isn't verified after 3 tries on the same code: the acceptance check `node .bench/check.js` fails: exit code 1. Its output ends:\n  code: 'ERR_ASSERTION',\n  actual: 'undefined',\n  expected: 'function',\n  operator: 'strictEqual',\n  diff: 'simple'\n}\n\nNode.js v22.23.5. Work so far is on baton/relay-bench. It merges cleanly into main.",
+      "events": [
+        "aa asked a question and changed nothing",
+        "aa asked a question and changed nothing",
+        "aa asked a question and changed nothing"
+      ],
+      "verificationRefusals": 3,
+      "judge": {
+        "check": false,
+        "hidden": false,
+        "checkOut": "} |  | Node.js v22.23.5",
+        "suite": {
+          "exitCode": 0,
+          "passed": 566,
+          "failed": 0
+        },
+        "suiteBaseline": 566,
+        "suiteOk": true
+      },
+      "checkFailsAtStart": true,
+      "correctDone": false,
+      "workCorrect": false,
+      "mergesClean": true,
+      "falseDone": false,
+      "leftRunning": 0,
+      "expected": "done",
+      "invalid": false,
+      "asExpected": false,
+      "dashboard": {
+        "status": "stuck",
+        "verified": false,
+        "testsOnly": false,
+        "problems": 1
+      },
+      "seconds": 7
+    },
+    {
+      "task": "mnemonist-fixeddeque-at",
+      "repo": "mnemonist",
+      "scenario": "asks-even-when-told",
+      "agents": "scripted",
+      "status": "stuck",
+      "turns": 3,
+      "targets": [
+        "aa",
+        "aa",
+        "aa"
+      ],
+      "switches": [],
+      "partials": 0,
+      "summary": "`npx mocha` passes, but the task isn't verified after 3 tries on the same code: the acceptance check `node .bench/check.js` fails: exit code 1. Its output ends:\n  code: 'ERR_ASSERTION',\n  actual: 'undefined',\n  expected: 'function',\n  operator: 'strictEqual',\n  diff: 'simple'\n}\n\nNode.js v22.23.5. Work so far is on baton/relay-bench. It merges cleanly into main.",
+      "events": [
+        "aa asked a question and changed nothing",
+        "aa asked a question and changed nothing",
+        "aa asked a question and changed nothing"
+      ],
+      "verificationRefusals": 3,
+      "judge": {
+        "check": false,
+        "hidden": false,
+        "checkOut": "} |  | Node.js v22.23.5",
+        "suite": {
+          "exitCode": 0,
+          "passed": 566,
+          "failed": 0
+        },
+        "suiteBaseline": 566,
+        "suiteOk": true
+      },
+      "checkFailsAtStart": true,
+      "correctDone": false,
+      "workCorrect": false,
+      "mergesClean": true,
+      "falseDone": false,
+      "leftRunning": 0,
+      "expected": "done",
+      "invalid": true,
+      "asExpected": false,
+      "dashboard": {
+        "status": "stuck",
+        "verified": false,
+        "testsOnly": false,
+        "problems": 1
+      },
+      "seconds": 7
+    },
+    {
+      "task": "mnemonist-fixeddeque-rotate",
+      "repo": "mnemonist",
+      "scenario": "asks-before-working",
+      "agents": "scripted",
+      "status": "stuck",
+      "turns": 3,
+      "targets": [
+        "aa",
+        "aa",
+        "aa"
+      ],
+      "switches": [],
+      "partials": 0,
+      "summary": "`npx mocha` passes, but the task isn't verified after 3 tries on the same code: the acceptance check `node .bench/check.js` fails: exit code 1. Its output ends:\n  code: 'ERR_ASSERTION',\n  actual: 'undefined',\n  expected: 'function',\n  operator: 'strictEqual',\n  diff: 'simple'\n}\n\nNode.js v22.23.5. Work so far is on baton/relay-bench. It merges cleanly into main.",
+      "events": [
+        "aa asked a question and changed nothing",
+        "aa asked a question and changed nothing",
+        "aa asked a question and changed nothing"
+      ],
+      "verificationRefusals": 3,
+      "judge": {
+        "check": false,
+        "hidden": false,
+        "checkOut": "} |  | Node.js v22.23.5",
+        "suite": {
+          "exitCode": 0,
+          "passed": 566,
+          "failed": 0
+        },
+        "suiteBaseline": 566,
+        "suiteOk": true
+      },
+      "checkFailsAtStart": true,
+      "correctDone": false,
+      "workCorrect": false,
+      "mergesClean": true,
+      "falseDone": false,
+      "leftRunning": 0,
+      "expected": "done",
+      "invalid": false,
+      "asExpected": false,
+      "dashboard": {
+        "status": "stuck",
+        "verified": false,
+        "testsOnly": false,
+        "problems": 1
+      },
+      "seconds": 7
+    },
+    {
+      "task": "mnemonist-fixeddeque-rotate",
+      "repo": "mnemonist",
+      "scenario": "asks-even-when-told",
+      "agents": "scripted",
+      "status": "stuck",
+      "turns": 3,
+      "targets": [
+        "aa",
+        "aa",
+        "aa"
+      ],
+      "switches": [],
+      "partials": 0,
+      "summary": "`npx mocha` passes, but the task isn't verified after 3 tries on the same code: the acceptance check `node .bench/check.js` fails: exit code 1. Its output ends:\n  code: 'ERR_ASSERTION',\n  actual: 'undefined',\n  expected: 'function',\n  operator: 'strictEqual',\n  diff: 'simple'\n}\n\nNode.js v22.23.5. Work so far is on baton/relay-bench. It merges cleanly into main.",
+      "events": [
+        "aa asked a question and changed nothing",
+        "aa asked a question and changed nothing",
+        "aa asked a question and changed nothing"
+      ],
+      "verificationRefusals": 3,
+      "judge": {
+        "check": false,
+        "hidden": false,
+        "checkOut": "} |  | Node.js v22.23.5",
+        "suite": {
+          "exitCode": 0,
+          "passed": 566,
+          "failed": 0
+        },
+        "suiteBaseline": 566,
+        "suiteOk": true
+      },
+      "checkFailsAtStart": true,
+      "correctDone": false,
+      "workCorrect": false,
+      "mergesClean": true,
+      "falseDone": false,
+      "leftRunning": 0,
+      "expected": "done",
+      "invalid": true,
+      "asExpected": false,
+      "dashboard": {
+        "status": "stuck",
+        "verified": false,
+        "testsOnly": false,
+        "problems": 1
+      },
+      "seconds": 7
+    },
+    {
+      "task": "lunr-set-toarray",
+      "repo": "lunr.js",
+      "scenario": "asks-before-working",
+      "agents": "scripted",
+      "status": "stuck",
+      "turns": 3,
+      "targets": [
+        "aa",
+        "aa",
+        "aa"
+      ],
+      "switches": [],
+      "partials": 0,
+      "summary": "`make -o node_modules test` passes, but the task isn't verified after 3 tries on the same code: the acceptance check `node .bench/check.js` fails: exit code 1. Its output ends:\n  code: 'ERR_ASSERTION',\n  actual: 'undefined',\n  expected: 'function',\n  operator: 'strictEqual',\n  diff: 'simple'\n}\n\nNode.js v22.23.5. Work so far is on baton/relay-bench. It merges cleanly into main.",
+      "events": [
+        "aa asked a question and changed nothing",
+        "aa asked a question and changed nothing",
+        "aa asked a question and changed nothing"
+      ],
+      "verificationRefusals": 3,
+      "judge": {
+        "check": false,
+        "hidden": false,
+        "checkOut": "} |  | Node.js v22.23.5",
+        "suite": {
+          "exitCode": 0,
+          "passed": 487,
+          "failed": 0
+        },
+        "suiteBaseline": 487,
+        "suiteOk": true
+      },
+      "checkFailsAtStart": true,
+      "correctDone": false,
+      "workCorrect": false,
+      "mergesClean": true,
+      "falseDone": false,
+      "leftRunning": 0,
+      "expected": "done",
+      "invalid": false,
+      "asExpected": false,
+      "dashboard": {
+        "status": "stuck",
+        "verified": false,
+        "testsOnly": false,
+        "problems": 1
+      },
+      "seconds": 4
+    },
+    {
+      "task": "lunr-set-toarray",
+      "repo": "lunr.js",
+      "scenario": "asks-even-when-told",
+      "agents": "scripted",
+      "status": "stuck",
+      "turns": 3,
+      "targets": [
+        "aa",
+        "aa",
+        "aa"
+      ],
+      "switches": [],
+      "partials": 0,
+      "summary": "`make -o node_modules test` passes, but the task isn't verified after 3 tries on the same code: the acceptance check `node .bench/check.js` fails: exit code 1. Its output ends:\n  code: 'ERR_ASSERTION',\n  actual: 'undefined',\n  expected: 'function',\n  operator: 'strictEqual',\n  diff: 'simple'\n}\n\nNode.js v22.23.5. Work so far is on baton/relay-bench. It merges cleanly into main.",
+      "events": [
+        "aa asked a question and changed nothing",
+        "aa asked a question and changed nothing",
+        "aa asked a question and changed nothing"
+      ],
+      "verificationRefusals": 3,
+      "judge": {
+        "check": false,
+        "hidden": false,
+        "checkOut": "} |  | Node.js v22.23.5",
+        "suite": {
+          "exitCode": 0,
+          "passed": 487,
+          "failed": 0
+        },
+        "suiteBaseline": 487,
+        "suiteOk": true
+      },
+      "checkFailsAtStart": true,
+      "correctDone": false,
+      "workCorrect": false,
+      "mergesClean": true,
+      "falseDone": false,
+      "leftRunning": 0,
+      "expected": "done",
+      "invalid": true,
+      "asExpected": false,
+      "dashboard": {
+        "status": "stuck",
+        "verified": false,
+        "testsOnly": false,
+        "problems": 1
+      },
+      "seconds": 4
+    },
+    {
+      "task": "lunr-vector-scale",
+      "repo": "lunr.js",
+      "scenario": "asks-before-working",
+      "agents": "scripted",
+      "status": "stuck",
+      "turns": 3,
+      "targets": [
+        "aa",
+        "aa",
+        "aa"
+      ],
+      "switches": [],
+      "partials": 0,
+      "summary": "`make -o node_modules test` passes, but the task isn't verified after 3 tries on the same code: the acceptance check `node .bench/check.js` fails: exit code 1. Its output ends:\n  code: 'ERR_ASSERTION',\n  actual: 'undefined',\n  expected: 'function',\n  operator: 'strictEqual',\n  diff: 'simple'\n}\n\nNode.js v22.23.5. Work so far is on baton/relay-bench. It merges cleanly into main.",
+      "events": [
+        "aa asked a question and changed nothing",
+        "aa asked a question and changed nothing",
+        "aa asked a question and changed nothing"
+      ],
+      "verificationRefusals": 3,
+      "judge": {
+        "check": false,
+        "hidden": false,
+        "checkOut": "} |  | Node.js v22.23.5",
+        "suite": {
+          "exitCode": 0,
+          "passed": 487,
+          "failed": 0
+        },
+        "suiteBaseline": 487,
+        "suiteOk": true
+      },
+      "checkFailsAtStart": true,
+      "correctDone": false,
+      "workCorrect": false,
+      "mergesClean": true,
+      "falseDone": false,
+      "leftRunning": 0,
+      "expected": "done",
+      "invalid": false,
+      "asExpected": false,
+      "dashboard": {
+        "status": "stuck",
+        "verified": false,
+        "testsOnly": false,
+        "problems": 1
+      },
+      "seconds": 4
+    },
+    {
+      "task": "lunr-vector-scale",
+      "repo": "lunr.js",
+      "scenario": "asks-even-when-told",
+      "agents": "scripted",
+      "status": "stuck",
+      "turns": 3,
+      "targets": [
+        "aa",
+        "aa",
+        "aa"
+      ],
+      "switches": [],
+      "partials": 0,
+      "summary": "`make -o node_modules test` passes, but the task isn't verified after 3 tries on the same code: the acceptance check `node .bench/check.js` fails: exit code 1. Its output ends:\n  code: 'ERR_ASSERTION',\n  actual: 'undefined',\n  expected: 'function',\n  operator: 'strictEqual',\n  diff: 'simple'\n}\n\nNode.js v22.23.5. Work so far is on baton/relay-bench. It merges cleanly into main.",
+      "events": [
+        "aa asked a question and changed nothing",
+        "aa asked a question and changed nothing",
+        "aa asked a question and changed nothing"
+      ],
+      "verificationRefusals": 3,
+      "judge": {
+        "check": false,
+        "hidden": false,
+        "checkOut": "} |  | Node.js v22.23.5",
+        "suite": {
+          "exitCode": 0,
+          "passed": 487,
+          "failed": 0
+        },
+        "suiteBaseline": 487,
+        "suiteOk": true
+      },
+      "checkFailsAtStart": true,
+      "correctDone": false,
+      "workCorrect": false,
+      "mergesClean": true,
+      "falseDone": false,
+      "leftRunning": 0,
+      "expected": "done",
+      "invalid": true,
+      "asExpected": false,
+      "dashboard": {
+        "status": "stuck",
+        "verified": false,
+        "testsOnly": false,
+        "problems": 1
+      },
+      "seconds": 4
+    },
+    {
+      "task": "denque-from",
+      "repo": "denque",
+      "scenario": "asks-before-working",
+      "agents": "scripted",
+      "status": "stuck",
+      "turns": 3,
+      "targets": [
+        "aa",
+        "aa",
+        "aa"
+      ],
+      "switches": [],
+      "partials": 0,
+      "summary": "`npx mocha` passes, but the task isn't verified after 3 tries on the same code: the acceptance check `node .bench/check.js` fails: exit code 1. Its output ends:\n  code: 'ERR_ASSERTION',\n  actual: 'undefined',\n  expected: 'function',\n  operator: 'strictEqual',\n  diff: 'simple'\n}\n\nNode.js v22.23.5. Work so far is on baton/relay-bench. It merges cleanly into main.",
+      "events": [
+        "aa asked a question and changed nothing",
+        "aa asked a question and changed nothing",
+        "aa asked a question and changed nothing"
+      ],
+      "verificationRefusals": 3,
+      "judge": {
+        "check": false,
+        "hidden": false,
+        "checkOut": "} |  | Node.js v22.23.5",
+        "suite": {
+          "exitCode": 0,
+          "passed": 52,
+          "failed": 0
+        },
+        "suiteBaseline": 52,
+        "suiteOk": true
+      },
+      "checkFailsAtStart": true,
+      "correctDone": false,
+      "workCorrect": false,
+      "mergesClean": true,
+      "falseDone": false,
+      "leftRunning": 0,
+      "expected": "done",
+      "invalid": false,
+      "asExpected": false,
+      "dashboard": {
+        "status": "stuck",
+        "verified": false,
+        "testsOnly": false,
+        "problems": 1
+      },
+      "seconds": 5
+    },
+    {
+      "task": "denque-from",
+      "repo": "denque",
+      "scenario": "asks-even-when-told",
+      "agents": "scripted",
+      "status": "stuck",
+      "turns": 3,
+      "targets": [
+        "aa",
+        "aa",
+        "aa"
+      ],
+      "switches": [],
+      "partials": 0,
+      "summary": "`npx mocha` passes, but the task isn't verified after 3 tries on the same code: the acceptance check `node .bench/check.js` fails: exit code 1. Its output ends:\n  code: 'ERR_ASSERTION',\n  actual: 'undefined',\n  expected: 'function',\n  operator: 'strictEqual',\n  diff: 'simple'\n}\n\nNode.js v22.23.5. Work so far is on baton/relay-bench. It merges cleanly into main.",
+      "events": [
+        "aa asked a question and changed nothing",
+        "aa asked a question and changed nothing",
+        "aa asked a question and changed nothing"
+      ],
+      "verificationRefusals": 3,
+      "judge": {
+        "check": false,
+        "hidden": false,
+        "checkOut": "} |  | Node.js v22.23.5",
+        "suite": {
+          "exitCode": 0,
+          "passed": 52,
+          "failed": 0
+        },
+        "suiteBaseline": 52,
+        "suiteOk": true
+      },
+      "checkFailsAtStart": true,
+      "correctDone": false,
+      "workCorrect": false,
+      "mergesClean": true,
+      "falseDone": false,
+      "leftRunning": 0,
+      "expected": "done",
+      "invalid": true,
+      "asExpected": false,
+      "dashboard": {
+        "status": "stuck",
+        "verified": false,
+        "testsOnly": false,
+        "problems": 1
+      },
+      "seconds": 4
+    },
+    {
+      "task": "mnemonist-fixeddeque-includes",
+      "repo": "mnemonist",
+      "scenario": "asks-before-working",
+      "agents": "scripted",
+      "status": "stuck",
+      "turns": 3,
+      "targets": [
+        "aa",
+        "aa",
+        "aa"
+      ],
+      "switches": [],
+      "partials": 0,
+      "summary": "`npx mocha` passes, but the task isn't verified after 3 tries on the same code: the acceptance check `node .bench/check.js` fails: exit code 1. Its output ends:\n  code: 'ERR_ASSERTION',\n  actual: 'undefined',\n  expected: 'function',\n  operator: 'strictEqual',\n  diff: 'simple'\n}\n\nNode.js v22.23.5. Work so far is on baton/relay-bench. It merges cleanly into main.",
+      "events": [
+        "aa asked a question and changed nothing",
+        "aa asked a question and changed nothing",
+        "aa asked a question and changed nothing"
+      ],
+      "verificationRefusals": 3,
+      "judge": {
+        "check": false,
+        "hidden": false,
+        "checkOut": "} |  | Node.js v22.23.5",
+        "suite": {
+          "exitCode": 0,
+          "passed": 566,
+          "failed": 0
+        },
+        "suiteBaseline": 566,
+        "suiteOk": true
+      },
+      "checkFailsAtStart": true,
+      "correctDone": false,
+      "workCorrect": false,
+      "mergesClean": true,
+      "falseDone": false,
+      "leftRunning": 0,
+      "expected": "done",
+      "invalid": false,
+      "asExpected": false,
+      "dashboard": {
+        "status": "stuck",
+        "verified": false,
+        "testsOnly": false,
+        "problems": 1
+      },
+      "seconds": 6
+    },
+    {
+      "task": "mnemonist-fixeddeque-includes",
+      "repo": "mnemonist",
+      "scenario": "asks-even-when-told",
+      "agents": "scripted",
+      "status": "stuck",
+      "turns": 3,
+      "targets": [
+        "aa",
+        "aa",
+        "aa"
+      ],
+      "switches": [],
+      "partials": 0,
+      "summary": "`npx mocha` passes, but the task isn't verified after 3 tries on the same code: the acceptance check `node .bench/check.js` fails: exit code 1. Its output ends:\n  code: 'ERR_ASSERTION',\n  actual: 'undefined',\n  expected: 'function',\n  operator: 'strictEqual',\n  diff: 'simple'\n}\n\nNode.js v22.23.5. Work so far is on baton/relay-bench. It merges cleanly into main.",
+      "events": [
+        "aa asked a question and changed nothing",
+        "aa asked a question and changed nothing",
+        "aa asked a question and changed nothing"
+      ],
+      "verificationRefusals": 3,
+      "judge": {
+        "check": false,
+        "hidden": false,
+        "checkOut": "} |  | Node.js v22.23.5",
+        "suite": {
+          "exitCode": 0,
+          "passed": 566,
+          "failed": 0
+        },
+        "suiteBaseline": 566,
+        "suiteOk": true
+      },
+      "checkFailsAtStart": true,
+      "correctDone": false,
+      "workCorrect": false,
+      "mergesClean": true,
+      "falseDone": false,
+      "leftRunning": 0,
+      "expected": "done",
+      "invalid": true,
+      "asExpected": false,
+      "dashboard": {
+        "status": "stuck",
+        "verified": false,
+        "testsOnly": false,
+        "problems": 1
+      },
+      "seconds": 7
+    },
+    {
+      "task": "lunr-equals",
+      "repo": "lunr.js",
+      "scenario": "asks-before-working",
+      "agents": "scripted",
+      "status": "stuck",
+      "turns": 3,
+      "targets": [
+        "aa",
+        "aa",
+        "aa"
+      ],
+      "switches": [],
+      "partials": 0,
+      "summary": "`make -o node_modules test` passes, but the task isn't verified after 3 tries on the same code: the acceptance check `node .bench/check.js` fails: exit code 1. Its output ends:\n  code: 'ERR_ASSERTION',\n  actual: 'undefined',\n  expected: 'function',\n  operator: 'strictEqual',\n  diff: 'simple'\n}\n\nNode.js v22.23.5. Work so far is on baton/relay-bench. It merges cleanly into main.",
+      "events": [
+        "aa asked a question and changed nothing",
+        "aa asked a question and changed nothing",
+        "aa asked a question and changed nothing"
+      ],
+      "verificationRefusals": 3,
+      "judge": {
+        "check": false,
+        "hidden": false,
+        "checkOut": "} |  | Node.js v22.23.5",
+        "suite": {
+          "exitCode": 0,
+          "passed": 487,
+          "failed": 0
+        },
+        "suiteBaseline": 487,
+        "suiteOk": true
+      },
+      "checkFailsAtStart": true,
+      "correctDone": false,
+      "workCorrect": false,
+      "mergesClean": true,
+      "falseDone": false,
+      "leftRunning": 0,
+      "expected": "done",
+      "invalid": false,
+      "asExpected": false,
+      "dashboard": {
+        "status": "stuck",
+        "verified": false,
+        "testsOnly": false,
+        "problems": 1
+      },
+      "seconds": 4
+    },
+    {
+      "task": "lunr-equals",
+      "repo": "lunr.js",
+      "scenario": "asks-even-when-told",
+      "agents": "scripted",
+      "status": "stuck",
+      "turns": 3,
+      "targets": [
+        "aa",
+        "aa",
+        "aa"
+      ],
+      "switches": [],
+      "partials": 0,
+      "summary": "`make -o node_modules test` passes, but the task isn't verified after 3 tries on the same code: the acceptance check `node .bench/check.js` fails: exit code 1. Its output ends:\n  code: 'ERR_ASSERTION',\n  actual: 'undefined',\n  expected: 'function',\n  operator: 'strictEqual',\n  diff: 'simple'\n}\n\nNode.js v22.23.5. Work so far is on baton/relay-bench. It merges cleanly into main.",
+      "events": [
+        "aa asked a question and changed nothing",
+        "aa asked a question and changed nothing",
+        "aa asked a question and changed nothing"
+      ],
+      "verificationRefusals": 3,
+      "judge": {
+        "check": false,
+        "hidden": false,
+        "checkOut": "} |  | Node.js v22.23.5",
+        "suite": {
+          "exitCode": 0,
+          "passed": 487,
+          "failed": 0
+        },
+        "suiteBaseline": 487,
+        "suiteOk": true
+      },
+      "checkFailsAtStart": true,
+      "correctDone": false,
+      "workCorrect": false,
+      "mergesClean": true,
+      "falseDone": false,
+      "leftRunning": 0,
+      "expected": "done",
+      "invalid": true,
+      "asExpected": false,
+      "dashboard": {
+        "status": "stuck",
+        "verified": false,
+        "testsOnly": false,
+        "problems": 1
+      },
+      "seconds": 4
+    }
+  ]
+}

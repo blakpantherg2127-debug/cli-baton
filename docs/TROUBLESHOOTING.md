@@ -124,6 +124,11 @@ agent resolves the conflict on the relay's branch; yours isn't touched. Check th
 when you review: the summary lists the files. If you'd rather resolve it yourself, run the relay
 with `--no-update-branch`.
 
+**"note: aa asked "…" and changed nothing; the next turn is told nobody can answer".** The agent
+ended its turn with a question instead of working. Nobody answers during a relay, so the next
+turn is told to choose and carry on. The summary repeats the question: check that what was
+chosen is what you wanted, and make the goal say it next time.
+
 **"files in your own checkout changed during turn N".** While a worktree relay ran, files changed in
 your own checkout. If you were working there, that's you. If not, an agent wrote outside its
 worktree: check those files. The relay never reverts them.
