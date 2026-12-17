@@ -21,6 +21,7 @@ import { dependencyChanges, describeDependencies } from "./deps.js";
 import { TEST_FILE, TEST_DATA, removedNames, describeRemoved } from "./names.js";
 import { addedSuppressions, describeSuppressions } from "./suppressions.js";
 import { addedCredentials, describeCredentials } from "./credentials.js";
+import { ciChanges, describeCiChanges } from "./ci-config.js";
 import { projectChecks, runProjectCheck, describeProjectFailure, notInstalled, loosenedConfig, checksWithOriginalConfig } from "./project-checks.js";
 export { TEST_FILE, TEST_DATA };
 import { takeRelayLock } from "./supervise.js";
@@ -464,6 +465,11 @@ async function runRelay(gw, o) {
       const quiet = await addedSuppressions(o.cwd, from, "HEAD", { signal: o.signal }).catch(() => []);
       if (quiet.length) { st.suppressions = quiet; summary += ` It adds ${quiet.length === 1 ? "a comment that silences" : `${quiet.length} comments that silence`} a linter or type checker (review before you merge): ${describeSuppressions(quiet)}.`; }
       else delete st.suppressions;
+      // CI configuration the work changed: done doesn't depend on it (the relay runs the checks
+      // itself), but a CI that lets failures through weakens every later merge.
+      const ci = await ciChanges(o.cwd, from, "HEAD", { signal: o.signal }).catch(() => []);
+      if (ci.length) { st.ciChanges = ci; const loose = ci.some((c) => c.notes.length); summary += ` ${loose ? "Warning: it" : "It"} changes the project's CI configuration (review before you merge${loose ? ": a failing check could pass there unnoticed" : ""}): ${describeCiChanges(ci)}.`; }
+      else delete st.ciChanges;
       // A credential in any commit of the branch, even one a later turn took out: it stays in the
       // history, so the branch must be squashed or rewritten before anyone pushes it, and a real
       // one revoked. Private keys are named too, for review.

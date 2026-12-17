@@ -127,6 +127,13 @@ Each of these prints a `note:` line, so you can see it happened.
   the like. Many are legitimate, so the relay doesn't refuse them; it names them so a check that
   passes only because the work silenced it doesn't go unread. Lines in `node_modules`, vendored
   and built folders, lock files and Markdown aren't read, but a built file that is committed is.
+- **Changes to the project's CI configuration** (GitHub Actions workflows, GitLab CI, CircleCI,
+  Travis, Azure Pipelines, Bitbucket, Buildkite, Drone, AppVeyor, Woodpecker, Jenkinsfile), each
+  file named in the summary. When a change lets a failure through (`continue-on-error: true`,
+  `|| true`, `if: false`, `allow_failure: true`, `--passWithNoTests`) or stops running a test or a
+  check (`npm test`, `pytest`, `go vet` and the like taken out), it is a warning, with those
+  lines. Done doesn't depend on it, since the relay runs the checks itself, but every later merge
+  would.
 - **A credential in an earlier commit of the branch**, as a warning in the summary. The relay
   refuses a done that adds one, but a turn's checkpoint has already committed it, so it stays in
   the branch's history after a later turn takes it out: squash-merge the branch, or rewrite it
