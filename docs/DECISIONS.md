@@ -519,3 +519,19 @@ and why. P-entries were provisional choices made while the design awaited approv
   user can check what was chosen. A question is only detected on a turn that changed nothing, so
   an agent that does the work and then asks a polite follow-up isn't treated as stuck. The cost:
   a choice the user would have made differently is only caught at review.
+- **D-87 The test command's time limit comes from the suite, and tests run with CI=true.**
+  Prompt 4 item 3 was "an agent that adds a dependency". Looking at it first, a commoner way an
+  overnight run fails was in the relay itself: every run of the test command had a fixed 5-minute
+  limit, so a project whose suite takes longer could never be done, and a test runner that watches
+  for changes after running never finishes. Both stop the relay as stuck on a correct change (0
+  of 18 bench runs finished), which costs the metric more than an unreviewed dependency, so this
+  took item 3's place and dependencies moved to item 5. Options for the limit were a bigger fixed
+  number (still wrong for some suite, and a hang costs that long every turn), no limit (a hang
+  stops the night), or one measured from the suite: the first run, before any change, gets up to
+  an hour, and later runs three times the longest it took, never under 5 minutes, with
+  `--verify-timeout` to override. A first run that still doesn't finish stops the relay before any
+  agent runs, since nothing could ever be shown done. For watch mode, setting `CI=true` is how
+  these runners are told to run once (react-scripts and Vitest check it), and a CI
+  value the user set is kept. The cost: some tools act differently under CI, for example Jest
+  doesn't write new snapshots, so a new snapshot test must have its snapshot committed, which the
+  fresh checkout would demand anyway.

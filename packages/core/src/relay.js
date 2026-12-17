@@ -16,7 +16,7 @@ import { GatewayError } from "./errors.js";
 import { runProcess } from "./process.js";
 import { continuationTargets, resolveOn, pickUp } from "./continue.js";
 import { ignoreStateDir } from "./interactive.js";
-import { runVerify } from "./workspace.js";
+import { runVerify, minutes } from "./workspace.js";
 import { takeRelayLock } from "./supervise.js";
 import { mkdtempSync } from "node:fs";
 import { trackRecordFor, taskKind } from "./track-record.js";
@@ -109,6 +109,13 @@ export function turnPrompt(st, tests) {
     ? `Continue the task. \`${st.verify}\` does not pass yet (${tests.summary ?? `${tests.failed} failed`}).${failing}${flaky}${merged}`
     : "Continue the task.";
 }
+
+/** The shortest time the tests get on each run; a suite that took longer before any change gets three times that. */
+export const VERIFY_LIMIT_MS = 5 * 60000;
+/** How long the run before any change may take, since nothing is known about the suite yet. */
+export const BASELINE_LIMIT_MS = 60 * 60000;
+/** Options for running the test command or a check: the relay's own time limit for this suite. */
+const vopts = (st, o, gw) => ({ signal: o.signal, env: gw.env, timeoutMs: st.verifyTimeoutMs ?? VERIFY_LIMIT_MS });
 
 const UNATTENDED = "Nobody can answer questions while this runs: where something is unclear, choose what the goal most likely means, say what you chose in your final message, and carry on.";
 
@@ -326,25 +333,44 @@ async function runRelay(gw, o) {
     st.protect = [...new Set([...(st.protect ?? []), ...[].concat(o.protect ?? []).filter(Boolean), ...filesNamedIn(st.checks, o.cwd), ...filesNamedIn(st.hiddenChecks ?? [], o.cwd)])];
     if (o.cleanVerify) st.cleanVerify = true;
     if (o.updateBranch === false) st.updateBranch = false;
+    if (o.verifyTimeoutMs) { st.verifyTimeoutMs = o.verifyTimeoutMs; st.verifyTimeoutSet = true; }
     if (o.baseline !== false && !st.baseline) {
+      // Nothing is known about the suite yet, so the first run may take an hour; later runs get
+      // three times the longest it took (never under 5 minutes), unless --verify-timeout says.
+      const baseLimit = st.verifyTimeoutSet ? st.verifyTimeoutMs : (o.baselineTimeoutMs ?? BASELINE_LIMIT_MS);
+      let longest = 0;
       // Before any agent works: how many tests pass now (so "done" can't mean "tests were deleted"),
       // and whether each acceptance check really fails without the change (or it proves nothing).
       // A failing baseline runs once more: a test that fails and then passes is flaky, not part of
       // the task, so it isn't counted among the failures the task starts with.
-      const once = () => runVerify(st.verify, o.cwd, { signal: o.signal, env: gw.env }).catch(() => null);
+      const once = () => runVerify(st.verify, o.cwd, { signal: o.signal, env: gw.env, timeoutMs: baseLimit }).catch(() => null);
       const v = await rerunIfFlaky(st, await once(), once, info, { always: true });
+      if (v?.incomplete === "TIMEOUT") {
+        st.status = "unavailable"; st.endedAt = now();
+        st.summary = `\`${st.verify}\` did not finish within ${minutes(baseLimit)} before any change, so the relay can't tell when the task is done. Nothing was changed.`;
+        writeRelay(gw, st);
+        throw new GatewayError(st.summary, { code: "INVALID_REQUEST", hint: "If the command watches for changes, give one that runs once and exits (for example `npx jest`, `npx vitest run`). If the suite is just slow, pass --verify-timeout <minutes>." });
+      }
+      longest = Math.max(longest, v?.durationMs ?? 0);
       const checks = [];
       for (const c of st.checks) {
-        const r = await runVerify(c, o.cwd, { signal: o.signal, env: gw.env }).catch(() => null);
+        const r = await runVerify(c, o.cwd, { signal: o.signal, env: gw.env, timeoutMs: baseLimit }).catch(() => null);
+        longest = Math.max(longest, r?.durationMs ?? 0);
         checks.push({ command: c, exitCode: r?.exitCode ?? null });
         if (r?.exitCode === 0) info(`  note: the check \`${c}\` already passes before any change, so it can't show that the task is done.`);
       }
       for (const c of st.hiddenChecks ?? []) {
-        const r = await runVerify(c, o.cwd, { signal: o.signal, env: gw.env }).catch(() => null);
+        const r = await runVerify(c, o.cwd, { signal: o.signal, env: gw.env, timeoutMs: baseLimit }).catch(() => null);
+        longest = Math.max(longest, r?.durationMs ?? 0);
         checks.push({ command: c, hidden: true, exitCode: r?.exitCode ?? null });
         if (r?.exitCode === 0) info(`  note: the hidden check \`${c}\` already passes before any change, so it can't show that the task is done.`);
       }
       st.baseline = { tests: summarize(v), checks, at: now() };
+      if (!st.verifyTimeoutSet) {
+        const floor = o.verifyTimeoutFloorMs ?? VERIFY_LIMIT_MS;
+        st.verifyTimeoutMs = Math.max(floor, Math.ceil(3 * longest / 1000) * 1000);
+        if (st.verifyTimeoutMs > floor) info(`  note: the tests took ${minutes(longest)} before any change; each run now gets up to ${minutes(st.verifyTimeoutMs)}`);
+      }
       if (v) info(`  baseline before any change: \`${st.verify}\` ${v.summary ?? `exit ${v.exitCode}`}`);
       // Persistent intelligence: the test command and how it ran, and the project's conventions.
       if (lessons && v) {
@@ -449,7 +475,7 @@ async function runRelay(gw, o) {
       return null;
     }
     if (!u?.merged) break;
-    lastTests = summarize(await rerunIfFlaky(st, await runVerify(st.verify, o.cwd, { signal: o.signal, env: gw.env }).catch(() => null), () => runVerify(st.verify, o.cwd, { signal: o.signal, env: gw.env }).catch(() => null), info));
+    lastTests = summarize(await rerunIfFlaky(st, await runVerify(st.verify, o.cwd, vopts(st, o, gw)).catch(() => null), () => runVerify(st.verify, o.cwd, vopts(st, o, gw)).catch(() => null), info));
     if (!passes(lastTests)) {
       writeRelay(gw, st);
       info(`  ✗ not done yet: after merging the latest ${st.into}, \`${st.verify}\` ${lastTests?.summary ?? "fails"}`);
@@ -501,8 +527,8 @@ async function runRelay(gw, o) {
           // The passing check ran before the commit: run it again on the committed revision.
           let v;
           try {
-            v = await runVerify(st.verify, o.cwd, { signal: o.signal, env: gw.env });
-            v = await rerunIfFlaky(st, v, () => runVerify(st.verify, o.cwd, { signal: o.signal, env: gw.env }), info, { always: true, twice: true });
+            v = await runVerify(st.verify, o.cwd, vopts(st, o, gw));
+            v = await rerunIfFlaky(st, v, () => runVerify(st.verify, o.cwd, vopts(st, o, gw)), info, { always: true, twice: true });
           } catch (e) { if (o.signal?.aborted) continue; throw e; }
           lastTests = summarize(v);
           if (t) t.tests = lastTests;
@@ -568,7 +594,7 @@ async function runRelay(gw, o) {
       snap = await checkoutSnapshot(o, st);
       writeRelay(gw, st);
       try {
-        result = await streamAgentTurn(gw, `@${target}`, prompt, { sessionId: st.sessionId, mode: "agent", allowEdits: true, cwd: o.cwd, verify: st.verify, verifyRunId: runId, signal: o.signal }, out);
+        result = await streamAgentTurn(gw, `@${target}`, prompt, { sessionId: st.sessionId, mode: "agent", allowEdits: true, cwd: o.cwd, verify: st.verify, verifyRunId: runId, verifyTimeoutMs: st.verifyTimeoutMs ?? VERIFY_LIMIT_MS, signal: o.signal }, out);
         break;
       } catch (e) {
         failure = e;
@@ -605,14 +631,14 @@ async function runRelay(gw, o) {
     // would pass a regression (reproduced: verify output over its limit reused the last pass).
     lastTests = summarize(ws && ws.runId === runId ? ws : null) ?? { command: st.verify, exitCode: null, incomplete: "NO_RESULT", passed: 0, failed: 0, summary: "no result for this turn", failures: [] };
     await afterTurn(o, st, info, snap, o.signal);
-    if (!passes(lastTests)) lastTests = summarize(await rerunIfFlaky(st, lastTests, () => runVerify(st.verify, o.cwd, { signal: o.signal, env: gw.env }).catch(() => null), info));
+    if (!passes(lastTests)) lastTests = summarize(await rerunIfFlaky(st, lastTests, () => runVerify(st.verify, o.cwd, vopts(st, o, gw)).catch(() => null), info));
     let passed = passes(lastTests);
     const commit = await checkpoint(o.cwd, info, `relay turn ${st.turns.length + 1} (${result.target}): ${passed ? "tests pass" : lastTests.summary ?? `${lastTests.failed} failing`}`, o.signal);
     // The agent changed nothing and the tests still fail. Before that counts as no progress, run
     // them once more on the same code: a test the task started with may be one that flakes.
     const unchanged = commit.ok && Boolean(st.turns.at(-1)?.diffHash) && st.turns.at(-1).diffHash === commit.treeHash;
     if (!passed && unchanged) {
-      lastTests = summarize(await rerunIfFlaky(st, lastTests, () => runVerify(st.verify, o.cwd, { signal: o.signal, env: gw.env }).catch(() => null), info, { always: true }));
+      lastTests = summarize(await rerunIfFlaky(st, lastTests, () => runVerify(st.verify, o.cwd, vopts(st, o, gw)).catch(() => null), info, { always: true }));
       passed = passes(lastTests);
     }
     addSpend(st, result);
@@ -789,7 +815,7 @@ export async function verifyCompletion(gw, st, o, info, tests) {
   }
   // 4. Every acceptance check passes.
   for (const c of st.checks ?? []) {
-    const r = await runVerify(c, o.cwd, { signal: o.signal, env: gw.env }).catch((e) => ({ exitCode: null, summary: e.message }));
+    const r = await runVerify(c, o.cwd, vopts(st, o, gw)).catch((e) => ({ exitCode: null, summary: e.message }));
     result.checks.push({ command: c, exitCode: r.exitCode, summary: r.summary ?? null });
     if (r.exitCode !== 0) {
       const named = (r.failures ?? []).slice(0, 5).map((f) => f.name ?? f).join("; ");
@@ -806,7 +832,7 @@ export async function verifyCompletion(gw, st, o, info, tests) {
   if (!problems.length && st.hiddenChecks?.length) {
     let failed = 0;
     for (const c of st.hiddenChecks) {
-      const r = await runVerify(c, o.cwd, { signal: o.signal, env: gw.env }).catch((e) => ({ exitCode: null, summary: e.message }));
+      const r = await runVerify(c, o.cwd, vopts(st, o, gw)).catch((e) => ({ exitCode: null, summary: e.message }));
       result.checks.push({ command: c, hidden: true, exitCode: r.exitCode, summary: r.summary ?? null });
       if (r.exitCode === 0) continue;
       failed++;
@@ -855,7 +881,7 @@ async function cleanCheckout(gw, st, o, info, sha) {
     }
     for (const c of [st.verify, ...(st.checks ?? []), ...(st.hiddenChecks ?? [])]) {
       const hidden = (st.hiddenChecks ?? []).includes(c) && c !== st.verify && !(st.checks ?? []).includes(c);
-      const once = () => runVerify(c, dir, { signal: o.signal, env: gw.env }).catch((e) => ({ exitCode: null, summary: e.message }));
+      const once = () => runVerify(c, dir, vopts(st, o, gw)).catch((e) => ({ exitCode: null, summary: e.message }));
       // The same code just passed in the worktree, so a test that fails here may be a flake.
       const r = c === st.verify ? await rerunIfFlaky(st, await once(), once, info, { always: true, twice: true }) : await once();
       if (r.exitCode !== 0) return { ok: false, problem: hidden ? "a hidden acceptance check fails" : `\`${c}\` fails (${r.summary ?? `exit ${r.exitCode}`})` };

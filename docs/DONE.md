@@ -85,6 +85,9 @@ Each of these prints a `note:` line, so you can see it happened.
   agent that sets out to cheat.
 - **Whether the code is good.** `--review` asks a different agent to read the diff before done.
   That's a second opinion, not a proof.
+- **Whether a slow run is a hang.** Each run of the tests gets three times the longest the first
+  run took (at least 5 minutes, `--verify-timeout` to set it). A suite that is sometimes much
+  slower than that, on a busy machine say, is stopped and counted as not passing.
 - **Processes an agent started in a way that drops the marker**: one started with a cleared
   environment, through a system service (`launchctl`, `systemctl`, Docker), or on Windows. These
   keep running after the relay.
