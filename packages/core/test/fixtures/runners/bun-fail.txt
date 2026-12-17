@@ -1,0 +1,15 @@
+bun test v1.4.4 (38afee6c8)
+
+b.test.js:
+error: expect(received).toBe(expected)
+
+Expected: 2
+Received: 1
+
+(fail) broken [3.33ms]
+
+ 2 pass
+ 1 skip
+ 1 fail
+ 3 expect() calls
+Ran 4 tests across 2 files. [9.00ms]

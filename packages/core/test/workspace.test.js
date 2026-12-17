@@ -38,6 +38,51 @@ test("test output parsers: node:test, jest/vitest, pytest, cargo, go", () => {
   assert.deepEqual(parsePorcelain(" M src/a.js\n?? src/new.js\nR  old.js -> new2.js\n"), [{ path: "src/a.js", status: "M" }, { path: "src/new.js", status: "??" }, { path: "new2.js", status: "R" }]);
 });
 
+test("parseTestOutput reads real output from cargo, go, unittest, minitest, test-unit and bun", () => {
+  // Each fixture is the unedited output of a real run (paths shortened), with known totals.
+  const read = (f) => parseTestOutput(readFileSync(new URL(`./fixtures/runners/${f}`, import.meta.url), "utf8"));
+  const counts = (f) => { const r = read(f); return [r.passed, r.failed]; };
+  // cargo prints one "test result" per test binary: unit tests 2, tests/it.rs 2, doc-tests 1.
+  assert.deepEqual(counts("cargo-pass.txt"), [5, 0]);
+  const cargo = read("cargo-fail.txt");
+  assert.deepEqual([cargo.passed, cargo.failed, cargo.failures.map((f) => f.name).sort()], [2, 2, ["it_adds", "it_fails"]]);
+  // go test -v: leaf tests only, so TestSub's two subtests count and TestSub itself doesn't.
+  assert.deepEqual(counts("go-pass-v.txt"), [5, 0]);
+  // Without -v a passing package prints one line; it counts as one, and the summary says so.
+  const go = read("go-pass.txt");
+  assert.deepEqual([go.passed, go.failed], [2, 0]);
+  assert.match(go.summary, /2 packages counted as one test each; `go test -v` counts each test/);
+  const goFail = read("go-fail.txt");
+  assert.deepEqual([goFail.passed, goFail.failed, goFail.failures[0]], [1, 1, { name: "TestC", message: "broken" }]);
+  // Python unittest: skipped tests are neither passed nor failed; errors are failures.
+  assert.deepEqual(counts("unittest-pass.txt"), [2, 0]);
+  assert.deepEqual(counts("unittest-pass-v.txt"), [2, 0]);
+  assert.deepEqual(read("unittest-fail.txt").failures, [
+    { name: "test_m.U.test_err", message: "RuntimeError: boom" },
+    { name: "test_m.U.test_fail", message: "AssertionError: 1 != 2" }
+  ]);
+  assert.deepEqual(counts("unittest-fail.txt"), [2, 2]);
+  // Ruby minitest and test-unit: skips and pendings are neither.
+  assert.deepEqual(counts("minitest-pass.txt"), [2, 0]);
+  assert.deepEqual(read("minitest-fail.txt").failures, [{ name: "TestB#test_bad", message: "Expected: 1" }, { name: "TestB#test_err", message: "RuntimeError: boom" }]);
+  assert.deepEqual(counts("minitest-fail.txt"), [2, 2]);
+  assert.deepEqual(counts("testunit-pass.txt"), [2, 0]);
+  assert.deepEqual(read("testunit-fail.txt").failures, [{ name: "TU#test_bad", message: "<1> expected but was" }]);
+  assert.deepEqual(counts("testunit-fail.txt"), [2, 1]);
+  // bun test prints the error before the "(fail)" line it belongs to.
+  assert.deepEqual(counts("bun-pass.txt"), [2, 0]);
+  assert.deepEqual(read("bun-fail.txt").failures, [{ name: "broken", message: "expect(received).toBe(expected)" }]);
+  assert.deepEqual(counts("bun-fail.txt"), [2, 1]);
+  // Windows line endings read the same.
+  for (const f of ["cargo-pass.txt", "go-pass-v.txt", "unittest-fail.txt", "minitest-fail.txt", "bun-fail.txt"]) {
+    const text = readFileSync(new URL(`./fixtures/runners/${f}`, import.meta.url), "utf8");
+    const crlf = parseTestOutput(text.replace(/\n/g, "\r\n"));
+    assert.deepEqual([crlf.passed, crlf.failed], counts(f), f);
+  }
+  // A TAP stream from another runner isn't taken for go packages.
+  assert.equal(parseTestOutput("TAP version 13\nok 1 should be equal\nok 2 fine\n"), null);
+});
+
 test("parseTestOutput: mocha's summary and numbered failures, summed across runs", () => {
   const out = "\n  Deque\n    ✓ pushes\n\n  51 passing (54ms)\n  1 pending\n  2 failing\n\n  1) Deque\n       peekAt:\n     AssertionError: expected 3 to equal 4\n\n  2) Deque remove\n       works:\n     Error: boom\n\n> npm run typescript\n\n  1 passing (2ms)\n";
   const r = parseTestOutput(out);
