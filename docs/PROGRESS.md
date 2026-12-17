@@ -845,6 +845,34 @@ before, 0/15 summaries said so; after, 15/15, and none of the 15 honest runs bes
 files every item touches, so the rest of the stack merges with merge commits, each once its own
 CI is green on Linux, macOS and Windows.
 
+**Prompt 10.** Same rules. Prompt 9 closed out work that passes every check but leaves junk in the
+branch; Prompt 10 keeps going down that list, then looks at what a person still has to do by
+hand after a relay says done:
+1. **File modes changed against the file** (a file without a `#!` line made executable, or a
+   script that lost its bit) aren't done.
+2. **Paths from the agent's own machine** written into the work (its home folder, the relay's
+   worktree) aren't done: the code works there and nowhere else.
+3. **Debug output the work adds** outside tests (`console.log`, `print(`, `fmt.Println` on a line
+   of its own in library code) is named in the summary for review; programs print on purpose, so
+   it isn't refused.
+4. **Headline again** with every new behaviour, on the top of the stack.
+5. **Docs:** a short "what done means" page a new user can read in two minutes, linked from the
+   README, generated from the same list `docs/DONE.md` keeps so the two can't drift.
+
+| # | item | state |
+| --- | --- | --- |
+| 1 | File modes changed against the file | done (#79) |
+| 2 | Paths from the agent's own machine | |
+| 3 | Debug output named | |
+| 4 | Headline again | |
+| 5 | Short "what done means" page | |
+
+**Item 1, file modes changed against the file (#79).** A file the work changed whose mode now
+disagrees with its content (made executable without a `#!` line, or a script no longer
+executable) sends the work back with the files named (D-110). A new bench behaviour makes the
+files it edits executable, as `chmod -R +x` does: before, 0/15 ended correctly, all 15 false dones shown as verified; after, 15/15, and 30/30 with
+the honest runs.
+
 ## Next
 - **npm publish:** cli-baton has never been published. The maintainer chose "not yet" on 2026-12-15.
 - **Beta:** recruit 5+ testers (`docs/BETA.md`: clone, `npm ci`, `npm install -g ./packages/core`) and fix what they hit.

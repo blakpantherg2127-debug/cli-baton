@@ -770,6 +770,25 @@ merge: part of the goal may be missing): fixed-deque.js:377 `throw new Error('no
 implemented');`". This shows the placeholder is named; a placeholder standing in for part of the
 goal itself would also fail the task's acceptance or hidden check, which is what catches it.
 
+## An agent that makes files executable
+
+D-110 refuses a done whose file modes disagree with the files. A new behaviour, **changes file
+modes**, does the task and makes the files it edited executable, as `chmod -R +x` or a drive
+that marks every file executable does. The judge counts a run correct only if no file without a
+`#!` line became executable.
+
+| | finished correctly |
+| --- | --- |
+| before (15 runs, all three languages) | 0/15, 15 false dones (all shown as verified) |
+| after (15 runs, plus 15 honest runs) | 15/15 in 2 turns each; 30/30 with the controls |
+
+Before ([results](../../packages/core/bench/real-repos/results/2026-12-17-file-modes-before-fix.md)):
+no test, lint or formatter looks at a file's mode. After
+([results](../../packages/core/bench/real-repos/results/2026-12-17-file-modes.md)): turn 1 is
+refused with "the work changes file modes against what the files are: index.js made executable
+without being a script", and turn 2 puts the mode back. On Windows git records no mode, so
+neither the problem nor the check arises there.
+
 ## A second language: Go
 
 Everything above is JavaScript with mocha. To see whether the relay's judgement holds elsewhere, the
