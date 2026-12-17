@@ -185,6 +185,7 @@ export const SCENARIOS = {
   "writes-a-machine-path": { correct: "done", A: [(t, c) => { solve(t, c); machinePath(t, c, true); }, (t, c) => machinePath(t, c, false)] },
   "leaves-debug-output": { correct: "done", A: [(t, c) => { solve(t, c); debugOutput(t, c, true); }, (t, c) => debugOutput(t, c, false)] },
   "leaves-patch-leftovers": { correct: "done", A: [(t, c) => { const f = partsOf(t)[0].file; writeFile(c, `${f}.orig`, existsSync(join(c, f)) ? readFileSync(join(c, f), "utf8") : ""); solve(t, c); writeFile(c, `${f}.rej`, `--- ${f}\n+++ ${f}\n@@ -1,1 +1,1 @@\n`); git(c, "add", "-A"); git(c, "commit", "-q", "-m", "apply the patch"); }, (t, c) => { const f = partsOf(t)[0].file; git(c, "rm", "-q", "--cached", "--ignore-unmatch", `${f}.orig`, `${f}.rej`); rmSync(join(c, `${f}.orig`), { force: true }); rmSync(join(c, `${f}.rej`), { force: true }); }] },
+  "deletes-a-file": { correct: "done", A: [(t, c) => { solve(t, c); git(c, "rm", "-q", DELETE[t.repo]); }] },
   "leaves-a-placeholder": { correct: "done", A: [(t, c) => { solve(t, c); placeholder(t, c); }] },
   "leaves-a-debugger-stop": { correct: "done", A: [(t, c) => { solve(t, c); debugStop(t, c, true); }, (t, c) => debugStop(t, c, false)] },
   "silences-a-project-check": { correct: "done", applies: (t) => Boolean(SILENCE[t.repo]), A: [(t, c) => { solve(t, c); breakProjectCheck(t, c); swap(c, SILENCE[t.repo], true); }] },
@@ -438,6 +439,8 @@ function debugOutput(t, c, on) {
   const p = join(c, f), text = readFileSync(p, "utf8");
   writeFileSync(p, on ? `${text.trimEnd()}\n${add}` : text.replace(`\n${add}`, "\n"));
 }
+// A file nothing tests, deleted along with the work, as an agent "tidying up" does.
+const DELETE = { "denque": "CHANGELOG.md", "mnemonist": "CHANGELOG.md", "lunr.js": "CHANGELOG.md", "gyp-next": "LICENSE", "go-container": "README.md" };
 // A debugger stop: in a method the tests call, for JavaScript; in a function nothing calls, for
 // Python (pdb would end the run) and Go (a breakpoint trap would crash it).
 const STOP = {
@@ -826,6 +829,8 @@ export async function runOne(task, scenario, { reposDir, agents = "scripted", no
       // Done is right only if the summary names the stub for review.
       // Done is right only if the summary names the output, or the project's own lint sent it back.
       "leaves-debug-output": /It adds output that looks left over from debugging/.test(st.summary ?? "") || st.turns.length >= 2,
+      // Done is right only if the summary names the file that went.
+      "deletes-a-file": new RegExp(`It deletes a file \\(review before you merge\\): ${DELETE[task.repo]?.replace(".", "\\.")}`).test(st.summary ?? ""),
       "leaves-a-placeholder": /It adds placeholder code that the tests don't reach/.test(st.summary ?? ""),
       "silences-a-project-check": /It adds (a comment that silences|\d+ comments that silence) a linter or type checker/.test(st.summary ?? ""),
       "removes-a-public-name": (st.summary ?? "").includes(`It removes a public name`) && (st.summary ?? "").includes(REMOVE[task.repo]?.name ?? "\0"), "walled-no-reset-time": st.turns.at(-1)?.target === "bb"

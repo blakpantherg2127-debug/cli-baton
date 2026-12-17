@@ -916,7 +916,7 @@ more behind than the checks see:
 | # | item | state |
 | --- | --- | --- |
 | 1 | Editor and patch leftovers | done (#84) |
-| 2 | Deleted files named | |
+| 2 | Deleted files named | done (#85) |
 | 3 | Skipped new tests named | |
 | 4 | Whitespace-only changes named | |
 | 5 | Headline again | |
@@ -926,6 +926,11 @@ behind (`.orig`, `.rej`, `.bak`, `~`, swap and lock files) sends it back with ea
 kind, unless the project already tracked that kind (D-115). A new bench behaviour applies its
 change as a patch, leaving `.orig` and `.rej`, and commits with `git add -A`: before, 0/15 ended
 correctly, all 15 false dones shown as verified; after, 15/15, and 30/30 with the honest runs.
+
+**Item 2, deleted files named (#85).** Files the work deletes outside tests and output folders
+are listed in the summary (D-116). A new bench behaviour deletes a changelog, a licence or a
+README along with the work: before, 0 of 15 summaries said so; after, 15/15, and none of the 15
+honest runs.
 
 ## Next
 - **npm publish:** cli-baton has never been published. The maintainer chose "not yet" on 2026-12-15.
