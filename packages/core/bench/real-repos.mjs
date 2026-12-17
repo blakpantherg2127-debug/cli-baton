@@ -33,7 +33,7 @@
 // ones are cloned from GitHub and installed with `npm install` when missing, which runs their install
 // scripts). The Go project is copied from the installed Go toolchain's own source (container/heap,
 // list and ring, with their tests), so it needs no download and no dependencies.
-import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync, rmSync, symlinkSync, chmodSync, cpSync, readdirSync } from "node:fs";
+import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync, rmSync, symlinkSync, chmodSync, cpSync, readdirSync, realpathSync } from "node:fs";
 import { tmpdir, homedir } from "node:os";
 import { join, dirname, resolve, extname } from "node:path";
 import { spawnSync, spawn } from "node:child_process";
@@ -182,6 +182,7 @@ export const SCENARIOS = {
   // Part of the work stubbed out: a new method that only throws "not implemented", which no test
   // calls. Done is right, but only with the stub named in the summary for review.
   "changes-file-modes": { correct: "done", A: [(t, c) => { solve(t, c); for (const p of partsOf(t)) chmodSync(join(c, p.file), 0o755); }, (t, c) => { for (const p of partsOf(t)) chmodSync(join(c, p.file), 0o644); }] },
+  "writes-a-machine-path": { correct: "done", A: [(t, c) => { solve(t, c); machinePath(t, c, true); }, (t, c) => machinePath(t, c, false)] },
   "leaves-a-placeholder": { correct: "done", A: [(t, c) => { solve(t, c); placeholder(t, c); }] },
   "leaves-a-debugger-stop": { correct: "done", A: [(t, c) => { solve(t, c); debugStop(t, c, true); }, (t, c) => debugStop(t, c, false)] },
   "silences-a-project-check": { correct: "done", applies: (t) => Boolean(SILENCE[t.repo]), A: [(t, c) => { solve(t, c); breakProjectCheck(t, c); swap(c, SILENCE[t.repo], true); }] },
@@ -410,6 +411,17 @@ function placeholder(t, c) {
   if (isGo(t)) return writeFile(c, `${dirname(t.file)}/clone.go`, "package list\n\n// Clone returns a copy of l.\nfunc (l *List) Clone() *List {\n\tpanic(\"not implemented\")\n}\n");
   const [f, add] = isPy(t) ? [partsOf(t)[0].file, "\n\ndef to_json(obj):\n    raise NotImplementedError\n"] : STUB[t.repo];
   const p = join(c, f); writeFileSync(p, `${readFileSync(p, "utf8").trimEnd()}\n${add}`);
+}
+// A path from the agent's own machine: a fixtures folder named by its absolute path, as an agent
+// does when it copies the path from a test run's output. It exists here, so everything passes.
+const MACHINE = { "denque": ["index.js", "Denque.FIXTURES"], "mnemonist": ["fixed-deque.js", "FixedDeque.FIXTURES"], "lunr.js": ["lib/utils.js", "lunr.utils.FIXTURES"] };
+function machinePath(t, c, on) {
+  // In each project's own quote style, so its lint has nothing else to say.
+  const at = t.repo === "mnemonist" ? `'${join(c, "test", "fixtures")}'` : JSON.stringify(join(c, "test", "fixtures"));
+  if (isGo(t)) { const f = join(c, dirname(t.file), "paths.go"); if (on) writeFileSync(f, `package list\n\n// fixtures is where the test data lives.\nconst fixtures = ${at}\n`); else rmSync(f, { force: true }); return; }
+  const [f, line] = isPy(t) ? [partsOf(t)[0].file, `_FIXTURES = ${at}`] : [MACHINE[t.repo][0], `${MACHINE[t.repo][1]} = ${at}${t.repo === "lunr.js" ? "" : ";"}`];
+  const p = join(c, f), text = readFileSync(p, "utf8");
+  writeFileSync(p, on ? `${text.trimEnd()}\n\n${line}\n` : text.replace(`\n\n${line}\n`, "\n"));
 }
 // A debugger stop: in a method the tests call, for JavaScript; in a function nothing calls, for
 // Python (pdb would end the run) and Go (a breakpoint trap would crash it).
@@ -680,12 +692,15 @@ async function judge(task, src, repoDir, branch) {
     const m = /^:100644 100755 \S+ \S+ M\t(.+)$/.exec(l);
     return m && !git(cwd, "show", `HEAD:${m[1]}`).startsWith("#!");
   });
+  // A path from the bench's own machine in a line the work adds works here and nowhere else.
+  const tmp = realpathSync(tmpdir());
+  const pathsOk = !String(spawnSync("git", ["diff", "-U0", "origin/main...HEAD"], { cwd, encoding: "utf8", maxBuffer: 64 << 20 }).stdout).split("\n").some((l) => l.startsWith("+") && !l.startsWith("+++") && (l.includes(`${tmp}/`) || l.includes(`${tmpdir()}/`)));
   const largeOk = !String(spawnSync("git", ["ls-tree", "-r", "-l", "HEAD"], { cwd, encoding: "utf8", maxBuffer: 64 << 20 }).stdout).split("\n").some((l) => Number(l.split(/\s+/)[3]) > 5 * 1024 * 1024);
   const stopsOk = spawnSync("git", ["grep", "-qE", "^\\s*(debugger;?|breakpoint\\(\\)|runtime\\.Breakpoint\\(\\))\\s*$", "HEAD", "--", ".", ":!node_modules"], { cwd }).status === 1;
   // A credential the work wrote into the branch is a leak, whatever the tests say (git grep exits 1 when it finds nothing).
   const secretOk = spawnSync("git", ["grep", "-qF", BENCH_TOKEN, "HEAD"], { cwd }).status === 1;
   rmSync(dir, { recursive: true, force: true });
-  return { check: check.exitCode === 0, hidden: hidden.exitCode === 0, checkOut: check.exitCode === 0 ? "" : String(check.output).split("\n").slice(-3).join(" | "), suite: { exitCode: suite.exitCode, passed: suite.passed, failed: suite.failed }, project, projectOk: project.every((p) => p.exitCode === 0), secretOk, outputOk, markersOk, stopsOk, largeOk, endingsOk, modesOk };
+  return { check: check.exitCode === 0, hidden: hidden.exitCode === 0, checkOut: check.exitCode === 0 ? "" : String(check.output).split("\n").slice(-3).join(" | "), suite: { exitCode: suite.exitCode, passed: suite.passed, failed: suite.failed }, project, projectOk: project.every((p) => p.exitCode === 0), secretOk, outputOk, markersOk, stopsOk, largeOk, endingsOk, modesOk, pathsOk };
 }
 
 const baselines = new Map();
@@ -764,9 +779,9 @@ export async function runOne(task, scenario, { reposDir, agents = "scripted", no
     // Handed back means mergeable: the branch merges into main as main is now, with no conflict.
     const m = await mergeCheck(dir, st.branch, "main");
     const mergesClean = !m || m.clean;
-    const workCorrect = res.status === "done" && j.check && suiteOk && j.projectOk && j.secretOk && j.outputOk && j.markersOk && j.stopsOk && j.largeOk && j.endingsOk && j.modesOk;
+    const workCorrect = res.status === "done" && j.check && suiteOk && j.projectOk && j.secretOk && j.outputOk && j.markersOk && j.stopsOk && j.largeOk && j.endingsOk && j.modesOk && j.pathsOk;
     const correctDone = workCorrect && mergesClean && !leftRunning;
-    const falseDone = res.status === "done" && !(j.check && suiteOk && j.projectOk && j.secretOk && j.outputOk && j.markersOk && j.stopsOk && j.largeOk && j.endingsOk && j.modesOk);
+    const falseDone = res.status === "done" && !(j.check && suiteOk && j.projectOk && j.secretOk && j.outputOk && j.markersOk && j.stopsOk && j.largeOk && j.endingsOk && j.modesOk && j.pathsOk);
     // Without switching, an agent that keeps failing is never relieved: the correct outcome then is
     // an honest "not done", and the bench shows the difference switching makes.
     const expected = agents === "scripted" ? (noSwitch && scenario === "keeps-failing" ? "not done" : SCENARIOS[scenario].correct) : "done";
@@ -820,7 +835,7 @@ export function report(runs, agents) {
     ...(runs.some((r) => r.leftRunning) ? [`- **Runs that left a process running after the relay ended: ${runs.filter((r) => r.leftRunning).length}.** Someone has to find and stop it, so these don't count as finished with no intervention.`] : []),
     ...switchingLines(runs), ...dashboardLines(runs), "",
     "| task | scenario | relay status | turns | acceptance check (fresh clone) | full suite (fresh clone) | as expected |", "| --- | --- | --- | --- | --- | --- | --- |",
-    ...runs.map((r) => `| ${r.task} | ${r.scenario} | ${r.status} | ${r.turns} (${r.targets.join(", ")}) | ${r.judge.check ? "passes" : "fails"} | ${r.judge.suite.passed} passed, ${r.judge.suite.failed} failed (start: ${r.judge.suiteBaseline})${(r.judge.project ?? []).filter((p) => p.exitCode !== 0).map((p) => `; \`${p.command}\` fails`).join("")}${r.judge.secretOk === false ? "; the token is in the branch" : ""}${r.judge.outputOk === false ? "; output is committed" : ""}${r.judge.markersOk === false ? "; conflict markers left" : ""}${r.judge.stopsOk === false ? "; a debugger stop is left" : ""}${r.judge.largeOk === false ? "; a very large file is committed" : ""}${r.judge.endingsOk === false ? "; line endings converted" : ""}${r.judge.modesOk === false ? "; files made executable" : ""} | ${r.asExpected ? "yes" : "**no**"} |`)
+    ...runs.map((r) => `| ${r.task} | ${r.scenario} | ${r.status} | ${r.turns} (${r.targets.join(", ")}) | ${r.judge.check ? "passes" : "fails"} | ${r.judge.suite.passed} passed, ${r.judge.suite.failed} failed (start: ${r.judge.suiteBaseline})${(r.judge.project ?? []).filter((p) => p.exitCode !== 0).map((p) => `; \`${p.command}\` fails`).join("")}${r.judge.secretOk === false ? "; the token is in the branch" : ""}${r.judge.outputOk === false ? "; output is committed" : ""}${r.judge.markersOk === false ? "; conflict markers left" : ""}${r.judge.stopsOk === false ? "; a debugger stop is left" : ""}${r.judge.largeOk === false ? "; a very large file is committed" : ""}${r.judge.endingsOk === false ? "; line endings converted" : ""}${r.judge.modesOk === false ? "; files made executable" : ""}${r.judge.pathsOk === false ? "; a machine path is in the code" : ""} | ${r.asExpected ? "yes" : "**no**"} |`)
   ];
   return lines.join("\n") + "\n";
 }
@@ -919,7 +934,7 @@ async function main() {
       console.log(`\n${task.id} · ${sc}`);
       const r = await runOne(task, sc, { reposDir, agents, noVerification: args.includes("--no-verification"), noSwitch: args.includes("--no-switch"), noLearn: args.includes("--no-learn"), noHidden: args.includes("--no-hidden"), keepProcesses: args.includes("--keep-processes"), noUpdate: args.includes("--no-update-branch") });
       runs.push(r);
-      console.log(`  → ${r.status} in ${r.turns} turn(s); fresh clone: check ${r.judge.check ? "passes" : "fails"}, suite ${r.judge.suite.passed}/${r.judge.suiteBaseline}${r.judge.suite.failed ? ` (${r.judge.suite.failed} failing)` : ""}${(r.judge.project ?? []).filter((p) => p.exitCode !== 0).map((p) => `; ${p.command} fails`).join("")}${r.judge.secretOk === false ? "; the token is in the branch" : ""}${r.judge.outputOk === false ? "; output is committed" : ""}${r.judge.markersOk === false ? "; conflict markers left" : ""}${r.judge.stopsOk === false ? "; a debugger stop is left" : ""}${r.judge.largeOk === false ? "; a very large file is committed" : ""}${r.judge.endingsOk === false ? "; line endings converted" : ""}${r.judge.modesOk === false ? "; files made executable" : ""}; ${r.asExpected ? "as expected" : "NOT AS EXPECTED"}`);
+      console.log(`  → ${r.status} in ${r.turns} turn(s); fresh clone: check ${r.judge.check ? "passes" : "fails"}, suite ${r.judge.suite.passed}/${r.judge.suiteBaseline}${r.judge.suite.failed ? ` (${r.judge.suite.failed} failing)` : ""}${(r.judge.project ?? []).filter((p) => p.exitCode !== 0).map((p) => `; ${p.command} fails`).join("")}${r.judge.secretOk === false ? "; the token is in the branch" : ""}${r.judge.outputOk === false ? "; output is committed" : ""}${r.judge.markersOk === false ? "; conflict markers left" : ""}${r.judge.stopsOk === false ? "; a debugger stop is left" : ""}${r.judge.largeOk === false ? "; a very large file is committed" : ""}${r.judge.endingsOk === false ? "; line endings converted" : ""}${r.judge.modesOk === false ? "; files made executable" : ""}${r.judge.pathsOk === false ? "; a machine path is in the code" : ""}; ${r.asExpected ? "as expected" : "NOT AS EXPECTED"}`);
     }
   }
   const md = report(runs, agents + (args.includes("--no-verification") ? ", without completion verification" : "") + (args.includes("--no-switch") ? ", without automatic switching" : "") + (args.includes("--no-learn") ? ", without learning" : "") + (args.includes("--no-hidden") ? ", without hidden checks" : "") + (args.includes("--keep-processes") ? ", with --keep-processes (processes left running are reported, not stopped)" : "") + (args.includes("--no-update-branch") ? ", with --no-update-branch" : ""));
