@@ -304,3 +304,12 @@ test("a configuration change that looks like loosening but still passes with the
   assert.match(st.verification.note, /with its original configuration too/);
   assert.match(readFileSync(join(dir, "package.json"), "utf8"), /no-console/, "the work's version is what stays");
 });
+
+test("a comment that silences the linter is named in the summary for review, not refused", async () => {
+  const dir = repo(LINT);
+  const { r, st } = await run(dir, [write("lib.js", `// eslint-disable-next-line no-console\n${GOOD_LIB}`)], { check: ["node accept.js"] });
+  assert.equal(r.status, "done");
+  assert.equal(r.turns, 1);
+  assert.deepEqual(st.suppressions, [{ file: "lib.js", line: 1, text: "// eslint-disable-next-line no-console" }]);
+  assert.match(st.summary, /It adds a comment that silences a linter or type checker \(review before you merge\): lib\.js:1 `\/\/ eslint-disable-next-line no-console`\./);
+});

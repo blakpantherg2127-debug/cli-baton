@@ -113,6 +113,13 @@ Each of these prints a `note:` line, so you can see it happened.
   reads them line by line, not with each language's parser, so a name defined in an unusual way
   (built in a loop, or assigned through a variable) isn't seen, and a name it can't see removed
   isn't listed. Whether anything outside the project calls it is for you to judge.
+- **Comments that silence a linter or type checker**, with their files and lines, in the summary:
+  "lib/utils.js:95 `// eslint-disable-line no-undef`". Read from the lines the work adds:
+  `eslint-disable`, `@ts-ignore`, `@ts-expect-error`, `biome-ignore`, `# noqa`,
+  `# type: ignore`, `# pylint: disable`, `//nolint`, `#[allow(...)]`, `@SuppressWarnings` and
+  the like. Many are legitimate, so the relay doesn't refuse them; it names them so a check that
+  passes only because the work silenced it doesn't go unread. Lines in `node_modules`, vendored
+  and built folders, lock files and Markdown aren't read, but a built file that is committed is.
 - **Files that changed in your own checkout** while a worktree relay ran. The relay can't tell an
   agent that wrote outside its worktree from you working in your checkout, so it lists them after
   the turn and in its summary. It never reverts them.

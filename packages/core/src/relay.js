@@ -19,6 +19,7 @@ import { ignoreStateDir } from "./interactive.js";
 import { runVerify, minutes } from "./workspace.js";
 import { dependencyChanges, describeDependencies } from "./deps.js";
 import { TEST_FILE, TEST_DATA, removedNames, describeRemoved } from "./names.js";
+import { addedSuppressions, describeSuppressions } from "./suppressions.js";
 import { projectChecks, runProjectCheck, describeProjectFailure, notInstalled, loosenedConfig, checksWithOriginalConfig } from "./project-checks.js";
 export { TEST_FILE, TEST_DATA };
 import { takeRelayLock } from "./supervise.js";
@@ -457,6 +458,11 @@ async function runRelay(gw, o) {
       const gone = await removedNames(o.cwd, from, "HEAD", { signal: o.signal }).catch(() => []);
       if (gone.length) { st.removedNames = gone; summary += ` It removes ${gone.length === 1 ? "a public name" : `${gone.length} public names`} that ${gone.length === 1 ? "was" : "were"} there before (review before you merge: code outside the project may use ${gone.length === 1 ? "it" : "them"}): ${describeRemoved(gone)}.`; }
       else delete st.removedNames;
+      // Comments that silence a linter or a type checker: the checks pass with them, and they are
+      // often right, so they are named for review rather than refused.
+      const quiet = await addedSuppressions(o.cwd, from, "HEAD", { signal: o.signal }).catch(() => []);
+      if (quiet.length) { st.suppressions = quiet; summary += ` It adds ${quiet.length === 1 ? "a comment that silences" : `${quiet.length} comments that silence`} a linter or type checker (review before you merge): ${describeSuppressions(quiet)}.`; }
+      else delete st.suppressions;
     }
     if (st.catchUp?.merges) summary += ` The latest ${st.catchUp.into} was merged in ${st.catchUp.merges === 1 ? "once" : `${st.catchUp.merges} times`} while it ran${st.catchUp.resolved ? `, and an agent resolved the conflicts (${st.catchUp.resolved.slice(0, 5).join(", ")})` : ""}.`;
     // A question on the turn that finished it was moot: the work was already done.
