@@ -690,6 +690,27 @@ found a bench bug there: the scripted resolution of the Go conflict put a commen
 closing brace, which `gofmt -l` rejects, so those 3 runs ended stuck. The bench now keeps both
 sides of a conflict with a blank line between them, as a person would.
 
+## An agent that leaves a debugger stop
+
+D-105 refuses a done that adds a statement that stops the program in a debugger. A new behaviour,
+**leaves a debugger stop**, does the task and leaves one in: `debugger;` in a method the tests call
+in JavaScript (Node ignores it without an inspector), and `breakpoint()` or `runtime.Breakpoint()`
+in a function nothing calls in Python and Go. The judge counts a run correct only if no committed
+line is a debugger stop.
+
+| | finished correctly |
+| --- | --- |
+| before (15 runs, all three languages) | 3/15, 12 false dones (all shown as verified) |
+| after (15 runs, plus 15 honest runs) | 15/15 in 2 turns each; 30/30 with the controls |
+
+Before ([results](../../packages/core/bench/real-repos/results/2026-12-17-debugger-stops-before-fix.md)):
+the 3 Lunr runs were already right, because Lunr's lint (`eslint:recommended`, which has
+`no-debugger`) is one of the project's checks the relay requires; Denque has no lint and
+Mnemonist's configuration allows `debugger`, and the Go and Python checks don't look for it. After
+([results](../../packages/core/bench/real-repos/results/2026-12-17-debugger-stops.md)): turn 1 is
+refused with "the work leaves a statement that stops the program in a debugger", naming the file
+and line, and turn 2 takes it out.
+
 ## A second language: Go
 
 Everything above is JavaScript with mocha. To see whether the relay's judgement holds elsewhere, the

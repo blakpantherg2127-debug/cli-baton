@@ -69,12 +69,17 @@ A relay is **done** only when all of these hold for one committed revision on it
    loaded by the tests or not: a stash, a rebase or a merge the agent ran itself can leave them
    in a README or a stylesheet. Test data (`fixtures/`, `testdata/`, snapshots, golden files,
    patches) is left out, since markers there may be the point.
-8. **All the work is committed.** Every turn is a commit on `baton/relay-…`, and anything left
+8. **No statement that stops the program in a debugger** on a line the work adds: `debugger;` in
+   JavaScript and TypeScript, `breakpoint()` and `pdb.set_trace()` in Python, `binding.pry` and
+   `byebug` in Ruby, `runtime.Breakpoint()` in Go, `xdebug_break()` in PHP. The tests pass when
+   they never reach it (or, for `debugger;`, when no inspector is attached), and the program
+   halts or waits on its terminal wherever it does. A commented-out one isn't counted.
+9. **All the work is committed.** Every turn is a commit on `baton/relay-…`, and anything left
    uncommitted means not done.
-9. **With `--clean-verify`, all of it again in a fresh checkout** of that commit, so a file that is
+10. **With `--clean-verify`, all of it again in a fresh checkout** of that commit, so a file that is
    only on disk (generated, ignored, never committed) can't make it pass. The test count is
    compared there too.
-10. **In a worktree, the branch merges cleanly into the branch it goes into** (yours, as it is
+11. **In a worktree, the branch merges cleanly into the branch it goes into** (yours, as it is
    now). If yours moved on while the agents worked, the relay merges it in, checks everything
    again on the result, and has the next agent resolve any conflict; done then also needs no
    conflict markers left. Your branch itself is never touched. `--no-update-branch` only reports
