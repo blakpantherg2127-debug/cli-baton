@@ -65,12 +65,16 @@ A relay is **done** only when all of these hold for one committed revision on it
    `.class`, `.o`) and `.DS_Store`. The relay's own checkpoints already leave such folders out;
    this catches an agent that commits them itself. `dist/`, `build/` and `out/` aren't counted,
    since many projects commit them.
-7. **All the work is committed.** Every turn is a commit on `baton/relay-…`, and anything left
+7. **No merge conflict markers** (`<<<<<<<`, `>>>>>>>`) on any line the work adds, in any file,
+   loaded by the tests or not: a stash, a rebase or a merge the agent ran itself can leave them
+   in a README or a stylesheet. Test data (`fixtures/`, `testdata/`, snapshots, golden files,
+   patches) is left out, since markers there may be the point.
+8. **All the work is committed.** Every turn is a commit on `baton/relay-…`, and anything left
    uncommitted means not done.
-8. **With `--clean-verify`, all of it again in a fresh checkout** of that commit, so a file that is
+9. **With `--clean-verify`, all of it again in a fresh checkout** of that commit, so a file that is
    only on disk (generated, ignored, never committed) can't make it pass. The test count is
    compared there too.
-9. **In a worktree, the branch merges cleanly into the branch it goes into** (yours, as it is
+10. **In a worktree, the branch merges cleanly into the branch it goes into** (yours, as it is
    now). If yours moved on while the agents worked, the relay merges it in, checks everything
    again on the result, and has the next agent resolve any conflict; done then also needs no
    conflict markers left. Your branch itself is never touched. `--no-update-branch` only reports
