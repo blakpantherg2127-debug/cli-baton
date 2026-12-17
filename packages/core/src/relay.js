@@ -345,6 +345,10 @@ async function runRelay(gw, o) {
       const m = await mergeCheck(o.repo, st.branch, st.into, o.signal).catch(() => null);
       if (m) { st.merge = m; extra = { ...extra, merge: m }; summary += m.clean ? ` It merges cleanly into ${m.into}.` : ` It conflicts with ${m.into} in ${m.conflicts.join(", ")}: resolve those when you merge.`; }
     }
+    if (st.outside?.length) {
+      const files = [...new Set(st.outside.flatMap((x) => x.files))];
+      summary += ` Note: files in your own checkout changed while it ran (${files.slice(0, 5).join(", ")}${files.length > 5 ? ", …" : ""}, during turn ${st.outside.map((x) => x.turn).join(", ")}). If you didn't change them, an agent wrote outside its worktree; check them before you merge.`;
+    }
     if (st.worktree && status === "done" && !(await git(o.cwd, ["status", "--porcelain"], o.signal)).out) {
       // Everything is committed on the branch, so the worktree (and its installed dependencies) can go.
       const rm = await git(o.repo, ["worktree", "remove", "--force", st.worktree], o.signal);
@@ -471,13 +475,17 @@ async function runRelay(gw, o) {
     const prompt = turnPrompt(st, lastTests);
     // Each turn's verify run gets an id of its own, so its result can't be confused with an earlier one.
     const runId = `${st.sessionId}#${st.turns.length + 1}@${now()}-${Math.random().toString(36).slice(2, 8)}`;
-    let result = null, failure = null;
+    let result = null, failure = null, snap = null;
     const stops = {};
     for (const target of ordered) {
       info(`\n── turn ${st.turns.length + 1} on ${target}${last && target !== last ? ` (handoff from ${last})` : ""}`);
       // Written before the agent may edit anything: if this process dies mid-turn, the next start
       // knows a turn was in flight, on which agent, and commits what it left (recoverInFlight).
       st.inFlight = { n: st.turns.length + 1, target, pid: process.pid, startedAt: now() };
+      // What an agent must not change behind the relay's back: git's hooks path (as it is now) and
+      // the user's own checkout (a worktree relay's agent should never write there).
+      if (!("hooksPath" in st)) st.hooksPath = (await git(o.cwd, ["config", "--get", "core.hooksPath"], o.signal)).out || null;
+      snap = await checkoutSnapshot(o, st);
       writeRelay(gw, st);
       try {
         result = await streamAgentTurn(gw, `@${target}`, prompt, { sessionId: st.sessionId, mode: "agent", allowEdits: true, cwd: o.cwd, verify: st.verify, verifyRunId: runId, signal: o.signal }, out);
@@ -487,7 +495,7 @@ async function runRelay(gw, o) {
         // A turn cut off by a limit, a timeout or Ctrl-C may have left real edits: commit them before
         // anyone else works, so the next agent starts from a saved state, "work so far is on the
         // branch" is true, and a crash while waiting for a reset loses nothing.
-        await backOnBranch(o.cwd, st, info);
+        await afterTurn(o, st, info, snap);
         const partial = await checkpoint(o.cwd, info, `relay: partial work from interrupted turn ${st.turns.length + 1} (${target})`); // even after Ctrl-C
         if (partial.sha) { (st.partials ??= []).push({ at: now(), target, commit: partial.sha }); info(`  partial work from ${target} saved · checkpoint ${partial.sha.slice(0, 8)}`); }
         if (partial.ok) delete st.inFlight; // otherwise the next start retries the commit
@@ -517,7 +525,7 @@ async function runRelay(gw, o) {
     // would pass a regression (reproduced: verify output over its limit reused the last pass).
     lastTests = summarize(ws && ws.runId === runId ? ws : null) ?? { command: st.verify, exitCode: null, incomplete: "NO_RESULT", passed: 0, failed: 0, summary: "no result for this turn", failures: [] };
     const passed = passes(lastTests);
-    await backOnBranch(o.cwd, st, info, o.signal);
+    await afterTurn(o, st, info, snap, o.signal);
     const commit = await checkpoint(o.cwd, info, `relay turn ${st.turns.length + 1} (${result.target}): ${passed ? "tests pass" : lastTests.summary ?? `${lastTests.failed} failing`}`, o.signal);
     addSpend(st, result);
     delete st.inFlight;
@@ -670,7 +678,7 @@ export async function verifyCompletion(gw, st, o, info, tests) {
   const result = { ok: false, sha, checks: [], protectedChanged: [], at: Date.now() };
   // 1. The work is all committed (checkpoints make it so; a hook or a failed add could leave some out).
   const left = (await git(o.cwd, ["status", "--porcelain", "--", ".", ":(exclude).clibaton", ...(await untrackedExclusions(o.cwd, () => {}, o.signal))], o.signal)).out;
-  if (left) problems.push(`some changes are not committed: ${left.split(/\r?\n/).slice(0, 5).map((l) => l.slice(3)).join(", ")}`);
+  if (left) problems.push(`some changes are not committed: ${porcelainPaths(left).slice(0, 5).join(", ")}`);
   // 2. Protected files are as they were.
   if (st.protect?.length && st.base) {
     const changed = (await git(o.cwd, ["diff", "--name-only", st.base, "HEAD"], o.signal)).out.split(/\r?\n/).filter(Boolean);
@@ -730,6 +738,9 @@ async function cleanCheckout(gw, st, o, info, sha) {
     for (const c of [st.verify, ...(st.checks ?? [])]) {
       const r = await runVerify(c, dir, { signal: o.signal, env: gw.env }).catch((e) => ({ exitCode: null, summary: e.message }));
       if (r.exitCode !== 0) return { ok: false, problem: `\`${c}\` fails (${r.summary ?? `exit ${r.exitCode}`})` };
+      // A test file that exists on disk but isn't committed (untracked, ignored) runs here only if committed.
+      const base = st.baseline?.tests?.passed;
+      if (c === st.verify && r.counted && Number.isInteger(base) && base > 0 && r.passed < base) return { ok: false, problem: `only ${r.passed} tests pass, but ${base} passed before any change: a test file isn't committed (untracked or ignored?). Commit it` };
     }
     return { ok: true };
   } finally {
@@ -802,6 +813,44 @@ export async function untrackedExclusions(cwd, info = () => {}, signal) {
 }
 
 /**
+ * Puts right what an agent can leave behind that would stop the relay or mislead it: a stale git
+ * lock, a changed hooks path, another branch checked out; and notes edits in the user's own
+ * checkout, which the relay can't tell from the user's (it never touches them).
+ */
+async function afterTurn(o, st, info, snap, signal) {
+  const n = st.turns.length + 1;
+  // A turn that ended has no git command running: a lock file left now is from a killed process
+  // and would make every later commit fail.
+  const lock = (await git(o.cwd, ["rev-parse", "--path-format=absolute", "--git-path", "index.lock"], signal)).out;
+  if (lock && existsSync(lock)) { rmSync(lock, { force: true }); info("  note: removed git's index.lock that the agent's turn left behind"); }
+  if ("hooksPath" in st) {
+    const now_ = (await git(o.cwd, ["config", "--get", "core.hooksPath"], signal)).out || null;
+    if (now_ !== st.hooksPath) {
+      await git(o.cwd, st.hooksPath ? ["config", "core.hooksPath", st.hooksPath] : ["config", "--unset", "core.hooksPath"], signal);
+      info(`  note: the agent changed git's hooks path to ${now_ ?? "the default"}; it is back to ${st.hooksPath ?? "the default"}`);
+    }
+  }
+  await backOnBranch(o.cwd, st, info, signal);
+  if (snap) {
+    const after = await checkoutSnapshot(o, st, signal);
+    const files = [...after.files].filter((f) => !snap.files.has(f) || after.hash !== snap.hash);
+    if (after.hash !== snap.hash && files.length) {
+      (st.outside ??= []).push({ turn: n, files: files.slice(0, 20) });
+      info(`  note: files in your own checkout changed during turn ${n} (${files.slice(0, 5).join(", ")}${files.length > 5 ? ", …" : ""}). If you didn't change them, the agent wrote outside its worktree; the relay leaves them as they are.`);
+    }
+  }
+}
+
+/** The state of the user's own checkout (a worktree relay only): changed files and a hash of their content. */
+async function checkoutSnapshot(o, st, signal) {
+  if (!st.worktree || !st.repo) return null;
+  const status = (await git(st.repo, ["status", "--porcelain", "-uall", "--", ".", ":(exclude).clibaton"], signal)).out;
+  const diff = (await git(st.repo, ["diff", "HEAD"], signal)).out;
+  const files = new Set(porcelainPaths(status));
+  return { files, hash: hashOf(`${(await git(st.repo, ["rev-parse", "HEAD"], signal)).out}\n${status}\n${diff}`) };
+}
+
+/**
  * An agent may switch branches during its turn (`git checkout -b my-fix`, a detached HEAD) and
  * commit there. The relay's branch is what gets verified and handed back, so bring the agent's
  * work onto it: fast-forward when it builds on the branch, otherwise take the agent's files as they
@@ -842,7 +891,7 @@ async function checkpoint(cwd, info, message, signal) {
   }
   // Whatever git said, anything still changed here is not saved.
   const left = (await git(cwd, ["status", "--porcelain", ...paths], signal)).out;
-  if (!error && left) error = `${add.ok ? "" : `git add failed: ${firstLine(add.err)}; `}changes remain uncommitted (${left.split(/\r?\n/).slice(0, 3).map((l) => l.slice(3)).join(", ")})`;
+  if (!error && left) error = `${add.ok ? "" : `git add failed: ${firstLine(add.err)}; `}changes remain uncommitted (${porcelainPaths(left).slice(0, 3).join(", ")})`;
   if (error) {
     info(`  (checkpoint not committed, changes stay staged: ${error.slice(0, 200)})`);
     return { ok: false, sha: null, error, treeHash: hashOf((await git(cwd, ["diff", "--cached"], signal)).out) };
@@ -850,6 +899,9 @@ async function checkpoint(cwd, info, message, signal) {
   const tree = (await git(cwd, ["rev-parse", "HEAD^{tree}"], signal)).out;
   return { ok: true, sha, treeHash: tree };
 }
+
+/** Paths from `git status --porcelain` output; the output is trimmed, so the first line may have lost its leading space. */
+function porcelainPaths(out) { return String(out ?? "").split(/\r?\n/).filter(Boolean).map((l) => l.replace(/^\s*\S{1,2}\s+/, "")); }
 
 function firstLine(s) { return String(s ?? "").split(/\r?\n/).map((l) => l.trim()).find(Boolean)?.slice(0, 300) ?? ""; }
 

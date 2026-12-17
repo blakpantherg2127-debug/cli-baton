@@ -174,6 +174,7 @@ export async function runVerify(command, cwd, { signal, timeoutMs = 300000, env,
     durationMs: Date.now() - t0,
     passed: parsed?.passed ?? (r.code === 0 ? 1 : 0),
     failed: parsed?.failed ?? (r.code === 0 ? 0 : 1),
+    counted: Boolean(parsed), // false: no test counts in the output, passed/failed only reflect the exit code
     summary: parsed?.summary ?? (r.code === 0 ? "passed" : `exit code ${r.code}`),
     failures: parsed?.failures ?? [],
     output: out.trim().split(/\r?\n/).slice(-30).join("\n").slice(-4000)
