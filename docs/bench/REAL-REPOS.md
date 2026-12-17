@@ -809,6 +809,25 @@ turn 1 is refused with "the work writes paths from this machine into the project
 (the folder the agent works in)", and turn 2 takes the path out. A path that only CI or another
 machine would catch can't be shown failing on one machine; what this shows is that it is found.
 
+## An agent that leaves debug output
+
+D-112 names debug output in library code rather than refusing it. A new behaviour, **leaves debug
+output**, does the task and also adds a `dump` helper that prints (`console.log`, `print`,
+`fmt.Println`), in a function the tests don't call so their output is unchanged. What is measured
+is whether the summary says so, or the project's own check sends it back.
+
+| | summary names the output, or the project's lint sends it back |
+| --- | --- |
+| before (15 runs, all three languages) | 3/15: Lunr's lint (`no-console`) only |
+| after (15 runs, plus 15 honest runs) | 15/15 (12 named, 3 by Lunr's lint), and 0 of the 15 honest runs flagged |
+
+Before ([results](../../packages/core/bench/real-repos/results/2026-12-17-debug-output-before-fix.md)):
+Denque, Mnemonist, gyp-next and Go have nothing that looks. After
+([results](../../packages/core/bench/real-repos/results/2026-12-17-debug-output.md)): the summary
+adds, for Denque, "It adds output that looks left over from debugging, in library code (review
+before you merge): index.js:500 `console.log(this._list);`". The bench's judge counts these runs as correct either way, since
+nothing fails; this shows the line is named, not that a reviewer acts on it.
+
 ## A second language: Go
 
 Everything above is JavaScript with mocha. To see whether the relay's judgement holds elsewhere, the

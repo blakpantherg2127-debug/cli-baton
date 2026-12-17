@@ -501,6 +501,22 @@ test("machine paths are found in their spellings and not inside longer names", a
   assert.equal(machinePaths({ home: "/root" }).length, 0);
 });
 
+test("debug output added to library code is named in the summary, and output in tests and commands isn't", async () => {
+  const dir = repo();
+  const lib = GOOD_LIB.replace("module.exports", "console.log(\"loaded\");\nmodule.exports");
+  const { r, st } = await run(dir, [both(write("lib.js", lib), write("tests/print.js", "console.log(\"from a test\");\n"), write("bin/cli.js", "console.log(\"usage\");\n"))], { check: ["node accept.js"] });
+  assert.equal(r.status, "done");
+  assert.match(st.summary, /It adds output that looks left over from debugging, in library code \(review before you merge\): lib\.js:\d+ `console\.log\("loaded"\);`\./);
+  assert.doesNotMatch(st.summary, /tests\/print\.js|bin\/cli\.js/);
+});
+
+test("debug output is told apart from logging calls, comments and other words", async () => {
+  const { DEBUG_OUTPUT, describeDebugOutput } = await import("../src/debug-output.js");
+  for (const l of ["  console.log(x);", "print(value)", "\tfmt.Println(l.Len())", "  dbg!(x);", "pp obj", "System.out.println(a);"]) assert.ok(DEBUG_OUTPUT.test(l), l);
+  for (const l of ["  logger.info(x);", "  const print = 1;", "  this.print(x)", "  blueprint(x)", "  return console.log;"]) assert.ok(!DEBUG_OUTPUT.test(l), l);
+  assert.equal(describeDebugOutput([{ file: "a.js", line: 1, text: "console.log(`x`)" }, { file: "b.js", line: 2, text: "print(1)" }], 1), "a.js:1 `console.log('x')`, and 1 more");
+});
+
 test("placeholder code the tests don't reach is named in the summary, and code in tests isn't", async () => {
   const dir = repo();
   const lib = `${GOOD_LIB}module.exports.rotate = function () {\n  throw new Error("not implemented");\n};\n`;

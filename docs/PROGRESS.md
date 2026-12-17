@@ -863,7 +863,7 @@ hand after a relay says done:
 | --- | --- | --- |
 | 1 | File modes changed against the file | done (#79) |
 | 2 | Paths from the agent's own machine | done (#80) |
-| 3 | Debug output named | |
+| 3 | Debug output named | done (#81) |
 | 4 | Headline again | |
 | 5 | Short "what done means" page | |
 
@@ -880,6 +880,13 @@ when it copies one from a test run's output: before, 0/15 ended correctly, all 1
 shown as verified; after, 15/15, and 30/30 with the honest runs. The first before-run showed the
 bench's own line didn't follow Mnemonist's quote style or Lunr's no-semicolon style, so their
 lint caught it for the wrong reason; the bench now writes each in the project's style.
+
+**Item 3, debug output named (#81).** A line the work adds in library code that is only an
+output call (`console.log(`, `print(`, `fmt.Println(`, `dbg!(`) is named in the summary with its
+file and line (D-112); tests, commands, scripts, examples and benchmarks aren't read. A new bench
+behaviour leaves a debug helper in: before, 0 of 12 summaries said so, and Lunr's lint (which
+refuses console calls) sent the other 3 back; after, 12/12 named, the same 3 sent back by Lunr's
+lint, and none of the 15 honest runs flagged.
 
 ## Next
 - **npm publish:** cli-baton has never been published. The maintainer chose "not yet" on 2026-12-15.
