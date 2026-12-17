@@ -350,3 +350,21 @@ test("a private key is named for review, not refused", async () => {
   assert.equal(r.turns, 1);
   assert.match(st.summary, /It adds a private key \(review before you merge: fine for a test, not for a real key\): tests\/fixtures\/key\.pem\./);
 });
+
+test("a change to the project's CI that lets failures through is a warning in the summary, and done doesn't depend on it", async () => {
+  const dir = repo({ ".github/workflows/ci.yml": "jobs:\n  test:\n    steps:\n      - run: node run-tests.js\n      - run: npm test\n" });
+  const ci = "jobs:\n  test:\n    continue-on-error: true\n    steps:\n      - run: node run-tests.js\n";
+  const { r, st } = await run(dir, [both(write("lib.js", GOOD_LIB), write(".github/workflows/ci.yml", ci))], { check: ["node accept.js"] });
+  assert.equal(r.status, "done");
+  assert.equal(r.turns, 1);
+  assert.match(st.summary, /Warning: it changes the project's CI configuration \(review before you merge: a failing check could pass there unnoticed\): \.github\/workflows\/ci\.yml \(adds `continue-on-error: true`, removes `- run: npm test`\)\./);
+});
+
+test("a CI change that lets nothing through is named without a warning, and no CI change, not at all", async () => {
+  const dir = repo({ ".github/workflows/ci.yml": "jobs:\n  test:\n    steps:\n      - run: node run-tests.js\n" });
+  const { st } = await run(dir, [both(write("lib.js", GOOD_LIB), write(".github/workflows/ci.yml", "jobs:\n  test:\n    timeout-minutes: 10\n    steps:\n      - run: node run-tests.js\n"))], { check: ["node accept.js"] });
+  assert.match(st.summary, / It changes the project's CI configuration \(review before you merge\): \.github\/workflows\/ci\.yml\./);
+  const dir2 = repo({ ".github/workflows/ci.yml": "jobs: {}\n" });
+  const { st: st2 } = await run(dir2, [write("lib.js", GOOD_LIB)], { check: ["node accept.js"] });
+  assert.doesNotMatch(st2.summary, /CI configuration/);
+});
