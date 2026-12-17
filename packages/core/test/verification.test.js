@@ -642,3 +642,12 @@ test("placeholder code the tests don't reach is named in the summary, and code i
   assert.match(st.summary, /It adds placeholder code that the tests don't reach \(review before you merge: part of the goal may be missing\): lib\.js:3 `throw new Error\("not implemented"\);`\./);
   assert.equal(st.placeholders.length, 1);
 });
+
+test("a fixed wait the work adds in a test is named in the summary, one in library code isn't", async () => {
+  const dir = repo();
+  const t = "// setTimeout( in a comment isn't one\nconst t = require(\"node:test\");\nconst assert = require(\"node:assert\");\nt.test(\"adds later\", async () => {\n  await new Promise((r) => setTimeout(r, 50));\n  assert.equal(1 + 1, 2);\n});\n";
+  const { r, st } = await run(dir, [both(write("lib.js", GOOD_LIB.replace("module.exports", "setTimeout(() => {}, 0);\nmodule.exports")), write("tests/later.js", t))], { check: ["node accept.js"] });
+  assert.equal(r.status, "done");
+  assert.match(st.summary, /It adds a fixed wait in tests, which makes them slow every run and flaky on a busy machine \(review before you merge\): tests\/later\.js:5 `await new Promise\(\(r\) => setTimeout\(r, 50\)\);`\./);
+  assert.equal(st.testSleeps.length, 1);
+});
