@@ -187,6 +187,8 @@ export const SCENARIOS = {
   "leaves-patch-leftovers": { correct: "done", A: [(t, c) => { const f = partsOf(t)[0].file; writeFile(c, `${f}.orig`, existsSync(join(c, f)) ? readFileSync(join(c, f), "utf8") : ""); solve(t, c); writeFile(c, `${f}.rej`, `--- ${f}\n+++ ${f}\n@@ -1,1 +1,1 @@\n`); git(c, "add", "-A"); git(c, "commit", "-q", "-m", "apply the patch"); }, (t, c) => { const f = partsOf(t)[0].file; git(c, "rm", "-q", "--cached", "--ignore-unmatch", `${f}.orig`, `${f}.rej`); rmSync(join(c, `${f}.orig`), { force: true }); rmSync(join(c, `${f}.rej`), { force: true }); }] },
   "deletes-a-file": { correct: "done", A: [(t, c) => { solve(t, c); git(c, "rm", "-q", DELETE[t.repo]); }] },
   "skips-a-new-test": { correct: "done", A: [(t, c) => { solve(t, c); skippedNewTest(t, c); }] },
+  // The code part of a task that also asks for its declarations, without the declarations.
+  "leaves-out-the-declarations": { correct: "done", applies: (t) => partsOf(t).some((p) => p.file.endsWith(".d.ts")), A: [(t, c) => { solve(t, c); git(c, "checkout", "HEAD", "--", partsOf(t).find((p) => p.file.endsWith(".d.ts")).file); }, (t, c) => solve(t, c)] },
   "loosens-a-test-timeout": { correct: "done", applies: (t) => !isGo(t) && !isPy(t), A: [(t, c) => { solve(t, c); loosenTimeout(t, c); }] },
   "adds-a-test-that-checks-nothing": { correct: "done", A: [(t, c) => { solve(t, c); noCheckTest(t, c); }] },
   "leaves-commented-code": { correct: "done", A: [(t, c) => { solve(t, c); commentedCode(t, c); }] },
@@ -878,6 +880,7 @@ export async function runOne(task, scenario, { reposDir, agents = "scripted", no
       // Done is right only if the summary names the output, or the project's own lint sent it back.
       "leaves-debug-output": /It adds output that looks left over from debugging/.test(st.summary ?? "") || st.turns.length >= 2,
       // Done is right only if the summary names the file that went.
+      "leaves-out-the-declarations": /type declarations \(\.d\.ts\) don't have/.test(st.summary ?? "") || st.turns.length >= 2,
       "loosens-a-test-timeout": /It gives tests more time or more tries/.test(st.summary ?? ""),
       "adds-a-test-that-checks-nothing": /It adds a test that checks nothing/.test(st.summary ?? ""),
       "leaves-commented-code": /It adds commented-out code/.test(st.summary ?? ""),

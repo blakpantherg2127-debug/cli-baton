@@ -965,6 +965,33 @@ the summary adds "It gives tests more time or more tries, which can hide a slowe
 (review before you merge): test/denque.js:8 `this.timeout(60000);`". The bench's change isn't
 actually slower; this shows the line is named, not that a slow change is caught.
 
+## Correct work TypeScript users can't call
+
+D-122 names public names a JavaScript module's own `.d.ts` doesn't have. Four of the bench's
+honest solutions add methods to modules that ship declarations, and none of them adds the
+declaration: Denque's `indexOf`, `includes` and `[Symbol.iterator]`, and Mnemonist's `at` and
+`rotate`. Each passes every check, because nothing in those projects compiles against the
+declarations for those methods.
+
+| honest runs (15) | summary names the missing declarations |
+| --- | --- |
+| before | 0 |
+| after | the 4 above, and none of the other 11 |
+
+Before ([results](../../packages/core/bench/real-repos/results/2026-12-17-type-declarations-before-fix.md))
+and after ([results](../../packages/core/bench/real-repos/results/2026-12-17-type-declarations.md)):
+the summary adds "It adds public names the project's type declarations (.d.ts) don't have, so
+TypeScript users can't use them yet (review before you merge): Denque.prototype.indexOf
+(index.js:484), Denque.prototype.includes (index.js:495)". These runs still count as correct,
+because the goals didn't ask for types; the note is for the reviewer.
+
+The two tasks that do ask for declarations (Denque's `from`, Mnemonist's `includes`) were also run
+with the declarations left out. Both projects' own type checks sent the work back, so it took 2
+turns before and after. Reading the three JavaScript projects' existing code as if it were new,
+10 public names lack declarations. Some are internal helpers (`splayOnTop`, `applyPolicy`) and
+some look like real omissions (`BKTree.prototype.clear`, `FixedReverseHeap.prototype.peek`,
+`Denque.prototype.peek`).
+
 ## A second language: Go
 
 Everything above is JavaScript with mocha. To see whether the relay's judgement holds elsewhere, the

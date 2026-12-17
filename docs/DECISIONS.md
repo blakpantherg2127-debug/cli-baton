@@ -866,3 +866,12 @@ and why. P-entries were provisional choices made while the design awaited approv
   `this.retries(`, `jest.retryTimes(`, `testTimeout:`, `@pytest.mark.flaky`, `--timeout`,
   `-timeout` or `--reruns` on a test command), read in test files, test runner configuration,
   package.json, Makefiles and CI workflows.
+- **D-122 Public names missing from a module's own type declarations are named, not refused.** A
+  JavaScript module that ships `x.d.ts` beside `x.js` gets a new public method
+  (`X.prototype.name =`, `exports.name =`, `export function name`) that the declarations, and those
+  they import from beside them, don't mention. The code runs and every test passes, but TypeScript
+  users get "Property does not exist" until someone adds it. The task may not have asked for
+  types, so the relay names them in the summary. Names starting with `_` and the ones JavaScript
+  calls on its own (`inspect`, `toJSON`, `toString`, `valueOf`) aren't read. Where the project
+  checks its declarations itself (a `tsd` test, a typed acceptance check), that check refuses the
+  work as before.

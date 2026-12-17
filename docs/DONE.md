@@ -184,6 +184,11 @@ Each of these prints a `note:` line, so you can see it happened.
   gives tests more time or more tries, which can hide a slower or flaky change (review before you
   merge): test/denque.js:8 `this.timeout(60000);`". Raising a timeout is sometimes right, so it is
   named, not refused.
+- **Public names missing from the type declarations**, for a JavaScript module that ships its own
+  `.d.ts`, in the summary: "It adds public names the project's type declarations (.d.ts) don't
+  have, so TypeScript users can't use them yet (review before you merge): Denque.prototype.indexOf
+  (index.js:484), Denque.prototype.includes (index.js:495)". The task may not have asked for
+  types, so they are named, not refused.
 - **Output that looks left over from debugging**, in library code, with its files and lines, in
   the summary: `console.log(`, `print(`, `fmt.Println(`, `dbg!(` and the like on a line of its
   own, outside tests, commands, scripts, examples and benchmarks. Every caller of the library
