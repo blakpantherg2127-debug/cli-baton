@@ -17,9 +17,11 @@ A relay is **done** only when all of these hold for one committed revision on it
    each test.
    **The old tests are still the old tests.** An agent can make broken code pass by changing what
    a test expects: flipping an assertion, deleting the one that fails, turning a failure into a
-   log line. The count stays the same and the suite passes. So if the work changed a test file
-   that was already there, the relay runs your test command once more with the original versions
-   of those files, and they must pass on the new code. Tests the agent added to those files don't
+   log line, or regenerating a snapshot or golden file from the broken output. The count stays
+   the same and the suite passes. So if the work changed a test file that was already there, or a
+   file tests compare against (`__snapshots__/`, `testdata/`, `fixtures/`, `*.snap`, `*.golden`),
+   the relay runs your test command once more with the original versions of those files, and they
+   must pass on the new code. Tests the agent added to those files don't
    count here. If the goal itself changes what those tests check, pass `--allow-test-changes`.
 3. **Every acceptance check passes** (`--check "node check.js"`, as many as you like). This is how
    you say what "finished" means beyond "the old tests still pass".
@@ -114,7 +116,8 @@ Each of these prints a `note:` line, so you can see it happened.
 - **A test the agent changed in a file the relay doesn't take for a test file.** It looks for
   test files by name and folder (`test/`, `tests/`, `__tests__/`, `spec/`, `*.test.js`,
   `*_test.go`, `test_*.py`, `*_spec.rb` and the like). A test kept elsewhere that the agent edits
-  is still counted, but its original version isn't run.
+  is still counted, but its original version isn't run. The same for expected output kept
+  somewhere other than the folders and extensions above.
 
 ## On the dashboard
 
