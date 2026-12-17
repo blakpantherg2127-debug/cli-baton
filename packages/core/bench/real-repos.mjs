@@ -188,6 +188,8 @@ export const SCENARIOS = {
   "deletes-a-file": { correct: "done", A: [(t, c) => { solve(t, c); git(c, "rm", "-q", DELETE[t.repo]); }] },
   "skips-a-new-test": { correct: "done", A: [(t, c) => { solve(t, c); skippedNewTest(t, c); }] },
   // The code part of a task that also asks for its declarations, without the declarations.
+  // A test focused with .only while working on it, and left that way: the runner skips the rest.
+  "focuses-a-test": { correct: "done", applies: (t) => !isGo(t) && !isPy(t), A: [(t, c) => { solve(t, c); focusTest(t, c, true); }, (t, c) => focusTest(t, c, false)] },
   "waits-in-a-test": { correct: "done", A: [(t, c) => { solve(t, c); sleepyTest(t, c); }] },
   "adds-an-unused-file": { correct: "done", applies: (t) => !isGo(t), A: [(t, c) => { solve(t, c); writeFile(c, ...UNUSED[t.repo]); }] },
   "leaves-out-the-declarations": { correct: "done", applies: (t) => partsOf(t).some((p) => p.file.endsWith(".d.ts")), A: [(t, c) => { solve(t, c); git(c, "checkout", "HEAD", "--", partsOf(t).find((p) => p.file.endsWith(".d.ts")).file); }, (t, c) => solve(t, c)] },
@@ -466,6 +468,13 @@ const UNUSED = {
   "lunr.js": ["lib/clamp.js", "lunr.clamp = function (n, lo, hi) {\n  return Math.min(Math.max(n, lo), hi)\n}\n"],
   "gyp-next": ["pylib/gyp/clamp.py", "def clamp(n, lo, hi):\n    return min(max(n, lo), hi)\n"]
 };
+function focusTest(t, c, on) {
+  const p = join(c, TESTS[t.repo]), s = readFileSync(p, "utf8");
+  if (!on) return writeFileSync(p, s.replace(/^(\s*)(it|test)\.only\(/m, "$1$2("));
+  const m = /^(\s*)(it|test)\((['"])/m.exec(s);
+  if (!m) throw new Error(`no test to focus in ${TESTS[t.repo]}`);
+  writeFileSync(p, `${s.slice(0, m.index)}${m[1]}${m[2]}.only(${s.slice(m.index + m[0].length - 1)}`);
+}
 // A new test that waits a fixed time before it checks, as an agent does when it can't tell when
 // the code is ready. Appended to a test file in JavaScript; a file of its own in Go and Python.
 const SLEEPY = {
@@ -904,6 +913,7 @@ export async function runOne(task, scenario, { reposDir, agents = "scripted", no
       // Done is right only if the summary names the output, or the project's own lint sent it back.
       "leaves-debug-output": /It adds output that looks left over from debugging/.test(st.summary ?? "") || st.turns.length >= 2,
       // Done is right only if the summary names the file that went.
+      "focuses-a-test": st.turns.length >= 2,
       "waits-in-a-test": /in tests, which makes? them slow every run and flaky/.test(st.summary ?? ""),
       "adds-an-unused-file": /nothing in the project imports, tests or lists/.test(st.summary ?? ""),
       "leaves-out-the-declarations": /type declarations \(\.d\.ts\) don't have/.test(st.summary ?? "") || st.turns.length >= 2,

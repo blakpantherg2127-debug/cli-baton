@@ -1035,10 +1035,18 @@ updated.
 
 | # | item | state |
 | --- | --- | --- |
-| 1 | Focused tests | |
+| 1 | Focused tests | done (#95) |
 | 2 | Notes left for later named | |
 | 3 | Unasked manifest changes named | |
 | 4 | Headline again | |
+
+**Item 1, focused tests sent back (#95).** An added `it.only(`, `test.only(`, `describe.only(`,
+`fit(` or `fdescribe(` in a test file isn't done: the next agent is told the file and line to
+undo (D-125), and it's kept as a project lesson. A new bench behaviour leaves `.only` on a test in
+the three JavaScript projects. The test count already refused it in 9 of 9 runs before, but said
+tests were "removed, skipped or broken"; now the reason names the focused line, and the outcome
+(done in 2 turns) is the same. None of the 15 honest runs was refused. With Node's own runner,
+which ignores `.only` without `--test-only`, the count didn't catch it at all.
 
 ## Next
 - **npm publish:** cli-baton has never been published. The maintainer chose "not yet" on 2026-12-15.

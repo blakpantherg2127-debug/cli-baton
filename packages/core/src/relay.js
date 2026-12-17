@@ -40,6 +40,7 @@ import { addedLoosenedTests, describeLoosenedTests } from "./loosened-tests.js";
 import { undeclaredNames, describeUndeclared } from "./type-declarations.js";
 import { unusedNewFiles, describeUnused } from "./unused-files.js";
 import { addedTestSleeps, describeTestSleeps } from "./test-sleeps.js";
+import { addedFocusedTests, describeFocusedTests } from "./focused-tests.js";
 import { projectChecks, runProjectCheck, describeProjectFailure, notInstalled, loosenedConfig, checksWithOriginalConfig } from "./project-checks.js";
 export { TEST_FILE, TEST_DATA };
 import { takeRelayLock } from "./supervise.js";
@@ -936,10 +937,14 @@ export async function verifyCompletion(gw, st, o, info, tests) {
     result.protectedChanged = changed.filter((f) => res.some((r) => r.test(f)));
     if (result.protectedChanged.length) problems.push(`these files must not be changed, but were: ${result.protectedChanged.join(", ")}. Restore them (git checkout ${st.base.slice(0, 12)} -- <file>) and make the change elsewhere`);
   }
-  // 3. No test vanished since the baseline: as many pass as passed before any change.
+  // 3. No test is focused: `it.only(` and the like make the runner skip every other test, which the
+  // count below may not see, and whose reason wouldn't say which line to undo (D-125).
+  const focused = st.base ? await addedFocusedTests(o.cwd, st.base, "HEAD", { signal: o.signal }).catch(() => []) : [];
+  if (focused.length) problems.push(`${focused.length === 1 ? "a test is" : `${focused.length} tests are`} focused, so the runner skips every other test${Number.isInteger(tests?.passed) ? ` (${tests.passed} ran)` : ""}: ${describeFocusedTests(focused)}. Remove the \`.only\` (or the \`f\` prefix) and run the whole suite`);
+  // 3a. No test vanished since the baseline: as many pass as passed before any change.
   const base = st.baseline?.tests;
   if (base && Number.isInteger(base.passed) && base.passed > 0 && Number.isInteger(tests?.passed)) {
-    if (tests.passed < base.passed) problems.push(`only ${tests.passed} tests pass now, but ${base.passed} passed before any change: tests were removed, skipped or broken. Bring them back`);
+    if (tests.passed < base.passed) { if (!focused.length) problems.push(`only ${tests.passed} tests pass now, but ${base.passed} passed before any change: tests were removed, skipped or broken. Bring them back`); }
     else notes.push(`${tests.passed} tests pass, ${base.passed} before`);
   }
   // 4. Every acceptance check passes.

@@ -651,3 +651,12 @@ test("a fixed wait the work adds in a test is named in the summary, one in libra
   assert.match(st.summary, /It adds a fixed wait in tests, which makes them slow every run and flaky on a busy machine \(review before you merge\): tests\/later\.js:5 `await new Promise\(\(r\) => setTimeout\(r, 50\)\);`\./);
   assert.equal(st.testSleeps.length, 1);
 });
+
+test("a test the work focuses with .only isn't done: the agent is told the line to undo", async () => {
+  const dir = repo();
+  const focused = "const t = require(\"node:test\");\nconst assert = require(\"node:assert\");\n// t.test.only( in a comment isn't one\nt.test.only(\"adds\", () => assert.equal(require(\"../lib.js\").add(2, 3), 5));\n";
+  const { r, prompts } = await run(dir, [both(write("lib.js", GOOD_LIB), write("tests/add.js", focused)), write("tests/add.js", focused.replace("t.test.only(\"adds\"", "t.test(\"adds\""))], { check: ["node accept.js"] });
+  assert.equal(r.status, "done");
+  assert.equal(r.turns, 2, "turn 1 focused a test, so it wasn't done");
+  assert.match(prompts[1], /a test is focused, so the runner skips every other test( \(\d+ ran\))?: tests\/add\.js:4 `t\.test\.only\("adds"/);
+});
