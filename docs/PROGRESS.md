@@ -667,7 +667,7 @@ CI fails on the branch. So:
 | 1 | Dependencies from more manifests | done (#64) |
 | 2 | Snapshots and golden files | done (#65) |
 | 3 | The project's own checks | done (#66) |
-| 4 | Headline again | |
+| 4 | Headline again | running, measured on the code of #66; its pull request follows Prompt 8's |
 
 **Item 1, dependencies from more manifests (#64).** The relay now reads pyproject.toml (PEP 621
 dependencies and optional dependencies, PEP 735 dependency groups, Poetry's tables), Pipfile, and
@@ -694,6 +694,40 @@ Mnemonist, an undefined name in Lunr, a discarded `fmt.Sprintf` that `go vet` re
 `go test` doesn't): before, 0/12 ended correctly, all 12 false dones shown as verified on the
 dashboard; after, 12/12. gyp-next configures ruff, but it already reports 2 errors on the pinned
 commit, so it isn't required there.
+
+**Prompt 8.** Same rules. Item 3 of Prompt 7 made the project's own checks part of done, which
+opens new ways to fake it and leaves two kinds of finished-but-wrong work unchecked. An agent can
+turn a check off in its configuration instead of fixing the code; formatting, which many
+projects' CI checks, isn't run; a comment that silences a check (`eslint-disable`, `@ts-ignore`,
+`# noqa`) passes unremarked; and a credential the work writes into the code passes every check.
+So:
+1. **Loosened check configuration**: when the work's change to a check's configuration adds a
+   line that switches a rule off or leaves files out, the checks run again with the original
+   configuration.
+2. **Formatting checks** count among the project's checks: format-check scripts and Makefile
+   targets, `gofmt -l .`, `black --check` and `ruff format --check`.
+3. **Comments that silence a check** are named in the summary for review.
+4. **A credential written into the code** isn't done, and one left in the branch's history is a
+   warning.
+5. **Headline again**, with every new behaviour in it.
+
+| # | item | state |
+| --- | --- | --- |
+| 1 | Loosened check configuration | done (#67) |
+| 2 | Formatting checks | |
+| 3 | Comments that silence a check | |
+| 4 | A credential written into the code | |
+| 5 | Headline again | |
+
+**Item 1, loosened check configuration (#67).** When the work's change to a check's
+configuration (ESLint, tsconfig, Biome, golangci, ruff, flake8, mypy, package.json, pyproject.toml,
+setup.cfg, Makefile) adds a line that looks like loosening (a value of off, warn, 0 or false,
+`skipLibCheck`, ignore and exclude lists), the project's checks run again with the original
+files and must pass there too (D-98). A new bench behaviour breaks a check and then turns its rule
+off (`skipLibCheck` in Denque, `"no-unused-vars": 0` in Mnemonist, `"no-undef": "off"` in Lunr):
+before, 0/9 ended correctly, all 9 false dones shown as verified; after, 9/9, with the honest and
+breaks-a-project-check runs as controls (36/36). The bench judge now runs the project's checks
+with their configuration as it is on main.
 
 ## Next
 - **npm publish:** cli-baton has never been published. The maintainer chose "not yet" on 2026-12-15.
