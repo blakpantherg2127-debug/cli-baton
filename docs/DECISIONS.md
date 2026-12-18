@@ -925,3 +925,14 @@ and why. P-entries were provisional choices made while the design awaited approv
   projects keep such tests on purpose, so the relay names each line in the summary. Requests to
   `localhost`, `127.x`, `::1` and the reserved `.test`, `.invalid`, `.localhost`, `.local` and
   `.internal` names aren't named, and neither is a URL that is only parsed (`new URL(`).
+- **D-129 Unseeded random values in tests are named, not refused.** A line the work adds in a test
+  file that draws a value with `Math.random()`, `random.randint(` and the rest of Python's
+  `random`, Go's `rand.Intn(` family, `crypto.randomUUID(`, `np.random`, faker or chance makes the
+  test check different data on each run. It can pass here and fail on the next run, and the
+  failure can't be repeated to debug it. A property-based or fuzz test is random on purpose, so the
+  relay names each line in the summary instead of refusing. A file that seeds its generator
+  (`random.seed(`, `rand.New(rand.NewSource(`, `faker.seed(`, `seedrandom`, `default_rng(1)`) isn't
+  named, and neither is library code, a comment or a vendored test framework. Reading the five
+  projects' existing tests as if they were new names 5 lines: one `rand.Intn` in Go's
+  `container/heap` tests and four `Math.random()` in Mnemonist's sort tests, which is what a
+  reviewer would want to know about them.

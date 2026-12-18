@@ -44,6 +44,7 @@ import { addedFocusedTests, describeFocusedTests } from "./focused-tests.js";
 import { addedLaterNotes, describeLaterNotes } from "./later-notes.js";
 import { manifestChanges, describeManifestChanges } from "./manifest-changes.js";
 import { addedNetworkTests, describeNetworkTests } from "./test-network.js";
+import { addedTestRandomness, describeTestRandomness } from "./test-randomness.js";
 import { projectChecks, runProjectCheck, describeProjectFailure, notInstalled, loosenedConfig, checksWithOriginalConfig } from "./project-checks.js";
 export { TEST_FILE, TEST_DATA };
 import { takeRelayLock } from "./supervise.js";
@@ -551,6 +552,10 @@ async function runRelay(gw, o) {
       const network = await addedNetworkTests(o.cwd, from, "HEAD", { signal: o.signal }).catch(() => []);
       if (network.length) { st.networkTests = network; summary += ` It adds ${network.length === 1 ? "a test that reaches" : `${network.length} test lines that reach`} the internet, which fail${network.length === 1 ? "s" : ""} without network or when the site changes (review before you merge): ${describeNetworkTests(network)}.`; }
       else delete st.networkTests;
+      // Unseeded randomness in tests: a failure can't be reproduced (D-129).
+      const random = await addedTestRandomness(o.cwd, from, "HEAD", { signal: o.signal }).catch(() => []);
+      if (random.length) { st.testRandomness = random; summary += ` It adds random values to tests without a seed, so a failure may not happen again when you look (review before you merge): ${describeTestRandomness(random)}.`; }
+      else delete st.testRandomness;
       // CI configuration the work changed: done doesn't depend on it (the relay runs the checks
       // itself), but a CI that lets failures through weakens every later merge.
       const ci = await ciChanges(o.cwd, from, "HEAD", { signal: o.signal }).catch(() => []);

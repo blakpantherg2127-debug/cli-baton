@@ -210,6 +210,10 @@ Each of these prints a `note:` line, so you can see it happened.
   which fails without network or when the site changes (review before you merge):
   list/zz_remote_test.go:9 `return http.Get("https://example.com/items.json")`". Requests to this
   machine aren't named.
+- **Random values in tests with no seed**, in the summary: "It adds random values to tests without
+  a seed, so a failure may not happen again when you look (review before you merge):
+  pylib/gyp/random_test.py:7 `n = random.randint(1, 20)`". A file that seeds its generator isn't
+  named.
 - **Output that looks left over from debugging**, in library code, with its files and lines, in
   the summary: `console.log(`, `print(`, `fmt.Println(`, `dbg!(` and the like on a line of its
   own, outside tests, commands, scripts, examples and benchmarks. Every caller of the library
