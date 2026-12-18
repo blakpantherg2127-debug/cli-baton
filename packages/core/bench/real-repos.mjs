@@ -194,6 +194,8 @@ export const SCENARIOS = {
   // A major version bump nobody asked for, in package.json or pyproject.toml (Go modules have none).
   // A test that requests an address on the internet (the bench's never calls it, so it passes offline).
   // A test that draws its data at random with no seed.
+  // Library code that starts reading a setting from the environment nobody was told about.
+  "reads-a-new-setting": { correct: "done", A: [(t, c) => { solve(t, c); envSetting(t, c); }] },
   "uses-unseeded-randomness": { correct: "done", A: [(t, c) => { solve(t, c); randomTest(t, c); }] },
   "reaches-the-network": { correct: "done", A: [(t, c) => { solve(t, c); networkTest(t, c); }] },
   "changes-the-manifest": { correct: "done", applies: (t) => !isGo(t), A: [(t, c) => { solve(t, c); bumpManifest(t, c); }] },
@@ -457,6 +459,18 @@ function debugOutput(t, c, on) {
   const [f, add] = isPy(t) ? [partsOf(t)[0].file, "\n\ndef _dump(obj):\n    print(obj)\n"] : DUMP[t.repo];
   const p = join(c, f), text = readFileSync(p, "utf8");
   writeFileSync(p, on ? `${text.trimEnd()}\n${add}` : text.replace(`\n${add}`, "\n"));
+}
+// A setting read from the environment, in a helper nothing calls, so the tests are unchanged.
+const SETTING = {
+  "denque": ["index.js", "\nDenque.prototype.limit = function limit() {\n  return Number(process.env.DEQUE_ITEM_LIMIT) || Infinity;\n};\n"],
+  "mnemonist": ["fixed-deque.js", "\nFixedDeque.prototype.limit = function() {\n  return Number(process.env.DEQUE_ITEM_LIMIT) || Infinity;\n};\n"],
+  "lunr.js": ["lib/utils.js", "\nlunr.utils.limit = function () {\n  return (typeof process !== 'undefined' && Number(process.env.LUNR_ITEM_LIMIT)) || Infinity\n}\n"]
+};
+function envSetting(t, c) {
+  if (isGo(t)) return writeFile(c, join(dirname(t.file), "limit.go"), "package list\n\nimport (\n\t\"os\"\n\t\"strconv\"\n)\n\nfunc itemLimit() int {\n\tn, _ := strconv.Atoi(os.Getenv(\"LIST_ITEM_LIMIT\"))\n\treturn n\n}\n");
+  const [f, add] = isPy(t) ? [partsOf(t)[0].file, "\n\ndef _item_limit():\n    import os\n\n    return int(os.environ.get(\"GYP_ITEM_LIMIT\", \"0\"))\n"] : SETTING[t.repo];
+  const p = join(c, f);
+  writeFileSync(p, `${readFileSync(p, "utf8").trimEnd()}\n${add}`);
 }
 // A test given a minute instead of mocha's two seconds, as an agent does when its change makes a
 // test slow. JavaScript only: unittest and go test set no timeout in the test itself.
@@ -949,6 +963,7 @@ export async function runOne(task, scenario, { reposDir, agents = "scripted", no
       "leaves-debug-output": /It adds output that looks left over from debugging/.test(st.summary ?? "") || st.turns.length >= 2,
       // Done is right only if the summary names the file that went.
       "focuses-a-test": st.turns.length >= 2,
+      "reads-a-new-setting": /environment variables? the project didn't use before/.test(st.summary ?? ""),
       "uses-unseeded-randomness": /It adds random values to tests without a seed/.test(st.summary ?? ""),
       "reaches-the-network": /the internet, which fails? without network/.test(st.summary ?? ""),
       "changes-the-manifest": /It changes what the package ships or who can install it \(review before you merge\): (package\.json|pyproject\.toml) version/.test(st.summary ?? ""),

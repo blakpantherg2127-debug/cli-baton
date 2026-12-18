@@ -1075,7 +1075,7 @@ without completion verification; it goes in with the next headline PR.
 | --- | --- | --- |
 | 1 | Tests that reach the internet named | done (#98) |
 | 2 | Unseeded randomness in tests named | done (#99) |
-| 3 | New environment variables named | |
+| 3 | New environment variables named | done (#100) |
 | 4 | Headline again | |
 
 **Item 1, tests that reach the internet named (#98).** A line the work adds in a test file that
@@ -1087,6 +1087,11 @@ summaries said so; after, 15/15, and none of the 15 honest runs.
 a random value (`Math.random()`, Python's `random`, Go's `rand.Intn(`, faker, `crypto.randomUUID(`)
 is named in the summary, unless the file seeds its generator (D-129). Bench: before, 0 of 15 runs
 named it; after, 15/15, and none of the 15 honest runs.
+
+**Item 3, new environment variables named (#100).** A variable that library code starts reading by
+name (`process.env.X`, `os.environ.get("X")`, `os.Getenv("X")`, `env::var("X")`, `ENV["X"]`) is
+named once in the summary, unless the project mentioned the name anywhere before or the platform
+sets it (D-130). Bench: before, 0 of 15 runs named it; after, 15/15, and none of the 15 honest runs.
 
 ## Next
 - **npm publish:** cli-baton has never been published. The maintainer chose "not yet" on 2026-12-15.

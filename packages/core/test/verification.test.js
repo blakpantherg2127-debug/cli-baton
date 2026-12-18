@@ -694,3 +694,12 @@ test("random values the work adds to a test without a seed are named in the summ
   assert.match(st.summary, /It adds random values to tests without a seed, so a failure may not happen again when you look \(review before you merge\): tests\/any\.js:4 `const a = Math\.random\(\);`\./);
   assert.equal(st.testRandomness.length, 1);
 });
+
+test("environment variables the work starts reading in library code are named in the summary", async () => {
+  const dir = repo();
+  const lib = GOOD_LIB.replace(/\n$/, "") + "\nconst limit = Number(process.env.ADD_LIMIT ?? 100);\n";
+  const { r, st } = await run(dir, [both(write("lib.js", lib))], { check: ["node accept.js"] });
+  assert.equal(r.status, "done");
+  assert.match(st.summary, /It starts reading an environment variable the project didn't use before, so whoever runs the code may have to set it \(review before you merge\): ADD_LIMIT \(lib\.js:\d+\)\./);
+  assert.equal(st.envReads[0].name, "ADD_LIMIT");
+});

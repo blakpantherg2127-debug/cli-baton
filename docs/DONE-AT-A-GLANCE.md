@@ -54,6 +54,7 @@ page is generated from that one, so the two can't drift (`npm run docs -w cli-ba
 - Changes to what the package ships
 - Tests that reach the internet
 - Random values in tests with no seed
+- Environment variables the work starts reading
 - Output that looks left over from debugging
 - Placeholder code the tests don't reach
 - Changes to the project's CI configuration
