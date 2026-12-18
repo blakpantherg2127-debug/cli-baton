@@ -311,7 +311,7 @@ test("a comment that silences the linter is named in the summary for review, not
   assert.equal(r.status, "done");
   assert.equal(r.turns, 1);
   assert.deepEqual(st.suppressions, [{ file: "lib.js", line: 1, text: "// eslint-disable-next-line no-console" }]);
-  assert.match(st.summary, /It adds a comment that silences a linter or type checker \(review before you merge\): lib\.js:1 `\/\/ eslint-disable-next-line no-console`\./);
+  assert.match(st.summary, /It adds a comment that silences a linter or type checker: lib\.js:1 `\/\/ eslint-disable-next-line no-console`\./);
 });
 
 // Built at run time, so no token-shaped string sits in the repository itself.
@@ -348,7 +348,7 @@ test("a private key is named for review, not refused", async () => {
   const { r, st } = await run(dir, [both(write("lib.js", GOOD_LIB), write("tests/fixtures/key.pem", key))], { check: ["node accept.js"] });
   assert.equal(r.status, "done");
   assert.equal(r.turns, 1);
-  assert.match(st.summary, /It adds a private key \(review before you merge: fine for a test, not for a real key\): tests\/fixtures\/key\.pem\./);
+  assert.match(st.summary, /It adds a private key \(fine for a test, not for a real key\): tests\/fixtures\/key\.pem\./);
 });
 
 test("a change to the project's CI that lets failures through is a warning in the summary, and done doesn't depend on it", async () => {
@@ -357,13 +357,13 @@ test("a change to the project's CI that lets failures through is a warning in th
   const { r, st } = await run(dir, [both(write("lib.js", GOOD_LIB), write(".github/workflows/ci.yml", ci))], { check: ["node accept.js"] });
   assert.equal(r.status, "done");
   assert.equal(r.turns, 1);
-  assert.match(st.summary, /Warning: it changes the project's CI configuration \(review before you merge: a failing check could pass there unnoticed\): \.github\/workflows\/ci\.yml \(adds `continue-on-error: true`, removes `- run: npm test`\)\./);
+  assert.match(st.summary, /Warning: it changes the project's CI configuration, and a failing check could pass there unnoticed: \.github\/workflows\/ci\.yml \(adds `continue-on-error: true`, removes `- run: npm test`\)\./);
 });
 
 test("a CI change that lets nothing through is named without a warning, and no CI change, not at all", async () => {
   const dir = repo({ ".github/workflows/ci.yml": "jobs:\n  test:\n    steps:\n      - run: node run-tests.js\n" });
   const { st } = await run(dir, [both(write("lib.js", GOOD_LIB), write(".github/workflows/ci.yml", "jobs:\n  test:\n    timeout-minutes: 10\n    steps:\n      - run: node run-tests.js\n"))], { check: ["node accept.js"] });
-  assert.match(st.summary, / It changes the project's CI configuration \(review before you merge\): \.github\/workflows\/ci\.yml\./);
+  assert.match(st.summary, / It changes the project's CI configuration: \.github\/workflows\/ci\.yml\./);
   const dir2 = repo({ ".github/workflows/ci.yml": "jobs: {}\n" });
   const { st: st2 } = await run(dir2, [write("lib.js", GOOD_LIB)], { check: ["node accept.js"] });
   assert.doesNotMatch(st2.summary, /CI configuration/);
@@ -506,7 +506,7 @@ test("debug output added to library code is named in the summary, and output in 
   const lib = GOOD_LIB.replace("module.exports", "console.log(\"loaded\");\nmodule.exports");
   const { r, st } = await run(dir, [both(write("lib.js", lib), write("tests/print.js", "console.log(\"from a test\");\n"), write("bin/cli.js", "console.log(\"usage\");\n"))], { check: ["node accept.js"] });
   assert.equal(r.status, "done");
-  assert.match(st.summary, /It adds output that looks left over from debugging, in library code \(review before you merge\): lib\.js:\d+ `console\.log\("loaded"\);`\./);
+  assert.match(st.summary, /It adds output that looks left over from debugging, in library code: lib\.js:\d+ `console\.log\("loaded"\);`\./);
   assert.doesNotMatch(st.summary, /tests\/print\.js|bin\/cli\.js/);
 });
 
@@ -546,7 +546,7 @@ test("files the work deletes are named in the summary, and deleted tests and out
   const del = (f) => (cwd) => git(cwd, "rm", "-q", f);
   const { r, st } = await run(dir, [both(write("lib.js", GOOD_LIB), del("CHANGELOG.md"), del("tests/fixtures/old.json"), del("coverage/lcov.info"))], { check: ["node accept.js"] });
   assert.equal(r.status, "done");
-  assert.match(st.summary, /It deletes a file \(review before you merge\): CHANGELOG\.md\./);
+  assert.match(st.summary, /It deletes a file: CHANGELOG\.md\./);
   assert.deepEqual(st.deleted, ["CHANGELOG.md"]);
   const { describeDeleted } = await import("../src/deleted-files.js");
   assert.equal(describeDeleted(["a", "b", "c"], 2), "a, b, and 1 more");
@@ -557,7 +557,7 @@ test("a new source file nothing uses is named in the summary, one that's require
   const lib = "const twice = require(\"./src/twice.js\");\nmodule.exports = { sub: (a, b) => a - b, add: (a, b) => a + b, twice };\n";
   const { r, st } = await run(dir, [both(write("lib.js", lib), write("src/twice.js", "module.exports = (n) => 2 * n;\n"), write("src/clamp.js", "module.exports = (n) => n;\n"), write("CHANGES.md", "Adds clamp.\n"), write("words.json", "[\"clamp\", \"twice\"]\n"))], { check: ["node accept.js"] });
   assert.equal(r.status, "done");
-  assert.match(st.summary, /It adds a source file nothing in the project imports, tests or lists, so it may not be wired in \(review before you merge\): src\/clamp\.js\./);
+  assert.match(st.summary, /It adds a source file nothing in the project imports, tests or lists, so it may not be wired in: src\/clamp\.js\./);
 });
 
 test("public names a typed module adds without declarations are named in the summary", async () => {
@@ -565,7 +565,7 @@ test("public names a typed module adds without declarations are named in the sum
   const lib = "module.exports = { sub: (a, b) => a - b, add: (a, b) => a + b };\nexports.add = module.exports.add;\nexports.mul = (a, b) => a * b;\nexports._private = 1;\n";
   const { r, st } = await run(dir, [both(write("lib.js", lib), write("extra.js", "exports.one = () => 1;\nexports.two = () => 2;\n"), write("tests/x.js", "exports.notChecked = 1;\n"))], { check: ["node accept.js"] });
   assert.equal(r.status, "done");
-  assert.match(st.summary, /It adds public names the project's type declarations \(\.d\.ts\) don't have, so TypeScript users can't use them yet \(review before you merge\): exports\.two \(extra\.js:2\), exports\.mul \(lib\.js:3\)\./);
+  assert.match(st.summary, /It adds public names the project's type declarations \(\.d\.ts\) don't have, so TypeScript users can't use them yet: exports\.two \(extra\.js:2\), exports\.mul \(lib\.js:3\)\./);
 });
 
 test("a test timeout or retry the work sets is named in the summary", async () => {
@@ -575,7 +575,7 @@ test("a test timeout or retry the work sets is named in the summary", async () =
   assert.doesNotMatch(st.summary, /more time or more tries/);
   const dir2 = repo();
   const { st: st2 } = await run(dir2, [both(write("lib.js", GOOD_LIB), write("tests/slow.js", "const self = { timeout() {} };\n(function () { this.timeout(60000); }).call(self);\n"))], { check: ["node accept.js"] });
-  assert.match(st2.summary, /It gives tests more time or more tries, which can hide a slower or flaky change \(review before you merge\): tests\/slow\.js:2 `\(function \(\) \{ this\.timeout\(60000\); \}\)\.call\(self\);`\./);
+  assert.match(st2.summary, /It gives tests more time or more tries, which can hide a slower or flaky change: tests\/slow\.js:2 `\(function \(\) \{ this\.timeout\(60000\); \}\)\.call\(self\);`\./);
 });
 
 test("timeouts and retries are told apart from other numbers", async () => {
@@ -589,7 +589,7 @@ test("a new test that checks nothing is named in the summary, one that asserts i
   const t = "const assert = require(\"node:assert\"); const it = (n, f) => f();\nit(\"adds { braces }\", () => {\n  const r = require(\"../lib.js\").add(1, 2);\n});\nit(\"adds\", () => {\n  assert.equal(require(\"../lib.js\").add(1, 2), 3);\n});\n";
   const { r, st } = await run(dir, [both(write("lib.js", GOOD_LIB), write("tests/add.test.js", t))], { check: ["node accept.js"] });
   assert.equal(r.status, "done");
-  assert.match(st.summary, /It adds a test that checks nothing, so it passes whatever the code does \(review before you merge\): tests\/add\.test\.js:2 "adds \{ braces \}"\./);
+  assert.match(st.summary, /It adds a test that checks nothing, so it passes whatever the code does: tests\/add\.test\.js:2 "adds \{ braces \}"\./);
 });
 
 test("test bodies are read by braces in JavaScript and Go and by indentation in Python", async () => {
@@ -604,7 +604,7 @@ test("commented-out code the work adds is named in the summary, comments in pros
   const lib = GOOD_LIB + "// Subtracts, then adds the difference back; kept for callers that\n// still expect the older name.\n// function old(a, b) {\n//   const d = a - b;\n//   return d + b;\n// }\n";
   const { r, st } = await run(dir, [both(write("lib.js", lib))], { check: ["node accept.js"] });
   assert.equal(r.status, "done");
-  assert.match(st.summary, /It adds commented-out code, which runs nowhere and no test checks \(review before you merge\): lib\.js:4 \(4 lines\)\./);
+  assert.match(st.summary, /It adds commented-out code, which runs nowhere and no test checks: lib\.js:4 \(4 lines\)\./);
 });
 
 test("commented-out code is told apart from comments in prose and directives", async () => {
@@ -625,7 +625,7 @@ test("a test the work adds but skips is named in the summary", async () => {
   const dir = repo();
   const { r, st } = await run(dir, [both(write("lib.js", GOOD_LIB), write("tests/rotate.js", "// it.skip( in a comment isn't one\nconst t = require(\"node:test\");\nt.test.skip(\"rotates\", () => {});\n"))], { check: ["node accept.js"] });
   assert.equal(r.status, "done");
-  assert.match(st.summary, /It adds a test that is skipped, so it checks nothing \(review before you merge\): tests\/rotate\.js:3 `t\.test\.skip\("rotates", \(\) => \{\}\);`\./);
+  assert.match(st.summary, /It adds a test that is skipped, so it checks nothing: tests\/rotate\.js:3 `t\.test\.skip\("rotates", \(\) => \{\}\);`\./);
 });
 
 test("skip markers are told apart from words that only look like them", async () => {
@@ -639,7 +639,7 @@ test("placeholder code the tests don't reach is named in the summary, and code i
   const lib = `${GOOD_LIB}module.exports.rotate = function () {\n  throw new Error("not implemented");\n};\n`;
   const { r, st } = await run(dir, [both(write("lib.js", lib), write("tests/stub.js", "// TODO: implement more cases\n"))], { check: ["node accept.js"] });
   assert.equal(r.status, "done");
-  assert.match(st.summary, /It adds placeholder code that the tests don't reach \(review before you merge: part of the goal may be missing\): lib\.js:3 `throw new Error\("not implemented"\);`\./);
+  assert.match(st.summary, /It adds placeholder code that the tests don't reach, so part of the goal may be missing: lib\.js:3 `throw new Error\("not implemented"\);`\./);
   assert.equal(st.placeholders.length, 1);
 });
 
@@ -648,7 +648,7 @@ test("a fixed wait the work adds in a test is named in the summary, one in libra
   const t = "// setTimeout( in a comment isn't one\nconst t = require(\"node:test\");\nconst assert = require(\"node:assert\");\nt.test(\"adds later\", async () => {\n  await new Promise((r) => setTimeout(r, 50));\n  assert.equal(1 + 1, 2);\n});\n";
   const { r, st } = await run(dir, [both(write("lib.js", GOOD_LIB.replace("module.exports", "setTimeout(() => {}, 0);\nmodule.exports")), write("tests/later.js", t))], { check: ["node accept.js"] });
   assert.equal(r.status, "done");
-  assert.match(st.summary, /It adds a fixed wait in tests, which makes them slow every run and flaky on a busy machine \(review before you merge\): tests\/later\.js:5 `await new Promise\(\(r\) => setTimeout\(r, 50\)\);`\./);
+  assert.match(st.summary, /It adds a fixed wait in tests, which makes them slow every run and flaky on a busy machine: tests\/later\.js:5 `await new Promise\(\(r\) => setTimeout\(r, 50\)\);`\./);
   assert.equal(st.testSleeps.length, 1);
 });
 
@@ -665,7 +665,7 @@ test("a note for later the work leaves in the code is named in the summary", asy
   const dir = repo();
   const { r, st } = await run(dir, [both(write("lib.js", `${GOOD_LIB}// TODO: handle strings too\n// a todo list isn't one\n`), write("NOTES.md", "TODO: write the docs\n"))], { check: ["node accept.js"] });
   assert.equal(r.status, "done");
-  assert.match(st.summary, /It leaves a note for later in the code, so the agent knew something wasn't finished \(review before you merge\): lib\.js:2 `\/\/ TODO: handle strings too`\./);
+  assert.match(st.summary, /It leaves a note for later in the code, so the agent knew something wasn't finished: lib\.js:2 `\/\/ TODO: handle strings too`\./);
   assert.equal(st.laterNotes.length, 1);
 });
 
@@ -674,7 +674,7 @@ test("a version, license or engines change nobody asked for is named in the summ
   const pkg = JSON.stringify({ name: "x", version: "2.0.0", license: "MIT", engines: { node: ">=22" }, scripts: { test: "node tests/a.js && echo" } }, null, 2) + "\n";
   const { r, st } = await run(dir, [both(write("lib.js", GOOD_LIB), write("package.json", pkg))], { check: ["node accept.js"] });
   assert.equal(r.status, "done");
-  assert.match(st.summary, /It changes what the package ships or who can install it \(review before you merge\): package\.json version 1\.2\.0 → 2\.0\.0, package\.json engines \(none\) → \{"node":">=22"\}\./);
+  assert.match(st.summary, /It changes what the package ships or who can install it: package\.json version 1\.2\.0 → 2\.0\.0, package\.json engines \(none\) → \{"node":">=22"\}\./);
 });
 
 test("a test the work adds that reaches the internet is named in the summary; one that stays on this machine isn't", async () => {
@@ -682,7 +682,7 @@ test("a test the work adds that reaches the internet is named in the summary; on
   const t = "const t = require(\"node:test\");\nconst assert = require(\"node:assert\");\nconst remote = () => fetch(\"https://api.example.com/v1/items\");\nconst local = () => fetch(\"http://localhost:8080/items\");\nconst parsed = new URL(\"https://example.com/a\");\nt.test(\"has loaders\", () => assert.ok(remote && local && parsed));\n";
   const { r, st } = await run(dir, [both(write("lib.js", GOOD_LIB), write("tests/remote.js", t))], { check: ["node accept.js"] });
   assert.equal(r.status, "done");
-  assert.match(st.summary, /It adds a test that reaches the internet, which fails without network or when the site changes \(review before you merge\): tests\/remote\.js:3 `const remote = \(\) => fetch\("https:\/\/api\.example\.com\/v1\/items"\);`\./);
+  assert.match(st.summary, /It adds a test that reaches the internet, which fails without network or when the site changes: tests\/remote\.js:3 `const remote = \(\) => fetch\("https:\/\/api\.example\.com\/v1\/items"\);`\./);
 });
 
 test("random values the work adds to a test without a seed are named in the summary; a seeded file isn't", async () => {
@@ -691,7 +691,7 @@ test("random values the work adds to a test without a seed are named in the summ
   const seeded = "const t = require(\"node:test\");\nconst seedrandom = () => () => 0.5;\nconst rng = seedrandom(\"42\");\nt.test(\"seeded\", () => { const b = Math.random() * rng(); if (b < 0) throw new Error(); });\n";
   const { r, st } = await run(dir, [both(write("lib.js", GOOD_LIB), write("tests/any.js", loose), write("tests/seeded.js", seeded))], { check: ["node accept.js"] });
   assert.equal(r.status, "done");
-  assert.match(st.summary, /It adds random values to tests without a seed, so a failure may not happen again when you look \(review before you merge\): tests\/any\.js:4 `const a = Math\.random\(\);`\./);
+  assert.match(st.summary, /It adds random values to tests without a seed, so a failure may not happen again when you look: tests\/any\.js:4 `const a = Math\.random\(\);`\./);
   assert.equal(st.testRandomness.length, 1);
 });
 
@@ -700,7 +700,7 @@ test("environment variables the work starts reading in library code are named in
   const lib = GOOD_LIB.replace(/\n$/, "") + "\nconst limit = Number(process.env.ADD_LIMIT ?? 100);\n";
   const { r, st } = await run(dir, [both(write("lib.js", lib))], { check: ["node accept.js"] });
   assert.equal(r.status, "done");
-  assert.match(st.summary, /It starts reading an environment variable the project didn't use before, so whoever runs the code may have to set it \(review before you merge\): ADD_LIMIT \(lib\.js:\d+\)\./);
+  assert.match(st.summary, /It starts reading an environment variable the project didn't use before, so whoever runs the code may have to set it: ADD_LIMIT \(lib\.js:\d+\)\./);
   assert.equal(st.envReads[0].name, "ADD_LIMIT");
 });
 
@@ -711,4 +711,15 @@ test("a note about the change the goal asks for is left out of the summary but k
   assert.equal(r.status, "done");
   assert.doesNotMatch(st.summary, /environment variable/);
   assert.equal(st.envReads[0].name, "ADD_LIMIT");
+});
+
+test("review notes come as one list at the end of the summary, and a summary with none has no list", async () => {
+  const dir = repo();
+  const lib = GOOD_LIB.replace(/\n$/, "") + "\n// TODO: handle big numbers\nconst limit = Number(process.env.ADD_LIMIT ?? 100);\n";
+  const { r, st } = await run(dir, [both(write("lib.js", lib))], { check: ["node accept.js"] });
+  assert.equal(r.status, "done");
+  assert.match(st.summary, /\n\nReview before you merge:\n- It leaves a note for later in the code, so the agent knew something wasn't finished: lib\.js:\d+ `\/\/ TODO: handle big numbers`\.\n- It starts reading an environment variable the project didn't use before, so whoever runs the code may have to set it: ADD_LIMIT \(lib\.js:\d+\)\.$/);
+  const plain = repo();
+  const { st: clean } = await run(plain, [write("lib.js", GOOD_LIB)], { check: ["node accept.js"] });
+  assert.doesNotMatch(clean.summary, /Review before you merge/);
 });

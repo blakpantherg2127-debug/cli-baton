@@ -145,6 +145,17 @@ Each of these prints a `note:` line, so you can see it happened.
 
 ## What it reports but doesn't touch
 
+The things to look at come as one list at the end of the summary, one line each:
+
+```
+Review before you merge:
+- It leaves a note for later in the code, so the agent knew something wasn't finished: lib.js:12 `// TODO: handle big numbers`.
+- It starts reading an environment variable the project didn't use before, so whoever runs the code may have to set it: ADD_LIMIT (lib.js:14).
+```
+
+Warnings that need action (a credential in the branch's history, a CI change that lets a failing
+check pass) stay in the summary itself. The quotes below are the list's lines.
+
 - **Flaky tests**, by name, in the summary: "a test failed and then passed when run again on the
   same code (flaky)". The relay doesn't fix them, and can't tell a test that was always flaky from
   one an agent's change made flaky, so check them.
@@ -165,11 +176,11 @@ Each of these prints a `note:` line, so you can see it happened.
   passes only because the work silenced it doesn't go unread. Lines in `node_modules`, vendored
   and built folders, lock files and Markdown aren't read, but a built file that is committed is.
 - **Files the work deletes**, outside tests and output folders, in the summary: "It deletes a
-  file (review before you merge): CHANGELOG.md". A deleted test is caught by the test count, but
+  file: CHANGELOG.md". A deleted test is caught by the test count, but
   nothing else checks that a README, a licence or a config file went on purpose; removing files
   is often the task, so they are named, not refused.
 - **New tests the work adds but skips**, with their files and lines, in the summary: "It adds a
-  test that is skipped, so it checks nothing (review before you merge): test/denque.js:856
+  test that is skipped, so it checks nothing: test/denque.js:856
   `it.skip(…`". A skipped test passes and looks like coverage; projects skip some on purpose, so
   they are named, not refused. Skipping a test that was already there still fails the test count.
 - **Files the work changes only in whitespace**, with their count, in the summary: "It changes 2
@@ -178,10 +189,10 @@ Each of these prints a `note:` line, so you can see it happened.
   named, not refused.
 - **Commented-out code the work adds**, three or more lines in a row, with each block's file,
   first line and length, in the summary: "It adds commented-out code, which runs nowhere and no
-  test checks (review before you merge): index.js:499 (4 lines)". Comments hold examples on
+  test checks: index.js:499 (4 lines)". Comments hold examples on
   purpose too, so it is named, not refused.
 - **New tests that check nothing**, with their files, lines and names, in the summary: "It adds a
-  test that checks nothing, so it passes whatever the code does (review before you merge):
+  test that checks nothing, so it passes whatever the code does:
   test/denque.js:856 "copies to an array"". A test may check through a helper, so it is named,
   not refused.
 - **Test timeouts and retries the work sets**, with their files and lines, in the summary: "It
@@ -190,28 +201,28 @@ Each of these prints a `note:` line, so you can see it happened.
   named, not refused.
 - **Public names missing from the type declarations**, for a JavaScript module that ships its own
   `.d.ts`, in the summary: "It adds public names the project's type declarations (.d.ts) don't
-  have, so TypeScript users can't use them yet (review before you merge): Denque.prototype.indexOf
+  have, so TypeScript users can't use them yet: Denque.prototype.indexOf
   (index.js:484), Denque.prototype.includes (index.js:495)". The task may not have asked for
   types, so they are named, not refused.
 - **New source files nothing uses**, in the summary: "It adds a source file nothing in the
-  project imports, tests or lists, so it may not be wired in (review before you merge):
+  project imports, tests or lists, so it may not be wired in:
   utils/clamp.js". A file can be loaded in ways a search can't see, so it is named, not refused.
 - **Fixed waits added in tests**, in the summary: "It adds a fixed wait in tests, which makes them
-  slow every run and flaky on a busy machine (review before you merge): list/zz_wait_test.go:11
+  slow every run and flaky on a busy machine: list/zz_wait_test.go:11
   `time.Sleep(50 * time.Millisecond)`". A wait can be what a test is about, so it is named, not
   refused.
 - **Notes left for later**, in the summary: "It leaves a note for later in the code, so the agent
-  knew something wasn't finished (review before you merge): list/list.go:260 `// FIXME: handle an
+  knew something wasn't finished: list/list.go:260 `// FIXME: handle an
   empty list`". A `TODO` can be a fair note of what's out of scope, so it is named, not refused.
 - **Changes to what the package ships**, in the summary: "It changes what the package ships or
-  who can install it (review before you merge): package.json version 2.1.0 → 3.0.0". The fields
+  who can install it: package.json version 2.1.0 → 3.0.0". The fields
   are a manifest's name, version, license, supported runtimes, entry points and published files.
 - **Tests that reach the internet**, in the summary: "It adds a test that reaches the internet,
-  which fails without network or when the site changes (review before you merge):
+  which fails without network or when the site changes:
   list/zz_remote_test.go:9 `return http.Get("https://example.com/items.json")`". Requests to this
   machine aren't named.
 - **Random values in tests with no seed**, in the summary: "It adds random values to tests without
-  a seed, so a failure may not happen again when you look (review before you merge):
+  a seed, so a failure may not happen again when you look:
   pylib/gyp/random_test.py:7 `n = random.randint(1, 20)`". A file that seeds its generator isn't
   named.
 - **A note the goal already explains is left out.** A release goal's version bump, a CI goal's
@@ -221,7 +232,7 @@ Each of these prints a `note:` line, so you can see it happened.
   never read.
 - **Environment variables the work starts reading**, in library code, in the summary: "It starts
   reading an environment variable the project didn't use before, so whoever runs the code may have
-  to set it (review before you merge): LIST_ITEM_LIMIT (list/limit.go:9)". A name the project
+  to set it: LIST_ITEM_LIMIT (list/limit.go:9)". A name the project
   already mentions anywhere isn't named.
 - **Output that looks left over from debugging**, in library code, with its files and lines, in
   the summary: `console.log(`, `print(`, `fmt.Println(`, `dbg!(` and the like on a line of its
