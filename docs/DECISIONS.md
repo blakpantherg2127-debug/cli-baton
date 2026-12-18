@@ -815,3 +815,8 @@ and why. P-entries were provisional choices made while the design awaited approv
   stack of 35 pull requests waited hours for duplicates. Pushes now run only on main, pull
   requests run once, and a newer push to the same pull request cancels the run still going. CI
   still runs every job on Linux, macOS and Windows for every pull request; nothing is skipped.
+- **D-114 "Done" at a glance is generated from DONE.md.** DONE.md explains each check in full and
+  has grown to 15 checks and as many notes; a new user needs the list first. A second page
+  written by hand would drift the first time a check was added, so `npm run docs` builds
+  `docs/DONE-AT-A-GLANCE.md` from the bold lead of each item in DONE.md's four sections, and
+  `docs:check` (run in CI and by a test) fails when it is stale.
