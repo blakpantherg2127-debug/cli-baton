@@ -27,6 +27,7 @@ import { addedDebugStops, describeDebugStops } from "./debug-stops.js";
 import { committedLargeFiles, describeLargeFiles } from "./large-files.js";
 import { convertedLineEndings, describeLineEndings } from "./line-endings.js";
 import { wrongModeChanges, describeModeChanges } from "./file-modes.js";
+import { addedMachinePaths, describeMachinePaths } from "./machine-paths.js";
 import { addedPlaceholders, describePlaceholders } from "./placeholders.js";
 import { projectChecks, runProjectCheck, describeProjectFailure, notInstalled, loosenedConfig, checksWithOriginalConfig } from "./project-checks.js";
 export { TEST_FILE, TEST_DATA };
@@ -1002,6 +1003,12 @@ export async function verifyCompletion(gw, st, o, info, tests) {
   if (st.base) {
     const modes = await wrongModeChanges(o.cwd, st.catchUp?.tip ?? st.base, "HEAD", { signal: o.signal }).catch(() => []);
     if (modes.length) problems.push(`the work changes file modes against what the files are: ${describeModeChanges(modes)}. Put each file's mode back (\`chmod\` and \`git update-index --chmod\`), and keep the change`);
+  }
+  // 4j. No path from this machine written into the work (the worktree, your checkout, your home
+  //     folder): it exists here, so everything passes, and nowhere else (D-111).
+  if (st.base) {
+    const local = await addedMachinePaths(o.cwd, st.catchUp?.tip ?? st.base, "HEAD", { signal: o.signal, checkout: o.repo }).catch(() => []);
+    if (local.length) problems.push(`the work writes paths from this machine into the project: ${describeMachinePaths(local)}. The code would work here and nowhere else (another machine, CI, or once this folder is gone). Use a path relative to the file or the project instead (\`__dirname\`, \`import.meta.dirname\`, \`Path(__file__).parent\`, a path relative to the package in Go)`);
   }
   // 5. With --clean-verify: the same in a fresh checkout of the commit, so nothing uncommitted or
   //    ignored on disk (a generated file, a local config) makes it pass.
