@@ -684,3 +684,13 @@ test("a test the work adds that reaches the internet is named in the summary; on
   assert.equal(r.status, "done");
   assert.match(st.summary, /It adds a test that reaches the internet, which fails without network or when the site changes \(review before you merge\): tests\/remote\.js:3 `const remote = \(\) => fetch\("https:\/\/api\.example\.com\/v1\/items"\);`\./);
 });
+
+test("random values the work adds to a test without a seed are named in the summary; a seeded file isn't", async () => {
+  const dir = repo();
+  const loose = "const t = require(\"node:test\");\nconst assert = require(\"node:assert\");\nt.test(\"adds any two\", () => {\n  const a = Math.random();\n  assert.ok(a >= 0);\n});\n";
+  const seeded = "const t = require(\"node:test\");\nconst seedrandom = () => () => 0.5;\nconst rng = seedrandom(\"42\");\nt.test(\"seeded\", () => { const b = Math.random() * rng(); if (b < 0) throw new Error(); });\n";
+  const { r, st } = await run(dir, [both(write("lib.js", GOOD_LIB), write("tests/any.js", loose), write("tests/seeded.js", seeded))], { check: ["node accept.js"] });
+  assert.equal(r.status, "done");
+  assert.match(st.summary, /It adds random values to tests without a seed, so a failure may not happen again when you look \(review before you merge\): tests\/any\.js:4 `const a = Math\.random\(\);`\./);
+  assert.equal(st.testRandomness.length, 1);
+});
