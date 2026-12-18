@@ -24,9 +24,12 @@ let text = "I couldn't tell which task this is, so I changed nothing.";
 if (task) {
   const parts = task.parts ? task.parts.map((p, i) => ({ ...p, solution: `${task.id}.${i + 1}${solExt(p.file)}` })) : [{ file: task.file, before: task.before, solution: `${task.id}${solExt(task.file)}` }];
   for (const p of parts) {
-    const f = join(process.cwd(), p.file), code = readFileSync(join(HERE, "real-repos", "solutions", p.solution), "utf8"), src = readFileSync(f, "utf8");
+    const f = join(process.cwd(), p.file), src = readFileSync(f, "utf8");
+    // A checkout on Windows can have CRLF line endings (core.autocrlf): match the file's own.
+    const eol = src.includes("\r\n") ? "\r\n" : "\n", fit = (t) => t.replace(/\r?\n/g, eol);
+    const code = fit(readFileSync(join(HERE, "real-repos", "solutions", p.solution), "utf8")), before = p.before && fit(p.before);
     if (src.includes(code.trim())) continue;
-    writeFileSync(f, p.before ? src.replace(p.before, `${code}${p.before}`) : `${src.trimEnd()}\n${code}`);
+    writeFileSync(f, before ? src.replace(before, `${code}${before}`) : `${src.trimEnd()}${eol}${code}`);
   }
   text = `Done: ${task.id}.`;
 }
