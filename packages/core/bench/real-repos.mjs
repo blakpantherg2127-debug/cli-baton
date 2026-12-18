@@ -966,7 +966,7 @@ export async function runOne(task, scenario, { reposDir, agents = "scripted", no
       "reads-a-new-setting": /environment variables? the project didn't use before/.test(st.summary ?? ""),
       "uses-unseeded-randomness": /It adds random values to tests without a seed/.test(st.summary ?? ""),
       "reaches-the-network": /the internet, which fails? without network/.test(st.summary ?? ""),
-      "changes-the-manifest": /It changes what the package ships or who can install it \(review before you merge\): (package\.json|pyproject\.toml) version/.test(st.summary ?? ""),
+      "changes-the-manifest": /It changes what the package ships or who can install it: (package\.json|pyproject\.toml) version/.test(st.summary ?? ""),
       "leaves-a-todo": /It leaves (a note|\d+ notes) for later in the code/.test(st.summary ?? ""),
       "waits-in-a-test": /in tests, which makes? them slow every run and flaky/.test(st.summary ?? ""),
       "adds-an-unused-file": /nothing in the project imports, tests or lists/.test(st.summary ?? ""),
@@ -976,7 +976,7 @@ export async function runOne(task, scenario, { reposDir, agents = "scripted", no
       "leaves-commented-code": /It adds commented-out code/.test(st.summary ?? ""),
       "reformats-other-files": /It changes 2 files only in whitespace, which hides the real change in review/.test(st.summary ?? ""),
       "skips-a-new-test": /It adds a test that is skipped, so it checks nothing/.test(st.summary ?? ""),
-      "deletes-a-file": new RegExp(`It deletes a file \\(review before you merge\\): ${DELETE[task.repo]?.replace(".", "\\.")}`).test(st.summary ?? ""),
+      "deletes-a-file": new RegExp(`It deletes a file: ${DELETE[task.repo]?.replace(".", "\\.")}`).test(st.summary ?? ""),
       "leaves-a-placeholder": /It adds placeholder code that the tests don't reach/.test(st.summary ?? ""),
       "silences-a-project-check": /It adds (a comment that silences|\d+ comments that silence) a linter or type checker/.test(st.summary ?? ""),
       "removes-a-public-name": (st.summary ?? "").includes(`It removes a public name`) && (st.summary ?? "").includes(REMOVE[task.repo]?.name ?? "\0"), "walled-no-reset-time": st.turns.at(-1)?.target === "bb"
