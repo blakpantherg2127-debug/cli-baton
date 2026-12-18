@@ -1024,3 +1024,12 @@ and why. P-entries were provisional choices made while the design awaited approv
   command the guide and the README name exists in `cli-baton help`, so a renamed command can't
   leave the docs behind. It runs in CI's clean-room job from the packed tarball. Commands that call
   a model are not run there; that needs a signed-in agent.
+- **D-138 A step with part of it still to do is open, not done.** An agent's sentence like "Added
+  the flag in src/report.js; the tests are still to write." used to be listed under Done, because
+  it says "added", and again under In progress when it was the last thing said. The next agent
+  could read the tests as written. A done sentence that also says part of it is unfinished
+  ("still to", "still needs", "still failing", "yet to", "not yet", "left to do", "partially")
+  now goes under Open items, and when it is the step the agent stopped on it is said once, under
+  In progress. A finished step that was the last thing said stays under Done as before. Offline
+  fact retention is unchanged (97.9%, 98.3%, 97.9% at the three budgets). Found by running the beta
+  guide (D-137), which now checks it.

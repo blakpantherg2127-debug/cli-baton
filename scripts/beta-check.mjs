@@ -78,6 +78,7 @@ check(/http:\/\/127\.0\.0\.1:\d+\/#token=/.test(link), "dashboard: serves the pa
 r = baton("continue", "--show");
 check(r.status === 0 && /\(2 turns\)/.test(r.out) && /## Session handoff/.test(r.out) && /March 3/.test(r.out) && /tests are still to write/.test(r.out),
   "continue --show: picks up the Claude Code session and prints a handoff with the goal, the facts and where it stopped", r.out);
+check(!/### Done[\s\S]*tests are still to write/.test(r.out), "continue --show: the unfinished step isn't listed as done", r.out);
 const id = r.out.match(/ as ([\w-]+)\./)?.[1];
 
 // "Also worth trying".
