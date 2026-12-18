@@ -402,6 +402,7 @@ and the fallback for an unwritable global npm folder (the build machines run as 
    `git pull` then `powershell -ExecutionPolicy Bypass -File scripts\real-agent-run.ps1`. It is the
    only way to get the number cli-baton is for. See docs/REAL-AGENT-RUN.md for what it costs and
    which files to send back.
+6. **Close PR #33** once #105 is merged: #105 carries the same fix onto the current code.
 
 ## After the Phase 2 prompt: raising the metric (started 2026-12-17)
 
@@ -1128,7 +1129,7 @@ run with real agents. Beta users are his to find; nothing here contacts anyone.
 | 2 | Drop notes the goal explains; skip vendored frameworks | done (#102) |
 | 3 | One review list | done (#104) |
 | 4 | Real-agent run kit | done (#103); the run itself is Rowan's |
-| 5 | Headline again | |
+| 5 | Headline again | done (#106) |
 
 **Item 1, the checks on accepted work (#101).** Of 395 accepted commits in Denque, gyp-next, Lunr and
 Mnemonist, 2 would be refused, both real slips that shipped. The noise is in the notes: manifest
@@ -1148,3 +1149,32 @@ judged. That's plumbing only. **The real-agent number needs Rowan's PC:** nothin
 **Item 3, one review list (#104).** The notes are now a "Review before you merge:" list at the end of
 the summary, one line each, instead of sentences that each repeat "(review before you merge)"
 (D-134). Warnings that need action stay in the summary's body.
+
+**Item 5, the headline again (#106).** All 67 behaviours on all 15 tasks, 929 runs: 929/929 ended
+correctly with completion verification, 0 false dones, 15/15 unsolvable runs refused. With its test
+command alone deciding, 690/929, with 224 false dones. 64 behaviours ran on #98's code (884 runs),
+the 3 newest on #104's (45 runs). Scripted agents: this shows what the relay catches, not how often
+a real agent finishes.
+
+**Also done: Rowan's pickup fix from #33, ported (#105).** #33 conflicted with main; the same commit,
+with Rowan as author, now sits on the stack with the conflicts resolved. Cargo summing was already
+on main, so that part is dropped. #33 is left open for Rowan to close.
+
+**Prompt 17.** Same rules: no new checks. Make what exists work for a real person on a real machine.
+1. **Run the real-agent kit on Windows in CI.** The PowerShell script and the bench were only ever
+   run on Linux here. Add a CI job on `windows-latest` that runs `scripts\real-agent-run.ps1` with
+   the stand-in CLI on a few tasks, so Rowan's first run doesn't stop on a path, a quote or a missing
+   tool. Fix what it finds.
+2. **Read the notes that are left on accepted work.** Of the 395 commits, 90 notes remain. Read
+   each one and sort it: useful to a reviewer, or noise. Fix the noise in the rule that made it, and
+   say which rules were tuned on this data.
+3. **README and quickstart, checked by running them.** Every command the README and docs/BETA.md
+   show is run in a clean container, in order, and the docs are corrected where the output differs.
+4. **Headline again** only if items 1 to 3 change what the relay does.
+
+| # | item | state |
+| --- | --- | --- |
+| 1 | Real-agent kit on Windows in CI | |
+| 2 | Read the notes left on accepted work | |
+| 3 | README and quickstart, run for real | |
+| 4 | Headline again, if needed | |
