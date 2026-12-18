@@ -552,6 +552,14 @@ test("files the work deletes are named in the summary, and deleted tests and out
   assert.equal(describeDeleted(["a", "b", "c"], 2), "a, b, and 1 more");
 });
 
+test("public names a typed module adds without declarations are named in the summary", async () => {
+  const dir = repo({ "lib.d.ts": "export function sub(a: number, b: number): number;\nexport function add(a: number, b: number): number;\n", "extra.js": "", "extra.d.ts": "export function one(): number;\n" });
+  const lib = "module.exports = { sub: (a, b) => a - b, add: (a, b) => a + b };\nexports.add = module.exports.add;\nexports.mul = (a, b) => a * b;\nexports._private = 1;\n";
+  const { r, st } = await run(dir, [both(write("lib.js", lib), write("extra.js", "exports.one = () => 1;\nexports.two = () => 2;\n"), write("tests/x.js", "exports.notChecked = 1;\n"))], { check: ["node accept.js"] });
+  assert.equal(r.status, "done");
+  assert.match(st.summary, /It adds public names the project's type declarations \(\.d\.ts\) don't have, so TypeScript users can't use them yet \(review before you merge\): exports\.two \(extra\.js:2\), exports\.mul \(lib\.js:3\)\./);
+});
+
 test("a test timeout or retry the work sets is named in the summary", async () => {
   const dir = repo();
   const { r, st } = await run(dir, [both(write("lib.js", GOOD_LIB), write("tests/slow.js", "// this.timeout(5) in a comment isn't one\nconst ctx = { timeout() {} };\nctx.timeout(60000);\n"))], { check: ["node accept.js"] });
