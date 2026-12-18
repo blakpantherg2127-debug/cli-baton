@@ -8,7 +8,7 @@
 // --message-as-goal reads each commit's message as the goal it was made for, so a note the goal
 // explains (a release bumps the version) is left out, as the relay does with a real goal (D-132).
 //
-//   node bench/history-notes.mjs --repos /tmp/hist --last 100 [--message-as-goal] --out results/x.json
+//   node bench/history-notes.mjs --repos /tmp/hist --last 100 [--message-as-goal] [--examples 3] --out results/x.json
 
 import { readdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -46,6 +46,8 @@ import { explainedByGoal } from "../src/goal-notes.js";
 
 const arg = (name, d) => { const i = process.argv.indexOf(`--${name}`); return i > 0 ? process.argv[i + 1] : d; };
 const reposDir = arg("repos", "/tmp/hist"), last = Number(arg("last", 100)), out = arg("out"), asGoal = process.argv.includes("--message-as-goal");
+// --examples N keeps up to N commits per check (3 by default); a large N lists every one, to read them all.
+const keep = Number(arg("examples", 3));
 
 // Checks that send the work back, then checks that add a note to the summary.
 const REFUSE = {
@@ -108,7 +110,7 @@ for (const repo of readdirSync(reposDir).sort()) {
         const e = (r[kind][name] ??= { commits: 0, examples: [] });
         e.commits++;
         if (kind === "note") notes++;
-        if (e.examples.length < 3) e.examples.push({ commit: sha.slice(0, 8), subject: git(cwd, "log", "-1", "--format=%s", sha).slice(0, 80), first: JSON.stringify(found[0]).slice(0, 160) });
+        if (e.examples.length < keep) e.examples.push({ commit: sha.slice(0, 8), subject: git(cwd, "log", "-1", "--format=%s", sha).slice(0, 80), first: JSON.stringify(found[0]).slice(0, 160) });
       }
     }
     r.notesPerCommit.push(notes);
