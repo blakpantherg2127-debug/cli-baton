@@ -399,7 +399,8 @@ and the fallback for an unwritable global npm folder (the build machines run as 
 4. **Beta:** send the beta guide (`docs/BETA.md`) to 5+ testers; the Beta feedback issue form is
    ready.
 5. **The real-agent run (most important):** on your Windows PC, from your cli-baton folder,
-   `git pull` then `powershell -ExecutionPolicy Bypass -File scripts\real-agent-run.ps1`. It is the
+   `git pull`, then `powershell -ExecutionPolicy Bypass -File scripts\real-agent-run.ps1 -Check` (a
+   few minutes; it ends with "Ready"), then the same command without `-Check`. It is the
    only way to get the number cli-baton is for. See docs/REAL-AGENT-RUN.md for what it costs and
    which files to send back.
 6. **Close PR #33** once #105 is merged: #105 carries the same fix onto the current code.
@@ -1231,10 +1232,17 @@ write") under Done as well as under In progress.
 | --- | --- | --- |
 | 1 | Unfinished work never listed as done | done (#110) |
 | 2 | Accepted history in Go and a second Python project | |
-| 3 | Preflight for the real-agent run | |
+| 3 | Preflight for the real-agent run | done (#111) |
 | 4 | Trim the docs | |
 
 **Item 1 (#110).** A done sentence that says part of the work is still to do now goes under Open
 items, or once under In progress when it's where the agent stopped, never under Done (D-138).
 Offline fact retention is unchanged (97.9%, 98.3%, 97.9%). The six switching behaviours on all 15
 tasks still end as expected (the run is in the PR), and the beta check now looks for it.
+
+**Item 3 (#111).** `real-agent-run.ps1 -Check` does everything but the run: tools, the sign-in
+(one one-word call), cloning and installing each project, and running each project's tests once
+(`real-repos.mjs --preflight`). It lists the tasks that will run and the ones left out, and ends
+with "Ready". It isn't 30 seconds the first time (cloning and `npm install` take a few minutes),
+but every later step of the hour-long run that can fail on something about the PC now fails here
+first. The Windows CI job runs it before the run and checks it writes no results.

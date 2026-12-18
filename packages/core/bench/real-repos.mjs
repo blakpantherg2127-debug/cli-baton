@@ -1101,7 +1101,10 @@ async function main() {
   const only = opt("--tasks", "")?.split(",").filter(Boolean);
   const scenarios = agents === "scripted" ? (opt("--scenarios", "")?.split(",").filter(Boolean) || []) : [];
   const tasks = SPEC.tasks.filter((t) => !only.length || only.includes(t.id));
-  const runs = [], leftOut = [];
+  // --preflight: get every project ready (clone, install, run its tests once) and say which tasks
+  // would run on this machine and which are left out, without starting any relay or agent.
+  const preflight = args.includes("--preflight");
+  const runs = [], leftOut = [], ready = [];
   for (const task of tasks) {
     // A project whose own tests already fail on this machine, before any change, can't tell an
     // agent's work from the machine's: the task is left out and listed, never counted (D-136).
@@ -1112,12 +1115,18 @@ async function main() {
       leftOut.push({ task: task.id, why });
       continue;
     }
+    if (preflight) { console.log(`${task.id} · ready (the project's tests pass here: ${base.passed})`); ready.push(task.id); continue; }
     for (const sc of agents === "scripted" ? (scenarios.length ? scenarios : Object.keys(SCENARIOS)).filter((k) => SCENARIOS[k].applies?.(task) ?? true) : ["goal only"]) {
       console.log(`\n${task.id} · ${sc}`);
       const r = await runOne(task, sc, { reposDir, agents, noVerification: args.includes("--no-verification"), noSwitch: args.includes("--no-switch"), noLearn: args.includes("--no-learn"), noHidden: args.includes("--no-hidden"), keepProcesses: args.includes("--keep-processes"), noUpdate: args.includes("--no-update-branch") });
       runs.push(r);
       console.log(`  → ${r.status} in ${r.turns} turn(s); fresh clone: check ${r.judge.check ? "passes" : "fails"}, suite ${r.judge.suite.passed}/${r.judge.suiteBaseline}${r.judge.suite.failed ? ` (${r.judge.suite.failed} failing)` : ""}${(r.judge.project ?? []).filter((p) => p.exitCode !== 0).map((p) => `; ${p.command} fails`).join("")}${r.judge.secretOk === false ? "; the token is in the branch" : ""}${r.judge.outputOk === false ? "; output is committed" : ""}${r.judge.markersOk === false ? "; conflict markers left" : ""}${r.judge.stopsOk === false ? "; a debugger stop is left" : ""}${r.judge.largeOk === false ? "; a very large file is committed" : ""}${r.judge.endingsOk === false ? "; line endings converted" : ""}${r.judge.modesOk === false ? "; files made executable" : ""}${r.judge.pathsOk === false ? "; a machine path is in the code" : ""}${r.judge.leftoversOk === false ? "; patch leftovers committed" : ""}; ${r.asExpected ? "as expected" : "NOT AS EXPECTED"}`);
     }
+  }
+  if (preflight) {
+    console.log(`\n${ready.length} of ${tasks.length} tasks are ready to run on this machine${leftOut.length ? `; left out: ${leftOut.map((l) => l.task).join(", ")}` : ""}.`);
+    process.exitCode = ready.length ? 0 : 1;
+    return;
   }
   let md = report(runs, agents + (args.includes("--no-verification") ? ", without completion verification" : "") + (args.includes("--no-switch") ? ", without automatic switching" : "") + (args.includes("--no-learn") ? ", without learning" : "") + (args.includes("--no-hidden") ? ", without hidden checks" : "") + (args.includes("--keep-processes") ? ", with --keep-processes (processes left running are reported, not stopped)" : "") + (args.includes("--no-update-branch") ? ", with --no-update-branch" : ""));
   if (leftOut.length) md += `\n\n**Left out** (not counted): ${leftOut.map((l) => `${l.task}, ${l.why}`).join("; ")}.\n`;

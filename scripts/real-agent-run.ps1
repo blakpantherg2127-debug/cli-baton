@@ -6,6 +6,12 @@
 # Run it from your cli-baton folder in PowerShell:
 #   powershell -ExecutionPolicy Bypass -File scripts\real-agent-run.ps1
 #   powershell -ExecutionPolicy Bypass -File scripts\real-agent-run.ps1 -Agents claude,codex
+#   powershell -ExecutionPolicy Bypass -File scripts\real-agent-run.ps1 -Check
+#
+# -Check does everything but the run: it checks the tools and the sign-in (one one-word Claude
+# call), clones and installs each project, runs each project's tests once, and lists the tasks that
+# will run and the ones left out. Run it first: a problem it can find shows up in minutes, not an
+# hour into the run.
 #
 # It uses your Claude plan (and Codex, if you add it): one relay per task, up to 20 agent turns
 # each. Ctrl+C stops it; the tasks already judged stay in the log.
@@ -13,7 +19,8 @@ param(
   [string]$Agents = "claude",
   [string]$Repos = (Join-Path $env:USERPROFILE "cli-baton-bench-repos"),
   [string]$Tasks = "",
-  [string]$Name = ""
+  [string]$Name = "",
+  [switch]$Check
 )
 $ErrorActionPreference = "Stop"
 Set-Location (Split-Path $PSScriptRoot -Parent)
@@ -58,6 +65,18 @@ foreach ($t in $all) {
 }
 if ($left.Count) { Write-Host "Left out, tool missing: $($left -join ', ')" -ForegroundColor Yellow }
 if (-not $run.Count) { throw "No task can run on this PC." }
+
+if ($Check) {
+  Write-Host "Checking $($run.Count) tasks. Projects are cloned into $Repos the first time (npm install runs there)."
+  $ErrorActionPreference = "Continue"
+  node packages/core/bench/real-repos.mjs --preflight --tasks ($run -join ",") --repos $Repos 2>&1 | ForEach-Object { "$_" }
+  $code = $LASTEXITCODE
+  $ErrorActionPreference = "Stop"
+  Write-Host ""
+  if ($code) { Write-Host "No task can run on this PC yet; the lines above say why." -ForegroundColor Yellow; exit $code }
+  Write-Host "Ready. Run the same command without -Check to start the run." -ForegroundColor Green
+  exit 0
+}
 
 $date = Get-Date -Format "yyyy-MM-dd"
 $name = if ($Name) { $Name } else { "$date-real-$($Agents -replace ',', '-')" }
