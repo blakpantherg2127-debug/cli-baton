@@ -585,3 +585,20 @@ and why. P-entries were provisional choices made while the design awaited approv
   is checked before it goes into the script. The costs: about a second per check while PowerShell
   compiles, the x64 structure offsets (stable since Vista) are hard-coded, and 32-bit processes
   are skipped. A process of another user, or an elevated one, can't be opened and isn't touched.
+- **D-92 The tests that were there must still pass as they were.** The test count (D-46) catches
+  a test that was skipped or deleted, but not one that was changed to expect the broken
+  behaviour: the count and the exit code are the same. Options were refusing any change to an
+  existing test file (agents often add tests to the file next to the ones already there, and
+  those changes are wanted), protecting test files with `--protect` (the same, and opt-in),
+  comparing assertions in the diff (one parser per language and test style, and easy to get
+  round), or running the original versions of the changed test files against the new code.
+  The last is language-neutral and answers the question that matters: do the old tests, as
+  written, still pass? It runs only when everything else passes and only when a test file that
+  was already there was changed, so it costs one more run of the test command in that case and
+  nothing otherwise. The original version is the one at the start of the relay, or at the last
+  merge of the branch the work goes into, so a test changed on that branch isn't taken for the
+  agent's. Test files are found by name and folder, which misses tests kept elsewhere (DONE.md
+  says so). A goal that changes what an old test checks is rare and the user knows it when it
+  happens, so it is opt-out with `--allow-test-changes` rather than guessed from the goal. The
+  bench judge got the same rule, kept separately: it runs the project's tests as they are on
+  main, so a run that only passes with changed tests isn't counted as correct.

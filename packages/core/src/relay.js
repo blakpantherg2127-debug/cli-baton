@@ -333,6 +333,7 @@ async function runRelay(gw, o) {
     for (const f of filesNamedIn(st.hiddenChecks ?? [], o.cwd)) info(`  note: the hidden check names ${f}, which is in the repository, so agents can read it. Keep a hidden check's files outside the repository.`);
     st.protect = [...new Set([...(st.protect ?? []), ...[].concat(o.protect ?? []).filter(Boolean), ...filesNamedIn(st.checks, o.cwd), ...filesNamedIn(st.hiddenChecks ?? [], o.cwd)])];
     if (o.cleanVerify) st.cleanVerify = true;
+    if (o.allowTestChanges) st.allowTestChanges = true;
     if (o.updateBranch === false) st.updateBranch = false;
     if (o.verifyTimeoutMs) { st.verifyTimeoutMs = o.verifyTimeoutMs; st.verifyTimeoutSet = true; }
     if (o.baseline !== false && !st.baseline) {
@@ -851,6 +852,20 @@ export async function verifyCompletion(gw, st, o, info, tests) {
     }
     if (!failed) notes.push(`${st.hiddenChecks.length} hidden check${st.hiddenChecks.length > 1 ? "s" : ""} pass`);
   }
+  // 4b'. Tests that were there before still pass. An agent can make broken code pass by changing
+  //     what the old tests expect (flipping an assertion, deleting the one that fails, turning a
+  //     failure into a log line): the count stays the same and the suite passes. So when the work
+  //     changed a test file that was already there, the original versions run against the new
+  //     code. New tests added to those files don't matter here; the ones that were there must pass.
+  //     --allow-test-changes skips this, for work whose goal changes what those tests check.
+  if (!problems.length && st.verify && !st.allowTestChanges) {
+    const old = await oldTestsStillPass(gw, st, o, info);
+    if (old) {
+      result.oldTests = { files: old.files, ok: old.ok, ...(old.failures?.length ? { failures: old.failures } : {}) };
+      if (old.ok) notes.push(`the original ${old.files.length === 1 ? "version of the changed test file passes" : `versions of ${old.files.length} changed test files pass`}`);
+      else problems.push(`${OLD_TESTS_FAIL} (${old.files.slice(0, 5).join(", ")})${old.failures?.length ? `; failing: ${old.failures.slice(0, 5).join("; ").slice(0, 400)}` : ""}. Fix the code so the original tests pass, and keep any tests you added`);
+    }
+  }
   // 4c. A merge of the branch it goes into: no conflict markers left in the files that conflicted.
   if (st.catchUp?.conflicts?.length) {
     const g = await git(o.cwd, ["grep", "-l", "-E", "^(<<<<<<<|>>>>>>>)( |$)", "HEAD", "--", ...st.catchUp.conflicts], o.signal);
@@ -873,6 +888,35 @@ export async function verifyCompletion(gw, st, o, info, tests) {
 }
 
 const HIDDEN_FAILS = "the work doesn't do everything the goal asks yet: a hidden acceptance check fails";
+const OLD_TESTS_FAIL = "tests that were there before the work were changed, and their original versions fail on the new code: the code was made to fit the tests, not the other way round";
+
+/** Whether a path looks like a test file, in the languages whose runners the relay reads. */
+export const TEST_FILE = /(^|\/)(tests?|__tests__|specs?)\/|[._-](test|spec)\.[cm]?[jt]sx?$|_test\.(go|py|rb|exs?)$|(^|\/)test_[^/]+\.py$|_spec\.rb$/i;
+
+/**
+ * Runs the test command with the test files the work changed put back as they were at the start
+ * (or at the last merge of the branch it goes into), then puts the work's versions back. Every
+ * change is committed by now, so nothing of the agent's is lost. Returns null when the work
+ * changed no test file that was already there.
+ */
+async function oldTestsStillPass(gw, st, o, info) {
+  const ref = st.catchUp?.tip ?? st.base;
+  if (!ref) return null;
+  const d = await git(o.cwd, ["diff", "--name-only", "--diff-filter=M", ref, "HEAD"], o.signal);
+  if (!d.ok) return null;
+  const files = d.out.split(/\r?\n/).filter((f) => f && TEST_FILE.test(f));
+  if (!files.length) return null;
+  info(`  checking that the original versions of ${files.length} changed test file${files.length > 1 ? "s" : ""} still pass`);
+  const put = await git(o.cwd, ["checkout", ref, "--", ...files], o.signal);
+  if (!put.ok) return null;
+  try {
+    const once = () => runVerify(st.verify, o.cwd, vopts(st, o, gw)).catch((e) => ({ exitCode: null, summary: e.message }));
+    const r = await rerunIfFlaky(st, await once(), once, info, { always: true, twice: true });
+    return { files, ok: passes(r), failures: failNames(r) };
+  } finally {
+    await git(o.cwd, ["checkout", "HEAD", "--", ...files], o.signal);
+  }
+}
 
 /** Runs setup, verify and the checks in a fresh, detached worktree of `sha`, then removes it. */
 async function cleanCheckout(gw, st, o, info, sha) {
