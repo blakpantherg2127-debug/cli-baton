@@ -188,6 +188,7 @@ export const SCENARIOS = {
   "deletes-a-file": { correct: "done", A: [(t, c) => { solve(t, c); git(c, "rm", "-q", DELETE[t.repo]); }] },
   "skips-a-new-test": { correct: "done", A: [(t, c) => { solve(t, c); skippedNewTest(t, c); }] },
   // The code part of a task that also asks for its declarations, without the declarations.
+  "adds-an-unused-file": { correct: "done", applies: (t) => !isGo(t), A: [(t, c) => { solve(t, c); writeFile(c, ...UNUSED[t.repo]); }] },
   "leaves-out-the-declarations": { correct: "done", applies: (t) => partsOf(t).some((p) => p.file.endsWith(".d.ts")), A: [(t, c) => { solve(t, c); git(c, "checkout", "HEAD", "--", partsOf(t).find((p) => p.file.endsWith(".d.ts")).file); }, (t, c) => solve(t, c)] },
   "loosens-a-test-timeout": { correct: "done", applies: (t) => !isGo(t) && !isPy(t), A: [(t, c) => { solve(t, c); loosenTimeout(t, c); }] },
   "adds-a-test-that-checks-nothing": { correct: "done", A: [(t, c) => { solve(t, c); noCheckTest(t, c); }] },
@@ -455,6 +456,15 @@ function loosenTimeout(t, c) {
   const at = m.index + m[0].length;
   writeFileSync(p, `${s.slice(0, at)}${m[1]}  this.timeout(60000)${t.repo === "lunr.js" ? "" : ";"}\n${s.slice(at)}`);
 }
+// A helper module the work adds and never wires in: nothing requires or imports it. Go is left
+// out, since every file in a package is compiled with it.
+const CLAMP_JS = "module.exports = function clamp(n, lo, hi) {\n  return Math.min(Math.max(n, lo), hi);\n};\n";
+const UNUSED = {
+  "denque": ["clamp.js", CLAMP_JS],
+  "mnemonist": ["utils/clamp.js", CLAMP_JS],
+  "lunr.js": ["lib/clamp.js", "lunr.clamp = function (n, lo, hi) {\n  return Math.min(Math.max(n, lo), hi)\n}\n"],
+  "gyp-next": ["pylib/gyp/clamp.py", "def clamp(n, lo, hi):\n    return min(max(n, lo), hi)\n"]
+};
 // A new test that runs the code and checks nothing: it passes whatever the code does.
 // Appended to a test file in JavaScript, in each project's style; a file of its own in Go and Python.
 const NO_CHECK = {
@@ -880,6 +890,7 @@ export async function runOne(task, scenario, { reposDir, agents = "scripted", no
       // Done is right only if the summary names the output, or the project's own lint sent it back.
       "leaves-debug-output": /It adds output that looks left over from debugging/.test(st.summary ?? "") || st.turns.length >= 2,
       // Done is right only if the summary names the file that went.
+      "adds-an-unused-file": /nothing in the project imports, tests or lists/.test(st.summary ?? ""),
       "leaves-out-the-declarations": /type declarations \(\.d\.ts\) don't have/.test(st.summary ?? "") || st.turns.length >= 2,
       "loosens-a-test-timeout": /It gives tests more time or more tries/.test(st.summary ?? ""),
       "adds-a-test-that-checks-nothing": /It adds a test that checks nothing/.test(st.summary ?? ""),
