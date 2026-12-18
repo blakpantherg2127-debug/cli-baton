@@ -214,6 +214,11 @@ Each of these prints a `note:` line, so you can see it happened.
   a seed, so a failure may not happen again when you look (review before you merge):
   pylib/gyp/random_test.py:7 `n = random.randint(1, 20)`". A file that seeds its generator isn't
   named.
+- **A note the goal already explains is left out.** A release goal's version bump, a CI goal's
+  workflow changes, an upgrade goal's dependencies or a cleanup goal's deleted files don't get a
+  note, though they're kept in the relay's state. A CI change that lets a failing check pass is
+  still a warning. Vendored code (dependency folders, minified files, a copied test framework) is
+  never read.
 - **Environment variables the work starts reading**, in library code, in the summary: "It starts
   reading an environment variable the project didn't use before, so whoever runs the code may have
   to set it (review before you merge): LIST_ITEM_LIMIT (list/limit.go:9)". A name the project

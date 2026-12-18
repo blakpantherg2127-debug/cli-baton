@@ -1205,6 +1205,21 @@ notes (a silenced linter, a skipped test, commented-out code) all inside its own
 What this doesn't show: whether a reviewer finds the notes that remain useful, and how often real
 agents' work, rather than people's, would trigger them.
 
+**After trimming (D-132).** With each commit's message read as its goal, a note about the change
+the goal asks for is left out, and no check reads vendored code
+([results](../../packages/core/bench/real-repos/results/2026-12-18-history-notes-trimmed.md)):
+
+| | notes | commits with no note |
+| --- | --- | --- |
+| before | 213 | 210 of 395 (53%) |
+| after | 90 | 321 of 395 (81%) |
+
+The manifest note drops from 88 commits to 2 and the CI note from 58 to 33. The CI notes left are
+real workflow changes whose message doesn't say CI ("Drop support for Python 3.8", "test: add
+windows integration test"). Two of the rules (a bare version number explains a version bump; "a
+remove() method" isn't a deletion) were found on this same history, so part of the drop is tuned
+to it. No goal of the 15 bench tasks explains a note, so every bench behaviour still gets its note.
+
 ## A second language: Go
 
 Everything above is JavaScript with mocha. To see whether the relay's judgement holds elsewhere, the

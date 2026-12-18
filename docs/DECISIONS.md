@@ -959,3 +959,20 @@ and why. P-entries were provisional choices made while the design awaited approv
   Mnemonist test). Notes are where the noise is: a manifest note on 21% to 24% of commits (almost
   all release commits), a CI note on 45% of gyp-next's (mostly dependency bumps for its workflows),
   and three notes on Lunr's own copy of mocha. The next items act on that.
+- **D-132 A note about the change the goal asks for is left out, and no check reads vendored code.**
+  A goal that asks for a release expects the version to change, and one about CI expects workflow
+  files to change, so saying so again in the summary is noise. Seven notes can be explained by the
+  goal: manifest changes (the goal names a release, a version, a version number, a license or
+  engines), CI changes (CI, workflows, Actions), dependencies (dependencies, upgrade, bump,
+  install), deleted files and removed public names (remove, delete, drop or deprecate together with
+  what goes: "Add a remove() method" asks for no deletion), whitespace-only files (format, lint,
+  prettier) and environment variables (settings, configurable, environment). When the goal names
+  it, the note is left out of the summary and kept in the state. A CI change that lets a failing
+  check pass is still a warning. Notes about how the work was done (a silenced linter, a skipped
+  test, a note for later) are never dropped. Separately, every check that reads added lines now
+  skips vendored code: dependency folders, minified files and copied test frameworks such as
+  Lunr's `test/env/mocha.js`. On the 395 accepted commits, with each commit's message read as its
+  goal, notes fall from 213 to 90 and commits with no note rise from 53% to 81%. The version-number
+  rule and the "a remove() method" rule were found on this same history, so the drop is partly
+  tuned to it. None of the 15 bench tasks' goals explains a note, so every bench scenario still
+  sees its note.
