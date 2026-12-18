@@ -1176,8 +1176,8 @@ on main, so that part is dropped. #33 is left open for Rowan to close.
 | --- | --- | --- |
 | 1 | Real-agent kit on Windows in CI | done (#107) |
 | 2 | Read the notes left on accepted work | done (#108) |
-| 3 | README and quickstart, run for real | |
-| 4 | Headline again, if needed | |
+| 3 | README and quickstart, run for real | done (#109) |
+| 4 | Headline again, if needed | not needed (see below) |
 
 **Item 1 (#107).** A `windows-latest` job runs `scripts\real-agent-run.ps1` with the stand-in CLI on
 one JavaScript, one Go and one Python task. It found six things a Windows PC would have hit, all
@@ -1188,8 +1188,48 @@ UTF-16, and failing unittest names were lost in CRLF output (that one was in the
 only the bench). One of gyp-next's own tests fails on the runner before any change, so the Python
 task is left out there and named, not counted (D-136). JavaScript and Go: 2 of 2 ended correctly.
 What it shows: the kit's plumbing works on Windows. What it doesn't: anything about a real agent.
+
 **Item 2 (#108).** All 90 notes read. Four rules were narrowed (renames, conditional skips, a
 program's own prints, a placeholder counted twice): 90 notes to 82, and commits with no note from
 321 to 328 of 395. The rest are useful or explained by their commit in words the goal can't match.
 The planted behaviours still end as expected on all 15 tasks (90 of 90 runs). Tuned on this same
 history, so part of the drop is fitted to it (D-135).
+
+**Item 3 (#109).** Every command docs/BETA.md asks a tester to try was run in order, in an empty
+home with only Node and git on PATH and a Claude Code session planted in a fresh project. Four
+things differed from what a tester would expect, all fixed: the guide said `cli-baton dashboard`
+opens the page (it prints a link to open), `continue` said it imported "4 records" from a session
+of 2 turns (it now counts turns), setup with only Claude suggested Claude as the second agent, and
+doctor gave no install command for Claude Code or Gemini CLI. The by-hand install in the guide
+(clone, `npm ci`, `npm install -g ./packages/core`, `setup`) works as written.
+`scripts/beta-check.mjs` now runs those commands in CI from the packed tarball, after the README
+quickstart, and checks that every command the guide and the README name is in `cli-baton help`
+(D-137). Not run: the commands that call a model (`continue` without `--show`, `--print`,
+`relay`); only Rowan's run or a tester's can try those for real.
+
+**Item 4: no new headline.** The relay's judgement changed only in the four narrowed notes (item 2),
+and the six behaviours they touch were rerun on all 15 tasks (90 of 90 as expected). The CRLF fix
+only changes output from a Windows machine, and item 3 changed messages, not decisions. Found on
+the way and left for Prompt 18: the handoff listed the unfinished step ("the tests are still to
+write") under Done as well as under In progress.
+
+**Prompt 18.** Same rules: no new checks; raise "real tasks finished correctly with no intervention".
+1. **Unfinished work is never listed as done.** In a handoff, a step the session left in progress
+   (or one that says what is still to do) goes under In progress only. Measure on HandoffBench's
+   fact-retention set before and after, and add the case from the beta walk to the tests.
+2. **Accepted history in two more languages.** Run `history-notes` on 100 commits of a Go project
+   and a second Python project, read every refusal and note, and fix only real noise. Same honesty
+   rule as D-135: name what was tuned on that data.
+3. **A 30-second preflight for Rowan's run.** `real-agent-run.ps1 -Check` confirms Claude Code is
+   signed in, each project's tools are present and its tests pass on this PC, and prints which
+   tasks will run and which are left out, without spending anything, so the hour-long run can't
+   fail at minute 50 on something knowable at minute 0.
+4. **Trim the docs.** README, BETA and TROUBLESHOOTING: cut what a first-time reader doesn't need,
+   fold repeated explanations into one place, keep every command the beta check runs.
+
+| # | item | state |
+| --- | --- | --- |
+| 1 | Unfinished work never listed as done | |
+| 2 | Accepted history in Go and a second Python project | |
+| 3 | Preflight for the real-agent run | |
+| 4 | Trim the docs | |

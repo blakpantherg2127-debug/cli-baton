@@ -138,7 +138,10 @@ export function setupReport({ detected = [], nodeVersion = process.versions.node
   for (const d of detected) lines.push(`${d.found ? "✓" : "·"} ${d.adapter.padEnd(18)} ${d.found ? d.targets.join(", ") : d.reason ?? "not found"}`);
   const next = [];
   if (!agents.length) next.push("Install and sign in to at least one coding agent: Claude Code (`claude`), Codex (`codex`) or Gemini CLI (`gemini`). Two or more let cli-baton switch between them.");
-  else if (agents.length === 1) next.push(`Only ${agents[0].adapter} was found. cli-baton works with one agent, but switching needs a second (claude, codex or gemini).`);
+  else if (agents.length === 1) {
+    const others = ["claude", "codex", "gemini"].filter((a) => a !== agents[0].adapter);
+    next.push(`Only ${agents[0].adapter} was found. cli-baton works with one agent, but switching needs a second (${others.join(" or ")}).`);
+  }
   if (!watcherInstalled) next.push("Start the watcher at login, so a usage limit in Claude Code or Codex is noticed without you: `cli-baton watch --install`.");
   next.push("In a project where an agent stopped at its limit: `cli-baton continue` (or `cli-baton relay --pickup --verify \"npm test\"` to let it finish unattended).");
   next.push("See everything at once: `cli-baton dashboard`.");
