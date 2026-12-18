@@ -827,3 +827,7 @@ and why. P-entries were provisional choices made while the design awaited approv
   done that adds one is refused with the file and its kind, and for a `.rej` the agent is told to
   make that change in the file itself. A kind the project already tracked (some keep `.bak`
   fixtures) isn't counted. Kept apart from build output (D-103), since the fix differs.
+- **D-116 Files the work deletes are named for review, not refused.** A deleted test file shows in
+  the test count, but a README, a licence, a changelog or a config file nothing reads can
+  go with no check failing. Deleting files is often what the task asks, so the relay lists the
+  files the work deletes outside tests and output folders in the summary.
