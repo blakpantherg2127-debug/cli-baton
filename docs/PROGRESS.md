@@ -1175,7 +1175,7 @@ on main, so that part is dropped. #33 is left open for Rowan to close.
 | # | item | state |
 | --- | --- | --- |
 | 1 | Real-agent kit on Windows in CI | done (#107) |
-| 2 | Read the notes left on accepted work | |
+| 2 | Read the notes left on accepted work | done (#108) |
 | 3 | README and quickstart, run for real | |
 | 4 | Headline again, if needed | |
 
@@ -1188,3 +1188,8 @@ UTF-16, and failing unittest names were lost in CRLF output (that one was in the
 only the bench). One of gyp-next's own tests fails on the runner before any change, so the Python
 task is left out there and named, not counted (D-136). JavaScript and Go: 2 of 2 ended correctly.
 What it shows: the kit's plumbing works on Windows. What it doesn't: anything about a real agent.
+**Item 2 (#108).** All 90 notes read. Four rules were narrowed (renames, conditional skips, a
+program's own prints, a placeholder counted twice): 90 notes to 82, and commits with no note from
+321 to 328 of 395. The rest are useful or explained by their commit in words the goal can't match.
+The planted behaviours still end as expected on all 15 tasks (90 of 90 runs). Tuned on this same
+history, so part of the drop is fitted to it (D-135).
