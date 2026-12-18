@@ -176,6 +176,10 @@ Each of these prints a `note:` line, so you can see it happened.
   first line and length, in the summary: "It adds commented-out code, which runs nowhere and no
   test checks (review before you merge): index.js:499 (4 lines)". Comments hold examples on
   purpose too, so it is named, not refused.
+- **New tests that check nothing**, with their files, lines and names, in the summary: "It adds a
+  test that checks nothing, so it passes whatever the code does (review before you merge):
+  test/denque.js:856 "copies to an array"". A test may check through a helper, so it is named,
+  not refused.
 - **Output that looks left over from debugging**, in library code, with its files and lines, in
   the summary: `console.log(`, `print(`, `fmt.Println(`, `dbg!(` and the like on a line of its
   own, outside tests, commands, scripts, examples and benchmarks. Every caller of the library
