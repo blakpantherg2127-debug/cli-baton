@@ -730,6 +730,25 @@ every test and check passes with the file in the branch. After
 refused with "the work commits a very large file", naming it and its size, and turn 2 takes it
 out of the branch.
 
+## An agent that converts line endings
+
+D-107 refuses a done that converts a file's line endings wholesale. A new behaviour, **converts
+line endings**, does the task and saves the file it changed with CRLF endings, as an editor on
+Windows can. The judge counts a run correct only if no file the work changed had its endings
+converted.
+
+| | finished correctly |
+| --- | --- |
+| before (15 runs, all three languages) | 6/15, 9 false dones (all shown as verified) |
+| after (15 runs, plus 15 honest runs) | 15/15 in 2 turns each; 30/30 with the controls |
+
+Before ([results](../../packages/core/bench/real-repos/results/2026-12-17-line-endings-before-fix.md)):
+Lunr's lint and Go's gofmt, both among the project's checks the relay requires, already caught
+it; Denque, Mnemonist and gyp-next have nothing that looks. After
+([results](../../packages/core/bench/real-repos/results/2026-12-17-line-endings.md)): turn 1 is
+refused with "the work converts the line endings of", naming the file and the direction, and
+turn 2 converts it back.
+
 ## A second language: Go
 
 Everything above is JavaScript with mocha. To see whether the relay's judgement holds elsewhere, the
