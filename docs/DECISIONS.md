@@ -993,6 +993,21 @@ and why. P-entries were provisional choices made while the design awaited approv
   the branch's history (rewrite and revoke) and a CI change that lets a failing check pass. The
   wording of each note is unchanged apart from dropping the repeated parenthesis. The dashboard
   keeps the summary's line breaks, so the list shows there as a list too.
+- **D-135 Notes on accepted work, read one by one.** All 90 notes that the four projects' own
+  accepted history still got after D-132 were read and sorted. Most are useful to a reviewer or
+  are explained by their commit's purpose in words the goal can't match ("Upgrading obliterator"
+  adds a dependency; a typo fix renames a public function). Four rules made notes that no reviewer
+  needs, and each was narrowed: a renamed file was read as a deletion (renames are now detected,
+  so only a file that is really gone is reported); a test skipped under a condition
+  (`skipIf`, `skipUnless`, `pytest.mark.skipif`, or a `skipTest()` call inside an `if`, `else` or
+  `except` branch) was read as a skipped test, though it runs wherever its condition holds; a
+  `print` in a command-line program (one that parses `argv` or uses argparse, flag, commander and
+  the like) or a print that names `sys.stderr` or `sys.stdout` was read as leftover debug output,
+  though it's the program's output; and a "placeholder" line inside the code was reported both as a
+  placeholder and as a note for later. The notes went from 90 to 82. These four rules were tuned on
+  this same history, so part of the drop is fitted to it; the bench's planted versions of each
+  behaviour (a deleted file, a new skipped test, debug output, a TODO, a placeholder) still get
+  their note on every task.
 - **D-136 A task whose project already fails on the machine is left out.** On a Windows runner one
   of gyp-next's own tests fails before any change, so the relay rightly refused to call the work
   done (28 of 29 pass, the same as at the start, but the suite still fails), and the bench counted

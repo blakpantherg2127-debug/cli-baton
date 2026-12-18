@@ -1,0 +1,860 @@
+{
+  "last": 100,
+  "messageAsGoal": true,
+  "repos": {
+    "denque": {
+      "commits": 95,
+      "refuse": {},
+      "note": {
+        "new dependencies": {
+          "commits": 2,
+          "examples": [
+            {
+              "commit": "7505fd55",
+              "subject": "ci: switch to github actions (#31)",
+              "first": "{\"file\":\"package.json\",\"name\":\"codecov\",\"from\":null,\"to\":\"^3.8.3\"}"
+            },
+            {
+              "commit": "1ed40aae",
+              "subject": "fix older node version tests",
+              "first": "{\"file\":\"package.json\",\"name\":\"coveralls\",\"from\":\"^3.0.1\",\"to\":\"^2.13.1\"}"
+            }
+          ]
+        },
+        "CI configuration changed": {
+          "commits": 4,
+          "examples": [
+            {
+              "commit": "7505fd55",
+              "subject": "ci: switch to github actions (#31)",
+              "first": "{\"file\":\".github/workflows/testing.yaml\",\"status\":\"A\",\"notes\":[]}"
+            },
+            {
+              "commit": "b0fc6220",
+              "subject": "chore: remove node 0.10 from testing",
+              "first": "{\"file\":\".travis.yml\",\"status\":\"M\",\"notes\":[]}"
+            },
+            {
+              "commit": "62ac4759",
+              "subject": "added node 7 & 8 to coverage",
+              "first": "{\"file\":\".travis.yml\",\"status\":\"M\",\"notes\":[]}"
+            }
+          ]
+        },
+        "files deleted": {
+          "commits": 3,
+          "examples": [
+            {
+              "commit": "7505fd55",
+              "subject": "ci: switch to github actions (#31)",
+              "first": "\".travis.yml\""
+            },
+            {
+              "commit": "82892100",
+              "subject": "misc",
+              "first": "\"package-lock.json\""
+            },
+            {
+              "commit": "3a8578f9",
+              "subject": "full convert to es5 for older node version compat",
+              "first": "\"es5/index.js\""
+            }
+          ]
+        },
+        "tests that check nothing": {
+          "commits": 1,
+          "examples": [
+            {
+              "commit": "46dfcb98",
+              "subject": "fixes removing when using a negative index - fixes #21",
+              "first": "{\"file\":\"test/denque.js\",\"line\":25,\"name\":\"should handle a high volume with no out of memory exception\"}"
+            }
+          ]
+        },
+        "whitespace-only files": {
+          "commits": 1,
+          "examples": [
+            {
+              "commit": "661843c1",
+              "subject": "Misc cleanup and additional coverage/tests for PR #7",
+              "first": "\"index.js\""
+            }
+          ]
+        },
+        "public names removed": {
+          "commits": 1,
+          "examples": [
+            {
+              "commit": "6c2c4b3a",
+              "subject": "cleanup exports",
+              "first": "{\"name\":\"QueueList.peekAt\",\"file\":\"index.js\"}"
+            }
+          ]
+        },
+        "manifest fields changed": {
+          "commits": 1,
+          "examples": [
+            {
+              "commit": "cd84e69b",
+              "subject": "cleanup",
+              "first": "{\"file\":\"package.json\",\"field\":\"version\",\"from\":\"1.0.0\",\"to\":\"1.0.1\"}"
+            }
+          ]
+        }
+      },
+      "notesPerCommit": [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        3,
+        0,
+        0,
+        0,
+        0,
+        0,
+        1,
+        0,
+        0,
+        0,
+        1,
+        0,
+        0,
+        0,
+        0,
+        0,
+        1,
+        0,
+        0,
+        0,
+        0,
+        1,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        1,
+        0,
+        1,
+        0,
+        0,
+        0,
+        0,
+        0,
+        1,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        1,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        1,
+        0,
+        0,
+        0,
+        1,
+        0,
+        0
+      ]
+    },
+    "gyp-next": {
+      "commits": 100,
+      "refuse": {},
+      "note": {
+        "CI configuration changed": {
+          "commits": 26,
+          "examples": [
+            {
+              "commit": "1729f6e3",
+              "subject": "fix(ci): test on npm@12 (#359)",
+              "first": "{\"file\":\".github/workflows/node-gyp.yml\",\"status\":\"M\",\"notes\":[\"removes `npm test --python=\\\"${pythonLocation}/python\\\"`\",\"removes `npm run test --python=\\\"${en"
+            },
+            {
+              "commit": "3d4c42b3",
+              "subject": "fix(ci): add zizmor security linter for github actions (#358)",
+              "first": "{\"file\":\".github/workflows/node-gyp.yml\",\"status\":\"M\",\"notes\":[]}"
+            },
+            {
+              "commit": "0dc98361",
+              "subject": "chore(deps): bump sigstore/gh-action-sigstore-python (#354)",
+              "first": "{\"file\":\".github/workflows/release-please.yml\",\"status\":\"M\",\"notes\":[]}"
+            }
+          ]
+        },
+        "new dependencies": {
+          "commits": 1,
+          "examples": [
+            {
+              "commit": "ce0da4a6",
+              "subject": "fix(build): Use SPDX license expression (#310)",
+              "first": "{\"file\":\"pyproject.toml\",\"name\":\"setuptools\",\"from\":\">=69.5.1\",\"to\":\">=77.0.3\"}"
+            }
+          ]
+        },
+        "manifest fields changed": {
+          "commits": 1,
+          "examples": [
+            {
+              "commit": "147fa1a5",
+              "subject": "Drop support for Python 3.8 (#339)",
+              "first": "{\"file\":\"pyproject.toml\",\"field\":\"requires-python\",\"from\":\">=3.8\",\"to\":\">=3.9\"}"
+            }
+          ]
+        },
+        "linter or type check silenced": {
+          "commits": 4,
+          "examples": [
+            {
+              "commit": "08b2a28f",
+              "subject": "chore: ruff format Python code (#305)",
+              "first": "{\"file\":\"pylib/gyp/MSVSSettings_test.py\",\"line\":1349,\"text\":\"\\\"ManifestResourceFile\\\": \\\"$(IntDir)\\\\\\\\$(TargetFileName).embed.manifest.resfdsf\\\",  # noqa: E501\""
+            },
+            {
+              "commit": "34f4df61",
+              "subject": "fix: Python lint import-outside-top-level ruff rule PLC0415 (#298)",
+              "first": "{\"file\":\"pylib/gyp/MSVSVersion.py\",\"line\":222,\"text\":\"from winreg import HKEY_LOCAL_MACHINE, OpenKey, QueryValueEx  # noqa: PLC0415\"}"
+            },
+            {
+              "commit": "fabc78ca",
+              "subject": "fix: python lint  more ruff rules (#291)",
+              "first": "{\"file\":\"pylib/gyp/msvs_emulation.py\",\"line\":936,\"text\":\"RuleShellFlags = namedtuple(\\\"RuleShellFlags\\\", [\\\"cygwin\\\", \\\"quote\\\"])  # noqa: PYI024\"}"
+            }
+          ]
+        },
+        "notes for later": {
+          "commits": 1,
+          "examples": [
+            {
+              "commit": "34f4df61",
+              "subject": "fix: Python lint import-outside-top-level ruff rule PLC0415 (#298)",
+              "first": "{\"file\":\"pylib/gyp/common.py\",\"line\":587,\"text\":\"# TODO (cclauss): Fix eq-without-hash ruff rule PLW1641\"}"
+            }
+          ]
+        },
+        "public names removed": {
+          "commits": 1,
+          "examples": [
+            {
+              "commit": "1f41df14",
+              "subject": "Fix typos (#267)",
+              "first": "{\"name\":\"GetConfiguationNodes\",\"file\":\"tools/pretty_vcproj.py\"}"
+            }
+          ]
+        },
+        "files deleted": {
+          "commits": 1,
+          "examples": [
+            {
+              "commit": "42b5e15c",
+              "subject": "ci: add nodejs integration on macos/linux (#255)",
+              "first": "\".github/workflows/nodejs-windows.yml\""
+            }
+          ]
+        }
+      },
+      "notesPerCommit": [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        1,
+        0,
+        0,
+        1,
+        1,
+        1,
+        1,
+        1,
+        0,
+        0,
+        1,
+        0,
+        1,
+        1,
+        0,
+        0,
+        0,
+        2,
+        1,
+        0,
+        0,
+        1,
+        1,
+        0,
+        0,
+        0,
+        0,
+        1,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        2,
+        0,
+        0,
+        0,
+        0,
+        2,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        1,
+        0,
+        0,
+        0,
+        1,
+        0,
+        1,
+        1,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        1,
+        1,
+        1,
+        1,
+        1,
+        0,
+        1,
+        1,
+        2,
+        0,
+        1,
+        1,
+        1,
+        0,
+        0
+      ]
+    },
+    "lunr.js": {
+      "commits": 100,
+      "refuse": {
+        "debugger stop": {
+          "commits": 1,
+          "examples": [
+            {
+              "commit": "4bec556d",
+              "subject": "Add query string support for presence modifiers",
+              "first": "{\"file\":\"test/query_parser_test.js\",\"line\":119,\"text\":\"debugger\"}"
+            }
+          ]
+        }
+      },
+      "note": {
+        "commented-out code": {
+          "commits": 1,
+          "examples": [
+            {
+              "commit": "8e119ecb",
+              "subject": "Skip tokens when pipeline function returns null",
+              "first": "{\"file\":\"test/pipeline_test.js\",\"line\":150,\"lines\":3}"
+            }
+          ]
+        },
+        "new dependencies": {
+          "commits": 3,
+          "examples": [
+            {
+              "commit": "6c5f9763",
+              "subject": "Build version 2.3.0",
+              "first": "{\"file\":\"package.json\",\"name\":\"mocha\",\"from\":\"3.0.x\",\"to\":\"3.3.x\"}"
+            },
+            {
+              "commit": "fb70cb4e",
+              "subject": "Build version 2.2.1",
+              "first": "{\"file\":\"package.json\",\"name\":\"mocha\",\"from\":\"3.4.x\",\"to\":\"3.0.x\"}"
+            },
+            {
+              "commit": "5aa9f1d3",
+              "subject": "Update version of jsdoc",
+              "first": "{\"file\":\"package.json\",\"name\":\"jsdoc\",\"from\":\"3.4.x\",\"to\":\"3.5.x\"}"
+            }
+          ]
+        },
+        "public names removed": {
+          "commits": 4,
+          "examples": [
+            {
+              "commit": "605eef54",
+              "subject": "Build version 2.2.0-alpha.1",
+              "first": "{\"name\":\"lunr.QueryParser.parseFieldOrTerm\",\"file\":\"lunr.js\"}"
+            },
+            {
+              "commit": "4bec556d",
+              "subject": "Add query string support for presence modifiers",
+              "first": "{\"name\":\"lunr.QueryParser.parseFieldOrTerm\",\"file\":\"lib/query_parser.js\"}"
+            },
+            {
+              "commit": "85bdd999",
+              "subject": "Build version 2.1.0-alpha.1",
+              "first": "{\"name\":\"lunr.Builder.prototype.calculateAverageDocumentLengths\",\"file\":\"lunr.js\"}"
+            }
+          ]
+        },
+        "notes for later": {
+          "commits": 1,
+          "examples": [
+            {
+              "commit": "874e79bf",
+              "subject": "Add initial implementation of term presence",
+              "first": "{\"file\":\"test/search_test.js\",\"line\":585,\"text\":\"// TODO: what is the right behaviour here?\"}"
+            }
+          ]
+        },
+        "files deleted": {
+          "commits": 1,
+          "examples": [
+            {
+              "commit": "81b4fd65",
+              "subject": "Build version 2.1.3",
+              "first": "\"bower.json\""
+            }
+          ]
+        }
+      },
+      "notesPerCommit": [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        1,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        1,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        1,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        1,
+        0,
+        0,
+        0,
+        1,
+        0,
+        1,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        1,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        1,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        1,
+        0,
+        1
+      ]
+    },
+    "mnemonist": {
+      "commits": 100,
+      "refuse": {
+        "focused test": {
+          "commits": 1,
+          "examples": [
+            {
+              "commit": "c63a1e5b",
+              "subject": "Just need to inverse left/right",
+              "first": "{\"file\":\"test/vp-tree.js\",\"line\":85,\"text\":\"it.only('should properly build the tree.', function() {\"}"
+            }
+          ]
+        }
+      },
+      "note": {
+        "new dependencies": {
+          "commits": 3,
+          "examples": [
+            {
+              "commit": "f23da939",
+              "subject": "feat: add ESM support for named exports",
+              "first": "{\"file\":\"package.json\",\"name\":\"obliterator\",\"from\":\"^2.0.1\",\"to\":\"^2.0.4\"}"
+            },
+            {
+              "commit": "39aed7a0",
+              "subject": "Switchin to GA",
+              "first": "{\"file\":\"package.json\",\"name\":\"obliterator\",\"from\":\"^2.0.0\",\"to\":\"^2.0.1\"}"
+            },
+            {
+              "commit": "49b96b07",
+              "subject": "Upgrading obliterator",
+              "first": "{\"file\":\"package.json\",\"name\":\"obliterator\",\"from\":\"^1.6.1\",\"to\":\"^2.0.0\"}"
+            }
+          ]
+        },
+        "linter or type check silenced": {
+          "commits": 1,
+          "examples": [
+            {
+              "commit": "f23da939",
+              "subject": "feat: add ESM support for named exports",
+              "first": "{\"file\":\"test/exports/exports-default-test.cjs\",\"line\":1,\"text\":\"/* eslint-disable no-empty */\"}"
+            }
+          ]
+        },
+        "CI configuration changed": {
+          "commits": 3,
+          "examples": [
+            {
+              "commit": "f23da939",
+              "subject": "feat: add ESM support for named exports",
+              "first": "{\"file\":\".github/workflows/tests.yml\",\"status\":\"M\",\"notes\":[\"removes `npm run test:types`\",\"adds `[[ \\\"${{ matrix.node-version }}\\\" != \\\"12.x\\\" ]] && npm run te"
+            },
+            {
+              "commit": "7b09731c",
+              "subject": "chore: Add latest node to test matrix (#189)",
+              "first": "{\"file\":\".github/workflows/tests.yml\",\"status\":\"M\",\"notes\":[]}"
+            },
+            {
+              "commit": "39aed7a0",
+              "subject": "Switchin to GA",
+              "first": "{\"file\":\".github/workflows/tests.yml\",\"status\":\"A\",\"notes\":[]}"
+            }
+          ]
+        },
+        "whitespace-only files": {
+          "commits": 4,
+          "examples": [
+            {
+              "commit": "f23da939",
+              "subject": "feat: add ESM support for named exports",
+              "first": "\"fibonacci-heap.js\""
+            },
+            {
+              "commit": "9119409a",
+              "subject": "Updating changelog with FixedDeque improvements by @jerome-benoit",
+              "first": "\"fixed-deque.js\""
+            },
+            {
+              "commit": "9586247c",
+              "subject": "Add missing constructors to TypeScript definitions",
+              "first": "\"multi-map.d.ts\""
+            }
+          ]
+        },
+        "tests skipped": {
+          "commits": 1,
+          "examples": [
+            {
+              "commit": "cffb94c9",
+              "subject": "Adding failing unit test to GeneralizedSuffixArray Related to #196",
+              "first": "{\"file\":\"test/suffix-array.js\",\"line\":91,\"text\":\"it.skip('should work with int values (issue #196).', function() {\"}"
+            }
+          ]
+        },
+        "notes for later": {
+          "commits": 6,
+          "examples": [
+            {
+              "commit": "cffb94c9",
+              "subject": "Adding failing unit test to GeneralizedSuffixArray Related to #196",
+              "first": "{\"file\":\"test/suffix-array.js\",\"line\":102,\"text\":\"// TODO: fix sentinel to be lower than anything else in the token case\"}"
+            },
+            {
+              "commit": "d351c922",
+              "subject": "Adding VPTree.D",
+              "first": "{\"file\":\"vp-tree.js\",\"line\":24,\"text\":\"// TODO: is this required to implement early termination for k <= size?\"}"
+            },
+            {
+              "commit": "7ceee835",
+              "subject": "Adjusting VPTree unit tests",
+              "first": "{\"file\":\"vp-tree.js\",\"line\":26,\"text\":\"// TODO: test knn invariant sorted by distance\"}"
+            }
+          ]
+        },
+        "files deleted": {
+          "commits": 1,
+          "examples": [
+            {
+              "commit": "39aed7a0",
+              "subject": "Switchin to GA",
+              "first": "\".travis.yml\""
+            }
+          ]
+        },
+        "commented-out code": {
+          "commits": 1,
+          "examples": [
+            {
+              "commit": "7ceee835",
+              "subject": "Adjusting VPTree unit tests",
+              "first": "{\"file\":\"vp-tree.js\",\"line\":133,\"lines\":5}"
+            }
+          ]
+        },
+        "placeholder code": {
+          "commits": 2,
+          "examples": [
+            {
+              "commit": "66fb7824",
+              "subject": "Add notes",
+              "first": "{\"file\":\"vp-tree.js\",\"line\":24,\"text\":\"// TODO: implement vantage point selection techniques (by swapping with last)\"}"
+            },
+            {
+              "commit": "39c066eb",
+              "subject": "Amending notes",
+              "first": "{\"file\":\"vp-tree.js\",\"line\":24,\"text\":\"// TODO: implement vantage point selection techniques\"}"
+            }
+          ]
+        },
+        "debug output": {
+          "commits": 2,
+          "examples": [
+            {
+              "commit": "32966b1a",
+              "subject": "Reversing",
+              "first": "{\"file\":\"vp-tree.js\",\"line\":151,\"text\":\"console.log('Went right with ', Array.from(indices).slice(mid, hi).map(i => {\"}"
+            },
+            {
+              "commit": "c63a1e5b",
+              "subject": "Just need to inverse left/right",
+              "first": "{\"file\":\"vp-tree.js\",\"line\":136,\"text\":\"console.log('Vantage point', items[vantagePoint], vantagePoint);\"}"
+            }
+          ]
+        }
+      },
+      "notesPerCommit": [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        4,
+        0,
+        0,
+        1,
+        0,
+        0,
+        0,
+        0,
+        0,
+        1,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        2,
+        0,
+        0,
+        1,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        3,
+        0,
+        1,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        1,
+        0,
+        0,
+        1,
+        2,
+        0,
+        2,
+        1,
+        1,
+        1,
+        2,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ]
+    }
+  }
+}

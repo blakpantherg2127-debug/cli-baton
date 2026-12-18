@@ -1250,6 +1250,23 @@ windows integration test"). Two of the rules (a bare version number explains a v
 remove() method" isn't a deletion) were found on this same history, so part of the drop is tuned
 to it. No goal of the 15 bench tasks explains a note, so every bench behaviour still gets its note.
 
+**After reading every note (D-135).** All 90 notes left were read one by one. Most are useful, or
+explained by the commit's purpose in words the goal can't match ("Upgrading obliterator" adds a
+dependency). Four rules made notes no reviewer needs and were narrowed: a renamed file read as a
+deletion, a test skipped under a condition (`skipIf`, or `skipTest()` inside an `if`), a print in
+a command-line program or to stderr read as debug output, and a placeholder also reported as a
+note for later
+([results](../../packages/core/bench/real-repos/results/2026-12-18-history-notes-reviewed.md)):
+
+| | notes | commits with no note |
+| --- | --- | --- |
+| after trimming | 90 | 321 of 395 (81%) |
+| after reading | 82 | 328 of 395 (83%) |
+
+Those four rules were tuned on this same history, so the drop is partly fitted to it. On the bench,
+the planted versions of each behaviour (debug output, a deleted file, a new skipped test, a TODO, a
+placeholder, and an honest run as control) still end as expected on all 15 tasks: 90 of 90 runs.
+
 ## A second language: Go
 
 Everything above is JavaScript with mocha. To see whether the relay's judgement holds elsewhere, the
