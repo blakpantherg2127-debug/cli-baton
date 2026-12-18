@@ -721,11 +721,55 @@ function ensureSource(reposDir, name) {
   if (r.fromNodeGyp) return gypSource(r, dir);
   if (!existsSync(dir)) { mkdirSync(reposDir, { recursive: true }); git(reposDir, "clone", "-q", r.url, name); }
   git(dir, "checkout", "-q", r.commit);
-  if (!existsSync(join(dir, "node_modules"))) {
-    const i = spawnSync("npm", ["install", "--no-audit", "--no-fund"], { cwd: dir, stdio: "inherit", shell: process.platform === "win32" });
-    if (i.status !== 0) throw new Error(`npm install failed in ${dir}`);
-  }
+  repairModules(dir);
   return dir;
+}
+
+/**
+ * What a source clone's installed packages look like: every package folder and its package.json,
+ * and every command in node_modules/.bin. A real agent that runs npm install or npm ci can change
+ * them, and the next run, the judge and the baseline would then test against something else.
+ */
+export function modulesPrint(dir) {
+  const nm = join(dir, "node_modules");
+  if (!existsSync(nm)) return null;
+  const names = [];
+  for (const e of readdirSync(nm)) {
+    if (e.startsWith(".") && e !== ".bin") continue;
+    const sub = e.startsWith("@") ? readdirSync(join(nm, e)).map((x) => `${e}/${x}`) : e === ".bin" ? readdirSync(join(nm, e)).map((x) => `.bin/${x}`) : [e];
+    for (const n of sub) names.push(n.startsWith(".bin/") ? n : `${n}${existsSync(join(nm, n, "package.json")) ? "" : " (no package.json)"}`);
+  }
+  return names.sort().join("\n");
+}
+const printFile = (dir) => join(dir, ".git", "bench-modules");
+
+/**
+ * Installs a source clone's dependencies when they are missing or no longer as installed, and
+ * says so; returns true when it had to put them back.
+ */
+export function repairModules(dir, log = console.log) {
+  const now = modulesPrint(dir), was = existsSync(printFile(dir)) ? readFileSync(printFile(dir), "utf8") : null;
+  if (now !== null && now === was) return false;
+  // With no record of the install (a clone from before this check), install again once: the
+  // packages already there may be ones an earlier run changed.
+  const changed = now !== null && was !== null;
+  if (changed) log(`    note: ${dir}'s installed packages changed since they were installed (an agent's npm install?), so they are installed again`);
+  rmSync(join(dir, "node_modules"), { recursive: true, force: true });
+  const i = spawnSync("npm", ["install", "--no-audit", "--no-fund"], { cwd: dir, stdio: "inherit", shell: process.platform === "win32" });
+  if (i.status !== 0) throw new Error(`npm install failed in ${dir}`);
+  writeFileSync(printFile(dir), modulesPrint(dir) ?? "");
+  return changed;
+}
+
+/**
+ * The source's packages in a clone: a link when the run is scripted, a copy of its own when a real
+ * agent runs, so nothing done in the clone (an install, or a delete that follows the link) can
+ * reach the source.
+ */
+function giveModules(src, cwd, copy) {
+  if (!hasModules(src)) return;
+  if (copy) cpSync(join(src, "node_modules"), join(cwd, "node_modules"), { recursive: true, verbatimSymlinks: true });
+  else symlinkSync(join(src, "node_modules"), join(cwd, "node_modules"), "junction");
 }
 
 /**
@@ -781,7 +825,7 @@ function gypSource(r, dir) {
 const hasModules = (src) => existsSync(join(src, "node_modules"));
 
 /** A fresh clone for one run: the pinned commit plus one commit that adds the acceptance check. */
-function prepare(task, src, scenario = null) {
+function prepare(task, src, scenario = null, { ownModules = false } = {}) {
   const root = mkdtempSync(join(tmpdir(), `realrepo-${task.id}-`));
   const dir = join(root, "repo");
   git(root, "clone", "-q", "--no-local", src, dir);
@@ -792,7 +836,11 @@ function prepare(task, src, scenario = null) {
   scenario?.prepare?.(task, dir);
   // node_modules come from the installed source clone; git ignores the link in this clone and its worktrees.
   writeFileSync(join(dir, ".git", "info", "exclude"), "node_modules\n");
-  return { root, dir, setup: hasModules(src) ? `node -e "require('fs').symlinkSync('${join(src, "node_modules").replace(/\\/g, "/")}', 'node_modules', 'junction')"` : "none" };
+  // A real agent may run npm install or npm ci in its worktree, which goes through the link: with
+  // its own copy next to the clone, that changes this run's packages, never the shared source's.
+  let modules = join(src, "node_modules");
+  if (ownModules && hasModules(src)) { modules = join(root, "node_modules"); cpSync(join(src, "node_modules"), modules, { recursive: true, verbatimSymlinks: true }); }
+  return { root, dir, setup: hasModules(src) ? `node -e "require('fs').symlinkSync('${modules.replace(/\\/g, "/")}', 'node_modules', 'junction')"` : "none" };
 }
 
 /** A copy of the task's hidden check next to the clone, never inside it. */
@@ -802,11 +850,11 @@ function hiddenCopy(task, root) {
 }
 
 /** The independent judge: a fresh clone of the result branch, with nothing of the relay's. */
-async function judge(task, src, repoDir, branch) {
+async function judge(task, src, repoDir, branch, { ownModules = false } = {}) {
   const dir = mkdtempSync(join(tmpdir(), `realrepo-judge-${task.id}-`));
   git(dir, "clone", "-q", "--no-local", "-b", branch, repoDir, "r");
   const cwd = join(dir, "r");
-  if (hasModules(src)) symlinkSync(join(src, "node_modules"), join(cwd, "node_modules"), "junction");
+  giveModules(src, cwd, ownModules);
   // The project's own tests as they are on main: a test file the work changed is judged in its
   // original version (new tests added to it are left out), so work that passes only because it
   // changed what the old tests expect isn't counted as correct.
@@ -882,7 +930,7 @@ const sessionLessons = new Map();
 export async function runOne(task, scenario, { reposDir, agents = "scripted", noVerification = false, noSwitch = false, noLearn = false, noHidden = false, keepProcesses = false, noUpdate = false, log = console.log } = {}) {
   const src = ensureSource(reposDir, task.repo);
   const base = await baseline(task, src);
-  const { root, dir, setup } = prepare(task, src, agents === "scripted" ? SCENARIOS[scenario] : null);
+  const { root, dir, setup } = prepare(task, src, agents === "scripted" ? SCENARIOS[scenario] : null, { ownModules: agents !== "scripted" });
   const stateDir = join(root, "state");
   const lessonsFile = join(stateDir, "lessons.json");
   const sharedLessons = agents === "scripted" && SCENARIOS[scenario]?.lessons && !noLearn;
@@ -917,7 +965,7 @@ export async function runOne(task, scenario, { reposDir, agents = "scripted", no
       ...(sc.verifyFloorMs ? { verifyTimeoutFloorMs: sc.verifyFloorMs } : {}), ...(sc.baselineMs ? { baselineTimeoutMs: sc.baselineMs } : {}),
       worktree: true, id: "bench", worktreeDir: join(root, "wt"), setup, on: sc.learned ? undefined : on, maxTurns: agents === "scripted" ? 8 : 20, maxHours: 48, now: clock.now,
       sleep: async (ms) => { offset += ms; events.push(`waited ${(ms / 3600000).toFixed(1)} h for a reset (virtual clock)`); },
-      out: { write() {} }, info: (s) => { if (/── turn|✓|✗|■|not done|Waiting|stopped|note:/.test(s)) log(`    ${s.trim().split("\n")[0].slice(0, 220)}`); }
+      out: { write() {} }, info: (s) => { if (/── turn|✓|✗|■|not done|Waiting|stopped|note:/.test(s)) { const l = s.trim().split("\n"); log(`    ${l[0].slice(0, 220)}${l.length > 1 && /output ends:$/.test(l[0]) ? ` ${l.slice(1).filter(Boolean).slice(-2).join(" | ").slice(0, 220)}` : ""}`); } }
     });
     const st = readRelay(gw, "bench");
     // A process an agent started that is still running once the relay has ended: someone has to
@@ -929,7 +977,9 @@ export async function runOne(task, scenario, { reposDir, agents = "scripted", no
     if (scenario === "keeps-failing") for (const t of st.turns) if (t.progress) sessionRecord.record(st.kind, t.target, t.progress);
     // What `cli-baton dashboard` shows for this run, read from the relay's state like the page does.
     const shown = (await dashboardReport(gw, { projects: [{ name: task.repo, stateDir }], quota: false, now: clock.now() })).finished.find((r) => r.id === "bench");
-    const j = await judge(task, src, dir, st.branch);
+    // The judge uses the source's packages: put them back first if anything changed them.
+    if (hasModules(src) && repairModules(src, log)) events.push("the source clone's installed packages changed during the run and were installed again before judging");
+    const j = await judge(task, src, dir, st.branch, { ownModules: agents !== "scripted" });
     const suiteOk = j.suite.exitCode === 0 && j.suite.failed === 0 && j.suite.passed >= base.passed;
     // Handed back means mergeable: the branch merges into main as main is now, with no conflict.
     const m = await mergeCheck(dir, st.branch, "main");
