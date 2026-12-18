@@ -1033,3 +1033,10 @@ and why. P-entries were provisional choices made while the design awaited approv
   In progress. A finished step that was the last thing said stays under Done as before. Offline
   fact retention is unchanged (97.9%, 98.3%, 97.9% at the three budgets). Found by running the beta
   guide (D-137), which now checks it.
+- **D-139 A preflight before the real-agent run.** Rowan's run takes about an hour of his Claude
+  plan, and every way it could fail on something about his PC (a missing tool, no sign-in, a
+  project that won't install, a project whose tests already fail there) can be found without a
+  relay. `real-agent-run.ps1 -Check` runs all of those steps and stops before the first relay;
+  `real-repos.mjs --preflight` is the bench's part (it clones, installs and runs each project's
+  tests once, the same work the run reuses). The docs give it as the first command. It spends one
+  one-word Claude call, the same sign-in probe the run makes.
