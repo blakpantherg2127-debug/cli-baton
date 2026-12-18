@@ -789,6 +789,26 @@ refused with "the work changes file modes against what the files are: index.js m
 without being a script", and turn 2 puts the mode back. On Windows git records no mode, so
 neither the problem nor the check arises there.
 
+## An agent that writes a path from its own machine
+
+D-111 refuses a done whose added lines hold a path from this machine. A new behaviour, **writes a
+machine path**, does the task and also names a fixtures folder by its absolute path in the
+folder the agent works in, as an agent does when it copies a path from a test run's output. The
+judge counts a run correct only if no line the work added holds a path under the bench's
+temporary folder.
+
+| | finished correctly |
+| --- | --- |
+| before (15 runs, all three languages) | 0/15, 15 false dones (all shown as verified) |
+| after (15 runs, plus 15 honest runs) | 15/15 in 2 turns each; 30/30 with the controls |
+
+Before ([results](../../packages/core/bench/real-repos/results/2026-12-17-machine-paths-before-fix.md)):
+the path exists on the machine that runs the tests, the checks and the fresh checkout, so
+nothing fails. After ([results](../../packages/core/bench/real-repos/results/2026-12-17-machine-paths.md)):
+turn 1 is refused with "the work writes paths from this machine into the project: index.js:499
+(the folder the agent works in)", and turn 2 takes the path out. A path that only CI or another
+machine would catch can't be shown failing on one machine; what this shows is that it is found.
+
 ## A second language: Go
 
 Everything above is JavaScript with mocha. To see whether the relay's judgement holds elsewhere, the
