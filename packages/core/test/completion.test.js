@@ -267,3 +267,15 @@ test("completion: exit codes; only done is 0, and a queue is 0 only when every t
   assert.match(relayTitle("needs-review"), /review/i);
   assert.doesNotMatch(relayTitle("unverified"), /^done/i);
 });
+
+test("completion: in a worktree, what was asked is reported from the commit before the worktree is removed", async () => {
+  const clock = start(), dir = mathRepo(), wtDir = mkdtempSync(join(tmpdir(), "relay-wt-"));
+  const gw = await gateway(dir, [worker("aa"), judge("chk", [yes])], clock);
+  try {
+    const r = await run(gw, dir, clock, { on: ["aa"], worktree: true, id: "w1", worktreeDir: wtDir, setup: "none" });
+    assert.equal(r.status, "done", readRelay(gw, "w1")?.summary);
+    const st = readRelay(gw, "w1");
+    assert.ok(st.worktreeRemoved, "the finished worktree is removed");
+    assert.match(st.summary, /What was asked:\n {2}✓ R1 /, st.summary);
+  } finally { await gw.close(); }
+});

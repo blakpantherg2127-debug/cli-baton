@@ -610,18 +610,21 @@ async function runRelay(gw, o) {
       const files = [...new Set(st.outside.flatMap((x) => x.files))];
       summary += ` Note: files in your own checkout changed while it ran (${files.slice(0, 5).join(", ")}${files.length > 5 ? ", …" : ""}, during turn ${st.outside.map((x) => x.turn).join(", ")}). If you didn't change them, an agent wrote outside its worktree; check them before you merge.`;
     }
+    // What was asked, and what shows each part holds on this commit (or why it doesn't). Read
+    // before the worktree is removed below: the commit's tree is read from it.
+    let asked = "";
+    if (st.ledger?.items?.length && (st.verifyRequirements !== false || status !== "done")) {
+      const tree = (await git(o.cwd, ["rev-parse", "HEAD^{tree}"], o.signal)).out;
+      const lines = describeLedger(st.ledger, tree);
+      if (lines.length) asked = `\n\nWhat was asked:\n${lines.map((l) => `  ${l}`).join("\n")}`;
+    }
     if (st.worktree && status === "done" && !(await git(o.cwd, ["status", "--porcelain"], o.signal)).out) {
       // Everything is committed on the branch, so the worktree (and its installed dependencies) can go.
       const rm = await git(o.repo, ["worktree", "remove", "--force", st.worktree], o.signal);
       if (rm.ok) st.worktreeRemoved = true;
     }
     if (review.length) summary += `\n\nReview before you merge:\n${review.map((r) => `- ${r}`).join("\n")}`;
-    // What was asked, and what shows each part holds on this commit (or why it doesn't).
-    if (st.ledger?.items?.length && (st.verifyRequirements !== false || status !== "done")) {
-      const tree = (await git(o.cwd, ["rev-parse", "HEAD^{tree}"], o.signal)).out;
-      const lines = describeLedger(st.ledger, tree);
-      if (lines.length) summary += `\n\nWhat was asked:\n${lines.map((l) => `  ${l}`).join("\n")}`;
-    }
+    summary += asked;
     st.status = status; st.summary = summary; st.endedAt = now();
     writeRelay(gw, st);
     notify({ title: relayTitle(status), message: summary });
