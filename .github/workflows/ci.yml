@@ -126,6 +126,14 @@ jobs:
             const bad = r.runs.filter((x) => !x.asExpected || !x.correctDone);
             if (bad.length) { console.error(bad.map((x) => x.task + ": " + x.status).join("\n")); process.exit(1); }
             console.log(r.runs.length + "/" + r.runs.length + " ended correctly");'
+      - name: Show what each run ended with
+        if: failure()
+        shell: bash
+        run: |
+          node -e '
+            const r = require("./packages/core/bench/real-repos/results/windows-kit.json");
+            for (const x of r.runs) console.log("\n## " + x.task + ": " + x.status + "\n" + x.summary + "\n" + JSON.stringify(x.judge, null, 1).slice(0, 3000));' || true
+          tail -c 20000 packages/core/bench/real-repos/results/windows-kit.log || true
       - name: Keep the log
         if: always()
         uses: actions/upload-artifact@v4
