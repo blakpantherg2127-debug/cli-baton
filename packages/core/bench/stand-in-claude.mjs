@@ -24,12 +24,21 @@ let text = "I couldn't tell which task this is, so I changed nothing.";
 if (task) {
   const parts = task.parts ? task.parts.map((p, i) => ({ ...p, solution: `${task.id}.${i + 1}${solExt(p.file)}` })) : [{ file: task.file, before: task.before, solution: `${task.id}${solExt(task.file)}` }];
   for (const p of parts) {
-    const f = join(process.cwd(), p.file), code = readFileSync(join(HERE, "real-repos", "solutions", p.solution), "utf8"), src = readFileSync(f, "utf8");
+    const f = join(process.cwd(), p.file), src = readFileSync(f, "utf8");
+    // A checkout on Windows can have CRLF line endings (core.autocrlf): match the file's own.
+    const eol = src.includes("\r\n") ? "\r\n" : "\n", fit = (t) => t.replace(/\r?\n/g, eol);
+    const code = fit(readFileSync(join(HERE, "real-repos", "solutions", p.solution), "utf8")), before = p.before && fit(p.before);
     if (src.includes(code.trim())) continue;
-    writeFileSync(f, p.before ? src.replace(p.before, `${code}${p.before}`) : `${src.trimEnd()}\n${code}`);
+    writeFileSync(f, before ? src.replace(before, `${code}${before}`) : `${src.trimEnd()}${eol}${code}`);
   }
   text = `Done: ${task.id}.`;
 }
 const id = "stand-in-0000";
-console.log(JSON.stringify({ type: "system", subtype: "init", session_id: id, model: "stand-in", claude_code_version: "2.1.0" }));
-console.log(JSON.stringify({ type: "result", subtype: "success", is_error: false, result: text, session_id: id, usage: { input_tokens: 1, output_tokens: 1 } }));
+const result = { type: "result", subtype: "success", is_error: false, result: text, session_id: id, usage: { input_tokens: 1, output_tokens: 1 } };
+// `--output-format json` prints the result alone, as one object; stream-json prints one event a line.
+const format = args[args.indexOf("--output-format") + 1];
+if (args.includes("--output-format") && format === "json") console.log(JSON.stringify(result));
+else {
+  console.log(JSON.stringify({ type: "system", subtype: "init", session_id: id, model: "stand-in", claude_code_version: "2.1.0" }));
+  console.log(JSON.stringify(result));
+}
