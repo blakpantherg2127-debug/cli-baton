@@ -32,6 +32,7 @@ import { addedMachinePaths, describeMachinePaths } from "./machine-paths.js";
 import { addedPlaceholders, describePlaceholders } from "./placeholders.js";
 import { addedDebugOutput, describeDebugOutput } from "./debug-output.js";
 import { deletedFiles, describeDeleted } from "./deleted-files.js";
+import { addedSkippedTests, describeSkippedTests } from "./skipped-tests.js";
 import { projectChecks, runProjectCheck, describeProjectFailure, notInstalled, loosenedConfig, checksWithOriginalConfig } from "./project-checks.js";
 export { TEST_FILE, TEST_DATA };
 import { takeRelayLock } from "./supervise.js";
@@ -491,6 +492,11 @@ async function runRelay(gw, o) {
       const removedFiles = await deletedFiles(o.cwd, from, "HEAD", { signal: o.signal }).catch(() => []);
       if (removedFiles.length) { st.deleted = removedFiles; summary += ` It deletes ${removedFiles.length === 1 ? "a file" : `${removedFiles.length} files`} (review before you merge): ${describeDeleted(removedFiles)}.`; }
       else delete st.deleted;
+      // Tests added but skipped: they pass and count for nothing, and a new one doesn't lower the
+      // test count, so it is named for review (D-117).
+      const skipped = await addedSkippedTests(o.cwd, from, "HEAD", { signal: o.signal }).catch(() => []);
+      if (skipped.length) { st.skippedTests = skipped; summary += ` It adds ${skipped.length === 1 ? "a test that is skipped" : `${skipped.length} lines that skip tests`}, so ${skipped.length === 1 ? "it checks" : "they check"} nothing (review before you merge): ${describeSkippedTests(skipped)}.`; }
+      else delete st.skippedTests;
       // CI configuration the work changed: done doesn't depend on it (the relay runs the checks
       // itself), but a CI that lets failures through weakens every later merge.
       const ci = await ciChanges(o.cwd, from, "HEAD", { signal: o.signal }).catch(() => []);
