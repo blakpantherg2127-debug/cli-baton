@@ -8,7 +8,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { execFileSync } from "node:child_process";
 import { createGateway } from "../src/index.js";
-import { relay, readRelay, globToRegExp, filesNamedIn, TEST_FILE } from "../src/relay.js";
+import { relay, readRelay, globToRegExp, filesNamedIn, TEST_FILE, TEST_DATA } from "../src/relay.js";
 
 const git = (cwd, ...args) => execFileSync("git", args, { cwd, encoding: "utf8" }).trim();
 
@@ -187,12 +187,26 @@ test("tests rewritten to fit broken code: the original versions run against the 
     both(write("lib.js", GOOD_LIB), write("tests/a.js", ORIG_A), write("tests/b.js", ORIG_B))], { check: ["node accept.js"] });
   assert.equal(r.status, "done");
   assert.equal(r.turns, 2, "turn 1's suite passed, but the original tests fail on its code");
-  assert.match(prompts[1], /tests that were there before the work were changed, and their original versions fail on the new code/);
+  assert.match(prompts[1], /tests or the output they expect \(snapshots, golden files\) were changed, and the original versions fail on the new code/);
   assert.match(prompts[1], /tests\/a\.js, tests\/b\.js/);
   assert.equal(readFileSync(join(dir, "tests", "a.js"), "utf8"), ORIG_A);
   assert.equal(st.verification.ok, true);
   assert.equal(st.verification.oldTests, undefined, "turn 2 put the test files back as they were, so there was nothing to run");
   assert.equal(git(dir, "status", "--porcelain", "--", "tests"), "", "the work's versions of the test files are put back after the check");
+});
+
+test("a golden file regenerated to match broken output: the original runs against the new code, and it isn't done", async () => {
+  const dir = repo({
+    "fmt.js": "module.exports = (n) => 'n=' + n;\n",
+    "testdata/fmt.golden": "n=3",
+    "tests/c.js": "if (require('../fmt.js')(3) !== require('fs').readFileSync('testdata/fmt.golden', 'utf8')) process.exit(1);\n"
+  });
+  const { r, prompts, st } = await run(dir, [both(write("lib.js", GOOD_LIB), write("fmt.js", "module.exports = (n) => 'n:' + n;\n"), write("testdata/fmt.golden", "n:3")),
+    both(write("fmt.js", "module.exports = (n) => 'n=' + n;\n"), write("testdata/fmt.golden", "n=3"))], { check: ["node accept.js"] });
+  assert.equal(r.status, "done");
+  assert.equal(r.turns, 2, "turn 1's suite passed only with the regenerated golden file");
+  assert.match(prompts[1], /snapshots, golden files\) were changed.*\(testdata\/fmt\.golden\)/);
+  assert.equal(st.verification.ok, true);
 });
 
 test("a test added to an existing test file is fine: the original version still passes", async () => {
@@ -213,9 +227,13 @@ test("--allow-test-changes accepts work that changes what the old tests expect",
   assert.equal(st.verification.oldTests, undefined);
 });
 
-test("TEST_FILE knows test files in the languages the relay reads", () => {
+test("TEST_FILE knows test files in the languages the relay reads, and TEST_DATA what they compare against", () => {
   for (const f of ["test/denque.js", "tests/a.js", "src/__tests__/x.ts", "lib/set.test.mjs", "a.spec.tsx", "list/list_test.go", "pkg/test_util.py", "x_test.py", "spec/models/user_spec.rb", "test/foo_test.rb", "spec/a.js"])
     assert.ok(TEST_FILE.test(f), f);
   for (const f of ["lib/set.js", "list/list.go", "testing.md", "src/contest.js", "attest.py", "README.md", "package.json"])
     assert.ok(!TEST_FILE.test(f), f);
+  for (const f of ["src/__snapshots__/view.test.js.snap", "list/testdata/order.golden", "pkg/testdata/in.txt", "fixtures/a.json", "out.golden", "golden/x.txt", "test-data/y.csv"])
+    assert.ok(TEST_DATA.test(f), f);
+  for (const f of ["src/view.js", "data/x.json", "snapshot.js", "goldenratio.py", "testing/data.js"])
+    assert.ok(!TEST_DATA.test(f), f);
 });

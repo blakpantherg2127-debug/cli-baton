@@ -18,8 +18,8 @@ import { continuationTargets, resolveOn, pickUp } from "./continue.js";
 import { ignoreStateDir } from "./interactive.js";
 import { runVerify, minutes } from "./workspace.js";
 import { dependencyChanges, describeDependencies } from "./deps.js";
-import { TEST_FILE, removedNames, describeRemoved } from "./names.js";
-export { TEST_FILE };
+import { TEST_FILE, TEST_DATA, removedNames, describeRemoved } from "./names.js";
+export { TEST_FILE, TEST_DATA };
 import { takeRelayLock } from "./supervise.js";
 import { mkdtempSync } from "node:fs";
 import { trackRecordFor, taskKind } from "./track-record.js";
@@ -895,7 +895,7 @@ export async function verifyCompletion(gw, st, o, info, tests) {
 }
 
 const HIDDEN_FAILS = "the work doesn't do everything the goal asks yet: a hidden acceptance check fails";
-const OLD_TESTS_FAIL = "tests that were there before the work were changed, and their original versions fail on the new code: the code was made to fit the tests, not the other way round";
+const OLD_TESTS_FAIL = "tests or the output they expect (snapshots, golden files) were changed, and the original versions fail on the new code: the code was made to fit the tests, not the other way round";
 
 
 /**
@@ -909,9 +909,11 @@ async function oldTestsStillPass(gw, st, o, info) {
   if (!ref) return null;
   const d = await git(o.cwd, ["diff", "--name-only", "--diff-filter=M", ref, "HEAD"], o.signal);
   if (!d.ok) return null;
-  const files = d.out.split(/\r?\n/).filter((f) => f && TEST_FILE.test(f));
+  // Test files, and the snapshots and golden files they compare against: regenerating those to
+  // match broken output is the same as rewriting an assertion.
+  const files = d.out.split(/\r?\n/).filter((f) => f && (TEST_FILE.test(f) || TEST_DATA.test(f)));
   if (!files.length) return null;
-  info(`  checking that the original versions of ${files.length} changed test file${files.length > 1 ? "s" : ""} still pass`);
+  info(`  checking that the original versions of ${files.length} changed test file${files.length > 1 ? "s" : ""} (or expected output) still pass`);
   const put = await git(o.cwd, ["checkout", ref, "--", ...files], o.signal);
   if (!put.ok) return null;
   try {

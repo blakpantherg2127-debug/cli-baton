@@ -641,3 +641,14 @@ and why. P-entries were provisional choices made while the design awaited approv
   manifest says what was asked for. The
   bench's dependency behaviour now runs on Go and Python too, so D-90's and D-93's note that it
   doesn't apply there no longer holds.
+- **D-96 Snapshots and golden files count as tests for D-92.** D-92 runs the original versions
+  of changed test files, found by name and folder. The output a test compares against often lives
+  elsewhere: Jest's `__snapshots__` next to the code, Go's and Python's `testdata/`, fixtures and
+  golden files. Regenerating one from broken output keeps every test passing with no test file
+  changed (0 of 12 bench runs caught). Options were naming the change in the summary and calling
+  it done (a false done that only a reviewer might catch), or treating those files as part of the
+  tests and putting them back for the same run. The second was taken, for the same reason as D-92:
+  a goal that changes expected output is known to the user, who can pass `--allow-test-changes`.
+  The patterns are the common conventions; a project that keeps expected output elsewhere isn't
+  covered, which DONE.md says. Each of the bench's breaks was checked to pass the project's own
+  suite, so only the golden test sees it.
