@@ -214,6 +214,10 @@ Each of these prints a `note:` line, so you can see it happened.
   a seed, so a failure may not happen again when you look (review before you merge):
   pylib/gyp/random_test.py:7 `n = random.randint(1, 20)`". A file that seeds its generator isn't
   named.
+- **Environment variables the work starts reading**, in library code, in the summary: "It starts
+  reading an environment variable the project didn't use before, so whoever runs the code may have
+  to set it (review before you merge): LIST_ITEM_LIMIT (list/limit.go:9)". A name the project
+  already mentions anywhere isn't named.
 - **Output that looks left over from debugging**, in library code, with its files and lines, in
   the summary: `console.log(`, `print(`, `fmt.Println(`, `dbg!(` and the like on a line of its
   own, outside tests, commands, scripts, examples and benchmarks. Every caller of the library

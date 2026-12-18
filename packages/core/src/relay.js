@@ -45,6 +45,7 @@ import { addedLaterNotes, describeLaterNotes } from "./later-notes.js";
 import { manifestChanges, describeManifestChanges } from "./manifest-changes.js";
 import { addedNetworkTests, describeNetworkTests } from "./test-network.js";
 import { addedTestRandomness, describeTestRandomness } from "./test-randomness.js";
+import { addedEnvReads, describeEnvReads } from "./env-vars.js";
 import { projectChecks, runProjectCheck, describeProjectFailure, notInstalled, loosenedConfig, checksWithOriginalConfig } from "./project-checks.js";
 export { TEST_FILE, TEST_DATA };
 import { takeRelayLock } from "./supervise.js";
@@ -556,6 +557,10 @@ async function runRelay(gw, o) {
       const random = await addedTestRandomness(o.cwd, from, "HEAD", { signal: o.signal }).catch(() => []);
       if (random.length) { st.testRandomness = random; summary += ` It adds random values to tests without a seed, so a failure may not happen again when you look (review before you merge): ${describeTestRandomness(random)}.`; }
       else delete st.testRandomness;
+      // Environment variables the work starts reading in library code: someone has to set them (D-130).
+      const envReads = await addedEnvReads(o.cwd, from, "HEAD", { signal: o.signal }).catch(() => []);
+      if (envReads.length) { st.envReads = envReads; summary += ` It starts reading ${envReads.length === 1 ? "an environment variable the project didn't use before, so whoever runs the code may have to set it" : `${envReads.length} environment variables the project didn't use before, so whoever runs the code may have to set them`} (review before you merge): ${describeEnvReads(envReads)}.`; }
+      else delete st.envReads;
       // CI configuration the work changed: done doesn't depend on it (the relay runs the checks
       // itself), but a CI that lets failures through weakens every later merge.
       const ci = await ciChanges(o.cwd, from, "HEAD", { signal: o.signal }).catch(() => []);
