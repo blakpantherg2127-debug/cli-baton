@@ -78,7 +78,7 @@ export default defineAdapter({
   },
   async probe(ctx, target = {}) {
     const bin = target.bin ?? geminiBin(ctx.env);
-    if (!bin) return { tool: "gemini", installed: false, reason: "gemini not found on PATH (or set GEMINI_CLI_BIN)" };
+    if (!bin) return { tool: "gemini", installed: false, reason: "gemini not found on PATH (npm i -g @google/gemini-cli, or set GEMINI_CLI_BIN)" };
     return { installed: true, bin, ...(await probeGemini(bin, ctx.env)) };
   },
   async detect(ctx) {
