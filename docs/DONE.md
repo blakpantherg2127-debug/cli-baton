@@ -82,8 +82,8 @@ Each of these prints a `note:` line, so you can see it happened.
   same code (flaky)". The relay doesn't fix them, and can't tell a test that was always flaky from
   one an agent's change made flaky, so check them.
 - **Dependencies the work adds or changes**, with their versions and files, in the summary:
-  "left-pad ^1.3.0 (package.json)". Read from `package.json`, `requirements*.txt`, `go.mod` and
-  `Cargo.toml`. The relay doesn't install or judge them: review them before you merge.
+  "left-pad ^1.3.0 (package.json)". Read from `package.json`, `requirements*.txt`,
+  `pyproject.toml`, `Pipfile`, `go.mod`, `Cargo.toml`, `Gemfile` and gemspecs. The relay doesn't install or judge them: review them before you merge.
 - **Public names the work removes or renames**, with their files, in the summary:
   "IsCygwin (pylib/gyp/common.py)". Read from the changed source files at the start and the end:
   functions, methods, classes and exports in JavaScript and TypeScript, Python, Go and Rust. It

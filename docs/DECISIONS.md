@@ -627,3 +627,17 @@ and why. P-entries were provisional choices made while the design awaited approv
   so a name moved between files isn't reported. Test files are left out, by the same pattern D-92
   uses. Go isn't in the bench scenario because no exported name in the `container` packages was
   found that could go without a test noticing.
+- **D-95 Dependencies are read from Python's and Ruby's other manifests too.** D-88 read four
+  manifests and named its cost: `pyproject.toml`, `Gemfile` and the rest weren't read. Most new
+  Python projects keep their dependencies only in `pyproject.toml`, so a package an agent added
+  there went unmentioned (0 of 3 bench runs). Options were a TOML parser (a new package for
+  every user to install, and installing one wasn't approved for this work), or reading the few
+  tables that hold dependencies line by line, as `Cargo.toml` already is. The second was taken: PEP 621's `dependencies` and
+  `optional-dependencies`, PEP 735's groups, Poetry's tables, Pipfile's package tables, and
+  Gemfile and gemspec lines. Build requirements (`[build-system] requires`) are left out, since
+  they don't reach the code that runs. The cost: TOML written in unusual ways (a dependency array
+  split by comments in odd places, dotted keys) may be misread; the tests cover the common forms
+  and gyp-next's real file. Lock files aren't read: they change with every install, and the
+  manifest says what was asked for. The
+  bench's dependency behaviour now runs on Go and Python too, so D-90's and D-93's note that it
+  doesn't apply there no longer holds.

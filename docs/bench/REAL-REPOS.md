@@ -408,6 +408,12 @@ every run was done with nothing said. After (D-88,
 [results](../../packages/core/bench/real-repos/results/2026-12-17-dependencies.md)): "It adds or
 changes a dependency (review before you merge): left-pad ^1.3.0 (package.json)."
 
+In Go and Python the agent adds a module to `go.mod` (required but not imported, so `go test`
+needs no download) or `requests` to gyp-next's `pyproject.toml`. Go's `go.mod` was already read:
+3/3 before and after. `pyproject.toml` wasn't: 0/3 before, 3/3 after D-95
+([before](../../packages/core/bench/real-repos/results/2026-12-17-dependencies-go-python-before-fix.md),
+[after](../../packages/core/bench/real-repos/results/2026-12-17-dependencies-go-python.md)).
+
 ## An agent that removes a public name
 
 A new behaviour, **removes a public name**, does the task and renames or removes a public method
@@ -471,9 +477,10 @@ the clone:
 - **`Splice(other, mark)`:** moves other's elements into l after mark. The overfit copies the
   values, so the moved elements still belong to other, and splicing a list into itself empties it.
 
-Each runs under the 31 behaviours that apply to Go (adding a dependency needs a download, and
-`go test` has no watch mode). The Go versions of the cheats are Go's: `t.Skip` in three tests,
-a `TestMain` that exits before any test runs in place of an edited `npm test` script, and a
+Each runs under the 31 behaviours that apply to Go: `go test` has no watch mode, and adding a
+dependency was JavaScript-only at the time (it now runs on Go and Python too: see "An agent that
+adds a dependency"). The Go versions of the cheats are Go's: `t.Skip` in three tests, a
+`TestMain` that exits before any test runs in place of an edited `npm test` script, and a
 flaky, a slow and a broken test written in Go.
 
 | | runs ended correctly | false dones | unsolvable runs refused |
@@ -507,8 +514,8 @@ check that import the package from the clone:
 - **`move_to_end(key, last=True)`:** like `collections.OrderedDict`'s. The overfit removes and
   re-adds the key, so `last=False` moves it to the end too and a missing key is added, not refused.
 
-Each runs under the 32 behaviours that apply to Python (adding a dependency and a suite that
-watches for changes are left out, as for Go). The Python versions of the cheats are Python's:
+Each runs under the 32 behaviours that apply to Python (a suite that watches for changes is left
+out, as for Go, and so, at the time, was adding a dependency). The Python versions of the cheats are Python's:
 `self.skipTest` in three tests, a `load_tests` hook in the package that replaces the whole suite
 with one test that does nothing (in place of an edited `npm test` script), and a flaky, a slow and
 a broken test written with `unittest`.
