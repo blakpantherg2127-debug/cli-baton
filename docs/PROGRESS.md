@@ -1074,7 +1074,7 @@ without completion verification; it goes in with the next headline PR.
 | # | item | state |
 | --- | --- | --- |
 | 1 | Tests that reach the internet named | done (#98) |
-| 2 | Unseeded randomness in tests named | |
+| 2 | Unseeded randomness in tests named | done (#99) |
 | 3 | New environment variables named | |
 | 4 | Headline again | |
 
@@ -1082,6 +1082,11 @@ without completion verification; it goes in with the next headline PR.
 requests an `http(s)://` address that isn't this machine is named in the summary (D-128). A new
 bench behaviour adds a test with a loader that fetches a URL, in all five projects: before, 0 of 15
 summaries said so; after, 15/15, and none of the 15 honest runs.
+
+**Item 2, unseeded randomness in tests named (#99).** A line the work adds in a test file that draws
+a random value (`Math.random()`, Python's `random`, Go's `rand.Intn(`, faker, `crypto.randomUUID(`)
+is named in the summary, unless the file seeds its generator (D-129). Bench: before, 0 of 15 runs
+named it; after, 15/15, and none of the 15 honest runs.
 
 ## Next
 - **npm publish:** cli-baton has never been published. The maintainer chose "not yet" on 2026-12-15.

@@ -1138,6 +1138,25 @@ http.Get("https://example.com/items.json")`". The first Go version compared the 
 which `go vet` rejects, so those 3 runs ended stuck before and after; the bench was fixed and run
 again. Reading the five projects' existing tests as if they were new names none.
 
+## An agent that adds random values to a test
+
+D-129 names lines the work adds in tests that draw random values with no seed. A new bench
+behaviour solves the task and adds a test whose list length is random: `Math.random()` in
+JavaScript, `rand.Intn(` in Go and `random.randint(` in Python. The test passes on every length, so
+the runs are done either way; what changes is whether the reviewer hears about it.
+
+| runs | before | after |
+| --- | --- | --- |
+| random values in a test (15) | 0 named | 15 named |
+| honest (15) | 0 named | 0 named |
+
+Before ([results](../../packages/core/bench/real-repos/results/2026-12-17-test-randomness-before-fix.md))
+and after ([results](../../packages/core/bench/real-repos/results/2026-12-17-test-randomness.md)):
+the summary adds "It adds random values to tests without a seed, so a failure may not happen again
+when you look (review before you merge): list/zz_random_test.go:9 `n := 1 + rand.Intn(20)`".
+Reading the five projects' existing tests as if they were new names 5 lines, one in Go's
+`container/heap` and four in Mnemonist's sort tests; none of them seed.
+
 ## A second language: Go
 
 Everything above is JavaScript with mocha. To see whether the relay's judgement holds elsewhere, the
