@@ -7,7 +7,10 @@ const MANIFESTS = [
   { test: (f) => basename(f) === "package.json" && !f.split("/").includes("node_modules"), parse: packageJson },
   { test: (f) => /^requirements[^/]*\.txt$/.test(basename(f)), parse: requirements },
   { test: (f) => basename(f) === "go.mod", parse: goMod },
-  { test: (f) => basename(f) === "Cargo.toml", parse: cargoToml }
+  { test: (f) => basename(f) === "Cargo.toml", parse: cargoToml },
+  { test: (f) => basename(f) === "pyproject.toml", parse: pyprojectToml },
+  { test: (f) => basename(f) === "Pipfile", parse: pipfile },
+  { test: (f) => basename(f) === "Gemfile" || /\.gemspec$/.test(f), parse: gemfile }
 ];
 
 /** Is `file` (a repository path) a manifest whose dependencies are read? */
@@ -63,6 +66,75 @@ export function cargoToml(text) {
     if (!m) continue;
     const v = /^"([^"]*)"/.exec(m[2]) ?? /version\s*=\s*"([^"]*)"/.exec(m[2]);
     out.set(m[1], v ? v[1] : m[2].includes("path") ? "a local path" : m[2].includes("git") ? "a git repository" : m[2]);
+  }
+  return out;
+}
+
+/** One PEP 508 requirement ("requests[socks]>=2.31; python_version>'3'") as [name, spec]. */
+function pep508(req) {
+  const m = /^\s*([A-Za-z0-9][A-Za-z0-9._-]*)\s*(\[[^\]]*\])?\s*([^;]*)/.exec(req);
+  return m ? [m[1].toLowerCase().replace(/[-_.]+/g, "-"), m[3].trim().replace(/^\((.*)\)$/, "$1") || "any version"] : null;
+}
+
+/**
+ * name → version spec in a pyproject.toml: PEP 621's `dependencies` and `optional-dependencies`,
+ * PEP 735's `[dependency-groups]`, and Poetry's dependency tables. Build requirements aren't read.
+ */
+export function pyprojectToml(text) {
+  const out = new Map();
+  let sec = "", array = null;
+  const add = (str) => { const r = pep508(str); if (r) out.set(r[0], r[1]); };
+  // Strings in an array, leaving out inline tables such as PEP 735's {include-group = "dev"}.
+  const strings = (s) => [...s.replace(/\{[^}]*\}/g, "").matchAll(/"((?:[^"\\]|\\.)*)"|'([^']*)'/g)].map((x) => x[1] ?? x[2]);
+  for (const raw of text.split(/\r?\n/)) {
+    const line = raw.replace(/\s#.*$/, "").replace(/^#.*$/, "").trim();
+    if (array) {
+      for (const str of strings(line)) add(str);
+      if (line.includes("]")) array = null;
+      continue;
+    }
+    const head = /^\[([^\]]+)\]$/.exec(line);
+    if (head) { sec = head[1].trim(); continue; }
+    const kv = /^([A-Za-z0-9_.-]+|"[^"]+")\s*=\s*(.*)$/.exec(line);
+    if (!kv) continue;
+    const key = kv[1].replace(/"/g, ""), val = kv[2];
+    const arrayOfReqs = (sec === "project" && key === "dependencies") || sec === "project.optional-dependencies" || sec === "dependency-groups";
+    if (arrayOfReqs && val.startsWith("[")) {
+      for (const str of strings(val)) add(str);
+      if (!val.includes("]")) array = true;
+    } else if (/^tool\.poetry(\.group\.[^.]+)?\.(dependencies|dev-dependencies)$/.test(sec) && key.toLowerCase() !== "python") {
+      const v = /^"([^"]*)"/.exec(val) ?? /version\s*=\s*"([^"]*)"/.exec(val);
+      out.set(key.toLowerCase().replace(/[-_.]+/g, "-"), v ? v[1] : val.includes("path") ? "a local path" : val.includes("git") ? "a git repository" : val);
+    }
+  }
+  return out;
+}
+
+/** name → version spec in a Pipfile's [packages] and [dev-packages]. */
+export function pipfile(text) {
+  const out = new Map();
+  let inDeps = false;
+  for (const raw of text.split(/\r?\n/)) {
+    const line = raw.replace(/\s#.*$/, "").trim();
+    const sec = /^\[([^\]]+)\]$/.exec(line);
+    if (sec) { inDeps = sec[1] === "packages" || sec[1] === "dev-packages"; continue; }
+    const m = inDeps && /^"?([A-Za-z0-9][A-Za-z0-9._-]*)"?\s*=\s*(.+)$/.exec(line);
+    if (!m) continue;
+    const v = /^"([^"]*)"/.exec(m[2]) ?? /version\s*=\s*"([^"]*)"/.exec(m[2]);
+    out.set(m[1].toLowerCase().replace(/[-_.]+/g, "-"), !v || v[1] === "*" ? "any version" : v[1]);
+  }
+  return out;
+}
+
+/** gem → version spec in a Gemfile (`gem "rails", "~> 7.1"`) or a gemspec (`add_dependency`). */
+export function gemfile(text) {
+  const out = new Map();
+  for (const raw of text.split(/\r?\n/)) {
+    const line = raw.replace(/(^|\s)#.*$/, "").trim();
+    const m = /^(?:gem|\w+\.add_(?:runtime_|development_)?dependency)\s*\(?\s*["']([^"']+)["']((?:\s*,\s*["'][^"']*["'])*)/.exec(line);
+    if (!m) continue;
+    const versions = [...m[2].matchAll(/["']([^"']*)["']/g)].map((x) => x[1]);
+    out.set(m[1], versions.length ? versions.join(", ") : "any version");
   }
   return out;
 }
