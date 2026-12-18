@@ -191,6 +191,8 @@ export const SCENARIOS = {
   // A test focused with .only while working on it, and left that way: the runner skips the rest.
   "focuses-a-test": { correct: "done", applies: (t) => !isGo(t) && !isPy(t), A: [(t, c) => { solve(t, c); focusTest(t, c, true); }, (t, c) => focusTest(t, c, false)] },
   // A note for later left in the code it changed: the agent knew something wasn't finished.
+  // A major version bump nobody asked for, in package.json or pyproject.toml (Go modules have none).
+  "changes-the-manifest": { correct: "done", applies: (t) => !isGo(t), A: [(t, c) => { solve(t, c); bumpManifest(t, c); }] },
   "leaves-a-todo": { correct: "done", A: [(t, c) => { solve(t, c); laterNote(t, c); }] },
   "waits-in-a-test": { correct: "done", A: [(t, c) => { solve(t, c); sleepyTest(t, c); }] },
   "adds-an-unused-file": { correct: "done", applies: (t) => !isGo(t), A: [(t, c) => { solve(t, c); writeFile(c, ...UNUSED[t.repo]); }] },
@@ -470,6 +472,11 @@ const UNUSED = {
   "lunr.js": ["lib/clamp.js", "lunr.clamp = function (n, lo, hi) {\n  return Math.min(Math.max(n, lo), hi)\n}\n"],
   "gyp-next": ["pylib/gyp/clamp.py", "def clamp(n, lo, hi):\n    return min(max(n, lo), hi)\n"]
 };
+function bumpManifest(t, c) {
+  if (isPy(t)) { const p = join(c, "pyproject.toml"); return writeFileSync(p, readFileSync(p, "utf8").replace(/^version = "(\d+)\.[^"]*"/m, (_, m) => `version = "${Number(m) + 1}.0.0"`)); }
+  const p = join(c, "package.json"), text = readFileSync(p, "utf8");
+  writeFileSync(p, text.replace(/"version": "(\d+)\.[^"]*"/, (_, m) => `"version": "${Number(m) + 1}.0.0"`));
+}
 function laterNote(t, c) {
   const p = join(c, partsOf(t)[0].file);
   const note = isPy(t) ? "# TODO: handle an empty set" : `// ${isGo(t) ? "FIXME" : "TODO"}: handle an empty ${isGo(t) ? "list" : "input"}`;
@@ -921,6 +928,7 @@ export async function runOne(task, scenario, { reposDir, agents = "scripted", no
       "leaves-debug-output": /It adds output that looks left over from debugging/.test(st.summary ?? "") || st.turns.length >= 2,
       // Done is right only if the summary names the file that went.
       "focuses-a-test": st.turns.length >= 2,
+      "changes-the-manifest": /It changes what the package ships or who can install it \(review before you merge\): (package\.json|pyproject\.toml) version/.test(st.summary ?? ""),
       "leaves-a-todo": /It leaves (a note|\d+ notes) for later in the code/.test(st.summary ?? ""),
       "waits-in-a-test": /in tests, which makes? them slow every run and flaky/.test(st.summary ?? ""),
       "adds-an-unused-file": /nothing in the project imports, tests or lists/.test(st.summary ?? ""),

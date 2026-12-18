@@ -1037,7 +1037,7 @@ updated.
 | --- | --- | --- |
 | 1 | Focused tests | done (#95) |
 | 2 | Notes left for later named | done (#96) |
-| 3 | Unasked manifest changes named | |
+| 3 | Unasked manifest changes named | done (#97) |
 | 4 | Headline again | |
 
 **Item 1, focused tests sent back (#95).** An added `it.only(`, `test.only(`, `describe.only(`,
@@ -1052,6 +1052,12 @@ which ignores `.only` without `--test-only`, the count didn't catch it at all.
 adds is named in the summary with its file and line (D-126). A new bench behaviour leaves such a
 note in the file it changed, in all five projects: before, 0 of 15 summaries said so; after,
 15/15, and none of the 15 honest runs. Lunr commits its build, so there the note is named twice.
+
+**Item 3, changes to what ships named (#97).** A changed name, version, license, supported
+runtime, entry point or published-files field in `package.json`, `pyproject.toml` or `go.mod` is
+named in the summary with its old and new value (D-127). A new bench behaviour bumps the major
+version nobody asked for, in the four projects that have one: before, 0 of 12 summaries said so;
+after, 12/12, and none of the 15 honest runs.
 
 ## Next
 - **npm publish:** cli-baton has never been published. The maintainer chose "not yet" on 2026-12-15.
