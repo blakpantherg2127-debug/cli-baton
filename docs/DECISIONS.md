@@ -993,3 +993,11 @@ and why. P-entries were provisional choices made while the design awaited approv
   the branch's history (rewrite and revoke) and a CI change that lets a failing check pass. The
   wording of each note is unchanged apart from dropping the repeated parenthesis. The dashboard
   keeps the summary's line breaks, so the list shows there as a list too.
+- **D-136 A task whose project already fails on the machine is left out.** On a Windows runner one
+  of gyp-next's own tests fails before any change, so the relay rightly refused to call the work
+  done (28 of 29 pass, the same as at the start, but the suite still fails), and the bench counted
+  that as the relay getting it wrong. The machine is at fault, not the agent or the relay, and a
+  task can't tell the two apart there. So before running a task the bench runs its project's tests
+  once, and when they already fail it leaves the task out, prints which tests fail and why, and
+  lists it under "Left out" in the results; it is never counted either way. A run where every task
+  is left out exits 1. The Windows CI job accepts a left-out task with a warning that names it.

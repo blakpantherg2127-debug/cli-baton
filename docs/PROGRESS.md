@@ -1174,7 +1174,17 @@ on main, so that part is dropped. #33 is left open for Rowan to close.
 
 | # | item | state |
 | --- | --- | --- |
-| 1 | Real-agent kit on Windows in CI | |
+| 1 | Real-agent kit on Windows in CI | done (#107) |
 | 2 | Read the notes left on accepted work | |
 | 3 | README and quickstart, run for real | |
 | 4 | Headline again, if needed | |
+
+**Item 1 (#107).** A `windows-latest` job runs `scripts\real-agent-run.ps1` with the stand-in CLI on
+one JavaScript, one Go and one Python task. It found six things a Windows PC would have hit, all
+fixed: the stand-in rewrote CRLF files with LF, the bench looked for npm's gyp only where Linux puts
+it, there was no `python3` (the script now makes a temporary one from `python` or `py`), Windows
+PowerShell 5.1 stopped on the first line a native program wrote to stderr, its log came out as
+UTF-16, and failing unittest names were lost in CRLF output (that one was in the relay itself, not
+only the bench). One of gyp-next's own tests fails on the runner before any change, so the Python
+task is left out there and named, not counted (D-136). JavaScript and Go: 2 of 2 ended correctly.
+What it shows: the kit's plumbing works on Windows. What it doesn't: anything about a real agent.
