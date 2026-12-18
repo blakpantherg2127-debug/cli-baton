@@ -703,3 +703,12 @@ test("environment variables the work starts reading in library code are named in
   assert.match(st.summary, /It starts reading an environment variable the project didn't use before, so whoever runs the code may have to set it \(review before you merge\): ADD_LIMIT \(lib\.js:\d+\)\./);
   assert.equal(st.envReads[0].name, "ADD_LIMIT");
 });
+
+test("a note about the change the goal asks for is left out of the summary but kept in the state", async () => {
+  const dir = repo();
+  const lib = GOOD_LIB.replace(/\n$/, "") + "\nconst limit = Number(process.env.ADD_LIMIT ?? 100);\n";
+  const { r, st } = await run(dir, [both(write("lib.js", lib))], { check: ["node accept.js"], goal: "Make the add limit configurable" });
+  assert.equal(r.status, "done");
+  assert.doesNotMatch(st.summary, /environment variable/);
+  assert.equal(st.envReads[0].name, "ADD_LIMIT");
+});

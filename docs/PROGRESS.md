@@ -1121,7 +1121,7 @@ run with real agents. Beta users are his to find; nothing here contacts anyone.
 | # | item | state |
 | --- | --- | --- |
 | 1 | Measure the checks on accepted work | done (#101) |
-| 2 | Drop notes the goal explains; skip vendored frameworks | |
+| 2 | Drop notes the goal explains; skip vendored frameworks | done (#102) |
 | 3 | One review list | |
 | 4 | Real-agent run kit | |
 | 5 | Headline again | |
@@ -1129,3 +1129,9 @@ run with real agents. Beta users are his to find; nothing here contacts anyone.
 **Item 1, the checks on accepted work (#101).** Of 395 accepted commits in Denque, gyp-next, Lunr and
 Mnemonist, 2 would be refused, both real slips that shipped. The noise is in the notes: manifest
 changes on 21% to 24% of commits (releases) and CI changes on 45% of gyp-next's (workflow bumps).
+
+
+**Item 2, notes the goal explains (#102).** A note about the change the goal asks for (a release's
+version bump, a CI goal's workflows, an upgrade's dependencies, a cleanup's deleted files) is left
+out of the summary, and no check reads vendored code (D-132). On the 395 accepted commits with each
+message as the goal: notes 213 to 90, commits with no note 53% to 81%.

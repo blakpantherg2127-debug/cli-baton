@@ -5,7 +5,10 @@
 // on ordinary work. It measures noise, not catches: a commit with a real problem can be in the
 // history too, so each refusal is listed for a person to judge.
 //
-//   node bench/history-notes.mjs --repos /tmp/hist --last 100 --out results/x.json
+// --message-as-goal reads each commit's message as the goal it was made for, so a note the goal
+// explains (a release bumps the version) is left out, as the relay does with a real goal (D-132).
+//
+//   node bench/history-notes.mjs --repos /tmp/hist --last 100 [--message-as-goal] --out results/x.json
 
 import { readdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -39,9 +42,10 @@ import { manifestChanges } from "../src/manifest-changes.js";
 import { addedNetworkTests } from "../src/test-network.js";
 import { addedTestRandomness } from "../src/test-randomness.js";
 import { addedEnvReads } from "../src/env-vars.js";
+import { explainedByGoal } from "../src/goal-notes.js";
 
 const arg = (name, d) => { const i = process.argv.indexOf(`--${name}`); return i > 0 ? process.argv[i + 1] : d; };
-const reposDir = arg("repos", "/tmp/hist"), last = Number(arg("last", 100)), out = arg("out");
+const reposDir = arg("repos", "/tmp/hist"), last = Number(arg("last", 100)), out = arg("out"), asGoal = process.argv.includes("--message-as-goal");
 
 // Checks that send the work back, then checks that add a note to the summary.
 const REFUSE = {
@@ -79,8 +83,11 @@ const NOTE = {
   "new environment variables": addedEnvReads,
 };
 
+// The relay's state key for each note a goal can explain.
+const KEY = { "new dependencies": "dependencies", "public names removed": "removedNames", "files deleted": "deleted", "whitespace-only files": "whitespaceOnly", "manifest fields changed": "manifestChanges", "CI configuration changed": "ciChanges", "new environment variables": "envReads" };
+
 const git = (cwd, ...a) => execFileSync("git", a, { cwd, encoding: "utf8", maxBuffer: 1 << 26 }).trim();
-const result = { last, repos: {} };
+const result = { last, messageAsGoal: asGoal, repos: {} };
 for (const repo of readdirSync(reposDir).sort()) {
   const cwd = join(reposDir, repo);
   const commits = git(cwd, "rev-list", "--no-merges", "--first-parent", `--max-count=${last}`, "HEAD").split("\n").filter(Boolean);
@@ -89,11 +96,15 @@ for (const repo of readdirSync(reposDir).sort()) {
     const parent = git(cwd, "rev-list", "--parents", "-n", "1", sha).split(" ")[1];
     if (!parent) { r.commits--; continue; }
     let notes = 0;
+    const message = asGoal ? git(cwd, "log", "-1", "--format=%B", sha) : null;
     for (const [kind, table] of [["refuse", REFUSE], ["note", NOTE]]) {
       for (const [name, fn] of Object.entries(table)) {
         const found = await fn(cwd, parent, sha).catch(() => []);
         const n = Array.isArray(found) ? found.length : 0;
         if (!n) continue;
+        // The relay keeps a CI warning (a failing check could pass) even when the goal is about CI.
+        const warns = name === "CI configuration changed" && found.some((c) => c.notes?.length);
+        if (kind === "note" && asGoal && !warns && explainedByGoal(KEY[name], message)) continue;
         const e = (r[kind][name] ??= { commits: 0, examples: [] });
         e.commits++;
         if (kind === "note") notes++;
@@ -120,7 +131,7 @@ const examples = (kind) => repos.flatMap((p) => Object.entries(result.repos[p][k
 const md = `# The relay's checks on real projects' own history
 
 The last ${last} commits (no merges) of each project, each read as if an agent had just made it.
-The maintainers accepted every one of them.
+The maintainers accepted every one of them.${asGoal ? " Each commit's message is read as its goal, so a note the goal explains is left out." : ""}
 
 ## Checks that refuse a done
 
