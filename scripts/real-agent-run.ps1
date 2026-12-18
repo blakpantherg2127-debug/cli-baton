@@ -67,7 +67,10 @@ Write-Host "Running $($run.Count) tasks with $Agents. Projects are cloned into $
 # Windows PowerShell turns a native program's stderr into errors, which "Stop" would make fatal on
 # the first progress line, so the run itself goes through with "Continue" and its exit code decides.
 $ErrorActionPreference = "Continue"
-node packages/core/bench/real-repos.mjs --agents $Agents --tasks ($run -join ",") --repos $Repos --out $out 2>&1 | ForEach-Object { "$_" } | Tee-Object -FilePath $log
+# The log is written as UTF-8 line by line (Tee-Object in Windows PowerShell 5.1 writes UTF-16).
+$logPath = Join-Path (Get-Location) $log
+[System.IO.File]::WriteAllText($logPath, "")
+node packages/core/bench/real-repos.mjs --agents $Agents --tasks ($run -join ",") --repos $Repos --out $out 2>&1 | ForEach-Object { $line = "$_"; Write-Host $line; [System.IO.File]::AppendAllText($logPath, $line + [Environment]::NewLine) }
 $code = $LASTEXITCODE
 $ErrorActionPreference = "Stop"
 Write-Host ""
