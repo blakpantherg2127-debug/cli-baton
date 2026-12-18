@@ -801,3 +801,11 @@ and why. P-entries were provisional choices made while the design awaited approv
   isn't matched in URLs), in any slash style and JSON-escaped, send the work back. Lock files and
   vendored folders aren't read, and tests count too, since a test with such a path also runs only
   here.
+- **D-112 Debug output in library code is named for review, not refused.** A `console.log` or
+  `print` left in a library passes every test and then prints on every caller's output. Programs
+  and commands print on purpose, and a library may log by design, so refusing would turn away
+  correct work. The relay names lines the work adds that are only an output call
+  (`console.log`, `print`, `fmt.Println`, `dbg!`, `System.out.println`, `var_dump`, `pp`) in
+  files that aren't tests, commands, scripts, examples, benchmarks or docs, like comments that
+  silence a check (D-100). Projects whose lint refuses console calls, as Lunr's does, already
+  send it back.

@@ -157,6 +157,10 @@ Each of these prints a `note:` line, so you can see it happened.
   the like. Many are legitimate, so the relay doesn't refuse them; it names them so a check that
   passes only because the work silenced it doesn't go unread. Lines in `node_modules`, vendored
   and built folders, lock files and Markdown aren't read, but a built file that is committed is.
+- **Output that looks left over from debugging**, in library code, with its files and lines, in
+  the summary: `console.log(`, `print(`, `fmt.Println(`, `dbg!(` and the like on a line of its
+  own, outside tests, commands, scripts, examples and benchmarks. Every caller of the library
+  would get it on its own output; programs print on purpose, so it is named, not refused.
 - **Placeholder code the tests don't reach**, with its files and lines, in the summary: a method
   that only throws "not implemented", `raise NotImplementedError`, `panic("not implemented")`,
   `todo!()`, `unimplemented!()`, or a "TODO: implement" comment, added outside the tests. Part of
