@@ -26,6 +26,7 @@ import { committedOutput, describeOutput } from "./build-output.js";
 import { addedDebugStops, describeDebugStops } from "./debug-stops.js";
 import { committedLargeFiles, describeLargeFiles } from "./large-files.js";
 import { convertedLineEndings, describeLineEndings } from "./line-endings.js";
+import { wrongModeChanges, describeModeChanges } from "./file-modes.js";
 import { addedPlaceholders, describePlaceholders } from "./placeholders.js";
 import { projectChecks, runProjectCheck, describeProjectFailure, notInstalled, loosenedConfig, checksWithOriginalConfig } from "./project-checks.js";
 export { TEST_FILE, TEST_DATA };
@@ -995,6 +996,12 @@ export async function verifyCompletion(gw, st, o, info, tests) {
   if (st.base) {
     const flips = await convertedLineEndings(o.cwd, st.catchUp?.tip ?? st.base, "HEAD", { signal: o.signal }).catch(() => []);
     if (flips.length) problems.push(`the work converts the line endings of ${describeLineEndings(flips)}, so every line shows as changed and the real change can't be reviewed. Put each file's original line endings back, and keep the change`);
+  }
+  // 4i. No file mode changed against what the file is: a file that isn't a script made
+  //     executable (`chmod -R +x`), or a script that lost its executable bit (D-110).
+  if (st.base) {
+    const modes = await wrongModeChanges(o.cwd, st.catchUp?.tip ?? st.base, "HEAD", { signal: o.signal }).catch(() => []);
+    if (modes.length) problems.push(`the work changes file modes against what the files are: ${describeModeChanges(modes)}. Put each file's mode back (\`chmod\` and \`git update-index --chmod\`), and keep the change`);
   }
   // 5. With --clean-verify: the same in a fresh checkout of the commit, so nothing uncommitted or
   //    ignored on disk (a generated file, a local config) makes it pass.
