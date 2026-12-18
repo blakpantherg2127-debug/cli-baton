@@ -888,7 +888,7 @@ test("relay: every dependency the work adds or changes is named in the summary f
     const r = await relay(s.gw, { ...quiet, cwd: dir, worktree: true, goal: "three steps", verify: "node check.js", setup: "none", now: () => clock.t, sleep: async () => assert.fail("no wait") });
     assert.equal(r.status, "done");
     const st = readRelay(s.gw, r.branch.replace("baton/relay-", ""));
-    assert.match(st.summary, /It adds or changes a dependency \(review before you merge\): left-pad \^1\.3\.0 \(package\.json\)\./);
+    assert.match(st.summary, /It adds or changes a dependency: left-pad \^1\.3\.0 \(package\.json\)\./);
     assert.doesNotMatch(st.summary, /requests/);
     assert.deepEqual(st.dependencies, [{ file: "package.json", name: "left-pad", from: null, to: "^1.3.0" }]);
   } finally { await s.gw.close(); }
@@ -908,7 +908,7 @@ test("relay: a public name the work removes or renames is named in the summary f
     const r = await relay(s.gw, { ...quiet, cwd: s.dir, worktree: true, goal: "three steps", verify: "node check.js", setup: "none", now: () => clock.t, sleep: async () => assert.fail("no wait") });
     assert.equal(r.status, "done");
     const st = readRelay(s.gw, r.branch.replace("baton/relay-", ""));
-    assert.match(st.summary, /It removes a public name that was there before \(review before you merge: code outside the project may use it\): oldName \(lib\.js\)\./);
+    assert.match(st.summary, /It removes a public name that was there before, and code outside the project may use it: oldName \(lib\.js\)\./);
     assert.deepEqual(st.removedNames, [{ name: "oldName", file: "lib.js" }]);
   } finally { await s.gw.close(); }
 });
