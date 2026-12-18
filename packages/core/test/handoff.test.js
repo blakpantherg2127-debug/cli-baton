@@ -194,3 +194,22 @@ test("handoff from a long real session that hit its limit (patterns from a real 
   assert.ok(text.indexOf("In progress when") < text.indexOf("### Done"), "where the work stands comes before the lists");
   assert.match(text, /stopped here because it hit its usage limit/);
 });
+
+test("a step reported with part of it still to do is open, never done (found running the beta guide)", () => {
+  const sk = buildSkeleton(session([
+    ["user", "Add a --json flag to the report command and test it."],
+    ["assistant", "Added the --json flag in src/report.js; the tests are still to write."],
+    ["assistant", "Wrote the parser for `--since` in src/args.js. The `--until` flag is not yet wired in src/args.js. Fixed the remaining 3 lint errors in src/report.js."]
+  ]));
+  assert.ok(!sk.done.some((d) => /still to write|not yet wired/.test(d)), `unfinished steps aren't done: ${sk.done.join(" | ")}`);
+  assert.ok(sk.done.some((d) => /Wrote the parser/.test(d)) && sk.done.some((d) => /Fixed the remaining 3 lint errors/.test(d)), "finished steps still are");
+  assert.ok(sk.open.some((o) => /tests are still to write/.test(o)), "an earlier unfinished step is an open item");
+  // The beta guide's case: the unfinished step is the last thing the agent said.
+  const last = buildSkeleton(session([
+    ["user", "Add a --json flag to the report command. The deadline is March 3."],
+    ["assistant", "Added the flag in src/report.js; the tests are still to write."]
+  ]));
+  assert.deepEqual(last.done, []);
+  assert.deepEqual(last.open, [], "it's said once, under In progress");
+  assert.match(renderHandoff(last), /In progress when the session stopped \(finish this first\): Added the flag in src\/report\.js; the tests are still to write\./);
+});
