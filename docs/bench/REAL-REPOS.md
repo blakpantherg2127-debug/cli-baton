@@ -1267,6 +1267,25 @@ Those four rules were tuned on this same history, so the drop is partly fitted t
 the planted versions of each behaviour (debug output, a deleted file, a new skipped test, a TODO, a
 placeholder, and an honest run as control) still end as expected on all 15 tasks: 90 of 90 runs.
 
+**Go and a second Python project (D-140).** The same reading on the last 100 accepted commits of
+go-cmp (Go) and itsdangerous (Python). Nothing was refused. Five rules made notes no reviewer needs
+and were narrowed: an assignment to a variable named `pp` read as debug output, a random call
+inside a string (a test's input program) read as randomness, `tests.py` and `docs/` read as code
+with public names, a name removed under Go's `internal/` (which nothing outside the module can
+import) read as public, and a commit about the test matrix still noted its CI change
+([results](../../packages/core/bench/real-repos/results/2026-12-18-history-notes-go-python.md)):
+
+| | go-cmp notes | itsdangerous notes | first four projects' notes |
+| --- | --- | --- | --- |
+| before | 31 (74 of 100 commits with none) | 10 (91 with none) | 82 (328 of 395 with none) |
+| after | 21 (82 with none) | 7 (93 with none) | 80 (330 with none) |
+
+These rules were tuned on this history too. The 28 notes left are real: TODOs added by work that
+wasn't about them, deleted files, and CI changes the message doesn't name. On the bench, the
+planted versions of the behaviours they touch (debug output, unseeded randomness, a removed public
+name, a TODO, a loosened CI file, and an honest run as control) end as expected in all 81 runs
+that apply across the 15 tasks.
+
 ## A second language: Go
 
 Everything above is JavaScript with mocha. To see whether the relay's judgement holds elsewhere, the
