@@ -1126,7 +1126,7 @@ run with real agents. Beta users are his to find; nothing here contacts anyone.
 | --- | --- | --- |
 | 1 | Measure the checks on accepted work | done (#101) |
 | 2 | Drop notes the goal explains; skip vendored frameworks | done (#102) |
-| 3 | One review list | |
+| 3 | One review list | done (#104) |
 | 4 | Real-agent run kit | done (#103); the run itself is Rowan's |
 | 5 | Headline again | |
 
@@ -1144,3 +1144,7 @@ message as the goal: notes 213 to 90, commits with no note 53% to 81%.
 Code on Rowan's Windows PC in one command, and docs/REAL-AGENT-RUN.md says what it costs and what to
 send back (D-133). The path was checked here with a stand-in CLI: 3/3 tasks driven, verified and
 judged. That's plumbing only. **The real-agent number needs Rowan's PC:** nothing here can produce it.
+
+**Item 3, one review list (#104).** The notes are now a "Review before you merge:" list at the end of
+the summary, one line each, instead of sentences that each repeat "(review before you merge)"
+(D-134). Warnings that need action stay in the summary's body.

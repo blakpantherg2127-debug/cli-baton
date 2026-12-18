@@ -985,3 +985,11 @@ and why. P-entries were provisional choices made while the design awaited approv
   stand-in CLI (`bench/stand-in-claude.mjs`) that answers like Claude Code and writes the reference
   solution: 3 of 3 tasks were driven, verified and judged. That shows the plumbing, not what an
   agent can do, and its results file says so in its title.
+- **D-134 Review notes come as one list.** Up to now each note was a sentence appended to the
+  summary with its own "(review before you merge)", so a run with three notes read as one long
+  paragraph and the actual result was buried in it. The notes now go into a list at the end of the
+  summary, under "Review before you merge:", one line each, in the order the checks run. A summary
+  with no notes has no list. Warnings that need action stay in the summary's body: a credential in
+  the branch's history (rewrite and revoke) and a CI change that lets a failing check pass. The
+  wording of each note is unchanged apart from dropping the repeated parenthesis. The dashboard
+  keeps the summary's line breaks, so the list shows there as a list too.
