@@ -15,6 +15,9 @@ const RE = {
   strongDecision: /\b(?:decided|decision|chose|chosen|settled on|agreed|the plan is)\b/i,
   constraint: /\b(?:must(?: not)?|never|always|don'?t|do not|cannot|can'?t|require[sd]?|requirements?|deadline|no more than|at most|at least \d|maximum|minimum)\b/i,
   done: /\b(?:done|completed|finished|implemented|fixed|added|created|merged|migrated|wrote|written|updated|removed|deployed|passing|passes)\b/i,
+  // A sentence that reports work and says part of it isn't finished ("Added the flag; the tests are
+  // still to write."): the step is open, not done (found running the beta guide).
+  unfinished: /\b(?:still (?:to|needs?|has to|have to|missing|left|failing|fails)|yet to|not yet|left to (?:do|write|add|fix|test)|half[- ]done|partially)\b/i,
   open: /\b(?:todo|to-do|open question|unclear|not sure|tbd|undecided|blocked on|still need to decide|need(?:s)? (?:a|to make a) decision)\b/i,
   next: /\b(?:next(?: step)?(?: is\b|:)|then we\b|after that\b|now (?:we|i) (?:will|should|need to)\b|plan:|the next thing\b)/i,
   supersede: /\b(?:actually|instead|change of plan|no longer|scratch that|correction|switch(?:ed|ing)? to|rather than|not .{1,40} any ?more|update:|changed to|moved to|replace[sd]? .{1,40} with)\b/i,
@@ -126,7 +129,7 @@ export function buildSkeleton(session, { recentTurns = 6, workspace } = {}) {
         else if ((RE.decision.test(s) || RE.supersede.test(s)) && (user || solid || RE.strongDecision.test(s))) add("decisions", s, { turn: idx, user });
         else if ((user && RE.constraint.test(s)) || (solid && s.length < 260 && !(turn.role === "assistant" && RE.done.test(s)))) add("facts", s, { turn: idx, user });
       }
-      if (!user && !talk && solid && RE.done.test(s) && !isQuestion && !RE.open.test(s)) add("done", s, { turn: idx });
+      if (!user && !talk && solid && RE.done.test(s) && !isQuestion && !RE.open.test(s)) add(RE.unfinished.test(s) ? "open" : "done", s, { turn: idx });
       if (RE.open.test(s) || (turn.role === "user" && isQuestion && idx < session.turns.length - 1 && !answered(session, idx))) add("open", s, { turn: idx });
       if (RE.next.test(s)) next = { text: clip(s), turn: idx };
     }
@@ -173,6 +176,9 @@ export function buildSkeleton(session, { recentTurns = 6, workspace } = {}) {
     const said = agentTurns.slice(-2).flatMap((i) => splitSentences(session.turns[i].text)).filter((x) => !RE.limit.test(x));
     if (said.length) sections.inProgress = clip(said.slice(-3).join(" "));
   }
+  // An unfinished step the agent was on when it stopped is said once, under "In progress", not
+  // again under Open items.
+  if (sections.inProgress) sections.open = sections.open.filter((t) => !sections.inProgress.includes(t));
   if (wall && wall.turn >= (agentTurns.at(-1) ?? -1) - 1) sections.stopped = wall.text;
   sections.latest = lastAsk ? clip(String(lastAsk.text).trim(), MAX_USER_ITEM) : null;
   const older = session.turns.slice(0, Math.max(0, session.turns.length - recentTurns));
