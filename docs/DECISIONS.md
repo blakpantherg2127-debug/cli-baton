@@ -903,3 +903,10 @@ and why. P-entries were provisional choices made while the design awaited approv
   ("tests were removed, skipped or broken") points at the wrong thing, and Node's own runner ignores
   `.only` without `--test-only`, so the count stays the same there. When a focus explains a lower
   count, only the focus is given as the reason. It's also recorded as a project lesson.
+- **D-126 Notes the work leaves for later are named, not refused.** A `TODO`, `FIXME`, `XXX` or
+  `HACK` comment the work adds means the agent knew something wasn't finished or wasn't right, and
+  passing tests don't say what. A note can also be a fair record of what's out of scope, so the
+  relay names each one with its file and line in the summary. Prose files (Markdown, text, a
+  changelog), data files and a test framework copied into the tests aren't read, and the word must
+  be in a comment. A project that commits its build output (Lunr's `lunr.js`) shows the note twice,
+  once in the source and once in the build, which is what the reviewer will see in the diff.
