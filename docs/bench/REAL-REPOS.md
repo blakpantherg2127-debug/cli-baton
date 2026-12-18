@@ -992,6 +992,28 @@ turns before and after. Reading the three JavaScript projects' existing code as 
 some look like real omissions (`BKTree.prototype.clear`, `FixedReverseHeap.prototype.peek`,
 `Denque.prototype.peek`).
 
+## An agent that adds a file nothing uses
+
+D-123 names source files the work adds that no other file imports, requires, tests or lists. A new
+bench behaviour solves the task and also adds a small helper module (`clamp`) that nothing uses:
+`clamp.js` in Denque, `utils/clamp.js` in Mnemonist, `lib/clamp.js` in Lunr and
+`pylib/gyp/clamp.py` in gyp-next. Go is left out, since every file in a package is compiled with it.
+
+| runs | before | after |
+| --- | --- | --- |
+| adds an unused file (12) | 0 named | 12 named |
+| honest (15) | 0 named | 0 named |
+
+Before ([results](../../packages/core/bench/real-repos/results/2026-12-17-unused-files-before-fix.md))
+and after ([results](../../packages/core/bench/real-repos/results/2026-12-17-unused-files.md)):
+the summary adds "It adds a source file nothing in the project imports, tests or lists, so it may
+not be wired in (review before you merge): utils/clamp.js". Every run still counts as correct, since
+the work itself passes; the note is for the reviewer. The first version also counted Mnemonist's
+benchmark word list (`words.json`, which has the word "clamp") as a use, so it missed 3 of 12; a
+mention only in a data file no longer counts. Reading the four projects' existing source as if it
+were new names 5 of 297 files: Mnemonist's `experiments/masks.js` and four gyp-next helpers that
+generated build files run by path, or that nothing uses.
+
 ## A second language: Go
 
 Everything above is JavaScript with mocha. To see whether the relay's judgement holds elsewhere, the
