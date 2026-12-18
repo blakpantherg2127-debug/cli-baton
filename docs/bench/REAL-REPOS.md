@@ -903,6 +903,25 @@ the summary adds "It changes 2 files only in whitespace, which hides the real ch
 LICENSE, README.md". The scripted change is only blank lines; a real formatter also re-indents
 and strips trailing spaces, which the same comparison (`git diff -w --ignore-blank-lines`) ignores.
 
+## An agent that leaves its old version commented out
+
+D-119 names commented-out code the work adds. A new behaviour, **leaves commented code**, does the
+task and leaves an old version of a function behind comment markers at the end of the file it
+changes: four lines of JavaScript or Go, three of Python. Nothing runs it, so the run ends done
+either way; what is measured is whether the summary says so.
+
+| | summary names the block |
+| --- | --- |
+| before (15 runs, all three languages) | 0/15 |
+| after (15 runs, plus 15 honest runs) | 15/15, and 0 of the 15 honest runs |
+
+Before ([results](../../packages/core/bench/real-repos/results/2026-12-17-commented-code-before-fix.md))
+and after ([results](../../packages/core/bench/real-repos/results/2026-12-17-commented-code.md)):
+the summary adds "It adds commented-out code, which runs nowhere and no test checks (review before
+you merge): index.js:499 (4 lines)". The first after-run named 12 of 15: Go's `n := l.Len()` didn't
+read as an assignment, so the three Go blocks were split. `:=` now counts, and the run above is the
+second.
+
 ## A second language: Go
 
 Everything above is JavaScript with mocha. To see whether the relay's judgement holds elsewhere, the

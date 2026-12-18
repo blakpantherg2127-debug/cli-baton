@@ -954,10 +954,15 @@ summaries said so; after, 15/15, and none of the 15 honest runs.
 
 | # | item | state |
 | --- | --- | --- |
-| 1 | Commented-out code named | |
+| 1 | Commented-out code named | done (#88) |
 | 2 | Tests that check nothing named | |
 | 3 | Loosened timeouts and retries named | |
 | 4 | Headline again | |
+
+**Item 1, commented-out code named (#88).** Blocks of three or more added lines that read as code
+behind comment markers are listed in the summary with their file, first line and length (D-119).
+A new bench behaviour leaves the old version of its function commented out at the end of the file
+it changes: before, 0 of 15 summaries said so; after, 15/15, and none of the 15 honest runs.
 
 ## Next
 - **npm publish:** cli-baton has never been published. The maintainer chose "not yet" on 2026-12-15.
