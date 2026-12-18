@@ -215,7 +215,7 @@ export default defineAdapter({
   },
   async probe(ctx, target = {}) {
     const bin = target.bin ?? claudeBin(ctx.env);
-    if (!bin) return { tool: "claude", installed: false, reason: "claude not found on PATH (or set CLAUDE_BIN)" };
+    if (!bin) return { tool: "claude", installed: false, reason: "claude not found on PATH (npm i -g @anthropic-ai/claude-code, or set CLAUDE_BIN)" };
     return { installed: true, bin, ...(await probeClaude(bin, ctx.env)) };
   },
   async detect(ctx) {

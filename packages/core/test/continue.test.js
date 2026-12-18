@@ -82,7 +82,7 @@ test("continue: imports the latest Claude Code session and continues on a differ
     assert.equal(seen[0].cwd, f.cwd);
     assert.match(seen[0].prompt, /computeTotals/, "the handoff carries the earlier work");
     assert.match(seen[0].prompt, /March 3/);
-    assert.match(info.join("\n"), /Imported your Claude Code session/);
+    assert.match(info.join("\n"), /Imported your Claude Code session from .* \(2 turns\) as /, "it counts turns, as the agent showed them");
     // Running it again keeps going in the same cli-baton session; --show prints the handoff.
     const shown = sink();
     const s = await continueSession(gw, { cwd: f.cwd, env: f.env, out: shown, info: (x) => info.push(x), show: true });
