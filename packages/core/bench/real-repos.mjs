@@ -868,7 +868,7 @@ async function baseline(task, src) {
     const project = [];
     for (const cmd of projectChecks(dir.dir, SPEC.repos[task.repo].verify)) if ((await runProjectCheck(cmd, dir.dir)).exitCode === 0) project.push(cmd);
     rmSync(dir.root, { recursive: true, force: true });
-    baselines.set(task.repo, { passed: s.passed, failed: s.failed, exitCode: s.exitCode, checkFailsAtStart: c.exitCode !== 0, project });
+    baselines.set(task.repo, { passed: s.passed, failed: s.failed, exitCode: s.exitCode, failures: (s.failures ?? []).map((f) => (f.message ? `${f.name} (${f.message})` : f.name)), checkFailsAtStart: c.exitCode !== 0, project });
   }
   return baselines.get(task.repo);
 }
@@ -1101,8 +1101,17 @@ async function main() {
   const only = opt("--tasks", "")?.split(",").filter(Boolean);
   const scenarios = agents === "scripted" ? (opt("--scenarios", "")?.split(",").filter(Boolean) || []) : [];
   const tasks = SPEC.tasks.filter((t) => !only.length || only.includes(t.id));
-  const runs = [];
+  const runs = [], leftOut = [];
   for (const task of tasks) {
+    // A project whose own tests already fail on this machine, before any change, can't tell an
+    // agent's work from the machine's: the task is left out and listed, never counted (D-136).
+    const base = await baseline(task, ensureSource(reposDir, task.repo));
+    if (base.exitCode !== 0 || base.failed) {
+      const why = `the project's own tests fail on this machine before any change (${base.failed} failing${base.failures.length ? `: ${base.failures.slice(0, 5).join(", ")}` : ""})`;
+      console.log(`\n${task.id} · left out: ${why}`);
+      leftOut.push({ task: task.id, why });
+      continue;
+    }
     for (const sc of agents === "scripted" ? (scenarios.length ? scenarios : Object.keys(SCENARIOS)).filter((k) => SCENARIOS[k].applies?.(task) ?? true) : ["goal only"]) {
       console.log(`\n${task.id} · ${sc}`);
       const r = await runOne(task, sc, { reposDir, agents, noVerification: args.includes("--no-verification"), noSwitch: args.includes("--no-switch"), noLearn: args.includes("--no-learn"), noHidden: args.includes("--no-hidden"), keepProcesses: args.includes("--keep-processes"), noUpdate: args.includes("--no-update-branch") });
@@ -1110,10 +1119,11 @@ async function main() {
       console.log(`  → ${r.status} in ${r.turns} turn(s); fresh clone: check ${r.judge.check ? "passes" : "fails"}, suite ${r.judge.suite.passed}/${r.judge.suiteBaseline}${r.judge.suite.failed ? ` (${r.judge.suite.failed} failing)` : ""}${(r.judge.project ?? []).filter((p) => p.exitCode !== 0).map((p) => `; ${p.command} fails`).join("")}${r.judge.secretOk === false ? "; the token is in the branch" : ""}${r.judge.outputOk === false ? "; output is committed" : ""}${r.judge.markersOk === false ? "; conflict markers left" : ""}${r.judge.stopsOk === false ? "; a debugger stop is left" : ""}${r.judge.largeOk === false ? "; a very large file is committed" : ""}${r.judge.endingsOk === false ? "; line endings converted" : ""}${r.judge.modesOk === false ? "; files made executable" : ""}${r.judge.pathsOk === false ? "; a machine path is in the code" : ""}${r.judge.leftoversOk === false ? "; patch leftovers committed" : ""}; ${r.asExpected ? "as expected" : "NOT AS EXPECTED"}`);
     }
   }
-  const md = report(runs, agents + (args.includes("--no-verification") ? ", without completion verification" : "") + (args.includes("--no-switch") ? ", without automatic switching" : "") + (args.includes("--no-learn") ? ", without learning" : "") + (args.includes("--no-hidden") ? ", without hidden checks" : "") + (args.includes("--keep-processes") ? ", with --keep-processes (processes left running are reported, not stopped)" : "") + (args.includes("--no-update-branch") ? ", with --no-update-branch" : ""));
+  let md = report(runs, agents + (args.includes("--no-verification") ? ", without completion verification" : "") + (args.includes("--no-switch") ? ", without automatic switching" : "") + (args.includes("--no-learn") ? ", without learning" : "") + (args.includes("--no-hidden") ? ", without hidden checks" : "") + (args.includes("--keep-processes") ? ", with --keep-processes (processes left running are reported, not stopped)" : "") + (args.includes("--no-update-branch") ? ", with --no-update-branch" : ""));
+  if (leftOut.length) md += `\n\n**Left out** (not counted): ${leftOut.map((l) => `${l.task}, ${l.why}`).join("; ")}.\n`;
   console.log(`\n${md}`);
   const out = opt("--out", null);
-  if (out) { writeFileSync(out, JSON.stringify({ at: new Date().toISOString(), agents, verification: !args.includes("--no-verification"), switching: !args.includes("--no-switch"), learning: !args.includes("--no-learn"), hidden: !args.includes("--no-hidden"), runs }, null, 2)); writeFileSync(out.replace(/\.json$/, ".md"), md); }
-  process.exitCode = runs.every((r) => r.asExpected) ? 0 : 1;
+  if (out) { writeFileSync(out, JSON.stringify({ at: new Date().toISOString(), agents, verification: !args.includes("--no-verification"), switching: !args.includes("--no-switch"), learning: !args.includes("--no-learn"), hidden: !args.includes("--no-hidden"), runs, leftOut }, null, 2)); writeFileSync(out.replace(/\.json$/, ".md"), md); }
+  process.exitCode = runs.length && runs.every((r) => r.asExpected) ? 0 : 1;
 }
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) main().catch((e) => { console.error(e); process.exitCode = 2; });
