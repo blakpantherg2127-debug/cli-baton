@@ -43,6 +43,7 @@ page is generated from that one, so the two can't drift (`npm run docs -w cli-ba
 - Comments that silence a linter or type checker
 - Files the work deletes
 - New tests the work adds but skips
+- Files the work changes only in whitespace
 - Output that looks left over from debugging
 - Placeholder code the tests don't reach
 - Changes to the project's CI configuration

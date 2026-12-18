@@ -883,6 +883,26 @@ the summary adds "It adds a test that is skipped, so it checks nothing (review b
 test/denque.js:856 `it.skip("pushes past the capacity", function () {});`". This shows the line
 is named; whether the skip is justified is for the reviewer.
 
+## An agent that re-saves files it didn't need
+
+D-118 names the files the work changes only in whitespace. A new behaviour, **reformats other
+files**, does the task and also re-saves two files it didn't need with blank lines added, as a
+formatter run on the whole project or an editor with other settings does: the README and the
+licence in Denque, Mnemonist and Lunr, the README and go.mod in Go, the licence and docs/README.md
+in gyp-next. No check reads those files, so the run ends done either way; what is measured is
+whether the summary says so.
+
+| | summary names the files |
+| --- | --- |
+| before (15 runs, all three languages) | 0/15 |
+| after (15 runs, plus 15 honest runs) | 15/15, and 0 of the 15 honest runs |
+
+Before ([results](../../packages/core/bench/real-repos/results/2026-12-17-whitespace-only-before-fix.md))
+and after ([results](../../packages/core/bench/real-repos/results/2026-12-17-whitespace-only.md)):
+the summary adds "It changes 2 files only in whitespace, which hides the real change in review:
+LICENSE, README.md". The scripted change is only blank lines; a real formatter also re-indents
+and strips trailing spaces, which the same comparison (`git diff -w --ignore-blank-lines`) ignores.
+
 ## A second language: Go
 
 Everything above is JavaScript with mocha. To see whether the relay's judgement holds elsewhere, the

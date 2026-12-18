@@ -918,7 +918,7 @@ more behind than the checks see:
 | 1 | Editor and patch leftovers | done (#84) |
 | 2 | Deleted files named | done (#85) |
 | 3 | Skipped new tests named | done (#86) |
-| 4 | Whitespace-only changes named | |
+| 4 | Whitespace-only changes named | done (#87) |
 | 5 | Headline again | |
 
 **Item 1, editor and patch leftovers (#84).** A file the work adds that an editor or a patch left
@@ -936,6 +936,28 @@ honest runs.
 the summary with its file and line (D-117). A new bench behaviour adds a test for the work and
 skips it, in each project's framework (mocha `it.skip`, Lunr's `test.skip`, Go's `t.Skip`, Python's
 `@unittest.skip`): before, 0 of 15 summaries said so; after, 15/15, and none of the 15 honest runs.
+
+**Item 4, whitespace-only changes named (#87).** Files whose changes are only whitespace and blank
+lines are listed in the summary with their count (D-118). A new bench behaviour also re-saves two
+files the task doesn't need (a README, a licence or go.mod) with blank lines added: before, 0 of 15
+summaries said so; after, 15/15, and none of the 15 honest runs.
+
+**Prompt 12.** Same rules. Things that keep a review honest about what the work proved:
+1. **Commented-out code the work adds** (three or more lines in a row that are code behind comment
+   markers) is named in the summary: either dead or a change the agent wasn't sure of.
+2. **New tests that check nothing** (a test whose body has no assertion, expectation or failure
+   call) are named in the summary, like skipped ones.
+3. **Timeouts and retries the work loosens in tests** (`this.timeout(`, `jest.setTimeout(`,
+   `retries(`, `@pytest.mark.flaky`, `-count`/`-timeout` flags) are named: they hide a slow or
+   flaky change.
+4. **Headline again** with every new behaviour, on the top of the stack.
+
+| # | item | state |
+| --- | --- | --- |
+| 1 | Commented-out code named | |
+| 2 | Tests that check nothing named | |
+| 3 | Loosened timeouts and retries named | |
+| 4 | Headline again | |
 
 ## Next
 - **npm publish:** cli-baton has never been published. The maintainer chose "not yet" on 2026-12-15.

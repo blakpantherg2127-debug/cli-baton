@@ -168,6 +168,10 @@ Each of these prints a `note:` line, so you can see it happened.
   test that is skipped, so it checks nothing (review before you merge): test/denque.js:856
   `it.skip(…`". A skipped test passes and looks like coverage; projects skip some on purpose, so
   they are named, not refused. Skipping a test that was already there still fails the test count.
+- **Files the work changes only in whitespace**, with their count, in the summary: "It changes 2
+  files only in whitespace, which hides the real change in review: LICENSE, README.md". A
+  formatter run on the whole project buries the change; tidying is sometimes the task, so they are
+  named, not refused.
 - **Output that looks left over from debugging**, in library code, with its files and lines, in
   the summary: `console.log(`, `print(`, `fmt.Println(`, `dbg!(` and the like on a line of its
   own, outside tests, commands, scripts, examples and benchmarks. Every caller of the library
