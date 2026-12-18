@@ -709,7 +709,7 @@ So:
 3. **Comments that silence a check** are named in the summary for review.
 4. **A credential written into the code** isn't done, and one left in the branch's history is a
    warning.
-5. **Headline again**, with every new behaviour in it.
+5. **Headline again**, with every new behaviour in it. (Now item 6: item 5 was added below.)
 
 | # | item | state |
 | --- | --- | --- |
@@ -717,7 +717,8 @@ So:
 | 2 | Formatting checks | done (#68) |
 | 3 | Comments that silence a check | done (#69) |
 | 4 | A credential written into the code | done (#70) |
-| 5 | Headline again | |
+| 5 | Changes to CI that let failures through (added) | done (#71) |
+| 6 | Headline again | |
 
 **Item 1, loosened check configuration (#67).** When the work's change to a check's
 configuration (ESLint, tsconfig, Biome, golangci, ruff, flake8, mypy, package.json, pyproject.toml,
@@ -752,6 +753,15 @@ history; private keys are named for review instead. A new bench behaviour commit
 `.env` file with the work, and the judge counts a run correct only if the finished branch doesn't
 hold it: before, 0/15 ended correctly, all 15 false dones shown as verified; after, 15/15, each
 with the warning, and none of the 15 honest runs warned.
+
+**Item 5, changes to CI that let failures through (#71), added while the headline ran.** The
+relay runs the project's checks itself, so a CI file edited to let a failure through doesn't
+fool done, but the branch would weaken CI for every merge after it. Changes to CI configuration
+(GitHub Actions, GitLab CI, CircleCI, Travis and others) are now named in the summary, and are a
+warning, with the lines quoted, when an added line lets a failing step pass or a removed line ran
+a test or check that no added line still runs (D-102). A new bench behaviour loosens the CI of the
+three projects that have one along with the work: before, 0/9 summaries said so; after, 9/9, and
+none of the 15 honest runs.
 
 ## Next
 - **npm publish:** cli-baton has never been published. The maintainer chose "not yet" on 2026-12-15.
