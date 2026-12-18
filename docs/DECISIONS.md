@@ -887,3 +887,11 @@ and why. P-entries were provisional choices made while the design awaited approv
   if it were new names 5: Mnemonist's `experiments/masks.js`, and four gyp-next files run by path
   from generated build files or not used (`flock_tool.py`, `win_tool.py`, `xml_fix.py`,
   `packaging/metadata.py`).
+- **D-124 Fixed waits the work adds in tests are named, not refused.** An added `time.sleep(`,
+  `time.Sleep(`, `setTimeout(`, `await sleep(`/`delay(`, `Thread.sleep(` or `asyncio.sleep(` with a
+  number, in a test file, makes the suite slower every run and fails on a busy machine when the wait
+  is too short; usually the test should wait for the thing it checks instead. A wait is sometimes
+  what the test is about (a debounce, a timeout), so the relay names each one with its file and line
+  in the summary rather than refusing the work. Comments, fixtures, `testdata` and a test framework
+  copied into the tests (Lunr's `test/env/mocha.js`) aren't read. Reading the five bench projects'
+  existing tests as if they were new names none.

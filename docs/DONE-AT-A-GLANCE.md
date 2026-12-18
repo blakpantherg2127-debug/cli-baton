@@ -49,6 +49,7 @@ page is generated from that one, so the two can't drift (`npm run docs -w cli-ba
 - Test timeouts and retries the work sets
 - Public names missing from the type declarations
 - New source files nothing uses
+- Fixed waits added in tests
 - Output that looks left over from debugging
 - Placeholder code the tests don't reach
 - Changes to the project's CI configuration

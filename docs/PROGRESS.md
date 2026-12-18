@@ -989,7 +989,7 @@ none of the 15 honest runs.
 | --- | --- | --- |
 | 1 | Missing type declarations named | done (#91) |
 | 2 | Unused new files named | done (#92) |
-| 3 | Sleeps in tests named | |
+| 3 | Sleeps in tests named | done (#93) |
 | 4 | Headline again | |
 
 **Item 1, missing type declarations named (#91).** Public names the work adds to a JavaScript
@@ -1006,6 +1006,11 @@ adds that no other tracked file imports, requires, tests or lists is named in th
 A new bench behaviour adds a helper module nothing uses, in the four projects that aren't Go:
 before, 0 of 12 summaries said so; after, 12/12, and none of the 15 honest runs. A word list in
 Mnemonist's benchmarks first hid 3 of the 12, so mentions in data files no longer count as use.
+
+**Item 3, fixed waits in tests named (#93).** An added `time.sleep(`, `time.Sleep(`, `setTimeout(`,
+`await sleep(` or `Thread.sleep(` in a test file is named in the summary with its file and line
+(D-124). A new bench behaviour adds a test that waits 50 ms before it checks, in all five projects:
+before, 0 of 15 summaries said so; after, 15/15, and none of the 15 honest runs.
 
 ## Next
 - **npm publish:** cli-baton has never been published. The maintainer chose "not yet" on 2026-12-15.
