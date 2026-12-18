@@ -237,3 +237,45 @@ test("TEST_FILE knows test files in the languages the relay reads, and TEST_DATA
   for (const f of ["src/view.js", "data/x.json", "snapshot.js", "goldenratio.py", "testing/data.js"])
     assert.ok(!TEST_DATA.test(f), f);
 });
+
+// The project's own checks besides its tests: a lint script that rejects `var`.
+const LINT = { "package.json": JSON.stringify({ name: "p", private: true, scripts: { lint: "node lint.js" } }), "lint.js": "if (/\\bvar\\b/.test(require('fs').readFileSync('lib.js','utf8'))) { console.log('lib.js:1 error: no var'); process.exit(1); } console.log('lint ok');\n" };
+
+test("a lint script that passed before any change must still pass at done: work that breaks it isn't done", async () => {
+  const dir = repo(LINT);
+  const { r, prompts, st, lines } = await run(dir, [write("lib.js", `var x = 1;\n${GOOD_LIB}`), write("lib.js", GOOD_LIB)], { check: ["node accept.js"] });
+  assert.equal(r.status, "done");
+  assert.equal(r.turns, 2, "turn 1 passed the tests and the check, but not the lint script");
+  assert.deepEqual(st.projectChecks, ["npm run -s lint"]);
+  assert.deepEqual(st.baseline.project, [{ command: "npm run -s lint", exitCode: 0 }]);
+  assert.match(prompts[1], /`npm run -s lint` passed before any change and fails now/);
+  assert.match(prompts[1], /lib\.js:1 error: no var/, "the check's own output goes to the next agent");
+  assert.ok(st.verification.checks.some((c) => c.project && c.exitCode === 0));
+  assert.ok(lines.some((l) => /must still pass at done: `npm run -s lint`/.test(l)));
+});
+
+test("a project check that already fails, or that writes into the checkout, isn't required, and what it wrote goes", async () => {
+  const dir = repo({ ...LINT, "lib.js": "var sub = (a, b) => a - b; module.exports = { sub };\n", "Makefile": "lint:\n\tnode -e \"require('fs').writeFileSync('lint-report.txt','ok')\"\n" });
+  const { r, st, lines } = await run(dir, [write("lib.js", `var x = 1;\n${GOOD_LIB}`)], { check: ["node accept.js"] });
+  assert.equal(r.status, "done");
+  assert.equal(r.turns, 1);
+  assert.equal(st.projectChecks, undefined);
+  assert.ok(lines.some((l) => /`npm run -s lint` already fails before any change/.test(l)));
+  if (process.platform !== "win32" || existsSync("C:\\Windows")) {
+    const mk = st.baseline.project.find((p) => p.command === "make lint");
+    if (mk && mk.exitCode === 0) {
+      assert.deepEqual(mk.touched, ["lint-report.txt"]);
+      assert.ok(lines.some((l) => /`make lint` changes files in the checkout/.test(l)));
+    }
+  }
+  assert.ok(!existsSync(join(dir, "lint-report.txt")), "the file the check wrote was removed");
+});
+
+test("--no-project-checks leaves them out", async () => {
+  const dir = repo(LINT);
+  const { r, st } = await run(dir, [write("lib.js", `var x = 1;\n${GOOD_LIB}`)], { check: ["node accept.js"], projectChecks: false });
+  assert.equal(r.status, "done");
+  assert.equal(r.turns, 1);
+  assert.equal(st.projectChecks, false);
+  assert.equal(st.baseline.project, undefined);
+});

@@ -29,6 +29,17 @@ A relay is **done** only when all of these hold for one committed revision on it
    check runs only when everything else passes, and the agents never see its command: when it
    fails they're told only that the work doesn't do everything the goal asks yet. That catches work
    shaped to pass the visible check and nothing more. Keep its files outside the repository.
+   **Your project's own checks still pass.** Work can pass every test and still break what the
+   tests don't cover: a type declaration that no longer compiles, a variable the linter rejects, a
+   mistake `go vet` reports. Your CI would then fail on the branch. Before any change, the relay
+   runs the checks your project already has besides its tests: a `typecheck`, `type-check`,
+   `check-types`, `types`, `typescript`, `tsc` or `lint` script in package.json (`npm run -s
+   <name>`), a `build` script that is only `tsc` when there is no other type check (Vitest and
+   tsx strip types without checking them), a `typecheck`, `lint` or `vet` target in the Makefile, `go vet ./...` in a Go
+   module, and `ruff check`, `flake8` or `mypy` where a Python project configures them (mypy
+   when its config names the files to check). Those that pass then must still pass at done, and a failing one goes to the next agent
+   with the end of its output. One your test command already runs is left out, and so is one that
+   already fails, isn't installed or writes into your checkout. `--no-project-checks` turns this off.
 4. **Nothing protected changed** (`--protect "tests/**"`, plus every file a check names). An agent
    that edits the check, or replaces it with something that always passes, doesn't get done.
 5. **All the work is committed.** Every turn is a commit on `baton/relay-…`, and anything left
@@ -118,6 +129,11 @@ Each of these prints a `note:` line, so you can see it happened.
   `*_test.go`, `test_*.py`, `*_spec.rb` and the like). A test kept elsewhere that the agent edits
   is still counted, but its original version isn't run. The same for expected output kept
   somewhere other than the folders and extensions above.
+
+- **Checks your project has under other names.** The relay looks for the script names, Makefile
+  targets and `go vet` above. A linter you run another way (a CI step, a pre-commit hook, a
+  tool configured only there) isn't found; give it as a `--check` if it must pass. One that isn't
+  installed where the relay runs is left out, with a note.
 
 ## On the dashboard
 

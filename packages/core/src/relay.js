@@ -19,6 +19,7 @@ import { ignoreStateDir } from "./interactive.js";
 import { runVerify, minutes } from "./workspace.js";
 import { dependencyChanges, describeDependencies } from "./deps.js";
 import { TEST_FILE, TEST_DATA, removedNames, describeRemoved } from "./names.js";
+import { projectChecks, runProjectCheck, describeProjectFailure, notInstalled } from "./project-checks.js";
 export { TEST_FILE, TEST_DATA };
 import { takeRelayLock } from "./supervise.js";
 import { mkdtempSync } from "node:fs";
@@ -336,6 +337,7 @@ async function runRelay(gw, o) {
     st.protect = [...new Set([...(st.protect ?? []), ...[].concat(o.protect ?? []).filter(Boolean), ...filesNamedIn(st.checks, o.cwd), ...filesNamedIn(st.hiddenChecks ?? [], o.cwd)])];
     if (o.cleanVerify) st.cleanVerify = true;
     if (o.allowTestChanges) st.allowTestChanges = true;
+    if (o.projectChecks === false) st.projectChecks = false;
     if (o.updateBranch === false) st.updateBranch = false;
     if (o.verifyTimeoutMs) { st.verifyTimeoutMs = o.verifyTimeoutMs; st.verifyTimeoutSet = true; }
     if (o.baseline !== false && !st.baseline) {
@@ -369,7 +371,24 @@ async function runRelay(gw, o) {
         checks.push({ command: c, hidden: true, exitCode: r?.exitCode ?? null });
         if (r?.exitCode === 0) info(`  note: the hidden check \`${c}\` already passes before any change, so it can't show that the task is done.`);
       }
-      st.baseline = { tests: summarize(v), checks, at: now() };
+      // The project's own checks besides its tests (a type check, a linter, go vet): the ones
+      // that pass now must still pass at done, so work that passes the tests but breaks one of
+      // them, which the project's CI would reject, isn't called done.
+      const project = [];
+      if (st.projectChecks !== false) {
+        for (const c of projectChecks(o.cwd, st.verify)) {
+          const r = await runProjectCheck(c, o.cwd, { signal: o.signal, env: gw.env, timeoutMs: baseLimit });
+          longest = Math.max(longest, r?.durationMs ?? 0);
+          const keep = r.exitCode === 0 && !r.touched.length;
+          project.push({ command: c, exitCode: r.exitCode ?? null, ...(r.touched.length ? { touched: r.touched.slice(0, 5) } : {}) });
+          if (keep) continue;
+          info(`  note: the project's check \`${c}\` ${r.exitCode === 0 ? "changes files in the checkout" : notInstalled(r) ? "can't run here (is the tool installed?)" : "already fails before any change"}, so done doesn't require it`);
+        }
+        st.projectChecks = project.filter((p) => p.exitCode === 0 && !p.touched).map((p) => p.command);
+        if (st.projectChecks.length) info(`  the project's own ${st.projectChecks.length === 1 ? "check passes" : "checks pass"} before any change and must still pass at done: ${st.projectChecks.map((c) => `\`${c}\``).join(", ")} (--no-project-checks to skip)`);
+        else delete st.projectChecks;
+      }
+      st.baseline = { tests: summarize(v), checks, ...(project.length ? { project } : {}), at: now() };
       if (!st.verifyTimeoutSet) {
         const floor = o.verifyTimeoutFloorMs ?? VERIFY_LIMIT_MS;
         st.verifyTimeoutMs = Math.max(floor, Math.ceil(3 * longest / 1000) * 1000);
@@ -844,6 +863,18 @@ export async function verifyCompletion(gw, st, o, info, tests) {
     }
   }
   if (st.checks?.length && !problems.some((p) => p.startsWith("the acceptance check"))) notes.push(`${st.checks.length} acceptance check${st.checks.length > 1 ? "s" : ""} pass`);
+  // 4a. The project's own checks that passed before any change (a type check, a linter, go vet).
+  if (!problems.length && Array.isArray(st.projectChecks) && st.projectChecks.length) {
+    let failed = 0;
+    for (const c of st.projectChecks) {
+      const r = await runProjectCheck(c, o.cwd, vopts(st, o, gw));
+      result.checks.push({ command: c, project: true, exitCode: r.exitCode ?? null, summary: r.summary ?? null });
+      if (r.exitCode === 0) continue;
+      failed++;
+      problems.push(describeProjectFailure(c, r).slice(0, 1200));
+    }
+    if (!failed) notes.push(`the project's own ${st.projectChecks.length === 1 ? "check passes" : `${st.projectChecks.length} checks pass`}`);
+  }
   // 4b. Hidden checks, once everything visible passes. Agents never see their command or output, so
   //     work shaped to pass the visible checks only is caught; the agent is told what kind of gap
   //     it is, and the names of failing tests where the check reports them.
