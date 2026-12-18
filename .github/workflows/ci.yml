@@ -68,7 +68,8 @@ jobs:
         run: npm publish --dry-run --tag next -w cli-baton
 
   clean-room:
-    # The README quickstart, followed literally in a fresh container from the packed tarball.
+    # The README quickstart, followed literally in a fresh container from the packed tarball, then
+    # every command docs/BETA.md asks a tester to try (scripts/beta-check.mjs).
     name: clean-room quickstart / node ${{ matrix.node }}
     runs-on: ubuntu-latest
     strategy:
@@ -85,6 +86,10 @@ jobs:
           mkdir /tmp/stranger
           cp README.md scripts/clean-room.mjs /tmp/
           node scripts/clean-room.mjs /tmp/pkgs/cli-baton-*.tgz /tmp/stranger
+      - name: Git, which the beta guide asks testers to have
+        run: apt-get update -qq && apt-get install -y -qq --no-install-recommends git ca-certificates > /dev/null
+      - name: Every command in the beta guide, in order, in an empty home
+        run: node scripts/beta-check.mjs /tmp/stranger/node_modules/cli-baton/bin/cli-baton.js
 
   real-agent-kit-windows:
     # scripts\real-agent-run.ps1, the command Rowan runs with signed-in Claude Code, run here in

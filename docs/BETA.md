@@ -57,7 +57,9 @@ to fix anything missing. Where the README says `npx cli-baton …`, type `cli-ba
 
 1. `cli-baton setup` (the installer already ran it): are all the agents you use listed with ✓?
 2. In a project of yours, `cli-baton lessons` shows what cli-baton has learned there (empty at
-   first) and `cli-baton dashboard` opens the page with your relays, agents and limits.
+   first). `cli-baton dashboard` prints a link to a page on your machine with your relays, agents
+   and limits: open it in your browser, and stop the command with Ctrl+C when you're done
+   (`dashboard --once` prints the same in the terminal).
 3. Then the main thing below.
 
 ## The main thing to try: survive a usage limit

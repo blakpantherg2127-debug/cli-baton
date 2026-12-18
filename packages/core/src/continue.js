@@ -157,7 +157,10 @@ export async function pickUp(gw, o) {
     const r = source.tool === "agy"
       ? gw.sessions.import(source.records.map((x, i) => JSON.stringify(i === 0 ? { ...x, id } : x)).join("\n"), { id })
       : gw.sessions.import(readFileSync(source.file, "utf8"), { from: source.tool, id });
-    message = `Imported your ${TOOL_NAMES[source.tool]} session from ${new Date(source.mtime).toLocaleString()} (${r.records} records) as ${id}.`;
+    // Count turns, not stored records (a header and a native-resume record come with them), so the
+    // number matches what the person sees in their agent.
+    const turns = gw.sessions.records(r.id ?? id).filter((x) => x.type === "turn").length;
+    message = `Imported your ${TOOL_NAMES[source.tool]} session from ${new Date(source.mtime).toLocaleString()} (${turns} turn${turns === 1 ? "" : "s"}) as ${id}.`;
   }
   // Imported from a tool: continue on a different agent. Our own headless session: stay with the
   // agent that was doing the work while it is ready.

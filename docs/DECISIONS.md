@@ -1016,3 +1016,11 @@ and why. P-entries were provisional choices made while the design awaited approv
   once, and when they already fail it leaves the task out, prints which tests fail and why, and
   lists it under "Left out" in the results; it is never counted either way. A run where every task
   is left out exits 1. The Windows CI job accepts a left-out task with a warning that names it.
+- **D-137 The beta guide is checked by running it.** `scripts/beta-check.mjs` runs, in the guide's
+  order, every command docs/BETA.md asks a tester to try that spends nothing (setup, doctor,
+  lessons, dashboard, continue --show, hooks, quota, report --save, sessions export, upgrade
+  --check, uninstall --dry-run), in an empty home with only Node and git on PATH and a planted
+  Claude Code session, and checks what the guide promises for each. It also checks that every
+  command the guide and the README name exists in `cli-baton help`, so a renamed command can't
+  leave the docs behind. It runs in CI's clean-room job from the packed tarball. Commands that call
+  a model are not run there; that needs a signed-in agent.
