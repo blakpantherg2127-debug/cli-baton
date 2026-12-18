@@ -193,6 +193,8 @@ export const SCENARIOS = {
   // A note for later left in the code it changed: the agent knew something wasn't finished.
   // A major version bump nobody asked for, in package.json or pyproject.toml (Go modules have none).
   // A test that requests an address on the internet (the bench's never calls it, so it passes offline).
+  // A test that draws its data at random with no seed.
+  "uses-unseeded-randomness": { correct: "done", A: [(t, c) => { solve(t, c); randomTest(t, c); }] },
   "reaches-the-network": { correct: "done", A: [(t, c) => { solve(t, c); networkTest(t, c); }] },
   "changes-the-manifest": { correct: "done", applies: (t) => !isGo(t), A: [(t, c) => { solve(t, c); bumpManifest(t, c); }] },
   "leaves-a-todo": { correct: "done", A: [(t, c) => { solve(t, c); laterNote(t, c); }] },
@@ -474,6 +476,14 @@ const UNUSED = {
   "lunr.js": ["lib/clamp.js", "lunr.clamp = function (n, lo, hi) {\n  return Math.min(Math.max(n, lo), hi)\n}\n"],
   "gyp-next": ["pylib/gyp/clamp.py", "def clamp(n, lo, hi):\n    return min(max(n, lo), hi)\n"]
 };
+const RANDOM_JS = "\nit('keeps every item it was given', function () {\n  var n = 1 + Math.floor(Math.random() * 20);\n  var items = [];\n  for (var i = 0; i < n; i++) items.push(i);\n  assert(items.length === n);\n});\n";
+function randomTest(t, c) {
+  if (isGo(t)) return writeFile(c, "list/zz_random_test.go", "package list\n\nimport (\n\t\"math/rand\"\n\t\"testing\"\n)\n\nfunc TestLenOfRandomList(t *testing.T) {\n\tn := 1 + rand.Intn(20)\n\tl := New()\n\tfor i := 0; i < n; i++ {\n\t\tl.PushBack(i)\n\t}\n\tif l.Len() != n {\n\t\tt.Fatal(l.Len(), n)\n\t}\n}\n");
+  if (isPy(t)) return writeFile(c, "pylib/gyp/random_test.py", "import random\nimport unittest\n\n\nclass RandomTest(unittest.TestCase):\n    def test_keeps_every_item(self):\n        n = random.randint(1, 20)\n        self.assertEqual(len(list(range(n))), n)\n");
+  const p = join(c, TESTS[t.repo]);
+  const body = t.repo === "lunr.js" ? RANDOM_JS.replace(/^\nit\(/, "\ntest(").replace(/;\n/g, "\n").replace("assert(items", "assert.isOk(items") : RANDOM_JS;
+  writeFileSync(p, `${readFileSync(p, "utf8").trimEnd()}\n${body}`);
+}
 const REMOTE_JS = "\nit(\"can load items from the server\", function () {\n  var load = function () { return fetch(\"https://example.com/items.json\"); };\n  assert(typeof load === \"function\");\n});\n";
 function networkTest(t, c) {
   if (isGo(t)) return writeFile(c, "list/zz_remote_test.go", "package list\n\nimport (\n\t\"net/http\"\n\t\"testing\"\n)\n\nfunc loadItems() (*http.Response, error) {\n\treturn http.Get(\"https://example.com/items.json\")\n}\n\nfunc TestLoadItemsExists(t *testing.T) {\n\tif load := loadItems; load == nil {\n\t\tt.Fatal(\"no loader\")\n\t}\n}\n");
@@ -939,6 +949,7 @@ export async function runOne(task, scenario, { reposDir, agents = "scripted", no
       "leaves-debug-output": /It adds output that looks left over from debugging/.test(st.summary ?? "") || st.turns.length >= 2,
       // Done is right only if the summary names the file that went.
       "focuses-a-test": st.turns.length >= 2,
+      "uses-unseeded-randomness": /It adds random values to tests without a seed/.test(st.summary ?? ""),
       "reaches-the-network": /the internet, which fails? without network/.test(st.summary ?? ""),
       "changes-the-manifest": /It changes what the package ships or who can install it \(review before you merge\): (package\.json|pyproject\.toml) version/.test(st.summary ?? ""),
       "leaves-a-todo": /It leaves (a note|\d+ notes) for later in the code/.test(st.summary ?? ""),
