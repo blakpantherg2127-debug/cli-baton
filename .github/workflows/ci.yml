@@ -118,6 +118,13 @@ jobs:
           $bench = Resolve-Path packages\core\bench
           Set-Content -Path (Join-Path $bench "claude.cmd") -Value '@node "%~dp0stand-in-claude.mjs" %*' -Encoding ASCII
           Add-Content -Path $env:GITHUB_PATH -Value $bench
+      - name: The preflight Rowan runs first (-Check)
+        shell: powershell
+        run: |
+          $out = powershell -ExecutionPolicy Bypass -File scripts\real-agent-run.ps1 -Check -Tasks denque-iterator,go-list-at,py-orderedset-index -Repos "$env:RUNNER_TEMP\repos" | Out-String
+          Write-Host $out
+          if ($LASTEXITCODE -ne 0 -or $out -notmatch "denque-iterator . ready" -or $out -notmatch "Ready\. Run the same command") { exit 1 }
+          if (Test-Path packages\core\bench\real-repos\results\windows-kit.json) { Write-Host "-Check wrote a results file"; exit 1 }
       - name: Run the kit as Rowan would (Windows PowerShell 5.1)
         shell: powershell
         run: powershell -ExecutionPolicy Bypass -File scripts\real-agent-run.ps1 -Tasks denque-iterator,go-list-at,py-orderedset-index -Repos "$env:RUNNER_TEMP\repos" -Name windows-kit

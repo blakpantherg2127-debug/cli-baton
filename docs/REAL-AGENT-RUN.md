@@ -12,15 +12,22 @@ From your cli-baton folder, in PowerShell:
 
 ```powershell
 git pull
+powershell -ExecutionPolicy Bypass -File scripts\real-agent-run.ps1 -Check
 powershell -ExecutionPolicy Bypass -File scripts\real-agent-run.ps1
 ```
+
+The first command is the preflight. It does everything but the run: it checks the tools and the
+sign-in, clones and installs the projects, runs each project's tests once, and lists the tasks that
+will run and the ones left out. It ends with "Ready" when the run can start. It spends one one-word
+Claude call. The second command is the run itself.
 
 To run Codex as well, so the relay can switch between them, add `-Agents claude,codex`.
 
 The script:
 1. Checks that Node.js 22+, Git and Claude Code are there, and that Claude Code is signed in. It
    sends one short prompt to check.
-2. Leaves out tasks whose project needs a tool this PC lacks, and lists them: Lunr needs `make`, the
+2. Leaves out tasks whose project needs a tool this PC lacks, or whose own tests already fail on
+   this PC before any change (D-136), and lists them: Lunr needs `make`, the
    Go tasks need `go`, the Python tasks need `python3`. On a typical Windows PC that leaves the six
    Denque and Mnemonist tasks, plus the Go and Python ones if those are installed.
 3. Clones the projects into `%USERPROFILE%\cli-baton-bench-repos` the first time and runs
