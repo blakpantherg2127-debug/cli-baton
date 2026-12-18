@@ -955,7 +955,7 @@ summaries said so; after, 15/15, and none of the 15 honest runs.
 | # | item | state |
 | --- | --- | --- |
 | 1 | Commented-out code named | done (#88) |
-| 2 | Tests that check nothing named | |
+| 2 | Tests that check nothing named | done (#89) |
 | 3 | Loosened timeouts and retries named | |
 | 4 | Headline again | |
 
@@ -963,6 +963,11 @@ summaries said so; after, 15/15, and none of the 15 honest runs.
 behind comment markers are listed in the summary with their file, first line and length (D-119).
 A new bench behaviour leaves the old version of its function commented out at the end of the file
 it changes: before, 0 of 15 summaries said so; after, 15/15, and none of the 15 honest runs.
+
+**Item 2, tests that check nothing named (#89).** A test the work adds whose body has no
+assertion, expectation or failure call is listed in the summary with its file, line and name
+(D-120). A new bench behaviour adds a test that only runs the new code: before, 0 of 15 summaries
+said so; after, 15/15, and none of the 15 honest runs.
 
 ## Next
 - **npm publish:** cli-baton has never been published. The maintainer chose "not yet" on 2026-12-15.
