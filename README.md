@@ -80,7 +80,7 @@ It edits code without you watching, so here is exactly what it does:
   file (`--protect "tests/**"`, and any file a check names) may have changed, and at least as many
   tests must pass as before the change, with any test file, snapshot or golden file the work changed passing in
   its original version too (so tests rewritten to fit broken code don't count), and the type check, lint
-  and `go vet` your project already has must still pass if they passed at the start, with their original configuration if the work turned a rule off. `--clean-verify` repeats it all in a fresh checkout. On Denque, Mnemonist
+  and `go vet` your project already has must still pass if they passed at the start, with their original configuration if the work turned a rule off (a comment that silences one is named in the summary). `--clean-verify` repeats it all in a fresh checkout. On Denque, Mnemonist
   and Lunr this turned 24 false dones out of 42 runs into none ([real-repo proof](docs/bench/REAL-REPOS.md)).
   [How it decides a task is done](docs/DONE.md) has the details.
 - **It puts right what agents leave behind.** An agent that switched branches has its work brought
