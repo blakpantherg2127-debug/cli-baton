@@ -7,7 +7,7 @@ import { addedLines } from "./suppressions.js";
 
 /** A line that is placeholder code, in the languages the relay reads. */
 export const PLACEHOLDER = /\bthrow\s+new\s+\w*Error\(\s*["'`](not\s+(yet\s+)?implemented|unimplemented|todo|stub)\b|\braise\s+NotImplementedError\b|\bpanic\(\s*"(not\s+(yet\s+)?implemented|unimplemented|todo)\b|\b(todo|unimplemented)!\(|\bthrow\s+new\s+(UnsupportedOperationException|NotImplementedException)\(\s*\)?|(\/\/|#|\/\*)\s*(TODO|FIXME|XXX)\b[:\s]*(implement|stub|fill\s+in|write\s+this)/i;
-const TESTS = /(^|\/)(tests?|__tests__|spec|specs|testdata|fixtures?)\/|(_test\.go|\.test\.[cm]?[jt]sx?|\.spec\.[cm]?[jt]sx?|_test\.py|_spec\.rb)$|(^|\/)test_[^/]*\.py$/;
+export const TESTS = /(^|\/)(tests?|__tests__|spec|specs|testdata|fixtures?)\/|(_test\.go|\.test\.[cm]?[jt]sx?|\.spec\.[cm]?[jt]sx?|_test\.py|_spec\.rb)$|(^|\/)test_[^/]*\.py$/;
 const SKIP = /(^|\/)(node_modules|vendor|dist|build)\/|\.(min\.js|map|lock|md|txt|json|rst|adoc)$/;
 
 /** The placeholders the work adds between two revisions, outside tests: [{ file, line, text }]. */
