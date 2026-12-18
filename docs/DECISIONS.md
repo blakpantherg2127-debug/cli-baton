@@ -1040,3 +1040,19 @@ and why. P-entries were provisional choices made while the design awaited approv
   `real-repos.mjs --preflight` is the bench's part (it clones, installs and runs each project's
   tests once, the same work the run reuses). The docs give it as the first command. It spends one
   one-word Claude call, the same sign-in probe the run makes.
+- **D-140 Notes on accepted Go and Python history.** The relay's checks were run on the last 100
+  accepted commits of go-cmp (Go) and itsdangerous (Python), as D-135 did for the first four
+  projects. Nothing was refused. Of the notes, five kinds told a reviewer nothing and were narrowed:
+  an assignment to a variable named `pp` or `puts` read as debug output; a random call inside a
+  string literal (a test's input program) read as randomness in a test; Python's single-file
+  `tests.py` and a project's `docs/` folder read as code with public names; a Go name removed from
+  a package under `internal/`, which no code outside the module can import, read as a public name;
+  and a commit whose purpose was the test matrix ("Run tests on Go 1.19", "update test envs")
+  still noted its CI change. A commit about a TODO ("Mention minimally supported Go version in
+  TODO") still gets its note for later, because D-132 never lets a goal explain a note about how
+  the work was done. go-cmp went from 31 notes to 21 and itsdangerous from 10 to 7; the first four
+  projects went from 82 to 80. All five were tuned on this history, so part of the drop is fitted to it. Notes that remain are
+  real: TODOs added by work that wasn't about them, files deleted, and CI changes the commit
+  message doesn't name. On the bench, the planted versions of the behaviours these rules touch
+  (debug output, unseeded randomness, a removed public name, a TODO, a loosened CI file, and an
+  honest run) still end as expected on all 15 tasks.

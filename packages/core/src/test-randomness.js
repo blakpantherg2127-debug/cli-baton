@@ -13,10 +13,14 @@ export const RANDOM = /\bMath\.random\s*\(|\brandom\.(random|randint|randrange|c
 const SEEDED = /\b(random\.seed|rand\.Seed|rand\.New\s*\(\s*rand\.NewSource|rand\.NewPCG|faker\.seed|chance\s*\(\s*\d|Chance\s*\(\s*\d|seedrandom|np\.random\.seed|default_rng\s*\(\s*\d|Random\s*\(\s*\d)/;
 const SKIP = /(^|\/)(node_modules|vendor|fixtures?|testdata)\/|\.(md|txt|json|lock|map|snap)$|\.min\.js$|(^|\/)(mocha|chai|jasmine|qunit|sinon|jquery)[^/]*\.js$/;
 
+/** The line with its quoted strings emptied: a test's input text that mentions rand.Intn( draws
+ * nothing (found in go-cmp's accepted history, D-140). */
+export function outsideStrings(text) { return String(text).replace(/"(?:[^"\\\n]|\\.)*"|'(?:[^'\\\n]|\\.)*'/g, '""'); }
+
 /** The lines the work adds in tests that draw unseeded random values: [{ file, line, text }]. */
 export async function addedTestRandomness(cwd, from, to = "HEAD", { signal } = {}) {
   const lines = (await addedLines(cwd, from, to, { signal, skip: SKIP }))
-    .filter((l) => TEST_FILE.test(l.file) && RANDOM.test(l.text) && !/^\s*(\/\/|#|\*)/.test(l.text));
+    .filter((l) => TEST_FILE.test(l.file) && RANDOM.test(outsideStrings(l.text)) && !/^\s*(\/\/|#|\*)/.test(l.text));
   const out = [], seeded = new Map();
   for (const l of lines) {
     if (!seeded.has(l.file)) {
