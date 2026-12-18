@@ -24,12 +24,10 @@ curl -fsSL https://raw.githubusercontent.com/blakpantherg2127-debug/cli-baton/ma
 irm https://raw.githubusercontent.com/blakpantherg2127-debug/cli-baton/main/scripts/install.ps1 | iex
 ```
 
-The script clones cli-baton into `~/.cli-baton/app` (Windows: `%LOCALAPPDATA%\cli-baton\app`),
-installs what it needs to run, links the `cli-baton` command and runs `cli-baton setup`. Setup
-lists the agents it found and asks whether to start the watcher at login; say yes, so a usage
-limit is noticed without you. Read the script first if you like: it's short, and it changes no
-npm, shell or PATH settings. If your global npm folder isn't writable, the command goes in
-`~/.cli-baton/bin` and the script prints the one line to add to your shell profile.
+The script installs the `cli-baton` command and runs `cli-baton setup`, which lists the agents it
+found and asks whether to start the watcher at login; say yes, so a usage limit is noticed without
+you. The script is short and changes no npm, shell or PATH settings; if your global npm folder
+isn't writable, it prints the one line to add to your shell profile.
 
 **Update:** `cli-baton upgrade` (or run the install command again). **Remove:**
 `cli-baton uninstall` lists what it will remove and asks first: the watcher, the Claude Code hook,
@@ -99,11 +97,9 @@ re-explaining? What did it miss, get wrong, or redo?
   left off" (`baton_pickup`). You can also ask any agent to "get a second opinion from Codex with
   baton_run".
 - **Let it finish unattended:** `cli-baton relay "<what to do>" --verify "npm test"` works on a
-  branch in a worktree of its own, so your checkout is untouched. It switches agents on its own
-  when one hits a limit or stops making progress, and it calls the task done only after
-  completion verification (no test removed or skipped, the work committed). Watch it with
-  `cli-baton dashboard`, then review the branch. Tell us whether "done" was really done.
-  [How it decides a task is done](DONE.md) lists every check, and
+  branch in a worktree of its own, switches agents when one hits a limit or stalls, and calls the
+  task done only when [every check](DONE.md) passes. Watch it with `cli-baton dashboard`, then
+  review the branch. Tell us whether "done" was really done.
   [Troubleshooting](TROUBLESHOOTING.md#relay-why-it-stopped-and-what-its-notes-mean) explains why
   a relay stopped and what each `note:` line means.
 - **Quota:** `cli-baton quota` shows usage, the next reset and the predicted wall per subscription.
