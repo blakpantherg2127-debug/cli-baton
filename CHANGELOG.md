@@ -6,6 +6,7 @@ before 1.0, minor versions may change the API.
 ## 0.2.0 (not yet published)
 
 ### cli-baton
+- **Shorter first-read docs** (D-141): README, the beta guide and Troubleshooting say each thing once and link to the detail, about 6% shorter, with every command the beta check runs still in them.
 - **Fewer notes on Go and Python work that tell a reviewer nothing** (`test/notes-go-python.test.js`, D-140): an assignment to a variable named `pp` or `puts` is no longer debug output, a random call inside a string is no longer randomness in a test, `tests.py` and `docs/` have no public names, a name removed from a Go `internal/` package is no longer a removed public name, and a goal about the test matrix explains its CI change. On go-cmp and itsdangerous accepted history the notes went from 41 to 28.
 - **A preflight for the real-agent run** (`real-agent-run.ps1 -Check`, `real-repos.mjs --preflight`, D-139): checks the tools and the sign-in, gets each project ready and runs its tests once, and lists what will run, without starting a relay.
 - **A handoff no longer lists unfinished work as done** (`test/handoff.test.js`, D-138): "Added the flag; the tests are still to write." goes under Open items, or once under In progress when it's where the agent stopped, instead of under Done.

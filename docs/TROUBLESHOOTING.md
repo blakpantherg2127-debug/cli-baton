@@ -51,17 +51,12 @@ or pin the target to the older driver (`driver: "json"`) until a release support
 format.
 
 **Gemini CLI: "This client is no longer supported for Gemini Code Assist for individuals"**
-(AUTH_REQUIRED). Google has ended Gemini CLI sign-in for individual Google accounts and points
-them to Antigravity (`agy`). Run the Gemini CLI with your own `GEMINI_API_KEY`, or with a Google
-Cloud project (`GOOGLE_CLOUD_PROJECT`), or use cli-baton's `gemini-api` adapter with the key directly.
-If `GEMINI_API_KEY` is already set and you still get this error, Gemini CLI is using the Google
-sign-in it saved before. Switch it once: run `gemini`, type `/auth` and choose "Use Gemini API
-Key". The other way is to set `security.auth.selectedType` to `"gemini-api-key"` in
-`~/.gemini/settings.json`. cli-baton names this case in its hint.
-
-For a Google subscription, use **Antigravity (`agy`)** instead. On a free API key, Gemini CLI gets
-about 20 requests a day per model, and one agent turn uses several, so it runs out within a few
-turns (cli-baton cools it until the reset).
+(AUTH_REQUIRED). Google has ended Gemini CLI sign-in for individual Google accounts. Use your own
+`GEMINI_API_KEY` (or `GOOGLE_CLOUD_PROJECT`), or cli-baton's `gemini-api` adapter. If the key is
+set and you still get this error, Gemini CLI is using its saved Google sign-in: run `gemini`, type
+`/auth` and choose "Use Gemini API Key". For a Google subscription, use Antigravity (`agy`)
+instead. A free key allows about 20 requests a day per model, which a few agent turns use up
+(cli-baton waits for the reset).
 
 **agy in agent mode needs `allowEdits`** (`UNSUPPORTED_MODE`, "only used with allowEdits"). Over ACP
 (`driver: "acp"`), agy applies **your own agy permission settings**. In testing it edited files
