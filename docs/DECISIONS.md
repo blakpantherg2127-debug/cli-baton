@@ -895,3 +895,11 @@ and why. P-entries were provisional choices made while the design awaited approv
   in the summary rather than refusing the work. Comments, fixtures, `testdata` and a test framework
   copied into the tests (Lunr's `test/env/mocha.js`) aren't read. Reading the five bench projects'
   existing tests as if they were new names none.
+- **D-125 A focused test isn't done.** An added `.only(` on `it`, `describe`, `test`, `context`,
+  `suite` or `specify`, or `fit(`/`fdescribe(`/`fcontext(`, in a JavaScript or TypeScript test
+  file sends the work back with each file and line. Unlike a sleep or a skipped test, a focus is
+  never what the goal asks for, and it changes which tests "passing" covers, so it's refused, not
+  named. The test count usually catches it too (mocha runs 1 test instead of 52), but its reason
+  ("tests were removed, skipped or broken") points at the wrong thing, and Node's own runner ignores
+  `.only` without `--test-only`, so the count stays the same there. When a focus explains a lower
+  count, only the focus is given as the reason. It's also recorded as a project lesson.

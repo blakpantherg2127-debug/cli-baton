@@ -6,7 +6,7 @@
 import { addedLines } from "./suppressions.js";
 
 export const SLEEP = /\btime\.(sleep|Sleep)\s*\(|\basyncio\.sleep\s*\(\s*[\d.]|\bsetTimeout\s*\(|\bawait\s+(sleep|delay|wait|setTimeout|timers\.setTimeout)\s*\(|\bThread\.sleep\s*\(|\bTimeUnit\.\w+\.sleep\s*\(|^\s*sleep\s*\(?\s*[\d.]|\busleep\s*\(/;
-const TEST_FILE = /(^|\/)(tests?|__tests__|spec|specs)\/|[._-](test|spec)\.[cm]?[jt]sx?$|_test\.(go|py)$|(^|\/)test_[^/]*\.py$|_spec\.rb$|Test\.java$/;
+export const TEST_FILE = /(^|\/)(tests?|__tests__|spec|specs)\/|[._-](test|spec)\.[cm]?[jt]sx?$|_test\.(go|py)$|(^|\/)test_[^/]*\.py$|_spec\.rb$|Test\.java$/;
 // A test framework copied into the tests (Lunr's test/env/mocha.js) is not a test.
 const SKIP = /(^|\/)(node_modules|vendor|fixtures?|testdata)\/|\.(md|txt|json|lock|map|snap)$|\.min\.js$|(^|\/)(mocha|chai|jasmine|qunit|sinon|jquery|expect)[^/]*\.js$/;
 
