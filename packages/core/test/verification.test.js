@@ -396,3 +396,27 @@ test("conflict markers in test data are left alone", async () => {
   assert.equal(r.status, "done");
   assert.equal(r.turns, 1);
 });
+
+test("a debugger statement the tests never reach isn't done, and taking it out finishes", async () => {
+  const dir = repo();
+  const withStop = `${GOOD_LIB}module.exports.debugOnly = function () {\n  debugger; // look at this later\n};\n`;
+  const { r, prompts } = await run(dir, [write("lib.js", withStop), write("lib.js", GOOD_LIB)], { check: ["node accept.js"] });
+  assert.equal(r.status, "done");
+  assert.equal(r.turns, 2);
+  assert.match(prompts[1], /stops the program in a debugger[^:]*: lib\.js:\d+ `debugger; \/\/ look at this later`\. Take it out/);
+});
+
+test("debugger stops are recognised by language, and only as statements", async () => {
+  const { isDebugStop } = await import("../src/debug-stops.js");
+  assert.ok(isDebugStop("a.ts", "    debugger;"));
+  assert.ok(isDebugStop("a.py", "    breakpoint()"));
+  assert.ok(isDebugStop("a.py", "import pdb; pdb.set_trace()  # why"));
+  assert.ok(isDebugStop("a.rb", "  binding.pry"));
+  assert.ok(isDebugStop("a.go", "\truntime.Breakpoint()"));
+  assert.ok(isDebugStop("a.php", "xdebug_break();"));
+  assert.ok(!isDebugStop("a.js", "  // debugger;"));
+  assert.ok(!isDebugStop("a.js", "const debugger_ = 1;"));
+  assert.ok(!isDebugStop("a.md", "debugger;"));
+  assert.ok(!isDebugStop("a.py", "# breakpoint()"));
+  assert.ok(!isDebugStop("a.py", "import pdb"));
+});
