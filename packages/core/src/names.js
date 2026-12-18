@@ -7,6 +7,11 @@ import { runProcess } from "./process.js";
 
 /** Whether a path looks like a test file, in the languages whose runners the relay reads. */
 export const TEST_FILE = /(^|\/)(tests?|__tests__|specs?)\/|[._-](test|spec)\.[cm]?[jt]sx?$|_test\.(go|py|rb|exs?)$|(^|\/)test_[^/]+\.py$|_spec\.rb$/i;
+/**
+ * Whether a path holds what tests compare against, outside a test folder: Jest's `__snapshots__`
+ * beside the code, Go's `testdata`, fixtures and golden files.
+ */
+export const TEST_DATA = /(^|\/)(__snapshots__|testdata|test-?data|fixtures|goldens?|golden-?files)\/|\.(snap|golden)$/i;
 
 const JS = new Set([".js", ".mjs", ".cjs", ".jsx", ".ts", ".mts", ".cts", ".tsx"]);
 const KEYWORDS = new Set(["if", "for", "while", "switch", "catch", "function", "return", "constructor"]);

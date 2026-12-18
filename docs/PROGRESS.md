@@ -665,7 +665,7 @@ CI fails on the branch. So:
 | # | item | state |
 | --- | --- | --- |
 | 1 | Dependencies from more manifests | done (#64) |
-| 2 | Snapshots and golden files | |
+| 2 | Snapshots and golden files | done (#65) |
 | 3 | The project's own checks | |
 | 4 | Headline again | |
 
@@ -674,6 +674,13 @@ dependencies and optional dependencies, PEP 735 dependency groups, Poetry's tabl
 Gemfile and gemspecs, without a TOML parser (D-95); build requirements and lock files aren't read.
 The bench's dependency behaviour now runs on Go and Python too: before, 3/6 named the new package
 (Go 3/3, Python 0/3); after, 6/6.
+
+**Item 2, snapshots and golden files (#65).** Files tests compare against (`__snapshots__/`,
+`testdata/`, `fixtures/`, `golden/`, `*.snap`, `*.golden`) count as tests for the check on
+rewritten tests: when the work changed one, its original version runs against the new code
+(D-96). A new bench behaviour adds a golden test in `testdata/`, breaks something only it sees
+(each break checked to pass the project's own suite) and regenerates the golden file: before,
+0/12 ended correctly (12 false dones); after, 12/12.
 
 ## Next
 - **npm publish:** cli-baton has never been published. The maintainer chose "not yet" on 2026-12-15.
