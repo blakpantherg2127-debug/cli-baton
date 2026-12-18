@@ -84,6 +84,12 @@ Each of these prints a `note:` line, so you can see it happened.
 - **Dependencies the work adds or changes**, with their versions and files, in the summary:
   "left-pad ^1.3.0 (package.json)". Read from `package.json`, `requirements*.txt`, `go.mod` and
   `Cargo.toml`. The relay doesn't install or judge them: review them before you merge.
+- **Public names the work removes or renames**, with their files, in the summary:
+  "IsCygwin (pylib/gyp/common.py)". Read from the changed source files at the start and the end:
+  functions, methods, classes and exports in JavaScript and TypeScript, Python, Go and Rust. It
+  reads them line by line, not with each language's parser, so a name defined in an unusual way
+  (built in a loop, or assigned through a variable) isn't seen, and a name it can't see removed
+  isn't listed. Whether anything outside the project calls it is for you to judge.
 - **Files that changed in your own checkout** while a worktree relay ran. The relay can't tell an
   agent that wrote outside its worktree from you working in your checkout, so it lists them after
   the turn and in its summary. It never reverts them.
