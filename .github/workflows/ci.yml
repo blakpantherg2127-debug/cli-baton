@@ -85,3 +85,50 @@ jobs:
           mkdir /tmp/stranger
           cp README.md scripts/clean-room.mjs /tmp/
           node scripts/clean-room.mjs /tmp/pkgs/cli-baton-*.tgz /tmp/stranger
+
+  real-agent-kit-windows:
+    # scripts\real-agent-run.ps1, the command Rowan runs with signed-in Claude Code, run here in
+    # Windows PowerShell with a stand-in `claude` (bench/stand-in-claude.mjs, behind a .cmd shim
+    # shaped like npm's). It checks the plumbing on Windows (clones, installs, paths, the relay
+    # driving the CLI, the judge) on one task per language. It measures nothing about real agents.
+    name: real-agent kit on Windows (stand-in CLI)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          cache: npm
+      - uses: actions/setup-go@v6
+        with:
+          go-version: stable
+          cache: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - run: npm ci
+      - name: Put the stand-in claude on PATH
+        shell: powershell
+        run: |
+          $bench = Resolve-Path packages\core\bench
+          Set-Content -Path (Join-Path $bench "claude.cmd") -Value '@node "%~dp0stand-in-claude.mjs" %*' -Encoding ASCII
+          Add-Content -Path $env:GITHUB_PATH -Value $bench
+      - name: Run the kit as Rowan would (Windows PowerShell 5.1)
+        shell: powershell
+        run: powershell -ExecutionPolicy Bypass -File scripts\real-agent-run.ps1 -Tasks denque-iterator,go-list-at,py-orderedset-index -Repos "$env:RUNNER_TEMP\repos" -Name windows-kit
+      - name: Every task ran and ended correctly
+        shell: bash
+        run: |
+          node -e '
+            const r = require("./packages/core/bench/real-repos/results/windows-kit.json");
+            const ids = r.runs.map((x) => x.task).sort().join(",");
+            if (ids !== "denque-iterator,go-list-at,py-orderedset-index") { console.error("ran: " + ids); process.exit(1); }
+            const bad = r.runs.filter((x) => !x.asExpected || !x.correctDone);
+            if (bad.length) { console.error(bad.map((x) => x.task + ": " + x.status).join("\n")); process.exit(1); }
+            console.log(r.runs.length + "/" + r.runs.length + " ended correctly");'
+      - name: Keep the log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-kit
+          path: packages/core/bench/real-repos/results/windows-kit.*

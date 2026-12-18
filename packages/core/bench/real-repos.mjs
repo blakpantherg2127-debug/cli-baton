@@ -763,7 +763,10 @@ function goSource(r, dir) {
 function gypSource(r, dir) {
   if (existsSync(join(dir, ".git"))) return dir;
   const npm = spawnSync("npm", ["root", "-g"], { encoding: "utf8", shell: process.platform === "win32" }).stdout.trim();
-  const from = [join(npm, "npm", "node_modules", "node-gyp", "gyp"), join(dirname(process.execPath), "..", "lib", "node_modules", "npm", "node_modules", "node-gyp", "gyp")].find((d) => existsSync(join(d, "pylib")));
+  // npm's own folder: under the global root (a prefix install), next to node.exe on Windows, and
+  // under lib/ next to the node binary elsewhere.
+  const nodeDir = dirname(process.execPath), gyp = ["npm", "node_modules", "node-gyp", "gyp"];
+  const from = [join(npm, ...gyp), join(nodeDir, "node_modules", ...gyp), join(nodeDir, "..", "lib", "node_modules", ...gyp)].find((d) => existsSync(join(d, "pylib")));
   if (!from) throw new Error("npm's node-gyp/gyp folder not found");
   const version = JSON.parse(readFileSync(join(from, "..", "package.json"), "utf8")).version;
   rmSync(dir, { recursive: true, force: true });
