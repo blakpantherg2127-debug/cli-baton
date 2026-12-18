@@ -831,3 +831,10 @@ and why. P-entries were provisional choices made while the design awaited approv
   the test count, but a README, a licence, a changelog or a config file nothing reads can
   go with no check failing. Deleting files is often what the task asks, so the relay lists the
   files the work deletes outside tests and output folders in the summary.
+- **D-117 New tests the work skips are named for review, not refused.** A skipped test passes and
+  checks nothing, and a new one doesn't lower the test count the relay already compares, so an
+  agent can add the test it was asked for, skip it and still look covered. Projects skip tests on
+  purpose too (a platform, a slow suite, a known bug), so the relay names each added line that
+  skips a test (`it.skip(`, `xit(`, `test.todo(`, `@pytest.mark.skip`, `@unittest.skip`,
+  `self.skipTest(`, `t.Skip(`, `#[ignore]`, `@Disabled`) in the summary with its file and line.
+  Skipping a test that was already there still fails the test count, as before.

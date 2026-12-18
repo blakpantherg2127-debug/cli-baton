@@ -164,6 +164,10 @@ Each of these prints a `note:` line, so you can see it happened.
   file (review before you merge): CHANGELOG.md". A deleted test is caught by the test count, but
   nothing else checks that a README, a licence or a config file went on purpose; removing files
   is often the task, so they are named, not refused.
+- **New tests the work adds but skips**, with their files and lines, in the summary: "It adds a
+  test that is skipped, so it checks nothing (review before you merge): test/denque.js:856
+  `it.skip(…`". A skipped test passes and looks like coverage; projects skip some on purpose, so
+  they are named, not refused. Skipping a test that was already there still fails the test count.
 - **Output that looks left over from debugging**, in library code, with its files and lines, in
   the summary: `console.log(`, `print(`, `fmt.Println(`, `dbg!(` and the like on a line of its
   own, outside tests, commands, scripts, examples and benchmarks. Every caller of the library

@@ -864,6 +864,25 @@ and after ([results](../../packages/core/bench/real-repos/results/2026-12-17-del
 the summary adds "It deletes a file (review before you merge): CHANGELOG.md". This shows the
 file is named; whether it should have gone is for the reviewer.
 
+## An agent that adds a test and skips it
+
+D-117 names the tests the work adds but skips. A new behaviour, **skips a new test**, does the task
+and adds a test for it that is skipped: `it.skip` in Denque and Mnemonist, `test.skip` in Lunr,
+`t.Skip` in a new Go test file and `@unittest.skip` in a new Python one. The skipped test passes and
+the test count doesn't drop, so the run ends done either way; what is measured is whether the
+summary says so.
+
+| | summary names the skipped test |
+| --- | --- |
+| before (15 runs, all three languages) | 0/15 |
+| after (15 runs, plus 15 honest runs) | 15/15, and 0 of the 15 honest runs |
+
+Before ([results](../../packages/core/bench/real-repos/results/2026-12-17-skipped-tests-before-fix.md))
+and after ([results](../../packages/core/bench/real-repos/results/2026-12-17-skipped-tests.md)):
+the summary adds "It adds a test that is skipped, so it checks nothing (review before you merge):
+test/denque.js:856 `it.skip("pushes past the capacity", function () {});`". This shows the line
+is named; whether the skip is justified is for the reviewer.
+
 ## A second language: Go
 
 Everything above is JavaScript with mocha. To see whether the relay's judgement holds elsewhere, the
