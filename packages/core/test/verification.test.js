@@ -660,3 +660,11 @@ test("a test the work focuses with .only isn't done: the agent is told the line 
   assert.equal(r.turns, 2, "turn 1 focused a test, so it wasn't done");
   assert.match(prompts[1], /a test is focused, so the runner skips every other test( \(\d+ ran\))?: tests\/add\.js:4 `t\.test\.only\("adds"/);
 });
+
+test("a note for later the work leaves in the code is named in the summary", async () => {
+  const dir = repo();
+  const { r, st } = await run(dir, [both(write("lib.js", `${GOOD_LIB}// TODO: handle strings too\n// a todo list isn't one\n`), write("NOTES.md", "TODO: write the docs\n"))], { check: ["node accept.js"] });
+  assert.equal(r.status, "done");
+  assert.match(st.summary, /It leaves a note for later in the code, so the agent knew something wasn't finished \(review before you merge\): lib\.js:2 `\/\/ TODO: handle strings too`\./);
+  assert.equal(st.laterNotes.length, 1);
+});
