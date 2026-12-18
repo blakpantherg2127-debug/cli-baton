@@ -1229,7 +1229,12 @@ write") under Done as well as under In progress.
 
 | # | item | state |
 | --- | --- | --- |
-| 1 | Unfinished work never listed as done | |
+| 1 | Unfinished work never listed as done | done (#110) |
 | 2 | Accepted history in Go and a second Python project | |
 | 3 | Preflight for the real-agent run | |
 | 4 | Trim the docs | |
+
+**Item 1 (#110).** A done sentence that says part of the work is still to do now goes under Open
+items, or once under In progress when it's where the agent stopped, never under Done (D-138).
+Offline fact retention is unchanged (97.9%, 98.3%, 97.9%). The six switching behaviours on all 15
+tasks still end as expected (the run is in the PR), and the beta check now looks for it.
