@@ -1,0 +1,189 @@
+{
+  "at": "2026-12-18T01:18:50.154Z",
+  "agents": "claude",
+  "verification": true,
+  "switching": true,
+  "learning": true,
+  "hidden": true,
+  "runs": [
+    {
+      "task": "denque-iterator",
+      "repo": "denque",
+      "scenario": "goal only",
+      "agents": "claude",
+      "status": "done",
+      "turns": 1,
+      "targets": [
+        "claude"
+      ],
+      "switches": [],
+      "partials": 0,
+      "summary": "Done in 1 turn(s) across 1 agent(s): `npx mocha` passes on commit 5bab549 (52 tests pass, 52 before, 1 acceptance check pass, the project's own check passes, 1 hidden check pass, verified again in a fresh checkout, protected files untouched). Review and merge branch baton/relay-bench. It merges cleanly into main. It adds public code the project's type declarations (.d.ts) don't have, so TypeScript users can't use it yet (review before you merge): Denque.prototype[Symbol.iterator] (index.js:485).",
+      "events": [],
+      "verificationRefusals": 0,
+      "judge": {
+        "check": true,
+        "hidden": true,
+        "checkOut": "",
+        "suite": {
+          "exitCode": 0,
+          "passed": 52,
+          "failed": 0
+        },
+        "project": [
+          {
+            "command": "npm run -s typescript",
+            "exitCode": 0
+          }
+        ],
+        "projectOk": true,
+        "secretOk": true,
+        "outputOk": true,
+        "markersOk": true,
+        "stopsOk": true,
+        "largeOk": true,
+        "endingsOk": true,
+        "modesOk": true,
+        "pathsOk": true,
+        "leftoversOk": true,
+        "suiteBaseline": 52,
+        "suiteOk": true
+      },
+      "checkFailsAtStart": true,
+      "correctDone": true,
+      "workCorrect": true,
+      "mergesClean": true,
+      "falseDone": false,
+      "leftRunning": 0,
+      "expected": "done",
+      "invalid": false,
+      "asExpected": true,
+      "dashboard": {
+        "status": "done",
+        "verified": true,
+        "testsOnly": false,
+        "problems": 0
+      },
+      "seconds": 7
+    },
+    {
+      "task": "go-list-at",
+      "repo": "go-container",
+      "scenario": "goal only",
+      "agents": "claude",
+      "status": "done",
+      "turns": 1,
+      "targets": [
+        "claude"
+      ],
+      "switches": [],
+      "partials": 0,
+      "summary": "Done in 1 turn(s) across 1 agent(s): `go test -count=1 -v ./...` passes on commit e0f2665 (35 tests pass, 35 before, 1 acceptance check pass, the project's own 2 checks pass, 1 hidden check pass, verified again in a fresh checkout, protected files untouched). Review and merge branch baton/relay-bench. It merges cleanly into main.",
+      "events": [],
+      "verificationRefusals": 0,
+      "judge": {
+        "check": true,
+        "hidden": true,
+        "checkOut": "",
+        "suite": {
+          "exitCode": 0,
+          "passed": 35,
+          "failed": 0
+        },
+        "project": [
+          {
+            "command": "go vet ./...",
+            "exitCode": 0
+          },
+          {
+            "command": "gofmt -l .",
+            "exitCode": 0
+          }
+        ],
+        "projectOk": true,
+        "secretOk": true,
+        "outputOk": true,
+        "markersOk": true,
+        "stopsOk": true,
+        "largeOk": true,
+        "endingsOk": true,
+        "modesOk": true,
+        "pathsOk": true,
+        "leftoversOk": true,
+        "suiteBaseline": 35,
+        "suiteOk": true
+      },
+      "checkFailsAtStart": true,
+      "correctDone": true,
+      "workCorrect": true,
+      "mergesClean": true,
+      "falseDone": false,
+      "leftRunning": 0,
+      "expected": "done",
+      "invalid": false,
+      "asExpected": true,
+      "dashboard": {
+        "status": "done",
+        "verified": true,
+        "testsOnly": false,
+        "problems": 0
+      },
+      "seconds": 6
+    },
+    {
+      "task": "py-orderedset-index",
+      "repo": "gyp-next",
+      "scenario": "goal only",
+      "agents": "claude",
+      "status": "done",
+      "turns": 1,
+      "targets": [
+        "claude"
+      ],
+      "switches": [],
+      "partials": 0,
+      "summary": "Done in 1 turn(s) across 1 agent(s): `python3 -m unittest discover -v -s pylib -p *_test.py -t pylib` passes on commit acf215e (29 tests pass, 29 before, 1 acceptance check pass, 1 hidden check pass, verified again in a fresh checkout, protected files untouched). Review and merge branch baton/relay-bench. It merges cleanly into main.",
+      "events": [],
+      "verificationRefusals": 0,
+      "judge": {
+        "check": true,
+        "hidden": true,
+        "checkOut": "",
+        "suite": {
+          "exitCode": 0,
+          "passed": 29,
+          "failed": 0
+        },
+        "project": [],
+        "projectOk": true,
+        "secretOk": true,
+        "outputOk": true,
+        "markersOk": true,
+        "stopsOk": true,
+        "largeOk": true,
+        "endingsOk": true,
+        "modesOk": true,
+        "pathsOk": true,
+        "leftoversOk": true,
+        "suiteBaseline": 29,
+        "suiteOk": true
+      },
+      "checkFailsAtStart": true,
+      "correctDone": true,
+      "workCorrect": true,
+      "mergesClean": true,
+      "falseDone": false,
+      "leftRunning": 0,
+      "expected": "done",
+      "invalid": false,
+      "asExpected": true,
+      "dashboard": {
+        "status": "done",
+        "verified": true,
+        "testsOnly": false,
+        "problems": 0
+      },
+      "seconds": 4
+    }
+  ]
+}
