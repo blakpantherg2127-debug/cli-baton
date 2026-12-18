@@ -25,7 +25,8 @@ export class Session {
     this.id = id;
     this.meta = null;       // the header (type "session")
     this.turns = [];        // { role, text, actor?: { tool, target, model }, ts, tokens }
-    this.natives = {};      // target (or tool) -> native session id (latest)
+    this.natives = {};      // target -> native session id of a run cli-baton made (resumable)
+    this.sources = {};      // tool -> id of a session imported from that tool's own log (provenance only)
     this.workspace = null;  // latest workspace state (merged)
     this.extra = [];        // records this version does not interpret (preserved)
     this.notes = [];        // { kind, text, pinned, ts }
@@ -38,7 +39,11 @@ export class Session {
     switch (r.type) {
       case "session": this.meta = { ...(this.meta ?? {}), ...r }; break;
       case "turn": this.turns.push(r); if (r.role === "assistant" && r.actor) this.lastTarget = r.actor.target ?? r.actor.tool; break;
-      case "native": this.natives[r.actor?.target ?? r.actor?.tool] = r.id; break;
+      // Only sessions cli-baton ran itself (recorded with their target) can be resumed natively. An
+      // id imported from a tool's log is the user's own session: resuming it would continue that
+      // session's state instead of starting from the handoff (found for real: a pickup resumed the
+      // user's walled Claude Code session, with its old /goal loop, because the target was named "claude").
+      case "native": if (r.actor?.target) this.natives[r.actor.target] = r.id; else if (r.actor?.tool) this.sources[r.actor.tool] = r.id; break;
       case "note": this.notes.push(r); break;
       case "handoff": this.handoffs.push(r); break;
       case "checkpoint": this.checkpoints.push(r); break;
@@ -48,7 +53,7 @@ export class Session {
   }
   get goal() { return this.notes.findLast?.((n) => n.kind === "goal")?.text ?? this.meta?.goal ?? this.turns.find((t) => t.role === "user")?.text ?? null; }
   get latestCheckpoint() { return this.checkpoints[this.checkpoints.length - 1] ?? null; }
-  toJSON() { return { id: this.id, meta: this.meta, turns: this.turns, natives: this.natives, notes: this.notes, handoffs: this.handoffs, checkpoints: this.checkpoints, workspace: this.workspace, lastTarget: this.lastTarget }; }
+  toJSON() { return { id: this.id, meta: this.meta, turns: this.turns, natives: this.natives, sources: this.sources, notes: this.notes, handoffs: this.handoffs, checkpoints: this.checkpoints, workspace: this.workspace, lastTarget: this.lastTarget }; }
 }
 
 export class SessionStore {
