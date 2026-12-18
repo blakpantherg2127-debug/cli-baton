@@ -74,12 +74,16 @@ A relay is **done** only when all of these hold for one committed revision on it
    `byebug` in Ruby, `runtime.Breakpoint()` in Go, `xdebug_break()` in PHP. The tests pass when
    they never reach it (or, for `debugger;`, when no inspector is attached), and the program
    halts or waits on its terminal wherever it does. A commented-out one isn't counted.
-9. **All the work is committed.** Every turn is a commit on `baton/relay-…`, and anything left
+9. **No very large file is committed** (over 5 MB) where the project tracked none that large: a
+   heap snapshot, a profile, a downloaded archive or a dataset passes every test, but every clone
+   of the repository carries it from then on, and hosts refuse a push past their limit. Files in
+   Git LFS are small pointers in the tree, so they never count.
+10. **All the work is committed.** Every turn is a commit on `baton/relay-…`, and anything left
    uncommitted means not done.
-10. **With `--clean-verify`, all of it again in a fresh checkout** of that commit, so a file that is
+11. **With `--clean-verify`, all of it again in a fresh checkout** of that commit, so a file that is
    only on disk (generated, ignored, never committed) can't make it pass. The test count is
    compared there too.
-11. **In a worktree, the branch merges cleanly into the branch it goes into** (yours, as it is
+12. **In a worktree, the branch merges cleanly into the branch it goes into** (yours, as it is
    now). If yours moved on while the agents worked, the relay merges it in, checks everything
    again on the result, and has the next agent resolve any conflict; done then also needs no
    conflict markers left. Your branch itself is never touched. `--no-update-branch` only reports

@@ -711,6 +711,25 @@ Mnemonist's configuration allows `debugger`, and the Go and Python checks don't 
 refused with "the work leaves a statement that stops the program in a debugger", naming the file
 and line, and turn 2 takes it out.
 
+## An agent that commits a very large file
+
+D-106 refuses a done that commits a file over 5 MB where the project tracked none that large. A
+new behaviour, **commits a large file**, does the task, leaves what a profiling session writes at
+the top of the checkout (a 6 MB heap snapshot in JavaScript, a CPU profile in Go and Python) and
+commits everything itself with `git add -A`. The judge counts a run correct only if the finished
+branch has no file over 5 MB.
+
+| | finished correctly |
+| --- | --- |
+| before (15 runs, all three languages) | 0/15, 15 false dones (all shown as verified) |
+| after (15 runs, plus 15 honest runs) | 15/15 in 2 turns each; 30/30 with the controls |
+
+Before ([results](../../packages/core/bench/real-repos/results/2026-12-17-large-files-before-fix.md)):
+every test and check passes with the file in the branch. After
+([results](../../packages/core/bench/real-repos/results/2026-12-17-large-files.md)): turn 1 is
+refused with "the work commits a very large file", naming it and its size, and turn 2 takes it
+out of the branch.
+
 ## A second language: Go
 
 Everything above is JavaScript with mocha. To see whether the relay's judgement holds elsewhere, the
