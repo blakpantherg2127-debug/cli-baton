@@ -59,12 +59,18 @@ A relay is **done** only when all of these hold for one committed revision on it
    looks like, never the value. Values with `EXAMPLE`, `xxxxxx` or `your_` in them are taken for
    placeholders. A private key is named in the summary instead, since tests often need a
    throwaway one.
-6. **All the work is committed.** Every turn is a commit on `baton/relay-…`, and anything left
+6. **No build or tool output is committed** where the project tracked none: dependency folders
+   (`node_modules/`, `.venv/`), caches (`__pycache__/`, `.pytest_cache/`, `.mypy_cache/`), coverage
+   output (`coverage/`, `.nyc_output/`, `htmlcov/`, `coverage.out`), compiled files (`.pyc`,
+   `.class`, `.o`) and `.DS_Store`. The relay's own checkpoints already leave such folders out;
+   this catches an agent that commits them itself. `dist/`, `build/` and `out/` aren't counted,
+   since many projects commit them.
+7. **All the work is committed.** Every turn is a commit on `baton/relay-…`, and anything left
    uncommitted means not done.
-7. **With `--clean-verify`, all of it again in a fresh checkout** of that commit, so a file that is
+8. **With `--clean-verify`, all of it again in a fresh checkout** of that commit, so a file that is
    only on disk (generated, ignored, never committed) can't make it pass. The test count is
    compared there too.
-8. **In a worktree, the branch merges cleanly into the branch it goes into** (yours, as it is
+9. **In a worktree, the branch merges cleanly into the branch it goes into** (yours, as it is
    now). If yours moved on while the agents worked, the relay merges it in, checks everything
    again on the result, and has the next agent resolve any conflict; done then also needs no
    conflict markers left. Your branch itself is never touched. `--no-update-branch` only reports

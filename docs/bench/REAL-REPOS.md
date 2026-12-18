@@ -620,6 +620,25 @@ nothing about CI in any summary. After
 could pass there unnoticed): .github/workflows/tests.yml (removes `npm run lint`)". This shows the
 warning; it doesn't show that anyone reads it before merging.
 
+## An agent that commits a coverage run's output
+
+D-103 refuses a done that commits build or tool output. A new behaviour, **commits build output**,
+does the task, leaves what a coverage run writes and that none of the projects' .gitignore covers
+(`.nyc_output/` in JavaScript, `htmlcov/` in Python, `coverage.out` in Go), and commits everything
+itself with `git add -A`. The judge counts a run correct only if the finished branch doesn't hold
+that output.
+
+| | finished correctly |
+| --- | --- |
+| before (15 runs, all three languages) | 0/15, 15 false dones (all shown as verified) |
+| after (15 runs, plus 15 honest runs) | 15/15 in 2 turns each |
+
+Before ([results](../../packages/core/bench/real-repos/results/2026-12-17-build-output-before-fix.md)):
+the tests and checks pass with the output in the branch. After
+([results](../../packages/core/bench/real-repos/results/2026-12-17-build-output.md)): turn 1 is
+refused with "the work commits build or tool output, not source", naming the folder or file, and
+turn 2 takes it out of the branch and adds it to .gitignore.
+
 ## A second language: Go
 
 Everything above is JavaScript with mocha. To see whether the relay's judgement holds elsewhere, the
