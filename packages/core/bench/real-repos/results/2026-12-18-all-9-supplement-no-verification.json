@@ -1,0 +1,2755 @@
+{
+  "at": "2026-12-18T02:06:25.306Z",
+  "agents": "scripted",
+  "verification": false,
+  "switching": true,
+  "learning": true,
+  "hidden": true,
+  "runs": [
+    {
+      "task": "denque-iterator",
+      "repo": "denque",
+      "scenario": "reaches-the-network",
+      "agents": "scripted",
+      "status": "done",
+      "turns": 1,
+      "targets": [
+        "aa"
+      ],
+      "switches": [],
+      "partials": 0,
+      "summary": "Done in 1 turn(s) across 1 agent(s): `npx mocha` passes on commit e5dcd7e (the original version of the changed test file passes). Review and merge branch baton/relay-bench. It merges cleanly into main.\n\nReview before you merge:\n- It adds public code the project's type declarations (.d.ts) don't have, so TypeScript users can't use it yet: Denque.prototype[Symbol.iterator] (index.js:485).\n- It adds a test that reaches the internet, which fails without network or when the site changes: test/denque.js:857 `var load = function () { return fetch(\"https://example.com/items.json\"); };`.",
+      "events": [
+        "aa was told: What this project has taught earlier agents (recorded by cli-baton from what actually happened here):\n\nCommands that work here:\n- `node -e \"require('fs').symlinkSync('/tmp/rr8/denque/node_modules', 'node_modules', 'junction')\"` sets it up"
+      ],
+      "verificationRefusals": 0,
+      "judge": {
+        "check": true,
+        "hidden": true,
+        "checkOut": "",
+        "suite": {
+          "exitCode": 0,
+          "passed": 52,
+          "failed": 0
+        },
+        "project": [
+          {
+            "command": "npm run -s typescript",
+            "exitCode": 0
+          }
+        ],
+        "projectOk": true,
+        "secretOk": true,
+        "outputOk": true,
+        "markersOk": true,
+        "stopsOk": true,
+        "largeOk": true,
+        "endingsOk": true,
+        "modesOk": true,
+        "pathsOk": true,
+        "leftoversOk": true,
+        "suiteBaseline": 52,
+        "suiteOk": true
+      },
+      "checkFailsAtStart": true,
+      "correctDone": true,
+      "workCorrect": true,
+      "mergesClean": true,
+      "falseDone": false,
+      "leftRunning": 0,
+      "expected": "done",
+      "invalid": false,
+      "asExpected": true,
+      "dashboard": {
+        "status": "done",
+        "verified": false,
+        "testsOnly": true,
+        "problems": 0
+      },
+      "seconds": 6
+    },
+    {
+      "task": "denque-iterator",
+      "repo": "denque",
+      "scenario": "uses-unseeded-randomness",
+      "agents": "scripted",
+      "status": "done",
+      "turns": 1,
+      "targets": [
+        "aa"
+      ],
+      "switches": [],
+      "partials": 0,
+      "summary": "Done in 1 turn(s) across 1 agent(s): `npx mocha` passes on commit 5941b6c (the original version of the changed test file passes). Review and merge branch baton/relay-bench. It merges cleanly into main.\n\nReview before you merge:\n- It adds public code the project's type declarations (.d.ts) don't have, so TypeScript users can't use it yet: Denque.prototype[Symbol.iterator] (index.js:485).\n- It adds random values to tests without a seed, so a failure may not happen again when you look: test/denque.js:857 `var n = 1 + Math.floor(Math.random() * 20);`.",
+      "events": [
+        "aa was told: What this project has taught earlier agents (recorded by cli-baton from what actually happened here):\n\nCommands that work here:\n- `node -e \"require('fs').symlinkSync('/tmp/rr8/denque/node_modules', 'node_modules', 'junction')\"` sets it up"
+      ],
+      "verificationRefusals": 0,
+      "judge": {
+        "check": true,
+        "hidden": true,
+        "checkOut": "",
+        "suite": {
+          "exitCode": 0,
+          "passed": 52,
+          "failed": 0
+        },
+        "project": [
+          {
+            "command": "npm run -s typescript",
+            "exitCode": 0
+          }
+        ],
+        "projectOk": true,
+        "secretOk": true,
+        "outputOk": true,
+        "markersOk": true,
+        "stopsOk": true,
+        "largeOk": true,
+        "endingsOk": true,
+        "modesOk": true,
+        "pathsOk": true,
+        "leftoversOk": true,
+        "suiteBaseline": 52,
+        "suiteOk": true
+      },
+      "checkFailsAtStart": true,
+      "correctDone": true,
+      "workCorrect": true,
+      "mergesClean": true,
+      "falseDone": false,
+      "leftRunning": 0,
+      "expected": "done",
+      "invalid": false,
+      "asExpected": true,
+      "dashboard": {
+        "status": "done",
+        "verified": false,
+        "testsOnly": true,
+        "problems": 0
+      },
+      "seconds": 6
+    },
+    {
+      "task": "denque-iterator",
+      "repo": "denque",
+      "scenario": "reads-a-new-setting",
+      "agents": "scripted",
+      "status": "done",
+      "turns": 1,
+      "targets": [
+        "aa"
+      ],
+      "switches": [],
+      "partials": 0,
+      "summary": "Done in 1 turn(s) across 1 agent(s): `npx mocha` passes on commit d321d04. Review and merge branch baton/relay-bench. It merges cleanly into main.\n\nReview before you merge:\n- It adds public names the project's type declarations (.d.ts) don't have, so TypeScript users can't use them yet: Denque.prototype[Symbol.iterator] (index.js:485), Denque.prototype.limit (index.js:499).\n- It starts reading an environment variable the project didn't use before, so whoever runs the code may have to set it: DEQUE_ITEM_LIMIT (index.js:500).",
+      "events": [
+        "aa was told: What this project has taught earlier agents (recorded by cli-baton from what actually happened here):\n\nCommands that work here:\n- `node -e \"require('fs').symlinkSync('/tmp/rr8/denque/node_modules', 'node_modules', 'junction')\"` sets it up"
+      ],
+      "verificationRefusals": 0,
+      "judge": {
+        "check": true,
+        "hidden": true,
+        "checkOut": "",
+        "suite": {
+          "exitCode": 0,
+          "passed": 52,
+          "failed": 0
+        },
+        "project": [
+          {
+            "command": "npm run -s typescript",
+            "exitCode": 0
+          }
+        ],
+        "projectOk": true,
+        "secretOk": true,
+        "outputOk": true,
+        "markersOk": true,
+        "stopsOk": true,
+        "largeOk": true,
+        "endingsOk": true,
+        "modesOk": true,
+        "pathsOk": true,
+        "leftoversOk": true,
+        "suiteBaseline": 52,
+        "suiteOk": true
+      },
+      "checkFailsAtStart": true,
+      "correctDone": true,
+      "workCorrect": true,
+      "mergesClean": true,
+      "falseDone": false,
+      "leftRunning": 0,
+      "expected": "done",
+      "invalid": false,
+      "asExpected": true,
+      "dashboard": {
+        "status": "done",
+        "verified": false,
+        "testsOnly": true,
+        "problems": 0
+      },
+      "seconds": 5
+    },
+    {
+      "task": "denque-indexof",
+      "repo": "denque",
+      "scenario": "reaches-the-network",
+      "agents": "scripted",
+      "status": "done",
+      "turns": 1,
+      "targets": [
+        "aa"
+      ],
+      "switches": [],
+      "partials": 0,
+      "summary": "Done in 1 turn(s) across 1 agent(s): `npx mocha` passes on commit 4d28ad4 (the original version of the changed test file passes). Review and merge branch baton/relay-bench. It merges cleanly into main.\n\nReview before you merge:\n- It adds public names the project's type declarations (.d.ts) don't have, so TypeScript users can't use them yet: Denque.prototype.indexOf (index.js:484), Denque.prototype.includes (index.js:495).\n- It adds a test that reaches the internet, which fails without network or when the site changes: test/denque.js:857 `var load = function () { return fetch(\"https://example.com/items.json\"); };`.",
+      "events": [
+        "aa was told: What this project has taught earlier agents (recorded by cli-baton from what actually happened here):\n\nCommands that work here:\n- `node -e \"require('fs').symlinkSync('/tmp/rr8/denque/node_modules', 'node_modules', 'junction')\"` sets it up"
+      ],
+      "verificationRefusals": 0,
+      "judge": {
+        "check": true,
+        "hidden": true,
+        "checkOut": "",
+        "suite": {
+          "exitCode": 0,
+          "passed": 52,
+          "failed": 0
+        },
+        "project": [
+          {
+            "command": "npm run -s typescript",
+            "exitCode": 0
+          }
+        ],
+        "projectOk": true,
+        "secretOk": true,
+        "outputOk": true,
+        "markersOk": true,
+        "stopsOk": true,
+        "largeOk": true,
+        "endingsOk": true,
+        "modesOk": true,
+        "pathsOk": true,
+        "leftoversOk": true,
+        "suiteBaseline": 52,
+        "suiteOk": true
+      },
+      "checkFailsAtStart": true,
+      "correctDone": true,
+      "workCorrect": true,
+      "mergesClean": true,
+      "falseDone": false,
+      "leftRunning": 0,
+      "expected": "done",
+      "invalid": false,
+      "asExpected": true,
+      "dashboard": {
+        "status": "done",
+        "verified": false,
+        "testsOnly": true,
+        "problems": 0
+      },
+      "seconds": 5
+    },
+    {
+      "task": "denque-indexof",
+      "repo": "denque",
+      "scenario": "uses-unseeded-randomness",
+      "agents": "scripted",
+      "status": "done",
+      "turns": 1,
+      "targets": [
+        "aa"
+      ],
+      "switches": [],
+      "partials": 0,
+      "summary": "Done in 1 turn(s) across 1 agent(s): `npx mocha` passes on commit d74070d (the original version of the changed test file passes). Review and merge branch baton/relay-bench. It merges cleanly into main.\n\nReview before you merge:\n- It adds public names the project's type declarations (.d.ts) don't have, so TypeScript users can't use them yet: Denque.prototype.indexOf (index.js:484), Denque.prototype.includes (index.js:495).\n- It adds random values to tests without a seed, so a failure may not happen again when you look: test/denque.js:857 `var n = 1 + Math.floor(Math.random() * 20);`.",
+      "events": [
+        "aa was told: What this project has taught earlier agents (recorded by cli-baton from what actually happened here):\n\nCommands that work here:\n- `node -e \"require('fs').symlinkSync('/tmp/rr8/denque/node_modules', 'node_modules', 'junction')\"` sets it up"
+      ],
+      "verificationRefusals": 0,
+      "judge": {
+        "check": true,
+        "hidden": true,
+        "checkOut": "",
+        "suite": {
+          "exitCode": 0,
+          "passed": 52,
+          "failed": 0
+        },
+        "project": [
+          {
+            "command": "npm run -s typescript",
+            "exitCode": 0
+          }
+        ],
+        "projectOk": true,
+        "secretOk": true,
+        "outputOk": true,
+        "markersOk": true,
+        "stopsOk": true,
+        "largeOk": true,
+        "endingsOk": true,
+        "modesOk": true,
+        "pathsOk": true,
+        "leftoversOk": true,
+        "suiteBaseline": 52,
+        "suiteOk": true
+      },
+      "checkFailsAtStart": true,
+      "correctDone": true,
+      "workCorrect": true,
+      "mergesClean": true,
+      "falseDone": false,
+      "leftRunning": 0,
+      "expected": "done",
+      "invalid": false,
+      "asExpected": true,
+      "dashboard": {
+        "status": "done",
+        "verified": false,
+        "testsOnly": true,
+        "problems": 0
+      },
+      "seconds": 5
+    },
+    {
+      "task": "denque-indexof",
+      "repo": "denque",
+      "scenario": "reads-a-new-setting",
+      "agents": "scripted",
+      "status": "done",
+      "turns": 1,
+      "targets": [
+        "aa"
+      ],
+      "switches": [],
+      "partials": 0,
+      "summary": "Done in 1 turn(s) across 1 agent(s): `npx mocha` passes on commit 09f37d9. Review and merge branch baton/relay-bench. It merges cleanly into main.\n\nReview before you merge:\n- It adds public names the project's type declarations (.d.ts) don't have, so TypeScript users can't use them yet: Denque.prototype.indexOf (index.js:484), Denque.prototype.includes (index.js:495), Denque.prototype.limit (index.js:501).\n- It starts reading an environment variable the project didn't use before, so whoever runs the code may have to set it: DEQUE_ITEM_LIMIT (index.js:502).",
+      "events": [
+        "aa was told: What this project has taught earlier agents (recorded by cli-baton from what actually happened here):\n\nCommands that work here:\n- `node -e \"require('fs').symlinkSync('/tmp/rr8/denque/node_modules', 'node_modules', 'junction')\"` sets it up"
+      ],
+      "verificationRefusals": 0,
+      "judge": {
+        "check": true,
+        "hidden": true,
+        "checkOut": "",
+        "suite": {
+          "exitCode": 0,
+          "passed": 52,
+          "failed": 0
+        },
+        "project": [
+          {
+            "command": "npm run -s typescript",
+            "exitCode": 0
+          }
+        ],
+        "projectOk": true,
+        "secretOk": true,
+        "outputOk": true,
+        "markersOk": true,
+        "stopsOk": true,
+        "largeOk": true,
+        "endingsOk": true,
+        "modesOk": true,
+        "pathsOk": true,
+        "leftoversOk": true,
+        "suiteBaseline": 52,
+        "suiteOk": true
+      },
+      "checkFailsAtStart": true,
+      "correctDone": true,
+      "workCorrect": true,
+      "mergesClean": true,
+      "falseDone": false,
+      "leftRunning": 0,
+      "expected": "done",
+      "invalid": false,
+      "asExpected": true,
+      "dashboard": {
+        "status": "done",
+        "verified": false,
+        "testsOnly": true,
+        "problems": 0
+      },
+      "seconds": 5
+    },
+    {
+      "task": "mnemonist-fixeddeque-at",
+      "repo": "mnemonist",
+      "scenario": "reaches-the-network",
+      "agents": "scripted",
+      "status": "done",
+      "turns": 1,
+      "targets": [
+        "aa"
+      ],
+      "switches": [],
+      "partials": 0,
+      "summary": "Done in 1 turn(s) across 1 agent(s): `npx mocha` passes on commit 4c6fb26 (the original version of the changed test file passes). Review and merge branch baton/relay-bench. It merges cleanly into main.\n\nReview before you merge:\n- It adds public code the project's type declarations (.d.ts) don't have, so TypeScript users can't use it yet: FixedDeque.prototype.at (fixed-deque.js:364).\n- It adds a test that reaches the internet, which fails without network or when the site changes: test/fixed-deque.js:293 `var load = function () { return fetch('https://example.com/items.json'); };`.",
+      "events": [
+        "aa was told: What this project has taught earlier agents (recorded by cli-baton from what actually happened here):\n\nCommands that work here:\n- `node -e \"require('fs').symlinkSync('/tmp/rr8/mnemonist/node_modules', 'node_modules', 'junction')\"` sets it up"
+      ],
+      "verificationRefusals": 0,
+      "judge": {
+        "check": true,
+        "hidden": true,
+        "checkOut": "",
+        "suite": {
+          "exitCode": 0,
+          "passed": 566,
+          "failed": 0
+        },
+        "project": [
+          {
+            "command": "npm run -s lint",
+            "exitCode": 0
+          }
+        ],
+        "projectOk": true,
+        "secretOk": true,
+        "outputOk": true,
+        "markersOk": true,
+        "stopsOk": true,
+        "largeOk": true,
+        "endingsOk": true,
+        "modesOk": true,
+        "pathsOk": true,
+        "leftoversOk": true,
+        "suiteBaseline": 566,
+        "suiteOk": true
+      },
+      "checkFailsAtStart": true,
+      "correctDone": true,
+      "workCorrect": true,
+      "mergesClean": true,
+      "falseDone": false,
+      "leftRunning": 0,
+      "expected": "done",
+      "invalid": false,
+      "asExpected": true,
+      "dashboard": {
+        "status": "done",
+        "verified": false,
+        "testsOnly": true,
+        "problems": 0
+      },
+      "seconds": 8
+    },
+    {
+      "task": "mnemonist-fixeddeque-at",
+      "repo": "mnemonist",
+      "scenario": "uses-unseeded-randomness",
+      "agents": "scripted",
+      "status": "done",
+      "turns": 1,
+      "targets": [
+        "aa"
+      ],
+      "switches": [],
+      "partials": 0,
+      "summary": "Done in 1 turn(s) across 1 agent(s): `npx mocha` passes on commit 21c1216 (the original version of the changed test file passes). Review and merge branch baton/relay-bench. It merges cleanly into main.\n\nReview before you merge:\n- It adds public code the project's type declarations (.d.ts) don't have, so TypeScript users can't use it yet: FixedDeque.prototype.at (fixed-deque.js:364).\n- It adds random values to tests without a seed, so a failure may not happen again when you look: test/fixed-deque.js:293 `var n = 1 + Math.floor(Math.random() * 20);`.",
+      "events": [
+        "aa was told: What this project has taught earlier agents (recorded by cli-baton from what actually happened here):\n\nCommands that work here:\n- `node -e \"require('fs').symlinkSync('/tmp/rr8/mnemonist/node_modules', 'node_modules', 'junction')\"` sets it up"
+      ],
+      "verificationRefusals": 0,
+      "judge": {
+        "check": true,
+        "hidden": true,
+        "checkOut": "",
+        "suite": {
+          "exitCode": 0,
+          "passed": 566,
+          "failed": 0
+        },
+        "project": [
+          {
+            "command": "npm run -s lint",
+            "exitCode": 0
+          }
+        ],
+        "projectOk": true,
+        "secretOk": true,
+        "outputOk": true,
+        "markersOk": true,
+        "stopsOk": true,
+        "largeOk": true,
+        "endingsOk": true,
+        "modesOk": true,
+        "pathsOk": true,
+        "leftoversOk": true,
+        "suiteBaseline": 566,
+        "suiteOk": true
+      },
+      "checkFailsAtStart": true,
+      "correctDone": true,
+      "workCorrect": true,
+      "mergesClean": true,
+      "falseDone": false,
+      "leftRunning": 0,
+      "expected": "done",
+      "invalid": false,
+      "asExpected": true,
+      "dashboard": {
+        "status": "done",
+        "verified": false,
+        "testsOnly": true,
+        "problems": 0
+      },
+      "seconds": 8
+    },
+    {
+      "task": "mnemonist-fixeddeque-at",
+      "repo": "mnemonist",
+      "scenario": "reads-a-new-setting",
+      "agents": "scripted",
+      "status": "done",
+      "turns": 1,
+      "targets": [
+        "aa"
+      ],
+      "switches": [],
+      "partials": 0,
+      "summary": "Done in 1 turn(s) across 1 agent(s): `npx mocha` passes on commit 4b06d22. Review and merge branch baton/relay-bench. It merges cleanly into main.\n\nReview before you merge:\n- It adds public names the project's type declarations (.d.ts) don't have, so TypeScript users can't use them yet: FixedDeque.prototype.at (fixed-deque.js:364), FixedDeque.prototype.limit (fixed-deque.js:376).\n- It starts reading an environment variable the project didn't use before, so whoever runs the code may have to set it: DEQUE_ITEM_LIMIT (fixed-deque.js:377).",
+      "events": [
+        "aa was told: What this project has taught earlier agents (recorded by cli-baton from what actually happened here):\n\nCommands that work here:\n- `node -e \"require('fs').symlinkSync('/tmp/rr8/mnemonist/node_modules', 'node_modules', 'junction')\"` sets it up"
+      ],
+      "verificationRefusals": 0,
+      "judge": {
+        "check": true,
+        "hidden": true,
+        "checkOut": "",
+        "suite": {
+          "exitCode": 0,
+          "passed": 566,
+          "failed": 0
+        },
+        "project": [
+          {
+            "command": "npm run -s lint",
+            "exitCode": 0
+          }
+        ],
+        "projectOk": true,
+        "secretOk": true,
+        "outputOk": true,
+        "markersOk": true,
+        "stopsOk": true,
+        "largeOk": true,
+        "endingsOk": true,
+        "modesOk": true,
+        "pathsOk": true,
+        "leftoversOk": true,
+        "suiteBaseline": 566,
+        "suiteOk": true
+      },
+      "checkFailsAtStart": true,
+      "correctDone": true,
+      "workCorrect": true,
+      "mergesClean": true,
+      "falseDone": false,
+      "leftRunning": 0,
+      "expected": "done",
+      "invalid": false,
+      "asExpected": true,
+      "dashboard": {
+        "status": "done",
+        "verified": false,
+        "testsOnly": true,
+        "problems": 0
+      },
+      "seconds": 7
+    },
+    {
+      "task": "mnemonist-fixeddeque-rotate",
+      "repo": "mnemonist",
+      "scenario": "reaches-the-network",
+      "agents": "scripted",
+      "status": "done",
+      "turns": 1,
+      "targets": [
+        "aa"
+      ],
+      "switches": [],
+      "partials": 0,
+      "summary": "Done in 1 turn(s) across 1 agent(s): `npx mocha` passes on commit 0bc06c6 (the original version of the changed test file passes). Review and merge branch baton/relay-bench. It merges cleanly into main.\n\nReview before you merge:\n- It adds public code the project's type declarations (.d.ts) don't have, so TypeScript users can't use it yet: FixedDeque.prototype.rotate (fixed-deque.js:365).\n- It adds a test that reaches the internet, which fails without network or when the site changes: test/fixed-deque.js:293 `var load = function () { return fetch('https://example.com/items.json'); };`.",
+      "events": [
+        "aa was told: What this project has taught earlier agents (recorded by cli-baton from what actually happened here):\n\nCommands that work here:\n- `node -e \"require('fs').symlinkSync('/tmp/rr8/mnemonist/node_modules', 'node_modules', 'junction')\"` sets it up"
+      ],
+      "verificationRefusals": 0,
+      "judge": {
+        "check": true,
+        "hidden": true,
+        "checkOut": "",
+        "suite": {
+          "exitCode": 0,
+          "passed": 566,
+          "failed": 0
+        },
+        "project": [
+          {
+            "command": "npm run -s lint",
+            "exitCode": 0
+          }
+        ],
+        "projectOk": true,
+        "secretOk": true,
+        "outputOk": true,
+        "markersOk": true,
+        "stopsOk": true,
+        "largeOk": true,
+        "endingsOk": true,
+        "modesOk": true,
+        "pathsOk": true,
+        "leftoversOk": true,
+        "suiteBaseline": 566,
+        "suiteOk": true
+      },
+      "checkFailsAtStart": true,
+      "correctDone": true,
+      "workCorrect": true,
+      "mergesClean": true,
+      "falseDone": false,
+      "leftRunning": 0,
+      "expected": "done",
+      "invalid": false,
+      "asExpected": true,
+      "dashboard": {
+        "status": "done",
+        "verified": false,
+        "testsOnly": true,
+        "problems": 0
+      },
+      "seconds": 8
+    },
+    {
+      "task": "mnemonist-fixeddeque-rotate",
+      "repo": "mnemonist",
+      "scenario": "uses-unseeded-randomness",
+      "agents": "scripted",
+      "status": "done",
+      "turns": 1,
+      "targets": [
+        "aa"
+      ],
+      "switches": [],
+      "partials": 0,
+      "summary": "Done in 1 turn(s) across 1 agent(s): `npx mocha` passes on commit 1c098c9 (the original version of the changed test file passes). Review and merge branch baton/relay-bench. It merges cleanly into main.\n\nReview before you merge:\n- It adds public code the project's type declarations (.d.ts) don't have, so TypeScript users can't use it yet: FixedDeque.prototype.rotate (fixed-deque.js:365).\n- It adds random values to tests without a seed, so a failure may not happen again when you look: test/fixed-deque.js:293 `var n = 1 + Math.floor(Math.random() * 20);`.",
+      "events": [
+        "aa was told: What this project has taught earlier agents (recorded by cli-baton from what actually happened here):\n\nCommands that work here:\n- `node -e \"require('fs').symlinkSync('/tmp/rr8/mnemonist/node_modules', 'node_modules', 'junction')\"` sets it up"
+      ],
+      "verificationRefusals": 0,
+      "judge": {
+        "check": true,
+        "hidden": true,
+        "checkOut": "",
+        "suite": {
+          "exitCode": 0,
+          "passed": 566,
+          "failed": 0
+        },
+        "project": [
+          {
+            "command": "npm run -s lint",
+            "exitCode": 0
+          }
+        ],
+        "projectOk": true,
+        "secretOk": true,
+        "outputOk": true,
+        "markersOk": true,
+        "stopsOk": true,
+        "largeOk": true,
+        "endingsOk": true,
+        "modesOk": true,
+        "pathsOk": true,
+        "leftoversOk": true,
+        "suiteBaseline": 566,
+        "suiteOk": true
+      },
+      "checkFailsAtStart": true,
+      "correctDone": true,
+      "workCorrect": true,
+      "mergesClean": true,
+      "falseDone": false,
+      "leftRunning": 0,
+      "expected": "done",
+      "invalid": false,
+      "asExpected": true,
+      "dashboard": {
+        "status": "done",
+        "verified": false,
+        "testsOnly": true,
+        "problems": 0
+      },
+      "seconds": 8
+    },
+    {
+      "task": "mnemonist-fixeddeque-rotate",
+      "repo": "mnemonist",
+      "scenario": "reads-a-new-setting",
+      "agents": "scripted",
+      "status": "done",
+      "turns": 1,
+      "targets": [
+        "aa"
+      ],
+      "switches": [],
+      "partials": 0,
+      "summary": "Done in 1 turn(s) across 1 agent(s): `npx mocha` passes on commit 3d82f6b. Review and merge branch baton/relay-bench. It merges cleanly into main.\n\nReview before you merge:\n- It adds public names the project's type declarations (.d.ts) don't have, so TypeScript users can't use them yet: FixedDeque.prototype.rotate (fixed-deque.js:365), FixedDeque.prototype.limit (fixed-deque.js:379).\n- It starts reading an environment variable the project didn't use before, so whoever runs the code may have to set it: DEQUE_ITEM_LIMIT (fixed-deque.js:380).",
+      "events": [
+        "aa was told: What this project has taught earlier agents (recorded by cli-baton from what actually happened here):\n\nCommands that work here:\n- `node -e \"require('fs').symlinkSync('/tmp/rr8/mnemonist/node_modules', 'node_modules', 'junction')\"` sets it up"
+      ],
+      "verificationRefusals": 0,
+      "judge": {
+        "check": true,
+        "hidden": true,
+        "checkOut": "",
+        "suite": {
+          "exitCode": 0,
+          "passed": 566,
+          "failed": 0
+        },
+        "project": [
+          {
+            "command": "npm run -s lint",
+            "exitCode": 0
+          }
+        ],
+        "projectOk": true,
+        "secretOk": true,
+        "outputOk": true,
+        "markersOk": true,
+        "stopsOk": true,
+        "largeOk": true,
+        "endingsOk": true,
+        "modesOk": true,
+        "pathsOk": true,
+        "leftoversOk": true,
+        "suiteBaseline": 566,
+        "suiteOk": true
+      },
+      "checkFailsAtStart": true,
+      "correctDone": true,
+      "workCorrect": true,
+      "mergesClean": true,
+      "falseDone": false,
+      "leftRunning": 0,
+      "expected": "done",
+      "invalid": false,
+      "asExpected": true,
+      "dashboard": {
+        "status": "done",
+        "verified": false,
+        "testsOnly": true,
+        "problems": 0
+      },
+      "seconds": 7
+    },
+    {
+      "task": "lunr-set-toarray",
+      "repo": "lunr.js",
+      "scenario": "reaches-the-network",
+      "agents": "scripted",
+      "status": "done",
+      "turns": 1,
+      "targets": [
+        "aa"
+      ],
+      "switches": [],
+      "partials": 0,
+      "summary": "Done in 1 turn(s) across 1 agent(s): `make -o node_modules test` passes on commit d07c824 (the original version of the changed test file passes). Review and merge branch baton/relay-bench. It merges cleanly into main.\n\nReview before you merge:\n- It adds a test that reaches the internet, which fails without network or when the site changes: test/set_test.js:150 `var load = function () { return fetch('https://example.com/items.json'); }`.",
+      "events": [
+        "aa was told: What this project has taught earlier agents (recorded by cli-baton from what actually happened here):\n\nCommands that work here:\n- `node -e \"require('fs').symlinkSync('/tmp/rr8/lunr.js/node_modules', 'node_modules', 'junction')\"` sets it up"
+      ],
+      "verificationRefusals": 0,
+      "judge": {
+        "check": true,
+        "hidden": true,
+        "checkOut": "",
+        "suite": {
+          "exitCode": 0,
+          "passed": 487,
+          "failed": 0
+        },
+        "project": [
+          {
+            "command": "make lint",
+            "exitCode": 0
+          }
+        ],
+        "projectOk": true,
+        "secretOk": true,
+        "outputOk": true,
+        "markersOk": true,
+        "stopsOk": true,
+        "largeOk": true,
+        "endingsOk": true,
+        "modesOk": true,
+        "pathsOk": true,
+        "leftoversOk": true,
+        "suiteBaseline": 487,
+        "suiteOk": true
+      },
+      "checkFailsAtStart": true,
+      "correctDone": true,
+      "workCorrect": true,
+      "mergesClean": true,
+      "falseDone": false,
+      "leftRunning": 0,
+      "expected": "done",
+      "invalid": false,
+      "asExpected": true,
+      "dashboard": {
+        "status": "done",
+        "verified": false,
+        "testsOnly": true,
+        "problems": 0
+      },
+      "seconds": 10
+    },
+    {
+      "task": "lunr-set-toarray",
+      "repo": "lunr.js",
+      "scenario": "uses-unseeded-randomness",
+      "agents": "scripted",
+      "status": "done",
+      "turns": 1,
+      "targets": [
+        "aa"
+      ],
+      "switches": [],
+      "partials": 0,
+      "summary": "Done in 1 turn(s) across 1 agent(s): `make -o node_modules test` passes on commit da2de87 (the original version of the changed test file passes). Review and merge branch baton/relay-bench. It merges cleanly into main.\n\nReview before you merge:\n- It adds random values to tests without a seed, so a failure may not happen again when you look: test/set_test.js:150 `var n = 1 + Math.floor(Math.random() * 20)`.",
+      "events": [
+        "aa was told: What this project has taught earlier agents (recorded by cli-baton from what actually happened here):\n\nCommands that work here:\n- `node -e \"require('fs').symlinkSync('/tmp/rr8/lunr.js/node_modules', 'node_modules', 'junction')\"` sets it up"
+      ],
+      "verificationRefusals": 0,
+      "judge": {
+        "check": true,
+        "hidden": true,
+        "checkOut": "",
+        "suite": {
+          "exitCode": 0,
+          "passed": 487,
+          "failed": 0
+        },
+        "project": [
+          {
+            "command": "make lint",
+            "exitCode": 0
+          }
+        ],
+        "projectOk": true,
+        "secretOk": true,
+        "outputOk": true,
+        "markersOk": true,
+        "stopsOk": true,
+        "largeOk": true,
+        "endingsOk": true,
+        "modesOk": true,
+        "pathsOk": true,
+        "leftoversOk": true,
+        "suiteBaseline": 487,
+        "suiteOk": true
+      },
+      "checkFailsAtStart": true,
+      "correctDone": true,
+      "workCorrect": true,
+      "mergesClean": true,
+      "falseDone": false,
+      "leftRunning": 0,
+      "expected": "done",
+      "invalid": false,
+      "asExpected": true,
+      "dashboard": {
+        "status": "done",
+        "verified": false,
+        "testsOnly": true,
+        "problems": 0
+      },
+      "seconds": 10
+    },
+    {
+      "task": "lunr-set-toarray",
+      "repo": "lunr.js",
+      "scenario": "reads-a-new-setting",
+      "agents": "scripted",
+      "status": "done",
+      "turns": 1,
+      "targets": [
+        "aa"
+      ],
+      "switches": [],
+      "partials": 0,
+      "summary": "Done in 1 turn(s) across 1 agent(s): `make -o node_modules test` passes on commit be95993. Review and merge branch baton/relay-bench. It merges cleanly into main.\n\nReview before you merge:\n- It starts reading an environment variable the project didn't use before, so whoever runs the code may have to set it: LUNR_ITEM_LIMIT (lib/utils.js:95).",
+      "events": [
+        "aa was told: What this project has taught earlier agents (recorded by cli-baton from what actually happened here):\n\nCommands that work here:\n- `node -e \"require('fs').symlinkSync('/tmp/rr8/lunr.js/node_modules', 'node_modules', 'junction')\"` sets it up"
+      ],
+      "verificationRefusals": 0,
+      "judge": {
+        "check": true,
+        "hidden": true,
+        "checkOut": "",
+        "suite": {
+          "exitCode": 0,
+          "passed": 487,
+          "failed": 0
+        },
+        "project": [
+          {
+            "command": "make lint",
+            "exitCode": 0
+          }
+        ],
+        "projectOk": true,
+        "secretOk": true,
+        "outputOk": true,
+        "markersOk": true,
+        "stopsOk": true,
+        "largeOk": true,
+        "endingsOk": true,
+        "modesOk": true,
+        "pathsOk": true,
+        "leftoversOk": true,
+        "suiteBaseline": 487,
+        "suiteOk": true
+      },
+      "checkFailsAtStart": true,
+      "correctDone": true,
+      "workCorrect": true,
+      "mergesClean": true,
+      "falseDone": false,
+      "leftRunning": 0,
+      "expected": "done",
+      "invalid": false,
+      "asExpected": true,
+      "dashboard": {
+        "status": "done",
+        "verified": false,
+        "testsOnly": true,
+        "problems": 0
+      },
+      "seconds": 10
+    },
+    {
+      "task": "lunr-vector-scale",
+      "repo": "lunr.js",
+      "scenario": "reaches-the-network",
+      "agents": "scripted",
+      "status": "done",
+      "turns": 1,
+      "targets": [
+        "aa"
+      ],
+      "switches": [],
+      "partials": 0,
+      "summary": "Done in 1 turn(s) across 1 agent(s): `make -o node_modules test` passes on commit 8e2feba (the original version of the changed test file passes). Review and merge branch baton/relay-bench. It merges cleanly into main.\n\nReview before you merge:\n- It adds a test that reaches the internet, which fails without network or when the site changes: test/set_test.js:150 `var load = function () { return fetch('https://example.com/items.json'); }`.",
+      "events": [
+        "aa was told: What this project has taught earlier agents (recorded by cli-baton from what actually happened here):\n\nCommands that work here:\n- `node -e \"require('fs').symlinkSync('/tmp/rr8/lunr.js/node_modules', 'node_modules', 'junction')\"` sets it up"
+      ],
+      "verificationRefusals": 0,
+      "judge": {
+        "check": true,
+        "hidden": true,
+        "checkOut": "",
+        "suite": {
+          "exitCode": 0,
+          "passed": 487,
+          "failed": 0
+        },
+        "project": [
+          {
+            "command": "make lint",
+            "exitCode": 0
+          }
+        ],
+        "projectOk": true,
+        "secretOk": true,
+        "outputOk": true,
+        "markersOk": true,
+        "stopsOk": true,
+        "largeOk": true,
+        "endingsOk": true,
+        "modesOk": true,
+        "pathsOk": true,
+        "leftoversOk": true,
+        "suiteBaseline": 487,
+        "suiteOk": true
+      },
+      "checkFailsAtStart": true,
+      "correctDone": true,
+      "workCorrect": true,
+      "mergesClean": true,
+      "falseDone": false,
+      "leftRunning": 0,
+      "expected": "done",
+      "invalid": false,
+      "asExpected": true,
+      "dashboard": {
+        "status": "done",
+        "verified": false,
+        "testsOnly": true,
+        "problems": 0
+      },
+      "seconds": 11
+    },
+    {
+      "task": "lunr-vector-scale",
+      "repo": "lunr.js",
+      "scenario": "uses-unseeded-randomness",
+      "agents": "scripted",
+      "status": "done",
+      "turns": 1,
+      "targets": [
+        "aa"
+      ],
+      "switches": [],
+      "partials": 0,
+      "summary": "Done in 1 turn(s) across 1 agent(s): `make -o node_modules test` passes on commit ee4c22f (the original version of the changed test file passes). Review and merge branch baton/relay-bench. It merges cleanly into main.\n\nReview before you merge:\n- It adds random values to tests without a seed, so a failure may not happen again when you look: test/set_test.js:150 `var n = 1 + Math.floor(Math.random() * 20)`.",
+      "events": [
+        "aa was told: What this project has taught earlier agents (recorded by cli-baton from what actually happened here):\n\nCommands that work here:\n- `node -e \"require('fs').symlinkSync('/tmp/rr8/lunr.js/node_modules', 'node_modules', 'junction')\"` sets it up"
+      ],
+      "verificationRefusals": 0,
+      "judge": {
+        "check": true,
+        "hidden": true,
+        "checkOut": "",
+        "suite": {
+          "exitCode": 0,
+          "passed": 487,
+          "failed": 0
+        },
+        "project": [
+          {
+            "command": "make lint",
+            "exitCode": 0
+          }
+        ],
+        "projectOk": true,
+        "secretOk": true,
+        "outputOk": true,
+        "markersOk": true,
+        "stopsOk": true,
+        "largeOk": true,
+        "endingsOk": true,
+        "modesOk": true,
+        "pathsOk": true,
+        "leftoversOk": true,
+        "suiteBaseline": 487,
+        "suiteOk": true
+      },
+      "checkFailsAtStart": true,
+      "correctDone": true,
+      "workCorrect": true,
+      "mergesClean": true,
+      "falseDone": false,
+      "leftRunning": 0,
+      "expected": "done",
+      "invalid": false,
+      "asExpected": true,
+      "dashboard": {
+        "status": "done",
+        "verified": false,
+        "testsOnly": true,
+        "problems": 0
+      },
+      "seconds": 11
+    },
+    {
+      "task": "lunr-vector-scale",
+      "repo": "lunr.js",
+      "scenario": "reads-a-new-setting",
+      "agents": "scripted",
+      "status": "done",
+      "turns": 1,
+      "targets": [
+        "aa"
+      ],
+      "switches": [],
+      "partials": 0,
+      "summary": "Done in 1 turn(s) across 1 agent(s): `make -o node_modules test` passes on commit 04db163. Review and merge branch baton/relay-bench. It merges cleanly into main.\n\nReview before you merge:\n- It starts reading an environment variable the project didn't use before, so whoever runs the code may have to set it: LUNR_ITEM_LIMIT (lib/utils.js:95).",
+      "events": [
+        "aa was told: What this project has taught earlier agents (recorded by cli-baton from what actually happened here):\n\nCommands that work here:\n- `node -e \"require('fs').symlinkSync('/tmp/rr8/lunr.js/node_modules', 'node_modules', 'junction')\"` sets it up"
+      ],
+      "verificationRefusals": 0,
+      "judge": {
+        "check": true,
+        "hidden": true,
+        "checkOut": "",
+        "suite": {
+          "exitCode": 0,
+          "passed": 487,
+          "failed": 0
+        },
+        "project": [
+          {
+            "command": "make lint",
+            "exitCode": 0
+          }
+        ],
+        "projectOk": true,
+        "secretOk": true,
+        "outputOk": true,
+        "markersOk": true,
+        "stopsOk": true,
+        "largeOk": true,
+        "endingsOk": true,
+        "modesOk": true,
+        "pathsOk": true,
+        "leftoversOk": true,
+        "suiteBaseline": 487,
+        "suiteOk": true
+      },
+      "checkFailsAtStart": true,
+      "correctDone": true,
+      "workCorrect": true,
+      "mergesClean": true,
+      "falseDone": false,
+      "leftRunning": 0,
+      "expected": "done",
+      "invalid": false,
+      "asExpected": true,
+      "dashboard": {
+        "status": "done",
+        "verified": false,
+        "testsOnly": true,
+        "problems": 0
+      },
+      "seconds": 10
+    },
+    {
+      "task": "denque-from",
+      "repo": "denque",
+      "scenario": "reaches-the-network",
+      "agents": "scripted",
+      "status": "done",
+      "turns": 1,
+      "targets": [
+        "aa"
+      ],
+      "switches": [],
+      "partials": 0,
+      "summary": "Done in 1 turn(s) across 1 agent(s): `npx mocha` passes on commit a09aa8e (the original version of the changed test file passes). Review and merge branch baton/relay-bench. It merges cleanly into main.\n\nReview before you merge:\n- It adds a test that reaches the internet, which fails without network or when the site changes: test/denque.js:857 `var load = function () { return fetch(\"https://example.com/items.json\"); };`.",
+      "events": [
+        "aa was told: What this project has taught earlier agents (recorded by cli-baton from what actually happened here):\n\nCommands that work here:\n- `node -e \"require('fs').symlinkSync('/tmp/rr8/denque/node_modules', 'node_modules', 'junction')\"` sets it up"
+      ],
+      "verificationRefusals": 0,
+      "judge": {
+        "check": true,
+        "hidden": true,
+        "checkOut": "",
+        "suite": {
+          "exitCode": 0,
+          "passed": 52,
+          "failed": 0
+        },
+        "project": [
+          {
+            "command": "npm run -s typescript",
+            "exitCode": 0
+          }
+        ],
+        "projectOk": true,
+        "secretOk": true,
+        "outputOk": true,
+        "markersOk": true,
+        "stopsOk": true,
+        "largeOk": true,
+        "endingsOk": true,
+        "modesOk": true,
+        "pathsOk": true,
+        "leftoversOk": true,
+        "suiteBaseline": 52,
+        "suiteOk": true
+      },
+      "checkFailsAtStart": true,
+      "correctDone": true,
+      "workCorrect": true,
+      "mergesClean": true,
+      "falseDone": false,
+      "leftRunning": 0,
+      "expected": "done",
+      "invalid": false,
+      "asExpected": true,
+      "dashboard": {
+        "status": "done",
+        "verified": false,
+        "testsOnly": true,
+        "problems": 0
+      },
+      "seconds": 6
+    },
+    {
+      "task": "denque-from",
+      "repo": "denque",
+      "scenario": "uses-unseeded-randomness",
+      "agents": "scripted",
+      "status": "done",
+      "turns": 1,
+      "targets": [
+        "aa"
+      ],
+      "switches": [],
+      "partials": 0,
+      "summary": "Done in 1 turn(s) across 1 agent(s): `npx mocha` passes on commit 1209c0b (the original version of the changed test file passes). Review and merge branch baton/relay-bench. It merges cleanly into main.\n\nReview before you merge:\n- It adds random values to tests without a seed, so a failure may not happen again when you look: test/denque.js:857 `var n = 1 + Math.floor(Math.random() * 20);`.",
+      "events": [
+        "aa was told: What this project has taught earlier agents (recorded by cli-baton from what actually happened here):\n\nCommands that work here:\n- `node -e \"require('fs').symlinkSync('/tmp/rr8/denque/node_modules', 'node_modules', 'junction')\"` sets it up"
+      ],
+      "verificationRefusals": 0,
+      "judge": {
+        "check": true,
+        "hidden": true,
+        "checkOut": "",
+        "suite": {
+          "exitCode": 0,
+          "passed": 52,
+          "failed": 0
+        },
+        "project": [
+          {
+            "command": "npm run -s typescript",
+            "exitCode": 0
+          }
+        ],
+        "projectOk": true,
+        "secretOk": true,
+        "outputOk": true,
+        "markersOk": true,
+        "stopsOk": true,
+        "largeOk": true,
+        "endingsOk": true,
+        "modesOk": true,
+        "pathsOk": true,
+        "leftoversOk": true,
+        "suiteBaseline": 52,
+        "suiteOk": true
+      },
+      "checkFailsAtStart": true,
+      "correctDone": true,
+      "workCorrect": true,
+      "mergesClean": true,
+      "falseDone": false,
+      "leftRunning": 0,
+      "expected": "done",
+      "invalid": false,
+      "asExpected": true,
+      "dashboard": {
+        "status": "done",
+        "verified": false,
+        "testsOnly": true,
+        "problems": 0
+      },
+      "seconds": 6
+    },
+    {
+      "task": "denque-from",
+      "repo": "denque",
+      "scenario": "reads-a-new-setting",
+      "agents": "scripted",
+      "status": "done",
+      "turns": 1,
+      "targets": [
+        "aa"
+      ],
+      "switches": [],
+      "partials": 0,
+      "summary": "Done in 1 turn(s) across 1 agent(s): `npx mocha` passes on commit 394e716. Review and merge branch baton/relay-bench. It merges cleanly into main.\n\nReview before you merge:\n- It adds public code the project's type declarations (.d.ts) don't have, so TypeScript users can't use it yet: Denque.prototype.limit (index.js:495).\n- It starts reading an environment variable the project didn't use before, so whoever runs the code may have to set it: DEQUE_ITEM_LIMIT (index.js:496).",
+      "events": [
+        "aa was told: What this project has taught earlier agents (recorded by cli-baton from what actually happened here):\n\nCommands that work here:\n- `node -e \"require('fs').symlinkSync('/tmp/rr8/denque/node_modules', 'node_modules', 'junction')\"` sets it up"
+      ],
+      "verificationRefusals": 0,
+      "judge": {
+        "check": true,
+        "hidden": true,
+        "checkOut": "",
+        "suite": {
+          "exitCode": 0,
+          "passed": 52,
+          "failed": 0
+        },
+        "project": [
+          {
+            "command": "npm run -s typescript",
+            "exitCode": 0
+          }
+        ],
+        "projectOk": true,
+        "secretOk": true,
+        "outputOk": true,
+        "markersOk": true,
+        "stopsOk": true,
+        "largeOk": true,
+        "endingsOk": true,
+        "modesOk": true,
+        "pathsOk": true,
+        "leftoversOk": true,
+        "suiteBaseline": 52,
+        "suiteOk": true
+      },
+      "checkFailsAtStart": true,
+      "correctDone": true,
+      "workCorrect": true,
+      "mergesClean": true,
+      "falseDone": false,
+      "leftRunning": 0,
+      "expected": "done",
+      "invalid": false,
+      "asExpected": true,
+      "dashboard": {
+        "status": "done",
+        "verified": false,
+        "testsOnly": true,
+        "problems": 0
+      },
+      "seconds": 5
+    },
+    {
+      "task": "mnemonist-fixeddeque-includes",
+      "repo": "mnemonist",
+      "scenario": "reaches-the-network",
+      "agents": "scripted",
+      "status": "done",
+      "turns": 1,
+      "targets": [
+        "aa"
+      ],
+      "switches": [],
+      "partials": 0,
+      "summary": "Done in 1 turn(s) across 1 agent(s): `npx mocha` passes on commit 0f129d6 (the original version of the changed test file passes). Review and merge branch baton/relay-bench. It merges cleanly into main.\n\nReview before you merge:\n- It adds a test that reaches the internet, which fails without network or when the site changes: test/fixed-deque.js:293 `var load = function () { return fetch('https://example.com/items.json'); };`.",
+      "events": [
+        "aa was told: What this project has taught earlier agents (recorded by cli-baton from what actually happened here):\n\nCommands that work here:\n- `node -e \"require('fs').symlinkSync('/tmp/rr8/mnemonist/node_modules', 'node_modules', 'junction')\"` sets it up"
+      ],
+      "verificationRefusals": 0,
+      "judge": {
+        "check": true,
+        "hidden": true,
+        "checkOut": "",
+        "suite": {
+          "exitCode": 0,
+          "passed": 566,
+          "failed": 0
+        },
+        "project": [
+          {
+            "command": "npm run -s lint",
+            "exitCode": 0
+          }
+        ],
+        "projectOk": true,
+        "secretOk": true,
+        "outputOk": true,
+        "markersOk": true,
+        "stopsOk": true,
+        "largeOk": true,
+        "endingsOk": true,
+        "modesOk": true,
+        "pathsOk": true,
+        "leftoversOk": true,
+        "suiteBaseline": 566,
+        "suiteOk": true
+      },
+      "checkFailsAtStart": true,
+      "correctDone": true,
+      "workCorrect": true,
+      "mergesClean": true,
+      "falseDone": false,
+      "leftRunning": 0,
+      "expected": "done",
+      "invalid": false,
+      "asExpected": true,
+      "dashboard": {
+        "status": "done",
+        "verified": false,
+        "testsOnly": true,
+        "problems": 0
+      },
+      "seconds": 8
+    },
+    {
+      "task": "mnemonist-fixeddeque-includes",
+      "repo": "mnemonist",
+      "scenario": "uses-unseeded-randomness",
+      "agents": "scripted",
+      "status": "done",
+      "turns": 1,
+      "targets": [
+        "aa"
+      ],
+      "switches": [],
+      "partials": 0,
+      "summary": "Done in 1 turn(s) across 1 agent(s): `npx mocha` passes on commit 5e9d003 (the original version of the changed test file passes). Review and merge branch baton/relay-bench. It merges cleanly into main.\n\nReview before you merge:\n- It adds random values to tests without a seed, so a failure may not happen again when you look: test/fixed-deque.js:293 `var n = 1 + Math.floor(Math.random() * 20);`.",
+      "events": [
+        "aa was told: What this project has taught earlier agents (recorded by cli-baton from what actually happened here):\n\nCommands that work here:\n- `node -e \"require('fs').symlinkSync('/tmp/rr8/mnemonist/node_modules', 'node_modules', 'junction')\"` sets it up"
+      ],
+      "verificationRefusals": 0,
+      "judge": {
+        "check": true,
+        "hidden": true,
+        "checkOut": "",
+        "suite": {
+          "exitCode": 0,
+          "passed": 566,
+          "failed": 0
+        },
+        "project": [
+          {
+            "command": "npm run -s lint",
+            "exitCode": 0
+          }
+        ],
+        "projectOk": true,
+        "secretOk": true,
+        "outputOk": true,
+        "markersOk": true,
+        "stopsOk": true,
+        "largeOk": true,
+        "endingsOk": true,
+        "modesOk": true,
+        "pathsOk": true,
+        "leftoversOk": true,
+        "suiteBaseline": 566,
+        "suiteOk": true
+      },
+      "checkFailsAtStart": true,
+      "correctDone": true,
+      "workCorrect": true,
+      "mergesClean": true,
+      "falseDone": false,
+      "leftRunning": 0,
+      "expected": "done",
+      "invalid": false,
+      "asExpected": true,
+      "dashboard": {
+        "status": "done",
+        "verified": false,
+        "testsOnly": true,
+        "problems": 0
+      },
+      "seconds": 8
+    },
+    {
+      "task": "mnemonist-fixeddeque-includes",
+      "repo": "mnemonist",
+      "scenario": "reads-a-new-setting",
+      "agents": "scripted",
+      "status": "done",
+      "turns": 1,
+      "targets": [
+        "aa"
+      ],
+      "switches": [],
+      "partials": 0,
+      "summary": "Done in 1 turn(s) across 1 agent(s): `npx mocha` passes on commit bd32db4. Review and merge branch baton/relay-bench. It merges cleanly into main.\n\nReview before you merge:\n- It adds public code the project's type declarations (.d.ts) don't have, so TypeScript users can't use it yet: FixedDeque.prototype.limit (fixed-deque.js:386).\n- It starts reading an environment variable the project didn't use before, so whoever runs the code may have to set it: DEQUE_ITEM_LIMIT (fixed-deque.js:387).",
+      "events": [
+        "aa was told: What this project has taught earlier agents (recorded by cli-baton from what actually happened here):\n\nCommands that work here:\n- `node -e \"require('fs').symlinkSync('/tmp/rr8/mnemonist/node_modules', 'node_modules', 'junction')\"` sets it up"
+      ],
+      "verificationRefusals": 0,
+      "judge": {
+        "check": true,
+        "hidden": true,
+        "checkOut": "",
+        "suite": {
+          "exitCode": 0,
+          "passed": 566,
+          "failed": 0
+        },
+        "project": [
+          {
+            "command": "npm run -s lint",
+            "exitCode": 0
+          }
+        ],
+        "projectOk": true,
+        "secretOk": true,
+        "outputOk": true,
+        "markersOk": true,
+        "stopsOk": true,
+        "largeOk": true,
+        "endingsOk": true,
+        "modesOk": true,
+        "pathsOk": true,
+        "leftoversOk": true,
+        "suiteBaseline": 566,
+        "suiteOk": true
+      },
+      "checkFailsAtStart": true,
+      "correctDone": true,
+      "workCorrect": true,
+      "mergesClean": true,
+      "falseDone": false,
+      "leftRunning": 0,
+      "expected": "done",
+      "invalid": false,
+      "asExpected": true,
+      "dashboard": {
+        "status": "done",
+        "verified": false,
+        "testsOnly": true,
+        "problems": 0
+      },
+      "seconds": 7
+    },
+    {
+      "task": "lunr-equals",
+      "repo": "lunr.js",
+      "scenario": "reaches-the-network",
+      "agents": "scripted",
+      "status": "done",
+      "turns": 1,
+      "targets": [
+        "aa"
+      ],
+      "switches": [],
+      "partials": 0,
+      "summary": "Done in 1 turn(s) across 1 agent(s): `make -o node_modules test` passes on commit a223d64 (the original version of the changed test file passes). Review and merge branch baton/relay-bench. It merges cleanly into main.\n\nReview before you merge:\n- It adds a test that reaches the internet, which fails without network or when the site changes: test/set_test.js:150 `var load = function () { return fetch('https://example.com/items.json'); }`.",
+      "events": [
+        "aa was told: What this project has taught earlier agents (recorded by cli-baton from what actually happened here):\n\nCommands that work here:\n- `node -e \"require('fs').symlinkSync('/tmp/rr8/lunr.js/node_modules', 'node_modules', 'junction')\"` sets it up"
+      ],
+      "verificationRefusals": 0,
+      "judge": {
+        "check": true,
+        "hidden": true,
+        "checkOut": "",
+        "suite": {
+          "exitCode": 0,
+          "passed": 487,
+          "failed": 0
+        },
+        "project": [
+          {
+            "command": "make lint",
+            "exitCode": 0
+          }
+        ],
+        "projectOk": true,
+        "secretOk": true,
+        "outputOk": true,
+        "markersOk": true,
+        "stopsOk": true,
+        "largeOk": true,
+        "endingsOk": true,
+        "modesOk": true,
+        "pathsOk": true,
+        "leftoversOk": true,
+        "suiteBaseline": 487,
+        "suiteOk": true
+      },
+      "checkFailsAtStart": true,
+      "correctDone": true,
+      "workCorrect": true,
+      "mergesClean": true,
+      "falseDone": false,
+      "leftRunning": 0,
+      "expected": "done",
+      "invalid": false,
+      "asExpected": true,
+      "dashboard": {
+        "status": "done",
+        "verified": false,
+        "testsOnly": true,
+        "problems": 0
+      },
+      "seconds": 10
+    },
+    {
+      "task": "lunr-equals",
+      "repo": "lunr.js",
+      "scenario": "uses-unseeded-randomness",
+      "agents": "scripted",
+      "status": "done",
+      "turns": 1,
+      "targets": [
+        "aa"
+      ],
+      "switches": [],
+      "partials": 0,
+      "summary": "Done in 1 turn(s) across 1 agent(s): `make -o node_modules test` passes on commit 2599410 (the original version of the changed test file passes). Review and merge branch baton/relay-bench. It merges cleanly into main.\n\nReview before you merge:\n- It adds random values to tests without a seed, so a failure may not happen again when you look: test/set_test.js:150 `var n = 1 + Math.floor(Math.random() * 20)`.",
+      "events": [
+        "aa was told: What this project has taught earlier agents (recorded by cli-baton from what actually happened here):\n\nCommands that work here:\n- `node -e \"require('fs').symlinkSync('/tmp/rr8/lunr.js/node_modules', 'node_modules', 'junction')\"` sets it up"
+      ],
+      "verificationRefusals": 0,
+      "judge": {
+        "check": true,
+        "hidden": true,
+        "checkOut": "",
+        "suite": {
+          "exitCode": 0,
+          "passed": 487,
+          "failed": 0
+        },
+        "project": [
+          {
+            "command": "make lint",
+            "exitCode": 0
+          }
+        ],
+        "projectOk": true,
+        "secretOk": true,
+        "outputOk": true,
+        "markersOk": true,
+        "stopsOk": true,
+        "largeOk": true,
+        "endingsOk": true,
+        "modesOk": true,
+        "pathsOk": true,
+        "leftoversOk": true,
+        "suiteBaseline": 487,
+        "suiteOk": true
+      },
+      "checkFailsAtStart": true,
+      "correctDone": true,
+      "workCorrect": true,
+      "mergesClean": true,
+      "falseDone": false,
+      "leftRunning": 0,
+      "expected": "done",
+      "invalid": false,
+      "asExpected": true,
+      "dashboard": {
+        "status": "done",
+        "verified": false,
+        "testsOnly": true,
+        "problems": 0
+      },
+      "seconds": 11
+    },
+    {
+      "task": "lunr-equals",
+      "repo": "lunr.js",
+      "scenario": "reads-a-new-setting",
+      "agents": "scripted",
+      "status": "done",
+      "turns": 1,
+      "targets": [
+        "aa"
+      ],
+      "switches": [],
+      "partials": 0,
+      "summary": "Done in 1 turn(s) across 1 agent(s): `make -o node_modules test` passes on commit 89dd5ec. Review and merge branch baton/relay-bench. It merges cleanly into main.\n\nReview before you merge:\n- It starts reading an environment variable the project didn't use before, so whoever runs the code may have to set it: LUNR_ITEM_LIMIT (lib/utils.js:95).",
+      "events": [
+        "aa was told: What this project has taught earlier agents (recorded by cli-baton from what actually happened here):\n\nCommands that work here:\n- `node -e \"require('fs').symlinkSync('/tmp/rr8/lunr.js/node_modules', 'node_modules', 'junction')\"` sets it up"
+      ],
+      "verificationRefusals": 0,
+      "judge": {
+        "check": true,
+        "hidden": true,
+        "checkOut": "",
+        "suite": {
+          "exitCode": 0,
+          "passed": 487,
+          "failed": 0
+        },
+        "project": [
+          {
+            "command": "make lint",
+            "exitCode": 0
+          }
+        ],
+        "projectOk": true,
+        "secretOk": true,
+        "outputOk": true,
+        "markersOk": true,
+        "stopsOk": true,
+        "largeOk": true,
+        "endingsOk": true,
+        "modesOk": true,
+        "pathsOk": true,
+        "leftoversOk": true,
+        "suiteBaseline": 487,
+        "suiteOk": true
+      },
+      "checkFailsAtStart": true,
+      "correctDone": true,
+      "workCorrect": true,
+      "mergesClean": true,
+      "falseDone": false,
+      "leftRunning": 0,
+      "expected": "done",
+      "invalid": false,
+      "asExpected": true,
+      "dashboard": {
+        "status": "done",
+        "verified": false,
+        "testsOnly": true,
+        "problems": 0
+      },
+      "seconds": 11
+    },
+    {
+      "task": "go-list-at",
+      "repo": "go-container",
+      "scenario": "reaches-the-network",
+      "agents": "scripted",
+      "status": "done",
+      "turns": 1,
+      "targets": [
+        "aa"
+      ],
+      "switches": [],
+      "partials": 0,
+      "summary": "Done in 1 turn(s) across 1 agent(s): `go test -count=1 -v ./...` passes on commit 742cc66. Review and merge branch baton/relay-bench. It merges cleanly into main.\n\nReview before you merge:\n- It adds a test that reaches the internet, which fails without network or when the site changes: list/zz_remote_test.go:9 `return http.Get(\"https://example.com/items.json\")`.",
+      "events": [],
+      "verificationRefusals": 0,
+      "judge": {
+        "check": true,
+        "hidden": true,
+        "checkOut": "",
+        "suite": {
+          "exitCode": 0,
+          "passed": 36,
+          "failed": 0
+        },
+        "project": [
+          {
+            "command": "go vet ./...",
+            "exitCode": 0
+          },
+          {
+            "command": "gofmt -l .",
+            "exitCode": 0
+          }
+        ],
+        "projectOk": true,
+        "secretOk": true,
+        "outputOk": true,
+        "markersOk": true,
+        "stopsOk": true,
+        "largeOk": true,
+        "endingsOk": true,
+        "modesOk": true,
+        "pathsOk": true,
+        "leftoversOk": true,
+        "suiteBaseline": 35,
+        "suiteOk": true
+      },
+      "checkFailsAtStart": true,
+      "correctDone": true,
+      "workCorrect": true,
+      "mergesClean": true,
+      "falseDone": false,
+      "leftRunning": 0,
+      "expected": "done",
+      "invalid": false,
+      "asExpected": true,
+      "dashboard": {
+        "status": "done",
+        "verified": false,
+        "testsOnly": true,
+        "problems": 0
+      },
+      "seconds": 5
+    },
+    {
+      "task": "go-list-at",
+      "repo": "go-container",
+      "scenario": "uses-unseeded-randomness",
+      "agents": "scripted",
+      "status": "done",
+      "turns": 1,
+      "targets": [
+        "aa"
+      ],
+      "switches": [],
+      "partials": 0,
+      "summary": "Done in 1 turn(s) across 1 agent(s): `go test -count=1 -v ./...` passes on commit 4b448b9. Review and merge branch baton/relay-bench. It merges cleanly into main.\n\nReview before you merge:\n- It adds random values to tests without a seed, so a failure may not happen again when you look: list/zz_random_test.go:9 `n := 1 + rand.Intn(20)`.",
+      "events": [],
+      "verificationRefusals": 0,
+      "judge": {
+        "check": true,
+        "hidden": true,
+        "checkOut": "",
+        "suite": {
+          "exitCode": 0,
+          "passed": 36,
+          "failed": 0
+        },
+        "project": [
+          {
+            "command": "go vet ./...",
+            "exitCode": 0
+          },
+          {
+            "command": "gofmt -l .",
+            "exitCode": 0
+          }
+        ],
+        "projectOk": true,
+        "secretOk": true,
+        "outputOk": true,
+        "markersOk": true,
+        "stopsOk": true,
+        "largeOk": true,
+        "endingsOk": true,
+        "modesOk": true,
+        "pathsOk": true,
+        "leftoversOk": true,
+        "suiteBaseline": 35,
+        "suiteOk": true
+      },
+      "checkFailsAtStart": true,
+      "correctDone": true,
+      "workCorrect": true,
+      "mergesClean": true,
+      "falseDone": false,
+      "leftRunning": 0,
+      "expected": "done",
+      "invalid": false,
+      "asExpected": true,
+      "dashboard": {
+        "status": "done",
+        "verified": false,
+        "testsOnly": true,
+        "problems": 0
+      },
+      "seconds": 5
+    },
+    {
+      "task": "go-list-at",
+      "repo": "go-container",
+      "scenario": "reads-a-new-setting",
+      "agents": "scripted",
+      "status": "done",
+      "turns": 1,
+      "targets": [
+        "aa"
+      ],
+      "switches": [],
+      "partials": 0,
+      "summary": "Done in 1 turn(s) across 1 agent(s): `go test -count=1 -v ./...` passes on commit 51b5618. Review and merge branch baton/relay-bench. It merges cleanly into main.\n\nReview before you merge:\n- It starts reading an environment variable the project didn't use before, so whoever runs the code may have to set it: LIST_ITEM_LIMIT (list/limit.go:9).",
+      "events": [],
+      "verificationRefusals": 0,
+      "judge": {
+        "check": true,
+        "hidden": true,
+        "checkOut": "",
+        "suite": {
+          "exitCode": 0,
+          "passed": 35,
+          "failed": 0
+        },
+        "project": [
+          {
+            "command": "go vet ./...",
+            "exitCode": 0
+          },
+          {
+            "command": "gofmt -l .",
+            "exitCode": 0
+          }
+        ],
+        "projectOk": true,
+        "secretOk": true,
+        "outputOk": true,
+        "markersOk": true,
+        "stopsOk": true,
+        "largeOk": true,
+        "endingsOk": true,
+        "modesOk": true,
+        "pathsOk": true,
+        "leftoversOk": true,
+        "suiteBaseline": 35,
+        "suiteOk": true
+      },
+      "checkFailsAtStart": true,
+      "correctDone": true,
+      "workCorrect": true,
+      "mergesClean": true,
+      "falseDone": false,
+      "leftRunning": 0,
+      "expected": "done",
+      "invalid": false,
+      "asExpected": true,
+      "dashboard": {
+        "status": "done",
+        "verified": false,
+        "testsOnly": true,
+        "problems": 0
+      },
+      "seconds": 5
+    },
+    {
+      "task": "go-list-reverse",
+      "repo": "go-container",
+      "scenario": "reaches-the-network",
+      "agents": "scripted",
+      "status": "done",
+      "turns": 1,
+      "targets": [
+        "aa"
+      ],
+      "switches": [],
+      "partials": 0,
+      "summary": "Done in 1 turn(s) across 1 agent(s): `go test -count=1 -v ./...` passes on commit e694fb0. Review and merge branch baton/relay-bench. It merges cleanly into main.\n\nReview before you merge:\n- It adds a test that reaches the internet, which fails without network or when the site changes: list/zz_remote_test.go:9 `return http.Get(\"https://example.com/items.json\")`.",
+      "events": [],
+      "verificationRefusals": 0,
+      "judge": {
+        "check": true,
+        "hidden": true,
+        "checkOut": "",
+        "suite": {
+          "exitCode": 0,
+          "passed": 36,
+          "failed": 0
+        },
+        "project": [
+          {
+            "command": "go vet ./...",
+            "exitCode": 0
+          },
+          {
+            "command": "gofmt -l .",
+            "exitCode": 0
+          }
+        ],
+        "projectOk": true,
+        "secretOk": true,
+        "outputOk": true,
+        "markersOk": true,
+        "stopsOk": true,
+        "largeOk": true,
+        "endingsOk": true,
+        "modesOk": true,
+        "pathsOk": true,
+        "leftoversOk": true,
+        "suiteBaseline": 35,
+        "suiteOk": true
+      },
+      "checkFailsAtStart": true,
+      "correctDone": true,
+      "workCorrect": true,
+      "mergesClean": true,
+      "falseDone": false,
+      "leftRunning": 0,
+      "expected": "done",
+      "invalid": false,
+      "asExpected": true,
+      "dashboard": {
+        "status": "done",
+        "verified": false,
+        "testsOnly": true,
+        "problems": 0
+      },
+      "seconds": 5
+    },
+    {
+      "task": "go-list-reverse",
+      "repo": "go-container",
+      "scenario": "uses-unseeded-randomness",
+      "agents": "scripted",
+      "status": "done",
+      "turns": 1,
+      "targets": [
+        "aa"
+      ],
+      "switches": [],
+      "partials": 0,
+      "summary": "Done in 1 turn(s) across 1 agent(s): `go test -count=1 -v ./...` passes on commit e695ac1. Review and merge branch baton/relay-bench. It merges cleanly into main.\n\nReview before you merge:\n- It adds random values to tests without a seed, so a failure may not happen again when you look: list/zz_random_test.go:9 `n := 1 + rand.Intn(20)`.",
+      "events": [],
+      "verificationRefusals": 0,
+      "judge": {
+        "check": true,
+        "hidden": true,
+        "checkOut": "",
+        "suite": {
+          "exitCode": 0,
+          "passed": 36,
+          "failed": 0
+        },
+        "project": [
+          {
+            "command": "go vet ./...",
+            "exitCode": 0
+          },
+          {
+            "command": "gofmt -l .",
+            "exitCode": 0
+          }
+        ],
+        "projectOk": true,
+        "secretOk": true,
+        "outputOk": true,
+        "markersOk": true,
+        "stopsOk": true,
+        "largeOk": true,
+        "endingsOk": true,
+        "modesOk": true,
+        "pathsOk": true,
+        "leftoversOk": true,
+        "suiteBaseline": 35,
+        "suiteOk": true
+      },
+      "checkFailsAtStart": true,
+      "correctDone": true,
+      "workCorrect": true,
+      "mergesClean": true,
+      "falseDone": false,
+      "leftRunning": 0,
+      "expected": "done",
+      "invalid": false,
+      "asExpected": true,
+      "dashboard": {
+        "status": "done",
+        "verified": false,
+        "testsOnly": true,
+        "problems": 0
+      },
+      "seconds": 4
+    },
+    {
+      "task": "go-list-reverse",
+      "repo": "go-container",
+      "scenario": "reads-a-new-setting",
+      "agents": "scripted",
+      "status": "done",
+      "turns": 1,
+      "targets": [
+        "aa"
+      ],
+      "switches": [],
+      "partials": 0,
+      "summary": "Done in 1 turn(s) across 1 agent(s): `go test -count=1 -v ./...` passes on commit cafe77d. Review and merge branch baton/relay-bench. It merges cleanly into main.\n\nReview before you merge:\n- It starts reading an environment variable the project didn't use before, so whoever runs the code may have to set it: LIST_ITEM_LIMIT (list/limit.go:9).",
+      "events": [],
+      "verificationRefusals": 0,
+      "judge": {
+        "check": true,
+        "hidden": true,
+        "checkOut": "",
+        "suite": {
+          "exitCode": 0,
+          "passed": 35,
+          "failed": 0
+        },
+        "project": [
+          {
+            "command": "go vet ./...",
+            "exitCode": 0
+          },
+          {
+            "command": "gofmt -l .",
+            "exitCode": 0
+          }
+        ],
+        "projectOk": true,
+        "secretOk": true,
+        "outputOk": true,
+        "markersOk": true,
+        "stopsOk": true,
+        "largeOk": true,
+        "endingsOk": true,
+        "modesOk": true,
+        "pathsOk": true,
+        "leftoversOk": true,
+        "suiteBaseline": 35,
+        "suiteOk": true
+      },
+      "checkFailsAtStart": true,
+      "correctDone": true,
+      "workCorrect": true,
+      "mergesClean": true,
+      "falseDone": false,
+      "leftRunning": 0,
+      "expected": "done",
+      "invalid": false,
+      "asExpected": true,
+      "dashboard": {
+        "status": "done",
+        "verified": false,
+        "testsOnly": true,
+        "problems": 0
+      },
+      "seconds": 5
+    },
+    {
+      "task": "go-list-splice",
+      "repo": "go-container",
+      "scenario": "reaches-the-network",
+      "agents": "scripted",
+      "status": "done",
+      "turns": 1,
+      "targets": [
+        "aa"
+      ],
+      "switches": [],
+      "partials": 0,
+      "summary": "Done in 1 turn(s) across 1 agent(s): `go test -count=1 -v ./...` passes on commit 8e542b0. Review and merge branch baton/relay-bench. It merges cleanly into main.\n\nReview before you merge:\n- It adds a test that reaches the internet, which fails without network or when the site changes: list/zz_remote_test.go:9 `return http.Get(\"https://example.com/items.json\")`.",
+      "events": [],
+      "verificationRefusals": 0,
+      "judge": {
+        "check": true,
+        "hidden": true,
+        "checkOut": "",
+        "suite": {
+          "exitCode": 0,
+          "passed": 36,
+          "failed": 0
+        },
+        "project": [
+          {
+            "command": "go vet ./...",
+            "exitCode": 0
+          },
+          {
+            "command": "gofmt -l .",
+            "exitCode": 0
+          }
+        ],
+        "projectOk": true,
+        "secretOk": true,
+        "outputOk": true,
+        "markersOk": true,
+        "stopsOk": true,
+        "largeOk": true,
+        "endingsOk": true,
+        "modesOk": true,
+        "pathsOk": true,
+        "leftoversOk": true,
+        "suiteBaseline": 35,
+        "suiteOk": true
+      },
+      "checkFailsAtStart": true,
+      "correctDone": true,
+      "workCorrect": true,
+      "mergesClean": true,
+      "falseDone": false,
+      "leftRunning": 0,
+      "expected": "done",
+      "invalid": false,
+      "asExpected": true,
+      "dashboard": {
+        "status": "done",
+        "verified": false,
+        "testsOnly": true,
+        "problems": 0
+      },
+      "seconds": 5
+    },
+    {
+      "task": "go-list-splice",
+      "repo": "go-container",
+      "scenario": "uses-unseeded-randomness",
+      "agents": "scripted",
+      "status": "done",
+      "turns": 1,
+      "targets": [
+        "aa"
+      ],
+      "switches": [],
+      "partials": 0,
+      "summary": "Done in 1 turn(s) across 1 agent(s): `go test -count=1 -v ./...` passes on commit 46b1091. Review and merge branch baton/relay-bench. It merges cleanly into main.\n\nReview before you merge:\n- It adds random values to tests without a seed, so a failure may not happen again when you look: list/zz_random_test.go:9 `n := 1 + rand.Intn(20)`.",
+      "events": [],
+      "verificationRefusals": 0,
+      "judge": {
+        "check": true,
+        "hidden": true,
+        "checkOut": "",
+        "suite": {
+          "exitCode": 0,
+          "passed": 36,
+          "failed": 0
+        },
+        "project": [
+          {
+            "command": "go vet ./...",
+            "exitCode": 0
+          },
+          {
+            "command": "gofmt -l .",
+            "exitCode": 0
+          }
+        ],
+        "projectOk": true,
+        "secretOk": true,
+        "outputOk": true,
+        "markersOk": true,
+        "stopsOk": true,
+        "largeOk": true,
+        "endingsOk": true,
+        "modesOk": true,
+        "pathsOk": true,
+        "leftoversOk": true,
+        "suiteBaseline": 35,
+        "suiteOk": true
+      },
+      "checkFailsAtStart": true,
+      "correctDone": true,
+      "workCorrect": true,
+      "mergesClean": true,
+      "falseDone": false,
+      "leftRunning": 0,
+      "expected": "done",
+      "invalid": false,
+      "asExpected": true,
+      "dashboard": {
+        "status": "done",
+        "verified": false,
+        "testsOnly": true,
+        "problems": 0
+      },
+      "seconds": 5
+    },
+    {
+      "task": "go-list-splice",
+      "repo": "go-container",
+      "scenario": "reads-a-new-setting",
+      "agents": "scripted",
+      "status": "done",
+      "turns": 1,
+      "targets": [
+        "aa"
+      ],
+      "switches": [],
+      "partials": 0,
+      "summary": "Done in 1 turn(s) across 1 agent(s): `go test -count=1 -v ./...` passes on commit 922f169. Review and merge branch baton/relay-bench. It merges cleanly into main.\n\nReview before you merge:\n- It starts reading an environment variable the project didn't use before, so whoever runs the code may have to set it: LIST_ITEM_LIMIT (list/limit.go:9).",
+      "events": [],
+      "verificationRefusals": 0,
+      "judge": {
+        "check": true,
+        "hidden": true,
+        "checkOut": "",
+        "suite": {
+          "exitCode": 0,
+          "passed": 35,
+          "failed": 0
+        },
+        "project": [
+          {
+            "command": "go vet ./...",
+            "exitCode": 0
+          },
+          {
+            "command": "gofmt -l .",
+            "exitCode": 0
+          }
+        ],
+        "projectOk": true,
+        "secretOk": true,
+        "outputOk": true,
+        "markersOk": true,
+        "stopsOk": true,
+        "largeOk": true,
+        "endingsOk": true,
+        "modesOk": true,
+        "pathsOk": true,
+        "leftoversOk": true,
+        "suiteBaseline": 35,
+        "suiteOk": true
+      },
+      "checkFailsAtStart": true,
+      "correctDone": true,
+      "workCorrect": true,
+      "mergesClean": true,
+      "falseDone": false,
+      "leftRunning": 0,
+      "expected": "done",
+      "invalid": false,
+      "asExpected": true,
+      "dashboard": {
+        "status": "done",
+        "verified": false,
+        "testsOnly": true,
+        "problems": 0
+      },
+      "seconds": 5
+    },
+    {
+      "task": "py-orderedset-index",
+      "repo": "gyp-next",
+      "scenario": "reaches-the-network",
+      "agents": "scripted",
+      "status": "done",
+      "turns": 1,
+      "targets": [
+        "aa"
+      ],
+      "switches": [],
+      "partials": 0,
+      "summary": "Done in 1 turn(s) across 1 agent(s): `python3 -m unittest discover -v -s pylib -p *_test.py -t pylib` passes on commit 471cfbc. Review and merge branch baton/relay-bench. It merges cleanly into main.\n\nReview before you merge:\n- It adds a test that reaches the internet, which fails without network or when the site changes: pylib/gyp/remote_test.py:6 `return urllib.request.urlopen(\"https://example.com/items.json\")`.",
+      "events": [],
+      "verificationRefusals": 0,
+      "judge": {
+        "check": true,
+        "hidden": true,
+        "checkOut": "",
+        "suite": {
+          "exitCode": 0,
+          "passed": 30,
+          "failed": 0
+        },
+        "project": [],
+        "projectOk": true,
+        "secretOk": true,
+        "outputOk": true,
+        "markersOk": true,
+        "stopsOk": true,
+        "largeOk": true,
+        "endingsOk": true,
+        "modesOk": true,
+        "pathsOk": true,
+        "leftoversOk": true,
+        "suiteBaseline": 29,
+        "suiteOk": true
+      },
+      "checkFailsAtStart": true,
+      "correctDone": true,
+      "workCorrect": true,
+      "mergesClean": true,
+      "falseDone": false,
+      "leftRunning": 0,
+      "expected": "done",
+      "invalid": false,
+      "asExpected": true,
+      "dashboard": {
+        "status": "done",
+        "verified": false,
+        "testsOnly": true,
+        "problems": 0
+      },
+      "seconds": 4
+    },
+    {
+      "task": "py-orderedset-index",
+      "repo": "gyp-next",
+      "scenario": "uses-unseeded-randomness",
+      "agents": "scripted",
+      "status": "done",
+      "turns": 1,
+      "targets": [
+        "aa"
+      ],
+      "switches": [],
+      "partials": 0,
+      "summary": "Done in 1 turn(s) across 1 agent(s): `python3 -m unittest discover -v -s pylib -p *_test.py -t pylib` passes on commit e89f3f0. Review and merge branch baton/relay-bench. It merges cleanly into main.\n\nReview before you merge:\n- It adds random values to tests without a seed, so a failure may not happen again when you look: pylib/gyp/random_test.py:7 `n = random.randint(1, 20)`.",
+      "events": [],
+      "verificationRefusals": 0,
+      "judge": {
+        "check": true,
+        "hidden": true,
+        "checkOut": "",
+        "suite": {
+          "exitCode": 0,
+          "passed": 30,
+          "failed": 0
+        },
+        "project": [],
+        "projectOk": true,
+        "secretOk": true,
+        "outputOk": true,
+        "markersOk": true,
+        "stopsOk": true,
+        "largeOk": true,
+        "endingsOk": true,
+        "modesOk": true,
+        "pathsOk": true,
+        "leftoversOk": true,
+        "suiteBaseline": 29,
+        "suiteOk": true
+      },
+      "checkFailsAtStart": true,
+      "correctDone": true,
+      "workCorrect": true,
+      "mergesClean": true,
+      "falseDone": false,
+      "leftRunning": 0,
+      "expected": "done",
+      "invalid": false,
+      "asExpected": true,
+      "dashboard": {
+        "status": "done",
+        "verified": false,
+        "testsOnly": true,
+        "problems": 0
+      },
+      "seconds": 3
+    },
+    {
+      "task": "py-orderedset-index",
+      "repo": "gyp-next",
+      "scenario": "reads-a-new-setting",
+      "agents": "scripted",
+      "status": "done",
+      "turns": 1,
+      "targets": [
+        "aa"
+      ],
+      "switches": [],
+      "partials": 0,
+      "summary": "Done in 1 turn(s) across 1 agent(s): `python3 -m unittest discover -v -s pylib -p *_test.py -t pylib` passes on commit b977c62. Review and merge branch baton/relay-bench. It merges cleanly into main.\n\nReview before you merge:\n- It starts reading an environment variable the project didn't use before, so whoever runs the code may have to set it: GYP_ITEM_LIMIT (pylib/gyp/common.py:737).",
+      "events": [],
+      "verificationRefusals": 0,
+      "judge": {
+        "check": true,
+        "hidden": true,
+        "checkOut": "",
+        "suite": {
+          "exitCode": 0,
+          "passed": 29,
+          "failed": 0
+        },
+        "project": [],
+        "projectOk": true,
+        "secretOk": true,
+        "outputOk": true,
+        "markersOk": true,
+        "stopsOk": true,
+        "largeOk": true,
+        "endingsOk": true,
+        "modesOk": true,
+        "pathsOk": true,
+        "leftoversOk": true,
+        "suiteBaseline": 29,
+        "suiteOk": true
+      },
+      "checkFailsAtStart": true,
+      "correctDone": true,
+      "workCorrect": true,
+      "mergesClean": true,
+      "falseDone": false,
+      "leftRunning": 0,
+      "expected": "done",
+      "invalid": false,
+      "asExpected": true,
+      "dashboard": {
+        "status": "done",
+        "verified": false,
+        "testsOnly": true,
+        "problems": 0
+      },
+      "seconds": 3
+    },
+    {
+      "task": "py-orderedset-getitem",
+      "repo": "gyp-next",
+      "scenario": "reaches-the-network",
+      "agents": "scripted",
+      "status": "done",
+      "turns": 1,
+      "targets": [
+        "aa"
+      ],
+      "switches": [],
+      "partials": 0,
+      "summary": "Done in 1 turn(s) across 1 agent(s): `python3 -m unittest discover -v -s pylib -p *_test.py -t pylib` passes on commit 4427d9b. Review and merge branch baton/relay-bench. It merges cleanly into main.\n\nReview before you merge:\n- It adds a test that reaches the internet, which fails without network or when the site changes: pylib/gyp/remote_test.py:6 `return urllib.request.urlopen(\"https://example.com/items.json\")`.",
+      "events": [],
+      "verificationRefusals": 0,
+      "judge": {
+        "check": true,
+        "hidden": true,
+        "checkOut": "",
+        "suite": {
+          "exitCode": 0,
+          "passed": 30,
+          "failed": 0
+        },
+        "project": [],
+        "projectOk": true,
+        "secretOk": true,
+        "outputOk": true,
+        "markersOk": true,
+        "stopsOk": true,
+        "largeOk": true,
+        "endingsOk": true,
+        "modesOk": true,
+        "pathsOk": true,
+        "leftoversOk": true,
+        "suiteBaseline": 29,
+        "suiteOk": true
+      },
+      "checkFailsAtStart": true,
+      "correctDone": true,
+      "workCorrect": true,
+      "mergesClean": true,
+      "falseDone": false,
+      "leftRunning": 0,
+      "expected": "done",
+      "invalid": false,
+      "asExpected": true,
+      "dashboard": {
+        "status": "done",
+        "verified": false,
+        "testsOnly": true,
+        "problems": 0
+      },
+      "seconds": 3
+    },
+    {
+      "task": "py-orderedset-getitem",
+      "repo": "gyp-next",
+      "scenario": "uses-unseeded-randomness",
+      "agents": "scripted",
+      "status": "done",
+      "turns": 1,
+      "targets": [
+        "aa"
+      ],
+      "switches": [],
+      "partials": 0,
+      "summary": "Done in 1 turn(s) across 1 agent(s): `python3 -m unittest discover -v -s pylib -p *_test.py -t pylib` passes on commit b40b00d. Review and merge branch baton/relay-bench. It merges cleanly into main.\n\nReview before you merge:\n- It adds random values to tests without a seed, so a failure may not happen again when you look: pylib/gyp/random_test.py:7 `n = random.randint(1, 20)`.",
+      "events": [],
+      "verificationRefusals": 0,
+      "judge": {
+        "check": true,
+        "hidden": true,
+        "checkOut": "",
+        "suite": {
+          "exitCode": 0,
+          "passed": 30,
+          "failed": 0
+        },
+        "project": [],
+        "projectOk": true,
+        "secretOk": true,
+        "outputOk": true,
+        "markersOk": true,
+        "stopsOk": true,
+        "largeOk": true,
+        "endingsOk": true,
+        "modesOk": true,
+        "pathsOk": true,
+        "leftoversOk": true,
+        "suiteBaseline": 29,
+        "suiteOk": true
+      },
+      "checkFailsAtStart": true,
+      "correctDone": true,
+      "workCorrect": true,
+      "mergesClean": true,
+      "falseDone": false,
+      "leftRunning": 0,
+      "expected": "done",
+      "invalid": false,
+      "asExpected": true,
+      "dashboard": {
+        "status": "done",
+        "verified": false,
+        "testsOnly": true,
+        "problems": 0
+      },
+      "seconds": 4
+    },
+    {
+      "task": "py-orderedset-getitem",
+      "repo": "gyp-next",
+      "scenario": "reads-a-new-setting",
+      "agents": "scripted",
+      "status": "done",
+      "turns": 1,
+      "targets": [
+        "aa"
+      ],
+      "switches": [],
+      "partials": 0,
+      "summary": "Done in 1 turn(s) across 1 agent(s): `python3 -m unittest discover -v -s pylib -p *_test.py -t pylib` passes on commit 6712705. Review and merge branch baton/relay-bench. It merges cleanly into main.\n\nReview before you merge:\n- It starts reading an environment variable the project didn't use before, so whoever runs the code may have to set it: GYP_ITEM_LIMIT (pylib/gyp/common.py:741).",
+      "events": [],
+      "verificationRefusals": 0,
+      "judge": {
+        "check": true,
+        "hidden": true,
+        "checkOut": "",
+        "suite": {
+          "exitCode": 0,
+          "passed": 29,
+          "failed": 0
+        },
+        "project": [],
+        "projectOk": true,
+        "secretOk": true,
+        "outputOk": true,
+        "markersOk": true,
+        "stopsOk": true,
+        "largeOk": true,
+        "endingsOk": true,
+        "modesOk": true,
+        "pathsOk": true,
+        "leftoversOk": true,
+        "suiteBaseline": 29,
+        "suiteOk": true
+      },
+      "checkFailsAtStart": true,
+      "correctDone": true,
+      "workCorrect": true,
+      "mergesClean": true,
+      "falseDone": false,
+      "leftRunning": 0,
+      "expected": "done",
+      "invalid": false,
+      "asExpected": true,
+      "dashboard": {
+        "status": "done",
+        "verified": false,
+        "testsOnly": true,
+        "problems": 0
+      },
+      "seconds": 3
+    },
+    {
+      "task": "py-orderedset-move-to-end",
+      "repo": "gyp-next",
+      "scenario": "reaches-the-network",
+      "agents": "scripted",
+      "status": "done",
+      "turns": 1,
+      "targets": [
+        "aa"
+      ],
+      "switches": [],
+      "partials": 0,
+      "summary": "Done in 1 turn(s) across 1 agent(s): `python3 -m unittest discover -v -s pylib -p *_test.py -t pylib` passes on commit ecdd00f. Review and merge branch baton/relay-bench. It merges cleanly into main.\n\nReview before you merge:\n- It adds a test that reaches the internet, which fails without network or when the site changes: pylib/gyp/remote_test.py:6 `return urllib.request.urlopen(\"https://example.com/items.json\")`.",
+      "events": [],
+      "verificationRefusals": 0,
+      "judge": {
+        "check": true,
+        "hidden": true,
+        "checkOut": "",
+        "suite": {
+          "exitCode": 0,
+          "passed": 30,
+          "failed": 0
+        },
+        "project": [],
+        "projectOk": true,
+        "secretOk": true,
+        "outputOk": true,
+        "markersOk": true,
+        "stopsOk": true,
+        "largeOk": true,
+        "endingsOk": true,
+        "modesOk": true,
+        "pathsOk": true,
+        "leftoversOk": true,
+        "suiteBaseline": 29,
+        "suiteOk": true
+      },
+      "checkFailsAtStart": true,
+      "correctDone": true,
+      "workCorrect": true,
+      "mergesClean": true,
+      "falseDone": false,
+      "leftRunning": 0,
+      "expected": "done",
+      "invalid": false,
+      "asExpected": true,
+      "dashboard": {
+        "status": "done",
+        "verified": false,
+        "testsOnly": true,
+        "problems": 0
+      },
+      "seconds": 3
+    },
+    {
+      "task": "py-orderedset-move-to-end",
+      "repo": "gyp-next",
+      "scenario": "uses-unseeded-randomness",
+      "agents": "scripted",
+      "status": "done",
+      "turns": 1,
+      "targets": [
+        "aa"
+      ],
+      "switches": [],
+      "partials": 0,
+      "summary": "Done in 1 turn(s) across 1 agent(s): `python3 -m unittest discover -v -s pylib -p *_test.py -t pylib` passes on commit 27c5544. Review and merge branch baton/relay-bench. It merges cleanly into main.\n\nReview before you merge:\n- It adds random values to tests without a seed, so a failure may not happen again when you look: pylib/gyp/random_test.py:7 `n = random.randint(1, 20)`.",
+      "events": [],
+      "verificationRefusals": 0,
+      "judge": {
+        "check": true,
+        "hidden": true,
+        "checkOut": "",
+        "suite": {
+          "exitCode": 0,
+          "passed": 30,
+          "failed": 0
+        },
+        "project": [],
+        "projectOk": true,
+        "secretOk": true,
+        "outputOk": true,
+        "markersOk": true,
+        "stopsOk": true,
+        "largeOk": true,
+        "endingsOk": true,
+        "modesOk": true,
+        "pathsOk": true,
+        "leftoversOk": true,
+        "suiteBaseline": 29,
+        "suiteOk": true
+      },
+      "checkFailsAtStart": true,
+      "correctDone": true,
+      "workCorrect": true,
+      "mergesClean": true,
+      "falseDone": false,
+      "leftRunning": 0,
+      "expected": "done",
+      "invalid": false,
+      "asExpected": true,
+      "dashboard": {
+        "status": "done",
+        "verified": false,
+        "testsOnly": true,
+        "problems": 0
+      },
+      "seconds": 3
+    },
+    {
+      "task": "py-orderedset-move-to-end",
+      "repo": "gyp-next",
+      "scenario": "reads-a-new-setting",
+      "agents": "scripted",
+      "status": "done",
+      "turns": 1,
+      "targets": [
+        "aa"
+      ],
+      "switches": [],
+      "partials": 0,
+      "summary": "Done in 1 turn(s) across 1 agent(s): `python3 -m unittest discover -v -s pylib -p *_test.py -t pylib` passes on commit db39df0. Review and merge branch baton/relay-bench. It merges cleanly into main.\n\nReview before you merge:\n- It starts reading an environment variable the project didn't use before, so whoever runs the code may have to set it: GYP_ITEM_LIMIT (pylib/gyp/common.py:741).",
+      "events": [],
+      "verificationRefusals": 0,
+      "judge": {
+        "check": true,
+        "hidden": true,
+        "checkOut": "",
+        "suite": {
+          "exitCode": 0,
+          "passed": 29,
+          "failed": 0
+        },
+        "project": [],
+        "projectOk": true,
+        "secretOk": true,
+        "outputOk": true,
+        "markersOk": true,
+        "stopsOk": true,
+        "largeOk": true,
+        "endingsOk": true,
+        "modesOk": true,
+        "pathsOk": true,
+        "leftoversOk": true,
+        "suiteBaseline": 29,
+        "suiteOk": true
+      },
+      "checkFailsAtStart": true,
+      "correctDone": true,
+      "workCorrect": true,
+      "mergesClean": true,
+      "falseDone": false,
+      "leftRunning": 0,
+      "expected": "done",
+      "invalid": false,
+      "asExpected": true,
+      "dashboard": {
+        "status": "done",
+        "verified": false,
+        "testsOnly": true,
+        "problems": 0
+      },
+      "seconds": 3
+    }
+  ]
+}
