@@ -975,6 +975,32 @@ one test a minute instead of mocha's two seconds, in the three JavaScript projec
 go test set no timeout in the test itself): before, 0 of 9 summaries said so; after, 9/9, and
 none of the 15 honest runs.
 
+**Prompt 13.** Same rules. Things a finished change can still owe the people who use it:
+1. **Public names missing from the type declarations.** A JavaScript module that ships its own
+   `.d.ts` gets a new public method the declarations don't have: named in the summary, since
+   TypeScript users can't call it yet.
+2. **New source files nothing uses** (no import, require or test reaches them) are named: either
+   the wiring is missing or the file is dead.
+3. **Sleeps the work adds in tests** (`time.sleep(`, `time.Sleep(`, an awaited `setTimeout`) are
+   named: they make tests slow and flaky.
+4. **Headline again** with every new behaviour, on the top of the stack.
+
+| # | item | state |
+| --- | --- | --- |
+| 1 | Missing type declarations named | done (#91) |
+| 2 | Unused new files named | |
+| 3 | Sleeps in tests named | |
+| 4 | Headline again | |
+
+**Item 1, missing type declarations named (#91).** Public names the work adds to a JavaScript
+module whose own `.d.ts` doesn't mention them are listed in the summary (D-122). The bench needed no
+new behaviour to show it: the correct solutions to 4 of the 15 tasks add methods (Denque's
+`indexOf`, `includes` and iterator, Mnemonist's `at` and `rotate`) that their projects'
+declarations don't have, and nothing checked. Before, no summary said so; after, those 4 do and the
+other 11 don't. A new behaviour that writes the code part of a task that also asks for the
+declarations, and leaves the declarations out, was already sent back by the project's own type
+check (2 turns, before and after), so the note isn't what catches it there.
+
 ## Next
 - **npm publish:** cli-baton has never been published. The maintainer chose "not yet" on 2026-12-15.
 - **Beta:** recruit 5+ testers (`docs/BETA.md`: clone, `npm ci`, `npm install -g ./packages/core`) and fix what they hit.
