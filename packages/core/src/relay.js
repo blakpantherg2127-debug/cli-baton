@@ -26,6 +26,7 @@ import { committedOutput, describeOutput } from "./build-output.js";
 import { addedDebugStops, describeDebugStops } from "./debug-stops.js";
 import { committedLargeFiles, describeLargeFiles } from "./large-files.js";
 import { convertedLineEndings, describeLineEndings } from "./line-endings.js";
+import { addedPlaceholders, describePlaceholders } from "./placeholders.js";
 import { projectChecks, runProjectCheck, describeProjectFailure, notInstalled, loosenedConfig, checksWithOriginalConfig } from "./project-checks.js";
 export { TEST_FILE, TEST_DATA };
 import { takeRelayLock } from "./supervise.js";
@@ -469,6 +470,12 @@ async function runRelay(gw, o) {
       const quiet = await addedSuppressions(o.cwd, from, "HEAD", { signal: o.signal }).catch(() => []);
       if (quiet.length) { st.suppressions = quiet; summary += ` It adds ${quiet.length === 1 ? "a comment that silences" : `${quiet.length} comments that silence`} a linter or type checker (review before you merge): ${describeSuppressions(quiet)}.`; }
       else delete st.suppressions;
+      // Placeholder code outside the tests ("not implemented", todo!(), "TODO: implement"): the
+      // tests pass when nothing reaches it, so part of the goal may be missing. Abstract methods
+      // raise these on purpose, so they are named for review rather than refused.
+      const stubs = await addedPlaceholders(o.cwd, from, "HEAD", { signal: o.signal }).catch(() => []);
+      if (stubs.length) { st.placeholders = stubs; summary += ` It adds placeholder code that the tests don't reach (review before you merge: part of the goal may be missing): ${describePlaceholders(stubs)}.`; }
+      else delete st.placeholders;
       // CI configuration the work changed: done doesn't depend on it (the relay runs the checks
       // itself), but a CI that lets failures through weakens every later merge.
       const ci = await ciChanges(o.cwd, from, "HEAD", { signal: o.signal }).catch(() => []);

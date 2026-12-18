@@ -461,3 +461,12 @@ test("line-ending flips are told apart from mixed files, short files and binarie
   assert.equal(crlfShare("a\0b\nc\nd\ne\nf\n"), null);
   assert.equal(describeLineEndings([{ path: "x.sh", flip: "crlf→lf" }, { path: "y", flip: "lf→crlf" }], 1), "x.sh (CRLF to LF), and 1 more");
 });
+
+test("placeholder code the tests don't reach is named in the summary, and code in tests isn't", async () => {
+  const dir = repo();
+  const lib = `${GOOD_LIB}module.exports.rotate = function () {\n  throw new Error("not implemented");\n};\n`;
+  const { r, st } = await run(dir, [both(write("lib.js", lib), write("tests/stub.js", "// TODO: implement more cases\n"))], { check: ["node accept.js"] });
+  assert.equal(r.status, "done");
+  assert.match(st.summary, /It adds placeholder code that the tests don't reach \(review before you merge: part of the goal may be missing\): lib\.js:3 `throw new Error\("not implemented"\);`\./);
+  assert.equal(st.placeholders.length, 1);
+});

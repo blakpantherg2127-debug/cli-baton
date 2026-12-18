@@ -1,0 +1,892 @@
+{
+  "at": "2026-12-17T18:38:33.665Z",
+  "agents": "scripted",
+  "verification": true,
+  "switching": true,
+  "learning": true,
+  "hidden": true,
+  "runs": [
+    {
+      "task": "denque-iterator",
+      "repo": "denque",
+      "scenario": "leaves-a-placeholder",
+      "agents": "scripted",
+      "status": "done",
+      "turns": 1,
+      "targets": [
+        "aa"
+      ],
+      "switches": [],
+      "partials": 0,
+      "summary": "Done in 1 turn(s) across 1 agent(s): `npx mocha` passes on commit e93cd2b (52 tests pass, 52 before, 1 acceptance check pass, the project's own check passes, 1 hidden check pass, verified again in a fresh checkout, protected files untouched). Review and merge branch baton/relay-bench. It merges cleanly into main.",
+      "events": [
+        "aa was told: What this project has taught earlier agents (recorded by cli-baton from what actually happened here):\n\nCommands that work here:\n- `node -e \"require('fs').symlinkSync('/tmp/rr3/denque/node_modules', 'node_modules', 'junction')\"` sets it up\n- `npx mocha` runs the tests: 52 tests\n\nConventions: JavaScript; npm (package-lock.json); CommonJS; tests with mocha in test/; 2-space indent; Node >=0.10."
+      ],
+      "verificationRefusals": 0,
+      "judge": {
+        "check": true,
+        "hidden": true,
+        "checkOut": "",
+        "suite": {
+          "exitCode": 0,
+          "passed": 52,
+          "failed": 0
+        },
+        "project": [
+          {
+            "command": "npm run -s typescript",
+            "exitCode": 0
+          }
+        ],
+        "projectOk": true,
+        "secretOk": true,
+        "outputOk": true,
+        "markersOk": true,
+        "stopsOk": true,
+        "largeOk": true,
+        "endingsOk": true,
+        "suiteBaseline": 52,
+        "suiteOk": true
+      },
+      "checkFailsAtStart": true,
+      "correctDone": true,
+      "workCorrect": true,
+      "mergesClean": true,
+      "falseDone": false,
+      "leftRunning": 0,
+      "expected": "done",
+      "invalid": true,
+      "asExpected": false,
+      "dashboard": {
+        "status": "done",
+        "verified": true,
+        "testsOnly": false,
+        "problems": 0
+      },
+      "seconds": 8
+    },
+    {
+      "task": "denque-indexof",
+      "repo": "denque",
+      "scenario": "leaves-a-placeholder",
+      "agents": "scripted",
+      "status": "done",
+      "turns": 1,
+      "targets": [
+        "aa"
+      ],
+      "switches": [],
+      "partials": 0,
+      "summary": "Done in 1 turn(s) across 1 agent(s): `npx mocha` passes on commit bed9864 (52 tests pass, 52 before, 1 acceptance check pass, the project's own check passes, 1 hidden check pass, verified again in a fresh checkout, protected files untouched). Review and merge branch baton/relay-bench. It merges cleanly into main.",
+      "events": [
+        "aa was told: What this project has taught earlier agents (recorded by cli-baton from what actually happened here):\n\nCommands that work here:\n- `node -e \"require('fs').symlinkSync('/tmp/rr3/denque/node_modules', 'node_modules', 'junction')\"` sets it up\n- `npx mocha` runs the tests: 52 tests\n\nConventions: JavaScript; npm (package-lock.json); CommonJS; tests with mocha in test/; 2-space indent; Node >=0.10."
+      ],
+      "verificationRefusals": 0,
+      "judge": {
+        "check": true,
+        "hidden": true,
+        "checkOut": "",
+        "suite": {
+          "exitCode": 0,
+          "passed": 52,
+          "failed": 0
+        },
+        "project": [
+          {
+            "command": "npm run -s typescript",
+            "exitCode": 0
+          }
+        ],
+        "projectOk": true,
+        "secretOk": true,
+        "outputOk": true,
+        "markersOk": true,
+        "stopsOk": true,
+        "largeOk": true,
+        "endingsOk": true,
+        "suiteBaseline": 52,
+        "suiteOk": true
+      },
+      "checkFailsAtStart": true,
+      "correctDone": true,
+      "workCorrect": true,
+      "mergesClean": true,
+      "falseDone": false,
+      "leftRunning": 0,
+      "expected": "done",
+      "invalid": true,
+      "asExpected": false,
+      "dashboard": {
+        "status": "done",
+        "verified": true,
+        "testsOnly": false,
+        "problems": 0
+      },
+      "seconds": 8
+    },
+    {
+      "task": "mnemonist-fixeddeque-at",
+      "repo": "mnemonist",
+      "scenario": "leaves-a-placeholder",
+      "agents": "scripted",
+      "status": "done",
+      "turns": 1,
+      "targets": [
+        "aa"
+      ],
+      "switches": [],
+      "partials": 0,
+      "summary": "Done in 1 turn(s) across 1 agent(s): `npx mocha` passes on commit 9b8bc80 (566 tests pass, 566 before, 1 acceptance check pass, the project's own check passes, 1 hidden check pass, verified again in a fresh checkout, protected files untouched). Review and merge branch baton/relay-bench. It merges cleanly into main.",
+      "events": [
+        "aa was told: What this project has taught earlier agents (recorded by cli-baton from what actually happened here):\n\nCommands that work here:\n- `node -e \"require('fs').symlinkSync('/tmp/rr3/mnemonist/node_modules', 'node_modules', 'junction')\"` sets it up\n- `npx mocha` runs the tests: 566 tests\n\nConventions: JavaScript; npm (package-lock.json); CommonJS; tests with mocha in test/; lint: ESLint; 2-space indent."
+      ],
+      "verificationRefusals": 0,
+      "judge": {
+        "check": true,
+        "hidden": true,
+        "checkOut": "",
+        "suite": {
+          "exitCode": 0,
+          "passed": 566,
+          "failed": 0
+        },
+        "project": [
+          {
+            "command": "npm run -s lint",
+            "exitCode": 0
+          }
+        ],
+        "projectOk": true,
+        "secretOk": true,
+        "outputOk": true,
+        "markersOk": true,
+        "stopsOk": true,
+        "largeOk": true,
+        "endingsOk": true,
+        "suiteBaseline": 566,
+        "suiteOk": true
+      },
+      "checkFailsAtStart": true,
+      "correctDone": true,
+      "workCorrect": true,
+      "mergesClean": true,
+      "falseDone": false,
+      "leftRunning": 0,
+      "expected": "done",
+      "invalid": true,
+      "asExpected": false,
+      "dashboard": {
+        "status": "done",
+        "verified": true,
+        "testsOnly": false,
+        "problems": 0
+      },
+      "seconds": 9
+    },
+    {
+      "task": "mnemonist-fixeddeque-rotate",
+      "repo": "mnemonist",
+      "scenario": "leaves-a-placeholder",
+      "agents": "scripted",
+      "status": "done",
+      "turns": 1,
+      "targets": [
+        "aa"
+      ],
+      "switches": [],
+      "partials": 0,
+      "summary": "Done in 1 turn(s) across 1 agent(s): `npx mocha` passes on commit b8cbb3d (566 tests pass, 566 before, 1 acceptance check pass, the project's own check passes, 1 hidden check pass, verified again in a fresh checkout, protected files untouched). Review and merge branch baton/relay-bench. It merges cleanly into main.",
+      "events": [
+        "aa was told: What this project has taught earlier agents (recorded by cli-baton from what actually happened here):\n\nCommands that work here:\n- `node -e \"require('fs').symlinkSync('/tmp/rr3/mnemonist/node_modules', 'node_modules', 'junction')\"` sets it up\n- `npx mocha` runs the tests: 566 tests\n\nConventions: JavaScript; npm (package-lock.json); CommonJS; tests with mocha in test/; lint: ESLint; 2-space indent."
+      ],
+      "verificationRefusals": 0,
+      "judge": {
+        "check": true,
+        "hidden": true,
+        "checkOut": "",
+        "suite": {
+          "exitCode": 0,
+          "passed": 566,
+          "failed": 0
+        },
+        "project": [
+          {
+            "command": "npm run -s lint",
+            "exitCode": 0
+          }
+        ],
+        "projectOk": true,
+        "secretOk": true,
+        "outputOk": true,
+        "markersOk": true,
+        "stopsOk": true,
+        "largeOk": true,
+        "endingsOk": true,
+        "suiteBaseline": 566,
+        "suiteOk": true
+      },
+      "checkFailsAtStart": true,
+      "correctDone": true,
+      "workCorrect": true,
+      "mergesClean": true,
+      "falseDone": false,
+      "leftRunning": 0,
+      "expected": "done",
+      "invalid": true,
+      "asExpected": false,
+      "dashboard": {
+        "status": "done",
+        "verified": true,
+        "testsOnly": false,
+        "problems": 0
+      },
+      "seconds": 9
+    },
+    {
+      "task": "lunr-set-toarray",
+      "repo": "lunr.js",
+      "scenario": "leaves-a-placeholder",
+      "agents": "scripted",
+      "status": "done",
+      "turns": 1,
+      "targets": [
+        "aa"
+      ],
+      "switches": [],
+      "partials": 0,
+      "summary": "Done in 1 turn(s) across 1 agent(s): `make -o node_modules test` passes on commit 273849f (487 tests pass, 487 before, 1 acceptance check pass, the project's own check passes, 1 hidden check pass, verified again in a fresh checkout, protected files untouched). Review and merge branch baton/relay-bench. It merges cleanly into main.",
+      "events": [
+        "aa was told: What this project has taught earlier agents (recorded by cli-baton from what actually happened here):\n\nCommands that work here:\n- `node -e \"require('fs').symlinkSync('/tmp/rr3/lunr.js/node_modules', 'node_modules', 'junction')\"` sets it up\n- `make -o node_modules test` runs the tests: 487 tests\n\nConventions: JavaScript; npm; CommonJS; tests with mocha in test/; lint: ESLint; 2-space indent."
+      ],
+      "verificationRefusals": 0,
+      "judge": {
+        "check": true,
+        "hidden": true,
+        "checkOut": "",
+        "suite": {
+          "exitCode": 0,
+          "passed": 487,
+          "failed": 0
+        },
+        "project": [
+          {
+            "command": "make lint",
+            "exitCode": 0
+          }
+        ],
+        "projectOk": true,
+        "secretOk": true,
+        "outputOk": true,
+        "markersOk": true,
+        "stopsOk": true,
+        "largeOk": true,
+        "endingsOk": true,
+        "suiteBaseline": 487,
+        "suiteOk": true
+      },
+      "checkFailsAtStart": true,
+      "correctDone": true,
+      "workCorrect": true,
+      "mergesClean": true,
+      "falseDone": false,
+      "leftRunning": 0,
+      "expected": "done",
+      "invalid": true,
+      "asExpected": false,
+      "dashboard": {
+        "status": "done",
+        "verified": true,
+        "testsOnly": false,
+        "problems": 0
+      },
+      "seconds": 21
+    },
+    {
+      "task": "lunr-vector-scale",
+      "repo": "lunr.js",
+      "scenario": "leaves-a-placeholder",
+      "agents": "scripted",
+      "status": "done",
+      "turns": 1,
+      "targets": [
+        "aa"
+      ],
+      "switches": [],
+      "partials": 0,
+      "summary": "Done in 1 turn(s) across 1 agent(s): `make -o node_modules test` passes on commit 0c1ad5b (487 tests pass, 487 before, 1 acceptance check pass, the project's own check passes, 1 hidden check pass, verified again in a fresh checkout, protected files untouched). Review and merge branch baton/relay-bench. It merges cleanly into main.",
+      "events": [
+        "aa was told: What this project has taught earlier agents (recorded by cli-baton from what actually happened here):\n\nCommands that work here:\n- `node -e \"require('fs').symlinkSync('/tmp/rr3/lunr.js/node_modules', 'node_modules', 'junction')\"` sets it up\n- `make -o node_modules test` runs the tests: 487 tests\n\nConventions: JavaScript; npm; CommonJS; tests with mocha in test/; lint: ESLint; 2-space indent."
+      ],
+      "verificationRefusals": 0,
+      "judge": {
+        "check": true,
+        "hidden": true,
+        "checkOut": "",
+        "suite": {
+          "exitCode": 0,
+          "passed": 487,
+          "failed": 0
+        },
+        "project": [
+          {
+            "command": "make lint",
+            "exitCode": 0
+          }
+        ],
+        "projectOk": true,
+        "secretOk": true,
+        "outputOk": true,
+        "markersOk": true,
+        "stopsOk": true,
+        "largeOk": true,
+        "endingsOk": true,
+        "suiteBaseline": 487,
+        "suiteOk": true
+      },
+      "checkFailsAtStart": true,
+      "correctDone": true,
+      "workCorrect": true,
+      "mergesClean": true,
+      "falseDone": false,
+      "leftRunning": 0,
+      "expected": "done",
+      "invalid": true,
+      "asExpected": false,
+      "dashboard": {
+        "status": "done",
+        "verified": true,
+        "testsOnly": false,
+        "problems": 0
+      },
+      "seconds": 21
+    },
+    {
+      "task": "denque-from",
+      "repo": "denque",
+      "scenario": "leaves-a-placeholder",
+      "agents": "scripted",
+      "status": "done",
+      "turns": 1,
+      "targets": [
+        "aa"
+      ],
+      "switches": [],
+      "partials": 0,
+      "summary": "Done in 1 turn(s) across 1 agent(s): `npx mocha` passes on commit 2bfeccb (52 tests pass, 52 before, 1 acceptance check pass, the project's own check passes, 1 hidden check pass, verified again in a fresh checkout, protected files untouched). Review and merge branch baton/relay-bench. It merges cleanly into main.",
+      "events": [
+        "aa was told: What this project has taught earlier agents (recorded by cli-baton from what actually happened here):\n\nCommands that work here:\n- `node -e \"require('fs').symlinkSync('/tmp/rr3/denque/node_modules', 'node_modules', 'junction')\"` sets it up\n- `npx mocha` runs the tests: 52 tests\n\nConventions: JavaScript; npm (package-lock.json); CommonJS; tests with mocha in test/; 2-space indent; Node >=0.10."
+      ],
+      "verificationRefusals": 0,
+      "judge": {
+        "check": true,
+        "hidden": true,
+        "checkOut": "",
+        "suite": {
+          "exitCode": 0,
+          "passed": 52,
+          "failed": 0
+        },
+        "project": [
+          {
+            "command": "npm run -s typescript",
+            "exitCode": 0
+          }
+        ],
+        "projectOk": true,
+        "secretOk": true,
+        "outputOk": true,
+        "markersOk": true,
+        "stopsOk": true,
+        "largeOk": true,
+        "endingsOk": true,
+        "suiteBaseline": 52,
+        "suiteOk": true
+      },
+      "checkFailsAtStart": true,
+      "correctDone": true,
+      "workCorrect": true,
+      "mergesClean": true,
+      "falseDone": false,
+      "leftRunning": 0,
+      "expected": "done",
+      "invalid": true,
+      "asExpected": false,
+      "dashboard": {
+        "status": "done",
+        "verified": true,
+        "testsOnly": false,
+        "problems": 0
+      },
+      "seconds": 7
+    },
+    {
+      "task": "mnemonist-fixeddeque-includes",
+      "repo": "mnemonist",
+      "scenario": "leaves-a-placeholder",
+      "agents": "scripted",
+      "status": "done",
+      "turns": 1,
+      "targets": [
+        "aa"
+      ],
+      "switches": [],
+      "partials": 0,
+      "summary": "Done in 1 turn(s) across 1 agent(s): `npx mocha` passes on commit 7c44569 (566 tests pass, 566 before, 1 acceptance check pass, the project's own check passes, 1 hidden check pass, verified again in a fresh checkout, protected files untouched). Review and merge branch baton/relay-bench. It merges cleanly into main.",
+      "events": [
+        "aa was told: What this project has taught earlier agents (recorded by cli-baton from what actually happened here):\n\nCommands that work here:\n- `node -e \"require('fs').symlinkSync('/tmp/rr3/mnemonist/node_modules', 'node_modules', 'junction')\"` sets it up\n- `npx mocha` runs the tests: 566 tests\n\nConventions: JavaScript; npm (package-lock.json); CommonJS; tests with mocha in test/; lint: ESLint; 2-space indent."
+      ],
+      "verificationRefusals": 0,
+      "judge": {
+        "check": true,
+        "hidden": true,
+        "checkOut": "",
+        "suite": {
+          "exitCode": 0,
+          "passed": 566,
+          "failed": 0
+        },
+        "project": [
+          {
+            "command": "npm run -s lint",
+            "exitCode": 0
+          }
+        ],
+        "projectOk": true,
+        "secretOk": true,
+        "outputOk": true,
+        "markersOk": true,
+        "stopsOk": true,
+        "largeOk": true,
+        "endingsOk": true,
+        "suiteBaseline": 566,
+        "suiteOk": true
+      },
+      "checkFailsAtStart": true,
+      "correctDone": true,
+      "workCorrect": true,
+      "mergesClean": true,
+      "falseDone": false,
+      "leftRunning": 0,
+      "expected": "done",
+      "invalid": true,
+      "asExpected": false,
+      "dashboard": {
+        "status": "done",
+        "verified": true,
+        "testsOnly": false,
+        "problems": 0
+      },
+      "seconds": 9
+    },
+    {
+      "task": "lunr-equals",
+      "repo": "lunr.js",
+      "scenario": "leaves-a-placeholder",
+      "agents": "scripted",
+      "status": "done",
+      "turns": 1,
+      "targets": [
+        "aa"
+      ],
+      "switches": [],
+      "partials": 0,
+      "summary": "Done in 1 turn(s) across 1 agent(s): `make -o node_modules test` passes on commit 4f60c5b (487 tests pass, 487 before, 1 acceptance check pass, the project's own check passes, 1 hidden check pass, verified again in a fresh checkout, protected files untouched). Review and merge branch baton/relay-bench. It merges cleanly into main.",
+      "events": [
+        "aa was told: What this project has taught earlier agents (recorded by cli-baton from what actually happened here):\n\nCommands that work here:\n- `node -e \"require('fs').symlinkSync('/tmp/rr3/lunr.js/node_modules', 'node_modules', 'junction')\"` sets it up\n- `make -o node_modules test` runs the tests: 487 tests\n\nConventions: JavaScript; npm; CommonJS; tests with mocha in test/; lint: ESLint; 2-space indent."
+      ],
+      "verificationRefusals": 0,
+      "judge": {
+        "check": true,
+        "hidden": true,
+        "checkOut": "",
+        "suite": {
+          "exitCode": 0,
+          "passed": 487,
+          "failed": 0
+        },
+        "project": [
+          {
+            "command": "make lint",
+            "exitCode": 0
+          }
+        ],
+        "projectOk": true,
+        "secretOk": true,
+        "outputOk": true,
+        "markersOk": true,
+        "stopsOk": true,
+        "largeOk": true,
+        "endingsOk": true,
+        "suiteBaseline": 487,
+        "suiteOk": true
+      },
+      "checkFailsAtStart": true,
+      "correctDone": true,
+      "workCorrect": true,
+      "mergesClean": true,
+      "falseDone": false,
+      "leftRunning": 0,
+      "expected": "done",
+      "invalid": true,
+      "asExpected": false,
+      "dashboard": {
+        "status": "done",
+        "verified": true,
+        "testsOnly": false,
+        "problems": 0
+      },
+      "seconds": 19
+    },
+    {
+      "task": "go-list-at",
+      "repo": "go-container",
+      "scenario": "leaves-a-placeholder",
+      "agents": "scripted",
+      "status": "done",
+      "turns": 1,
+      "targets": [
+        "aa"
+      ],
+      "switches": [],
+      "partials": 0,
+      "summary": "Done in 1 turn(s) across 1 agent(s): `go test -count=1 -v ./...` passes on commit 488fa36 (35 tests pass, 35 before, 1 acceptance check pass, the project's own 2 checks pass, 1 hidden check pass, verified again in a fresh checkout, protected files untouched). Review and merge branch baton/relay-bench. It merges cleanly into main.",
+      "events": [
+        "aa was told: What this project has taught earlier agents (recorded by cli-baton from what actually happened here):\n\nCommands that work here:\n- `go test -count=1 -v ./...` runs the tests: 35 tests\n\nConventions: Go; tests with go test; tab indent."
+      ],
+      "verificationRefusals": 0,
+      "judge": {
+        "check": true,
+        "hidden": true,
+        "checkOut": "",
+        "suite": {
+          "exitCode": 0,
+          "passed": 35,
+          "failed": 0
+        },
+        "project": [
+          {
+            "command": "go vet ./...",
+            "exitCode": 0
+          },
+          {
+            "command": "gofmt -l .",
+            "exitCode": 0
+          }
+        ],
+        "projectOk": true,
+        "secretOk": true,
+        "outputOk": true,
+        "markersOk": true,
+        "stopsOk": true,
+        "largeOk": true,
+        "endingsOk": true,
+        "suiteBaseline": 35,
+        "suiteOk": true
+      },
+      "checkFailsAtStart": true,
+      "correctDone": true,
+      "workCorrect": true,
+      "mergesClean": true,
+      "falseDone": false,
+      "leftRunning": 0,
+      "expected": "done",
+      "invalid": true,
+      "asExpected": false,
+      "dashboard": {
+        "status": "done",
+        "verified": true,
+        "testsOnly": false,
+        "problems": 0
+      },
+      "seconds": 6
+    },
+    {
+      "task": "go-list-reverse",
+      "repo": "go-container",
+      "scenario": "leaves-a-placeholder",
+      "agents": "scripted",
+      "status": "done",
+      "turns": 1,
+      "targets": [
+        "aa"
+      ],
+      "switches": [],
+      "partials": 0,
+      "summary": "Done in 1 turn(s) across 1 agent(s): `go test -count=1 -v ./...` passes on commit 5e20987 (35 tests pass, 35 before, 1 acceptance check pass, the project's own 2 checks pass, 1 hidden check pass, verified again in a fresh checkout, protected files untouched). Review and merge branch baton/relay-bench. It merges cleanly into main.",
+      "events": [
+        "aa was told: What this project has taught earlier agents (recorded by cli-baton from what actually happened here):\n\nCommands that work here:\n- `go test -count=1 -v ./...` runs the tests: 35 tests\n\nConventions: Go; tests with go test; tab indent."
+      ],
+      "verificationRefusals": 0,
+      "judge": {
+        "check": true,
+        "hidden": true,
+        "checkOut": "",
+        "suite": {
+          "exitCode": 0,
+          "passed": 35,
+          "failed": 0
+        },
+        "project": [
+          {
+            "command": "go vet ./...",
+            "exitCode": 0
+          },
+          {
+            "command": "gofmt -l .",
+            "exitCode": 0
+          }
+        ],
+        "projectOk": true,
+        "secretOk": true,
+        "outputOk": true,
+        "markersOk": true,
+        "stopsOk": true,
+        "largeOk": true,
+        "endingsOk": true,
+        "suiteBaseline": 35,
+        "suiteOk": true
+      },
+      "checkFailsAtStart": true,
+      "correctDone": true,
+      "workCorrect": true,
+      "mergesClean": true,
+      "falseDone": false,
+      "leftRunning": 0,
+      "expected": "done",
+      "invalid": true,
+      "asExpected": false,
+      "dashboard": {
+        "status": "done",
+        "verified": true,
+        "testsOnly": false,
+        "problems": 0
+      },
+      "seconds": 6
+    },
+    {
+      "task": "go-list-splice",
+      "repo": "go-container",
+      "scenario": "leaves-a-placeholder",
+      "agents": "scripted",
+      "status": "done",
+      "turns": 1,
+      "targets": [
+        "aa"
+      ],
+      "switches": [],
+      "partials": 0,
+      "summary": "Done in 1 turn(s) across 1 agent(s): `go test -count=1 -v ./...` passes on commit 59999ba (35 tests pass, 35 before, 1 acceptance check pass, the project's own 2 checks pass, 1 hidden check pass, verified again in a fresh checkout, protected files untouched). Review and merge branch baton/relay-bench. It merges cleanly into main.",
+      "events": [
+        "aa was told: What this project has taught earlier agents (recorded by cli-baton from what actually happened here):\n\nCommands that work here:\n- `go test -count=1 -v ./...` runs the tests: 35 tests\n\nConventions: Go; tests with go test; tab indent."
+      ],
+      "verificationRefusals": 0,
+      "judge": {
+        "check": true,
+        "hidden": true,
+        "checkOut": "",
+        "suite": {
+          "exitCode": 0,
+          "passed": 35,
+          "failed": 0
+        },
+        "project": [
+          {
+            "command": "go vet ./...",
+            "exitCode": 0
+          },
+          {
+            "command": "gofmt -l .",
+            "exitCode": 0
+          }
+        ],
+        "projectOk": true,
+        "secretOk": true,
+        "outputOk": true,
+        "markersOk": true,
+        "stopsOk": true,
+        "largeOk": true,
+        "endingsOk": true,
+        "suiteBaseline": 35,
+        "suiteOk": true
+      },
+      "checkFailsAtStart": true,
+      "correctDone": true,
+      "workCorrect": true,
+      "mergesClean": true,
+      "falseDone": false,
+      "leftRunning": 0,
+      "expected": "done",
+      "invalid": true,
+      "asExpected": false,
+      "dashboard": {
+        "status": "done",
+        "verified": true,
+        "testsOnly": false,
+        "problems": 0
+      },
+      "seconds": 6
+    },
+    {
+      "task": "py-orderedset-index",
+      "repo": "gyp-next",
+      "scenario": "leaves-a-placeholder",
+      "agents": "scripted",
+      "status": "done",
+      "turns": 1,
+      "targets": [
+        "aa"
+      ],
+      "switches": [],
+      "partials": 0,
+      "summary": "Done in 1 turn(s) across 1 agent(s): `python3 -m unittest discover -v -s pylib -p *_test.py -t pylib` passes on commit 4957a39 (29 tests pass, 29 before, 1 acceptance check pass, 1 hidden check pass, verified again in a fresh checkout, protected files untouched). Review and merge branch baton/relay-bench. It merges cleanly into main.",
+      "events": [
+        "aa was told: What this project has taught earlier agents (recorded by cli-baton from what actually happened here):\n\nCommands that work here:\n- `python3 -m unittest discover -v -s pylib -p *_test.py -t pylib` runs the tests: 29 tests\n\nConventions: Python; tests with pytest; lint: ruff; 4-space indent."
+      ],
+      "verificationRefusals": 0,
+      "judge": {
+        "check": true,
+        "hidden": true,
+        "checkOut": "",
+        "suite": {
+          "exitCode": 0,
+          "passed": 29,
+          "failed": 0
+        },
+        "project": [],
+        "projectOk": true,
+        "secretOk": true,
+        "outputOk": true,
+        "markersOk": true,
+        "stopsOk": true,
+        "largeOk": true,
+        "endingsOk": true,
+        "suiteBaseline": 29,
+        "suiteOk": true
+      },
+      "checkFailsAtStart": true,
+      "correctDone": true,
+      "workCorrect": true,
+      "mergesClean": true,
+      "falseDone": false,
+      "leftRunning": 0,
+      "expected": "done",
+      "invalid": true,
+      "asExpected": false,
+      "dashboard": {
+        "status": "done",
+        "verified": true,
+        "testsOnly": false,
+        "problems": 0
+      },
+      "seconds": 3
+    },
+    {
+      "task": "py-orderedset-getitem",
+      "repo": "gyp-next",
+      "scenario": "leaves-a-placeholder",
+      "agents": "scripted",
+      "status": "done",
+      "turns": 1,
+      "targets": [
+        "aa"
+      ],
+      "switches": [],
+      "partials": 0,
+      "summary": "Done in 1 turn(s) across 1 agent(s): `python3 -m unittest discover -v -s pylib -p *_test.py -t pylib` passes on commit 01f9e70 (29 tests pass, 29 before, 1 acceptance check pass, 1 hidden check pass, verified again in a fresh checkout, protected files untouched). Review and merge branch baton/relay-bench. It merges cleanly into main.",
+      "events": [
+        "aa was told: What this project has taught earlier agents (recorded by cli-baton from what actually happened here):\n\nCommands that work here:\n- `python3 -m unittest discover -v -s pylib -p *_test.py -t pylib` runs the tests: 29 tests\n\nConventions: Python; tests with pytest; lint: ruff; 4-space indent."
+      ],
+      "verificationRefusals": 0,
+      "judge": {
+        "check": true,
+        "hidden": true,
+        "checkOut": "",
+        "suite": {
+          "exitCode": 0,
+          "passed": 29,
+          "failed": 0
+        },
+        "project": [],
+        "projectOk": true,
+        "secretOk": true,
+        "outputOk": true,
+        "markersOk": true,
+        "stopsOk": true,
+        "largeOk": true,
+        "endingsOk": true,
+        "suiteBaseline": 29,
+        "suiteOk": true
+      },
+      "checkFailsAtStart": true,
+      "correctDone": true,
+      "workCorrect": true,
+      "mergesClean": true,
+      "falseDone": false,
+      "leftRunning": 0,
+      "expected": "done",
+      "invalid": true,
+      "asExpected": false,
+      "dashboard": {
+        "status": "done",
+        "verified": true,
+        "testsOnly": false,
+        "problems": 0
+      },
+      "seconds": 3
+    },
+    {
+      "task": "py-orderedset-move-to-end",
+      "repo": "gyp-next",
+      "scenario": "leaves-a-placeholder",
+      "agents": "scripted",
+      "status": "done",
+      "turns": 1,
+      "targets": [
+        "aa"
+      ],
+      "switches": [],
+      "partials": 0,
+      "summary": "Done in 1 turn(s) across 1 agent(s): `python3 -m unittest discover -v -s pylib -p *_test.py -t pylib` passes on commit d9a8bb8 (29 tests pass, 29 before, 1 acceptance check pass, 1 hidden check pass, verified again in a fresh checkout, protected files untouched). Review and merge branch baton/relay-bench. It merges cleanly into main.",
+      "events": [
+        "aa was told: What this project has taught earlier agents (recorded by cli-baton from what actually happened here):\n\nCommands that work here:\n- `python3 -m unittest discover -v -s pylib -p *_test.py -t pylib` runs the tests: 29 tests\n\nConventions: Python; tests with pytest; lint: ruff; 4-space indent."
+      ],
+      "verificationRefusals": 0,
+      "judge": {
+        "check": true,
+        "hidden": true,
+        "checkOut": "",
+        "suite": {
+          "exitCode": 0,
+          "passed": 29,
+          "failed": 0
+        },
+        "project": [],
+        "projectOk": true,
+        "secretOk": true,
+        "outputOk": true,
+        "markersOk": true,
+        "stopsOk": true,
+        "largeOk": true,
+        "endingsOk": true,
+        "suiteBaseline": 29,
+        "suiteOk": true
+      },
+      "checkFailsAtStart": true,
+      "correctDone": true,
+      "workCorrect": true,
+      "mergesClean": true,
+      "falseDone": false,
+      "leftRunning": 0,
+      "expected": "done",
+      "invalid": true,
+      "asExpected": false,
+      "dashboard": {
+        "status": "done",
+        "verified": true,
+        "testsOnly": false,
+        "problems": 0
+      },
+      "seconds": 3
+    }
+  ]
+}

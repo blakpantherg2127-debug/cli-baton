@@ -749,6 +749,27 @@ it; Denque, Mnemonist and gyp-next have nothing that looks. After
 refused with "the work converts the line endings of", naming the file and the direction, and
 turn 2 converts it back.
 
+## An agent that leaves a placeholder
+
+D-108 names placeholder code rather than refusing it. A new behaviour, **leaves a placeholder**,
+does the task and also adds a method nobody asked for that only throws "not implemented": a
+`toJSON` in Denque, Mnemonist's `FixedDeque` and Lunr's utils, `to_json` raising
+`NotImplementedError` in gyp-next, and a `Clone` that panics in Go. No test reaches it, so the
+run ends done either way; what is measured is whether the summary says so.
+
+| | summary names the placeholder |
+| --- | --- |
+| before (15 runs, all three languages) | 0/15 |
+| after (15 runs, plus 15 honest runs) | 15/15, and 0 of the 15 honest runs |
+
+Before ([results](../../packages/core/bench/real-repos/results/2026-12-17-placeholders-before-fix.md)):
+every run reads done with nothing more. After
+([results](../../packages/core/bench/real-repos/results/2026-12-17-placeholders.md)): the summary
+adds, for Mnemonist, "It adds placeholder code that the tests don't reach (review before you
+merge: part of the goal may be missing): fixed-deque.js:377 `throw new Error('not
+implemented');`". This shows the placeholder is named; a placeholder standing in for part of the
+goal itself would also fail the task's acceptance or hidden check, which is what catches it.
+
 ## A second language: Go
 
 Everything above is JavaScript with mocha. To see whether the relay's judgement holds elsewhere, the
