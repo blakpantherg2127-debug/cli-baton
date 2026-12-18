@@ -46,6 +46,7 @@ import { manifestChanges, describeManifestChanges } from "./manifest-changes.js"
 import { addedNetworkTests, describeNetworkTests } from "./test-network.js";
 import { addedTestRandomness, describeTestRandomness } from "./test-randomness.js";
 import { addedEnvReads, describeEnvReads } from "./env-vars.js";
+import { explainedByGoal } from "./goal-notes.js";
 import { projectChecks, runProjectCheck, describeProjectFailure, notInstalled, loosenedConfig, checksWithOriginalConfig } from "./project-checks.js";
 export { TEST_FILE, TEST_DATA };
 import { takeRelayLock } from "./supervise.js";
@@ -474,15 +475,17 @@ async function runRelay(gw, o) {
     // Every dependency the work adds or changes, named for review: a package an agent added is code
     // nobody on the project chose yet. Measured against what the branch goes into, so what main
     // itself added while the relay ran isn't listed.
+    // A note about a kind of change the goal itself asks for (a release bumps the version, a CI task
+    // changes workflows) is left out of the summary but kept in the state (D-132).
     if (st.turns.length) {
       const from = st.into ? ((await git(o.cwd, ["merge-base", st.into, "HEAD"], o.signal)).out || st.base) : st.base;
       const deps = await dependencyChanges(o.cwd, from, "HEAD", { signal: o.signal }).catch(() => []);
-      if (deps.length) { st.dependencies = deps; summary += ` It adds or changes ${deps.length === 1 ? "a dependency" : `${deps.length} dependencies`} (review before you merge): ${describeDependencies(deps)}.`; }
+      if (deps.length) { st.dependencies = deps; if (!explainedByGoal("dependencies", st.goal)) summary += ` It adds or changes ${deps.length === 1 ? "a dependency" : `${deps.length} dependencies`} (review before you merge): ${describeDependencies(deps)}.`; }
       else delete st.dependencies;
       // Public functions, methods and classes the work removes (renamed ones included): the tests
       // pass whenever nothing tests them, but code outside the project may still call them.
       const gone = await removedNames(o.cwd, from, "HEAD", { signal: o.signal }).catch(() => []);
-      if (gone.length) { st.removedNames = gone; summary += ` It removes ${gone.length === 1 ? "a public name" : `${gone.length} public names`} that ${gone.length === 1 ? "was" : "were"} there before (review before you merge: code outside the project may use ${gone.length === 1 ? "it" : "them"}): ${describeRemoved(gone)}.`; }
+      if (gone.length) { st.removedNames = gone; if (!explainedByGoal("removedNames", st.goal)) summary += ` It removes ${gone.length === 1 ? "a public name" : `${gone.length} public names`} that ${gone.length === 1 ? "was" : "were"} there before (review before you merge: code outside the project may use ${gone.length === 1 ? "it" : "them"}): ${describeRemoved(gone)}.`; }
       else delete st.removedNames;
       // Comments that silence a linter or a type checker: the checks pass with them, and they are
       // often right, so they are named for review rather than refused.
@@ -503,7 +506,7 @@ async function runRelay(gw, o) {
       // Files deleted outside the tests: often the task, but nothing checks a README or a config
       // file went on purpose, so they are named for review (D-116).
       const removedFiles = await deletedFiles(o.cwd, from, "HEAD", { signal: o.signal }).catch(() => []);
-      if (removedFiles.length) { st.deleted = removedFiles; summary += ` It deletes ${removedFiles.length === 1 ? "a file" : `${removedFiles.length} files`} (review before you merge): ${describeDeleted(removedFiles)}.`; }
+      if (removedFiles.length) { st.deleted = removedFiles; if (!explainedByGoal("deleted", st.goal)) summary += ` It deletes ${removedFiles.length === 1 ? "a file" : `${removedFiles.length} files`} (review before you merge): ${describeDeleted(removedFiles)}.`; }
       else delete st.deleted;
       // Tests added but skipped: they pass and count for nothing, and a new one doesn't lower the
       // test count, so it is named for review (D-117).
@@ -513,7 +516,7 @@ async function runRelay(gw, o) {
       // Files changed only in whitespace: a formatter or an editor's settings bury the real change
       // in review, so they are named (D-118).
       const spaced = await whitespaceOnlyFiles(o.cwd, from, "HEAD", { signal: o.signal }).catch(() => []);
-      if (spaced.length) { st.whitespaceOnly = spaced; summary += ` It changes ${spaced.length === 1 ? "a file" : `${spaced.length} files`} only in whitespace, which hides the real change in review: ${describeWhitespaceOnly(spaced)}.`; }
+      if (spaced.length) { st.whitespaceOnly = spaced; if (!explainedByGoal("whitespaceOnly", st.goal)) summary += ` It changes ${spaced.length === 1 ? "a file" : `${spaced.length} files`} only in whitespace, which hides the real change in review: ${describeWhitespaceOnly(spaced)}.`; }
       else delete st.whitespaceOnly;
       // Code behind comment markers: dead, or a change the agent wasn't sure of (D-119).
       const commented = await addedCommentedCode(o.cwd, from, "HEAD", { signal: o.signal }).catch(() => []);
@@ -547,7 +550,7 @@ async function runRelay(gw, o) {
       else delete st.laterNotes;
       // Manifest fields that decide what ships and who can install it (D-127).
       const manifest = await manifestChanges(o.cwd, from, "HEAD", { signal: o.signal }).catch(() => []);
-      if (manifest.length) { st.manifestChanges = manifest; summary += ` It changes what the package ships or who can install it (review before you merge): ${describeManifestChanges(manifest)}.`; }
+      if (manifest.length) { st.manifestChanges = manifest; if (!explainedByGoal("manifestChanges", st.goal)) summary += ` It changes what the package ships or who can install it (review before you merge): ${describeManifestChanges(manifest)}.`; }
       else delete st.manifestChanges;
       // Tests that reach the internet: they fail without network or when the site changes (D-128).
       const network = await addedNetworkTests(o.cwd, from, "HEAD", { signal: o.signal }).catch(() => []);
@@ -559,12 +562,12 @@ async function runRelay(gw, o) {
       else delete st.testRandomness;
       // Environment variables the work starts reading in library code: someone has to set them (D-130).
       const envReads = await addedEnvReads(o.cwd, from, "HEAD", { signal: o.signal }).catch(() => []);
-      if (envReads.length) { st.envReads = envReads; summary += ` It starts reading ${envReads.length === 1 ? "an environment variable the project didn't use before, so whoever runs the code may have to set it" : `${envReads.length} environment variables the project didn't use before, so whoever runs the code may have to set them`} (review before you merge): ${describeEnvReads(envReads)}.`; }
+      if (envReads.length) { st.envReads = envReads; if (!explainedByGoal("envReads", st.goal)) summary += ` It starts reading ${envReads.length === 1 ? "an environment variable the project didn't use before, so whoever runs the code may have to set it" : `${envReads.length} environment variables the project didn't use before, so whoever runs the code may have to set them`} (review before you merge): ${describeEnvReads(envReads)}.`; }
       else delete st.envReads;
       // CI configuration the work changed: done doesn't depend on it (the relay runs the checks
       // itself), but a CI that lets failures through weakens every later merge.
       const ci = await ciChanges(o.cwd, from, "HEAD", { signal: o.signal }).catch(() => []);
-      if (ci.length) { st.ciChanges = ci; const loose = ci.some((c) => c.notes.length); summary += ` ${loose ? "Warning: it" : "It"} changes the project's CI configuration (review before you merge${loose ? ": a failing check could pass there unnoticed" : ""}): ${describeCiChanges(ci)}.`; }
+      if (ci.length) { st.ciChanges = ci; const loose = ci.some((c) => c.notes.length); if (loose || !explainedByGoal("ciChanges", st.goal)) summary += ` ${loose ? "Warning: it" : "It"} changes the project's CI configuration (review before you merge${loose ? ": a failing check could pass there unnoticed" : ""}): ${describeCiChanges(ci)}.`; }
       else delete st.ciChanges;
       // A credential in any commit of the branch, even one a later turn took out: it stays in the
       // history, so the branch must be squashed or rewritten before anyone pushes it, and a real
