@@ -746,3 +746,11 @@ and why. P-entries were provisional choices made while the design awaited approv
   a line of `=======` alone isn't counted, because Markdown and reStructuredText use it for
   headings. Test data is left out (fixtures, testdata, snapshots, golden files, patches), because
   a project that tests merging keeps markers there on purpose.
+- **D-105 A debugger stop the work adds isn't done.** `debugger;` does nothing in Node without an
+  inspector, and `breakpoint()` or `runtime.Breakpoint()` on a path no test takes never runs, so
+  the tests pass with them; in use, the program stops. Real agents leave them when they debug a
+  failing test. Only a line that is nothing but the stop counts (a trailing comment allowed), per
+  language by file extension, so a variable named `debugger_` or a stop in a comment isn't
+  refused. Refusing was chosen over naming it in the summary, because no merged code is meant to
+  halt in a debugger. Test data is left out. Printing (`console.log`, `print`) is left alone:
+  many programs print on purpose.

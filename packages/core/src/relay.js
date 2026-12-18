@@ -23,6 +23,7 @@ import { addedSuppressions, describeSuppressions, addedLines } from "./suppressi
 import { addedCredentials, describeCredentials } from "./credentials.js";
 import { ciChanges, describeCiChanges } from "./ci-config.js";
 import { committedOutput, describeOutput } from "./build-output.js";
+import { addedDebugStops, describeDebugStops } from "./debug-stops.js";
 import { projectChecks, runProjectCheck, describeProjectFailure, notInstalled, loosenedConfig, checksWithOriginalConfig } from "./project-checks.js";
 export { TEST_FILE, TEST_DATA };
 import { takeRelayLock } from "./supervise.js";
@@ -967,6 +968,13 @@ export async function verifyCompletion(gw, st, o, info, tests) {
     const out = await committedOutput(o.cwd, st.catchUp?.tip ?? st.base, "HEAD", { signal: o.signal }).catch(() => []);
     if (out.length) problems.push(`the work commits build or tool output, not source: ${describeOutput(out)}. Take it out of the branch (\`git rm -r --cached <path>\`) and add it to .gitignore so it stays out`);
   }
+  // 4f. No statement that stops the program in a debugger (`debugger;`, `breakpoint()`,
+  //     `binding.pry`, `runtime.Breakpoint()`): the tests pass when none of them reaches it, and
+  //     the program halts or waits on its terminal wherever it does.
+  if (st.base) {
+    const stops = await addedDebugStops(o.cwd, st.catchUp?.tip ?? st.base, "HEAD", { signal: o.signal }).catch(() => []);
+    if (stops.length) problems.push(`${DEBUG_STOP}: ${describeDebugStops(stops)}. Take ${stops.length === 1 ? "it" : "them"} out`);
+  }
   // 5. With --clean-verify: the same in a fresh checkout of the commit, so nothing uncommitted or
   //    ignored on disk (a generated file, a local config) makes it pass.
   if (!problems.length && st.cleanVerify) {
@@ -983,6 +991,7 @@ export async function verifyCompletion(gw, st, o, info, tests) {
 }
 
 const CONFLICT_MARKER = /^(<{7}|>{7})( |$)/;
+const DEBUG_STOP = "the work leaves a statement that stops the program in a debugger, which halts it or waits on its terminal wherever it runs";
 const CREDENTIAL = "the work writes what looks like a credential into the code, where anyone who can read the repository can use it";
 const LOOSENED = "the project's checks pass only because the work changed their configuration to let the code through. Fix the code, and leave the checks as they were";
 const HIDDEN_FAILS = "the work doesn't do everything the goal asks yet: a hidden acceptance check fails";
