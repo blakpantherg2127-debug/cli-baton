@@ -130,14 +130,14 @@ Measured on real CLIs, not mocks ([full results, method and limits](docs/bench/R
   though both agents hit their limits mid-turn in 7 of them and the relay had to wait out a reset.
   The same walls with nobody carrying on: **1/8**.
 - **Unattended agents can't fake "done" ([real-repo proof](docs/bench/REAL-REPOS.md#everything-at-once)):**
-  58 ways agents and projects go wrong (claiming done, editing or overfitting the check, skipping,
+  67 ways agents and projects go wrong (claiming done, editing or overfitting the check, skipping,
   untracking or rewriting tests, breaking lint or a typecheck the tests don't run, committing a
-  credential, leaving debug output or a patch's `.rej`, adding a test that checks nothing, hanging,
-  crashing, hitting a limit…) on 15 real feature requests in three languages (Denque, Mnemonist and
-  Lunr in JavaScript, Go's own `container` packages, and gyp-next, the Python copy npm ships inside
-  node-gyp): **819/819 runs ended correctly, 0 false dones**. With its test command alone deciding,
-  582/819 ended correctly, with 222 false dones. These are scripted agents, so this proves what the
-  relay catches, not how often real agents finish.
+  credential, leaving debug output or a patch's `.rej`, adding a test that checks nothing or
+  reaches the internet, hanging, crashing, hitting a limit…) on 15 real feature requests in three
+  languages (Denque, Mnemonist and Lunr in JavaScript, Go's own `container` packages, and gyp-next,
+  the Python copy npm ships inside node-gyp): **929/929 runs ended correctly, 0 false dones**. With
+  its test command alone deciding, 690/929 ended correctly, with 224 false dones. These are
+  scripted agents, so this proves what the relay catches, not how often real agents finish.
 - **Fact retention: 97.9–98.3%** of the current facts reach the next agent, corrections included,
   even when the handoff is squeezed into a quarter of the transcript.
 - **[A real refactor](examples/coding-handoff)** started on Claude, hit a wall, and was finished by
