@@ -368,3 +368,15 @@ test("a CI change that lets nothing through is named without a warning, and no C
   const { st: st2 } = await run(dir2, [write("lib.js", GOOD_LIB)], { check: ["node accept.js"] });
   assert.doesNotMatch(st2.summary, /CI configuration/);
 });
+
+test("build or tool output the agent commits itself isn't done, and taking it out finishes", async () => {
+  const dir = repo();
+  const commitAll = (cwd) => { git(cwd, "add", "-A"); git(cwd, "commit", "-q", "-m", "agent's own commit"); };
+  const turn1 = both(write("lib.js", GOOD_LIB), write(".nyc_output/run.json", "{}\n"), write("tests/__pycache__/a.pyc", "x"), commitAll);
+  const turn2 = (cwd) => { git(cwd, "rm", "-q", "-r", "--cached", ".nyc_output", "tests/__pycache__"); writeFileSync(join(cwd, ".gitignore"), "gen/\n.nyc_output/\n__pycache__/\n"); };
+  const { r, prompts } = await run(dir, [turn1, turn2], { check: ["node accept.js"] });
+  assert.equal(r.status, "done");
+  assert.equal(r.turns, 2);
+  assert.match(prompts[1], /the work commits build or tool output, not source: (\.nyc_output\/ \(1 file\), tests\/__pycache__\/ \(1 file\)|tests\/__pycache__\/ \(1 file\), \.nyc_output\/ \(1 file\))\. Take it out of the branch/);
+  assert.equal(git(dir, "ls-files", ".nyc_output", "tests/__pycache__"), "");
+});
