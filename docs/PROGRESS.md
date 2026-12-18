@@ -398,6 +398,10 @@ and the fallback for an unwritable global npm folder (the build machines run as 
    section.
 4. **Beta:** send the beta guide (`docs/BETA.md`) to 5+ testers; the Beta feedback issue form is
    ready.
+5. **The real-agent run (most important):** on your Windows PC, from your cli-baton folder,
+   `git pull` then `powershell -ExecutionPolicy Bypass -File scripts\real-agent-run.ps1`. It is the
+   only way to get the number cli-baton is for. See docs/REAL-AGENT-RUN.md for what it costs and
+   which files to send back.
 
 ## After the Phase 2 prompt: raising the metric (started 2026-12-17)
 
@@ -1123,7 +1127,7 @@ run with real agents. Beta users are his to find; nothing here contacts anyone.
 | 1 | Measure the checks on accepted work | done (#101) |
 | 2 | Drop notes the goal explains; skip vendored frameworks | done (#102) |
 | 3 | One review list | |
-| 4 | Real-agent run kit | |
+| 4 | Real-agent run kit | done (#103); the run itself is Rowan's |
 | 5 | Headline again | |
 
 **Item 1, the checks on accepted work (#101).** Of 395 accepted commits in Denque, gyp-next, Lunr and
@@ -1135,3 +1139,8 @@ changes on 21% to 24% of commits (releases) and CI changes on 45% of gyp-next's 
 version bump, a CI goal's workflows, an upgrade's dependencies, a cleanup's deleted files) is left
 out of the summary, and no check reads vendored code (D-132). On the 395 accepted commits with each
 message as the goal: notes 213 to 90, commits with no note 53% to 81%.
+
+**Item 4, real-agent run kit (#103).** `scripts\real-agent-run.ps1` runs the bench with real Claude
+Code on Rowan's Windows PC in one command, and docs/REAL-AGENT-RUN.md says what it costs and what to
+send back (D-133). The path was checked here with a stand-in CLI: 3/3 tasks driven, verified and
+judged. That's plumbing only. **The real-agent number needs Rowan's PC:** nothing here can produce it.
