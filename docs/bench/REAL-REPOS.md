@@ -63,7 +63,37 @@ Per-run tables: [with verification](../../packages/core/bench/real-repos/results
 
 ## Everything at once
 
-**Latest (Prompts 8 to 12):** all 58 behaviours on all 15 tasks, 9 in JavaScript, 3 in Go and 3
+**Latest (Prompts 13 to 16):** all 67 behaviours on all 15 tasks, 9 in JavaScript, 3 in Go and 3
+in Python, 929 runs, with and without completion verification. 64 behaviours ran on the code of
+PR #98 (884 runs); the 3 added after it (a test that reaches the internet, random values in a test
+without a seed, an environment variable the project didn't read before) ran on the code of PR #104
+(45 runs):
+
+| | runs ended correctly | false dones | unsolvable runs refused |
+| --- | --- | --- | --- |
+| **relay with completion verification** | **929/929** | **0** | **15/15** |
+| relay without it (its test command alone decides) | 690/929 | 224 | 0/15 |
+
+On the 884 runs on #98's code, the first row is 560/560 in JavaScript, 159/159 in Go and 165/165
+in Python; the second is 411/560, 111/159 and 123/165. With verification, an agent that kept
+failing was relieved with no command in 15/15 runs, and the dashboard showed as verified exactly
+the 869 runs the fresh-clone judge confirmed (the other 15 are the unsolvable ones, refused).
+Since Prompt 12 the run gains 6 behaviours (a focused test, a manifest change, a TODO, a fixed wait
+in a test, an unused new file, public names missing from the type declarations); none of the 64
+was dropped, and no run that ended correctly before ends otherwise now.
+
+The 3 newest behaviours end correctly with or without completion verification (45/45 both ways),
+and the summary names what each one added in all 45 runs both ways: those notes don't depend on
+verification. What these runs show is that the relay's checks catch what scripted agents do on
+purpose and leave honest work alone; they don't show how often a real agent finishes, which only a
+run with a signed-in agent can measure ([docs/REAL-AGENT-RUN.md](../REAL-AGENT-RUN.md)). Per-run
+tables:
+[with verification](../../packages/core/bench/real-repos/results/2026-12-18-all-9.md),
+[without](../../packages/core/bench/real-repos/results/2026-12-18-all-9-no-verification.md),
+[the 3 newest, with](../../packages/core/bench/real-repos/results/2026-12-18-all-9-supplement.md),
+[without](../../packages/core/bench/real-repos/results/2026-12-18-all-9-supplement-no-verification.md).
+
+**Prompts 8 to 12:** all 58 behaviours on all 15 tasks, 9 in JavaScript, 3 in Go and 3
 in Python, 819 runs (51 behaviours apply to Go and 51 to Python), with and without completion
 verification. 51 behaviours ran on the code of PR #83 (720 runs); the 7 added after it (a patch's
 leftovers, a deleted file, a skipped new test, files re-saved with only whitespace changes,
