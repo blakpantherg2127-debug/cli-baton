@@ -1,0 +1,69 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { mkdtempSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { projectChecks, describeProjectFailure, notInstalled } from "../src/project-checks.js";
+
+function dir(files) {
+  const d = mkdtempSync(join(tmpdir(), "pc-"));
+  for (const [f, body] of Object.entries(files)) writeFileSync(join(d, f), typeof body === "string" ? body : JSON.stringify(body));
+  return d;
+}
+const pkg = (scripts) => ({ "package.json": { name: "p", scripts } });
+
+test("projectChecks finds type checks and linters in package.json scripts, a Makefile and go.mod", () => {
+  assert.deepEqual(projectChecks(dir(pkg({ test: "mocha", typescript: "tsc -p test/type", lint: "eslint ." })), "npx mocha"), ["npm run -s typescript", "npm run -s lint"]);
+  assert.deepEqual(projectChecks(dir({ Makefile: "test:\n\tnode t\nlint: $(SRC)\n\teslint $^\n" }), "make test"), ["make lint"]);
+  assert.deepEqual(projectChecks(dir({ "go.mod": "module x\n" }), "go test ./..."), ["go vet ./..."]);
+  assert.deepEqual(projectChecks(dir({ "go.mod": "module x\n", Makefile: "vet:\n\tgo vet ./...\n" }), "go test ./..."), ["make vet"]);
+  assert.deepEqual(projectChecks(dir({ "pyproject.toml": "[project]\nname='x'\n" }), "pytest"), [], "nothing is guessed for Python");
+});
+
+test("projectChecks leaves out what the test command already runs, watchers and an empty script", () => {
+  const scripts = { test: "mocha && npm run typescript", typescript: "tsc -p t", lint: "eslint .", posttest: "npm run -s lint" };
+  assert.deepEqual(projectChecks(dir(pkg(scripts)), "npm test"), []);
+  assert.deepEqual(projectChecks(dir(pkg(scripts)), "npx mocha"), ["npm run -s typescript", "npm run -s lint"]);
+  assert.deepEqual(projectChecks(dir(pkg({ test: "run-s lint unit", lint: "eslint .", unit: "mocha" })), "npm t"), []);
+  assert.deepEqual(projectChecks(dir(pkg({ test: "eslint . && mocha", lint: "eslint ." })), "pnpm test"), [], "the same command written out");
+  assert.deepEqual(projectChecks(dir(pkg({ typecheck: "tsc --watch", lint: "" })), "npm test"), []);
+  assert.deepEqual(projectChecks(dir({ Makefile: "lint:\n\teslint .\n" }), "make lint test"), []);
+  assert.deepEqual(projectChecks(dir({ "go.mod": "module x\n" }), "go vet ./... && go test ./..."), []);
+  assert.deepEqual(projectChecks(dir({ ...pkg({ typecheck: "tsc", lint: "eslint ." }), Makefile: "typecheck:\n\ttsc\n" }), "npm test"), ["npm run -s typecheck", "npm run -s lint"]);
+});
+
+test("projectChecks takes one type check, so a Makefile's doesn't repeat the package.json script", () => {
+  const d = dir({ ...pkg({ "type-check": "tsc --noEmit" }), Makefile: "typecheck:\n\ttsc\nlint:\n\teslint .\n" });
+  assert.deepEqual(projectChecks(d, "npm test"), ["npm run -s type-check", "make lint"]);
+});
+
+test("describeProjectFailure tells the agent it isn't a test, with the end of the output", () => {
+  const s = describeProjectFailure("npm run -s lint", { exitCode: 1, output: "a\nb\nlib.js:3 'x' is unused" });
+  assert.match(s, /^`npm run -s lint` passed before any change and fails now \(exit 1\)/);
+  assert.match(s, /It isn't a test/);
+  assert.match(s, /lib\.js:3 'x' is unused$/);
+});
+
+test("projectChecks takes the Python linters and type checker a project configures", () => {
+  assert.deepEqual(projectChecks(dir({ "pyproject.toml": "[project]\nname='x'\n[tool.ruff]\nline-length = 88\n[tool.ruff.lint]\nselect = ['E']\n" }), "pytest"), ["ruff check"]);
+  assert.deepEqual(projectChecks(dir({ "ruff.toml": "line-length = 88\n", ".flake8": "[flake8]\n" }), "pytest"), ["ruff check", "flake8"]);
+  assert.deepEqual(projectChecks(dir({ "setup.cfg": "[metadata]\nname=x\n[flake8]\nmax-line-length=100\n[mypy]\nfiles = src\n" }), "pytest"), ["flake8", "mypy"]);
+  assert.deepEqual(projectChecks(dir({ "pyproject.toml": "[tool.mypy]\nstrict = true\n" }), "pytest"), [], "mypy with no files named would check nothing");
+  assert.deepEqual(projectChecks(dir({ "pyproject.toml": "[tool.mypy]\nfiles = ['src']\n[tool.ruff]\n" }), "ruff check && mypy && pytest"), [], "the test command runs both");
+  assert.deepEqual(projectChecks(dir({ "pyproject.toml": "[tool.ruff]\n", Makefile: "lint:\n\truff check\n" }), "pytest"), ["make lint"], "the Makefile's lint stands for the linter");
+});
+
+test("notInstalled tells a missing tool from a failing check", () => {
+  assert.ok(notInstalled({ exitCode: 127, output: "" }));
+  assert.ok(notInstalled({ exitCode: 1, output: "sh: 1: ruff: command not found" }));
+  assert.ok(notInstalled({ exitCode: 1, output: "'ruff' is not recognized as an internal or external command," }));
+  assert.ok(!notInstalled({ exitCode: 1, output: "Found 2 errors." }));
+});
+
+test("a build that is only the TypeScript compiler counts as the type check, where there is no other", () => {
+  assert.deepEqual(projectChecks(dir(pkg({ build: "tsc", test: "vitest run" })), "npx vitest run"), ["npm run -s build"]);
+  assert.deepEqual(projectChecks(dir(pkg({ build: "tsc -p tsconfig.build.json" })), "npm test"), ["npm run -s build"]);
+  assert.deepEqual(projectChecks(dir(pkg({ build: "tsc && vite build" })), "npm test"), [], "a build that does more is left alone");
+  assert.deepEqual(projectChecks(dir(pkg({ build: "tsc", typecheck: "tsc --noEmit" })), "npm test"), ["npm run -s typecheck"]);
+  assert.deepEqual(projectChecks(dir(pkg({ build: "tsc", test: "npm run build && node --test" })), "npm test"), []);
+});

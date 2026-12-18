@@ -79,7 +79,8 @@ It edits code without you watching, so here is exactly what it does:
   `--hidden-check`, which agents never see), no protected
   file (`--protect "tests/**"`, and any file a check names) may have changed, and at least as many
   tests must pass as before the change, with any test file, snapshot or golden file the work changed passing in
-  its original version too (so tests rewritten to fit broken code don't count). `--clean-verify` repeats it all in a fresh checkout. On Denque, Mnemonist
+  its original version too (so tests rewritten to fit broken code don't count), and the type check, lint
+  and `go vet` your project already has must still pass if they passed at the start. `--clean-verify` repeats it all in a fresh checkout. On Denque, Mnemonist
   and Lunr this turned 24 false dones out of 42 runs into none ([real-repo proof](docs/bench/REAL-REPOS.md)).
   [How it decides a task is done](docs/DONE.md) has the details.
 - **It puts right what agents leave behind.** An agent that switched branches has its work brought
