@@ -1233,7 +1233,7 @@ write") under Done as well as under In progress.
 | 1 | Unfinished work never listed as done | done (#110) |
 | 2 | Accepted history in Go and a second Python project | done (#112) |
 | 3 | Preflight for the real-agent run | done (#111) |
-| 4 | Trim the docs | |
+| 4 | Trim the docs | done (#113) |
 
 **Item 1 (#110).** A done sentence that says part of the work is still to do now goes under Open
 items, or once under In progress when it's where the agent stopped, never under Done (D-138).
@@ -1251,3 +1251,14 @@ runs that apply).
 with "Ready". It isn't 30 seconds the first time (cloning and `npm install` take a few minutes),
 but every later step of the hour-long run that can fail on something about the PC now fails here
 first. The Windows CI job runs it before the run and checks it writes no results.
+
+**Item 4 (#113).** README, BETA and TROUBLESHOOTING went from 6,397 to 6,008 words. The README's
+long "done" sentence is now a short list with a link to the two-minute page; four bullets on what
+the summary names and what the relay puts right are now one; the watch and approval paragraphs say
+it once. BETA no longer repeats the install script's internals or the relay's checks, and the
+Gemini sign-in fix is one paragraph. Every command the beta check runs is still there, and the
+check passes.
+
+**Prompt 18 is done.** Rowan has the next prompt, so no Prompt 19 is written here. Rowan's steps are
+unchanged: `scripts\real-agent-run.ps1 -Check`, then the real-agent run, closing #33, the beta
+users, and publishing and the release.

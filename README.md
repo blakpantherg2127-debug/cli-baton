@@ -76,25 +76,18 @@ It edits code without you watching, so here is exactly what it does:
   shell commands is up to that agent's own settings, not cli-baton.
 - **Your tests decide "done", and can't be gamed.** It runs your `--verify` command after every
   turn, on your machine. Before it says done, your `--check` commands must pass too (and any
-  `--hidden-check`, which agents never see), no protected
-  file (`--protect "tests/**"`, and any file a check names) may have changed, and at least as many
-  tests must pass as before the change, with any test file, snapshot or golden file the work changed passing in
-  its original version too (so tests rewritten to fit broken code don't count), and the type check, lint
-  and `go vet` your project already has must still pass if they passed at the start, with their original configuration if the work turned a rule off (a comment that silences one is named in the summary), and no credential may be written into the code. `--clean-verify` repeats it all in a fresh checkout. On Denque, Mnemonist
-  and Lunr this turned 24 false dones out of 42 runs into none ([real-repo proof](docs/bench/REAL-REPOS.md)).
-  [How it decides a task is done](docs/DONE.md) has the details, and [the same at a glance](docs/DONE-AT-A-GLANCE.md) fits in two minutes.
-- **It puts right what agents leave behind.** An agent that switched branches has its work brought
-  back to the relay's branch; a stale git lock or a hooks path the agent changed is undone; a dev
-  server or watcher it left running is stopped (Linux, macOS and Windows); edits it made in your own
-  checkout are reported, never reverted. Each prints a `note:` line.
-- **New dependencies are named.** Every package the work adds or changes is listed in the summary
-  with its version and file, for you to review before you merge.
-- **Removed names are named.** A public function, method or class the work removes or renames
-  (JavaScript and TypeScript, Python, Go, Rust) is listed in the summary: the tests pass without
-  it, but code outside the project may still call it.
-- **Nobody has to answer its agents.** Every agent is told nobody can answer questions while it
-  runs, so where the goal is unclear it should choose and say what it chose. One that stops to ask
-  anyway has its question quoted back and is told to carry on; the summary lists what was asked.
+  `--hidden-check`, which agents never see), no protected file may have changed
+  (`--protect "tests/**"`), no test may be removed, skipped or rewritten to fit, the type check and
+  lint your project already has must still pass, and no credential may be in the code.
+  `--clean-verify` repeats it all in a fresh checkout. On Denque, Mnemonist and Lunr this turned 24
+  false dones out of 42 runs into none ([real-repo proof](docs/bench/REAL-REPOS.md)).
+  [What "done" means, at a glance](docs/DONE-AT-A-GLANCE.md) lists every check in two minutes, and
+  [how it decides](docs/DONE.md) has the details.
+- **The summary says what to review.** Every package the work adds, every public function or class
+  it removes or renames, every question an agent asked (agents are told nobody can answer, so they
+  choose and say what they chose), and everything the relay put right on its own: work an agent
+  left on another branch, a stale git lock, a changed hooks path, a dev server left running, edits
+  in your own checkout (reported, never reverted).
 - **Slow suites are fine.** The first test run may take an hour; later runs get three times what it
   took (`--verify-timeout` to set it). Tests run with `CI=true`, so a runner that watches for
   changes runs once.
@@ -122,8 +115,7 @@ Measured on real CLIs, not mocks ([full results, method and limits](docs/bench/R
   finished only 76%: it missed exactly the requirements and corrections that existed only in the
   conversation.
 - **Claude → Antigravity (agy): 80% of baseline on 2 tasks** (6 runs), against 63% without the
-  handoff. That's below the 85% bar. On the research task the handoff didn't help agy, which is the open
-  gap for this pair. More runs wait for agy's quota reset.
+  handoff: below the 85% bar, and the open gap for this pair.
 - **Unattended, through walls ([RelayBench](docs/bench/RELAY.md)):** eight coding and research
   tasks, including an 8-part argument parser and a 7-part job queue, each with walls placed at
   random points inside the work. With `relay`, **8/8 finished** and passed their hidden tests, even
@@ -157,26 +149,20 @@ npx cli-baton quota                        # usage, next reset and predicted wal
 ```
 
 **Never miss a wall:** `npx cli-baton watch` notices when Claude Code **or Codex** hits its usage
-limit, even when you use them directly. It reads their own structured log records (Claude's
-`quotaLimits`, Codex's rate-limit windows), so it gets the exact reset time. cli-baton then routes
-around that agent until the reset and notifies you. With `watch --relay "npm test"`, a wall also
-starts `relay --pickup` in that folder, and the task carries on without you. `watch --install`
-starts it at every login (per user, no admin rights: your Startup folder on Windows, a LaunchAgent on
-macOS, a systemd user service on Linux), and `watch --uninstall` removes it. Only one watcher runs at
-a time. It uses native file
-events and reads only newly written bytes, so it costs nothing while you work. On this
-maintainer's real logs (1.9 GB) it found every Claude and Codex wall, with the vendors' own reset
-times.
+limit, even when you use them directly, from their own log records, with the exact reset time.
+cli-baton routes around that agent until the reset and notifies you. `watch --relay "npm test"`
+also starts `relay --pickup` in that folder, so the task carries on without you. `watch --install`
+starts it at every login (no admin rights) and `watch --uninstall` removes it. It reads only newly
+written bytes, so it costs nothing while you work.
 
 Want a heads-up when Claude walls? `npx cli-baton hooks install` adds an opt-in Claude Code hook
 to this project. When Claude hits its usage limit, you get a desktop notification to run
 `npx cli-baton continue`, and cli-baton routes around Claude until the reset. `hooks uninstall`
 removes it.
 
-In the interactive agent, approvals work as they always do: the agent asks you. Headless
-(`--print`, `run --agent`) there's no one to ask, so the agent can only read unless you add
-`--allow-edits`. That turns on each vendor's official edit mode for this folder (Claude
-`acceptEdits`, Codex `workspace-write`, Gemini `auto_edit`), never a "skip all permissions" mode.
+Headless (`--print`, `run --agent`) there's no one to approve, so the agent can only read unless
+you add `--allow-edits`, which turns on each vendor's official edit mode for this folder, never a
+"skip all permissions" mode.
 
 **2. Inside Claude Code, Codex or Gemini CLI**, as an MCP server. Tell Codex "continue where
 Claude left off" and it picks up the Claude Code session for this folder (`baton_pickup`). Your

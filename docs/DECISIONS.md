@@ -1056,3 +1056,11 @@ and why. P-entries were provisional choices made while the design awaited approv
   message doesn't name. On the bench, the planted versions of the behaviours these rules touch
   (debug output, unseeded randomness, a removed public name, a TODO, a loosened CI file, and an
   honest run) still end as expected on all 15 tasks.
+- **D-141 One place for each explanation in the first-read docs.** README, BETA and
+  TROUBLESHOOTING are what a first-time reader opens, and they repeated each other and the
+  detailed pages: the full list of "done" checks in a single README sentence, the install script's
+  internals in both README and BETA, the edit-mode rule twice in the README. Each is now said once
+  where a first reader needs it, with a link to the page that has the rest (DONE.md and
+  DONE-AT-A-GLANCE.md for the checks). Nothing a tester is asked to run was removed: the beta check
+  (D-137) still runs every command the guide names and checks every command the README names
+  exists.
