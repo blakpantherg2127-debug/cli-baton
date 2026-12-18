@@ -72,7 +72,7 @@ export function finalDiff(repo) {
   return git(repo, "diff", "--cached", "HEAD").stdout;
 }
 
-export async function makeGateway(stateDir, pair, { now } = {}) {
+export async function makeGateway(stateDir, pair, { now, shared = false } = {}) {
   const codexModel = process.env.BENCH_CODEX_MODEL ?? (!pair.includes("codex") ? undefined : (await listCodexModels({ bin: codexBin(process.env), env: process.env }).catch(() => []))[0]?.id);
   const targets = {
     claude: { adapter: "claude", model: process.env.BENCH_CLAUDE_MODEL ?? "haiku", provider: "anthropic" },
@@ -83,7 +83,9 @@ export async function makeGateway(stateDir, pair, { now } = {}) {
     agy: { adapter: "agy", driver: "acp", provider: "antigravity", ...(process.env.BENCH_AGY_MODEL ? { model: process.env.BENCH_AGY_MODEL } : {}) }
   };
   const [a, b] = pair;
-  return createGateway({ config: { targets, aliases: { A: [a], ...(b ? { B: [b], AB: [a, b] } : {}) } }, stateDir, sharedStateDir: false, ...(now ? { now } : {}) });
+  // shared: cooldowns live in cli-baton's machine-wide state (as for any user), so a limit hit here is
+  // respected by later runs and other processes until the real reset.
+  return createGateway({ config: { targets, aliases: { A: [a], ...(b ? { B: [b], AB: [a, b] } : {}) } }, stateDir, ...(shared ? {} : { sharedStateDir: false }), ...(now ? { now } : {}) });
 }
 
 export async function runOne(task, pair, condition, { log = console.log } = {}) {

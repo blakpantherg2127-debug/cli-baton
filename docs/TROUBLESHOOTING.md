@@ -77,6 +77,20 @@ failing tests. Read the last failure in `cli-baton dashboard --once` (or the rel
 the `cli-baton run --session … --agent --allow-edits "<hint>"` line the relay printed, then
 `cli-baton relay --resume`.
 
+**"needs-review: … --review needs an approval from an agent other than X".** You asked for a
+review and no agent other than the one that did the work answered. Sign in another agent (or drop
+`--review-by` if it names only the implementer), then `cli-baton relay --resume`. The relay keeps
+the pending review, so the work isn't redone. Exit code 3.
+
+**"changes-requested: … did not approve it after N review round(s)".** The reviewer still found
+problems after the last round. Read them in the output, fix or give a hint, then `--resume`
+(another round starts). Exit code 3.
+
+**"unverified: … isn't shown to hold".** The tests pass, but a separate check couldn't confirm
+something you asked for, under "What was asked" (✗ marks it). Often the agent said done without
+doing it. `--resume` gives the agents two more rounds; `--correct "<text>"` changes the request if
+it was wrong. Exit code 4.
+
 **"not done yet: only N tests pass now, but M passed before any change".** An agent skipped,
 deleted or broke tests to get green. The relay hands that back to the agent; you don't need to do
 anything. If it keeps happening on one project, the relay remembers it as a lesson and tells later

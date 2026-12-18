@@ -10,7 +10,7 @@ const MAX_ITEM = 320;
 // list of required keys or steps survives whole.
 const MAX_USER_ITEM = 900;
 
-const RE = {
+export const RE = {
   decision: /\b(?:decided|decision|we(?:'ll| will| should) (?:use|go with|keep|stick with|adopt|migrate)|let'?s (?:use|go with)|(?:chose|choose|chosen)\b|going with|settled on|switch(?:ed|ing)? to|instead of|prefer|agreed|use \S+ instead|the plan is)\b/i,
   strongDecision: /\b(?:decided|decision|chose|chosen|settled on|agreed|the plan is)\b/i,
   constraint: /\b(?:must(?: not)?|never|always|don'?t|do not|cannot|can'?t|require[sd]?|requirements?|deadline|no more than|at most|at least \d|maximum|minimum)\b/i,
@@ -238,7 +238,7 @@ export function isConcrete(s) {
 // anchors, or `a` covers every subject word of `b` ("The offsite moves to Lisbon" covers "The
 // offsite is in Porto"). One shared word that leaves the rest of `b`'s subject out ("savings" in
 // "first savings by May" vs "the savings target per month") is a different topic.
-function overlap(a, b) {
+export function overlap(a, b) {
   let n = 0;
   for (const x of a) if (b.has(x)) n++;
   if (n >= 2) return true;

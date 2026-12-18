@@ -13,7 +13,8 @@ import { ProjectLessons, detectConventions, fileIndent, fixedFailures, pitfallOf
 import { writeHandoffFiles } from "../src/interactive.js";
 
 const git = (cwd, ...args) => execFileSync("git", args, { cwd, encoding: "utf8" }).trim();
-const quiet = { out: { write() {} }, info: process.env.RELAY_DEBUG ? (s) => console.error(s) : () => {} };
+// These tests are about other behaviour; checking the work against the goal has its own tests (completion.test.js).
+const quiet = { verifyRequirements: false, out: { write() {} }, info: process.env.RELAY_DEBUG ? (s) => console.error(s) : () => {} };
 
 // A project whose test names each missing step, so a fix is a named failure going away.
 function repo() {

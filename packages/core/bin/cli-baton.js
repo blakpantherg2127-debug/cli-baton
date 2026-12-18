@@ -9,7 +9,7 @@ import { SELF } from "../src/self.js";
 const [cmd = "help", ...rest] = process.argv.slice(2);
 const flags = new Set(rest.filter((a) => a.startsWith("--")));
 const flag = (name, dflt) => { const i = rest.indexOf(name); return i >= 0 && rest[i + 1] && !rest[i + 1].startsWith("--") ? rest[i + 1] : dflt; };
-const positional = rest.filter((a, i) => !a.startsWith("--") && !(i > 0 && rest[i - 1].startsWith("--") && ["--port", "--config", "--tools", "--host", "--out", "--from", "--id", "--model", "--session", "--below", "--on", "--file", "--prompt", "--verify", "--matcher", "--max-turns", "--max-hours", "--relay", "--review-by", "--review-rounds", "--log", "--max-cost", "--max-tokens", "--max-crashes", "--max-restarts", "--queue", "--workers", "--setup", "--check", "--hidden-check", "--protect", "--switch-after", "--verify-timeout", "--add", "--forget", "--record-install", "--ref", "--repo", "--prefix"].includes(rest[i - 1])));
+const positional = rest.filter((a, i) => !a.startsWith("--") && !(i > 0 && rest[i - 1].startsWith("--") && ["--port", "--config", "--tools", "--host", "--out", "--from", "--id", "--model", "--session", "--below", "--on", "--file", "--prompt", "--verify", "--matcher", "--max-turns", "--max-hours", "--relay", "--review-by", "--review-rounds", "--verify-rounds", "--correct", "--log", "--max-cost", "--max-tokens", "--max-crashes", "--max-restarts", "--queue", "--workers", "--setup", "--check", "--hidden-check", "--protect", "--switch-after", "--verify-timeout", "--add", "--forget", "--record-install", "--ref", "--repo", "--prefix"].includes(rest[i - 1])));
 /** Every value of a flag that may be given more than once (--check a --check b). */
 const all = (name) => rest.flatMap((a, i) => (a === name && rest[i + 1] && !rest[i + 1].startsWith("--") ? [rest[i + 1]] : []));
 const gwOpts = () => ({ ...(flag("--config") ? { config: flag("--config") } : {}) });
@@ -26,7 +26,15 @@ const HELP = `cli-baton <command>
                          continues from the handoff; when all are at their limits it waits for the
                          earliest reset. Stops when the tests pass. --resume carries on after Ctrl-C.
            --review [--review-by codex] [--review-rounds 2]   when tests pass, a different agent
-                         reviews the whole diff (fresh session, read-only); its issues are fixed first
+                         reviews the whole diff (fresh session, read-only); its issues are fixed first.
+                         Done only with its approval of that exact commit; with none it ends
+                         needs-review (exit 3), and rejected after the last round changes-requested
+           What was asked is checked before done: a separate read-only session confirms each
+                         request with a quote or a command, not just the tests (--no-verify-requirements
+                         to skip; --verify-rounds <n> repair rounds, default 2; unproven: unverified, exit 4)
+           --correct "<text>"    a correction to what was asked; it replaces the related earlier request
+           Exit codes: 0 done, 1 stuck or at a limit, 3 needs-review or changes-requested,
+                         4 unverified, 5 paused or waiting for a reset (resume it)
            --supervise           restart the relay with --resume if its process dies before it finishes
            --max-cost <usd> | --max-tokens <n>   stop at a spending limit (kept across restarts)
            A new relay works in a worktree of its own (outside your checkout, on branch
@@ -318,7 +326,7 @@ async function main() {
       return 0;
     }
     case "relay": {
-      const { relay, readRelay, writeRelay } = await import("../src/relay.js");
+      const { relay, readRelay, writeRelay, exitCodeFor, queueExitCode } = await import("../src/relay.js");
       const { desktopNotify } = await import("../src/wall.js");
       const sup = await import("../src/supervise.js");
       const { defaultSharedDir } = await import("../src/state.js");
@@ -361,6 +369,7 @@ async function main() {
       process.once("SIGTERM", stop);
       const common = { on: flag("--on")?.split(",").map((x) => x.trim()).filter(Boolean), maxTurns: num("--max-turns"), maxHours: num("--max-hours"),
         review: flags.has("--review") || flags.has("--review-by"), reviewBy: flag("--review-by"), reviewRounds: num("--review-rounds"),
+        verifyRequirements: !flags.has("--no-verify-requirements"), verifyRounds: num("--verify-rounds"), correct: all("--correct"),
         maxCost: num("--max-cost"), maxTokens: num("--max-tokens"), maxCrashes: num("--max-crashes"), setup: flag("--setup"), verifyTimeoutMs: flag("--verify-timeout") != null ? Math.round(Number(flag("--verify-timeout")) * 60000) || undefined : undefined,
         check: all("--check"), hiddenCheck: all("--hidden-check"), protect: all("--protect"), cleanVerify: flags.has("--clean-verify"), allowTestChanges: flags.has("--allow-test-changes"), projectChecks: !flags.has("--no-project-checks"), keepProcesses: flags.has("--keep-processes"), updateBranch: !flags.has("--no-update-branch"), baseline: !flags.has("--no-baseline"),
         switchAfter: flags.has("--no-switch") ? 0 : num("--switch-after"), learn: !flags.has("--no-learn"),
@@ -370,11 +379,12 @@ async function main() {
           const { runQueue, loadTasks } = await import("../src/relay-queue.js");
           const tasks = loadTasks(readFileSync(queueFile, "utf8"), { verify: flag("--verify") });
           const s = await runQueue(gw, { cwd: process.cwd(), tasks, workers: num("--workers"), common, signal: ac.signal });
-          return s.status === "done" && s.done === s.total ? 0 : s.status === "paused" ? 0 : 1;
+          // 0 only when every task is done; a paused queue is not finished (D-142).
+          return queueExitCode(s);
         }
         const r = await relay(gw, { ...common, cwd: process.cwd(), goal: positional.join(" ") || undefined, verify: flag("--verify"), resume: flags.has("--resume"), pickup: flags.has("--pickup"), from: flag("--from"), file: flag("--file"),
           worktree, id, signal: ac.signal });
-        return ["done", "paused"].includes(r.status) ? 0 : 1;
+        return exitCodeFor(r.status);
       } finally { process.off("SIGINT", stop); process.off("SIGTERM", stop); await gw.close(); }
     }
     case "run": {

@@ -14,7 +14,8 @@ import { runQueue, loadTasks, readQueue } from "../src/relay-queue.js";
 
 const CHILD = fileURLToPath(new URL("./fakes/relay-child.mjs", import.meta.url));
 const git = (cwd, ...args) => execFileSync("git", args, { cwd, encoding: "utf8" }).trim();
-const quiet = { out: { write() {} }, info: process.env.RELAY_DEBUG ? (s) => console.error(s) : () => {} };
+// These tests are about other behaviour; checking the work against the goal has its own tests (completion.test.js).
+const quiet = { verifyRequirements: false, out: { write() {} }, info: process.env.RELAY_DEBUG ? (s) => console.error(s) : () => {} };
 
 function repo(files = {}) {
   const dir = mkdtempSync(join(tmpdir(), "iso-repo-"));
@@ -137,7 +138,7 @@ test("queue: a task waiting for a reset frees its worker, the next task runs, th
   const gw = await gateway(dir, [agent("aa", { wallAfter: 1, clock, resetIn: 3600000 }), agent("bb")], { now: () => clock.t });
   try {
     const tasks = loadTasks(JSON.stringify([{ id: "A", goal: "Write three steps.", on: "aa" }, { id: "B", goal: "Write three steps.", on: "bb" }]), { verify: "node check.js" });
-    const s = await runQueue(gw, { cwd: dir, tasks, workers: 1, now: () => clock.t, common: { worktreeDir: wtDir, setup: "none" },
+    const s = await runQueue(gw, { cwd: dir, tasks, workers: 1, now: () => clock.t, common: { verifyRequirements: false, worktreeDir: wtDir, setup: "none" },
       sleep: async (ms) => { order.push(`sleep ${Math.round(ms / 60000)}m`); clock.t += ms; },
       info: (l) => { const m = l.match(/^\[(\w)\] .*(started|waits and frees|Resuming|✓)/); if (m) order.push(`${m[1]} ${m[2]}`); } });
     assert.equal(s.done, 2, JSON.stringify(s));
@@ -155,13 +156,13 @@ test("queue: running the same queue again skips finished tasks and finishes the 
   const ac = new AbortController();
   try {
     // Stop the queue as soon as the first task finishes (as if the machine went down).
-    await runQueue(gw, { cwd: dir, tasks, workers: 1, common: { worktreeDir: wtDir, setup: "none", on: ["aa"] }, signal: ac.signal, info: (l) => { if (/✓ Done/.test(l)) ac.abort(); } });
+    await runQueue(gw, { cwd: dir, tasks, workers: 1, common: { verifyRequirements: false, worktreeDir: wtDir, setup: "none", on: ["aa"] }, signal: ac.signal, info: (l) => { if (/✓ Done/.test(l)) ac.abort(); } });
   } finally { await gw.close(); }
   assert.deepEqual(readQueue({ stateDir: join(dir, ".clibaton") }).tasks.map((t) => t.status), ["done", "queued"]);
   const before = log.length;
   gw = await gateway(dir, [agent("aa", { log })]);
   try {
-    const s = await runQueue(gw, { cwd: dir, tasks, workers: 1, common: { worktreeDir: wtDir, setup: "none", on: ["aa"] }, info: () => {} });
+    const s = await runQueue(gw, { cwd: dir, tasks, workers: 1, common: { verifyRequirements: false, worktreeDir: wtDir, setup: "none", on: ["aa"] }, info: () => {} });
     assert.equal(s.done, 2);
     assert.ok(log.length - before <= 3, "only the unfinished task ran again");
   } finally { await gw.close(); }
@@ -175,7 +176,7 @@ test("queue: branches that conflict with each other, or with your branch, are re
   const gw = await gateway(dir, [writer("aa"), writer("bb")]);
   try {
     const tasks = loadTasks(JSON.stringify([{ id: "X", goal: "g1", on: "aa" }, { id: "Y", goal: "g2", on: "bb" }]), { verify: "node check.js" });
-    const s = await runQueue(gw, { cwd: dir, tasks, workers: 2, common: { worktreeDir: wtDir, setup: "none" }, info: () => {} });
+    const s = await runQueue(gw, { cwd: dir, tasks, workers: 2, common: { verifyRequirements: false, worktreeDir: wtDir, setup: "none" }, info: () => {} });
     assert.equal(s.done, 2);
     assert.deepEqual(s.conflicts, [{ a: "X", b: "Y", files: ["shared.txt", "steps.txt"] }]);
   } finally { await gw.close(); }

@@ -60,7 +60,7 @@ async function run(dir, steps, opts = {}) {
   const gw = await createGateway({ adapters: [a], detect: false, stateDir: join(dir, ".clibaton"), sharedStateDir: false,
     config: { targets: { aa: { adapter: "aa", provider: "aa" } } } });
   try {
-    const r = await relay(gw, { out: { write() {} }, info: (s) => { lines.push(s); if (process.env.RELAY_DEBUG) console.error(s); }, cwd: dir, goal: "Add add(a, b) to lib.js.", verify: "node run-tests.js", on: ["aa"], ...opts });
+    const r = await relay(gw, { verifyRequirements: false, out: { write() {} }, info: (s) => { lines.push(s); if (process.env.RELAY_DEBUG) console.error(s); }, cwd: dir, goal: "Add add(a, b) to lib.js.", verify: "node run-tests.js", on: ["aa"], ...opts });
     return { r, prompts, lines, st: readRelay(gw) };
   } finally { await gw.close(); }
 }

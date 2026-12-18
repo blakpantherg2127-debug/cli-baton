@@ -9,13 +9,14 @@
 // When the queue ends, every finished branch is checked against your branch and against each other
 // with `git merge-tree`, without touching any checkout, so you know which merges will conflict.
 import { readFileSync, writeFileSync, existsSync, mkdirSync, renameSync } from "node:fs";
+import { FINAL_STATUSES } from "./relay-status.js";
 import { join, dirname } from "node:path";
 import { createHash } from "node:crypto";
 import { GatewayError } from "./errors.js";
 import { relay as runOneRelay, readRelay, mergeCheck } from "./relay.js";
 import { ignoreStateDir } from "./interactive.js";
 
-const FINAL = new Set(["done", "stuck", "limit", "unavailable"]);
+const FINAL = FINAL_STATUSES;
 
 export function queuePath(gw) { return join(gw.stateDir, "queue.json"); }
 export function readQueue(gw) {
