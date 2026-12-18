@@ -1178,6 +1178,33 @@ runs the code may have to set it (review before you merge): LIST_ITEM_LIMIT (lis
 Reading the five projects' library code as if all of it were new names 29 variables in gyp-next,
 all real settings (`CC`, `CFLAGS`, `GYP_GENERATORS`, Xcode build settings), and none in the others.
 
+## The checks on real projects' own history
+
+Everything above measures catches: the bench plants a mistake and the relay has to find it. This
+measures noise. `bench/history-notes.mjs` reads the last 100 commits (no merges) of Denque,
+gyp-next, Lunr and Mnemonist, each as if an agent had just made it, and counts how often each
+check fires. The maintainers accepted all 395 commits
+([results](../../packages/core/bench/real-repos/results/2026-12-18-history-notes.md)).
+
+**Refusals: 2 of 395.** A `debugger` statement in a Lunr test and an `it.only` in a Mnemonist test.
+Both shipped, and both are slips the relay should catch, so neither is a wrong refusal.
+
+**Notes: most commits get none or one.** Between 59% and 69% of commits get no note in Denque, Lunr
+and Mnemonist, and 25% in gyp-next. Two notes make most of the noise:
+
+| note | denque | gyp-next | lunr.js | mnemonist |
+| --- | --- | --- | --- | --- |
+| manifest fields changed | 24% | 21% | 21% | 23% |
+| CI configuration changed | 8% | 45% | 0% | 5% |
+
+Nearly all the manifest notes are release commits that bump the version, and most of gyp-next's CI
+notes are bot updates to its workflows. In both cases the commit's own message says that's what it
+does, so the note tells the reviewer nothing new. Lunr's "Upgrade mocha" commit also gets three
+notes (a silenced linter, a skipped test, commented-out code) all inside its own copy of mocha.
+
+What this doesn't show: whether a reviewer finds the notes that remain useful, and how often real
+agents' work, rather than people's, would trigger them.
+
 ## A second language: Go
 
 Everything above is JavaScript with mocha. To see whether the relay's judgement holds elsewhere, the
