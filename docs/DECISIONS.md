@@ -936,3 +936,15 @@ and why. P-entries were provisional choices made while the design awaited approv
   projects' existing tests as if they were new names 5 lines: one `rand.Intn` in Go's
   `container/heap` tests and four `Math.random()` in Mnemonist's sort tests, which is what a
   reviewer would want to know about them.
+- **D-130 Environment variables the work starts reading are named, not refused.** A line the work
+  adds in library code that reads a variable by name (`process.env.X`, `os.environ["X"]`,
+  `os.environ.get("X")`, `os.getenv("X")`, `os.Getenv("X")`, `std::env::var("X")`, `ENV["X"]`) is a
+  new setting whoever runs the code has to know about. Tests rarely notice: they pass with it unset,
+  or the agent exported it in its own shell. A goal can ask for a setting, so the relay names each
+  new variable once, with the first file and line that reads it. A name the project already
+  mentions anywhere before the work (code, docs, an `.env.example`, CI configuration) isn't new and
+  isn't named, and neither are variables the platform sets (`PATH`, `HOME`, `NODE_ENV`, `CI`,
+  `WINDIR` and the like), tests, scripts, examples, comments or vendored code. Reading the five
+  projects' library code as if all of it were new names 29 variables in gyp-next (`CC`, `CFLAGS`,
+  `GYP_GENERATORS`, Xcode's build settings and the like) and none in the other four; each is a
+  real setting a user of gyp can change.
