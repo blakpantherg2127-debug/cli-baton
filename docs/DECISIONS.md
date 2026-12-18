@@ -948,3 +948,14 @@ and why. P-entries were provisional choices made while the design awaited approv
   projects' library code as if all of it were new names 29 variables in gyp-next (`CC`, `CFLAGS`,
   `GYP_GENERATORS`, Xcode's build settings and the like) and none in the other four; each is a
   real setting a user of gyp can change.
+- **D-131 No more checks until the existing ones are measured on accepted work.** Every bench number
+  so far comes from scripted agents making mistakes the bench planted, so it shows that each check
+  catches what it was built to catch and nothing about how often it fires on good work. Rowan's
+  metric is real tasks finished with no intervention, and a summary full of notes on ordinary work
+  is one people stop reading. So Prompt 16 adds no check. `bench/history-notes.mjs` reads the last
+  100 commits of four real projects (the maintainers accepted every one) as if an agent had just
+  made each, and counts how often each check fires. Of 395 commits, 2 would have been refused, and
+  both are real slips the maintainers shipped (a `debugger` in a Lunr test, an `it.only` in a
+  Mnemonist test). Notes are where the noise is: a manifest note on 21% to 24% of commits (almost
+  all release commits), a CI note on 45% of gyp-next's (mostly dependency bumps for its workflows),
+  and three notes on Lunr's own copy of mocha. The next items act on that.
