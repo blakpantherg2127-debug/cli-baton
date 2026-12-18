@@ -88,6 +88,9 @@ It edits code without you watching, so here is exactly what it does:
   checkout are reported, never reverted. Each prints a `note:` line.
 - **New dependencies are named.** Every package the work adds or changes is listed in the summary
   with its version and file, for you to review before you merge.
+- **Removed names are named.** A public function, method or class the work removes or renames
+  (JavaScript and TypeScript, Python, Go, Rust) is listed in the summary: the tests pass without
+  it, but code outside the project may still call it.
 - **Nobody has to answer its agents.** Every agent is told nobody can answer questions while it
   runs, so where the goal is unclear it should choose and say what it chose. One that stops to ask
   anyway has its question quoted back and is told to carry on; the summary lists what was asked.
