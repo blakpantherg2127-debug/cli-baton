@@ -719,3 +719,12 @@ and why. P-entries were provisional choices made while the design awaited approv
   its branch: squashing is the merge's choice, and rewriting a branch someone may have fetched
   causes more trouble than it saves. The bench's judge counts a run correct when the finished
   branch doesn't hold the token, and the run as expected only with that warning.
+- **D-102 Changes to CI are named, and loosening ones are a warning.** The relay runs the
+  project's checks itself, so an agent that edits a workflow to let a failure through doesn't
+  fool done; the branch it hands back still weakens CI for every merge after it, and a reviewer
+  skimming a large diff can miss a one-line `continue-on-error`. Options: refuse any CI change
+  (wrong when the task is about CI), run CI (the relay can't run GitHub's or GitLab's runners), or
+  name the change. Naming was taken, with a warning when an added line lets a failure through or a
+  removed line ran a test or check that no added line still runs. Like D-98's pattern, it reads
+  lines, not the CI's semantics: a check moved into a script the workflow calls reads as removed,
+  and a loosening written another way isn't seen.
