@@ -15,6 +15,10 @@ A relay is **done** only when all of these hold for one committed revision on it
    Ruby's minitest and test-unit, and `bun test`. With another runner the relay goes by the exit
    code alone. Plain `go test` reports whole packages, so give `go test -v ./...` for a count of
    each test.
+   **No test is focused.** An added `it.only(`, `describe.only(`, `test.only(`, `fit(` or
+   `fdescribe(` in a test file makes the runner skip every other test, which the count may not
+   show (Node's runner ignores `.only` without `--test-only`). The agent is told the file and
+   line to undo.
    **The old tests are still the old tests.** An agent can make broken code pass by changing what
    a test expects: flipping an assertion, deleting the one that fails, turning a failure into a
    log line, or regenerating a snapshot or golden file from the broken output. The count stays

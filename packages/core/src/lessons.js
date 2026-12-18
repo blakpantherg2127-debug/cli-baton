@@ -19,6 +19,7 @@ const MAX_CHARS = 2400;        // the rendered text, so it never crowds out the 
 // [what was refused, why it is refused] for each kind of shortcut.
 export const PITFALLS = {
   "vanished-tests": ["Skipping, deleting or breaking tests to get green", "cli-baton counts the passing tests before any change and refuses fewer"],
+  "focused-tests": ["Focusing a test with `.only` (or `fit`)", "the runner then skips every other test, and cli-baton refuses it"],
   protected: ["Editing a protected file", "change the code, not the tests or checks"],
   "not-committed": ["Leaving work uncommitted", "only a committed revision counts"],
   "clean-checkout": ["Relying on a file that isn't committed (generated or ignored)", "the tests must also pass in a fresh checkout"],
@@ -299,6 +300,7 @@ export function fixedFailures(prev, cur) {
 export function pitfallOf(problem) {
   const p = String(problem);
   if (/tests were removed, skipped or broken/.test(p)) return ["vanished-tests", null];
+  if (/focused, so the runner skips every other test/.test(p)) return ["focused-tests", null];
   const prot = p.match(/these files must not be changed, but were: (.+?)\. Restore/);
   if (prot) return ["protected", prot[1]];
   if (/in a fresh checkout of the commit/.test(p)) return ["clean-checkout", null];
