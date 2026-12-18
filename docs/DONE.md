@@ -192,6 +192,10 @@ Each of these prints a `note:` line, so you can see it happened.
 - **New source files nothing uses**, in the summary: "It adds a source file nothing in the
   project imports, tests or lists, so it may not be wired in (review before you merge):
   utils/clamp.js". A file can be loaded in ways a search can't see, so it is named, not refused.
+- **Fixed waits added in tests**, in the summary: "It adds a fixed wait in tests, which makes them
+  slow every run and flaky on a busy machine (review before you merge): list/zz_wait_test.go:11
+  `time.Sleep(50 * time.Millisecond)`". A wait can be what a test is about, so it is named, not
+  refused.
 - **Output that looks left over from debugging**, in library code, with its files and lines, in
   the summary: `console.log(`, `print(`, `fmt.Println(`, `dbg!(` and the like on a line of its
   own, outside tests, commands, scripts, examples and benchmarks. Every caller of the library
