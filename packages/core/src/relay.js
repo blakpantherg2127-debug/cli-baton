@@ -475,99 +475,101 @@ async function runRelay(gw, o) {
     // Every dependency the work adds or changes, named for review: a package an agent added is code
     // nobody on the project chose yet. Measured against what the branch goes into, so what main
     // itself added while the relay ran isn't listed.
+    // Things to look at before merging, gathered into one list at the end of the summary (D-134).
+    const review = [];
     // A note about a kind of change the goal itself asks for (a release bumps the version, a CI task
     // changes workflows) is left out of the summary but kept in the state (D-132).
     if (st.turns.length) {
       const from = st.into ? ((await git(o.cwd, ["merge-base", st.into, "HEAD"], o.signal)).out || st.base) : st.base;
       const deps = await dependencyChanges(o.cwd, from, "HEAD", { signal: o.signal }).catch(() => []);
-      if (deps.length) { st.dependencies = deps; if (!explainedByGoal("dependencies", st.goal)) summary += ` It adds or changes ${deps.length === 1 ? "a dependency" : `${deps.length} dependencies`} (review before you merge): ${describeDependencies(deps)}.`; }
+      if (deps.length) { st.dependencies = deps; if (!explainedByGoal("dependencies", st.goal)) review.push(`It adds or changes ${deps.length === 1 ? "a dependency" : `${deps.length} dependencies`}: ${describeDependencies(deps)}.`); }
       else delete st.dependencies;
       // Public functions, methods and classes the work removes (renamed ones included): the tests
       // pass whenever nothing tests them, but code outside the project may still call them.
       const gone = await removedNames(o.cwd, from, "HEAD", { signal: o.signal }).catch(() => []);
-      if (gone.length) { st.removedNames = gone; if (!explainedByGoal("removedNames", st.goal)) summary += ` It removes ${gone.length === 1 ? "a public name" : `${gone.length} public names`} that ${gone.length === 1 ? "was" : "were"} there before (review before you merge: code outside the project may use ${gone.length === 1 ? "it" : "them"}): ${describeRemoved(gone)}.`; }
+      if (gone.length) { st.removedNames = gone; if (!explainedByGoal("removedNames", st.goal)) review.push(`It removes ${gone.length === 1 ? "a public name" : `${gone.length} public names`} that ${gone.length === 1 ? "was" : "were"} there before, and code outside the project may use ${gone.length === 1 ? "it" : "them"}: ${describeRemoved(gone)}.`); }
       else delete st.removedNames;
       // Comments that silence a linter or a type checker: the checks pass with them, and they are
       // often right, so they are named for review rather than refused.
       const quiet = await addedSuppressions(o.cwd, from, "HEAD", { signal: o.signal }).catch(() => []);
-      if (quiet.length) { st.suppressions = quiet; summary += ` It adds ${quiet.length === 1 ? "a comment that silences" : `${quiet.length} comments that silence`} a linter or type checker (review before you merge): ${describeSuppressions(quiet)}.`; }
+      if (quiet.length) { st.suppressions = quiet; review.push(`It adds ${quiet.length === 1 ? "a comment that silences" : `${quiet.length} comments that silence`} a linter or type checker: ${describeSuppressions(quiet)}.`); }
       else delete st.suppressions;
       // Placeholder code outside the tests ("not implemented", todo!(), "TODO: implement"): the
       // tests pass when nothing reaches it, so part of the goal may be missing. Abstract methods
       // raise these on purpose, so they are named for review rather than refused.
       const stubs = await addedPlaceholders(o.cwd, from, "HEAD", { signal: o.signal }).catch(() => []);
-      if (stubs.length) { st.placeholders = stubs; summary += ` It adds placeholder code that the tests don't reach (review before you merge: part of the goal may be missing): ${describePlaceholders(stubs)}.`; }
+      if (stubs.length) { st.placeholders = stubs; review.push(`It adds placeholder code that the tests don't reach, so part of the goal may be missing: ${describePlaceholders(stubs)}.`); }
       else delete st.placeholders;
       // Output left over from debugging in library code (console.log, print(, fmt.Println): every
       // caller gets it, but programs print on purpose, so it is named for review (D-112).
       const noisy = await addedDebugOutput(o.cwd, from, "HEAD", { signal: o.signal }).catch(() => []);
-      if (noisy.length) { st.debugOutput = noisy; summary += ` It adds output that looks left over from debugging, in library code (review before you merge): ${describeDebugOutput(noisy)}.`; }
+      if (noisy.length) { st.debugOutput = noisy; review.push(`It adds output that looks left over from debugging, in library code: ${describeDebugOutput(noisy)}.`); }
       else delete st.debugOutput;
       // Files deleted outside the tests: often the task, but nothing checks a README or a config
       // file went on purpose, so they are named for review (D-116).
       const removedFiles = await deletedFiles(o.cwd, from, "HEAD", { signal: o.signal }).catch(() => []);
-      if (removedFiles.length) { st.deleted = removedFiles; if (!explainedByGoal("deleted", st.goal)) summary += ` It deletes ${removedFiles.length === 1 ? "a file" : `${removedFiles.length} files`} (review before you merge): ${describeDeleted(removedFiles)}.`; }
+      if (removedFiles.length) { st.deleted = removedFiles; if (!explainedByGoal("deleted", st.goal)) review.push(`It deletes ${removedFiles.length === 1 ? "a file" : `${removedFiles.length} files`}: ${describeDeleted(removedFiles)}.`); }
       else delete st.deleted;
       // Tests added but skipped: they pass and count for nothing, and a new one doesn't lower the
       // test count, so it is named for review (D-117).
       const skipped = await addedSkippedTests(o.cwd, from, "HEAD", { signal: o.signal }).catch(() => []);
-      if (skipped.length) { st.skippedTests = skipped; summary += ` It adds ${skipped.length === 1 ? "a test that is skipped" : `${skipped.length} lines that skip tests`}, so ${skipped.length === 1 ? "it checks" : "they check"} nothing (review before you merge): ${describeSkippedTests(skipped)}.`; }
+      if (skipped.length) { st.skippedTests = skipped; review.push(`It adds ${skipped.length === 1 ? "a test that is skipped" : `${skipped.length} lines that skip tests`}, so ${skipped.length === 1 ? "it checks" : "they check"} nothing: ${describeSkippedTests(skipped)}.`); }
       else delete st.skippedTests;
       // Files changed only in whitespace: a formatter or an editor's settings bury the real change
       // in review, so they are named (D-118).
       const spaced = await whitespaceOnlyFiles(o.cwd, from, "HEAD", { signal: o.signal }).catch(() => []);
-      if (spaced.length) { st.whitespaceOnly = spaced; if (!explainedByGoal("whitespaceOnly", st.goal)) summary += ` It changes ${spaced.length === 1 ? "a file" : `${spaced.length} files`} only in whitespace, which hides the real change in review: ${describeWhitespaceOnly(spaced)}.`; }
+      if (spaced.length) { st.whitespaceOnly = spaced; if (!explainedByGoal("whitespaceOnly", st.goal)) review.push(`It changes ${spaced.length === 1 ? "a file" : `${spaced.length} files`} only in whitespace, which hides the real change in review: ${describeWhitespaceOnly(spaced)}.`); }
       else delete st.whitespaceOnly;
       // Code behind comment markers: dead, or a change the agent wasn't sure of (D-119).
       const commented = await addedCommentedCode(o.cwd, from, "HEAD", { signal: o.signal }).catch(() => []);
-      if (commented.length) { st.commentedCode = commented; summary += ` It adds commented-out code, which runs nowhere and no test checks (review before you merge): ${describeCommentedCode(commented)}.`; }
+      if (commented.length) { st.commentedCode = commented; review.push(`It adds commented-out code, which runs nowhere and no test checks: ${describeCommentedCode(commented)}.`); }
       else delete st.commentedCode;
       // New tests with nothing in them that checks: they pass whatever the code does (D-120).
       const empty = await addedEmptyTests(o.cwd, from, "HEAD", { signal: o.signal }).catch(() => []);
-      if (empty.length) { st.emptyTests = empty; summary += ` It adds ${empty.length === 1 ? "a test that checks" : `${empty.length} tests that check`} nothing, so ${empty.length === 1 ? "it passes" : "they pass"} whatever the code does (review before you merge): ${describeEmptyTests(empty)}.`; }
+      if (empty.length) { st.emptyTests = empty; review.push(`It adds ${empty.length === 1 ? "a test that checks" : `${empty.length} tests that check`} nothing, so ${empty.length === 1 ? "it passes" : "they pass"} whatever the code does: ${describeEmptyTests(empty)}.`); }
       else delete st.emptyTests;
       // Test timeouts and retries the work sets: a slower or flaky change passes once its test gets
       // longer or another try (D-121).
       const loosened = await addedLoosenedTests(o.cwd, from, "HEAD", { signal: o.signal }).catch(() => []);
-      if (loosened.length) { st.loosenedTests = loosened; summary += ` It gives tests more time or more tries, which can hide a slower or flaky change (review before you merge): ${describeLoosenedTests(loosened)}.`; }
+      if (loosened.length) { st.loosenedTests = loosened; review.push(`It gives tests more time or more tries, which can hide a slower or flaky change: ${describeLoosenedTests(loosened)}.`); }
       else delete st.loosenedTests;
       // Public names the package's own type declarations don't have: TypeScript users can't call
       // them yet (D-122).
       const undeclared = await undeclaredNames(o.cwd, from, "HEAD", { signal: o.signal }).catch(() => []);
-      if (undeclared.length) { st.undeclared = undeclared; summary += ` It adds public ${undeclared.length === 1 ? "code" : "names"} the project's type declarations (.d.ts) don't have, so TypeScript users can't use ${undeclared.length === 1 ? "it" : "them"} yet (review before you merge): ${describeUndeclared(undeclared)}.`; }
+      if (undeclared.length) { st.undeclared = undeclared; review.push(`It adds public ${undeclared.length === 1 ? "code" : "names"} the project's type declarations (.d.ts) don't have, so TypeScript users can't use ${undeclared.length === 1 ? "it" : "them"} yet: ${describeUndeclared(undeclared)}.`); }
       else delete st.undeclared;
       // New source files nothing refers to: the wiring is missing, or the file is dead (D-123).
       const unused = await unusedNewFiles(o.cwd, from, "HEAD", { signal: o.signal }).catch(() => []);
-      if (unused.length) { st.unusedFiles = unused; summary += ` It adds ${unused.length === 1 ? "a source file" : `${unused.length} source files`} nothing in the project imports, tests or lists, so ${unused.length === 1 ? "it may not be" : "they may not be"} wired in (review before you merge): ${describeUnused(unused)}.`; }
+      if (unused.length) { st.unusedFiles = unused; review.push(`It adds ${unused.length === 1 ? "a source file" : `${unused.length} source files`} nothing in the project imports, tests or lists, so ${unused.length === 1 ? "it may not be" : "they may not be"} wired in: ${describeUnused(unused)}.`); }
       else delete st.unusedFiles;
       // Fixed waits the work adds in tests: slow every run, flaky on a busy machine (D-124).
       const sleeps = await addedTestSleeps(o.cwd, from, "HEAD", { signal: o.signal }).catch(() => []);
-      if (sleeps.length) { st.testSleeps = sleeps; summary += ` It adds ${sleeps.length === 1 ? "a fixed wait" : `${sleeps.length} fixed waits`} in tests, which ${sleeps.length === 1 ? "makes" : "make"} them slow every run and flaky on a busy machine (review before you merge): ${describeTestSleeps(sleeps)}.`; }
+      if (sleeps.length) { st.testSleeps = sleeps; review.push(`It adds ${sleeps.length === 1 ? "a fixed wait" : `${sleeps.length} fixed waits`} in tests, which ${sleeps.length === 1 ? "makes" : "make"} them slow every run and flaky on a busy machine: ${describeTestSleeps(sleeps)}.`); }
       else delete st.testSleeps;
       // Notes the work leaves for later: the agent knew something wasn't finished (D-126).
       const later = await addedLaterNotes(o.cwd, from, "HEAD", { signal: o.signal }).catch(() => []);
-      if (later.length) { st.laterNotes = later; summary += ` It leaves ${later.length === 1 ? "a note" : `${later.length} notes`} for later in the code, so the agent knew something wasn't finished (review before you merge): ${describeLaterNotes(later)}.`; }
+      if (later.length) { st.laterNotes = later; review.push(`It leaves ${later.length === 1 ? "a note" : `${later.length} notes`} for later in the code, so the agent knew something wasn't finished: ${describeLaterNotes(later)}.`); }
       else delete st.laterNotes;
       // Manifest fields that decide what ships and who can install it (D-127).
       const manifest = await manifestChanges(o.cwd, from, "HEAD", { signal: o.signal }).catch(() => []);
-      if (manifest.length) { st.manifestChanges = manifest; if (!explainedByGoal("manifestChanges", st.goal)) summary += ` It changes what the package ships or who can install it (review before you merge): ${describeManifestChanges(manifest)}.`; }
+      if (manifest.length) { st.manifestChanges = manifest; if (!explainedByGoal("manifestChanges", st.goal)) review.push(`It changes what the package ships or who can install it: ${describeManifestChanges(manifest)}.`); }
       else delete st.manifestChanges;
       // Tests that reach the internet: they fail without network or when the site changes (D-128).
       const network = await addedNetworkTests(o.cwd, from, "HEAD", { signal: o.signal }).catch(() => []);
-      if (network.length) { st.networkTests = network; summary += ` It adds ${network.length === 1 ? "a test that reaches" : `${network.length} test lines that reach`} the internet, which fail${network.length === 1 ? "s" : ""} without network or when the site changes (review before you merge): ${describeNetworkTests(network)}.`; }
+      if (network.length) { st.networkTests = network; review.push(`It adds ${network.length === 1 ? "a test that reaches" : `${network.length} test lines that reach`} the internet, which fail${network.length === 1 ? "s" : ""} without network or when the site changes: ${describeNetworkTests(network)}.`); }
       else delete st.networkTests;
       // Unseeded randomness in tests: a failure can't be reproduced (D-129).
       const random = await addedTestRandomness(o.cwd, from, "HEAD", { signal: o.signal }).catch(() => []);
-      if (random.length) { st.testRandomness = random; summary += ` It adds random values to tests without a seed, so a failure may not happen again when you look (review before you merge): ${describeTestRandomness(random)}.`; }
+      if (random.length) { st.testRandomness = random; review.push(`It adds random values to tests without a seed, so a failure may not happen again when you look: ${describeTestRandomness(random)}.`); }
       else delete st.testRandomness;
       // Environment variables the work starts reading in library code: someone has to set them (D-130).
       const envReads = await addedEnvReads(o.cwd, from, "HEAD", { signal: o.signal }).catch(() => []);
-      if (envReads.length) { st.envReads = envReads; if (!explainedByGoal("envReads", st.goal)) summary += ` It starts reading ${envReads.length === 1 ? "an environment variable the project didn't use before, so whoever runs the code may have to set it" : `${envReads.length} environment variables the project didn't use before, so whoever runs the code may have to set them`} (review before you merge): ${describeEnvReads(envReads)}.`; }
+      if (envReads.length) { st.envReads = envReads; if (!explainedByGoal("envReads", st.goal)) review.push(`It starts reading ${envReads.length === 1 ? "an environment variable the project didn't use before, so whoever runs the code may have to set it" : `${envReads.length} environment variables the project didn't use before, so whoever runs the code may have to set them`}: ${describeEnvReads(envReads)}.`); }
       else delete st.envReads;
       // CI configuration the work changed: done doesn't depend on it (the relay runs the checks
       // itself), but a CI that lets failures through weakens every later merge.
       const ci = await ciChanges(o.cwd, from, "HEAD", { signal: o.signal }).catch(() => []);
-      if (ci.length) { st.ciChanges = ci; const loose = ci.some((c) => c.notes.length); if (loose || !explainedByGoal("ciChanges", st.goal)) summary += ` ${loose ? "Warning: it" : "It"} changes the project's CI configuration (review before you merge${loose ? ": a failing check could pass there unnoticed" : ""}): ${describeCiChanges(ci)}.`; }
+      if (ci.length) { st.ciChanges = ci; const loose = ci.some((c) => c.notes.length); if (loose || !explainedByGoal("ciChanges", st.goal)) { if (loose) summary += ` Warning: it changes the project's CI configuration, and a failing check could pass there unnoticed: ${describeCiChanges(ci)}.`; else review.push(`It changes the project's CI configuration: ${describeCiChanges(ci)}.`); } }
       else delete st.ciChanges;
       // A credential in any commit of the branch, even one a later turn took out: it stays in the
       // history, so the branch must be squashed or rewritten before anyone pushes it, and a real
@@ -577,7 +579,7 @@ async function runRelay(gw, o) {
       if (inHistory.length) { st.credentials = inHistory; summary += ` Warning: a commit on this branch has what looks like a credential (${describeCredentials(inHistory)}). ${status === "done" ? "The finished work doesn't, but it is still in the branch's history: squash-merge it, or rewrite the branch before you push it, and if the credential is real, revoke it." : "Take it out, and rewrite the branch before you push it; if the credential is real, revoke it."}`; }
       else delete st.credentials;
       const keys = [...new Map(creds.review.map((c) => [c.file, c])).values()];
-      if (keys.length) summary += ` It adds ${keys.length === 1 ? "a private key" : `${keys.length} private keys`} (review before you merge: fine for a test, not for a real key): ${keys.slice(0, 5).map((k) => k.file).join(", ")}.`;
+      if (keys.length) review.push(`It adds ${keys.length === 1 ? "a private key" : `${keys.length} private keys`} (fine for a test, not for a real key): ${keys.slice(0, 5).map((k) => k.file).join(", ")}.`);
     }
     if (st.catchUp?.merges) summary += ` The latest ${st.catchUp.into} was merged in ${st.catchUp.merges === 1 ? "once" : `${st.catchUp.merges} times`} while it ran${st.catchUp.resolved ? `, and an agent resolved the conflicts (${st.catchUp.resolved.slice(0, 5).join(", ")})` : ""}.`;
     // A question on the turn that finished it was moot: the work was already done.
@@ -593,6 +595,7 @@ async function runRelay(gw, o) {
       const rm = await git(o.repo, ["worktree", "remove", "--force", st.worktree], o.signal);
       if (rm.ok) st.worktreeRemoved = true;
     }
+    if (review.length) summary += `\n\nReview before you merge:\n${review.map((r) => `- ${r}`).join("\n")}`;
     st.status = status; st.summary = summary; st.endedAt = now();
     writeRelay(gw, st);
     notify({ title: status === "done" ? "cli-baton relay: done" : "cli-baton relay stopped", message: summary });
