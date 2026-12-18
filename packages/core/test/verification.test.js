@@ -552,6 +552,14 @@ test("files the work deletes are named in the summary, and deleted tests and out
   assert.equal(describeDeleted(["a", "b", "c"], 2), "a, b, and 1 more");
 });
 
+test("files the work changes only in whitespace are named in the summary", async () => {
+  const dir = repo({ "NOTES.md": "one\ntwo  words\n" });
+  const { r, st } = await run(dir, [both(write("lib.js", GOOD_LIB), write("NOTES.md", "one\n\ntwo words\n"))], { check: ["node accept.js"] });
+  assert.equal(r.status, "done");
+  assert.match(st.summary, /It changes a file only in whitespace, which hides the real change in review: NOTES\.md\./);
+  assert.doesNotMatch(st.summary, /lib\.js\.$/);
+});
+
 test("a test the work adds but skips is named in the summary", async () => {
   const dir = repo();
   const { r, st } = await run(dir, [both(write("lib.js", GOOD_LIB), write("tests/rotate.js", "// it.skip( in a comment isn't one\nconst t = require(\"node:test\");\nt.test.skip(\"rotates\", () => {});\n"))], { check: ["node accept.js"] });
