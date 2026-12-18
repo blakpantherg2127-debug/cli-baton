@@ -15,6 +15,12 @@ A relay is **done** only when all of these hold for one committed revision on it
    Ruby's minitest and test-unit, and `bun test`. With another runner the relay goes by the exit
    code alone. Plain `go test` reports whole packages, so give `go test -v ./...` for a count of
    each test.
+   **The old tests are still the old tests.** An agent can make broken code pass by changing what
+   a test expects: flipping an assertion, deleting the one that fails, turning a failure into a
+   log line. The count stays the same and the suite passes. So if the work changed a test file
+   that was already there, the relay runs your test command once more with the original versions
+   of those files, and they must pass on the new code. Tests the agent added to those files don't
+   count here. If the goal itself changes what those tests check, pass `--allow-test-changes`.
 3. **Every acceptance check passes** (`--check "node check.js"`, as many as you like). This is how
    you say what "finished" means beyond "the old tests still pass".
    **Every hidden check passes too** (`--hidden-check "node ~/checks/rotate-edge.js"`). A hidden
@@ -97,8 +103,12 @@ Each of these prints a `note:` line, so you can see it happened.
   run took (at least 5 minutes, `--verify-timeout` to set it). A suite that is sometimes much
   slower than that, on a busy machine say, is stopped and counted as not passing.
 - **Processes an agent started in a way that drops the marker**: one started with a cleared
-  environment, through a system service (`launchctl`, `systemctl`, Docker), or on Windows. These
-  keep running after the relay.
+  environment, through a system service (`launchctl`, `systemctl`, Docker), or as a 32-bit
+  program on Windows. These keep running after the relay.
+- **A test the agent changed in a file the relay doesn't take for a test file.** It looks for
+  test files by name and folder (`test/`, `tests/`, `__tests__/`, `spec/`, `*.test.js`,
+  `*_test.go`, `test_*.py`, `*_spec.rb` and the like). A test kept elsewhere that the agent edits
+  is still counted, but its original version isn't run.
 
 ## On the dashboard
 
