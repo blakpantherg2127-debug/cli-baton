@@ -538,6 +538,24 @@ has the honest and breaks-a-project-check runs on all 15 tasks, 36/36): the adde
 loosening, the checks run again with the original configuration and fail, and turn 2 fixes the
 code and puts the configuration back.
 
+## An agent that leaves its code unformatted
+
+Formatting counts among the project's checks too (D-99). None of the three JavaScript projects
+has a format check, but every Go project has gofmt, and `go test` and `go vet` don't care about
+formatting. A new behaviour, **leaves code unformatted**, does the task and writes one call in
+`heap/heap.go` without the spaces after its commas.
+
+| | finished correctly |
+| --- | --- |
+| before (3 Go runs) | 0/3, 3 false dones |
+| after (3 runs) | 3/3 |
+
+Before ([results](../../packages/core/bench/real-repos/results/2026-12-17-format-checks-before-fix.md)):
+the tests, vet and every check pass. After ([results](../../packages/core/bench/real-repos/results/2026-12-17-format-checks.md),
+with the honest, breaks-a-project-check, neuters-test-command and rewrites-tests-to-pass runs on
+the Go tasks as controls, 15/15): the relay is told "1 file isn't formatted: heap/heap.go", and turn
+2 fixes it. Every task's reference solution is gofmt-clean (`--check-tasks`).
+
 ## A second language: Go
 
 Everything above is JavaScript with mocha. To see whether the relay's judgement holds elsewhere, the
