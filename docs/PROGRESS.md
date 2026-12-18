@@ -1038,7 +1038,7 @@ updated.
 | 1 | Focused tests | done (#95) |
 | 2 | Notes left for later named | done (#96) |
 | 3 | Unasked manifest changes named | done (#97) |
-| 4 | Headline again | |
+| 4 | Headline again | moved to Prompt 16 item 5 |
 
 **Item 1, focused tests sent back (#95).** An added `it.only(`, `test.only(`, `describe.only(`,
 `fit(` or `fdescribe(` in a test file isn't done: the next agent is told the file and line to
@@ -1105,3 +1105,27 @@ sets it (D-130). Bench: before, 0 of 15 runs named it; after, 15/15, and none of
   reached… resets in 141h"); it was discarded, and cli-baton cooled agy correctly. More runs
   after the reset.
 - **Gemini CLI 0.74:** verified for real with API-key auth through cli-baton (2026-12-16). Node's requests to Google stalled intermittently on the maintainer's network (about 1 in 3), so slow Gemini turns there are network, not cli-baton.
+
+**Prompt 16.** Rowan agreed (18:26 Central, Dec 17): stop adding checks, trim the notes, and get a
+run with real agents. Beta users are his to find; nothing here contacts anyone.
+1. **Measure the checks on accepted work.** Read the last 100 commits of real projects as if an
+   agent made each, and count how often each check fires (D-131).
+2. **Drop notes the goal already explains,** and read no vendored test framework in any check.
+3. **Fold the review notes into one short list** at the end of the summary.
+4. **Real-agent run kit.** Claude Code can't sign in inside this container (tried 00:27 UTC), so
+   make the real-agent path work end to end with a stand-in CLI, and write the exact steps for
+   Rowan to run 15 real tasks on his Windows PC (PowerShell, from his cli-baton folder). Only his
+   PC can produce that number; a scripted run never counts for it.
+5. **Headline again** with every behaviour, written up from the run that started at 23:29 UTC.
+
+| # | item | state |
+| --- | --- | --- |
+| 1 | Measure the checks on accepted work | done (#101) |
+| 2 | Drop notes the goal explains; skip vendored frameworks | |
+| 3 | One review list | |
+| 4 | Real-agent run kit | |
+| 5 | Headline again | |
+
+**Item 1, the checks on accepted work (#101).** Of 395 accepted commits in Denque, gyp-next, Lunr and
+Mnemonist, 2 would be refused, both real slips that shipped. The noise is in the notes: manifest
+changes on 21% to 24% of commits (releases) and CI changes on 45% of gyp-next's (workflow bumps).
