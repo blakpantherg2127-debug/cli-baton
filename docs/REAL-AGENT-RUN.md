@@ -1,0 +1,52 @@
+# The real-agent run
+
+Every bench number in these docs so far comes from scripted agents: they replay a reference
+solution and make the mistakes the bench plants. That shows what the relay accepts as done and
+what it refuses. It doesn't show the number cli-baton exists for, which is real development tasks
+finished correctly with no one there. Only a run with real, signed-in agents can show that, and
+it has to run on a machine where Claude Code (or Codex) is signed in.
+
+## Running it on Windows
+
+From your cli-baton folder, in PowerShell:
+
+```powershell
+git pull
+powershell -ExecutionPolicy Bypass -File scripts\real-agent-run.ps1
+```
+
+To run Codex as well, so the relay can switch between them, add `-Agents claude,codex`.
+
+The script:
+1. Checks that Node.js 22+, Git and Claude Code are there, and that Claude Code is signed in. It
+   sends one short prompt to check.
+2. Leaves out tasks whose project needs a tool this PC lacks, and lists them: Lunr needs `make`, the
+   Go tasks need `go`, the Python tasks need `python3`. On a typical Windows PC that leaves the six
+   Denque and Mnemonist tasks, plus the Go and Python ones if those are installed.
+3. Clones the projects into `%USERPROFILE%\cli-baton-bench-repos` the first time and runs
+   `npm install` there. That runs the projects' own install scripts.
+4. Runs `cli-baton relay` on each task with the goal alone, then judges it in a fresh clone.
+5. Writes `packages\core\bench\real-repos\results\<date>-real-claude.md` with a `.json` and a
+   `.log` next to it.
+
+**What it costs.** Each task is one relay of up to 20 Claude Code turns on your plan, and there are
+at most 15 tasks. Ctrl+C stops it, and tasks already judged stay in the log.
+
+**What to send back.** The `.md`, `.json` and `.log` files, so the numbers go into the README.
+
+## What the result means
+
+- **Finished correctly:** the relay said done, and the acceptance check, the hidden check, the full
+  suite and the project's own checks all pass in a fresh clone. This is the headline number.
+- **False done:** the relay said done but a check fails. This should be 0.
+- **Not done:** the relay stopped without done. Its log says why: stuck, out of turns, waiting on a
+  limit. Some of these are honest stops, and the log shows which.
+
+## Checked so far
+
+The real-agent path was checked end to end on Dec 18 with a stand-in for the `claude` CLI
+(`bench/stand-in-claude.mjs`). It answers like Claude Code and writes the reference solution, so
+it shows the plumbing works and nothing about what a real agent can do. It ran 3 tasks (JavaScript,
+Go and Python), and all 3 were driven, verified and judged correctly
+([results](../packages/core/bench/real-repos/results/2026-12-18-stand-in-claude.md)). The bench has
+not been run on Windows yet. If something in it breaks there, the `.log` shows where.

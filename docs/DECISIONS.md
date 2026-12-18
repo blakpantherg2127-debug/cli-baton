@@ -976,3 +976,12 @@ and why. P-entries were provisional choices made while the design awaited approv
   rule and the "a remove() method" rule were found on this same history, so the drop is partly
   tuned to it. None of the 15 bench tasks' goals explains a note, so every bench scenario still
   sees its note.
+- **D-133 The real-agent number comes only from a machine with signed-in agents.** Claude Code can't
+  sign in inside the cloud container that builds cli-baton (tried Dec 18), and there are no API keys
+  there, so no real-agent run can happen here. A scripted run must never stand in for it. Instead,
+  `scripts/real-agent-run.ps1` runs the real-repo bench with real Claude Code (and optionally Codex)
+  on Rowan's Windows PC in one command. It checks the tools and the sign-in first and leaves out
+  tasks whose project needs a tool the PC lacks. The path was checked end to end here with a
+  stand-in CLI (`bench/stand-in-claude.mjs`) that answers like Claude Code and writes the reference
+  solution: 3 of 3 tasks were driven, verified and judged. That shows the plumbing, not what an
+  agent can do, and its results file says so in its title.
