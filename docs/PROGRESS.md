@@ -1231,14 +1231,19 @@ write") under Done as well as under In progress.
 | # | item | state |
 | --- | --- | --- |
 | 1 | Unfinished work never listed as done | done (#110) |
-| 2 | Accepted history in Go and a second Python project | |
+| 2 | Accepted history in Go and a second Python project | done (#112) |
 | 3 | Preflight for the real-agent run | done (#111) |
 | 4 | Trim the docs | |
 
 **Item 1 (#110).** A done sentence that says part of the work is still to do now goes under Open
 items, or once under In progress when it's where the agent stopped, never under Done (D-138).
 Offline fact retention is unchanged (97.9%, 98.3%, 97.9%). The six switching behaviours on all 15
-tasks still end as expected (the run is in the PR), and the beta check now looks for it.
+tasks still end as expected (90 of 90), and the beta check now looks for it.
+
+**Item 2 (#112).** On go-cmp and itsdangerous accepted history nothing was refused, and five rules
+that made empty notes were narrowed (D-140): go-cmp 31 → 21 notes, itsdangerous 10 → 7, the first
+four projects 82 → 80. The affected behaviours on all 15 tasks still end as expected (81 of 81
+runs that apply).
 
 **Item 3 (#111).** `real-agent-run.ps1 -Check` does everything but the run: tools, the sign-in
 (one one-word call), cloning and installing each project, and running each project's tests once

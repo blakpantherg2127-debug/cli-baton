@@ -1,0 +1,332 @@
+{
+  "last": 100,
+  "messageAsGoal": true,
+  "repos": {
+    "go-cmp": {
+      "commits": 100,
+      "refuse": {},
+      "note": {
+        "manifest fields changed": {
+          "commits": 1,
+          "examples": [
+            {
+              "commit": "8b52b952",
+              "subject": "Use updated new semantics in Go 1.26 (#418)",
+              "first": "{\"file\":\"go.mod\",\"field\":\"go\",\"from\":\"1.21\",\"to\":\"1.26\"}"
+            }
+          ]
+        },
+        "CI configuration changed": {
+          "commits": 4,
+          "examples": [
+            {
+              "commit": "391980c4",
+              "subject": "Support compare functions with SortSlices and SortMaps (#367)",
+              "first": "{\"file\":\".github/workflows/test.yml\",\"status\":\"M\",\"notes\":[]}"
+            },
+            {
+              "commit": "63c2960b",
+              "subject": "remove xerrors (#292)",
+              "first": "{\"file\":\".github/workflows/test.yml\",\"status\":\"M\",\"notes\":[]}"
+            },
+            {
+              "commit": "f59cd614",
+              "subject": "Update minimum supported version to go1.11 (#281)",
+              "first": "{\"file\":\".github/workflows/test.yml\",\"status\":\"M\",\"notes\":[]}"
+            }
+          ]
+        },
+        "notes for later": {
+          "commits": 8,
+          "examples": [
+            {
+              "commit": "391980c4",
+              "subject": "Support compare functions with SortSlices and SortMaps (#367)",
+              "first": "{\"file\":\"cmp/cmpopts/util_test.go\",\"line\":138,\"text\":\"// TODO(Go1.22): Use cmp.Compare.\"}"
+            },
+            {
+              "commit": "4664e24d",
+              "subject": "Fix printing of types in reporter output (#293)",
+              "first": "{\"file\":\"cmp/compare.go\",\"line\":43,\"text\":\"// TODO(≥go1.18): Use any instead of interface{}.\"}"
+            },
+            {
+              "commit": "3a98a11b",
+              "subject": "cmp/cmpopts: use errors.Is with ≥go1.13 in compareErrors (#251)",
+              "first": "{\"file\":\"cmp/cmpopts/errors_xerrors.go\",\"line\":7,\"text\":\"// TODO(≥go1.13): For support on <go1.13, we use the xerrors package.\"}"
+            }
+          ]
+        },
+        "files deleted": {
+          "commits": 7,
+          "examples": [
+            {
+              "commit": "571a56ba",
+              "subject": "Remove purego fallbacks (#325)",
+              "first": "\"cmp/export_panic.go\""
+            },
+            {
+              "commit": "a53d7e09",
+              "subject": "Use reflect.Value.IsZero (#297)",
+              "first": "\"cmp/internal/value/zero.go\""
+            },
+            {
+              "commit": "f144a35e",
+              "subject": "Additional cleanup with Go 1.13 as minimal version (#295)",
+              "first": "\"cmp/cmpopts/errors_go113.go\""
+            }
+          ]
+        },
+        "placeholder code": {
+          "commits": 1,
+          "examples": [
+            {
+              "commit": "e1f03df4",
+              "subject": "Add Exporter option (#176)",
+              "first": "{\"file\":\"cmp/options.go\",\"line\":410,\"text\":\"panic(\\\"not implemented\\\")\"}"
+            }
+          ]
+        }
+      },
+      "notesPerCommit": [
+        0,
+        0,
+        0,
+        0,
+        1,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        2,
+        0,
+        0,
+        0,
+        0,
+        0,
+        1,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        1,
+        1,
+        2,
+        0,
+        1,
+        0,
+        0,
+        1,
+        1,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        1,
+        0,
+        0,
+        2,
+        0,
+        1,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        1,
+        1,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        1,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        1,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        1,
+        0,
+        1,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ]
+    },
+    "itsdangerous": {
+      "commits": 100,
+      "refuse": {},
+      "note": {
+        "CI configuration changed": {
+          "commits": 6,
+          "examples": [
+            {
+              "commit": "4bda48f5",
+              "subject": "reduce lock schedule to daily",
+              "first": "{\"file\":\".github/workflows/lock.yaml\",\"status\":\"M\",\"notes\":[]}"
+            },
+            {
+              "commit": "6d95a9fc",
+              "subject": "fix pip update on Windows",
+              "first": "{\"file\":\".github/workflows/tests.yaml\",\"status\":\"M\",\"notes\":[]}"
+            },
+            {
+              "commit": "4b8a13ba",
+              "subject": "We can't reasonably test pypy3",
+              "first": "{\"file\":\".travis.yml\",\"status\":\"M\",\"notes\":[]}"
+            }
+          ]
+        },
+        "files deleted": {
+          "commits": 1,
+          "examples": [
+            {
+              "commit": "f7d6c8a8",
+              "subject": "use themes submodule",
+              "first": "\"docs/_themes/.gitignore\""
+            }
+          ]
+        }
+      },
+      "notesPerCommit": [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        1,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        1,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        1,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        1,
+        0,
+        0,
+        0,
+        0,
+        1,
+        1,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        1,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ]
+    }
+  }
+}

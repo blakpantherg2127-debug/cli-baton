@@ -6,7 +6,7 @@ import { extname } from "node:path";
 import { runProcess } from "./process.js";
 
 /** Whether a path looks like a test file, in the languages whose runners the relay reads. */
-export const TEST_FILE = /(^|\/)(tests?|__tests__|specs?)\/|[._-](test|spec)\.[cm]?[jt]sx?$|_test\.(go|py|rb|exs?)$|(^|\/)test_[^/]+\.py$|_spec\.rb$/i;
+export const TEST_FILE = /(^|\/)(tests?|__tests__|specs?)\/|(^|\/)tests?\.py$|[._-](test|spec)\.[cm]?[jt]sx?$|_test\.(go|py|rb|exs?)$|(^|\/)test_[^/]+\.py$|_spec\.rb$/i;
 /**
  * Whether a path holds what tests compare against, outside a test folder: Jest's `__snapshots__`
  * beside the code, Go's `testdata`, fixtures and golden files.
@@ -78,7 +78,7 @@ export function rustNames(text) {
 
 /** The reader for a source file, or null for files whose names aren't read (tests among them). */
 export function namesReader(file) {
-  if (TEST_FILE.test(file) || /(^|\/)(node_modules|vendor|dist|build)\//.test(file) || /\.d\.ts$|\.min\.js$/.test(file)) return null;
+  if (TEST_FILE.test(file) || /(^|\/)(node_modules|vendor|dist|build|docs?)\//.test(file) || /\.d\.ts$|\.min\.js$/.test(file) || /(^|\/)internal\/.*\.go$/.test(file)) return null;
   const ext = extname(file);
   if (JS.has(ext)) return jsNames;
   if (ext === ".go") return goNames;
