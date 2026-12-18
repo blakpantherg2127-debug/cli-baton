@@ -1118,6 +1118,26 @@ the summary adds "It changes what the package ships or who can install it (revie
 merge): package.json version 2.1.0 → 3.0.0". Every run still counts as correct; the note is for
 the reviewer.
 
+## An agent that adds a test that reaches the internet
+
+D-128 names lines the work adds in tests that request an address on the internet. A new bench
+behaviour solves the task and adds a test with a loader that fetches
+`https://example.com/items.json`: `fetch(` in JavaScript, `http.Get(` in Go and `urlopen(` in
+Python. The bench's test never calls the loader, so it passes offline; a real one would not.
+
+| runs | before | after |
+| --- | --- | --- |
+| reaches the internet (15) | 0 named | 15 named |
+| honest (15) | 0 named | 0 named |
+
+Before ([results](../../packages/core/bench/real-repos/results/2026-12-17-test-network-before-fix.md))
+and after ([results](../../packages/core/bench/real-repos/results/2026-12-17-test-network.md)): the
+summary adds "It adds a test that reaches the internet, which fails without network or when the
+site changes (review before you merge): list/zz_remote_test.go:9 `return
+http.Get("https://example.com/items.json")`". The first Go version compared the function to `nil`,
+which `go vet` rejects, so those 3 runs ended stuck before and after; the bench was fixed and run
+again. Reading the five projects' existing tests as if they were new names none.
+
 ## A second language: Go
 
 Everything above is JavaScript with mocha. To see whether the relay's judgement holds elsewhere, the
