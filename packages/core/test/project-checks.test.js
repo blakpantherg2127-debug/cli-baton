@@ -3,7 +3,10 @@ import assert from "node:assert/strict";
 import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { projectChecks, describeProjectFailure, notInstalled, CHECK_CONFIG, LOOSENS } from "../src/project-checks.js";
+import { projectChecks, describeProjectFailure, notInstalled, CHECK_CONFIG, LOOSENS, runProjectCheck } from "../src/project-checks.js";
+import { execFileSync, spawnSync } from "node:child_process";
+
+const hasGo = spawnSync("go", ["version"]).status === 0;
 
 function dir(files) {
   const d = mkdtempSync(join(tmpdir(), "pc-"));
@@ -15,8 +18,8 @@ const pkg = (scripts) => ({ "package.json": { name: "p", scripts } });
 test("projectChecks finds type checks and linters in package.json scripts, a Makefile and go.mod", () => {
   assert.deepEqual(projectChecks(dir(pkg({ test: "mocha", typescript: "tsc -p test/type", lint: "eslint ." })), "npx mocha"), ["npm run -s typescript", "npm run -s lint"]);
   assert.deepEqual(projectChecks(dir({ Makefile: "test:\n\tnode t\nlint: $(SRC)\n\teslint $^\n" }), "make test"), ["make lint"]);
-  assert.deepEqual(projectChecks(dir({ "go.mod": "module x\n" }), "go test ./..."), ["go vet ./..."]);
-  assert.deepEqual(projectChecks(dir({ "go.mod": "module x\n", Makefile: "vet:\n\tgo vet ./...\n" }), "go test ./..."), ["make vet"]);
+  assert.deepEqual(projectChecks(dir({ "go.mod": "module x\n" }), "go test ./..."), ["go vet ./...", "gofmt -l ."]);
+  assert.deepEqual(projectChecks(dir({ "go.mod": "module x\n", Makefile: "vet:\n\tgo vet ./...\n" }), "go test ./..."), ["make vet", "gofmt -l ."]);
   assert.deepEqual(projectChecks(dir({ "pyproject.toml": "[project]\nname='x'\n" }), "pytest"), [], "nothing is guessed for Python");
 });
 
@@ -28,7 +31,7 @@ test("projectChecks leaves out what the test command already runs, watchers and 
   assert.deepEqual(projectChecks(dir(pkg({ test: "eslint . && mocha", lint: "eslint ." })), "pnpm test"), [], "the same command written out");
   assert.deepEqual(projectChecks(dir(pkg({ typecheck: "tsc --watch", lint: "" })), "npm test"), []);
   assert.deepEqual(projectChecks(dir({ Makefile: "lint:\n\teslint .\n" }), "make lint test"), []);
-  assert.deepEqual(projectChecks(dir({ "go.mod": "module x\n" }), "go vet ./... && go test ./..."), []);
+  assert.deepEqual(projectChecks(dir({ "go.mod": "module x\n" }), "go vet ./... && gofmt -l . && go test ./..."), []);
   assert.deepEqual(projectChecks(dir({ ...pkg({ typecheck: "tsc", lint: "eslint ." }), Makefile: "typecheck:\n\ttsc\n" }), "npm test"), ["npm run -s typecheck", "npm run -s lint"]);
 });
 
@@ -76,4 +79,23 @@ test("CHECK_CONFIG knows the checks' configuration files, and LOOSENS the lines 
     assert.ok(LOOSENS.test(l), l);
   for (const l of ['    "left-pad": "^1.3.0",', '    "lib": ["es2022"],', 'line-length = 100', '    "test": "mocha"', '"no-var": "error"'])
     assert.ok(!LOOSENS.test(l), l);
+});
+
+test("projectChecks takes a format check: one script, a Makefile target, gofmt in a Go module, black or ruff format", () => {
+  assert.deepEqual(projectChecks(dir(pkg({ format: "prettier --write .", "format:check": "prettier --check .", "prettier:check": "prettier -c ." })), "npm test"), ["npm run -s format:check"]);
+  assert.deepEqual(projectChecks(dir(pkg({ "lint:format": "prettier --write ." })), "npm test"), [], "a script that rewrites files isn't a check");
+  assert.deepEqual(projectChecks(dir({ Makefile: "fmt-check:\n\tgofmt -l .\n", "go.mod": "module x\n" }), "go test ./..."), ["make fmt-check", "go vet ./..."]);
+  assert.deepEqual(projectChecks(dir({ "go.mod": "module x\n" }), "test -z \"$(gofmt -l .)\" && go test ./..."), ["go vet ./..."]);
+  assert.deepEqual(projectChecks(dir({ "pyproject.toml": "[tool.black]\nline-length = 100\n" }), "pytest"), ["black --check ."]);
+  assert.deepEqual(projectChecks(dir({ "pyproject.toml": "[tool.ruff]\n[tool.ruff.format]\nquote-style = 'single'\n" }), "pytest"), ["ruff check", "ruff format --check"]);
+});
+
+test("gofmt -l fails the check when it lists a file", { skip: !hasGo }, async () => {
+  const d = dir({ "go.mod": "module x\n\ngo 1.21\n", "a.go": "package x\n\nfunc A() int { return 1 }\n" });
+  execFileSync("git", ["init", "-q"], { cwd: d });
+  assert.equal((await runProjectCheck("gofmt -l .", d)).exitCode, 0);
+  writeFileSync(join(d, "a.go"), "package x\n\nfunc A() int {return 1}\n");
+  const r = await runProjectCheck("gofmt -l .", d);
+  assert.equal(r.exitCode, 1);
+  assert.match(r.summary, /1 file isn't formatted: a\.go/);
 });
