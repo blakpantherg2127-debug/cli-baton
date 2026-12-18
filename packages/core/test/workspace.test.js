@@ -62,6 +62,11 @@ test("parseTestOutput reads real output from cargo, go, unittest, minitest, test
     { name: "test_m.U.test_fail", message: "AssertionError: 1 != 2" }
   ]);
   assert.deepEqual(counts("unittest-fail.txt"), [2, 2]);
+  // The same output with Windows line endings names the same failures (found on a Windows runner,
+  // where the failing tests' names were missing).
+  const crlf = parseTestOutput(readFileSync(new URL("./fixtures/runners/unittest-fail.txt", import.meta.url), "utf8").replace(/\r?\n/g, "\r\n"));
+  assert.deepEqual(crlf.failures.map((f) => f.name), ["test_m.U.test_err", "test_m.U.test_fail"]);
+  assert.deepEqual([crlf.passed, crlf.failed], [2, 2]);
   // Ruby minitest and test-unit: skips and pendings are neither.
   assert.deepEqual(counts("minitest-pass.txt"), [2, 0]);
   assert.deepEqual(read("minitest-fail.txt").failures, [{ name: "TestB#test_bad", message: "Expected: 1" }, { name: "TestB#test_err", message: "RuntimeError: boom" }]);

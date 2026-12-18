@@ -12,7 +12,8 @@
 param(
   [string]$Agents = "claude",
   [string]$Repos = (Join-Path $env:USERPROFILE "cli-baton-bench-repos"),
-  [string]$Tasks = ""
+  [string]$Tasks = "",
+  [string]$Name = ""
 )
 $ErrorActionPreference = "Stop"
 Set-Location (Split-Path $PSScriptRoot -Parent)
@@ -33,7 +34,21 @@ if ($Agents.Split(",") -contains "claude") {
 
 # Each project needs its own tools; tasks whose tools are missing are left out and listed.
 $all = (Get-Content packages/core/bench/real-repos/tasks.json -Raw | ConvertFrom-Json).tasks
-$python3 = (Has python3) -and ((& python3 --version 2>&1) -match '^Python 3')
+# The Python project's tests run as `python3`. Windows usually has only `python` (or the Store's
+# python3 stand-in, which prints nothing), so for this run alone a python3 that calls your Python 3
+# goes on PATH, in a temporary folder. Nothing is installed and no setting changes.
+function IsPython3($cmd) { if (-not (Has $cmd)) { return $false }; try { return [bool]((& $cmd --version 2>&1 | Out-String) -match 'Python 3') } catch { return $false } }
+$python3 = IsPython3 python3
+if (-not $python3) {
+  $py = if (IsPython3 python) { "python" } elseif (IsPython3 py) { "py -3" } else { $null }
+  if ($py) {
+    $shims = Join-Path ([IO.Path]::GetTempPath()) "cli-baton-shims"
+    New-Item -ItemType Directory -Force $shims | Out-Null
+    Set-Content -Path (Join-Path $shims "python3.cmd") -Value "@$py %*" -Encoding ASCII
+    $env:PATH = "$shims;$env:PATH"
+    $python3 = $true
+  }
+}
 $needs = @{ "lunr.js" = @("make", (Has make)); "go-container" = @("go", (Has go)); "gyp-next" = @("python3", $python3) }
 $run = @(); $left = @()
 foreach ($t in $all) {
@@ -45,11 +60,20 @@ if ($left.Count) { Write-Host "Left out, tool missing: $($left -join ', ')" -For
 if (-not $run.Count) { throw "No task can run on this PC." }
 
 $date = Get-Date -Format "yyyy-MM-dd"
-$name = "$date-real-$($Agents -replace ',', '-')"
+$name = if ($Name) { $Name } else { "$date-real-$($Agents -replace ',', '-')" }
 $out = "packages/core/bench/real-repos/results/$name.json"
 $log = "packages/core/bench/real-repos/results/$name.log"
 Write-Host "Running $($run.Count) tasks with $Agents. Projects are cloned into $Repos the first time (npm install runs there)."
-node packages/core/bench/real-repos.mjs --agents $Agents --tasks ($run -join ",") --repos $Repos --out $out 2>&1 | Tee-Object -FilePath $log
+# Windows PowerShell turns a native program's stderr into errors, which "Stop" would make fatal on
+# the first progress line, so the run itself goes through with "Continue" and its exit code decides.
+$ErrorActionPreference = "Continue"
+# The log is written as UTF-8 line by line (Tee-Object in Windows PowerShell 5.1 writes UTF-16).
+$logPath = Join-Path (Get-Location) $log
+[System.IO.File]::WriteAllText($logPath, "")
+node packages/core/bench/real-repos.mjs --agents $Agents --tasks ($run -join ",") --repos $Repos --out $out 2>&1 | ForEach-Object { $line = "$_"; Write-Host $line; [System.IO.File]::AppendAllText($logPath, $line + [Environment]::NewLine) }
+$code = $LASTEXITCODE
+$ErrorActionPreference = "Stop"
 Write-Host ""
 Write-Host "Results: $($out -replace '\.json$', '.md')  Log: $log"
 Write-Host "Send both files back (or commit them on a branch) so the numbers go into the docs."
+if ($code) { exit $code }

@@ -48,5 +48,12 @@ The real-agent path was checked end to end on Dec 18 with a stand-in for the `cl
 (`bench/stand-in-claude.mjs`). It answers like Claude Code and writes the reference solution, so
 it shows the plumbing works and nothing about what a real agent can do. It ran 3 tasks (JavaScript,
 Go and Python), and all 3 were driven, verified and judged correctly
-([results](../packages/core/bench/real-repos/results/2026-12-18-stand-in-claude.md)). The bench has
-not been run on Windows yet. If something in it breaks there, the `.log` shows where.
+([results](../packages/core/bench/real-repos/results/2026-12-18-stand-in-claude.md)). 
+
+On Windows, CI runs this same script on `windows-latest` with the stand-in CLI, on every change
+(the "real-agent kit on Windows" job). The JavaScript and Go tasks are driven, verified and judged
+correctly there. The Python task is left out on that runner because one of gyp-next's own tests
+(`ninja_test`, which looks for a Visual Studio install and reports it can't find one) already fails
+there before any change; the bench names the test and doesn't count the task
+(D-136). If that happens on your PC too, the run says so in its output and its results, and the
+other tasks still count. If something else breaks, the `.log` shows where.

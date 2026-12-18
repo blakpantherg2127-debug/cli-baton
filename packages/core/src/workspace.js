@@ -69,7 +69,8 @@ function sumOf(s, re) { return [...s.matchAll(re)].reduce((a, m) => a + Number(m
  * @returns {{ passed:number, failed:number, summary:string, failures:Array<{name:string,message:string}> } | null}
  */
 export function parseTestOutput(text) {
-  const s = String(text ?? "");
+  // Windows runners print CRLF line endings; the patterns below expect LF.
+  const s = String(text ?? "").replace(/\r\n/g, "\n");
   let passed = null, failed = null, packages = 0;
   const failures = [];
   const num = (re) => { const m = s.match(re); return m ? Number(m[1]) : null; };
