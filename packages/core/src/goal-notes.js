@@ -7,7 +7,8 @@
 
 const EXPLAINS = {
   manifestChanges: /\bv?\d+\.\d+\.\d+\b|\b(release[sd]?|version(ed|s)?|bump(ed|s)?|publish(ed|ing)?|licen[cs]e|engines?|entry ?points?|exports?|package name|rename the package|requires-python|go\.mod)\b/i,
-  ciChanges: /\b(ci|workflows?|github actions?|actions|pipelines?|travis|circleci|gitlab-ci|appveyor|azure pipelines|buildkite)\b/i,
+  // "Run tests on Go 1.19", "Update tested Go versions": the test matrix, which lives in CI (D-140).
+  ciChanges: /\b(ci|workflows?|github actions?|actions|pipelines?|travis|circleci|gitlab-ci|appveyor|azure pipelines|buildkite)\b|\btest(s|ed|ing)? (on|for|against|with) (go|python|pypy|node(\.js)?|ruby|php|rust)\s*v?\d|\btested (go|python|node(\.js)?|ruby|php|rust) versions\b|\btest (matrix|envs?|environments?)\b/i,
   dependencies: /\b(dependenc(y|ies)|deps|upgrade[sd]?|bump(ed|s)?|install(ed|s)?|update[sd]? (the )?(package|librar)|add (the |a )?(package|library|module))\b/i,
   // "Add a remove() method" asks for no deletion: the verb can't follow "a" or "the", and it has
   // to come with what goes.
