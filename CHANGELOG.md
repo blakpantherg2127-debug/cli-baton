@@ -6,6 +6,7 @@ before 1.0, minor versions may change the API.
 ## 0.2.0 (not yet published)
 
 ### cli-baton
+- **A preflight for the real-agent run** (`real-agent-run.ps1 -Check`, `real-repos.mjs --preflight`, D-139): checks the tools and the sign-in, gets each project ready and runs its tests once, and lists what will run, without starting a relay.
 - **A handoff no longer lists unfinished work as done** (`test/handoff.test.js`, D-138): "Added the flag; the tests are still to write." goes under Open items, or once under In progress when it's where the agent stopped, instead of under Done.
 - **The beta guide, run in CI** (`scripts/beta-check.mjs`, D-137): every command docs/BETA.md asks a tester to try is run in order in an empty home, and every command the guide and README name must exist. Fixes it found: the guide now says `dashboard` prints a link to open (it doesn't open a browser), `continue` reports the turns it imported instead of internal records, setup no longer suggests the agent you already have as the second one, and doctor gives the install command for Claude Code and Gemini CLI.
 - **Test output with Windows line endings is read in full** (`test/workspace.test.js`): the names of failing Python unittest tests (and other runners' multi-line patterns) were missing when the output had CRLF line endings, as it does on a Windows machine.
