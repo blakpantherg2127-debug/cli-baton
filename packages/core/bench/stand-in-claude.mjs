@@ -31,5 +31,11 @@ if (task) {
   text = `Done: ${task.id}.`;
 }
 const id = "stand-in-0000";
-console.log(JSON.stringify({ type: "system", subtype: "init", session_id: id, model: "stand-in", claude_code_version: "2.1.0" }));
-console.log(JSON.stringify({ type: "result", subtype: "success", is_error: false, result: text, session_id: id, usage: { input_tokens: 1, output_tokens: 1 } }));
+const result = { type: "result", subtype: "success", is_error: false, result: text, session_id: id, usage: { input_tokens: 1, output_tokens: 1 } };
+// `--output-format json` prints the result alone, as one object; stream-json prints one event a line.
+const format = args[args.indexOf("--output-format") + 1];
+if (args.includes("--output-format") && format === "json") console.log(JSON.stringify(result));
+else {
+  console.log(JSON.stringify({ type: "system", subtype: "init", session_id: id, model: "stand-in", claude_code_version: "2.1.0" }));
+  console.log(JSON.stringify(result));
+}
