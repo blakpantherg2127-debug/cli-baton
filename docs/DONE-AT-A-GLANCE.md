@@ -14,15 +14,16 @@ page is generated from that one, so the two can't drift (`npm run docs -w cli-ba
 4. Nothing protected changed
 5. No credential is written into the code
 6. No build or tool output is committed
-7. No merge conflict markers
-8. No statement that stops the program in a debugger
-9. No very large file is committed
-10. No file's line endings are converted
-11. No file's mode is changed against what the file is
-12. No path from this machine is written into the work
-13. All the work is committed
-14. With `--clean-verify`, all of it again in a fresh checkout
-15. In a worktree, the branch merges cleanly into the branch it goes into
+7. No file an editor or a patch left behind is committed
+8. No merge conflict markers
+9. No statement that stops the program in a debugger
+10. No very large file is committed
+11. No file's line endings are converted
+12. No file's mode is changed against what the file is
+13. No path from this machine is written into the work
+14. All the work is committed
+15. With `--clean-verify`, all of it again in a fresh checkout
+16. In a worktree, the branch merges cleanly into the branch it goes into
 
 **After every turn, it puts right on its own** ([details](DONE.md#what-it-puts-right-on-its-own)):
 
