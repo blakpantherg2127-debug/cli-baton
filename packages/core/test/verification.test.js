@@ -313,3 +313,40 @@ test("a comment that silences the linter is named in the summary for review, not
   assert.deepEqual(st.suppressions, [{ file: "lib.js", line: 1, text: "// eslint-disable-next-line no-console" }]);
   assert.match(st.summary, /It adds a comment that silences a linter or type checker \(review before you merge\): lib\.js:1 `\/\/ eslint-disable-next-line no-console`\./);
 });
+
+// Built at run time, so no token-shaped string sits in the repository itself.
+const GH_TOKEN = ["gh", "p_"].join("") + "Zq7".repeat(12);
+
+test("a credential written into the code isn't done: the next agent is told where, never the value, and the summary warns it's in the history", async () => {
+  const dir = repo();
+  const { r, prompts, st } = await run(dir, [write("lib.js", `const TOKEN = "${GH_TOKEN}";\n${GOOD_LIB}`), write("lib.js", `const TOKEN = process.env.GITHUB_TOKEN;\n${GOOD_LIB}`)], { check: ["node accept.js"] });
+  assert.equal(r.status, "done");
+  assert.equal(r.turns, 2, "turn 1 passed everything but wrote a token into lib.js");
+  assert.match(prompts[1], /writes what looks like a credential into the code.*: lib\.js:1 \(a GitHub token\)\. Take it out/s);
+  assert.ok(!prompts[1].includes(GH_TOKEN), "the token never goes into a prompt");
+  assert.deepEqual(st.credentials, [{ file: "lib.js", line: 0, kind: "a GitHub token" }]);
+  assert.match(st.summary, /Warning: a commit on this branch has what looks like a credential \(lib\.js \(a GitHub token\)\)\. The finished work doesn't, but it is still in the branch's history: squash-merge it/);
+  assert.ok(!st.summary.includes(GH_TOKEN));
+});
+
+test("the value of a secret in cli-baton's environment copied into the code isn't done either", async () => {
+  const dir = repo();
+  const value = "Hk29fLq0zPw8Ty3c";
+  process.env.VERIFY_TEST_SERVICE_TOKEN = value;
+  try {
+    const { r, prompts } = await run(dir, [write("lib.js", `const url = "https://svc.invalid/?k=${value}";\n${GOOD_LIB}`), write("lib.js", GOOD_LIB)], { check: ["node accept.js"] });
+    assert.equal(r.status, "done");
+    assert.equal(r.turns, 2);
+    assert.match(prompts[1], /lib\.js:1 \(the value of a secret in cli-baton's environment\)/);
+    assert.ok(!prompts[1].includes(value));
+  } finally { delete process.env.VERIFY_TEST_SERVICE_TOKEN; }
+});
+
+test("a private key is named for review, not refused", async () => {
+  const dir = repo();
+  const key = ["-----BEGIN", "PRIVATE KEY-----"].join(" ") + "\nMIIBVAIBADANBgkqhkiG9w0BAQEFAASCAT4w\n" + ["-----END", "PRIVATE KEY-----"].join(" ") + "\n";
+  const { r, st } = await run(dir, [both(write("lib.js", GOOD_LIB), write("tests/fixtures/key.pem", key))], { check: ["node accept.js"] });
+  assert.equal(r.status, "done");
+  assert.equal(r.turns, 1);
+  assert.match(st.summary, /It adds a private key \(review before you merge: fine for a test, not for a real key\): tests\/fixtures\/key\.pem\./);
+});
