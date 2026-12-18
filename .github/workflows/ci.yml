@@ -1,7 +1,15 @@
 name: ci
 on:
+  # A branch with a pull request runs once, for the pull request; pushes to main run for main.
   push:
+    branches: [main]
   pull_request:
+  workflow_dispatch:
+
+# A newer push to the same pull request or branch replaces the run that is still going.
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
 
 jobs:
   test:
