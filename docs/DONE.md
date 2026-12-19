@@ -115,7 +115,8 @@ A relay is **done** only when all of these hold for one committed revision on it
    really there, or a command that exits 0 and changes no file. Green tests and the agent's own
    "done" don't count. When no file changed, only a command counts. What it can't show goes back
    to the agents as work (two rounds, `--verify-rounds`), then the relay ends **unverified**. The
-   evidence is tied to the commit and the list's revision, so a new commit or a correction needs
+   evidence is tied to the commit and the list's revision (a request shown by a passing check command is
+   rechecked on a new commit by running that command, with no model call, D-155), so a new commit or a correction needs
    it again.
 18. **With `--review`, an approval of that exact commit** from an agent that isn't one of the
    implementers. It is kept across restarts. No such agent answering ends **needs-review**; a

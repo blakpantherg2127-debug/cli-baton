@@ -1115,3 +1115,13 @@ and why. P-entries were provisional choices made while the design awaited approv
   counts as a bare step order, but "yes, use Postgres 17" does not. Fact retention is unchanged
   (97.9–98.3%). drone-harness's handoff was right as it stood: its "Next step" is the agent's own
   last plan.
+
+- **D-155 A requirement shown by a passing check is rechecked by running the check, not by a model.**
+  D-142 asks a separate checker on every commit the tests pass on, about every requirement, so a
+  relay that needs a second round pays again for requirements already shown. Now, before asking,
+  each requirement whose latest evidence at this ledger version was a behaviour check (a command
+  that passed and changed no file) runs that command on the new commit; if it passes again, the
+  requirement holds here, recorded as carried. The checker is then asked only about the rest, and
+  not at all when nothing is left. Only behaviour checks carry: a quoted line can stay while the
+  code around it changes what it does. A correction bumps the ledger version, so nothing carries
+  across one, and a mandatory reviewer still reviews every requirement on the exact commit.
