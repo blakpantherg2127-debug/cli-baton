@@ -89,6 +89,31 @@ export function sessionIdOfFile(file) {
   return /([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/i.exec(base)?.[1] ?? base;
 }
 
+const UUID = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i;
+/**
+ * The session id of a log passed with --file. A copy of a log is often renamed ("session-copy.jsonl"),
+ * so when the name has no id, the id the tool wrote inside the log is used (D-154): the
+ * first "sessionId" of a Claude log, the session_meta id of a Codex rollout.
+ */
+export function sessionIdOfLog(file, tool) {
+  const byName = sessionIdOfFile(file);
+  if (UUID.test(byName)) return byName;
+  let head = "";
+  try { head = readFileSync(file, "utf8").slice(0, 256 * 1024); } catch { return byName; }
+  const m = tool === "codex"
+    ? /"type"\s*:\s*"session_meta"[\s\S]*?"(?:id|session_id)"\s*:\s*"([0-9a-f-]{36})"/i.exec(head)
+    : /"sessionId"\s*:\s*"([0-9a-f-]{36})"/i.exec(head);
+  return m?.[1] ?? byName;
+}
+
+/** A readable cli-baton id for an imported log: the tool and the start of its id, never a cut-off word. */
+export function importedId(tool, sourceId) {
+  const raw = String(sourceId ?? "");
+  const clean = raw.replace(/[^A-Za-z0-9_-]/g, "");
+  const part = UUID.test(raw) ? clean.slice(0, 8) : clean.slice(0, 24).replace(/[-_]+$/, "");
+  return `${tool}-${part || "session"}`;
+}
+
 function convert(tool, text) { return tool === "claude" ? fromClaudeCode(text) : fromCodexRollout(text); }
 
 /**
@@ -103,7 +128,7 @@ export async function pickUp(gw, o) {
   let source;
   if (o.file) {
     if (!["claude", "codex"].includes(o.from)) throw new GatewayError("--file needs --from claude|codex", { code: "INVALID_REQUEST" });
-    source = { tool: o.from, file: o.file, id: sessionIdOfFile(o.file), mtime: statSync(o.file).mtimeMs };
+    source = { tool: o.from, file: o.file, id: sessionIdOfLog(o.file, o.from), mtime: statSync(o.file).mtimeMs };
   } else {
     source = o.from === "agy" ? null : latestSession(o.cwd, { from: o.from, env });
     // Antigravity: asked over ACP only when it may hold the newest session (one stat call decides).
@@ -143,7 +168,7 @@ export async function pickUp(gw, o) {
   // A session imported earlier is continued under its id, but it is still the tool's session: the
   // next turn moves to another agent (switchFrom below), it doesn't "stay" as with our own runs.
   const prior = owner || o.fresh ? null : importedSession(gw, source.id);
-  const id = owner ?? prior ?? `${source.tool}-${String(source.id).replace(/[^A-Za-z0-9_-]/g, "").slice(0, 8)}`;
+  const id = owner ?? prior ?? importedId(source.tool, source.id);
   if (o.fresh && gw.sessionStore.exists(id)) gw.sessions.delete(id);
   let message;
   if (owner) message = `Continuing cli-baton session ${id} (the latest ${TOOL_NAMES[source.tool]} log came from cli-baton's last run).`;
