@@ -1227,3 +1227,16 @@ and why. P-entries were provisional choices made while the design awaited approv
   retried, up to three tries. The test uses a stand-in `git` that fails the first add with the
   exact CI error. It runs on Linux and macOS only, since Node starts `git` only as an `.exe` on
   Windows.
+
+- **D-152 An argument the shell split is caught before a relay starts.** Found for real, on a
+  relay on a TypeScript project started from Windows PowerShell 5.1, the default shell on
+  Windows. `--verify 'npx vitest run tests/x.test.ts -t "^(?!resume batch selection)"'` reached
+  cli-baton as `--verify "npx vitest … -t ^(?!resume"` plus the words `batch selection)`, because
+  PowerShell 5.1 drops the double quotes inside a single-quoted argument. cli-baton joined those
+  words onto the goal and ran a command that could never pass (vitest: "Invalid regular
+  expression"). Codex had solved the task in its first turn (a hidden acceptance test passes it
+  3/3), but the relay stopped as stuck after four turns. Claude found the cause and refused to
+  game the check. Now a relay refuses to start when a `--verify`, `--check`, `--hidden-check` or
+  `--setup` value leaves a bracket or double quote open, or when words follow the options after
+  the goal was already given. It says what looks split, why, and what to do instead: PowerShell 7,
+  `\"`, or a script.
