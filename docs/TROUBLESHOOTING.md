@@ -14,6 +14,12 @@ into the issue.
 
 ## Things we hit for real, and what to do
 
+**"The arguments look split by your shell"** (relay exits 2 before starting). In Windows
+PowerShell 5.1, quotes inside a single-quoted argument are dropped, so
+`--verify 'npx vitest run -t "^(?!slow tests)"'` arrives in pieces. Use PowerShell 7 (`pwsh`),
+write the inner quotes as `\"`, or put the command in an npm script and pass `--verify "npm run
+test:relay"`.
+
 **"Codex: model is not supported when using Codex with a ChatGPT account"** (MODEL_NOT_FOUND)
 Your `~/.codex/config.toml` names a model your plan can't use. cli-baton picks the account's
 default model from `codex app-server` (`model/list`) when it detects Codex, so this only happens
