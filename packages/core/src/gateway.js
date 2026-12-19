@@ -706,7 +706,9 @@ export class Gateway {
         if (!v.ok) throw new GatewayError(`not a valid ${SPEC_ID} session: ${v.errors.slice(0, 3).map((e) => `line ${e.line}: ${e.message}`).join("; ")}`, { code: "INVALID_REQUEST", details: v.errors });
         const sid = checkSessionId(id ?? records[0].id);
         const n = store.importRecords(sid, records);
-        return { id: sid, records: n, warnings: v.warnings };
+        const damaged = records.damagedLines ?? [];
+        const warnings = damaged.length ? [...v.warnings, `${damaged.length} damaged line(s) of the ${from === "claude" ? "Claude Code" : "Codex"} log were read past (line${damaged.length === 1 ? "" : "s"} ${damaged.slice(0, 5).join(", ")}${damaged.length > 5 ? ", …" : ""}); the log itself was not changed`] : v.warnings;
+        return { id: sid, records: n, warnings, damagedLines: damaged.length };
       }
     };
   }

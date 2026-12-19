@@ -172,7 +172,9 @@ export function buildSkeleton(session, { recentTurns = 6, workspace } = {}) {
     if (isCompactSummary(turn)) return;
     const user = turn.role === "user";
     for (const s of splitSentences(turn.text)) {
-      if (!user && RE.limit.test(s) && s.length < 200) { wall = { text: clip(s), turn: idx }; continue; }
+      // A link or URL that mentions limits ("[Usage limit best practices](https://…)") is a
+      // reference, not the agent hitting one (found for real in a Codex session, D-157).
+      if (!user && RE.limit.test(s.replace(/\[[^\]]*\]\([^)]*\)/g, "").replace(/https?:\/\/\S+/g, "")) && s.length < 200) { wall = { text: clip(s), turn: idx }; continue; }
       if (RE.supersede.test(s)) supersede(s, idx);
       for (const m of s.matchAll(RE.file)) add("files", m[1].replace(/^\.\//, ""), { turn: idx });
       const isQuestion = /\?$/.test(s);

@@ -179,18 +179,22 @@ export function claudeUserTurn(m, raw) {
  * index (no array of every line) and parsing only the lines kept. A bad line is SESSION_CORRUPT,
  * except a truncated last line (a log still being written).
  */
-export function* jsonLines(text, keep = () => true) {
+export function* jsonLines(text, keep = () => true, { damaged = null } = {}) {
   const s = String(text ?? "");
   let i = 0, n = 0;
   while (i < s.length) {
     let j = s.indexOf("\n", i);
     if (j < 0) j = s.length;
     n++;
-    const line = s.slice(i, s.charCodeAt(j - 1) === 13 ? j - 1 : j);
+    let line = s.slice(i, s.charCodeAt(j - 1) === 13 ? j - 1 : j);
     i = j + 1;
+    // A vendor's log can hold a damaged stretch: NUL bytes left by a crash mid-write, with the
+    // log carrying on after it (found for real in a Codex log). Its lines are read past, counted.
+    if (damaged && line.includes("\u0000")) line = line.replace(/\u0000+/g, "");
     if (!line.trim() || !keep(line)) continue;
     try { yield JSON.parse(line); } catch {
       if (!s.slice(i).trim()) return; // a truncated last line: a log still being written
+      if (damaged) { damaged.lines.push(n); continue; }
       throw new GatewayError(`session line ${n} is not valid JSON`, { code: "SESSION_CORRUPT" });
     }
   }
@@ -202,10 +206,17 @@ export function* jsonLines(text, keep = () => true) {
 // record's own type always appears as "type":"user" / "type":"assistant".
 const claudeTurnLine = (l) => (l.includes('"type":"assistant"') || (l.includes('"type":"user"') && !l.includes('"toolUseResult"')));
 
+/** The records, with the line numbers an import read past (a damaged stretch of the vendor's log). */
+function withDamage(records, damaged) {
+  Object.defineProperty(records, "damagedLines", { value: damaged.lines, enumerable: false });
+  return records;
+}
+
 export function fromClaudeCode(text, { id } = {}) {
   const out = [];
   let sessionId = null, created = null, cwd = null, branch = null, lastModel = null;
-  for (const m of jsonLines(text, claudeTurnLine)) {
+  const damaged = { lines: [] };
+  for (const m of jsonLines(text, claudeTurnLine, { damaged })) {
     if (m.type !== "user" && m.type !== "assistant") continue;
     const ts = m.timestamp ?? null;
     if (m.sessionId) sessionId ??= m.sessionId;
@@ -231,7 +242,7 @@ export function fromClaudeCode(text, { id } = {}) {
   const tail = [];
   if (sessionId) tail.push({ type: "native", ts: out.at(-1)?.ts ?? header.created, actor: { tool: "claude" }, id: sessionId, kind: "session" });
   if (branch) tail.push({ type: "workspace", ts: out.at(-1)?.ts ?? header.created, branch });
-  return [header, ...out, ...tail];
+  return withDamage([header, ...out, ...tail], damaged);
 }
 
 // Codex logs injected context as user messages too: AGENTS.md text, environment and permission
@@ -286,7 +297,8 @@ function codexTurnLine(l) {
 export function fromCodexRollout(text, { id } = {}) {
   const out = [];
   let threadId = null, created = null, cwd = null, git = null;
-  for (const m of jsonLines(text, codexTurnLine)) {
+  const damaged = { lines: [] };
+  for (const m of jsonLines(text, codexTurnLine, { damaged })) {
     const ts = m.timestamp ?? null;
     const p = m.payload ?? {};
     if (m.type === "session_meta") { threadId = p.id ?? p.session_id ?? threadId; created = p.timestamp ?? ts ?? created; cwd = p.cwd ?? cwd; git = p.git ?? git; continue; }
@@ -308,5 +320,5 @@ export function fromCodexRollout(text, { id } = {}) {
   const tail = [];
   if (threadId) tail.push({ type: "native", ts: out.at(-1)?.ts ?? header.created, actor: { tool: "codex" }, id: threadId, kind: "thread" });
   if (git?.branch || git?.commit_hash) tail.push({ type: "workspace", ts: out.at(-1)?.ts ?? header.created, branch: git.branch ?? null, head: git.commit_hash ?? null });
-  return [header, ...out, ...tail];
+  return withDamage([header, ...out, ...tail], damaged);
 }

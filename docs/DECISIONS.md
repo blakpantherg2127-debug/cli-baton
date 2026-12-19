@@ -1289,3 +1289,18 @@ and why. P-entries were provisional choices made while the design awaited approv
   request when there is one, else the first sentences without a leading bold label. On the real
   log, the goal is now the user's `/goal`. Still open: the summary's pending tasks are as of the
   compaction, so later work can leave some stale.
+- **D-157 Real Codex sessions: a damaged log still imports; a link about limits isn't a wall.**
+  The first handoffs from the maintainer's own Codex sessions, read from scratch copies, found two
+  problems:
+  - A 7 MB session failed outright with `SESSION_CORRUPT: session line 2104 is not valid JSON`.
+    That line began with about 40 KB of NUL bytes, the mark of a crash mid-write on Windows, and
+    Codex carried on writing after it. The hint (`gw.sessions.delete(id)`) was meant for the
+    library and made no sense on the command line.
+  - A 15-turn session's handoff told the next agent "The previous agent stopped here because it
+    hit its usage limit". The evidence was Codex's link "[Usage limit best practices](https://…)".
+
+  Now importing a vendor's log (Claude Code or Codex) strips NUL bytes from a line, which recovered
+  the real line in full, and reads past a line that still won't parse. The import says how many,
+  and the log itself is never changed. cli-baton's own session files stay strict. Limit wording
+  inside a markdown link or a URL no longer counts as a wall. On the real logs, both handoffs now
+  carry the right goal and latest request, and neither claims a limit.

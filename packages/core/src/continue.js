@@ -186,6 +186,7 @@ export async function pickUp(gw, o) {
     // number matches what the person sees in their agent.
     const turns = gw.sessions.records(r.id ?? id).filter((x) => x.type === "turn").length;
     message = `Imported your ${TOOL_NAMES[source.tool]} session from ${new Date(source.mtime).toLocaleString()} (${turns} turn${turns === 1 ? "" : "s"}) as ${id}.`;
+    if (r.damagedLines) message += ` ${r.damagedLines} damaged line(s) of your log (a crash mid-write leaves these) were read past; the log itself is unchanged.`;
   }
   // Imported from a tool: continue on a different agent. Our own headless session: stay with the
   // agent that was doing the work while it is ready.
