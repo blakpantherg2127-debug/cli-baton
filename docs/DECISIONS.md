@@ -1115,3 +1115,14 @@ and why. P-entries were provisional choices made while the design awaited approv
   counts as a bare step order, but "yes, use Postgres 17" does not. Fact retention is unchanged
   (97.9–98.3%). drone-harness's handoff was right as it stood: its "Next step" is the agent's own
   last plan.
+
+- **D-147 Relays handle paths past Windows' 260-character limit.** Found for real: a relay on a
+  TypeScript project (a scratch clone of a real one) could not even create its worktree, because
+  git stopped with "Filename too long" on a 115-character file name. The file checks out fine in
+  the user's own short checkout. The worktree lives under the app data folder, about 90
+  characters deep, and 54 more when that folder is redirected (as it is for apps installed from
+  the Store). The error also carried a hint to change `--setup`, which had nothing to do with it.
+  Now a relay turns on git's `core.longpaths` through git's environment configuration
+  (`GIT_CONFIG_COUNT`/`KEY`/`VALUE`, git 2.31+). That reaches cli-baton's own git calls and the
+  agents' git alike, adds to any settings already in the environment, and never writes to the
+  user's git config. It is Windows only. The `--setup` hint now appears only when setup failed.
