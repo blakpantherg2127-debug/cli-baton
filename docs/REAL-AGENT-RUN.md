@@ -37,7 +37,17 @@ The script:
    `.log` next to it.
 
 **What it costs.** Each task is one relay of up to 20 Claude Code turns on your plan, and there are
-at most 15 tasks. Ctrl+C stops it, and tasks already judged stay in the log.
+at most 15 tasks. Since D-142 each done is also checked by one more read-only call that confirms
+what was asked was done. Ctrl+C stops it, and tasks already judged stay in the results: add
+`-Resume` (the same day, or with the same `-Name`) to skip them and carry on.
+
+**Live, not scripted.** A real-agent run uses real time: at a usage limit it waits for the
+provider's real reset, and the limits it learns are kept in cli-baton's shared state, as they are
+for any relay on the PC. Each run's branch is kept for review under
+`%USERPROFILE%\.cache\cli-baton-real-repos-runs` (`--work` picks another folder). The results
+say `Evidence: live`; the scripted bench says `scripted`, and the two are never mixed in one file.
+The preflight spends no model call beyond the one-word sign-in check; `real-repos.mjs --probe`
+is a separate opt-in call that sends each agent one short prompt.
 
 **What to send back.** The `.md`, `.json` and `.log` files, so the numbers go into the README.
 

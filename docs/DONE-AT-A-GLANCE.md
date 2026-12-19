@@ -24,6 +24,8 @@ page is generated from that one, so the two can't drift (`npm run docs -w cli-ba
 14. All the work is committed
 15. With `--clean-verify`, all of it again in a fresh checkout
 16. In a worktree, the branch merges cleanly into the branch it goes into
+17. What was asked holds, shown with evidence
+18. With `--review`, an approval of that exact commit
 
 **After every turn, it puts right on its own** ([details](DONE.md#what-it-puts-right-on-its-own)):
 

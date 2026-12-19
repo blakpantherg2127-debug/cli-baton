@@ -12,7 +12,8 @@ import { registerRelay } from "../src/supervise.js";
 import { dashboardReport, serveDashboard, projectFolders, renderDashboardText } from "../src/dashboard.js";
 
 const git = (cwd, ...args) => execFileSync("git", args, { cwd, encoding: "utf8" }).trim();
-const quiet = { out: { write() {} }, info: () => {} };
+// These tests are about other behaviour; checking the work against the goal has its own tests (completion.test.js).
+const quiet = { verifyRequirements: false, out: { write() {} }, info: () => {} };
 
 function repo() {
   const dir = mkdtempSync(join(tmpdir(), "dash-repo-"));

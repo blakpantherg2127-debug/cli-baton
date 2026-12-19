@@ -54,7 +54,8 @@ async function setup(agents, clock) {
   return { dir, gw };
 }
 
-const quiet = { out: { write() {} }, info: process.env.RELAY_DEBUG ? (s) => console.error(s) : () => {} };
+// These tests are about other behaviour; checking the work against the goal has its own tests (completion.test.js).
+const quiet = { verifyRequirements: false, out: { write() {} }, info: process.env.RELAY_DEBUG ? (s) => console.error(s) : () => {} };
 
 test("relay: a wall mid-task hands off to the next agent, tests decide when it's done, every turn is a checkpoint", async () => {
   const clock = { t: Date.parse("2026-12-16T10:00:00Z") }, log = [], notes = [];
@@ -164,13 +165,13 @@ test("relay --review: a different agent reviews the diff when tests pass; its is
     assert.deepEqual(st.reviews.map((x) => [x.by, x.approve]), [["rev", false], ["rev", true]]);
     assert.equal(st.turns.length, 4, "3 turns to pass, 1 more to fix the review");
     assert.match(log.at(-1).prompt, /reviewer \(rev\) found these problems[\s\S]*must end with a 'done' line/);
-    assert.match(reviews[0], /## Task\nWrite three steps\. See SPEC\.md\.[\s\S]*## Diff[\s\S]*aa step/, "the reviewer sees the goal and the whole diff");
-    assert.match(reviews[0], /## SPEC\.md\nEach step line ends with the word step\./, "and the files the goal names");
+    assert.match(reviews[0], /## Requirements\n- R1 \(requirement\): Write three steps\.[\s\S]*## Diff[\s\S]*aa step/, "the reviewer sees what was asked and the whole diff");
+    assert.match(reviews[0], /### SPEC\.md\n {3}1\| Each step line ends with the word step\./, "and the files the goal names");
     assert.match(st.summary, /approved by rev/);
   } finally { await gw.close(); }
 });
 
-test("relay --review: review rounds are capped, and with no other agent the result is marked unreviewed", async () => {
+test("relay --review: rejected after the last round is changes-requested, and with no other agent it needs a review; neither is done (D-142)", async () => {
   const clock = { t: Date.now() }, log = [];
   const picky = { id: "rev", kind: "cli", capabilities: () => ({ agentMode: false }), invoke: async () => ({ text: '{"approve":false,"issues":["never happy"]}', usage: { input: 1, output: 1 } }) };
   const dir = repo();
@@ -178,16 +179,18 @@ test("relay --review: review rounds are capped, and with no other agent the resu
     config: { targets: { aa: { adapter: "aa", provider: "a" }, rev: { adapter: "rev", provider: "r" } } } });
   try {
     const r = await relay(gw, { ...quiet, cwd: dir, goal: "Write three steps.", verify: "node check.js", on: ["aa"], review: true, reviewRounds: 2, now: () => clock.t });
-    assert.equal(r.status, "done");
+    assert.equal(r.status, "changes-requested");
     assert.deepEqual(r.reviewOpen, ["never happy"]);
     assert.equal(readRelay(gw).reviews.length, 2);
+    assert.deepEqual(readRelay(gw).pendingReview.issues, ["never happy"], "a resume hands them to the next agent");
   } finally { await gw.close(); }
   const dir2 = repo();
   const gw2 = await createGateway({ adapters: [agent("aa", { clock, log })], detect: false, now: () => clock.t, stateDir: join(dir2, ".clibaton"), sharedStateDir: false, config: { targets: { aa: { adapter: "aa", provider: "a" } } } });
   try {
     const r = await relay(gw2, { ...quiet, cwd: dir2, goal: "Write three steps.", verify: "node check.js", review: true, now: () => clock.t });
-    assert.equal(r.status, "done");
-    assert.match(readRelay(gw2).summary, /unreviewed/);
+    assert.equal(r.status, "needs-review");
+    assert.match(readRelay(gw2).summary, /Not done until it is reviewed/);
+    assert.equal(readRelay(gw2).pendingApproval.kind, "review");
   } finally { await gw2.close(); }
 });
 

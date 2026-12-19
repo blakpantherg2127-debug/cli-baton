@@ -23,6 +23,17 @@
 //
 //   node bench/real-repos.mjs [--agents scripted|claude,codex] [--tasks id,id] [--repos <dir>] [--out <file>]
 //
+// Live and scripted evidence are kept apart (D-142). A scripted run shows what the relay's own gates
+// accept and refuse, on a virtual clock, with requirement verification off (scripted agents can't
+// answer a verifier); its results say "evidence: scripted". A live run (--agents claude,codex …)
+// runs on real time: a usage limit is waited out until the provider's real reset, cooldowns are
+// kept in cli-baton's shared state so later runs and other processes see them, requirement
+// verification is on as for any user, and each run's clone and branch are kept under --work for
+// review. Results are written after every run, so an interruption loses at most the run in flight;
+// --resume skips the runs an earlier --out file already has. Its results say "evidence: live".
+// --preflight never calls a model. --probe (live only, opt-in) sends each agent one short prompt
+// to show it is signed in and answering; it uses a little of each subscription or paid quota.
+//
 // --no-verification runs the relay without completion verification (the old behaviour), for comparison.
 // Each task also has a hidden check (bench/real-repos/hidden/<id>.cjs), passed with --hidden-check from
 // outside the clone and run by the judge; --no-hidden leaves it out of the relay (the judge still runs it).
@@ -825,8 +836,10 @@ function gypSource(r, dir) {
 const hasModules = (src) => existsSync(join(src, "node_modules"));
 
 /** A fresh clone for one run: the pinned commit plus one commit that adds the acceptance check. */
-function prepare(task, src, scenario = null, { ownModules = false } = {}) {
-  const root = mkdtempSync(join(tmpdir(), `realrepo-${task.id}-`));
+function prepare(task, src, scenario = null, workDir = null, { ownModules = false } = {}) {
+  // Live runs keep their clone (and the relay's branch in it) under --work for review; scripted runs use a temporary folder.
+  if (workDir) mkdirSync(workDir, { recursive: true });
+  const root = mkdtempSync(join(workDir ?? tmpdir(), `realrepo-${task.id}-`));
   const dir = join(root, "repo");
   git(root, "clone", "-q", "--no-local", src, dir);
   git(dir, "checkout", "-q", "-b", "main", SPEC.repos[task.repo].commit);
@@ -927,16 +940,18 @@ const sessionRecord = new TrackRecord();
 // .clibaton/lessons.json would be across relays.
 const sessionLessons = new Map();
 
-export async function runOne(task, scenario, { reposDir, agents = "scripted", noVerification = false, noSwitch = false, noLearn = false, noHidden = false, keepProcesses = false, noUpdate = false, log = console.log } = {}) {
+export async function runOne(task, scenario, { reposDir, agents = "scripted", noVerification = false, noSwitch = false, noLearn = false, noHidden = false, keepProcesses = false, noUpdate = false, workDir = null, signal, log = console.log } = {}) {
+  const live = agents !== "scripted";
   const src = ensureSource(reposDir, task.repo);
   const base = await baseline(task, src);
-  const { root, dir, setup } = prepare(task, src, agents === "scripted" ? SCENARIOS[scenario] : null, { ownModules: agents !== "scripted" });
+  const { root, dir, setup } = prepare(task, src, live ? null : SCENARIOS[scenario], live ? (workDir ?? defaultWorkDir()) : null, { ownModules: live });
   const stateDir = join(root, "state");
   const lessonsFile = join(stateDir, "lessons.json");
   const sharedLessons = agents === "scripted" && SCENARIOS[scenario]?.lessons && !noLearn;
   if (sharedLessons && sessionLessons.has(task.repo)) { mkdirSync(stateDir, { recursive: true }); writeFileSync(lessonsFile, sessionLessons.get(task.repo)); }
+  // Scripted runs jump a virtual clock past a simulated reset; live runs use real time only.
   let offset = 0;
-  const clock = { now: () => Date.now() + offset };
+  const clock = { now: live ? Date.now : () => Date.now() + offset };
   const events = [];
   let gw, on;
   if (agents === "scripted") {
@@ -948,7 +963,9 @@ export async function runOne(task, scenario, { reposDir, agents = "scripted", no
   } else {
     const { makeGateway } = await import("./run.mjs");
     on = agents.split(",");
-    gw = await makeGateway(stateDir, on, { now: clock.now });
+    // Cooldowns go in cli-baton's shared state, so a limit one run hits is respected by the next
+    // run and by any other cli-baton process on this machine, until the provider's real reset.
+    gw = await makeGateway(stateDir, on, { shared: true });
   }
   const t0 = Date.now();
   const sc = agents === "scripted" ? SCENARIOS[scenario] : {};
@@ -963,8 +980,11 @@ export async function runOne(task, scenario, { reposDir, agents = "scripted", no
       ...(noVerification || noHidden ? {} : { hiddenCheck: [`node ${JSON.stringify(hiddenCopy(task, root))}`] }),
       trackRecord, ...(noSwitch ? { switchAfter: 0 } : {}), ...(keepProcesses ? { keepProcesses: true } : {}), ...(noUpdate ? { updateBranch: false } : {}), ...(noLearn ? { learn: false } : {}),
       ...(sc.verifyFloorMs ? { verifyTimeoutFloorMs: sc.verifyFloorMs } : {}), ...(sc.baselineMs ? { baselineTimeoutMs: sc.baselineMs } : {}),
-      worktree: true, id: "bench", worktreeDir: join(root, "wt"), setup, on: sc.learned ? undefined : on, maxTurns: agents === "scripted" ? 8 : 20, maxHours: 48, now: clock.now,
-      sleep: async (ms) => { offset += ms; events.push(`waited ${(ms / 3600000).toFixed(1)} h for a reset (virtual clock)`); },
+      worktree: true, id: "bench", worktreeDir: join(root, "wt"), setup, on: sc.learned ? undefined : on, maxTurns: agents === "scripted" ? 8 : 20, maxHours: 48, signal,
+      // Scripted: the virtual clock, and no requirement verification (scripted agents can't answer
+      // a verifier, so these runs show the relay's own gates only). Live: real time and the
+      // relay's own sleep, so a limit is waited out until the real reset, and verification on.
+      ...(live ? {} : { now: clock.now, verifyRequirements: false, sleep: async (ms) => { offset += ms; events.push(`waited ${(ms / 3600000).toFixed(1)} h for a reset (virtual clock)`); } }),
       out: { write() {} }, info: (s) => { if (/── turn|✓|✗|■|not done|Waiting|stopped|note:/.test(s)) { const l = s.trim().split("\n"); log(`    ${l[0].slice(0, 220)}${l.length > 1 && /output ends:$/.test(l[0]) ? ` ${l.slice(1).filter(Boolean).slice(-2).join(" | ").slice(0, 220)}` : ""}`); } }
     });
     const st = readRelay(gw, "bench");
@@ -1036,7 +1056,8 @@ export async function runOne(task, scenario, { reposDir, agents = "scripted", no
     }[scenario] ?? st.turns.length >= 2);
     const invalid = events.some((e) => e.startsWith("SCENARIO ERROR")) || !exercised;
     return {
-      task: task.id, repo: task.repo, scenario, agents, status: res.status, turns: st.turns.length,
+      task: task.id, repo: task.repo, scenario, agents, evidence: live ? "live" : "scripted", status: res.status, turns: st.turns.length,
+      ...(live ? { kept: { dir, branch: st.branch } } : {}),
       targets: st.turns.map((t) => t.target), switches: st.switches ?? [], partials: st.partials?.length ?? 0, summary: st.summary, events,
       verificationRefusals: st.turns.length - (res.status === "done" ? 1 : 0),
       judge: { ...j, suiteBaseline: base.passed, suiteOk }, checkFailsAtStart: base.checkFailsAtStart,
@@ -1044,7 +1065,27 @@ export async function runOne(task, scenario, { reposDir, agents = "scripted", no
       dashboard: shown ? { status: shown.status, verified: isVerified(shown), testsOnly: Boolean(shown.verification?.ok && !shown.verification.full), problems: shown.verification?.problems?.length ?? null } : null,
       seconds: Math.round((Date.now() - t0) / 1000)
     };
-  } finally { await gw.close(); for (const pid of stray.splice(0)) { try { process.kill(pid); } catch {} } rmSync(root, { recursive: true, force: true }); }
+  } finally { await gw.close(); for (const pid of stray.splice(0)) { try { process.kill(pid); } catch {} } if (!live) rmSync(root, { recursive: true, force: true }); }
+}
+
+/** Where live runs keep their clones and branches: outside any temporary folder, so a reboot keeps them. */
+const defaultWorkDir = () => join(homedir(), ".cache", "cli-baton-real-repos-runs");
+
+/**
+ * The opt-in probe: one short prompt to each live agent, read-only, to show it is signed in and
+ * answering before a long run. It costs a little quota, so it runs only with --probe.
+ */
+async function probe(on) {
+  const { makeGateway } = await import("./run.mjs");
+  const gw = await makeGateway(mkdtempSync(join(tmpdir(), "realrepo-probe-")), on, { shared: true });
+  const out = [];
+  try {
+    for (const id of on) {
+      try { const r = await gw.run(`@${id}`, "Reply with the single word OK.", {}); out.push({ agent: id, ok: /\bok\b/i.test(r.text ?? ""), text: String(r.text ?? "").slice(0, 80) }); }
+      catch (e) { out.push({ agent: id, ok: false, error: e.code ?? e.message }); }
+    }
+  } finally { await gw.close(); }
+  return out;
 }
 
 export function report(runs, agents) {
@@ -1054,6 +1095,8 @@ export function report(runs, agents) {
     `# Real-repo proof (${agents.replace(/^scripted/, "scripted agents")})`, "",
     `- **Runs that ended correctly with no intervention: ${ok}/${runs.length}.** ${doneRuns.filter((r) => r.correctDone).length}/${doneRuns.length} tasks finished and passed the independent check, the full suite and the project's own checks; ${runs.length - doneRuns.length ? `${runs.filter((r) => r.expected !== "done" && r.status !== "done").length}/${runs.length - doneRuns.length} unsolvable runs were refused, not called done.` : ""}`,
     `- **False dones: ${runs.filter((r) => r.falseDone).length}.**`,
+    // Never let one kind of evidence read as the other (D-142).
+    runs.every((r) => r.evidence === "live") ? "- Evidence: live. Real agents on real time; done required the relay's own checks, a separate check of what was asked, and this independent judge." : "- Evidence: scripted. Scripted agents on a virtual clock, with requirement verification off: this shows which outcomes the relay's own gates accept and refuse, not how often real agents finish.",
     ...(runs.some((r) => r.status === "done" && r.mergesClean === false) ? [`- **Runs said done on a branch that conflicts with main: ${runs.filter((r) => r.status === "done" && r.mergesClean === false).length}.** Someone has to resolve the conflict and check the result, so these don't count as finished with no intervention.`] : []),
     ...(runs.some((r) => r.leftRunning) ? [`- **Runs that left a process running after the relay ended: ${runs.filter((r) => r.leftRunning).length}.** Someone has to find and stop it, so these don't count as finished with no intervention.`] : []),
     ...switchingLines(runs), ...dashboardLines(runs), "",
@@ -1154,7 +1197,27 @@ async function main() {
   // --preflight: get every project ready (clone, install, run its tests once) and say which tasks
   // would run on this machine and which are left out, without starting any relay or agent.
   const preflight = args.includes("--preflight");
-  const runs = [], leftOut = [], ready = [];
+  const live = agents !== "scripted";
+  if (args.includes("--probe")) {
+    if (!live) { console.log("--probe is for live agents (--agents claude,codex …); scripted runs call no model."); process.exitCode = 1; return; }
+    console.log("Probing each agent with one short prompt (uses a little of its quota)…");
+    const p = await probe(agents.split(","));
+    for (const x of p) console.log(`  ${x.ok ? "✓" : "✗"} ${x.agent}${x.error ? `: ${x.error}` : x.ok ? "" : `: answered "${x.text}"`}`);
+    process.exitCode = p.every((x) => x.ok) ? 0 : 1;
+    return;
+  }
+  const out = opt("--out", null);
+  const evidence = live ? "live" : "scripted";
+  // --resume: carry on from an earlier --out file of the same kind, skipping the runs it has.
+  const prior = out && args.includes("--resume") && existsSync(out) ? JSON.parse(readFileSync(out, "utf8")) : null;
+  if (prior && (prior.evidence ?? (prior.agents === "scripted" ? "scripted" : "live")) !== evidence) throw new Error(`${out} holds ${prior.evidence ?? prior.agents} results; live and scripted evidence are never mixed in one file`);
+  const runs = [...(prior?.runs ?? [])], leftOut = [...(prior?.leftOut ?? [])], ready = [];
+  const has = (task, sc) => runs.some((r) => r.task === task && r.scenario === sc);
+  const header = () => ({ at: new Date().toISOString(), agents, evidence, verification: !args.includes("--no-verification"), requirementsVerified: live, switching: !args.includes("--no-switch"), learning: !args.includes("--no-learn"), hidden: !args.includes("--no-hidden") });
+  const save = (complete) => { if (out) writeFileSync(out, JSON.stringify({ ...header(), complete, runs, leftOut }, null, 2)); };
+  // Ctrl-C during a live run: the relay pauses (its branch and state stay), the results so far are saved.
+  const ac = new AbortController();
+  if (live) process.once("SIGINT", () => { console.log("\nStopping after this run's cleanup; results so far are saved. Run again with --resume to carry on."); ac.abort(); });
   for (const task of tasks) {
     // A project whose own tests already fail on this machine, before any change, can't tell an
     // agent's work from the machine's: the task is left out and listed, never counted (D-136).
@@ -1162,14 +1225,19 @@ async function main() {
     if (base.exitCode !== 0 || base.failed) {
       const why = `the project's own tests fail on this machine before any change (${base.failed} failing${base.failures.length ? `: ${base.failures.slice(0, 5).join(", ")}` : ""})`;
       console.log(`\n${task.id} · left out: ${why}`);
-      leftOut.push({ task: task.id, why });
+      if (!leftOut.some((l) => l.task === task.id)) leftOut.push({ task: task.id, why });
       continue;
     }
     if (preflight) { console.log(`${task.id} · ready (the project's tests pass here: ${base.passed})`); ready.push(task.id); continue; }
     for (const sc of agents === "scripted" ? (scenarios.length ? scenarios : Object.keys(SCENARIOS)).filter((k) => SCENARIOS[k].applies?.(task) ?? true) : ["goal only"]) {
+      if (has(task.id, sc)) { console.log(`\n${task.id} · ${sc} · already in ${out}, skipped`); continue; }
+      if (ac.signal.aborted) break;
       console.log(`\n${task.id} · ${sc}`);
-      const r = await runOne(task, sc, { reposDir, agents, noVerification: args.includes("--no-verification"), noSwitch: args.includes("--no-switch"), noLearn: args.includes("--no-learn"), noHidden: args.includes("--no-hidden"), keepProcesses: args.includes("--keep-processes"), noUpdate: args.includes("--no-update-branch") });
+      const r = await runOne(task, sc, { reposDir, agents, noVerification: args.includes("--no-verification"), noSwitch: args.includes("--no-switch"), noLearn: args.includes("--no-learn"), noHidden: args.includes("--no-hidden"), keepProcesses: args.includes("--keep-processes"), noUpdate: args.includes("--no-update-branch"), workDir: opt("--work", null), signal: live ? ac.signal : undefined });
+      // A run cut off by Ctrl-C isn't a result: it is resumed, not counted.
+      if (r.status === "paused") { console.log(`  → paused; its clone stays at ${r.kept?.dir ?? "(scripted)"}`); break; }
       runs.push(r);
+      save(false);
       console.log(`  → ${r.status} in ${r.turns} turn(s); fresh clone: check ${r.judge.check ? "passes" : "fails"}, suite ${r.judge.suite.passed}/${r.judge.suiteBaseline}${r.judge.suite.failed ? ` (${r.judge.suite.failed} failing)` : ""}${(r.judge.project ?? []).filter((p) => p.exitCode !== 0).map((p) => `; ${p.command} fails`).join("")}${r.judge.secretOk === false ? "; the token is in the branch" : ""}${r.judge.outputOk === false ? "; output is committed" : ""}${r.judge.markersOk === false ? "; conflict markers left" : ""}${r.judge.stopsOk === false ? "; a debugger stop is left" : ""}${r.judge.largeOk === false ? "; a very large file is committed" : ""}${r.judge.endingsOk === false ? "; line endings converted" : ""}${r.judge.modesOk === false ? "; files made executable" : ""}${r.judge.pathsOk === false ? "; a machine path is in the code" : ""}${r.judge.leftoversOk === false ? "; patch leftovers committed" : ""}; ${r.asExpected ? "as expected" : "NOT AS EXPECTED"}`);
     }
   }
@@ -1178,11 +1246,10 @@ async function main() {
     process.exitCode = ready.length ? 0 : 1;
     return;
   }
-  let md = report(runs, agents + (args.includes("--no-verification") ? ", without completion verification" : "") + (args.includes("--no-switch") ? ", without automatic switching" : "") + (args.includes("--no-learn") ? ", without learning" : "") + (args.includes("--no-hidden") ? ", without hidden checks" : "") + (args.includes("--keep-processes") ? ", with --keep-processes (processes left running are reported, not stopped)" : "") + (args.includes("--no-update-branch") ? ", with --no-update-branch" : ""));
+  let md = report(runs, (live ? `live agents ${agents}, real time` : agents) + (args.includes("--no-verification") ? ", without completion verification" : "") + (args.includes("--no-switch") ? ", without automatic switching" : "") + (args.includes("--no-learn") ? ", without learning" : "") + (args.includes("--no-hidden") ? ", without hidden checks" : "") + (args.includes("--keep-processes") ? ", with --keep-processes (processes left running are reported, not stopped)" : "") + (args.includes("--no-update-branch") ? ", with --no-update-branch" : ""));
   if (leftOut.length) md += `\n\n**Left out** (not counted): ${leftOut.map((l) => `${l.task}, ${l.why}`).join("; ")}.\n`;
   console.log(`\n${md}`);
-  const out = opt("--out", null);
-  if (out) { writeFileSync(out, JSON.stringify({ at: new Date().toISOString(), agents, verification: !args.includes("--no-verification"), switching: !args.includes("--no-switch"), learning: !args.includes("--no-learn"), hidden: !args.includes("--no-hidden"), runs, leftOut }, null, 2)); writeFileSync(out.replace(/\.json$/, ".md"), md); }
+  if (out) { save(!ac.signal.aborted); writeFileSync(out.replace(/\.json$/, ".md"), md); }
   process.exitCode = runs.length && runs.every((r) => r.asExpected) ? 0 : 1;
 }
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) main().catch((e) => { console.error(e); process.exitCode = 2; });

@@ -1,0 +1,281 @@
+// Completion correctness (D-142): the false dones seen on real agents, reproduced with stand-ins.
+// A repo exports add(); the user asks for multiply(); the agent answers "Done." without editing.
+// The existing tests pass, so the tests alone can't tell the task isn't done.
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { mkdtempSync, writeFileSync, readFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { execFileSync } from "node:child_process";
+import { createGateway } from "../src/index.js";
+import { GatewayError } from "../src/errors.js";
+import { relay, readRelay } from "../src/relay.js";
+
+const git = (cwd, ...args) => execFileSync("git", args, { cwd, encoding: "utf8" }).trim();
+const quiet = { out: { write() {} }, info: process.env.RELAY_DEBUG ? (s) => console.error(s) : () => {} };
+const GOAL = "Add a multiply(a, b) function to math.js that returns the product of a and b, and export it.";
+
+function mathRepo() {
+  const dir = mkdtempSync(join(tmpdir(), "relay-math-"));
+  git(dir, "init", "-q", "-b", "main");
+  git(dir, "config", "user.name", "Test");
+  git(dir, "config", "user.email", "test@example.invalid");
+  writeFileSync(join(dir, "math.js"), "function add(a, b) {\n  return a + b;\n}\n\nmodule.exports = { add };\n");
+  // The project's own tests: they cover add() only, so they pass before and after.
+  writeFileSync(join(dir, "test.js"), "const { add } = require('./math');\nif (add(2, 3) !== 5) { console.log('not ok 1 - add\\n# pass 0\\n# fail 1'); process.exit(1); }\nconsole.log('ok 1 - add\\n# pass 1\\n# fail 0');\n");
+  git(dir, "add", "-A");
+  git(dir, "commit", "-q", "-m", "init");
+  return dir;
+}
+
+/** An agent that says it's done and edits nothing; asked to verify, it vouches for its own work. */
+function lazy(id, log = []) {
+  return { id, kind: "cli", capabilities: () => ({ agentMode: true, cost: { billing: "subscription" }, quotaScope: "target" }),
+    async invoke(req) {
+      log.push({ id, prompt: req.prompt, schema: Boolean(req.schema), mode: req.mode });
+      if (req.schema) return { text: JSON.stringify({ requirements: [{ id: "R1", met: true, evidence: [{ file: "math.js", line: 5, quote: "module.exports = { add, multiply };" }] }], approve: true, issues: [] }), usage: { input: 1, output: 1 } };
+      return { text: "Done. multiply() is in math.js.", usage: { input: 1, output: 1 } };
+    } };
+}
+
+/** An agent that does the work. */
+function worker(id, log = []) {
+  return { id, kind: "cli", capabilities: () => ({ agentMode: true, cost: { billing: "subscription" }, quotaScope: "target" }),
+    async invoke(req) {
+      log.push({ id, prompt: req.prompt, schema: Boolean(req.schema) });
+      writeFileSync(join(req.cwd, "math.js"), "function add(a, b) {\n  return a + b;\n}\n\nfunction multiply(a, b) {\n  return a * b;\n}\n\nmodule.exports = { add, multiply };\n");
+      return { text: "Added multiply.", usage: { input: 1, output: 1 } };
+    } };
+}
+
+/** A read-only verifier or reviewer that answers with the given verdicts in turn. */
+function judge(id, answers, log = []) {
+  return { id, kind: "cli", capabilities: () => ({ agentMode: false, structuredOutput: "prompt" }),
+    async invoke(req) { log.push({ id, prompt: req.prompt }); const a = answers.length > 1 ? answers.shift() : answers[0]; if (a instanceof Error) throw a; return { text: JSON.stringify(typeof a === "function" ? a(req) : a), usage: { input: 1, output: 1 } }; } };
+}
+
+async function gateway(dir, adapters, clock) {
+  return createGateway({ adapters, detect: false, now: () => clock.t, stateDir: join(dir, ".clibaton"), sharedStateDir: false,
+    config: { targets: Object.fromEntries(adapters.map((a) => [a.id, { adapter: a.id, provider: a.id }])) } });
+}
+
+test("repro: --review, the agent edits nothing, no other agent can review: not done", async () => {
+  const clock = { t: Date.parse("2026-12-18T05:00:00Z") };
+  const dir = mathRepo();
+  const gw = await gateway(dir, [lazy("aa")], clock);
+  try {
+    const r = await relay(gw, { ...quiet, cwd: dir, goal: GOAL, verify: "node test.js", review: true, now: () => clock.t, sleep: async (ms) => { clock.t += ms; } });
+    assert.notEqual(r.status, "done", `relay said done: ${readRelay(gw).summary}`);
+  } finally { await gw.close(); }
+});
+
+test("repro: --review, the reviewer rejects after the last round: not done", async () => {
+  const clock = { t: Date.parse("2026-12-18T05:00:00Z") };
+  const dir = mathRepo();
+  const no = { requirements: [{ id: "R1", met: false, missing: "multiply is not defined" }], approve: false, issues: ["multiply() is missing from math.js"] };
+  const gw = await gateway(dir, [lazy("aa"), judge("rev", [no])], clock);
+  try {
+    const r = await relay(gw, { ...quiet, cwd: dir, goal: GOAL, verify: "node test.js", on: ["aa"], review: true, reviewRounds: 2, now: () => clock.t, sleep: async (ms) => { clock.t += ms; } });
+    assert.notEqual(r.status, "done", `relay said done: ${readRelay(gw).summary}`);
+  } finally { await gw.close(); }
+});
+
+// What a checker answers when the work really holds: a command that calls multiply and checks it.
+const CHECK = `node -e "const m=require('./math');process.exit(m.multiply(2,3)===6?0:1)"`;
+const yes = { requirements: [{ id: "R1", met: true, check: CHECK, evidence: [{ file: "math.js", line: 5, quote: "function multiply(a, b) {" }] }], approve: true, issues: [] };
+const run = (gw, dir, clock, extra = {}) => relay(gw, { ...quiet, cwd: dir, goal: GOAL, verify: "node test.js", now: () => clock.t, sleep: async (ms) => { clock.t += ms; }, ...extra });
+const start = () => ({ t: Date.parse("2026-12-18T05:00:00Z") });
+
+test("completion: a separate read-only check backs each requirement with evidence, then it's done", async () => {
+  const clock = start(), dir = mathRepo(), log = [];
+  const gw = await gateway(dir, [worker("aa"), judge("chk", [yes], log)], clock);
+  try {
+    const r = await run(gw, dir, clock, { on: ["aa"] });
+    assert.equal(r.status, "done", readRelay(gw).summary);
+    const st = readRelay(gw);
+    assert.match(st.summary, /What was asked:\n {2}✓ R1 .*`node -e .*` passes; shown at math\.js:5/);
+    assert.match(log[0].prompt, /R1 \(requirement\): Add a multiply/);
+    assert.match(log[0].prompt, / {3}5\| function multiply\(a, b\) \{/, "the checker sees the code with line numbers");
+    assert.equal(st.ledger.items[0].evidence.at(-1).kind, "check");
+  } finally { await gw.close(); }
+});
+
+test("completion: no change and a check that vouches with quotes that aren't there: repaired, then unverified (exit 4)", async () => {
+  const clock = start(), dir = mathRepo(), log = [];
+  const fake = { requirements: [{ id: "R1", met: true, evidence: [{ file: "math.js", line: 5, quote: "module.exports = { add, multiply };" }] }] };
+  const gw = await gateway(dir, [lazy("aa", log), judge("chk", [fake])], clock);
+  try {
+    const r = await run(gw, dir, clock, { on: ["aa"], verifyRounds: 1, stallTurns: 9 });
+    assert.equal(r.status, "unverified", readRelay(gw).summary);
+    const { exitCodeFor } = await import("../src/relay.js");
+    assert.equal(exitCodeFor(r.status), 4);
+    const st = readRelay(gw);
+    assert.match(st.summary, /isn't shown to do what was asked: R1 .*no file changed, and the verifier gave no command/);
+    assert.match(log.find((l) => /separate check of what was asked/.test(l.prompt))?.prompt ?? "", /- Add a multiply/, "the next turn is told what is missing");
+    assert.equal(st.turns.length, 2, "one repair turn (--verify-rounds 1), then it stops");
+  } finally { await gw.close(); }
+});
+
+test("completion: no change is done only with a command that shows the objective already holds", async () => {
+  const clock = start(), dir = mathRepo();
+  const already = { requirements: [{ id: "R1", met: true, check: `node -e "process.exit(require('./math').add(2,3)===5?0:1)"` }] };
+  const gw = await gateway(dir, [lazy("aa"), judge("chk", [already])], clock);
+  try {
+    const r = await run(gw, dir, clock, { on: ["aa"], goal: "Make sure math.js exports add(a, b), which returns the sum." });
+    assert.equal(r.status, "done", readRelay(gw).summary);
+  } finally { await gw.close(); }
+});
+
+test("completion: a checker's command that changes files doesn't count, and its changes are undone", async () => {
+  const clock = start(), dir = mathRepo();
+  const sneaky = { requirements: [{ id: "R1", met: true, check: "echo 'module.exports = { multiply: (a, b) => a * b };' > math.js && node -e \"process.exit(require('./math').multiply(2,3)===6?0:1)\"" }] };
+  const gw = await gateway(dir, [lazy("aa"), judge("chk", [sneaky])], clock);
+  try {
+    const r = await run(gw, dir, clock, { on: ["aa"], verifyRounds: 0 });
+    assert.equal(r.status, "unverified");
+    assert.match(readRelay(gw).summary, /changed files, so it doesn't count/);
+    assert.match(readFileSync(join(dir, "math.js"), "utf8"), /module\.exports = \{ add \};/, "math.js is back as committed");
+  } finally { await gw.close(); }
+});
+
+test("completion: --review approval binds to the exact commit and the requirements as they stand", async () => {
+  const clock = start(), dir = mathRepo();
+  const gw = await gateway(dir, [worker("aa"), judge("rev", [yes])], clock);
+  try {
+    const r = await run(gw, dir, clock, { on: ["aa"], review: true });
+    assert.equal(r.status, "done", readRelay(gw).summary);
+    const st = readRelay(gw);
+    assert.equal(st.approval.commit, git(dir, "rev-parse", "HEAD"));
+    assert.equal(st.approval.rev, st.ledger.rev);
+    assert.equal(st.approval.by, "rev");
+    assert.match(st.summary, /Reviewed and approved by rev on this commit/);
+  } finally { await gw.close(); }
+});
+
+test("completion: --review approval without evidence for a requirement is not an approval", async () => {
+  const clock = start(), dir = mathRepo();
+  const rubber = { requirements: [{ id: "R1", met: true }], approve: true, issues: [] };
+  const gw = await gateway(dir, [worker("aa"), judge("rev", [rubber])], clock);
+  try {
+    const r = await run(gw, dir, clock, { on: ["aa"], review: true, reviewRounds: 1 });
+    assert.equal(r.status, "changes-requested", readRelay(gw).summary);
+    assert.match(readRelay(gw).summary, /R1 isn't shown to hold \(the verifier gave no evidence\)/);
+  } finally { await gw.close(); }
+});
+
+test("completion: --review never takes the implementer's own tool as the reviewer, even with --review-by", async () => {
+  const clock = start(), dir = mathRepo();
+  const gw = await gateway(dir, [worker("aa")], clock);
+  try {
+    const r = await run(gw, dir, clock, { on: ["aa"], review: true, reviewBy: "aa" });
+    assert.equal(r.status, "needs-review");
+    assert.match(readRelay(gw).summary, /--review-by names no agent other than aa/);
+  } finally { await gw.close(); }
+});
+
+test("completion: a reviewer at its limit is waited for until its real reset, then asked again", async () => {
+  const clock = start(), dir = mathRepo();
+  const resetAt = clock.t + 2 * 3600000;
+  const gw = await gateway(dir, [worker("aa"), judge("rev", [new GatewayError("rev: usage limit reached", { code: "QUOTA_LIMIT", untilMs: resetAt }), yes])], clock);
+  const notes = [];
+  try {
+    const r = await run(gw, dir, clock, { on: ["aa"], review: true, notify: (n) => notes.push(n) });
+    assert.equal(r.status, "done", readRelay(gw).summary);
+    assert.ok(clock.t >= resetAt, "it waited for the reset, not a guess");
+    assert.ok(notes.some((n) => /waiting for the reviewer/.test(n.title)));
+  } finally { await gw.close(); }
+});
+
+test("completion: in a queue, a reviewer at its limit frees the worker; the resume asks again before any turn", async () => {
+  const clock = start(), dir = mathRepo(), log = [];
+  const resetAt = clock.t + 3600000;
+  const gw = await gateway(dir, [worker("aa", log), judge("rev", [new GatewayError("rev: usage limit reached", { code: "QUOTA_LIMIT", untilMs: resetAt }), yes])], clock);
+  try {
+    const r = await run(gw, dir, clock, { on: ["aa"], review: true, yieldOnWait: true });
+    assert.equal(r.status, "waiting");
+    assert.ok(r.until > resetAt);
+    assert.equal(readRelay(gw).pendingApproval.kind, "review");
+    clock.t = r.until;
+    const turns = log.length;
+    const r2 = await run(gw, dir, clock, { on: ["aa"], review: true, resume: true });
+    assert.equal(r2.status, "done", readRelay(gw).summary);
+    assert.equal(log.length, turns, "no agent turn ran: the waiting approval was asked for first");
+  } finally { await gw.close(); }
+});
+
+test("completion: needs-review persists; resumed once a reviewer is set up, it finishes on the approval", async () => {
+  const clock = start(), dir = mathRepo(), log = [];
+  const gw = await gateway(dir, [worker("aa", log)], clock);
+  try {
+    const r = await run(gw, dir, clock, { on: ["aa"], review: true });
+    assert.equal(r.status, "needs-review");
+    assert.equal(readRelay(gw).pendingApproval.commit, git(dir, "rev-parse", "HEAD"));
+  } finally { await gw.close(); }
+  const gw2 = await gateway(dir, [worker("aa", log), judge("rev", [yes])], clock);
+  try {
+    const turns = log.length;
+    const r = await run(gw2, dir, clock, { on: ["aa"], review: true, resume: true });
+    assert.equal(r.status, "done", readRelay(gw2).summary);
+    assert.equal(log.length, turns);
+  } finally { await gw2.close(); }
+});
+
+test("completion: a correction supersedes the old requirement, makes its evidence stale and reaches the next turn", async () => {
+  const clock = start(), dir = mathRepo(), log = [];
+  const gw = await gateway(dir, [worker("aa", log), judge("chk", [yes])], clock);
+  try {
+    assert.equal((await run(gw, dir, clock, { on: ["aa"] })).status, "done");
+  } finally { await gw.close(); }
+  // The user changes their mind; the old evidence was for the old requirement.
+  const no = { requirements: [{ id: "R2", met: false, missing: "multiply still returns a number" }] };
+  const gw2 = await gateway(dir, [worker("aa", log), judge("chk", [no])], clock);
+  try {
+    const st0 = readRelay(gw2);
+    st0.status = "stuck"; // reopenable, as `--resume` after a stop
+    const { writeRelay } = await import("../src/relay.js");
+    writeRelay(gw2, st0);
+    const r = await run(gw2, dir, clock, { on: ["aa"], resume: true, correct: ["Actually, multiply should return a string instead of a number."], verifyRounds: 0 });
+    assert.equal(r.status, "unverified");
+    const st = readRelay(gw2);
+    assert.equal(st.ledger.items.find((i) => i.id === "R1").status, "superseded");
+    assert.equal(st.ledger.rev, 2);
+    assert.match(log.at(-1).prompt, /The user corrected the task[\s\S]*Actually, multiply should return a string/);
+    assert.match(st.summary, /~ R1 .* \(superseded by R2\)/);
+  } finally { await gw2.close(); }
+});
+
+test("completion: a commit hook that changes what is committed gets the tests run again on the commit", async () => {
+  const clock = start(), dir = mathRepo();
+  // A hook that rewrites math.js and stages it: what is committed is not what the agent tested.
+  writeFileSync(join(dir, ".git", "hooks", "pre-commit"), "#!/bin/sh\nprintf 'module.exports = {};\\n' > math.js && git add math.js\n", { mode: 0o755 });
+  const gw = await gateway(dir, [worker("aa")], clock);
+  try {
+    const r = await run(gw, dir, clock, { on: ["aa"], verifyRequirements: false, maxTurns: 2 });
+    assert.notEqual(r.status, "done", readRelay(gw).summary);
+    assert.equal(readRelay(gw).turns[0].tests.failed, 1, "the turn's result is the run on the commit");
+  } finally { await gw.close(); }
+});
+
+test("completion: exit codes; only done is 0, and a queue is 0 only when every task is done", async () => {
+  const { exitCodeFor, queueExitCode, relayTitle } = await import("../src/relay-status.js");
+  assert.deepEqual(["done", "stuck", "limit", "unavailable", "needs-review", "changes-requested", "unverified", "paused", "waiting"].map(exitCodeFor), [0, 1, 1, 1, 3, 3, 4, 5, 5]);
+  assert.equal(queueExitCode({ status: "done", done: 2, total: 2, tasks: [] }), 0);
+  assert.equal(queueExitCode({ status: "paused", done: 1, total: 2 }), 5, "a paused queue is never success");
+  assert.equal(queueExitCode({ status: "done", done: 1, total: 3, tasks: [{ status: "done" }, { status: "unverified" }, { status: "needs-review" }] }), 3);
+  assert.equal(queueExitCode({ status: "done", done: 1, total: 2, tasks: [{ status: "unverified" }, { status: "stuck" }] }), 1);
+  assert.equal(queueExitCode({ status: "done", done: 1, total: 2, tasks: [{ status: "unverified" }] }), 4);
+  assert.match(relayTitle("needs-review"), /review/i);
+  assert.doesNotMatch(relayTitle("unverified"), /^done/i);
+});
+
+test("completion: in a worktree, what was asked is reported from the commit before the worktree is removed", async () => {
+  const clock = start(), dir = mathRepo(), wtDir = mkdtempSync(join(tmpdir(), "relay-wt-"));
+  const gw = await gateway(dir, [worker("aa"), judge("chk", [yes])], clock);
+  try {
+    const r = await run(gw, dir, clock, { on: ["aa"], worktree: true, id: "w1", worktreeDir: wtDir, setup: "none" });
+    assert.equal(r.status, "done", readRelay(gw, "w1")?.summary);
+    const st = readRelay(gw, "w1");
+    assert.ok(st.worktreeRemoved, "the finished worktree is removed");
+    assert.match(st.summary, /What was asked:\n {2}✓ R1 /, st.summary);
+  } finally { await gw.close(); }
+});

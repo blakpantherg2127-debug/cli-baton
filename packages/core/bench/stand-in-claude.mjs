@@ -21,7 +21,13 @@ const { tasks } = JSON.parse(readFileSync(join(HERE, "real-repos", "tasks.json")
 const task = tasks.find((t) => prompt.includes(t.goal));
 const solExt = (file) => ([".go", ".py"].includes(extname(file)) ? extname(file) : ".js");
 let text = "I couldn't tell which task this is, so I changed nothing.";
-if (task) {
+// Asked to check another agent's work (the relay's read-only verifier or a --review reviewer): it
+// cites the bench's own acceptance check, which fails on the original code, as the command that
+// shows each requirement holds. The relay runs that command itself before it counts.
+if (/^You are verifying work another agent did/m.test(prompt)) {
+  const ids = [...new Set([...prompt.matchAll(/^- (R\d+) \(/gm)].map((m) => m[1]))];
+  text = JSON.stringify({ requirements: ids.map((id) => ({ id, met: true, check: "node .bench/check.js" })), approve: true, issues: [] });
+} else if (task) {
   const parts = task.parts ? task.parts.map((p, i) => ({ ...p, solution: `${task.id}.${i + 1}${solExt(p.file)}` })) : [{ file: task.file, before: task.before, solution: `${task.id}${solExt(task.file)}` }];
   for (const p of parts) {
     const f = join(process.cwd(), p.file), src = readFileSync(f, "utf8");

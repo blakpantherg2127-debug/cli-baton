@@ -50,6 +50,11 @@ import { explainedByGoal } from "./goal-notes.js";
 import { projectChecks, runProjectCheck, describeProjectFailure, notInstalled, loosenedConfig, checksWithOriginalConfig } from "./project-checks.js";
 export { TEST_FILE, TEST_DATA };
 import { takeRelayLock } from "./supervise.js";
+import { newLedger, correct, addFindings, live, unmet, describeLedger } from "./requirements.js";
+import { relayTitle } from "./relay-status.js";
+import { RE as HANDOFF_RE } from "./handoff.js";
+import { checkers, material, evidenceDeps, ask, implementerAdapters } from "./certify.js";
+export { FINAL_STATUSES, RELAY_EXIT, exitCodeFor, queueExitCode } from "./relay-status.js";
 import { mkdtempSync } from "node:fs";
 import { trackRecordFor, taskKind } from "./track-record.js";
 import { lessonsFor, detectConventions, fixedFailures, pitfallOf } from "./lessons.js";
@@ -57,8 +62,7 @@ import { MARKER_VAR, findStrays, stopStrays, describeStrays } from "./strays.js"
 
 const COOLING = new Set(["quota", "transient", "timeout"]);
 
-export const RELAY_DEFAULTS = { maxTurns: 30, maxHours: 24, stallTurns: 3, resetMarginMs: 60000, failedRounds: 3, reviewRounds: 2, maxCrashes: 3, cycleTurns: 2, maxCost: null, maxTokens: null, switchAfter: 2 };
-const REVIEW_DIFF_CHARS = 80000;
+export const RELAY_DEFAULTS = { maxTurns: 30, maxHours: 24, stallTurns: 3, resetMarginMs: 60000, failedRounds: 3, reviewRounds: 2, verifyRounds: 2, maxCrashes: 3, cycleTurns: 2, maxCost: null, maxTokens: null, switchAfter: 2 };
 export const REVIEW_SCHEMA = { type: "object", required: ["approve", "issues"], properties: { approve: { type: "boolean" }, issues: { type: "array", maxItems: 10, items: { type: "string" } } } };
 
 // An in-place relay (on your checkout) keeps its state in relay.json; a relay in a worktree of its
@@ -113,6 +117,8 @@ async function git(cwd, args, signal) {
 
 /** The prompt for a turn: the goal first, then short "continue" prompts that carry the test state. */
 export function turnPrompt(st, tests) {
+  // Corrections the user made since the last turn: said first, whatever else the turn is about.
+  if (st.pendingCorrections?.length) return `The user corrected the task. Where this differs from what was asked before, this holds now:\n${st.pendingCorrections.map((c) => `- ${c}`).join("\n")}\n\n${turnPrompt({ ...st, pendingCorrections: null }, tests)}`;
   if (!st.turns.length && st.pickedUp) {
     return `Continue the task where we left off. Check the current state of the repo first. If the handoff says something was in progress when the session stopped, finish that first; then continue with the latest request. When the task is complete, \`${st.verify}\` must pass. cli-baton runs it after every turn and commits a checkpoint.`;
   }
@@ -130,6 +136,9 @@ export function turnPrompt(st, tests) {
   }
   if (st.pendingVerification?.length) {
     return `Continue the task. \`${st.verify}\` passes, but the task isn't done yet:\n${st.pendingVerification.map((i) => `- ${i}`).join("\n")}\nFix these, and keep \`${st.verify}\` passing.`;
+  }
+  if (st.pendingRequirements?.length) {
+    return `Continue the task. \`${st.verify}\` passes, but a separate check of what was asked found that the work doesn't do all of it yet:\n${st.pendingRequirements.map((m) => `- ${m.text} (${m.why})`).join("\n")}\nDo what is missing. If something already holds, make it visible (for example with a test that shows it). Keep \`${st.verify}\` passing.`;
   }
   if (st.pendingReview) {
     return `Continue the task. \`${st.verify}\` passes, but a reviewer (${st.pendingReview.by}) found these problems. Fix them, and keep \`${st.verify}\` passing:\n${st.pendingReview.issues.map((i) => `- ${i}`).join("\n")}`;
@@ -325,6 +334,7 @@ async function runRelay(gw, o) {
   } else if (st.worktree) {
     lockRelay(gw, o, st);
     const crashed = st.status === "running";
+    reopen(st);
     st.status = "running";
     st.pid = process.pid;
     if (!crashed) st.stallFrom = st.turns.length;
@@ -342,6 +352,7 @@ async function runRelay(gw, o) {
       if (!sw.ok) throw new GatewayError(`could not switch back to ${st.branch}: ${sw.err}`, { code: "INVALID_REQUEST", hint: "Commit or stash your changes, then run `cli-baton relay --resume` again." });
     }
     const crashed = st.status === "running"; // still marked running, yet its process is gone: it crashed
+    reopen(st);
     st.status = "running";
     st.pid = process.pid;
     if (!crashed) st.stallFrom = st.turns.length; // a resume after a stop usually follows a hint: judge progress from here
@@ -352,6 +363,15 @@ async function runRelay(gw, o) {
   }
 
   if (st.worktree) o = { ...o, cwd: st.worktree, repo: st.repo ?? o.repo };
+  // What was asked, kept apart from what the agents say they did: the original ask, the user's
+  // corrections and what they superseded, and review findings still open (D-142).
+  if (!("verifyRequirements" in st)) st.verifyRequirements = o.verifyRequirements !== false;
+  if (!st.ledger) st.ledger = ledgerFrom(gw, st);
+  for (const c of [].concat(o.correct ?? []).filter(Boolean)) {
+    const added = correct(st.ledger, String(c), { at: now() });
+    if (added.length) { st.pendingCorrections = [...(st.pendingCorrections ?? []), String(c)]; info(`  correction recorded: ${added.map((i) => i.id).join(", ")}${st.ledger.items.some((i) => i.status === "superseded" && added.some((a) => a.id === i.supersededBy)) ? " (it replaces an earlier requirement)" : ""}`); }
+  }
+  writeRelay(gw, st);
   // What this project has taught earlier agents: recorded as the relay runs, and handed to every
   // agent the gateway calls here (--no-learn: neither).
   const lessons = o.learn === false ? null : lessonsFor(gw);
@@ -590,15 +610,24 @@ async function runRelay(gw, o) {
       const files = [...new Set(st.outside.flatMap((x) => x.files))];
       summary += ` Note: files in your own checkout changed while it ran (${files.slice(0, 5).join(", ")}${files.length > 5 ? ", …" : ""}, during turn ${st.outside.map((x) => x.turn).join(", ")}). If you didn't change them, an agent wrote outside its worktree; check them before you merge.`;
     }
+    // What was asked, and what shows each part holds on this commit (or why it doesn't). Read
+    // before the worktree is removed below: the commit's tree is read from it.
+    let asked = "";
+    if (st.ledger?.items?.length && (st.verifyRequirements !== false || status !== "done")) {
+      const tree = (await git(o.cwd, ["rev-parse", "HEAD^{tree}"], o.signal)).out;
+      const lines = describeLedger(st.ledger, tree);
+      if (lines.length) asked = `\n\nWhat was asked:\n${lines.map((l) => `  ${l}`).join("\n")}`;
+    }
     if (st.worktree && status === "done" && !(await git(o.cwd, ["status", "--porcelain"], o.signal)).out) {
       // Everything is committed on the branch, so the worktree (and its installed dependencies) can go.
       const rm = await git(o.repo, ["worktree", "remove", "--force", st.worktree], o.signal);
       if (rm.ok) st.worktreeRemoved = true;
     }
     if (review.length) summary += `\n\nReview before you merge:\n${review.map((r) => `- ${r}`).join("\n")}`;
+    summary += asked;
     st.status = status; st.summary = summary; st.endedAt = now();
     writeRelay(gw, st);
-    notify({ title: status === "done" ? "cli-baton relay: done" : "cli-baton relay stopped", message: summary });
+    notify({ title: relayTitle(status), message: summary });
     info(`\n${status === "done" ? "✓" : "■"} ${summary}`);
     return { status, turns: st.turns.length, branch: st.branch, sessionId: st.sessionId, tests: lastTests, ...extra };
   };
@@ -645,24 +674,135 @@ async function runRelay(gw, o) {
     }
     delete st.pendingVerification; delete st.verifyFailures; delete st.lastFailedTree;
     if (st.catchUp) st.catchUp.pending = false;
-    const head = (await git(o.cwd, ["rev-parse", "--short", "HEAD"], o.signal)).out;
-    const sw = st.switches?.length ? `, switching agents ${st.switches.length} time(s) on its own` : "";
-    const done = `Done in ${st.turns.length} turn(s) across ${new Set(st.turns.map((t) => t.target)).size} agent(s)${sw}: \`${st.verify}\` passes${head ? ` on commit ${head}` : ""}${ver.note ? ` (${ver.note})` : ""}.`;
-    if (!st.review) return await finish("done", `${done} Review and merge branch ${st.branch}.`);
-    // Team mode: a different agent reviews the whole change before it counts as done.
-    const v = await review(gw, st, o, info, implementer);
-    if (!v) return await finish("done", `${done} No other agent was ready to review it, so it is unreviewed. Review and merge branch ${st.branch}.`);
-    st.reviews.push({ by: v.by, approve: v.approve, issues: v.issues, at: now() });
-    writeRelay(gw, st);
-    if (v.approve) return await finish("done", `${done} Reviewed and approved by ${v.by}${v.issues.length ? ` (notes: ${v.issues.join("; ")})` : ""}. Merge branch ${st.branch}.`);
-    if (st.reviews.length >= cfg.reviewRounds) return await finish("done", `${done} After ${st.reviews.length} review round(s), ${v.by} still reports: ${v.issues.join("; ")}. Check these before merging ${st.branch}.`, { reviewOpen: v.issues });
-    st.pendingReview = { by: v.by, issues: v.issues };
-    writeRelay(gw, st);
-    return null;
+    return await gate(implementer, ver);
   };
+  const pausedResult = () => { st.status = "paused"; writeRelay(gw, st); info("Relay paused. `cli-baton relay --resume` carries on."); return { status: "paused", turns: st.turns.length, branch: st.branch, sessionId: st.sessionId }; };
+  // Wait for a checker that is at a limit, until its real reset. In a queue the task gives up its
+  // worker and the queue resumes it then. Returns "retry", a result to return, or null (no wait).
+  const waitForChecker = async (cooling, who) => {
+    if (!cooling.length) return null;
+    const at = Math.min(...cooling.map((c) => c.until));
+    if (at >= deadline) return null;
+    const until = Math.max(now(), at) + cfg.resetMarginMs;
+    const names = [...new Set(cooling.map((c) => c.target))].join(", ");
+    st.waitingUntil = until;
+    if (o.yieldOnWait) {
+      st.status = "waiting"; writeRelay(gw, st);
+      info(`  the ${who} (${names}) is at its limit until ${new Date(at).toLocaleString()}; this task waits and frees its worker.`);
+      return { status: "waiting", until, turns: st.turns.length, branch: st.branch, sessionId: st.sessionId, id: st.id };
+    }
+    writeRelay(gw, st);
+    info(`  the ${who} (${names}) is at its limit. Waiting until ${new Date(until).toLocaleString()}, then asking again.`);
+    notify({ title: `cli-baton relay: waiting for the ${who}`, message: `The work passes its tests and waits for ${names}, which is at its limit. Continuing at ${new Date(until).toLocaleTimeString()}.` });
+    await sleep(until - now(), o.signal);
+    delete st.waitingUntil;
+    if (o.signal?.aborted) return pausedResult();
+    return "retry";
+  };
+  // `verify` and every completion check pass on the committed revision. It is done only if the work
+  // shows it does what was asked (checked by a separate read-only context, D-142), and, with
+  // --review, an agent other than the ones that did the work approves this exact commit with the
+  // requirements as they stand now. Returns the relay's result, or null to keep going.
+  const gate = async (implementer, ver) => {
+    for (;;) {
+      // What is committed is what gets checked: a change left in the checkout (a hook that rewrote
+      // a file without staging it) means the commit isn't what was tested.
+      const left = (await git(o.cwd, ["status", "--porcelain", "--untracked-files=no", "--", ".", ":(exclude).clibaton"], o.signal)).out;
+      if (left) {
+        st.pendingVerification = [`files changed after the last commit (${porcelainPaths(left).slice(0, 3).join(", ")}), so the commit isn't what was tested: commit them and keep \`${st.verify}\` passing`];
+        writeRelay(gw, st);
+        info(`  ✗ not done yet: ${st.pendingVerification[0]}`);
+        return null;
+      }
+      const full = (await git(o.cwd, ["rev-parse", "HEAD"], o.signal)).out;
+      const head = full.slice(0, 7);
+      const tree = (await git(o.cwd, ["rev-parse", "HEAD^{tree}"], o.signal)).out;
+      const noChange = Boolean(st.base) && (await git(o.cwd, ["rev-parse", `${st.base}^{tree}`], o.signal)).out === tree;
+      const sw = st.switches?.length ? `, switching agents ${st.switches.length} time(s) on its own` : "";
+      const done = `Done in ${st.turns.length} turn(s) across ${new Set(st.turns.map((t) => t.target)).size} agent(s)${sw}: \`${st.verify}\` passes${head ? ` on commit ${head}` : ""}${ver?.note ? ` (${ver.note})` : ""}.`;
+      const L = st.ledger;
+      const rev = L?.rev ?? 0;
+      const strict = st.verifyRequirements !== false && Boolean(L?.items?.length);
+      const deps = evidenceDeps(st, o, gw);
+      let mat = null;
+      const opts = async (review) => ({ review, strict, noChange, tree, mat: (mat ??= await material(st, o, live(L))), deps, addSpend, at: now() });
+      // 1. What was asked, checked by a separate read-only context (a mandatory reviewer checks it below instead).
+      if (strict && !st.review && unmet(L, tree).length) {
+        const c = checkers(gw, st, { review: false, implementer });
+        let answer = null;
+        for (const id of c.ready) { const a = await ask(gw, st, o, info, id, await opts(false)); if (!a.error) { answer = a; break; } }
+        writeRelay(gw, st);
+        if (!answer) {
+          const cooling = checkers(gw, st, { review: false, implementer }).cooling; // the asks may have just hit a limit
+          st.pendingApproval = { kind: "check", commit: full, tree, rev, waitingFor: cooling.map((x) => x.target), since: st.pendingApproval?.since ?? now() };
+          const w = await waitForChecker(cooling, "agent that checks the work");
+          if (w === "retry") continue;
+          if (w) return w;
+          return await finish("unverified", `\`${st.verify}\` passes on commit ${head}, but no agent could check the work against what was asked, so it isn't verified (passing tests alone don't show the task is done). Not done: sign in another agent and run \`cli-baton relay --resume\`, or check branch ${st.branch} yourself.`);
+        }
+        delete st.pendingApproval;
+        if (answer.missing.length) {
+          st.requirementRounds = (st.requirementRounds ?? 0) + 1;
+          st.pendingRequirements = answer.missing;
+          writeRelay(gw, st);
+          const list = answer.missing.map((m) => `${m.id} "${m.text}" (${m.why})`).join("; ");
+          if (st.requirementRounds > cfg.verifyRounds) return await finish("unverified", `\`${st.verify}\` passes on commit ${head}, but after ${st.requirementRounds} check(s) the work still isn't shown to do what was asked: ${list}. Not done. Work so far is on ${st.branch}; add a hint with \`cli-baton relay --resume --correct "<what you want>"\`, or finish it yourself.`, { missing: answer.missing });
+          info(`  ✗ not done yet: what was asked isn't shown to hold: ${list}`);
+          return null;
+        }
+      }
+      delete st.pendingRequirements;
+      if (!st.review) return await finish("done", `${done} Review and merge branch ${st.branch}.`);
+      // 2. Mandatory review: only an explicit approval of this commit, by an agent independent of the
+      // ones that did the work, with the requirements as they stand now, counts.
+      const appr = st.approval;
+      if (appr && appr.commit === full && appr.rev === rev) return await finish("done", `${done} Reviewed and approved by ${appr.by} on this commit. Merge branch ${st.branch}.`);
+      const c = checkers(gw, st, { review: true, implementer });
+      let v = null;
+      for (const id of c.ready) { const a = await ask(gw, st, o, info, id, await opts(true)); if (!a.error) { v = a; break; } }
+      if (!v) {
+        const cooling = checkers(gw, st, { review: true, implementer }).cooling; // the asks may have just hit a limit
+        st.pendingApproval = { kind: "review", commit: full, tree, rev, waitingFor: cooling.map((x) => x.target), since: st.pendingApproval?.since ?? now() };
+        writeRelay(gw, st);
+        const w = await waitForChecker(cooling, "reviewer");
+        if (w === "retry") continue;
+        if (w) return w;
+        const impl = [...implementerAdapters(gw, st, implementer)].join(" and ");
+        const why = c.all ? `${c.all === 1 ? "the one that could" : "none of those that could"} didn't answer` : st.review.by ? `--review-by names no agent other than ${impl}` : "no other agent is set up";
+        return await finish("needs-review", `\`${st.verify}\` passes on commit ${head}, but --review needs an approval from an agent other than ${impl}, and ${why}. Not done until it is reviewed: sign in another agent${st.review.by ? " or change --review-by" : ""}, then run \`cli-baton relay --resume\` to get the review (or review branch ${st.branch} yourself).`);
+      }
+      delete st.pendingApproval;
+      const found = [...v.issues, ...v.missing.filter((m) => !v.issues.includes(m.text)).map((m) => `${m.id} isn't shown to hold (${m.why})`)];
+      st.reviews.push({ by: v.by, approve: v.approve, issues: found, commit: full, rev, at: now() });
+      if (v.approve) {
+        st.approval = { by: v.by, commit: full, tree, rev, at: now() };
+        writeRelay(gw, st);
+        return await finish("done", `${done} Reviewed and approved by ${v.by} on this commit${v.issues.length ? ` (notes: ${v.issues.join("; ")})` : ""}. Merge branch ${st.branch}.`);
+      }
+      if (L) addFindings(L, v.issues, v.by);
+      st.pendingReview = { by: v.by, issues: found.length ? found : ["The reviewer did not approve but gave no reason."] };
+      writeRelay(gw, st);
+      const rounds = st.reviews.length - (st.reviewFrom ?? 0);
+      if (rounds >= cfg.reviewRounds) return await finish("changes-requested", `\`${st.verify}\` passes on commit ${head}, but ${v.by} did not approve it after ${rounds} review round(s): ${st.pendingReview.issues.join("; ")}. Not done. Fix these, then run \`cli-baton relay --resume\`; the next agent gets them.`, { reviewOpen: st.pendingReview.issues });
+      return null;
+    }
+  };
+  // A relay resumed while it waited for a check or an approval asks for it again before any agent works.
+  let regate = Boolean(st.pendingApproval);
 
   while (true) {
-    if (o.signal?.aborted) { st.status = "paused"; writeRelay(gw, st); info("Relay paused. `cli-baton relay --resume` carries on."); return { status: "paused", turns: st.turns.length, branch: st.branch, sessionId: st.sessionId }; }
+    if (o.signal?.aborted) return pausedResult();
+    if (regate) {
+      regate = false;
+      const at = (await git(o.cwd, ["rev-parse", "HEAD"], o.signal)).out;
+      if (at === st.pendingApproval.commit && passes(lastTests)) {
+        info(`  the work on ${at.slice(0, 7)} passed before and waits for ${st.pendingApproval.kind === "review" ? "a review" : "a check of what was asked"}; asking again`);
+        const r = await onPass(st.turns.at(-1)?.target);
+        if (r) return r;
+        continue;
+      }
+      delete st.pendingApproval;
+    }
     if (st.turns.length >= cfg.maxTurns) return await finish("limit", `Stopped after ${st.turns.length} turns (--max-turns ${cfg.maxTurns}) without \`${st.verify}\` passing. Work so far is on ${st.branch}.`);
     if (now() >= deadline) return await finish("limit", `Stopped after ${cfg.maxHours} h (--max-hours) without \`${st.verify}\` passing. Work so far is on ${st.branch}.`);
     if ((st.crashes ?? 0) >= cfg.maxCrashes) return await finish("stuck", `The relay's process ended unexpectedly ${st.crashes} times in a row during turn ${st.turns.length + 1}, so it stopped instead of trying again. The work from each try is committed on ${st.branch}. Check the relay's log for what ended it, then run \`cli-baton relay --resume\`.`);
@@ -785,6 +925,7 @@ async function runRelay(gw, o) {
     }
 
     failedRounds = 0;
+    delete st.pendingCorrections; // the turn that just ran was told
     const session = gw.sessionStore.load(st.sessionId);
     const ws = session.workspace?.tests ?? null;
     // Only this turn's own result counts. The workspace state is merged across turns, so when the
@@ -800,6 +941,12 @@ async function runRelay(gw, o) {
     const unchanged = commit.ok && Boolean(st.turns.at(-1)?.diffHash) && st.turns.at(-1).diffHash === commit.treeHash;
     if (!passed && unchanged) {
       lastTests = summarize(await rerunIfFlaky(st, lastTests, () => runVerify(st.verify, o.cwd, vopts(st, o, gw)).catch(() => null), info, { always: true }));
+      passed = passes(lastTests);
+    }
+    // A commit hook changed what was committed: the passing run was on other code. Run it on the commit.
+    if (passed && commit.ok && commit.hookChanged) {
+      info(`  a commit hook changed what was committed; running \`${st.verify}\` again on the commit`);
+      lastTests = summarize(await rerunIfFlaky(st, await runVerify(st.verify, o.cwd, vopts(st, o, gw)).catch(() => null), () => runVerify(st.verify, o.cwd, vopts(st, o, gw)).catch(() => null), info));
       passed = passes(lastTests);
     }
     addSpend(st, result);
@@ -827,9 +974,10 @@ async function runRelay(gw, o) {
       if (st.uncommitted.failures >= cfg.stallTurns) return commitStuck();
       continue;
     }
-    const hadReview = Boolean(st.pendingReview);
+    const hadReview = Boolean(st.pendingReview || st.pendingRequirements);
     const prevProblems = st.pendingVerification?.length ?? null;
     delete st.pendingReview;
+    delete st.pendingRequirements; // re-checked below when verify passes
     delete st.pendingVerification; // re-judged below when verify passes
     const prevTurn = st.turns.at(-2);
     const sameTree = Boolean(prevTurn?.diffHash) && prevTurn.diffHash === commit.treeHash;
@@ -889,6 +1037,24 @@ export function improved(prev, cur) {
   if (passes(prev)) return false;
   if (cur.failed < prev.failed) return true;
   return cur.failed === prev.failed && n(cur.passed) && n(prev.passed) && cur.passed > prev.passed;
+}
+
+/** Resuming a relay that ended without an approval or a verified result gives it fresh rounds. */
+function reopen(st) {
+  if (["changes-requested", "unverified", "needs-review"].includes(st.status)) { st.reviewFrom = st.reviews?.length ?? 0; st.requirementRounds = 0; }
+}
+
+/**
+ * The requirements ledger at the start: the goal, or for work picked up from another tool the
+ * session's first request, with its later requests that change or constrain it as corrections.
+ */
+function ledgerFrom(gw, st) {
+  if (st.goal) return newLedger(st.goal);
+  let turns = [];
+  try { turns = (gw.sessionStore.load(st.sessionId).turns ?? []).filter((t) => t.role === "user" && t.text); } catch { /* no session */ }
+  const L = newLedger(turns[0]?.text ?? "");
+  for (const t of turns.slice(1)) if (HANDOFF_RE.supersede.test(t.text) || HANDOFF_RE.constraint.test(t.text)) correct(L, t.text);
+  return L;
 }
 
 function firstUserText(gw, id) {
@@ -1424,7 +1590,9 @@ async function checkpoint(cwd, info, message, signal) {
   let error = null, sha = null;
   const staged = await git(cwd, ["diff", "--cached", "--quiet"], signal);
   const merging = (await git(cwd, ["rev-parse", "-q", "--verify", "MERGE_HEAD"], signal)).ok;
+  let want = null;
   if (!staged.ok || merging) {
+    want = (await git(cwd, ["write-tree"], signal)).out || null; // what git add staged, before any hook runs
     let c = await git(cwd, ["commit", "-q", "-m", message], signal);
     if (!c.ok && /tell me who you are|user\.email|user\.name/i.test(c.err)) c = await git(cwd, ["-c", "user.name=cli-baton relay", "-c", "user.email=cli-baton-relay@users.noreply.github.com", "commit", "-q", "-m", message], signal);
     if (c.ok) sha = (await git(cwd, ["rev-parse", "HEAD"], signal)).out;
@@ -1438,7 +1606,7 @@ async function checkpoint(cwd, info, message, signal) {
     return { ok: false, sha: null, error, treeHash: hashOf((await git(cwd, ["diff", "--cached"], signal)).out) };
   }
   const tree = (await git(cwd, ["rev-parse", "HEAD^{tree}"], signal)).out;
-  return { ok: true, sha, treeHash: tree };
+  return { ok: true, sha, treeHash: tree, ...(sha && want && want !== tree ? { hookChanged: true } : {}) };
 }
 
 /** Paths from `git status --porcelain` output; the output is trimmed, so the first line may have lost its leading space. */
@@ -1448,46 +1616,3 @@ function firstLine(s) { return String(s ?? "").split(/\r?\n/).map((l) => l.trim(
 
 function hashOf(s) { return createHash("sha256").update(s).digest("hex").slice(0, 16); }
 
-/**
- * Asks a different ready agent, in a fresh session and read-only, whether the change does what the
- * goal asks. Returns { by, approve, issues } or null when no other agent can review.
- */
-async function review(gw, st, o, info, implementer) {
-  const implAdapter = gw.config.targets[implementer]?.adapter;
-  const ready = gw.status().targets.filter((t) => t.state === "ready");
-  let pool = st.review.by ? resolveOn(gw, st.review.by).filter((id) => ready.some((t) => t.target === id)) : ready.map((t) => t.target).filter((id) => gw.config.targets[id]?.adapter !== implAdapter);
-  // Prefer another vendor: a second opinion from the same model family adds less.
-  const implProvider = gw.config.targets[implementer]?.provider;
-  pool = [...pool.filter((id) => gw.config.targets[id]?.provider !== implProvider), ...pool.filter((id) => gw.config.targets[id]?.provider === implProvider)];
-  if (!pool.length) return null;
-  const range = st.base ? [`${st.base}..HEAD`] : ["HEAD~1..HEAD"];
-  const diff = (await git(o.cwd, ["diff", ...range, "--", ".", ":(exclude).clibaton"], o.signal)).out;
-  const stat = (await git(o.cwd, ["diff", "--stat", ...range, "--", ".", ":(exclude).clibaton"], o.signal)).out;
-  const goal = st.goal ?? (await gw.sessions.handoff(st.sessionId).then((h) => h.text.slice(0, 6000), () => "(see the diff)"));
-  const shown = diff.length > REVIEW_DIFF_CHARS ? `${diff.slice(0, REVIEW_DIFF_CHARS)}\n… (diff cut at ${REVIEW_DIFF_CHARS} characters; the stat above lists every file)` : diff;
-  // Files the task names (TASK.md, a spec) that the diff doesn't show: the reviewer has no repo access.
-  const named = [...new Set(String(goal).match(/[\w./-]+\.(?:md|txt|rst|json|ya?ml|toml)\b/g) ?? [])].filter((f) => !diff.includes(`b/${f}`)).slice(0, 5);
-  let refs = "", budget = 20000;
-  for (const f of named) {
-    const body = (await git(o.cwd, ["show", `HEAD:${f}`], o.signal));
-    if (!body.ok || !body.out || body.out.length > budget) continue;
-    refs += `\n\n## ${f}\n${body.out}`;
-    budget -= body.out.length;
-  }
-  const prompt = `Review this change before it is merged. Approve it unless it fails to do what the task asks, breaks something, or has a real bug. Don't flag style or preferences. List each problem as one concrete sentence a developer can act on.\n\n## Task\n${goal}\n\n## Tests\n\`${st.verify}\` passes.${refs}\n\n## Changed files\n${stat}\n\n## Diff\n${shown}`;
-  for (const id of pool) {
-    try {
-      info(`\n── review by ${id}`);
-      const r = await gw.run(`@${id}`, prompt, { schema: REVIEW_SCHEMA, signal: o.signal });
-      addSpend(st, r);
-      const issues = (r.data.issues ?? []).map((x) => String(x).trim()).filter(Boolean).slice(0, 10);
-      // Approval wins: notes that came with it are kept, but they don't block the merge.
-      const approve = r.data.approve === true;
-      info(`  ${approve ? `✓ approved${issues.length ? ` (notes: ${issues.join("; ")})` : ""}` : `✗ ${issues.length} issue(s): ${issues.join("; ")}`}`);
-      return { by: id, approve, issues: issues.length || approve ? issues : ["The reviewer did not approve but gave no reason."] };
-    } catch (e) {
-      info(`  ${id} could not review: ${e.attempts?.find((a) => a.outcome === "error")?.code ?? e.code}`);
-    }
-  }
-  return null;
-}

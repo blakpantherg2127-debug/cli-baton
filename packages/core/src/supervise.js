@@ -11,9 +11,11 @@
 import { spawn } from "node:child_process";
 import { existsSync, readFileSync, writeFileSync, mkdirSync, renameSync, openSync, closeSync, rmSync } from "node:fs";
 import { join, resolve } from "node:path";
+import { FINAL_STATUSES, exitCodeFor } from "./relay-status.js";
 
 export const SUPERVISE_DEFAULTS = { maxRestarts: 5, backoffMs: 5000, maxBackoffMs: 300000 };
-const FINAL = new Set(["done", "stuck", "limit", "unavailable", "paused"]);
+// Statuses a relay stops in on purpose: anything but "running" (and paused, after Ctrl-C).
+const FINAL = new Set([...FINAL_STATUSES, "paused"]);
 
 /**
  * Runs `start(args)` (one relay process) until the relay stops on purpose.
@@ -35,7 +37,7 @@ export async function supervise(o) {
     const exit = await o.start(args);
     const st = o.readState();
     if (!st) return { status: "not-started", restarts, code: exit.code ?? 1 }; // it refused to start (bad arguments …): nothing to resume
-    if (FINAL.has(st.status)) return { status: st.status, restarts, code: exit.code ?? (st.status === "done" || st.status === "paused" ? 0 : 1) };
+    if (FINAL.has(st.status)) return { status: st.status, restarts, code: exit.code ?? exitCodeFor(st.status) };
     // Still "running" but its process is gone: it crashed. Progress since the last start resets the count.
     restarts++;
     inARow = (st.turns?.length ?? 0) > turnsBefore ? 1 : inARow + 1;

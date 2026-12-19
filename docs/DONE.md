@@ -107,6 +107,22 @@ A relay is **done** only when all of these hold for one committed revision on it
    conflict markers left. Your branch itself is never touched. `--no-update-branch` only reports
    a conflict.
 
+17. **What was asked holds, shown with evidence** (D-142, on unless `--no-verify-requirements`).
+   The relay keeps a list of what was asked: the goal's requests, each `--correct` (which
+   replaces the related earlier request) and any problem a reviewer raised. A separate session,
+   read-only and outside the implementer's conversation, gets that list, the diff and the code
+   the list names, and must show each request holds: a quote from the committed code that is
+   really there, or a command that exits 0 and changes no file. Green tests and the agent's own
+   "done" don't count. When no file changed, only a command counts. What it can't show goes back
+   to the agents as work (two rounds, `--verify-rounds`), then the relay ends **unverified**. The
+   evidence is tied to the commit and the list's revision, so a new commit or a correction needs
+   it again.
+18. **With `--review`, an approval of that exact commit** from an agent that isn't one of the
+   implementers. It is kept across restarts. No such agent answering ends **needs-review**; a
+   reviewer cooling down at a limit is waited for until its real reset (or the relay pauses
+   there in a queue). Still rejected after the last round ends **changes-requested**. Neither is
+   done.
+
 If any of these fails, the next turn starts with what failed, in words the agent can act on, for
 example "only 549 tests pass now, but 566 passed before any change: tests were removed, skipped
 or broken. Bring them back."
@@ -269,7 +285,9 @@ check pass) stay in the summary itself. The quotes below are the list's lines.
   check stops an agent from shaping its work to the visible check. It isn't a defence against an
   agent that sets out to cheat.
 - **Whether the code is good.** `--review` asks a different agent to read the diff before done.
-  That's a second opinion, not a proof.
+  That's a second opinion, not a proof. The requirements check (17) is a model reading the code
+  too: a quote or a command it gives is checked, but whether that quote really meets the request
+  is its judgement. A request it can't see in the diff or the code the goal names may be missed.
 - **Whether a slow run is a hang.** Each run of the tests gets three times the longest the first
   run took (at least 5 minutes, `--verify-timeout` to set it). A suite that is sometimes much
   slower than that, on a busy machine say, is stopped and counted as not passing.
@@ -295,7 +313,15 @@ check pass) stay in the summary itself. The quotes below are the list's lines.
   acceptance check, a fresh checkout or protected files).
 - **~ its tests pass, nothing more was checked**: done on the test command alone. Treat it as
   "probably", not "verified". In the real-repo bench, most such dones were wrong.
-- **✗ not verified**: stopped before done, with the reason.
+- **✗ not verified**: stopped before done, with the reason. needs-review, changes-requested and
+  unverified show here too, never as done; a relay waiting for a reviewer says so.
+
+## Exit codes
+
+`cli-baton relay` (and `--queue`, which takes the most serious one) exits **0** only for done.
+**1**: stuck, out of turns or at a spending limit, or no agent available. **3**: needs-review or
+changes-requested. **4**: unverified. **5**: paused or waiting for a usage reset; run it again
+with `--resume`. Scripts and CI can rely on anything but 0 meaning not finished.
 
 ## How we test this
 

@@ -4,6 +4,7 @@
 // page holds no data, and /dashboard.json needs the bearer token (passed in the URL fragment, which
 // never reaches a server log), like `quota --serve`.
 import { createServer } from "node:http";
+import { FINAL_STATUSES } from "./relay-status.js";
 import { existsSync } from "node:fs";
 import { join, resolve, basename } from "node:path";
 import { tokenMatches } from "./server.js";
@@ -15,7 +16,9 @@ import { trackRecordFor } from "./track-record.js";
 import { GatewayError } from "./errors.js";
 
 const LOOPBACK = new Set(["127.0.0.1", "::1", "localhost"]);
-const FINISHED = new Set(["done", "stuck", "limit", "unavailable"]);
+// Finished includes the relays that stopped short of done: waiting for an approval that nobody
+// could give, refused one, or not shown to do what was asked (D-142). Only "done" is success.
+const FINISHED = FINAL_STATUSES;
 const MAX_FINISHED = 30;
 
 /** The project folders to show: every relay this machine registered, and the current folder. */
@@ -51,7 +54,7 @@ function relayRow(st, project, now, alive) {
   return {
     project, id: st.id ?? null, goal: st.goal ?? null, branch: st.branch ?? null, status: st.status, phase: p,
     agent: st.inFlight?.target ?? null, agents: used, turns: st.turns?.length ?? 0, switches: st.switches?.length ?? 0,
-    startedAt: st.startedAt ?? null, endedAt: st.endedAt ?? null, waitingUntil: st.waitingUntil && st.waitingUntil > now ? st.waitingUntil : null,
+    startedAt: st.startedAt ?? null, endedAt: st.endedAt ?? null, awaiting: st.pendingApproval && !FINISHED.has(st.status) ? (st.pendingApproval.kind === "review" ? "a review" : "a check of what was asked") : null, waitingUntil: st.waitingUntil && st.waitingUntil > now ? st.waitingUntil : null,
     tests: st.turns?.at(-1)?.tests?.summary ?? st.baseline?.tests?.summary ?? null,
     spent: st.spent ?? { input: 0, output: 0, usd: 0 },
     verification: v ? { ok: Boolean(v.ok), full: fullCheck(st, v), note: v.note ?? null, problems: v.problems ?? [], checks: (v.checks ?? []).map((c) => ({ command: c.hidden ? `hidden: ${c.command}` : c.command, ok: c.exitCode === 0 })), clean: v.clean ? Boolean(v.clean.ok) : null, sha: v.sha ? String(v.sha).slice(0, 12) : null }
@@ -157,13 +160,13 @@ const rel=(t)=>{if(!t)return"";const d=t-Date.now(),a=Math.abs(d),m=Math.round(a
 const at=(t)=>t?new Date(t).toLocaleString([], {month:"short",day:"numeric",hour:"numeric",minute:"2-digit"}):"";
 const num=(n)=>Number(n||0).toLocaleString();const usd=(n)=>n?"$"+Number(n).toFixed(2):"";
 const PH={running:["ok","running"],waiting:["warn","waiting for a reset"],interrupted:["bad","interrupted"],paused:["warn","paused"]};
-const ST={done:["ok","done"],stuck:["bad","stuck"],limit:["warn","stopped at a limit"],unavailable:["bad","no agent available"]};
+const ST={done:["ok","done"],stuck:["bad","stuck"],limit:["warn","stopped at a limit"],unavailable:["bad","no agent available"],"needs-review":["warn","not done: needs a review"],"changes-requested":["bad","not done: changes requested"],unverified:["bad","not done: not shown to do what was asked"]};
 function verif(v,status){if(!v)return'<div class="muted">not verified yet</div>';
  const head=v.ok&&!v.full?'<span class="warn">~ its tests pass, nothing more was checked</span>':v.ok&&status==="done"?'<span class="ok">✓ verified</span>':v.ok?'<span class="ok">✓ verification passed</span>':'<span class="bad">✗ not verified</span>';
  const checks=v.checks.map((c)=>'<span class="chip '+(c.ok?"ok":"bad")+'">'+(c.ok?"✓ ":"✗ ")+esc(c.command)+'</span>').join("");
  const clean=v.clean===null?"":'<span class="chip '+(v.clean?"ok":"bad")+'">'+(v.clean?"✓":"✗")+' fresh checkout</span>';
  return '<div>'+head+(v.sha?' <span class="muted">on '+esc(v.sha)+'</span>':'')+(v.note?' <span class="muted">· '+esc(v.note)+'</span>':'')+'</div>'+(checks||clean?'<div>'+checks+clean+'</div>':'')+(v.problems.length?'<ul>'+v.problems.map((p)=>'<li class="muted">'+esc(p)+'</li>').join("")+'</ul>':'')}
-function relay(r){const ph=PH[r.phase]||ST[r.status]||["",r.status];
+function relay(r){const ph=r.phase==="waiting"&&r.awaiting?["warn","waiting for "+r.awaiting]:PH[r.phase]||ST[r.status]||["",r.status];
  const where=esc(r.project)+(r.branch?' · <code>'+esc(r.branch)+'</code>':'');
  const now=r.agent?'on <b>'+esc(r.agent)+'</b> now':r.waitingUntil?'resumes '+rel(r.waitingUntil):'';
  const spend=r.spent&&(r.spent.input||r.spent.output)?num(r.spent.input+r.spent.output)+' tokens'+(r.spent.usd?' · '+usd(r.spent.usd):''):'';
@@ -217,13 +220,14 @@ export { isVerified };
 /** A plain-text summary of the same report, for `cli-baton dashboard --once`. */
 export function renderDashboardText(d) {
   const lines = [`${d.counts.running} running, ${d.counts.waiting} waiting, ${d.counts.queued} queued, ${d.counts.finished} finished (${d.counts.verified} done and verified)`];
-  for (const r of d.relays) lines.push(`  ${r.phase.padEnd(11)} ${r.project}: ${r.goal ?? "(picked up)"} · ${r.turns} turn(s)${r.agent ? ` · on ${r.agent}` : ""}${r.waitingUntil ? ` · resumes ${new Date(r.waitingUntil).toLocaleString()}` : ""}`);
+  for (const r of d.relays) lines.push(`  ${r.phase.padEnd(11)} ${r.project}: ${r.goal ?? "(picked up)"} · ${r.turns} turn(s)${r.agent ? ` · on ${r.agent}` : ""}${r.awaiting ? ` · waiting for ${r.awaiting}` : ""}${r.waitingUntil ? ` · resumes ${new Date(r.waitingUntil).toLocaleString()}` : ""}`);
   for (const q of d.queued) lines.push(`  queued      ${q.project}: ${q.goal}`);
   lines.push("Agents:");
   for (const a of d.agents) lines.push(`  ${a.target.padEnd(16)} ${a.state}${a.until ? ` until ${new Date(a.until).toLocaleString()}` : ""}${a.window?.usedPercent != null ? ` · ${a.window.name} ${a.window.usedPercent}% used${a.window.resetsAt ? `, resets ${new Date(a.window.resetsAt).toLocaleString()}` : ""}` : ""}`);
   const t = d.spending.total;
   lines.push(`Spending: ${t.input + t.output} tokens${t.usd ? `, $${t.usd.toFixed(2)} priced` : ""}`);
   if (d.finished.length) lines.push("Finished:");
-  for (const r of d.finished.slice(0, 10)) lines.push(`  ${r.status.padEnd(11)} ${r.project}: ${r.goal ?? "(picked up)"} · ${r.verification ? (r.verification.ok ? (r.verification.full ? "verified" : "tests pass, nothing more checked") : `not verified: ${r.verification.problems[0] ?? ""}`) : "no verification"}`);
+  const short = { "needs-review": "not done: needs a review", "changes-requested": "not done: the reviewer asked for changes", unverified: "not done: not shown to do what was asked" };
+  for (const r of d.finished.slice(0, 10)) lines.push(`  ${r.status.padEnd(11)} ${r.project}: ${r.goal ?? "(picked up)"} · ${short[r.status] ?? (r.verification ? (r.verification.ok ? (r.verification.full && r.status === "done" ? "verified" : r.status === "done" ? "tests pass, nothing more checked" : "verification passed") : `not verified: ${r.verification.problems[0] ?? ""}`) : "no verification")}`);
   return lines.join("\n");
 }

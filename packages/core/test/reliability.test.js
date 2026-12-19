@@ -141,7 +141,7 @@ test("cycles: a relay whose agents flip between two versions stops as stuck", as
     async invoke(req) { writeFileSync(join(req.cwd, "steps.txt"), n++ % 2 ? "one\n" : "one\ntwo\n"); return { text: "tried" }; } };
   const gw = await createGateway({ adapters: [flip], detect: false, stateDir: join(dir, ".clibaton"), sharedStateDir: false, config: { targets: { ff: { adapter: "ff", provider: "ff" } } } });
   try {
-    const r = await relay(gw, { cwd: dir, goal: "Write three steps.", verify: "node check.js", on: ["ff"], out: { write() {} }, info: () => {} });
+    const r = await relay(gw, { verifyRequirements: false, cwd: dir, goal: "Write three steps.", verify: "node check.js", on: ["ff"], out: { write() {} }, info: () => {} });
     assert.equal(r.status, "stuck");
     assert.match(readRelay(gw).summary, /going in circles/);
     assert.ok(r.turns <= 5, `stopped after ${r.turns} turns`);
@@ -158,13 +158,13 @@ test("spending limit: reported usage adds up across a restart and stops the rela
   try {
     // First process: one turn, then it stops (as if the machine went down).
     let turns = 0;
-    const r1 = await relay(gw, { cwd: dir, goal: "Write three steps.", verify: "node check.js", on: ["aa"], maxTokens: 1500, out: { write() {} }, info: (s) => { if (/turn \d/.test(s) && ++turns === 2) ac.abort(); }, signal: ac.signal });
+    const r1 = await relay(gw, { verifyRequirements: false, cwd: dir, goal: "Write three steps.", verify: "node check.js", on: ["aa"], maxTokens: 1500, out: { write() {} }, info: (s) => { if (/turn \d/.test(s) && ++turns === 2) ac.abort(); }, signal: ac.signal });
     assert.equal(r1.status, "paused");
   } finally { await gw.close(); }
   assert.equal(readRelay({ stateDir: join(dir, ".clibaton") }).spent.input + readRelay({ stateDir: join(dir, ".clibaton") }).spent.output, 1000);
   gw = await createGateway(opts());
   try {
-    const r2 = await relay(gw, { cwd: dir, resume: true, on: ["aa"], maxTokens: 1500, out: { write() {} }, info: () => {} });
+    const r2 = await relay(gw, { verifyRequirements: false, cwd: dir, resume: true, on: ["aa"], maxTokens: 1500, out: { write() {} }, info: () => {} });
     assert.equal(r2.status, "limit");
     assert.match(readRelay(gw).summary, /spending limit: 2000 tokens of --max-tokens 1500/);
   } finally { await gw.close(); }

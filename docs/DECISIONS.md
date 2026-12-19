@@ -1064,3 +1064,31 @@ and why. P-entries were provisional choices made while the design awaited approv
   DONE-AT-A-GLANCE.md for the checks). Nothing a tester is asked to run was removed: the beta check
   (D-137) still runs every command the guide names and checks every command the README names
   exists.
+- **D-142 Done means what was asked is shown to hold, and a mandatory review is approved.** Two
+  false dones were found on 3e48b60. A repo exported add(); the goal asked for multiply(); the agent
+  said done without editing, the old tests passed, `--review` found no other agent, and the relay
+  returned done ("unreviewed"). And a reviewer that still rejected after the last round also
+  ended done. Now:
+  - The relay keeps a ledger of what was asked (`src/requirements.js`): the goal's requests, each
+    `--correct` (it supersedes the related earlier request and bumps the ledger's revision),
+    constraints, and every reviewer finding. It is kept in the relay's state across handoffs and
+    restarts and shown under "What was asked" in the report.
+  - Before done, a separate read-only session (another vendor first, else the implementer's own
+    tool in a fresh session; `src/certify.js`) gets the ledger, the diff and the code it names,
+    and answers each request with evidence. A quote counts only if it is in the committed file; a
+    command counts only if it exits 0 and changes no file (a command that does is undone). When
+    no file changed, only a command counts. What isn't shown goes back to the agents, at most
+    `--verify-rounds` (2) times, then the relay ends **unverified**. Evidence is tied to the
+    commit and the ledger revision; a hook that changes the commit reruns the tests on it.
+  - With `--review`, only an approval from an agent outside the implementers, on that exact commit
+    and ledger revision, is done. It is kept in state. None answering ends **needs-review** (or
+    waits for a cooling reviewer's real reset, or pauses in a queue); rejected after the last
+    round ends **changes-requested**.
+  - Statuses and exit codes are one table (`src/relay-status.js`) used by the relay, supervisor,
+    queue, dashboard, notifications and the CLI: 0 done; 1 stuck, limit, unavailable; 3
+    needs-review, changes-requested; 4 unverified; 5 paused, waiting. A pause is never 0.
+  - `bench/real-repos.mjs` live runs use real time, the shared state (so provider cooldowns and
+    resets are the real ones), keep each run's branch, save results after each task and resume
+    with `--resume`; results say `Evidence: live` or `scripted` and are never mixed. Scoring is
+    unchanged. The scripted bench keeps verification off, since its scripted agents can't answer
+    it; its numbers measure the other checks.

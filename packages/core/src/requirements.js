@@ -1,0 +1,214 @@
+// What the task asks, kept apart from what the agents say they did (D-142).
+//
+// The relay's tests can pass while the work doesn't do what was asked: a repo that exports add(),
+// a goal that asks for multiply(), and an agent that answers "Done." without editing anything pass
+// every existing test. So the relay keeps a ledger of the task's requirements, the original ask,
+// later corrections, what those corrections superseded, constraints and review findings still
+// open, in its state, where handoffs and restarts can't lose it. Each requirement gets evidence
+// recorded against one revision and one version of the ledger: a behaviour check that ran and
+// passed, or lines the verifier quoted that really are in the code. Evidence for another
+// revision, or for an older ledger, doesn't count, so a later change or correction makes it stale.
+//
+// The verdict comes from a separate, read-only verification context (a fresh session that can't
+// edit), never from the agent that did the work, and a "met" verdict counts only when what it
+// cites can be checked here.
+
+import { splitSentences, anchors, overlap, RE } from "./handoff.js";
+
+/** Requirements kept at most; a longer ask keeps its first ones and folds the rest into the last. */
+const MAX_ITEMS = 12;
+const clip = (s, n = 160) => (s.length > n ? `${s.slice(0, n - 1)}…` : s);
+
+/** Sentences of an ask that state something to do or keep: references ("See SPEC.md.") and chatter are left out. */
+export function askSentences(text) {
+  const all = splitSentences(text).filter((s) => s.length >= 6 && !/^(?:see|read|look at|thanks|thank you|please note)\b/i.test(s) && !RE.chatter.test(s));
+  const list = all.length ? all : String(text ?? "").trim() ? [String(text).trim()] : [];
+  if (list.length <= MAX_ITEMS) return list;
+  return [...list.slice(0, MAX_ITEMS - 1), list.slice(MAX_ITEMS - 1).join(" ")];
+}
+
+const kindOf = (s) => (/\b(?:must not|mustn'?t|never|don'?t|do not|without|keep|only|no more than|at most|unchanged)\b/i.test(s) ? "constraint" : "requirement");
+
+/** A new ledger from the original ask. */
+export function newLedger(ask) {
+  const L = { rev: 1, next: 1, items: [] };
+  for (const s of askSentences(ask)) push(L, s, "ask");
+  return L;
+}
+
+function push(L, text, source, extra = {}) {
+  const item = { id: `R${L.next++}`, text: clip(text, 400), source, kind: source === "review" ? "finding" : kindOf(text), status: "open", evidence: [], ...extra };
+  L.items.push(item);
+  return item;
+}
+
+/** Requirements that still count: not superseded by a later correction. */
+export const live = (L) => (L?.items ?? []).filter((i) => i.status !== "superseded");
+
+/**
+ * Adds a correction the user made after the original ask. A sentence that signals a change
+ * ("actually", "instead", "no longer" …) supersedes the earlier requirements it is about. The
+ * ledger's version goes up, so evidence recorded before it no longer counts.
+ */
+export function correct(L, text, meta = {}) {
+  const added = [];
+  for (const s of askSentences(text)) {
+    if (live(L).some((i) => i.text.toLowerCase() === s.toLowerCase())) continue;
+    if (RE.supersede.test(s)) {
+      const a = anchors(s);
+      for (const i of live(L)) if (i.source !== "review" && a.size && related(a, anchors(i.text))) { i.status = "superseded"; i.supersededBy = `R${L.next}`; }
+    }
+    added.push(push(L, s, "correction", meta));
+  }
+  if (added.length) L.rev++;
+  return added;
+}
+
+// Words too common in requirements to tie a correction to one ("the function should return …").
+const GENERIC = new Set(["function", "functions", "return", "returns", "should", "export", "exports", "value", "values", "change", "changes", "make", "makes", "file", "files", "code", "test", "tests", "always", "never"]);
+/** Whether a correction is about an earlier requirement: handoff's test, or one shared name that isn't generic. */
+function related(a, b) {
+  if (overlap(a, b)) return true;
+  for (const x of a) if (b.has(x) && !GENERIC.has(x)) return true;
+  return false;
+}
+
+/** Records a reviewer's findings as requirements of their own, so they stay open until evidence shows them fixed. */
+export function addFindings(L, issues, by) {
+  const added = [];
+  for (const raw of issues ?? []) {
+    const s = String(raw).trim();
+    if (!s || live(L).some((i) => i.source === "review" && i.text.toLowerCase() === s.toLowerCase())) continue;
+    added.push(push(L, s, "review", { by }));
+  }
+  if (added.length) L.rev++;
+  return added;
+}
+
+/** Evidence for this revision (tree) and this version of the ledger; anything older is stale. */
+export const fresh = (item, tree, rev) => (item.evidence ?? []).filter((e) => e.tree === tree && e.rev === rev);
+const holds = (item, tree, rev) => fresh(item, tree, rev).some((e) => e.ok);
+
+/** Requirements that nothing shows to hold on this revision. */
+export function unmet(L, tree) {
+  return live(L).filter((i) => !holds(i, tree, L.rev));
+}
+
+/** Records one piece of evidence on a requirement, keeping the latest few. */
+export function record(L, id, ev) {
+  const item = L.items.find((i) => i.id === id);
+  if (!item) return;
+  item.evidence = [...(item.evidence ?? []).filter((e) => !(e.tree === ev.tree && e.rev === ev.rev && e.kind === ev.kind && e.by === ev.by)), ev].slice(-6);
+}
+
+/** One readable line per requirement, for the summary and the dashboard. */
+export function describeLedger(L, tree) {
+  const out = [];
+  for (const i of L?.items ?? []) {
+    if (i.status === "superseded") { out.push(`~ ${i.id} ${clip(i.text, 90)} (superseded by ${i.supersededBy})`); continue; }
+    const ev = fresh(i, tree, L.rev);
+    const ok = ev.find((e) => e.ok);
+    if (ok) out.push(`✓ ${i.id} ${clip(i.text, 90)}: ${clip(ok.detail, 110)}`);
+    else out.push(`✗ ${i.id} ${clip(i.text, 90)}${ev[0]?.detail ? `: ${clip(ev[0].detail, 110)}` : ": no evidence yet"}`);
+  }
+  return out;
+}
+
+const EVIDENCE = { type: "object", required: ["file", "line", "quote"], properties: { file: { type: "string" }, line: { type: "integer" }, quote: { type: "string" } } };
+const VERDICT = { type: "object", required: ["id", "met"], properties: { id: { type: "string" }, met: { type: "boolean" }, evidence: { type: "array", maxItems: 5, items: EVIDENCE }, check: { type: "string" }, missing: { type: "string" } } };
+/** What the verifier answers: a verdict for every requirement. */
+export const VERIFY_SCHEMA = { type: "object", required: ["requirements"], properties: { requirements: { type: "array", maxItems: 40, items: VERDICT } } };
+/** What a mandatory reviewer answers: the same verdicts, and whether it approves this exact revision. */
+export const REVIEW_VERIFY_SCHEMA = { type: "object", required: ["requirements", "approve", "issues"], properties: { ...VERIFY_SCHEMA.properties, approve: { type: "boolean" }, issues: { type: "array", maxItems: 10, items: { type: "string" } } } };
+
+/**
+ * The prompt for the read-only verifier. It sees the requirements, the change and the code it
+ * needs, and must back every "met" with lines it quotes and, for behaviour, a command that shows it.
+ */
+export function verificationPrompt({ items, review = false, verdicts = true, noChange, verify, stat, diff, context, files }) {
+  const reqs = items.map((i) => `- ${i.id} (${i.source === "review" ? `review finding${i.by ? ` from ${i.by}` : ""}` : i.source === "correction" ? "correction" : i.kind}): ${i.text}`).join("\n");
+  // A review without verdicts (requirement verification off): approve or not, with the problems.
+  if (!verdicts) return `Review this change before it is merged. You can't edit anything; answer only with the JSON asked for. Approve it unless it fails to do what the requirements ask, breaks something, or has a real bug. Don't flag style or preferences. List each problem in \`issues\` as one concrete sentence a developer can act on.\n\n## Requirements\n${reqs}\n\n## Tests\n\`${verify}\` passes.\n\n## Changed files\n${stat || "(none: the work changed no file)"}\n\n## Diff\n${diff || "(empty)"}${context ? `\n\n## Code the requirements name\n${context}` : ""}`;
+  const how = [
+    "For each requirement, decide from the code below whether it holds now.",
+    "Mark it met only with evidence: quote the exact line(s) that show it (file, line number, and the line's text as it appears), and for anything about behaviour give one shell command, run from the repository root, that exits 0 only when the behaviour holds (for example a one-line node, python or go test invocation that calls the code and checks its result). The command must not change any file.",
+    "Evidence is checked: a quote that isn't on that line, or a command that fails, counts as not met.",
+    "Passing tests alone are not evidence: the existing tests may not cover the requirement.",
+    "If a requirement isn't met, say in `missing` what is missing, as one concrete sentence a developer can act on.",
+    noChange ? "The work changed no file at all, so a requirement is met only if the code already did it before: show that with a quote and a command." : null,
+    review ? "Then decide whether you approve this exact revision for merging: approve only if every requirement is met and the change has no real bug. List each problem in `issues` as one concrete sentence." : null
+  ].filter(Boolean).join("\n");
+  return `You are verifying work another agent did. You can't edit anything; answer only with the JSON asked for.\n\n${how}\n\n## Requirements\n${reqs}\n\n## Tests\n\`${verify}\` passes.\n\n## Changed files\n${stat || "(none: the work changed no file)"}\n\n## Diff\n${diff || "(empty)"}${context ? `\n\n## Code the requirements name\n${context}` : ""}${files ? `\n\n## Files in the repository\n${files}` : ""}`;
+}
+
+/** Identifiers a requirement names (`multiply`, multiply(), parseArgs, snake_case), used to show the verifier the code they're in. */
+export function namedIdentifiers(texts) {
+  const out = new Set();
+  for (const t of texts) {
+    for (const m of String(t).matchAll(/`([^`]{2,60})`|\b([A-Za-z_$][\w$]{2,})\(\)?|\b([a-z]+[A-Z][\w$]*|[A-Za-z]+_[\w$]+)\b/g)) {
+      const id = (m[1] ?? m[2] ?? m[3] ?? "").replace(/\(.*$/, "").trim();
+      if (/^[A-Za-z_$][\w$.]{1,59}$/.test(id) && !/^(?:the|and|for|with|that|this|from|into|should|must|returns?)$/i.test(id)) out.add(id.split(".").pop());
+    }
+  }
+  return [...out].slice(0, 12);
+}
+
+/** A command that can't show anything: no command, or one that always succeeds. */
+export function emptyCheck(cmd) {
+  const c = String(cmd ?? "").trim();
+  return !c || /^(?:true|:|exit(?:\s+0)?|echo\b[^|;&]*|printf\b[^|;&]*|cd\b[^|;&]*)$/i.test(c) || c.length > 600;
+}
+
+/**
+ * Whether a quote is really in the file at that line (give or take 3 lines, as line numbers drift).
+ * `lines` is the file's text at the verified revision, split into lines, or null if it isn't there.
+ */
+export function quoteHolds(lines, line, quote) {
+  const q = String(quote ?? "").trim();
+  if (!lines || q.replace(/\s/g, "").length < 3) return false;
+  const norm = (s) => s.replace(/\s+/g, " ").trim();
+  const n = norm(q);
+  const at = Number.isInteger(line) ? line : 0;
+  for (let i = Math.max(1, at - 3); i <= Math.min(lines.length, at + 3); i++) if (norm(lines[i - 1]).includes(n)) return true;
+  return false;
+}
+
+/**
+ * Turns the verifier's verdicts into evidence. A "met" counts only when what it cites holds here:
+ * its quotes are on the lines it names, and its behaviour command, run by the relay, exits 0
+ * without changing a file. With no change at all, only a behaviour command counts, since quotes
+ * of code that was already there don't show the task's objective held before.
+ * `deps.read(file)` returns the file's lines at the revision, `deps.run(cmd)` runs a command and
+ * returns { exitCode, changed } (changed: it modified the checkout).
+ */
+export async function judgeVerdicts(L, verdicts, { tree, by, noChange, deps, at = Date.now() }) {
+  const missing = [];
+  const byId = new Map((verdicts ?? []).map((v) => [String(v.id).trim(), v]));
+  for (const item of live(L)) {
+    const v = byId.get(item.id);
+    if (!v) { record(L, item.id, { tree, rev: L.rev, kind: "verifier", by, ok: false, detail: "the verifier gave no verdict", at }); missing.push({ id: item.id, text: item.text, why: "no verdict" }); continue; }
+    if (!v.met) {
+      const why = clip(String(v.missing ?? "not met").trim() || "not met", 300);
+      record(L, item.id, { tree, rev: L.rev, kind: "verifier", by, ok: false, detail: why, at });
+      missing.push({ id: item.id, text: item.text, why });
+      continue;
+    }
+    const quotes = (v.evidence ?? []).filter((e) => e && typeof e.file === "string");
+    const good = [];
+    for (const e of quotes.slice(0, 5)) if (quoteHolds(await deps.read(e.file), e.line, e.quote)) good.push(`${e.file}:${e.line}`);
+    let check = null;
+    if (!emptyCheck(v.check)) {
+      const r = await deps.run(v.check);
+      check = { command: v.check, ok: r.exitCode === 0 && !r.changed, exitCode: r.exitCode, changed: Boolean(r.changed) };
+    }
+    const bad = quotes.length - good.length;
+    let ok, detail;
+    if (check && !check.ok) { ok = false; detail = check.changed ? `the verifier's check \`${clip(check.command, 80)}\` changed files, so it doesn't count` : `the verifier's check \`${clip(check.command, 80)}\` failed (exit ${check.exitCode ?? "?"})`; }
+    else if (noChange && !check) { ok = false; detail = "no file changed, and the verifier gave no command that shows it already held"; }
+    else if (!check && !good.length) { ok = false; detail = quotes.length ? `the lines the verifier quoted aren't in the code (${quotes.slice(0, 2).map((e) => `${e.file}:${e.line}`).join(", ")})` : "the verifier gave no evidence"; }
+    else { ok = true; detail = [check ? `\`${clip(check.command, 80)}\` passes` : null, good.length ? `shown at ${good.slice(0, 3).join(", ")}` : null, bad ? `${bad} quote(s) didn't match` : null].filter(Boolean).join("; "); }
+    record(L, item.id, { tree, rev: L.rev, kind: check ? "check" : "quote", by, ok, detail, ...(check ? { command: check.command } : {}), at });
+    if (!ok) missing.push({ id: item.id, text: item.text, why: detail });
+  }
+  return missing;
+}

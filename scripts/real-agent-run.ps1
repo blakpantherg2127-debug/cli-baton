@@ -14,13 +14,16 @@
 # hour into the run.
 #
 # It uses your Claude plan (and Codex, if you add it): one relay per task, up to 20 agent turns
-# each. Ctrl+C stops it; the tasks already judged stay in the log.
+# each. Ctrl+C stops it; the tasks already judged stay in the results. Run it again with -Resume
+# (the same day, or with the same -Name) to skip those and carry on. Each run's branch is kept for
+# review under %USERPROFILE%\.cache\cli-baton-real-repos-runs.
 param(
   [string]$Agents = "claude",
   [string]$Repos = (Join-Path $env:USERPROFILE "cli-baton-bench-repos"),
   [string]$Tasks = "",
   [string]$Name = "",
-  [switch]$Check
+  [switch]$Check,
+  [switch]$Resume
 )
 $ErrorActionPreference = "Stop"
 Set-Location (Split-Path $PSScriptRoot -Parent)
@@ -88,8 +91,9 @@ Write-Host "Running $($run.Count) tasks with $Agents. Projects are cloned into $
 $ErrorActionPreference = "Continue"
 # The log is written as UTF-8 line by line (Tee-Object in Windows PowerShell 5.1 writes UTF-16).
 $logPath = Join-Path (Get-Location) $log
-[System.IO.File]::WriteAllText($logPath, "")
-node packages/core/bench/real-repos.mjs --agents $Agents --tasks ($run -join ",") --repos $Repos --out $out 2>&1 | ForEach-Object { $line = "$_"; Write-Host $line; [System.IO.File]::AppendAllText($logPath, $line + [Environment]::NewLine) }
+if (-not $Resume) { [System.IO.File]::WriteAllText($logPath, "") }
+$more = if ($Resume) { @("--resume") } else { @() }
+node packages/core/bench/real-repos.mjs --agents $Agents --tasks ($run -join ",") --repos $Repos --out $out @more 2>&1 | ForEach-Object { $line = "$_"; Write-Host $line; [System.IO.File]::AppendAllText($logPath, $line + [Environment]::NewLine) }
 $code = $LASTEXITCODE
 $ErrorActionPreference = "Stop"
 Write-Host ""
