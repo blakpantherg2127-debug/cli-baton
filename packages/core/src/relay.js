@@ -60,6 +60,7 @@ import { mkdtempSync } from "node:fs";
 import { trackRecordFor, taskKind } from "./track-record.js";
 import { lessonsFor, detectConventions, fixedFailures, pitfallOf } from "./lessons.js";
 import { MARKER_VAR, findStrays, stopStrays, describeStrays } from "./strays.js";
+import { enableGitLongPaths } from "./longpaths.js";
 
 const COOLING = new Set(["quota", "transient", "timeout"]);
 
@@ -197,6 +198,10 @@ function waitWhy(gw) {
  */
 export async function relay(gw, o) {
   const locks = [];
+  // On Windows, let git (cli-baton's and the agents') check out paths past 260 characters: the
+  // worktree's folder is deeper than the user's checkout (D-147).
+  enableGitLongPaths(process.env);
+  enableGitLongPaths(gw.env);
   try { return await runRelay(gw, { ...o, repo: o.cwd, locks }); } finally { for (const l of locks) l.release(); }
 }
 
@@ -312,7 +317,7 @@ async function runRelay(gw, o) {
       if (dirtyHere.out) info(`  (your uncommitted changes stay in your checkout and are not part of this relay; it starts from commit ${String(base).slice(0, 8)})`);
       writeRelay(gw, st);
       const why = await ensureWorktree(gw, st, o, info);
-      if (why) { st.status = "unavailable"; st.summary = why; st.endedAt = now(); writeRelay(gw, st); throw new GatewayError(why, { code: "INVALID_REQUEST", hint: st.setup ? "Pass --setup \"<command>\" to change the install step, or --setup none to skip it." : undefined }); }
+      if (why) { st.status = "unavailable"; st.summary = why; st.endedAt = now(); writeRelay(gw, st); throw new GatewayError(why, { code: "INVALID_REQUEST", hint: why.startsWith("the setup command") ? "Pass --setup \"<command>\" to change the install step, or --setup none to skip it." : undefined }); }
       info(`Relay ${id} started in its own worktree on branch ${st.branch}${st.into ? `, from ${st.into}` : ""}: ${st.worktree}\nYour checkout is untouched. Stop any time with Ctrl-C; \`cli-baton relay --resume${o.queue ? "" : ` --id ${id}`}\` carries on.`);
     }
   }

@@ -213,3 +213,26 @@ test("resume: with several open relays, --resume needs an id", async () => {
     assert.equal(r.status, "done");
   } finally { await gw.close(); }
 });
+
+test("a worktree relay checks out a project whose paths pass 260 characters there (found for real on Windows)", { skip: process.platform !== "win32" && "Windows' path limit" }, async () => {
+  // Fine in the user's own (shallow) checkout; too long under the worktree's deeper folder.
+  const long = `${"a-very-long-generated-prompt-file-name-".repeat(4)}.md`;
+  const dir = repo({ [long]: "kept\n" });
+  const wtDir = join(mkdtempSync(join(tmpdir(), "wts-")), "nested-folder-".repeat(7));
+  assert.ok(wtDir.length + 30 + long.length > 260, "the test's worktree paths do pass the limit");
+  const gw = await gateway(dir, [agent("aa")]);
+  try {
+    const r = await relay(gw, { ...quiet, cwd: dir, goal: "Write three steps.", verify: "node check.js", on: ["aa"], worktree: true, id: "long1", worktreeDir: wtDir, setup: "none" });
+    assert.equal(r.status, "done", r.summary);
+  } finally { await gw.close(); }
+});
+
+test("enableGitLongPaths adds core.longpaths to git's environment once, after any settings already there, and only on Windows", async () => {
+  const { enableGitLongPaths } = await import("../src/longpaths.js");
+  const env = { GIT_CONFIG_COUNT: "1", GIT_CONFIG_KEY_0: "safe.directory", GIT_CONFIG_VALUE_0: "*" };
+  enableGitLongPaths(env, "win32"); enableGitLongPaths(env, "win32");
+  assert.deepEqual(env, { GIT_CONFIG_COUNT: "2", GIT_CONFIG_KEY_0: "safe.directory", GIT_CONFIG_VALUE_0: "*", GIT_CONFIG_KEY_1: "core.longpaths", GIT_CONFIG_VALUE_1: "true" });
+  const other = {};
+  enableGitLongPaths(other, "linux");
+  assert.deepEqual(other, {});
+});

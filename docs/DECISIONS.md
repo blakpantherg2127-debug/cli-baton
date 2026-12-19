@@ -1137,3 +1137,14 @@ and why. P-entries were provisional choices made while the design awaited approv
   sessions. The README and the beta guide follow the same split. Nothing was removed: every command
   still works and is tested. The beta check reads `help all` for "every named command exists" and
   checks that the short help shows the main path.
+
+- **D-147 Relays handle paths past Windows' 260-character limit.** Found for real: a relay on a
+  TypeScript project (a scratch clone of a real one) could not even create its worktree, because
+  git stopped with "Filename too long" on a 115-character file name. The file checks out fine in
+  the user's own short checkout. The worktree lives under the app data folder, about 90
+  characters deep, and 54 more when that folder is redirected (as it is for apps installed from
+  the Store). The error also carried a hint to change `--setup`, which had nothing to do with it.
+  Now a relay turns on git's `core.longpaths` through git's environment configuration
+  (`GIT_CONFIG_COUNT`/`KEY`/`VALUE`, git 2.31+). That reaches cli-baton's own git calls and the
+  agents' git alike, adds to any settings already in the environment, and never writes to the
+  user's git config. It is Windows only. The `--setup` hint now appears only when setup failed.
