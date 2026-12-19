@@ -43,6 +43,44 @@ export async function probeClaude(bin, env) {
   };
 }
 
+/**
+ * Claude Code permission rules for the commands an editing agent may run without asking: each
+ * command as given (with any extra arguments), its test-runner part (`python -m pytest`, `npx vitest
+ * run tests/x.ts`, `npm test`), so one test file can be run, and read-only git.
+ */
+export function commandRules(commands = []) {
+  const rules = new Set();
+  for (const raw of commands) {
+    const cmd = String(raw ?? "").trim();
+    if (!cmd || /[\n\r]/.test(cmd) || /[;&|`$<>]/.test(cmd)) continue; // a single plain command only
+    const t = cmd.split(/\s+/), keep = [t[0]];
+    for (let i = 1; i < t.length; i++) {
+      if (t[i] === "-m" && t[i + 1]) { keep.push(t[i], t[++i]); continue; }
+      if (t[i].startsWith("-") || /["']/.test(t[i])) break;
+      keep.push(t[i]);
+    }
+    // On Windows, Claude Code runs commands in Git Bash and writes C:\x\python.exe as /c/x/python.exe
+    // or C:/x/python.exe, which a rule with the backslash path doesn't match (found for real).
+    for (const prog of programSpellings(t[0])) {
+      const swap = (s) => prog + s.slice(t[0].length);
+      rules.add(`Bash(${swap(cmd)})`);
+      rules.add(`Bash(${swap(cmd)}:*)`);
+      if (keep.length > 1) rules.add(`Bash(${swap(keep.join(" "))}:*)`);
+    }
+  }
+  // Read-only helpers the agent pipes test output through (each part of a pipe is checked on its own).
+  if (rules.size) for (const r of ["git status", "git diff", "git log", "git show", "head", "tail"]) rules.add(`Bash(${r}:*)`);
+  return [...rules];
+}
+
+/** A program path as given and, for a Windows absolute path, as Git Bash and forward slashes write it. */
+export function programSpellings(prog) {
+  const m = /^([A-Za-z]):[\\/](.*)$/.exec(prog);
+  if (!m) return [prog];
+  const rest = m[2].replace(/\\/g, "/");
+  return [...new Set([prog, `${m[1]}:/${rest}`, `/${m[1].toLowerCase()}/${rest}`])];
+}
+
 function baseArgs(req, format) {
   // No model configured: Claude Code uses the account's default (found for real: "--model undefined" was a 404).
   const args = ["-p", "--output-format", format, ...(req.target.model ? ["--model", req.target.model] : [])];
@@ -53,7 +91,13 @@ function baseArgs(req, format) {
   else if (req.native?.newId) args.push("--session-id", req.native.newId);
   else args.push("--no-session-persistence");
   if (req.schema) args.push("--json-schema", JSON.stringify(req.schema));
-  if (req.allowEdits) args.push("--permission-mode", "acceptEdits");
+  if (req.allowEdits) {
+    args.push("--permission-mode", "acceptEdits");
+    // Headless, a command that needs approval is refused (no one is there to give it), so the agent
+    // couldn't run the tests it wrote (found for real). Allow the project's tests and read-only git.
+    const rules = commandRules(req.allowCommands);
+    if (rules.length) args.push("--allowedTools", ...rules);
+  }
   for (const a of req.target.extraArgs ?? []) args.push(a);
   return args;
 }

@@ -389,7 +389,10 @@ export class Gateway {
         mode: opts.mode ?? "completion", cwd: opts.cwd ? resolve(opts.cwd) : this.cwd, native,
         // Opt-in, agent mode only: the vendor's official "edit files in this folder" mode. Never
         // a bypass of command approvals (D-59).
-        allowEdits: opts.allowEdits === true && opts.mode === "agent"
+        allowEdits: opts.allowEdits === true && opts.mode === "agent",
+        // The project's tests, which an editing agent may run itself (cli-baton runs them after
+        // every turn anyway); adapters that ask before every command allow just these (D-148).
+        allowCommands: opts.allowEdits === true && opts.mode === "agent" && opts.verify ? [opts.verify] : []
       };
       const t0 = this.now();
       this.emit("attempt", { requestId, target: id, alias, native: native.resumeId ? "resume" : native.newId ? "new" : "none", contextTokens: compiled.tokens, sessionId: session?.id });
