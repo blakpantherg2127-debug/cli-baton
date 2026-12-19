@@ -1115,3 +1115,16 @@ and why. P-entries were provisional choices made while the design awaited approv
   counts as a bare step order, but "yes, use Postgres 17" does not. Fact retention is unchanged
   (97.9–98.3%). drone-harness's handoff was right as it stood: its "Next step" is the agent's own
   last plan.
+- **D-146 Never remove a worktree through a link.** Found by the first real-agent run, on Windows.
+  The bench's setup links a shared `node_modules` into each checkout with a directory junction. On
+  Windows, `git worktree remove --force` follows junctions and deletes what they point to (Node's
+  `rmSync` doesn't). So the first `--clean-verify` checkout of a Mnemonist task passed, and its
+  removal then emptied the shared packages. Every later check of the same correct work failed with
+  "something the tests need isn't committed", and the relay stopped as stuck. The benchmark's judge,
+  with its own install, found 566/566 passing, and every other task's shared `node_modules` had been
+  emptied too. Any user whose `--setup` links a dependency, cache or data folder into the worktree
+  would have lost it the same way. Before any worktree is removed (the fresh checkout, or the
+  relay's own worktree at done), cli-baton now unlinks the junctions and symlinks in it that point
+  outside the worktree, without following them (`src/links.js`; the walk is bounded). The
+  regression test runs a worktree relay whose setup links a shared folder in, and fails on the old
+  code.
