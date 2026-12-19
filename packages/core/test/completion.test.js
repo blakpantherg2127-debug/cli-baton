@@ -240,7 +240,7 @@ test("completion: a correction supersedes the old requirement, makes its evidenc
     assert.equal(st.ledger.items.find((i) => i.id === "R1").status, "superseded");
     assert.equal(st.ledger.rev, 2);
     assert.match(log.at(-1).prompt, /The user corrected the task[\s\S]*Actually, multiply should return a string/);
-    assert.match(st.summary, /~ R1 .* \(superseded by R2\)/);
+    assert.match(st.summary, /~ R1 .* \(superseded by R2; still asked: R3\)/);
   } finally { await gw2.close(); }
 });
 
@@ -277,5 +277,52 @@ test("completion: in a worktree, what was asked is reported from the commit befo
     const st = readRelay(gw, "w1");
     assert.ok(st.worktreeRemoved, "the finished worktree is removed");
     assert.match(st.summary, /What was asked:\n {2}✓ R1 /, st.summary);
+  } finally { await gw.close(); }
+});
+
+test("completion: a correction drops only the parts of a requirement it is about (D-143)", async () => {
+  const { newLedger, correct, describeLedger, live } = await import("../src/requirements.js");
+  const L = newLedger("Add multiply() to math.js and export it from index.js.");
+  const added = correct(L, "Actually, multiply should return a string instead of a number.");
+  assert.deepEqual(added.map((i) => [i.id, i.source]), [["R2", "correction"], ["R3", "kept"]]);
+  assert.equal(L.items[0].status, "superseded");
+  assert.deepEqual(live(L).map((i) => i.text), ["Actually, multiply should return a string instead of a number.", "export it from index.js"]);
+  assert.equal(L.items[2].from, "R1");
+  assert.match(describeLedger(L, "t")[0], /superseded by R2; still asked: R3/);
+  // A requirement with one part is replaced whole, as before.
+  const one = newLedger("Add multiply() to math.js.");
+  assert.deepEqual(correct(one, "Actually, multiply should return a string.").map((i) => i.source), ["correction"]);
+});
+
+test("completion: a correction reopens a relay that finished as done, and the verifier sees the kept part (D-143)", async () => {
+  const clock = start(), dir = mathRepo();
+  const gw = await gateway(dir, [worker("aa"), judge("chk", [yes])], clock);
+  try {
+    assert.equal((await run(gw, dir, clock, { on: ["aa"] })).status, "done");
+  } finally { await gw.close(); }
+  const log = [];
+  const no = { requirements: [{ id: "R2", met: false, missing: "multiply still returns a number" }] };
+  const gw2 = await gateway(dir, [worker("aa"), judge("chk", [no], log)], clock);
+  try {
+    // Without a correction, done stays done and nothing runs.
+    assert.equal((await run(gw2, dir, clock, { on: ["aa"], resume: true })).status, "done");
+    assert.equal(log.length, 0);
+    const r = await run(gw2, dir, clock, { on: ["aa"], resume: true, correct: ["Actually, multiply should return a string instead of a number."], verifyRounds: 0 });
+    assert.equal(r.status, "unverified", readRelay(gw2).summary);
+    assert.ok(log.length >= 1, "the finished work was checked again against the corrected ask");
+    assert.match(log.at(-1).prompt, /R2 \(correction\): Actually, multiply should return a string/);
+    assert.match(log.at(-1).prompt, /R3 \(part of R1 that the correction didn't change; R1 in full: "Add a multiply[^\n]*\): export it/, "\"and export it\" is still asked");
+  } finally { await gw2.close(); }
+});
+
+test("completion: a correction can't reopen a finished relay whose branch is gone (D-143)", async () => {
+  const clock = start(), dir = mathRepo();
+  const gw = await gateway(dir, [worker("aa"), judge("chk", [yes])], clock);
+  try {
+    assert.equal((await run(gw, dir, clock, { on: ["aa"] })).status, "done");
+    const st = readRelay(gw);
+    git(dir, "switch", "-q", "main");
+    git(dir, "branch", "-q", "-D", st.branch);
+    await assert.rejects(run(gw, dir, clock, { on: ["aa"], resume: true, correct: ["Actually, multiply should return a string."] }), /branch is gone/);
   } finally { await gw.close(); }
 });

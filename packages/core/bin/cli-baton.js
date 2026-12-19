@@ -32,7 +32,7 @@ const HELP = `cli-baton <command>
            What was asked is checked before done: a separate read-only session confirms each
                          request with a quote or a command, not just the tests (--no-verify-requirements
                          to skip; --verify-rounds <n> repair rounds, default 2; unproven: unverified, exit 4)
-           --correct "<text>"    a correction to what was asked; it replaces the related earlier request
+           --correct "<text>"    a correction to what was asked; it replaces the parts of an earlier request it is about (a done relay reopens)
            Exit codes: 0 done, 1 stuck or at a limit, 3 needs-review or changes-requested,
                          4 unverified, 5 paused or waiting for a reset (resume it)
            --supervise           restart the relay with --resume if its process dies before it finishes

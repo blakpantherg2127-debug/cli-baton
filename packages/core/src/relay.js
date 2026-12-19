@@ -280,7 +280,15 @@ async function runRelay(gw, o) {
   const existing = o.resume ? pickResumable(gw, o) : readRelay(gw);
   let st = o.resume ? existing : null, fresh = false;
   if (o.resume && !st) throw new GatewayError("no relay to resume in this folder", { code: "INVALID_REQUEST", hint: 'Start one with `cli-baton relay "<goal>" --verify "npm test"`.' });
-  if (st?.status === "done" && o.resume) { info(`The relay on ${st.branch} already finished: ${st.summary ?? "tests pass"}.`); return { status: "done", turns: st.turns.length, branch: st.branch, sessionId: st.sessionId }; }
+  const corrections = [].concat(o.correct ?? []).filter(Boolean);
+  if (st?.status === "done" && o.resume) {
+    // A correction after done reopens the relay on its branch: what was asked has changed, so the
+    // finished work has to be shown to meet it again (D-143). Without one, done stays done.
+    if (!corrections.length) { info(`The relay on ${st.branch} already finished: ${st.summary ?? "tests pass"}.`); return { status: "done", turns: st.turns.length, branch: st.branch, sessionId: st.sessionId }; }
+    if (!(await git(st.repo ?? o.cwd, ["rev-parse", "--verify", "--quiet", `refs/heads/${st.branch}`], o.signal)).ok) throw new GatewayError(`the relay on ${st.branch} finished and its branch is gone, so a correction can't reopen it`, { code: "INVALID_REQUEST", hint: "It was probably merged. Start a new relay with the corrected goal." });
+    info(`The relay on ${st.branch} had finished; reopening it for the correction.`);
+    st.status = "stuck";
+  }
   if (!st) {
     if (!o.goal && !o.pickup) throw new GatewayError('usage: cli-baton relay "<goal>" --verify "<test command>"   (or --pickup to finish your latest Claude Code, Codex or Antigravity session)', { code: "INVALID_REQUEST" });
     if (!o.verify) throw new GatewayError("relay needs --verify: the command that proves the task is done", { code: "INVALID_REQUEST", hint: 'For example --verify "npm test". The relay stops when it passes.' });
@@ -369,7 +377,7 @@ async function runRelay(gw, o) {
   if (!st.ledger) st.ledger = ledgerFrom(gw, st);
   for (const c of [].concat(o.correct ?? []).filter(Boolean)) {
     const added = correct(st.ledger, String(c), { at: now() });
-    if (added.length) { st.pendingCorrections = [...(st.pendingCorrections ?? []), String(c)]; info(`  correction recorded: ${added.map((i) => i.id).join(", ")}${st.ledger.items.some((i) => i.status === "superseded" && added.some((a) => a.id === i.supersededBy)) ? " (it replaces an earlier requirement)" : ""}`); }
+    if (added.length) { st.pendingCorrections = [...(st.pendingCorrections ?? []), String(c)]; info(`  correction recorded: ${added.map((i) => i.id).join(", ")}${st.ledger.items.some((i) => i.status === "superseded" && added.some((a) => a.id === i.supersededBy)) ? " (it replaces an earlier requirement)" : ""}${added.some((i) => i.source === "kept") ? `; still asked from it: ${added.filter((i) => i.source === "kept").map((i) => i.id).join(", ")}` : ""}`); }
   }
   writeRelay(gw, st);
   // What this project has taught earlier agents: recorded as the relay runs, and handed to every
