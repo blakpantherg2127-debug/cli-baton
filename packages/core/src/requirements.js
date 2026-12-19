@@ -14,6 +14,7 @@
 // cites can be checked here.
 
 import { splitSentences, anchors, overlap, RE } from "./handoff.js";
+import { shellNote } from "./workspace.js";
 
 /** Requirements kept at most; a longer ask keeps its first ones and folds the rest into the last. */
 const MAX_ITEMS = 12;
@@ -157,14 +158,17 @@ export const REVIEW_VERIFY_SCHEMA = { type: "object", required: ["requirements",
  * The prompt for the read-only verifier. It sees the requirements, the change and the code it
  * needs, and must back every "met" with lines it quotes and, for behaviour, a command that shows it.
  */
-export function verificationPrompt({ items, review = false, verdicts = true, noChange, verify, stat, diff, context, files }) {
+export function verificationPrompt({ items, review = false, verdicts = true, noChange, verify, stat, diff, context, files, shell = shellNote() }) {
   const reqs = items.map((i) => `- ${i.id} (${i.source === "review" ? `review finding${i.by ? ` from ${i.by}` : ""}` : i.source === "correction" ? "correction" : i.source === "kept" ? `part of ${i.from} that the correction didn't change; ${i.from} in full: ${JSON.stringify(clip(i.whole ?? "", 200))}` : i.kind}): ${i.text}`).join("\n");
   // A review without verdicts (requirement verification off): approve or not, with the problems.
   if (!verdicts) return `Review this change before it is merged. You can't edit anything; answer only with the JSON asked for. Approve it unless it fails to do what the requirements ask, breaks something, or has a real bug. Don't flag style or preferences. List each problem in \`issues\` as one concrete sentence a developer can act on.\n\n## Requirements\n${reqs}\n\n## Tests\n\`${verify}\` passes.\n\n## Changed files\n${stat || "(none: the work changed no file)"}\n\n## Diff\n${diff || "(empty)"}${context ? `\n\n## Code the requirements name\n${context}` : ""}`;
   const how = [
     "For each requirement, decide from the code below whether it holds now.",
     "Mark it met only with evidence: quote the exact line(s) that show it (file, line number, and the line's text as it appears), and for anything about behaviour give one shell command, run from the repository root, that exits 0 only when the behaviour holds (for example a one-line node, python or go test invocation that calls the code and checks its result). The command must not change any file.",
+    shell,
+    "You don't run the commands and need no shell: cli-baton runs each one afterwards, on this revision, and counts it only if it exits 0. Never mark a requirement unmet because you can't run something yourself (found for real: a checker without a shell failed correct work for that reason, D-148).",
     "Evidence is checked: a quote that isn't on that line, or a command that fails, counts as not met.",
+    "Some sentences of the ask describe the problem, that is how the code behaved before the change (\"the next run starts over from the first state\"). Such a sentence is met when the change fixes that problem: show the fix. Never require the old behaviour.",
     "Passing tests alone are not evidence: the existing tests may not cover the requirement.",
     "If a requirement isn't met, say in `missing` what is missing, as one concrete sentence a developer can act on.",
     noChange ? "The work changed no file at all, so a requirement is met only if the code already did it before: show that with a quote and a command." : null,

@@ -71,9 +71,14 @@ It edits code without you watching, so here is exactly what it does:
   `--pickup`, where they are the walled agent's work and become the first checkpoint.
 - **Every turn is a commit**, including a turn cut off by a limit or Ctrl-C. Review it with
   `git log` and `git diff main...baton/relay-…`, and keep it or delete the branch.
-- **Official edit modes, no bypass flags.** Edits go through each vendor's own edit mode (Claude
-  `acceptEdits`, Codex `workspace-write`, Antigravity `accept-edits`). Whether an agent may run
-  shell commands is up to that agent's own settings, not cli-baton.
+- **Full access by default: agents can run any command.** An editing turn uses each CLI's
+  full-access mode (Claude `--dangerously-skip-permissions`, Codex
+  `--dangerously-bypass-approvals-and-sandbox`, Gemini `yolo`). No permission prompts and no
+  sandbox, so an agent can install, build and migrate unattended. It can also run anything as you,
+  outside the worktree too, and text in your repo or a page it reads could steer it. The checker
+  and reviewers stay read-only. **`--safe-permissions`** (or `CLI_BATON_PERMISSIONS=safe`, or
+  `"permissions": "safe"` in the config) limits agents to edits, your `--verify` command and
+  read-only git (Claude `acceptEdits`, Codex `workspace-write`).
 - **Your tests decide "done", and can't be gamed.** It runs your `--verify` command after every
   turn, on your machine. Before it says done, your `--check` commands must pass too (and any
   `--hidden-check`, which agents never see), no protected file may have changed
@@ -110,6 +115,18 @@ It edits code without you watching, so here is exactly what it does:
 
 Measured on real CLIs, not mocks ([full results, method and limits](docs/bench/RESULTS.md)):
 
+- **Real agents on real repos, live: 6/6 ended correctly with no intervention** (95% range
+  61%–100%), **0 false dones**, median 1.5 turns and 4 minutes a task. Claude Code and Codex, signed
+  in on a Windows PC, worked 6 feature requests in Denque and Mnemonist, each judged in a fresh clone
+  ([results](packages/core/bench/real-repos/results/2026-12-19-real-claude-codex.md)). It ran once,
+  with full access, from a build of the fixes in #119 and #125. An earlier attempt was stopped at
+  2/3: a cli-baton bug ([#119](https://github.com/blakpantherg2127-debug/cli-baton/pull/119))
+  emptied the shared packages, and correct work was called stuck. Six tasks is a small sample.
+- **On real projects with new stacks:** on a Python app and a TypeScript/vitest app (scratch
+  clones of the maintainer's own), the agents' work passed acceptance checks written before the
+  run, 3/3 every time (4 runs). One relay ended as a true "done" on the first try. Three others
+  ended "not done" on correct work because of cli-baton's own checks, which are now fixed. Each
+  result was seen once or twice.
 - **Task completion after a forced switch: 100% of the no-switch baseline** across 44 real runs
   of coding and research tasks (Claude → Codex and Codex → Claude). Without the handoff, the next agent
   finished only 76%: it missed exactly the requirements and corrections that existed only in the
@@ -135,18 +152,16 @@ Measured on real CLIs, not mocks ([full results, method and limits](docs/bench/R
 - **[A real refactor](examples/coding-handoff)** started on Claude, hit a wall, and was finished by
   Codex from "Continue the task." alone. Hidden tests: 9/9.
 
-## More ways to use it
-
-**1. From your terminal**, when an agent walls:
+## More about the main path
 
 ```bash
 npx cli-baton continue                     # open the next agent here, with the handoff loaded
 npx cli-baton relay --pickup --verify "npm test"   # or let cli-baton finish it unattended
 npx cli-baton continue --on gemini --prompt "finish step 4"
 npx cli-baton continue --print --allow-edits --verify "npm test"   # headless: one agent turn, edits allowed
-npx cli-baton run "summarize what changed in src/" --model fast
-npx cli-baton quota                        # usage, next reset and predicted wall per subscription
 ```
+
+`cli-baton help relay` lists every relay option.
 
 **Never miss a wall:** `npx cli-baton watch` notices when Claude Code **or Codex** hits its usage
 limit, even when you use them directly, from their own log records, with the exact reset time.
@@ -155,16 +170,30 @@ also starts `relay --pickup` in that folder, so the task carries on without you.
 starts it at every login (no admin rights) and `watch --uninstall` removes it. It reads only newly
 written bytes, so it costs nothing while you work.
 
-Want a heads-up when Claude walls? `npx cli-baton hooks install` adds an opt-in Claude Code hook
-to this project. When Claude hits its usage limit, you get a desktop notification to run
-`npx cli-baton continue`, and cli-baton routes around Claude until the reset. `hooks uninstall`
-removes it.
-
 Headless (`--print`, `run --agent`) there's no one to approve, so the agent can only read unless
 you add `--allow-edits`, which turns on each vendor's official edit mode for this folder, never a
 "skip all permissions" mode.
 
-**2. Inside Claude Code, Codex or Gemini CLI**, as an MCP server. Tell Codex "continue where
+## Experimental
+
+These work and are tested, but they aren't the main path and may change or go away before 1.0.
+`cli-baton help all` lists every command.
+
+**Other commands.** `quota` shows usage, the next reset and the predicted wall per subscription;
+`run` sends one prompt with failover; `dashboard`, `queue`, `lessons` and `track-record` show what
+the relay keeps on this machine.
+
+```bash
+npx cli-baton run "summarize what changed in src/" --model fast
+npx cli-baton quota                        # usage, next reset and predicted wall per subscription
+```
+
+**A Claude Code hook.** `watch` already covers this; the hook is the older way. `npx cli-baton hooks
+install` adds an opt-in Claude Code hook to this project. When Claude hits its usage limit, you get
+a desktop notification to run `npx cli-baton continue`, and cli-baton routes around Claude until the
+reset. `hooks uninstall` removes it.
+
+**Inside Claude Code, Codex or Gemini CLI**, as an MCP server. Tell Codex "continue where
 Claude left off" and it picks up the Claude Code session for this folder (`baton_pickup`). Your
 agent can also hand work to another model, or check quota before a long job.
 [Setup for each CLI](docs/MCP.md):
@@ -173,7 +202,7 @@ agent can also hand work to another model, or check quota before a long job.
 claude mcp add baton -- npx -y cli-baton mcp
 ```
 
-**3. In your own code**, as a library (`createGateway()` runs in your process, no server):
+**In your own code**, as a library (`createGateway()` runs in your process, no server):
 
 ```bash
 npm install cli-baton
@@ -217,7 +246,7 @@ What the library handles for you:
 Sessions and project memory live in `.clibaton/` in your project; add it to `.gitignore`. Every
 error has a class, a code and a fix hint; `npx cli-baton doctor` checks your setup.
 
-## What you get
+### The library, at a glance
 
 | | |
 | --- | --- |

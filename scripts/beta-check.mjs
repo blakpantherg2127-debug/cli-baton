@@ -48,10 +48,13 @@ const guide = readFileSync(join(ROOT, "docs", "BETA.md"), "utf8");
 const readme = readFileSync(join(ROOT, "README.md"), "utf8");
 
 // Every command the guide and the README name exists.
-const help = baton("help").out;
+const help = baton("help", "all").out;
 const named = new Set([...guide.matchAll(/`cli-baton ([a-z][a-z-]*)/g), ...readme.matchAll(/(?:npx |`)cli-baton ([a-z][a-z-]*)/g)].map((m) => m[1]));
 const missing = [...named].filter((c) => !new RegExp(`^\\s+${c}\\b`, "m").test(help));
-check(named.size > 10 && !missing.length, `every command the guide and README name is in \`cli-baton help\` (${named.size} commands)`, `missing: ${missing.join(", ")}\n${help}`);
+check(named.size > 10 && !missing.length, `every command the guide and README name is in \`cli-baton help all\` (${named.size} commands)`, `missing: ${missing.join(", ")}\n${help}`);
+// The short help a newcomer sees first is the main path: watch, continue, relay.
+const short = baton("help").out;
+check(["watch", "continue", "relay"].every((c) => new RegExp(`^\\s+${c}\\b`, "m").test(short)) && short.split("\n").length < 30, "`cli-baton help` is short and shows the main path (watch, continue, relay)", short);
 
 // "Your first 15 minutes", in order.
 let r = baton("setup");

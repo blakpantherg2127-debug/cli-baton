@@ -2,9 +2,9 @@
 // maintainer's machine; walls and resets can't be triggered on demand, so they are scripted here.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, writeFileSync, readFileSync, existsSync, chmodSync, rmSync } from "node:fs";
+import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync, chmodSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, delimiter } from "node:path";
 import { execFileSync } from "node:child_process";
 import { createGateway } from "../src/index.js";
 import { GatewayError } from "../src/errors.js";
@@ -56,6 +56,30 @@ async function setup(agents, clock) {
 
 // These tests are about other behaviour; checking the work against the goal has its own tests (completion.test.js).
 const quiet = { verifyRequirements: false, out: { write() {} }, info: process.env.RELAY_DEBUG ? (s) => console.error(s) : () => {} };
+
+test("relay: Python agent turns put the worktree ahead of inherited Python paths", async () => {
+  const clock = { t: Date.parse("2026-12-16T10:00:00Z") };
+  let seen;
+  const a = { id: "aa", kind: "cli", capabilities: () => ({ agentMode: true }), invoke: async (req, ctx) => {
+    seen = { cwd: req.cwd, paths: ctx.env.PYTHONPATH.split(delimiter) };
+    writeFileSync(join(req.cwd, "steps.txt"), "a step\nb step\nc step\n");
+    return { text: "done", usage: { input: 1, output: 1 } };
+  } };
+  const { dir, gw } = await setup([a], clock);
+  try {
+    mkdirSync(join(dir, "src"));
+    writeFileSync(join(dir, "src", "example.py"), "VALUE = 1\n");
+    writeFileSync(join(dir, "pyproject.toml"), "[project]\nname = 'example'\nversion = '1.0'\n");
+    git(dir, "add", "-A");
+    git(dir, "commit", "-q", "-m", "Python project");
+    gw.env = { ...gw.env, PYTHONPATH: join(dir, "old-install") };
+    const r = await relay(gw, { ...quiet, cwd: dir, goal: "Write three steps.", verify: "node check.js", worktree: true, setup: "none", now: () => clock.t, sleep: async () => assert.fail("no wait") });
+    assert.equal(r.status, "done");
+    assert.notEqual(seen.cwd, dir);
+    assert.deepEqual(seen.paths, [join(seen.cwd, "src"), seen.cwd, join(dir, "old-install")]);
+    assert.equal(gw.env.PYTHONPATH, join(dir, "old-install"));
+  } finally { await gw.close(); }
+});
 
 test("relay: a wall mid-task hands off to the next agent, tests decide when it's done, every turn is a checkpoint", async () => {
   const clock = { t: Date.parse("2026-12-16T10:00:00Z") }, log = [], notes = [];
@@ -939,4 +963,38 @@ test("pickup never resumes the user's own tool session, even when a target share
     await gw.run("@claude", "one more thing", { sessionId: r.sessionId, mode: "agent", cwd: dir, allowEdits: true });
     assert.equal(claudeReqs.at(-1).resumeId, undefined, "Claude starts fresh from the handoff, never inside the user's own session");
   } finally { await gw.close(); }
+});
+
+test("removing a worktree never deletes what a junction or symlink in it points to (found for real on Windows)", async () => {
+  // A setup that links a shared folder into each checkout, as the real-agent bench does with node_modules.
+  const shared = mkdtempSync(join(tmpdir(), "relay-shared-"));
+  writeFileSync(join(shared, "package.txt"), "an installed package");
+  const clock = { t: Date.now() }, log = [];
+  const { dir, gw } = await setup([agent("aa", { clock, log })], clock);
+  // The setup links the shared folder in as deps/ (a junction on Windows), and says so.
+  writeFileSync(join(dir, "link.js"), `require("fs").symlinkSync(process.argv[2], "deps", process.platform === "win32" ? "junction" : "dir");\nconsole.log("linked");\n`);
+  writeFileSync(join(dir, ".gitignore"), "deps\n");
+  git(dir, "add", "-A"); git(dir, "commit", "-qm", "a setup that links deps");
+  const setupCmd = `node link.js "${shared}"`;
+  try {
+    const r = await relay(gw, { ...quiet, cwd: dir, goal: "Write three steps.", verify: "node check.js", cleanVerify: true, worktree: true, setup: setupCmd, now: () => clock.t, sleep: async () => assert.fail("no wait") });
+    assert.equal(r.status, "done");
+    assert.ok(existsSync(join(shared, "package.txt")), "the shared folder a checkout linked to is untouched after its checkouts are removed");
+  } finally { await gw.close(); }
+});
+
+test("unlinkOutsideLinks removes links that leave the folder and keeps the ones inside it", async () => {
+  const { unlinkOutsideLinks } = await import("../src/links.js");
+  const { mkdirSync, symlinkSync, lstatSync } = await import("node:fs");
+  const outside = mkdtempSync(join(tmpdir(), "links-out-"));
+  writeFileSync(join(outside, "keep.txt"), "x");
+  const dir = mkdtempSync(join(tmpdir(), "links-in-"));
+  mkdirSync(join(dir, "pkg", "real"), { recursive: true });
+  const kind = process.platform === "win32" ? "junction" : "dir";
+  symlinkSync(outside, join(dir, "node_modules"), kind);
+  symlinkSync(join(dir, "pkg", "real"), join(dir, "pkg", "inside"), kind);
+  const removed = unlinkOutsideLinks(dir);
+  assert.deepEqual(removed.map((p) => p.slice(dir.length + 1).replace(/\\/g, "/")), ["node_modules"]);
+  assert.ok(existsSync(join(outside, "keep.txt")), "the target is untouched");
+  assert.ok(lstatSync(join(dir, "pkg", "inside")).isSymbolicLink(), "a link inside the folder stays");
 });

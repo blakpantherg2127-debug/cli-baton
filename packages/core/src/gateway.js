@@ -19,7 +19,7 @@ import { SPEC_ID, exportSession, validateSession, parseSessionText, upgradeRecor
 import { buildSkeleton, renderHandoff, renderEarlier, handoffVariants, mergeHandoff, HANDOFF_SCHEMA, enrichmentPrompt, splitSentences } from "./handoff.js";
 import { validateSchema, applyRules, ruleHints, parseJsonPayload, compileSchema } from "./schema.js";
 import { toPrompt, contentText } from "./prompt.js";
-import { captureGit, runVerify, workspaceRecord, renderWorkspace } from "./workspace.js";
+import { captureGit, runVerify, workspaceRecord, renderWorkspace, pythonPathFirst } from "./workspace.js";
 import { builtinAdapters } from "./adapters/index.js";
 import { MemoryStore } from "./memory.js";
 import { lessonsFor } from "./lessons.js";
@@ -248,17 +248,17 @@ export class Gateway {
   }
 
   // ---------------- invoke context ----------------
-  baseCtx(signal, timeoutMs) {
+  baseCtx(signal, timeoutMs, env = this.env) {
     const temps = [];
     return {
-      env: this.env,
+      env,
       signal,
       timeoutMs,
       now: this.now,
       workDir: this.workDir,
       redact: this.redact,
       log: this.log,
-      spawn: (o) => runProcess({ timeoutMs, ...o, env: o.env ?? this.env, signal }),
+      spawn: (o) => runProcess({ timeoutMs, ...o, env: o.env ?? env, signal }),
       fetch: (url, o = {}) => fetch(url, { ...o, signal: AbortSignal.any([signal, AbortSignal.timeout(timeoutMs)]) }),
       tmpDir: async () => { const d = mkdtempSync(join(this.workDir, "t-")); temps.push(d); return d; },
       cleanup: () => { for (const d of temps.splice(0)) rmSync(d, { recursive: true, force: true }); }
@@ -382,15 +382,20 @@ export class Gateway {
       const timeoutMs = opts.timeoutMs ?? target.timeoutMs ?? (opts.mode === "agent" ? this.settings.timeouts.agent_ms ?? 1800000 : adapter.kind === "cli" ? this.settings.timeouts.cli_ms : this.settings.timeouts.http_ms);
       const attemptCtl = new AbortController();
       const attemptSignal = AbortSignal.any([signal, attemptCtl.signal]);
-      const ctx = this.baseCtx(attemptSignal, timeoutMs);
       const invokeReq = {
         target, system: compiled.system, messages: compiled.messages, prompt: toPrompt(compiled),
         schema: opts.schema ?? null, temperature: opts.temperature, maxTokens: opts.maxTokens,
         mode: opts.mode ?? "completion", cwd: opts.cwd ? resolve(opts.cwd) : this.cwd, native,
         // Opt-in, agent mode only: the vendor's official "edit files in this folder" mode. Never
         // a bypass of command approvals (D-59).
-        allowEdits: opts.allowEdits === true && opts.mode === "agent"
+        allowEdits: opts.allowEdits === true && opts.mode === "agent",
+        // The project's tests, which an editing agent may run itself (cli-baton runs them after
+        // every turn anyway); adapters that ask before every command allow just these (D-148).
+        allowCommands: opts.allowEdits === true && opts.mode === "agent" && opts.verify ? [opts.verify] : [],
+        // Full access (no permission prompts, no sandbox) for editing turns, unless turned off (D-149).
+        fullAccess: opts.allowEdits === true && opts.mode === "agent" && this.fullAccess(opts)
       };
+      const ctx = this.baseCtx(attemptSignal, timeoutMs, invokeReq.mode === "agent" ? pythonPathFirst(invokeReq.cwd, this.env) : this.env);
       const t0 = this.now();
       this.emit("attempt", { requestId, target: id, alias, native: native.resumeId ? "resume" : native.newId ? "new" : "none", contextTokens: compiled.tokens, sessionId: session?.id });
       let result;
@@ -578,6 +583,16 @@ export class Gateway {
     return compiled;
   }
 
+  /**
+   * Whether an editing turn runs with full access: by default yes; off with `fullAccess: false`,
+   * the `permissions: safe` setting, or CLI_BATON_PERMISSIONS=safe (D-149).
+   */
+  fullAccess(opts = {}) {
+    if (opts.fullAccess != null) return opts.fullAccess === true;
+    if (String(this.env.CLI_BATON_PERMISSIONS ?? "").toLowerCase() === "safe") return false;
+    return String(this.settings?.permissions ?? "full").toLowerCase() !== "safe";
+  }
+
   /** After an agent turn: git state, the agent's plan and commands, and the user's verify command. */
   async recordWorkspace(session, cwd, result, opts, signal) {
     try {
@@ -691,7 +706,9 @@ export class Gateway {
         if (!v.ok) throw new GatewayError(`not a valid ${SPEC_ID} session: ${v.errors.slice(0, 3).map((e) => `line ${e.line}: ${e.message}`).join("; ")}`, { code: "INVALID_REQUEST", details: v.errors });
         const sid = checkSessionId(id ?? records[0].id);
         const n = store.importRecords(sid, records);
-        return { id: sid, records: n, warnings: v.warnings };
+        const damaged = records.damagedLines ?? [];
+        const warnings = damaged.length ? [...v.warnings, `${damaged.length} damaged line(s) of the ${from === "claude" ? "Claude Code" : "Codex"} log were read past (line${damaged.length === 1 ? "" : "s"} ${damaged.slice(0, 5).join(", ")}${damaged.length > 5 ? ", …" : ""}); the log itself was not changed`] : v.warnings;
+        return { id: sid, records: n, warnings, damagedLines: damaged.length };
       }
     };
   }
@@ -720,6 +737,7 @@ function validateOptions(o) {
   if (o.temperature != null && !(o.temperature >= 0 && o.temperature <= 2)) bad("temperature must be between 0 and 2");
   if (o.mode != null && !["completion", "agent"].includes(o.mode)) bad('mode must be "completion" or "agent"');
   if (o.allowEdits != null && typeof o.allowEdits !== "boolean") bad("allowEdits must be a boolean");
+  if (o.fullAccess != null && typeof o.fullAccess !== "boolean") bad("fullAccess must be a boolean");
   if (o.budget != null && (typeof o.budget !== "object" || Object.values(o.budget).some((v) => !(typeof v === "number" && v >= 0)))) bad("budget values must be non-negative numbers");
   if (o.context != null && !Array.isArray(o.context)) bad("context must be an array of sources");
   if (o.verify != null && (typeof o.verify !== "string" || !o.verify.trim())) bad('verify must be a command string, e.g. "npm test"');
