@@ -213,10 +213,32 @@ export function quoteHolds(lines, line, quote) {
  * `deps.read(file)` returns the file's lines at the revision, `deps.run(cmd)` runs a command and
  * returns { exitCode, changed } (changed: it modified the checkout).
  */
-export async function judgeVerdicts(L, verdicts, { tree, by, noChange, deps, at = Date.now() }) {
+/**
+ * Carries a requirement's evidence to a new commit without asking a model (D-155): when the latest
+ * evidence that held for it, at this version of the ledger, was a behaviour check (a command the
+ * verifier gave, that passed and changed no file), the command runs again on this commit, and if
+ * it passes again the requirement holds here too. Quotes alone are never carried: a quoted line
+ * can stay while the code around it changes what it does. A correction (a new ledger version)
+ * carries nothing. Returns the ids carried.
+ */
+export async function carryOver(L, tree, deps, { at = Date.now() } = {}) {
+  const carried = [];
+  for (const item of live(L)) {
+    if (holds(item, tree, L.rev)) continue;
+    const prior = [...(item.evidence ?? [])].reverse().find((e) => e.ok && e.rev === L.rev && e.tree !== tree && e.kind === "check" && e.command);
+    if (!prior) continue;
+    const r = await deps.run(prior.command);
+    if (r.exitCode !== 0 || r.changed) continue;
+    record(L, item.id, { tree, rev: L.rev, kind: "check", by: "carried", ok: true, carried: true, command: prior.command, detail: `\`${clip(prior.command, 80)}\` passes again on this commit (first shown by ${prior.by})`, at });
+    carried.push(item.id);
+  }
+  return carried;
+}
+
+export async function judgeVerdicts(L, verdicts, { tree, by, noChange, deps, at = Date.now(), items }) {
   const missing = [];
   const byId = new Map((verdicts ?? []).map((v) => [String(v.id).trim(), v]));
-  for (const item of live(L)) {
+  for (const item of items ?? live(L)) {
     const v = byId.get(item.id);
     if (!v) { record(L, item.id, { tree, rev: L.rev, kind: "verifier", by, ok: false, detail: "the verifier gave no verdict", at }); missing.push({ id: item.id, text: item.text, why: "no verdict" }); continue; }
     if (!v.met) {
