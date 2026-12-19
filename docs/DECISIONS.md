@@ -1240,3 +1240,25 @@ and why. P-entries were provisional choices made while the design awaited approv
   `--setup` value leaves a bracket or double quote open, or when words follow the options after
   the goal was already given. It says what looks split, why, and what to do instead: PowerShell 7,
   `\"`, or a script.
+
+- **D-153 A real run's rate is reported with its uncertainty, and runs are compared in pairs.** A
+  real-agent run covers a dozen tasks, so its no-intervention rate alone overstates what it shows:
+  8/12 and 10/12 can come from the same tool. The report now gives a 95% Wilson range next to the
+  rate (it stays inside 0–100% and is honest for 0/n and n/n), and `bench/compare-runs.mjs`
+  compares two runs only on the tasks both have, counting the tasks each one fixed or broke, with an
+  exact McNemar p-value for whether that split could be chance. It reads the saved results only,
+  changes no scoring, and refuses to compare live with scripted evidence (D-142).
+
+- **D-154 A compacted session's goal and work list come from its summary; a renamed log keeps its id.**
+  Found handing a real Claude Code session to Codex (#126). A compacted session opens with the
+  summary Claude Code writes, so its first user message is a mid-session request, and the handoff
+  took it as the goal. Now, when the summary comes before any user message, its "Primary Request
+  and Intent" section is the goal, its "Pending Tasks" are open items (kept even after a later
+  request, since they are the user's list, not the agent waiting), its "Optional Next Step" is the
+  next step, and of the rest only outright decisions ("decided", "chose", "agreed") count: its notes on
+  concepts and errors are full of "instead of" and "switched to", which made the decisions list
+  noisy. A session that isn't compacted is unchanged; offline fact retention is the same (97.9–98.3%).
+  A log passed with `--file` under another name ("session-copy.jsonl") takes the session id written
+  inside it, as auto-discovery does, and an imported id keeps a uuid's first 8 characters or a
+  name's first 24, never "claude-session-". The noisy-decisions cause is inferred from the summary's
+  shape; the real log stays on the maintainer's PC.
