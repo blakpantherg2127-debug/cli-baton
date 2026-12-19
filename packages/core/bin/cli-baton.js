@@ -14,7 +14,7 @@ const flags = new Set(rest.filter((a) => a.startsWith("--")));
 if (flags.has("--safe-permissions")) process.env.CLI_BATON_PERMISSIONS = "safe";
 const flag = (name, dflt) => { const i = rest.indexOf(name); return i >= 0 && rest[i + 1] && !rest[i + 1].startsWith("--") ? rest[i + 1] : dflt; };
 /** Options that take a value. */
-const VALUE_FLAGS = ["--port", "--config", "--tools", "--host", "--out", "--from", "--id", "--model", "--session", "--below", "--on", "--file", "--prompt", "--verify", "--matcher", "--max-turns", "--max-hours", "--relay", "--review-by", "--review-rounds", "--verify-rounds", "--correct", "--log", "--max-cost", "--max-tokens", "--max-crashes", "--max-restarts", "--queue", "--workers", "--setup", "--check", "--hidden-check", "--protect", "--switch-after", "--verify-timeout", "--add", "--forget", "--record-install", "--ref", "--repo", "--prefix"];
+const VALUE_FLAGS = ["--port", "--config", "--tools", "--host", "--out", "--from", "--id", "--model", "--session", "--below", "--on", "--file", "--prompt", "--verify", "--matcher", "--max-turns", "--max-hours", "--relay", "--review-by", "--review-rounds", "--verify-rounds", "--correct", "--log", "--max-cost", "--max-tokens", "--max-crashes", "--max-restarts", "--queue", "--workers", "--setup", "--check", "--hidden-check", "--protect", "--switch-after", "--switch-at", "--verify-timeout", "--add", "--forget", "--record-install", "--ref", "--repo", "--prefix"];
 const positional = rest.filter((a, i) => !a.startsWith("--") && !(i > 0 && rest[i - 1].startsWith("--") && VALUE_FLAGS.includes(rest[i - 1])));
 /** Every value of a flag that may be given more than once (--check a --check b). */
 const all = (name) => rest.flatMap((a, i) => (a === name && rest[i + 1] && !rest[i + 1].startsWith("--") ? [rest[i + 1]] : []));
@@ -74,8 +74,10 @@ const HELP_RELAY = `cli-baton relay: start a long task once, or finish a walled 
                          outside the repository (repeat for more)
            Automatic switching: an agent at its limit, or with no progress in 2 turns in a row
                          (--switch-after <n>; --no-switch keeps the same agent), hands the work to the
-                         next agent. The first agent is the one with the best track record on this
-                         kind of task (fix, feature, refactor … per language). What the project taught
+                         next agent. A turn starts on the next ready agent when the current one has
+                         used 85% of a usage window it reports (--switch-at <percent>; 100: off).
+                         The first agent is the one with the best track record on this kind of task
+                         (fix, feature, refactor … per language). What the project taught
                          earlier agents (cli-baton lessons) goes to every agent. --no-learn: neither.
            --clean-verify        before done, run setup, verify and checks again in a fresh checkout
            --allow-test-changes  accept work that changes what existing tests expect (by default
@@ -153,8 +155,10 @@ The main path: watch, continue, relay
                          outside the repository (repeat for more)
            Automatic switching: an agent at its limit, or with no progress in 2 turns in a row
                          (--switch-after <n>; --no-switch keeps the same agent), hands the work to the
-                         next agent. The first agent is the one with the best track record on this
-                         kind of task (fix, feature, refactor … per language). What the project taught
+                         next agent. A turn starts on the next ready agent when the current one has
+                         used 85% of a usage window it reports (--switch-at <percent>; 100: off).
+                         The first agent is the one with the best track record on this kind of task
+                         (fix, feature, refactor … per language). What the project taught
                          earlier agents (cli-baton lessons) goes to every agent. --no-learn: neither.
            --clean-verify        before done, run setup, verify and checks again in a fresh checkout
            --allow-test-changes  accept work that changes what existing tests expect (by default
@@ -464,12 +468,16 @@ async function main() {
       const stop = () => { if (!ac.signal.aborted) { process.stderr.write("\nStopping after cleanup… (the relay can be resumed)\n"); ac.abort(); } };
       process.once("SIGINT", stop);
       process.once("SIGTERM", stop);
+      // --switch-at <percent>: start a turn on the next agent once the current one has used this much
+      // of a usage window (D-158); 100 turns it off.
+      const switchAt = flag("--switch-at") != null ? Number(String(flag("--switch-at")).replace(/%$/, "")) : undefined;
+      if (switchAt !== undefined && !(switchAt >= 1 && switchAt <= 100)) { console.error("--switch-at takes a percent from 1 to 100 (100 turns the early switch off), like --switch-at 85"); return 2; }
       const common = { on: flag("--on")?.split(",").map((x) => x.trim()).filter(Boolean), maxTurns: num("--max-turns"), maxHours: num("--max-hours"),
         review: flags.has("--review") || flags.has("--review-by"), reviewBy: flag("--review-by"), reviewRounds: num("--review-rounds"),
         verifyRequirements: !flags.has("--no-verify-requirements"), verifyRounds: num("--verify-rounds"), correct: all("--correct"),
         maxCost: num("--max-cost"), maxTokens: num("--max-tokens"), maxCrashes: num("--max-crashes"), setup: flag("--setup"), verifyTimeoutMs: flag("--verify-timeout") != null ? Math.round(Number(flag("--verify-timeout")) * 60000) || undefined : undefined,
         check: all("--check"), hiddenCheck: all("--hidden-check"), protect: all("--protect"), cleanVerify: flags.has("--clean-verify"), allowTestChanges: flags.has("--allow-test-changes"), projectChecks: !flags.has("--no-project-checks"), keepProcesses: flags.has("--keep-processes"), updateBranch: !flags.has("--no-update-branch"), baseline: !flags.has("--no-baseline"),
-        switchAfter: flags.has("--no-switch") ? 0 : num("--switch-after"), learn: !flags.has("--no-learn"),
+        switchAfter: flags.has("--no-switch") ? 0 : num("--switch-after"), switchAt: flags.has("--no-switch") ? 100 : switchAt, learn: !flags.has("--no-learn"),
         notify: (n) => desktopNotify(n) };
       try {
         if (queueFile) {

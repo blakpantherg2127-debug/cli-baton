@@ -1304,3 +1304,20 @@ and why. P-entries were provisional choices made while the design awaited approv
   and the log itself is never changed. cli-baton's own session files stay strict. Limit wording
   inside a markdown link or a URL no longer counts as a wall. On the real logs, both handoffs now
   carry the right goal and latest request, and neither claims a limit.
+- **D-158 Switch before the limit.** A relay switched agents mostly when a usage limit actually hit,
+  often in the middle of a turn. The turn was lost, and the next agent started from half-done
+  work. Yet Claude reports how much of each window it has used in its stream-json output
+  (`rate_limit_event`), and Codex does through its app server's rate limits; the gateway already
+  kept the latest of these per provider and used them only to cool a target once refused.
+
+  Now, before each turn, the relay reads the agent's known usage: the fullest window that hasn't
+  reset (a window with no reset time counts for five hours after it was seen). When that is at or
+  above `--switch-at` (85% by default; 100 turns it off), the turn starts on the first ready agent
+  after it whose usage is under the threshold or unknown, with the normal handoff, and the
+  first agent stays as a fallback for that turn. The relay prints one line ("claude is at 91% of
+  its 5-hour window; continuing on codex"), records each early switch in the relay state
+  (`earlySwitches`), and the done summary counts them apart from switches for lack of progress.
+  Unknown usage means no early switch, and when every other ready agent is over the threshold
+  too, the relay behaves as before. No extra call is made to read usage: it comes with each turn.
+  Still unproven: tested with scripted agents and the stand-in Claude CLI only, not with real
+  signed-in agents near a real limit.

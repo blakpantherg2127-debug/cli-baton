@@ -6,6 +6,7 @@ before 1.0, minor versions may change the API.
 ## 0.2.0 (not yet published)
 
 ### cli-baton
+- **Switch before the limit, not mid-turn** (`test/switch-at.test.js`, D-158): before each turn, a relay checks the usage Claude and Codex last reported. When the agent next in line has used 85% or more of any window, the turn starts on the next ready agent with the usual handoff, and the relay says so ("claude is at 91% of its 5-hour window; continuing on codex"). `--switch-at <percent>` sets the threshold; 100 turns it off. Unknown usage never switches early, and the work never goes to an agent over the threshold or cooling. The relay state and the done summary count these early switches.
 - **Agents in a Python project import the checkout they work in** (`test/relay.test.js`, D-150): agent turns get the same `PYTHONPATH` fix as cli-baton's own commands. Written by Codex after a real `cli-baton continue` handoff from a Claude Code session at its usage limit.
 - **Relays starting together on one repo no longer fail to create their worktrees** (`test/isolation.test.js`, D-151): worktree creation is one at a time per repo, and retried when git trips over another worktree being made.
 - **A command your shell split no longer starts a relay that can't pass** (`test/cli-args.test.js`, D-152): when Windows PowerShell 5.1 splits a quoted `--verify` (or `--check`, `--setup`), the relay stops before starting and says how to quote it, instead of joining the leftover words onto the goal.

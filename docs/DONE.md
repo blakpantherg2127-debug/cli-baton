@@ -157,6 +157,13 @@ Agents working unattended leave things behind. After every turn, before it commi
 - **moves on from an agent that hangs, crashes or hits a limit.** A turn has a time limit (30
   minutes by default). A crash or a timeout moves the work to the next agent. A usage limit waits
   for the reset or moves to another agent.
+- **switches before the limit, not in the middle of a turn.** Claude and Codex report how much of
+  each usage window they've used. Before a turn, if the agent next in line has used 85% or more of
+  any window, the turn starts on the next ready agent instead, with the usual handoff:
+  "claude is at 91% of its 5-hour window; continuing on codex". `--switch-at <percent>` sets the
+  threshold and `--switch-at 100` turns it off. An agent whose usage isn't known never switches
+  early, and the work never moves to an agent that is over the threshold too or cooling down. The
+  summary counts these ("switched early 1 time before a usage limit").
 
 Each of these prints a `note:` line, so you can see it happened.
 

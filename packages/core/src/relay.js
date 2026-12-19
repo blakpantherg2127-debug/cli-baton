@@ -64,7 +64,54 @@ import { enableGitLongPaths } from "./longpaths.js";
 
 const COOLING = new Set(["quota", "transient", "timeout"]);
 
-export const RELAY_DEFAULTS = { maxTurns: 30, maxHours: 24, stallTurns: 3, resetMarginMs: 60000, failedRounds: 3, reviewRounds: 2, verifyRounds: 2, maxCrashes: 3, cycleTurns: 2, maxCost: null, maxTokens: null, switchAfter: 2 };
+export const RELAY_DEFAULTS = { maxTurns: 30, maxHours: 24, stallTurns: 3, resetMarginMs: 60000, failedRounds: 3, reviewRounds: 2, verifyRounds: 2, maxCrashes: 3, cycleTurns: 2, maxCost: null, maxTokens: null, switchAfter: 2, switchAt: 85 };
+
+// Switch before the limit (D-158). The usage the agents report with each turn (Claude's
+// rate_limit_event, Codex's account/rateLimits) is kept by the gateway per provider; a turn that
+// would start on an agent already near a window's end starts on the next ready agent instead.
+const STALE_USAGE_MS = 5 * 3600000;
+
+/** A window's name as people say it: five_hour → "5-hour", seven_day → "7-day", 5h → "5-hour". */
+export function windowLabel(name) {
+  const s = String(name ?? "");
+  const words = { one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, twelve: 12 };
+  let m = s.match(/^(one|two|three|four|five|six|seven|eight|twelve)_(hour|day)/);
+  if (m) return `${words[m[1]]}-${m[2]}`;
+  m = s.match(/^(\d+)(h|d|m|w)$/);
+  if (m) return `${m[1]}-${{ h: "hour", d: "day", m: "minute", w: "week" }[m[2]]}`;
+  return s.replace(/_/g, " ") || "usage";
+}
+
+/**
+ * The fullest window an agent is known to have used, or null when its usage is unknown: no
+ * snapshot, no percentages, or only windows that have reset since (or, with no reset time, a
+ * snapshot older than five hours).
+ */
+export function knownUsage(gw, target, at = Date.now()) {
+  const t = gw.config?.targets?.[target];
+  const snap = t ? gw.state?.quota?.(t.provider) : null;
+  if (!snap?.windows?.length) return null;
+  const live = snap.windows.filter((w) => w.usedPercent != null && Number.isFinite(Number(w.usedPercent)) && (w.resetsAt ? w.resetsAt > at : at - (snap.at ?? 0) < STALE_USAGE_MS));
+  if (!live.length) return null;
+  const w = [...live].sort((a, b) => Number(b.usedPercent) - Number(a.usedPercent))[0];
+  return { usedPercent: Math.round(Number(w.usedPercent)), window: w.name, resetsAt: w.resetsAt ?? null };
+}
+
+/**
+ * Before a turn: when the agent first in line is known to be at or over `switchAt` percent of a
+ * window, the first ready agent after it that is under the threshold (or whose usage is unknown)
+ * goes first. Returns null when nothing changes: the threshold is off (100 or more), the first
+ * agent's usage is unknown or under it, or every other ready agent is over it too.
+ */
+export function earlySwitch(gw, ordered, switchAt, at = Date.now()) {
+  if (!(switchAt < 100) || ordered.length < 2) return null;
+  const from = ordered[0];
+  const u = knownUsage(gw, from, at);
+  if (!u || u.usedPercent < switchAt) return null;
+  const to = ordered.slice(1).find((t) => { const v = knownUsage(gw, t, at); return !v || v.usedPercent < switchAt; });
+  if (!to) return null;
+  return { from, to, usedPercent: u.usedPercent, window: u.window, order: [to, ...ordered.filter((t) => t !== to)] };
+}
 export const REVIEW_SCHEMA = { type: "object", required: ["approve", "issues"], properties: { approve: { type: "boolean" }, issues: { type: "array", maxItems: 10, items: { type: "string" } } } };
 
 // An in-place relay (on your checkout) keeps its state in relay.json; a relay in a worktree of its
@@ -762,7 +809,7 @@ async function runRelay(gw, o) {
       const head = full.slice(0, 7);
       const tree = (await git(o.cwd, ["rev-parse", "HEAD^{tree}"], o.signal)).out;
       const noChange = Boolean(st.base) && (await git(o.cwd, ["rev-parse", `${st.base}^{tree}`], o.signal)).out === tree;
-      const sw = st.switches?.length ? `, switching agents ${st.switches.length} time(s) on its own` : "";
+      const sw = `${st.switches?.length ? `, switching agents ${st.switches.length} time(s) on its own` : ""}${st.earlySwitches?.length ? `, switched early ${st.earlySwitches.length} time${st.earlySwitches.length === 1 ? "" : "s"} before a usage limit` : ""}`;
       const done = `Done in ${st.turns.length} turn(s) across ${new Set(st.turns.map((t) => t.target)).size} agent(s)${sw}: \`${st.verify}\` passes${head ? ` on commit ${head}` : ""}${ver?.note ? ` (${ver.note})` : ""}.`;
       const L = st.ledger;
       const rev = L?.rev ?? 0;
@@ -907,8 +954,16 @@ async function runRelay(gw, o) {
     const demoted = (st.demoted ?? []).filter((t) => ready.includes(t));
     const fresh_ = ready.filter((t) => !demoted.includes(t));
     const lead = last && fresh_.includes(last) ? [last, ...fresh_.filter((t) => t !== last)] : fresh_;
-    const ordered = [...lead, ...demoted];
+    let ordered = [...lead, ...demoted];
     if (last && ordered.length && ordered[0] !== last && demoted.includes(last)) info(`\n  ↪ ${last} made no progress in ${st.streak?.target === last ? st.streak.turns : cfg.switchAfter} turns in a row; the work moves to ${ordered[0]}.`);
+    // Near a usage limit: start on the next ready agent instead of losing the turn mid-way (D-158).
+    const early = earlySwitch(gw, ordered, cfg.switchAt, now());
+    if (early) {
+      ordered = early.order;
+      info(`\n  ↪ ${early.from} is at ${early.usedPercent}% of its ${windowLabel(early.window)} window; continuing on ${early.to}`);
+      (st.earlySwitches ??= []).push({ turn: st.turns.length + 1, from: early.from, to: early.to, usedPercent: early.usedPercent, window: early.window, at: now() });
+      writeRelay(gw, st);
+    }
 
     if (!ordered.length) {
       const at = nextReset(gw);
@@ -1015,7 +1070,8 @@ async function runRelay(gw, o) {
     else st.uncommitted = { error: commit.error, failures: (st.uncommitted?.failures ?? 0) + 1 };
     if (lessons) await learnFromTurn(lessons, st, o, lastTests, commit, adapterOf(result.target));
     const from = last ?? ordered[0];
-    if (from && result.target !== from) (st.switches ??= []).push({ turn: st.turns.length, from, to: result.target, reason: stops[from] ?? (demoted.includes(from) ? "no progress" : ordered.includes(from) ? "error" : "limit") });
+    // An early switch near a usage limit is counted on its own (st.earlySwitches), not here.
+    if (from && result.target !== from && !(early && early.from === from && early.to === result.target)) (st.switches ??= []).push({ turn: st.turns.length, from, to: result.target, reason: stops[from] ?? (demoted.includes(from) ? "no progress" : ordered.includes(from) ? "error" : "limit") });
     writeRelay(gw, st);
     info(`  ${passed ? "✓" : "✗"} ${st.verify}: ${lastTests.summary}${commit.sha ? ` · checkpoint ${commit.sha.slice(0, 8)}` : ""}`);
 
