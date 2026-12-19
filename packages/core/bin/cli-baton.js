@@ -188,6 +188,7 @@ Setting up and checking
                          removes the watcher, the Claude Code hook, the command and the install
                          script's app folder; --purge also deletes the shared state. Projects'
                          .clibaton/ folders and a git checkout of your own are never touched
+  help [relay|all]       the short help; \`help relay\` lists every relay option, \`help all\` every command
   report [--session id] [--save] [--out file]
                          redacted diagnostic bundle for a bug report; printed first, never sent
   cooldowns clear [<target>]
