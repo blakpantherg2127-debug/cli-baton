@@ -1272,3 +1272,20 @@ and why. P-entries were provisional choices made while the design awaited approv
   not at all when nothing is left. Only behaviour checks carry: a quoted line can stay while the
   code around it changes what it does. A correction bumps the ledger version, so nothing carries
   across one, and a mandatory reviewer still reviews every requirement on the exact commit.
+- **D-156 Real compaction summaries: an injected notice first, titles without colons.** D-154 read
+  compaction summaries laid out as documented, but the first real check, the maintainer's own
+  compacted Claude Code session from the Claude desktop app, still got the wrong goal (a
+  mid-session message). The real summary record differed in three ways:
+  - It opens with a notice the app injects (`<artifact-content-authored-by-others/>` and a
+    sentence about it), so a summary expected at the start of the text was never recognized.
+  - Its section titles have no colon ("1. Primary Request and Intent").
+  - Its first section opens with a background paragraph, and the goal comes after it as a quoted
+    `/goal … verbatim:`. The quoted goal carries its own numbered list ("1. Real-agent number:"),
+    which the old pattern took for the summary's sections.
+
+  Now a record Claude Code flags `isCompactSummary` drops self-closing app tags and anything
+  before the summary's opening line. Claude Code's own section titles are recognized with or
+  without a colon, and trusted over other numbered lines. The ask is a quoted `/goal` or verbatim
+  request when there is one, else the first sentences without a leading bold label. On the real
+  log, the goal is now the user's `/goal`. Still open: the summary's pending tasks are as of the
+  compaction, so later work can leave some stale.
