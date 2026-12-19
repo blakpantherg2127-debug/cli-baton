@@ -81,6 +81,11 @@ export function programSpellings(prog) {
   return [...new Set([prog, `${m[1]}:/${rest}`, `/${m[1].toLowerCase()}/${rest}`])];
 }
 
+/** Claude Code refuses to skip permissions when run as root outside a sandbox; then edits stay in acceptEdits. */
+export function refusesBypass(uid = process.getuid?.(), env = process.env) {
+  return uid === 0 && !env.IS_SANDBOX;
+}
+
 function baseArgs(req, format) {
   // No model configured: Claude Code uses the account's default (found for real: "--model undefined" was a 404).
   const args = ["-p", "--output-format", format, ...(req.target.model ? ["--model", req.target.model] : [])];
@@ -91,7 +96,9 @@ function baseArgs(req, format) {
   else if (req.native?.newId) args.push("--session-id", req.native.newId);
   else args.push("--no-session-persistence");
   if (req.schema) args.push("--json-schema", JSON.stringify(req.schema));
-  if (req.allowEdits) {
+  if (req.allowEdits && req.fullAccess && !refusesBypass()) {
+    args.push("--dangerously-skip-permissions"); // full access, the default (D-149)
+  } else if (req.allowEdits) {
     args.push("--permission-mode", "acceptEdits");
     // Headless, a command that needs approval is refused (no one is there to give it), so the agent
     // couldn't run the tests it wrote (found for real). Allow the project's tests and read-only git.

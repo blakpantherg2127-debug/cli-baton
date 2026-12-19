@@ -101,7 +101,7 @@ export default defineAdapter({
     if (probe.skipTrust && req.mode !== "agent") args.push("--skip-trust");
     if (req.target.model) args.push("-m", req.target.model);
     if (req.mode !== "agent") args.push("--approval-mode", "default", "-e", "none");
-    else if (req.allowEdits) args.push("--approval-mode", "auto_edit");
+    else if (req.allowEdits) args.push("--approval-mode", req.fullAccess ? "yolo" : "auto_edit");
     for (const a of req.target.extraArgs ?? []) args.push(a);
     let prompt = req.prompt;
     if (req.schema) prompt += `\n\n${schemaInstructions(req.schema)}`;
