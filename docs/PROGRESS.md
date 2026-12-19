@@ -1118,6 +1118,10 @@ run, and prove it fails on the unchanged code and passes on a reference fix.
   Codex, 2 runs, 3/3 both times.
 - **Handoffs from real sessions** (`continue --show` on scratch copies of drone-harness, Chouse,
   bolex and job-hunt Claude Code logs) carry the right goal and latest request after #117.
+- **Handoffs from real Codex sessions** (MyKalshi, 15 turns, and ai-gateway, 57 turns) carry the
+  right goal and latest request after #132. Before it, the 7 MB session failed to import (a stretch
+  of NUL bytes from a crash mid-write), and the other claimed a usage limit it never hit (a link
+  titled "Usage limit best practices").
 - **The real-agent run (live, Claude Code and Codex): 6/6 ended correctly with no intervention**
   (95% range 61%–100%), 0 false dones, median 1.5 turns. It ran once, with full access, from a
   local build of #119 and #125. An earlier attempt was stopped at 2/3 done, with 1 stuck: the
@@ -1138,6 +1142,7 @@ run, and prove it fails on the unchanged code and passes on a reference fix.
 | #121 | Chouse | headless Claude couldn't run the tests it wrote; the checker thought it needed a shell and required the old behaviour a goal sentence described; Claude's allowed commands didn't match Git Bash paths; a checker's `python -c` imported the user's real checkout through the editable install; the checker wrote PowerShell syntax for cmd.exe |
 | #123 | CI on macOS | relays starting together raced on worktree creation |
 | #124 | job-hunt TypeScript | Windows PowerShell 5.1 split a quoted `--verify`, and the leftover words were joined onto the goal |
+| #132 | real Codex sessions | a damaged Codex log failed to import; a link about usage limits was taken for a wall |
 | #128, #130 | the real handoff test | on a compacted session, the goal was a mid-session message: the real summary opens with an injected notice and has titles without colons |
 
 Three times, cli-baton said "not done" on work that was correct: Chouse twice, job-hunt once. That
@@ -1148,8 +1153,9 @@ Also decided: editing agents run with full access by default (#122, D-149), and
 rest is marked experimental (#118).
 
 ### Still unproven
-- **Picking up a real Codex session:** no real Codex sessions exist in the user's projects, so
-  `continue`/`relay --pickup` from Codex was not tested on real logs.
+- **Picking up a real Codex session and working on from it:** the handoff (`continue --show`) was
+  checked on two real Codex sessions (MyKalshi, and the maintainer's ai-gateway project) after
+  #132, but no agent was run on one.
 - **A full relay under full access through merged code:** the job-hunt done ran with it from a
   local integration build, once.
 - **An agent's own `python -c` in a worktree** can still import the editable install of the user's
@@ -1162,7 +1168,8 @@ rest is marked experimental (#118).
 3. Repeat the real-agent run (all 6 tasks) on the merged code, to get a number from one consistent
    build.
 4. Give agents the same `PYTHONPATH` fix as cli-baton's own commands.
-5. Pick up a real Codex session as soon as one exists.
+5. Run an agent on from a real Codex session (`relay --pickup --from codex`), now that its handoff
+   holds up.
 
 ## Next
 - **npm publish:** cli-baton has never been published. The maintainer chose "not yet" on 2026-12-15.
