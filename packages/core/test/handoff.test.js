@@ -213,3 +213,10 @@ test("a step reported with part of it still to do is open, never done (found run
   assert.deepEqual(last.open, [], "it's said once, under In progress");
   assert.match(renderHandoff(last), /In progress when the session stopped \(finish this first\): Added the flag in src\/report\.js; the tests are still to write\./);
 });
+
+test("real sessions: a bare 'Try again' isn't the latest request; 'yes, use X' is (seen for real)", () => {
+  const sk = buildSkeleton(session([["user", "What's left to launch this?"], ["assistant", "The memory gate."], ["user", "Run the memory gate with the 50 MP PNG."], ["assistant", "It timed out."], ["user", "Try again"]]));
+  assert.equal(sk.latest, "Run the memory gate with the 50 MP PNG.");
+  const yes = buildSkeleton(session([["user", "Pick a database."], ["assistant", "Postgres or MySQL?"], ["user", "yes, use Postgres 17"]]));
+  assert.equal(yes.latest, "yes, use Postgres 17");
+});
