@@ -6,6 +6,7 @@ before 1.0, minor versions may change the API.
 ## 0.2.0 (not yet published)
 
 ### cli-baton
+- **Agents in a Python project import the checkout they work in** (`test/relay.test.js`, D-150): agent turns get the same `PYTHONPATH` fix as cli-baton's own commands. Written by Codex after a real `cli-baton continue` handoff from a Claude Code session at its usage limit.
 - **Relays starting together on one repo no longer fail to create their worktrees** (`test/isolation.test.js`, D-151): worktree creation is one at a time per repo, and retried when git trips over another worktree being made.
 - **A command your shell split no longer starts a relay that can't pass** (`test/cli-args.test.js`, D-152): when Windows PowerShell 5.1 splits a quoted `--verify` (or `--check`, `--setup`), the relay stops before starting and says how to quote it, instead of joining the leftover words onto the goal.
 - **Fewer model calls to check what was asked** (`test/carry-over.test.js`, D-155): when a requirement was shown on an earlier commit by a check command that passed, the next commit runs that command again instead of asking a model, and the checker is asked only about the requirements still to show. Quotes alone, failing checks and checks after a correction carry nothing; a mandatory reviewer still sees everything.
