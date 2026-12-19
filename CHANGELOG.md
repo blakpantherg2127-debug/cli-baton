@@ -6,6 +6,7 @@ before 1.0, minor versions may change the API.
 ## 0.2.0 (not yet published)
 
 ### cli-baton
+- **Relays starting together on one repo no longer fail to create their worktrees** (`test/isolation.test.js`, D-151): worktree creation is one at a time per repo, and retried when git trips over another worktree being made.
 - **Handoffs from real sessions** (D-145): context the Claude apps inject into a message (an artifact viewer's state, desktop activity, an IDE selection) no longer shows up as your request, and a bare "Try again" or "ok" no longer counts as your latest request.
 - **Fix: removing a relay's checkout no longer deletes what a link in it points to** (D-146). On Windows, `git worktree remove --force` follows directory junctions: a `--setup` that linked a shared `node_modules` (or a cache or data folder) into the worktree lost it when the fresh-checkout check or the finished relay removed the worktree. Found by the first real-agent run, where it made correct work fail every check after the first.
 - **One main path** (D-144): `cli-baton help` shows watch, continue and relay (plus setup, doctor and status); `help relay` lists every relay option, and `help all` every command, with the rest marked experimental. The README and the beta guide follow the same split. Nothing was removed.

@@ -238,13 +238,42 @@ function worktreeRoot(gw, repoTop, o) {
   return join(base, "worktrees", `${basename(repoTop)}-${createHash("sha256").update(repoTop).digest("hex").slice(0, 6)}`);
 }
 
+/**
+ * Worktrees of one repo are created one at a time in this process: git reads every other
+ * worktree's admin folder while adding one, and `worktree prune` may remove one being made, so two
+ * relays starting together could fail ("failed to read .git/worktrees/a/commondir", seen in CI
+ * with `relay --queue`-style parallel relays). Another process can still race, so a failure that
+ * names another worktree's admin files is retried (D-151).
+ */
+const worktreeLocks = new Map();
+function oneAtATime(key, fn) {
+  const prev = worktreeLocks.get(key) ?? Promise.resolve();
+  const next = prev.then(fn, fn);
+  const tail = next.catch(() => {});
+  worktreeLocks.set(key, tail);
+  tail.then(() => { if (worktreeLocks.get(key) === tail) worktreeLocks.delete(key); });
+  return next;
+}
+
+async function addWorktree(st, o) {
+  return oneAtATime(o.repo, async () => {
+    let add;
+    for (let attempt = 1; attempt <= 3; attempt++) {
+      await git(o.repo, ["worktree", "prune"], o.signal);
+      mkdirSync(dirname(st.worktree), { recursive: true });
+      const exists = (await git(o.repo, ["rev-parse", "--verify", "--quiet", `refs/heads/${st.branch}`], o.signal)).ok;
+      add = await git(o.repo, exists ? ["worktree", "add", st.worktree, st.branch] : ["worktree", "add", "-b", st.branch, st.worktree, st.base], o.signal);
+      if (add.ok || !/worktrees[\\/]|commondir|\.lock\b|gitdir/i.test(add.err) || o.signal?.aborted) break;
+      await new Promise((r) => setTimeout(r, 200 * attempt));
+    }
+    return add;
+  });
+}
+
 /** (Re)creates the worktree for a relay and runs its setup; returns null or a reason it can't. */
 async function ensureWorktree(gw, st, o, info) {
   if (existsSync(join(st.worktree, ".git"))) return null;
-  await git(o.repo, ["worktree", "prune"], o.signal);
-  mkdirSync(dirname(st.worktree), { recursive: true });
-  const exists = (await git(o.repo, ["rev-parse", "--verify", "--quiet", `refs/heads/${st.branch}`], o.signal)).ok;
-  const add = await git(o.repo, exists ? ["worktree", "add", st.worktree, st.branch] : ["worktree", "add", "-b", st.branch, st.worktree, st.base], o.signal);
+  const add = await addWorktree(st, o);
   if (!add.ok) return `could not create a worktree at ${st.worktree}: ${add.err}`;
   if (st.setup) {
     info(`  setting up the worktree: ${st.setup}`);

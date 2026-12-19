@@ -1215,3 +1215,15 @@ and why. P-entries were provisional choices made while the design awaited approv
     keeps the user's own checkout out of reach of an agent that stays inside it, not of one that
     goes outside. Both CLIs ran a command under this mode for real (Claude Code; Codex accepted the
     flag).
+
+- **D-151 Worktrees of one repo are created one at a time, with a retry.** Seen in CI on macOS:
+  two relays starting together on the same repo, and the second `git worktree add` failed with
+  "failed to read .git/worktrees/a/commondir", because git reads every other worktree's admin
+  folder while adding one, and the first was half made. `git worktree prune`, which each relay
+  runs first, can also remove a worktree that is still being made. Running several relays at once
+  is a feature (`relay --queue`, whose workers share one process). Now worktree creation is
+  serialized per repo within the process. Because another process can still race, an add that
+  fails on another worktree's admin files (`worktrees/`, `commondir`, `gitdir`, a `.lock`) is
+  retried, up to three tries. The test uses a stand-in `git` that fails the first add with the
+  exact CI error. It runs on Linux and macOS only, since Node starts `git` only as an `.exe` on
+  Windows.
