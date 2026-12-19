@@ -82,6 +82,30 @@ export function anchors(sentence) {
 
 function clip(s, max = MAX_ITEM) { return s.length > max ? `${s.slice(0, max - 1)}…` : s; }
 
+// A compaction summary: the system turn that opens a session the agent compacted (Claude Code
+// writes "This session is being continued from a previous conversation …" with numbered sections).
+const COMPACT_SUMMARY = /^\s*(?:this session is being continued from a previous conversation|summary of (?:the )?(?:earlier|previous) conversation)\b/i;
+export const isCompactSummary = (turn) => turn?.role === "system" && COMPACT_SUMMARY.test(String(turn.text ?? ""));
+
+/**
+ * The numbered sections of a compaction summary, by lower-case title: "1. Primary Request and
+ * Intent:" … "9. Optional Next Step:". Their bodies keep line breaks; bullets are left in.
+ */
+export function summarySections(text) {
+  const out = {};
+  const head = /^[ \t]*(?:\*\*)?(?:#{1,4}\s*)?\d{1,2}\.\s+([A-Za-z][A-Za-z ,&/()'-]{2,60}?)(?:\*\*)?:(?:\*\*)?[ \t]*(.*)$/gm;
+  const marks = [...String(text ?? "").matchAll(head)];
+  marks.forEach((m, i) => {
+    const end = i + 1 < marks.length ? marks[i + 1].index : String(text).length;
+    const body = `${m[2] ?? ""}\n${String(text).slice(m.index + m[0].length, end)}`.trim();
+    out[m[1].trim().toLowerCase()] = body;
+  });
+  return out;
+}
+const section = (secs, ...names) => { for (const n of names) for (const [k, v] of Object.entries(secs)) if (k.startsWith(n) && v) return v; return null; };
+// Lines of a summary section, without bullets, quotes or code fences.
+const sectionLines = (body) => String(body ?? "").split(/\n+/).map((l) => l.replace(/^\s*(?:[-*•]|\d+[.)])\s+/, "").replace(/^\s*>\s?/, "").trim()).filter((l) => l.length > 3 && !/^```/.test(l) && !/^[A-Z][^:]{0,40}:$/.test(l));
+
 /**
  * Deterministic skeleton from a session.
  * @param {import("./sessions.js").Session} session
@@ -107,8 +131,28 @@ export function buildSkeleton(session, { recentTurns = 6, workspace } = {}) {
   };
 
   const firstUser = session.turns.find((t) => t.role === "user");
-  const goalText = splitSentences(firstUser?.text ?? "")[0] ?? null;
+  let goalText = splitSentences(firstUser?.text ?? "")[0] ?? null;
+  // A compacted session's earlier work survives only in its summary (D-154). Its sections say what
+  // was asked, what is pending and what comes next; the rest is the summarizer's notes on code and
+  // errors, dense with names, so only its outright decisions count (as decisions it was noise:
+  // seen for real on a compacted session).
+  let summaryGoal = null;
   session.turns.forEach((turn, idx) => {
+    if (!isCompactSummary(turn)) return;
+    const secs = summarySections(turn.text);
+    const ask = section(secs, "primary request", "user's request", "request");
+    if (ask && !session.turns.slice(0, idx).some((t) => t.role === "user")) summaryGoal ??= clip(splitSentences(sectionLines(ask).join(" ")).slice(0, 2).join(" "), MAX_USER_ITEM);
+    for (const l of sectionLines(section(secs, "pending task", "pending"))) if (!/^none\b/i.test(l)) add("open", l, { turn: idx, summary: true });
+    const nxt = sectionLines(section(secs, "optional next step", "next step")).join(" ");
+    if (nxt && !/^none\b/i.test(nxt)) next = { text: clip(nxt), turn: idx };
+    for (const sec of [section(secs, "key decision", "decision"), section(secs, "problem solving")]) {
+      for (const l of sectionLines(sec)) for (const x of splitSentences(l)) if (RE.strongDecision.test(x)) add("decisions", x, { turn: idx });
+    }
+    for (const m of String(turn.text).matchAll(RE.file)) add("files", m[1].replace(/^\.\//, ""), { turn: idx });
+  });
+  if (summaryGoal) goalText = null;
+  session.turns.forEach((turn, idx) => {
+    if (isCompactSummary(turn)) return;
     const user = turn.role === "user";
     for (const s of splitSentences(turn.text)) {
       if (!user && RE.limit.test(s) && s.length < 200) { wall = { text: clip(s), turn: idx }; continue; }
@@ -147,11 +191,13 @@ export function buildSkeleton(session, { recentTurns = 6, workspace } = {}) {
   // The user's most recent real instruction. The goal comes from the first message ("do steps 1 and
   // 2, then stop"), so without this the next agent can stop early (seen for real). Bare step orders
   // ("Continue.") say nothing new and are skipped.
-  const lastAsk = [...userTurns].reverse().find((t) => !isStep(String(t.text ?? "").trim()) && t !== userTurns[0]);
+  // In a compacted session the goal came from the summary, so the first message after it is a request like any other.
+  const lastAsk = [...userTurns].reverse().find((t) => !isStep(String(t.text ?? "").trim()) && (summaryGoal || t !== userTurns[0]));
   const lastAskIdx = lastAsk ? session.turns.indexOf(lastAsk) : -1;
   // The agent's open items from before the user's latest real instruction were answered by it
   // (seen for real: "still blocked on you" after the user had granted what was needed).
-  for (const it of items.open) if (!it.user && !it.pinned && it.turn < lastAskIdx) it.superseded = true;
+  // A compacted session's pending tasks are the user's work list, not the agent waiting on them, so they stay.
+  for (const it of items.open) if (!it.user && !it.pinned && !it.summary && it.turn < lastAskIdx) it.superseded = true;
   // "Done" lines that say the same thing again: keep the latest (seen for real: one status six times).
   dedupeSimilar(items.done);
 
@@ -163,7 +209,9 @@ export function buildSkeleton(session, { recentTurns = 6, workspace } = {}) {
     const rest = live.filter((i) => !i.pinned).slice(-(Math.max(0, CAPS[sec] - pinned.length)));
     sections[sec] = [...rest, ...pinned].map((i) => i.text);
   }
-  sections.goal = goalNote?.text ?? session.meta?.goal ?? clip(splitSentences(userTurns[0]?.text ?? "").slice(0, 2).join(" "), MAX_USER_ITEM) ?? null;
+  // The goal is what the user first asked. In a compacted session that ask is only in the summary,
+  // and the first message after it is a mid-session request (seen for real), so the summary wins.
+  sections.goal = goalNote?.text ?? session.meta?.goal ?? summaryGoal ?? clip(splitSentences(userTurns[0]?.text ?? "").slice(0, 2).join(" "), MAX_USER_ITEM) ?? null;
   // A "next step" the agent moved past (two or more of its turns came after it) is stale. What it
   // was doing last is then the better pointer (seen for real).
   // Agent turns with real content: a turn that is only a limit message (it can repeat, seen for real) isn't one.
