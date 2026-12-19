@@ -98,5 +98,7 @@ $code = $LASTEXITCODE
 $ErrorActionPreference = "Stop"
 Write-Host ""
 Write-Host "Results: $($out -replace '\.json$', '.md')  Log: $log"
+Write-Host "The rate with its 95% range: node packages/core/bench/compare-runs.mjs $out"
+Write-Host "Against an earlier run on the same tasks: node packages/core/bench/compare-runs.mjs <earlier.json> $out"
 Write-Host "Send both files back (or commit them on a branch) so the numbers go into the docs."
 if ($code) { exit $code }

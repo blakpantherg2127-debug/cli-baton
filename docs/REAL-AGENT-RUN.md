@@ -59,6 +59,17 @@ is a separate opt-in call that sends each agent one short prompt.
 - **Not done:** the relay stopped without done. Its log says why: stuck, out of turns, waiting on a
   limit. Some of these are honest stops, and the log shows which.
 
+The headline comes with a 95% range, because a dozen runs can't pin a rate down: 8 of 12 is
+"67% (95% range 39%–86%)". To read a run, or to see what changed against an earlier one on the
+same tasks (paired by task, with the chance that the difference is luck):
+
+```powershell
+node packages/core/bench/compare-runs.mjs packages\core\bench\real-repos\results\<run>.json
+node packages/core/bench/compare-runs.mjs <earlier>.json <later>.json
+```
+
+It reads the saved results only, calls no model, and refuses to compare live with scripted runs (D-153).
+
 ## Checked so far
 
 The real-agent path was checked end to end on Dec 18 with a stand-in for the `claude` CLI
