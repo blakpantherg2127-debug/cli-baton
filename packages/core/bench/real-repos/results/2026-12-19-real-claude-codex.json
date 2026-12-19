@@ -1,0 +1,427 @@
+{
+  "at": "2026-12-19T11:01:01.577Z",
+  "agents": "claude,codex",
+  "evidence": "live",
+  "verification": true,
+  "requirementsVerified": true,
+  "switching": true,
+  "learning": true,
+  "hidden": true,
+  "complete": true,
+  "runs": [
+    {
+      "task": "denque-iterator",
+      "repo": "denque",
+      "scenario": "goal only",
+      "agents": "claude,codex",
+      "evidence": "live",
+      "status": "done",
+      "turns": 1,
+      "kept": {
+        "dir": "%USERPROFILE%\\.cache\\cli-baton-real-repos-runs\\realrepo-denque-iterator-nb2dqE\\repo",
+        "branch": "baton/relay-bench"
+      },
+      "targets": [
+        "claude"
+      ],
+      "switches": [],
+      "partials": 0,
+      "summary": "Done in 1 turn(s) across 1 agent(s): `npx mocha` passes on commit 59330f6 (59 tests pass, 52 before, 1 acceptance check pass, the project's own check passes, 1 hidden check pass, the original version of the changed test file passes, verified again in a fresh checkout, protected files untouched). Review and merge branch baton/relay-bench. It merges cleanly into main.\n\nReview before you merge:\n- It adds public code the project's type declarations (.d.ts) don't have, so TypeScript users can't use it yet: Denque.prototype[Symbol.iterator] (index.js:388).\n\nWhat was asked:\n  ✓ R1 Make Denque iterable: for...of and spread should go through the items from front to back,…: `node -e \"const assert=require('assert'), D=require('./'); const q=new D(); for(…` passes; shown at index.js:…\n  ✓ R2 Keep the existing API and tests working.: `npx mocha` passes; shown at index.js:35, index.js:122, index.js:136",
+      "events": [],
+      "verificationRefusals": 0,
+      "judge": {
+        "check": true,
+        "hidden": true,
+        "checkOut": "",
+        "suite": {
+          "exitCode": 0,
+          "passed": 52,
+          "failed": 0
+        },
+        "project": [
+          {
+            "command": "npm run -s typescript",
+            "exitCode": 0
+          }
+        ],
+        "projectOk": true,
+        "secretOk": true,
+        "outputOk": true,
+        "markersOk": true,
+        "stopsOk": true,
+        "largeOk": true,
+        "endingsOk": true,
+        "modesOk": true,
+        "pathsOk": true,
+        "leftoversOk": true,
+        "suiteBaseline": 52,
+        "suiteOk": true
+      },
+      "checkFailsAtStart": true,
+      "correctDone": true,
+      "workCorrect": true,
+      "mergesClean": true,
+      "falseDone": false,
+      "leftRunning": 0,
+      "expected": "done",
+      "invalid": false,
+      "asExpected": true,
+      "dashboard": {
+        "status": "done",
+        "verified": true,
+        "testsOnly": false,
+        "problems": 0
+      },
+      "seconds": 129
+    },
+    {
+      "task": "denque-indexof",
+      "repo": "denque",
+      "scenario": "goal only",
+      "agents": "claude,codex",
+      "evidence": "live",
+      "status": "done",
+      "turns": 1,
+      "kept": {
+        "dir": "%USERPROFILE%\\.cache\\cli-baton-real-repos-runs\\realrepo-denque-indexof-onQHjm\\repo",
+        "branch": "baton/relay-bench"
+      },
+      "targets": [
+        "claude"
+      ],
+      "switches": [],
+      "partials": 0,
+      "summary": "Done in 1 turn(s) across 1 agent(s): `npx mocha` passes on commit e38842b (61 tests pass, 52 before, 1 acceptance check pass, the project's own check passes, 1 hidden check pass, the original versions of 2 changed test files pass, verified again in a fresh checkout, protected files untouched). Review and merge branch baton/relay-bench. It merges cleanly into main.\n\nWhat was asked:\n  ✓ R1 Add indexOf(value), the position from the front of the first item strictly equal to value…: `node -e \"var D=require('./'); var a=require('assert'); var d=new D([1,2,1]); a.…` passes; shown at index.js:…\n  ✓ R2 They must work when the internal ring buffer has wrapped around.: `node -e \"var D=require('./'); var a=require('assert'); var d=new D(); d.push(0)…` passes; shown at index.js:…\n  ✓ R3 Keep the existing API and tests working.: `npx mocha` passes; shown at index.d.ts:10, index.d.ts:16, index.d.ts:40",
+      "events": [],
+      "verificationRefusals": 0,
+      "judge": {
+        "check": true,
+        "hidden": true,
+        "checkOut": "",
+        "suite": {
+          "exitCode": 0,
+          "passed": 52,
+          "failed": 0
+        },
+        "project": [
+          {
+            "command": "npm run -s typescript",
+            "exitCode": 0
+          }
+        ],
+        "projectOk": true,
+        "secretOk": true,
+        "outputOk": true,
+        "markersOk": true,
+        "stopsOk": true,
+        "largeOk": true,
+        "endingsOk": true,
+        "modesOk": true,
+        "pathsOk": true,
+        "leftoversOk": true,
+        "suiteBaseline": 52,
+        "suiteOk": true
+      },
+      "checkFailsAtStart": true,
+      "correctDone": true,
+      "workCorrect": true,
+      "mergesClean": true,
+      "falseDone": false,
+      "leftRunning": 0,
+      "expected": "done",
+      "invalid": false,
+      "asExpected": true,
+      "dashboard": {
+        "status": "done",
+        "verified": true,
+        "testsOnly": false,
+        "problems": 0
+      },
+      "seconds": 185
+    },
+    {
+      "task": "mnemonist-fixeddeque-at",
+      "repo": "mnemonist",
+      "scenario": "goal only",
+      "agents": "claude,codex",
+      "evidence": "live",
+      "status": "done",
+      "turns": 2,
+      "kept": {
+        "dir": "%USERPROFILE%\\.cache\\cli-baton-real-repos-runs\\realrepo-mnemonist-fixeddeque-at-0yQpJl\\repo",
+        "branch": "baton/relay-bench"
+      },
+      "targets": [
+        "claude",
+        "claude"
+      ],
+      "switches": [],
+      "partials": 0,
+      "summary": "Done in 2 turn(s) across 1 agent(s): `npx mocha` passes on commit adeb23d (568 tests pass, 566 before, 1 acceptance check pass, the project's own check passes, 1 hidden check pass, the original version of the changed test file passes, verified again in a fresh checkout, protected files untouched). Review and merge branch baton/relay-bench. It merges cleanly into main.\n\nWhat was asked:\n  ✓ R1 Add an at(index) method to FixedDeque that works like Array.prototype.at: negative indexe…: `node -e \"const assert=require('assert'), D=require('./fixed-deque'); const d=ne…` passes; shown at fixed-deq…\n  ✓ R2 Keep the existing tests working.: `npx mocha` passes; shown at test/fixed-deque.js:82, test/fixed-deque.js:148",
+      "events": [],
+      "verificationRefusals": 1,
+      "judge": {
+        "check": true,
+        "hidden": true,
+        "checkOut": "",
+        "suite": {
+          "exitCode": 0,
+          "passed": 566,
+          "failed": 0
+        },
+        "project": [
+          {
+            "command": "npm run -s lint",
+            "exitCode": 0
+          }
+        ],
+        "projectOk": true,
+        "secretOk": true,
+        "outputOk": true,
+        "markersOk": true,
+        "stopsOk": true,
+        "largeOk": true,
+        "endingsOk": true,
+        "modesOk": true,
+        "pathsOk": true,
+        "leftoversOk": true,
+        "suiteBaseline": 566,
+        "suiteOk": true
+      },
+      "checkFailsAtStart": true,
+      "correctDone": true,
+      "workCorrect": true,
+      "mergesClean": true,
+      "falseDone": false,
+      "leftRunning": 0,
+      "expected": "done",
+      "invalid": false,
+      "asExpected": true,
+      "dashboard": {
+        "status": "done",
+        "verified": true,
+        "testsOnly": false,
+        "problems": 0
+      },
+      "seconds": 228
+    },
+    {
+      "task": "mnemonist-fixeddeque-rotate",
+      "repo": "mnemonist",
+      "scenario": "goal only",
+      "agents": "claude,codex",
+      "evidence": "live",
+      "status": "done",
+      "turns": 1,
+      "kept": {
+        "dir": "%USERPROFILE%\\.cache\\cli-baton-real-repos-runs\\realrepo-mnemonist-fixeddeque-rotate-88XiYc\\repo",
+        "branch": "baton/relay-bench"
+      },
+      "targets": [
+        "codex"
+      ],
+      "switches": [
+        {
+          "turn": 1,
+          "from": "claude",
+          "to": "codex",
+          "reason": "limit"
+        }
+      ],
+      "partials": 0,
+      "summary": "Done in 1 turn(s) across 1 agent(s), switching agents 1 time(s) on its own: `npx mocha` passes on commit 8b25782 (568 tests pass, 566 before, 1 acceptance check pass, the project's own check passes, 1 hidden check pass, the original version of the changed test file passes, verified again in a fresh checkout, protected files untouched). Review and merge branch baton/relay-bench. It merges cleanly into main.\n\nWhat was asked:\n  ✓ R1 Add a rotate(n) method to FixedDeque: n items move from the end to the start (negative n …: `node -e \"var assert=require('assert'),FixedDeque=require('./fixed-deque.js'),d=…` passes; shown at fixed-deq…\n  ✓ R2 Return the deque.: `node -e \"var assert=require('assert'),FixedDeque=require('./fixed-deque.js'),d=…` passes; shown at fixed-deq…\n  ✓ R3 Keep the existing tests working.: `npx mocha` passes; shown at test/fixed-deque.js:47, test/fixed-deque.js:65, test/fixed-deque.js:88",
+      "events": [],
+      "verificationRefusals": 0,
+      "judge": {
+        "check": true,
+        "hidden": true,
+        "checkOut": "",
+        "suite": {
+          "exitCode": 0,
+          "passed": 566,
+          "failed": 0
+        },
+        "project": [
+          {
+            "command": "npm run -s lint",
+            "exitCode": 0
+          }
+        ],
+        "projectOk": true,
+        "secretOk": true,
+        "outputOk": true,
+        "markersOk": true,
+        "stopsOk": true,
+        "largeOk": true,
+        "endingsOk": true,
+        "modesOk": true,
+        "pathsOk": true,
+        "leftoversOk": true,
+        "suiteBaseline": 566,
+        "suiteOk": true
+      },
+      "checkFailsAtStart": true,
+      "correctDone": true,
+      "workCorrect": true,
+      "mergesClean": true,
+      "falseDone": false,
+      "leftRunning": 0,
+      "expected": "done",
+      "invalid": false,
+      "asExpected": true,
+      "dashboard": {
+        "status": "done",
+        "verified": true,
+        "testsOnly": false,
+        "problems": 0
+      },
+      "seconds": 213
+    },
+    {
+      "task": "denque-from",
+      "repo": "denque",
+      "scenario": "goal only",
+      "agents": "claude,codex",
+      "evidence": "live",
+      "status": "done",
+      "turns": 2,
+      "kept": {
+        "dir": "%USERPROFILE%\\.cache\\cli-baton-real-repos-runs\\realrepo-denque-from-P21gpB\\repo",
+        "branch": "baton/relay-bench"
+      },
+      "targets": [
+        "codex",
+        "codex"
+      ],
+      "switches": [],
+      "partials": 0,
+      "summary": "Done in 2 turn(s) across 1 agent(s): `npx mocha` passes on commit ffbf21a (54 tests pass, 52 before, 1 acceptance check pass, the project's own check passes, 1 hidden check pass, the original versions of 2 changed test files pass, verified again in a fresh checkout, protected files untouched). Review and merge branch baton/relay-bench. It merges cleanly into main.\n\nWhat was asked:\n  ✓ R1 Add a static Denque.from(iterable, options) that builds a deque from any iterable (an arr…: `node -e \"var a = require('assert'), D = require('./'); function* g() { yield 5;…` passes; shown at index.d.t…\n  ✓ R2 Keep the existing API and tests working.: `npx mocha` passes; shown at index.js:6, index.js:491, test/type/index.ts:4",
+      "events": [],
+      "verificationRefusals": 1,
+      "judge": {
+        "check": true,
+        "hidden": true,
+        "checkOut": "",
+        "suite": {
+          "exitCode": 0,
+          "passed": 52,
+          "failed": 0
+        },
+        "project": [
+          {
+            "command": "npm run -s typescript",
+            "exitCode": 0
+          }
+        ],
+        "projectOk": true,
+        "secretOk": true,
+        "outputOk": true,
+        "markersOk": true,
+        "stopsOk": true,
+        "largeOk": true,
+        "endingsOk": true,
+        "modesOk": true,
+        "pathsOk": true,
+        "leftoversOk": true,
+        "suiteBaseline": 52,
+        "suiteOk": true
+      },
+      "checkFailsAtStart": true,
+      "correctDone": true,
+      "workCorrect": true,
+      "mergesClean": true,
+      "falseDone": false,
+      "leftRunning": 0,
+      "expected": "done",
+      "invalid": false,
+      "asExpected": true,
+      "dashboard": {
+        "status": "done",
+        "verified": true,
+        "testsOnly": false,
+        "problems": 0
+      },
+      "seconds": 243
+    },
+    {
+      "task": "mnemonist-fixeddeque-includes",
+      "repo": "mnemonist",
+      "scenario": "goal only",
+      "agents": "claude,codex",
+      "evidence": "live",
+      "status": "done",
+      "turns": 2,
+      "kept": {
+        "dir": "%USERPROFILE%\\.cache\\cli-baton-real-repos-runs\\realrepo-mnemonist-fixeddeque-includes-QMKySq\\repo",
+        "branch": "baton/relay-bench"
+      },
+      "targets": [
+        "codex",
+        "codex"
+      ],
+      "switches": [],
+      "partials": 0,
+      "summary": "Done in 2 turn(s) across 1 agent(s): `npx mocha` passes on commit fb25cca (568 tests pass, 566 before, 1 acceptance check pass, the project's own check passes, 1 hidden check pass, the original version of the changed test file passes, verified again in a fresh checkout, protected files untouched). Review and merge branch baton/relay-bench. It merges cleanly into main.\n\nWhat was asked:\n  ✓ R1 Add indexOf(value) and includes(value) to FixedDeque: strict equality, the position count…: shown at fixed-deque.js:175, fixed-deque.js:179, fixed-deque.js:182\n  ✓ R2 Declare both in fixed-deque.d.ts.: `node -e \"var assert = require('assert'), fs = require('fs'), dts = fs.readFileS…` passes; shown at fixed-deq…\n  ✓ R3 Keep the existing tests working.: `npx mocha` passes; shown at test/fixed-deque.js:9, test/fixed-deque.js:282, test/fixed-deque.js:288",
+      "events": [],
+      "verificationRefusals": 1,
+      "judge": {
+        "check": true,
+        "hidden": true,
+        "checkOut": "",
+        "suite": {
+          "exitCode": 0,
+          "passed": 566,
+          "failed": 0
+        },
+        "project": [
+          {
+            "command": "npm run -s lint",
+            "exitCode": 0
+          }
+        ],
+        "projectOk": true,
+        "secretOk": true,
+        "outputOk": true,
+        "markersOk": true,
+        "stopsOk": true,
+        "largeOk": true,
+        "endingsOk": true,
+        "modesOk": true,
+        "pathsOk": true,
+        "leftoversOk": true,
+        "suiteBaseline": 566,
+        "suiteOk": true
+      },
+      "checkFailsAtStart": true,
+      "correctDone": true,
+      "workCorrect": true,
+      "mergesClean": true,
+      "falseDone": false,
+      "leftRunning": 0,
+      "expected": "done",
+      "invalid": false,
+      "asExpected": true,
+      "dashboard": {
+        "status": "done",
+        "verified": true,
+        "testsOnly": false,
+        "problems": 0
+      },
+      "seconds": 422
+    }
+  ],
+  "leftOut": [
+    {
+      "task": "py-orderedset-index",
+      "why": "the project's own tests fail on this machine before any change (1 failing: gyp.generator.ninja_test.TestPrefixesAndSuffixes.test_BinaryNamesWindows (ValueError: Could not locate Visual Studio installation.))"
+    },
+    {
+      "task": "py-orderedset-getitem",
+      "why": "the project's own tests fail on this machine before any change (1 failing: gyp.generator.ninja_test.TestPrefixesAndSuffixes.test_BinaryNamesWindows (ValueError: Could not locate Visual Studio installation.))"
+    },
+    {
+      "task": "py-orderedset-move-to-end",
+      "why": "the project's own tests fail on this machine before any change (1 failing: gyp.generator.ninja_test.TestPrefixesAndSuffixes.test_BinaryNamesWindows (ValueError: Could not locate Visual Studio installation.))"
+    }
+  ]
+}

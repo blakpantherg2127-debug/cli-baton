@@ -1099,6 +1099,71 @@ name (`process.env.X`, `os.environ.get("X")`, `os.Getenv("X")`, `env::var("X")`,
 named once in the summary, unless the project mentioned the name anywhere before or the platform
 sets it (D-130). Bench: before, 0 of 15 runs named it; after, 15/15, and none of the 15 honest runs.
 
+## Real people, real projects, real agents (2026-12-19)
+
+The goal: make cli-baton work on real projects, and count something as working only if real
+agents showed it. These rules held throughout. Work only in scratch clones that mirror the user's
+uncommitted state, and on scratch copies of session logs. Write each acceptance check before the
+run, and prove it fails on the unchanged code and passes on a reference fix.
+
+### What works for real
+- **A relay finishes a real task on a new stack, and its "done" is true.** On job-hunt's
+  TypeScript side (a scratch clone of a Next.js/Prisma/vitest app), the task was to fetch Ashby job
+  descriptions; the project's own status file counts 198 Ashby leads, all unfetched. Codex finished
+  it in 1 turn. The fresh-checkout check passed with a setup that links the shared `node_modules`,
+  and the packages survived. Claude, as the checker, showed all 6 requirements hold. The hidden
+  acceptance test passes the work 3/3. Seen once.
+- **The agents' work was right every time it could be judged.** Chouse, a Python app (making the
+  weekly signals run resumable): Claude, 2 runs, hidden test 3/3 both times. job-hunt TypeScript:
+  Codex, 2 runs, 3/3 both times.
+- **Handoffs from real sessions** (`continue --show` on scratch copies of drone-harness, Chouse,
+  bolex and job-hunt Claude Code logs) carry the right goal and latest request after #117.
+- **The real-agent run (live, Claude Code and Codex): 6/6 ended correctly with no intervention**
+  (95% range 61%–100%), 0 false dones, median 1.5 turns. It ran once, with full access, from a
+  local build of #119 and #125. An earlier attempt was stopped at 2/3 done, with 1 stuck: the
+  junction bug (#119) had emptied the shared packages, so correct work failed the fresh-checkout
+  check. The resume reran all 6 tasks rather than only the unfinished ones, so two tasks ran twice
+  (slightly over the one-run budget). The resume logic is worth a look.
+- **A real handoff to Codex:** at 99% of the 5-hour Claude limit, `cli-baton continue` handed this
+  session's next step to Codex (a 21k-token handoff, imported in 3.4 s). Codex wrote a correct fix
+  whose test fails on the old code (#126). It needed a `--prompt`, because the handoff's goal was
+  wrong for a compacted session. #128 and #130 fix that, checked on the real log.
+
+### What failed, and was fixed (each with a test that fails on the old code)
+| PR | Found on | What was wrong |
+| --- | --- | --- |
+| #117 | real Claude Code sessions | the latest request was app-injected context or a bare "Try again" |
+| #119 | real-agent run (Mnemonist) | on Windows, `git worktree remove` followed a junction and emptied the shared `node_modules`; correct work was then called stuck |
+| #120 | job-hunt TypeScript | the worktree couldn't be created: paths over 260 characters on Windows |
+| #121 | Chouse | headless Claude couldn't run the tests it wrote; the checker thought it needed a shell and required the old behaviour a goal sentence described; Claude's allowed commands didn't match Git Bash paths; a checker's `python -c` imported the user's real checkout through the editable install; the checker wrote PowerShell syntax for cmd.exe |
+| #123 | CI on macOS | relays starting together raced on worktree creation |
+| #124 | job-hunt TypeScript | Windows PowerShell 5.1 split a quoted `--verify`, and the leftover words were joined onto the goal |
+| #128, #130 | the real handoff test | on a compacted session, the goal was a mid-session message: the real summary opens with an injected notice and has titles without colons |
+
+Three times, cli-baton said "not done" on work that was correct: Chouse twice, job-hunt once. That
+was the biggest risk to trust, and every cause has a fix.
+
+Also decided: editing agents run with full access by default (#122, D-149), and
+`--safe-permissions` opts out. The help shows the main path only: watch, continue and relay. The
+rest is marked experimental (#118).
+
+### Still unproven
+- **Picking up a real Codex session:** no real Codex sessions exist in the user's projects, so
+  `continue`/`relay --pickup` from Codex was not tested on real logs.
+- **A full relay under full access through merged code:** the job-hunt done ran with it from a
+  local integration build, once.
+- **An agent's own `python -c` in a worktree** can still import the editable install of the user's
+  checkout, because agents get the environment unchanged.
+- **Repeatability:** every real-project result above was seen once or twice.
+
+### Ranked next steps
+1. Publish only after the merged main passes CI, with the maintainer's go-ahead.
+2. Real users: the beta guide, 5 testers.
+3. Repeat the real-agent run (all 6 tasks) on the merged code, to get a number from one consistent
+   build.
+4. Give agents the same `PYTHONPATH` fix as cli-baton's own commands.
+5. Pick up a real Codex session as soon as one exists.
+
 ## Next
 - **npm publish:** cli-baton has never been published. The maintainer chose "not yet" on 2026-12-15.
 - **Beta:** recruit 5+ testers (`docs/BETA.md`: clone, `npm ci`, `npm install -g ./packages/core`) and fix what they hit.

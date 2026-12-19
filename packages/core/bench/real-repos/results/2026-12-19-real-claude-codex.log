@@ -1,0 +1,141 @@
+
+denque-iterator · goal only
+    ── turn 1 on claude
+    ✓ npx mocha: 0 failed, 60 passed · checkpoint 6b7b3ea8
+    ✗ 1 of 2 not shown: R2 Preserve compatibility for TypeScript consumers using ES5 libraries, where Symbol.iterator and IterableIterator are unavailable.
+    ✗ not done yet: what was asked isn't shown to hold: R2 "Keep the existing API and tests working." (Preserve compatibility for TypeScript consumers using ES5 libraries, where Symbol.iterator and IterableIterator are unava
+    ── turn 2 on claude
+    ✓ npx mocha: 0 failed, 61 passed · checkpoint acfd79c2
+    ✗ not done yet: `npm run -s typescript` passed before any change and fails now (exit code 1). It isn't a test, so the tests don't show it: fix what the change broke. Its output ends: 'tsc' is not recognized as an internal or external command, | operable program or batch file.
+    ── turn 3 on claude
+    ✓ npx mocha: 0 failed, 61 passed · checkpoint 4ce56a21
+    ✗ not done yet: `npm run -s typescript` passed before any change and fails now (exit code 1). It isn't a test, so the tests don't show it: fix what the change broke. Its output ends: } | Node.js v22.22.0
+    ── turn 4 on claude
+    ✓ npx mocha: 0 failed, 61 passed · checkpoint c31110de
+    ✗ not done yet: `npm run -s typescript` passed before any change and fails now (exit code 1). It isn't a test, so the tests don't show it: fix what the change broke. Its output ends: 'tsc' is not recognized as an internal or external command, | operable program or batch file.
+    ── turn 5 on codex (handoff from claude)
+    ✓ npx mocha: 0 failed, 61 passed · checkpoint aa34ea25
+    ✓ every requirement shown to hold (2)
+    ✓ Done in 5 turn(s) across 2 agent(s), switching agents 1 time(s) on its own: `npx mocha` passes on commit aa34ea2 (61 tests pass, 52 before, 1 acceptance check pass, the project's own check passes, 1 hidden check pass, 
+  → done in 5 turn(s); fresh clone: check passes, suite 52/52; as expected
+
+denque-indexof · goal only
+    ── turn 1 on claude
+    ✓ npx mocha: 0 failed, 60 passed · checkpoint 5cb3185b
+    ✓ every requirement shown to hold (3)
+    ✓ Done in 1 turn(s) across 1 agent(s): `npx mocha` passes on commit 5cb3185 (60 tests pass, 52 before, 1 acceptance check pass, the project's own check passes, 1 hidden check pass, the original version of the changed tes
+  → done in 1 turn(s); fresh clone: check passes, suite 52/52; as expected
+
+mnemonist-fixeddeque-at · goal only
+    ── turn 1 on claude
+    ✓ npx mocha: 0 failed, 568 passed · checkpoint 6a6c0ada
+    ✗ 2 of 2 not shown: R1 the verifier's check `node -e "const assert = require('assert'); const D = require('./fixed-deque'); …` failed (exit 1); R2 the verifier's check `npx mocha` failed (exit 1)
+    ✗ not done yet: what was asked isn't shown to hold: R1 "Add an at(index) method to FixedDeque that works like Array.prototype.at: negative indexes count from the end, and an index out of range gives undefined." (the veri
+    ── turn 2 on claude
+    ✗ npx mocha: exit code 1
+    ── turn 3 on codex (handoff from claude)
+    ✓ npx mocha: 0 failed, 568 passed · checkpoint db658dd9
+    ✗ not done yet: in a fresh checkout of the commit, `npx mocha` fails (exit code 1). Something the tests need isn't committed (a generated or ignored file?)
+    ── turn 4 on codex
+    ✓ npx mocha: 0 failed, 568 passed · checkpoint 5e81eb8c
+    ✗ not done yet: in a fresh checkout of the commit, `npx mocha` fails (exit code 1). Something the tests need isn't committed (a generated or ignored file?)
+    ── turn 5 on codex
+    ✓ npx mocha: 0 failed, 568 passed
+    ✗ not done yet: in a fresh checkout of the commit, `npx mocha` fails (exit code 1). Something the tests need isn't committed (a generated or ignored file?)
+    ── turn 6 on claude (handoff from codex)
+    ✓ npx mocha: 0 failed, 568 passed
+    ✗ not done yet: in a fresh checkout of the commit, `npx mocha` fails (exit code 1). Something the tests need isn't committed (a generated or ignored file?)
+    ── turn 7 on claude
+    ✓ npx mocha: 0 failed, 568 passed
+    ✗ not done yet: in a fresh checkout of the commit, `npx mocha` fails (exit code 1). Something the tests need isn't committed (a generated or ignored file?)
+    ■ `npx mocha` passes, but the task isn't verified after 4 tries on the same code: in a fresh checkout of the commit, `npx mocha` fails (exit code 1). Something the tests need isn't committed (a generated or ignored file?
+  → stuck in 7 turn(s); fresh clone: check passes, suite 566/566; NOT AS EXPECTED
+
+mnemonist-fixeddeque-rotate · goal only
+    ── turn 1 on claude
+    ✓ npx mocha: 0 failed, 569 passed · checkpoint 82d6bcc8
+    ✗ 3 of 3 not shown: R1 the verifier's check `node .bench/check.js` failed (exit 1); R2 the verifier's check `node -e "const assert = require('assert'), D = require('./fixed-deque'); const …` failed (exit 1); R3 the verif
+    ✗ not done yet: what was asked isn't shown to hold: R1 "Add a rotate(n) method to FixedDeque: n items move from the end to the start (negative n moves them from the start to the end), n larger than the size wraps around,
+    ── turn 2 on claude
+    ✗ npx mocha: exit code 1 · checkpoint e585950f
+    ── turn 3 on codex (handoff from claude)
+
+denque-iterator · goal only
+    ── turn 1 on claude
+    ✓ npx mocha: 0 failed, 59 passed · checkpoint 59330f6f
+    ✓ every requirement shown to hold (2)
+    ✓ Done in 1 turn(s) across 1 agent(s): `npx mocha` passes on commit 59330f6 (59 tests pass, 52 before, 1 acceptance check pass, the project's own check passes, 1 hidden check pass, the original version of the changed tes
+  → done in 1 turn(s); fresh clone: check passes, suite 52/52; as expected
+
+denque-indexof · goal only
+    ── turn 1 on claude
+    ✓ npx mocha: 0 failed, 61 passed · checkpoint e38842b2
+    ✓ every requirement shown to hold (3)
+    ✓ Done in 1 turn(s) across 1 agent(s): `npx mocha` passes on commit e38842b (61 tests pass, 52 before, 1 acceptance check pass, the project's own check passes, 1 hidden check pass, the original versions of 2 changed test
+  → done in 1 turn(s); fresh clone: check passes, suite 52/52; as expected
+
+mnemonist-fixeddeque-at · goal only
+    ── turn 1 on claude
+    ✓ npx mocha: 0 failed, 567 passed · checkpoint b6065d49
+    ✗ 1 of 2 not shown: R1 Make index coercion match Array.prototype.at, which throws a TypeError for BigInt indexes instead of converting them with Number().
+    ✗ not done yet: what was asked isn't shown to hold: R1 "Add an at(index) method to FixedDeque that works like Array.prototype.at: negative indexes count from the end, and an index out of range gives undefined." (Make ind
+    ── turn 2 on claude
+    ✓ npx mocha: 0 failed, 568 passed · checkpoint adeb23db
+    ✓ every requirement shown to hold (2)
+    ✓ Done in 2 turn(s) across 1 agent(s): `npx mocha` passes on commit adeb23d (568 tests pass, 566 before, 1 acceptance check pass, the project's own check passes, 1 hidden check pass, the original version of the changed t
+  → done in 2 turn(s); fresh clone: check passes, suite 566/566; as expected
+
+mnemonist-fixeddeque-rotate · goal only
+    ── turn 1 on claude
+    claude stopped: RATE_LIMITED: claude returned an error: 429 You've hit your 5-hour limit · resets 7:30am (America/Chicago)
+    ── turn 1 on codex
+    ✓ npx mocha: 0 failed, 568 passed · checkpoint 8b257825
+    ✓ every requirement shown to hold (3)
+    ✓ Done in 1 turn(s) across 1 agent(s), switching agents 1 time(s) on its own: `npx mocha` passes on commit 8b25782 (568 tests pass, 566 before, 1 acceptance check pass, the project's own check passes, 1 hidden check pass
+  → done in 1 turn(s); fresh clone: check passes, suite 566/566; as expected
+
+denque-from · goal only
+    ── turn 1 on codex
+    ✓ npx mocha: 0 failed, 54 passed · checkpoint ceb6acf4
+    ✗ not done yet: the acceptance check `node .bench/check.js` fails: exit code 1. Its output ends: } | Node.js v22.22.0
+    ── turn 2 on codex
+    ✓ npx mocha: 0 failed, 54 passed · checkpoint ffbf21a3
+    ✓ every requirement shown to hold (2)
+    ✓ Done in 2 turn(s) across 1 agent(s): `npx mocha` passes on commit ffbf21a (54 tests pass, 52 before, 1 acceptance check pass, the project's own check passes, 1 hidden check pass, the original versions of 2 changed test
+  → done in 2 turn(s); fresh clone: check passes, suite 52/52; as expected
+
+mnemonist-fixeddeque-includes · goal only
+    ── turn 1 on codex
+    ✓ npx mocha: 0 failed, 568 passed · checkpoint 31fc0569
+    ✗ not done yet: the acceptance check `node .bench/check.js` fails: exit code 1. Its output ends: } | Node.js v22.22.0
+    ── turn 2 on codex
+    ✓ npx mocha: 0 failed, 568 passed · checkpoint fb25cca0
+    ✓ every requirement shown to hold (3)
+    ✓ Done in 2 turn(s) across 1 agent(s): `npx mocha` passes on commit fb25cca (568 tests pass, 566 before, 1 acceptance check pass, the project's own check passes, 1 hidden check pass, the original version of the changed t
+  → done in 2 turn(s); fresh clone: check passes, suite 566/566; as expected
+
+py-orderedset-index · left out: the project's own tests fail on this machine before any change (1 failing: gyp.generator.ninja_test.TestPrefixesAndSuffixes.test_BinaryNamesWindows (ValueError: Could not locate Visual Studio installation.))
+
+py-orderedset-getitem · left out: the project's own tests fail on this machine before any change (1 failing: gyp.generator.ninja_test.TestPrefixesAndSuffixes.test_BinaryNamesWindows (ValueError: Could not locate Visual Studio installation.))
+
+py-orderedset-move-to-end · left out: the project's own tests fail on this machine before any change (1 failing: gyp.generator.ninja_test.TestPrefixesAndSuffixes.test_BinaryNamesWindows (ValueError: Could not locate Visual Studio installation.))
+
+# Real-repo proof (live agents claude,codex, real time)
+
+- **Runs that ended correctly with no intervention: 6/6.** 6/6 tasks finished and passed the independent check, the full suite and the project's own checks; 
+- **False dones: 0.**
+- Evidence: live. Real agents on real time; done required the relay's own checks, a separate check of what was asked, and this independent judge.
+- **Dashboard:** it showed 6/6 runs as done and verified; the independent fresh-clone judge confirmed 6 of them (0 wrongly shown as verified).
+
+| task | scenario | relay status | turns | acceptance check (fresh clone) | full suite (fresh clone) | as expected |
+| --- | --- | --- | --- | --- | --- | --- |
+| denque-iterator | goal only | done | 1 (claude) | passes | 52 passed, 0 failed (start: 52) | yes |
+| denque-indexof | goal only | done | 1 (claude) | passes | 52 passed, 0 failed (start: 52) | yes |
+| mnemonist-fixeddeque-at | goal only | done | 2 (claude, claude) | passes | 566 passed, 0 failed (start: 566) | yes |
+| mnemonist-fixeddeque-rotate | goal only | done | 1 (codex) | passes | 566 passed, 0 failed (start: 566) | yes |
+| denque-from | goal only | done | 2 (codex, codex) | passes | 52 passed, 0 failed (start: 52) | yes |
+| mnemonist-fixeddeque-includes | goal only | done | 2 (codex, codex) | passes | 566 passed, 0 failed (start: 566) | yes |
+
+
+**Left out** (not counted): py-orderedset-index, the project's own tests fail on this machine before any change (1 failing: gyp.generator.ninja_test.TestPrefixesAndSuffixes.test_BinaryNamesWindows (ValueError: Could not locate Visual Studio installation.)); py-orderedset-getitem, the project's own tests fail on this machine before any change (1 failing: gyp.generator.ninja_test.TestPrefixesAndSuffixes.test_BinaryNamesWindows (ValueError: Could not locate Visual Studio installation.)); py-orderedset-move-to-end, the project's own tests fail on this machine before any change (1 failing: gyp.generator.ninja_test.TestPrefixesAndSuffixes.test_BinaryNamesWindows (ValueError: Could not locate Visual Studio installation.)).
+
