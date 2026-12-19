@@ -77,6 +77,10 @@ const HELP_RELAY = `cli-baton relay: start a long task once, or finish a walled 
                          next agent. The first agent is the one with the best track record on this
                          kind of task (fix, feature, refactor … per language). What the project taught
                          earlier agents (cli-baton lessons) goes to every agent. --no-learn: neither.
+           Rollback: when two turns in a row change the same files and the same tests keep failing,
+                         the relay's branch goes back to its best checkpoint so far (the discarded
+                         commits stay under refs/baton/discarded/<relay>/<n>) and the next agent is
+                         told what was tried. At most twice per relay; --no-rollback turns it off.
            --clean-verify        before done, run setup, verify and checks again in a fresh checkout
            --allow-test-changes  accept work that changes what existing tests expect (by default
                          the original versions of any test file the work changed must still pass)
@@ -156,6 +160,10 @@ The main path: watch, continue, relay
                          next agent. The first agent is the one with the best track record on this
                          kind of task (fix, feature, refactor … per language). What the project taught
                          earlier agents (cli-baton lessons) goes to every agent. --no-learn: neither.
+           Rollback: when two turns in a row change the same files and the same tests keep failing,
+                         the relay's branch goes back to its best checkpoint so far (the discarded
+                         commits stay under refs/baton/discarded/<relay>/<n>) and the next agent is
+                         told what was tried. At most twice per relay; --no-rollback turns it off.
            --clean-verify        before done, run setup, verify and checks again in a fresh checkout
            --allow-test-changes  accept work that changes what existing tests expect (by default
                          the original versions of any test file the work changed must still pass)
@@ -469,7 +477,7 @@ async function main() {
         verifyRequirements: !flags.has("--no-verify-requirements"), verifyRounds: num("--verify-rounds"), correct: all("--correct"),
         maxCost: num("--max-cost"), maxTokens: num("--max-tokens"), maxCrashes: num("--max-crashes"), setup: flag("--setup"), verifyTimeoutMs: flag("--verify-timeout") != null ? Math.round(Number(flag("--verify-timeout")) * 60000) || undefined : undefined,
         check: all("--check"), hiddenCheck: all("--hidden-check"), protect: all("--protect"), cleanVerify: flags.has("--clean-verify"), allowTestChanges: flags.has("--allow-test-changes"), projectChecks: !flags.has("--no-project-checks"), keepProcesses: flags.has("--keep-processes"), updateBranch: !flags.has("--no-update-branch"), baseline: !flags.has("--no-baseline"),
-        switchAfter: flags.has("--no-switch") ? 0 : num("--switch-after"), learn: !flags.has("--no-learn"),
+        switchAfter: flags.has("--no-switch") ? 0 : num("--switch-after"), maxRollbacks: flags.has("--no-rollback") ? 0 : undefined, learn: !flags.has("--no-learn"),
         notify: (n) => desktopNotify(n) };
       try {
         if (queueFile) {

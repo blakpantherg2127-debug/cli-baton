@@ -1304,3 +1304,25 @@ and why. P-entries were provisional choices made while the design awaited approv
   and the log itself is never changed. cli-baton's own session files stay strict. Limit wording
   inside a markdown link or a URL no longer counts as a wall. On the real logs, both handoffs now
   carry the right goal and latest request, and neither claims a limit.
+- **D-159 Roll back on thrash.** With no progress in N turns (same code, same failing tests), a
+  relay switched agents or stopped as stuck, and the commits that made no progress stayed on its
+  branch. The next agent then started from a wrong idea, often half-built across several files.
+
+  Now, when the last two turns both committed changes to the same set of files and left the same
+  tests failing (the same failing names, or the same count when the runner names none), with no
+  better result, the relay moves its own branch back to the last checkpoint that set a new best
+  test result: fewer failing, or as many failing and more passing, counted from the branch before
+  the first turn. The discarded tip is kept as `refs/baton/discarded/<relay-id>/<n>`. A one-sentence
+  summary of what was tried is built from the discarded diff's files and the agent's last message,
+  with no model call. The next agent gets "Already tried, and it failed the same way: <summary>.
+  Don't repeat it." in its prompt and as a pinned note in the handoff. The output says "rolled
+  back 2 commits to <sha>: same 3 failures; the next agent is told not to repeat <summary>", and
+  the relay state keeps each rollback. Stall and cycle detection count from the rollback, since the
+  code went back on purpose.
+
+  Limits: at most 2 rollbacks per relay, then it behaves as before; `--no-rollback` turns it off.
+  It only ever moves the relay's own branch, checked out in its own checkout. It does nothing when
+  another branch is checked out, the checkout has uncommitted changes, or a merge (the relay's own
+  catch-up merge of the target branch) lies between the checkpoint and the tip. Still unproven:
+  tested with scripted agents only, not with real agents, whose thrashing may change slightly
+  different files each turn and so not count.

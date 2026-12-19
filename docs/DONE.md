@@ -157,6 +157,15 @@ Agents working unattended leave things behind. After every turn, before it commi
 - **moves on from an agent that hangs, crashes or hits a limit.** A turn has a time limit (30
   minutes by default). A crash or a timeout moves the work to the next agent. A usage limit waits
   for the reset or moves to another agent.
+- **rolls back work that goes round in circles.** When two turns in a row change the same files
+  and leave the same tests failing, the relay's own branch goes back to the last checkpoint that
+  had the best test result so far. The discarded commits stay under
+  `refs/baton/discarded/<relay>/<n>`, so nothing is lost. The next agent is told, in its prompt
+  and in the handoff, "Already tried, and it failed the same way: changing lib.js, as in …. Don't
+  repeat it." The output says "rolled back 2 commits to <sha>: same 3 failures; the next agent is
+  told not to repeat …". At most twice per relay, then it carries on as before. Only the relay's
+  own branch, in its own checkout, ever moves, and never across a merge. `--no-rollback` turns it
+  off.
 
 Each of these prints a `note:` line, so you can see it happened.
 
