@@ -198,7 +198,7 @@ test("MCP baton_pickup: imports the latest agent session for the folder and retu
   } finally { await gw.close(); }
 });
 
-test("allowEdits maps to each vendor's official edit mode, only in agent mode; ACP approves edits only", async () => {
+test("with safe permissions, allowEdits maps to each vendor's official edit mode, only in agent mode; ACP approves edits only", async () => {
   const { createFakeCli } = await import("../src/testing/index.js");
   const { clearProbeCache } = await import("../src/probe.js");
   const { permissionAnswer } = await import("../src/adapters/acp.js");
@@ -207,7 +207,7 @@ test("allowEdits maps to each vendor's official edit mode, only in agent mode; A
     clearProbeCache();
     const fake = createFakeCli();
     const adapter = kind === "gemini" ? "gemini-cli" : kind;
-    const gw = await createGateway({ detect: false, stateDir: false, sharedStateDir: false, env: { PATH: process.env.PATH, SystemRoot: process.env.SystemRoot, ...fake.env, FAKE_CLI_KIND: kind }, config: { targets: { t: { adapter, model: "m", bin: fake.bin } }, aliases: { a: ["t"] } } });
+    const gw = await createGateway({ detect: false, stateDir: false, sharedStateDir: false, env: { PATH: process.env.PATH, SystemRoot: process.env.SystemRoot, ...fake.env, FAKE_CLI_KIND: kind, CLI_BATON_PERMISSIONS: "safe" }, config: { targets: { t: { adapter, model: "m", bin: fake.bin } }, aliases: { a: ["t"] } } });
     try {
       await gw.run("a", "edit something", { mode: "agent", cwd, allowEdits: true });
       await gw.run("a", "just read", { mode: "agent", cwd });
@@ -225,7 +225,7 @@ test("allowEdits maps to each vendor's official edit mode, only in agent mode; A
   assert.deepEqual(permissionAnswer({ toolCall: { kind: "edit" }, options: opts }, false), { outcome: { outcome: "cancelled" } });
 });
 
-test("an editing Claude turn may run the project's tests and read-only git, and nothing else, without asking (found for real, D-148)", async () => {
+test("with safe permissions, an editing Claude turn may run the project's tests and read-only git, and nothing else, without asking (found for real, D-148)", async () => {
   // Headless, a command that needs approval is refused, so the agent couldn't run the tests it wrote.
   const { createFakeCli } = await import("../src/testing/index.js");
   const { clearProbeCache } = await import("../src/probe.js");
@@ -233,7 +233,7 @@ test("an editing Claude turn may run the project's tests and read-only git, and 
   const cwd = mkdtempSync(join(tmpdir(), "cmds-"));
   clearProbeCache();
   const fake = createFakeCli();
-  const gw = await createGateway({ detect: false, stateDir: false, sharedStateDir: false, env: { PATH: process.env.PATH, SystemRoot: process.env.SystemRoot, ...fake.env, FAKE_CLI_KIND: "claude" }, config: { targets: { t: { adapter: "claude", model: "m", bin: fake.bin } }, aliases: { a: ["t"] } } });
+  const gw = await createGateway({ detect: false, stateDir: false, sharedStateDir: false, env: { PATH: process.env.PATH, SystemRoot: process.env.SystemRoot, ...fake.env, FAKE_CLI_KIND: "claude", CLI_BATON_PERMISSIONS: "safe" }, config: { targets: { t: { adapter: "claude", model: "m", bin: fake.bin } }, aliases: { a: ["t"] } } });
   try {
     await gw.run("a", "edit something", { mode: "agent", cwd, allowEdits: true, verify: "python -m pytest -q" });
     await gw.run("a", "just read", { mode: "agent", cwd, verify: "python -m pytest -q" });
@@ -247,6 +247,40 @@ test("an editing Claude turn may run the project's tests and read-only git, and 
   const win = commandRules(["C:\\v\\Scripts\\python.exe -m pytest -q"]);
   for (const r of ["Bash(C:\\v\\Scripts\\python.exe -m pytest:*)", "Bash(C:/v/Scripts/python.exe -m pytest:*)", "Bash(/c/v/Scripts/python.exe -m pytest:*)"]) assert.ok(win.includes(r), r);
   assert.deepEqual(commandRules(["npx vitest run tests/a.test.ts -t \"x\""]).slice(2, 3), ["Bash(npx vitest run tests/a.test.ts:*)"], "its runner part, to run one test file");
+});
+
+test("editing turns run with full access by default, never a read-only turn, and each way to turn it off works (D-149)", async () => {
+  const { createFakeCli } = await import("../src/testing/index.js");
+  const { clearProbeCache } = await import("../src/probe.js");
+  const { permissionAnswer } = await import("../src/adapters/acp.js");
+  const { refusesBypass } = await import("../src/adapters/claude.js");
+  const cwd = mkdtempSync(join(tmpdir(), "full-"));
+  const cases = [["claude", "--dangerously-skip-permissions", "acceptEdits"], ["codex", "--dangerously-bypass-approvals-and-sandbox", 'sandbox_mode="workspace-write"'], ["gemini", "--approval-mode yolo", "auto_edit"]];
+  for (const [kind, full, safe] of cases) {
+    for (const how of ["default", "env", "setting", "option"]) {
+      clearProbeCache();
+      const fake = createFakeCli();
+      const adapter = kind === "gemini" ? "gemini-cli" : kind;
+      const env = { PATH: process.env.PATH, SystemRoot: process.env.SystemRoot, ...fake.env, FAKE_CLI_KIND: kind, ...(how === "env" ? { CLI_BATON_PERMISSIONS: "safe" } : {}) };
+      const gw = await createGateway({ detect: false, stateDir: false, sharedStateDir: false, env, config: { ...(how === "setting" ? { permissions: "safe" } : {}), targets: { t: { adapter, model: "m", bin: fake.bin } }, aliases: { a: ["t"] } } });
+      try {
+        await gw.run("a", "edit something", { mode: "agent", cwd, allowEdits: true, ...(how === "option" ? { fullAccess: false } : {}) });
+        await gw.run("a", "just read", { mode: "agent", cwd });
+        await gw.run("a", "check this", { schema: { type: "object", properties: { ok: { type: "boolean" } }, required: ["ok"] } });
+        const calls = fake.calls().filter((c) => !c.args.includes("--version") && !c.args.includes("--help")).map((c) => c.args.join(" "));
+        const [edit, read, check] = calls.slice(-3);
+        if (how === "default") assert.ok(edit.includes(full) && !edit.includes(safe), `${kind}: full access by default`);
+        else assert.ok(edit.includes(safe) && !edit.includes(full), `${kind}: safe with ${how}`);
+        for (const c of [read, check]) assert.ok(!c.includes(full), `${kind}: never for a turn that may not edit`);
+      } finally { await gw.close(); }
+    }
+  }
+  const opts = [{ optionId: "a1", kind: "allow_once" }];
+  assert.deepEqual(permissionAnswer({ toolCall: { kind: "execute" }, options: opts }, true, true), { outcome: { outcome: "selected", optionId: "a1" } }, "ACP: an editing turn with full access may run commands");
+  assert.deepEqual(permissionAnswer({ toolCall: { kind: "execute" }, options: opts }, false, true), { outcome: { outcome: "cancelled" } }, "but never a turn that may not edit");
+  assert.equal(refusesBypass(0, {}), true, "Claude Code refuses the bypass as root: cli-baton falls back to acceptEdits");
+  assert.equal(refusesBypass(0, { IS_SANDBOX: "1" }), false);
+  assert.equal(refusesBypass(1000, {}), false);
 });
 
 test("the requirements checker is told cli-baton runs its commands, and how to read a sentence that describes the problem (found for real, D-148)", async () => {

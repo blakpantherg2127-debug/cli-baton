@@ -87,8 +87,9 @@ nightly CI job runs it against the latest published versions.
 - **Throw `GatewayError` with a `code`** when you know what happened (`QUOTA_LIMIT`,
   `AUTH_REQUIRED`, `CLI_NOT_FOUND`, `EMPTY_OUTPUT`, …). Otherwise throw any error with the backend's
   own text, and the core classifier will sort it.
-- **Never weaken the user's setup.** Don't add permission or sandbox-bypass flags. In `agent` mode
-  the CLI runs with its own permission config, unchanged.
+- **Permissions follow the request.** A read-only turn must stay read-only. With `allowEdits`, use
+  the CLI's official edit mode; with `fullAccess` as well (the default, D-149), use its full-access
+  mode, and fall back to the edit mode where the CLI refuses it. Never add bypass flags otherwise.
 - **Usage:** report real token counts when the backend gives them. Set `usageIsPromptOnly: true` in
   capabilities only if the reported input excludes hidden system prompts. The gateway then uses it
   to calibrate its estimates.

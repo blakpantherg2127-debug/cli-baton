@@ -71,9 +71,14 @@ It edits code without you watching, so here is exactly what it does:
   `--pickup`, where they are the walled agent's work and become the first checkpoint.
 - **Every turn is a commit**, including a turn cut off by a limit or Ctrl-C. Review it with
   `git log` and `git diff main...baton/relay-…`, and keep it or delete the branch.
-- **Official edit modes, no bypass flags.** Edits go through each vendor's own edit mode (Claude
-  `acceptEdits`, Codex `workspace-write`, Antigravity `accept-edits`). Whether an agent may run
-  shell commands is up to that agent's own settings, not cli-baton.
+- **Full access by default: agents can run any command.** An editing turn uses each CLI's
+  full-access mode (Claude `--dangerously-skip-permissions`, Codex
+  `--dangerously-bypass-approvals-and-sandbox`, Gemini `yolo`). No permission prompts and no
+  sandbox, so an agent can install, build and migrate unattended. It can also run anything as you,
+  outside the worktree too, and text in your repo or a page it reads could steer it. The checker
+  and reviewers stay read-only. **`--safe-permissions`** (or `CLI_BATON_PERMISSIONS=safe`, or
+  `"permissions": "safe"` in the config) limits agents to edits, your `--verify` command and
+  read-only git (Claude `acceptEdits`, Codex `workspace-write`).
 - **Your tests decide "done", and can't be gamed.** It runs your `--verify` command after every
   turn, on your machine. Before it says done, your `--check` commands must pass too (and any
   `--hidden-check`, which agents never see), no protected file may have changed
