@@ -125,9 +125,10 @@ async function restore(o, before) {
  * Asks one checker. Returns { by, approve, issues, missing } on an answer, or { error } when it
  * couldn't answer. `missing` lists requirements whose "met" isn't backed by evidence that holds.
  */
-export async function ask(gw, st, o, info, id, { review, strict, noChange, tree, mat, deps, addSpend, at }) {
+export async function ask(gw, st, o, info, id, { review, strict, noChange, tree, mat, deps, addSpend, at, only }) {
   const L = st.ledger;
-  const items = live(L);
+  // A reviewer sees every requirement; a requirements check only those still to show (D-155).
+  const items = !review && only?.length ? only : live(L);
   const verdicts = !(review && strict === false);
   const prompt = verificationPrompt({ items, review, verdicts, noChange, verify: st.verify, ...mat });
   info(`\n── ${review ? "review" : "requirements check"} by ${id}`);
@@ -140,7 +141,7 @@ export async function ask(gw, st, o, info, id, { review, strict, noChange, tree,
   finally { if ((await snapshot(o)).status !== before.status) { info(`  ${id} changed files while checking; they were put back`); await restore(o, before); } }
   addSpend?.(st, r);
   const data = r.data ?? {};
-  const missing = !verdicts ? [] : await judgeVerdicts(L, data.requirements, { tree, by: id, noChange, deps, at });
+  const missing = !verdicts ? [] : await judgeVerdicts(L, data.requirements, { tree, by: id, noChange, deps, at, items });
   const issues = (data.issues ?? []).map((x) => String(x).trim()).filter(Boolean).slice(0, 10);
   const approve = review ? data.approve === true && !missing.length : !missing.length;
   if (review) info(`  ${approve ? `✓ approved${issues.length ? ` (notes: ${issues.join("; ")})` : ""}` : `✗ not approved: ${[...issues, ...missing.map((m) => `${m.id} ${m.why}`)].join("; ") || "no reason given"}`}`);

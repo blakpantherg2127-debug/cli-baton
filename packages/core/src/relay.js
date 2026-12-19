@@ -51,7 +51,7 @@ import { explainedByGoal } from "./goal-notes.js";
 import { projectChecks, runProjectCheck, describeProjectFailure, notInstalled, loosenedConfig, checksWithOriginalConfig } from "./project-checks.js";
 export { TEST_FILE, TEST_DATA };
 import { takeRelayLock } from "./supervise.js";
-import { newLedger, correct, addFindings, live, unmet, describeLedger } from "./requirements.js";
+import { newLedger, correct, addFindings, live, unmet, describeLedger, carryOver } from "./requirements.js";
 import { relayTitle } from "./relay-status.js";
 import { RE as HANDOFF_RE } from "./handoff.js";
 import { checkers, material, evidenceDeps, ask, implementerAdapters } from "./certify.js";
@@ -771,10 +771,17 @@ async function runRelay(gw, o) {
       let mat = null;
       const opts = async (review) => ({ review, strict, noChange, tree, mat: (mat ??= await material(st, o, live(L))), deps, addSpend, at: now() });
       // 1. What was asked, checked by a separate read-only context (a mandatory reviewer checks it below instead).
+      // A requirement a passing behaviour check showed on an earlier commit is checked again by
+      // running that command, with no model call; the checker is asked only about the rest (D-155).
+      if (strict && !st.review && unmet(L, tree).length) {
+        const carried = await carryOver(L, tree, deps, { at: now() });
+        if (carried.length) { info(`  ${carried.join(", ")} still shown on this commit by the same check${carried.length === 1 ? "" : "s"} (no model call)`); writeRelay(gw, st); }
+      }
       if (strict && !st.review && unmet(L, tree).length) {
         const c = checkers(gw, st, { review: false, implementer });
+        const only = unmet(L, tree);
         let answer = null;
-        for (const id of c.ready) { const a = await ask(gw, st, o, info, id, await opts(false)); if (!a.error) { answer = a; break; } }
+        for (const id of c.ready) { const a = await ask(gw, st, o, info, id, { ...(await opts(false)), only }); if (!a.error) { answer = a; break; } }
         writeRelay(gw, st);
         if (!answer) {
           const cooling = checkers(gw, st, { review: false, implementer }).cooling; // the asks may have just hit a limit
