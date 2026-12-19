@@ -89,7 +89,7 @@ problems after the last round. Read them in the output, fix or give a hint, then
 **"unverified: … isn't shown to hold".** The tests pass, but a separate check couldn't confirm
 something you asked for, under "What was asked" (✗ marks it). Often the agent said done without
 doing it. `--resume` gives the agents two more rounds; `--correct "<text>"` changes the request if
-it was wrong. Exit code 4.
+it was wrong, even after the relay finished as done (it reopens on the same branch). Exit code 4.
 
 **"not done yet: only N tests pass now, but M passed before any change".** An agent skipped,
 deleted or broke tests to get green. The relay hands that back to the agent; you don't need to do

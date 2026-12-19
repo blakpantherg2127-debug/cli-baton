@@ -54,14 +54,42 @@ export function correct(L, text, meta = {}) {
   const added = [];
   for (const s of askSentences(text)) {
     if (live(L).some((i) => i.text.toLowerCase() === s.toLowerCase())) continue;
+    const kept = [];
     if (RE.supersede.test(s)) {
       const a = anchors(s);
-      for (const i of live(L)) if (i.source !== "review" && a.size && related(a, anchors(i.text))) { i.status = "superseded"; i.supersededBy = `R${L.next}`; }
+      for (const i of live(L)) {
+        if (i.source === "review" || !a.size || !related(a, anchors(i.text))) continue;
+        i.status = "superseded"; i.supersededBy = `R${L.next}`;
+        // A requirement with several parts loses only the parts the correction is about: "add
+        // multiply() and export it" corrected to "multiply should return a string" still has to
+        // export it (D-143). Each part kept goes back in with the requirement it came from.
+        const parts = clauses(i.text);
+        if (parts.length > 1) for (const c of parts) if (!related(a, anchors(c))) kept.push({ text: c, from: i.id, whole: i.text });
+      }
     }
     added.push(push(L, s, "correction", meta));
+    for (const k of kept) added.push(push(L, k.text, "kept", { ...meta, from: k.from, whole: k.whole }));
   }
   if (added.length) L.rev++;
   return added;
+}
+
+// Verbs that start a part of their own after a comma or "and": "…, export it", "… and test it".
+const STEP = "add|adds|export|exports|test|tests|keep|make|update|remove|delete|write|document|rename|return|use|handle|support|log|print|fix|move|create|call|check|show|list|sort|save|load|validate|throw|raise|emit|expose|register|include|wire";
+const SPLIT = new RegExp(`\\s*;\\s*|,\\s*(?:and|then|also|and then|and also)\\s+|\\s+and (?:then|also)\\s+|,\\s*(?=(?:${STEP})\\b)|\\s+and\\s+(?=(?:${STEP})\\b)`, "i");
+/**
+ * The parts of one requirement: "add X, test it and export it" is three. Only a comma, "and" or
+ * ";" that starts a new step splits it, never one inside brackets, quotes or code ("multiply(a,
+ * b)", "the product of a and b").
+ */
+export function clauses(text) {
+  const t = String(text ?? "").trim().replace(/[.!]+$/, "");
+  // Hide bracketed, quoted and code spans so nothing inside them splits.
+  const spans = [];
+  const masked = t.replace(/\([^()]*\)|\[[^\]]*\]|\{[^}]*\}|`[^`]*`|"[^"]*"/g, (m) => `\u0000${spans.push(m) - 1}\u0000`);
+  const back = (x) => x.replace(/\u0000(\d+)\u0000/g, (_, n) => spans[Number(n)]);
+  const parts = masked.split(SPLIT).map((p) => back(p).trim()).filter((p) => p.length >= 4);
+  return parts.length > 1 ? parts : [t];
 }
 
 // Words too common in requirements to tie a correction to one ("the function should return …").
@@ -105,7 +133,11 @@ export function record(L, id, ev) {
 export function describeLedger(L, tree) {
   const out = [];
   for (const i of L?.items ?? []) {
-    if (i.status === "superseded") { out.push(`~ ${i.id} ${clip(i.text, 90)} (superseded by ${i.supersededBy})`); continue; }
+    if (i.status === "superseded") {
+      const kept = (L.items ?? []).filter((k) => k.source === "kept" && k.from === i.id).map((k) => k.id);
+      out.push(`~ ${i.id} ${clip(i.text, 90)} (superseded by ${i.supersededBy}${kept.length ? `; still asked: ${kept.join(", ")}` : ""})`);
+      continue;
+    }
     const ev = fresh(i, tree, L.rev);
     const ok = ev.find((e) => e.ok);
     if (ok) out.push(`✓ ${i.id} ${clip(i.text, 90)}: ${clip(ok.detail, 110)}`);
@@ -126,7 +158,7 @@ export const REVIEW_VERIFY_SCHEMA = { type: "object", required: ["requirements",
  * needs, and must back every "met" with lines it quotes and, for behaviour, a command that shows it.
  */
 export function verificationPrompt({ items, review = false, verdicts = true, noChange, verify, stat, diff, context, files }) {
-  const reqs = items.map((i) => `- ${i.id} (${i.source === "review" ? `review finding${i.by ? ` from ${i.by}` : ""}` : i.source === "correction" ? "correction" : i.kind}): ${i.text}`).join("\n");
+  const reqs = items.map((i) => `- ${i.id} (${i.source === "review" ? `review finding${i.by ? ` from ${i.by}` : ""}` : i.source === "correction" ? "correction" : i.source === "kept" ? `part of ${i.from} that the correction didn't change; ${i.from} in full: ${JSON.stringify(clip(i.whole ?? "", 200))}` : i.kind}): ${i.text}`).join("\n");
   // A review without verdicts (requirement verification off): approve or not, with the problems.
   if (!verdicts) return `Review this change before it is merged. You can't edit anything; answer only with the JSON asked for. Approve it unless it fails to do what the requirements ask, breaks something, or has a real bug. Don't flag style or preferences. List each problem in \`issues\` as one concrete sentence a developer can act on.\n\n## Requirements\n${reqs}\n\n## Tests\n\`${verify}\` passes.\n\n## Changed files\n${stat || "(none: the work changed no file)"}\n\n## Diff\n${diff || "(empty)"}${context ? `\n\n## Code the requirements name\n${context}` : ""}`;
   const how = [

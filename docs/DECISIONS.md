@@ -1092,3 +1092,14 @@ and why. P-entries were provisional choices made while the design awaited approv
     with `--resume`; results say `Evidence: live` or `scripted` and are never mixed. Scoring is
     unchanged. The scripted bench keeps verification off, since its scripted agents can't answer
     it; its numbers measure the other checks.
+
+- **D-143 A correction replaces only what it is about, and reopens a finished relay.** D-142's
+  `--correct` superseded a whole earlier request, so "add multiply() and export it" corrected to
+  "multiply should return a string" lost "export it", and a relay that had finished as done
+  ignored the correction. Now a superseded request is split at the steps it lists (a comma, "and"
+  or ";" before a new verb, never inside brackets, quotes or code), and each part the correction
+  isn't about goes back in as its own request, marked as kept from the original, with the original
+  sentence shown to the checker so "it" still has a meaning. A request with one part is replaced
+  whole, as before. A `--resume --correct` on a done relay reopens it on its branch (the worktree
+  comes back from the branch) and checks the work against the corrected ask; with no correction,
+  done stays done; if the branch is gone it refuses and says to start a new relay.

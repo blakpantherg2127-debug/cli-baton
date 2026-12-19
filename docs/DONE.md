@@ -109,7 +109,7 @@ A relay is **done** only when all of these hold for one committed revision on it
 
 17. **What was asked holds, shown with evidence** (D-142, on unless `--no-verify-requirements`).
    The relay keeps a list of what was asked: the goal's requests, each `--correct` (which
-   replaces the related earlier request) and any problem a reviewer raised. A separate session,
+   replaces the parts of an earlier request it is about and keeps the rest, D-143) and any problem a reviewer raised. A separate session,
    read-only and outside the implementer's conversation, gets that list, the diff and the code
    the list names, and must show each request holds: a quote from the committed code that is
    really there, or a command that exits 0 and changes no file. Green tests and the agent's own
