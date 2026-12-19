@@ -16,6 +16,7 @@ import { GatewayError } from "./errors.js";
 import { runProcess } from "./process.js";
 import { continuationTargets, resolveOn, pickUp } from "./continue.js";
 import { ignoreStateDir } from "./interactive.js";
+import { unlinkOutsideLinks } from "./links.js";
 import { runVerify, minutes } from "./workspace.js";
 import { dependencyChanges, describeDependencies } from "./deps.js";
 import { TEST_FILE, TEST_DATA, removedNames, describeRemoved } from "./names.js";
@@ -59,6 +60,7 @@ import { mkdtempSync } from "node:fs";
 import { trackRecordFor, taskKind } from "./track-record.js";
 import { lessonsFor, detectConventions, fixedFailures, pitfallOf } from "./lessons.js";
 import { MARKER_VAR, findStrays, stopStrays, describeStrays } from "./strays.js";
+import { enableGitLongPaths } from "./longpaths.js";
 
 const COOLING = new Set(["quota", "transient", "timeout"]);
 
@@ -196,6 +198,10 @@ function waitWhy(gw) {
  */
 export async function relay(gw, o) {
   const locks = [];
+  // On Windows, let git (cli-baton's and the agents') check out paths past 260 characters: the
+  // worktree's folder is deeper than the user's checkout (D-147).
+  enableGitLongPaths(process.env);
+  enableGitLongPaths(gw.env);
   try { return await runRelay(gw, { ...o, repo: o.cwd, locks }); } finally { for (const l of locks) l.release(); }
 }
 
@@ -232,13 +238,42 @@ function worktreeRoot(gw, repoTop, o) {
   return join(base, "worktrees", `${basename(repoTop)}-${createHash("sha256").update(repoTop).digest("hex").slice(0, 6)}`);
 }
 
+/**
+ * Worktrees of one repo are created one at a time in this process: git reads every other
+ * worktree's admin folder while adding one, and `worktree prune` may remove one being made, so two
+ * relays starting together could fail ("failed to read .git/worktrees/a/commondir", seen in CI
+ * with `relay --queue`-style parallel relays). Another process can still race, so a failure that
+ * names another worktree's admin files is retried (D-151).
+ */
+const worktreeLocks = new Map();
+function oneAtATime(key, fn) {
+  const prev = worktreeLocks.get(key) ?? Promise.resolve();
+  const next = prev.then(fn, fn);
+  const tail = next.catch(() => {});
+  worktreeLocks.set(key, tail);
+  tail.then(() => { if (worktreeLocks.get(key) === tail) worktreeLocks.delete(key); });
+  return next;
+}
+
+async function addWorktree(st, o) {
+  return oneAtATime(o.repo, async () => {
+    let add;
+    for (let attempt = 1; attempt <= 3; attempt++) {
+      await git(o.repo, ["worktree", "prune"], o.signal);
+      mkdirSync(dirname(st.worktree), { recursive: true });
+      const exists = (await git(o.repo, ["rev-parse", "--verify", "--quiet", `refs/heads/${st.branch}`], o.signal)).ok;
+      add = await git(o.repo, exists ? ["worktree", "add", st.worktree, st.branch] : ["worktree", "add", "-b", st.branch, st.worktree, st.base], o.signal);
+      if (add.ok || !/worktrees[\\/]|commondir|\.lock\b|gitdir/i.test(add.err) || o.signal?.aborted) break;
+      await new Promise((r) => setTimeout(r, 200 * attempt));
+    }
+    return add;
+  });
+}
+
 /** (Re)creates the worktree for a relay and runs its setup; returns null or a reason it can't. */
 async function ensureWorktree(gw, st, o, info) {
   if (existsSync(join(st.worktree, ".git"))) return null;
-  await git(o.repo, ["worktree", "prune"], o.signal);
-  mkdirSync(dirname(st.worktree), { recursive: true });
-  const exists = (await git(o.repo, ["rev-parse", "--verify", "--quiet", `refs/heads/${st.branch}`], o.signal)).ok;
-  const add = await git(o.repo, exists ? ["worktree", "add", st.worktree, st.branch] : ["worktree", "add", "-b", st.branch, st.worktree, st.base], o.signal);
+  const add = await addWorktree(st, o);
   if (!add.ok) return `could not create a worktree at ${st.worktree}: ${add.err}`;
   if (st.setup) {
     info(`  setting up the worktree: ${st.setup}`);
@@ -311,8 +346,8 @@ async function runRelay(gw, o) {
       if (dirtyHere.out) info(`  (your uncommitted changes stay in your checkout and are not part of this relay; it starts from commit ${String(base).slice(0, 8)})`);
       writeRelay(gw, st);
       const why = await ensureWorktree(gw, st, o, info);
-      if (why) { st.status = "unavailable"; st.summary = why; st.endedAt = now(); writeRelay(gw, st); throw new GatewayError(why, { code: "INVALID_REQUEST", hint: st.setup ? "Pass --setup \"<command>\" to change the install step, or --setup none to skip it." : undefined }); }
-      info(`Relay ${id} started in its own worktree on branch ${st.branch}${st.into ? `, from ${st.into}` : ""}: ${st.worktree}\nYour checkout is untouched. Stop any time with Ctrl-C; \`cli-baton relay --resume${o.queue ? "" : ` --id ${id}`}\` carries on.`);
+      if (why) { st.status = "unavailable"; st.summary = why; st.endedAt = now(); writeRelay(gw, st); throw new GatewayError(why, { code: "INVALID_REQUEST", hint: why.startsWith("the setup command") ? "Pass --setup \"<command>\" to change the install step, or --setup none to skip it." : undefined }); }
+      info(`Relay ${id} started in its own worktree on branch ${st.branch}${st.into ? `, from ${st.into}` : ""}: ${st.worktree}\n${gw.fullAccess?.({ fullAccess: o.fullAccess }) ? "Agents run with full access (no permission prompts, any command, no sandbox); --safe-permissions limits them to edits and the project's tests.\n" : "Agents run with safe permissions: edits, the project's tests and read-only git.\n"}Your checkout is untouched. Stop any time with Ctrl-C; \`cli-baton relay --resume${o.queue ? "" : ` --id ${id}`}\` carries on.`);
     }
   }
   if (fresh) {
@@ -628,6 +663,7 @@ async function runRelay(gw, o) {
     }
     if (st.worktree && status === "done" && !(await git(o.cwd, ["status", "--porcelain"], o.signal)).out) {
       // Everything is committed on the branch, so the worktree (and its installed dependencies) can go.
+      unlinkOutsideLinks(st.worktree); // never through a link: see links.js
       const rm = await git(o.repo, ["worktree", "remove", "--force", st.worktree], o.signal);
       if (rm.ok) st.worktreeRemoved = true;
     }
@@ -903,7 +939,7 @@ async function runRelay(gw, o) {
       snap = await checkoutSnapshot(o, st);
       writeRelay(gw, st);
       try {
-        result = await streamAgentTurn(gw, `@${target}`, prompt, { sessionId: st.sessionId, mode: "agent", allowEdits: true, cwd: o.cwd, verify: st.verify, verifyRunId: runId, verifyTimeoutMs: st.verifyTimeoutMs ?? VERIFY_LIMIT_MS, signal: o.signal }, out);
+        result = await streamAgentTurn(gw, `@${target}`, prompt, { sessionId: st.sessionId, mode: "agent", allowEdits: true, ...(o.fullAccess != null ? { fullAccess: o.fullAccess } : {}), cwd: o.cwd, verify: st.verify, verifyRunId: runId, verifyTimeoutMs: st.verifyTimeoutMs ?? VERIFY_LIMIT_MS, signal: o.signal }, out);
         break;
       } catch (e) {
         failure = e;
@@ -1360,6 +1396,7 @@ async function cleanCheckout(gw, st, o, info, sha) {
     }
     return { ok: true };
   } finally {
+    unlinkOutsideLinks(dir); // never through a link (a setup's shared node_modules): see links.js
     await git(repo, ["worktree", "remove", "--force", dir]);
     rmSync(dir, { recursive: true, force: true });
   }

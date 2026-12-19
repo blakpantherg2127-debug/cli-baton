@@ -1115,3 +1115,128 @@ and why. P-entries were provisional choices made while the design awaited approv
   counts as a bare step order, but "yes, use Postgres 17" does not. Fact retention is unchanged
   (97.9–98.3%). drone-harness's handoff was right as it stood: its "Next step" is the agent's own
   last plan.
+- **D-146 Never remove a worktree through a link.** Found by the first real-agent run, on Windows.
+  The bench's setup links a shared `node_modules` into each checkout with a directory junction. On
+  Windows, `git worktree remove --force` follows junctions and deletes what they point to (Node's
+  `rmSync` doesn't). So the first `--clean-verify` checkout of a Mnemonist task passed, and its
+  removal then emptied the shared packages. Every later check of the same correct work failed with
+  "something the tests need isn't committed", and the relay stopped as stuck. The benchmark's judge,
+  with its own install, found 566/566 passing, and every other task's shared `node_modules` had been
+  emptied too. Any user whose `--setup` links a dependency, cache or data folder into the worktree
+  would have lost it the same way. Before any worktree is removed (the fresh checkout, or the
+  relay's own worktree at done), cli-baton now unlinks the junctions and symlinks in it that point
+  outside the worktree, without following them (`src/links.js`; the walk is bounded). The
+  regression test runs a worktree relay whose setup links a shared folder in, and fails on the old
+  code.
+- **D-144 One main path: watch, continue, relay; everything else experimental.** The help ran to
+  about 120 lines, relay alone took 70, and the README and beta guide showed a dozen ways in. A
+  first-time user needs one. `cli-baton help` is now 15 lines: watch, continue and relay, plus setup,
+  doctor and status. `help relay` has every relay option, and `help all` has every command grouped
+  as the main path, setting up and checking, and **experimental** (may change or go away before 1.0):
+  hooks, run, track-record, lessons, dashboard, the quota page, queue, serve, mcp, token, memory and
+  sessions. The README and the beta guide follow the same split. Nothing was removed: every command
+  still works and is tested. The beta check reads `help all` for "every named command exists" and
+  checks that the short help shows the main path.
+
+- **D-147 Relays handle paths past Windows' 260-character limit.** Found for real: a relay on a
+  TypeScript project (a scratch clone of a real one) could not even create its worktree, because
+  git stopped with "Filename too long" on a 115-character file name. The file checks out fine in
+  the user's own short checkout. The worktree lives under the app data folder, about 90
+  characters deep, and 54 more when that folder is redirected (as it is for apps installed from
+  the Store). The error also carried a hint to change `--setup`, which had nothing to do with it.
+  Now a relay turns on git's `core.longpaths` through git's environment configuration
+  (`GIT_CONFIG_COUNT`/`KEY`/`VALUE`, git 2.31+). That reaches cli-baton's own git calls and the
+  agents' git alike, adds to any settings already in the environment, and never writes to the
+  user's git config. It is Windows only. The `--setup` hint now appears only when setup failed.
+
+- **D-148 An editing agent may run the project's tests; the checker needs no shell.** Found for
+  real, on a relay on a Python app (a scratch clone of a real one). Claude wrote a correct change,
+  and it later passed a hidden acceptance test 3/3. But in its turns Claude said it could not run
+  the tests it wrote: `claude -p` refuses any command that needs approval, because no one is there
+  to give it. The requirements checker (Codex) then failed all six requirements. For five it said
+  "no shell execution tool was available" to run a check, although cli-baton runs the checker's
+  commands itself. The sixth was a sentence of the goal that described the old behaviour ("the
+  next run starts over from the first state"), which it required to still hold. So the relay
+  ended unproven on correct work.
+  Now an editing Claude turn gets Claude Code's own `--allowedTools` rules for the verify command:
+  as given, with extra arguments, and its test-runner part, so one test file can run. It also
+  gets read-only `git status/diff/log/show`. Only a single plain command qualifies (no `;`, `&`,
+  `|`, redirections or substitutions). This adds no power the agent lacked: cli-baton already runs
+  the verify command after every turn, on whatever the agent edited. It is still no bypass, so
+  every other command stays refused (checked for real). Codex's `workspace-write` sandbox already
+  runs commands without asking. The checker is told it needs no shell, since cli-baton runs its
+  commands. It is also told that a sentence describing the problem is met by a change that fixes
+  it, and never by keeping the old behaviour.
+  A real rerun showed two more ways Claude was still refused, both now covered. First, Claude Code
+  runs commands in Git Bash on Windows and wrote the verify program as
+  `/c/Chouse/.venv/Scripts/python.exe`, which a `C:\…` rule doesn't match. So the rules also cover
+  the `C:/…` and `/c/…` spellings. Second, it pipes output through `tail`, and each part of a pipe
+  is checked on its own, so read-only `head` and `tail` are allowed too. Both were checked for real
+  with the exact command that had been refused.
+
+- **D-150 A command in a Python project tests that checkout; the checker knows its shell.** Found
+  on the same real rerun. Claude's correct work (hidden acceptance test 3/3) ended unproven
+  because two of the checker's behaviour checks failed, for reasons that had nothing to do with
+  the work:
+  - The project's shared virtualenv has the user's own checkout installed in editable mode. So a
+    `python -c "from chouse…"` run in the relay's worktree imported the user's unchanged code
+    ("unexpected keyword argument 'week'"). pytest was right only because the project's
+    `pythonpath` setting puts `src` first.
+  - The checker wrote its commands in PowerShell syntax (`& 'C:\…\python.exe' -c '…'`), and
+    cli-baton runs commands in cmd.exe, where that fails, as single quotes do.
+
+  Now every command cli-baton runs in a Python project (one with `pyproject.toml`, `setup.py` or
+  `setup.cfg`), whether the verify command, checks or the checker's commands, gets that checkout's
+  `src/` and root first on `PYTHONPATH`, ahead of what was already there. The checker prompt now
+  names the shell (cmd.exe on Windows: double quotes only, no PowerShell syntax; /bin/sh
+  elsewhere). With the worktree's code first, the checker's failed command passed for real. Still
+  unproven: an agent's own `python -c` in a worktree can import the editable install too, because
+  agents get the environment unchanged.
+
+- **D-149 Editing agents run with full access by default.** The maintainer's decision. A relay is
+  unattended: in its safe mode (D-59, D-148) an agent can edit and run the project's tests, and
+  every other command it tries is refused. Many real tasks need more than that: installing a
+  dependency, running a build, a generator or a migration. Now an editing turn runs with each
+  CLI's own full-access mode: Claude Code `--dangerously-skip-permissions`, Codex
+  `--dangerously-bypass-approvals-and-sandbox` (app server: `danger-full-access`, approvals
+  `never`), Gemini CLI `--approval-mode yolo`, and ACP agents (agy) allowing every request of an
+  editing turn.
+  - **Only editing turns get it.** The requirements checker, reviewers, plain questions and any
+    agent turn without `allowEdits` stay read-only, because "done" depends on the checker not being
+    able to edit.
+  - **It is announced.** A relay says at the start which mode its agents run in.
+  - **It can be turned off,** each way independently: `--safe-permissions` on any command,
+    `CLI_BATON_PERMISSIONS=safe`, `"permissions": "safe"` in the config, or `fullAccess: false` in
+    the library.
+  - **Claude Code refuses the bypass when run as root** outside a sandbox (`IS_SANDBOX`); there
+    Claude's turns stay in `acceptEdits` with D-148's allowed commands.
+  - **The risk is real and stated in the docs.** An agent can then run any command as the user,
+    outside the worktree too, and text in the repo or a page it reads could steer it. The worktree
+    keeps the user's own checkout out of reach of an agent that stays inside it, not of one that
+    goes outside. Both CLIs ran a command under this mode for real (Claude Code; Codex accepted the
+    flag).
+
+- **D-151 Worktrees of one repo are created one at a time, with a retry.** Seen in CI on macOS:
+  two relays starting together on the same repo, and the second `git worktree add` failed with
+  "failed to read .git/worktrees/a/commondir", because git reads every other worktree's admin
+  folder while adding one, and the first was half made. `git worktree prune`, which each relay
+  runs first, can also remove a worktree that is still being made. Running several relays at once
+  is a feature (`relay --queue`, whose workers share one process). Now worktree creation is
+  serialized per repo within the process. Because another process can still race, an add that
+  fails on another worktree's admin files (`worktrees/`, `commondir`, `gitdir`, a `.lock`) is
+  retried, up to three tries. The test uses a stand-in `git` that fails the first add with the
+  exact CI error. It runs on Linux and macOS only, since Node starts `git` only as an `.exe` on
+  Windows.
+
+- **D-152 An argument the shell split is caught before a relay starts.** Found for real, on a
+  relay on a TypeScript project started from Windows PowerShell 5.1, the default shell on
+  Windows. `--verify 'npx vitest run tests/x.test.ts -t "^(?!resume batch selection)"'` reached
+  cli-baton as `--verify "npx vitest … -t ^(?!resume"` plus the words `batch selection)`, because
+  PowerShell 5.1 drops the double quotes inside a single-quoted argument. cli-baton joined those
+  words onto the goal and ran a command that could never pass (vitest: "Invalid regular
+  expression"). Codex had solved the task in its first turn (a hidden acceptance test passes it
+  3/3), but the relay stopped as stuck after four turns. Claude found the cause and refused to
+  game the check. Now a relay refuses to start when a `--verify`, `--check`, `--hidden-check` or
+  `--setup` value leaves a bracket or double quote open, or when words follow the options after
+  the goal was already given. It says what looks split, why, and what to do instead: PowerShell 7,
+  `\"`, or a script.

@@ -213,3 +213,47 @@ test("resume: with several open relays, --resume needs an id", async () => {
     assert.equal(r.status, "done");
   } finally { await gw.close(); }
 });
+
+test("a worktree relay checks out a project whose paths pass 260 characters there (found for real on Windows)", { skip: process.platform !== "win32" && "Windows' path limit" }, async () => {
+  // Fine in the user's own (shallow) checkout; too long under the worktree's deeper folder.
+  const long = `${"a-very-long-generated-prompt-file-name-".repeat(4)}.md`;
+  const dir = repo({ [long]: "kept\n" });
+  const wtDir = join(mkdtempSync(join(tmpdir(), "wts-")), "nested-folder-".repeat(7));
+  assert.ok(wtDir.length + 30 + long.length > 260, "the test's worktree paths do pass the limit");
+  const gw = await gateway(dir, [agent("aa")]);
+  try {
+    const r = await relay(gw, { ...quiet, cwd: dir, goal: "Write three steps.", verify: "node check.js", on: ["aa"], worktree: true, id: "long1", worktreeDir: wtDir, setup: "none" });
+    assert.equal(r.status, "done", r.summary);
+  } finally { await gw.close(); }
+});
+
+test("enableGitLongPaths adds core.longpaths to git's environment once, after any settings already there, and only on Windows", async () => {
+  const { enableGitLongPaths } = await import("../src/longpaths.js");
+  const env = { GIT_CONFIG_COUNT: "1", GIT_CONFIG_KEY_0: "safe.directory", GIT_CONFIG_VALUE_0: "*" };
+  enableGitLongPaths(env, "win32"); enableGitLongPaths(env, "win32");
+  assert.deepEqual(env, { GIT_CONFIG_COUNT: "2", GIT_CONFIG_KEY_0: "safe.directory", GIT_CONFIG_VALUE_0: "*", GIT_CONFIG_KEY_1: "core.longpaths", GIT_CONFIG_VALUE_1: "true" });
+  const other = {};
+  enableGitLongPaths(other, "linux");
+  assert.deepEqual(other, {});
+});
+test("worktree relays: creating a worktree is retried when git trips over another one being made (a race seen in CI, D-151)", { skip: process.platform === "win32" && "Node starts git only as an .exe on Windows, so a script can't stand in for it" }, async () => {
+  const { writeFileSync: wf, existsSync: ex } = await import("node:fs");
+  const realGit = execFileSync("which", ["git"], { encoding: "utf8" }).trim();
+  // A git that fails the first `worktree add` the way macOS git did in CI, then is the real git.
+  const bin = mkdtempSync(join(tmpdir(), "fakegit-")), marker = join(bin, "failed-once");
+  wf(join(bin, "git.mjs"), `import { spawnSync } from "node:child_process"; import { existsSync, writeFileSync } from "node:fs";
+const a = process.argv.slice(2);
+if (a[0] === "worktree" && a[1] === "add" && !existsSync(${JSON.stringify(marker)})) { writeFileSync(${JSON.stringify(marker)}, ""); process.stderr.write("fatal: failed to read .git/worktrees/a/commondir: Undefined error: 0\\n"); process.exit(128); }
+process.exit(spawnSync(${JSON.stringify(realGit)}, a, { stdio: "inherit" }).status ?? 1);\n`);
+  wf(join(bin, "git"), `#!/bin/sh\nexec "${process.execPath}" "$(dirname "$0")/git.mjs" "$@"\n`, { mode: 0o755 });
+  const dir = repo(), wtDir = mkdtempSync(join(tmpdir(), "wts-"));
+  const gw = await gateway(dir, [agent("aa")]);
+  const path = process.env.PATH;
+  process.env.PATH = `${bin}:${path}`;
+  try {
+    const r = await relay(gw, { ...quiet, cwd: dir, goal: "Write three steps.", verify: "node check.js", on: ["aa"], worktree: true, id: "race1", worktreeDir: wtDir, setup: "none" });
+    assert.ok(ex(marker), "the stand-in git did fail the first worktree add");
+    assert.equal(r.status, "done", r.summary);
+  } finally { process.env.PATH = path; await gw.close(); }
+});
+

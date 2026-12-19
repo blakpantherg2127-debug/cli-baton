@@ -153,7 +153,7 @@ export default defineAdapter({
     if (req.schema && !(json && cap.features.structuredOutput)) prompt += `\n${schemaInstructions(req.schema)}`;
     if (cap.selected === "acp") {
       // agy's own ACP server: native sessions (session/load), plan updates, token streaming.
-      const r = await runAcpTurn({ bin, args: ["acp"], env: ctx.env, cwd: req.mode === "agent" ? req.cwd : ctx.workDir, prompt: req.schema ? `${req.prompt}\n${schemaInstructions(req.schema)}` : req.prompt, resumeId: req.native?.resumeId, signal: ctx.signal, timeoutMs: ctx.timeoutMs, allowEdits: req.allowEdits === true, ...(req.mode === "agent" && req.allowEdits === true ? { modeId: "accept-edits" } : {}) });
+      const r = await runAcpTurn({ bin, args: ["acp"], env: ctx.env, cwd: req.mode === "agent" ? req.cwd : ctx.workDir, prompt: req.schema ? `${req.prompt}\n${schemaInstructions(req.schema)}` : req.prompt, resumeId: req.native?.resumeId, signal: ctx.signal, timeoutMs: ctx.timeoutMs, allowEdits: req.allowEdits === true, fullAccess: req.fullAccess === true, ...(req.mode === "agent" && req.allowEdits === true ? { modeId: "accept-edits" } : {}) });
       const text = acpTurnText(r, req);
       if (!text) throw new GatewayError(`agy acp returned no message (stopReason=${r.stopReason ?? "unknown"})`, { code: "EMPTY_OUTPUT" });
       const disguised = agentErrorFromText(text);

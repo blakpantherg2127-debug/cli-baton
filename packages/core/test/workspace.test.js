@@ -237,3 +237,29 @@ test("cargo: one 'test result' line per test binary is summed (found for real)",
   assert.equal(r.passed, 9);
   assert.equal(r.failed, 1);
 });
+
+test("a command in a Python project imports that checkout's code, not an editable install elsewhere (found for real, D-150)", async () => {
+  const { spawnSync } = await import("node:child_process");
+  const { mkdirSync, mkdtempSync: mk, writeFileSync: wf } = await import("node:fs");
+  const { tmpdir: td } = await import("node:os");
+  const { join: j, delimiter } = await import("node:path");
+  const py = ["python3", "python"].find((p) => spawnSync(p, ["--version"]).status === 0);
+  if (!py) return; // no Python on this machine
+  // The user's own checkout, which the shared virtualenv imports (an editable install: on the path).
+  const mine = mk(j(td(), "py-mine-"));
+  mkdirSync(j(mine, "src", "pkg"), { recursive: true });
+  wf(j(mine, "src", "pkg", "__init__.py"), "X = 'old'\n");
+  // The relay's worktree: the same project with the new code.
+  const wt = mk(j(td(), "py-wt-"));
+  mkdirSync(j(wt, "src", "pkg"), { recursive: true });
+  wf(j(wt, "pyproject.toml"), "[project]\nname = 'pkg'\nversion = '0'\n");
+  wf(j(wt, "src", "pkg", "__init__.py"), "X = 'new'\n");
+  const env = { ...process.env, PYTHONPATH: j(mine, "src") };
+  const r = await runVerify(`${py} -c "import pkg, sys; sys.exit(0 if pkg.X == 'new' else 1)"`, wt, { env });
+  assert.equal(r.exitCode, 0, "the worktree's own code was imported");
+  const { pythonPathFirst, shellNote } = await import("../src/workspace.js");
+  assert.equal(pythonPathFirst(wt, env).PYTHONPATH, [j(wt, "src"), wt, j(mine, "src")].join(delimiter), "kept after the checkout's own");
+  assert.equal(pythonPathFirst(mine, env), env, "not a Python project (no pyproject.toml, setup.py or setup.cfg): unchanged");
+  assert.match(shellNote("win32"), /cmd\.exe[^]*double quotes only[^]*no PowerShell/);
+  assert.match(shellNote("linux"), /\/bin\/sh/);
+});

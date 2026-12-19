@@ -23,7 +23,7 @@ function textOf(content) {
  * Runs one ACP turn. Returns { text, sessionId, plan, toolCalls, stopReason, agentInfo }.
  * onDelta receives text chunks as they arrive.
  */
-export async function runAcpTurn({ bin, args = [], env, cwd, prompt, resumeId, signal, timeoutMs = 300000, onDelta, allowEdits = false, modeId }) {
+export async function runAcpTurn({ bin, args = [], env, cwd, prompt, resumeId, signal, timeoutMs = 300000, onDelta, allowEdits = false, fullAccess = false, modeId }) {
   let text = "", plan = null, lastUpdate = 0, modes = null;
   const toolCalls = [];
   const rpc = new RpcClient({
@@ -39,7 +39,7 @@ export async function runAcpTurn({ bin, args = [], env, cwd, prompt, resumeId, s
       else if (kind === "tool_call_update") { const t = toolCalls.find((c) => c.id === u.toolCallId); if (t && u.status) t.status = u.status; }
     },
     // Permission requests: refuse. Other client methods (fs, terminal) were not advertised.
-    onRequest: (method, params) => (method === "session/request_permission" ? permissionAnswer(params, allowEdits) : Promise.reject(new Error(`cli-baton does not provide ${method}`)))
+    onRequest: (method, params) => (method === "session/request_permission" ? permissionAnswer(params, allowEdits, fullAccess) : Promise.reject(new Error(`cli-baton does not provide ${method}`)))
   });
   const onAbort = () => { if (sessionId) rpc.notify("session/cancel", { sessionId }); };
   let sessionId = null;
@@ -83,10 +83,11 @@ export async function runAcpTurn({ bin, args = [], env, cwd, prompt, resumeId, s
 /**
  * Permission requests are refused, except file edits when the caller opted in with allowEdits:
  * then the agent's own "allow once" option is chosen for edit-kind tool calls only. Commands,
- * fetches and everything else stay refused.
+ * fetches and everything else stay refused, unless the turn has full access (D-149): then every
+ * request of an editing turn is allowed once.
  */
-export function permissionAnswer(params, allowEdits) {
-  if (allowEdits && params?.toolCall?.kind === "edit") {
+export function permissionAnswer(params, allowEdits, fullAccess = false) {
+  if (allowEdits && (fullAccess || params?.toolCall?.kind === "edit")) {
     const once = (params.options ?? []).find((o) => o.kind === "allow_once");
     if (once) return { outcome: { outcome: "selected", optionId: once.optionId } };
   }
@@ -150,14 +151,14 @@ export default defineAdapter({
   async invoke(req, ctx) {
     if (!req.target.bin) throw new GatewayError(`acp target ${req.target.id} has no bin`, { code: "CONFIG_INVALID" });
     const prompt = acpPrompt(req);
-    const r = await runAcpTurn({ bin: req.target.bin, args: req.target.args ?? [], env: ctx.env, cwd: req.mode === "agent" ? req.cwd : ctx.workDir, prompt, resumeId: req.native?.resumeId, signal: ctx.signal, timeoutMs: ctx.timeoutMs, allowEdits: req.allowEdits === true });
+    const r = await runAcpTurn({ bin: req.target.bin, args: req.target.args ?? [], env: ctx.env, cwd: req.mode === "agent" ? req.cwd : ctx.workDir, prompt, resumeId: req.native?.resumeId, signal: ctx.signal, timeoutMs: ctx.timeoutMs, allowEdits: req.allowEdits === true, fullAccess: req.fullAccess === true });
     return toResult(r, req, prompt);
   },
   async *stream(req, ctx) {
     const prompt = acpPrompt(req);
     const queue = [];
     let wake = null, done = false, result, failure;
-    runAcpTurn({ bin: req.target.bin, args: req.target.args ?? [], env: ctx.env, cwd: req.mode === "agent" ? req.cwd : ctx.workDir, prompt, resumeId: req.native?.resumeId, signal: ctx.signal, timeoutMs: ctx.timeoutMs, allowEdits: req.allowEdits === true, onDelta: (d) => { queue.push(d); wake?.(); } })
+    runAcpTurn({ bin: req.target.bin, args: req.target.args ?? [], env: ctx.env, cwd: req.mode === "agent" ? req.cwd : ctx.workDir, prompt, resumeId: req.native?.resumeId, signal: ctx.signal, timeoutMs: ctx.timeoutMs, allowEdits: req.allowEdits === true, fullAccess: req.fullAccess === true, onDelta: (d) => { queue.push(d); wake?.(); } })
       .then((r) => { result = toResult(r, req, prompt); done = true; wake?.(); }, (e) => { failure = e; done = true; wake?.(); });
     for (;;) {
       while (queue.length) yield { type: "text", delta: queue.shift() };

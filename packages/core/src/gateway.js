@@ -389,7 +389,12 @@ export class Gateway {
         mode: opts.mode ?? "completion", cwd: opts.cwd ? resolve(opts.cwd) : this.cwd, native,
         // Opt-in, agent mode only: the vendor's official "edit files in this folder" mode. Never
         // a bypass of command approvals (D-59).
-        allowEdits: opts.allowEdits === true && opts.mode === "agent"
+        allowEdits: opts.allowEdits === true && opts.mode === "agent",
+        // The project's tests, which an editing agent may run itself (cli-baton runs them after
+        // every turn anyway); adapters that ask before every command allow just these (D-148).
+        allowCommands: opts.allowEdits === true && opts.mode === "agent" && opts.verify ? [opts.verify] : [],
+        // Full access (no permission prompts, no sandbox) for editing turns, unless turned off (D-149).
+        fullAccess: opts.allowEdits === true && opts.mode === "agent" && this.fullAccess(opts)
       };
       const t0 = this.now();
       this.emit("attempt", { requestId, target: id, alias, native: native.resumeId ? "resume" : native.newId ? "new" : "none", contextTokens: compiled.tokens, sessionId: session?.id });
@@ -578,6 +583,16 @@ export class Gateway {
     return compiled;
   }
 
+  /**
+   * Whether an editing turn runs with full access: by default yes; off with `fullAccess: false`,
+   * the `permissions: safe` setting, or CLI_BATON_PERMISSIONS=safe (D-149).
+   */
+  fullAccess(opts = {}) {
+    if (opts.fullAccess != null) return opts.fullAccess === true;
+    if (String(this.env.CLI_BATON_PERMISSIONS ?? "").toLowerCase() === "safe") return false;
+    return String(this.settings?.permissions ?? "full").toLowerCase() !== "safe";
+  }
+
   /** After an agent turn: git state, the agent's plan and commands, and the user's verify command. */
   async recordWorkspace(session, cwd, result, opts, signal) {
     try {
@@ -720,6 +735,7 @@ function validateOptions(o) {
   if (o.temperature != null && !(o.temperature >= 0 && o.temperature <= 2)) bad("temperature must be between 0 and 2");
   if (o.mode != null && !["completion", "agent"].includes(o.mode)) bad('mode must be "completion" or "agent"');
   if (o.allowEdits != null && typeof o.allowEdits !== "boolean") bad("allowEdits must be a boolean");
+  if (o.fullAccess != null && typeof o.fullAccess !== "boolean") bad("fullAccess must be a boolean");
   if (o.budget != null && (typeof o.budget !== "object" || Object.values(o.budget).some((v) => !(typeof v === "number" && v >= 0)))) bad("budget values must be non-negative numbers");
   if (o.context != null && !Array.isArray(o.context)) bad("context must be an array of sources");
   if (o.verify != null && (typeof o.verify !== "string" || !o.verify.trim())) bad('verify must be a command string, e.g. "npm test"');
