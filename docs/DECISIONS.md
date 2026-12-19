@@ -1128,3 +1128,12 @@ and why. P-entries were provisional choices made while the design awaited approv
   outside the worktree, without following them (`src/links.js`; the walk is bounded). The
   regression test runs a worktree relay whose setup links a shared folder in, and fails on the old
   code.
+- **D-144 One main path: watch, continue, relay; everything else experimental.** The help ran to
+  about 120 lines, relay alone took 70, and the README and beta guide showed a dozen ways in. A
+  first-time user needs one. `cli-baton help` is now 15 lines: watch, continue and relay, plus setup,
+  doctor and status. `help relay` has every relay option, and `help all` has every command grouped
+  as the main path, setting up and checking, and **experimental** (may change or go away before 1.0):
+  hooks, run, track-record, lessons, dashboard, the quota page, queue, serve, mcp, token, memory and
+  sessions. The README and the beta guide follow the same split. Nothing was removed: every command
+  still works and is tested. The beta check reads `help all` for "every named command exists" and
+  checks that the short help shows the main path.
