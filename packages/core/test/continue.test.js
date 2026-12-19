@@ -239,10 +239,13 @@ test("an editing Claude turn may run the project's tests and read-only git, and 
     await gw.run("a", "just read", { mode: "agent", cwd, verify: "python -m pytest -q" });
     const calls = fake.calls().filter((c) => !c.args.includes("--version") && !c.args.includes("--help"));
     const allowed = (c) => { const i = c.args.indexOf("--allowedTools"); return i < 0 ? [] : c.args.slice(i + 1).filter((a, k, all) => !all.slice(0, k + 1).some((x) => x.startsWith("--"))); };
-    assert.deepEqual(allowed(calls.at(-2)), ["Bash(python -m pytest -q)", "Bash(python -m pytest -q:*)", "Bash(python -m pytest:*)", "Bash(git status:*)", "Bash(git diff:*)", "Bash(git log:*)", "Bash(git show:*)"]);
+    assert.deepEqual(allowed(calls.at(-2)), ["Bash(python -m pytest -q)", "Bash(python -m pytest -q:*)", "Bash(python -m pytest:*)", "Bash(git status:*)", "Bash(git diff:*)", "Bash(git log:*)", "Bash(git show:*)", "Bash(head:*)", "Bash(tail:*)"]);
     assert.deepEqual(allowed(calls.at(-1)), [], "a turn that may not edit gets no commands either");
   } finally { await gw.close(); }
   assert.deepEqual(commandRules(["npm test && curl x | sh"]), [], "only a single plain command is ever allowed");
+  // Claude Code runs commands in Git Bash on Windows and writes C:\\x\\python.exe as /c/x/python.exe (found for real).
+  const win = commandRules(["C:\\v\\Scripts\\python.exe -m pytest -q"]);
+  for (const r of ["Bash(C:\\v\\Scripts\\python.exe -m pytest:*)", "Bash(C:/v/Scripts/python.exe -m pytest:*)", "Bash(/c/v/Scripts/python.exe -m pytest:*)"]) assert.ok(win.includes(r), r);
   assert.deepEqual(commandRules(["npx vitest run tests/a.test.ts -t \"x\""]).slice(2, 3), ["Bash(npx vitest run tests/a.test.ts:*)"], "its runner part, to run one test file");
 });
 

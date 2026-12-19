@@ -1134,3 +1134,28 @@ and why. P-entries were provisional choices made while the design awaited approv
   runs commands without asking. The checker is told it needs no shell, since cli-baton runs its
   commands. It is also told that a sentence describing the problem is met by a change that fixes
   it, and never by keeping the old behaviour.
+  A real rerun showed two more ways Claude was still refused, both now covered. First, Claude Code
+  runs commands in Git Bash on Windows and wrote the verify program as
+  `/c/Chouse/.venv/Scripts/python.exe`, which a `C:\…` rule doesn't match. So the rules also cover
+  the `C:/…` and `/c/…` spellings. Second, it pipes output through `tail`, and each part of a pipe
+  is checked on its own, so read-only `head` and `tail` are allowed too. Both were checked for real
+  with the exact command that had been refused.
+
+- **D-150 A command in a Python project tests that checkout; the checker knows its shell.** Found
+  on the same real rerun. Claude's correct work (hidden acceptance test 3/3) ended unproven
+  because two of the checker's behaviour checks failed, for reasons that had nothing to do with
+  the work:
+  - The project's shared virtualenv has the user's own checkout installed in editable mode. So a
+    `python -c "from chouse…"` run in the relay's worktree imported the user's unchanged code
+    ("unexpected keyword argument 'week'"). pytest was right only because the project's
+    `pythonpath` setting puts `src` first.
+  - The checker wrote its commands in PowerShell syntax (`& 'C:\…\python.exe' -c '…'`), and
+    cli-baton runs commands in cmd.exe, where that fails, as single quotes do.
+
+  Now every command cli-baton runs in a Python project (one with `pyproject.toml`, `setup.py` or
+  `setup.cfg`), whether the verify command, checks or the checker's commands, gets that checkout's
+  `src/` and root first on `PYTHONPATH`, ahead of what was already there. The checker prompt now
+  names the shell (cmd.exe on Windows: double quotes only, no PowerShell syntax; /bin/sh
+  elsewhere). With the worktree's code first, the checker's failed command passed for real. Still
+  unproven: an agent's own `python -c` in a worktree can import the editable install too, because
+  agents get the environment unchanged.

@@ -53,18 +53,32 @@ export function commandRules(commands = []) {
   for (const raw of commands) {
     const cmd = String(raw ?? "").trim();
     if (!cmd || /[\n\r]/.test(cmd) || /[;&|`$<>]/.test(cmd)) continue; // a single plain command only
-    rules.add(`Bash(${cmd})`);
-    rules.add(`Bash(${cmd}:*)`);
     const t = cmd.split(/\s+/), keep = [t[0]];
     for (let i = 1; i < t.length; i++) {
       if (t[i] === "-m" && t[i + 1]) { keep.push(t[i], t[++i]); continue; }
       if (t[i].startsWith("-") || /["']/.test(t[i])) break;
       keep.push(t[i]);
     }
-    if (keep.length > 1) rules.add(`Bash(${keep.join(" ")}:*)`);
+    // On Windows, Claude Code runs commands in Git Bash and writes C:\x\python.exe as /c/x/python.exe
+    // or C:/x/python.exe, which a rule with the backslash path doesn't match (found for real).
+    for (const prog of programSpellings(t[0])) {
+      const swap = (s) => prog + s.slice(t[0].length);
+      rules.add(`Bash(${swap(cmd)})`);
+      rules.add(`Bash(${swap(cmd)}:*)`);
+      if (keep.length > 1) rules.add(`Bash(${swap(keep.join(" "))}:*)`);
+    }
   }
-  if (rules.size) for (const g of ["status", "diff", "log", "show"]) rules.add(`Bash(git ${g}:*)`);
+  // Read-only helpers the agent pipes test output through (each part of a pipe is checked on its own).
+  if (rules.size) for (const r of ["git status", "git diff", "git log", "git show", "head", "tail"]) rules.add(`Bash(${r}:*)`);
   return [...rules];
+}
+
+/** A program path as given and, for a Windows absolute path, as Git Bash and forward slashes write it. */
+export function programSpellings(prog) {
+  const m = /^([A-Za-z]):[\\/](.*)$/.exec(prog);
+  if (!m) return [prog];
+  const rest = m[2].replace(/\\/g, "/");
+  return [...new Set([prog, `${m[1]}:/${rest}`, `/${m[1].toLowerCase()}/${rest}`])];
 }
 
 function baseArgs(req, format) {
