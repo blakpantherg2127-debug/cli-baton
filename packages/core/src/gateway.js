@@ -19,7 +19,7 @@ import { SPEC_ID, exportSession, validateSession, parseSessionText, upgradeRecor
 import { buildSkeleton, renderHandoff, renderEarlier, handoffVariants, mergeHandoff, HANDOFF_SCHEMA, enrichmentPrompt, splitSentences } from "./handoff.js";
 import { validateSchema, applyRules, ruleHints, parseJsonPayload, compileSchema } from "./schema.js";
 import { toPrompt, contentText } from "./prompt.js";
-import { captureGit, runVerify, workspaceRecord, renderWorkspace } from "./workspace.js";
+import { captureGit, runVerify, workspaceRecord, renderWorkspace, pythonPathFirst } from "./workspace.js";
 import { builtinAdapters } from "./adapters/index.js";
 import { MemoryStore } from "./memory.js";
 import { lessonsFor } from "./lessons.js";
@@ -248,17 +248,17 @@ export class Gateway {
   }
 
   // ---------------- invoke context ----------------
-  baseCtx(signal, timeoutMs) {
+  baseCtx(signal, timeoutMs, env = this.env) {
     const temps = [];
     return {
-      env: this.env,
+      env,
       signal,
       timeoutMs,
       now: this.now,
       workDir: this.workDir,
       redact: this.redact,
       log: this.log,
-      spawn: (o) => runProcess({ timeoutMs, ...o, env: o.env ?? this.env, signal }),
+      spawn: (o) => runProcess({ timeoutMs, ...o, env: o.env ?? env, signal }),
       fetch: (url, o = {}) => fetch(url, { ...o, signal: AbortSignal.any([signal, AbortSignal.timeout(timeoutMs)]) }),
       tmpDir: async () => { const d = mkdtempSync(join(this.workDir, "t-")); temps.push(d); return d; },
       cleanup: () => { for (const d of temps.splice(0)) rmSync(d, { recursive: true, force: true }); }
@@ -382,7 +382,6 @@ export class Gateway {
       const timeoutMs = opts.timeoutMs ?? target.timeoutMs ?? (opts.mode === "agent" ? this.settings.timeouts.agent_ms ?? 1800000 : adapter.kind === "cli" ? this.settings.timeouts.cli_ms : this.settings.timeouts.http_ms);
       const attemptCtl = new AbortController();
       const attemptSignal = AbortSignal.any([signal, attemptCtl.signal]);
-      const ctx = this.baseCtx(attemptSignal, timeoutMs);
       const invokeReq = {
         target, system: compiled.system, messages: compiled.messages, prompt: toPrompt(compiled),
         schema: opts.schema ?? null, temperature: opts.temperature, maxTokens: opts.maxTokens,
@@ -396,6 +395,7 @@ export class Gateway {
         // Full access (no permission prompts, no sandbox) for editing turns, unless turned off (D-149).
         fullAccess: opts.allowEdits === true && opts.mode === "agent" && this.fullAccess(opts)
       };
+      const ctx = this.baseCtx(attemptSignal, timeoutMs, invokeReq.mode === "agent" ? pythonPathFirst(invokeReq.cwd, this.env) : this.env);
       const t0 = this.now();
       this.emit("attempt", { requestId, target: id, alias, native: native.resumeId ? "resume" : native.newId ? "new" : "none", contextTokens: compiled.tokens, sessionId: session?.id });
       let result;
