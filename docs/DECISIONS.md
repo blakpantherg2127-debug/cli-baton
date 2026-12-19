@@ -1115,3 +1115,22 @@ and why. P-entries were provisional choices made while the design awaited approv
   counts as a bare step order, but "yes, use Postgres 17" does not. Fact retention is unchanged
   (97.9–98.3%). drone-harness's handoff was right as it stood: its "Next step" is the agent's own
   last plan.
+
+- **D-148 An editing agent may run the project's tests; the checker needs no shell.** Found for
+  real, on a relay on a Python app (a scratch clone of a real one). Claude wrote a correct change,
+  and it later passed a hidden acceptance test 3/3. But in its turns Claude said it could not run
+  the tests it wrote: `claude -p` refuses any command that needs approval, because no one is there
+  to give it. The requirements checker (Codex) then failed all six requirements. For five it said
+  "no shell execution tool was available" to run a check, although cli-baton runs the checker's
+  commands itself. The sixth was a sentence of the goal that described the old behaviour ("the
+  next run starts over from the first state"), which it required to still hold. So the relay
+  ended unproven on correct work.
+  Now an editing Claude turn gets Claude Code's own `--allowedTools` rules for the verify command:
+  as given, with extra arguments, and its test-runner part, so one test file can run. It also
+  gets read-only `git status/diff/log/show`. Only a single plain command qualifies (no `;`, `&`,
+  `|`, redirections or substitutions). This adds no power the agent lacked: cli-baton already runs
+  the verify command after every turn, on whatever the agent edited. It is still no bypass, so
+  every other command stays refused (checked for real). Codex's `workspace-write` sandbox already
+  runs commands without asking. The checker is told it needs no shell, since cli-baton runs its
+  commands. It is also told that a sentence describing the problem is met by a change that fixes
+  it, and never by keeping the old behaviour.

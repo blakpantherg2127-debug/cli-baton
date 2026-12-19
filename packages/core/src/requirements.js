@@ -164,7 +164,9 @@ export function verificationPrompt({ items, review = false, verdicts = true, noC
   const how = [
     "For each requirement, decide from the code below whether it holds now.",
     "Mark it met only with evidence: quote the exact line(s) that show it (file, line number, and the line's text as it appears), and for anything about behaviour give one shell command, run from the repository root, that exits 0 only when the behaviour holds (for example a one-line node, python or go test invocation that calls the code and checks its result). The command must not change any file.",
+    "You don't run the commands and need no shell: cli-baton runs each one afterwards, on this revision, and counts it only if it exits 0. Never mark a requirement unmet because you can't run something yourself (found for real: a checker without a shell failed correct work for that reason, D-148).",
     "Evidence is checked: a quote that isn't on that line, or a command that fails, counts as not met.",
+    "Some sentences of the ask describe the problem, that is how the code behaved before the change (\"the next run starts over from the first state\"). Such a sentence is met when the change fixes that problem: show the fix. Never require the old behaviour.",
     "Passing tests alone are not evidence: the existing tests may not cover the requirement.",
     "If a requirement isn't met, say in `missing` what is missing, as one concrete sentence a developer can act on.",
     noChange ? "The work changed no file at all, so a requirement is met only if the code already did it before: show that with a quote and a command." : null,

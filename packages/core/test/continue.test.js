@@ -225,6 +225,36 @@ test("allowEdits maps to each vendor's official edit mode, only in agent mode; A
   assert.deepEqual(permissionAnswer({ toolCall: { kind: "edit" }, options: opts }, false), { outcome: { outcome: "cancelled" } });
 });
 
+test("an editing Claude turn may run the project's tests and read-only git, and nothing else, without asking (found for real, D-148)", async () => {
+  // Headless, a command that needs approval is refused, so the agent couldn't run the tests it wrote.
+  const { createFakeCli } = await import("../src/testing/index.js");
+  const { clearProbeCache } = await import("../src/probe.js");
+  const { commandRules } = await import("../src/adapters/claude.js");
+  const cwd = mkdtempSync(join(tmpdir(), "cmds-"));
+  clearProbeCache();
+  const fake = createFakeCli();
+  const gw = await createGateway({ detect: false, stateDir: false, sharedStateDir: false, env: { PATH: process.env.PATH, SystemRoot: process.env.SystemRoot, ...fake.env, FAKE_CLI_KIND: "claude" }, config: { targets: { t: { adapter: "claude", model: "m", bin: fake.bin } }, aliases: { a: ["t"] } } });
+  try {
+    await gw.run("a", "edit something", { mode: "agent", cwd, allowEdits: true, verify: "python -m pytest -q" });
+    await gw.run("a", "just read", { mode: "agent", cwd, verify: "python -m pytest -q" });
+    const calls = fake.calls().filter((c) => !c.args.includes("--version") && !c.args.includes("--help"));
+    const allowed = (c) => { const i = c.args.indexOf("--allowedTools"); return i < 0 ? [] : c.args.slice(i + 1).filter((a, k, all) => !all.slice(0, k + 1).some((x) => x.startsWith("--"))); };
+    assert.deepEqual(allowed(calls.at(-2)), ["Bash(python -m pytest -q)", "Bash(python -m pytest -q:*)", "Bash(python -m pytest:*)", "Bash(git status:*)", "Bash(git diff:*)", "Bash(git log:*)", "Bash(git show:*)"]);
+    assert.deepEqual(allowed(calls.at(-1)), [], "a turn that may not edit gets no commands either");
+  } finally { await gw.close(); }
+  assert.deepEqual(commandRules(["npm test && curl x | sh"]), [], "only a single plain command is ever allowed");
+  assert.deepEqual(commandRules(["npx vitest run tests/a.test.ts -t \"x\""]).slice(2, 3), ["Bash(npx vitest run tests/a.test.ts:*)"], "its runner part, to run one test file");
+});
+
+test("the requirements checker is told cli-baton runs its commands, and how to read a sentence that describes the problem (found for real, D-148)", async () => {
+  // A checker with no shell failed every requirement of correct work ("no shell execution tool was
+  // available"), and required the old behaviour a goal sentence described ("the next run starts over").
+  const { verificationPrompt } = await import("../src/requirements.js");
+  const p = verificationPrompt({ items: [{ id: "R1", kind: "requirement", source: "ask", text: "The next run starts over from the first state." }], verify: "pytest", stat: "a.py | 2 +", diff: "+x" });
+  assert.match(p, /You don't run the commands and need no shell: cli-baton runs each one/);
+  assert.match(p, /describe the problem[^]*met when the change fixes that problem[^]*Never require the old behaviour/);
+});
+
 test("interactive continue: writes the handoff, opens the next agent's UI, and merges that session back later", async () => {
   const f = fakeHome();
   const { readFileSync, existsSync } = await import("node:fs");
