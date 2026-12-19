@@ -1115,3 +1115,11 @@ and why. P-entries were provisional choices made while the design awaited approv
   counts as a bare step order, but "yes, use Postgres 17" does not. Fact retention is unchanged
   (97.9–98.3%). drone-harness's handoff was right as it stood: its "Next step" is the agent's own
   last plan.
+
+- **D-153 A real run's rate is reported with its uncertainty, and runs are compared in pairs.** A
+  real-agent run covers a dozen tasks, so its no-intervention rate alone overstates what it shows:
+  8/12 and 10/12 can come from the same tool. The report now gives a 95% Wilson range next to the
+  rate (it stays inside 0–100% and is honest for 0/n and n/n), and `bench/compare-runs.mjs`
+  compares two runs only on the tasks both have, counting the tasks each one fixed or broke, with an
+  exact McNemar p-value for whether that split could be chance. It reads the saved results only,
+  changes no scoring, and refuses to compare live with scripted evidence (D-142).

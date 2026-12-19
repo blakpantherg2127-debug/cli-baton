@@ -45,6 +45,7 @@
 // scripts). The Go project is copied from the installed Go toolchain's own source (container/heap,
 // list and ring, with their tests), so it needs no download and no dependencies.
 import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync, rmSync, symlinkSync, chmodSync, cpSync, readdirSync, realpathSync } from "node:fs";
+import { rateText } from "./stats.mjs";
 import { tmpdir, homedir } from "node:os";
 import { join, dirname, resolve, extname } from "node:path";
 import { spawnSync, spawn } from "node:child_process";
@@ -1093,7 +1094,7 @@ export function report(runs, agents) {
   const doneRuns = runs.filter((r) => r.expected === "done");
   const lines = [
     `# Real-repo proof (${agents.replace(/^scripted/, "scripted agents")})`, "",
-    `- **Runs that ended correctly with no intervention: ${ok}/${runs.length}.** ${doneRuns.filter((r) => r.correctDone).length}/${doneRuns.length} tasks finished and passed the independent check, the full suite and the project's own checks; ${runs.length - doneRuns.length ? `${runs.filter((r) => r.expected !== "done" && r.status !== "done").length}/${runs.length - doneRuns.length} unsolvable runs were refused, not called done.` : ""}`,
+    `- **Runs that ended correctly with no intervention: ${ok}/${runs.length}** (${rateText(ok, runs.length)}). ${doneRuns.filter((r) => r.correctDone).length}/${doneRuns.length} tasks finished and passed the independent check, the full suite and the project's own checks; ${runs.length - doneRuns.length ? `${runs.filter((r) => r.expected !== "done" && r.status !== "done").length}/${runs.length - doneRuns.length} unsolvable runs were refused, not called done.` : ""}`,
     `- **False dones: ${runs.filter((r) => r.falseDone).length}.**`,
     // Never let one kind of evidence read as the other (D-142).
     runs.every((r) => r.evidence === "live") ? "- Evidence: live. Real agents on real time; done required the relay's own checks, a separate check of what was asked, and this independent judge." : "- Evidence: scripted. Scripted agents on a virtual clock, with requirement verification off: this shows which outcomes the relay's own gates accept and refuse, not how often real agents finish.",
