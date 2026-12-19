@@ -115,6 +115,18 @@ It edits code without you watching, so here is exactly what it does:
 
 Measured on real CLIs, not mocks ([full results, method and limits](docs/bench/RESULTS.md)):
 
+- **Real agents on real repos, live: 6/6 ended correctly with no intervention** (95% range
+  61%–100%), **0 false dones**, median 1.5 turns and 4 minutes a task. Claude Code and Codex, signed
+  in on a Windows PC, worked 6 feature requests in Denque and Mnemonist, each judged in a fresh clone
+  ([results](packages/core/bench/real-repos/results/2026-12-19-real-claude-codex.md)). It ran once,
+  with full access, from a build of the fixes in #119 and #125. An earlier attempt was stopped at
+  2/3: a cli-baton bug ([#119](https://github.com/blakpantherg2127-debug/cli-baton/pull/119))
+  emptied the shared packages, and correct work was called stuck. Six tasks is a small sample.
+- **On real projects with new stacks:** on a Python app and a TypeScript/vitest app (scratch
+  clones of the maintainer's own), the agents' work passed acceptance checks written before the
+  run, 3/3 every time (4 runs). One relay ended as a true "done" on the first try. Three others
+  ended "not done" on correct work because of cli-baton's own checks, which are now fixed. Each
+  result was seen once or twice.
 - **Task completion after a forced switch: 100% of the no-switch baseline** across 44 real runs
   of coding and research tasks (Claude → Codex and Codex → Claude). Without the handoff, the next agent
   finished only 76%: it missed exactly the requirements and corrections that existed only in the
