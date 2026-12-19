@@ -5,11 +5,14 @@ import { describeError } from "../src/errors.js";
 import { serve, resolveToken } from "../src/server.js";
 import { readFileSync, writeFileSync } from "node:fs";
 import { SELF } from "../src/self.js";
+import { splitArgumentProblem } from "../src/cli-args.js";
 
 const [cmd = "help", ...rest] = process.argv.slice(2);
 const flags = new Set(rest.filter((a) => a.startsWith("--")));
 const flag = (name, dflt) => { const i = rest.indexOf(name); return i >= 0 && rest[i + 1] && !rest[i + 1].startsWith("--") ? rest[i + 1] : dflt; };
-const positional = rest.filter((a, i) => !a.startsWith("--") && !(i > 0 && rest[i - 1].startsWith("--") && ["--port", "--config", "--tools", "--host", "--out", "--from", "--id", "--model", "--session", "--below", "--on", "--file", "--prompt", "--verify", "--matcher", "--max-turns", "--max-hours", "--relay", "--review-by", "--review-rounds", "--verify-rounds", "--correct", "--log", "--max-cost", "--max-tokens", "--max-crashes", "--max-restarts", "--queue", "--workers", "--setup", "--check", "--hidden-check", "--protect", "--switch-after", "--verify-timeout", "--add", "--forget", "--record-install", "--ref", "--repo", "--prefix"].includes(rest[i - 1])));
+/** Options that take a value. */
+const VALUE_FLAGS = ["--port", "--config", "--tools", "--host", "--out", "--from", "--id", "--model", "--session", "--below", "--on", "--file", "--prompt", "--verify", "--matcher", "--max-turns", "--max-hours", "--relay", "--review-by", "--review-rounds", "--verify-rounds", "--correct", "--log", "--max-cost", "--max-tokens", "--max-crashes", "--max-restarts", "--queue", "--workers", "--setup", "--check", "--hidden-check", "--protect", "--switch-after", "--verify-timeout", "--add", "--forget", "--record-install", "--ref", "--repo", "--prefix"];
+const positional = rest.filter((a, i) => !a.startsWith("--") && !(i > 0 && rest[i - 1].startsWith("--") && VALUE_FLAGS.includes(rest[i - 1])));
 /** Every value of a flag that may be given more than once (--check a --check b). */
 const all = (name) => rest.flatMap((a, i) => (a === name && rest[i + 1] && !rest[i + 1].startsWith("--") ? [rest[i + 1]] : []));
 const gwOpts = () => ({ ...(flag("--config") ? { config: flag("--config") } : {}) });
@@ -382,6 +385,8 @@ async function main() {
           // 0 only when every task is done; a paused queue is not finished (D-142).
           return queueExitCode(s);
         }
+        const split = splitArgumentProblem(rest, VALUE_FLAGS);
+        if (split) { console.error(split); return 2; }
         const r = await relay(gw, { ...common, cwd: process.cwd(), goal: positional.join(" ") || undefined, verify: flag("--verify"), resume: flags.has("--resume"), pickup: flags.has("--pickup"), from: flag("--from"), file: flag("--file"),
           worktree, id, signal: ac.signal });
         return exitCodeFor(r.status);
