@@ -8,6 +8,9 @@ import { SELF } from "../src/self.js";
 
 const [cmd = "help", ...rest] = process.argv.slice(2);
 const flags = new Set(rest.filter((a) => a.startsWith("--")));
+// Editing agents run with full access by default; --safe-permissions limits them to edits, the
+// project's tests and read-only git, for this command and any relay it starts (D-149).
+if (flags.has("--safe-permissions")) process.env.CLI_BATON_PERMISSIONS = "safe";
 const flag = (name, dflt) => { const i = rest.indexOf(name); return i >= 0 && rest[i + 1] && !rest[i + 1].startsWith("--") ? rest[i + 1] : dflt; };
 const positional = rest.filter((a, i) => !a.startsWith("--") && !(i > 0 && rest[i - 1].startsWith("--") && ["--port", "--config", "--tools", "--host", "--out", "--from", "--id", "--model", "--session", "--below", "--on", "--file", "--prompt", "--verify", "--matcher", "--max-turns", "--max-hours", "--relay", "--review-by", "--review-rounds", "--verify-rounds", "--correct", "--log", "--max-cost", "--max-tokens", "--max-crashes", "--max-restarts", "--queue", "--workers", "--setup", "--check", "--hidden-check", "--protect", "--switch-after", "--verify-timeout", "--add", "--forget", "--record-install", "--ref", "--repo", "--prefix"].includes(rest[i - 1])));
 /** Every value of a flag that may be given more than once (--check a --check b). */
@@ -138,7 +141,10 @@ const HELP = `cli-baton <command>
   sessions validate <file>                            check a file against the session format
   cooldowns clear [<target>]
 
-Common: --config <file>   (default: ./clibaton.config.{json,yaml} or auto-detect)   --version   --help`;
+Common: --config <file>   (default: ./clibaton.config.{json,yaml} or auto-detect)   --version   --help
+        --safe-permissions   editing agents run with full access by default (no permission prompts,
+                         any command, no sandbox); this limits them to edits, the project's tests and
+                         read-only git (also: CLI_BATON_PERMISSIONS=safe, or "permissions": "safe" in the config)`;
 
 /** Asks a yes/no question on a terminal; anything but y/yes is no. Without a terminal, the default. */
 async function ask(question, dflt = false) {

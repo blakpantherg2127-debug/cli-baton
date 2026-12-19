@@ -1159,3 +1159,26 @@ and why. P-entries were provisional choices made while the design awaited approv
   elsewhere). With the worktree's code first, the checker's failed command passed for real. Still
   unproven: an agent's own `python -c` in a worktree can import the editable install too, because
   agents get the environment unchanged.
+
+- **D-149 Editing agents run with full access by default.** The maintainer's decision. A relay is
+  unattended: in its safe mode (D-59, D-148) an agent can edit and run the project's tests, and
+  every other command it tries is refused. Many real tasks need more than that: installing a
+  dependency, running a build, a generator or a migration. Now an editing turn runs with each
+  CLI's own full-access mode: Claude Code `--dangerously-skip-permissions`, Codex
+  `--dangerously-bypass-approvals-and-sandbox` (app server: `danger-full-access`, approvals
+  `never`), Gemini CLI `--approval-mode yolo`, and ACP agents (agy) allowing every request of an
+  editing turn.
+  - **Only editing turns get it.** The requirements checker, reviewers, plain questions and any
+    agent turn without `allowEdits` stay read-only, because "done" depends on the checker not being
+    able to edit.
+  - **It is announced.** A relay says at the start which mode its agents run in.
+  - **It can be turned off,** each way independently: `--safe-permissions` on any command,
+    `CLI_BATON_PERMISSIONS=safe`, `"permissions": "safe"` in the config, or `fullAccess: false` in
+    the library.
+  - **Claude Code refuses the bypass when run as root** outside a sandbox (`IS_SANDBOX`); there
+    Claude's turns stay in `acceptEdits` with D-148's allowed commands.
+  - **The risk is real and stated in the docs.** An agent can then run any command as the user,
+    outside the worktree too, and text in the repo or a page it reads could steer it. The worktree
+    keeps the user's own checkout out of reach of an agent that stays inside it, not of one that
+    goes outside. Both CLIs ran a command under this mode for real (Claude Code; Codex accepted the
+    flag).
