@@ -54,10 +54,9 @@ to fix anything missing. Where the README says `npx cli-baton …`, type `cli-ba
 ## Your first 15 minutes
 
 1. `cli-baton setup` (the installer already ran it): are all the agents you use listed with ✓?
-2. In a project of yours, `cli-baton lessons` shows what cli-baton has learned there (empty at
-   first). `cli-baton dashboard` prints a link to a page on your machine with your relays, agents
-   and limits: open it in your browser, and stop the command with Ctrl+C when you're done
-   (`dashboard --once` prints the same in the terminal).
+2. `cli-baton watch --install`, once. From then on cli-baton notices when Claude Code or Codex
+   hits its usage limit, even when you use them directly, and tells you. `watch --uninstall`
+   removes it.
 3. Then the main thing below.
 
 ## The main thing to try: survive a usage limit
@@ -79,31 +78,44 @@ Use a real task of your own in a git repo, one that takes more than a few turns.
 4. Later, run `cli-baton continue` again (say, back on Claude after the reset). The history from
    both agents follows you.
 
+5. Or don't come back at all: `cli-baton relay --pickup --verify "npm test"` finishes the session
+   that stopped, unattended, on a branch of its own, and calls it done only when
+   [every check](DONE.md) passes. Review the branch afterwards and tell us whether "done" was
+   really done.
+
 **What we want to know:** did the second agent pick up where the first left off without you
 re-explaining? What did it miss, get wrong, or redo?
 
-## Also worth trying
+## More on the main path
 
-- **Wall notice:** `cli-baton hooks install` in a project adds an opt-in Claude Code hook. When
-  Claude hits its usage limit you get a desktop notification, and cli-baton routes around Claude
-  until the reset. Remove it with `hooks uninstall`.
 - **Pick the next agent, or add an instruction:**
   `cli-baton continue --on gemini --prompt "finish the tests first"`.
 - **Headless, for scripts:** `cli-baton continue --print --allow-edits --verify "npm test"` runs
   one agent turn without a terminal UI. It then runs your tests and records the result.
   `--allow-edits` turns on each vendor's own edit mode for that folder, and never a
   skip-all-permissions mode.
+- **Start a task fresh, unattended:** `cli-baton relay "<what to do>" --verify "npm test"` works on
+  a branch in a worktree of its own, switches agents when one hits a limit or stalls, and calls
+  the task done only when [every check](DONE.md) passes.
+  [Troubleshooting](TROUBLESHOOTING.md#relay-why-it-stopped-and-what-its-notes-mean) explains why
+  a relay stopped and what each `note:` line means. `cli-baton help relay` lists every option.
+
+## Experimental: also worth trying
+
+These work, but they aren't the main path and may change before 1.0.
+
+- **Dashboard:** `cli-baton dashboard` prints a link to a page on your machine with your relays,
+  agents and limits; stop it with Ctrl+C (`dashboard --once` prints the same in the terminal).
+- **Lessons:** in a project, `cli-baton lessons` shows what cli-baton has learned there (empty at
+  first).
+- **Quota:** `cli-baton quota` shows usage, the next reset and the predicted wall per subscription.
+  It makes no model calls.
+- **Claude Code hook:** `cli-baton hooks install` in a project adds an opt-in hook. When Claude hits
+  its usage limit you get a desktop notification. `watch` covers this too. Remove it with
+  `hooks uninstall`.
 - **From inside your agent (MCP):** follow [MCP.md](MCP.md), then tell Codex "continue where Claude
   left off" (`baton_pickup`). You can also ask any agent to "get a second opinion from Codex with
   baton_run".
-- **Let it finish unattended:** `cli-baton relay "<what to do>" --verify "npm test"` works on a
-  branch in a worktree of its own, switches agents when one hits a limit or stalls, and calls the
-  task done only when [every check](DONE.md) passes. Watch it with `cli-baton dashboard`, then
-  review the branch. Tell us whether "done" was really done.
-  [Troubleshooting](TROUBLESHOOTING.md#relay-why-it-stopped-and-what-its-notes-mean) explains why
-  a relay stopped and what each `note:` line means.
-- **Quota:** `cli-baton quota` shows usage, the next reset and the predicted wall per subscription.
-  It makes no model calls.
 
 **Cost:** everything uses your own subscription quota or API credit. `continue --show`, `doctor`,
 `quota`, `dashboard` and `lessons` are free.
