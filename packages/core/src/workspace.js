@@ -3,6 +3,27 @@
 // (cli-baton/session/1) after each agent turn and rendered into the handoff a new backend reads.
 import { createHash } from "node:crypto";
 import { runProcess } from "./process.js";
+import { existsSync as exists } from "node:fs";
+import { join as joinPath, delimiter } from "node:path";
+
+/**
+ * In a Python project, the checkout's own code comes first on PYTHONPATH (its src/ if there is one,
+ * then its root), so a command run in a relay's worktree tests that worktree, not an editable
+ * install of the user's own checkout that the shared virtualenv points at (found for real, D-150).
+ */
+export function pythonPathFirst(cwd, env) {
+  if (!cwd || !["pyproject.toml", "setup.py", "setup.cfg"].some((f) => exists(joinPath(cwd, f)))) return env;
+  const own = [exists(joinPath(cwd, "src")) ? joinPath(cwd, "src") : null, cwd].filter(Boolean);
+  const rest = String(env.PYTHONPATH ?? "").split(delimiter).filter((p) => p && !own.includes(p));
+  return { ...env, PYTHONPATH: [...own, ...rest].join(delimiter) };
+}
+
+/** The shell commands run in, as the checker is told it (D-150). */
+export function shellNote(platform = process.platform) {
+  return platform === "win32"
+    ? "Commands run in cmd.exe on Windows, from the repository root: quote with double quotes only (single quotes are not quotes in cmd), use no PowerShell syntax (no `&`, `$env:`, here-strings), and inside a `python -c \"...\"` use single quotes for Python strings."
+    : "Commands run in /bin/sh from the repository root.";
+}
 
 const MAX_DIFF = 12000;
 const SKIP_DIFF = /(^|\/)(package-lock\.json|pnpm-lock\.yaml|yarn\.lock|Cargo\.lock|poetry\.lock|go\.sum)$|\.(png|jpe?g|gif|webp|ico|pdf|zip|gz|wasm|lock|min\.js|map)$/i;
@@ -228,7 +249,7 @@ export async function runVerify(command, cwd, { signal, timeoutMs = 300000, env,
   const t0 = Date.now();
   // A parent `node --test` sets NODE_TEST_CONTEXT, which makes a child test run report to the
   // parent instead of printing results. The verify command must run as if started by hand.
-  const childEnv = { ...(env ?? process.env) };
+  const childEnv = pythonPathFirst(cwd, { ...(env ?? process.env) });
   delete childEnv.NODE_TEST_CONTEXT;
   // CI=true makes test runners that watch for changes by default (Jest under react-scripts, Vitest
   // and others) run once and exit, as they do on a CI server. A CI value already set is kept.
