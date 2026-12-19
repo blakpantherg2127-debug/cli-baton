@@ -6,6 +6,7 @@ before 1.0, minor versions may change the API.
 ## 0.2.0 (not yet published)
 
 ### cli-baton
+- **Agents in a Python project import the checkout they work in** (`test/relay.test.js`, D-150): agent turns get the same `PYTHONPATH` fix as cli-baton's own commands. Written by Codex after a real `cli-baton continue` handoff from a Claude Code session at its usage limit.
 - **Relays starting together on one repo no longer fail to create their worktrees** (`test/isolation.test.js`, D-151): worktree creation is one at a time per repo, and retried when git trips over another worktree being made.
 - **A command your shell split no longer starts a relay that can't pass** (`test/cli-args.test.js`, D-152): when Windows PowerShell 5.1 splits a quoted `--verify` (or `--check`, `--setup`), the relay stops before starting and says how to quote it, instead of joining the leftover words onto the goal.
 - **Handoffs from real sessions** (D-145): context the Claude apps inject into a message (an artifact viewer's state, desktop activity, an IDE selection) no longer shows up as your request, and a bare "Try again" or "ok" no longer counts as your latest request.
