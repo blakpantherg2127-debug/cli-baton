@@ -15,7 +15,25 @@ const all = (name) => rest.flatMap((a, i) => (a === name && rest[i + 1] && !rest
 const gwOpts = () => ({ ...(flag("--config") ? { config: flag("--config") } : {}) });
 const when = (ms) => (ms ? new Date(ms).toLocaleString() : "");
 
-const HELP = `cli-baton <command>
+const HELP = `cli-baton: when your coding agent hits its usage limit, the task keeps going on your other agents.
+
+The main path
+  watch --install        once: from now on, notice when Claude Code or Codex hits its usage limit
+  continue               carry on yourself in the next agent, with the handoff loaded (--show: preview it)
+  relay --pickup --verify "npm test"
+                         finish the session that just stopped, unattended, on a branch of its own
+  relay "<goal>" --verify "npm test"
+                         start a long task once and let it finish across your agents
+
+Setting up
+  setup                  first run: checks Node and your agents, offers to start the watcher
+  doctor                 what is installed and signed in, and what each CLI version supports
+  status                 which agents are ready, and which are waiting for a reset
+
+More: cli-baton help relay   every relay option
+      cli-baton help all     every command, including the experimental ones`;
+
+const HELP_RELAY = `cli-baton relay: start a long task once, or finish a walled session, across your agents
 
   relay "<goal>" --verify "npm test" [--on codex,claude] [--max-turns 30] [--max-hours 24]
   relay --pickup --verify "npm test" [--from claude|codex|agy]
@@ -77,6 +95,18 @@ const HELP = `cli-baton <command>
                          all at their limit frees its worker for the next task until the reset. At the
                          end, branches that would conflict (with yours or each other) are listed.
   relay --resume-all     resume every relay on this machine that a crash or reboot cut off
+
+See docs/DONE.md for what "done" means.`;
+
+const HELP_ALL = `cli-baton <command>
+
+The main path: watch, continue, relay
+  watch [--relay "npm test"] [--log file]
+                         notice when Claude Code or Codex hits its usage limit, even used directly
+                         (from their own log records): cli-baton routes around it until the reset
+                         and notifies you. --relay also starts \`relay --pickup\` in that folder.
+  watch --install [--relay "npm test"] | --uninstall | --status
+                         start watch at login (per user: Startup folder, LaunchAgent or systemd user unit)
   continue [--on codex|claude|gemini] [--from claude|codex|agy] [--prompt "next step"]
                          pick up your latest Claude Code or Codex session for this folder: opens the
                          next agent in this terminal with the handoff loaded; run it again later to
@@ -84,12 +114,86 @@ const HELP = `cli-baton <command>
            --print [--allow-edits] [--verify "npm test"]   one headless agent turn instead
            When the agent you're in stops at its usage limit, the next one opens with the
                          handoff by itself (--no-switch: just tell me).
-  watch [--relay "npm test"] [--log file]
-                         notice when Claude Code or Codex hits its usage limit, even used directly
-                         (from their own log records): cli-baton routes around it until the reset
-                         and notifies you. --relay also starts \`relay --pickup\` in that folder.
-  watch --install [--relay "npm test"] | --uninstall | --status
-                         start watch at login (per user: Startup folder, LaunchAgent or systemd user unit)
+  relay "<goal>" --verify "npm test" [--on codex,claude] [--max-turns 30] [--max-hours 24]
+  relay --pickup --verify "npm test" [--from claude|codex|agy]
+                         finish your latest Claude Code / Codex session for this folder unattended
+                         start a long task once and let it finish across your agents: each turn goes
+                         to the best ready agent (edits allowed) on a new branch, with a checkpoint
+                         commit and your tests after every turn. At a usage limit the next agent
+                         continues from the handoff; when all are at their limits it waits for the
+                         earliest reset. Stops when the tests pass. --resume carries on after Ctrl-C.
+           --review [--review-by codex] [--review-rounds 2]   when tests pass, a different agent
+                         reviews the whole diff (fresh session, read-only); its issues are fixed first.
+                         Done only with its approval of that exact commit; with none it ends
+                         needs-review (exit 3), and rejected after the last round changes-requested
+           What was asked is checked before done: a separate read-only session confirms each
+                         request with a quote or a command, not just the tests (--no-verify-requirements
+                         to skip; --verify-rounds <n> repair rounds, default 2; unproven: unverified, exit 4)
+           --correct "<text>"    a correction to what was asked; it replaces the parts of an earlier request it is about (a done relay reopens)
+           Exit codes: 0 done, 1 stuck or at a limit, 3 needs-review or changes-requested,
+                         4 unverified, 5 paused or waiting for a reset (resume it)
+           --supervise           restart the relay with --resume if its process dies before it finishes
+           --max-cost <usd> | --max-tokens <n>   stop at a spending limit (kept across restarts)
+           A new relay works in a worktree of its own (outside your checkout, on branch
+                         baton/relay-<id>): your checkout and uncommitted edits are untouched, and
+                         several relays can run at once. --in-place works on your checkout instead.
+           --setup "<cmd>"       install step for a fresh worktree (default from the lock file: npm ci …; none to skip)
+           --resume [--id <id>]  carry on; --id picks one when several relays can be resumed
+           --check "<cmd>"       an acceptance check that must pass too (repeat for more); it should fail
+                         before the change, and the files it names may not be changed by the agents
+           --protect "<glob>"    files the agents must not change (tests/**, repeat for more)
+           --hidden-check "<cmd>"  like --check, but never shown to the agents, and run only once
+                         everything else passes, so work can't be shaped to it; keep its files
+                         outside the repository (repeat for more)
+           Automatic switching: an agent at its limit, or with no progress in 2 turns in a row
+                         (--switch-after <n>; --no-switch keeps the same agent), hands the work to the
+                         next agent. The first agent is the one with the best track record on this
+                         kind of task (fix, feature, refactor … per language). What the project taught
+                         earlier agents (cli-baton lessons) goes to every agent. --no-learn: neither.
+           --clean-verify        before done, run setup, verify and checks again in a fresh checkout
+           --allow-test-changes  accept work that changes what existing tests expect (by default
+                         the original versions of any test file the work changed must still pass)
+           --no-project-checks   don't require the project's own checks besides its tests (a
+                         typecheck or lint script, make lint, go vet) to pass at done; by default
+                         those that pass before any change must still pass
+           --keep-processes      report processes a turn leaves running (a dev server, a watcher)
+                         instead of stopping them (Linux and macOS; not checked on Windows)
+           --verify-timeout <min>  how long one run of the tests or a check may take (by default
+                         three times the longest the first run took, never under 5 minutes; the
+                         first run may take an hour). Tests run with CI=true, so a runner that
+                         watches for changes runs once
+           --no-update-branch    don't merge in changes made meanwhile to the branch the work goes
+                         into; by default they are merged before done, and an agent resolves any
+                         conflict, so the branch handed back merges cleanly
+           Done means: verify and every check pass on a committed revision, no protected file changed,
+                         at least as many tests pass as before any change (--no-baseline to skip), and
+                         the original versions of any test file the work changed still pass, and
+                         the project's own checks that passed before any change still pass.
+  relay --queue tasks.json [--workers 2] [--verify "npm test"]
+                         run several tasks, each a relay in its own worktree. A task whose agents are
+                         all at their limit frees its worker for the next task until the reset. At the
+                         end, branches that would conflict (with yours or each other) are listed.
+  relay --resume-all     resume every relay on this machine that a crash or reboot cut off
+
+Setting up and checking
+  setup [--yes] [--no-watch]   first run: checks Node and your agents, offers to start the watcher
+  doctor [--live]        environment checks and what each installed CLI version supports;
+                         --live also makes one tiny real call per backend (uses quota)
+  status                 target states (ready / cooling until … / unavailable) and aliases
+  detect                 list the CLIs and API keys found on this machine, and the aliases built from them
+  quota [--cached]       usage, resets and blocking windows per provider (Codex read live; no model calls)
+  upgrade [--check]      brings this install up to date (git pull for a script install or a
+                         checkout, npm for a registry install); --check shows the steps only
+  uninstall [--purge] [--yes] [--dry-run]
+                         removes the watcher, the Claude Code hook, the command and the install
+                         script's app folder; --purge also deletes the shared state. Projects'
+                         .clibaton/ folders and a git checkout of your own are never touched
+  help [relay|all]       the short help; \`help relay\` lists every relay option, \`help all\` every command
+  report [--session id] [--save] [--out file]
+                         redacted diagnostic bundle for a bug report; printed first, never sent
+  cooldowns clear [<target>]
+
+Experimental: these work, but may change or go away before 1.0
   hooks install|uninstall|status [--user]
                          opt-in Claude Code hook: when Claude hits its usage limit you get a desktop
                          notification to run \`cli-baton continue\`, and cli-baton routes around Claude
@@ -102,30 +206,15 @@ const HELP = `cli-baton <command>
   lessons [--add "<note>"] [--forget note|fix|command <n>] [--clear] [--json]
                          what this project has taught earlier agents (commands that work, conventions,
                          failures and their fixes, refused shortcuts); every later agent here gets it
-
-  detect                 list the CLIs and API keys found on this machine, and the aliases built from them
-  status                 target states (ready / cooling until … / unavailable) and aliases
-  doctor [--live]        environment checks and what each installed CLI version supports;
-                         --live also makes one tiny real call per backend (uses quota)
-  quota [--cached]       usage, resets and blocking windows per provider (Codex read live; no model calls)
-  quota --serve [--port 4110]   local web view of the same, refreshed every minute
-  setup [--yes] [--no-watch]   first run: checks Node and your agents, offers to start the watcher
-  upgrade [--check]      brings this install up to date (git pull for a script install or a
-                         checkout, npm for a registry install); --check shows the steps only
-  uninstall [--purge] [--yes] [--dry-run]
-                         removes the watcher, the Claude Code hook, the command and the install
-                         script's app folder; --purge also deletes the shared state. Projects'
-                         .clibaton/ folders and a git checkout of your own are never touched
   dashboard [--port 4120] [--once] [--json]
                          one local page for everything on this machine: running, waiting and
                          queued relays, each agent's state, limit and reset, spending, and every
                          task's verification result (--once prints it instead of serving it)
+  quota --serve [--port 4110]   local web view of the same, refreshed every minute
   queue add "<prompt>" [--model best] [--session id] [--below 90] | list | run [--wait] | remove <id>
                          run prompts when quota allows; waits out walls until the official reset
   serve [--port 4100] [--allow-agent]
                          OpenAI-compatible server on 127.0.0.1 (bearer token required)
-  report [--session id] [--save] [--out file]
-                         redacted diagnostic bundle for a bug report; printed first, never sent
   mcp [--allow-agent]    MCP server on stdio: baton_run, baton_handoff, baton_pickup, baton_sessions, baton_status, baton_quota
   token                  print the server token (and where it is stored)
   memory status          state of CLAUDE.md / AGENTS.md / GEMINI.md vs .clibaton/memory.md
@@ -136,7 +225,6 @@ const HELP = `cli-baton <command>
   sessions import <file> [--from claude|codex] [--id name]
                          import a session file, or convert a Claude Code / Codex session log
   sessions validate <file>                            check a file against the session format
-  cooldowns clear [<target>]
 
 Common: --config <file>   (default: ./clibaton.config.{json,yaml} or auto-detect)   --version   --help`;
 
@@ -653,9 +741,11 @@ Then run \`${SELF} detect\` again. \`${SELF} doctor\` explains anything that loo
       console.log(JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")).version);
       return 0;
     }
-    default:
-      console.log(HELP);
+    default: {
+      const topic = ["help", "--help", "-h"].includes(cmd) ? positional[0] : null;
+      console.log(topic === "all" ? HELP_ALL : topic === "relay" ? HELP_RELAY : HELP);
       return cmd === "help" || cmd === "--help" || cmd === "-h" ? 0 : 2;
+    }
   }
 }
 
