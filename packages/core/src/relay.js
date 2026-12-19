@@ -347,8 +347,6 @@ async function runRelay(gw, o) {
       writeRelay(gw, st);
       const why = await ensureWorktree(gw, st, o, info);
       if (why) { st.status = "unavailable"; st.summary = why; st.endedAt = now(); writeRelay(gw, st); throw new GatewayError(why, { code: "INVALID_REQUEST", hint: why.startsWith("the setup command") ? "Pass --setup \"<command>\" to change the install step, or --setup none to skip it." : undefined }); }
-      info(`Relay ${id} started in its own worktree on branch ${st.branch}${st.into ? `, from ${st.into}` : ""}: ${st.worktree}\nYour checkout is untouched. Stop any time with Ctrl-C; \`cli-baton relay --resume${o.queue ? "" : ` --id ${id}`}\` carries on.`);
-      if (why) { st.status = "unavailable"; st.summary = why; st.endedAt = now(); writeRelay(gw, st); throw new GatewayError(why, { code: "INVALID_REQUEST", hint: st.setup ? "Pass --setup \"<command>\" to change the install step, or --setup none to skip it." : undefined }); }
       info(`Relay ${id} started in its own worktree on branch ${st.branch}${st.into ? `, from ${st.into}` : ""}: ${st.worktree}\n${gw.fullAccess?.({ fullAccess: o.fullAccess }) ? "Agents run with full access (no permission prompts, any command, no sandbox); --safe-permissions limits them to edits and the project's tests.\n" : "Agents run with safe permissions: edits, the project's tests and read-only git.\n"}Your checkout is untouched. Stop any time with Ctrl-C; \`cli-baton relay --resume${o.queue ? "" : ` --id ${id}`}\` carries on.`);
     }
   }
