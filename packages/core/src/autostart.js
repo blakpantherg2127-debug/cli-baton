@@ -19,45 +19,48 @@ const sh = (s) => (/^[\w@%+=:,./-]+$/.test(s) ? s : `'${String(s).replace(/'/g, 
  * What --install would do on this platform.
  * @returns {{ platform: string, file: string, content: string, enable: string[][], disable: string[][], log: string }}
  */
-export function loginItem({ platform = process.platform, node = process.execPath, entry = process.argv[1], args = [], env = process.env, home = env.HOME || env.USERPROFILE || homedir(), log, systemd } = {}) {
-  const cmd = [node, entry, "watch", ...args];
+export function loginItem({ command = "watch", platform = process.platform, node = process.execPath, entry = process.argv[1], args = [], env = process.env, home = env.HOME || env.USERPROFILE || homedir(), log, systemd } = {}) {
+  if (!["watch", "tasks"].includes(command)) throw new Error("Unknown login command");
+  const cmd = [node, entry, command, ...args];
+  const label = `dev.clibaton.${command}`;
+  const name = `cli-baton-${command}`;
   if (platform === "win32") {
     const appData = env.APPDATA || join(home, "AppData", "Roaming");
-    const logFile = log ?? join(env.LOCALAPPDATA || join(home, "AppData", "Local"), "cli-baton", "watch.log");
+    const logFile = log ?? join(env.LOCALAPPDATA || join(home, "AppData", "Local"), "cli-baton", `${command}.log`);
     const run = [...cmd, "--log", logFile].map(vbsQuote).join(" ");
     return {
       platform, log: logFile,
-      file: join(appData, "Microsoft", "Windows", "Start Menu", "Programs", "Startup", "cli-baton-watch.vbs"),
+      file: join(appData, "Microsoft", "Windows", "Start Menu", "Programs", "Startup", `${name}.vbs`),
       // Window style 0: no console window. False: don't wait.
-      content: `' cli-baton watch at login. Remove with: cli-baton watch --uninstall\r\nCreateObject("WScript.Shell").Run ${vbsQuote(run)}, 0, False\r\n`,
+      content: `' cli-baton ${command} at login. Remove with: cli-baton ${command}${command === "watch" ? " --uninstall" : " uninstall"}\r\nCreateObject("WScript.Shell").Run ${vbsQuote(run)}, 0, False\r\n`,
       enable: [], disable: []
     };
   }
   if (platform === "darwin") {
-    const logFile = log ?? join(home, "Library", "Logs", "cli-baton-watch.log");
-    const file = join(home, "Library", "LaunchAgents", `${LABEL}.plist`);
+    const logFile = log ?? join(home, "Library", "Logs", `${name}.log`);
+    const file = join(home, "Library", "LaunchAgents", `${label}.plist`);
     const argsXml = [...cmd, "--log", logFile].map((a) => `    <string>${xml(a)}</string>`).join("\n");
     return {
       platform, log: logFile, file,
-      content: `<?xml version="1.0" encoding="UTF-8"?>\n<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">\n<plist version="1.0">\n<dict>\n  <key>Label</key><string>${LABEL}</string>\n  <key>ProgramArguments</key>\n  <array>\n${argsXml}\n  </array>\n  <key>RunAtLoad</key><true/>\n  <key>KeepAlive</key><dict><key>SuccessfulExit</key><false/></dict>\n  <key>ProcessType</key><string>Background</string>\n</dict>\n</plist>\n`,
+      content: `<?xml version="1.0" encoding="UTF-8"?>\n<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">\n<plist version="1.0">\n<dict>\n  <key>Label</key><string>${label}</string>\n  <key>ProgramArguments</key>\n  <array>\n${argsXml}\n  </array>\n  <key>RunAtLoad</key><true/>\n  <key>KeepAlive</key><dict><key>SuccessfulExit</key><false/></dict>\n  <key>ProcessType</key><string>Background</string>\n</dict>\n</plist>\n`,
       enable: [["launchctl", "load", "-w", file]], disable: [["launchctl", "unload", "-w", file]]
     };
   }
-  const logFile = log ?? join(env.XDG_STATE_HOME || join(home, ".local", "state"), "cli-baton", "watch.log");
+  const logFile = log ?? join(env.XDG_STATE_HOME || join(home, ".local", "state"), "cli-baton", `${command}.log`);
   const line = [...cmd, "--log", logFile].map(sh).join(" ");
   if (systemd ?? hasSystemdUser(env)) {
     return {
       platform, log: logFile,
-      file: join(env.XDG_CONFIG_HOME || join(home, ".config"), "systemd", "user", "cli-baton-watch.service"),
-      content: `[Unit]\nDescription=cli-baton watch: notice agent usage limits\n\n[Service]\nExecStart=${line}\nRestart=on-failure\nRestartSec=30\n\n[Install]\nWantedBy=default.target\n`,
-      enable: [["systemctl", "--user", "daemon-reload"], ["systemctl", "--user", "enable", "--now", "cli-baton-watch.service"]],
-      disable: [["systemctl", "--user", "disable", "--now", "cli-baton-watch.service"]]
+      file: join(env.XDG_CONFIG_HOME || join(home, ".config"), "systemd", "user", `${name}.service`),
+      content: `[Unit]\nDescription=cli-baton ${command}\n\n[Service]\nExecStart=${line}\nRestart=on-failure\nRestartSec=30\n\n[Install]\nWantedBy=default.target\n`,
+      enable: [["systemctl", "--user", "daemon-reload"], ["systemctl", "--user", "enable", "--now", `${name}.service`]],
+      disable: [["systemctl", "--user", "disable", "--now", `${name}.service`]]
     };
   }
   return {
     platform, log: logFile,
-    file: join(env.XDG_CONFIG_HOME || join(home, ".config"), "autostart", "cli-baton-watch.desktop"),
-    content: `[Desktop Entry]\nType=Application\nName=cli-baton watch\nExec=${line}\nNoDisplay=true\nX-GNOME-Autostart-enabled=true\n`,
+    file: join(env.XDG_CONFIG_HOME || join(home, ".config"), "autostart", `${name}.desktop`),
+    content: `[Desktop Entry]\nType=Application\nName=cli-baton ${command}\nExec=${line}\nNoDisplay=true\nX-GNOME-Autostart-enabled=true\n`,
     enable: [], disable: []
   };
 }

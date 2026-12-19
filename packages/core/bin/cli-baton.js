@@ -9,12 +9,19 @@ import { SELF } from "../src/self.js";
 const [cmd = "help", ...rest] = process.argv.slice(2);
 const flags = new Set(rest.filter((a) => a.startsWith("--")));
 const flag = (name, dflt) => { const i = rest.indexOf(name); return i >= 0 && rest[i + 1] && !rest[i + 1].startsWith("--") ? rest[i + 1] : dflt; };
-const positional = rest.filter((a, i) => !a.startsWith("--") && !(i > 0 && rest[i - 1].startsWith("--") && ["--port", "--config", "--tools", "--host", "--out", "--from", "--id", "--model", "--session", "--below", "--on", "--file", "--prompt", "--verify", "--matcher", "--max-turns", "--max-hours", "--relay", "--review-by", "--review-rounds", "--log"].includes(rest[i - 1])));
+const positional = rest.filter((a, i) => !a.startsWith("--") && !(i > 0 && rest[i - 1].startsWith("--") && ["--port", "--config", "--tools", "--host", "--out", "--from", "--id", "--model", "--session", "--below", "--on", "--file", "--prompt", "--verify", "--matcher", "--max-usd", "--prepare", "--accept", "--parallel", "--max-turns", "--max-hours", "--relay", "--review-by", "--review-rounds", "--log"].includes(rest[i - 1])));
 const gwOpts = () => ({ ...(flag("--config") ? { config: flag("--config") } : {}) });
 const when = (ms) => (ms ? new Date(ms).toLocaleString() : "");
 
 const HELP = `cli-baton <command>
 
+  tasks add "<goal>" --verify "npm test" [--accept checks.mjs] [--prepare "npm ci"]
+                         queue an isolated task and start a background supervisor
+                         --on codex,agy --max-turns 30 --max-hours 24 --max-usd 0
+                         --pickup [--from codex] can replace a goal. --queue-only defers startup.
+  tasks list | show <id> | pause <id> | resume <id> | redirect <id> "<correction>" | cancel <id>
+  tasks run [--parallel 2] | install | uninstall | status
+                         drain the queue or configure automatic recovery at login
   relay "<goal>" --verify "npm test" [--on codex,claude] [--max-turns 30] [--max-hours 24]
   relay --pickup --verify "npm test" [--from claude|codex|agy]
                          finish your latest Claude Code / Codex session for this folder unattended
@@ -167,6 +174,45 @@ async function main() {
       lock.release();
       await gw.close();
       return 0;
+    }
+    case "_guard":
+    case "_task":
+    case "tasks": {
+      const { TaskStore, work, supervise, guard, launchSupervisor, describe } = await import("../src/tasks.js");
+      const sub = positional[0] ?? "list", id = positional[1];
+      const num = n => flags.has(n) ? Number(flag(n)) : undefined;
+      const opts = { maxTurns: num("--max-turns"), maxHours: num("--max-hours"), maxUsd: num("--max-usd"), reviewRounds: num("--review-rounds") };
+      const store = new TaskStore();
+      try {
+        if (cmd === "_guard") { await guard(store, num("--parallel"), flags.has("--persistent")); return 0; }
+        if (cmd === "_task") { await work(store, sub, id); return 0; }
+        if (["install", "uninstall", "status"].includes(sub)) {
+          const auto = await import("../src/autostart.js");
+          const plan = auto.loginItem({ command: "tasks", args: ["run", "--persistent"] });
+          if (sub === "install") console.log(auto.installLoginItem(plan));
+          if (sub === "uninstall") console.log(auto.uninstallLoginItem(plan));
+          console.log(auto.loginItemStatus(plan));
+          return 0;
+        }
+        if (sub === "run") {
+          await supervise(store, { parallel: num("--parallel"), persistent: flags.has("--persistent") });
+          return 0;
+        }
+        if (sub === "show") { console.log(JSON.stringify(describe(store, store.get(id)), null, 2)); return 0; }
+        if (sub === "list") {
+          const rows = store.list().map(({ id, status, branch, workspace, head, wake, summary }) => ({ id, status, branch, workspace, head, wake, summary }));
+          if (flags.has("--json")) console.log(JSON.stringify(rows));
+          else for (const j of rows) console.log(`${j.id}  ${j.status.padEnd(20)} ${j.workspace}${j.status === "waiting" ? " until " + when(j.wake) : ""}`);
+          return 0;
+        }
+        const job = sub === "add" ? store.add({ ...opts, ...gwOpts(), goal: positional.slice(1).join(" "), verify: flag("--verify"), prepare: flag("--prepare"),
+          accept: flag("--accept"), pickup: flags.has("--pickup"), from: flag("--from"), file: flag("--file"), on: flag("--on")?.split(",").map(t => t.trim()),
+          review: flags.has("--review") || flags.has("--review-by"), reviewBy: flag("--review-by") })
+          : store.control(id, sub, { ...opts, prompt: positional.slice(2).join(" ") });
+        if (!flags.has("--queue-only") && ["add", "resume", "redirect"].includes(sub)) launchSupervisor(store.home);
+        console.log(`${job.id}  ${job.status}  ${job.workspace}`);
+        return 0;
+      } finally { store.close(); }
     }
     case "relay": {
       const { relay } = await import("../src/relay.js");

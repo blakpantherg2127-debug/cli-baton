@@ -8,6 +8,16 @@ import { GatewayError } from "./errors.js";
 const isWin = process.platform === "win32";
 const live = new Set(); // children whose tree must die if this process exits
 
+// A supervised worker records direct children before handing control to the event loop.
+let observeChildren;
+export function trackChildren(fn) { observeChildren = fn; }
+function register(child) {
+  live.add(child);
+  if (!observeChildren || !child.pid) return;
+  const notify = () => observeChildren?.([...live].map(c => c.pid).filter(Boolean));
+  child.once("close", () => { live.delete(child); notify(); });
+  notify();
+}
 let exitHookInstalled = false;
 function installExitHook() {
   if (exitHookInstalled) return;
@@ -33,7 +43,7 @@ export function startProcess({ bin, args = [], cwd, env }) {
     throw new GatewayError(`${shortName(bin)} could not start: ${e.message}`, { code: "CLI_NOT_FOUND" });
   }
   installExitHook();
-  live.add(child);
+  register(child);
   const exited = new Promise((res) => child.once("close", (code) => { live.delete(child); res(code); }));
   child.once("error", () => live.delete(child));
   let stopping = null;
@@ -108,7 +118,7 @@ export function runProcess({ bin, args = [], stdin = "", timeoutMs, cwd, env, si
       return;
     }
     installExitHook();
-    live.add(child);
+    register(child);
     let stdout = "", stderr = "", settled = false, stopReason = null, bytes = 0;
     let killing = Promise.resolve();
     const finish = (error, result) => {
