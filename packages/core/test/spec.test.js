@@ -258,3 +258,14 @@ test("imports skip what they never read, without missing anything", async () => 
   assert.deepEqual(x.filter((r) => r.type === "turn").map((r) => r.text), ["Looking.", "Rename calc", "Renamed."]);
   assert.equal(x[0].cwd, "/w");
 });
+
+test("Claude import drops context the apps inject into a user message (an artifact viewer's state, seen for real)", async () => {
+  const { fromClaudeCode } = await import("../src/spec.js");
+  const ts = "2026-12-18T10:00:00Z";
+  const text = '<artifact-view-context artifact="914443f0">\n{"context":{"mode":"edit"}}\n(The JSON line above is this viewer\'s live state.)\n</artifact-view-context>\n\nhow about for a home car business';
+  const recs = fromClaudeCode([
+    { type: "user", timestamp: ts, sessionId: "s", message: { role: "user", content: text } },
+    { type: "user", timestamp: ts, sessionId: "s", message: { role: "user", content: '<desktop-app-activity while="x">\n- The user ran commands.\n</desktop-app-activity>\nfix the login page' } }
+  ].map((r) => JSON.stringify(r)).join("\n"));
+  assert.deepEqual(recs.filter((r) => r.type === "turn").map((r) => r.text), ["how about for a home car business", "fix the login page"]);
+});

@@ -1103,3 +1103,15 @@ and why. P-entries were provisional choices made while the design awaited approv
   whole, as before. A `--resume --correct` on a done relay reopens it on its branch (the worktree
   comes back from the branch) and checks the work against the corrected ask; with no correction,
   done stays done; if the branch is gone it refuses and says to start a new relay.
+- **D-145 Handoffs from three more real sessions.** `continue --show` on scratch copies of the
+  maintainer's latest Claude Code sessions in drone-harness (538 turns, 79 MB, 6 s), Chouse (99
+  turns) and bolex (55 turns) found two things a reader would trip on:
+  - Chouse's "latest request" was mostly an `<artifact-view-context>` block that the Claude desktop
+    app injects into user messages.
+  - bolex's was "Try again".
+
+  Injected context blocks (`<…-context>`, `<…-activity>`, `<ide_…>`) are now dropped on import like
+  `<system-reminder>`. A whole message that only says go ahead ("try again", "yes", "ok", "go on")
+  counts as a bare step order, but "yes, use Postgres 17" does not. Fact retention is unchanged
+  (97.9–98.3%). drone-harness's handoff was right as it stood: its "Next step" is the agent's own
+  last plan.

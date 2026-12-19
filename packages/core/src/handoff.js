@@ -217,7 +217,10 @@ function dedupeSimilar(list) {
 
 // A bare step order ("Continue.", "Now do step 3.") says nothing new. A longer message that starts
 // the same way usually adds instructions ("continue, don't stop, and record a demo video"): it counts.
-const isStep = (t) => RE.step.test(t) && t.split(/\s+/).length <= 6;
+// A whole message that only says go ahead ("Try again", "yes", "ok", "go on") is a step too (seen
+// for real: "Try again" shown as the user's latest request). "yes, use Postgres 17" is not.
+const BARE = /^(?:yes|yep|yeah|ok(?:ay)?|sure|go|go on|carry on|resume|retry|try again|again|continue|proceed)[.!]*$/i;
+const isStep = (t) => BARE.test(t.trim()) || (RE.step.test(t) && t.split(/\s+/).length <= 6);
 
 const STARTERS = new Set("the this that these those we it its let's lets use our a an in on at before after each please actually correction update scratch got noted understood make if when then so and but also yes no ok okay sure thanks thank i you they there here what which who how why where all any some every most more many keep monitoring communication documentation edge automating rollback".split(" "));
 

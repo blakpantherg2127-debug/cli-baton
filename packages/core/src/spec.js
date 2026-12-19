@@ -153,7 +153,11 @@ export function claudeUserTurn(m, raw) {
     return args ? { role: "user", text: cmd[1] === "goal" ? args : `/${cmd[1]} ${args}` } : null;
   }
   if (CLAUDE_NOISE.test(t)) return null;
-  t = t.replace(/<system-reminder>[\s\S]*?<\/system-reminder>/g, "")
+  // Context the Claude apps inject into a user message (the artifact viewer's state, desktop app
+  // activity, an IDE selection) is theirs, not what the user typed (seen for real: a "latest request"
+  // that was mostly an <artifact-view-context> block).
+  t = t.replace(/<((?:[a-z]+[-_])*(?:context|activity)|ide_[a-z_]+)\b[^>]*>[\s\S]*?<\/\1>/g, "")
+    .replace(/<system-reminder>[\s\S]*?<\/system-reminder>/g, "")
     .replace(/<!--[\s\S]*?-->/g, "")
     .replace(/<\/?pasted_content\b[^>]*>/g, "")
     .replace(/\[Image(?: #\d+)?(?::[^\]\n]*)?\]/g, "")
