@@ -147,6 +147,15 @@ export function describeLedger(L, tree) {
   return out;
 }
 
+/** The ledger as table rows for a pull request: each live requirement, whether it holds on this tree, and its evidence. */
+export function ledgerRows(L, tree) {
+  return live(L).map((i) => {
+    const ev = fresh(i, tree, L.rev);
+    const ok = ev.find((e) => e.ok);
+    return { id: i.id, text: clip(i.text, 200), met: Boolean(ok), evidence: clip((ok ?? ev[0])?.detail ?? "", 200) };
+  });
+}
+
 const EVIDENCE = { type: "object", required: ["file", "line", "quote"], properties: { file: { type: "string" }, line: { type: "integer" }, quote: { type: "string" } } };
 const VERDICT = { type: "object", required: ["id", "met"], properties: { id: { type: "string" }, met: { type: "boolean" }, evidence: { type: "array", maxItems: 5, items: EVIDENCE }, check: { type: "string" }, missing: { type: "string" } } };
 /** What the verifier answers: a verdict for every requirement. */

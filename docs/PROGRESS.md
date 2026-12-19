@@ -1334,3 +1334,36 @@ check passes.
 **Prompt 18 is done.** Rowan has the next prompt, so no Prompt 19 is written here. Rowan's steps are
 unchanged: `scripts\real-agent-run.ps1 -Check`, then the real-agent run, closing #33, the beta
 users, and publishing and the release.
+
+## Stronger unattended relays (2026-12-19)
+
+Three features for relays that run while nobody watches. Each is its own pull request based on main,
+and none was tried with real signed-in agents.
+
+| Feature | Decision | PR |
+| --- | --- | --- |
+| Switch before the limit (`--switch-at`, default 85%) | D-158 | #133 |
+| Roll back on thrash (`--no-rollback` turns it off) | D-159 | #134 |
+| Wake up to a pull request (`--pr`) and phone notifications | D-160 | this one |
+
+**What was built.**
+- **Switch before the limit.** Before each turn, an agent that has used 85% or more of a usage window it reported hands the turn to the next ready agent, with the usual handoff.
+- **Roll back on thrash.** When two turns change the same files and the same tests keep failing, the relay's own branch goes back to its best checkpoint. The discarded commits are kept under `refs/baton/discarded/`, and the next agent is told what not to repeat. At most twice per relay.
+- **Wake up to a pull request.** `--pr` turns a done relay into a draft pull request: one squashed commit, opened with `gh`. Done, stuck, waiting and needs-review reach ntfy, Telegram or Discord, and `cli-baton notify --test` tries them.
+
+**How it was tested.**
+- Scripted agents, real git and real test commands. D-158 also uses the stand-in Claude CLI, whose real `rate_limit_event` goes through the Claude adapter.
+- A fake `gh` first on PATH, and a GitHub URL rewritten to a local bare repository.
+- A fake fetch, and a local stand-in for ntfy.
+- Nothing touches the network.
+- Each PR shows its regression tests failing with the change reverted.
+
+**What still needs a real run on the maintainer's PC.**
+- With real Claude and Codex near a real limit: does the switch happen before the turn that would have hit it, and is 85% the right margin?
+- With real agents that thrash: do they change the same files turn after turn, so the rollback triggers? Does the next agent really avoid what it was told not to repeat?
+- `relay --pr` against a real GitHub repository with a signed-in `gh`: the draft opens, and the body reads well.
+- `cli-baton notify --test` with a real ntfy topic, Telegram bot and Discord webhook: each message arrives, and shows the link.
+
+**Rowan's steps, unchanged by this work:** `scripts\real-agent-run.ps1 -Check`, then the real-agent
+run, closing #33, the beta users, and publishing and the release. None of those was done here: no
+publishing, tags or releases.

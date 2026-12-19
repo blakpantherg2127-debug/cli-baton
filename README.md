@@ -161,7 +161,10 @@ npx cli-baton continue --on gemini --prompt "finish step 4"
 npx cli-baton continue --print --allow-edits --verify "npm test"   # headless: one agent turn, edits allowed
 ```
 
-`cli-baton help relay` lists every relay option.
+`cli-baton help relay` lists every relay option. Among them: `--pr` turns a finished relay into a
+draft pull request (one squashed commit, opened with `gh`), and phone notifications on ntfy,
+Telegram or Discord tell you when it's done, stuck or waiting
+([setup](docs/TROUBLESHOOTING.md#phone-notifications); `cli-baton notify --test` tries them).
 
 **Never miss a wall:** `npx cli-baton watch` notices when Claude Code **or Codex** hits its usage
 limit, even when you use them directly, from their own log records, with the exact reset time.
