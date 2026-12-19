@@ -13,6 +13,8 @@ import { createGateway } from "../src/index.js";
 import { relay, readRelay, betterTests, sameFailures, whatWasTried, turnPrompt } from "../src/relay.js";
 
 const CLI = fileURLToPath(new URL("../bin/cli-baton.js", import.meta.url));
+// On Windows git may check files out with CRLF line endings.
+const text = (p) => readFileSync(p, "utf8").replace(/\r\n/g, "\n");
 const git = (cwd, ...args) => execFileSync("git", args, { cwd, encoding: "utf8" }).trim();
 const quiet = { verifyRequirements: false, learn: false, out: { write() {} }, info: process.env.RELAY_DEBUG ? (s) => console.error(s) : () => {} };
 
@@ -89,7 +91,7 @@ test("relay: the same failures after two turns on the same files roll the branch
     assert.equal(git(dir, "rev-parse", rb.ref), st.turns[2].head);
     assert.match(git(dir, "show", `${rb.ref}:lib.js`), /attempt 3/);
     // The branch the work goes to no longer has the thrashing: lib.js is as it started.
-    assert.equal(readFileSync(join(dir, "lib.js"), "utf8"), "module.exports = 1;\n");
+    assert.equal(text(join(dir, "lib.js")), "module.exports = 1;\n");
     assert.equal(git(dir, "log", "--format=%s", `${st.base}..HEAD`).split("\n").length, 3, "turn 1 plus bb's two turns");
     // The next agent is told, in its prompt and in the handoff notes.
     const bbFirst = log.find((x) => x.id === "bb").prompt;
@@ -116,8 +118,8 @@ test("relay: in a worktree relay, the rollback moves only the relay's branch in 
     assert.equal(st.rollbacks[0].ref, "refs/baton/discarded/w1/1");
     assert.equal(git(dir, "rev-parse", "refs/baton/discarded/w1/1"), st.turns[2].head, "the ref is in the shared repository");
     assert.equal(git(dir, "rev-parse", "HEAD"), headBefore, "your checkout's branch didn't move");
-    assert.equal(readFileSync(join(dir, "mine.txt"), "utf8"), "my own uncommitted edit\n");
-    assert.equal(readFileSync(join(dir, "lib.js"), "utf8"), "module.exports = 1;\n");
+    assert.equal(text(join(dir, "mine.txt")), "my own uncommitted edit\n");
+    assert.equal(text(join(dir, "lib.js")), "module.exports = 1;\n");
     assert.equal(git(dir, "show", `${st.branch}:lib.js`), "module.exports = 1;");
   } finally { await gw.close(); }
 });
@@ -134,7 +136,7 @@ test("relay: at most two rollbacks, then it carries on as before; --no-rollback 
       assert.deepEqual(st.rollbacks.map((x) => x.ref.split("/").at(-1)), ["1", "2"]);
       for (const x of st.rollbacks) assert.ok(git(dir, "rev-parse", x.ref));
       assert.ok(st.turns.length > 5, "turns after the second rollback still ran");
-      assert.match(readFileSync(join(dir, "lib.js"), "utf8"), /attempt/, "after the limit, nothing more is rolled back");
+      assert.match(text(join(dir, "lib.js")), /attempt/, "after the limit, nothing more is rolled back");
     } finally { await gw.close(); }
   }
   {
@@ -145,7 +147,7 @@ test("relay: at most two rollbacks, then it carries on as before; --no-rollback 
       assert.equal(r.status, "done");
       const st = readRelay(gw);
       assert.equal(st.rollbacks, undefined);
-      assert.match(readFileSync(join(dir, "lib.js"), "utf8"), /attempt 3/, "the thrashing stays on the branch, as before");
+      assert.match(text(join(dir, "lib.js")), /attempt 3/, "the thrashing stays on the branch, as before");
       assert.equal(git(dir, "for-each-ref", "refs/baton/"), "");
     } finally { await gw.close(); }
   }
