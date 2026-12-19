@@ -1137,3 +1137,13 @@ and why. P-entries were provisional choices made while the design awaited approv
   inside it, as auto-discovery does, and an imported id keeps a uuid's first 8 characters or a
   name's first 24, never "claude-session-". The noisy-decisions cause is inferred from the summary's
   shape; the real log stays on the maintainer's PC.
+
+- **D-155 A requirement shown by a passing check is rechecked by running the check, not by a model.**
+  D-142 asks a separate checker on every commit the tests pass on, about every requirement, so a
+  relay that needs a second round pays again for requirements already shown. Now, before asking,
+  each requirement whose latest evidence at this ledger version was a behaviour check (a command
+  that passed and changed no file) runs that command on the new commit; if it passes again, the
+  requirement holds here, recorded as carried. The checker is then asked only about the rest, and
+  not at all when nothing is left. Only behaviour checks carry: a quoted line can stay while the
+  code around it changes what it does. A correction bumps the ledger version, so nothing carries
+  across one, and a mandatory reviewer still reviews every requirement on the exact commit.
