@@ -16,6 +16,7 @@ import { GatewayError } from "./errors.js";
 import { runProcess } from "./process.js";
 import { continuationTargets, resolveOn, pickUp } from "./continue.js";
 import { ignoreStateDir } from "./interactive.js";
+import { unlinkOutsideLinks } from "./links.js";
 import { runVerify, minutes } from "./workspace.js";
 import { dependencyChanges, describeDependencies } from "./deps.js";
 import { TEST_FILE, TEST_DATA, removedNames, describeRemoved } from "./names.js";
@@ -628,6 +629,7 @@ async function runRelay(gw, o) {
     }
     if (st.worktree && status === "done" && !(await git(o.cwd, ["status", "--porcelain"], o.signal)).out) {
       // Everything is committed on the branch, so the worktree (and its installed dependencies) can go.
+      unlinkOutsideLinks(st.worktree); // never through a link: see links.js
       const rm = await git(o.repo, ["worktree", "remove", "--force", st.worktree], o.signal);
       if (rm.ok) st.worktreeRemoved = true;
     }
@@ -1360,6 +1362,7 @@ async function cleanCheckout(gw, st, o, info, sha) {
     }
     return { ok: true };
   } finally {
+    unlinkOutsideLinks(dir); // never through a link (a setup's shared node_modules): see links.js
     await git(repo, ["worktree", "remove", "--force", dir]);
     rmSync(dir, { recursive: true, force: true });
   }
