@@ -162,6 +162,14 @@ export function claudeUserTurn(m, raw) {
     .replace(/<\/?pasted_content\b[^>]*>/g, "")
     .replace(/\[Image(?: #\d+)?(?::[^\]\n]*)?\]/g, "")
     .trim();
+  // A compaction summary can open with a notice the app injects (seen for real: a self-closing
+  // <artifact-content-authored-by-others/> tag and a sentence about it). Claude Code flags the record,
+  // so the summary is what starts at its first line (D-156).
+  if (m.isCompactSummary) {
+    t = t.replace(/<[a-z][\w-]*\/>/g, "").trim();
+    const at = t.search(/this session is being continued from a previous conversation|summary of (?:the )?(?:earlier|previous) conversation/i);
+    if (at > 0) t = t.slice(at);
+  }
   if (!t) return null;
   return { role: m.isCompactSummary ? "system" : "user", text: t };
 }

@@ -91,16 +91,33 @@ export const isCompactSummary = (turn) => turn?.role === "system" && COMPACT_SUM
  * The numbered sections of a compaction summary, by lower-case title: "1. Primary Request and
  * Intent:" … "9. Optional Next Step:". Their bodies keep line breaks; bullets are left in.
  */
+// The sections Claude Code's compaction summary writes. Real summaries write the titles with or
+// without a colon ("1. Primary Request and Intent"), and a section can hold numbered lists of its own,
+// so a known title is trusted first (D-156).
+const SUMMARY_TITLES = /^[ \t]*(?:\*\*)?(?:#{1,4}\s*)?\d{1,2}\.\s+(primary request(?: and intent)?|key technical concepts|files and code sections|errors? and fix(?:es)?|problem solving|all user messages|pending tasks|current work|optional next step)(?:\*\*)?:?(?:\*\*)?[ \t]*(.*)$/gim;
+
 export function summarySections(text) {
   const out = {};
   const head = /^[ \t]*(?:\*\*)?(?:#{1,4}\s*)?\d{1,2}\.\s+([A-Za-z][A-Za-z ,&/()'-]{2,60}?)(?:\*\*)?:(?:\*\*)?[ \t]*(.*)$/gm;
-  const marks = [...String(text ?? "").matchAll(head)];
+  const known = [...String(text ?? "").matchAll(SUMMARY_TITLES)];
+  const marks = known.length >= 2 ? known : [...String(text ?? "").matchAll(head)];
   marks.forEach((m, i) => {
     const end = i + 1 < marks.length ? marks[i + 1].index : String(text).length;
     const body = `${m[2] ?? ""}\n${String(text).slice(m.index + m[0].length, end)}`.trim();
     out[m[1].trim().toLowerCase()] = body;
   });
   return out;
+}
+/**
+ * The ask in a summary's "Primary Request and Intent": a quoted /goal or verbatim request when the
+ * summary gives one (seen for real, after a background paragraph), else its first two sentences
+ * without a leading bold label ("**Background.**").
+ */
+function summaryAsk(body) {
+  const quoted = /(?:\/goal|verbatim)[^\n]*\n+\s*>?\s*"([^"]{20,})/i.exec(String(body));
+  if (quoted) return splitSentences(quoted[1]).slice(0, 2).join(" ");
+  const lines = sectionLines(body).map((l) => l.replace(/^\*\*[^*]{1,40}\*\*\s*/, "")).filter(Boolean);
+  return splitSentences(lines.join(" ")).slice(0, 2).join(" ");
 }
 const section = (secs, ...names) => { for (const n of names) for (const [k, v] of Object.entries(secs)) if (k.startsWith(n) && v) return v; return null; };
 // Lines of a summary section, without bullets, quotes or code fences.
@@ -141,7 +158,7 @@ export function buildSkeleton(session, { recentTurns = 6, workspace } = {}) {
     if (!isCompactSummary(turn)) return;
     const secs = summarySections(turn.text);
     const ask = section(secs, "primary request", "user's request", "request");
-    if (ask && !session.turns.slice(0, idx).some((t) => t.role === "user")) summaryGoal ??= clip(splitSentences(sectionLines(ask).join(" ")).slice(0, 2).join(" "), MAX_USER_ITEM);
+    if (ask && !session.turns.slice(0, idx).some((t) => t.role === "user")) summaryGoal ??= clip(summaryAsk(ask), MAX_USER_ITEM);
     for (const l of sectionLines(section(secs, "pending task", "pending"))) if (!/^none\b/i.test(l)) add("open", l, { turn: idx, summary: true });
     const nxt = sectionLines(section(secs, "optional next step", "next step")).join(" ");
     if (nxt && !/^none\b/i.test(nxt)) next = { text: clip(nxt), turn: idx };
