@@ -92,7 +92,10 @@ $ErrorActionPreference = "Continue"
 # The log is written as UTF-8 line by line (Tee-Object in Windows PowerShell 5.1 writes UTF-16).
 $logPath = Join-Path (Get-Location) $log
 if (-not $Resume) { [System.IO.File]::WriteAllText($logPath, "") }
-$more = if ($Resume) { @("--resume") } else { @() }
+# @(...) keeps it an array: Windows PowerShell turns a one-item array from an if into a plain string,
+# and splatting a string passes each character as its own argument ("-", "-", "r", …), so --resume
+# never reached the bench and every resumed run started over (found for real).
+$more = @(if ($Resume) { "--resume" })
 node packages/core/bench/real-repos.mjs --agents $Agents --tasks ($run -join ",") --repos $Repos --out $out @more 2>&1 | ForEach-Object { $line = "$_"; Write-Host $line; [System.IO.File]::AppendAllText($logPath, $line + [Environment]::NewLine) }
 $code = $LASTEXITCODE
 $ErrorActionPreference = "Stop"
