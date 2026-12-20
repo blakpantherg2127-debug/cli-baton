@@ -1304,3 +1304,83 @@ and why. P-entries were provisional choices made while the design awaited approv
   and the log itself is never changed. cli-baton's own session files stay strict. Limit wording
   inside a markdown link or a URL no longer counts as a wall. On the real logs, both handoffs now
   carry the right goal and latest request, and neither claims a limit.
+- **D-158 Switch before the limit.** A relay switched agents mostly when a usage limit actually hit,
+  often in the middle of a turn. The turn was lost, and the next agent started from half-done
+  work. Yet Claude reports how much of each window it has used in its stream-json output
+  (`rate_limit_event`), and Codex does through its app server's rate limits; the gateway already
+  kept the latest of these per provider and used them only to cool a target once refused.
+
+  Now, before each turn, the relay reads the agent's known usage: the fullest window that hasn't
+  reset (a window with no reset time counts for five hours after it was seen). When that is at or
+  above `--switch-at` (85% by default; 100 turns it off), the turn starts on the first ready agent
+  after it whose usage is under the threshold or unknown, with the normal handoff, and the
+  first agent stays as a fallback for that turn. The relay prints one line ("claude is at 91% of
+  its 5-hour window; continuing on codex"), records each early switch in the relay state
+  (`earlySwitches`), and the done summary counts them apart from switches for lack of progress.
+  Unknown usage means no early switch, and when every other ready agent is over the threshold
+  too, the relay behaves as before. No extra call is made to read usage: it comes with each turn.
+  Still unproven: tested with scripted agents and the stand-in Claude CLI only, not with real
+  signed-in agents near a real limit.
+- **D-159 Roll back on thrash.** With no progress in N turns (same code, same failing tests), a
+  relay switched agents or stopped as stuck, and the commits that made no progress stayed on its
+  branch. The next agent then started from a wrong idea, often half-built across several files.
+
+  Now, when the last two turns both committed changes to the same set of files and left the same
+  tests failing (the same failing names, or the same count when the runner names none), with no
+  better result, the relay moves its own branch back to the last checkpoint that set a new best
+  test result: fewer failing, or as many failing and more passing, counted from the branch before
+  the first turn. The discarded tip is kept as `refs/baton/discarded/<relay-id>/<n>`. A one-sentence
+  summary of what was tried is built from the discarded diff's files and the agent's last message,
+  with no model call. The next agent gets "Already tried, and it failed the same way: <summary>.
+  Don't repeat it." in its prompt and as a pinned note in the handoff. The output says "rolled
+  back 2 commits to <sha>: same 3 failures; the next agent is told not to repeat <summary>", and
+  the relay state keeps each rollback. Stall and cycle detection count from the rollback, since the
+  code went back on purpose.
+
+  Limits: at most 2 rollbacks per relay, then it behaves as before; `--no-rollback` turns it off.
+  It only ever moves the relay's own branch, checked out in its own checkout. It does nothing when
+  another branch is checked out, the checkout has uncommitted changes, or a merge (the relay's own
+  catch-up merge of the target branch) lies between the checkpoint and the tip. Still unproven:
+  tested with scripted agents only, not with real agents, whose thrashing may change slightly
+  different files each turn and so not count.
+- **D-160 Wake up to a pull request.** A relay that finished overnight left a branch and a
+  desktop notification on a PC nobody was looking at. Turning it into something reviewable took
+  manual steps, and you learned it was stuck or waiting only when you came back to the PC.
+
+  Now `relay --pr`, when the relay ends as done, makes `baton/pr-<relay-id>` with one squashed
+  commit of the relay's work. The commit sits on the merge base with the branch the work goes into
+  (or the relay's start). Its message comes from the goal and the done summary, following the
+  repository's style: conventional prefixes, capitals and full stops, judged from its last 30
+  subjects. The relay's own branch is never touched. The squashed branch is pushed and opened as a
+  DRAFT with `gh pr create`. The body holds:
+  - the goal,
+  - the requirements table with its evidence,
+  - the tests before → after,
+  - the agents and turns,
+  - and the notes for review.
+
+  No GitHub remote, `gh` missing or signed out, or a failed push each get one plain sentence with
+  what to run; nothing is pushed until `gh` is known to work. The relay still counts as done.
+  Without `--pr` nothing is pushed. The remote is read as written in the git config, so a URL
+  rewrite doesn't hide which host it is.
+
+  Phone notifications go out on done, stuck, waiting for a limit reset and needs-review, through
+  ntfy (`CLI_BATON_NTFY`), Telegram (`CLI_BATON_TELEGRAM_TOKEN` and `CLI_BATON_TELEGRAM_CHAT`) and
+  Discord (`CLI_BATON_DISCORD_WEBHOOK`). Each can also be set in the config file's `notify` section,
+  never on the command line. A message carries only the project folder's name, the status, one line
+  of summary (its first sentence, with anything in backticks left out) and the PR link. It never
+  carries code, diffs, file contents, tokens or the goal's text. A failure is a warning, with any
+  token scrubbed from it. `cli-baton notify --test` sends one test message to each channel. The
+  desktop notification stays. Still unproven: tested with a fake gh, a local bare repository behind
+  a rewritten GitHub URL, a fake fetch and a local stand-in for ntfy. No real GitHub, ntfy,
+  Telegram or Discord was called.
+
+- **D-161 A relay reads stale usage live before choosing an agent.** Found while reviewing D-158 on
+  a real machine. Claude reports its usage with every turn, but relays run Codex through
+  `codex exec`, which reports none. So Codex's reading was days old ("has reset since"), and
+  switching before the limit could almost never act for Codex. Now, before a turn, when switching
+  early is on, the relay asks for a fresh reading of the first two agents in line if theirs is
+  older than 10 minutes and their adapter can read usage live. For Codex that's
+  `account/rateLimits/read` through a short-lived app server, with no model call. A read that fails
+  leaves the old reading in place. Checked for real: Codex's live read returned 3% of the 5-hour
+  window and 0% of the weekly one, in about a second.

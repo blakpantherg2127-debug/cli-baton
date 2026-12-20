@@ -51,7 +51,9 @@ import { explainedByGoal } from "./goal-notes.js";
 import { projectChecks, runProjectCheck, describeProjectFailure, notInstalled, loosenedConfig, checksWithOriginalConfig } from "./project-checks.js";
 export { TEST_FILE, TEST_DATA };
 import { takeRelayLock } from "./supervise.js";
-import { newLedger, correct, addFindings, live, unmet, describeLedger, carryOver } from "./requirements.js";
+import { newLedger, correct, addFindings, live, unmet, describeLedger, carryOver, ledgerRows } from "./requirements.js";
+import { openDraftPr, prBody } from "./pr.js";
+import { NOTIFY_STATUSES } from "./notify.js";
 import { relayTitle } from "./relay-status.js";
 import { RE as HANDOFF_RE } from "./handoff.js";
 import { checkers, material, evidenceDeps, ask, implementerAdapters } from "./certify.js";
@@ -64,7 +66,87 @@ import { enableGitLongPaths } from "./longpaths.js";
 
 const COOLING = new Set(["quota", "transient", "timeout"]);
 
-export const RELAY_DEFAULTS = { maxTurns: 30, maxHours: 24, stallTurns: 3, resetMarginMs: 60000, failedRounds: 3, reviewRounds: 2, verifyRounds: 2, maxCrashes: 3, cycleTurns: 2, maxCost: null, maxTokens: null, switchAfter: 2 };
+export const RELAY_DEFAULTS = { maxTurns: 30, maxHours: 24, stallTurns: 3, resetMarginMs: 60000, failedRounds: 3, reviewRounds: 2, verifyRounds: 2, maxCrashes: 3, cycleTurns: 2, maxCost: null, maxTokens: null, switchAfter: 2, switchAt: 85, maxRollbacks: 2 };
+
+// Switch before the limit (D-158). The usage the agents report with each turn (Claude's
+// rate_limit_event, Codex's account/rateLimits) is kept by the gateway per provider; a turn that
+// would start on an agent already near a window's end starts on the next ready agent instead.
+const STALE_USAGE_MS = 5 * 3600000;
+// How old a usage reading may be before a relay reads it live again (where the agent can be asked).
+const QUOTA_REFRESH_MS = 10 * 60000;
+
+/** A window's name as people say it: five_hour → "5-hour", seven_day → "7-day", 5h → "5-hour". */
+export function windowLabel(name) {
+  const s = String(name ?? "");
+  const words = { one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, twelve: 12 };
+  let m = s.match(/^(one|two|three|four|five|six|seven|eight|twelve)_(hour|day)/);
+  if (m) return `${words[m[1]]}-${m[2]}`;
+  m = s.match(/^(\d+)(h|d|m|w)$/);
+  if (m) return `${m[1]}-${{ h: "hour", d: "day", m: "minute", w: "week" }[m[2]]}`;
+  return s.replace(/_/g, " ") || "usage";
+}
+
+/**
+ * The fullest window an agent is known to have used, or null when its usage is unknown: no
+ * snapshot, no percentages, or only windows that have reset since (or, with no reset time, a
+ * snapshot older than five hours).
+ */
+export function knownUsage(gw, target, at = Date.now()) {
+  const t = gw.config?.targets?.[target];
+  const snap = t ? gw.state?.quota?.(t.provider) : null;
+  if (!snap?.windows?.length) return null;
+  const live = snap.windows.filter((w) => w.usedPercent != null && Number.isFinite(Number(w.usedPercent)) && (w.resetsAt ? w.resetsAt > at : at - (snap.at ?? 0) < STALE_USAGE_MS));
+  if (!live.length) return null;
+  const w = [...live].sort((a, b) => Number(b.usedPercent) - Number(a.usedPercent))[0];
+  return { usedPercent: Math.round(Number(w.usedPercent)), window: w.name, resetsAt: w.resetsAt ?? null };
+}
+
+/**
+ * Before a turn: when the agent first in line is known to be at or over `switchAt` percent of a
+ * window, the first ready agent after it that is under the threshold (or whose usage is unknown)
+ * goes first. Returns null when nothing changes: the threshold is off (100 or more), the first
+ * agent's usage is unknown or under it, or every other ready agent is over it too.
+ */
+export function earlySwitch(gw, ordered, switchAt, at = Date.now()) {
+  if (!(switchAt < 100) || ordered.length < 2) return null;
+  const from = ordered[0];
+  const u = knownUsage(gw, from, at);
+  if (!u || u.usedPercent < switchAt) return null;
+  const to = ordered.slice(1).find((t) => { const v = knownUsage(gw, t, at); return !v || v.usedPercent < switchAt; });
+  if (!to) return null;
+  return { from, to, usedPercent: u.usedPercent, window: u.window, order: [to, ...ordered.filter((t) => t !== to)] };
+}
+
+// Roll back on thrash (D-159). Two turns in a row that change the same files and leave the same
+// tests failing are going round in circles on a wrong idea, and each one builds on the last. The
+// relay's own branch goes back to the last checkpoint that set a new best test result; the
+// discarded commits stay under refs/baton/discarded/<relay>/<n>, and the next agent is told what
+// was tried so it doesn't try it again.
+
+/** Whether test results `a` are strictly better than `b`: fewer failing, or as many failing and more passing. Unknown counts are never better. */
+export function betterTests(a, b) {
+  const n = (x) => Number.isInteger(x);
+  if (!a || a.incomplete || !n(a.failed)) return false;
+  if (!b || b.incomplete || !n(b.failed)) return !b;
+  if (a.failed !== b.failed) return a.failed < b.failed;
+  return n(a.passed) && n(b.passed) && a.passed > b.passed;
+}
+
+/** Whether two failing runs fail the same way: the same failing test names when both name them, else the same failing count. */
+export function sameFailures(a, b) {
+  if (!a || !b || a.incomplete || b.incomplete || passes(a) || passes(b)) return false;
+  const x = failNames(a), y = failNames(b);
+  if (x.length && y.length) return x.length === y.length && x.every((f) => y.includes(f));
+  return Number.isInteger(a.failed) && a.failed > 0 && a.failed === b.failed;
+}
+
+/** One sentence on what discarded work tried, from the files it changed and the agent's last message; no model call. */
+export function whatWasTried(files, lastMessage) {
+  const list = files.length <= 3 ? files.join(files.length === 2 ? " and " : ", ") : `${files.slice(0, 3).join(", ")} and ${files.length - 3} more file${files.length - 3 === 1 ? "" : "s"}`;
+  const said = String(lastMessage ?? "").replace(/```[\s\S]*?```/g, " ").replace(/[`"*#>]/g, "").replace(/\s+/g, " ").trim();
+  const first = (said.match(/^.{8,}?[.!?](?=\s|$)/)?.[0] ?? said).slice(0, 140).replace(/[.!?]+$/, "").trim();
+  return `changing ${list || "the same files"}${first ? `, as in "${first}"` : ""}`;
+}
 export const REVIEW_SCHEMA = { type: "object", required: ["approve", "issues"], properties: { approve: { type: "boolean" }, issues: { type: "array", maxItems: 10, items: { type: "string" } } } };
 
 // An in-place relay (on your checkout) keeps its state in relay.json; a relay in a worktree of its
@@ -148,9 +230,10 @@ export function turnPrompt(st, tests) {
   const failing = tests?.failures?.length ? ` Failing: ${tests.failures.slice(0, 8).map((f) => f.name ?? f).join("; ")}.` : "";
   const flaky = st.flaky?.length ? ` These tests are flaky (they failed and then passed with no change), so cli-baton re-runs them and doesn't count them; leave them alone: ${st.flaky.slice(0, 5).join("; ")}.` : "";
   const merged = st.catchUp?.pending ? ` cli-baton merged the latest \`${st.catchUp.into}\` into this branch, because it changed while you worked${st.catchUp.conflicts?.length ? ` (with conflicts in ${st.catchUp.conflicts.slice(0, 5).join(", ")})` : ""}: make the task's change work with what changed there, and don't undo those changes.` : "";
+  const tried = st.tried?.length ? ` ${st.tried.map((t) => `Already tried, and it failed the same way: ${t}. Don't repeat it.`).join(" ")}` : "";
   return tests
-    ? `Continue the task. \`${st.verify}\` does not pass yet (${tests.summary ?? `${tests.failed} failed`}).${failing}${flaky}${merged}`
-    : "Continue the task.";
+    ? `Continue the task. \`${st.verify}\` does not pass yet (${tests.summary ?? `${tests.failed} failed`}).${failing}${flaky}${merged}${tried}`
+    : `Continue the task.${tried}`;
 }
 
 /** The shortest time the tests get on each run; a suite that took longer before any change gets three times that. */
@@ -302,6 +385,15 @@ async function runRelay(gw, o) {
   const now = o.now ?? Date.now;
   const sleep = o.sleep ?? ((ms, signal) => new Promise((res) => { const t = setTimeout(res, ms); signal?.addEventListener("abort", () => { clearTimeout(t); res(); }, { once: true }); }));
   const notify = o.notify ?? (() => {});
+  // Phone notifications (D-160): done, stuck, waiting for a reset and needs-review. A failure is a
+  // warning, never the relay's failure. Only the folder's name, the status, one line and the PR link go.
+  const phone = async (status, text, pr) => {
+    if (!o.notifyPhone || !NOTIFY_STATUSES.has(status)) return;
+    try {
+      const results = await o.notifyPhone({ project: basename(st?.repo ?? o.repo ?? o.cwd ?? "."), status, summary: text, pr });
+      for (const r of results ?? []) if (!r.ok) info(`  warning: the ${r.channel} notification failed (${r.error}); the relay goes on`);
+    } catch (e) { info(`  warning: a phone notification failed (${String(e?.message ?? e).slice(0, 200)}); the relay goes on`); }
+  };
   const cfg = { ...RELAY_DEFAULTS, ...Object.fromEntries(Object.entries(o).filter(([k, v]) => k in RELAY_DEFAULTS && v != null)) };
   // Everything this relay starts (agents, tests, checks, and what they start) carries a marker in
   // its environment, so a process a turn leaves running can be told from anything else.
@@ -501,6 +593,8 @@ async function runRelay(gw, o) {
   if (strays.setup.size) info(`  note: setup or the baseline test run left ${strays.setup.size === 1 ? "a process" : `${strays.setup.size} processes`} running; the relay leaves ${strays.setup.size === 1 ? "it" : "them"} alone`);
   const deadline = st.startedAt + cfg.maxHours * 3600000;
   let lastTests = st.turns.at(-1)?.tests ?? null;
+  // Where a rollback may go back to at most: the branch as it was before the first turn (D-159).
+  if (!st.turns.length && !st.startHead) { st.startHead = (await git(o.cwd, ["rev-parse", "HEAD"], o.signal)).out || null; writeRelay(gw, st); }
   let failedRounds = 0;
   const onTargets = o.on?.length ? o.on.flatMap((n) => resolveOn(gw, n)) : null;
   // Automatic switching and learning: what kind of task this is, and each agent's track record on it.
@@ -667,11 +761,22 @@ async function runRelay(gw, o) {
       const rm = await git(o.repo, ["worktree", "remove", "--force", st.worktree], o.signal);
       if (rm.ok) st.worktreeRemoved = true;
     }
+    const doneLine = summary;
     if (review.length) summary += `\n\nReview before you merge:\n${review.map((r) => `- ${r}`).join("\n")}`;
     summary += asked;
+    // --pr: the work as one squashed commit on baton/pr-<id>, pushed and opened as a draft (D-160).
+    if (status === "done" && o.pr && st.turns.length) {
+      const tree = (await git(o.repo ?? o.cwd, ["rev-parse", `${st.branch}^{tree}`], o.signal)).out;
+      const relayId = String(st.id ?? st.branch.replace(/^baton\/relay-/, ""));
+      const body = prBody({ goal: st.goal, requirements: st.ledger ? ledgerRows(st.ledger, tree) : [], testsBefore: st.baseline?.tests, testsAfter: lastTests, turns: st.turns, earlySwitches: st.earlySwitches?.length ?? 0, rollbacks: st.rollbacks?.length ?? 0, review, relayId, branch: st.branch });
+      const p = await (o.openPr ?? openDraftPr)({ repo: o.repo ?? o.cwd, branch: st.branch, into: st.into, base: st.base, relayId, goal: st.goal ?? firstUserText(gw, st.sessionId), summary: doneLine, kind: st.kind, body, env: gw.env });
+      st.pr = { branch: p.branch, ...(p.url ? { url: p.url } : {}), ...(p.pushed ? { pushed: true } : {}), ...(p.problem ? { problem: p.problem } : {}) };
+      summary += p.url ? `\n\nDraft pull request: ${p.url} (one squashed commit on ${p.branch}).` : `\n\nNo pull request: ${p.problem} The relay is still done.`;
+    }
     st.status = status; st.summary = summary; st.endedAt = now();
     writeRelay(gw, st);
     notify({ title: relayTitle(status), message: summary });
+    await phone(status, doneLine, st.pr?.url);
     info(`\n${status === "done" ? "✓" : "■"} ${summary}`);
     return { status, turns: st.turns.length, branch: st.branch, sessionId: st.sessionId, tests: lastTests, ...extra };
   };
@@ -762,8 +867,9 @@ async function runRelay(gw, o) {
       const head = full.slice(0, 7);
       const tree = (await git(o.cwd, ["rev-parse", "HEAD^{tree}"], o.signal)).out;
       const noChange = Boolean(st.base) && (await git(o.cwd, ["rev-parse", `${st.base}^{tree}`], o.signal)).out === tree;
-      const sw = st.switches?.length ? `, switching agents ${st.switches.length} time(s) on its own` : "";
-      const done = `Done in ${st.turns.length} turn(s) across ${new Set(st.turns.map((t) => t.target)).size} agent(s)${sw}: \`${st.verify}\` passes${head ? ` on commit ${head}` : ""}${ver?.note ? ` (${ver.note})` : ""}.`;
+      const sw = `${st.switches?.length ? `, switching agents ${st.switches.length} time(s) on its own` : ""}${st.earlySwitches?.length ? `, switched early ${st.earlySwitches.length} time${st.earlySwitches.length === 1 ? "" : "s"} before a usage limit` : ""}`;
+      const rolled = st.rollbacks?.length ? `, rolling back ${st.rollbacks.length} time${st.rollbacks.length === 1 ? "" : "s"} when the same tests kept failing` : "";
+      const done = `Done in ${st.turns.length} turn(s) across ${new Set(st.turns.map((t) => t.target)).size} agent(s)${sw}${rolled}: \`${st.verify}\` passes${head ? ` on commit ${head}` : ""}${ver?.note ? ` (${ver.note})` : ""}.`;
       const L = st.ledger;
       const rev = L?.rev ?? 0;
       const strict = st.verifyRequirements !== false && Boolean(L?.items?.length);
@@ -907,8 +1013,18 @@ async function runRelay(gw, o) {
     const demoted = (st.demoted ?? []).filter((t) => ready.includes(t));
     const fresh_ = ready.filter((t) => !demoted.includes(t));
     const lead = last && fresh_.includes(last) ? [last, ...fresh_.filter((t) => t !== last)] : fresh_;
-    const ordered = [...lead, ...demoted];
+    let ordered = [...lead, ...demoted];
     if (last && ordered.length && ordered[0] !== last && demoted.includes(last)) info(`\n  ↪ ${last} made no progress in ${st.streak?.target === last ? st.streak.turns : cfg.switchAfter} turns in a row; the work moves to ${ordered[0]}.`);
+    // Near a usage limit: start on the next ready agent instead of losing the turn mid-way (D-158).
+    // Usage that a turn doesn't report (a `codex exec` turn) is read live first, when stale (D-161).
+    if (cfg.switchAt < 100 && ordered.length > 1) for (const t of ordered.slice(0, 2)) await gw.freshQuota?.(t, { maxAgeMs: QUOTA_REFRESH_MS });
+    const early = earlySwitch(gw, ordered, cfg.switchAt, now());
+    if (early) {
+      ordered = early.order;
+      info(`\n  ↪ ${early.from} is at ${early.usedPercent}% of its ${windowLabel(early.window)} window; continuing on ${early.to}`);
+      (st.earlySwitches ??= []).push({ turn: st.turns.length + 1, from: early.from, to: early.to, usedPercent: early.usedPercent, window: early.window, at: now() });
+      writeRelay(gw, st);
+    }
 
     if (!ordered.length) {
       const at = nextReset(gw);
@@ -919,11 +1035,13 @@ async function runRelay(gw, o) {
         // In a queue: don't hold a worker slot while waiting; the queue resumes this relay after the reset.
         st.status = "waiting"; st.waitingUntil = now() + wait; writeRelay(gw, st);
         info(`Every agent is ${waitWhy(gw).what} until ${new Date(now() + wait).toLocaleString()}; this task waits and frees its worker.`);
+        await phone("waiting", `Every agent is at its usage limit; this task waits until ${new Date(now() + wait).toLocaleTimeString()}.`);
         return { status: "waiting", until: now() + wait, turns: st.turns.length, branch: st.branch, sessionId: st.sessionId, id: st.id };
       }
       const why = waitWhy(gw);
       info(`Every agent is ${why.what}. Waiting until ${new Date(now() + wait).toLocaleString()} (${why.until}), then continuing.`);
       notify({ title: "cli-baton relay: waiting for a reset", message: `Every agent is at its limit. Continuing at ${new Date(now() + wait).toLocaleTimeString()}.` });
+      await phone("waiting", `Every agent is at its usage limit; continuing at ${new Date(now() + wait).toLocaleTimeString()}.`);
       st.waitingUntil = now() + wait; writeRelay(gw, st);
       await sleep(wait, o.signal);
       delete st.waitingUntil;
@@ -931,6 +1049,7 @@ async function runRelay(gw, o) {
     }
 
     const prompt = turnPrompt(st, lastTests);
+    const headBefore = (await git(o.cwd, ["rev-parse", "HEAD"], o.signal)).out || null;
     // Each turn's verify run gets an id of its own, so its result can't be confused with an earlier one.
     const runId = `${st.sessionId}#${st.turns.length + 1}@${now()}-${Math.random().toString(36).slice(2, 8)}`;
     let result = null, failure = null, snap = null;
@@ -989,7 +1108,7 @@ async function runRelay(gw, o) {
     const commit = await checkpoint(o.cwd, info, `relay turn ${st.turns.length + 1} (${result.target}): ${passed ? "tests pass" : lastTests.summary ?? `${lastTests.failed} failing`}`, o.signal);
     // The agent changed nothing and the tests still fail. Before that counts as no progress, run
     // them once more on the same code: a test the task started with may be one that flakes.
-    const unchanged = commit.ok && Boolean(st.turns.at(-1)?.diffHash) && st.turns.at(-1).diffHash === commit.treeHash;
+    const unchanged = commit.ok && Boolean(kept(st.turns.at(-1))?.diffHash) && kept(st.turns.at(-1)).diffHash === commit.treeHash;
     if (!passed && unchanged) {
       lastTests = summarize(await rerunIfFlaky(st, lastTests, () => runVerify(st.verify, o.cwd, vopts(st, o, gw)).catch(() => null), info, { always: true }));
       passed = passes(lastTests);
@@ -1003,7 +1122,7 @@ async function runRelay(gw, o) {
     addSpend(st, result);
     delete st.inFlight;
     st.crashes = 0;
-    st.turns.push({ n: st.turns.length + 1, target: result.target, handoffFrom: result.handoff?.from ?? null, at: now(), tests: lastTests, commit: commit.sha, diffHash: commit.treeHash, ...(result.usage ? { usage: { input: result.usage.input ?? 0, output: result.usage.output ?? 0, usd: result.cost?.usd ?? 0 } } : {}), ...(commit.ok ? {} : { uncommitted: true }) });
+    st.turns.push({ n: st.turns.length + 1, target: result.target, handoffFrom: result.handoff?.from ?? null, at: now(), tests: lastTests, commit: commit.sha, diffHash: commit.treeHash, head: (await git(o.cwd, ["rev-parse", "HEAD"], o.signal)).out || null, headBefore, ...(result.usage ? { usage: { input: result.usage.input ?? 0, output: result.usage.output ?? 0, usd: result.cost?.usd ?? 0 } } : {}), ...(commit.ok ? {} : { uncommitted: true }) });
     // A turn that changed nothing and ended on a question waited for an answer no one will give.
     const question = !commit.sha && commit.ok ? questionIn(result.text) : null;
     if (question) {
@@ -1015,7 +1134,8 @@ async function runRelay(gw, o) {
     else st.uncommitted = { error: commit.error, failures: (st.uncommitted?.failures ?? 0) + 1 };
     if (lessons) await learnFromTurn(lessons, st, o, lastTests, commit, adapterOf(result.target));
     const from = last ?? ordered[0];
-    if (from && result.target !== from) (st.switches ??= []).push({ turn: st.turns.length, from, to: result.target, reason: stops[from] ?? (demoted.includes(from) ? "no progress" : ordered.includes(from) ? "error" : "limit") });
+    // An early switch near a usage limit is counted on its own (st.earlySwitches), not here.
+    if (from && result.target !== from && !(early && early.from === from && early.to === result.target)) (st.switches ??= []).push({ turn: st.turns.length, from, to: result.target, reason: stops[from] ?? (demoted.includes(from) ? "no progress" : ordered.includes(from) ? "error" : "limit") });
     writeRelay(gw, st);
     info(`  ${passed ? "✓" : "✗"} ${st.verify}: ${lastTests.summary}${commit.sha ? ` · checkpoint ${commit.sha.slice(0, 8)}` : ""}`);
 
@@ -1030,7 +1150,7 @@ async function runRelay(gw, o) {
     delete st.pendingReview;
     delete st.pendingRequirements; // re-checked below when verify passes
     delete st.pendingVerification; // re-judged below when verify passes
-    const prevTurn = st.turns.at(-2);
+    const prevTurn = kept(st.turns.at(-2));
     const sameTree = Boolean(prevTurn?.diffHash) && prevTurn.diffHash === commit.treeHash;
     if (passed) {
       const r = await onPass(result.target);
@@ -1046,6 +1166,17 @@ async function runRelay(gw, o) {
     noteTurn(result.target, !sameTree && improved(prevTurn?.tests ?? st.baseline?.tests, lastTests) ? "progress" : "none");
     writeRelay(gw, st);
 
+    // Thrash: the same failures after two turns that changed the same files. Go back to the best
+    // checkpoint so far, keep what was discarded, and tell the next agent what not to repeat (D-159).
+    if (cfg.maxRollbacks > 0 && (st.rollbacks?.length ?? 0) < cfg.maxRollbacks) {
+      const rb = await rollBackOnThrash(gw, st, o, result.text);
+      if (rb) {
+        lastTests = rb.tests;
+        info(`  ↺ rolled back ${rb.commits} commit${rb.commits === 1 ? "" : "s"} to ${rb.to.slice(0, 8)}: same ${rb.failed} failure${rb.failed === 1 ? "" : "s"}; the next agent is told not to repeat ${rb.summary}`);
+        continue;
+      }
+    }
+
     // Stalled: the same failing count and the same tree for stallTurns turns in a row.
     const recent = st.turns.slice(st.stallFrom ?? 0).slice(-stallWindow);
     if (recent.length === stallWindow && recent.every((t) => t.diffHash === recent[0].diffHash && t.tests?.failed === recent[0].tests?.failed)) {
@@ -1055,6 +1186,57 @@ async function runRelay(gw, o) {
     if (cycle) return await finish("stuck", `The agents are going in circles: the code went back to exactly what it was after turn ${cycle.firstTurn} ${cycle.count} times, with no fewer failing tests. Work so far is on ${st.branch}; give the next agent a hint with \`cli-baton run --session ${st.sessionId} --agent --allow-edits "<hint>"\`, then \`cli-baton relay --resume\`.`);
   }
 }
+
+/** A turn as later turns should compare against: after a rollback, the checkpoint it went back to. */
+function kept(t) {
+  return t?.rolledBackTo ? { ...t, tests: t.rolledBackTo.tests, diffHash: t.rolledBackTo.diffHash } : t;
+}
+
+/**
+ * Roll back on thrash (D-159): when the last two turns both committed changes to the same files and
+ * left the same tests failing, with no better result, the relay's own branch goes back to the last
+ * checkpoint that set a new best result. Only ever the relay's own branch, checked out in its own
+ * checkout, and only when no merge is in the way. Returns what it did, or null.
+ */
+async function rollBackOnThrash(gw, st, o, lastMessage) {
+  const live = st.turns.slice(st.stallFrom ?? 0).filter((t) => !t.discarded);
+  const [a, b] = live.slice(-2);
+  if (!a || !b || b !== st.turns.at(-1) || !a.head || !b.head || !a.headBefore || !b.headBefore) return null;
+  if (a.head === a.headBefore || b.head === b.headBefore || b.headBefore !== a.head) return null;
+  if (!sameFailures(a.tests, b.tests) || betterTests(b.tests, a.tests)) return null;
+  const files = async (from, to) => (await git(o.cwd, ["diff", "--name-only", from, to], o.signal)).out.split(/\r?\n/).filter(Boolean).sort();
+  const fa = await files(a.headBefore, a.head), fb = await files(b.headBefore, b.head);
+  if (!fa.length || fa.join("\n") !== fb.join("\n")) return null;
+  // The last checkpoint that set a new best: from the branch before the first turn, through every turn still on it.
+  let best = st.startHead ? { head: st.startHead, tests: st.baseline?.tests ?? null } : null;
+  for (const t of st.turns) if (!t.discarded && t.head && t.tests && (best ? betterTests(t.tests, best.tests) : !t.tests.incomplete && Number.isInteger(t.tests.failed))) best = t;
+  if (!best?.head || best.head === b.head) return null;
+  const branch = (await git(o.cwd, ["symbolic-ref", "--quiet", "--short", "HEAD"], o.signal)).out;
+  if (!branch || branch !== st.branch) return null;
+  if (!(await git(o.cwd, ["merge-base", "--is-ancestor", best.head, "HEAD"], o.signal)).ok) return null;
+  if ((await git(o.cwd, ["rev-list", "--merges", `${best.head}..HEAD`], o.signal)).out) return null;
+  if ((await git(o.cwd, ["status", "--porcelain", "--", ".", ":(exclude).clibaton"], o.signal)).out) return null;
+  const commits = Number((await git(o.cwd, ["rev-list", "--count", `${best.head}..HEAD`], o.signal)).out) || 0;
+  const discardedFiles = await files(best.head, b.head);
+  const n = (st.rollbacks?.length ?? 0) + 1;
+  const relayId = String(st.id ?? st.branch.replace(/^baton\/relay-/, "")).replace(/[^\w.-]/g, "-");
+  const ref = `refs/baton/discarded/${relayId}/${n}`;
+  if (!(await git(o.cwd, ["update-ref", ref, b.head], o.signal)).ok) return null;
+  if (!(await git(o.cwd, ["reset", "-q", "--hard", best.head], o.signal)).ok) return null;
+  const summary = whatWasTried(discardedFiles, lastMessage);
+  const failed = b.tests.failed ?? failNames(b.tests).length;
+  const tree = (await git(o.cwd, ["rev-parse", "HEAD^{tree}"], o.signal)).out;
+  const bestTurn = st.turns.indexOf(best);
+  for (const t of st.turns.slice(bestTurn + 1)) t.discarded = true;
+  b.rolledBackTo = { head: best.head, tests: best.tests, diffHash: tree };
+  (st.rollbacks ??= []).push({ turn: b.n, from: b.head, to: best.head, commits, ref, failed, files: discardedFiles.slice(0, 20), summary, at: Date.now() });
+  st.tried = [...(st.tried ?? []), summary].slice(-cfgRollbackNotes);
+  st.stallFrom = st.turns.length; // the code went back on purpose: judge stalls and cycles from here
+  writeRelay(gw, st);
+  try { gw.sessions.note(st.sessionId, { kind: "fact", text: `Already tried, and it failed the same way: ${summary}. Don't repeat it.` }); } catch { /* the prompt still says it */ }
+  return { to: best.head, commits, failed, summary, tests: best.tests ?? b.tests };
+}
+const cfgRollbackNotes = 3;
 
 /**
  * After a crash: the process that ran the turn recorded in st.inFlight is gone, and the agent may
