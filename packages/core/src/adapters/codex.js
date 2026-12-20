@@ -3,6 +3,7 @@
 // continues it. `exec resume` has no --sandbox flag, so the sandbox is set via `-c` everywhere.
 import { mkdirSync, writeFileSync, readFileSync, existsSync } from "node:fs";
 import { join } from "node:path";
+import { homedir } from "node:os";
 import { defineAdapter, envOf } from "../adapter.js";
 import { GatewayError } from "../errors.js";
 import { findCli, npmShimTarget } from "../process.js";
@@ -11,6 +12,20 @@ import { estimateTokens } from "../tokens.js";
 import { toStrictSchema, stripStrictNulls, isStrictSchema } from "../schema.js";
 import { probeCli, helpHas } from "../probe.js";
 import { readCodexQuota, runAppServerTurn, listCodexModels } from "./codex-app-server.js";
+
+/** The model to pin: the configured one when the account offers it, else the account's default (D-167). */
+export function pickCodexModel(list, chosen) {
+  return (chosen && list.some((m) => m.id === chosen) ? chosen : list[0]?.id) ?? null;
+}
+
+/** The top-level `model = "…"` in Codex's config.toml ($CODEX_HOME or ~/.codex), or null. */
+export function configuredCodexModel(env = process.env) {
+  try {
+    const dir = env.CODEX_HOME || join(env.USERPROFILE || env.HOME || homedir(), ".codex");
+    const top = readFileSync(join(dir, "config.toml"), "utf8").split(/^\s*\[/m)[0];
+    return /^\s*model\s*=\s*["']([^"'\r\n]+)["']/m.exec(top)?.[1]?.trim() || null;
+  } catch { return null; }
+}
 
 export function codexBin(env) {
   if (env.CODEX_JS) return env.CODEX_JS;
@@ -87,10 +102,17 @@ export default defineAdapter({
   async detect(ctx) {
     const bin = codexBin(ctx.env);
     if (!bin) return [];
-    // Pin the account's own default model (model/list). A model set in config.toml may not be
-    // available to this account; when the list can't be read, the CLI's default is used.
+    // The model the user chose in config.toml when this account offers it; otherwise the account's
+    // default (model/list). A model the account doesn't have would fail every turn (seen for real
+    // with an unavailable model), and ignoring a valid choice ran a costlier model than the user
+    // picked (seen for real: gpt-6.1-terra instead of the configured gpt-6.1-sol, D-167). When the
+    // list can't be read, the CLI's own default is used.
     let model = null;
-    try { model = (await listCodexModels({ bin, env: ctx.env }))[0]?.id ?? null; } catch { /* older CLI or signed out */ }
+    try {
+      const list = await listCodexModels({ bin, env: ctx.env });
+      const chosen = configuredCodexModel(ctx.env);
+      model = pickCodexModel(list, chosen);
+    } catch { /* older CLI or signed out */ }
     return [{ id: "codex", model, tier: "best", adapter: "codex", provider: "openai-subscription", bin }];
   },
   async probe(ctx, target = {}) {

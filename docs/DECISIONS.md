@@ -1513,3 +1513,17 @@ and why. P-entries were provisional choices made while the design awaited approv
     These are filtered now; fact retention and the fixture precision are unchanged. Still open:
     real facts lists keep plans and trivia, and the fixture precision overstates real precision.
     The next step is a private labelled sample of real sessions to measure against.
+
+- **D-167 What the maintainer's dashboard showed.** Three discrepancies, from the maintainer's own
+  dashboard:
+  - **Claude's row read "seven_day · 100% used" beside "ready"**, with a reset 40 hours ago. The
+    dashboard showed the fullest window without checking that it had already reset; `cli-baton
+    quota` already said "has reset since; no fresh reading". Now only windows still open count, and
+    a reading whose windows have all reset says so.
+  - **Codex ran `gpt-6.1-terra`, the account's default (a model for visual work and computer
+    use), although the user's config.toml chose `gpt-6.1-sol`.** cli-baton pinned the account default
+    to avoid models the account lacks, which had failed every turn before. Now the configured model
+    is used when the account's model list has it, with the default only as the fallback.
+  - **The dashboard showed none of the day's relays,** which had all run inside Claude desktop.
+    Windows gives Store apps their own copy of `%LOCALAPPDATA%`, so the two places keep separate
+    state. This is documented in Troubleshooting; cli-baton can't see across that boundary.

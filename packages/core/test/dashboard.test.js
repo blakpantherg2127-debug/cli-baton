@@ -189,3 +189,32 @@ test("dashboard page: its script renders the report, escapes what agents wrote, 
     assert.match(els.agents.innerHTML, /<b>aa<\/b>/);
   } finally { await gw.close(); }
 });
+
+test("dashboard: a usage window that has reset since its reading isn't shown as current (found for real, D-167)", async () => {
+  const dir = repo();
+  const gw = await gateway(dir);
+  try {
+    const now = Date.now();
+    // Read 40 hours ago at 100%, reset since: the agent is ready, and 100% says nothing about now.
+    gw.state.recordQuota({ provider: "acme", source: "test", at: now - 41 * 3600000, allowed: true, windows: [{ name: "seven_day", usedPercent: 100, resetsAt: now - 40 * 3600000 }] });
+    gw.state.recordQuota({ provider: "bolt", source: "test", at: now, allowed: true, windows: [{ name: "5h", usedPercent: 30, resetsAt: now + 3600000 }, { name: "weekly", usedPercent: 90, resetsAt: now - 1000 }] });
+    const d = await dashboardReport(gw, { cwds: [dir], now });
+    const aa = d.agents.find((a) => a.target === "aa"), bb = d.agents.find((a) => a.target === "bb");
+    assert.equal(aa.window, null);
+    assert.match(aa.usageNote, /reset since its last reading/);
+    assert.deepEqual({ name: bb.window.name, used: bb.window.usedPercent }, { name: "5h", used: 30 }, "the open window, not the fuller one that has reset");
+    assert.match(renderDashboardText(d), /aa\s+ready · reset since its last reading/);
+  } finally { await gw.close(); }
+});
+
+test("codex: the model chosen in config.toml is used when the account offers it, else the account's default (found for real, D-167)", async () => {
+  const { pickCodexModel, configuredCodexModel } = await import("../src/adapters/codex.js");
+  const list = [{ id: "gpt-6.1-terra", isDefault: true }, { id: "gpt-6.1-sol", isDefault: false }];
+  assert.equal(pickCodexModel(list, "gpt-6.1-sol"), "gpt-6.1-sol", "a valid choice is kept");
+  assert.equal(pickCodexModel(list, "gpt-6.3-astra"), "gpt-6.1-terra", "a model the account lacks falls back to its default");
+  assert.equal(pickCodexModel(list, null), "gpt-6.1-terra");
+  const home = mkdtempSync(join(tmpdir(), "codex-home-"));
+  writeFileSync(join(home, "config.toml"), 'personality = "pragmatic"\nmodel = "gpt-6.1-sol"\n\n[profiles.fast]\nmodel = "gpt-6-luna"\n');
+  assert.equal(configuredCodexModel({ CODEX_HOME: home }), "gpt-6.1-sol", "the top-level model, not a profile's");
+  assert.equal(configuredCodexModel({ CODEX_HOME: join(home, "missing") }), null);
+});

@@ -103,11 +103,16 @@ export async function dashboardReport(gw, { cwds = [], projects = null, now = Da
   const byProvider = new Map(providers.map((p) => [p.provider, p]));
   const agents = gw.status().targets.map((t) => {
     const p = byProvider.get(t.provider);
-    const w = p?.windows?.find((x) => x.blocking) ?? [...(p?.windows ?? [])].sort((a, b) => (b.usedPercent ?? 0) - (a.usedPercent ?? 0))[0] ?? null;
+    // A window that has reset since it was read says nothing about now (found for real: "seven_day ·
+    // 100% used" beside "ready", with a reset 40 hours ago). Only windows still open count (D-167).
+    const open = (p?.windows ?? []).filter((x) => !x.resetsAt || x.resetsAt > now);
+    const w = open.find((x) => x.blocking) ?? [...open].sort((a, b) => (b.usedPercent ?? 0) - (a.usedPercent ?? 0))[0] ?? null;
+    const stale = !w && (p?.windows ?? []).length > 0;
     return {
       target: t.target, adapter: t.adapter, provider: t.provider, model: t.model ?? null, state: t.state,
       until: t.until ?? null, code: t.code ?? null, reason: t.reason ?? null, agentMode: Boolean(t.capabilities?.agentMode),
       window: w ? { name: w.name, usedPercent: w.usedPercent ?? null, resetsAt: w.resetsAt ?? null } : null,
+      ...(stale ? { usageNote: "reset since its last reading; no fresh reading yet" } : {}),
       predictedWall: p?.predictedWall ?? null
     };
   });
@@ -181,7 +186,7 @@ async function load(){const res=await fetch("/dashboard.json",{headers:{authoriz
  $("queued").innerHTML=d.queued.length?'<table><tr><th>task</th><th>project</th><th>state</th></tr>'+d.queued.map((q)=>'<tr><td>'+esc(q.goal)+'</td><td>'+esc(q.project)+'</td><td>'+(q.notBefore?'waits for a reset, '+rel(q.notBefore):esc(q.status))+(q.queueRunning?'':' <span class="muted">(queue not running)</span>')+'</td></tr>').join("")+'</table>':'<p class="empty">Nothing queued.</p>';
  $("agents").innerHTML='<table><tr><th>agent</th><th>state</th><th>limit</th><th>reset</th></tr>'+d.agents.map((a)=>{const st=a.state==="ready"?["ok","ready"]:a.state==="cooling"?["warn","at its limit"]:a.state==="over-budget"?["warn","over budget"]:["bad",a.state];
   const w=a.window;const u=w&&w.usedPercent!=null?w.usedPercent:null;const col=u==null?"":u>=95?"var(--bad)":u>=75?"var(--warn)":"var(--ok)";
-  const lim=w?esc(w.name)+(u!=null?' · '+u+'% used<div class="bar"><div class="fill" style="width:'+Math.min(100,u)+'%;background:'+col+'"></div></div>':''):'<span class="muted">'+(a.adapter==="claude"?"reported during calls":"no official signal")+'</span>';
+  const lim=w?esc(w.name)+(u!=null?' · '+u+'% used<div class="bar"><div class="fill" style="width:'+Math.min(100,u)+'%;background:'+col+'"></div></div>':''):'<span class="muted">'+(a.usageNote?esc(a.usageNote):a.adapter==="claude"?"reported during calls":"no official signal")+'</span>';
   const reset=a.until?at(a.until)+' <span class="muted">('+rel(a.until)+')</span>':w&&w.resetsAt?at(w.resetsAt)+' <span class="muted">('+rel(w.resetsAt)+')</span>':'';
   return '<tr><td><b>'+esc(a.target)+'</b><div class="muted">'+esc(a.provider)+(a.model?' · '+esc(a.model):'')+'</div></td><td class="'+st[0]+'">'+st[1]+(a.code&&a.state!=="ready"?'<div class="muted">'+esc(a.code)+'</div>':'')+'</td><td>'+lim+(a.predictedWall?'<div class="muted">at this pace, limit '+rel(a.predictedWall)+'</div>':'')+'</td><td>'+reset+'</td></tr>'}).join("")+'</table>';
  const s=d.spending;const rows=Object.entries(s.byAgent);
@@ -223,7 +228,7 @@ export function renderDashboardText(d) {
   for (const r of d.relays) lines.push(`  ${r.phase.padEnd(11)} ${r.project}: ${r.goal ?? "(picked up)"} · ${r.turns} turn(s)${r.agent ? ` · on ${r.agent}` : ""}${r.awaiting ? ` · waiting for ${r.awaiting}` : ""}${r.waitingUntil ? ` · resumes ${new Date(r.waitingUntil).toLocaleString()}` : ""}`);
   for (const q of d.queued) lines.push(`  queued      ${q.project}: ${q.goal}`);
   lines.push("Agents:");
-  for (const a of d.agents) lines.push(`  ${a.target.padEnd(16)} ${a.state}${a.until ? ` until ${new Date(a.until).toLocaleString()}` : ""}${a.window?.usedPercent != null ? ` · ${a.window.name} ${a.window.usedPercent}% used${a.window.resetsAt ? `, resets ${new Date(a.window.resetsAt).toLocaleString()}` : ""}` : ""}`);
+  for (const a of d.agents) lines.push(`  ${a.target.padEnd(16)} ${a.state}${a.until ? ` until ${new Date(a.until).toLocaleString()}` : ""}${a.usageNote ? ` · ${a.usageNote}` : ""}${a.window?.usedPercent != null ? ` · ${a.window.name} ${a.window.usedPercent}% used${a.window.resetsAt ? `, resets ${new Date(a.window.resetsAt).toLocaleString()}` : ""}` : ""}`);
   const t = d.spending.total;
   lines.push(`Spending: ${t.input + t.output} tokens${t.usd ? `, $${t.usd.toFixed(2)} priced` : ""}`);
   if (d.finished.length) lines.push("Finished:");
