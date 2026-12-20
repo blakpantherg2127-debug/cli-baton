@@ -1384,3 +1384,132 @@ and why. P-entries were provisional choices made while the design awaited approv
   `account/rateLimits/read` through a short-lived app server, with no model call. A read that fails
   leaves the old reading in place. Checked for real: Codex's live read returned 3% of the 5-hour
   window and 0% of the weekly one, in about a second.
+- **D-162 Cleaner handoffs on long sessions.** On real long sessions the handoff's Decisions and
+  Facts lists picked up junk:
+  - markdown table rows ("| #119 | worktree removal … | 7 pass, Windows running |"),
+  - the agent's narration and status lines ("Instead I'll prove it in CI.", "All seven PRs are
+    waiting on CI"),
+  - the user's own requests repeated as facts,
+  - quoted lists from a compaction summary,
+  - and sentences cut off mid-word.
+
+  A next agent reading a list where most items are noise skims past the few that matter.
+
+  First a precision eval was written, with no change to the extractor: six synthetic long sessions
+  in Claude Code and Codex log shapes, one compacted, each sentence labelled real, noise or stale (a
+  fact the session later changed). They are imported the way `cli-baton continue` imports a log, and
+  the score is the share of Decisions and Facts that are real, the share of real items kept, and the
+  items cut mid-word. Baseline: 54 of 141 real (38.3%), 59 of 62 real ones kept, 1 cut mid-word.
+
+  Then the extractor learned that some sentences are never a decision or a fact, whatever words
+  they hold:
+  - a table row,
+  - a test-run or CI status line ("Run 4: 328 passed …", "still running", "waiting on CI"),
+  - the agent's echo of the request ("You asked me to …"),
+  - a short remark ("That matches the CI rate."),
+  - narration that opens with a connector ("Instead I'll …"),
+  - a question,
+  - and a user's request to do something now ("Fix #121 and push.", "Open the PR.").
+
+  A request with a constraint, a decision or a reason ("Use src/lock.js instead of a new
+  mechanism", "Keep the Node 22 job") still counts. A compaction summary's quoted lines are someone's
+  words, not decisions. "Pushed" and "opened" are done-reports, not facts. `clip` now cuts at the
+  last space, or inside a long token at its punctuation, never in the middle of a word.
+
+  After: 54 of 55 real (98.2%), 59 of 62 kept, 0 cut mid-word. Fact retention is unchanged (97.9%,
+  98.3%, 97.9%), and every existing handoff test passes. `npm run eval` fails below 90% precision
+  or on any item cut mid-word.
+
+  Limits: the rules were written after reading the fixtures' noise, so 98.2% is how well they fit
+  sessions like these, not a held-out score. The real check is the maintainer's own long logs.
+- **D-163 A guard against vendor log changes.** Claude Code and Codex change their log formats
+  without notice. The real surprises so far: a compaction summary that opens with an injected
+  `<artifact-content-authored-by-others/>` notice and has titles without colons (D-156), and a Codex
+  log with a stretch of NUL bytes from a crash (D-157). Each was found only when a handoff came out
+  wrong. An import ignored any record of a kind it didn't read, so a new kind of record that
+  mattered would have gone missing without a word.
+
+  Now:
+  - **Fixtures pin today's shapes** (`test/fixtures/vendor-logs`), all synthetic: a Claude Code 2.1
+    log, a Codex 0.77 rollout and an Antigravity session replayed over ACP. They hold the real
+    surprises, and every record kind cli-baton reads or skips: snapshots, the queue, progress,
+    meta records, tool results, thinking, turn context, reasoning, custom tool calls, compacted
+    history. Contract tests fail when an import loses turns, ids, timestamps, the compaction summary
+    or the latest request.
+  - **Each import counts records it doesn't know.** `KNOWN_RECORDS` in `src/spec.js` lists the kinds
+    it knows. An unknown Claude record type, Claude content block, Codex record or payload type, or
+    ACP update kind is counted by name, and the import says so once: "3 records of a kind cli-baton
+    doesn't know yet were skipped: session-insight, assistant content video_clip". The message goes
+    in the gateway import's warnings and in `continue`'s message, and the rest still imports. Lines
+    of a known kind are still skipped unparsed. A line whose kind isn't known is parsed only to name
+    it.
+  - **`cli-baton doctor` checks the newest logs.** It reads the newest local Claude Code and Codex
+    logs, only reading them (the agent may have them open), and reports whether cli-baton knows every
+    kind of record in them. It names any unknown kinds and the CLI version that wrote the log (Claude
+    Code's `version`, Codex's `cli_version`), so a format change shows up on the day it happens. An
+    unknown kind is a warning, not a failure.
+
+  Still open: the list of known kinds is what real logs and the vendors' docs showed up to now. A
+  kind the vendors already write and that isn't on it will show as unknown until it is added. The
+  first `doctor` run on the maintainer's PC is the check.
+- **D-164 A compact code map in the handoff.** A handoff named the files a session touched, but not
+  what is in them, so the next agent's first minutes went to opening files to find where things
+  are. Now, when the session is a coding task in a git repo, the handoff ends with a "Code map".
+  It lists the files the session touched or named, most-touched first (changed files, then
+  mentions), each with its top-level symbols and their line numbers, read from the files at the
+  current commit (`git show HEAD:<file>`), not the working tree.
+
+  The extractor is a few line patterns per language, with no Tree-sitter and no native dependency:
+  - JavaScript/TypeScript functions, classes, interfaces, types, enums and exported values,
+  - Python `def` and `class`,
+  - Go `func` and struct or interface types,
+  - Rust `fn`, `struct`, `enum`, `trait`, `mod` and `impl`.
+
+  Only unindented lines count. Other languages get the file name only. The map never holds file
+  contents beyond symbol names.
+
+  Hard cap: 2% of the handoff budget, and never more than 800 tokens. In a prompt the budget is the
+  compiled input budget. The handoff file an interactive agent reads takes 2% of 32,000 tokens.
+  Files that don't fit are counted. In the context compiler the map is a source of its own at
+  priority 90, so a tight budget can drop it before the handoff itself. It's off when the repo isn't
+  git, when the session touched or named no file in the current commit, and with `--no-code-map`
+  (`codeMap: false` for the library).
+
+  Measured on the eval's 30 sessions, in a repo holding every file they name: the handoff file grew
+  from 559 to 599 tokens on average (+7.2%), with a map in 26 of 30 and the largest at 63 tokens.
+  Fact retention stayed at 97.9%, 98.3% and 97.9% with the map in play. In those tight eval budgets
+  (200–2,000 tokens) 2% leaves no room, so no prompt there carried it. That shows the cap works;
+  whether the map helps an agent is unmeasured.
+
+  Still unproven: whether a real agent uses the map, which only a real run on the maintainer's PC
+  can show.
+
+- **D-165 What D-162–D-164 missed on real logs.** D-162–D-164 were built in the cloud, against
+  synthetic fixtures. Checked on the maintainer's PC against scratch copies of 7 real sessions (5
+  Claude Code, 2 Codex) and the 50 newest real logs, four things didn't hold:
+  - **The code map** was built from whatever folder cli-baton ran in. A Chouse session continued
+    from the cli-baton folder got a map of cli-baton's own docs. Now a map is built only when that
+    folder holds the session's own project: the same repository (a worktree counts), or a clone
+    sharing its first commit. Otherwise there's no map. On the real Chouse session in its own folder
+    (read only), the map lists Chouse's files and symbols.
+  - **The format guard** reported routine records as unknown on every real import ("7027 records
+    … skipped"), and `doctor` flagged both agents' logs as possibly changed on a machine where
+    nothing had changed. The census of 50 real logs found 20 Claude Code kinds (`api-request-blob`,
+    `atis-latch`, `last-prompt`, `cost-state` …) and 11 Codex kinds (`token_usage_record`,
+    `world_state`, `item_completed`, encrypted `agent_message` between sub-agents …). None of them
+    carries conversation text, so they're known now: 0 unknown across all 50, and `doctor` shows ✓
+    for both.
+  - **Codex's own `/goal`** lives in `event_msg thread_goal_updated` (`goal.objective`, with
+    character references like `&#x20;`). It was skipped, so a real Codex session's goal was its first
+    message ("WHATS youre honest assesment…"). Now the latest active objective is the goal, decoded.
+  - **Handoff precision** went from 38.3% to 98.2% on the fixtures, but barely changed on real
+    logs, whose noise has other shapes:
+    - a plan behind a lead clause ("While CI finishes, I'll start step 4…"),
+    - CI and pull-request status ("CI for #119 … one Windows job left"),
+    - the previous agent's own environment ("this session still can't run any command"),
+    - its tooling ("switching to the Write tool"),
+    - a long user request with numbers in it taken for a fact.
+
+    These are filtered now; fact retention and the fixture precision are unchanged. Still open:
+    real facts lists keep plans and trivia, and the fixture precision overstates real precision.
+    The next step is a private labelled sample of real sessions to measure against.
