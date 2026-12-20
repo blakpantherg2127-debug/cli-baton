@@ -87,7 +87,7 @@ test("dashboard: finished relays carry their verification; running, waiting and 
 
     const aa = d.agents.find((a) => a.target === "aa"), bb = d.agents.find((a) => a.target === "bb");
     assert.equal(aa.state, "ready");
-    assert.deepEqual(aa.window, { name: "5h", usedPercent: 81, resetsAt: now + 1800000 });
+    assert.deepEqual(aa.window, { name: "5h", usedPercent: 81, resetsAt: now + 1800000, readAt: now });
     assert.equal(bb.state, "cooling");
     assert.equal(bb.until, now + 7200000);
 
@@ -217,4 +217,35 @@ test("codex: the model chosen in config.toml is used when the account offers it,
   writeFileSync(join(home, "config.toml"), 'personality = "pragmatic"\nmodel = "gpt-6.1-sol"\n\n[profiles.fast]\nmodel = "gpt-6-luna"\n');
   assert.equal(configuredCodexModel({ CODEX_HOME: home }), "gpt-6.1-sol", "the top-level model, not a profile's");
   assert.equal(configuredCodexModel({ CODEX_HOME: join(home, "missing") }), null);
+});
+
+test("dashboard: a limit hit in Claude Code itself shows, from Claude Code's own log, and every reading says how old it is (found for real, D-168)", async () => {
+  const dir = repo();
+  const home = mkdtempSync(join(tmpdir(), "claude-home-"));
+  mkdirSync(join(home, "projects", "-c-proj"), { recursive: true });
+  const now = Date.now();
+  // The shape Claude Code writes when a limit refuses a request (seen in real logs): no percentage.
+  const line = (resetsAt, ts) => JSON.stringify({ type: "assistant", timestamp: new Date(ts).toISOString(), isApiErrorMessage: true, quotaLimits: { status: "rejected", resetsAt: Math.floor(resetsAt / 1000), rateLimitType: "five_hour", overageStatus: "rejected" } });
+  const log = join(home, "projects", "-c-proj", "s.jsonl");
+  writeFileSync(log, [line(now - 3600000, now - 5 * 3600000), line(now + 2 * 3600000, now - 600000)].join("\n") + "\n");
+  const gw = await createGateway({ adapters: [solver("claude"), solver("bb")], detect: false, stateDir: join(dir, ".clibaton"), sharedStateDir: false,
+    env: { ...process.env, CLAUDE_CONFIG_DIR: home }, config: { targets: { "claude-opus": { adapter: "claude", provider: "anthropic-subscription" }, bb: { adapter: "bb", provider: "bolt" } } } });
+  try {
+    gw.state.recordQuota({ provider: "bolt", source: "test", at: now - 7200000, allowed: true, windows: [{ name: "weekly", usedPercent: 16, resetsAt: now + 86400000 }] });
+    const d = await dashboardReport(gw, { cwds: [dir], now });
+    const c = d.agents.find((a) => a.target === "claude-opus"), b = d.agents.find((a) => a.target === "bb");
+    assert.deepEqual({ window: c.claudeWall.window, resetsAt: c.claudeWall.resetsAt }, { window: "five_hour", resetsAt: Math.floor((now + 2 * 3600000) / 1000) * 1000 });
+    assert.match(renderDashboardText(d), /claude-opus\s+ready · at its limit in Claude Code \(five_hour\) until/);
+    assert.equal(b.window.readAt, now - 7200000, "a reading carries when it was read");
+    // Once that limit has reset, nothing is claimed.
+    writeFileSync(log, line(now - 60000, now - 600000) + "\n");
+    const d2 = await dashboardReport(gw, { cwds: [dir], now });
+    assert.equal(d2.agents.find((a) => a.target === "claude-opus").claudeWall, undefined);
+  } finally { await gw.close(); }
+});
+
+test("a failed worktree's error keeps git's reasons, not its progress lines (found for real, D-168)", async () => {
+  const { gitError } = await import("../src/relay.js");
+  const raw = "Preparing worktree (new branch 'b')\nerror: unable to create file a.md: Filename too long\n" + Array.from({ length: 27 }, (_, i) => `Updating files: ${74 + i}% (${612 + i}/823)`).join("\r") + "\nUpdating files: 100% (823/823), done.\nfatal: Could not reset index file to revision 'HEAD'.";
+  assert.equal(gitError(raw), "Preparing worktree (new branch 'b')\nerror: unable to create file a.md: Filename too long\nfatal: Could not reset index file to revision 'HEAD'.");
 });

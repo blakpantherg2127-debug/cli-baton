@@ -5,7 +5,8 @@
 // never reaches a server log), like `quota --serve`.
 import { createServer } from "node:http";
 import { FINAL_STATUSES } from "./relay-status.js";
-import { existsSync } from "node:fs";
+import { existsSync, readdirSync, statSync, openSync, readSync, closeSync } from "node:fs";
+import { claudeProjectsDir } from "./locate.js";
 import { join, resolve, basename } from "node:path";
 import { tokenMatches } from "./server.js";
 import { listRelays } from "./relay.js";
@@ -101,6 +102,9 @@ export async function dashboardReport(gw, { cwds = [], projects = null, now = Da
   let providers = [];
   if (quota) { try { providers = (await quotaReport(gw, { refresh })).providers; } catch { providers = []; } }
   const byProvider = new Map(providers.map((p) => [p.provider, p]));
+  // A limit hit in Claude Code itself (cli-baton wasn't running it) is in Claude Code's own logs,
+  // read only: the window and when it resets. Claude reports no percentage there (D-168).
+  const claudeWall = readClaudeWall(gw.env, now);
   const agents = gw.status().targets.map((t) => {
     const p = byProvider.get(t.provider);
     // A window that has reset since it was read says nothing about now (found for real: "seven_day ·
@@ -111,7 +115,8 @@ export async function dashboardReport(gw, { cwds = [], projects = null, now = Da
     return {
       target: t.target, adapter: t.adapter, provider: t.provider, model: t.model ?? null, state: t.state,
       until: t.until ?? null, code: t.code ?? null, reason: t.reason ?? null, agentMode: Boolean(t.capabilities?.agentMode),
-      window: w ? { name: w.name, usedPercent: w.usedPercent ?? null, resetsAt: w.resetsAt ?? null } : null,
+      window: w ? { name: w.name, usedPercent: w.usedPercent ?? null, resetsAt: w.resetsAt ?? null, readAt: p?.seenAt ?? null } : null,
+      ...(t.adapter === "claude" && claudeWall && t.state === "ready" ? { claudeWall } : {}),
       ...(stale ? { usageNote: "reset since its last reading; no fresh reading yet" } : {}),
       predictedWall: p?.predictedWall ?? null
     };
@@ -184,10 +189,10 @@ async function load(){const res=await fetch("/dashboard.json",{headers:{authoriz
  const c=d.counts;$("stats").innerHTML=[["running",c.running],["waiting",c.waiting],["queued",c.queued],["finished",c.finished],["done and verified",c.verified]].map(([k,v])=>'<div class="stat"><b>'+v+'</b><span>'+k+'</span></div>').join("");
  $("relays").innerHTML=d.relays.length?d.relays.map(relay).join(""):'<p class="empty">No relay is running.</p>';
  $("queued").innerHTML=d.queued.length?'<table><tr><th>task</th><th>project</th><th>state</th></tr>'+d.queued.map((q)=>'<tr><td>'+esc(q.goal)+'</td><td>'+esc(q.project)+'</td><td>'+(q.notBefore?'waits for a reset, '+rel(q.notBefore):esc(q.status))+(q.queueRunning?'':' <span class="muted">(queue not running)</span>')+'</td></tr>').join("")+'</table>':'<p class="empty">Nothing queued.</p>';
- $("agents").innerHTML='<table><tr><th>agent</th><th>state</th><th>limit</th><th>reset</th></tr>'+d.agents.map((a)=>{const st=a.state==="ready"?["ok","ready"]:a.state==="cooling"?["warn","at its limit"]:a.state==="over-budget"?["warn","over budget"]:["bad",a.state];
+ $("agents").innerHTML='<table><tr><th>agent</th><th>state</th><th>limit</th><th>reset</th></tr>'+d.agents.map((a)=>{const st=a.claudeWall?["warn","at its limit (in Claude Code)"]:a.state==="ready"?["ok","ready"]:a.state==="cooling"?["warn","at its limit"]:a.state==="over-budget"?["warn","over budget"]:["bad",a.state];
   const w=a.window;const u=w&&w.usedPercent!=null?w.usedPercent:null;const col=u==null?"":u>=95?"var(--bad)":u>=75?"var(--warn)":"var(--ok)";
-  const lim=w?esc(w.name)+(u!=null?' · '+u+'% used<div class="bar"><div class="fill" style="width:'+Math.min(100,u)+'%;background:'+col+'"></div></div>':''):'<span class="muted">'+(a.usageNote?esc(a.usageNote):a.adapter==="claude"?"reported during calls":"no official signal")+'</span>';
-  const reset=a.until?at(a.until)+' <span class="muted">('+rel(a.until)+')</span>':w&&w.resetsAt?at(w.resetsAt)+' <span class="muted">('+rel(w.resetsAt)+')</span>':'';
+  const lim=a.claudeWall?esc(a.claudeWall.window)+' <span class="muted">· seen '+rel(a.claudeWall.seenAt)+' in the Claude Code log</span>':w?esc(w.name)+(u!=null?' · '+u+'% used'+(w.readAt?' <span class="muted">· read '+rel(w.readAt)+'</span>':'')+'<div class="bar"><div class="fill" style="width:'+Math.min(100,u)+'%;background:'+col+'"></div></div>':''):'<span class="muted">'+(a.usageNote?esc(a.usageNote):a.adapter==="claude"?"reported during calls":"no official signal")+'</span>';
+  const reset=a.claudeWall?at(a.claudeWall.resetsAt)+' <span class="muted">('+rel(a.claudeWall.resetsAt)+')</span>':a.until?at(a.until)+' <span class="muted">('+rel(a.until)+')</span>':w&&w.resetsAt?at(w.resetsAt)+' <span class="muted">('+rel(w.resetsAt)+')</span>':'';
   return '<tr><td><b>'+esc(a.target)+'</b><div class="muted">'+esc(a.provider)+(a.model?' · '+esc(a.model):'')+'</div></td><td class="'+st[0]+'">'+st[1]+(a.code&&a.state!=="ready"?'<div class="muted">'+esc(a.code)+'</div>':'')+'</td><td>'+lim+(a.predictedWall?'<div class="muted">at this pace, limit '+rel(a.predictedWall)+'</div>':'')+'</td><td>'+reset+'</td></tr>'}).join("")+'</table>';
  const s=d.spending;const rows=Object.entries(s.byAgent);
  $("spend").innerHTML='<p>'+num(s.total.input)+' input and '+num(s.total.output)+' output tokens across the relays shown'+(s.total.usd?', '+usd(s.total.usd)+' priced':'')+'. <span class="muted">Subscription CLIs report no price.</span></p>'+(rows.length?'<table><tr><th>agent</th><th>turns</th><th>tokens</th><th>priced</th></tr>'+rows.map(([k,v])=>'<tr><td>'+esc(k)+'</td><td>'+v.turns+'</td><td>'+num(v.input+v.output)+'</td><td>'+(usd(v.usd)||'<span class="muted">–</span>')+'</td></tr>').join("")+'</table>':'');
@@ -223,12 +228,40 @@ export async function serveDashboard({ gateway, token, host = "127.0.0.1", port 
 export { isVerified };
 
 /** A plain-text summary of the same report, for `cli-baton dashboard --once`. */
+/**
+ * The latest limit Claude Code recorded in its own logs (the newest few, their last 2 MB each),
+ * when it still holds: { window, resetsAt, seenAt }. Claude Code writes `quotaLimits` (and
+ * `apiErrorParams.rate_limit_info`) only when a limit refuses a request; no percentage (D-168).
+ */
+export function readClaudeWall(env = process.env, now = Date.now()) {
+  let latest = null;
+  try {
+    const root = claudeProjectsDir(env);
+    const files = [];
+    for (const d of readdirSync(root)) { try { for (const f of readdirSync(join(root, d))) if (f.endsWith(".jsonl")) { const fp = join(root, d, f); files.push([fp, statSync(fp).mtimeMs]); } } catch { /* not a folder */ } }
+    for (const [fp, mtime] of files.sort((a, b) => b[1] - a[1]).slice(0, 5)) {
+      if (now - mtime > 7 * 86400000) break;
+      const size = statSync(fp).size, len = Math.min(size, 2 * 1024 * 1024), buf = Buffer.alloc(len);
+      const fd = openSync(fp, "r"); try { readSync(fd, buf, 0, len, size - len); } finally { closeSync(fd); }
+      for (const line of buf.toString("utf8").split("\n")) {
+        if (!line.includes('"rateLimitType"')) continue;
+        let r; try { r = JSON.parse(line); } catch { continue; }
+        const q = r.quotaLimits ?? r.message?.quotaLimits ?? r.apiErrorParams?.rate_limit_info ?? r.message?.apiErrorParams?.rate_limit_info;
+        const seenAt = Date.parse(r.timestamp ?? "");
+        if (!q?.rateLimitType || !Number.isFinite(seenAt) || (latest && latest.seenAt >= seenAt)) continue;
+        latest = { status: q.status ?? null, window: q.rateLimitType, resetsAt: Number(q.resetsAt) ? Number(q.resetsAt) * 1000 : null, seenAt };
+      }
+    }
+  } catch { return null; }
+  return latest && latest.status === "rejected" && latest.resetsAt && latest.resetsAt > now ? { window: latest.window, resetsAt: latest.resetsAt, seenAt: latest.seenAt } : null;
+}
+
 export function renderDashboardText(d) {
   const lines = [`${d.counts.running} running, ${d.counts.waiting} waiting, ${d.counts.queued} queued, ${d.counts.finished} finished (${d.counts.verified} done and verified)`];
   for (const r of d.relays) lines.push(`  ${r.phase.padEnd(11)} ${r.project}: ${r.goal ?? "(picked up)"} · ${r.turns} turn(s)${r.agent ? ` · on ${r.agent}` : ""}${r.awaiting ? ` · waiting for ${r.awaiting}` : ""}${r.waitingUntil ? ` · resumes ${new Date(r.waitingUntil).toLocaleString()}` : ""}`);
   for (const q of d.queued) lines.push(`  queued      ${q.project}: ${q.goal}`);
   lines.push("Agents:");
-  for (const a of d.agents) lines.push(`  ${a.target.padEnd(16)} ${a.state}${a.until ? ` until ${new Date(a.until).toLocaleString()}` : ""}${a.usageNote ? ` · ${a.usageNote}` : ""}${a.window?.usedPercent != null ? ` · ${a.window.name} ${a.window.usedPercent}% used${a.window.resetsAt ? `, resets ${new Date(a.window.resetsAt).toLocaleString()}` : ""}` : ""}`);
+  for (const a of d.agents) lines.push(`  ${a.target.padEnd(16)} ${a.state}${a.until ? ` until ${new Date(a.until).toLocaleString()}` : ""}${a.claudeWall ? ` · at its limit in Claude Code (${a.claudeWall.window}) until ${new Date(a.claudeWall.resetsAt).toLocaleString()}` : ""}${a.usageNote ? ` · ${a.usageNote}` : ""}${a.window?.usedPercent != null ? ` · ${a.window.name} ${a.window.usedPercent}% used${a.window.resetsAt ? `, resets ${new Date(a.window.resetsAt).toLocaleString()}` : ""}` : ""}`);
   const t = d.spending.total;
   lines.push(`Spending: ${t.input + t.output} tokens${t.usd ? `, $${t.usd.toFixed(2)} priced` : ""}`);
   if (d.finished.length) lines.push("Finished:");

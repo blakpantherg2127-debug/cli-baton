@@ -194,6 +194,11 @@ export function writeRelay(gw, st) {
   }
 }
 
+/** git's error text without its progress lines (counters ending in "done." or a percentage). */
+export function gitError(err) {
+  return String(err ?? "").split(/\r?\n|\r/).map((l) => l.trimEnd()).filter((l) => l && !/^(?:Updating files|Checking out files|Counting objects|Compressing objects|Receiving objects|Resolving deltas|Writing objects|Enumerating objects):\s+\d+%/.test(l)).join("\n");
+}
+
 async function git(cwd, args, signal) {
   const r = await runProcess({ bin: "git", args, cwd, timeoutMs: 60000, signal });
   return { ok: r.code === 0, out: `${r.stdout}`.trim(), err: `${r.stderr}`.trim() };
@@ -357,7 +362,8 @@ async function addWorktree(st, o) {
 async function ensureWorktree(gw, st, o, info) {
   if (existsSync(join(st.worktree, ".git"))) return null;
   const add = await addWorktree(st, o);
-  if (!add.ok) return `could not create a worktree at ${st.worktree}: ${add.err}`;
+  // git's progress lines ("Updating files: 74% (612/823)") say nothing about why it failed (D-168).
+  if (!add.ok) return `could not create a worktree at ${st.worktree}: ${gitError(add.err)}`;
   if (st.setup) {
     info(`  setting up the worktree: ${st.setup}`);
     const v = await runVerify(st.setup, st.worktree, { signal: o.signal, env: gw.env, timeoutMs: 20 * 60000 }).catch((e) => ({ exitCode: null, summary: e.message }));

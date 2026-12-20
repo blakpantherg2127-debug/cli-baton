@@ -6,6 +6,7 @@ before 1.0, minor versions may change the API.
 ## 0.2.0 (not yet published)
 
 ### cli-baton
+- **Usage readings say how old they are, and a limit hit in Claude Code shows on the dashboard** (`test/dashboard.test.js`, D-168): "12% used · read 35h ago"; a limit Claude Code hit on its own is read from its logs (read only) and shown until it resets. Worktree errors drop git's progress lines.
 - **The dashboard shows only usage still in effect, and Codex runs the model you chose** (`test/dashboard.test.js`, D-167): a window that has reset since it was read is no longer shown as current; the model in Codex's config.toml is used when your account has it, the account default only as a fallback.
 - **Checked on real logs** (`test/real-logs-review.test.js`, D-165): the code map is only of the session's own project; routine Claude Code and Codex records no longer raise "unknown record" warnings (0 across 50 real logs) and `doctor` stops flagging unchanged logs; Codex's own `/goal` becomes the handoff's goal; real-log noise (CI status, plans behind a lead clause, the previous agent's environment and tooling) stays out of decisions and facts.
 - **`real-agent-run.ps1 -Resume` resumes** (CI: "-Resume skips what is done and redoes nothing"): Windows PowerShell passed `--resume` to the bench one character at a time, so a resumed real-agent run started over and redid finished tasks with real agents. Found for real: the run of 2026-12-19 redid 2 finished tasks.

@@ -1527,3 +1527,21 @@ and why. P-entries were provisional choices made while the design awaited approv
   - **The dashboard showed none of the day's relays,** which had all run inside Claude desktop.
     Windows gives Store apps their own copy of `%LOCALAPPDATA%`, so the two places keep separate
     state. This is documented in Troubleshooting; cli-baton can't see across that boundary.
+
+- **D-168 Usage readings say how old they are; a limit hit in Claude Code itself shows.** The
+  maintainer saw that the dashboard's usage numbers couldn't be trusted, and they couldn't: a reading
+  never said when it was taken.
+  - **Codex** is read live (an account read, free), at most every 2 minutes, so its number was
+    right. Its row now says "read 0m ago".
+  - **Claude reports usage only to a running call** (`rate_limit_event`), so cli-baton knows
+    Claude's percentage only from its own runs. A search of the maintainer's 25 newest Claude Code
+    logs found percentages nowhere. Claude Code writes `quotaLimits` (and
+    `apiErrorParams.rate_limit_info`) only when a limit refuses a request: the window, when it
+    resets, and `rejected`. Now every reading shows its age ("read 35h ago"), and a limit hit in
+    Claude Code itself, which cli-baton didn't see, is read from the newest Claude Code logs (read
+    only, their last 2 MB) and shown as "at its limit (in Claude Code)" until it resets.
+  - **A failed worktree's error** no longer carries git's progress lines ("Updating files: 74% …"
+    dozens of times); its reasons stay.
+
+  Still open: Claude's live percentage would need a call. The dashboard doesn't make one, since
+  that would spend the usage it reports.
