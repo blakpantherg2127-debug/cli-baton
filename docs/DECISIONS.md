@@ -1558,3 +1558,12 @@ and why. P-entries were provisional choices made while the design awaited approv
   endpoint needs the dashboard's token and a POST. The button says what it costs. Checked for
   real: about 8 seconds, reading 5-hour 30–34% and 7-day 36%, where the dashboard had shown a stale
   100% and a 35-hour-old 12%.
+- **D-166 A .cmd wrapper around a native .exe runs that .exe.** Found by the nightly drift check
+  on a fresh Windows machine. Claude Code's npm package now has `"bin": "bin/claude.exe"`, so npm's
+  `claude.cmd` shim launches an `.exe`. The newest npm also blocks the package's install script by
+  default. `claude --version` worked, but cli-baton only followed npm shims that launch a `.js`
+  file. It refused this one as "not an npm shim" and couldn't find Claude Code at all. On the
+  maintainer's PC it went unnoticed, because cli-baton looks for the native install
+  (`~/.local/bin/claude.exe`) first. Now an npm shim around an `.exe`, or a one-line wrapper that
+  only runs an absolute `.exe` path, runs that `.exe` directly, with no shell in between. Any other
+  `.cmd` is still refused, since running it needs a shell that would re-parse the arguments.

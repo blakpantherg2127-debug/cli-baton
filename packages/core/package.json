@@ -38,7 +38,7 @@
     "LICENSE"
   ],
   "scripts": {
-    "test": "node --test --test-concurrency=1 \"test/*.test.js\"",
+    "test": "node --test --test-concurrency=3 \"test/*.test.js\"",
     "test:relay": "node --test --test-concurrency=1 test/relay.test.js test/continue.test.js test/workspace.test.js",
     "test:coverage": "node --test --test-concurrency=1 --experimental-test-coverage --test-coverage-lines=90 --test-coverage-functions=80 --test-coverage-exclude=\"test/**\" --test-coverage-exclude=\"eval/**\" --test-coverage-exclude=\"scripts/**\" --test-coverage-exclude=\"bench/**\" \"test/*.test.js\"",
     "eval": "node eval/run.js",
