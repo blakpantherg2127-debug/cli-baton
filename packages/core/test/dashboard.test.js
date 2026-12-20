@@ -249,3 +249,42 @@ test("a failed worktree's error keeps git's reasons, not its progress lines (fou
   const raw = "Preparing worktree (new branch 'b')\nerror: unable to create file a.md: Filename too long\n" + Array.from({ length: 27 }, (_, i) => `Updating files: ${74 + i}% (${612 + i}/823)`).join("\r") + "\nUpdating files: 100% (823/823), done.\nfatal: Could not reset index file to revision 'HEAD'.";
   assert.equal(gitError(raw), "Preparing worktree (new branch 'b')\nerror: unable to create file a.md: Filename too long\nfatal: Could not reset index file to revision 'HEAD'.");
 });
+
+test("Refresh Claude usage: one small call on Haiku, only when asked, at most once a minute, behind the token (D-169)", async () => {
+  const dir = repo();
+  const calls = [];
+  // A Claude stand-in that streams like the CLI and reports its usage with the result.
+  const claudeLike = (id) => ({
+    id, kind: "cli",
+    capabilities: () => ({ agentMode: true, cost: { billing: "subscription" }, quotaScope: "provider" }),
+    async invoke(req) { calls.push({ target: req.target.id, stream: false }); return { text: "ok", usage: { input: 1, output: 1 } }; },
+    async *stream(req) {
+      calls.push({ target: req.target.id, prompt: req.prompt, mode: req.mode, stream: true });
+      yield { type: "text", delta: "ok" };
+      yield { type: "result", result: { text: "ok", usage: { input: 1, output: 1 }, quotaSnapshot: { provider: "anthropic", source: "claude rate_limit_event", at: Date.now(), allowed: true, windows: [{ name: "five_hour", usedPercent: 30, resetsAt: Date.now() + 3600000 }, { name: "seven_day", usedPercent: 36, resetsAt: Date.now() + 86400000 }] } } };
+    }
+  });
+  const gw = await createGateway({ adapters: [claudeLike("claude")], detect: false, stateDir: join(dir, ".clibaton"), sharedStateDir: false,
+    config: { targets: { "claude-opus": { adapter: "claude", provider: "anthropic-subscription", model: "opus" }, "claude-haiku": { adapter: "claude", provider: "anthropic-subscription", model: "haiku" } } } });
+  const token = "dash-token-0123456789abcdef";
+  const s = await serveDashboard({ gateway: gw, token, port: 0, cwds: () => [dir] });
+  try {
+    await fetch(s.url + "/dashboard.json", { headers: { authorization: `Bearer ${token}` } });
+    assert.equal(calls.length, 0, "loading the dashboard never calls Claude");
+    assert.equal((await fetch(s.url + "/refresh-claude", { method: "POST" })).status, 401);
+    assert.equal((await fetch(s.url + "/refresh-claude", { headers: { authorization: `Bearer ${token}` } })).status, 404, "only a POST refreshes");
+    const r = await (await fetch(s.url + "/refresh-claude", { method: "POST", headers: { authorization: `Bearer ${token}` } })).json();
+    assert.equal(r.ok, true);
+    assert.equal(r.target, "claude-haiku", "the cheapest model");
+    assert.deepEqual(r.snapshot.windows.map((w) => [w.name, w.usedPercent]), [["five_hour", 30], ["seven_day", 36]]);
+    assert.equal(calls.length, 1);
+    assert.equal(calls[0].stream, true, "streamed, so the CLI's usage event arrives");
+    assert.notEqual(calls[0].mode, "agent", "no tools");
+    const again = await (await fetch(s.url + "/refresh-claude", { method: "POST", headers: { authorization: `Bearer ${token}` } })).json();
+    assert.equal(again.throttled, true);
+    assert.equal(calls.length, 1, "a second click within a minute makes no call");
+    const d = await (await fetch(s.url + "/dashboard.json", { headers: { authorization: `Bearer ${token}` } })).json();
+    const haiku = d.agents.find((a) => a.target === "claude-haiku");
+    assert.equal(haiku.window.usedPercent, 36, "the dashboard shows the fresh reading");
+  } finally { await s.close(); await gw.close(); }
+});

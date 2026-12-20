@@ -224,7 +224,8 @@ Setting up and checking
                          any kind of record cli-baton doesn't know yet, with the CLI version
   status                 target states (ready / cooling until … / unavailable) and aliases
   detect                 list the CLIs and API keys found on this machine, and the aliases built from them
-  quota [--cached]       usage, resets and blocking windows per provider (Codex read live; no model calls)
+  quota [--cached] [--refresh-claude]   usage, resets and blocking windows per provider (Codex read live;
+                         no model calls; --refresh-claude makes one tiny Claude call to read Claude's usage)
   upgrade [--check]      brings this install up to date (git pull for a script install or a
                          checkout, npm for a registry install); --check shows the steps only
   uninstall [--purge] [--yes] [--dry-run]
@@ -692,6 +693,12 @@ Then run \`${SELF} detect\` again. \`${SELF} doctor\` explains anything that loo
         return new Promise(() => {});
       }
       const gw = await createGateway({ ...gwOpts(), stateDir: false });
+      if (flags.has("--refresh-claude")) {
+        // One tiny Claude call: the only way to read Claude's usage now (D-169).
+        const { refreshClaudeUsage } = await import("../src/claude-usage.js");
+        const r = await refreshClaudeUsage(gw);
+        console.log(r.ok ? `Claude usage read just now with one small call on ${r.target}.` : `Claude usage not refreshed: ${r.reason}`);
+      }
       const rows = await gw.quota({ refresh: !flags.has("--cached") });
       const { blockingWindow } = await import("../src/quota.js");
       for (const r of rows) {

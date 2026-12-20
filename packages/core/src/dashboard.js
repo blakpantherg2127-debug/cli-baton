@@ -13,6 +13,7 @@ import { listRelays } from "./relay.js";
 import { readQueue } from "./relay-queue.js";
 import { readRegistry, pidAlive } from "./supervise.js";
 import { quotaReport } from "./quota-view.js";
+import { refreshClaudeUsage } from "./claude-usage.js";
 import { trackRecordFor } from "./track-record.js";
 import { GatewayError } from "./errors.js";
 
@@ -158,7 +159,7 @@ ul{margin:6px 0 0 18px;padding:0}code{font-size:12px}.empty{color:var(--muted);f
 <h1>cli-baton</h1><p class="sub" id="sub">Loading…</p><div class="stats" id="stats"></div>
 <h2>Running and waiting</h2><div id="relays"></div>
 <h2>Queued</h2><div id="queued"></div>
-<h2>Agents</h2><div id="agents"></div>
+<h2>Agents</h2><div id="agents"></div><p class="muted"><button id="rc" type="button">Refresh Claude usage</button> <span id="rcs">makes one tiny Claude call (Haiku, one word), which uses a sliver of the usage it reads</span></p>
 <h2>Spending</h2><div id="spend"></div>
 <h2>Verification</h2><div id="finished"></div>
 </main><script>
@@ -197,6 +198,10 @@ async function load(){const res=await fetch("/dashboard.json",{headers:{authoriz
  const s=d.spending;const rows=Object.entries(s.byAgent);
  $("spend").innerHTML='<p>'+num(s.total.input)+' input and '+num(s.total.output)+' output tokens across the relays shown'+(s.total.usd?', '+usd(s.total.usd)+' priced':'')+'. <span class="muted">Subscription CLIs report no price.</span></p>'+(rows.length?'<table><tr><th>agent</th><th>turns</th><th>tokens</th><th>priced</th></tr>'+rows.map(([k,v])=>'<tr><td>'+esc(k)+'</td><td>'+v.turns+'</td><td>'+num(v.input+v.output)+'</td><td>'+(usd(v.usd)||'<span class="muted">–</span>')+'</td></tr>').join("")+'</table>':'');
  $("finished").innerHTML=d.finished.length?d.finished.map(relay).join(""):'<p class="empty">No finished task yet.</p>'}
+$("rc").onclick=async()=>{const b=$("rc");b.disabled=true;$("rcs").textContent="asking Claude…";
+ try{const r=await fetch("/refresh-claude",{method:"POST",headers:{authorization:"Bearer "+token}});const j=await r.json();
+  $("rcs").textContent=j.ok?(j.throttled?"refreshed under a minute ago; showing that reading":"refreshed just now on "+j.target):("not refreshed: "+(j.reason||j.error||r.status));await load();}
+ catch(e){$("rcs").textContent="not refreshed: "+e.message}finally{setTimeout(()=>{b.disabled=false},60000)}};
 load().catch((e)=>{$("sub").textContent="Could not load: "+e.message});setInterval(()=>load().catch(()=>{}),10000);</script></body></html>`;
 
 /** Starts the dashboard. Returns { url, close }. */
@@ -216,6 +221,13 @@ export async function serveDashboard({ gateway, token, host = "127.0.0.1", port 
         const body = await dashboardReport(gateway, { cwds: typeof cwds === "function" ? cwds() : cwds, refresh: live, ...(alive ? { alive } : {}) });
         res.writeHead(200, { ...sec, "content-type": "application/json" });
         return res.end(JSON.stringify(body));
+      }
+      // One small Claude call to read its usage, only when the button asks (D-169).
+      if (req.method === "POST" && url.pathname === "/refresh-claude") {
+        if (!tokenMatches(req.headers.authorization, token)) { res.writeHead(401, { ...sec, "content-type": "application/json" }); return res.end(JSON.stringify({ error: "token required" })); }
+        const r = await refreshClaudeUsage(gateway);
+        res.writeHead(200, { ...sec, "content-type": "application/json" });
+        return res.end(JSON.stringify(r));
       }
       res.writeHead(404, sec); res.end();
     } catch (e) { res.writeHead(500, { ...sec, "content-type": "application/json" }); res.end(JSON.stringify({ error: gateway.redact(String(e?.message ?? e)) })); }

@@ -1545,3 +1545,16 @@ and why. P-entries were provisional choices made while the design awaited approv
 
   Still open: Claude's live percentage would need a call. The dashboard doesn't make one, since
   that would spend the usage it reports.
+
+- **D-169 Claude's usage, refreshed on request.** Anthropic reports a usage percentage only to a
+  running call, so the maintainer asked for a refresh button. The dashboard's "Refresh Claude
+  usage" button and `cli-baton quota --refresh-claude` make one tiny call:
+  - on a Haiku target when there is one,
+  - asking for a one-word answer, with no tools and no saved session,
+  - streamed, so the CLI's `rate_limit_event` arrives.
+
+  The gateway records the reading as with any call. It runs only when asked: page loads never
+  call Claude. It runs at most once a minute (a second click shows the last reading), and the
+  endpoint needs the dashboard's token and a POST. The button says what it costs. Checked for
+  real: about 8 seconds, reading 5-hour 30–34% and 7-day 36%, where the dashboard had shown a stale
+  100% and a 35-hour-old 12%.
