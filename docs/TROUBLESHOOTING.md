@@ -166,6 +166,39 @@ worktree: check those files. The relay never reverts them.
 **"Every agent is cooling down after a timeout or an outage".** Not a usage limit: a backend timed
 out or was unreachable. The relay waits a short cooldown and carries on.
 
+## Phone notifications
+
+A relay can tell your phone when it ends **done**, **stuck**, **waiting for a usage reset** or
+**needs review**, besides the desktop notification. Set one or more channels as environment
+variables, or in the `notify` section of `clibaton.config.json`. Never put them on the command
+line: they'd end up in your shell history.
+
+| Channel | Set | How to get it |
+| --- | --- | --- |
+| ntfy | `CLI_BATON_NTFY=https://ntfy.sh/<topic>` | Install the ntfy app and subscribe to a topic name nobody would guess. Anyone who knows the name can read it. |
+| Telegram | `CLI_BATON_TELEGRAM_TOKEN=<bot token>` and `CLI_BATON_TELEGRAM_CHAT=<chat id>` | Create a bot with @BotFather, send it a message, then open `https://api.telegram.org/bot<token>/getUpdates` to read your chat id. |
+| Discord | `CLI_BATON_DISCORD_WEBHOOK=https://discord.com/api/webhooks/<id>/<token>` | In a channel's settings: Integrations, Webhooks, New Webhook, Copy Webhook URL. |
+
+In the config file, the same as `"notify": { "ntfy": "…", "telegram": { "token": "…", "chat": "…" },
+"discord": "…" }`. An environment variable wins over the file. Keep a file with a token out of git.
+
+Run `cli-baton notify --test` to send one test message to each channel. It prints ✓ or ✗ for each
+one. `cli-baton notify` alone lists the channels that are set, and any value that looks wrong.
+
+Each message holds the project folder's name, the status, one line of summary and the pull
+request's link if there is one. It never holds code, diffs, file contents, tokens or the goal's
+text. A notification that fails is only a warning (`warning: the Telegram notification failed
+(HTTP 401); the relay goes on`). The relay's result doesn't change.
+
+**"No pull request: …" after `relay --pr`.** The relay is done; only the draft pull request
+wasn't made. The message says why and what to run. The usual causes:
+- the repository has no GitHub remote,
+- GitHub's CLI isn't installed (https://cli.github.com),
+- `gh auth login` hasn't been run,
+- or the push was refused.
+
+The squashed branch `baton/pr-<id>` is ready locally either way.
+
 ## Every error code
 
 Every error is a `GatewayError` with a `cls` (which drives failover and cooldowns), a `code`,

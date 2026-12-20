@@ -14,7 +14,7 @@ const flags = new Set(rest.filter((a) => a.startsWith("--")));
 if (flags.has("--safe-permissions")) process.env.CLI_BATON_PERMISSIONS = "safe";
 const flag = (name, dflt) => { const i = rest.indexOf(name); return i >= 0 && rest[i + 1] && !rest[i + 1].startsWith("--") ? rest[i + 1] : dflt; };
 /** Options that take a value. */
-const VALUE_FLAGS = ["--port", "--config", "--tools", "--host", "--out", "--from", "--id", "--model", "--session", "--below", "--on", "--file", "--prompt", "--verify", "--matcher", "--max-turns", "--max-hours", "--relay", "--review-by", "--review-rounds", "--verify-rounds", "--correct", "--log", "--max-cost", "--max-tokens", "--max-crashes", "--max-restarts", "--queue", "--workers", "--setup", "--check", "--hidden-check", "--protect", "--switch-after", "--verify-timeout", "--add", "--forget", "--record-install", "--ref", "--repo", "--prefix"];
+const VALUE_FLAGS = ["--port", "--config", "--tools", "--host", "--out", "--from", "--id", "--model", "--session", "--below", "--on", "--file", "--prompt", "--verify", "--matcher", "--max-turns", "--max-hours", "--relay", "--review-by", "--review-rounds", "--verify-rounds", "--correct", "--log", "--max-cost", "--max-tokens", "--max-crashes", "--max-restarts", "--queue", "--workers", "--setup", "--check", "--hidden-check", "--protect", "--switch-after", "--switch-at", "--verify-timeout", "--add", "--forget", "--record-install", "--ref", "--repo", "--prefix"];
 const positional = rest.filter((a, i) => !a.startsWith("--") && !(i > 0 && rest[i - 1].startsWith("--") && VALUE_FLAGS.includes(rest[i - 1])));
 /** Every value of a flag that may be given more than once (--check a --check b). */
 const all = (name) => rest.flatMap((a, i) => (a === name && rest[i + 1] && !rest[i + 1].startsWith("--") ? [rest[i + 1]] : []));
@@ -38,6 +38,13 @@ Setting up
 
 More: cli-baton help relay   every relay option
       cli-baton help all     every command, including the experimental ones`;
+
+const NOTIFY_SETUP = `No phone notifications are set up. Set any of these environment variables (or the
+"notify" section of clibaton.config.json), then run \`cli-baton notify --test\`:
+  CLI_BATON_NTFY=https://ntfy.sh/<your-topic>
+  CLI_BATON_TELEGRAM_TOKEN=<bot token>  and  CLI_BATON_TELEGRAM_CHAT=<chat id>
+  CLI_BATON_DISCORD_WEBHOOK=https://discord.com/api/webhooks/<id>/<token>
+docs/TROUBLESHOOTING.md has the steps.`;
 
 const HELP_RELAY = `cli-baton relay: start a long task once, or finish a walled session, across your agents
 
@@ -74,9 +81,22 @@ const HELP_RELAY = `cli-baton relay: start a long task once, or finish a walled 
                          outside the repository (repeat for more)
            Automatic switching: an agent at its limit, or with no progress in 2 turns in a row
                          (--switch-after <n>; --no-switch keeps the same agent), hands the work to the
-                         next agent. The first agent is the one with the best track record on this
-                         kind of task (fix, feature, refactor … per language). What the project taught
+                         next agent. A turn starts on the next ready agent when the current one has
+                         used 85% of a usage window it reports (--switch-at <percent>; 100: off).
+                         The first agent is the one with the best track record on this kind of task
+                         (fix, feature, refactor … per language). What the project taught
                          earlier agents (cli-baton lessons) goes to every agent. --no-learn: neither.
+           Rollback: when two turns in a row change the same files and the same tests keep failing,
+                         the relay's branch goes back to its best checkpoint so far (the discarded
+                         commits stay under refs/baton/discarded/<relay>/<n>) and the next agent is
+                         told what was tried. At most twice per relay; --no-rollback turns it off.
+           --pr                  when the relay is done, push its work as one squashed commit on
+                         baton/pr-<id> and open a draft pull request with gh (the relay's own branch
+                         stays as it is); without --pr nothing is pushed
+           Phone notifications on done, stuck, waiting for a reset and needs-review: set
+                         CLI_BATON_NTFY, CLI_BATON_TELEGRAM_TOKEN + CLI_BATON_TELEGRAM_CHAT or
+                         CLI_BATON_DISCORD_WEBHOOK (never on the command line); \`cli-baton notify
+                         --test\` sends a test message
            --clean-verify        before done, run setup, verify and checks again in a fresh checkout
            --allow-test-changes  accept work that changes what existing tests expect (by default
                          the original versions of any test file the work changed must still pass)
@@ -153,9 +173,22 @@ The main path: watch, continue, relay
                          outside the repository (repeat for more)
            Automatic switching: an agent at its limit, or with no progress in 2 turns in a row
                          (--switch-after <n>; --no-switch keeps the same agent), hands the work to the
-                         next agent. The first agent is the one with the best track record on this
-                         kind of task (fix, feature, refactor … per language). What the project taught
+                         next agent. A turn starts on the next ready agent when the current one has
+                         used 85% of a usage window it reports (--switch-at <percent>; 100: off).
+                         The first agent is the one with the best track record on this kind of task
+                         (fix, feature, refactor … per language). What the project taught
                          earlier agents (cli-baton lessons) goes to every agent. --no-learn: neither.
+           Rollback: when two turns in a row change the same files and the same tests keep failing,
+                         the relay's branch goes back to its best checkpoint so far (the discarded
+                         commits stay under refs/baton/discarded/<relay>/<n>) and the next agent is
+                         told what was tried. At most twice per relay; --no-rollback turns it off.
+           --pr                  when the relay is done, push its work as one squashed commit on
+                         baton/pr-<id> and open a draft pull request with gh (the relay's own branch
+                         stays as it is); without --pr nothing is pushed
+           Phone notifications on done, stuck, waiting for a reset and needs-review: set
+                         CLI_BATON_NTFY, CLI_BATON_TELEGRAM_TOKEN + CLI_BATON_TELEGRAM_CHAT or
+                         CLI_BATON_DISCORD_WEBHOOK (never on the command line); \`cli-baton notify
+                         --test\` sends a test message
            --clean-verify        before done, run setup, verify and checks again in a fresh checkout
            --allow-test-changes  accept work that changes what existing tests expect (by default
                          the original versions of any test file the work changed must still pass)
@@ -198,6 +231,8 @@ Setting up and checking
   report [--session id] [--save] [--out file]
                          redacted diagnostic bundle for a bug report; printed first, never sent
   cooldowns clear [<target>]
+  notify [--test]        which phone notification channels are set up (ntfy, Telegram, Discord);
+                         --test sends one test message to each
 
 Experimental: these work, but may change or go away before 1.0
   hooks install|uninstall|status [--user]
@@ -464,13 +499,18 @@ async function main() {
       const stop = () => { if (!ac.signal.aborted) { process.stderr.write("\nStopping after cleanup… (the relay can be resumed)\n"); ac.abort(); } };
       process.once("SIGINT", stop);
       process.once("SIGTERM", stop);
+      // --switch-at <percent>: start a turn on the next agent once the current one has used this much
+      // of a usage window (D-158); 100 turns it off.
+      const switchAt = flag("--switch-at") != null ? Number(String(flag("--switch-at")).replace(/%$/, "")) : undefined;
+      if (switchAt !== undefined && !(switchAt >= 1 && switchAt <= 100)) { console.error("--switch-at takes a percent from 1 to 100 (100 turns the early switch off), like --switch-at 85"); return 2; }
       const common = { on: flag("--on")?.split(",").map((x) => x.trim()).filter(Boolean), maxTurns: num("--max-turns"), maxHours: num("--max-hours"),
         review: flags.has("--review") || flags.has("--review-by"), reviewBy: flag("--review-by"), reviewRounds: num("--review-rounds"),
         verifyRequirements: !flags.has("--no-verify-requirements"), verifyRounds: num("--verify-rounds"), correct: all("--correct"),
         maxCost: num("--max-cost"), maxTokens: num("--max-tokens"), maxCrashes: num("--max-crashes"), setup: flag("--setup"), verifyTimeoutMs: flag("--verify-timeout") != null ? Math.round(Number(flag("--verify-timeout")) * 60000) || undefined : undefined,
         check: all("--check"), hiddenCheck: all("--hidden-check"), protect: all("--protect"), cleanVerify: flags.has("--clean-verify"), allowTestChanges: flags.has("--allow-test-changes"), projectChecks: !flags.has("--no-project-checks"), keepProcesses: flags.has("--keep-processes"), updateBranch: !flags.has("--no-update-branch"), baseline: !flags.has("--no-baseline"),
-        switchAfter: flags.has("--no-switch") ? 0 : num("--switch-after"), learn: !flags.has("--no-learn"),
-        notify: (n) => desktopNotify(n) };
+        switchAfter: flags.has("--no-switch") ? 0 : num("--switch-after"), switchAt: flags.has("--no-switch") ? 100 : switchAt, maxRollbacks: flags.has("--no-rollback") ? 0 : undefined, learn: !flags.has("--no-learn"),
+        notify: (n) => desktopNotify(n), pr: flags.has("--pr"),
+        notifyPhone: async (m) => (await import("../src/notify.js")).sendNotification(m, { config: gw.settings?.notify }) };
       try {
         if (queueFile) {
           const { runQueue, loadTasks } = await import("../src/relay-queue.js");
@@ -740,6 +780,24 @@ Then run \`${SELF} detect\` again. \`${SELF} doctor\` explains anything that loo
       }
       console.error(`unknown sessions command ${sub}`);
       return 2;
+    }
+    case "notify": {
+      // Phone notifications (D-160): `notify --test` sends one test message to each channel set up.
+      const { notifyChannels, sendNotification, channelName } = await import("../src/notify.js");
+      const gw = await createGateway({ ...gwOpts(), stateDir: false });
+      const config = gw.settings?.notify;
+      await gw.close();
+      const { channels, problems } = notifyChannels(process.env, config);
+      for (const p of problems) console.error(`  ✗ ${p}`);
+      if (!flags.has("--test")) {
+        console.log(channels.length ? `Phone notifications go to: ${channels.map(channelName).join(", ")}. \`cli-baton notify --test\` sends a test message.` : NOTIFY_SETUP);
+        return problems.length ? 1 : 0;
+      }
+      if (!channels.length) { console.log(NOTIFY_SETUP); return 1; }
+      const project = process.cwd().split(/[\\/]/).filter(Boolean).at(-1) ?? "project";
+      const results = await sendNotification({ project, status: "test", summary: "A test message from cli-baton notify --test. Relays will tell you here when they are done, stuck, waiting for a usage reset or need a review." }, { config });
+      for (const r of results) console.log(r.ok ? `  ✓ ${r.channel}: sent` : `  ✗ ${r.channel}: ${r.error}`);
+      return results.every((r) => r.ok) && !problems.length ? 0 : 1;
     }
     case "cooldowns": {
       const gw = await createGateway({ ...gwOpts(), stateDir: false });

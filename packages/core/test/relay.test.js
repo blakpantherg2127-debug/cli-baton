@@ -536,7 +536,9 @@ test("relay: a failure that repeats on a re-run is real, and the task's own fail
   const runs = flakySuite(dir, [1, 2, 3, 4, 5, 6, 7, 8]); // the second test breaks after the baseline and stays broken
   const lines = [];
   try {
-    const r = await relay(gw, { ...quiet, info: (s) => lines.push(s), cwd: dir, goal: "Add steps.", verify: "node tests.js", maxTurns: 3, setup: "none", now: () => clock.t, sleep: async () => assert.fail("no wait") });
+    const r = await relay(gw, { ...quiet, info: (s) => lines.push(s), cwd: dir, goal: "Add steps.", verify: "node tests.js", maxTurns: 3, setup: "none", maxRollbacks: 0, now: () => clock.t, sleep: async () => assert.fail("no wait") });
+    // (Turns 1 and 2 change the same file and fail the same 2 tests, which is thrash; the rollback
+    // it would trigger has its own tests in rollback.test.js. Here only the re-runs are counted.)
     assert.notEqual(r.status, "done");
     const st = readRelay(gw);
     assert.equal(st.turns.length, 3);

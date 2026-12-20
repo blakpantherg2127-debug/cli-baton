@@ -157,6 +157,22 @@ Agents working unattended leave things behind. After every turn, before it commi
 - **moves on from an agent that hangs, crashes or hits a limit.** A turn has a time limit (30
   minutes by default). A crash or a timeout moves the work to the next agent. A usage limit waits
   for the reset or moves to another agent.
+- **switches before the limit, not in the middle of a turn.** Claude and Codex report how much of
+  each usage window they've used. Before a turn, if the agent next in line has used 85% or more of
+  any window, the turn starts on the next ready agent instead, with the usual handoff:
+  "claude is at 91% of its 5-hour window; continuing on codex". `--switch-at <percent>` sets the
+  threshold and `--switch-at 100` turns it off. An agent whose usage isn't known never switches
+  early, and the work never moves to an agent that is over the threshold too or cooling down. The
+  summary counts these ("switched early 1 time before a usage limit").
+- **rolls back work that goes round in circles.** When two turns in a row change the same files
+  and leave the same tests failing, the relay's own branch goes back to the last checkpoint that
+  had the best test result so far. The discarded commits stay under
+  `refs/baton/discarded/<relay>/<n>`, so nothing is lost. The next agent is told, in its prompt
+  and in the handoff, "Already tried, and it failed the same way: changing lib.js, as in …. Don't
+  repeat it." The output says "rolled back 2 commits to <sha>: same 3 failures; the next agent is
+  told not to repeat …". At most twice per relay, then it carries on as before. Only the relay's
+  own branch, in its own checkout, ever moves, and never across a merge. `--no-rollback` turns it
+  off.
 
 Each of these prints a `note:` line, so you can see it happened.
 
@@ -316,6 +332,20 @@ check pass) stay in the summary itself. The quotes below are the list's lines.
   "probably", not "verified". In the real-repo bench, most such dones were wrong.
 - **✗ not verified**: stopped before done, with the reason. needs-review, changes-requested and
   unverified show here too, never as done; a relay waiting for a reviewer says so.
+
+## When it's done: a pull request and your phone
+
+`--pr` turns a done relay into a draft pull request. It makes a branch `baton/pr-<id>` with one
+squashed commit of the relay's work, written from the goal and the done summary in the
+repository's own commit style. It pushes that branch and opens a draft with `gh`. The body holds
+the goal, the table of what was asked with its evidence, the tests before and after, the agents
+and turns, and the notes for review. The relay's own branch stays as it is. Without `--pr`
+nothing is pushed. If there's no GitHub remote, `gh` is missing or signed out, or the push fails,
+the summary says so and what to run, and the relay still counts as done.
+
+Done, stuck, waiting for a usage reset and needs-review can also reach your phone through ntfy,
+Telegram or Discord ([setup](TROUBLESHOOTING.md#phone-notifications)). The desktop notification
+stays.
 
 ## Exit codes
 
