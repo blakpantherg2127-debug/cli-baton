@@ -37,6 +37,7 @@ page is generated from that one, so the two can't drift (`npm run docs -w cli-ba
 - Tells an agent that stops to ask that nobody can answer
 - Moves on from an agent that hangs, crashes or hits a limit
 - Switches before the limit, not in the middle of a turn
+- Rolls back work that goes round in circles
 
 **It names in the summary, for you to review** ([details](DONE.md#what-it-reports-but-doesnt-touch)):
 

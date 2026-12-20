@@ -64,7 +64,7 @@ import { enableGitLongPaths } from "./longpaths.js";
 
 const COOLING = new Set(["quota", "transient", "timeout"]);
 
-export const RELAY_DEFAULTS = { maxTurns: 30, maxHours: 24, stallTurns: 3, resetMarginMs: 60000, failedRounds: 3, reviewRounds: 2, verifyRounds: 2, maxCrashes: 3, cycleTurns: 2, maxCost: null, maxTokens: null, switchAfter: 2, switchAt: 85 };
+export const RELAY_DEFAULTS = { maxTurns: 30, maxHours: 24, stallTurns: 3, resetMarginMs: 60000, failedRounds: 3, reviewRounds: 2, verifyRounds: 2, maxCrashes: 3, cycleTurns: 2, maxCost: null, maxTokens: null, switchAfter: 2, switchAt: 85, maxRollbacks: 2 };
 
 // Switch before the limit (D-158). The usage the agents report with each turn (Claude's
 // rate_limit_event, Codex's account/rateLimits) is kept by the gateway per provider; a turn that
@@ -111,6 +111,37 @@ export function earlySwitch(gw, ordered, switchAt, at = Date.now()) {
   const to = ordered.slice(1).find((t) => { const v = knownUsage(gw, t, at); return !v || v.usedPercent < switchAt; });
   if (!to) return null;
   return { from, to, usedPercent: u.usedPercent, window: u.window, order: [to, ...ordered.filter((t) => t !== to)] };
+}
+
+// Roll back on thrash (D-159). Two turns in a row that change the same files and leave the same
+// tests failing are going round in circles on a wrong idea, and each one builds on the last. The
+// relay's own branch goes back to the last checkpoint that set a new best test result; the
+// discarded commits stay under refs/baton/discarded/<relay>/<n>, and the next agent is told what
+// was tried so it doesn't try it again.
+
+/** Whether test results `a` are strictly better than `b`: fewer failing, or as many failing and more passing. Unknown counts are never better. */
+export function betterTests(a, b) {
+  const n = (x) => Number.isInteger(x);
+  if (!a || a.incomplete || !n(a.failed)) return false;
+  if (!b || b.incomplete || !n(b.failed)) return !b;
+  if (a.failed !== b.failed) return a.failed < b.failed;
+  return n(a.passed) && n(b.passed) && a.passed > b.passed;
+}
+
+/** Whether two failing runs fail the same way: the same failing test names when both name them, else the same failing count. */
+export function sameFailures(a, b) {
+  if (!a || !b || a.incomplete || b.incomplete || passes(a) || passes(b)) return false;
+  const x = failNames(a), y = failNames(b);
+  if (x.length && y.length) return x.length === y.length && x.every((f) => y.includes(f));
+  return Number.isInteger(a.failed) && a.failed > 0 && a.failed === b.failed;
+}
+
+/** One sentence on what discarded work tried, from the files it changed and the agent's last message; no model call. */
+export function whatWasTried(files, lastMessage) {
+  const list = files.length <= 3 ? files.join(files.length === 2 ? " and " : ", ") : `${files.slice(0, 3).join(", ")} and ${files.length - 3} more file${files.length - 3 === 1 ? "" : "s"}`;
+  const said = String(lastMessage ?? "").replace(/```[\s\S]*?```/g, " ").replace(/[`"*#>]/g, "").replace(/\s+/g, " ").trim();
+  const first = (said.match(/^.{8,}?[.!?](?=\s|$)/)?.[0] ?? said).slice(0, 140).replace(/[.!?]+$/, "").trim();
+  return `changing ${list || "the same files"}${first ? `, as in "${first}"` : ""}`;
 }
 export const REVIEW_SCHEMA = { type: "object", required: ["approve", "issues"], properties: { approve: { type: "boolean" }, issues: { type: "array", maxItems: 10, items: { type: "string" } } } };
 
@@ -195,9 +226,10 @@ export function turnPrompt(st, tests) {
   const failing = tests?.failures?.length ? ` Failing: ${tests.failures.slice(0, 8).map((f) => f.name ?? f).join("; ")}.` : "";
   const flaky = st.flaky?.length ? ` These tests are flaky (they failed and then passed with no change), so cli-baton re-runs them and doesn't count them; leave them alone: ${st.flaky.slice(0, 5).join("; ")}.` : "";
   const merged = st.catchUp?.pending ? ` cli-baton merged the latest \`${st.catchUp.into}\` into this branch, because it changed while you worked${st.catchUp.conflicts?.length ? ` (with conflicts in ${st.catchUp.conflicts.slice(0, 5).join(", ")})` : ""}: make the task's change work with what changed there, and don't undo those changes.` : "";
+  const tried = st.tried?.length ? ` ${st.tried.map((t) => `Already tried, and it failed the same way: ${t}. Don't repeat it.`).join(" ")}` : "";
   return tests
-    ? `Continue the task. \`${st.verify}\` does not pass yet (${tests.summary ?? `${tests.failed} failed`}).${failing}${flaky}${merged}`
-    : "Continue the task.";
+    ? `Continue the task. \`${st.verify}\` does not pass yet (${tests.summary ?? `${tests.failed} failed`}).${failing}${flaky}${merged}${tried}`
+    : `Continue the task.${tried}`;
 }
 
 /** The shortest time the tests get on each run; a suite that took longer before any change gets three times that. */
@@ -548,6 +580,8 @@ async function runRelay(gw, o) {
   if (strays.setup.size) info(`  note: setup or the baseline test run left ${strays.setup.size === 1 ? "a process" : `${strays.setup.size} processes`} running; the relay leaves ${strays.setup.size === 1 ? "it" : "them"} alone`);
   const deadline = st.startedAt + cfg.maxHours * 3600000;
   let lastTests = st.turns.at(-1)?.tests ?? null;
+  // Where a rollback may go back to at most: the branch as it was before the first turn (D-159).
+  if (!st.turns.length && !st.startHead) { st.startHead = (await git(o.cwd, ["rev-parse", "HEAD"], o.signal)).out || null; writeRelay(gw, st); }
   let failedRounds = 0;
   const onTargets = o.on?.length ? o.on.flatMap((n) => resolveOn(gw, n)) : null;
   // Automatic switching and learning: what kind of task this is, and each agent's track record on it.
@@ -810,7 +844,8 @@ async function runRelay(gw, o) {
       const tree = (await git(o.cwd, ["rev-parse", "HEAD^{tree}"], o.signal)).out;
       const noChange = Boolean(st.base) && (await git(o.cwd, ["rev-parse", `${st.base}^{tree}`], o.signal)).out === tree;
       const sw = `${st.switches?.length ? `, switching agents ${st.switches.length} time(s) on its own` : ""}${st.earlySwitches?.length ? `, switched early ${st.earlySwitches.length} time${st.earlySwitches.length === 1 ? "" : "s"} before a usage limit` : ""}`;
-      const done = `Done in ${st.turns.length} turn(s) across ${new Set(st.turns.map((t) => t.target)).size} agent(s)${sw}: \`${st.verify}\` passes${head ? ` on commit ${head}` : ""}${ver?.note ? ` (${ver.note})` : ""}.`;
+      const rolled = st.rollbacks?.length ? `, rolling back ${st.rollbacks.length} time${st.rollbacks.length === 1 ? "" : "s"} when the same tests kept failing` : "";
+      const done = `Done in ${st.turns.length} turn(s) across ${new Set(st.turns.map((t) => t.target)).size} agent(s)${sw}${rolled}: \`${st.verify}\` passes${head ? ` on commit ${head}` : ""}${ver?.note ? ` (${ver.note})` : ""}.`;
       const L = st.ledger;
       const rev = L?.rev ?? 0;
       const strict = st.verifyRequirements !== false && Boolean(L?.items?.length);
@@ -986,6 +1021,7 @@ async function runRelay(gw, o) {
     }
 
     const prompt = turnPrompt(st, lastTests);
+    const headBefore = (await git(o.cwd, ["rev-parse", "HEAD"], o.signal)).out || null;
     // Each turn's verify run gets an id of its own, so its result can't be confused with an earlier one.
     const runId = `${st.sessionId}#${st.turns.length + 1}@${now()}-${Math.random().toString(36).slice(2, 8)}`;
     let result = null, failure = null, snap = null;
@@ -1044,7 +1080,7 @@ async function runRelay(gw, o) {
     const commit = await checkpoint(o.cwd, info, `relay turn ${st.turns.length + 1} (${result.target}): ${passed ? "tests pass" : lastTests.summary ?? `${lastTests.failed} failing`}`, o.signal);
     // The agent changed nothing and the tests still fail. Before that counts as no progress, run
     // them once more on the same code: a test the task started with may be one that flakes.
-    const unchanged = commit.ok && Boolean(st.turns.at(-1)?.diffHash) && st.turns.at(-1).diffHash === commit.treeHash;
+    const unchanged = commit.ok && Boolean(kept(st.turns.at(-1))?.diffHash) && kept(st.turns.at(-1)).diffHash === commit.treeHash;
     if (!passed && unchanged) {
       lastTests = summarize(await rerunIfFlaky(st, lastTests, () => runVerify(st.verify, o.cwd, vopts(st, o, gw)).catch(() => null), info, { always: true }));
       passed = passes(lastTests);
@@ -1058,7 +1094,7 @@ async function runRelay(gw, o) {
     addSpend(st, result);
     delete st.inFlight;
     st.crashes = 0;
-    st.turns.push({ n: st.turns.length + 1, target: result.target, handoffFrom: result.handoff?.from ?? null, at: now(), tests: lastTests, commit: commit.sha, diffHash: commit.treeHash, ...(result.usage ? { usage: { input: result.usage.input ?? 0, output: result.usage.output ?? 0, usd: result.cost?.usd ?? 0 } } : {}), ...(commit.ok ? {} : { uncommitted: true }) });
+    st.turns.push({ n: st.turns.length + 1, target: result.target, handoffFrom: result.handoff?.from ?? null, at: now(), tests: lastTests, commit: commit.sha, diffHash: commit.treeHash, head: (await git(o.cwd, ["rev-parse", "HEAD"], o.signal)).out || null, headBefore, ...(result.usage ? { usage: { input: result.usage.input ?? 0, output: result.usage.output ?? 0, usd: result.cost?.usd ?? 0 } } : {}), ...(commit.ok ? {} : { uncommitted: true }) });
     // A turn that changed nothing and ended on a question waited for an answer no one will give.
     const question = !commit.sha && commit.ok ? questionIn(result.text) : null;
     if (question) {
@@ -1086,7 +1122,7 @@ async function runRelay(gw, o) {
     delete st.pendingReview;
     delete st.pendingRequirements; // re-checked below when verify passes
     delete st.pendingVerification; // re-judged below when verify passes
-    const prevTurn = st.turns.at(-2);
+    const prevTurn = kept(st.turns.at(-2));
     const sameTree = Boolean(prevTurn?.diffHash) && prevTurn.diffHash === commit.treeHash;
     if (passed) {
       const r = await onPass(result.target);
@@ -1102,6 +1138,17 @@ async function runRelay(gw, o) {
     noteTurn(result.target, !sameTree && improved(prevTurn?.tests ?? st.baseline?.tests, lastTests) ? "progress" : "none");
     writeRelay(gw, st);
 
+    // Thrash: the same failures after two turns that changed the same files. Go back to the best
+    // checkpoint so far, keep what was discarded, and tell the next agent what not to repeat (D-159).
+    if (cfg.maxRollbacks > 0 && (st.rollbacks?.length ?? 0) < cfg.maxRollbacks) {
+      const rb = await rollBackOnThrash(gw, st, o, result.text);
+      if (rb) {
+        lastTests = rb.tests;
+        info(`  ↺ rolled back ${rb.commits} commit${rb.commits === 1 ? "" : "s"} to ${rb.to.slice(0, 8)}: same ${rb.failed} failure${rb.failed === 1 ? "" : "s"}; the next agent is told not to repeat ${rb.summary}`);
+        continue;
+      }
+    }
+
     // Stalled: the same failing count and the same tree for stallTurns turns in a row.
     const recent = st.turns.slice(st.stallFrom ?? 0).slice(-stallWindow);
     if (recent.length === stallWindow && recent.every((t) => t.diffHash === recent[0].diffHash && t.tests?.failed === recent[0].tests?.failed)) {
@@ -1111,6 +1158,57 @@ async function runRelay(gw, o) {
     if (cycle) return await finish("stuck", `The agents are going in circles: the code went back to exactly what it was after turn ${cycle.firstTurn} ${cycle.count} times, with no fewer failing tests. Work so far is on ${st.branch}; give the next agent a hint with \`cli-baton run --session ${st.sessionId} --agent --allow-edits "<hint>"\`, then \`cli-baton relay --resume\`.`);
   }
 }
+
+/** A turn as later turns should compare against: after a rollback, the checkpoint it went back to. */
+function kept(t) {
+  return t?.rolledBackTo ? { ...t, tests: t.rolledBackTo.tests, diffHash: t.rolledBackTo.diffHash } : t;
+}
+
+/**
+ * Roll back on thrash (D-159): when the last two turns both committed changes to the same files and
+ * left the same tests failing, with no better result, the relay's own branch goes back to the last
+ * checkpoint that set a new best result. Only ever the relay's own branch, checked out in its own
+ * checkout, and only when no merge is in the way. Returns what it did, or null.
+ */
+async function rollBackOnThrash(gw, st, o, lastMessage) {
+  const live = st.turns.slice(st.stallFrom ?? 0).filter((t) => !t.discarded);
+  const [a, b] = live.slice(-2);
+  if (!a || !b || b !== st.turns.at(-1) || !a.head || !b.head || !a.headBefore || !b.headBefore) return null;
+  if (a.head === a.headBefore || b.head === b.headBefore || b.headBefore !== a.head) return null;
+  if (!sameFailures(a.tests, b.tests) || betterTests(b.tests, a.tests)) return null;
+  const files = async (from, to) => (await git(o.cwd, ["diff", "--name-only", from, to], o.signal)).out.split(/\r?\n/).filter(Boolean).sort();
+  const fa = await files(a.headBefore, a.head), fb = await files(b.headBefore, b.head);
+  if (!fa.length || fa.join("\n") !== fb.join("\n")) return null;
+  // The last checkpoint that set a new best: from the branch before the first turn, through every turn still on it.
+  let best = st.startHead ? { head: st.startHead, tests: st.baseline?.tests ?? null } : null;
+  for (const t of st.turns) if (!t.discarded && t.head && t.tests && (best ? betterTests(t.tests, best.tests) : !t.tests.incomplete && Number.isInteger(t.tests.failed))) best = t;
+  if (!best?.head || best.head === b.head) return null;
+  const branch = (await git(o.cwd, ["symbolic-ref", "--quiet", "--short", "HEAD"], o.signal)).out;
+  if (!branch || branch !== st.branch) return null;
+  if (!(await git(o.cwd, ["merge-base", "--is-ancestor", best.head, "HEAD"], o.signal)).ok) return null;
+  if ((await git(o.cwd, ["rev-list", "--merges", `${best.head}..HEAD`], o.signal)).out) return null;
+  if ((await git(o.cwd, ["status", "--porcelain", "--", ".", ":(exclude).clibaton"], o.signal)).out) return null;
+  const commits = Number((await git(o.cwd, ["rev-list", "--count", `${best.head}..HEAD`], o.signal)).out) || 0;
+  const discardedFiles = await files(best.head, b.head);
+  const n = (st.rollbacks?.length ?? 0) + 1;
+  const relayId = String(st.id ?? st.branch.replace(/^baton\/relay-/, "")).replace(/[^\w.-]/g, "-");
+  const ref = `refs/baton/discarded/${relayId}/${n}`;
+  if (!(await git(o.cwd, ["update-ref", ref, b.head], o.signal)).ok) return null;
+  if (!(await git(o.cwd, ["reset", "-q", "--hard", best.head], o.signal)).ok) return null;
+  const summary = whatWasTried(discardedFiles, lastMessage);
+  const failed = b.tests.failed ?? failNames(b.tests).length;
+  const tree = (await git(o.cwd, ["rev-parse", "HEAD^{tree}"], o.signal)).out;
+  const bestTurn = st.turns.indexOf(best);
+  for (const t of st.turns.slice(bestTurn + 1)) t.discarded = true;
+  b.rolledBackTo = { head: best.head, tests: best.tests, diffHash: tree };
+  (st.rollbacks ??= []).push({ turn: b.n, from: b.head, to: best.head, commits, ref, failed, files: discardedFiles.slice(0, 20), summary, at: Date.now() });
+  st.tried = [...(st.tried ?? []), summary].slice(-cfgRollbackNotes);
+  st.stallFrom = st.turns.length; // the code went back on purpose: judge stalls and cycles from here
+  writeRelay(gw, st);
+  try { gw.sessions.note(st.sessionId, { kind: "fact", text: `Already tried, and it failed the same way: ${summary}. Don't repeat it.` }); } catch { /* the prompt still says it */ }
+  return { to: best.head, commits, failed, summary, tests: best.tests ?? b.tests };
+}
+const cfgRollbackNotes = 3;
 
 /**
  * After a crash: the process that ran the turn recorded in st.inFlight is gone, and the agent may

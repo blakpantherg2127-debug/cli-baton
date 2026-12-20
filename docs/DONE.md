@@ -164,6 +164,15 @@ Agents working unattended leave things behind. After every turn, before it commi
   threshold and `--switch-at 100` turns it off. An agent whose usage isn't known never switches
   early, and the work never moves to an agent that is over the threshold too or cooling down. The
   summary counts these ("switched early 1 time before a usage limit").
+- **rolls back work that goes round in circles.** When two turns in a row change the same files
+  and leave the same tests failing, the relay's own branch goes back to the last checkpoint that
+  had the best test result so far. The discarded commits stay under
+  `refs/baton/discarded/<relay>/<n>`, so nothing is lost. The next agent is told, in its prompt
+  and in the handoff, "Already tried, and it failed the same way: changing lib.js, as in …. Don't
+  repeat it." The output says "rolled back 2 commits to <sha>: same 3 failures; the next agent is
+  told not to repeat …". At most twice per relay, then it carries on as before. Only the relay's
+  own branch, in its own checkout, ever moves, and never across a merge. `--no-rollback` turns it
+  off.
 
 Each of these prints a `note:` line, so you can see it happened.
 
