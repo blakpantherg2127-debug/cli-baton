@@ -333,6 +333,20 @@ check pass) stay in the summary itself. The quotes below are the list's lines.
 - **✗ not verified**: stopped before done, with the reason. needs-review, changes-requested and
   unverified show here too, never as done; a relay waiting for a reviewer says so.
 
+## When it's done: a pull request and your phone
+
+`--pr` turns a done relay into a draft pull request. It makes a branch `baton/pr-<id>` with one
+squashed commit of the relay's work, written from the goal and the done summary in the
+repository's own commit style. It pushes that branch and opens a draft with `gh`. The body holds
+the goal, the table of what was asked with its evidence, the tests before and after, the agents
+and turns, and the notes for review. The relay's own branch stays as it is. Without `--pr`
+nothing is pushed. If there's no GitHub remote, `gh` is missing or signed out, or the push fails,
+the summary says so and what to run, and the relay still counts as done.
+
+Done, stuck, waiting for a usage reset and needs-review can also reach your phone through ntfy,
+Telegram or Discord ([setup](TROUBLESHOOTING.md#phone-notifications)). The desktop notification
+stays.
+
 ## Exit codes
 
 `cli-baton relay` (and `--queue`, which takes the most serious one) exits **0** only for done.

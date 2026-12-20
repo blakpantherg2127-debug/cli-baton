@@ -39,6 +39,13 @@ Setting up
 More: cli-baton help relay   every relay option
       cli-baton help all     every command, including the experimental ones`;
 
+const NOTIFY_SETUP = `No phone notifications are set up. Set any of these environment variables (or the
+"notify" section of clibaton.config.json), then run \`cli-baton notify --test\`:
+  CLI_BATON_NTFY=https://ntfy.sh/<your-topic>
+  CLI_BATON_TELEGRAM_TOKEN=<bot token>  and  CLI_BATON_TELEGRAM_CHAT=<chat id>
+  CLI_BATON_DISCORD_WEBHOOK=https://discord.com/api/webhooks/<id>/<token>
+docs/TROUBLESHOOTING.md has the steps.`;
+
 const HELP_RELAY = `cli-baton relay: start a long task once, or finish a walled session, across your agents
 
   relay "<goal>" --verify "npm test" [--on codex,claude] [--max-turns 30] [--max-hours 24]
@@ -83,6 +90,13 @@ const HELP_RELAY = `cli-baton relay: start a long task once, or finish a walled 
                          the relay's branch goes back to its best checkpoint so far (the discarded
                          commits stay under refs/baton/discarded/<relay>/<n>) and the next agent is
                          told what was tried. At most twice per relay; --no-rollback turns it off.
+           --pr                  when the relay is done, push its work as one squashed commit on
+                         baton/pr-<id> and open a draft pull request with gh (the relay's own branch
+                         stays as it is); without --pr nothing is pushed
+           Phone notifications on done, stuck, waiting for a reset and needs-review: set
+                         CLI_BATON_NTFY, CLI_BATON_TELEGRAM_TOKEN + CLI_BATON_TELEGRAM_CHAT or
+                         CLI_BATON_DISCORD_WEBHOOK (never on the command line); \`cli-baton notify
+                         --test\` sends a test message
            --clean-verify        before done, run setup, verify and checks again in a fresh checkout
            --allow-test-changes  accept work that changes what existing tests expect (by default
                          the original versions of any test file the work changed must still pass)
@@ -168,6 +182,13 @@ The main path: watch, continue, relay
                          the relay's branch goes back to its best checkpoint so far (the discarded
                          commits stay under refs/baton/discarded/<relay>/<n>) and the next agent is
                          told what was tried. At most twice per relay; --no-rollback turns it off.
+           --pr                  when the relay is done, push its work as one squashed commit on
+                         baton/pr-<id> and open a draft pull request with gh (the relay's own branch
+                         stays as it is); without --pr nothing is pushed
+           Phone notifications on done, stuck, waiting for a reset and needs-review: set
+                         CLI_BATON_NTFY, CLI_BATON_TELEGRAM_TOKEN + CLI_BATON_TELEGRAM_CHAT or
+                         CLI_BATON_DISCORD_WEBHOOK (never on the command line); \`cli-baton notify
+                         --test\` sends a test message
            --clean-verify        before done, run setup, verify and checks again in a fresh checkout
            --allow-test-changes  accept work that changes what existing tests expect (by default
                          the original versions of any test file the work changed must still pass)
@@ -210,6 +231,8 @@ Setting up and checking
   report [--session id] [--save] [--out file]
                          redacted diagnostic bundle for a bug report; printed first, never sent
   cooldowns clear [<target>]
+  notify [--test]        which phone notification channels are set up (ntfy, Telegram, Discord);
+                         --test sends one test message to each
 
 Experimental: these work, but may change or go away before 1.0
   hooks install|uninstall|status [--user]
@@ -486,7 +509,8 @@ async function main() {
         maxCost: num("--max-cost"), maxTokens: num("--max-tokens"), maxCrashes: num("--max-crashes"), setup: flag("--setup"), verifyTimeoutMs: flag("--verify-timeout") != null ? Math.round(Number(flag("--verify-timeout")) * 60000) || undefined : undefined,
         check: all("--check"), hiddenCheck: all("--hidden-check"), protect: all("--protect"), cleanVerify: flags.has("--clean-verify"), allowTestChanges: flags.has("--allow-test-changes"), projectChecks: !flags.has("--no-project-checks"), keepProcesses: flags.has("--keep-processes"), updateBranch: !flags.has("--no-update-branch"), baseline: !flags.has("--no-baseline"),
         switchAfter: flags.has("--no-switch") ? 0 : num("--switch-after"), switchAt: flags.has("--no-switch") ? 100 : switchAt, maxRollbacks: flags.has("--no-rollback") ? 0 : undefined, learn: !flags.has("--no-learn"),
-        notify: (n) => desktopNotify(n) };
+        notify: (n) => desktopNotify(n), pr: flags.has("--pr"),
+        notifyPhone: async (m) => (await import("../src/notify.js")).sendNotification(m, { config: gw.settings?.notify }) };
       try {
         if (queueFile) {
           const { runQueue, loadTasks } = await import("../src/relay-queue.js");
@@ -756,6 +780,24 @@ Then run \`${SELF} detect\` again. \`${SELF} doctor\` explains anything that loo
       }
       console.error(`unknown sessions command ${sub}`);
       return 2;
+    }
+    case "notify": {
+      // Phone notifications (D-160): `notify --test` sends one test message to each channel set up.
+      const { notifyChannels, sendNotification, channelName } = await import("../src/notify.js");
+      const gw = await createGateway({ ...gwOpts(), stateDir: false });
+      const config = gw.settings?.notify;
+      await gw.close();
+      const { channels, problems } = notifyChannels(process.env, config);
+      for (const p of problems) console.error(`  ✗ ${p}`);
+      if (!flags.has("--test")) {
+        console.log(channels.length ? `Phone notifications go to: ${channels.map(channelName).join(", ")}. \`cli-baton notify --test\` sends a test message.` : NOTIFY_SETUP);
+        return problems.length ? 1 : 0;
+      }
+      if (!channels.length) { console.log(NOTIFY_SETUP); return 1; }
+      const project = process.cwd().split(/[\\/]/).filter(Boolean).at(-1) ?? "project";
+      const results = await sendNotification({ project, status: "test", summary: "A test message from cli-baton notify --test. Relays will tell you here when they are done, stuck, waiting for a usage reset or need a review." }, { config });
+      for (const r of results) console.log(r.ok ? `  ✓ ${r.channel}: sent` : `  ✗ ${r.channel}: ${r.error}`);
+      return results.every((r) => r.ok) && !problems.length ? 0 : 1;
     }
     case "cooldowns": {
       const gw = await createGateway({ ...gwOpts(), stateDir: false });

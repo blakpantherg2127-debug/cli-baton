@@ -51,7 +51,9 @@ import { explainedByGoal } from "./goal-notes.js";
 import { projectChecks, runProjectCheck, describeProjectFailure, notInstalled, loosenedConfig, checksWithOriginalConfig } from "./project-checks.js";
 export { TEST_FILE, TEST_DATA };
 import { takeRelayLock } from "./supervise.js";
-import { newLedger, correct, addFindings, live, unmet, describeLedger, carryOver } from "./requirements.js";
+import { newLedger, correct, addFindings, live, unmet, describeLedger, carryOver, ledgerRows } from "./requirements.js";
+import { openDraftPr, prBody } from "./pr.js";
+import { NOTIFY_STATUSES } from "./notify.js";
 import { relayTitle } from "./relay-status.js";
 import { RE as HANDOFF_RE } from "./handoff.js";
 import { checkers, material, evidenceDeps, ask, implementerAdapters } from "./certify.js";
@@ -381,6 +383,15 @@ async function runRelay(gw, o) {
   const now = o.now ?? Date.now;
   const sleep = o.sleep ?? ((ms, signal) => new Promise((res) => { const t = setTimeout(res, ms); signal?.addEventListener("abort", () => { clearTimeout(t); res(); }, { once: true }); }));
   const notify = o.notify ?? (() => {});
+  // Phone notifications (D-160): done, stuck, waiting for a reset and needs-review. A failure is a
+  // warning, never the relay's failure. Only the folder's name, the status, one line and the PR link go.
+  const phone = async (status, text, pr) => {
+    if (!o.notifyPhone || !NOTIFY_STATUSES.has(status)) return;
+    try {
+      const results = await o.notifyPhone({ project: basename(st?.repo ?? o.repo ?? o.cwd ?? "."), status, summary: text, pr });
+      for (const r of results ?? []) if (!r.ok) info(`  warning: the ${r.channel} notification failed (${r.error}); the relay goes on`);
+    } catch (e) { info(`  warning: a phone notification failed (${String(e?.message ?? e).slice(0, 200)}); the relay goes on`); }
+  };
   const cfg = { ...RELAY_DEFAULTS, ...Object.fromEntries(Object.entries(o).filter(([k, v]) => k in RELAY_DEFAULTS && v != null)) };
   // Everything this relay starts (agents, tests, checks, and what they start) carries a marker in
   // its environment, so a process a turn leaves running can be told from anything else.
@@ -748,11 +759,22 @@ async function runRelay(gw, o) {
       const rm = await git(o.repo, ["worktree", "remove", "--force", st.worktree], o.signal);
       if (rm.ok) st.worktreeRemoved = true;
     }
+    const doneLine = summary;
     if (review.length) summary += `\n\nReview before you merge:\n${review.map((r) => `- ${r}`).join("\n")}`;
     summary += asked;
+    // --pr: the work as one squashed commit on baton/pr-<id>, pushed and opened as a draft (D-160).
+    if (status === "done" && o.pr && st.turns.length) {
+      const tree = (await git(o.repo ?? o.cwd, ["rev-parse", `${st.branch}^{tree}`], o.signal)).out;
+      const relayId = String(st.id ?? st.branch.replace(/^baton\/relay-/, ""));
+      const body = prBody({ goal: st.goal, requirements: st.ledger ? ledgerRows(st.ledger, tree) : [], testsBefore: st.baseline?.tests, testsAfter: lastTests, turns: st.turns, earlySwitches: st.earlySwitches?.length ?? 0, rollbacks: st.rollbacks?.length ?? 0, review, relayId, branch: st.branch });
+      const p = await (o.openPr ?? openDraftPr)({ repo: o.repo ?? o.cwd, branch: st.branch, into: st.into, base: st.base, relayId, goal: st.goal ?? firstUserText(gw, st.sessionId), summary: doneLine, kind: st.kind, body, env: gw.env });
+      st.pr = { branch: p.branch, ...(p.url ? { url: p.url } : {}), ...(p.pushed ? { pushed: true } : {}), ...(p.problem ? { problem: p.problem } : {}) };
+      summary += p.url ? `\n\nDraft pull request: ${p.url} (one squashed commit on ${p.branch}).` : `\n\nNo pull request: ${p.problem} The relay is still done.`;
+    }
     st.status = status; st.summary = summary; st.endedAt = now();
     writeRelay(gw, st);
     notify({ title: relayTitle(status), message: summary });
+    await phone(status, doneLine, st.pr?.url);
     info(`\n${status === "done" ? "✓" : "■"} ${summary}`);
     return { status, turns: st.turns.length, branch: st.branch, sessionId: st.sessionId, tests: lastTests, ...extra };
   };
@@ -1009,11 +1031,13 @@ async function runRelay(gw, o) {
         // In a queue: don't hold a worker slot while waiting; the queue resumes this relay after the reset.
         st.status = "waiting"; st.waitingUntil = now() + wait; writeRelay(gw, st);
         info(`Every agent is ${waitWhy(gw).what} until ${new Date(now() + wait).toLocaleString()}; this task waits and frees its worker.`);
+        await phone("waiting", `Every agent is at its usage limit; this task waits until ${new Date(now() + wait).toLocaleTimeString()}.`);
         return { status: "waiting", until: now() + wait, turns: st.turns.length, branch: st.branch, sessionId: st.sessionId, id: st.id };
       }
       const why = waitWhy(gw);
       info(`Every agent is ${why.what}. Waiting until ${new Date(now() + wait).toLocaleString()} (${why.until}), then continuing.`);
       notify({ title: "cli-baton relay: waiting for a reset", message: `Every agent is at its limit. Continuing at ${new Date(now() + wait).toLocaleTimeString()}.` });
+      await phone("waiting", `Every agent is at its usage limit; continuing at ${new Date(now() + wait).toLocaleTimeString()}.`);
       st.waitingUntil = now() + wait; writeRelay(gw, st);
       await sleep(wait, o.signal);
       delete st.waitingUntil;

@@ -1343,3 +1343,34 @@ and why. P-entries were provisional choices made while the design awaited approv
   catch-up merge of the target branch) lies between the checkpoint and the tip. Still unproven:
   tested with scripted agents only, not with real agents, whose thrashing may change slightly
   different files each turn and so not count.
+- **D-160 Wake up to a pull request.** A relay that finished overnight left a branch and a
+  desktop notification on a PC nobody was looking at. Turning it into something reviewable took
+  manual steps, and you learned it was stuck or waiting only when you came back to the PC.
+
+  Now `relay --pr`, when the relay ends as done, makes `baton/pr-<relay-id>` with one squashed
+  commit of the relay's work. The commit sits on the merge base with the branch the work goes into
+  (or the relay's start). Its message comes from the goal and the done summary, following the
+  repository's style: conventional prefixes, capitals and full stops, judged from its last 30
+  subjects. The relay's own branch is never touched. The squashed branch is pushed and opened as a
+  DRAFT with `gh pr create`. The body holds:
+  - the goal,
+  - the requirements table with its evidence,
+  - the tests before → after,
+  - the agents and turns,
+  - and the notes for review.
+
+  No GitHub remote, `gh` missing or signed out, or a failed push each get one plain sentence with
+  what to run; nothing is pushed until `gh` is known to work. The relay still counts as done.
+  Without `--pr` nothing is pushed. The remote is read as written in the git config, so a URL
+  rewrite doesn't hide which host it is.
+
+  Phone notifications go out on done, stuck, waiting for a limit reset and needs-review, through
+  ntfy (`CLI_BATON_NTFY`), Telegram (`CLI_BATON_TELEGRAM_TOKEN` and `CLI_BATON_TELEGRAM_CHAT`) and
+  Discord (`CLI_BATON_DISCORD_WEBHOOK`). Each can also be set in the config file's `notify` section,
+  never on the command line. A message carries only the project folder's name, the status, one line
+  of summary (its first sentence, with anything in backticks left out) and the PR link. It never
+  carries code, diffs, file contents, tokens or the goal's text. A failure is a warning, with any
+  token scrubbed from it. `cli-baton notify --test` sends one test message to each channel. The
+  desktop notification stays. Still unproven: tested with a fake gh, a local bare repository behind
+  a rewritten GitHub URL, a fake fetch and a local stand-in for ntfy. No real GitHub, ntfy,
+  Telegram or Discord was called.

@@ -161,12 +161,15 @@ npx cli-baton continue --on gemini --prompt "finish step 4"
 npx cli-baton continue --print --allow-edits --verify "npm test"   # headless: one agent turn, edits allowed
 ```
 
-`cli-baton help relay` lists every relay option. Among them: `--switch-at <percent>` (default 85;
-100 turns it off) starts the next turn on another agent once the current one has used that much of
-a usage window, so a turn isn't cut off by the limit halfway.
-`cli-baton help relay` lists every relay option. Among them: when two turns in a row change the
-same files and the same tests keep failing, the relay goes back to its best checkpoint and tells the
-next agent what not to repeat (the discarded commits are kept; `--no-rollback` turns it off).
+`cli-baton help relay` lists every relay option. Among them:
+- `--switch-at <percent>` (default 85; 100 turns it off) starts the next turn on another agent once
+  the current one has used that much of a usage window, so a turn isn't cut off halfway by the limit.
+- When two turns in a row change the same files and the same tests keep failing, the relay goes back
+  to its best checkpoint and tells the next agent what not to repeat. The discarded commits are kept,
+  and `--no-rollback` turns it off.
+- `--pr` turns a finished relay into a draft pull request: one squashed commit, opened with `gh`.
+- Phone notifications on ntfy, Telegram or Discord tell you when a relay is done, stuck or waiting
+  ([setup](docs/TROUBLESHOOTING.md#phone-notifications); `cli-baton notify --test` tries them).
 
 **Never miss a wall:** `npx cli-baton watch` notices when Claude Code **or Codex** hits its usage
 limit, even when you use them directly, from their own log records, with the exact reset time.
