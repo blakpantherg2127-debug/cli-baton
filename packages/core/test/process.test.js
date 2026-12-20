@@ -68,3 +68,32 @@ test("PATH search and npm .cmd shim resolution", () => {
   }
   assert.equal(resolveCommand("x.mjs", ["a"]).command, process.execPath);
 });
+
+test("a .cmd wrapper around a native .exe runs that .exe: npm's shim for Claude Code's bin/claude.exe, and a one-line absolute wrapper (D-166)", { skip: process.platform !== "win32" && ".cmd wrappers are Windows only" }, () => {
+  const dir = mkdtempSync(join(tmpdir(), "clig-exe-"));
+  mkdirSync(join(dir, "node_modules", "@anthropic-ai", "claude-code", "bin"), { recursive: true });
+  const exe = join(dir, "node_modules", "@anthropic-ai", "claude-code", "bin", "claude.exe");
+  writeFileSync(exe, "");
+  // npm's cmd-shim for a package whose bin is an .exe, as written on a fresh Windows machine.
+  const shim = join(dir, "claude.cmd");
+  writeFileSync(shim, '@ECHO off\r\nGOTO start\r\n:find_dp0\r\nSET dp0=%~dp0\r\nEXIT /b\r\n:start\r\nSETLOCAL\r\nCALL :find_dp0\r\n"%dp0%\\node_modules\\@anthropic-ai\\claude-code\\bin\\claude.exe"   %*\r\n');
+  assert.equal(npmShimTarget(shim), exe);
+  assert.deepEqual(resolveCommand(shim, ["--version"]), { command: exe, args: ["--version"] });
+  // A one-line wrapper that runs an absolute .exe (a native install's claude.cmd).
+  const wrapper = join(dir, "wrapper.cmd");
+  writeFileSync(wrapper, `@ECHO off\r\n"${exe}" %*\r\n`);
+  assert.deepEqual(resolveCommand(wrapper, ["-p"]), { command: exe, args: ["-p"] });
+  // npm's full cmd-shim, which first looks for a node.exe beside it (seen for real: matching that
+  // node.exe instead of the entry made cli-baton lose Codex on a fresh Windows machine).
+  mkdirSync(join(dir, "node_modules", "@openai", "codex", "bin"), { recursive: true });
+  const codexEntry = join(dir, "node_modules", "@openai", "codex", "bin", "codex.js");
+  writeFileSync(codexEntry, "");
+  const full = (target) => `@ECHO off\r\nGOTO start\r\n:find_dp0\r\nSET dp0=%~dp0\r\nEXIT /b\r\n:start\r\nSETLOCAL\r\nCALL :find_dp0\r\n\r\nIF EXIST "%dp0%\\node.exe" (\r\n  SET "_prog=%dp0%\\node.exe"\r\n) ELSE (\r\n  SET "_prog=node"\r\n  SET PATHEXT=%PATHEXT:;.JS;=;%\r\n)\r\n\r\nendLocal & goto #_undefined_# 2>NUL || title %COMSPEC% & "%_prog%"  "%dp0%\\${target}" %*\r\n`;
+  writeFileSync(join(dir, "codex.cmd"), full("node_modules\\@openai\\codex\\bin\\codex.js"));
+  assert.deepEqual(resolveCommand(join(dir, "codex.cmd"), ["--version"]), { command: process.execPath, args: [codexEntry, "--version"] });
+  writeFileSync(join(dir, "claude2.cmd"), full("node_modules\\@anthropic-ai\\claude-code\\bin\\claude.exe"));
+  assert.deepEqual(resolveCommand(join(dir, "claude2.cmd"), ["-p"]), { command: exe, args: ["-p"] });
+  // Anything more than that still needs a shell, and is still refused.
+  writeFileSync(join(dir, "busy.cmd"), `@ECHO off\r\nset X=1\r\n"${exe}" %*\r\n`);
+  assert.throws(() => resolveCommand(join(dir, "busy.cmd")), (e) => e.code === "CLI_NOT_FOUND");
+});

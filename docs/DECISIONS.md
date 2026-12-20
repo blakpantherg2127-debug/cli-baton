@@ -1513,3 +1513,13 @@ and why. P-entries were provisional choices made while the design awaited approv
     These are filtered now; fact retention and the fixture precision are unchanged. Still open:
     real facts lists keep plans and trivia, and the fixture precision overstates real precision.
     The next step is a private labelled sample of real sessions to measure against.
+
+- **D-166 A .cmd wrapper around a native .exe runs that .exe.** Found by the nightly drift check
+  on a fresh Windows machine. Claude Code's npm package now has `"bin": "bin/claude.exe"`, so npm's
+  `claude.cmd` shim launches an `.exe`. The newest npm also blocks the package's install script by
+  default. `claude --version` worked, but cli-baton only followed npm shims that launch a `.js`
+  file. It refused this one as "not an npm shim" and couldn't find Claude Code at all. On the
+  maintainer's PC it went unnoticed, because cli-baton looks for the native install
+  (`~/.local/bin/claude.exe`) first. Now an npm shim around an `.exe`, or a one-line wrapper that
+  only runs an absolute `.exe` path, runs that `.exe` directly, with no shell in between. Any other
+  `.cmd` is still refused, since running it needs a shell that would re-parse the arguments.
