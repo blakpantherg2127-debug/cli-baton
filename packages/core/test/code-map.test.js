@@ -4,7 +4,7 @@
 // Temporary folders only; never the real home folder or the network.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, writeFileSync, mkdirSync } from "node:fs";
+import { mkdtempSync, writeFileSync, mkdirSync, realpathSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { execFileSync, spawnSync } from "node:child_process";
@@ -122,7 +122,8 @@ test("the handoff carries the code map within 2% of the budget; --no-code-map an
 });
 
 test("cli: continue --show prints the code map, and --no-code-map leaves it out", () => {
-  const dir = repo({ "src/export.js": JS });
+  // The resolved path, as Claude Code records it: on macOS a temp folder under /var is /private/var.
+  const dir = realpathSync(repo({ "src/export.js": JS }));
   const home = mkdtempSync(join(tmpdir(), "codemap-home-"));
   const slug = dir.replace(/[^a-zA-Z0-9]/g, "-");
   mkdirSync(join(home, ".claude", "projects", slug), { recursive: true });
