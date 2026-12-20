@@ -389,6 +389,7 @@ export function renderHandoff(sections, { from, turns, earlier = true } = {}) {
   }
   if (sections.next) lines.push(`Next step: ${sections.next}`);
   if (sections.workspace) lines.push(`### Workspace\n${sections.workspace}`);
+  if (sections.codeMap) lines.push(sections.codeMap);
   if (sections.summary) lines.push(`### Summary\n${sections.summary}`);
   if (earlier && sections.earlier?.length) lines.push(renderEarlier(sections));
   return lines.join("\n");

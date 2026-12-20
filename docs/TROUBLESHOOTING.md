@@ -21,6 +21,10 @@ doesn't read yet. Everything else was imported, and the handoff uses it. What th
 Claude Code and Codex logs, only reading them and never changing them. It names any unknown kinds
 along with the CLI version that wrote them. A report with those names and that version tells us
 what to teach cli-baton.
+**The handoff ends with a "Code map".** In a git repo, the next agent gets the files the session
+touched or named, with their top-level functions and classes and their line numbers at the current
+commit. It's small (at most 2% of the handoff) and holds no file contents. To leave it out, add
+`--no-code-map` to `continue` or `relay`.
 
 **"The arguments look split by your shell"** (relay exits 2 before starting). In Windows
 PowerShell 5.1, quotes inside a single-quoted argument are dropped, so

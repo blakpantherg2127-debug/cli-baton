@@ -18,7 +18,7 @@ const VALUE_FLAGS = ["--port", "--config", "--tools", "--host", "--out", "--from
 const positional = rest.filter((a, i) => !a.startsWith("--") && !(i > 0 && rest[i - 1].startsWith("--") && VALUE_FLAGS.includes(rest[i - 1])));
 /** Every value of a flag that may be given more than once (--check a --check b). */
 const all = (name) => rest.flatMap((a, i) => (a === name && rest[i + 1] && !rest[i + 1].startsWith("--") ? [rest[i + 1]] : []));
-const gwOpts = () => ({ ...(flag("--config") ? { config: flag("--config") } : {}) });
+const gwOpts = () => ({ ...(flag("--config") ? { config: flag("--config") } : {}), ...(flags.has("--no-code-map") ? { codeMap: false } : {}) });
 const when = (ms) => (ms ? new Date(ms).toLocaleString() : "");
 
 const HELP = `cli-baton: when your coding agent hits its usage limit, the task keeps going on your other agents.
@@ -140,6 +140,8 @@ The main path: watch, continue, relay
            --print [--allow-edits] [--verify "npm test"]   one headless agent turn instead
            When the agent you're in stops at its usage limit, the next one opens with the
                          handoff by itself (--no-switch: just tell me).
+           --no-code-map         (continue and relay) leave out the handoff's code map: the files
+                         the session touched or named, with their top-level symbols (on in a git repo)
   relay "<goal>" --verify "npm test" [--on codex,claude] [--max-turns 30] [--max-hours 24]
   relay --pickup --verify "npm test" [--from claude|codex|agy]
                          finish your latest Claude Code / Codex session for this folder unattended

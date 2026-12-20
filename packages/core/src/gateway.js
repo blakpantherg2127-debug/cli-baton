@@ -4,7 +4,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import { mkdtempSync, mkdirSync, rmSync, appendFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { join, resolve, dirname } from "node:path";
 import { GatewayError, classifyError, coolsTarget, ERROR_CODES } from "./errors.js";
 import { createRedactor, redactDeep } from "./redact.js";
 import { runProcess } from "./process.js";
@@ -16,7 +16,10 @@ import { StateStore, defaultSharedDir, nextPeriodStart } from "./state.js";
 import { blockingWindow } from "./quota.js";
 import { SessionStore, checkSessionId, NOTE_KINDS } from "./sessions.js";
 import { SPEC_ID, exportSession, validateSession, parseSessionText, upgradeRecord, fromClaudeCode, fromCodexRollout, unknownNote } from "./spec.js";
-import { buildSkeleton, renderHandoff, renderEarlier, handoffVariants, mergeHandoff, HANDOFF_SCHEMA, enrichmentPrompt, splitSentences } from "./handoff.js";
+import { buildSkeleton, renderHandoff, renderEarlier, handoffVariants, mergeHandoff, HANDOFF_SCHEMA, enrichmentPrompt, splitSentences, RE } from "./handoff.js";
+import { buildCodeMap, rankFiles, codeMapTokens } from "./code-map.js";
+// The handoff file an interactive agent reads has no input budget of its own: its code map gets 2% of this.
+const HANDOFF_FILE_BUDGET = 32000;
 import { validateSchema, applyRules, ruleHints, parseJsonPayload, compileSchema } from "./schema.js";
 import { toPrompt, contentText } from "./prompt.js";
 import { captureGit, runVerify, workspaceRecord, renderWorkspace, pythonPathFirst } from "./workspace.js";
@@ -61,6 +64,8 @@ export class Gateway {
     this.inflight = new Set();
     this.detected = [];
     this.routingPolicy = opts.routingPolicy ?? null;
+    // A short code map in coding handoffs (D-164); `--no-code-map` or `codeMap: false` turns it off.
+    this.codeMap = opts.codeMap !== false;
   }
 
   /** Install or remove a routing policy: { orderFor(alias, slice, targets, { explore }) -> { order, explored } }. */
@@ -554,6 +559,24 @@ export class Gateway {
     return [written, learned].filter(Boolean).join("\n\n") || null;
   }
 
+  /**
+   * The handoff's code map (D-164): files the session touched or named, most-touched first, with
+   * their top-level symbols at the current commit. null when it's off, outside a git repo, or when
+   * the session touched no files. At most 2% of `budget` (and 800 tokens).
+   */
+  async codeMapFor(session, { cwd, budget, sections } = {}) {
+    if (!this.codeMap || this.settings?.code_map === false || !session?.turns?.length) return null;
+    const dir = cwd ?? session.workspace?.root ?? session.meta?.cwd ?? (this.stateDir ? dirname(this.stateDir) : null);
+    if (!dir) return null;
+    const changed = (session.workspace?.changedFiles ?? []).filter((f) => f.status !== "D").map((f) => f.path);
+    const mentions = new Map();
+    for (const t of session.turns) for (const m of String(t.text ?? "").matchAll(RE.file)) { const f = m[1].replace(/^\.\//, ""); mentions.set(f, (mentions.get(f) ?? 0) + 1); }
+    const named = sections?.files ?? [...mentions.keys()];
+    const files = rankFiles({ named, changed, mentions });
+    if (!files.length) return null;
+    try { return await buildCodeMap({ cwd: dir, files, maxTokens: codeMapTokens(budget) }); } catch { return null; }
+  }
+
   async compileFor({ target, caps, req, system, memory, session, native, opts }) {
     const window = caps.contextWindow;
     const reserve = Math.min(opts.maxTokens ?? this.settings.output_reserve_tokens, caps.maxOutput);
@@ -581,6 +604,9 @@ export class Gateway {
           sources.push({ id: "workspace", kind: "handoff", text: renderWorkspace(ws, { diff: false }), priority: 93, variants: [renderWorkspace({ ...ws, commands: undefined }, { diff: false }), renderWorkspace({ todos: ws.todos, tests: ws.tests }, { diff: false })] });
           if (ws.diff) sources.push({ id: "workspace-diff", kind: "file", title: "current diff (git diff HEAD)", text: ws.diff, priority: 75, shrink: ["truncate-middle"] });
         }
+        // A code map of the files the session touched or named, within 2% of the budget (D-164).
+        const map = await this.codeMapFor(session, { cwd: opts.cwd, budget, sections: merged });
+        if (map) sources.push({ id: "code-map", kind: "handoff", text: map, priority: 90 });
         const digest = renderEarlier(merged);
         if (digest) sources.push({ id: "handoff-earlier", kind: "handoff", text: digest, priority: 45, shrink: ["tail"] });
         for (const n of session.notes.filter((x) => x.pinned)) sources.push({ id: `note-${n.ts}`, kind: "note", text: `${n.kind}: ${n.text}`, pinned: true });
@@ -697,11 +723,13 @@ export class Gateway {
         }
         store.append(id, { type: "note", kind: note.kind, text: note.text.trim(), pinned: note.pinned ?? true });
       },
-      handoff: async (id, { enrich = false, model, signal } = {}) => {
+      handoff: async (id, { enrich = false, model, signal, cwd, budget = HANDOFF_FILE_BUDGET } = {}) => {
         const s = store.load(id);
         let sections = buildSkeleton(s, { recentTurns: this.settings.session.recent_turns });
         if (s.latestCheckpoint?.sections) sections = mergeHandoff(sections, s.latestCheckpoint.sections);
         if (enrich) sections = mergeHandoff(sections, await this.enrich(s, model ?? this.settings.session.summarizer ?? (this.config.aliases.cheap ? "cheap" : Object.keys(this.config.aliases)[0]), signal));
+        const map = await this.codeMapFor(s, { cwd, budget, sections });
+        if (map) sections = { ...sections, codeMap: map };
         return { sections, text: renderHandoff(sections, { from: s.lastTarget, turns: s.turns.length }) };
       },
       /** Raw stored records (as written). */
