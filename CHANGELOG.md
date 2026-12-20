@@ -6,6 +6,7 @@ before 1.0, minor versions may change the API.
 ## 0.2.0 (not yet published)
 
 ### cli-baton
+- **`real-agent-run.ps1 -Resume` resumes** (CI: "-Resume skips what is done and redoes nothing"): Windows PowerShell passed `--resume` to the bench one character at a time, so a resumed real-agent run started over and redid finished tasks with real agents. Found for real: the run of 2026-12-19 redid 2 finished tasks.
 - **Agents in a Python project import the checkout they work in** (`test/relay.test.js`, D-150): agent turns get the same `PYTHONPATH` fix as cli-baton's own commands. Written by Codex after a real `cli-baton continue` handoff from a Claude Code session at its usage limit.
 - **Relays starting together on one repo no longer fail to create their worktrees** (`test/isolation.test.js`, D-151): worktree creation is one at a time per repo, and retried when git trips over another worktree being made.
 - **A command your shell split no longer starts a relay that can't pass** (`test/cli-args.test.js`, D-152): when Windows PowerShell 5.1 splits a quoted `--verify` (or `--check`, `--setup`), the relay stops before starting and says how to quote it, instead of joining the leftover words onto the goal.

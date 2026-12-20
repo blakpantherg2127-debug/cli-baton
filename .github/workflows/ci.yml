@@ -128,6 +128,15 @@ jobs:
       - name: Run the kit as Rowan would (Windows PowerShell 5.1)
         shell: powershell
         run: powershell -ExecutionPolicy Bypass -File scripts\real-agent-run.ps1 -Tasks denque-iterator,go-list-at,py-orderedset-index -Repos "$env:RUNNER_TEMP\repos" -Name windows-kit
+      - name: -Resume skips what is done and redoes nothing
+        shell: powershell
+        run: |
+          $before = (Get-Content packages\core\bench\real-repos\results\windows-kit.json -Raw | ConvertFrom-Json).runs.Count
+          $out = powershell -ExecutionPolicy Bypass -File scripts\real-agent-run.ps1 -Tasks denque-iterator,go-list-at,py-orderedset-index -Repos "$env:RUNNER_TEMP\repos" -Name windows-kit -Resume | Out-String
+          Write-Host $out
+          $after = (Get-Content packages\core\bench\real-repos\results\windows-kit.json -Raw | ConvertFrom-Json).runs.Count
+          $skipped = ([regex]::Matches($out, "already in .*windows-kit\.json, skipped")).Count
+          if ($before -lt 1 -or $after -ne $before -or $skipped -ne $before) { Write-Host "before $before runs, after $after, skipped $skipped"; exit 1 }
       - name: Every task ran and ended correctly
         shell: bash
         run: |
