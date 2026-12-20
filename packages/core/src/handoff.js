@@ -14,7 +14,7 @@ export const RE = {
   decision: /\b(?:decided|decision|we(?:'ll| will| should) (?:use|go with|keep|stick with|adopt|migrate)|let'?s (?:use|go with)|(?:chose|choose|chosen)\b|going with|settled on|switch(?:ed|ing)? to|instead of|prefer|agreed|use \S+ instead|the plan is)\b/i,
   strongDecision: /\b(?:decided|decision|chose|chosen|settled on|agreed|the plan is)\b/i,
   constraint: /\b(?:must(?: not)?|never|always|don'?t|do not|cannot|can'?t|require[sd]?|requirements?|deadline|no more than|at most|at least \d|maximum|minimum)\b/i,
-  done: /\b(?:done|completed|finished|implemented|fixed|added|created|merged|migrated|wrote|written|updated|removed|deployed|passing|passes)\b/i,
+  done: /\b(?:done|completed|finished|implemented|fixed|added|created|merged|migrated|wrote|written|updated|removed|deployed|passing|passes|pushed|opened|rebased|committed)\b/i,
   // A sentence that reports work and says part of it isn't finished ("Added the flag; the tests are
   // still to write."): the step is open, not done (found running the beta guide).
   unfinished: /\b(?:still (?:to|needs?|has to|have to|missing|left|failing|fails)|yet to|not yet|left to (?:do|write|add|fix|test)|half[- ]done|partially)\b/i,
@@ -32,7 +32,20 @@ export const RE = {
   limit: /\b(?:(?:hit|reached|exceeded) (?:your |the )?(?:\S+ )?(?:usage |session |weekly |daily |rate )?limit|usage limit|quota (?:exceeded|reached)|rate.?limited)\b/i,
   // An agent narrating what it is about to do ("Checking …", "Now the form.", "Server is up.").
   // Useful as "what was in progress", never as a decision or a fact.
-  narration: /^(?:(?:I'?ll|I will|I'm going to|let me)\b|goal:|[A-Z][a-z]+ing\b(?! (?:works|passes|is|was|are|were|fails)\b)|.*\bnext\.$|(?:(?:ok(?:ay)?|good|great|done|so)[,.!]?\s+)?(?:now|next|then|first|still|also|again|checking|reading|looking|going|filling|signing|switching|testing|restarting|running|trying|retrying|opening|clicking|writing|adding|building|wiring|porting|making|doing|starting|continuing|resuming|pausing|waiting|creating|updating|fixing|moving|re-?checking|verifying|confirming|registering|installing|loading|fetching|searching|submitting|investigating|re-?running|working|pinpointing|mapping|preparing|choosing|selecting|previewing)\b)/i,
+  narration: /^(?:(?:(?:instead|so|ok(?:ay)?|then|now|first|next|right|alright|actually),?\s+)?(?:I'?ll|I will|I'm going to|let me)\b|goal:|[A-Z][a-z]+ing\b(?! (?:works|passes|is|was|are|were|fails)\b)|.*\bnext\.$|(?:(?:ok(?:ay)?|good|great|done|so)[,.!]?\s+)?(?:now|next|then|first|still|also|again|checking|reading|looking|going|filling|signing|switching|testing|restarting|running|trying|retrying|opening|clicking|writing|adding|building|wiring|porting|making|doing|starting|continuing|resuming|pausing|waiting|creating|updating|fixing|moving|re-?checking|verifying|confirming|registering|installing|loading|fetching|searching|submitting|investigating|re-?running|working|pinpointing|mapping|preparing|choosing|selecting|previewing)\b)/i,
+  // Long sessions are full of lines that report how the work is going rather than what holds (D-162):
+  // a test run's counts, something still running or waiting, a markdown table's rows. Seen for real:
+  // "| #119 | worktree removal … | 7 pass, Windows running |", "All seven PRs are waiting on CI".
+  status: /^(?:(?:run|attempt|try|round|loop|pass|iteration) \d+\b|.*\b(?:still (?:running|waiting|pending|queued|in progress)|(?:is|are) (?:waiting|running|pending|queued) (?:on|for)\b|waiting (?:on|for) (?:ci|checks?|the (?:\S+ )?(?:job|run|build|checks?)))\b)/i,
+  tableRow: /^\|.*\|$/,
+  // The agent saying back what the user asked ("You asked me to speed it up.", "You want X."): the
+  // user's own message is in the handoff already.
+  echo: /^(?:so,?\s+)?you(?:'d| would)? (?:want|wanted|asked|said|need|like|mean|meant)\b/i,
+  // A request to do something now ("Fix #121 and push.", "Open the PR.", "Find out why and fix it."):
+  // the work, not a lasting fact. A lasting instruction ("Keep the Node 22 job", "Never …") is not one.
+  request: /^(?:(?:and|so|then|ok(?:ay)?|great|thanks|cool|yes|also|now|please|right),?\s+)*(?:please\s+)?(?:fix|write|open|look(?: at| into)?|try|find(?: out)?|merge|push|finish|continue|go(?: ahead)?|handle|implement|start|plan|check|review|run|make|create|build|add|get|do|show|send|ship|test|debug|investigate|update|refactor|clean up|figure out|work on|deal with)\b/i,
+  // A short remark about the line before ("That matches the CI rate.", "That looks good.").
+  remark: /^(?:that|this|it|which)(?:'s| is| was| looks| matches| seems| sounds| works| makes)\b/i,
   number: /\d/,
   ident: /`[^`]+`|\b[A-Z][a-zA-Z0-9]*[A-Z0-9][a-zA-Z0-9]*\b|\b\w+_\w+\b/,
   file: /(?:^|[\s`'"(])((?:\.{0,2}\/)?(?:[\w@.-]+\/)+[\w@.-]+\.[A-Za-z0-9]{1,8}|[\w@-]+\.(?:js|mjs|cjs|ts|tsx|jsx|py|go|rs|java|kt|rb|php|cs|cpp|c|h|sql|md|json|ya?ml|toml|ini|css|scss|html|sh|ps1|bat|env|lock|proto|graphql|tf))(?=$|[\s`'"),:;.])/g
@@ -80,7 +93,18 @@ export function anchors(sentence) {
   return Object.assign(out, { topic });
 }
 
-function clip(s, max = MAX_ITEM) { return s.length > max ? `${s.slice(0, max - 1)}…` : s; }
+/**
+ * Shortens text to `max` characters, never in the middle of a word (D-162): it cuts at the last
+ * space, or failing that at punctuation inside a long token (a path, a URL), and adds "…".
+ */
+export function clip(s, max = MAX_ITEM) {
+  if (s.length <= max) return s;
+  const head = s.slice(0, max - 1);
+  let at = head.search(/\s\S*$/);
+  if (at < max * 0.5) { const p = Math.max(head.lastIndexOf("/"), head.lastIndexOf("-"), head.lastIndexOf("_"), head.lastIndexOf("."), head.lastIndexOf(",")); if (p > at) at = p + 1; }
+  const cut = (at > 0 ? head.slice(0, at) : head).replace(/[\s,;:–—-]+$/, "");
+  return `${cut}…`;
+}
 
 // A compaction summary: the system turn that opens a session the agent compacted (Claude Code
 // writes "This session is being continued from a previous conversation …" with numbered sections).
@@ -124,6 +148,19 @@ const section = (secs, ...names) => { for (const n of names) for (const [k, v] o
 const sectionLines = (body) => String(body ?? "").split(/\n+/).map((l) => l.replace(/^\s*(?:[-*•]|\d+[.)])\s+/, "").replace(/^\s*>\s?/, "").trim()).filter((l) => l.length > 3 && !/^```/.test(l) && !/^[A-Z][^:]{0,40}:$/.test(l));
 
 /**
+ * A sentence that is never a decision or a fact, whatever words it has (D-162): a table row, a
+ * status line, the agent's echo of the request or a short remark, a request to do something now,
+ * and a question (a user's question is a request too).
+ */
+export function notAFact(s, user) {
+  const t = String(s).trim();
+  if (RE.tableRow.test(t) || /\?$/.test(t)) return true;
+  if (user) return isRequest(t);
+  return RE.status.test(t) || RE.echo.test(t) || (RE.remark.test(t) && t.split(/\s+/).length <= 8);
+}
+const isRequest = (t) => RE.request.test(t) && !RE.constraint.test(t) && !RE.strongDecision.test(t) && !/\b(?:instead|rather than|because|so that|only)\b/i.test(t) && t.split(/\s+/).length <= 14;
+
+/**
  * Deterministic skeleton from a session.
  * @param {import("./sessions.js").Session} session
  * @param {{recentTurns?: number, workspace?: string}} [opts]
@@ -163,7 +200,8 @@ export function buildSkeleton(session, { recentTurns = 6, workspace } = {}) {
     const nxt = sectionLines(section(secs, "optional next step", "next step")).join(" ");
     if (nxt && !/^none\b/i.test(nxt)) next = { text: clip(nxt), turn: idx };
     for (const sec of [section(secs, "key decision", "decision"), section(secs, "problem solving")]) {
-      for (const l of sectionLines(sec)) for (const x of splitSentences(l)) if (RE.strongDecision.test(x)) add("decisions", x, { turn: idx });
+      // A quoted line is someone's words the summary quotes (a list of user messages), not a decision.
+      for (const l of sectionLines(sec)) if (!/^["“'`]/.test(l)) for (const x of splitSentences(l)) if (RE.strongDecision.test(x)) add("decisions", x, { turn: idx });
     }
     for (const m of String(turn.text).matchAll(RE.file)) add("files", m[1].replace(/^\.\//, ""), { turn: idx });
   });
@@ -186,7 +224,7 @@ export function buildSkeleton(session, { recentTurns = 6, workspace } = {}) {
       // isn't a decision or fact either, but a short "done" ("Merged #12.") is.
       const talk = !user && (RE.chatter.test(s) || RE.narration.test(s));
       const chatter = talk || (!user && s.split(/\s+/).length < 5);
-      if (!chatter && (user || (!isQuestion && solid)) && !(goalText && s === goalText)) {
+      if (!chatter && (user || (!isQuestion && solid)) && !(goalText && s === goalText) && !notAFact(s, user)) {
         // A user's decision or correction always counts; an assistant's only when concrete.
         if (user && isStep(s)) { /* a step order, not a fact */ }
         else if ((RE.decision.test(s) || RE.supersede.test(s)) && (user || solid || RE.strongDecision.test(s))) add("decisions", s, { turn: idx, user });

@@ -14,6 +14,7 @@ import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createGateway, defineAdapter, estimateTokens } from "../src/index.js";
 import { buildTasks, probePrompt, scoreAnswer, scorePrompt } from "./tasks.js";
+import { scorePrecision, precisionLine } from "./precision/score.js";
 
 const args = process.argv.slice(2);
 const opt = (n, d) => { const i = args.indexOf(n); return i >= 0 ? args[i + 1] : d; };
@@ -21,6 +22,8 @@ const live = args.includes("--live") ? opt("--live") : null;
 const ratios = (opt("--ratio") ?? (live ? "0.35" : "0.25,0.35,0.5")).split(",").map(Number);
 const limit = Number(opt("--tasks", 30));
 const target = 0.95;
+// Handoff precision (D-162): at least 90% of Decisions and Facts real, nothing cut mid-word.
+const PRECISION_TARGET = 0.9;
 
 // Offline backend: records the exact prompt it was given (what a real backend would see).
 const prompts = [];
@@ -72,12 +75,17 @@ async function main() {
     console.log(`budget ${Math.round(ratio * 100)}% of transcript: baseline ${base}/${probes}, switched ${sw}/${probes}, retention ${(retention * 100).toFixed(1)}% ${retention >= target ? "✓" : "✗"} (target ${target * 100}%)`);
   }
   await gw.close();
+  // Handoff precision (D-162): how much of Decisions and Facts is real, on labelled long sessions.
+  // Offline and deterministic in every mode: the skeleton needs no backend.
+  const precision = scorePrecision();
+  report.precision = { precision: precision.precision, recall: precision.recall, extracted: precision.extracted, real: precision.real, cut: precision.cut, unlabelled: precision.unlabelled, sessions: precision.sessions.map(({ noiseItems, unlabelled, ...r }) => ({ ...r, unlabelled: unlabelled.length })) };
+  console.log(precisionLine(precision));
   const dir = join(dirname(fileURLToPath(import.meta.url)), "results");
   mkdirSync(dir, { recursive: true });
   const file = join(dir, `${live ? "live" : "offline"}-latest.json`);
   writeFileSync(file, JSON.stringify(report, null, 2));
   console.log(`report: ${file}`);
-  const failed = Object.values(report.ratios).some((r) => r.retention < target);
+  const failed = Object.values(report.ratios).some((r) => r.retention < target) || precision.precision < PRECISION_TARGET || precision.cut > 0;
   process.exitCode = failed ? 1 : 0;
 }
 
