@@ -62,10 +62,13 @@ export function resolveCommand(bin, args = []) {
 export function npmShimTarget(cmdPath) {
   let text;
   try { text = readFileSync(cmdPath, "utf8"); } catch { return null; }
-  const m = text.match(/"%~?dp0%?\\?([^"%]+?\.(?:(?:c|m)?js|exe))"/i);
-  if (m) {
-    const p = resolve(dirname(cmdPath), m[1]);
-    return existsSync(p) ? p : null;
+  // Every quoted %dp0% target, without the node.exe npm's shim checks for first
+  // (`IF EXIST "%dp0%\node.exe"`): a .js entry first, then a native .exe.
+  const targets = [...text.matchAll(/"%~?dp0%?\\?([^"%]+?\.(?:(?:c|m)?js|exe))"/gi)].map((m) => m[1]).filter((t) => !/(?:^|[\\/])node\.exe$/i.test(t));
+  if (targets.length) {
+    const ordered = [...targets.filter((t) => !/\.exe$/i.test(t)), ...targets.filter((t) => /\.exe$/i.test(t))];
+    for (const t of ordered) { const p = resolve(dirname(cmdPath), t); if (existsSync(p)) return p; }
+    return null;
   }
   const lines = text.split(/\r?\n/).map((l) => l.trim()).filter((l) => l && !/^@?(?:echo off|setlocal|endlocal)$/i.test(l));
   const abs = lines.length === 1 && /^@?"([A-Za-z]:\\[^"%]+?\.exe)"\s+%\*$/i.exec(lines[0]);
