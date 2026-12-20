@@ -1384,3 +1384,41 @@ and why. P-entries were provisional choices made while the design awaited approv
   `account/rateLimits/read` through a short-lived app server, with no model call. A read that fails
   leaves the old reading in place. Checked for real: Codex's live read returned 3% of the 5-hour
   window and 0% of the weekly one, in about a second.
+- **D-162 Cleaner handoffs on long sessions.** On real long sessions the handoff's Decisions and
+  Facts lists picked up junk:
+  - markdown table rows ("| #119 | worktree removal … | 7 pass, Windows running |"),
+  - the agent's narration and status lines ("Instead I'll prove it in CI.", "All seven PRs are
+    waiting on CI"),
+  - the user's own requests repeated as facts,
+  - quoted lists from a compaction summary,
+  - and sentences cut off mid-word.
+
+  A next agent reading a list where most items are noise skims past the few that matter.
+
+  First a precision eval was written, with no change to the extractor: six synthetic long sessions
+  in Claude Code and Codex log shapes, one compacted, each sentence labelled real, noise or stale (a
+  fact the session later changed). They are imported the way `cli-baton continue` imports a log, and
+  the score is the share of Decisions and Facts that are real, the share of real items kept, and the
+  items cut mid-word. Baseline: 54 of 141 real (38.3%), 59 of 62 real ones kept, 1 cut mid-word.
+
+  Then the extractor learned that some sentences are never a decision or a fact, whatever words
+  they hold:
+  - a table row,
+  - a test-run or CI status line ("Run 4: 328 passed …", "still running", "waiting on CI"),
+  - the agent's echo of the request ("You asked me to …"),
+  - a short remark ("That matches the CI rate."),
+  - narration that opens with a connector ("Instead I'll …"),
+  - a question,
+  - and a user's request to do something now ("Fix #121 and push.", "Open the PR.").
+
+  A request with a constraint, a decision or a reason ("Use src/lock.js instead of a new
+  mechanism", "Keep the Node 22 job") still counts. A compaction summary's quoted lines are someone's
+  words, not decisions. "Pushed" and "opened" are done-reports, not facts. `clip` now cuts at the
+  last space, or inside a long token at its punctuation, never in the middle of a word.
+
+  After: 54 of 55 real (98.2%), 59 of 62 kept, 0 cut mid-word. Fact retention is unchanged (97.9%,
+  98.3%, 97.9%), and every existing handoff test passes. `npm run eval` fails below 90% precision
+  or on any item cut mid-word.
+
+  Limits: the rules were written after reading the fixtures' noise, so 98.2% is how well they fit
+  sessions like these, not a held-out score. The real check is the maintainer's own long logs.

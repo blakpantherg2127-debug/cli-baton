@@ -26,10 +26,14 @@ export function labelFor(item, labels) {
   return labels.filter((l) => core.includes(l.text)).sort((a, b) => b.text.length - a.text.length)[0] ?? null;
 }
 
-/** An item cut short in the middle of a word ("…the cutover only wai…"). */
-export function cutMidWord(item) {
-  const m = /([\s\S])…$/.exec(String(item));
-  return Boolean(m && /[\p{L}\p{N}]/u.test(m[1]) && !/\s/.test(m[1]));
+/** An item cut short in the middle of a word ("…the cutover only wai…"): its source goes on with a letter or digit right where it stops. */
+export function cutMidWord(item, label) {
+  if (!String(item).endsWith("…") || !label) return false;
+  const core = norm(item).replace(/…$/, "");
+  const at = label.text.indexOf(core);
+  if (at < 0) return false;
+  const before = core.slice(-1), after = label.text[at + core.length] ?? "";
+  return /[\p{L}\p{N}]/u.test(before) && /[\p{L}\p{N}]/u.test(after);
 }
 
 export function skeletonOf(s) {
@@ -50,8 +54,8 @@ export function scorePrecision(sessions = SESSIONS) {
     const hit = new Set();
     const row = { id: s.id, extracted: items.length, real: 0, noise: 0, unlabelled: [], noiseItems: [], cut: 0 };
     for (const it of items) {
-      if (cutMidWord(it)) row.cut++;
       const l = labelFor(it, labels);
+      if (cutMidWord(it, l)) row.cut++;
       if (!l) row.unlabelled.push(it);
       else if (l.label === "R") { row.real++; hit.add(l.text); }
       else { row.noise++; row.noiseItems.push(it); }

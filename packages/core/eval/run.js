@@ -22,6 +22,8 @@ const live = args.includes("--live") ? opt("--live") : null;
 const ratios = (opt("--ratio") ?? (live ? "0.35" : "0.25,0.35,0.5")).split(",").map(Number);
 const limit = Number(opt("--tasks", 30));
 const target = 0.95;
+// Handoff precision (D-162): at least 90% of Decisions and Facts real, nothing cut mid-word.
+const PRECISION_TARGET = 0.9;
 
 // Offline backend: records the exact prompt it was given (what a real backend would see).
 const prompts = [];
@@ -83,7 +85,7 @@ async function main() {
   const file = join(dir, `${live ? "live" : "offline"}-latest.json`);
   writeFileSync(file, JSON.stringify(report, null, 2));
   console.log(`report: ${file}`);
-  const failed = Object.values(report.ratios).some((r) => r.retention < target);
+  const failed = Object.values(report.ratios).some((r) => r.retention < target) || precision.precision < PRECISION_TARGET || precision.cut > 0;
   process.exitCode = failed ? 1 : 0;
 }
 

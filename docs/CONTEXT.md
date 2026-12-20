@@ -138,6 +138,14 @@ transcript.
 Target: ≥ 90%. The offline eval runs in CI (`npm run eval`). The live one costs quota and is run
 by hand (`npm run eval:live -w cli-baton`).
 
+**Precision.** `npm run eval` also scores what the handoff lists under Decisions and Facts on six
+long sessions written in Claude Code and Codex log shapes (one compacted), every sentence labelled
+real, noise or stale before the extractor was changed (`eval/precision`). Noise is what real long
+sessions put there: markdown table rows, status lines ("All seven PRs are waiting on CI"), the
+agent's narration, the user's requests repeated as facts, quoted lists from a compaction summary.
+Precision went from 38.3% (54 of 141) to 98.2% (54 of 55) with D-162, keeping 59 of 62 real items,
+and no item is cut in the middle of a word. Target: ≥ 90%.
+
 Known limits: the extractor is heuristic and tuned on English. The scripted tasks state facts more
 cleanly than real conversations do. The live run uses one backend family. Use
 `gw.sessions.note()` for facts that must never be lost; pinned notes don't depend on extraction.
