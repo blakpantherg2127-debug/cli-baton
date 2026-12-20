@@ -14,6 +14,11 @@ into the issue.
 
 ## Things we hit for real, and what to do
 
+**The handoff ends with a "Code map".** In a git repo, the next agent gets the files the session
+touched or named, with their top-level functions and classes and their line numbers at the current
+commit. It's small (at most 2% of the handoff) and holds no file contents. To leave it out, add
+`--no-code-map` to `continue` or `relay`.
+
 **"The arguments look split by your shell"** (relay exits 2 before starting). In Windows
 PowerShell 5.1, quotes inside a single-quoted argument are dropped, so
 `--verify 'npx vitest run -t "^(?!slow tests)"'` arrives in pieces. Use PowerShell 7 (`pwsh`),

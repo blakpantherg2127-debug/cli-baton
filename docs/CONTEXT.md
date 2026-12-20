@@ -52,6 +52,17 @@ A handoff is built from the transcript in two layers.
 2. **Enrichment (optional).** A structured call (`HANDOFF_SCHEMA`) to a summarizer target. It can
    only *add* items to the skeleton; `mergeHandoff` never removes anything.
 
+**Code map.** When the session is a coding task in a git repo, the handoff ends with a short code
+map. It lists the files the session touched or named, most-touched first, each with its
+top-level functions, classes and exports and their line numbers, read from the files at the current
+commit (`src/code-map.js`). JavaScript/TypeScript, Python, Go and Rust get symbols from a few line
+patterns, with no parser and no native dependency. Other files are listed by name. It holds no
+file contents beyond those names. It takes at most 2% of the handoff budget (and never more than
+800 tokens), and files that don't fit are counted ("and 4 more files"). It's off outside git and
+when the session touched no files, and `--no-code-map` turns it off. On the eval's 30 sessions, the
+handoff file grew from 559 to 599 tokens on average (+7.2%), and fact retention stayed at 97.9%,
+98.3% and 97.9%.
+
 **Pre-wall checkpoints.** After each session turn the gateway checks three signals:
 - the backend's own near-limit signal (usage warnings on stderr, `x-ratelimit-remaining-*` headers);
 - this provider's history: how many calls it usually takes to hit a wall, against usage since the
@@ -76,6 +87,7 @@ Every request, for every target, is compiled from ranked sources:
 | `history` (recent turns) | 70 + up to 15 for recency | |
 | `file` | 60 | `truncate-middle` keeps head and tail |
 | `tool-result` | 50 | `head` |
+| `code-map` | 90 | files the session touched or named, with their symbols; at most 2% of the budget |
 | `handoff-earlier` | 45 | condensed older turns; the first thing cut |
 | `history` (older turns) | 30 | `summary` degradation |
 

@@ -1367,3 +1367,28 @@ and none was tried with real signed-in agents.
 **Rowan's steps, unchanged by this work:** `scripts\real-agent-run.ps1 -Check`, then the real-agent
 run, closing #33, the beta users, and publishing and the release. None of those was done here: no
 publishing, tags or releases.
+
+## Cleaner, harder-to-break handoffs (2026-12-20)
+
+Three pull requests, each based on main. None was tried on real logs: those live only on the
+maintainer's PC.
+
+| Change | Decision | PR | Measured |
+| --- | --- | --- | --- |
+| Cleaner handoffs on long sessions | D-162 | #138 | Decisions and Facts that are real: 38.3% → 98.2% (54 of 141 → 54 of 55); real items kept 59 of 62 before and after; 1 → 0 cut mid-word |
+| A guard against vendor log changes | D-163 | #139 | fixtures pin Claude Code 2.1, Codex 0.77 and Antigravity shapes; unknown kinds are counted and said once; `doctor` checks the newest logs |
+| A compact code map in the handoff | D-164 | this one | handoff file 559 → 599 tokens on average (+7.2%), map ≤ 2% of the budget, retention unchanged |
+
+Fact retention stayed at 97.9%, 98.3% and 97.9% in all three.
+
+**What was built.**
+- **D-162: a precision eval, then a cleaner extractor.** The eval is six labelled long sessions in Claude Code and Codex log shapes, one compacted. The labels were committed before any change to the extractor. Table rows, status lines, narration, echoes of the request, the user's requests to do something now and quoted summary lines are no longer decisions or facts, and nothing is cut mid-word.
+- **D-163: pinned log shapes, unknown records counted, a doctor check.** Fixtures and contract tests pin the shapes of the three vendors' logs. An import counts records of a kind it doesn't know and names them once. `doctor` reads the newest local Claude Code and Codex logs, read-only, and names any unknown kinds with the CLI version.
+- **D-164: a code map in the handoff.** In a git repo, the handoff lists the files the session touched or named, with their top-level symbols at the current commit, from a dependency-free extractor.
+
+**How it was tested.** Synthetic fixtures and temporary folders only, never the network or the real home folder. Each PR shows its regression tests failing on main's code.
+
+**What still needs a check on real logs, on the maintainer's PC.**
+- Run `cli-baton continue --show` on a few real long sessions, one compacted, and read Decisions and Facts. The 98.2% comes from rules written after reading the fixtures, so it isn't a held-out score.
+- Run `cli-baton doctor`, and add any record kinds it names as unknown that are harmless. The known-kinds list is from the shapes seen so far.
+- In a real handoff from a real repo: is the code map right and useful, and does an agent use it?

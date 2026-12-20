@@ -1384,3 +1384,34 @@ and why. P-entries were provisional choices made while the design awaited approv
   `account/rateLimits/read` through a short-lived app server, with no model call. A read that fails
   leaves the old reading in place. Checked for real: Codex's live read returned 3% of the 5-hour
   window and 0% of the weekly one, in about a second.
+- **D-164 A compact code map in the handoff.** A handoff named the files a session touched, but not
+  what is in them, so the next agent's first minutes went to opening files to find where things
+  are. Now, when the session is a coding task in a git repo, the handoff ends with a "Code map".
+  It lists the files the session touched or named, most-touched first (changed files, then
+  mentions), each with its top-level symbols and their line numbers, read from the files at the
+  current commit (`git show HEAD:<file>`), not the working tree.
+
+  The extractor is a few line patterns per language, with no Tree-sitter and no native dependency:
+  - JavaScript/TypeScript functions, classes, interfaces, types, enums and exported values,
+  - Python `def` and `class`,
+  - Go `func` and struct or interface types,
+  - Rust `fn`, `struct`, `enum`, `trait`, `mod` and `impl`.
+
+  Only unindented lines count. Other languages get the file name only. The map never holds file
+  contents beyond symbol names.
+
+  Hard cap: 2% of the handoff budget, and never more than 800 tokens. In a prompt the budget is the
+  compiled input budget. The handoff file an interactive agent reads takes 2% of 32,000 tokens.
+  Files that don't fit are counted. In the context compiler the map is a source of its own at
+  priority 90, so a tight budget can drop it before the handoff itself. It's off when the repo isn't
+  git, when the session touched or named no file in the current commit, and with `--no-code-map`
+  (`codeMap: false` for the library).
+
+  Measured on the eval's 30 sessions, in a repo holding every file they name: the handoff file grew
+  from 559 to 599 tokens on average (+7.2%), with a map in 26 of 30 and the largest at 63 tokens.
+  Fact retention stayed at 97.9%, 98.3% and 97.9% with the map in play. In those tight eval budgets
+  (200–2,000 tokens) 2% leaves no room, so no prompt there carried it. That shows the cap works;
+  whether the map helps an agent is unmeasured.
+
+  Still unproven: whether a real agent uses the map, which only a real run on the maintainer's PC
+  can show.
