@@ -2,7 +2,7 @@
 // cooldowns, budgets, concurrency and validation-driven failover, and keep portable sessions.
 // Grew out of an earlier single-user prototype's router, decoupled from HTTP.
 import { createHash, randomUUID } from "node:crypto";
-import { mkdtempSync, mkdirSync, rmSync, appendFileSync } from "node:fs";
+import { mkdtempSync, mkdirSync, rmSync, appendFileSync, existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve, dirname } from "node:path";
 import { GatewayError, classifyError, coolsTarget, ERROR_CODES } from "./errors.js";
@@ -568,6 +568,11 @@ export class Gateway {
     if (!this.codeMap || this.settings?.code_map === false || !session?.turns?.length) return null;
     const dir = cwd ?? session.workspace?.root ?? session.meta?.cwd ?? (this.stateDir ? dirname(this.stateDir) : null);
     if (!dir) return null;
+    // Only a map of the session's own project: a session continued from another folder would get
+    // a map of that folder's files (found for real: a Chouse session mapped to cli-baton's docs).
+    // A worktree of the same repository counts as the same project (D-165).
+    const origin = session.meta?.cwd ?? session.workspace?.root ?? null;
+    if (origin && !(await sameRepository(origin, dir, this.closer.signal))) return null;
     const changed = (session.workspace?.changedFiles ?? []).filter((f) => f.status !== "D").map((f) => f.path);
     const mentions = new Map();
     for (const t of session.turns) for (const m of String(t.text ?? "").matchAll(RE.file)) { const f = m[1].replace(/^\.\//, ""); mentions.set(f, (mentions.get(f) ?? 0) + 1); }
@@ -760,6 +765,26 @@ export class Gateway {
       }
     };
   }
+}
+
+/** Whether two folders hold the same project: one repository (a worktree counts), or clones sharing their first commit. */
+async function sameRepository(a, b, signal) {
+  if (resolve(a).toLowerCase() === resolve(b).toLowerCase()) return true;
+  const common = async (d) => {
+    if (!existsSync(d)) return null;
+    const r = await runProcess({ bin: "git", args: ["rev-parse", "--path-format=absolute", "--git-common-dir"], cwd: d, timeoutMs: 15000, signal }).catch(() => null);
+    return r?.code === 0 ? resolve(String(r.stdout).trim()).replace(/[\\/]+$/, "").toLowerCase() : null;
+  };
+  const [x, y] = await Promise.all([common(a), common(b)]);
+  if (!x || !y) return false;
+  if (x === y) return true;
+  // Two clones of one project share their first commit.
+  const roots = async (d) => {
+    const r = await runProcess({ bin: "git", args: ["rev-list", "--max-parents=0", "HEAD"], cwd: d, timeoutMs: 15000, signal }).catch(() => null);
+    return r?.code === 0 ? String(r.stdout).trim().split(/\s+/).filter(Boolean) : [];
+  };
+  const [ra, rb] = await Promise.all([roots(a), roots(b)]);
+  return ra.some((h) => rb.includes(h));
 }
 
 function normalizeInput(input) {

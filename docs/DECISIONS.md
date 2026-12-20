@@ -1483,3 +1483,33 @@ and why. P-entries were provisional choices made while the design awaited approv
 
   Still unproven: whether a real agent uses the map, which only a real run on the maintainer's PC
   can show.
+
+- **D-165 What D-162–D-164 missed on real logs.** D-162–D-164 were built in the cloud, against
+  synthetic fixtures. Checked on the maintainer's PC against scratch copies of 7 real sessions (5
+  Claude Code, 2 Codex) and the 50 newest real logs, four things didn't hold:
+  - **The code map** was built from whatever folder cli-baton ran in. A Chouse session continued
+    from the cli-baton folder got a map of cli-baton's own docs. Now a map is built only when that
+    folder holds the session's own project: the same repository (a worktree counts), or a clone
+    sharing its first commit. Otherwise there's no map. On the real Chouse session in its own folder
+    (read only), the map lists Chouse's files and symbols.
+  - **The format guard** reported routine records as unknown on every real import ("7027 records
+    … skipped"), and `doctor` flagged both agents' logs as possibly changed on a machine where
+    nothing had changed. The census of 50 real logs found 20 Claude Code kinds (`api-request-blob`,
+    `atis-latch`, `last-prompt`, `cost-state` …) and 11 Codex kinds (`token_usage_record`,
+    `world_state`, `item_completed`, encrypted `agent_message` between sub-agents …). None of them
+    carries conversation text, so they're known now: 0 unknown across all 50, and `doctor` shows ✓
+    for both.
+  - **Codex's own `/goal`** lives in `event_msg thread_goal_updated` (`goal.objective`, with
+    character references like `&#x20;`). It was skipped, so a real Codex session's goal was its first
+    message ("WHATS youre honest assesment…"). Now the latest active objective is the goal, decoded.
+  - **Handoff precision** went from 38.3% to 98.2% on the fixtures, but barely changed on real
+    logs, whose noise has other shapes:
+    - a plan behind a lead clause ("While CI finishes, I'll start step 4…"),
+    - CI and pull-request status ("CI for #119 … one Windows job left"),
+    - the previous agent's own environment ("this session still can't run any command"),
+    - its tooling ("switching to the Write tool"),
+    - a long user request with numbers in it taken for a fact.
+
+    These are filtered now; fact retention and the fixture precision are unchanged. Still open:
+    real facts lists keep plans and trivia, and the fixture precision overstates real precision.
+    The next step is a private labelled sample of real sessions to measure against.

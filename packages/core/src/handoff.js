@@ -156,8 +156,21 @@ export function notAFact(s, user) {
   const t = String(s).trim();
   if (RE.tableRow.test(t) || /\?$/.test(t)) return true;
   if (user) return isRequest(t);
-  return RE.status.test(t) || RE.echo.test(t) || (RE.remark.test(t) && t.split(/\s+/).length <= 8);
+  return RE.status.test(t) || RE.echo.test(t) || (RE.remark.test(t) && t.split(/\s+/).length <= 8) || REAL_NOISE.some((re) => re.test(t));
 }
+
+// Shapes of noise seen on real long sessions that the fixtures lacked (D-165).
+const REAL_NOISE = [
+  // a plan behind a lead clause: "While CI finishes, I'll start step 4, the final report."
+  /^(?:while|meanwhile|before|after|once|when|now that|first|next|then|for now)\b[^.]{0,100},\s*(?:I'?ll|I will|I'm going to|let me)\b/i,
+  // CI, checks and pull requests in flight: "CI for #119, with one Windows job left."
+  /\b(?:CI|checks?|jobs?|workflow|run)\b[^.]{0,80}\b(?:pending|running|queued|in progress|finishing|left|waiting)\b/i,
+  /^\[(?:PR|pull request|issue) #?\d+\]\(https?:\/\/[^)]+\) (?:is|are|was) (?:open|opened|running|testing|pending|green|merged)\b/i,
+  // the previous agent's own environment, not the next one's: "this session still can't run any command"
+  /\bthis session (?:still )?(?:can'?t|cannot|can not|has no)\b|\bneeds? (?:an )?approvals? (?:that )?this session\b/i,
+  // the agent's own tooling: "Shell quoting tripped; switching to the Write tool."
+  /\b(?:Write|Edit|Read|Bash|Grep|Glob) tool\b|\bshell quoting\b/i
+];
 const isRequest = (t) => RE.request.test(t) && !RE.constraint.test(t) && !RE.strongDecision.test(t) && !/\b(?:instead|rather than|because|so that|only)\b/i.test(t) && t.split(/\s+/).length <= 14;
 
 /**
@@ -228,7 +241,9 @@ export function buildSkeleton(session, { recentTurns = 6, workspace } = {}) {
         // A user's decision or correction always counts; an assistant's only when concrete.
         if (user && isStep(s)) { /* a step order, not a fact */ }
         else if ((RE.decision.test(s) || RE.supersede.test(s)) && (user || solid || RE.strongDecision.test(s))) add("decisions", s, { turn: idx, user });
-        else if ((user && RE.constraint.test(s)) || (solid && s.length < 260 && !(turn.role === "assistant" && RE.done.test(s)))) add("facts", s, { turn: idx, user });
+        // A user's sentence is a fact when it states a constraint, or is short and concrete and not
+        // a request: a long request with numbers in it is the request, already in Goal or Latest (D-165).
+        else if ((user && RE.constraint.test(s)) || (solid && s.length < 260 && !(turn.role === "assistant" && RE.done.test(s)) && !(user && s.split(/\s+/).length > 25))) add("facts", s, { turn: idx, user });
       }
       if (!user && !talk && solid && RE.done.test(s) && !isQuestion && !RE.open.test(s)) add(RE.unfinished.test(s) ? "open" : "done", s, { turn: idx });
       if (RE.open.test(s) || (turn.role === "user" && isQuestion && idx < session.turns.length - 1 && !answered(session, idx))) add("open", s, { turn: idx });

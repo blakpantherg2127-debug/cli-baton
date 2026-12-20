@@ -205,11 +205,15 @@ export function* jsonLines(text, keep = () => true, { damaged = null } = {}) {
 // counts every record of a kind it doesn't, so a format change is said once instead of silently
 // losing what the new records hold. The lists are the kinds seen in real logs and in their docs.
 export const KNOWN_RECORDS = {
-  claude: new Set(["user", "assistant", "system", "summary", "file-history-snapshot", "queue-operation", "progress", "attachment", "custom-title", "x-cli-baton"]),
+  claude: new Set(["user", "assistant", "system", "summary", "file-history-snapshot", "queue-operation", "progress", "attachment", "custom-title", "x-cli-baton",
+    // Bookkeeping Claude Code and the Claude apps write, seen in 25 real logs (D-165): no conversation text.
+    "api-request", "api-request-blob", "api-request-shape", "api-request-route", "atis-latch", "last-prompt", "cost-state", "tools-used",
+    "session-owner", "mode", "file-history-delta", "bridge-session", "agent-name", "derived-from", "data-flow-records", "data-flow-incomplete",
+    "pr-link", "call-started", "relocated", "denial-counts", "ai-title", "artifact-autoreact-ledger"]),
   claudeBlocks: new Set(["text", "tool_use", "tool_result", "thinking", "redacted_thinking", "image", "document", "server_tool_use", "web_search_tool_result", "web_fetch_tool_result", "mcp_tool_use", "mcp_tool_result", "container_upload"]),
-  codex: new Set(["session_meta", "response_item", "event_msg", "turn_context", "compacted"]),
-  codexItems: new Set(["message", "reasoning", "function_call", "function_call_output", "custom_tool_call", "custom_tool_call_output", "local_shell_call", "web_search_call", "ghost_snapshot", "compaction_summary"]),
-  codexEvents: new Set(["token_count", "agent_message", "user_message", "agent_reasoning", "agent_reasoning_raw_content", "agent_reasoning_section_break", "task_started", "task_complete", "turn_aborted", "exec_command_begin", "exec_command_end", "patch_apply_begin", "patch_apply_end", "web_search_begin", "web_search_end", "mcp_tool_call_begin", "mcp_tool_call_end", "entered_review_mode", "exited_review_mode", "context_compacted", "turn_diff", "plan_update", "view_image_tool_call", "stream_error", "error", "background_event", "session_configured", "shutdown_complete"]),
+  codex: new Set(["session_meta", "response_item", "event_msg", "turn_context", "compacted", "token_usage_record", "world_state", "inter_agent_communication_metadata"]),
+  codexItems: new Set(["message", "reasoning", "function_call", "function_call_output", "custom_tool_call", "custom_tool_call_output", "local_shell_call", "web_search_call", "ghost_snapshot", "compaction_summary", "additional_tools", "agent_message", "configuration_update", "tool_search_call", "tool_search_output"]),
+  codexEvents: new Set(["token_count", "agent_message", "user_message", "agent_reasoning", "agent_reasoning_raw_content", "agent_reasoning_section_break", "task_started", "task_complete", "turn_aborted", "exec_command_begin", "exec_command_end", "patch_apply_begin", "patch_apply_end", "web_search_begin", "web_search_end", "mcp_tool_call_begin", "mcp_tool_call_end", "entered_review_mode", "exited_review_mode", "context_compacted", "turn_diff", "plan_update", "view_image_tool_call", "stream_error", "error", "background_event", "session_configured", "shutdown_complete", "item_completed", "thread_settings_applied", "thread_goal_updated"]),
   acp: new Set(["user_message_chunk", "agent_message_chunk", "agent_thought_chunk", "tool_call", "tool_call_update", "plan", "available_commands_update", "current_mode_update", "session_info_update"])
 };
 
@@ -332,8 +336,13 @@ function codexTurnLine(l, unknown) {
   if (unknown) codexKind(t, pt, unknown);
   if (t === "session_meta") return true;
   if (t === "response_item") return pt === undefined || CODEX_ITEMS.has(pt);
-  if (t === "event_msg") return pt === undefined || pt === "token_count";
+  if (t === "event_msg") return pt === undefined || pt === "token_count" || pt === "thread_goal_updated";
   return false;
+}
+
+/** HTML character references Codex leaves in a goal ("&#x20;go ahead…"). */
+function decodeEntities(t) {
+  return t.replace(/&#x([0-9a-f]+);/gi, (_, h) => String.fromCodePoint(parseInt(h, 16))).replace(/&#(\d+);/g, (_, d) => String.fromCodePoint(Number(d))).replace(/&quot;/g, '"').replace(/&apos;|&#39;/g, "'").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&amp;/g, "&");
 }
 
 /** Counts a Codex record whose kind (or payload kind) isn't known. */
@@ -345,6 +354,7 @@ function codexKind(t, pt, unknown) {
 
 export function fromCodexRollout(text, { id } = {}) {
   const out = [];
+  let goal = null, goalTs = null;
   let threadId = null, created = null, cwd = null, git = null, cliVersion = null;
   const damaged = { lines: [] };
   const unknown = census();
@@ -366,6 +376,11 @@ export function fromCodexRollout(text, { id } = {}) {
       let cmd = p.input ?? p.arguments ?? "";
       try { const a = JSON.parse(p.arguments ?? "{}"); cmd = Array.isArray(a.command) ? a.command.join(" ") : a.cmd ?? a.command ?? cmd; } catch { /* plain input */ }
       if (cmd) out.push({ type: "command", ts, command: String(cmd).slice(0, 2000) });
+    } else if (m.type === "event_msg" && p.type === "thread_goal_updated" && p.goal) {
+      // Codex's own /goal (D-165): the latest active objective is the session's goal.
+      const o = decodeEntities(String(p.goal.objective ?? "")).trim();
+      goal = p.goal.status && p.goal.status !== "active" ? null : (o || null);
+      goalTs = ts;
     } else if (m.type === "event_msg" && p.type === "token_count" && p.rate_limits) {
       const r = p.rate_limits;
       const windows = [["primary", r.primary], ["secondary", r.secondary]].filter(([, w]) => w).map(([name, w]) => ({ name, usedPercent: w.used_percent ?? w.usedPercent ?? null, resetsAt: w.resets_at ? new Date(Number(w.resets_at) * 1000).toISOString() : null }));
@@ -374,6 +389,7 @@ export function fromCodexRollout(text, { id } = {}) {
   }
   const header = { type: "session", spec: SPEC_ID, id: id ?? threadId ?? "imported-codex", created: created ?? out[0]?.ts ?? new Date().toISOString(), producer: { ...PRODUCER, importedFrom: "codex" }, ...(cwd ? { cwd } : {}) };
   const tail = [];
+  if (goal) tail.push({ type: "note", ts: goalTs ?? out.at(-1)?.ts ?? header.created, kind: "goal", text: goal.slice(0, 4000) });
   if (threadId) tail.push({ type: "native", ts: out.at(-1)?.ts ?? header.created, actor: { tool: "codex" }, id: threadId, kind: "thread" });
   if (git?.branch || git?.commit_hash) tail.push({ type: "workspace", ts: out.at(-1)?.ts ?? header.created, branch: git.branch ?? null, head: git.commit_hash ?? null });
   const records = withUnknown(withDamage([header, ...out, ...tail], damaged), unknown);
