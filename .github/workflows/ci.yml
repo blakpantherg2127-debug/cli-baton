@@ -37,6 +37,9 @@ jobs:
       - name: Tests (core, jobs, learn)
         run: npm test
       - name: Coverage (core >= 90% lines)
+        # Coverage measures which lines the suite runs, so once is enough; on Windows the second run
+        # of the whole suite took 22 of the job's 50 minutes.
+        if: matrix.os == 'ubuntu-latest'
         run: npm run test:coverage
       - name: Handoff eval (fact retention >= 95%)
         run: npm run eval
