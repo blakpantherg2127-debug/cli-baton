@@ -200,6 +200,36 @@ export function* jsonLines(text, keep = () => true, { damaged = null } = {}) {
   }
 }
 
+// ------------------------------------------------------------- record kinds each vendor writes (D-163)
+// Claude Code and Codex change their log formats without notice. An import reads what it knows and
+// counts every record of a kind it doesn't, so a format change is said once instead of silently
+// losing what the new records hold. The lists are the kinds seen in real logs and in their docs.
+export const KNOWN_RECORDS = {
+  claude: new Set(["user", "assistant", "system", "summary", "file-history-snapshot", "queue-operation", "progress", "attachment", "custom-title", "x-cli-baton"]),
+  claudeBlocks: new Set(["text", "tool_use", "tool_result", "thinking", "redacted_thinking", "image", "document", "server_tool_use", "web_search_tool_result", "web_fetch_tool_result", "mcp_tool_use", "mcp_tool_result", "container_upload"]),
+  codex: new Set(["session_meta", "response_item", "event_msg", "turn_context", "compacted"]),
+  codexItems: new Set(["message", "reasoning", "function_call", "function_call_output", "custom_tool_call", "custom_tool_call_output", "local_shell_call", "web_search_call", "ghost_snapshot", "compaction_summary"]),
+  codexEvents: new Set(["token_count", "agent_message", "user_message", "agent_reasoning", "agent_reasoning_raw_content", "agent_reasoning_section_break", "task_started", "task_complete", "turn_aborted", "exec_command_begin", "exec_command_end", "patch_apply_begin", "patch_apply_end", "web_search_begin", "web_search_end", "mcp_tool_call_begin", "mcp_tool_call_end", "entered_review_mode", "exited_review_mode", "context_compacted", "turn_diff", "plan_update", "view_image_tool_call", "stream_error", "error", "background_event", "session_configured", "shutdown_complete"]),
+  acp: new Set(["user_message_chunk", "agent_message_chunk", "agent_thought_chunk", "tool_call", "tool_call_update", "plan", "available_commands_update", "current_mode_update", "session_info_update"])
+};
+
+/** Counts records of kinds an import doesn't know. */
+function census() {
+  const seen = new Map();
+  return { add: (kind) => seen.set(kind, (seen.get(kind) ?? 0) + 1), result: () => ({ count: [...seen.values()].reduce((a, b) => a + b, 0), types: [...seen.entries()].sort((a, b) => b[1] - a[1] || (a[0] < b[0] ? -1 : 1)).map(([k]) => k) }) };
+}
+function withUnknown(records, c) {
+  Object.defineProperty(records, "unknownRecords", { value: c.result(), enumerable: false });
+  return records;
+}
+
+/** The one line an import says about records it skipped as unknown, or null. */
+export function unknownNote(u) {
+  if (!u?.count) return null;
+  const names = u.types.slice(0, 6).join(", ") + (u.types.length > 6 ? `, and ${u.types.length - 6} more` : "");
+  return `${u.count} record${u.count === 1 ? "" : "s"} of a kind cli-baton doesn't know yet ${u.count === 1 ? "was" : "were"} skipped: ${names}`;
+}
+
 // Claude Code logs are mostly records an import never reads (API request blobs, attachments,
 // snapshots, tool output). Only user and assistant records are parsed; tool results (user records
 // carrying toolUseResult) are skipped before parsing too. Claude writes compact JSON, so a
@@ -216,8 +246,19 @@ export function fromClaudeCode(text, { id } = {}) {
   const out = [];
   let sessionId = null, created = null, cwd = null, branch = null, lastModel = null;
   const damaged = { lines: [] };
-  for (const m of jsonLines(text, claudeTurnLine, { damaged })) {
-    if (m.type !== "user" && m.type !== "assistant") continue;
+  const unknown = census();
+  // A line that isn't a turn is skipped unparsed when its kind is known; one of an unknown kind is
+  // parsed to be sure, and counted. Claude writes the record's own type before its message.
+  const keep = (l) => {
+    if (claudeTurnLine(l)) return true;
+    const first = /"type":"([\w-]+)"/.exec(l)?.[1];
+    if (first && KNOWN_RECORDS.claude.has(first)) return false;
+    try { const r = JSON.parse(l.replace(/\u0000+/g, "")); if (r && typeof r.type === "string" && !KNOWN_RECORDS.claude.has(r.type)) unknown.add(r.type); } catch { /* not a record: ignored, as before */ }
+    return false;
+  };
+  for (const m of jsonLines(text, keep, { damaged })) {
+    if (m.type !== "user" && m.type !== "assistant") { if (typeof m.type === "string" && !KNOWN_RECORDS.claude.has(m.type)) unknown.add(m.type); continue; }
+    for (const c of Array.isArray(m.message?.content) ? m.message.content : []) if (c && typeof c.type === "string" && !KNOWN_RECORDS.claudeBlocks.has(c.type)) unknown.add(`${m.type} content ${c.type}`);
     const ts = m.timestamp ?? null;
     if (m.sessionId) sessionId ??= m.sessionId;
     if (ts) created ??= ts;
@@ -242,7 +283,7 @@ export function fromClaudeCode(text, { id } = {}) {
   const tail = [];
   if (sessionId) tail.push({ type: "native", ts: out.at(-1)?.ts ?? header.created, actor: { tool: "claude" }, id: sessionId, kind: "session" });
   if (branch) tail.push({ type: "workspace", ts: out.at(-1)?.ts ?? header.created, branch });
-  return withDamage([header, ...out, ...tail], damaged);
+  return withUnknown(withDamage([header, ...out, ...tail], damaged), unknown);
 }
 
 // Codex logs injected context as user messages too: AGENTS.md text, environment and permission
@@ -284,24 +325,39 @@ function clipText(s, n) { const x = String(s).trim(); return x.length > n ? `${x
 // (the ordinal arrived in later versions; seen in real rollouts).
 const CODEX_HEAD = /^\{"timestamp":"[^"]*",(?:"ordinal":\d+,)?"type":"(\w+)"(?:,"payload":\{"type":"(\w+)")?/;
 const CODEX_ITEMS = new Set(["message", "function_call", "custom_tool_call"]);
-function codexTurnLine(l) {
+function codexTurnLine(l, unknown) {
   const m = CODEX_HEAD.exec(l.slice(0, 160));
   if (!m) return true;
   const [, t, pt] = m;
+  if (unknown) codexKind(t, pt, unknown);
   if (t === "session_meta") return true;
   if (t === "response_item") return pt === undefined || CODEX_ITEMS.has(pt);
   if (t === "event_msg") return pt === undefined || pt === "token_count";
   return false;
 }
 
+/** Counts a Codex record whose kind (or payload kind) isn't known. */
+function codexKind(t, pt, unknown) {
+  if (!KNOWN_RECORDS.codex.has(t)) unknown.add(t);
+  else if (t === "response_item" && pt && !KNOWN_RECORDS.codexItems.has(pt)) unknown.add(`response_item ${pt}`);
+  else if (t === "event_msg" && pt && !KNOWN_RECORDS.codexEvents.has(pt)) unknown.add(`event_msg ${pt}`);
+}
+
 export function fromCodexRollout(text, { id } = {}) {
   const out = [];
-  let threadId = null, created = null, cwd = null, git = null;
+  let threadId = null, created = null, cwd = null, git = null, cliVersion = null;
   const damaged = { lines: [] };
-  for (const m of jsonLines(text, codexTurnLine, { damaged })) {
+  const unknown = census();
+  // Whether the line just kept was read by its first bytes (and so already counted). jsonLines parses
+  // and yields a kept line right after asking about it, so this always describes the record in hand.
+  let fast = false;
+  const keep = (l) => { fast = CODEX_HEAD.test(l.slice(0, 160)); return codexTurnLine(l, unknown); };
+  for (const m of jsonLines(text, keep, { damaged })) {
     const ts = m.timestamp ?? null;
     const p = m.payload ?? {};
-    if (m.type === "session_meta") { threadId = p.id ?? p.session_id ?? threadId; created = p.timestamp ?? ts ?? created; cwd = p.cwd ?? cwd; git = p.git ?? git; continue; }
+    // A line in a shape the fast path didn't recognize is counted here, from what it parsed to.
+    if (!fast) codexKind(String(m.type ?? "(no type)"), typeof p.type === "string" ? p.type : undefined, unknown);
+    if (m.type === "session_meta") { threadId = p.id ?? p.session_id ?? threadId; created = p.timestamp ?? ts ?? created; cwd = p.cwd ?? cwd; git = p.git ?? git; cliVersion = p.cli_version ?? cliVersion; continue; }
     if (!ts) continue;
     if (m.type === "response_item" && p.type === "message" && (p.role === "user" || p.role === "assistant")) {
       const t = p.role === "user" ? codexUserText(textOfBlocks(p.content)) : textOfBlocks(p.content);
@@ -320,5 +376,7 @@ export function fromCodexRollout(text, { id } = {}) {
   const tail = [];
   if (threadId) tail.push({ type: "native", ts: out.at(-1)?.ts ?? header.created, actor: { tool: "codex" }, id: threadId, kind: "thread" });
   if (git?.branch || git?.commit_hash) tail.push({ type: "workspace", ts: out.at(-1)?.ts ?? header.created, branch: git.branch ?? null, head: git.commit_hash ?? null });
-  return withDamage([header, ...out, ...tail], damaged);
+  const records = withUnknown(withDamage([header, ...out, ...tail], damaged), unknown);
+  Object.defineProperty(records, "cliVersion", { value: cliVersion, enumerable: false });
+  return records;
 }

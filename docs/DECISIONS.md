@@ -1422,3 +1422,33 @@ and why. P-entries were provisional choices made while the design awaited approv
 
   Limits: the rules were written after reading the fixtures' noise, so 98.2% is how well they fit
   sessions like these, not a held-out score. The real check is the maintainer's own long logs.
+- **D-163 A guard against vendor log changes.** Claude Code and Codex change their log formats
+  without notice. The real surprises so far: a compaction summary that opens with an injected
+  `<artifact-content-authored-by-others/>` notice and has titles without colons (D-156), and a Codex
+  log with a stretch of NUL bytes from a crash (D-157). Each was found only when a handoff came out
+  wrong. An import ignored any record of a kind it didn't read, so a new kind of record that
+  mattered would have gone missing without a word.
+
+  Now:
+  - **Fixtures pin today's shapes** (`test/fixtures/vendor-logs`), all synthetic: a Claude Code 2.1
+    log, a Codex 0.77 rollout and an Antigravity session replayed over ACP. They hold the real
+    surprises, and every record kind cli-baton reads or skips: snapshots, the queue, progress,
+    meta records, tool results, thinking, turn context, reasoning, custom tool calls, compacted
+    history. Contract tests fail when an import loses turns, ids, timestamps, the compaction summary
+    or the latest request.
+  - **Each import counts records it doesn't know.** `KNOWN_RECORDS` in `src/spec.js` lists the kinds
+    it knows. An unknown Claude record type, Claude content block, Codex record or payload type, or
+    ACP update kind is counted by name, and the import says so once: "3 records of a kind cli-baton
+    doesn't know yet were skipped: session-insight, assistant content video_clip". The message goes
+    in the gateway import's warnings and in `continue`'s message, and the rest still imports. Lines
+    of a known kind are still skipped unparsed. A line whose kind isn't known is parsed only to name
+    it.
+  - **`cli-baton doctor` checks the newest logs.** It reads the newest local Claude Code and Codex
+    logs, only reading them (the agent may have them open), and reports whether cli-baton knows every
+    kind of record in them. It names any unknown kinds and the CLI version that wrote the log (Claude
+    Code's `version`, Codex's `cli_version`), so a format change shows up on the day it happens. An
+    unknown kind is a warning, not a failure.
+
+  Still open: the list of known kinds is what real logs and the vendors' docs showed up to now. A
+  kind the vendors already write and that isn't on it will show as unknown until it is added. The
+  first `doctor` run on the maintainer's PC is the check.

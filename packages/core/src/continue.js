@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { readFileSync, statSync } from "node:fs";
 import { latestSession, claudeProjectsDir, codexSessionsDir, claudeSlug } from "./locate.js";
 import { GatewayError } from "./errors.js";
-import { fromClaudeCode, fromCodexRollout } from "./spec.js";
+import { fromClaudeCode, fromCodexRollout, unknownNote } from "./spec.js";
 import { agyActivityMs, pickAgySession } from "./acp-sessions.js";
 import { agyBin } from "./adapters/agy.js";
 import { readLineage, writeLineage, writeHandoffFiles, firstMessage, interactiveCommand, runInteractive, INTERACTIVE } from "./interactive.js";
@@ -187,6 +187,9 @@ export async function pickUp(gw, o) {
     const turns = gw.sessions.records(r.id ?? id).filter((x) => x.type === "turn").length;
     message = `Imported your ${TOOL_NAMES[source.tool]} session from ${new Date(source.mtime).toLocaleString()} (${turns} turn${turns === 1 ? "" : "s"}) as ${id}.`;
     if (r.damagedLines) message += ` ${r.damagedLines} damaged line(s) of your log (a crash mid-write leaves these) were read past; the log itself is unchanged.`;
+    // A kind of record cli-baton doesn't know yet (the vendor changed its format): said once, by name (D-163).
+    const unknown = unknownNote(source.tool === "agy" ? source.records.unknownRecords : r.unknownRecords);
+    if (unknown) message += ` ${unknown}; the rest was imported.`;
   }
   // Imported from a tool: continue on a different agent. Our own headless session: stay with the
   // agent that was doing the work while it is ready.
