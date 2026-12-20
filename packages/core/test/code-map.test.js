@@ -4,7 +4,7 @@
 // Temporary folders only; never the real home folder or the network.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, writeFileSync, mkdirSync } from "node:fs";
+import { mkdtempSync, writeFileSync, mkdirSync, realpathSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { execFileSync, spawnSync } from "node:child_process";
@@ -124,13 +124,18 @@ test("the handoff carries the code map within 2% of the budget; --no-code-map an
 test("cli: continue --show prints the code map, and --no-code-map leaves it out", () => {
   const dir = repo({ "src/export.js": JS });
   const home = mkdtempSync(join(tmpdir(), "codemap-home-"));
-  const slug = dir.replace(/[^a-zA-Z0-9]/g, "-");
-  mkdirSync(join(home, ".claude", "projects", slug), { recursive: true });
   const ts = "2026-12-18T10:00:00.000Z";
-  writeFileSync(join(home, ".claude", "projects", slug, "s.jsonl"), [
+  // The child's working folder can come back as the folder's real path (macOS: /var is /private/var),
+  // so the log goes under both spellings of the project folder.
+  const log = [
     { type: "user", timestamp: ts, sessionId: "s-1", cwd: dir, message: { role: "user", content: "Make src/export.js stream rows." } },
     { type: "assistant", timestamp: ts, sessionId: "s-1", cwd: dir, message: { role: "assistant", content: [{ type: "text", text: "Changed src/export.js to use pipeline()." }] } }
-  ].map((r) => JSON.stringify(r)).join("\n") + "\n");
+  ].map((r) => JSON.stringify(r)).join("\n") + "\n";
+  for (const d of new Set([dir, realpathSync(dir), realpathSync.native(dir)])) {
+    const slug = d.replace(/[^a-zA-Z0-9]/g, "-");
+    mkdirSync(join(home, ".claude", "projects", slug), { recursive: true });
+    writeFileSync(join(home, ".claude", "projects", slug, "s.jsonl"), log);
+  }
   const env = { PATH: process.env.PATH, SystemRoot: process.env.SystemRoot, HOME: home, USERPROFILE: home, CLAUDE_CONFIG_DIR: join(home, ".claude"), CODEX_HOME: join(home, ".codex"), NODE_TEST_CONTEXT: "" };
   const on = spawnSync(process.execPath, [CLI, "continue", "--show", "--from", "claude"], { cwd: dir, encoding: "utf8", env });
   assert.match(on.stdout, /### Code map[^\n]*\n- src\/export\.js: exportCsv:4/, on.stdout + on.stderr);
