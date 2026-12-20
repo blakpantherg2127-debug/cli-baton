@@ -6,7 +6,7 @@ import { statSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { homedir } from "node:os";
 import { RpcClient } from "./rpc.js";
-import { SPEC_ID } from "./spec.js";
+import { SPEC_ID, KNOWN_RECORDS } from "./spec.js";
 import { ACP_PROTOCOL_VERSION } from "./adapters/acp.js";
 
 const PRODUCER = { name: "cli-baton", importedFrom: "agy" };
@@ -92,8 +92,11 @@ export function fromAcpHistory(updates, { sessionId, cwd, updatedAt, id, tool = 
   const turns = [];
   let cur = null;
   const open = (role) => { cur = { role, text: "", tools: [] }; turns.push(cur); };
+  // Updates of a kind cli-baton doesn't know are counted, so a change in what the agent sends is said (D-163).
+  const unknown = new Map();
   for (const u of updates) {
     const kind = u?.sessionUpdate ?? u?.session_update;
+    if (!KNOWN_RECORDS.acp.has(kind)) unknown.set(String(kind ?? "(no kind)"), (unknown.get(String(kind ?? "(no kind)")) ?? 0) + 1);
     if (kind === "user_message_chunk" || kind === "agent_message_chunk") {
       const role = kind === "user_message_chunk" ? "user" : "assistant";
       if (cur?.role !== role) open(role);
@@ -115,5 +118,7 @@ export function fromAcpHistory(updates, { sessionId, cwd, updatedAt, id, tool = 
   const created = records[0]?.ts ?? new Date(end).toISOString();
   const header = { type: "session", spec: SPEC_ID, id: id ?? `${tool}-${String(sessionId ?? "session").slice(0, 8)}`, created, producer: { ...PRODUCER, importedFrom: tool }, ...(cwd ? { cwd } : {}) };
   const tail = sessionId ? [{ type: "native", ts: records.at(-1)?.ts ?? created, actor: { tool }, id: String(sessionId), kind: "session" }] : [];
-  return [header, ...records, ...tail];
+  const out = [header, ...records, ...tail];
+  Object.defineProperty(out, "unknownRecords", { value: { count: [...unknown.values()].reduce((a, b) => a + b, 0), types: [...unknown.entries()].sort((a, b) => b[1] - a[1]).map(([k]) => k) }, enumerable: false });
+  return out;
 }

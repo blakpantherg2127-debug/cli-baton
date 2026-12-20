@@ -217,7 +217,9 @@ The main path: watch, continue, relay
 Setting up and checking
   setup [--yes] [--no-watch]   first run: checks Node and your agents, offers to start the watcher
   doctor [--live]        environment checks and what each installed CLI version supports;
-                         --live also makes one tiny real call per backend (uses quota)
+                         --live also makes one tiny real call per backend (uses quota); it also
+                         reads the newest Claude Code and Codex logs (never changing them) and names
+                         any kind of record cli-baton doesn't know yet, with the CLI version
   status                 target states (ready / cooling until … / unavailable) and aliases
   detect                 list the CLIs and API keys found on this machine, and the aliases built from them
   quota [--cached]       usage, resets and blocking windows per provider (Codex read live; no model calls)
@@ -611,6 +613,10 @@ Then run \`${SELF} detect\` again. \`${SELF} doctor\` explains anything that loo
         const f = p.features ?? {};
         console.log(`     native resume: ${f.nativeResume ? "yes" : "no"} · structured output: ${f.structuredOutput ? "native" : "prompt"} · streaming: ${f.streaming ? "yes" : "no"} · quota signal: ${f.quotaSignal ?? "none"} · ACP: ${f.acp ? "yes" : "no"}`);
       }
+      // The agents' own logs: does cli-baton still understand every kind of record in the newest one? (D-163)
+      console.log("\nThe agents' newest logs (read only, never changed):");
+      const { logHealth, logHealthLines } = await import("../src/log-health.js");
+      for (const l of logHealthLines(logHealth(process.env))) console.log(l);
       console.log(`\nState: cooldowns and quota in ${gw.state.dir ?? "memory"}; sessions in ./.clibaton/ of each project`);
       console.log("");
       for (const t of gw.status().targets) if (t.state !== "ready") console.log(`! ${t.target} is ${t.state}${t.until ? ` until ${when(t.until)}` : ""}: ${t.reason ?? ""}`.slice(0, 300));

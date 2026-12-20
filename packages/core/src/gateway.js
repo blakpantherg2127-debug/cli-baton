@@ -15,7 +15,7 @@ import { normalizeConfig, readConfigFile, findConfigFile, defaultAliases, DEFAUL
 import { StateStore, defaultSharedDir, nextPeriodStart } from "./state.js";
 import { blockingWindow } from "./quota.js";
 import { SessionStore, checkSessionId, NOTE_KINDS } from "./sessions.js";
-import { SPEC_ID, exportSession, validateSession, parseSessionText, upgradeRecord, fromClaudeCode, fromCodexRollout } from "./spec.js";
+import { SPEC_ID, exportSession, validateSession, parseSessionText, upgradeRecord, fromClaudeCode, fromCodexRollout, unknownNote } from "./spec.js";
 import { buildSkeleton, renderHandoff, renderEarlier, handoffVariants, mergeHandoff, HANDOFF_SCHEMA, enrichmentPrompt, splitSentences } from "./handoff.js";
 import { validateSchema, applyRules, ruleHints, parseJsonPayload, compileSchema } from "./schema.js";
 import { toPrompt, contentText } from "./prompt.js";
@@ -725,7 +725,10 @@ export class Gateway {
         const n = store.importRecords(sid, records);
         const damaged = records.damagedLines ?? [];
         const warnings = damaged.length ? [...v.warnings, `${damaged.length} damaged line(s) of the ${from === "claude" ? "Claude Code" : "Codex"} log were read past (line${damaged.length === 1 ? "" : "s"} ${damaged.slice(0, 5).join(", ")}${damaged.length > 5 ? ", …" : ""}); the log itself was not changed`] : v.warnings;
-        return { id: sid, records: n, warnings, damagedLines: damaged.length };
+        // Records of a kind the import doesn't know were skipped: said once, with their names (D-163).
+        const unknown = records.unknownRecords ?? { count: 0, types: [] };
+        if (unknown.count) warnings.push(unknownNote(unknown));
+        return { id: sid, records: n, warnings, damagedLines: damaged.length, unknownRecords: unknown };
       }
     };
   }

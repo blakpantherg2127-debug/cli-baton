@@ -1,0 +1,77 @@
+{
+ "sessionId": "agy-0000-1111",
+ "cwd": "/work/widget",
+ "updatedAt": "2026-12-18T12:00:00.000Z",
+ "updates": [
+  {
+   "sessionUpdate": "user_message_chunk",
+   "content": {
+    "type": "text",
+    "text": "Make the CSV exporter "
+   }
+  },
+  {
+   "sessionUpdate": "user_message_chunk",
+   "content": {
+    "type": "text",
+    "text": "stream rows."
+   }
+  },
+  {
+   "sessionUpdate": "agent_thought_chunk",
+   "content": {
+    "type": "text",
+    "text": "I should read export.js"
+   }
+  },
+  {
+   "sessionUpdate": "tool_call",
+   "toolCallId": "t1",
+   "title": "Read src/export.js",
+   "kind": "read",
+   "status": "pending"
+  },
+  {
+   "sessionUpdate": "tool_call_update",
+   "toolCallId": "t1",
+   "status": "completed"
+  },
+  {
+   "sessionUpdate": "plan",
+   "entries": [
+    {
+     "content": "Stream rows",
+     "priority": "high",
+     "status": "in_progress"
+    }
+   ]
+  },
+  {
+   "sessionUpdate": "agent_message_chunk",
+   "content": {
+    "type": "text",
+    "text": "The exporter now streams rows."
+   }
+  },
+  {
+   "sessionUpdate": "available_commands_update",
+   "availableCommands": []
+  },
+  {
+   "sessionUpdate": "user_message_chunk",
+   "content": [
+    {
+     "type": "text",
+     "text": "Add a progress bar to the export button."
+    }
+   ]
+  },
+  {
+   "sessionUpdate": "agent_message_chunk",
+   "content": {
+    "type": "text",
+    "text": "Added the progress bar."
+   }
+  }
+ ]
+}
