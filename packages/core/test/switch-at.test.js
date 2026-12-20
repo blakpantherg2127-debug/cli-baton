@@ -172,3 +172,22 @@ test("cli: --switch-at takes a percent from 1 to 100", () => {
   const help = spawnSync(process.execPath, [CLI, "help", "relay"], { encoding: "utf8" });
   assert.match(help.stdout, /--switch-at <percent>; 100: off/);
 });
+
+test("relay: an agent whose turns report no usage (codex exec) is read live before the turn, and switched early when near the limit (D-161)", async () => {
+  const dir = repo(), log = [];
+  // Like Codex run through `codex exec`: its turns report nothing, but its adapter can read usage
+  // live (Codex: account/rateLimits/read, no model call).
+  const codexLike = agent("codex", log);
+  let reads = 0;
+  codexLike.quota = async () => { reads++; return usage(93, { name: "5h" }); };
+  const gw = await gateway([codexLike, agent("claude", log)], dir);
+  try {
+    const info = [];
+    const r = await relay(gw, { ...quiet, info: (s) => info.push(s), cwd: dir, goal: "Add the three missing steps.", verify: "node check.js", on: ["codex", "claude"], sleep: async () => assert.fail("no wait") });
+    assert.equal(r.status, "done");
+    const st = readRelay(gw);
+    assert.equal(st.turns[0].target, "claude", "the first turn already starts on the next agent");
+    assert.ok(info.some((s) => s.includes("codex is at 93% of its 5-hour window; continuing on claude")), info.join("\n"));
+    assert.ok(reads >= 1 && reads <= 2, `read live, and not again while the reading is fresh (${reads} reads)`);
+  } finally { await gw.close(); }
+});

@@ -72,6 +72,8 @@ export const RELAY_DEFAULTS = { maxTurns: 30, maxHours: 24, stallTurns: 3, reset
 // rate_limit_event, Codex's account/rateLimits) is kept by the gateway per provider; a turn that
 // would start on an agent already near a window's end starts on the next ready agent instead.
 const STALE_USAGE_MS = 5 * 3600000;
+// How old a usage reading may be before a relay reads it live again (where the agent can be asked).
+const QUOTA_REFRESH_MS = 10 * 60000;
 
 /** A window's name as people say it: five_hour → "5-hour", seven_day → "7-day", 5h → "5-hour". */
 export function windowLabel(name) {
@@ -1014,6 +1016,8 @@ async function runRelay(gw, o) {
     let ordered = [...lead, ...demoted];
     if (last && ordered.length && ordered[0] !== last && demoted.includes(last)) info(`\n  ↪ ${last} made no progress in ${st.streak?.target === last ? st.streak.turns : cfg.switchAfter} turns in a row; the work moves to ${ordered[0]}.`);
     // Near a usage limit: start on the next ready agent instead of losing the turn mid-way (D-158).
+    // Usage that a turn doesn't report (a `codex exec` turn) is read live first, when stale (D-161).
+    if (cfg.switchAt < 100 && ordered.length > 1) for (const t of ordered.slice(0, 2)) await gw.freshQuota?.(t, { maxAgeMs: QUOTA_REFRESH_MS });
     const early = earlySwitch(gw, ordered, cfg.switchAt, now());
     if (early) {
       ordered = early.order;

@@ -1374,3 +1374,13 @@ and why. P-entries were provisional choices made while the design awaited approv
   desktop notification stays. Still unproven: tested with a fake gh, a local bare repository behind
   a rewritten GitHub URL, a fake fetch and a local stand-in for ntfy. No real GitHub, ntfy,
   Telegram or Discord was called.
+
+- **D-161 A relay reads stale usage live before choosing an agent.** Found while reviewing D-158 on
+  a real machine. Claude reports its usage with every turn, but relays run Codex through
+  `codex exec`, which reports none. So Codex's reading was days old ("has reset since"), and
+  switching before the limit could almost never act for Codex. Now, before a turn, when switching
+  early is on, the relay asks for a fresh reading of the first two agents in line if theirs is
+  older than 10 minutes and their adapter can read usage live. For Codex that's
+  `account/rateLimits/read` through a short-lived app server, with no model call. A read that fails
+  leaves the old reading in place. Checked for real: Codex's live read returned 3% of the 5-hour
+  window and 0% of the weekly one, in about a second.

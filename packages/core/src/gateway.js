@@ -205,6 +205,23 @@ export class Gateway {
    * app-server) are asked now; otherwise the last snapshot seen in a call is returned.
    * @returns {Promise<Array<{provider, snapshot, history, cooldown}>>}
    */
+  /**
+   * A target's usage, read live when its adapter can (Codex: account/rateLimits/read, no model
+   * call) and the last reading is older than `maxAgeMs`. Returns the snapshot or null; never throws.
+   * Relays use it before choosing an agent, since `codex exec` turns don't report usage (D-161).
+   */
+  async freshQuota(targetId, { maxAgeMs = 600000 } = {}) {
+    const t = this.config.targets[targetId];
+    const a = t && this.adapters.get(t.adapter);
+    const snap = t ? this.state.quota(t.provider) : null;
+    if (!a?.quota || (snap?.at && this.now() - snap.at < maxAgeMs)) return snap ?? null;
+    try {
+      const fresh = await a.quota(this.baseCtx(this.closer.signal, 45000), t);
+      if (fresh) this.recordQuota(t, fresh);
+      return fresh ?? snap ?? null;
+    } catch { return snap ?? null; }
+  }
+
   async quota({ refresh = false } = {}) {
     const providers = new Map();
     for (const t of Object.values(this.config.targets)) if (!providers.has(t.provider)) providers.set(t.provider, t);
