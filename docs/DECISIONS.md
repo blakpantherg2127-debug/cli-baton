@@ -1514,6 +1514,50 @@ and why. P-entries were provisional choices made while the design awaited approv
     real facts lists keep plans and trivia, and the fixture precision overstates real precision.
     The next step is a private labelled sample of real sessions to measure against.
 
+- **D-167 What the maintainer's dashboard showed.** Three discrepancies, from the maintainer's own
+  dashboard:
+  - **Claude's row read "seven_day · 100% used" beside "ready"**, with a reset 40 hours ago. The
+    dashboard showed the fullest window without checking that it had already reset; `cli-baton
+    quota` already said "has reset since; no fresh reading". Now only windows still open count, and
+    a reading whose windows have all reset says so.
+  - **Codex ran `gpt-6.1-terra`, the account's default (a model for visual work and computer
+    use), although the user's config.toml chose `gpt-6.1-sol`.** cli-baton pinned the account default
+    to avoid models the account lacks, which had failed every turn before. Now the configured model
+    is used when the account's model list has it, with the default only as the fallback.
+  - **The dashboard showed none of the day's relays,** which had all run inside Claude desktop.
+    Windows gives Store apps their own copy of `%LOCALAPPDATA%`, so the two places keep separate
+    state. This is documented in Troubleshooting; cli-baton can't see across that boundary.
+
+- **D-168 Usage readings say how old they are; a limit hit in Claude Code itself shows.** The
+  maintainer saw that the dashboard's usage numbers couldn't be trusted, and they couldn't: a reading
+  never said when it was taken.
+  - **Codex** is read live (an account read, free), at most every 2 minutes, so its number was
+    right. Its row now says "read 0m ago".
+  - **Claude reports usage only to a running call** (`rate_limit_event`), so cli-baton knows
+    Claude's percentage only from its own runs. A search of the maintainer's 25 newest Claude Code
+    logs found percentages nowhere. Claude Code writes `quotaLimits` (and
+    `apiErrorParams.rate_limit_info`) only when a limit refuses a request: the window, when it
+    resets, and `rejected`. Now every reading shows its age ("read 35h ago"), and a limit hit in
+    Claude Code itself, which cli-baton didn't see, is read from the newest Claude Code logs (read
+    only, their last 2 MB) and shown as "at its limit (in Claude Code)" until it resets.
+  - **A failed worktree's error** no longer carries git's progress lines ("Updating files: 74% …"
+    dozens of times); its reasons stay.
+
+  Still open: Claude's live percentage would need a call. The dashboard doesn't make one, since
+  that would spend the usage it reports.
+
+- **D-169 Claude's usage, refreshed on request.** Anthropic reports a usage percentage only to a
+  running call, so the maintainer asked for a refresh button. The dashboard's "Refresh Claude
+  usage" button and `cli-baton quota --refresh-claude` make one tiny call:
+  - on a Haiku target when there is one,
+  - asking for a one-word answer, with no tools and no saved session,
+  - streamed, so the CLI's `rate_limit_event` arrives.
+
+  The gateway records the reading as with any call. It runs only when asked: page loads never
+  call Claude. It runs at most once a minute (a second click shows the last reading), and the
+  endpoint needs the dashboard's token and a POST. The button says what it costs. Checked for
+  real: about 8 seconds, reading 5-hour 30–34% and 7-day 36%, where the dashboard had shown a stale
+  100% and a 35-hour-old 12%.
 - **D-166 A .cmd wrapper around a native .exe runs that .exe.** Found by the nightly drift check
   on a fresh Windows machine. Claude Code's npm package now has `"bin": "bin/claude.exe"`, so npm's
   `claude.cmd` shim launches an `.exe`. The newest npm also blocks the package's install script by

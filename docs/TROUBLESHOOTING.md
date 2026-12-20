@@ -14,6 +14,12 @@ into the issue.
 
 ## Things we hit for real, and what to do
 
+**The dashboard shows other relays and limits than a terminal inside Claude desktop does.** Windows
+gives apps installed from the Microsoft Store, like Claude desktop, their own private copy of
+`%LOCALAPPDATA%`, which is where cli-baton keeps its machine-wide state. So cli-baton run in Claude
+desktop's terminal and cli-baton run in a normal terminal keep separate relay lists and usage
+readings. Run cli-baton from one kind of terminal for one project.
+
 **"12 records of a kind cli-baton doesn't know yet were skipped: …"** (when `continue` imports a
 session). Claude Code or Codex changed its log format: the log holds a kind of record cli-baton
 doesn't read yet. Everything else was imported, and the handoff uses it. What those records hold

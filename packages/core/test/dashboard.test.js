@@ -87,7 +87,7 @@ test("dashboard: finished relays carry their verification; running, waiting and 
 
     const aa = d.agents.find((a) => a.target === "aa"), bb = d.agents.find((a) => a.target === "bb");
     assert.equal(aa.state, "ready");
-    assert.deepEqual(aa.window, { name: "5h", usedPercent: 81, resetsAt: now + 1800000 });
+    assert.deepEqual(aa.window, { name: "5h", usedPercent: 81, resetsAt: now + 1800000, readAt: now });
     assert.equal(bb.state, "cooling");
     assert.equal(bb.until, now + 7200000);
 
@@ -188,4 +188,103 @@ test("dashboard page: its script renders the report, escapes what agents wrote, 
     assert.match(els.stats.innerHTML, /<b>1<\/b><span>done and verified<\/span>/);
     assert.match(els.agents.innerHTML, /<b>aa<\/b>/);
   } finally { await gw.close(); }
+});
+
+test("dashboard: a usage window that has reset since its reading isn't shown as current (found for real, D-167)", async () => {
+  const dir = repo();
+  const gw = await gateway(dir);
+  try {
+    const now = Date.now();
+    // Read 40 hours ago at 100%, reset since: the agent is ready, and 100% says nothing about now.
+    gw.state.recordQuota({ provider: "acme", source: "test", at: now - 41 * 3600000, allowed: true, windows: [{ name: "seven_day", usedPercent: 100, resetsAt: now - 40 * 3600000 }] });
+    gw.state.recordQuota({ provider: "bolt", source: "test", at: now, allowed: true, windows: [{ name: "5h", usedPercent: 30, resetsAt: now + 3600000 }, { name: "weekly", usedPercent: 90, resetsAt: now - 1000 }] });
+    const d = await dashboardReport(gw, { cwds: [dir], now });
+    const aa = d.agents.find((a) => a.target === "aa"), bb = d.agents.find((a) => a.target === "bb");
+    assert.equal(aa.window, null);
+    assert.match(aa.usageNote, /reset since its last reading/);
+    assert.deepEqual({ name: bb.window.name, used: bb.window.usedPercent }, { name: "5h", used: 30 }, "the open window, not the fuller one that has reset");
+    assert.match(renderDashboardText(d), /aa\s+ready · reset since its last reading/);
+  } finally { await gw.close(); }
+});
+
+test("codex: the model chosen in config.toml is used when the account offers it, else the account's default (found for real, D-167)", async () => {
+  const { pickCodexModel, configuredCodexModel } = await import("../src/adapters/codex.js");
+  const list = [{ id: "gpt-6.1-terra", isDefault: true }, { id: "gpt-6.1-sol", isDefault: false }];
+  assert.equal(pickCodexModel(list, "gpt-6.1-sol"), "gpt-6.1-sol", "a valid choice is kept");
+  assert.equal(pickCodexModel(list, "gpt-6.3-astra"), "gpt-6.1-terra", "a model the account lacks falls back to its default");
+  assert.equal(pickCodexModel(list, null), "gpt-6.1-terra");
+  const home = mkdtempSync(join(tmpdir(), "codex-home-"));
+  writeFileSync(join(home, "config.toml"), 'personality = "pragmatic"\nmodel = "gpt-6.1-sol"\n\n[profiles.fast]\nmodel = "gpt-6-luna"\n');
+  assert.equal(configuredCodexModel({ CODEX_HOME: home }), "gpt-6.1-sol", "the top-level model, not a profile's");
+  assert.equal(configuredCodexModel({ CODEX_HOME: join(home, "missing") }), null);
+});
+
+test("dashboard: a limit hit in Claude Code itself shows, from Claude Code's own log, and every reading says how old it is (found for real, D-168)", async () => {
+  const dir = repo();
+  const home = mkdtempSync(join(tmpdir(), "claude-home-"));
+  mkdirSync(join(home, "projects", "-c-proj"), { recursive: true });
+  const now = Date.now();
+  // The shape Claude Code writes when a limit refuses a request (seen in real logs): no percentage.
+  const line = (resetsAt, ts) => JSON.stringify({ type: "assistant", timestamp: new Date(ts).toISOString(), isApiErrorMessage: true, quotaLimits: { status: "rejected", resetsAt: Math.floor(resetsAt / 1000), rateLimitType: "five_hour", overageStatus: "rejected" } });
+  const log = join(home, "projects", "-c-proj", "s.jsonl");
+  writeFileSync(log, [line(now - 3600000, now - 5 * 3600000), line(now + 2 * 3600000, now - 600000)].join("\n") + "\n");
+  const gw = await createGateway({ adapters: [solver("claude"), solver("bb")], detect: false, stateDir: join(dir, ".clibaton"), sharedStateDir: false,
+    env: { ...process.env, CLAUDE_CONFIG_DIR: home }, config: { targets: { "claude-opus": { adapter: "claude", provider: "anthropic-subscription" }, bb: { adapter: "bb", provider: "bolt" } } } });
+  try {
+    gw.state.recordQuota({ provider: "bolt", source: "test", at: now - 7200000, allowed: true, windows: [{ name: "weekly", usedPercent: 16, resetsAt: now + 86400000 }] });
+    const d = await dashboardReport(gw, { cwds: [dir], now });
+    const c = d.agents.find((a) => a.target === "claude-opus"), b = d.agents.find((a) => a.target === "bb");
+    assert.deepEqual({ window: c.claudeWall.window, resetsAt: c.claudeWall.resetsAt }, { window: "five_hour", resetsAt: Math.floor((now + 2 * 3600000) / 1000) * 1000 });
+    assert.match(renderDashboardText(d), /claude-opus\s+ready · at its limit in Claude Code \(five_hour\) until/);
+    assert.equal(b.window.readAt, now - 7200000, "a reading carries when it was read");
+    // Once that limit has reset, nothing is claimed.
+    writeFileSync(log, line(now - 60000, now - 600000) + "\n");
+    const d2 = await dashboardReport(gw, { cwds: [dir], now });
+    assert.equal(d2.agents.find((a) => a.target === "claude-opus").claudeWall, undefined);
+  } finally { await gw.close(); }
+});
+
+test("a failed worktree's error keeps git's reasons, not its progress lines (found for real, D-168)", async () => {
+  const { gitError } = await import("../src/relay.js");
+  const raw = "Preparing worktree (new branch 'b')\nerror: unable to create file a.md: Filename too long\n" + Array.from({ length: 27 }, (_, i) => `Updating files: ${74 + i}% (${612 + i}/823)`).join("\r") + "\nUpdating files: 100% (823/823), done.\nfatal: Could not reset index file to revision 'HEAD'.";
+  assert.equal(gitError(raw), "Preparing worktree (new branch 'b')\nerror: unable to create file a.md: Filename too long\nfatal: Could not reset index file to revision 'HEAD'.");
+});
+
+test("Refresh Claude usage: one small call on Haiku, only when asked, at most once a minute, behind the token (D-169)", async () => {
+  const dir = repo();
+  const calls = [];
+  // A Claude stand-in that streams like the CLI and reports its usage with the result.
+  const claudeLike = (id) => ({
+    id, kind: "cli",
+    capabilities: () => ({ agentMode: true, cost: { billing: "subscription" }, quotaScope: "provider" }),
+    async invoke(req) { calls.push({ target: req.target.id, stream: false }); return { text: "ok", usage: { input: 1, output: 1 } }; },
+    async *stream(req) {
+      calls.push({ target: req.target.id, prompt: req.prompt, mode: req.mode, stream: true });
+      yield { type: "text", delta: "ok" };
+      yield { type: "result", result: { text: "ok", usage: { input: 1, output: 1 }, quotaSnapshot: { provider: "anthropic", source: "claude rate_limit_event", at: Date.now(), allowed: true, windows: [{ name: "five_hour", usedPercent: 30, resetsAt: Date.now() + 3600000 }, { name: "seven_day", usedPercent: 36, resetsAt: Date.now() + 86400000 }] } } };
+    }
+  });
+  const gw = await createGateway({ adapters: [claudeLike("claude")], detect: false, stateDir: join(dir, ".clibaton"), sharedStateDir: false,
+    config: { targets: { "claude-opus": { adapter: "claude", provider: "anthropic-subscription", model: "opus" }, "claude-haiku": { adapter: "claude", provider: "anthropic-subscription", model: "haiku" } } } });
+  const token = "dash-token-0123456789abcdef";
+  const s = await serveDashboard({ gateway: gw, token, port: 0, cwds: () => [dir] });
+  try {
+    await fetch(s.url + "/dashboard.json", { headers: { authorization: `Bearer ${token}` } });
+    assert.equal(calls.length, 0, "loading the dashboard never calls Claude");
+    assert.equal((await fetch(s.url + "/refresh-claude", { method: "POST" })).status, 401);
+    assert.equal((await fetch(s.url + "/refresh-claude", { headers: { authorization: `Bearer ${token}` } })).status, 404, "only a POST refreshes");
+    const r = await (await fetch(s.url + "/refresh-claude", { method: "POST", headers: { authorization: `Bearer ${token}` } })).json();
+    assert.equal(r.ok, true);
+    assert.equal(r.target, "claude-haiku", "the cheapest model");
+    assert.deepEqual(r.snapshot.windows.map((w) => [w.name, w.usedPercent]), [["five_hour", 30], ["seven_day", 36]]);
+    assert.equal(calls.length, 1);
+    assert.equal(calls[0].stream, true, "streamed, so the CLI's usage event arrives");
+    assert.notEqual(calls[0].mode, "agent", "no tools");
+    const again = await (await fetch(s.url + "/refresh-claude", { method: "POST", headers: { authorization: `Bearer ${token}` } })).json();
+    assert.equal(again.throttled, true);
+    assert.equal(calls.length, 1, "a second click within a minute makes no call");
+    const d = await (await fetch(s.url + "/dashboard.json", { headers: { authorization: `Bearer ${token}` } })).json();
+    const haiku = d.agents.find((a) => a.target === "claude-haiku");
+    assert.equal(haiku.window.usedPercent, 36, "the dashboard shows the fresh reading");
+  } finally { await s.close(); await gw.close(); }
 });
