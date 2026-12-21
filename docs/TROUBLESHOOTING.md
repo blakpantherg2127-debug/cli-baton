@@ -210,6 +210,24 @@ and **Dismiss**. It can't make pairing codes. Paired devices are listed under **
 **Revoke**. Only a hash of each device's secret is stored, in cli-baton's shared state folder
 (`dashboard-devices.json`).
 
+**Revoking a phone.** On the computer's page (or any paired device), under **Devices**, press
+**Revoke** next to it. Its cookie stops working at once; the next time it loads the page it asks
+for a code again. Pairing it again needs a new code from the computer. A lost phone: revoke it.
+To drop every device, stop the dashboard and delete `dashboard-devices.json` from cli-baton's
+shared state folder.
+
+**What `--lan` exposes, and to whom.** Anyone on the same network can open the address and see
+the page's shell and the pairing form, nothing else. Without a paired device or the token they
+get no relay, folder, goal or usage data, and every button press is refused. A paired device
+sees everything the dashboard shows (goals, folders, agents, spending, verification results) and
+can press the buttons. Because `--lan` is plain http, someone who can watch that network's
+traffic could read a pairing code as it's typed, or a device's cookie, and use them. So use
+`--lan` on a network you trust, and `--tailscale` anywhere else.
+
+**On a phone** (a screen 640 pixels wide or less), "Needs you" comes first, its buttons fill the
+width, and tables become stacked rows with each value under its column's name, so nothing
+scrolls sideways.
+
 **"too many wrong codes; pairing is locked".** Five wrong codes in 10 minutes lock pairing for
 10 minutes, whoever typed them. Wait, then make a new code on the computer.
 
