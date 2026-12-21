@@ -1406,7 +1406,7 @@ agent and no real log: what needs the maintainer's PC is listed at the end.
 | B Learning from results | D-178 | #156 | simulation only (part C) |
 | C Proof | D-179 | #157 | the simulation below; `scripts/brief-ab.mjs` for real agents |
 | D3 Pickup from inside the agent: `install-skill` | D-180 | #158 | files only; not tried in the real agents |
-| D4 OpenCode and Pi, experimental | D-181 | the next one | fixtures in the documented formats; neither CLI has been run |
+| D4 OpenCode and Pi, experimental | D-181 | #160 | fixtures in the documented formats; neither CLI has been run |
 
 **Eval (`npm run eval`), before and after.**
 
