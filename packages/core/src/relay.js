@@ -64,6 +64,7 @@ import { trackRecordFor, taskKind } from "./track-record.js";
 import { lessonsFor, detectConventions, fixedFailures, pitfallOf } from "./lessons.js";
 import { MARKER_VAR, findStrays, stopStrays, describeStrays } from "./strays.js";
 import { enableGitLongPaths } from "./longpaths.js";
+import { hasModelOrder } from "./model-order.js";
 
 const COOLING = new Set(["quota", "transient", "timeout"]);
 
@@ -1027,7 +1028,7 @@ async function runRelay(gw, o) {
     if (!st.turns.length && st.avoidFirst) { const other = ready.filter((t) => gw.config.targets[t]?.adapter !== st.avoidFirst); if (other.length) ready = other; }
     // Learned: the agent with the best track record on this kind of task goes first (an explicit
     // --on list keeps its order).
-    if (record && !onTargets && ready.length > 1) {
+    if (record && !onTargets && !hasModelOrder(gw) && ready.length > 1) {
       const r = record.rank(st.kind, ready.map((t) => ({ target: t, agent: adapterOf(t) })));
       if (r.reason && r.order.join() !== st.rankNote) { info(`  (${r.reason}; ${r.order[0]} first)`); st.rankNote = r.order.join(); }
       ready = r.order;
