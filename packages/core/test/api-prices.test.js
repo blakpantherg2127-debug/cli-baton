@@ -9,7 +9,8 @@ test("API prices: a Codex turn is priced from OpenAI's published rates; an unkno
   const usd = openaiApiUsd("gpt-6.1-sol", { input_tokens: 1_000_000, cached_input_tokens: 600_000, output_tokens: 50_000 });
   assert.equal(usd.toFixed(4), (0.8 + 0.06 + 0.5).toFixed(4));
   assert.equal(openaiApiUsd("GPT-6.1-SOL", { input_tokens: 1000, output_tokens: 0 }).toFixed(4), "0.0020");
-  assert.equal(openaiApiUsd("gpt-6.1-terra", { input_tokens: 1000, output_tokens: 10 }), null);
+  assert.equal(openaiApiUsd("gpt-6.1-terra", { input_tokens: 1_000_000, output_tokens: 0 }), 1);
+  assert.equal(openaiApiUsd("gpt-9-unknown", { input_tokens: 1000, output_tokens: 10 }), null);
   assert.equal(openaiApiUsd("gpt-6.1-sol", null), null);
   for (const p of Object.values(OPENAI_PRICES)) assert.match(p.source, /^https:\/\/developers\.openai\.com\//, "every price names its source");
 });

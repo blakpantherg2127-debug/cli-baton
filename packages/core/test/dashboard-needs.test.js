@@ -1,0 +1,130 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { mkdtempSync, writeFileSync, mkdirSync, realpathSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { execFileSync } from "node:child_process";
+import { stoppedSessions } from "../src/stopped-sessions.js";
+import { dashboardReport, serveDashboard, mergedInto } from "../src/dashboard.js";
+import { writeRelay } from "../src/relay.js";
+
+const git = (cwd, ...a) => execFileSync("git", a, { cwd, stdio: "pipe" }).toString().trim();
+const tmp = (p) => realpathSync(mkdtempSync(join(tmpdir(), p)));
+
+/** A home with one Claude Code log and one Codex rollout, each ending at a usage wall. */
+function agentHome(now) {
+  const home = tmp("needs-home-"), project = tmp("needs-proj-"), other = tmp("needs-proj2-");
+  const claudeDir = join(home, ".claude", "projects", "p1");
+  mkdirSync(claudeDir, { recursive: true });
+  const ts = (ms) => new Date(ms).toISOString();
+  const resets = Math.round((now + 3 * 3600000) / 1000);
+  // Stopped: the user's ask, then the wall, and nothing after it.
+  writeFileSync(join(claudeDir, "aaaa1111.jsonl"), [
+    { type: "user", timestamp: ts(now - 20 * 60000), cwd: project, sessionId: "aaaa1111", message: { role: "user", content: "Add retries to the uploader and test them." } },
+    { type: "assistant", timestamp: ts(now - 2 * 60000), cwd: project, sessionId: "aaaa1111", error: "rate_limit", quotaLimits: { status: "rejected", rateLimitType: "five_hour", resetsAt: resets }, message: { content: [{ type: "text", text: "Claude usage limit reached" }] } }
+  ].map((x) => JSON.stringify(x)).join("\n") + "\n");
+  // Carried on after its wall: the limit reset and the user went on, so it isn't stopped.
+  writeFileSync(join(claudeDir, "bbbb2222.jsonl"), [
+    { type: "assistant", timestamp: ts(now - 5 * 3600000), cwd: other, sessionId: "bbbb2222", error: "rate_limit", quotaLimits: { status: "rejected", rateLimitType: "five_hour", resetsAt: resets }, message: { content: [] } },
+    { type: "user", timestamp: ts(now - 60000), cwd: other, sessionId: "bbbb2222", message: { role: "user", content: "go on" } }
+  ].map((x) => JSON.stringify(x)).join("\n") + "\n");
+  // Codex: the folder is only in the first line; a long log's tail doesn't have it.
+  const d = new Date(now);
+  const codexDir = join(home, ".codex", "sessions", String(d.getFullYear()), String(d.getMonth() + 1).padStart(2, "0"), String(d.getDate()).padStart(2, "0"));
+  mkdirSync(codexDir, { recursive: true });
+  const filler = Array.from({ length: 3000 }, (_, i) => JSON.stringify({ timestamp: ts(now - 30 * 60000), type: "response_item", payload: { type: "message", role: "assistant", content: [{ type: "output_text", text: `step ${i} ${"x".repeat(80)}` }] } }));
+  writeFileSync(join(codexDir, "rollout-2026-12-20T10-00-00-cccc3333.jsonl"), [
+    JSON.stringify({ timestamp: ts(now - 40 * 60000), type: "session_meta", payload: { id: "cccc3333", cwd: other } }),
+    JSON.stringify({ timestamp: ts(now - 39 * 60000), type: "event_msg", payload: { type: "user_message", message: "Port the parser to streams." } }),
+    ...filler,
+    JSON.stringify({ timestamp: ts(now - 60000), type: "event_msg", payload: { type: "token_count", rate_limits: { primary: { used_percent: 100, window_minutes: 300, resets_at: resets } } } })
+  ].join("\n") + "\n");
+  for (const f of [join(claudeDir, "aaaa1111.jsonl"), join(claudeDir, "bbbb2222.jsonl")]) execFileSync(process.execPath, ["-e", `require('fs').utimesSync(${JSON.stringify(f)}, ${now / 1000}, ${now / 1000})`]);
+  return { home, project, other, env: { HOME: home, USERPROFILE: home } };
+}
+
+test("stopped sessions: a session whose last activity is its usage wall is offered; one that went on after it isn't; Codex's folder comes from its first line (D-174)", () => {
+  const now = Date.now();
+  const { env, project, other } = agentHome(now);
+  const list = stoppedSessions({ env, now });
+  assert.deepEqual(list.map((x) => [x.tool, x.sessionId, x.cwd]).sort(), [["claude", "aaaa1111", project], ["codex", "cccc3333", other]].sort());
+  const c = list.find((x) => x.tool === "claude");
+  assert.equal(c.window, "five_hour");
+  assert.equal(c.ask, "Add retries to the uploader and test them.");
+  assert.equal(list.find((x) => x.tool === "codex").ask, "Port the parser to streams.");
+  // One cli-baton already picked up, or ran itself, isn't offered.
+  assert.deepEqual(stoppedSessions({ env, now, handled: (tool, id) => id === "aaaa1111" }).map((x) => x.sessionId), ["cccc3333"]);
+});
+
+test("merge state: a done branch in its target, not yet, or gone (D-174)", async () => {
+  const r = tmp("needs-merge-");
+  git(r, "init", "-q", "-b", "main"); git(r, "config", "user.name", "T"); git(r, "config", "user.email", "t@example.invalid");
+  writeFileSync(join(r, "a"), "1"); git(r, "add", "-A"); git(r, "commit", "-qm", "a");
+  git(r, "switch", "-qc", "baton/one"); writeFileSync(join(r, "b"), "2"); git(r, "add", "-A"); git(r, "commit", "-qm", "b"); git(r, "switch", "-q", "main");
+  assert.equal(await mergedInto(r, "baton/one", "main"), false);
+  git(r, "merge", "-q", "--ff-only", "baton/one");
+  assert.equal(await mergedInto(r, "baton/one", "main"), true);
+  assert.equal(await mergedInto(r, "baton/gone", "main"), null);
+});
+
+test("Needs you: Finish it starts relay --pickup for a listed session only, once, behind the token; Dismiss leaves it out (D-174)", async () => {
+  const now = Date.now();
+  const { env, project } = agentHome(now);
+  const state = tmp("needs-state-");
+  const gw = { env, stateDir: state, status: () => ({ targets: [] }), sessionStore: { list: () => [] }, redact: (s) => s, config: { targets: {} } };
+  const started = [];
+  const live = new Set();
+  const token = "needs-token-0123456789abcdef";
+  const s = await serveDashboard({ gateway: gw, token, port: 0, cwds: () => [], alive: (pid) => live.has(pid), launchPickup: async (o) => { started.push(o); live.add(4242); return { pid: 4242 }; } });
+  const post = (path, body, auth = `Bearer ${token}`) => fetch(s.url + path, { method: "POST", headers: { "content-type": "application/json", ...(auth ? { authorization: auth } : {}) }, body: JSON.stringify(body) });
+  try {
+    assert.equal((await post("/pickup", { cwd: project, tool: "claude", session: "aaaa1111" }, null)).status, 401);
+    assert.equal((await post("/pickup", { cwd: project, tool: "claude", session: "nope" })).status, 404, "only a session the dashboard lists");
+    const ok = await post("/pickup", { cwd: project, tool: "claude", session: "aaaa1111" });
+    assert.equal(ok.status, 200);
+    assert.deepEqual((await ok.json()), { ok: true, pid: 4242 });
+    assert.equal(started.length, 1);
+    assert.equal(started[0].tool, "claude");
+    assert.equal(realpathSync(started[0].cwd), project);
+    assert.match(started[0].file, /aaaa1111\.jsonl$/);
+    assert.equal((await post("/pickup", { cwd: project, tool: "claude", session: "aaaa1111" })).status, 409, "never started twice");
+    // Dismissed: no longer listed.
+    assert.equal((await post("/dismiss", { session: "codex|cccc3333" })).status, 200);
+    const d = await (await fetch(s.url + "/dashboard.json", { headers: { authorization: `Bearer ${token}` } })).json();
+    assert.deepEqual(d.stopped.map((x) => x.sessionId), ["aaaa1111"]);
+  } finally { await s.close(); }
+});
+
+test("Needs you: a done relay not merged yet offers review and merge commands, and Dismiss on it is written to its state (D-174)", async () => {
+  const r = tmp("needs-repo-");
+  git(r, "init", "-q", "-b", "main"); git(r, "config", "user.name", "T"); git(r, "config", "user.email", "t@example.invalid");
+  writeFileSync(join(r, "a"), "1"); git(r, "add", "-A"); git(r, "commit", "-qm", "a");
+  git(r, "branch", "baton/relay-x");
+  git(r, "switch", "-q", "baton/relay-x"); writeFileSync(join(r, "b"), "2"); git(r, "add", "-A"); git(r, "commit", "-qm", "b"); git(r, "switch", "-q", "main");
+  const view = { stateDir: join(r, ".clibaton") };
+  writeRelay(view, { version: 1, id: "x", worktree: join(r, "wt"), repo: r, goal: "Add b.", branch: "baton/relay-x", status: "done", startedAt: Date.now() - 5000, endedAt: Date.now(), turns: [{ n: 1, target: "aa" }], merge: { into: "main", clean: true, conflicts: [] }, verification: { ok: true, problems: [], note: "", checks: [{ command: "node t.js", exitCode: 0 }] } });
+  const gw = { env: { HOME: tmp("needs-empty-home-") }, stateDir: null, status: () => ({ targets: [] }), sessionStore: { list: () => [] }, redact: (s) => s, config: { targets: {} } };
+  const d = await dashboardReport(gw, { cwds: [r], quota: false });
+  assert.equal(d.finished[0].merged, false);
+  const token = "needs-token-0123456789abcdef";
+  const s = await serveDashboard({ gateway: gw, token, port: 0, cwds: () => [r] });
+  let page;
+  try {
+    page = await (await fetch(s.url + "/")).text();
+    // The page's own script, with just enough of a browser around it.
+    const els = {};
+    const sandbox = {
+      document: { getElementById: (id) => (els[id] ??= { innerHTML: "", textContent: "" }) },
+      location: { hash: `#token=${token}`, pathname: "/" }, localStorage: { getItem: () => null, setItem() {} }, history: { replaceState() {} },
+      URLSearchParams, Date, Math, Number, String, Object, setInterval: () => 0, navigator: {},
+      fetch: async () => ({ status: 200, json: async () => d })
+    };
+    const run = new Function(...Object.keys(sandbox), `return (async () => { ${page.split("<script>")[1].split("</script>")[0].replace("load().catch", "await load().catch")} })();`);
+    await run(...Object.values(sandbox));
+    assert.match(els.needs.innerHTML, /Add b\.[\s\S]*not merged yet[\s\S]*diff main\.\.\.baton\/relay-x[\s\S]*merge baton\/relay-x[\s\S]*Dismiss/);
+    const res = await fetch(s.url + "/dismiss", { method: "POST", headers: { authorization: `Bearer ${token}`, "content-type": "application/json" }, body: JSON.stringify({ project: r, id: "x" }) });
+    assert.equal(res.status, 200);
+    const after = await dashboardReport(gw, { cwds: [r], quota: false });
+    assert.equal(after.finished[0].dismissed, true);
+  } finally { await s.close(); }
+});

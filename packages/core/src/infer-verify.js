@@ -4,7 +4,7 @@
 // The session already shows how the agent was checking its work: the last test command it ran.
 // Failing that, the project says how it is tested (package.json, pytest, cargo, go, make).
 import { existsSync, readFileSync, readdirSync } from "node:fs";
-import { join } from "node:path";
+import { join, resolve, isAbsolute } from "node:path";
 
 /** A command that runs tests (not a linter, a build or an install). */
 const TEST = /\b(?:npm|yarn|pnpm|bun)\s+(?:run\s+)?test\b|\bnpx\s+(?:jest|vitest|mocha|ava|playwright\s+test)\b|\b(?:vitest|jest|mocha)\b|\bnode\s+--test\b|\bpytest\b|\b-m\s+(?:pytest|unittest)\b|\btox\b|\bnox\b|\bgo\s+test\b|\bcargo\s+(?:test|nextest)\b|\bmake\s+(?:test|check)\b|\bdotnet\s+test\b|\bmvn\w*\s+(?:-\S+\s+)*test\b|\bgradlew?\w*\s+test\b|\brspec\b|\bbundle\s+exec\s+(?:rspec|rake\s+test)\b|\bphpunit\b/;
@@ -38,12 +38,55 @@ export function cleanCommand(raw, platform = process.platform) {
   return c || null;
 }
 
-/** The last test command the agent ran in the session (records as imported from its log), or null. */
-export function testCommandFromSession(records, platform = process.platform) {
+/**
+ * The steps of a command line an agent ran, as separate commands: split on newlines, &&, || and ;
+ * outside quotes, with heredoc bodies left out. Found for real: agents run
+ * `cd "<project>" && node --test test/cal.test.js; echo ---; cat src/cal.js`, never the test alone.
+ */
+export function commandSteps(raw) {
+  const text = String(raw ?? "");
+  const steps = [];
+  let cur = "", quote = null, heredoc = null;
+  const lines = text.split(/\r?\n/);
+  for (let li = 0; li < lines.length; li++) {
+    const line = lines[li];
+    if (heredoc) { if (line.trim() === heredoc) heredoc = null; continue; }
+    const h = /<<-?\s*['"]?(\w+)['"]?/.exec(line);
+    for (let i = 0; i < line.length; i++) {
+      const ch = line[i], two = line.slice(i, i + 2);
+      if (quote) { cur += ch; if (ch === quote) quote = null; continue; }
+      if (ch === "'" || ch === '"') { quote = ch; cur += ch; continue; }
+      if (two === "&&" || two === "||") { steps.push(cur); cur = ""; i++; continue; }
+      if (ch === ";") { steps.push(cur); cur = ""; continue; }
+      cur += ch;
+    }
+    if (!quote) { steps.push(cur); cur = ""; }
+    if (h) heredoc = h[1];
+  }
+  if (cur) steps.push(cur);
+  return steps.map((x) => x.trim()).filter(Boolean);
+}
+
+const samePath = (a, b) => { const n = (p) => resolve(String(p)).replace(/[\\/]+$/, ""); return process.platform === "win32" ? n(a).toLowerCase() === n(b).toLowerCase() : n(a) === n(b); };
+/** "/c/Users/…" (Git Bash) as "C:/Users/…". */
+const fromGitBash = (p) => (process.platform === "win32" ? p.replace(/^\/([a-zA-Z])\//, "$1:/") : p);
+
+/**
+ * The last test command the agent ran in the session (records as imported from its log), or null.
+ * A step after a `cd` into the project itself counts; after a `cd` anywhere else it doesn't, since
+ * it ran in another folder.
+ */
+export function testCommandFromSession(records, platform = process.platform, cwd = null) {
   const cmds = (records ?? []).filter((r) => r?.type === "command" && r.command);
   for (let i = cmds.length - 1; i >= 0; i--) {
-    const c = cleanCommand(cmds[i].command, platform);
-    if (c && TEST.test(c) && !INTERACTIVE.test(c)) return c;
+    let elsewhere = false, found = null;
+    for (const step of commandSteps(cmds[i].command)) {
+      const cd = /^(?:cd|Set-Location|pushd)\s+(?:-\w+\s+)?(['"]?)(.+?)\1\s*$/i.exec(step);
+      if (cd) { const to = fromGitBash(cd[2]); elsewhere = !(cwd && (to === "." || (isAbsolute(to) && samePath(to, cwd)))); continue; }
+      const c = cleanCommand(step, platform);
+      if (c && !elsewhere && TEST.test(c) && !INTERACTIVE.test(c)) found = c;
+    }
+    if (found) return found;
   }
   return null;
 }
@@ -82,7 +125,7 @@ export function projectTestCommand(cwd) {
  * picked-up session's, when there is one.
  */
 export function inferVerify({ cwd, records = null, tool = null, platform = process.platform }) {
-  const fromSession = testCommandFromSession(records, platform);
+  const fromSession = testCommandFromSession(records, platform, cwd);
   if (fromSession) return { command: fromSession, from: "session", why: `the test command your ${tool === "codex" ? "Codex" : tool === "agy" ? "Antigravity" : "Claude Code"} session last ran` };
   const fromProject = projectTestCommand(cwd);
   if (fromProject) return { command: fromProject, from: "project", why: "the project's own test command" };

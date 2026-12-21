@@ -5,9 +5,16 @@
 // published rates. A model not in this table has no API price: shown as unknown, never guessed.
 
 /** USD per 1M tokens, standard tier, short context. */
+const SOURCE = "https://developers.openai.com/api/docs/pricing";
 export const OPENAI_PRICES = {
-  // https://developers.openai.com/api/docs/models/gpt-6.1-sol, checked 2026-12-20.
-  "gpt-6.1-sol": { input: 2, cachedInput: 0.1, output: 10, longContextOver: 272000, source: "https://developers.openai.com/api/docs/models/gpt-6.1-sol", checked: "2026-12-20" }
+  // Every model a ChatGPT plan offered Codex on 2026-12-20 (model/list), from the Standard table at
+  // https://developers.openai.com/api/docs/pricing, checked that day. Above 272,000 input tokens in one request, long-context rates apply.
+  "gpt-6.1-terra": { input: 1, cachedInput: 0.05, output: 5, longContextOver: 272000, source: SOURCE, checked: "2026-12-20" },
+  "gpt-6.1-sol": { input: 2, cachedInput: 0.1, output: 10, longContextOver: 272000, source: SOURCE, checked: "2026-12-20" },
+  "gpt-6-astra": { input: 10, cachedInput: 1, output: 50, longContextOver: 272000, source: SOURCE, checked: "2026-12-20" },
+  "gpt-6-sol": { input: 2, cachedInput: 0.2, output: 10, longContextOver: 272000, source: SOURCE, checked: "2026-12-20" },
+  "gpt-6-luna": { input: 0.1, cachedInput: 0.01, output: 0.5, longContextOver: 272000, source: SOURCE, checked: "2026-12-20" },
+  "gpt-5.6-luna": { input: 0.2, cachedInput: 0.02, output: 1.2, longContextOver: 272000, source: SOURCE, checked: "2026-12-20" }
 };
 
 /**
