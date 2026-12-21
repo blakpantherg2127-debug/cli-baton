@@ -6,6 +6,7 @@ before 1.0, minor versions may change the API.
 ## 0.2.0 (not yet published)
 
 ### cli-baton
+- **No `--verify` needed** (`test/infer-verify.test.js`, D-170): a relay without one checks the work with the test command the picked-up session last ran, or else the project's own test command, and says which. `watch --relay auto` starts pickups that do the same.
 - **Every usage window still in effect shows on the dashboard** (`test/dashboard.test.js`): Claude's 5-hour and weekly windows and Codex's 5h and weekly ones each with their percent and reset, the blocking or most-used first, in the page and the text view. Written by cli-baton itself: one relay on its own repo, done in 1 Codex turn, checked by Claude.
 - **The dashboard counts an interrupted relay and says how to pick it up** (`test/dashboard.test.js`): a relay whose process stopped before it finished was listed but counted in none of the boxes; it now has its own count and points to `cli-baton relay --resume-all`. Errors stored by older relays show without git's progress lines too.
 - **Refresh Claude usage on request** (`test/dashboard.test.js`, D-169): a dashboard button and `cli-baton quota --refresh-claude` make one tiny Claude call (Haiku, one word) to read Claude's current usage; never on its own, at most once a minute.

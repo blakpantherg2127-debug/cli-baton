@@ -1567,3 +1567,18 @@ and why. P-entries were provisional choices made while the design awaited approv
   (`~/.local/bin/claude.exe`) first. Now an npm shim around an `.exe`, or a one-line wrapper that
   only runs an absolute `.exe` path, runs that `.exe` directly, with no shell in between. Any other
   `.cmd` is still refused, since running it needs a shell that would re-parse the arguments.
+- **D-170 A relay works out its own check when none is given.** Someone whose agent hit its limit
+  halfway wants the work finished. They shouldn't have to name a test command, yet `relay --pickup`
+  refused to start without `--verify`, and so did a relay started by `watch`. Now, with no
+  `--verify`, the relay uses:
+  1. the last test command the picked-up session ran. That is how the agent was checking this
+     very work, often a narrow, fast one, with the project's own venv python.
+  2. otherwise, the project's own test command (package.json's `test` script with its runner,
+     pytest with the project's venv, cargo, go, make).
+
+  The relay says which one it chose and why. The check runs in the system shell, so session
+  commands are cleaned first: the agent's shell wrappers (`bash -lc`, `powershell -Command`,
+  PowerShell's `&`) and output filters (`2>&1`, `| tail`) come off. A command that is still
+  chained, redirected, changes folder, or (on Windows) has single quotes is skipped rather than
+  guessed at. Lints, installs, builds and watchers never count as the check. With nothing found,
+  the relay still asks for `--verify`. `watch --relay auto` starts pickups that infer their check.
