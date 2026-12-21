@@ -279,6 +279,9 @@ Experimental: these work, but may change or go away before 1.0
                          one local page for everything on this machine: running, waiting and
                          queued relays, each agent's state, limit and reset, spending, and every
                          task's verification result (--once prints it instead of serving it)
+           --tailscale  also on your tailnet over HTTPS (tailscale serve, never funnel)
+           --lan        also on this machine's private LAN address (plain http)
+                         Both need a device to pair once with a code shown here (D-186).
   quota --serve [--port 4110]   local web view of the same, refreshed every minute
   queue add "<prompt>" [--model best] [--session id] [--below 90] | list | run [--wait] | remove <id>
                          run prompts when quota allows; waits out walls until the official reset
@@ -783,10 +786,36 @@ Then run \`${SELF} detect\` again. \`${SELF} doctor\` explains anything that loo
         return 0;
       }
       const { token } = resolveToken();
-      const s = await dash.serveDashboard({ gateway: gw, token, port: Number(flag("--port", 4120)), cwds });
+      // From a phone (D-186): opt-in, and only with pairing. Nothing else changes without these flags.
+      const wantLan = flags.has("--lan"), wantTs = flags.has("--tailscale");
+      let remote = null;
+      if (wantLan || wantTs) {
+        const { DevicePairing, privateAddresses } = await import("../src/remote-access.js");
+        const lanHosts = wantLan ? privateAddresses() : [];
+        if (wantLan && !lanHosts.length) { console.error("--lan: this machine has no private LAN address (10.x, 172.16-31.x, 192.168.x or fd00::/8); cli-baton never listens on a public one."); await gw.close(); return 1; }
+        const showCode = (c) => console.log(`pairing code: ${c.code} (one device, until ${new Date(c.expiresAt).toLocaleTimeString()})`);
+        remote = { lanHosts, httpsOrigins: [], urls: [], pairing: new DevicePairing({ dir: defaultSharedDir() }), onCode: showCode };
+      }
+      const s = await dash.serveDashboard({ gateway: gw, token, port: Number(flag("--port", 4120)), cwds, remote });
       console.log(`dashboard: ${s.url}/#token=${token}`);
       console.log("(the link carries your local token; it never leaves this machine)");
-      const stop = async () => { await s.close(); await gw.close(); process.exit(0); };
+      let ts = null;
+      if (remote) {
+        remote.urls.push(...s.lanUrls);
+        if (wantTs) {
+          const { startTailscaleServe } = await import("../src/tailscale.js");
+          try {
+            ts = await startTailscaleServe({ port: s.port, onNote: (l) => console.log(`tailscale: ${l}`) });
+            s.addOrigin(ts.origin);
+            remote.urls.push(ts.url);
+          } catch (e) { console.error(`--tailscale: ${e.message}`); await s.close(); await gw.close(); return 1; }
+        }
+        if (wantLan) console.log(`On your LAN: ${s.lanUrls.join(" or ")}\n  Warning: anyone on this network can reach this page and try a pairing code. It is plain http, so the code and the device cookie cross the network unencrypted; prefer --tailscale on networks you don't control.`);
+        if (ts) console.log(`On your tailnet: ${ts.url}\n  Warning: every device signed in to your tailnet can reach this page and try a pairing code (HTTPS; never the public internet).`);
+        console.log("A paired device sees this page and can press Resume, Finish it unattended and Dismiss. Revoke devices on the page.");
+        remote.onCode(remote.pairing.newCode());
+      }
+      const stop = async () => { if (ts) await ts.stop(); await s.close(); await gw.close(); process.exit(0); };
       process.once("SIGINT", stop);
       process.once("SIGTERM", stop);
       return new Promise(() => {});

@@ -1962,3 +1962,38 @@ and why. P-entries were provisional choices made while the design awaited approv
     the tests and a network command unattended, and it deleted a folder outside the project when
     the prompt asked for that. The Codex reviewer's real run (a network command, a delete outside
     the workspace) hasn't been done yet. The relay's start line says which mode it uses.
+- **D-186 The dashboard on a phone, opt-in, paired, CSRF-checked.** People on two $20 plans start
+  a relay and walk away; what needs them (a stopped session, an interrupted relay, done work not
+  merged) should reach their phone with a button, without opening their machine to the internet.
+  Two ways in, both opt-in; without them the dashboard is as before, loopback only:
+  - `dashboard --tailscale` runs `tailscale serve --https=<port> http://127.0.0.1:<port>` in
+    Tailscale's foreground mode, never `--bg` and never `funnel`. Read from Tailscale's source:
+    a foreground mapping lives only as long as that CLI session, so even a killed cli-baton
+    leaves no port open, and a new foreground mapping can't override an existing one. cli-baton
+    also skips ports that `tailscale serve status --json` shows in use (443, then 8443, 10000).
+    Tailscale's proxy keeps the browser's Host and adds `X-Forwarded-Proto: https`, which is how
+    the device cookie gets `Secure` (trusted only from a loopback peer).
+  - `dashboard --lan` adds a listener on each private address (RFC 1918, IPv6 fc00::/7), never
+    0.0.0.0 or a public one. It is plain http, and the warning printed says so.
+
+  Pairing: a 6-digit code from `crypto.randomInt`, one device, 10 minutes, made only by the
+  token holder (the computer), shown in the terminal and on its page. A wrong code counts toward
+  a global limit (5 in 10 minutes locks pairing for 10, and drops the current code); it is global
+  because behind `tailscale serve` every request comes from 127.0.0.1. A right code gives an
+  HttpOnly, SameSite=Strict cookie (`Secure` over https) for 30 days, holding a random id and a
+  32-byte secret; only its SHA-256 is stored, owner-only, in the shared state folder. Revoke
+  deletes it at once. The token keeps working everywhere, as before.
+
+  Every POST needs the token or a paired device, plus an Origin check. A device's cookie is sent
+  by the browser on its own, so its POSTs must carry one of this dashboard's origins (loopback,
+  each LAN address, the tailnet https name). A token request may leave Origin out (scripts), but
+  one that sends a foreign Origin is refused: the only change without the new flags. With remote
+  access on, a Host header that isn't one of those names is refused (DNS rebinding).
+
+  On a phone the page keeps its order ("Needs you" first, then running, queued, the agents with
+  their usage bars) with 44-pixel buttons, and drops the copy-command buttons a phone can't use.
+  No client framework: the same single page.
+
+  Tested with a stand-in `tailscale` (from the commands in its source) and over loopback; the
+  LAN listener is tested only where the CI machine has a private address. Not tried with a real
+  tailnet or a real phone: the maintainer's steps are in PROGRESS.md.

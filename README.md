@@ -60,6 +60,8 @@ cli-baton relay --pickup                        # or let it finish unattended; r
   resumes), each agent's state, usage window and reset time, the tokens and dollars spent, and
   every task's verification result with its checks and problems. It listens on 127.0.0.1 only and
   needs your local token; `--once` prints the same in the terminal.
+  From your phone: `--tailscale` (your tailnet, HTTPS) or `--lan` (your private network), each
+  with a one-time pairing code. See docs/TROUBLESHOOTING.md, "The dashboard on your phone".
 
 ## What `relay` can and can't do
 

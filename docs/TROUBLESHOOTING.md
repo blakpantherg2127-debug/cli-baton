@@ -184,6 +184,42 @@ worktree: check those files. The relay never reverts them.
 **"Every agent is cooling down after a timeout or an outage".** Not a usage limit: a backend timed
 out or was unreachable. The relay waits a short cooldown and carries on.
 
+## The dashboard on your phone
+
+`cli-baton dashboard` listens on this computer only. Two opt-in ways let another device in:
+
+- **`--tailscale`** (recommended): the page on your tailnet, over HTTPS, at an address like
+  `https://<this-machine>.<tailnet>.ts.net/`. Only devices signed in to your tailnet can reach
+  it, never the public internet (cli-baton never runs `tailscale funnel`). It needs:
+  - Tailscale installed on this computer and your phone, both signed in to the same tailnet;
+  - MagicDNS and HTTPS certificates turned on in the Tailscale admin console. The first time,
+    Tailscale may print a link to turn HTTPS on; cli-baton shows it.
+
+  The mapping lasts only while the dashboard runs. cli-baton never touches a `tailscale serve`
+  mapping you made yourself, and takes port 8443 or 10000 when 443 is in use.
+- **`--lan`**: the page also on this computer's private address (10.x, 172.16–31.x, 192.168.x
+  or an IPv6 fd00:: address), on the same port. It is plain http: on a network you don't
+  control, the pairing code and the device cookie can be read by others on it. Use it at home,
+  and `--tailscale` elsewhere. cli-baton refuses to listen on a public address or 0.0.0.0.
+
+**Pairing a phone.** The terminal prints a 6-digit code when the dashboard starts; on the
+computer's page, **Pair a device** makes a new one. Open the printed address on the phone, type
+the code, and press **Pair this device**. A code works once, for 10 minutes. The phone then keeps
+a device cookie for 30 days: it sees the page and can press **Finish it unattended**, **Resume**
+and **Dismiss**. It can't make pairing codes. Paired devices are listed under **Devices** with
+**Revoke**. Only a hash of each device's secret is stored, in cli-baton's shared state folder
+(`dashboard-devices.json`).
+
+**"too many wrong codes; pairing is locked".** Five wrong codes in 10 minutes lock pairing for
+10 minutes, whoever typed them. Wait, then make a new code on the computer.
+
+**"unknown host" (421).** The page was opened under an address the dashboard didn't print (a
+different name for this machine, or a DNS trick). Open the address the terminal printed.
+
+**"this request didn't come from a page of this dashboard" (403).** A button press came without
+the dashboard's own page as its origin, or from another site. Reload the page from the printed
+address. A script using the token can leave the Origin header out.
+
 ## Phone notifications
 
 A relay can tell your phone when it ends **done**, **stuck**, **waiting for a usage reset** or
