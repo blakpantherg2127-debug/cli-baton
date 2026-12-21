@@ -1605,6 +1605,12 @@ and why. P-entries were provisional choices made while the design awaited approv
   A model is asked only about what is left, and with nothing left, not at all. What a relay spent
   is now split into the work and the checking of it. The summary ends "Spent N tokens: X on the
   work, Y on checking it", and the dashboard shows the checks' share.
+
+  Found for real once Sonnet checked: it wrote a sentence where a command belongs ("weekday
+  returns Mon..Sun by UTC"), the relay ran it, the shell failed, and two good turns were sent back:
+  3 turns, about $0.24 at API prices, "not done". A checker's command whose first word is no
+  program, file or shell builtin is no longer run; its quotes decide. The same task then finished
+  in 1 turn, about $0.07.
 - **D-173 What the work would cost on the API.** Claude Pro/Max and ChatGPT Plus/Pro are priced
   far below what the same tokens cost on the API, and show no price per call. A relay now adds up
   what its work would cost at API list prices, and the dashboard and the summary show it ("At API
