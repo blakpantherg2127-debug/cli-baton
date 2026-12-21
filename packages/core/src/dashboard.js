@@ -5,12 +5,14 @@
 // never reaches a server log), like `quota --serve`.
 import { createServer } from "node:http";
 import { FINAL_STATUSES } from "./relay-status.js";
-import { existsSync, readdirSync, statSync, openSync, readSync, closeSync, mkdirSync } from "node:fs";
-import { spawn } from "node:child_process";
+import { existsSync, readdirSync, statSync, openSync, readSync, closeSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { spawn, execFile } from "node:child_process";
+import { stoppedSessions } from "./stopped-sessions.js";
+import { ownerSession } from "./continue.js";
 import { claudeProjectsDir } from "./locate.js";
 import { join, resolve, basename } from "node:path";
 import { tokenMatches } from "./server.js";
-import { listRelays, gitError } from "./relay.js";
+import { listRelays, writeRelay, gitError } from "./relay.js";
 import { readQueue } from "./relay-queue.js";
 import { readRegistry, pidAlive } from "./supervise.js";
 import { quotaReport } from "./quota-view.js";
@@ -48,6 +50,17 @@ function phase(st, alive) {
 function fullCheck(st, v) {
   return Boolean((st.baseline?.tests?.passed > 0) || v.checks?.length || v.clean || st.protect?.length);
 }
+// Folders of cli-baton's own runs (its worktrees, the bench, test temp folders): never offered for pickup.
+const OWN_DIRS = /[\\/]cli-baton[\\/]worktrees[\\/]|cli-baton-real-repos-runs|[\\/]\.test-tmp[\\/]/i;
+const samePath = (p) => { const r = resolve(String(p)).replace(/[\\/]+$/, ""); return process.platform === "win32" ? r.toLowerCase() : r; };
+/** Whether `branch` is already in `into` (true), not yet (false), or gone (null: deleted, or merged and deleted). */
+export function mergedInto(repo, branch, into) {
+  return new Promise((ok) => execFile("git", ["-C", repo, "merge-base", "--is-ancestor", branch, into], { timeout: 10000, windowsHide: true }, (e) => ok(!e ? true : e.code === 1 ? false : null)));
+}
+// Stopped sessions the user said not to finish, kept in the gateway's state folder (the last 200).
+const dismissedFile = (gw) => (gw.stateDir ? join(gw.stateDir, "dashboard-dismissed.json") : null);
+export function dismissedSessions(gw) { const f = dismissedFile(gw); try { return f ? JSON.parse(readFileSync(f, "utf8")).sessions ?? [] : []; } catch { return []; } }
+function dismissSession(gw, key) { const f = dismissedFile(gw); if (!f) return false; const list = [...new Set([...dismissedSessions(gw), key])].slice(-200); mkdirSync(join(f, ".."), { recursive: true }); writeFileSync(f, JSON.stringify({ sessions: list })); return true; }
 const isVerified = (r) => r.status === "done" && Boolean(r.verification?.ok && r.verification.full);
 
 function relayRow(st, project, now, alive) {
@@ -66,6 +79,7 @@ function relayRow(st, project, now, alive) {
       : st.pendingVerification?.length ? { ok: false, full: false, problems: st.pendingVerification, note: null, checks: [], clean: null, sha: null } : null,
     // Relays from before D-168 stored git's progress lines in their message; shown without them.
     summary: st.summary ? gitError(st.summary) : null,
+    dismissed: Boolean(st.dismissedAt),
     merge: st.merge ? { into: st.merge.into, clean: st.merge.clean, conflicts: st.merge.conflicts ?? [] } : null
   };
 }
@@ -74,7 +88,7 @@ function relayRow(st, project, now, alive) {
  * Everything the page shows, as data. `cwds` are project folders (see projectFolders).
  * @returns {Promise<object>}
  */
-export async function dashboardReport(gw, { cwds = [], projects = null, now = Date.now(), quota = true, refresh = false, alive = pidAlive } = {}) {
+export async function dashboardReport(gw, { cwds = [], projects = null, now = Date.now(), quota = true, refresh = false, alive = pidAlive, sessions = true } = {}) {
   // A project is a folder with its state in .clibaton, or (for the bench and embedders) any state folder.
   const list = projects ?? cwds.map((cwd) => ({ name: basename(cwd), path: cwd, stateDir: join(cwd, ".clibaton") }));
   const relays = [], queued = [], states = [];
@@ -85,6 +99,7 @@ export async function dashboardReport(gw, { cwds = [], projects = null, now = Da
       states.push(st);
       const row = relayRow(st, project, now, st.pid ? alive(st.pid) : false);
       row.path = path ?? null;
+      row.repo = st.repo ?? path ?? null;
       relays.push(row);
       if (st.id) byId.set(st.id, row);
     }
@@ -102,6 +117,21 @@ export async function dashboardReport(gw, { cwds = [], projects = null, now = Da
   relays.sort((a, b) => (order[a.phase] ?? 5) - (order[b.phase] ?? 5) || (b.endedAt ?? b.startedAt ?? 0) - (a.endedAt ?? a.startedAt ?? 0));
   const active = relays.filter((r) => r.phase !== "finished");
   const finished = relays.filter((r) => r.phase === "finished").slice(0, MAX_FINISHED);
+  // Done work still waiting to be merged (the last 7 days): its branch isn't in its target yet (D-174).
+  await Promise.all(finished.filter((r) => r.status === "done" && r.branch && r.merge?.into && r.repo && now - (r.endedAt ?? 0) < 7 * 86400000)
+    .map(async (r) => { r.merged = await mergedInto(r.repo, r.branch, r.merge.into); }));
+  // Claude Code and Codex sessions that stopped at a usage limit and nothing finished: one click
+  // starts `relay --pickup` there (D-174). Sessions cli-baton ran itself are never offered.
+  let stopped = [];
+  if (sessions) {
+    try {
+      const picked = new Set(states.map((x) => x.pickedUp?.nativeId).filter(Boolean).map(String));
+      const busy = new Set(active.filter((r) => r.phase === "running" || r.phase === "waiting").map((r) => samePath(r.path ?? "")));
+      const gone = new Set(dismissedSessions(gw));
+      stopped = stoppedSessions({ env: gw.env ?? process.env, now, handled: (tool, id) => picked.has(String(id)) || gone.has(`${tool}|${id}`) || Boolean(ownerSession(gw, id)) })
+        .filter((x) => !OWN_DIRS.test(x.cwd)).map((x) => ({ ...x, busy: busy.has(samePath(x.cwd)) }));
+    } catch { stopped = []; }
+  }
 
   // Agents: each target's state from the gateway, and its provider's official usage windows.
   let providers = [];
@@ -147,10 +177,13 @@ export async function dashboardReport(gw, { cwds = [], projects = null, now = Da
   }
 
   const verified = relays.filter((r) => r.verification);
+  // What the verified work was worth at API prices, and per task (only relays that recorded a price).
+  const good = relays.filter((r) => isVerified(r) && r.apiUsd != null);
+  spending.verified = { count: relays.filter(isVerified).length, priced: good.length, apiUsd: good.reduce((n, r) => n + r.apiUsd, 0) };
   return {
     at: now,
     counts: { running: active.filter((r) => r.phase === "running").length, waiting: active.filter((r) => r.phase === "waiting").length, interrupted: active.filter((r) => r.phase === "interrupted").length, queued: queued.length, finished: relays.length - active.length, verified: verified.filter(isVerified).length },
-    relays: active, queued, finished, agents, spending,
+    relays: active, queued, finished, agents, spending, stopped,
     trackRecord: (() => { try { return trackRecordFor(gw).table(); } catch { return []; } })(),
     projects: list.map((p) => ({ name: p.name, path: p.path ?? null }))
   };
@@ -168,8 +201,9 @@ h1{font-size:20px;margin:0 0 2px}h2{font-size:15px;margin:28px 0 10px;color:var(
 .ok{color:var(--ok)}.warn{color:var(--warn)}.bad{color:var(--bad)}.st{font-size:13px;font-weight:600;white-space:nowrap}
 .bar{height:6px;background:var(--bar);border-radius:3px;overflow:hidden;margin-top:6px}.fill{height:100%}
 table{width:100%;border-collapse:collapse;font-size:14px}td,th{text-align:left;padding:6px 8px;border-bottom:1px solid var(--line);vertical-align:top}th{color:var(--muted);font-weight:600;font-size:13px}
-ul{margin:6px 0 0 18px;padding:0}code{font-size:12px}.empty{color:var(--muted);font-size:14px}</style></head><body><main>
+ul{margin:6px 0 0 18px;padding:0}button.copy{font-size:12px;margin-left:6px}details summary{cursor:pointer}.act{margin-top:6px}code{font-size:12px}.empty{color:var(--muted);font-size:14px}</style></head><body><main>
 <h1>cli-baton</h1><p class="sub" id="sub">Loading…</p><div class="stats" id="stats"></div>
+<h2>Needs you</h2><div id="needs"></div>
 <h2>Running and waiting</h2><div id="relays"></div>
 <h2>Queued</h2><div id="queued"></div>
 <h2>Agents</h2><div id="agents"></div><p class="muted"><button id="rc" type="button">Refresh Claude usage</button> <span id="rcs">makes one tiny Claude call (Haiku, one word), which uses a sliver of the usage it reads</span></p>
@@ -196,11 +230,12 @@ function relay(r){const ph=r.phase==="waiting"&&r.awaiting?["warn","waiting for 
  const spend=r.spent&&(r.spent.input||r.spent.output)?num(r.spent.input+r.spent.output)+' tokens'+(r.spentChecks?' ('+num(r.spentChecks)+' on checks)':'')+(r.apiUsd?' · ≈'+usd(r.apiUsd)+' at API prices':'')+(r.spent.usd?' · '+usd(r.spent.usd):''):'';
  return '<div class="card"><div class="row"><span class="goal">'+esc(r.goal||"(picked up session)")+'</span><span class="st '+ph[0]+'">'+esc(ph[1])+'</span></div>'+
  '<div class="muted">'+where+' · '+(r.turns===1?"1 turn":r.turns?r.turns+" turns":"no turns yet")+(r.agents.length?' on '+r.agents.map(esc).join(", "):'')+(r.switches?' · switched '+r.switches+'×':'')+(now?' · '+now:'')+(r.tests?' · tests: '+esc(r.tests):'')+(spend?' · '+spend:'')+(r.startedAt?' · started '+rel(r.startedAt):'')+'</div>'+
- (r.phase==="interrupted"?'<div class="muted">its process stopped (a crash, a reboot or a kill) before it finished; <code>cli-baton relay --resume-all</code> picks it up where it was</div>'+'<div class="muted"><button type="button" class="resume" data-path="'+esc(r.path)+'" data-id="'+esc(r.id)+'">Resume</button> <span class="rs">'+esc(said[(r.path??"")+"|"+(r.id??"")]||"")+'</span></div>':'')+(r.phase==="finished"?verif(r.verification,r.status)+(r.summary?'<div class="muted" style="white-space:pre-line">'+esc(r.summary)+'</div>':''):(r.verification?verif(r.verification,r.status):''))+(r.merge?'<div class="muted">'+(r.merge.clean?'merges cleanly into '+esc(r.merge.into):'conflicts with '+esc(r.merge.into)+' in '+r.merge.conflicts.map(esc).join(", "))+'</div>':'')+'</div>'}
+ (r.phase==="interrupted"?'<div class="muted">its process stopped (a crash, a reboot or a kill) before it finished; <code>cli-baton relay --resume-all</code> picks it up where it was</div>'+'<div class="muted"><button type="button" class="resume" data-path="'+esc(r.path)+'" data-id="'+esc(r.id)+'">Resume</button> <span class="rs">'+esc(said[(r.path??"")+"|"+(r.id??"")]||"")+'</span></div>':'')+(r.phase==="finished"?verif(r.verification,r.status)+(r.summary?'<details><summary class="muted">summary</summary><div class="muted" style="white-space:pre-line">'+esc(r.summary)+'</div></details>':''):(r.verification?verif(r.verification,r.status):''))+(r.merge?'<div class="muted">'+(r.merge.clean?'merges cleanly into '+esc(r.merge.into):'conflicts with '+esc(r.merge.into)+' in '+r.merge.conflicts.map(esc).join(", "))+'</div>':'')+'</div>'}
 async function load(){const res=await fetch("/dashboard.json",{headers:{authorization:"Bearer "+token}});
  if(res.status===401){$("sub").textContent="Open the link printed by cli-baton dashboard (it carries the token).";return}
  const d=await res.json();$("sub").textContent=d.projects.length+" project(s) · updated "+new Date(d.at).toLocaleTimeString();
  const c=d.counts;$("stats").innerHTML=[["running",c.running],["waiting",c.waiting],...(c.interrupted?[["interrupted",c.interrupted]]:[]),["queued",c.queued],["finished",c.finished],["done and verified",c.verified]].map(([k,v])=>'<div class="stat"><b>'+v+'</b><span>'+k+'</span></div>').join("");
+ $("needs").innerHTML=needs(d);
  $("relays").innerHTML=d.relays.length?d.relays.map(relay).join(""):'<p class="empty">No relay is running.</p>';
  $("queued").innerHTML=d.queued.length?'<table><tr><th>task</th><th>project</th><th>state</th></tr>'+d.queued.map((q)=>'<tr><td>'+esc(q.goal)+'</td><td>'+esc(q.project)+'</td><td>'+(q.notBefore?'waits for a reset, '+rel(q.notBefore):esc(q.status))+(q.queueRunning?'':' <span class="muted">(queue not running)</span>')+'</td></tr>').join("")+'</table>':'<p class="empty">Nothing queued.</p>';
  $("agents").innerHTML='<table><tr><th>agent</th><th>state</th><th>limit</th><th>reset</th></tr>'+d.agents.map((a)=>{const st=a.claudeWall?["warn","at its limit (in Claude Code)"]:a.state==="ready"?["ok","ready"]:a.state==="cooling"?["warn","at its limit"]:a.state==="over-budget"?["warn","over budget"]:["bad",a.state];
@@ -211,15 +246,32 @@ async function load(){const res=await fetch("/dashboard.json",{headers:{authoriz
   const reset=!w&&a.claudeWall?at(a.claudeWall.resetsAt)+' <span class="muted">('+rel(a.claudeWall.resetsAt)+')</span>':!w&&a.until?at(a.until)+' <span class="muted">('+rel(a.until)+')</span>':w&&w.resetsAt?at(w.resetsAt)+' <span class="muted">('+rel(w.resetsAt)+')</span>':'';
   return '<tr>'+(i?'':'<td rowspan="'+entries.length+'"><b>'+esc(a.target)+'</b><div class="muted">'+esc(a.provider)+(a.model?' · '+esc(a.model):'')+'</div></td><td rowspan="'+entries.length+'" class="'+st[0]+'">'+st[1]+(a.code&&a.state!=="ready"?'<div class="muted">'+esc(a.code)+'</div>':'')+'</td>')+'<td>'+lim+(!i&&a.predictedWall?'<div class="muted">at this pace, limit '+rel(a.predictedWall)+'</div>':'')+'</td><td>'+reset+'</td></tr>'}).join("")}).join("")+'</table>';
  const s=d.spending;const rows=Object.entries(s.byAgent);
- $("spend").innerHTML='<p>'+num(s.total.input)+' input and '+num(s.total.output)+' output tokens across the relays shown'+(s.total.usd?', '+usd(s.total.usd)+' priced':'')+(s.checks?', '+num(s.checks)+' of them on checking the work':'')+'.'+(s.apiUsd?' <b>At API prices: about '+usd(s.apiUsd)+'</b>'+(s.apiUnknown?' <span class="muted">('+s.apiUnknown+' run(s) with no known API price)</span>':'')+'.':'')+(s.unpriced&&s.unpriced.relays?' <span class="muted">Not included: '+s.unpriced.relays+' earlier relay(s), '+num(s.unpriced.tokens)+' tokens, run before API prices were recorded.</span>':'')+' <span class="muted">Subscriptions bill no price per call; the API figure is what the same work would cost on the API (for Claude the figure Claude Code reports, for Codex the OpenAI list prices).</span></p>'+(rows.length?'<table><tr><th>agent</th><th>turns</th><th>tokens</th><th>billed</th><th>at API prices</th></tr>'+rows.map(([k,v])=>'<tr><td>'+esc(k)+'</td><td>'+v.turns+'</td><td>'+num(v.input+v.output)+'</td><td>'+(usd(v.usd)||'<span class="muted">–</span>')+'</td><td>'+(v.apiUsd?'≈'+usd(v.apiUsd):'<span class="muted">–</span>')+'</td></tr>').join("")+'</table>':'');
+ $("spend").innerHTML=(s.verified&&s.verified.priced&&s.verified.apiUsd?'<p><b>'+s.verified.count+' task(s) done and verified</b> · about '+usd(s.verified.apiUsd)+' of work at API prices, '+usd(s.verified.apiUsd/s.verified.priced)+' per verified task'+(s.verified.priced<s.verified.count?' <span class="muted">(of the '+s.verified.priced+' that recorded a price)</span>':'')+'</p>':'')+'<p>'+num(s.total.input)+' input and '+num(s.total.output)+' output tokens across the relays shown'+(s.total.usd?', '+usd(s.total.usd)+' priced':'')+(s.checks?', '+num(s.checks)+' of them on checking the work':'')+'.'+(s.apiUsd?' <b>At API prices: about '+usd(s.apiUsd)+'</b>'+(s.apiUnknown?' <span class="muted">('+s.apiUnknown+' run(s) with no known API price)</span>':'')+'.':'')+(s.unpriced&&s.unpriced.relays?' <span class="muted">Not included: '+s.unpriced.relays+' earlier relay(s), '+num(s.unpriced.tokens)+' tokens, run before API prices were recorded.</span>':'')+' <span class="muted">Subscriptions bill no price per call; the API figure is what the same work would cost on the API (for Claude the figure Claude Code reports, for Codex the OpenAI list prices).</span></p>'+(rows.length?'<table><tr><th>agent</th><th>turns</th><th>tokens</th><th>billed</th><th>at API prices</th></tr>'+rows.map(([k,v])=>'<tr><td>'+esc(k)+'</td><td>'+v.turns+'</td><td>'+num(v.input+v.output)+'</td><td>'+(usd(v.usd)||'<span class="muted">–</span>')+'</td><td>'+(v.apiUsd?'≈'+usd(v.apiUsd):'<span class="muted">–</span>')+'</td></tr>').join("")+'</table>':'');
  $("finished").innerHTML=d.finished.length?d.finished.map(relay).join(""):'<p class="empty">No finished task yet.</p>'}
 const said={};
+const dis=(r)=>r.id&&r.path?' <button type="button" class="dismiss" data-path="'+esc(r.path)+'" data-id="'+esc(r.id)+'" title="leave it out of this list; nothing is deleted">Dismiss</button>':'';
+const copy=(text,label)=>'<button type="button" class="copy" data-copy="'+esc(text)+'">'+esc(label||"copy")+'</button>';
+const NEXT={stuck:1,unverified:1,"needs-review":1,"changes-requested":1,limit:1};
+function needs(d){const out=[];
+ for(const s of d.stopped||[]){const k="p|"+s.tool+"|"+s.sessionId;
+  out.push('<div class="card"><div class="row"><span class="goal">'+esc(s.ask||"(no request found in the log)")+'</span><span class="st warn">'+(s.tool==="claude"?"Claude Code":"Codex")+' stopped at its '+esc(s.window||"usage")+' limit</span></div>'+
+  '<div class="muted">'+esc(s.cwd)+' · '+rel(s.at)+(s.until?' · its limit resets '+rel(s.until):'')+'</div><div class="act">'+(s.busy?'<span class="muted">a relay is already running in that folder</span>':'<button type="button" class="pickup" data-cwd="'+esc(s.cwd)+'" data-tool="'+esc(s.tool)+'" data-session="'+esc(s.sessionId)+'">Finish it unattended</button> <button type="button" class="dismiss-session" data-key="'+esc(s.tool+"|"+s.sessionId)+'" title="leave it out of this list; nothing is deleted">Dismiss</button> <span class="rs muted">'+esc(said[k]||"another agent finishes it on a new branch in that folder, with tests after every turn")+'</span>')+'</div></div>')}
+ for(const r of d.relays.filter((r)=>r.phase==="interrupted"&&!r.dismissed))out.push('<div class="card"><div class="row"><span class="goal">'+esc(r.goal||"(picked up session)")+'</span><span class="st bad">interrupted</span></div><div class="muted">'+esc(r.project)+'</div><div class="act"><button type="button" class="resume" data-path="'+esc(r.path)+'" data-id="'+esc(r.id)+'">Resume</button>'+dis(r)+' <span class="rs muted">'+esc(said[(r.path??"")+"|"+(r.id??"")]||"")+'</span></div></div>');
+ for(const r of d.finished.filter((r)=>r.merged===false&&!r.dismissed))out.push('<div class="card"><div class="row"><span class="goal">'+esc(r.goal||"(picked up session)")+'</span><span class="st ok">done'+(r.verification&&r.verification.ok&&r.verification.full?' and verified':'')+', not merged yet</span></div><div class="muted">'+esc(r.project)+' · <code>'+esc(r.branch)+'</code> → '+esc(r.merge.into)+(r.merge.clean?' · merges cleanly':' · conflicts in '+r.merge.conflicts.map(esc).join(", "))+'</div><div class="act">'+copy('git -C "'+r.repo+'" diff '+r.merge.into+'...'+r.branch,'copy review command')+copy('git -C "'+r.repo+'" merge '+r.branch,'copy merge command')+dis(r)+'</div></div>');
+ for(const r of d.finished.filter((r)=>NEXT[r.status]&&r.id&&r.path&&!r.dismissed&&Date.now()-(r.endedAt||0)<7*86400000))out.push('<div class="card"><div class="row"><span class="goal">'+esc(r.goal||"(picked up session)")+'</span><span class="st '+(ST[r.status]||[""])[0]+'">'+esc((ST[r.status]||["",r.status])[1])+'</span></div><div class="muted">'+esc(r.project)+' · say what you want, and it carries on from its branch</div><div class="act">'+copy('cd "'+r.path+'"; cli-baton relay --resume --id '+r.id+' --correct "<what you want>"','copy the command')+dis(r)+'</div></div>');
+ return out.length?out.join(""):'<p class="empty">Nothing needs you.</p>'}
+async function post(path,body){try{await fetch(path,{method:"POST",headers:{authorization:"Bearer "+token,"content-type":"application/json"},body:JSON.stringify(body)})}catch{}load().then(null,()=>{})}
+async function pickup(b){const k="p|"+b.dataset.tool+"|"+b.dataset.session,s=b.parentNode.querySelector(".rs");b.disabled=true;said[k]="starting…";if(s)s.textContent=said[k];
+ try{const r=await fetch("/pickup",{method:"POST",headers:{authorization:"Bearer "+token,"content-type":"application/json"},body:JSON.stringify({cwd:b.dataset.cwd,tool:b.dataset.tool,session:b.dataset.session})});const j=await r.json().catch(()=>({}));
+  said[k]=j.ok?"started (pid "+j.pid+"); log: .clibaton/relay.log in that folder":"not started: "+(j.reason||j.error||r.status)}
+ catch(e){said[k]="not started: "+e.message}
+ if(s)s.textContent=said[k];load().then(null,()=>{})}
 async function resume(b){const k=b.dataset.path+"|"+b.dataset.id,s=b.parentNode.querySelector(".rs");b.disabled=true;said[k]="starting…";if(s)s.textContent=said[k];
  try{const r=await fetch("/resume",{method:"POST",headers:{authorization:"Bearer "+token,"content-type":"application/json"},body:JSON.stringify({project:b.dataset.path,id:b.dataset.id})});const j=await r.json().catch(()=>({}));
   said[k]=j.ok?"resumed (pid "+j.pid+"); log: .clibaton/relay.log":"not resumed: "+(j.reason||j.error||r.status)}
  catch(e){said[k]="not resumed: "+e.message}
  if(s)s.textContent=said[k];b.disabled=false;load().then(null,()=>{})}
-if(document.addEventListener)document.addEventListener("click",(e)=>{const b=e.target&&e.target.closest&&e.target.closest("button.resume");if(b)resume(b)});
+if(document.addEventListener)document.addEventListener("click",(e)=>{const t=e.target&&e.target.closest?e.target:null;if(!t)return;const b=t.closest("button.resume");if(b)return resume(b);const p=t.closest("button.pickup");if(p)return pickup(p);const x=t.closest("button.dismiss");if(x)return post("/dismiss",{project:x.dataset.path,id:x.dataset.id});const xs=t.closest("button.dismiss-session");if(xs)return post("/dismiss",{session:xs.dataset.key});const c=t.closest("button.copy");if(c&&navigator.clipboard){navigator.clipboard.writeText(c.dataset.copy).then(()=>{c.textContent="copied"},()=>{c.textContent="copy failed"})}});
 $("rc").onclick=async()=>{const b=$("rc");b.disabled=true;$("rcs").textContent="asking Claude…";
  try{const r=await fetch("/refresh-claude",{method:"POST",headers:{authorization:"Bearer "+token}});const j=await r.json();
   $("rcs").textContent=j.ok?(j.throttled?"refreshed under a minute ago; showing that reading":"refreshed just now on "+j.target):("not refreshed: "+(j.reason||j.error||r.status));await load();}
@@ -241,6 +293,21 @@ export function launchResume({ cwd, id, node = process.execPath, entry = process
   } finally { closeSync(log); }
 }
 
+/**
+ * Starts `cli-baton relay --pickup --supervise --from <tool> --file <log>` in `cwd`, detached, with
+ * the node and the cli-baton this dashboard runs on; output to .clibaton/relay.log. Returns { pid }.
+ */
+export function launchPickupRelay({ cwd, tool, file, node = process.execPath, entry = process.argv[1] }) {
+  mkdirSync(join(cwd, ".clibaton"), { recursive: true });
+  const log = openSync(join(cwd, ".clibaton", "relay.log"), "a");
+  try {
+    const child = spawn(node, [entry, "relay", "--pickup", "--supervise", "--from", String(tool), "--file", String(file)], { cwd, stdio: ["ignore", log, log], detached: true, windowsHide: true });
+    child.on("error", () => {});
+    child.unref();
+    return { pid: child.pid };
+  } finally { closeSync(log); }
+}
+
 function readBody(req, limit = 16384) {
   return new Promise((ok, fail) => {
     let size = 0; const parts = [];
@@ -251,7 +318,7 @@ function readBody(req, limit = 16384) {
 }
 
 /** Starts the dashboard. Returns { url, close }. `launch` starts a resumed relay (see launchResume); tests pass their own. */
-export async function serveDashboard({ gateway, token, host = "127.0.0.1", port = 4120, cwds = () => [], alive, launch = launchResume }) {
+export async function serveDashboard({ gateway, token, host = "127.0.0.1", port = 4120, cwds = () => [], alive, launch = launchResume, launchPickup = launchPickupRelay }) {
   if (!LOOPBACK.has(host)) throw new GatewayError(`refusing to listen on ${host}: the dashboard is loopback only`, { code: "CONFIG_INVALID" });
   if (!token) throw new GatewayError("the dashboard needs a token", { code: "CONFIG_INVALID" });
   let lastLive = 0;
@@ -303,6 +370,49 @@ export async function serveDashboard({ gateway, token, host = "127.0.0.1", port 
         resumed.set(key, started.pid);
         return send(200, { ok: true, pid: started.pid });
       }
+      // Leave a relay or a stopped session out of "Needs you". Nothing is deleted; a relay still
+      // running can't be dismissed, so this never writes a state a live relay is writing (D-174).
+      if (req.method === "POST" && url.pathname === "/dismiss") {
+        const send = (status, body) => { res.writeHead(status, { ...sec, "content-type": "application/json" }); return res.end(JSON.stringify(body)); };
+        if (!tokenMatches(req.headers.authorization, token)) return send(401, { error: "token required" });
+        let ask;
+        try { ask = JSON.parse(await readBody(req)); } catch (e) { return send(e.status ?? 400, { ok: false, reason: e.status ? e.message : "the request is not JSON" }); }
+        if (typeof ask?.session === "string" && /^(claude|codex)\|[\w.-]{1,128}$/.test(ask.session)) return send(dismissSession(gateway, ask.session) ? 200 : 500, { ok: true });
+        const project = typeof ask?.project === "string" ? ask.project : "", id = typeof ask?.id === "string" ? ask.id : "";
+        if (!project || !id) return send(400, { ok: false, reason: "a project folder and a relay id, or a session, are needed" });
+        const path = resolve(project);
+        if (!(typeof cwds === "function" ? cwds() : cwds).map((c) => resolve(c)).includes(path)) return send(404, { ok: false, reason: "not a project folder this dashboard knows" });
+        const d = await dashboardReport(gateway, { cwds: [path], quota: false, sessions: false, ...(alive ? { alive } : {}) });
+        const row = [...d.relays, ...d.finished].find((r) => String(r.id) === id);
+        if (!row) return send(404, { ok: false, reason: `no relay ${id} in ${path}` });
+        if (row.phase !== "finished" && row.phase !== "interrupted") return send(409, { ok: false, reason: `relay ${id} is ${row.phase}; stop it first` });
+        const view = { stateDir: join(path, ".clibaton") };
+        const st = listRelays(view).find((x) => String(x.id) === id);
+        if (!st) return send(404, { ok: false, reason: `no relay ${id} in ${path}` });
+        writeRelay(view, { ...st, dismissedAt: Date.now() });
+        return send(200, { ok: true });
+      }
+      // Finish a session that stopped at a usage limit: only one this dashboard's own report lists (D-174).
+      if (req.method === "POST" && url.pathname === "/pickup") {
+        const send = (status, body) => { res.writeHead(status, { ...sec, "content-type": "application/json" }); return res.end(JSON.stringify(body)); };
+        if (!tokenMatches(req.headers.authorization, token)) return send(401, { error: "token required" });
+        let ask;
+        try { ask = JSON.parse(await readBody(req)); } catch (e) { return send(e.status ?? 400, { ok: false, reason: e.status ? e.message : "the request is not JSON" }); }
+        const { cwd, tool, session } = ask ?? {};
+        if (typeof cwd !== "string" || typeof tool !== "string" || typeof session !== "string" || !cwd || !session) return send(400, { ok: false, reason: "a folder, a tool and a session id are needed" });
+        const d = await dashboardReport(gateway, { cwds: typeof cwds === "function" ? cwds() : cwds, quota: false, ...(alive ? { alive } : {}) });
+        const s = d.stopped.find((x) => x.tool === tool && String(x.sessionId) === session && samePath(x.cwd) === samePath(cwd));
+        if (!s) return send(404, { ok: false, reason: "not a stopped session this dashboard lists" });
+        if (s.busy) return send(409, { ok: false, reason: "a relay is already running in that folder" });
+        const key = `pickup|${tool}|${session}`, prev = resumed.get(key);
+        if (prev === "starting" || (prev && isAlive(prev))) return send(409, { ok: false, reason: `already started${prev === "starting" ? "" : ` (pid ${prev})`}; it is still running` });
+        resumed.set(key, "starting");
+        let started;
+        try { started = await launchPickup({ cwd: s.cwd, tool: s.tool, file: s.file }); } catch (e) { resumed.delete(key); throw e; }
+        if (!started?.pid) { resumed.delete(key); return send(500, { ok: false, reason: "the relay process did not start" }); }
+        resumed.set(key, started.pid);
+        return send(200, { ok: true, pid: started.pid });
+      }
       res.writeHead(404, sec); res.end();
     } catch (e) { res.writeHead(500, { ...sec, "content-type": "application/json" }); res.end(JSON.stringify({ error: gateway.redact(String(e?.message ?? e)) })); }
   });
@@ -346,6 +456,7 @@ export function renderDashboardText(d) {
   const lines = [`${d.counts.running} running, ${d.counts.waiting} waiting, ${d.counts.interrupted ? `${d.counts.interrupted} interrupted, ` : ""}${d.counts.queued} queued, ${d.counts.finished} finished (${d.counts.verified} done and verified)`];
   for (const r of d.relays) lines.push(`  ${r.phase.padEnd(11)} ${r.project}: ${r.goal ?? "(picked up)"} · ${r.turns} turn(s)${r.agent ? ` · on ${r.agent}` : ""}${r.awaiting ? ` · waiting for ${r.awaiting}` : ""}${r.waitingUntil ? ` · resumes ${new Date(r.waitingUntil).toLocaleString()}` : ""}`);
   for (const q of d.queued) lines.push(`  queued      ${q.project}: ${q.goal}`);
+  for (const x of d.stopped ?? []) lines.push(`  stopped     ${x.tool === "claude" ? "Claude Code" : "Codex"} at its ${x.window ?? "usage"} limit in ${x.cwd}${x.ask ? `: ${x.ask}` : ""} (finish it: cli-baton relay --pickup --from ${x.tool})`);
   lines.push("Agents:");
   for (const a of d.agents) lines.push(`  ${a.target.padEnd(16)} ${a.state}${a.until ? ` until ${new Date(a.until).toLocaleString()}` : ""}${a.claudeWall ? ` · at its limit in Claude Code (${a.claudeWall.window}) until ${new Date(a.claudeWall.resetsAt).toLocaleString()}` : ""}${a.usageNote ? ` · ${a.usageNote}` : ""}${(a.windows ?? (a.window ? [a.window] : [])).map((w) => ` · ${w.name}${w.usedPercent != null ? ` ${w.usedPercent}% used` : ""}${w.resetsAt ? `, resets ${new Date(w.resetsAt).toLocaleString()}` : ""}`).join("")}`);
   const t = d.spending.total;

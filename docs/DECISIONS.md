@@ -1624,3 +1624,27 @@ and why. P-entries were provisional choices made while the design awaited approv
 
   A model with no known price is counted as such and never guessed. Checked for real: a one-word
   Haiku call is $0.00016, and a one-word Codex call $0.0075.
+- **D-174 The dashboard leads with what needs you, and every item has its action.** The page
+  showed state; what to do about it was left to the reader. A "Needs you" list now comes first:
+  - **Stopped sessions:** a Claude Code or Codex session (the last 24 hours) whose last activity is
+    its usage wall, shown with its folder, the limit and the user's last request. **Finish it
+    unattended** starts `relay --pickup --from <tool> --file <its log>` there. Detection reads the
+    agents' own logs, read only, as `watch` does. A Codex log's folder comes from its first line,
+    which a long session's tail doesn't contain.
+    - Never offered: a session that went on after its wall, one a relay already picked up, one
+      cli-baton ran itself (its native id is in a cli-baton session; found for real: two of the
+      four walls of the last week were cli-baton's own relay agents), and anything in cli-baton's
+      worktree, bench or test folders.
+  - **Interrupted relays:** Resume.
+  - **Done work not merged yet** (the last 7 days, the branch not in its target): commands to
+    review and merge it, with copy buttons. Squash merges into a different branch aren't seen as
+    merged yet.
+  - **Stuck or unproven relays:** the exact command to carry on with a correction.
+
+  Each item can be dismissed. Nothing is deleted: a relay gets a `dismissedAt` mark, written only
+  when it is finished or interrupted, never while it runs. A session goes on a list in the state
+  folder. Both POST endpoints need the token. Finish-it only starts a session the dashboard itself
+  lists, and never twice. The Spending section opens with the verified work's value at API prices
+  and its cost per verified task, and long summaries fold away. The other Codex models are now
+  priced too (OpenAI's pricing page, 2026-12-20), and the real-repo bench records each run's
+  tokens, checks and API-price cost, with a cost-per-verified-task line.
