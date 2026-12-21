@@ -12,6 +12,7 @@ import { findCli } from "../process.js";
 import { lastLines } from "../prompt.js";
 import { estimateTokens } from "../tokens.js";
 import { probeCli, helpHas } from "../probe.js";
+import { claudeHasAuto } from "../permissions.js";
 import { fromClaudeRateLimit, quotaLevel } from "../quota.js";
 import { join } from "node:path";
 
@@ -38,7 +39,9 @@ export async function probeClaude(bin, env) {
       streaming: streamJson && helpHas(p.help, "--include-partial-messages"),
       quotaSignal: streamJson ? "rate_limit_event" : null,
       agentMode: true,
-      acp: false
+      acp: false,
+      // `--permission-mode auto` (D-188): recent versions only.
+      autoMode: claudeHasAuto(p.help)
     }
   };
 }
@@ -241,6 +244,8 @@ async function chooseDriver(req, ctx, bin) {
 
 async function run(req, ctx, onDelta) {
   const bin = guard(req, ctx);
+  // Auto mode on a Claude Code too old for it would fail the turn: safe permissions instead (D-188).
+  if (req.allowEdits && req.permissions === "auto" && !req.fullAccess && (await probeClaude(bin, ctx.env)).features.autoMode === false) req = { ...req, permissions: "safe" };
   const driver = await chooseDriver(req, ctx, bin);
   if (driver !== "stream-json") return invokeJson(req, ctx, bin);
   try {

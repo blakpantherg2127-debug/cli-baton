@@ -28,6 +28,7 @@ import { captureGit, runVerify, workspaceRecord, renderWorkspace, pythonPathFirs
 import { builtinAdapters } from "./adapters/index.js";
 import { MemoryStore } from "./memory.js";
 import { lessonsFor } from "./lessons.js";
+import { AUTO_CLIS, effectivePermissions } from "./permissions.js";
 
 /** How much an editing turn may do without asking (D-184). */
 export const PERMISSION_MODES = ["auto", "full", "safe"];
@@ -660,6 +661,29 @@ export class Gateway {
     if (pick(opts.permissions)) return pick(opts.permissions);
     if (opts.fullAccess != null) return opts.fullAccess === true ? "full" : "safe";
     return pick(this.env.CLI_BATON_PERMISSIONS) ?? pick(this.settings?.permissions) ?? "auto";
+  }
+
+  /**
+   * What each configured CLI really runs editing turns with (D-188): the mode asked for, except that
+   * a Claude Code or Codex too old for auto mode runs safe. Probes with --version/--help only
+   * (cached per executable), no model calls. [{ adapter, targets, version, mode, label, fellBack }]
+   */
+  async permissionModes(opts = {}) {
+    const requested = this.permissionMode(opts);
+    const ctx = this.baseCtx(this.closer.signal, 30000);
+    const out = [], seen = new Set();
+    try {
+      for (const t of Object.values(this.config.targets)) {
+        const a = this.adapters.get(t.adapter);
+        const key = `${t.adapter}|${t.bin ?? ""}`;
+        if (!a || seen.has(key)) continue;
+        seen.add(key);
+        let p = null;
+        if (a.probe && AUTO_CLIS.has(a.id)) { try { p = await a.probe(ctx, t); } catch { p = null; } }
+        out.push({ adapter: a.id, targets: Object.values(this.config.targets).filter((x) => x.adapter === a.id).map((x) => x.id), version: p?.version ?? null, ...effectivePermissions(requested, a.id, p?.features?.autoMode ?? null) });
+      }
+    } finally { ctx.cleanup(); }
+    return out;
   }
 
   /** Whether an editing turn runs with full access (no prompts, no sandbox): only in "full" mode. */
