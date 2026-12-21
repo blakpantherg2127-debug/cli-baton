@@ -1476,7 +1476,7 @@ Two pull requests, built in the cloud with stand-ins for Tailscale, phones and w
 | Part | Decision | PR | Tested with |
 | --- | --- | --- | --- |
 | The dashboard on a phone: `--tailscale`, `--lan`, pairing | D-186 | #163 | a stand-in `tailscale`, loopback requests |
-| Relay events: the log, `events`, `baton_events`, webhooks | D-187 | the next one (on top of #163) | a fake fetch and a webhook receiver on 127.0.0.1 |
+| Relay events: the log, `events`, `baton_events`, webhooks | D-187 | #164 | a fake fetch and a webhook receiver on 127.0.0.1 |
 
 **What the maintainer should run locally to try it with a real phone.**
 1. Tailscale on the PC and the phone, both signed in to one tailnet; MagicDNS and HTTPS

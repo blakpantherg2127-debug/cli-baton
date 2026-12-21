@@ -1929,6 +1929,22 @@ and why. P-entries were provisional choices made while the design awaited approv
     CLI_BATON_PREFER=best (or balanced, or fast) overrides it for work and checks alike.
 
   The dashboard shows the order above the Agents table, with where it comes from.
+- **D-183 OpenCode Desktop's sessions, from its own database.** Found on the maintainer's PC:
+  OpenCode is installed as the desktop app, which has no `opencode` command, so D-181's import
+  (`opencode session export`, or an export file passed by hand) can't reach its sessions. They live
+  in `<data>/opencode/opencode.db` (`$XDG_DATA_HOME`, else `~/.local/share`), a SQLite database with
+  `session`, `message` and `part` tables.
+  - cli-baton reads them read only, with Node's built-in SQLite (Node 22.13+, which cli-baton
+    already needs; no dependency). Each session becomes an `opencode session export`, so the same
+    importer reads both.
+  - `continue` and `relay --pickup` find a folder's newest OpenCode Desktop session on their own,
+    beside Claude Code's and Codex's logs, and `--from opencode` picks it.
+  - Node's "SQLite is experimental" notice is kept off the user's terminal.
+
+  Checked on real data: a desktop session in `C:\ai-gateway` (32 messages) read in 19 ms as 14
+  turns and 22 commands, with no unknown records. `continue --from opencode --show` gave a handoff
+  with the user's goal, latest request and what was in progress. OpenCode turns still need the
+  `opencode` command (D-181); the desktop app alone gives sessions to continue, not an agent to run.
 - **D-186 The dashboard on a phone, opt-in, paired, CSRF-checked.** People on two $20 plans start
   a relay and walk away; what needs them (a stopped session, an interrupted relay, done work not
   merged) should reach their phone with a button, without opening their machine to the internet.
