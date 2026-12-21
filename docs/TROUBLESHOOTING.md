@@ -7,7 +7,7 @@ npx cli-baton doctor     # each CLI found: version, what it supports, sign-in st
 npx cli-baton quota      # each subscription: usage per window, next reset, predicted wall
 ```
 
-If you're reporting a problem, `npx cli-baton report` prints a redacted bundle: versions,
+If you're reporting a problem, `npx cli-baton bug-report` prints a redacted bundle: versions,
 capabilities, target states, and environment variable *names* only. It is printed in full before
 anything is saved, and it is never sent anywhere. Paste the parts you're comfortable sharing
 into the issue.
@@ -47,7 +47,7 @@ offers.
 **An agent answers with a warning instead of an answer** (for example "⚠ You do not have a
 valid license"). Some ACP agents report refusals as ordinary messages. cli-baton classifies the
 known shapes as AUTH_REQUIRED and fails over. If you see one that isn't caught, please report it
-with `cli-baton report`.
+with `cli-baton bug-report`.
 
 **`quota` shows "has reset since … no fresh signal yet."** The last snapshot is from a window
 that has already reset. Claude reports usage only as part of a call, so the number refreshes on

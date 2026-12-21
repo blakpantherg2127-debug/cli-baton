@@ -64,6 +64,10 @@ cli-baton relay --pickup                        # or let it finish unattended; r
   with a one-time pairing code. See docs/TROUBLESHOOTING.md, "The dashboard on your phone".
   Done work that isn't merged has a **Create PR** button: it opens the draft pull request
   `relay --pr` would have opened (`cli-baton relay --open-pr --id <id>` does the same).
+- **What happened while you were away.** `cli-baton report` (default: the last 12 hours;
+  `--since 2d` or a date for more) says how many relays started, finished, were verified, merged
+  or got stuck, which ones need you and why, the tokens and the cost at API prices per agent, and
+  the pull requests opened. `--json` gives the same as data.
 
 ## What `relay` can and can't do
 

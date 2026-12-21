@@ -127,7 +127,7 @@ These work, but they aren't the main path and may change before 1.0.
 ## Reporting
 
 - **Something broke:** open an issue with the **Bug report** template. Paste the error code and
-  hint (every error has them). Optionally attach the output of `cli-baton report --save`: a
+  hint (every error has them). Optionally attach the output of `cli-baton bug-report --save`: a
   redacted bundle with versions, CLI support and target states. It's printed in full before it's
   saved and never sent anywhere. Read it before you attach it.
 - **A handoff missed something:** say what it missed. If you're willing, attach

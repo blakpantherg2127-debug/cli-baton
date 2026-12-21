@@ -255,7 +255,9 @@ Setting up and checking
                          script's app folder; --purge also deletes the shared state. Projects'
                          .clibaton/ folders and a git checkout of your own are never touched
   help [relay|all]       the short help; \`help relay\` lists every relay option, \`help all\` every command
-  report [--session id] [--save] [--out file]
+  report [--since 12h] [--json]   what happened while you were away: relays started, done, verified,
+                         merged, stuck and needing you; tokens and API-price cost per agent; PRs opened
+  bug-report [--session id] [--save] [--out file]
                          redacted diagnostic bundle for a bug report; printed first, never sent
   cooldowns clear [<target>]
   events [--follow] [--json] [--since <id>]   what relays did: started, turns, switches, needs you, done
@@ -883,6 +885,25 @@ Then run \`${SELF} detect\` again. \`${SELF} doctor\` explains anything that loo
       return 0;
     }
     case "report": {
+      // What happened while you were away (D-191). The bug-report bundle is `bug-report`; `report`
+      // with --save or --session still makes that bundle, as it did before.
+      if (!flags.has("--save") && !flags.has("--session")) {
+        const { overnightReport, renderOvernight, parseSince } = await import("../src/overnight.js");
+        const { projectFolders } = await import("../src/dashboard.js");
+        const { defaultSharedDir } = await import("../src/state.js");
+        const { basename, join } = await import("node:path");
+        let since;
+        try { since = parseSince(flag("--since", "12h")); } catch (e) { console.error(e.message); return 2; }
+        const shared = defaultSharedDir();
+        const projects = projectFolders({ registryDir: shared, cwd: process.cwd() }).map((p) => ({ name: basename(p), path: p, stateDir: join(p, ".clibaton") }));
+        const alive = (pid) => { try { process.kill(pid, 0); return true; } catch (e) { return e.code === "EPERM"; } };
+        const r = await overnightReport({ projects, eventsDir: shared, since, alive });
+        console.log(flags.has("--json") ? JSON.stringify(r, null, 2) : renderOvernight(r));
+        return 0;
+      }
+    }
+    // falls through to the bug-report bundle
+    case "bug-report": {
       // Opt-in, redacted, printed in full first, saved only with --save, never sent anywhere.
       const gw = await createGateway(gwOpts());
       const { buildReport, suspiciousLines } = await import("../src/report.js");

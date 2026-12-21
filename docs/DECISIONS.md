@@ -2108,3 +2108,22 @@ and why. P-entries were provisional choices made while the design awaited approv
 
   Tested statically: the page's CSS is read in Node, and the labelling function runs on a
   stand-in table. Not checked in a real phone browser.
+
+- **D-191 One command for what happened overnight.** Someone who left relays running wants one
+  answer in the morning, not a walk through the dashboard. `cli-baton report [--since 12h]`:
+  - relays started, done, verified, merged, stuck, and needing you, with why for each one that
+    needs you (done but not merged, stuck or not verified, interrupted, waiting for a reset);
+  - turns, tokens and the cost at API prices per agent, counting only turns inside the window,
+    and how many turns had no API price;
+  - the pull requests opened. `--json` gives the same as data.
+
+  Where it reads: each project folder cli-baton knows (the dashboard's list), the relay event log
+  (D-187) for relays in folders it doesn't know and for "waiting for a reset", and git for whether
+  a done branch is in its target. The track record (D-178) holds counts with no times, so it can't
+  be cut to a window; the report leaves it out. A dismissed relay is counted but doesn't need you.
+
+  `report` was the redacted bug-report bundle. That moves to `cli-baton bug-report`, and
+  `report --save` or `report --session` still make the bundle, so the old docs and habits work.
+  The issue template, TROUBLESHOOTING and BETA say `bug-report`.
+
+  Tested with fixture relays and events in temp folders, and the CLI on them.
