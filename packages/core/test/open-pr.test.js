@@ -147,3 +147,30 @@ test("cli: relay --open-pr needs --id, and says plainly why there is no pull req
   const help = spawnSync(process.execPath, [CLI, "help", "relay"], { encoding: "utf8", env });
   assert.match(help.stdout + help.stderr, /relay --open-pr --id <id>/);
 });
+
+test("Create PR on the dashboard: when opening one failed, the card says why (found for real)", async () => {
+  // The button runs `relay --open-pr` in the background; the reason (no GitHub remote …) was only in relay.log.
+  const problem = "this repository has no GitHub remote, so baton/pr-x wasn't pushed. Add one (git remote add origin https://github.com/<owner>/<repo>.git), then run: git push -u origin baton/pr-x";
+  const { r } = unmerged({ pr: { branch: "baton/pr-x", problem } });
+  const { r: opened } = unmerged({ pr: { branch: "baton/pr-x", url: "https://github.com/o/r/pull/9", problem: "an old one" } });
+  const gw = fakeGw();
+  const d = await dashboardReport(gw, { cwds: [r, opened], quota: false, sessions: false });
+  const byPr = Object.fromEntries(d.finished.map((x) => [x.pr ?? "none", x.prProblem]));
+  assert.equal(byPr.none, problem);
+  assert.equal(byPr["https://github.com/o/r/pull/9"], null, "a relay that has its pull request shows no old problem");
+  const s = await serveDashboard({ gateway: gw, token: TOKEN, port: 0, cwds: () => [r, opened] });
+  try {
+    const page = await (await fetch(s.url + "/")).text();
+    const els = {};
+    const sandbox = {
+      document: { getElementById: (id) => (els[id] ??= { innerHTML: "", textContent: "" }) },
+      location: { hash: `#token=${TOKEN}`, pathname: "/" }, localStorage: { getItem: () => null, setItem() {} }, history: { replaceState() {} },
+      URLSearchParams, Date, Math, Number, String, Object, setInterval: () => 0, navigator: {},
+      fetch: async () => ({ status: 200, json: async () => d })
+    };
+    const run = new Function(...Object.keys(sandbox), `return (async () => { ${page.split("<script>")[1].split("</script>")[0].replace("load().catch", "await load().catch")} })();`);
+    await run(...Object.values(sandbox));
+    assert.match(els.needs.innerHTML, /<div class="muted prproblem">No pull request yet: this repository has no GitHub remote, so baton\/pr-x wasn&#39;t pushed\. Add one \(git remote add origin https:\/\/github\.com\/&lt;owner&gt;\/&lt;repo&gt;\.git\)/, "said, and escaped");
+    assert.equal((els.needs.innerHTML.match(/prproblem/g) ?? []).length, 1);
+  } finally { await s.close(); }
+});
