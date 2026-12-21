@@ -46,6 +46,10 @@ cli-baton relay --pickup                        # or let it finish unattended; r
   or mid-session is replaced by the next ready one, which is told what was already done. cli-baton
   keeps a track record of which agent finishes which kind of task (`cli-baton track-record`) and
   tries the one that finishes first. `--no-switch` and `--no-learn` turn either off.
+- **You choose the models.** By default the model you set in each CLI goes first (Claude Code's
+  `model` setting, Codex's `config.toml`). `cli-baton models` shows the order and why;
+  `cli-baton models --order codex,claude-opus,claude-sonnet` sets your own, and `--skip` leaves
+  some out.
 - **Each project remembers what it taught.** The commands that worked, the project's conventions,
   failures earlier agents fixed (and in which files), and shortcuts the relay refused are kept in
   `.clibaton/lessons.json` and given to every later agent in that project, whichever tool it is.
