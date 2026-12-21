@@ -8,7 +8,9 @@ import { FINAL_STATUSES } from "./relay-status.js";
 import { existsSync, readdirSync, statSync, openSync, readSync, closeSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { spawn, execFile } from "node:child_process";
 import { stoppedSessions } from "./stopped-sessions.js";
-import { ownerSession } from "./continue.js";
+import { ownerSession, continuationTargets } from "./continue.js";
+import { readModelOrder } from "./model-order.js";
+import { preferredTier } from "./tiers.js";
 import { claudeProjectsDir } from "./locate.js";
 import { join, resolve, basename } from "node:path";
 import { tokenMatches } from "./server.js";
@@ -186,6 +188,8 @@ export async function dashboardReport(gw, { cwds = [], projects = null, now = Da
     at: now,
     counts: { running: active.filter((r) => r.phase === "running").length, waiting: active.filter((r) => r.phase === "waiting").length, interrupted: active.filter((r) => r.phase === "interrupted" && !r.dismissed).length, queued: queued.length, finished: relays.length - active.length, verified: verified.filter(isVerified).length },
     relays: active, queued, finished, agents, spending, stopped,
+    // The order agents are used in for work, and where it comes from (D-181).
+    order: (() => { try { const saved = readModelOrder(gw); return { ids: continuationTargets(gw, null), skip: saved?.skip ?? [], why: saved?.order.length ? "your order (cli-baton models)" : preferredTier(gw.env ?? process.env, { adapter: "claude" }).why }; } catch { return null; } })(),
     trackRecord: (() => { try { return trackRecordFor(gw).table(); } catch { return []; } })(),
     projects: list.map((p) => ({ name: p.name, path: p.path ?? null }))
   };
@@ -208,7 +212,7 @@ ul{margin:6px 0 0 18px;padding:0}button.copy{font-size:12px;margin-left:6px}deta
 <h2>Needs you</h2><div id="needs"></div>
 <h2>Running and waiting</h2><div id="relays"></div>
 <h2>Queued</h2><div id="queued"></div>
-<h2>Agents</h2><div id="agents"></div><p class="muted"><button id="rc" type="button">Refresh Claude usage</button> <span id="rcs">makes one tiny Claude call (Haiku, one word), which uses a sliver of the usage it reads</span></p>
+<h2>Agents</h2><p class="muted" id="order"></p><div id="agents"></div><p class="muted"><button id="rc" type="button">Refresh Claude usage</button> <span id="rcs">makes one tiny Claude call (Haiku, one word), which uses a sliver of the usage it reads</span></p>
 <h2>Spending</h2><div id="spend"></div>
 <h2>Verification</h2><div id="finished"></div>
 </main><script>
@@ -240,6 +244,7 @@ async function load(){const res=await fetch("/dashboard.json",{headers:{authoriz
  $("needs").innerHTML=needs(d);
  $("relays").innerHTML=d.relays.length?d.relays.map(relay).join(""):'<p class="empty">No relay is running.</p>';
  $("queued").innerHTML=d.queued.length?'<table><tr><th>task</th><th>project</th><th>state</th></tr>'+d.queued.map((q)=>'<tr><td>'+esc(q.goal)+'</td><td>'+esc(q.project)+'</td><td>'+(q.notBefore?'waits for a reset, '+rel(q.notBefore):esc(q.status))+(q.queueRunning?'':' <span class="muted">(queue not running)</span>')+'</td></tr>').join("")+'</table>':'<p class="empty">Nothing queued.</p>';
+ $("order").innerHTML=d.order&&d.order.ids.length?'Order for work: <b>'+d.order.ids.map(esc).join(" → ")+'</b> · '+esc(d.order.why)+(d.order.skip.length?' · never: '+d.order.skip.map(esc).join(", "):'')+' · change it with <code>cli-baton models --order …</code>':'';
  $("agents").innerHTML='<table><tr><th>agent</th><th>state</th><th>limit</th><th>reset</th></tr>'+d.agents.map((a)=>{const st=a.claudeWall?["warn","at its limit (in Claude Code)"]:a.state==="ready"?["ok","ready"]:a.state==="cooling"?["warn","at its limit"]:a.state==="over-budget"?["warn","over budget"]:["bad",a.state];
   const windows=a.windows??(a.window?[a.window]:[]);
   const entries=a.claudeWall?[null,...windows]:windows.length?windows:[null];

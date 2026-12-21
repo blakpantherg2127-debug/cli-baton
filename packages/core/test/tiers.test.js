@@ -1,11 +1,22 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { byTier, tierRank } from "../src/tiers.js";
+import { mkdtempSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { byTier, tierRank, preferredTier, tierOfModel } from "../src/tiers.js";
 import { checkers } from "../src/certify.js";
 import { continuationTargets } from "../src/continue.js";
+import { writeModelOrder, readModelOrder, applyModelOrder, hasModelOrder } from "../src/model-order.js";
+
+/** A Claude Code config folder with `model` set (or none). */
+function claudeDir(model) {
+  const d = mkdtempSync(join(tmpdir(), "tiers-claude-"));
+  if (model) writeFileSync(join(d, "settings.json"), JSON.stringify({ model }));
+  return d;
+}
 
 // Just enough of a gateway: three Claude models, Codex, and one Google agent, all ready.
-function gateway(env = {}) {
+function gateway(env = {}, sharedDir = null) {
   const targets = {
     "claude-opus": { adapter: "claude", provider: "anthropic-subscription", tier: "best" },
     "claude-sonnet": { adapter: "claude", provider: "anthropic-subscription", tier: "balanced" },
@@ -14,33 +25,56 @@ function gateway(env = {}) {
     "agy-best": { adapter: "agy", provider: "google-subscription", tier: "best" }
   };
   return {
-    env, config: { targets },
+    env: { CLAUDE_CONFIG_DIR: claudeDir(null), ...env }, sharedDir, config: { targets },
     status: () => ({ targets: Object.keys(targets).map((target) => ({ target, state: "ready", capabilities: { agentMode: true } })) })
   };
 }
 
-test("tiers: the balanced model goes before the biggest, the fast one last; CLI_BATON_PREFER=best restores the biggest first (D-171)", () => {
-  const gw = gateway();
-  assert.deepEqual(byTier(gw, ["claude-opus", "claude-sonnet", "claude-haiku"]), ["claude-sonnet", "claude-opus", "claude-haiku"]);
-  assert.equal(tierRank(gw, "codex"), 1, "an agent with one model sits with the best");
-  assert.deepEqual(byTier(gateway({ CLI_BATON_PREFER: "best" }), ["claude-sonnet", "claude-haiku", "claude-opus"]), ["claude-opus", "claude-sonnet", "claude-haiku"]);
+test("tiers: for work, the model the user set in Claude Code goes first; with none set, the best (D-181)", () => {
+  assert.equal(tierOfModel("claude-sonnet-5"), "balanced");
+  assert.equal(tierOfModel("opus"), "best");
+  // Nothing set: the best first, as before D-171.
+  assert.deepEqual(byTier(gateway(), ["claude-sonnet", "claude-haiku", "claude-opus"]), ["claude-opus", "claude-sonnet", "claude-haiku"]);
+  // Set in Claude Code's settings.json (found for real: "claude-sonnet-5").
+  const sonnet = gateway({ CLAUDE_CONFIG_DIR: claudeDir("claude-sonnet-5") });
+  assert.deepEqual(byTier(sonnet, ["claude-opus", "claude-sonnet", "claude-haiku"]), ["claude-sonnet", "claude-opus", "claude-haiku"]);
+  assert.match(preferredTier(sonnet.env, { adapter: "claude" }).why, /your Claude Code is set to claude-sonnet-5/);
+  // ANTHROPIC_MODEL wins over the file; CLI_BATON_PREFER over both.
+  assert.equal(preferredTier({ ANTHROPIC_MODEL: "haiku", CLAUDE_CONFIG_DIR: claudeDir("opus") }, { adapter: "claude" }).tier, "fast");
+  assert.equal(preferredTier({ CLI_BATON_PREFER: "best", ANTHROPIC_MODEL: "haiku" }, { adapter: "claude" }).tier, "best");
+  assert.equal(tierRank(gateway(), "codex"), 1, "an agent with one model sits with the best");
 });
 
-test("tiers: a relay's next agent is Codex or Claude Sonnet, never Opus first (D-171)", () => {
-  const order = continuationTargets(gateway(), null);
-  assert.ok(order.indexOf("claude-sonnet") < order.indexOf("claude-opus"), order.join());
-  assert.equal(continuationTargets(gateway(), "codex")[0], "claude-sonnet");
-});
-
-test("checkers: Sonnet checks before Opus, and a checker that failed to answer goes last for the rest of the relay (D-171)", () => {
-  const gw = gateway();
-  // Codex did the work: Claude checks it, its balanced model first.
+test("tiers: checks go to the balanced model first whatever the work uses; CLI_BATON_PREFER=best changes that (D-181)", () => {
+  const gw = gateway({ CLAUDE_CONFIG_DIR: claudeDir("opus") });
   const st = { turns: [{ target: "codex" }] };
-  const first = checkers(gw, st, { review: false }).ready;
-  assert.ok(first.indexOf("claude-sonnet") < first.indexOf("claude-opus"), first.join());
-  // Found for real: five agents that couldn't answer were tried, one by one, before one that could.
-  st.checkerFailed = { "agy-best": "PROMPT_TOO_LARGE", "claude-sonnet": "TIMEOUT" };
+  const c = checkers(gw, st, { review: false }).ready;
+  assert.ok(c.indexOf("claude-sonnet") < c.indexOf("claude-opus"), c.join());
+  const best = checkers(gateway({ CLI_BATON_PREFER: "best" }), st, { review: false }).ready;
+  assert.ok(best.indexOf("claude-opus") < best.indexOf("claude-sonnet"), best.join());
+});
+
+test("checkers: a checker that failed to answer goes last for the rest of the relay (D-171)", () => {
+  const gw = gateway();
+  const st = { turns: [{ target: "codex" }], checkerFailed: { "agy-best": "PROMPT_TOO_LARGE", "claude-sonnet": "TIMEOUT" } };
   const next = checkers(gw, st, { review: false }).ready;
   assert.equal(next[0], "claude-opus");
   assert.ok(next.indexOf("agy-best") > next.indexOf("claude-haiku") && next.indexOf("claude-sonnet") > next.indexOf("claude-haiku"), next.join());
+});
+
+test("models: the user's own order and skips come first, for work, and a skipped model never checks (D-181)", () => {
+  const shared = mkdtempSync(join(tmpdir(), "tiers-shared-"));
+  const gw = gateway({}, shared);
+  assert.equal(readModelOrder(gw), null);
+  assert.equal(hasModelOrder(gw), false);
+  writeModelOrder(gw, { order: ["claude-haiku", "codex"], skip: ["agy-best"] });
+  assert.equal(hasModelOrder(gw), true);
+  const order = continuationTargets(gw, null);
+  assert.deepEqual(order.slice(0, 2), ["claude-haiku", "codex"]);
+  assert.ok(!order.includes("agy-best"));
+  assert.ok(!checkers(gw, { turns: [{ target: "codex" }] }, { review: false }).ready.includes("agy-best"));
+  // The rest keep their own order after the listed ones.
+  assert.deepEqual(applyModelOrder(gw, ["a", "codex", "b", "claude-haiku"]), ["claude-haiku", "codex", "a", "b"]);
+  writeModelOrder(gw, {});
+  assert.equal(readModelOrder(gw), null, "--reset removes it");
 });

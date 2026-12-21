@@ -1687,3 +1687,22 @@ and why. P-entries were provisional choices made while the design awaited approv
   their two header lines into one. Retention is 97.9% / 98.8% / 97.9% at 25/35/50% budgets
   (before: 97.9% / 98.3% / 97.9%); handoff precision is unchanged at 98.2%. A test drops a fact
   from a handoff by the budget and gets it back word for word through `hist`.
+- **D-181 The user chooses which models are used, and in what order.** D-171 put Claude Sonnet
+  first for everyone, to save tokens on ~$20 plans. That was cli-baton choosing for the user, and
+  the user said so. Now:
+  - **The default follows what the user already chose in each CLI.** For Claude Code that is
+    ANTHROPIC_MODEL or the `model` in its settings.json, the way Codex's `config.toml` already
+    decides Codex's model (D-167). With nothing set, the best model goes first, as before D-171.
+    On the maintainer's PC, Claude Code is set to `claude-sonnet-5`, so Sonnet stays first there,
+    by the user's own setting.
+  - **`cli-baton models --order codex,claude-opus,claude-sonnet`** sets the order for relays,
+    `continue` and pickups, machine-wide. `--skip` leaves models out, for work and for checks.
+    `--reset` goes back to the default. `cli-baton models` shows the order and why.
+  - **The user's order comes before everything cli-baton chooses:** the default, the CLI's
+    setting, and what the track record learned (that reorders only when the user set no order).
+    `--on` still picks agents for one relay.
+  - **Checks still go to the balanced model first,** whatever the work uses: they were 42% of a
+    relay's tokens in the real baseline, and a second opinion doesn't need the biggest model.
+    CLI_BATON_PREFER=best (or balanced, or fast) overrides it for work and checks alike.
+
+  The dashboard shows the order above the Agents table, with where it comes from.
