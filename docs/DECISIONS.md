@@ -1648,3 +1648,17 @@ and why. P-entries were provisional choices made while the design awaited approv
   and its cost per verified task, and long summaries fold away. The other Codex models are now
   priced too (OpenAI's pricing page, 2026-12-20), and the real-repo bench records each run's
   tokens, checks and API-price cost, with a cost-per-verified-task line.
+
+  Found for real while checking this end to end, with a real Claude Code session cut off after 3
+  turns and picked up through the Finish button's own launcher:
+  - **The session's test command wasn't found.** Agents never run a bare test command. They run
+    `cd "<project>" && node --test test/cal.test.js; echo ---; cat src/cal.js`, which D-170 left
+    out as chained, so the relay fell back to `npm test`. A command line is now split into its
+    steps (newlines, &&, ||, ; outside quotes, heredoc bodies skipped). A step counts after a `cd`
+    into the project itself (Git Bash's `/c/…` too), never after a `cd` anywhere else.
+  - **Finished work was sent back over the order of work.** "First run the tests, then write them,
+    then the code, running them after each step": Sonnet rightly said the order can't be shown
+    from a result. The relay still counted it as unmet, so correct work (7 tests passing) took
+    3 turns and ended "not done". The checker is now told that the order of work never counts
+    against a result, only what a sentence asks the result to contain. One real Sonnet check of
+    that same branch then found both requirements met, with evidence that holds, for $0.0075.
