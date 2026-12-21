@@ -2,7 +2,7 @@
 // spending, and every task's verification result. Agents are scripted; git, files and tests are real.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, writeFileSync, readFileSync, mkdirSync } from "node:fs";
+import { mkdtempSync, writeFileSync, readFileSync, mkdirSync, realpathSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, basename } from "node:path";
 import { execFileSync } from "node:child_process";
@@ -429,7 +429,8 @@ test("Resume button: the default launcher runs the same node and cli-baton with 
   for (let i = 0; i < 200 && !got; i++) { await new Promise((r) => setTimeout(r, 25)); try { got = JSON.parse(readFileSync(out, "utf8")); } catch { /* not yet */ } }
   assert.ok(got, "the launched process ran");
   assert.deepEqual(got.argv, ["relay", "--resume", "--id", "r-9"]);
-  assert.equal(resolve(got.cwd).toLowerCase(), resolve(dir).toLowerCase());
+  // macOS: the temp folder is reached through /var, a link to /private/var.
+  assert.equal(realpathSync(got.cwd).toLowerCase(), realpathSync(dir).toLowerCase());
   assert.equal(got.node, process.execPath);
 });
 
