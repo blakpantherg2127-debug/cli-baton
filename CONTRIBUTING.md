@@ -15,6 +15,10 @@ npm test
 Node 22+. Tests use scripted fakes (`cli-baton/testing`), so they need no CLI logins or API keys
 and run the same on Windows, macOS and Linux.
 
+`npm test` runs through `packages/core/scripts/run-tests.mjs`, which gives the suite a state
+folder of its own in your temp folder, so the tests never touch your own cli-baton state. Running
+`node --test` directly skips that: use `npm test` or the runner.
+
 ## Before a pull request
 
 - `npm test`, `npm run test:coverage` (core ≥ 85% lines), `npm run typecheck`, `npm run eval`
