@@ -205,6 +205,12 @@ test("dashboard page: its script renders the report, escapes what agents wrote, 
       page = await (await fetch(s.url + "/")).text();
       data = await (await fetch(s.url + "/dashboard.json", { headers: { authorization: `Bearer ${token}` } })).json();
     } finally { await s.close(); }
+    data.agents[0].windows = [
+      { name: "seven_day", usedPercent: 80, resetsAt: Date.now() + 86400000, readAt: Date.now() - 120000 },
+      { name: "five_hour", usedPercent: 30, resetsAt: Date.now() + 3600000, readAt: Date.now() - 120000 }
+    ];
+    data.agents[0].window = data.agents[0].windows[0];
+    data.agents[0].claudeWall = { window: "five_hour", resetsAt: Date.now() + 3600000, seenAt: Date.now() };
     // Run the page's own script against the data, with just enough of a browser around it.
     const script = page.split("<script>")[1].split("</script>")[0];
     const els = {};
@@ -225,6 +231,42 @@ test("dashboard page: its script renders the report, escapes what agents wrote, 
     assert.match(els.finished.innerHTML, /Refused task[\s\S]*✗ not verified[\s\S]*tests were removed/);
     assert.match(els.stats.innerHTML, /<b>1<\/b><span>done and verified<\/span>/);
     assert.match(els.agents.innerHTML, /<b>aa<\/b>/);
+    assert.match(els.agents.innerHTML, /seven_day[\s\S]*80% used[\s\S]*five_hour[\s\S]*30% used/);
+    assert.match(els.agents.innerHTML, /read 2m ago/);
+    for (const w of data.agents[0].windows) assert.ok(els.agents.innerHTML.includes(new Date(w.resetsAt).toLocaleString([], { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })));
+
+  } finally { await gw.close(); }
+});
+
+test("dashboard: all active Claude and Codex windows are ordered and listed in text", async () => {
+  const dir = repo(), gw = await gateway(dir);
+  try {
+    const now = Date.now(), readAt = now - 120000;
+    for (const [provider, names] of [["acme", ["five_hour", "seven_day"]], ["bolt", ["5h", "weekly"]]]) {
+      gw.state.recordQuota({ provider, source: "test", at: readAt, allowed: true, windows: [
+        { name: names[0], usedPercent: 30, resetsAt: now + 3600000 },
+        { name: names[1], usedPercent: 80, resetsAt: now + 86400000 },
+        { name: "expired", usedPercent: 100, resetsAt: now }
+      ] });
+    }
+    const d = await dashboardReport(gw, { cwds: [dir], now });
+    for (const [i, names] of [[0, ["seven_day", "five_hour"]], [1, ["weekly", "5h"]]]) {
+      const a = d.agents[i];
+      assert.deepEqual(a.windows.map((w) => w.name), names);
+      assert.deepEqual(a.windows.map((w) => w.usedPercent), [80, 30]);
+      assert.ok(a.windows.every((w) => w.readAt === readAt && w.resetsAt > now));
+      assert.deepEqual(a.window, a.windows[0]);
+      const line = renderDashboardText(d).split("\n").find((l) => l.includes(a.target));
+      assert.ok(line.indexOf(names[0]) < line.indexOf(names[1]));
+      for (const w of a.windows) assert.ok(line.includes(`${w.name} ${w.usedPercent}% used, resets ${new Date(w.resetsAt).toLocaleString()}`));
+      assert.ok(!line.includes("expired"));
+    }
+    gw.state.recordQuota({ provider: "acme", source: "test", at: now, allowed: false, windows: [
+      { name: "seven_day", usedPercent: 90, resetsAt: now + 86400000 },
+      { name: "five_hour", usedPercent: 30, status: "rejected", resetsAt: now + 3600000 }
+    ] });
+    const blocked = await dashboardReport(gw, { cwds: [dir], now });
+    assert.deepEqual(blocked.agents[0].windows.map((w) => w.name), ["five_hour", "seven_day"], "the blocking window precedes a fuller window");
   } finally { await gw.close(); }
 });
 
