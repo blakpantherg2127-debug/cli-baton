@@ -1753,3 +1753,14 @@ and why. P-entries were provisional choices made while the design awaited approv
   `scripts/brief-ab.mjs` (part C) is for the maintainer to run. Measured so far, with scripted
   agents: the sharpen prompt's size, the cap, and that the criteria never reach the ledger.
 
+  Reviewed with `--show-brief` on cli-baton's own repository before merging, and fixed:
+  - It said "Tests live in docs/spec/, named *.md". A spec document in a `spec/` folder counted
+    as a test. Only code files are tests now, and a test named for a word of the goal ("the
+    dashboard" → `dashboard.test.js`) is the nearest.
+  - The reading of the goal said "written in CommonJS style" for an ES-module project, and "the
+    10 tests in dashboard.test.js" (there are more): the model hadn't seen the code and guessed.
+    It is now told so, and to describe only what the change must do.
+  - The checklist was dropped first when the brief was over its cap. It had the lowest priority,
+    the opposite of what was meant. Now the other agent's file and then the reading are trimmed
+    before the conventions, and the checklist and where a pickup stands stay.
+
