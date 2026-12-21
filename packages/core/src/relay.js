@@ -55,6 +55,8 @@ import { takeRelayLock } from "./supervise.js";
 import { newLedger, correct, addFindings, live, unmet, describeLedger, carryOver, settleByRelay, ledgerRows } from "./requirements.js";
 import { openDraftPr, prBody } from "./pr.js";
 import { NOTIFY_STATUSES } from "./notify.js";
+import { appendEvent, makeEvent } from "./events.js";
+import { createWebhookSender } from "./webhooks.js";
 import { relayTitle } from "./relay-status.js";
 import { RE as HANDOFF_RE } from "./handoff.js";
 import { checkers, material, evidenceDeps, ask, implementerAdapters } from "./certify.js";
@@ -411,6 +413,17 @@ async function runRelay(gw, o) {
       for (const r of results ?? []) if (!r.ok) info(`  warning: the ${r.channel} notification failed (${r.error}); the relay goes on`);
     } catch (e) { info(`  warning: a phone notification failed (${String(e?.message ?? e).slice(0, 200)}); the relay goes on`); }
   };
+  // Relay events (D-187): one line each in the shared state folder's events.jsonl, sent on to any
+  // webhooks in the background. Phone notifications are one consumer of them, as before (D-160).
+  const eventsDir = o.eventsDir !== undefined ? o.eventsDir : gw.state?.dir ?? null;
+  const hooks = o.webhooks ?? (eventsDir ? createWebhookSender({ dir: eventsDir, onNote: (m) => info(`  ${m}`) }) : null);
+  const emit = async (type, data = {}, { phone: phoneStatus, text, pr } = {}) => {
+    try {
+      const ev = appendEvent(eventsDir, makeEvent(type, { relay: st?.id ?? st?.branch ?? null, project: basename(st?.repo ?? o.repo ?? o.cwd ?? "."), ...data }, now()));
+      hooks?.send(ev);
+    } catch (e) { info(`  note: couldn't record a relay event (${String(e?.message ?? e).slice(0, 160)})`); }
+    if (phoneStatus) await phone(phoneStatus, text, pr);
+  };
   const cfg = { ...RELAY_DEFAULTS, ...Object.fromEntries(Object.entries(o).filter(([k, v]) => k in RELAY_DEFAULTS && v != null)) };
   // Everything this relay starts (agents, tests, checks, and what they start) carries a marker in
   // its environment, so a process a turn leaves running can be told from anything else.
@@ -457,6 +470,7 @@ async function runRelay(gw, o) {
       writeRelay(gw, st);
       const why = await ensureWorktree(gw, st, o, info);
       if (why) { st.status = "unavailable"; st.summary = why; st.endedAt = now(); writeRelay(gw, st); throw new GatewayError(why, { code: "INVALID_REQUEST", hint: why.startsWith("the setup command") ? "Pass --setup \"<command>\" to change the install step, or --setup none to skip it." : undefined }); }
+      await emit("relay-started", { goal: st.goal, branch: st.branch });
       info(`Relay ${id} started in its own worktree on branch ${st.branch}${st.into ? `, from ${st.into}` : ""}: ${st.worktree}\n${permissionLine(gw, o)}Your checkout is untouched. Stop any time with Ctrl-C; \`cli-baton relay --resume${o.queue ? "" : ` --id ${id}`}\` carries on.`);
     }
   }
@@ -484,6 +498,7 @@ async function runRelay(gw, o) {
     st = { version: 1, pid: process.pid, goal: o.goal ?? null, verify: o.verify, ...(o.verifyFrom ? { verifyFrom: o.verifyFrom } : {}), branch, base, review: o.review ? { by: o.reviewBy ?? null } : null, reviews: [], sessionId: picked ? picked.id : `relay-${stamp}`, startedAt: now(), status: "running", turns: [],
       ...(picked ? { pickedUp: { tool: picked.source.tool, nativeId: String(picked.source.id) }, avoidFirst: picked.switchFrom } : {}) };
     writeRelay(gw, st);
+    await emit("relay-started", { goal: st.goal, branch });
     info(`Relay started on branch ${branch} (session ${st.sessionId}). Stop any time with Ctrl-C; \`cli-baton relay --resume\` carries on.`);
   } else if (st.worktree) {
     lockRelay(gw, o, st);
@@ -806,7 +821,11 @@ async function runRelay(gw, o) {
     // One small outcome record per relay (D-178), local only.
     try { learner?.addOutcome(outcomeOf(st, { adapterOf, tierOf, now: now(), repo: repoDir })); } catch (e) { info(`  note: couldn't record what this relay taught: ${e.message}`); }
     notify({ title: relayTitle(status), message: summary });
-    await phone(status, doneLine, st.pr?.url);
+    if (status === "done") {
+      await emit("done", { verified: Boolean(st.verification?.ok), turns: st.turns.length, apiUsd: st.spent?.apiUsd, branch: st.branch, pr: st.pr?.url }, { phone: status, text: doneLine, pr: st.pr?.url });
+      // Done work waits for someone to merge it (D-174); a draft pull request is how --pr hands it over.
+      if (st.branch && st.turns.length) await emit("needs-you", { reason: "done-not-merged", branch: st.branch, into: st.into, pr: st.pr?.url });
+    } else await emit("needs-you", { reason: status, branch: st.branch }, { phone: status, text: doneLine, pr: st.pr?.url });
     info(`\n${status === "done" ? "✓" : "■"} ${summary}`);
     return { status, turns: st.turns.length, branch: st.branch, sessionId: st.sessionId, tests: lastTests, ...extra };
   };
@@ -858,7 +877,7 @@ async function runRelay(gw, o) {
     if (st.catchUp) st.catchUp.pending = false;
     return await gate(implementer, ver);
   };
-  const pausedResult = () => { st.status = "paused"; writeRelay(gw, st); info("Relay paused. `cli-baton relay --resume` carries on."); return { status: "paused", turns: st.turns.length, branch: st.branch, sessionId: st.sessionId }; };
+  const pausedResult = async () => { st.status = "paused"; writeRelay(gw, st); await emit("needs-you", { reason: "interrupted", branch: st.branch }); info("Relay paused. `cli-baton relay --resume` carries on."); return { status: "paused", turns: st.turns.length, branch: st.branch, sessionId: st.sessionId }; };
   // Wait for a checker that is at a limit, until its real reset. In a queue the task gives up its
   // worker and the queue resumes it then. Returns "retry", a result to return, or null (no wait).
   const waitForChecker = async (cooling, who) => {
@@ -878,7 +897,7 @@ async function runRelay(gw, o) {
     notify({ title: `cli-baton relay: waiting for the ${who}`, message: `The work passes its tests and waits for ${names}, which is at its limit. Continuing at ${new Date(until).toLocaleTimeString()}.` });
     await sleep(until - now(), o.signal);
     delete st.waitingUntil;
-    if (o.signal?.aborted) return pausedResult();
+    if (o.signal?.aborted) return await pausedResult();
     return "retry";
   };
   // `verify` and every completion check pass on the committed revision. It is done only if the work
@@ -987,7 +1006,7 @@ async function runRelay(gw, o) {
   let regate = Boolean(st.pendingApproval);
 
   while (true) {
-    if (o.signal?.aborted) return pausedResult();
+    if (o.signal?.aborted) return await pausedResult();
     if (regate) {
       regate = false;
       const at = (await git(o.cwd, ["rev-parse", "HEAD"], o.signal)).out;
@@ -1073,6 +1092,7 @@ async function runRelay(gw, o) {
       ordered = early.order;
       info(`\n  ↪ ${early.from} is at ${early.usedPercent}% of its ${windowLabel(early.window)} window; continuing on ${early.to}`);
       (st.earlySwitches ??= []).push({ turn: st.turns.length + 1, from: early.from, to: early.to, usedPercent: early.usedPercent, window: early.window, at: now() });
+      await emit("agent-switched", { from: early.from, to: early.to, reason: "near its limit" });
       writeRelay(gw, st);
     }
 
@@ -1085,13 +1105,13 @@ async function runRelay(gw, o) {
         // In a queue: don't hold a worker slot while waiting; the queue resumes this relay after the reset.
         st.status = "waiting"; st.waitingUntil = now() + wait; writeRelay(gw, st);
         info(`Every agent is ${waitWhy(gw).what} until ${new Date(now() + wait).toLocaleString()}; this task waits and frees its worker.`);
-        await phone("waiting", `Every agent is at its usage limit; this task waits until ${new Date(now() + wait).toLocaleTimeString()}.`);
+        await emit("needs-you", { reason: "limit", until: now() + wait, branch: st.branch }, { phone: "waiting", text: `Every agent is at its usage limit; this task waits until ${new Date(now() + wait).toLocaleTimeString()}.` });
         return { status: "waiting", until: now() + wait, turns: st.turns.length, branch: st.branch, sessionId: st.sessionId, id: st.id };
       }
       const why = waitWhy(gw);
       info(`Every agent is ${why.what}. Waiting until ${new Date(now() + wait).toLocaleString()} (${why.until}), then continuing.`);
       notify({ title: "cli-baton relay: waiting for a reset", message: `Every agent is at its limit. Continuing at ${new Date(now() + wait).toLocaleTimeString()}.` });
-      await phone("waiting", `Every agent is at its usage limit; continuing at ${new Date(now() + wait).toLocaleTimeString()}.`);
+      await emit("needs-you", { reason: "limit", until: now() + wait, branch: st.branch }, { phone: "waiting", text: `Every agent is at its usage limit; continuing at ${new Date(now() + wait).toLocaleTimeString()}.` });
       st.waitingUntil = now() + wait; writeRelay(gw, st);
       await sleep(wait, o.signal);
       delete st.waitingUntil;
@@ -1195,6 +1215,10 @@ async function runRelay(gw, o) {
     // An early switch near a usage limit is counted on its own (st.earlySwitches), not here.
     if (from && result.target !== from && !(early && early.from === from && early.to === result.target)) (st.switches ??= []).push({ turn: st.turns.length, from, to: result.target, reason: stops[from] ?? (demoted.includes(from) ? "no progress" : ordered.includes(from) ? "error" : "limit") });
     writeRelay(gw, st);
+    const turnRow = st.turns.at(-1);
+    await emit("turn-finished", { turn: turnRow.n, agent: result.target, tests: lastTests?.summary, tokens: turnRow.usage ? { input: turnRow.usage.input, output: turnRow.usage.output } : undefined, apiUsd: turnRow.usage?.apiUsd });
+    const sw = st.switches?.at(-1);
+    if (sw && sw.turn === st.turns.length) await emit("agent-switched", { from: sw.from, to: sw.to, reason: sw.reason });
     info(`  ${passed ? "✓" : "✗"} ${st.verify}: ${lastTests.summary}${commit.sha ? ` · checkpoint ${commit.sha.slice(0, 8)}` : ""}`);
 
     // Done means a committed, verified revision: work that isn't committed isn't saved, whatever the tests say.

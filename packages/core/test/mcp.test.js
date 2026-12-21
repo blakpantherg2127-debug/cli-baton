@@ -35,7 +35,7 @@ function harness({ respond, allowAgent = false, stateDir = false } = {}) {
   return { request, notify, close: async () => { input.end(); await done; }, raw: (line) => input.write(line + "\n"), lastId: () => id };
 }
 
-test("initialize negotiates the protocol version; tools/list lists seven tools", async () => {
+test("initialize negotiates the protocol version; tools/list lists eight tools", async () => {
   const h = harness();
   assert.equal((await h.request("tools/list", {})).error.code, -32002, "not initialized yet");
   const init = await h.request("initialize", { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "test", version: "1" } });
@@ -46,7 +46,7 @@ test("initialize negotiates the protocol version; tools/list lists seven tools",
   const unknownVersion = await h.request("initialize", { protocolVersion: "1999-01-01" });
   assert.equal(unknownVersion.result.protocolVersion, MCP_PROTOCOL_VERSIONS[0]);
   const list = await h.request("tools/list", {});
-  assert.deepEqual(list.result.tools.map((t) => t.name), ["baton_run", "baton_handoff", "baton_pickup", "baton_history", "baton_sessions", "baton_status", "baton_quota"]);
+  assert.deepEqual(list.result.tools.map((t) => t.name), ["baton_run", "baton_handoff", "baton_pickup", "baton_history", "baton_sessions", "baton_status", "baton_quota", "baton_events"]);
   for (const t of list.result.tools) assert.equal(t.inputSchema.type, "object");
   assert.deepEqual((await h.request("ping", {})).result, {});
   assert.equal((await h.request("nope/method", {})).error.code, -32601);

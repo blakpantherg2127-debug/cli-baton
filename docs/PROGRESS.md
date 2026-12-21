@@ -1475,7 +1475,8 @@ Two pull requests, built in the cloud with stand-ins for Tailscale, phones and w
 
 | Part | Decision | PR | Tested with |
 | --- | --- | --- | --- |
-| The dashboard on a phone: `--tailscale`, `--lan`, pairing | D-186 | the next one | a stand-in `tailscale`, loopback requests |
+| The dashboard on a phone: `--tailscale`, `--lan`, pairing | D-186 | #163 | a stand-in `tailscale`, loopback requests |
+| Relay events: the log, `events`, `baton_events`, webhooks | D-187 | #164 | a fake fetch and a webhook receiver on 127.0.0.1 |
 
 **What the maintainer should run locally to try it with a real phone.**
 1. Tailscale on the PC and the phone, both signed in to one tailnet; MagicDNS and HTTPS
@@ -1490,3 +1491,15 @@ Two pull requests, built in the cloud with stand-ins for Tailscale, phones and w
 5. Stop the dashboard (Ctrl+C) and run `tailscale serve status`: nothing of cli-baton's is left.
 6. On a home network: `cli-baton dashboard --lan`, open the printed `http://192.168.…:4120/` on
    the phone (same Wi-Fi), and pair the same way.
+
+**What the maintainer should run locally to try the events.**
+1. Start any small relay, and in a second terminal run `cli-baton events --follow`: a line for the
+   start, each turn, any switch, and the end should appear as they happen.
+2. In an agent with cli-baton's MCP server, call `baton_events`, then again with the returned
+   cursor as `since`: the second answer has only what is new.
+3. A real webhook: run the small receiver in docs/TROUBLESHOOTING.md ("Relay events and
+   webhooks") with the secret `cli-baton events --webhook http://localhost:8787/` printed, start a
+   relay, and check that every delivery says "signature ok". Stop the receiver mid-relay: the
+   relay should go on at the same speed and print one "wasn't delivered … dropped" note per event.
+4. Optional: a real HTTPS receiver (for example a request bin you control); the payload has the
+   folder's name, the relay id and the events above, never code.

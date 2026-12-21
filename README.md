@@ -212,6 +212,9 @@ They were built from each tool's docs and have not been tried with the real CLIs
 - `--pr` turns a finished relay into a draft pull request: one squashed commit, opened with `gh`.
 - Phone notifications on ntfy, Telegram or Discord tell you when a relay is done, stuck or waiting
   ([setup](docs/TROUBLESHOOTING.md#phone-notifications); `cli-baton notify --test` tries them).
+- Other tools can follow relays: `cli-baton events [--follow] [--json]`, the MCP tool `baton_events`,
+  or a signed webhook (`cli-baton events --webhook <https url>`;
+  [details](docs/TROUBLESHOOTING.md#relay-events-and-webhooks)).
 
 **Never miss a wall:** `npx cli-baton watch` notices when Claude Code **or Codex** hits its usage
 limit, even when you use them directly, from their own log records, with the exact reset time.
