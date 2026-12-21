@@ -59,14 +59,14 @@ export function checkers(gw, st, { review, implementer }) {
   const failed = (id) => Boolean(st.checkerFailed?.[id]);
   const group = (ids) => [...byTier(gw, ids.filter((id) => !failed(id))), ...ids.filter(failed)];
   let ordered = [...group(ready.filter((id) => !implProviders.has(gw.config.targets[id]?.provider))), ...group(ready.filter((id) => implProviders.has(gw.config.targets[id]?.provider)))];
-  // A checker that raised false alarms or wrote sentences where commands belong goes later (D-177).
+  // A checker that raised false alarms or wrote sentences where commands belong goes later (D-178).
   if (st.learn !== false) ordered = learnerFor(gw).orderCheckers(ordered);
   const cooling = candidates.map(s).filter((t) => t && t.state !== "ready" && t.until && COOLING.has(t.cls)).map((t) => ({ target: t.target, until: t.until }));
   return { ready: ordered, cooling, independent: independent.length, all: candidates.length };
 }
 
 /**
- * Checker calibration (D-177). A false alarm: a checker said a requirement wasn't shown, the next
+ * Checker calibration (D-178). A false alarm: a checker said a requirement wasn't shown, the next
  * turn changed none of the files it is about, and a different checker then found it met with
  * evidence that held. That checker's trust drops, and so does a checker's that writes a sentence
  * where a command belongs (found for real, D-172). A verdict that held raises it.

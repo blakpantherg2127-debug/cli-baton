@@ -1,4 +1,4 @@
-// scripts/brief-ab.mjs (D-176, part C2): the arithmetic of the with/without-brief comparison, with
+// scripts/brief-ab.mjs (D-177, part C2): the arithmetic of the with/without-brief comparison, with
 // stand-in agents. The real comparison needs real agents and is the maintainer's to run.
 import { test } from "node:test";
 import assert from "node:assert/strict";

@@ -1,4 +1,4 @@
-// The brief (D-176): what a skilled user adds when handing a task to an agent. The free part reads
+// The brief (D-177): what a skilled user adds when handing a task to an agent. The free part reads
 // the repository; the sharpen part is one cheap call, only for a vague goal, whose criteria guide
 // the agent and are never checked. Agents are scripted and the sharpen call is a stand-in: no model
 // calls. Temporary folders only; never the real home folder or the network.

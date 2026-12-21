@@ -525,7 +525,7 @@ async function runRelay(gw, o) {
     if (added.length) { st.pendingCorrections = [...(st.pendingCorrections ?? []), String(c)]; info(`  correction recorded: ${added.map((i) => i.id).join(", ")}${st.ledger.items.some((i) => i.status === "superseded" && added.some((a) => a.id === i.supersededBy)) ? " (it replaces an earlier requirement)" : ""}${added.some((i) => i.source === "kept") ? `; still asked from it: ${added.filter((i) => i.source === "kept").map((i) => i.id).join(", ")}` : ""}`); }
   }
   writeRelay(gw, st);
-  // The brief (D-176): decided once per relay, so a resume keeps it and pays nothing again.
+  // The brief (D-177): decided once per relay, so a resume keeps it and pays nothing again.
   if (!st.brief) await prepareBrief(gw, st, o, info);
   // What this project has taught earlier agents: recorded as the relay runs, and handed to every
   // agent the gateway calls here (--no-learn: neither).
@@ -621,7 +621,7 @@ async function runRelay(gw, o) {
   const adapterOf = (t) => gw.config.targets[t]?.adapter ?? t;
   if (!st.kind) { st.kind = taskKind(st.goal ?? firstUserText(gw, st.sessionId), o.cwd); writeRelay(gw, st); }
   const record = o.learn === false ? null : (o.trackRecord ?? trackRecordFor(gw));
-  // What earlier relays taught (D-177): before a new relay decides anything, whether this repo's
+  // What earlier relays taught (D-178): before a new relay decides anything, whether this repo's
   // finished relays were merged since, the strongest signal there is.
   const learner = o.learn === false ? null : (o.learner ?? learnerFor(gw));
   const tierOf = (t) => gw.config.targets[t]?.tier ?? null;
@@ -802,7 +802,7 @@ async function runRelay(gw, o) {
     }
     st.status = status; st.summary = summary; st.endedAt = now();
     writeRelay(gw, st);
-    // One small outcome record per relay (D-177), local only.
+    // One small outcome record per relay (D-178), local only.
     try { learner?.addOutcome(outcomeOf(st, { adapterOf, tierOf, now: now(), repo: repoDir })); } catch (e) { info(`  note: couldn't record what this relay taught: ${e.message}`); }
     notify({ title: relayTitle(status), message: summary });
     await phone(status, doneLine, st.pr?.url);
@@ -825,7 +825,7 @@ async function runRelay(gw, o) {
       st.verifyFailures = st.lastFailedTree === tree ? (st.verifyFailures ?? 0) + 1 : 1;
       st.lastFailedTree = tree;
       st.pendingVerification = ver.problems;
-      // The tests pass but the work isn't verified: a done claim on that turn was false (D-177).
+      // The tests pass but the work isn't verified: a done claim on that turn was false (D-178).
       const lastTurn = st.turns.at(-1);
       if (lastTurn?.claimedDone) lastTurn.falseDone = true;
       writeRelay(gw, st);
@@ -1047,7 +1047,7 @@ async function runRelay(gw, o) {
       if (r.reason && r.order.join() !== st.rankNote) { info(`  (${r.reason}; ${r.order[0]} first)`); st.rankNote = r.order.join(); }
       ready = r.order;
     }
-    // The first turn's agent and model tier, from what earlier relays of this kind earned (D-177).
+    // The first turn's agent and model tier, from what earlier relays of this kind earned (D-178).
     // With no evidence the default order stands; an explicit --on list always wins.
     if (learner && !onTargets && !st.turns.length && !st.route && ready.length > 1) {
       st.small ??= isSmallTask(st.goal ?? firstUserText(gw, st.sessionId), st.kind);
@@ -1113,7 +1113,7 @@ async function runRelay(gw, o) {
       if (!("hooksPath" in st)) st.hooksPath = (await git(o.cwd, ["config", "--get", "core.hooksPath"], o.signal)).out || null;
       snap = await checkoutSnapshot(o, st);
       writeRelay(gw, st);
-      // The first turn, a pickup and every switch to another agent get the brief (D-176).
+      // The first turn, a pickup and every switch to another agent get the brief (D-177).
       let turnText = prompt;
       if (st.brief?.mode && st.brief.mode !== "off" && (!st.turns.length || (last && target !== last))) {
         const b = await turnBrief(gw, st, o, target).catch(() => null);
@@ -1177,7 +1177,7 @@ async function runRelay(gw, o) {
     addSpend(st, result);
     delete st.inFlight;
     st.crashes = 0;
-    // An agent that says it's finished while the tests fail made a false done claim (D-177).
+    // An agent that says it's finished while the tests fail made a false done claim (D-178).
     const claimed = claimsDone(result.text);
     st.turns.push({ n: st.turns.length + 1, target: result.target, ...(claimed ? { claimedDone: true, ...(passes(lastTests) ? {} : { falseDone: true }) } : {}), handoffFrom: result.handoff?.from ?? null, at: now(), tests: lastTests, commit: commit.sha, diffHash: commit.treeHash, head: (await git(o.cwd, ["rev-parse", "HEAD"], o.signal)).out || null, headBefore, ...(result.usage ? { usage: { input: result.usage.input ?? 0, output: result.usage.output ?? 0, usd: result.cost?.usd ?? 0, ...(Number.isFinite(result.cost?.apiUsd) ? { apiUsd: result.cost.apiUsd } : {}) } } : {}), ...(commit.ok ? {} : { uncommitted: true }) });
     // A turn that changed nothing and ended on a question waited for an answer no one will give.
@@ -1348,7 +1348,7 @@ function ledgerFrom(gw, st) {
 }
 
 /**
- * Decides a relay's brief once (D-176): its mode, and for a vague goal one cheap call that reads it
+ * Decides a relay's brief once (D-177): its mode, and for a vague goal one cheap call that reads it
  * as criteria. Their tokens are the brief's part of what the relay spent.
  */
 async function prepareBrief(gw, st, o, info) { return prepareBriefWith(gw, st, o, info, (x) => writeRelay(gw, x)); }
@@ -1356,7 +1356,7 @@ async function prepareBriefWith(gw, st, o, info, save) {
   const mode = briefMode(o, gw.settings, gw.env);
   const goal = st.goal ?? firstUserText(gw, st.sessionId);
   // Which brief: today's default first (a reading of the goal when it is vague), unless earlier
-  // relays of this kind showed another does better for the tokens (D-177).
+  // relays of this kind showed another does better for the tokens (D-178).
   const options = mode === "off" ? ["off"] : [...(mode === "full" && isVague(goal) ? ["standard+sharpen"] : []), "standard", "lean"];
   let variant = options[0], explored = false;
   const learner = o.learn === false || mode === "off" ? null : (o.learner ?? learnerFor(gw));
@@ -1438,7 +1438,7 @@ export function spentNote(st) {
   const checks = n(st.spentBy?.checks), brief = n(st.spentBy?.brief);
   const usd = st.spent.usd ? ` ($${st.spent.usd.toFixed(2)} priced)` : "";
   const api = st.spent.apiUsd ? ` At API prices that would be about $${st.spent.apiUsd.toFixed(2)}${st.spent.apiUnknown ? ` (${st.spent.apiUnknown} run${st.spent.apiUnknown === 1 ? "" : "s"} with no known API price)` : ""}.` : "";
-  // The brief's reading of the goal is its own part (D-176), so it can be weighed against what it saves.
+  // The brief's reading of the goal is its own part (D-177), so it can be weighed against what it saves.
   const f = (x) => x.toLocaleString("en-US");
   const split = [checks && `${f(checks)} on checking it`, brief && `${f(brief)} on the brief`].filter(Boolean);
   return (split.length ? ` Spent ${f(total)} tokens${usd}: ${f(total - checks - brief)} on the work, ${split.join(", ")}.` : ` Spent ${f(total)} tokens${usd}.`) + api;

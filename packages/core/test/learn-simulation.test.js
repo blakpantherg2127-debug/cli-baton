@@ -1,4 +1,4 @@
-// A simulation of what cli-baton learns (D-177, part C1). Fake agents succeed or fail depending on
+// A simulation of what cli-baton learns (D-178, part C1). Fake agents succeed or fail depending on
 // their model tier and on whether their prompt carried concrete criteria, with fake costs. Nothing
 // here runs an agent: it shows, with a fixed seed, that the learner (1) converges on the cheapest
 // agent that succeeds, (2) picks the brief with criteria when criteria help, and (3) stops trusting

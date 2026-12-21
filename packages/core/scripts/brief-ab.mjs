@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Does the brief pay for itself? (D-176, part C2.) For the maintainer to run locally, with real
+// Does the brief pay for itself? (D-177, part C2.) For the maintainer to run locally, with real
 // agents: the cloud has none. Runs the same one-line goals on scratch copies of the real-repos
 // bench's projects, once with the brief off and once with it on (the default: free part, and a
 // reading of a vague goal), and reports per arm the turns, tokens, API-price cost, verdicts and

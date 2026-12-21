@@ -1,4 +1,4 @@
-// What cli-baton learns from its own results (D-177): self-supervised, local, no model training.
+// What cli-baton learns from its own results (D-178): self-supervised, local, no model training.
 //
 // Each relay leaves one small outcome record: what kind of task it was, which agent and model tier
 // did each turn, which brief they got, how many turns it took, whether it ended verified, what it

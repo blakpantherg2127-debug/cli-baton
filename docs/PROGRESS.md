@@ -1400,11 +1400,11 @@ agent and no real log: what needs the maintainer's PC is listed at the end.
 
 | Part | Decision | PR | Measured |
 | --- | --- | --- | --- |
-| D1 Handoffs that lose nothing: `cli-baton hist`, `baton_history` | D-174 | #152 | a fact the budget dropped comes back word for word; the handoff's line is 33 tokens |
-| D2 Codex's encrypted compaction | D-175 | #153 | the old import raised a false unknown-record warning and took the wrong goal from a rollout that starts at the compaction |
-| A The brief | D-176 | #155 | at most about 600 tokens; the sharpen prompt is 100 tokens for "Add dark mode." |
-| B Learning from results | D-177 | #156 | simulation only (part C) |
-| C Proof | D-178 | this one | the simulation below; `scripts/brief-ab.mjs` for real agents |
+| D1 Handoffs that lose nothing: `cli-baton hist`, `baton_history` | D-175 | #152 | a fact the budget dropped comes back word for word; the handoff's line is 33 tokens |
+| D2 Codex's encrypted compaction | D-176 | #153 | the old import raised a false unknown-record warning and took the wrong goal from a rollout that starts at the compaction |
+| A The brief | D-177 | #155 | at most about 600 tokens; the sharpen prompt is 100 tokens for "Add dark mode." |
+| B Learning from results | D-178 | #156 | simulation only (part C) |
+| C Proof | D-179 | this one | the simulation below; `scripts/brief-ab.mjs` for real agents |
 
 **Eval (`npm run eval`), before and after.**
 
@@ -1415,7 +1415,7 @@ agent and no real log: what needs the maintainer's PC is listed at the end.
 | Recall | 95.2% (59 of 62) | 95.2% (59 of 62) |
 | Handoff file, average | 559 tokens | 589 tokens (+30: the history line) |
 
-The history line first cost 8 facts at the 25% budget (94.6%). D-174 has the measurement and the fix.
+The history line first cost 8 facts at the 25% budget (94.6%). D-175 has the measurement and the fix.
 
 **Simulated, not measured (C1, `test/learn-simulation.test.js`, fixed seeds).**
 - Routing: 4 fake agents, each with its own success rate and cost. Over 400 relays it settled on

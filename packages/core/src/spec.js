@@ -214,7 +214,7 @@ export const KNOWN_RECORDS = {
   claudeBlocks: new Set(["text", "tool_use", "tool_result", "thinking", "redacted_thinking", "image", "document", "server_tool_use", "web_search_tool_result", "web_fetch_tool_result", "mcp_tool_use", "mcp_tool_result", "container_upload"]),
   codex: new Set(["session_meta", "response_item", "event_msg", "turn_context", "compacted", "token_usage_record", "world_state", "inter_agent_communication_metadata"]),
   codexItems: new Set(["message", "reasoning", "function_call", "function_call_output", "custom_tool_call", "custom_tool_call_output", "local_shell_call", "web_search_call", "ghost_snapshot", "compaction_summary", "additional_tools", "agent_message", "configuration_update", "tool_search_call", "tool_search_output",
-    // OpenAI's server-side compaction (D-175): an encrypted summary only OpenAI can read. Codex writes both to its rollout.
+    // OpenAI's server-side compaction (D-176): an encrypted summary only OpenAI can read. Codex writes both to its rollout.
     "compaction", "context_compaction", "compaction_trigger"]),
   codexEvents: new Set(["token_count", "agent_message", "user_message", "agent_reasoning", "agent_reasoning_raw_content", "agent_reasoning_section_break", "task_started", "task_complete", "turn_aborted", "exec_command_begin", "exec_command_end", "patch_apply_begin", "patch_apply_end", "web_search_begin", "web_search_end", "mcp_tool_call_begin", "mcp_tool_call_end", "entered_review_mode", "exited_review_mode", "context_compacted", "turn_diff", "plan_update", "view_image_tool_call", "stream_error", "error", "background_event", "session_configured", "shutdown_complete", "item_completed", "thread_settings_applied", "thread_goal_updated"]),
   acp: new Set(["user_message_chunk", "agent_message_chunk", "agent_thought_chunk", "tool_call", "tool_call_update", "plan", "available_commands_update", "current_mode_update", "session_info_update"])
@@ -355,7 +355,7 @@ function codexKind(t, pt, unknown) {
   else if (t === "event_msg" && pt && !KNOWN_RECORDS.codexEvents.has(pt)) unknown.add(`event_msg ${pt}`);
 }
 
-// ---------------------------------------------------------------- Codex compaction (D-175)
+// ---------------------------------------------------------------- Codex compaction (D-176)
 // When Codex compacts a session, its rollout gets a `compacted` row: `message` is Codex's summary,
 // and `replacement_history` the history the session goes on with. When OpenAI's servers compacted
 // it, `message` is empty and the summary is an encrypted `compaction` item only OpenAI can read. The
@@ -423,7 +423,7 @@ export function fromCodexRollout(text, { id } = {}) {
   // and yields a kept line right after asking about it, so this always describes the record in hand.
   let fast = false;
   const keep = (l) => { fast = CODEX_HEAD.test(l.slice(0, 160)); return codexTurnLine(l, unknown); };
-  // What was said since the last compaction, for a stand-in when Codex's own summary is encrypted (D-175).
+  // What was said since the last compaction, for a stand-in when Codex's own summary is encrypted (D-176).
   let convo = [];
   for (const m of jsonLines(text, keep, { damaged })) {
     const ts = m.timestamp ?? null;
