@@ -1945,6 +1945,7 @@ and why. P-entries were provisional choices made while the design awaited approv
   turns and 22 commands, with no unknown records. `continue --from opencode --show` gave a handoff
   with the user's goal, latest request and what was in progress. OpenCode turns still need the
   `opencode` command (D-181); the desktop app alone gives sessions to continue, not an agent to run.
+
 - **D-184 Editing agents run in auto mode by default.** D-149 made full access the default so a
   relay never stalls on a prompt no one can answer. Claude Code and Codex now each have a mode that
   answers those prompts themselves: Claude Code's auto mode (`--permission-mode auto`) and Codex's
@@ -1970,6 +1971,7 @@ and why. P-entries were provisional choices made while the design awaited approv
       it went through Codex's reviewer, which approved it. `codex exec --json` shows no reviewer
       events, so cli-baton can't report the reviewer's reasons.
     - The relay's start line says which mode it uses.
+
 - **D-186 The dashboard on a phone, opt-in, paired, CSRF-checked.** People on two $20 plans start
   a relay and walk away; what needs them (a stopped session, an interrupted relay, done work not
   merged) should reach their phone with a button, without opening their machine to the internet.
@@ -2037,6 +2039,21 @@ and why. P-entries were provisional choices made while the design awaited approv
 
   Tested with a fake fetch and a receiver on 127.0.0.1 that checks the signature; never with a
   real remote webhook.
+
+- **D-190 The dashboard fits a phone.** D-186 made the dashboard reachable from a phone and gave
+  its buttons 44-pixel targets, but the tables (agents, queued tasks, spending, what was learned,
+  devices) stayed wide, so a phone scrolled sideways to read a reset time.
+  - At 640 pixels wide or less, "Needs you" stays first, its buttons fill the width, and every
+    table becomes stacked rows: each row a small card, each value on its own line under its
+    column's name. The names come from each table's header, set by the page's script after
+    each refresh; a row that spans columns (an agent with several usage windows) is left
+    unlabelled rather than labelled wrong.
+  - Long folder and branch names wrap anywhere. No rule in the page asks for more than 320
+    pixels of width.
+  - Still one page, no framework, no new request.
+
+  Tested statically: the page's CSS is read in Node, and the labelling function runs on a
+  stand-in table. Not checked in a real phone browser.
 
 - **D-191 One command for what happened overnight.** Someone who left relays running wants one
   answer in the morning, not a walk through the dashboard. `cli-baton report [--since 12h]`:
