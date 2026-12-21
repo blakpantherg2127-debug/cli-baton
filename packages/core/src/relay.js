@@ -380,6 +380,7 @@ async function ensureWorktree(gw, st, o, info) {
     const v = await runVerify(st.setup, st.worktree, { signal: o.signal, env: gw.env, timeoutMs: 20 * 60000 }).catch((e) => ({ exitCode: null, summary: e.message }));
     if (o.learn !== false && !o.signal?.aborted) lessonsFor(gw).command(st.setup, "setup", v.exitCode === 0, v.exitCode === 0 ? null : (v.summary ?? `exit ${v.exitCode}`));
     if (v.exitCode !== 0) return `the setup command \`${st.setup}\` failed in the worktree (${v.summary ?? `exit ${v.exitCode}`})`;
+    await recordSetupFiles(st.worktree, o.signal);
   }
   return null;
 }
@@ -1825,19 +1826,54 @@ const BUILD_DIRS = new Set(["target", "node_modules", "dist", "build", "out", ".
 const BIG_FILE = 25 * 1024 * 1024;
 const warned = new Set();
 
-/** Pathspecs that leave build output and huge new files out of `git add`. Cheap: git collapses untracked folders. */
+// Files the worktree's setup command made (found for real: `npm install` in a project with no lockfile
+// wrote package-lock.json, and the relay's pull request carried it as the agent's work). Kept in the
+// worktree's own git folder, so they last across a resume and go with the worktree.
+const SETUP_FILES = "cli-baton-setup-files.json";
+
+async function setupFilesPath(cwd, signal) {
+  const r = await git(cwd, ["rev-parse", "--path-format=absolute", "--git-dir"], signal);
+  return r.ok && r.out ? join(r.out, SETUP_FILES) : null;
+}
+
+/** Notes the untracked files the setup command left, with their content, so checkpoints leave them out. */
+export async function recordSetupFiles(cwd, signal) {
+  const r = await git(cwd, ["ls-files", "--others", "--exclude-standard", "--directory", "--no-empty-directory"], signal);
+  const files = r.out.split(/\r?\n/).filter((e) => e && !e.endsWith("/"));
+  const where = await setupFilesPath(cwd, signal);
+  if (!where) return;
+  const hashes = files.length ? (await git(cwd, ["hash-object", "--", ...files], signal)).out.split(/\r?\n/) : [];
+  writeFileSync(where, JSON.stringify(Object.fromEntries(files.map((p, i) => [p, hashes[i] ?? null]).filter(([, h]) => h))));
+}
+
+/** The setup command's files that are still exactly as it left them: { path: true }. */
+async function untouchedSetupFiles(cwd, candidates, signal) {
+  if (!candidates.length) return {};
+  const where = await setupFilesPath(cwd, signal);
+  let made;
+  try { made = JSON.parse(readFileSync(where, "utf8")); } catch { return {}; }
+  const mine = candidates.filter((p) => made[p]);
+  if (!mine.length) return {};
+  const now = (await git(cwd, ["hash-object", "--", ...mine], signal)).out.split(/\r?\n/);
+  return Object.fromEntries(mine.filter((p, i) => now[i] === made[p]).map((p) => [p, true]));
+}
+
+/** Pathspecs that leave build output, huge new files and the setup's own files out of `git add`. Cheap: git collapses untracked folders. */
 export async function untrackedExclusions(cwd, info = () => {}, signal) {
   const r = await git(cwd, ["ls-files", "--others", "--exclude-standard", "--directory", "--no-empty-directory"], signal);
   const out = [];
-  for (const entry of r.out.split(/\r?\n/).filter(Boolean)) {
+  const entries = r.out.split(/\r?\n/).filter(Boolean);
+  const fromSetup = await untouchedSetupFiles(cwd, entries.filter((e) => !e.endsWith("/")), signal);
+  for (const entry of entries) {
     const path = entry.replace(/\/$/, "");
     const base = path.split("/").at(-1);
     let why = null;
     if (entry.endsWith("/") && BUILD_DIRS.has(base)) why = "build or dependency output";
+    else if (fromSetup[path]) why = "made by the setup command, not the agent";
     else if (!entry.endsWith("/")) { try { if (statSync(join(cwd, path)).size > BIG_FILE) why = "over 25 MB"; } catch { /* gone */ } }
     if (!why) continue;
     out.push(`:(exclude)${path}`);
-    if (!warned.has(`${cwd}|${path}`)) { warned.add(`${cwd}|${path}`); info(`  (left out of checkpoints: ${path} is ${why}; add it to .gitignore)`); }
+    if (!warned.has(`${cwd}|${path}`)) { warned.add(`${cwd}|${path}`); info(fromSetup[path] ? `  (left out of checkpoints: ${path} was made by the setup command, not the agent)` : `  (left out of checkpoints: ${path} is ${why}; add it to .gitignore)`); }
   }
   return out;
 }
