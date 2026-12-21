@@ -7,6 +7,7 @@ import { readFileSync, statSync } from "node:fs";
 import { latestSession, claudeProjectsDir, codexSessionsDir, claudeSlug } from "./locate.js";
 import { GatewayError } from "./errors.js";
 import { fromClaudeCode, fromCodexRollout, unknownNote } from "./spec.js";
+import { fromPiSession, fromOpenCodeExport } from "./agent-logs.js";
 import { agyActivityMs, pickAgySession } from "./acp-sessions.js";
 import { agyBin } from "./adapters/agy.js";
 import { readLineage, writeLineage, writeHandoffFiles, firstMessage, interactiveCommand, runInteractive, INTERACTIVE } from "./interactive.js";
@@ -16,13 +17,13 @@ import { trackRecordFor, taskKind } from "./track-record.js";
 import { tierRank } from "./tiers.js";
 import { composeBrief, withBrief, briefLine, cachedReading } from "./brief.js";
 import { inferVerify } from "./infer-verify.js";
-import { applyModelOrder } from "./model-order.js";
+import { applyModelOrder, readModelOrder } from "./model-order.js";
 
 const MAX_AUTO_SWITCHES = 3;
 // Errors that mean "this agent can't go on right now" rather than "this request is wrong".
 const SWITCHABLE = new Set(["quota", "transient", "timeout"]);
 
-const TOOL_NAMES = { claude: "Claude Code", codex: "Codex", gemini: "Gemini CLI", agy: "Antigravity" };
+const TOOL_NAMES = { claude: "Claude Code", codex: "Codex", gemini: "Gemini CLI", agy: "Antigravity", opencode: "OpenCode", pi: "Pi" };
 // Agents that work best for continuing a coding task, in order. Anything else agent-capable follows.
 const PREFERENCE = ["codex", "claude", "gemini-cli", "agy", "acp"];
 const HANDOFF_MESSAGE = /^Read \.clibaton\/handoff\.md first/;
@@ -33,7 +34,10 @@ const HANDOFF_MESSAGE = /^Read \.clibaton\/handoff\.md first/;
  */
 export function continuationTargets(gw, fromTool, { interactive = false } = {}) {
   const rank = (a) => { const i = PREFERENCE.indexOf(a); return i < 0 ? PREFERENCE.length : i; };
+  const named = new Set(readModelOrder(gw)?.order ?? []);
   const ids = gw.status().targets
+    // Experimental agents (D-181) are used only when named: with --on, or in the user's own order (D-182).
+    .filter((t) => !gw.config.targets[t.target]?.tags?.includes("experimental") || named.has(t.target))
     .filter((t) => t.state === "ready" && (t.capabilities?.agentMode || (interactive && INTERACTIVE[gw.config.targets[t.target]?.adapter])) && gw.config.targets[t.target]?.adapter !== fromTool)
     // Agent first, then its model: the one the user set in that CLI, else the best (D-182).
     .sort((a, b) => rank(gw.config.targets[a.target].adapter) - rank(gw.config.targets[b.target].adapter) || tierRank(gw, a.target) - tierRank(gw, b.target))
@@ -107,6 +111,9 @@ export function sessionIdOfLog(file, tool) {
   if (UUID.test(byName)) return byName;
   let head = "";
   try { head = readFileSync(file, "utf8").slice(0, 256 * 1024); } catch { return byName; }
+  // Pi's session header and an OpenCode export carry their ids in the first lines (D-181).
+  if (tool === "pi") return /^\s*\{[^\n]*"type"\s*:\s*"session"[^\n]*"id"\s*:\s*"([^"]{1,128})"/.exec(head)?.[1] ?? byName;
+  if (tool === "opencode") { try { const j = JSON.parse(readFileSync(file, "utf8")); return String((j?.data ?? j)?.info?.id ?? byName); } catch { return byName; } }
   const m = tool === "codex"
     ? /"type"\s*:\s*"session_meta"[\s\S]*?"(?:id|session_id)"\s*:\s*"([0-9a-f-]{36})"/i.exec(head)
     : /"sessionId"\s*:\s*"([0-9a-f-]{36})"/i.exec(head);
@@ -121,7 +128,7 @@ export function importedId(tool, sourceId) {
   return `${tool}-${part || "session"}`;
 }
 
-function convert(tool, text) { return tool === "claude" ? fromClaudeCode(text) : fromCodexRollout(text); }
+function convert(tool, text) { return tool === "claude" ? fromClaudeCode(text) : tool === "pi" ? fromPiSession(text) : tool === "opencode" ? fromOpenCodeExport(text) : fromCodexRollout(text); }
 
 /**
  * Imports the latest Claude Code / Codex session for a folder, or finds the cli-baton session it
@@ -134,7 +141,7 @@ export async function pickUp(gw, o) {
   const env = o.env ?? process.env;
   let source;
   if (o.file) {
-    if (!["claude", "codex"].includes(o.from)) throw new GatewayError("--file needs --from claude|codex", { code: "INVALID_REQUEST" });
+    if (!["claude", "codex", "pi", "opencode"].includes(o.from)) throw new GatewayError("--file needs --from claude|codex|pi|opencode", { code: "INVALID_REQUEST" });
     source = { tool: o.from, file: o.file, id: sessionIdOfLog(o.file, o.from), mtime: statSync(o.file).mtimeMs };
   } else {
     source = o.from === "agy" ? null : latestSession(o.cwd, { from: o.from, env });

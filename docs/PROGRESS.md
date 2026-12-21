@@ -1406,6 +1406,7 @@ agent and no real log: what needs the maintainer's PC is listed at the end.
 | B Learning from results | D-178 | #156 | simulation only (part C) |
 | C Proof | D-179 | #157 | the simulation below; `scripts/brief-ab.mjs` for real agents |
 | D3 Pickup from inside the agent: `install-skill` | D-180 | #158 | tried for real: installed in Claude Code and Codex; Claude Code used it from plain words |
+| D4 OpenCode and Pi, experimental | D-181 | #160 | fixtures in the documented formats; neither CLI has been run |
 
 **Eval (`npm run eval`), before and after.**
 
@@ -1449,4 +1450,21 @@ whether their branches get merged.
    (and try `/baton`), and in Codex the same (or `/prompts:baton` if it said it installed a
    prompt). Check that each runs the right command and carries on. `cli-baton install-skill
    --uninstall` should remove only what it added.
+8. OpenCode and Pi (both experimental, D-181). With each one installed and signed in to a
+   provider:
+   - `cli-baton doctor`: each should show `driver: json` and the experimental line.
+   - `cli-baton run --model @opencode "What is 2+3? Reply with the number only."`, and the same
+     with `--model @pi`. Expect `5`, and nothing changed in the folder.
+   - In a scratch git repo: `cli-baton relay "add a line saying hello to README.md" --on opencode
+     --max-turns 1`, then the same with `--on pi`. `git diff` on the relay branch should show the line.
+   - Pi: use it for a few turns in a project (including `/compact` once), then
+     `cli-baton continue --from pi --show` there. Is the goal right, the compaction summary in, and
+     an edited-away branch left out?
+   - OpenCode: `opencode session list --format json`, then
+     `opencode session export <id> > s.json` and `cli-baton sessions import s.json --from
+     opencode`, then `cli-baton sessions handoff <that id>`.
+   - Make each hit a real error once (a wrong `--model`, or signed out) and send back the exact
+     message: the fake CLI's error texts are made up, so the error classes are unconfirmed.
+   Send back the `--format json` output of one OpenCode run and the `--mode json` output of one
+   Pi run (with `--sanitize`, or with paths removed) so they can become recorded fixtures.
 

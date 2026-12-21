@@ -7,6 +7,8 @@ import deepseek from "./deepseek.js";
 import openaiCompatible from "./openai-compatible.js";
 import ollama from "./ollama.js";
 import acp from "./acp.js";
+import opencode from "./opencode.js";
+import pi from "./pi.js";
 
-export const builtinAdapters = [claude, codex, agy, geminiCli, geminiApi, deepseek, openaiCompatible, ollama, acp];
-export { claude, codex, agy, geminiCli, geminiApi, deepseek, openaiCompatible, ollama, acp };
+export const builtinAdapters = [claude, codex, agy, geminiCli, geminiApi, deepseek, openaiCompatible, ollama, acp, opencode, pi];
+export { claude, codex, agy, geminiCli, geminiApi, deepseek, openaiCompatible, ollama, acp, opencode, pi };

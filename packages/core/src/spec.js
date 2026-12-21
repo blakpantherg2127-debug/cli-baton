@@ -10,7 +10,7 @@ import { estimateTokens } from "./tokens.js";
 export const SPEC_ID = "cli-baton/session/1";
 export const RECORD_TYPES = ["session", "turn", "native", "note", "handoff", "checkpoint", "workspace", "command", "quota"];
 export const SCHEMA = JSON.parse(readFileSync(fileURLToPath(new URL("../spec/session-v1.schema.json", import.meta.url)), "utf8"));
-const PRODUCER = { name: "cli-baton", version: "0.2.0" };
+export const PRODUCER = { name: "cli-baton", version: "0.2.0" };
 
 const validators = new Map();
 function validatorFor(type) {

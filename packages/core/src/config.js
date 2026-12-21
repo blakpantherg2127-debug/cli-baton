@@ -87,7 +87,8 @@ const ALIAS_PLAN = {
 const ADAPTER_PREF = { best: ["claude", "codex", "gemini-cli", "gemini-api", "openai-compatible", "deepseek", "agy", "ollama"], code: ["codex", "claude", "gemini-cli", "openai-compatible", "gemini-api", "deepseek", "agy", "ollama"] };
 
 export function defaultAliases(targets) {
-  const list = Object.values(targets);
+  // Experimental adapters (OpenCode, Pi: D-181) are reachable as @target but join no alias until confirmed.
+  const list = Object.values(targets).filter((t) => !t.tags?.includes("experimental"));
   const aliases = {};
   for (const [name, tiers] of Object.entries(ALIAS_PLAN)) {
     const pref = ADAPTER_PREF[name] ?? ADAPTER_PREF.best;

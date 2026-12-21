@@ -6,7 +6,7 @@ import { builtinAdapters } from "../src/adapters/index.js";
 
 const byId = Object.fromEntries(builtinAdapters.map((a) => [a.id, a]));
 
-for (const [id, kind, model] of [["claude", "claude", "haiku"], ["codex", "codex", null], ["agy", "agy", "gemini-test"], ["gemini-cli", "gemini", null]]) {
+for (const [id, kind, model] of [["claude", "claude", "haiku"], ["codex", "codex", null], ["agy", "agy", "gemini-test"], ["gemini-cli", "gemini", null], ["opencode", "opencode", null], ["pi", "pi", null]]) {
   const fake = createFakeCli();
   runAdapterConformance({
     adapter: byId[id],

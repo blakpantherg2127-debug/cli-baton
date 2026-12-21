@@ -10,6 +10,8 @@ import { claudeBin } from "./adapters/claude.js";
 import { codexBin } from "./adapters/codex.js";
 import { geminiBin } from "./adapters/gemini-cli.js";
 import { agyBin } from "./adapters/agy.js";
+import { opencodeBin } from "./adapters/opencode.js";
+import { piBin } from "./adapters/pi.js";
 import { renderWorkspace } from "./workspace.js";
 import { GatewayError } from "./errors.js";
 import { lessonsFor } from "./lessons.js";
@@ -19,7 +21,10 @@ export const INTERACTIVE = {
   claude: { bin: claudeBin, args: (model, prompt) => [...(model ? ["--model", model] : []), prompt], tool: "claude", name: "Claude Code" },
   codex: { bin: codexBin, args: (model, prompt) => [...(model ? ["-m", model] : []), prompt], tool: "codex", name: "Codex" },
   "gemini-cli": { bin: geminiBin, args: (model, prompt) => [...(model ? ["-m", model] : []), "-i", prompt], tool: "gemini", name: "Gemini CLI" },
-  agy: { bin: agyBin, args: (model, prompt) => [...(model ? ["--model", model] : []), "-i", prompt], tool: "agy", name: "Antigravity" }
+  agy: { bin: agyBin, args: (model, prompt) => [...(model ? ["--model", model] : []), "-i", prompt], tool: "agy", name: "Antigravity" },
+  // Experimental (D-181): from each tool's docs. OpenCode's terminal UI takes no model flag; its own setting applies.
+  opencode: { bin: opencodeBin, args: (model, prompt) => ["--prompt", prompt], tool: "opencode", name: "OpenCode" },
+  pi: { bin: piBin, args: (model, prompt) => [...(model ? ["--model", model] : []), prompt], tool: "pi", name: "Pi" }
 };
 
 const MAX_TRANSCRIPT_CHARS = 400_000;

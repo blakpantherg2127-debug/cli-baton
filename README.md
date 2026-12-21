@@ -187,6 +187,11 @@ today's defaults.
 `/baton` command to Claude Code). Then say "continue my last session with cli-baton" or "finish this
 unattended" right there; `--uninstall` takes it out again.
 
+**OpenCode and Pi (experimental):** cli-baton can also run [OpenCode](https://github.com/anomalyco/opencode)
+and [Pi](https://github.com/earendil-works/pi), so a relay can use a cheap or local model through
+them. Name them to use them (`--on pi`, `@opencode`); `continue --from pi` picks up a Pi session.
+They were built from each tool's docs and have not been tried with the real CLIs yet.
+
 `cli-baton help relay` lists every relay option. Among them:
 - `--switch-at <percent>` (default 85; 100 turns it off) starts the next turn on another agent once
   the current one has used that much of a usage window, so a turn isn't cut off halfway by the limit.

@@ -3,6 +3,8 @@
 // unless the user asks to continue or import a session.
 //   Claude Code: $CLAUDE_CONFIG_DIR or ~/.claude, then projects/<cwd with non-alphanumerics as "-">/<id>.jsonl
 //   Codex:       $CODEX_HOME or ~/.codex, then sessions/YYYY/MM/DD/rollout-*.jsonl, cwd in the first record
+//   Pi:          $PI_CODING_AGENT_SESSION_DIR, or $PI_CODING_AGENT_DIR or ~/.pi/agent, then sessions/--<cwd>--/*.jsonl
+//                (experimental, D-181: from Pi's docs and source; looked at only with --from pi)
 import { existsSync, readdirSync, statSync, openSync, readSync, closeSync } from "node:fs";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
@@ -10,6 +12,11 @@ import { join, resolve } from "node:path";
 const home = (env) => env.HOME || env.USERPROFILE || homedir();
 export const claudeProjectsDir = (env = process.env) => join(env.CLAUDE_CONFIG_DIR || join(home(env), ".claude"), "projects");
 export const codexSessionsDir = (env = process.env) => join(env.CODEX_HOME || join(home(env), ".codex"), "sessions");
+
+export const piSessionsRoot = (env = process.env) => env.PI_CODING_AGENT_SESSION_DIR || join(env.PI_CODING_AGENT_DIR || join(home(env), ".pi", "agent"), "sessions");
+
+/** Pi's folder name for a working directory: the path without its leading slash, separators and colons as "-", in "--". */
+export const piSlug = (cwd) => `--${resolve(cwd).replace(/^[/\\]/, "").replace(/[/\\:]/g, "-")}--`;
 
 /** Claude Code's folder name for a working directory. */
 export const claudeSlug = (cwd) => resolve(cwd).replace(/[^a-zA-Z0-9]/g, "-");
@@ -58,6 +65,21 @@ export function codexSessions(cwd, env = process.env, { days = 30, now = Date.no
   return out;
 }
 
+/** Pi sessions for a folder, newest first. PI_CODING_AGENT_SESSION_DIR holds them flat; the default root has one folder per cwd. */
+export function piSessions(cwd, env = process.env) {
+  const flat = Boolean(env.PI_CODING_AGENT_SESSION_DIR);
+  const dir = flat ? piSessionsRoot(env) : join(piSessionsRoot(env), piSlug(cwd));
+  const out = [];
+  for (const x of newestFirst(listFiles(dir, /\.jsonl$/))) {
+    try {
+      const head = JSON.parse(firstLine(x.file));
+      if (head?.type !== "session" || (flat && head.cwd && !samePath(head.cwd, cwd))) continue;
+      out.push({ tool: "pi", ...x, id: head.id ?? x.file.replace(/^.*[\\/]/, "").replace(/\.jsonl$/, "") });
+    } catch { /* not a Pi session we understand; skip */ }
+  }
+  return out;
+}
+
 /**
  * The most recent session for this folder from the given tool, or from either tool when `from`
  * is omitted. Returns null when there is none.
@@ -65,7 +87,9 @@ export function codexSessions(cwd, env = process.env, { days = 30, now = Date.no
 export function latestSession(cwd, { from, env = process.env, now } = {}) {
   const all = [
     ...(from == null || from === "claude" ? claudeSessions(cwd, env) : []),
-    ...(from == null || from === "codex" ? codexSessions(cwd, env, { now }) : [])
+    ...(from == null || from === "codex" ? codexSessions(cwd, env, { now }) : []),
+    // Pi is experimental: looked at only when asked for by name.
+    ...(from === "pi" ? piSessions(cwd, env) : [])
   ].sort((a, b) => b.mtime - a.mtime);
   return all[0] ?? null;
 }

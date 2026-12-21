@@ -1851,6 +1851,65 @@ and why. P-entries were provisional choices made while the design awaited approv
     the opposite of what was meant. Now the other agent's file and then the reading are trimmed
     before the conventions, and the checklist and where a pickup stands stay.
 
+    It also carries the other agent's instruction file (Codex never reads CLAUDE.md and Claude
+    never AGENTS.md): an excerpt up to 900 characters, or a pointer when it's longer. Then a short
+    checklist: always tests that fail without the change, never weakened tests, a scoped change and
+    saying what was chosen; plus HTTP, processes, dates and parsing, paths, CLI flags, concurrency
+    or secrets when the task's words or files call for them. For a pickup or a switch it says what's
+    done and what's still to do. It is capped at about 600 tokens, least valuable lines dropped
+    first, and repeats nothing the handoff says.
+  - **Sharpen** (one call): only for a vague goal (under about 40 words, no numbers, code, "must"
+    or list), on a ready agent's balanced model, never the best (tiers, D-171). It returns 3–8
+    acceptance criteria and edge cases against a strict schema. The prompt is the goal, the
+    project's language and the files the goal names: 100 tokens by cli-baton's estimate for "Add
+    dark mode.", and answers are capped at 600. The criteria go into the agent's prompt labelled
+    as cli-baton's reading, "guidance, not extra requirements". They are never added to the
+    requirements ledger, so the checker still checks only what the user asked, and cli-baton
+    can't invent a requirement and then burn turns enforcing it. It is cached per goal, so a
+    resume pays nothing again, and its tokens are counted as the brief's part of the spending
+    ("… on the brief") and in the API-price cost.
+  - `relay --show-brief` prints the first agent's brief without running anything. The relay says
+    in one line what was added, and the dashboard shows each relay's brief variant. `--brief free`
+    never calls, `--brief off` or `--no-brief` turns it off (also the `brief` setting and
+    CLI_BATON_BRIEF). `continue` makes no call of its own: it adds the free brief, and the
+    reading of the goal only when a relay already made one.
+
+  Whether the brief pays for itself is not measured yet: that needs real agents, so
+  `scripts/brief-ab.mjs` (part C) is for the maintainer to run. Measured so far, with scripted
+  agents: the sharpen prompt's size, the cap, and that the criteria never reach the ledger.
+- **D-181 OpenCode and Pi, experimental.** Both run whichever provider the user set up in them,
+  often a cheap or local model, which is what a second, cheaper agent in a relay needs. Neither CLI
+  can be installed or run in the cloud where this was built, so both adapters come from each tool's
+  own documentation and source, read at the time (OpenCode 2.6.6, Pi's main branch):
+  - OpenCode: `opencode run --format json` reads the prompt from piped stdin when no message
+    argument is given (its `run.ts`), and prints one JSON event per line: `text` (only the new
+    text of a part), `tool_use`, `step_start`, `step_finish` (with `tokens` and `cost`) and `error`
+    (its `noninteractive.ts`). The answer is the text of the last assistant message that wrote
+    any; earlier ones were steps before tool calls. Plain prompts pass `--archived` so they stay
+    out of the user's session list; full access passes `--auto`, which approves what OpenCode
+    would ask about except what its config denies. `opencode session export <id>` prints
+    `{ info, messages }` with typed messages (user, assistant with text, reasoning and tool parts,
+    compaction with its summary, shell); that is what `sessions import --from opencode` reads. An
+    OpenCode 1.x export has another shape and is refused with a plain reason, since its shape
+    could not be checked against source.
+  - Pi: `pi --mode json` takes the prompt from piped stdin alone (its `initial-message.ts`),
+    prints a session header and then events. JSON mode exits 0 even when the model call failed:
+    the failure is an assistant message with `stopReason: "error"` (its `print-mode.ts`), so the
+    adapter reads that, and a later successful retry clears it. Pi asks no permission before a
+    tool runs, so plain prompts pass `--no-tools` (and `--no-session`), and agent mode without
+    edits gets only the reading tools. Sessions are a tree (`id`, `parentId`): an import follows
+    the newest entry back to the root, so a branch the user edited away is left out, and Pi's
+    compaction summary becomes the summary turn the handoff already knows. `continue --from pi`
+    finds the folder's newest session in `~/.pi/agent/sessions/--<path>--/`, or in a flat
+    `PI_CODING_AGENT_SESSION_DIR` filtered by the `cwd` in each header (as Pi itself does).
+
+  What is unconfirmed: everything that only a real run shows. The fake CLI's error texts for
+  these two are made up, so whether a real quota or sign-in error is classed right is unknown.
+  So the targets are tagged `experimental`: `doctor` says so, they join no default alias, and
+  `continue` never picks them unless named (`--on pi`, `@opencode`). Removing the tag, per tool,
+  waits for the maintainer's run (PROGRESS.md, step 8). Measured: the adapter conformance kit
+  passes for both against the fake CLI (10 checks each), and the 12 tests in
+  `test/more-agents.test.js` cover the imports, the arguments and the event parsing.
 - **D-182 The user chooses which models are used, and in what order.** D-171 put Claude Sonnet
   first for everyone, to save tokens on ~$20 plans. That was cli-baton choosing for the user, and
   the user said so. Now:

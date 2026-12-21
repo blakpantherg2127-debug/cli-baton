@@ -78,3 +78,14 @@ test("models: the user's own order and skips come first, for work, and a skipped
   writeModelOrder(gw, {});
   assert.equal(readModelOrder(gw), null, "--reset removes it");
 });
+
+test("models: an experimental agent (OpenCode, Pi) is used when the user puts it in their own order, never otherwise (D-181, D-182)", () => {
+  const shared = mkdtempSync(join(tmpdir(), "tiers-exp-"));
+  const gw = gateway({}, shared);
+  gw.config.targets.opencode = { adapter: "opencode", provider: "opencode", tags: ["experimental"] };
+  const st = gw.status;
+  gw.status = () => ({ targets: [...st().targets, { target: "opencode", state: "ready", capabilities: { agentMode: true } }] });
+  assert.ok(!continuationTargets(gw, null).includes("opencode"), "not by default");
+  writeModelOrder(gw, { order: ["opencode", "codex"] });
+  assert.equal(continuationTargets(gw, null)[0], "opencode", "named in the user's order");
+});
