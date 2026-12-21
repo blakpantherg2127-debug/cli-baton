@@ -1,9 +1,10 @@
 #!/usr/bin/env node
-// Scriptable fake of the claude / codex / agy / gemini CLIs. Mimics each CLI's argument shape,
+// Scriptable fake of the claude / codex / agy / gemini / opencode / pi CLIs. Mimics each CLI's argument shape,
 // output format and error text closely enough to exercise the real adapters.
 //
 // Env:
-//   FAKE_CLI_KIND      claude | codex | agy | gemini   (or inferred from argv)
+//   FAKE_CLI_KIND      claude | codex | agy | gemini | opencode | pi   (or inferred from argv)
+// opencode and pi follow those tools' documented JSON output (D-181), not a recording of a real run.
 //   FAKE_CLI_SCENARIO  path to JSON: { "<kind>": { "sequence": [step...], "default": step } }
 //   FAKE_CLI_STATE     directory for the call counter and calls.jsonl (prompt, args, mode)
 // Step: "ok" | "quota" | "transient" | "auth" | "garbage" | "empty" | "crash" | "hang" | "slow"
@@ -16,7 +17,7 @@ import { randomUUID } from "node:crypto";
 import { spawn } from "node:child_process";
 
 const args = process.argv.slice(2);
-const kind = process.env.FAKE_CLI_KIND ?? (args[0] === "exec" ? "codex" : args.includes("--print-timeout") ? "agy" : args.includes("--output-format") && args.includes("-p") ? "claude" : "gemini");
+const kind = process.env.FAKE_CLI_KIND ?? (args[0] === "exec" ? "codex" : args[0] === "run" ? "opencode" : args.includes("--mode") ? "pi" : args.includes("--print-timeout") ? "agy" : args.includes("--output-format") && args.includes("-p") ? "claude" : "gemini");
 const argVal = (flag) => { const i = args.indexOf(flag); return i >= 0 ? args[i + 1] : undefined; };
 
 function lock(dir) {
@@ -69,9 +70,11 @@ const QUOTA = {
   claude: "Claude AI usage limit reached · resets 5:10am",
   codex: "You've hit your usage limit. Upgrade to Pro or try again at 4:42 AM.",
   agy: "Individual quota reached. Please upgrade your subscription to increase your limits. Resets in 163h20m53s.",
-  gemini: "Quota exceeded for quota metric 'Gemini requests'. RESOURCE_EXHAUSTED. Please retry in 37s."
+  gemini: "Quota exceeded for quota metric 'Gemini requests'. RESOURCE_EXHAUSTED. Please retry in 37s.",
+  opencode: "Rate limit exceeded: you have reached your usage limit. Please retry in 37s.",
+  pi: "429 rate_limit_error: usage limit reached. Please retry in 37s."
 };
-const AUTH = { claude: "Invalid API key · Please run /login", codex: "Not logged in. Please run `codex login`.", agy: "not signed in: please log in", gemini: "Please set an Auth method: login required" };
+const AUTH = { claude: "Invalid API key · Please run /login", codex: "Not logged in. Please run `codex login`.", agy: "not signed in: please log in", gemini: "Please set an Auth method: login required", opencode: "Not logged in: no credentials for provider anthropic. Please run `opencode auth login`.", pi: "No API key found for anthropic. Please run `pi auth login anthropic` (401 unauthorized)." };
 
 // --version / --help: what the probes read. FAKE_CLI_LEGACY=1 mimics older versions without the
 // structured formats, to exercise fallback drivers.
@@ -81,9 +84,11 @@ const HELP = {
   codexTop: LEGACY ? "Commands:\n  exec  Run Codex non-interactively\n" : "Commands:\n  exec  Run Codex non-interactively\n  app-server  [experimental] Run the app server\n",
   codexExec: LEGACY ? "Usage: codex exec [OPTIONS] [PROMPT]\n  --output-schema <FILE>\n  -o, --output-last-message <FILE>\n" : "Usage: codex exec [OPTIONS] [PROMPT]\nCommands:\n  resume  Resume a previous session\n  --json  Print events to stdout as JSONL\n  --output-schema <FILE>\n",
   agy: LEGACY ? "Usage: agy [options]\n  -p  prompt\n" : "Usage: agy [options]\n  --output-format  Output format for print mode (text, json, stream-json)\n  --json-schema  schema\n  --conversation  Resume a previous conversation by ID\n  acp             Start the Agent Client Protocol (ACP) stdio server\n",
-  gemini: "Usage: gemini [options]\n  --output-format  text, json\n"
+  gemini: "Usage: gemini [options]\n  --output-format  text, json\n",
+  opencode: "opencode run [message..]\n  --format  Output format [default, json]\n  --model  provider/model#variant\n  --archived\n  --auto\n",
+  pi: "pi [options] [messages...]\n  --mode <mode>  text, json, rpc\n  --model <pattern>\n  -nt, --no-tools\n  --tools <list>\n  --no-session\n"
 };
-const VERSION = { claude: LEGACY ? "1.0.0 (Claude Code)" : "2.1.319 (Claude Code)", codex: LEGACY ? "codex-cli 0.40.0" : "codex-cli 0.162.1", agy: LEGACY ? "1.0.0" : "1.5.29", gemini: "0.73.0" };
+const VERSION = { claude: LEGACY ? "1.0.0 (Claude Code)" : "2.1.319 (Claude Code)", codex: LEGACY ? "codex-cli 0.40.0" : "codex-cli 0.162.1", agy: LEGACY ? "1.0.0" : "1.5.29", gemini: "0.73.0", opencode: "2.6.6", pi: "0.80.0" };
 
 async function main() {
   if (args.includes("--version")) { process.stdout.write(VERSION[kind] + "\n"); return 0; }
@@ -164,6 +169,30 @@ async function main() {
     if (fail) { process.stderr.write(fail + "\n"); return mode === "quota" ? 3 : 1; }
     process.stdout.write(answer + "\n");
     return 0;
+  }
+  if (kind === "opencode") {
+    const sessionID = `ses_${randomUUID().replace(/-/g, "").slice(0, 24)}`;
+    const out = (o) => process.stdout.write(JSON.stringify({ timestamp: Date.now(), sessionID, ...o }) + "\n");
+    if (fail) { out({ type: "error", error: { type: "unknown", message: fail } }); return 1; }
+    const messageID = `msg_${randomUUID().replace(/-/g, "").slice(0, 20)}`;
+    out({ type: "step_start", part: { id: "p1", sessionID, messageID, type: "step-start" } });
+    for (const piece of answer.match(/[\s\S]{1,40}/g) ?? []) out({ type: "text", part: { id: "p2", sessionID, messageID, type: "text", text: piece, time: { start: Date.now(), end: Date.now() } } });
+    out({ type: "step_finish", part: { id: "p3", sessionID, messageID, type: "step-finish", reason: "stop", cost: 0.001, tokens: { input: Math.ceil(prompt.length / 4), output: Math.ceil(answer.length / 4), reasoning: 0, cache: { read: 0, write: 0 } } } });
+    return 0;
+  }
+  if (kind === "pi") {
+    const out = (o) => process.stdout.write(JSON.stringify(o) + "\n");
+    if (!args.includes("--no-session")) out({ type: "session", version: 3, id: randomUUID(), timestamp: new Date().toISOString(), cwd: process.cwd() });
+    out({ type: "agent_start" });
+    out({ type: "message_end", message: { role: "user", content: prompt, timestamp: Date.now() } });
+    const usage = { input: Math.ceil(prompt.length / 4), output: Math.ceil(answer.length / 4), cacheRead: 0, cacheWrite: 0, totalTokens: 0, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } };
+    const msg = fail
+      ? { role: "assistant", content: [], api: "anthropic-messages", provider: "anthropic", model: argVal("--model") ?? "fake-model", usage, stopReason: "error", errorMessage: fail, timestamp: Date.now() }
+      : { role: "assistant", content: answer ? [{ type: "text", text: answer }] : [], api: "anthropic-messages", provider: "anthropic", model: argVal("--model") ?? "fake-model", usage, stopReason: "stop", timestamp: Date.now() };
+    out({ type: "message_end", message: msg });
+    out({ type: "agent_end", messages: [msg], willRetry: false });
+    out({ type: "agent_settled", aborted: false });
+    return 0;  // Pi's JSON mode exits 0 even when the model call failed.
   }
   // gemini
   if (fail) { process.stdout.write(JSON.stringify({ error: { type: "ApiError", message: fail, code: mode === "quota" ? 429 : 1 } })); return 1; }

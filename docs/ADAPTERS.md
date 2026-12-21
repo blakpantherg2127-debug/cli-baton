@@ -62,6 +62,13 @@ Each shipped CLI adapter has several **drivers**, and it picks one by probing th
 | claude | `stream-json` (NDJSON events, token deltas with `--include-partial-messages`; the protocol the Claude Agent SDK uses), `json` | `rate_limit_event` in the stream: utilization and reset per window |
 | codex | `exec-json` (default: documented JSONL), `app-server` (opt-in; JSON-RPC, labelled experimental by Codex), `text` | app-server `account/rateLimits/read`, an account read that spends no model quota |
 | agy | `json` (`--output-format json`, `--conversation` resume, native `--json-schema`), `text`; ACP driver in a later milestone | walls only |
+| opencode (experimental) | `json` (`run --format json`: text, tool_use, step_finish with tokens and cost, error) | none |
+| pi (experimental) | `json` (`--mode json`: a session header, then events; `message_end` holds the final message and its usage) | none |
+
+OpenCode and Pi (D-181) were written from each tool's own docs and source, not from a recorded run.
+Their probes report `experimental`, `doctor` prints it, and their targets carry the tag
+`experimental`, which keeps them out of the default aliases and out of `continue`'s automatic
+choice. They are used when named: `@opencode`, `--on pi`.
 
 When a structured driver gets output it doesn't recognize (for example a stream with no result
 event), it throws `FORMAT_CHANGED` and the adapter retries once on its fallback driver.

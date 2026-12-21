@@ -16,6 +16,7 @@ import { StateStore, defaultSharedDir, nextPeriodStart } from "./state.js";
 import { blockingWindow } from "./quota.js";
 import { SessionStore, checkSessionId, NOTE_KINDS } from "./sessions.js";
 import { SPEC_ID, exportSession, validateSession, parseSessionText, upgradeRecord, fromClaudeCode, fromCodexRollout, unknownNote } from "./spec.js";
+import { fromPiSession, fromOpenCodeExport } from "./agent-logs.js";
 import { buildSkeleton, renderHandoff, renderEarlier, handoffVariants, mergeHandoff, HANDOFF_SCHEMA, enrichmentPrompt, splitSentences, RE } from "./handoff.js";
 import { buildCodeMap, rankFiles, codeMapTokens } from "./code-map.js";
 import { historyLine, hasBatonMcp } from "./history.js";
@@ -755,17 +756,19 @@ export class Gateway {
       },
       /**
        * Imports a session: a cli-baton/session/1 file, or a tool's own log with from: "claude" |
-       * "codex" (converted). Validated before anything is written. Returns { id, records, warnings }.
+       * "codex" | "pi" | "opencode" (converted; the last two are experimental, D-181). Validated before anything is written. Returns { id, records, warnings }.
        */
       import: (text, { id, from } = {}) => {
-        const records = from === "claude" ? fromClaudeCode(text, { id }) : from === "codex" ? fromCodexRollout(text, { id }) : parseSessionText(text).map((r) => upgradeRecord(r));
+        const records = from === "claude" ? fromClaudeCode(text, { id }) : from === "codex" ? fromCodexRollout(text, { id })
+          : from === "pi" ? fromPiSession(text, { id }) : from === "opencode" ? fromOpenCodeExport(text, { id })
+            : parseSessionText(text).map((r) => upgradeRecord(r));
         if (from == null && records[0]?.type !== "session") records.unshift({ type: "session", spec: SPEC_ID, id: id ?? "imported", created: records.find((r) => r.ts)?.ts ?? new Date(this.now()).toISOString() });
         const v = validateSession(records);
         if (!v.ok) throw new GatewayError(`not a valid ${SPEC_ID} session: ${v.errors.slice(0, 3).map((e) => `line ${e.line}: ${e.message}`).join("; ")}`, { code: "INVALID_REQUEST", details: v.errors });
         const sid = checkSessionId(id ?? records[0].id);
         const n = store.importRecords(sid, records);
         const damaged = records.damagedLines ?? [];
-        const warnings = damaged.length ? [...v.warnings, `${damaged.length} damaged line(s) of the ${from === "claude" ? "Claude Code" : "Codex"} log were read past (line${damaged.length === 1 ? "" : "s"} ${damaged.slice(0, 5).join(", ")}${damaged.length > 5 ? ", …" : ""}); the log itself was not changed`] : v.warnings;
+        const warnings = damaged.length ? [...v.warnings, `${damaged.length} damaged line(s) of the ${{ claude: "Claude Code", codex: "Codex", pi: "Pi" }[from] ?? from} log were read past (line${damaged.length === 1 ? "" : "s"} ${damaged.slice(0, 5).join(", ")}${damaged.length > 5 ? ", …" : ""}); the log itself was not changed`] : v.warnings;
         // Records of a kind the import doesn't know were skipped: said once, with their names (D-163).
         const unknown = records.unknownRecords ?? { count: 0, types: [] };
         if (unknown.count) warnings.push(unknownNote(unknown));

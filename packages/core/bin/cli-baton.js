@@ -144,6 +144,7 @@ The main path: watch, continue, relay
            --print [--allow-edits] [--verify "npm test"]   one headless agent turn instead
            When the agent you're in stops at its usage limit, the next one opens with the
                          handoff by itself (--no-switch: just tell me).
+           --from pi, --file <export.json> --from opencode, --on pi|opencode: experimental (D-181)
            --no-code-map         (continue and relay) leave out the handoff's code map: the files
                          the session touched or named, with their top-level symbols (on in a git repo)
   relay "<goal>" [--verify "npm test"] [--on codex,claude] [--max-turns 30] [--max-hours 24]
@@ -284,8 +285,9 @@ Experimental: these work, but may change or go away before 1.0
                          session with cli-baton" or "finish this unattended" works inside them
   sessions list | show <id> | handoff <id> | delete <id>
   sessions export <id> [--out file] [--strip-paths]   write a cli-baton/session/1 file
-  sessions import <file> [--from claude|codex] [--id name]
+  sessions import <file> [--from claude|codex|pi|opencode] [--id name]
                          import a session file, or convert a Claude Code / Codex session log
+                         (Pi's session file and \`opencode session export <id>\` are experimental)
   sessions validate <file>                            check a file against the session format
 
 Common: --config <file>   (default: ./clibaton.config.{json,yaml} or auto-detect)   --version   --help
@@ -674,6 +676,8 @@ Then run \`${SELF} detect\` again. \`${SELF} doctor\` explains anything that loo
       for (const p of await gw.doctor()) {
         if (!p.installed) { console.log(`· ${p.adapter.padEnd(10)} ${p.reason ?? "not installed"}`); continue; }
         console.log(`✓ ${p.adapter.padEnd(10)} ${p.version ?? "?"}  driver: ${p.selected ?? "none"}`);
+        // OpenCode and Pi (D-181): built from their docs, not yet run against the real CLIs.
+        if (p.experimental) console.log(`     ! ${p.experimental}; use it as @${p.targets?.[0] ?? p.adapter} or --on ${p.adapter} (it joins no alias)`);
         for (const d of p.drivers ?? []) console.log(`     ${d.available ? (d.id === p.selected ? "▶" : "·") : "✗"} ${d.id.padEnd(11)} ${d.reason}`);
         const f = p.features ?? {};
         console.log(`     native resume: ${f.nativeResume ? "yes" : "no"} · structured output: ${f.structuredOutput ? "native" : "prompt"} · streaming: ${f.streaming ? "yes" : "no"} · quota signal: ${f.quotaSignal ?? "none"} · ACP: ${f.acp ? "yes" : "no"}`);
