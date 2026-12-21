@@ -1945,3 +1945,20 @@ and why. P-entries were provisional choices made while the design awaited approv
   turns and 22 commands, with no unknown records. `continue --from opencode --show` gave a handoff
   with the user's goal, latest request and what was in progress. OpenCode turns still need the
   `opencode` command (D-181); the desktop app alone gives sessions to continue, not an agent to run.
+- **D-184 Editing agents run in auto mode by default.** D-149 made full access the default so a
+  relay never stalls on a prompt no one can answer. Claude Code and Codex now each have a mode that
+  answers those prompts themselves: Claude Code's auto mode (`--permission-mode auto`) and Codex's
+  automatic review (`--approve-for-me`: the `workspace-write` sandbox, with any command that needs
+  more sent to a reviewer model). The maintainer asked for auto as the default. So:
+  - `permissions` is `auto` (default), `full` or `safe`: in the config, CLI_BATON_PERMISSIONS,
+    `--permissions`, or the `permissions` request option. `--full-access` and
+    `--safe-permissions` are shorthands; `fullAccess: true/false` still works (full/safe).
+  - Codex gets it as config (`approval_policy="on-request"`, `approvals_reviewer="auto_review"`,
+    `sandbox_mode="workspace-write"`), because `codex exec resume` has no `--approve-for-me`.
+    Codex 0.162 accepts those keys and rejects an unknown reviewer (checked offline).
+  - Gemini, agy and OpenCode have no auto mode, so auto is safe for them; the Codex app-server
+    path is the same.
+  - **Honest limits.** Auto is a check, not a sandbox. In a real run, Claude Code in auto mode ran
+    the tests and a network command unattended, and it deleted a folder outside the project when
+    the prompt asked for that. The Codex reviewer's real run (a network command, a delete outside
+    the workspace) hasn't been done yet. The relay's start line says which mode it uses.

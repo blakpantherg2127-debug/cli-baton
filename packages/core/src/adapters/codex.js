@@ -145,8 +145,13 @@ export default defineAdapter({
       args.push("--ignore-user-config", "-c", 'sandbox_mode="read-only"', "-c", 'approval_policy="never"', "-c", 'web_search="disabled"', "--disable", "shell_tool");
     }
     if (req.target.effort) args.push("-c", `model_reasoning_effort="${req.target.effort}"`);
-    if (req.allowEdits && req.fullAccess) args.push("--dangerously-bypass-approvals-and-sandbox"); // the default (D-149)
-    else if (req.allowEdits) args.push("-c", 'sandbox_mode="workspace-write"');
+    if (req.allowEdits && req.fullAccess) args.push("--dangerously-bypass-approvals-and-sandbox"); // full access (D-149)
+    else if (req.allowEdits) {
+      args.push("-c", 'sandbox_mode="workspace-write"');
+      // Auto, the default (D-184): what `--approve-for-me` sets, as config so `exec resume` takes
+      // it too. A command that needs more than the sandbox goes to Codex's automatic reviewer.
+      if (req.permissions === "auto") args.push("-c", 'approval_policy="on-request"', "-c", 'approvals_reviewer="auto_review"');
+    }
     if (req.schema) {
       const schemaPath = join(dir, "schema.json");
       // Codex enforces OpenAI strict mode: send a strict-compatible version of the schema.

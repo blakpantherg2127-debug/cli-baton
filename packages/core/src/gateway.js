@@ -29,6 +29,9 @@ import { builtinAdapters } from "./adapters/index.js";
 import { MemoryStore } from "./memory.js";
 import { lessonsFor } from "./lessons.js";
 
+/** How much an editing turn may do without asking (D-184). */
+export const PERMISSION_MODES = ["auto", "full", "safe"];
+
 class Semaphore {
   constructor(max) { this.max = Math.max(1, max); this.active = 0; this.queue = []; }
   async acquire(signal) {
@@ -417,7 +420,9 @@ export class Gateway {
         // The project's tests, which an editing agent may run itself (cli-baton runs them after
         // every turn anyway); adapters that ask before every command allow just these (D-148).
         allowCommands: opts.allowEdits === true && opts.mode === "agent" && opts.verify ? [opts.verify] : [],
-        // Full access (no permission prompts, no sandbox) for editing turns, unless turned off (D-149).
+        // How much an editing turn may do without asking (D-184): "auto" by default (the CLI's own
+        // automatic review of risky commands), "full" (no prompts, no sandbox, D-149) or "safe".
+        permissions: opts.allowEdits === true && opts.mode === "agent" ? this.permissionMode(opts) : null,
         fullAccess: opts.allowEdits === true && opts.mode === "agent" && this.fullAccess(opts)
       };
       const ctx = this.baseCtx(attemptSignal, timeoutMs, invokeReq.mode === "agent" ? pythonPathFirst(invokeReq.cwd, this.env) : this.env);
@@ -642,13 +647,24 @@ export class Gateway {
   }
 
   /**
-   * Whether an editing turn runs with full access: by default yes; off with `fullAccess: false`,
-   * the `permissions: safe` setting, or CLI_BATON_PERMISSIONS=safe (D-149).
+   * How much an editing turn may do without asking (D-184), first of: the call's `permissions`
+   * (or `fullAccess`: true is "full", false is "safe"), CLI_BATON_PERMISSIONS, the `permissions`
+   * setting, else "auto".
+   *  - auto: the CLI decides per command (Claude Code's auto mode, Codex's automatic review in its
+   *    workspace-write sandbox); where a CLI has no such mode, the same as safe.
+   *  - full: no permission prompts, no sandbox, any command (D-149).
+   *  - safe: edits, the project's tests and read-only git.
    */
+  permissionMode(opts = {}) {
+    const pick = (v) => { const m = String(v ?? "").trim().toLowerCase(); return PERMISSION_MODES.includes(m) ? m : null; };
+    if (pick(opts.permissions)) return pick(opts.permissions);
+    if (opts.fullAccess != null) return opts.fullAccess === true ? "full" : "safe";
+    return pick(this.env.CLI_BATON_PERMISSIONS) ?? pick(this.settings?.permissions) ?? "auto";
+  }
+
+  /** Whether an editing turn runs with full access (no prompts, no sandbox): only in "full" mode. */
   fullAccess(opts = {}) {
-    if (opts.fullAccess != null) return opts.fullAccess === true;
-    if (String(this.env.CLI_BATON_PERMISSIONS ?? "").toLowerCase() === "safe") return false;
-    return String(this.settings?.permissions ?? "full").toLowerCase() !== "safe";
+    return this.permissionMode(opts) === "full";
   }
 
   /** After an agent turn: git state, the agent's plan and commands, and the user's verify command. */
@@ -823,6 +839,7 @@ function validateOptions(o) {
   if (o.mode != null && !["completion", "agent"].includes(o.mode)) bad('mode must be "completion" or "agent"');
   if (o.allowEdits != null && typeof o.allowEdits !== "boolean") bad("allowEdits must be a boolean");
   if (o.fullAccess != null && typeof o.fullAccess !== "boolean") bad("fullAccess must be a boolean");
+  if (o.permissions != null && !PERMISSION_MODES.includes(String(o.permissions).toLowerCase())) bad(`permissions must be one of ${PERMISSION_MODES.join(", ")}`);
   if (o.budget != null && (typeof o.budget !== "object" || Object.values(o.budget).some((v) => !(typeof v === "number" && v >= 0)))) bad("budget values must be non-negative numbers");
   if (o.context != null && !Array.isArray(o.context)) bad("context must be an array of sources");
   if (o.verify != null && (typeof o.verify !== "string" || !o.verify.trim())) bad('verify must be a command string, e.g. "npm test"');
