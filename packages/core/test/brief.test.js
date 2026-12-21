@@ -267,3 +267,23 @@ test("relay --show-brief prints the brief and runs nothing", () => {
   assert.equal(git(dir, "rev-parse", "HEAD"), head);
   assert.equal(git(dir, "branch", "--list", "baton/*"), "", "no branch made");
 });
+
+test("brief, found for real on cli-baton's own repo: tests are code, the goal's words find the nearest, the checklist outlasts the reading, and the reading is told it hasn't seen the code", async () => {
+  const { nearestTests, renderBrief, sharpenPrompt, criteriaSection } = await import("../src/brief.js");
+  const files = ["docs/spec/session-v1.md", "docs/spec/handoff.md", "packages/core/test/pr.test.js", "packages/core/test/dashboard.test.js", "packages/core/src/dashboard.js"];
+  // "Tests live in docs/spec/, named *.md" was what it said.
+  const t = nearestTests(files, [], ["Add", "a", "dark", "mode", "toggle", "to", "the", "dashboard"]);
+  assert.equal(t.folder, "packages/core/test/");
+  assert.equal(t.naming, "*.test.js");
+  assert.equal(t.examples[0], "packages/core/test/dashboard.test.js");
+  // Over the cap, the reading of the goal is trimmed before the checklist goes.
+  const long = Array.from({ length: 8 }, (_, i) => `Criterion ${i} ${"word ".repeat(30)}`);
+  const r = renderBrief([
+    { id: "conventions", title: "This project", lines: ["The test command is `npm test`."], priority: 3 },
+    { id: "checklist", title: "Before you call it done", lines: ["Write tests that fail without the change and pass with it."], priority: 4 },
+    criteriaSection(long)
+  ], { cap: 300 });
+  assert.match(r.text, /Write tests that fail without the change/);
+  assert.match(r.text, /npm test/);
+  assert.match(sharpenPrompt("Add dark mode."), /You haven't seen the code/);
+});
