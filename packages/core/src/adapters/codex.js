@@ -11,6 +11,7 @@ import { lastLines } from "../prompt.js";
 import { estimateTokens } from "../tokens.js";
 import { toStrictSchema, stripStrictNulls, isStrictSchema } from "../schema.js";
 import { probeCli, helpHas } from "../probe.js";
+import { codexHasAuto } from "../permissions.js";
 import { openaiApiUsd } from "../api-prices.js";
 import { readCodexQuota, runAppServerTurn, listCodexModels } from "./codex-app-server.js";
 
@@ -79,7 +80,9 @@ export async function probeCodex(bin, env) {
       streaming: false,
       quotaSignal: appServer ? "app-server account/rateLimits" : null,
       agentMode: true,
-      acp: false
+      acp: false,
+      // What `--approve-for-me` sets (D-188): recent versions only.
+      autoMode: codexHasAuto(p.help)
     }
   };
 }
@@ -150,7 +153,8 @@ export default defineAdapter({
       args.push("-c", 'sandbox_mode="workspace-write"');
       // Auto, the default (D-184): what `--approve-for-me` sets, as config so `exec resume` takes
       // it too. A command that needs more than the sandbox goes to Codex's automatic reviewer.
-      if (req.permissions === "auto") args.push("-c", 'approval_policy="on-request"', "-c", 'approvals_reviewer="auto_review"');
+      // On a Codex too old for it (no --approve-for-me), the sandbox alone, as safe (D-188).
+      if (req.permissions === "auto" && (await probeCodex(bin, ctx.env)).features.autoMode !== false) args.push("-c", 'approval_policy="on-request"', "-c", 'approvals_reviewer="auto_review"');
     }
     if (req.schema) {
       const schemaPath = join(dir, "schema.json");

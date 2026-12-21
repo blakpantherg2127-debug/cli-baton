@@ -726,6 +726,8 @@ Then run \`${SELF} detect\` again. \`${SELF} doctor\` explains anything that loo
       for (const d of gw.detected) console.log(`${d.found ? "✓" : "·"} ${d.adapter.padEnd(18)} ${d.found ? d.targets.join(", ") : d.reason}`);
       if (!Object.keys(gw.config.targets).length) line(false, "no backends found: install a CLI (claude, codex, agy, gemini) or set an API key");
       console.log("\nWhat each installed version supports (probed with --version/--help; no model calls):");
+      const { effectivePermissions } = await import("../src/permissions.js");
+      const asked = gw.permissionMode();
       for (const p of await gw.doctor()) {
         if (!p.installed) { console.log(`· ${p.adapter.padEnd(10)} ${p.reason ?? "not installed"}`); continue; }
         console.log(`✓ ${p.adapter.padEnd(10)} ${p.version ?? "?"}  driver: ${p.selected ?? "none"}`);
@@ -734,6 +736,9 @@ Then run \`${SELF} detect\` again. \`${SELF} doctor\` explains anything that loo
         for (const d of p.drivers ?? []) console.log(`     ${d.available ? (d.id === p.selected ? "▶" : "·") : "✗"} ${d.id.padEnd(11)} ${d.reason}`);
         const f = p.features ?? {};
         console.log(`     native resume: ${f.nativeResume ? "yes" : "no"} · structured output: ${f.structuredOutput ? "native" : "prompt"} · streaming: ${f.streaming ? "yes" : "no"} · quota signal: ${f.quotaSignal ?? "none"} · ACP: ${f.acp ? "yes" : "no"}`);
+        // What editing turns run with on this version (D-188): auto falls back to safe on a CLI too old for it.
+        const perm = effectivePermissions(asked, p.adapter, f.autoMode ?? null);
+        console.log(`     permissions: ${perm.label}${perm.fellBack ? ` (update ${p.adapter === "claude" ? "Claude Code" : "Codex"} for auto mode; until then: edits, the project's tests and read-only git)` : ""}`);
       }
       // The agents' own logs: does cli-baton still understand every kind of record in the newest one? (D-163)
       console.log("\nThe agents' newest logs (read only, never changed):");

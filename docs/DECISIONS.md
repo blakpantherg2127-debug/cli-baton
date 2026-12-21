@@ -2040,6 +2040,26 @@ and why. P-entries were provisional choices made while the design awaited approv
   Tested with a fake fetch and a receiver on 127.0.0.1 that checks the signature; never with a
   real remote webhook.
 
+- **D-188 Auto mode falls back to safe on a CLI too old for it.** D-184 made auto the default:
+  Claude Code's `--permission-mode auto`, and for Codex the config `--approve-for-me` sets
+  (`approval_policy="on-request"`, `approvals_reviewer="auto_review"`). An older Claude Code
+  rejects `auto` as a mode, and an older Codex doesn't know the reviewer setting, so the turn
+  would fail on a machine nobody updated.
+  - The existing probe (`--version` and `--help`, cached per executable) decides. Claude: the
+    text of the `--permission-mode` option itself must list `auto` (the word elsewhere in the
+    help doesn't count). Codex: `exec --help` must list `--approve-for-me`.
+  - Supported: auto, as before. Not supported: that CLI's editing turns run safe (Claude
+    `acceptEdits`, Codex `workspace-write` alone), which both old versions have. Help that
+    couldn't be read at all counts as unknown and keeps auto: the CLI then says what is wrong.
+  - Said once, where people look: a line in the relay's start ("Codex 0.40.0 is too old for auto
+    mode, so it runs with safe permissions … Update it to get auto mode"), a `permissions:` line
+    per CLI in `cli-baton doctor`, and the same under each agent on the dashboard (auto, full,
+    safe, or "auto → safe: CLI too old"). Gemini, agy and OpenCode show safe: they have no auto
+    mode of their own (D-184).
+
+  Tested with the fake CLIs' modern and legacy help text, and a stand-in for the probe in the
+  relay test. Not checked against a real old Claude Code or Codex.
+
 - **D-190 The dashboard fits a phone.** D-186 made the dashboard reachable from a phone and gave
   its buttons 44-pixel targets, but the tables (agents, queued tasks, spending, what was learned,
   devices) stayed wide, so a phone scrolled sideways to read a reset time.

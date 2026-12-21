@@ -85,7 +85,8 @@ It edits code without you watching, so here is exactly what it does:
   reach outside the worktree (measured: both CLIs deleted a folder outside the project when the
   prompt asked them to), and text in your repo or a page it reads could steer it. Gemini, agy
   and OpenCode have no such mode, so they get edits and your tests. The checker and reviewers stay
-  read-only. Choose with **`--permissions auto|full|safe`** (or `CLI_BATON_PERMISSIONS`, or
+  read-only. Auto needs a recent Claude Code and Codex; an older one gets safe instead, and the
+  relay's first lines and `cli-baton doctor` say so. Choose with **`--permissions auto|full|safe`** (or `CLI_BATON_PERMISSIONS`, or
   `"permissions"` in the config):
   - **`full`** (`--full-access`): each CLI's bypass mode (Claude `--dangerously-skip-permissions`,
     Codex `--dangerously-bypass-approvals-and-sandbox`, Gemini `yolo`). No prompts, no sandbox,
