@@ -83,8 +83,8 @@ export function projectTestCommand(cwd) {
  */
 export function inferVerify({ cwd, records = null, tool = null, platform = process.platform }) {
   const fromSession = testCommandFromSession(records, platform);
-  if (fromSession) return { command: fromSession, why: `the test command your ${tool === "codex" ? "Codex" : tool === "agy" ? "Antigravity" : "Claude Code"} session last ran` };
+  if (fromSession) return { command: fromSession, from: "session", why: `the test command your ${tool === "codex" ? "Codex" : tool === "agy" ? "Antigravity" : "Claude Code"} session last ran` };
   const fromProject = projectTestCommand(cwd);
-  if (fromProject) return { command: fromProject, why: "the project's own test command" };
+  if (fromProject) return { command: fromProject, from: "project", why: "the project's own test command" };
   return null;
 }

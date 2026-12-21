@@ -289,7 +289,7 @@ function waitWhy(gw) {
 function chosenVerify(found, info) {
   if (!found) throw new GatewayError("relay needs --verify: the command that proves the task is done", { code: "INVALID_REQUEST", hint: 'cli-baton found no test command in the session or the project. Pass one, for example --verify "npm test"; the relay stops when it passes.' });
   info(`  checking the work with \`${found.command}\` (${found.why}; --verify "<command>" picks another)`);
-  return found.command;
+  return found;
 }
 
 export async function relay(gw, o) {
@@ -433,7 +433,7 @@ async function runRelay(gw, o) {
   if (!st) {
     if (!o.goal && !o.pickup) throw new GatewayError('usage: cli-baton relay "<goal>" --verify "<test command>"   (or --pickup to finish your latest Claude Code, Codex or Antigravity session)', { code: "INVALID_REQUEST" });
     // No --verify: the project's own test command (D-170). A pickup looks at its session first, below.
-    if (!o.verify && !o.pickup) o.verify = chosenVerify(inferVerify({ cwd: o.cwd }), info);
+    if (!o.verify && !o.pickup) ({ command: o.verify, from: o.verifyFrom } = chosenVerify(inferVerify({ cwd: o.cwd }), info));
     const stamp = new Date(now()).toISOString().replace(/[-:]/g, "").replace(/\..*$/, "").replace("T", "-");
     const base = (await git(o.cwd, ["rev-parse", "HEAD"], o.signal)).out || null;
     if (o.worktree && !o.pickup) {
@@ -444,7 +444,7 @@ async function runRelay(gw, o) {
       if (readRelay(gw, id)) throw new GatewayError(`a relay with id ${id} already exists`, { code: "INVALID_REQUEST", hint: `Resume it with \`cli-baton relay --resume --id ${id}\`.` });
       const into = (await git(o.cwd, ["symbolic-ref", "--quiet", "--short", "HEAD"], o.signal)).out || base;
       const topDir = top.out;
-      st = { version: 1, id, pid: process.pid, goal: o.goal ?? null, verify: o.verify, branch: `baton/relay-${id}`, base, into, worktree: join(worktreeRoot(gw, topDir, o), id), repo: topDir,
+      st = { version: 1, id, pid: process.pid, goal: o.goal ?? null, verify: o.verify, ...(o.verifyFrom ? { verifyFrom: o.verifyFrom } : {}), branch: `baton/relay-${id}`, base, into, worktree: join(worktreeRoot(gw, topDir, o), id), repo: topDir,
         setup: o.setup === "none" ? null : o.setup ?? detectSetup(topDir), ...(o.queue ? { queue: o.queue } : {}),
         review: o.review ? { by: o.reviewBy ?? null } : null, reviews: [], sessionId: `relay-${id}`, startedAt: now(), status: "running", turns: [] };
       fresh = true;
@@ -464,7 +464,7 @@ async function runRelay(gw, o) {
     // uncommitted work is that session's, so it becomes the relay's first checkpoint, in place.
     const picked = o.pickup ? await pickUp(gw, { cwd: o.cwd, from: o.from, file: o.file, env: o.env }) : null;
     if (picked) info(picked.message);
-    if (!o.verify) o.verify = chosenVerify(inferVerify({ cwd: o.cwd, records: picked ? gw.sessionStore.records(picked.id) : null, tool: picked?.source?.tool }), info);
+    if (!o.verify) ({ command: o.verify, from: o.verifyFrom } = chosenVerify(inferVerify({ cwd: o.cwd, records: picked ? gw.sessionStore.records(picked.id) : null, tool: picked?.source?.tool }), info));
     // Build output the project's .gitignore misses (target/, node_modules/ …) isn't the user's work.
     const dirty = await git(o.cwd, ["status", "--porcelain", "--", ".", ":(exclude).clibaton", ...(await untrackedExclusions(o.cwd, info, o.signal))], o.signal);
     if (dirty.out && !picked && existing?.status === "running") throw new GatewayError("a relay in this folder was cut off before it finished, and left uncommitted work", { code: "INVALID_REQUEST", hint: `Run \`cli-baton relay --resume\`: it commits that work as a checkpoint on ${existing.branch} and carries on.` });
@@ -478,7 +478,7 @@ async function runRelay(gw, o) {
     const sw = await git(o.cwd, ["switch", "-c", branch], o.signal);
     if (!sw.ok) throw new GatewayError(`could not create branch ${branch}: ${sw.err}`, { code: "INVALID_REQUEST" });
     if (picked && dirty.out) await checkpoint(o.cwd, info, `relay: work in progress from the ${picked.source.tool} session`, o.signal);
-    st = { version: 1, pid: process.pid, goal: o.goal ?? null, verify: o.verify, branch, base, review: o.review ? { by: o.reviewBy ?? null } : null, reviews: [], sessionId: picked ? picked.id : `relay-${stamp}`, startedAt: now(), status: "running", turns: [],
+    st = { version: 1, pid: process.pid, goal: o.goal ?? null, verify: o.verify, ...(o.verifyFrom ? { verifyFrom: o.verifyFrom } : {}), branch, base, review: o.review ? { by: o.reviewBy ?? null } : null, reviews: [], sessionId: picked ? picked.id : `relay-${stamp}`, startedAt: now(), status: "running", turns: [],
       ...(picked ? { pickedUp: { tool: picked.source.tool, nativeId: String(picked.source.id) }, avoidFirst: picked.switchFrom } : {}) };
     writeRelay(gw, st);
     info(`Relay started on branch ${branch} (session ${st.sessionId}). Stop any time with Ctrl-C; \`cli-baton relay --resume\` carries on.`);
