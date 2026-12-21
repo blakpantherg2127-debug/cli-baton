@@ -3,11 +3,13 @@
 // loaded; with --print it runs one headless agent turn and streams it. `cli-baton run`: one prompt
 // with failover.
 import { join } from "node:path";
+import { tmpdir } from "node:os";
 import { readFileSync, statSync } from "node:fs";
 import { latestSession, claudeProjectsDir, codexSessionsDir, claudeSlug } from "./locate.js";
 import { GatewayError } from "./errors.js";
 import { fromClaudeCode, fromCodexRollout, unknownNote } from "./spec.js";
 import { fromPiSession, fromOpenCodeExport } from "./agent-logs.js";
+import { openCodeDbSessions, exportFileFromDb } from "./opencode-db.js";
 import { agyActivityMs, pickAgySession } from "./acp-sessions.js";
 import { agyBin } from "./adapters/agy.js";
 import { readLineage, writeLineage, writeHandoffFiles, firstMessage, interactiveCommand, runInteractive, INTERACTIVE } from "./interactive.js";
@@ -145,6 +147,14 @@ export async function pickUp(gw, o) {
     source = { tool: o.from, file: o.file, id: sessionIdOfLog(o.file, o.from), mtime: statSync(o.file).mtimeMs };
   } else {
     source = o.from === "agy" ? null : latestSession(o.cwd, { from: o.from, env });
+    // OpenCode Desktop keeps its sessions in its own database, not in files (D-183).
+    if (!o.from || o.from === "opencode") {
+      const oc = (await openCodeDbSessions(o.cwd, env).catch(() => []))[0];
+      if (oc && oc.mtime > (source?.mtime ?? 0)) {
+        const file = await exportFileFromDb(oc.id, env, join(gw.workDir ?? tmpdir(), "opencode")).catch(() => null);
+        if (file) source = { tool: "opencode", file, id: oc.id, mtime: oc.mtime };
+      }
+    }
     // Antigravity: asked over ACP only when it may hold the newest session (one stat call decides).
     const agy = (o.from === "agy" || !o.from) ? agyBin(env) : null;
     if (agy && (o.from === "agy" || agyActivityMs(env) > (source?.mtime ?? 0))) {
