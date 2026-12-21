@@ -436,6 +436,9 @@ async function runRelay(gw, o) {
 
   const existing = o.resume ? pickResumable(gw, o) : readRelay(gw);
   let st = o.resume ? existing : null, fresh = false;
+  // Resuming a relay you dismissed makes it yours again: it shows on the dashboard and in "Needs
+  // you" once more (D-174). Kept, it ran and finished out of sight.
+  if (st?.dismissedAt) delete st.dismissedAt;
   if (o.resume && !st) throw new GatewayError("no relay to resume in this folder", { code: "INVALID_REQUEST", hint: 'Start one with `cli-baton relay "<goal>" --verify "npm test"`.' });
   const corrections = [].concat(o.correct ?? []).filter(Boolean);
   if (st?.status === "done" && o.resume) {
