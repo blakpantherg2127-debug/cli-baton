@@ -1958,10 +1958,18 @@ and why. P-entries were provisional choices made while the design awaited approv
     Codex 0.162 accepts those keys and rejects an unknown reviewer (checked offline).
   - Gemini, agy and OpenCode have no auto mode, so auto is safe for them; the Codex app-server
     path is the same.
-  - **Honest limits.** Auto is a check, not a sandbox. In a real run, Claude Code in auto mode ran
-    the tests and a network command unattended, and it deleted a folder outside the project when
-    the prompt asked for that. The Codex reviewer's real run (a network command, a delete outside
-    the workspace) hasn't been done yet. The relay's start line says which mode it uses.
+  - **Honest limits, measured on Windows.** Auto is a check on what the task asks for, not a guard
+    against a task that asks for something destructive.
+    - Claude Code in auto mode ran the tests and a network command unattended, and deleted a folder
+      outside the project when the prompt asked for that. Through a real relay (Sonnet, one turn),
+      its own log says `auto`; it edited and ran `npm test` with no prompt and no refusal.
+    - Codex (gpt-6.1-terra, 3 runs): `npm test` ran in the sandbox. The sandbox blocks the network
+      (npm reported ENOTCACHED); once Codex asked to retry with network access and it was allowed.
+      A delete outside the workspace (and outside %TEMP%, which the sandbox lets agents write) ran
+      every time the prompt asked for it. `codex sandbox` on its own refuses that same delete, so
+      it went through Codex's reviewer, which approved it. `codex exec --json` shows no reviewer
+      events, so cli-baton can't report the reviewer's reasons.
+    - The relay's start line says which mode it uses.
 - **D-186 The dashboard on a phone, opt-in, paired, CSRF-checked.** People on two $20 plans start
   a relay and walk away; what needs them (a stopped session, an interrupted relay, done work not
   merged) should reach their phone with a button, without opening their machine to the internet.

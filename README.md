@@ -82,7 +82,8 @@ It edits code without you watching, so here is exactly what it does:
   `--approve-for-me` sets: the `workspace-write` sandbox, with commands that need more sent to
   Codex's reviewer). Routine work (installs, builds, tests) runs unattended, and actions that look
   risky are refused. It is a check, not a sandbox: an action the task clearly asks for can still
-  reach outside the worktree, and text in your repo or a page it reads could steer it. Gemini, agy
+  reach outside the worktree (measured: both CLIs deleted a folder outside the project when the
+  prompt asked them to), and text in your repo or a page it reads could steer it. Gemini, agy
   and OpenCode have no such mode, so they get edits and your tests. The checker and reviewers stay
   read-only. Choose with **`--permissions auto|full|safe`** (or `CLI_BATON_PERMISSIONS`, or
   `"permissions"` in the config):
