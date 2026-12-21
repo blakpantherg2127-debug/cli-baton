@@ -5,7 +5,8 @@
 // never reaches a server log), like `quota --serve`.
 import { createServer } from "node:http";
 import { FINAL_STATUSES } from "./relay-status.js";
-import { existsSync, readdirSync, statSync, openSync, readSync, closeSync } from "node:fs";
+import { existsSync, readdirSync, statSync, openSync, readSync, closeSync, mkdirSync } from "node:fs";
+import { spawn } from "node:child_process";
 import { claudeProjectsDir } from "./locate.js";
 import { join, resolve, basename } from "node:path";
 import { tokenMatches } from "./server.js";
@@ -186,7 +187,7 @@ function relay(r){const ph=r.phase==="waiting"&&r.awaiting?["warn","waiting for 
  const spend=r.spent&&(r.spent.input||r.spent.output)?num(r.spent.input+r.spent.output)+' tokens'+(r.spent.usd?' · '+usd(r.spent.usd):''):'';
  return '<div class="card"><div class="row"><span class="goal">'+esc(r.goal||"(picked up session)")+'</span><span class="st '+ph[0]+'">'+esc(ph[1])+'</span></div>'+
  '<div class="muted">'+where+' · '+(r.turns===1?"1 turn":r.turns?r.turns+" turns":"no turns yet")+(r.agents.length?' on '+r.agents.map(esc).join(", "):'')+(r.switches?' · switched '+r.switches+'×':'')+(now?' · '+now:'')+(r.tests?' · tests: '+esc(r.tests):'')+(spend?' · '+spend:'')+(r.startedAt?' · started '+rel(r.startedAt):'')+'</div>'+
- (r.phase==="interrupted"?'<div class="muted">its process stopped (a crash, a reboot or a kill) before it finished; <code>cli-baton relay --resume-all</code> picks it up where it was</div>':'')+(r.phase==="finished"?verif(r.verification,r.status)+(r.summary?'<div class="muted" style="white-space:pre-line">'+esc(r.summary)+'</div>':''):(r.verification?verif(r.verification,r.status):''))+(r.merge?'<div class="muted">'+(r.merge.clean?'merges cleanly into '+esc(r.merge.into):'conflicts with '+esc(r.merge.into)+' in '+r.merge.conflicts.map(esc).join(", "))+'</div>':'')+'</div>'}
+ (r.phase==="interrupted"?'<div class="muted">its process stopped (a crash, a reboot or a kill) before it finished; <code>cli-baton relay --resume-all</code> picks it up where it was</div>'+'<div class="muted"><button type="button" class="resume" data-path="'+esc(r.path)+'" data-id="'+esc(r.id)+'">Resume</button> <span class="rs">'+esc(said[(r.path??"")+"|"+(r.id??"")]||"")+'</span></div>':'')+(r.phase==="finished"?verif(r.verification,r.status)+(r.summary?'<div class="muted" style="white-space:pre-line">'+esc(r.summary)+'</div>':''):(r.verification?verif(r.verification,r.status):''))+(r.merge?'<div class="muted">'+(r.merge.clean?'merges cleanly into '+esc(r.merge.into):'conflicts with '+esc(r.merge.into)+' in '+r.merge.conflicts.map(esc).join(", "))+'</div>':'')+'</div>'}
 async function load(){const res=await fetch("/dashboard.json",{headers:{authorization:"Bearer "+token}});
  if(res.status===401){$("sub").textContent="Open the link printed by cli-baton dashboard (it carries the token).";return}
  const d=await res.json();$("sub").textContent=d.projects.length+" project(s) · updated "+new Date(d.at).toLocaleTimeString();
@@ -203,17 +204,50 @@ async function load(){const res=await fetch("/dashboard.json",{headers:{authoriz
  const s=d.spending;const rows=Object.entries(s.byAgent);
  $("spend").innerHTML='<p>'+num(s.total.input)+' input and '+num(s.total.output)+' output tokens across the relays shown'+(s.total.usd?', '+usd(s.total.usd)+' priced':'')+'. <span class="muted">Subscription CLIs report no price.</span></p>'+(rows.length?'<table><tr><th>agent</th><th>turns</th><th>tokens</th><th>priced</th></tr>'+rows.map(([k,v])=>'<tr><td>'+esc(k)+'</td><td>'+v.turns+'</td><td>'+num(v.input+v.output)+'</td><td>'+(usd(v.usd)||'<span class="muted">–</span>')+'</td></tr>').join("")+'</table>':'');
  $("finished").innerHTML=d.finished.length?d.finished.map(relay).join(""):'<p class="empty">No finished task yet.</p>'}
+const said={};
+async function resume(b){const k=b.dataset.path+"|"+b.dataset.id,s=b.parentNode.querySelector(".rs");b.disabled=true;said[k]="starting…";if(s)s.textContent=said[k];
+ try{const r=await fetch("/resume",{method:"POST",headers:{authorization:"Bearer "+token,"content-type":"application/json"},body:JSON.stringify({project:b.dataset.path,id:b.dataset.id})});const j=await r.json().catch(()=>({}));
+  said[k]=j.ok?"resumed (pid "+j.pid+"); log: .clibaton/relay.log":"not resumed: "+(j.reason||j.error||r.status)}
+ catch(e){said[k]="not resumed: "+e.message}
+ if(s)s.textContent=said[k];b.disabled=false;load().then(null,()=>{})}
+if(document.addEventListener)document.addEventListener("click",(e)=>{const b=e.target&&e.target.closest&&e.target.closest("button.resume");if(b)resume(b)});
 $("rc").onclick=async()=>{const b=$("rc");b.disabled=true;$("rcs").textContent="asking Claude…";
  try{const r=await fetch("/refresh-claude",{method:"POST",headers:{authorization:"Bearer "+token}});const j=await r.json();
   $("rcs").textContent=j.ok?(j.throttled?"refreshed under a minute ago; showing that reading":"refreshed just now on "+j.target):("not refreshed: "+(j.reason||j.error||r.status));await load();}
  catch(e){$("rcs").textContent="not refreshed: "+e.message}finally{setTimeout(()=>{b.disabled=false},60000)}};
 load().catch((e)=>{$("sub").textContent="Could not load: "+e.message});setInterval(()=>load().catch(()=>{}),10000);</script></body></html>`;
 
-/** Starts the dashboard. Returns { url, close }. */
-export async function serveDashboard({ gateway, token, host = "127.0.0.1", port = 4120, cwds = () => [], alive }) {
+/**
+ * Starts `cli-baton relay --resume --id <id>` in `cwd` as a detached background process, with the
+ * node and the cli-baton this dashboard runs on; its output goes to .clibaton/relay.log. Returns { pid }.
+ */
+export function launchResume({ cwd, id, node = process.execPath, entry = process.argv[1] }) {
+  mkdirSync(join(cwd, ".clibaton"), { recursive: true });
+  const log = openSync(join(cwd, ".clibaton", "relay.log"), "a");
+  try {
+    const child = spawn(node, [entry, "relay", "--resume", "--id", String(id)], { cwd, stdio: ["ignore", log, log], detached: true, windowsHide: true });
+    child.on("error", () => {});
+    child.unref();
+    return { pid: child.pid };
+  } finally { closeSync(log); }
+}
+
+function readBody(req, limit = 16384) {
+  return new Promise((ok, fail) => {
+    let size = 0; const parts = [];
+    req.on("data", (c) => { size += c.length; if (size > limit) { fail(Object.assign(new Error("request too large"), { status: 413 })); req.destroy(); } else parts.push(c); });
+    req.on("end", () => ok(Buffer.concat(parts).toString("utf8")));
+    req.on("error", fail);
+  });
+}
+
+/** Starts the dashboard. Returns { url, close }. `launch` starts a resumed relay (see launchResume); tests pass their own. */
+export async function serveDashboard({ gateway, token, host = "127.0.0.1", port = 4120, cwds = () => [], alive, launch = launchResume }) {
   if (!LOOPBACK.has(host)) throw new GatewayError(`refusing to listen on ${host}: the dashboard is loopback only`, { code: "CONFIG_INVALID" });
   if (!token) throw new GatewayError("the dashboard needs a token", { code: "CONFIG_INVALID" });
   let lastLive = 0;
+  const resumed = new Map(); // `${path}|${id}` → pid of the process this dashboard started (or "starting")
+  const isAlive = alive ?? pidAlive;
   const server = createServer(async (req, res) => {
     const url = new URL(req.url, "http://localhost");
     const sec = { "cache-control": "no-store", "x-frame-options": "DENY", "x-content-type-options": "nosniff", "referrer-policy": "no-referrer", "content-security-policy": "default-src 'self'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'" };
@@ -233,6 +267,32 @@ export async function serveDashboard({ gateway, token, host = "127.0.0.1", port 
         const r = await refreshClaudeUsage(gateway);
         res.writeHead(200, { ...sec, "content-type": "application/json" });
         return res.end(JSON.stringify(r));
+      }
+      // Resume one interrupted relay, only one this dashboard's own report lists as interrupted.
+      if (req.method === "POST" && url.pathname === "/resume") {
+        const send = (status, body) => { res.writeHead(status, { ...sec, "content-type": "application/json" }); return res.end(JSON.stringify(body)); };
+        if (!tokenMatches(req.headers.authorization, token)) return send(401, { error: "token required" });
+        let ask;
+        try { ask = JSON.parse(await readBody(req)); } catch (e) { return send(e.status ?? 400, { ok: false, reason: e.status ? e.message : "the request is not JSON" }); }
+        const project = typeof ask?.project === "string" ? ask.project : "", id = typeof ask?.id === "string" || typeof ask?.id === "number" ? String(ask.id) : "";
+        if (!project) return send(400, { ok: false, reason: "a project folder and a relay id are needed" });
+        // A relay saved by an older cli-baton has no id, and --resume --id needs one.
+        if (!id) return send(400, { ok: false, reason: `this relay was saved by an older cli-baton without an id; run \`cli-baton relay --resume-all\` in ${resolve(project)}` });
+        const folders = (typeof cwds === "function" ? cwds() : cwds).map((c) => resolve(c));
+        const path = resolve(project);
+        if (!folders.includes(path)) return send(404, { ok: false, reason: "not a project folder this dashboard knows" });
+        const d = await dashboardReport(gateway, { cwds: [path], quota: false, ...(alive ? { alive } : {}) });
+        const row = [...d.relays, ...d.finished].find((r) => r.id != null && String(r.id) === id && r.path && resolve(r.path) === path);
+        if (!row) return send(404, { ok: false, reason: `no relay ${id} in ${path}` });
+        const key = `${path}|${id}`, prev = resumed.get(key);
+        if (prev === "starting" || (prev && isAlive(prev))) return send(409, { ok: false, reason: `already resumed${prev === "starting" ? "" : ` (pid ${prev})`}; it is still running` });
+        if (row.phase !== "interrupted") return send(409, { ok: false, reason: `relay ${id} is ${row.phase === "finished" ? row.status : row.phase}, not interrupted` });
+        resumed.set(key, "starting"); // no await between the check and this: a second click can't slip in
+        let started;
+        try { started = await launch({ cwd: path, id }); } catch (e) { resumed.delete(key); throw e; }
+        if (!started?.pid) { resumed.delete(key); return send(500, { ok: false, reason: "the relay process did not start" }); }
+        resumed.set(key, started.pid);
+        return send(200, { ok: true, pid: started.pid });
       }
       res.writeHead(404, sec); res.end();
     } catch (e) { res.writeHead(500, { ...sec, "content-type": "application/json" }); res.end(JSON.stringify({ error: gateway.redact(String(e?.message ?? e)) })); }

@@ -2,14 +2,15 @@
 // spending, and every task's verification result. Agents are scripted; git, files and tests are real.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, writeFileSync, readFileSync, mkdirSync } from "node:fs";
+import { mkdtempSync, writeFileSync, readFileSync, mkdirSync, realpathSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, basename } from "node:path";
 import { execFileSync } from "node:child_process";
 import { createGateway } from "../src/index.js";
 import { relay, writeRelay } from "../src/relay.js";
 import { registerRelay } from "../src/supervise.js";
-import { dashboardReport, serveDashboard, projectFolders, renderDashboardText } from "../src/dashboard.js";
+import { dashboardReport, serveDashboard, projectFolders, renderDashboardText, launchResume } from "../src/dashboard.js";
+import { resolve } from "node:path";
 
 const git = (cwd, ...args) => execFileSync("git", args, { cwd, encoding: "utf8" }).trim();
 // These tests are about other behaviour; checking the work against the goal has its own tests (completion.test.js).
@@ -366,4 +367,123 @@ test("Refresh Claude usage: one small call on Haiku, only when asked, at most on
     const haiku = d.agents.find((a) => a.target === "claude-haiku");
     assert.equal(haiku.window.usedPercent, 36, "the dashboard shows the fresh reading");
   } finally { await s.close(); await gw.close(); }
+});
+
+test("Resume button: POST /resume starts only an interrupted relay of a known project, behind the token, never twice", async () => {
+  const dir = repo(), other = repo();
+  const gw = await gateway(dir);
+  const view = { stateDir: join(dir, ".clibaton") };
+  writeRelay(view, { version: 1, id: "r-1", worktree: join(dir, "w1"), pid: 999999991, goal: "Cut off.", status: "running", startedAt: 1, turns: [] });
+  writeRelay(view, { version: 1, id: "r-2", worktree: join(dir, "w2"), pid: 999999992, goal: "Also cut off.", status: "running", startedAt: 1, turns: [] });
+  writeRelay(view, { version: 1, id: "d-1", worktree: join(dir, "w3"), goal: "Finished.", status: "done", startedAt: 1, endedAt: 2, turns: [] });
+  writeRelay(view, { version: 1, id: "run-1", worktree: join(dir, "w4"), pid: process.pid, goal: "Running.", status: "running", startedAt: 1, turns: [] });
+  writeRelay({ stateDir: join(other, ".clibaton") }, { version: 1, id: "o-1", worktree: join(other, "w"), pid: 999999993, goal: "Elsewhere.", status: "running", startedAt: 1, turns: [] });
+  const launched = [];
+  let nextPid = 4242;
+  const live = new Set([process.pid]);
+  const launch = async ({ cwd, id }) => { launched.push({ cwd, id }); await new Promise((r) => setTimeout(r, 30)); const pid = nextPid++; live.add(pid); return { pid }; };
+  const token = "resume-token-0123456789abcdef";
+  const s = await serveDashboard({ gateway: gw, token, port: 0, cwds: () => [dir], alive: (pid) => live.has(pid), launch });
+  const post = (body, auth = `Bearer ${token}`) => fetch(s.url + "/resume", { method: "POST", headers: { "content-type": "application/json", ...(auth ? { authorization: auth } : {}) }, body: JSON.stringify(body) });
+  try {
+    assert.equal((await post({ project: dir, id: "r-1" }, null)).status, 401);
+    assert.equal((await post({ project: dir, id: "r-1" }, "Bearer wrong")).status, 401);
+    assert.equal((await fetch(s.url + "/resume", { headers: { authorization: `Bearer ${token}` } })).status, 404, "only a POST resumes");
+    const noId = await post({ project: dir, id: "" });
+    assert.equal(noId.status, 400);
+    assert.match((await noId.json()).reason, /older cli-baton without an id; run `cli-baton relay --resume-all`/);
+    const unknown = await post({ project: dir, id: "nope" });
+    assert.equal(unknown.status, 404);
+    assert.match((await unknown.json()).reason, /no relay nope/);
+    assert.equal((await post({ project: other, id: "o-1" })).status, 404, "a folder the dashboard doesn't show is refused");
+    const done = await post({ project: dir, id: "d-1" });
+    assert.equal(done.status, 409);
+    assert.match((await done.json()).reason, /not interrupted/);
+    assert.equal((await post({ project: dir, id: "run-1" })).status, 409, "a relay still running isn't started again");
+    assert.equal(launched.length, 0, "nothing was started for a refused request");
+
+    const ok = await post({ project: dir, id: "r-1" });
+    assert.equal(ok.status, 200);
+    assert.deepEqual(await ok.json(), { ok: true, pid: 4242 });
+    assert.deepEqual(launched, [{ cwd: resolve(dir), id: "r-1" }]);
+    const again = await post({ project: dir, id: "r-1" });
+    assert.equal(again.status, 409, "the resumed process is still alive");
+    assert.match((await again.json()).reason, /already resumed \(pid 4242\)/);
+
+    // Two clicks at once: one start, one refusal.
+    const both = await Promise.all([post({ project: dir, id: "r-2" }), post({ project: dir, id: "r-2" })]);
+    assert.deepEqual(both.map((r) => r.status).sort(), [200, 409]);
+    assert.equal(launched.filter((l) => l.id === "r-2").length, 1, "never started twice");
+  } finally { await s.close(); await gw.close(); }
+});
+
+test("Resume button: the default launcher runs the same node and cli-baton with relay --resume --id, detached, in the project folder", async () => {
+  const dir = repo();
+  const out = join(dir, "argv.json");
+  // A stand-in for cli-baton's entry script: it records how it was started. No real relay runs.
+  const entry = join(mkdtempSync(join(tmpdir(), "dash-entry-")), "fake-cli-baton.mjs");
+  writeFileSync(entry, `import { writeFileSync } from "node:fs"; writeFileSync(${JSON.stringify(out)}, JSON.stringify({ argv: process.argv.slice(2), cwd: process.cwd(), node: process.execPath }));\n`);
+  const { pid } = launchResume({ cwd: dir, id: "r-9", node: process.execPath, entry });
+  assert.ok(Number.isInteger(pid) && pid > 0);
+  let got = null;
+  for (let i = 0; i < 200 && !got; i++) { await new Promise((r) => setTimeout(r, 25)); try { got = JSON.parse(readFileSync(out, "utf8")); } catch { /* not yet */ } }
+  assert.ok(got, "the launched process ran");
+  assert.deepEqual(got.argv, ["relay", "--resume", "--id", "r-9"]);
+  // macOS: the temp folder is reached through /var, a link to /private/var.
+  assert.equal(realpathSync(got.cwd).toLowerCase(), realpathSync(dir).toLowerCase());
+  assert.equal(got.node, process.execPath);
+});
+
+test("Resume button: each interrupted relay gets one, a click posts its folder and id with the token, and the answer shows beside it", async () => {
+  const dir = repo();
+  const gw = await gateway(dir);
+  try {
+    const view = { stateDir: join(dir, ".clibaton") };
+    writeRelay(view, { version: 1, id: "r-1", worktree: join(dir, "w1"), pid: 999999991, goal: "Cut off <b>.", status: "running", startedAt: 1, turns: [] });
+    writeRelay(view, { version: 1, pid: 999999992, goal: "Legacy interrupted relay without an id.", status: "running", startedAt: 1, turns: [] });
+    writeRelay(view, { version: 1, id: "run-1", worktree: join(dir, "w2"), pid: process.pid, goal: "Running.", status: "running", startedAt: 1, turns: [] });
+    const d = await dashboardReport(gw, { cwds: [dir], alive: (p) => p === process.pid, quota: false });
+    const token = "page-token-0123456789abcdef";
+    const s = await serveDashboard({ gateway: gw, token, port: 0, cwds: () => [dir] });
+    let page;
+    try { page = await (await fetch(s.url + "/")).text(); } finally { await s.close(); }
+    const script = page.split("<script>")[1].split("</script>")[0];
+    const els = {}, posts = [];
+    let onClick = null;
+    const sandbox = {
+      document: { getElementById: (id) => (els[id] ??= { innerHTML: "", textContent: "" }), addEventListener: (type, fn) => { if (type === "click") onClick = fn; } },
+      location: { hash: `#token=${token}`, pathname: "/" }, localStorage: { getItem: () => null, setItem() {} }, history: { replaceState() {} },
+      URLSearchParams, Date, Math, Number, String, Object, JSON, setInterval: () => 0, setTimeout: () => 0,
+      fetch: async (u, o) => {
+        if (u === "/resume") {
+          const body = JSON.parse(o.body);
+          posts.push({ method: o.method, auth: o.headers.authorization, body });
+          return body.id ? { status: 200, json: async () => ({ ok: true, pid: 4242 }) }
+            : { status: 400, json: async () => ({ ok: false, reason: "this relay was saved by an older cli-baton without an id; run `cli-baton relay --resume-all` in C:\\x" }) };
+        }
+        return { status: 200, json: async () => ({ ...d, projects: [dir] }) };
+      }
+    };
+    const run = new Function(...Object.keys(sandbox), `return (async () => { ${script.replace("load().catch", "await load().catch")} })();`);
+    await run(...Object.values(sandbox));
+    const buttons = els.relays.innerHTML.match(/<button[^>]*class="resume"[^>]*>/g) ?? [];
+    assert.equal(buttons.length, d.relays.filter((r) => r.phase === "interrupted").length, "every interrupted relay has a Resume button, including legacy state without an id");
+    assert.equal(buttons.length, 2);
+    assert.match(els.relays.innerHTML, /Legacy interrupted relay without an id\.[\s\S]*?class="resume" data-path="[^"]+" data-id=""/);
+    const identified = buttons.find((b) => b.includes('data-id="r-1"'));
+    assert.ok(identified);
+    assert.ok(identified.includes(`data-path="${d.relays.find((r) => r.id === "r-1").path}"`));
+    assert.ok(typeof onClick === "function", "the page listens for clicks");
+    const status = { textContent: "" };
+    const button = { disabled: false, dataset: { path: dir, id: "r-1" }, parentNode: { querySelector: () => status } };
+    onClick({ target: { closest: (sel) => (sel === "button.resume" ? button : null) } });
+    for (let i = 0; i < 20 && !/resumed/.test(status.textContent); i++) await new Promise((r) => setImmediate(r));
+    assert.deepEqual(posts, [{ method: "POST", auth: `Bearer ${token}`, body: { project: dir, id: "r-1" } }]);
+    assert.match(status.textContent, /resumed \(pid 4242\)/);
+    button.dataset.id = "";
+    onClick({ target: { closest: () => button } });
+    for (let i = 0; i < 20 && !/not resumed/.test(status.textContent); i++) await new Promise((r) => setImmediate(r));
+    assert.match(status.textContent, /not resumed: this relay was saved by an older cli-baton without an id; run `cli-baton relay --resume-all`/);
+    assert.deepEqual(posts[1].body, { project: dir, id: "" });
+  } finally { await gw.close(); }
 });
