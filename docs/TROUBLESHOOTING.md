@@ -317,6 +317,35 @@ createServer((req, res) => {
 }).listen(8787, "127.0.0.1");
 ```
 
+The same check in Python (standard library only):
+
+```python
+# receiver.py: run with  CLI_BATON_WEBHOOK_SECRET=<the secret> python3 receiver.py
+import hashlib, hmac, os, time
+from http.server import BaseHTTPRequestHandler, HTTPServer
+
+SECRET = os.environ["CLI_BATON_WEBHOOK_SECRET"].encode()
+
+class Hook(BaseHTTPRequestHandler):
+    def do_POST(self):
+        body = self.rfile.read(int(self.headers.get("Content-Length", 0)))
+        ts = self.headers.get("X-Cli-Baton-Timestamp", "")
+        want = "sha256=" + hmac.new(SECRET, ts.encode() + b"." + body, hashlib.sha256).hexdigest()
+        have = self.headers.get("X-Cli-Baton-Signature", "")
+        fresh = ts.isdigit() and abs(time.time() - int(ts)) < 300
+        ok = fresh and hmac.compare_digest(have, want)
+        print("signature ok" if ok else "BAD signature", self.headers.get("X-Cli-Baton-Event"), body.decode())
+        self.send_response(204 if ok else 401)
+        self.end_headers()
+
+HTTPServer(("127.0.0.1", 8787), Hook).serve_forever()
+```
+
+To try a receiver without starting a relay, `cli-baton events --test-webhook <url>` sends one
+signed sample event (a `done` for relay `test`, with the header `X-Cli-Baton-Test: 1`) to a webhook
+you saved, and prints what the receiver answered. Both receivers above answer 204 when the
+signature is good and 401 when it isn't.
+
 A delivery runs in the background: the relay never waits for it. A failure (no answer in 10
 seconds, no connection, HTTP 5xx, 408 or 429) is tried again after 1 and then 4 more seconds. A
 refusal (another 4xx) isn't. After that the event is dropped for that webhook with a note such

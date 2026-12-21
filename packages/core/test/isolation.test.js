@@ -257,3 +257,34 @@ process.exit(spawnSync(${JSON.stringify(realGit)}, a, { stdio: "inherit" }).stat
   } finally { process.env.PATH = path; await gw.close(); }
 });
 
+
+test("worktree relay: a file the setup command made is not the agent's work, unless the agent changes it (found for real)", async () => {
+  // `npm install` in a project with no lockfile wrote package-lock.json, and the relay's pull request carried it.
+  const setup = "node -e \"require('fs').writeFileSync('lock.json','{}')\"";
+  const dir = repo(), wtDir = mkdtempSync(join(tmpdir(), "wts-")), lines = [];
+  const gw = await gateway(dir, [agent("aa")]);
+  try {
+    const r = await relay(gw, { ...quiet, info: (s) => lines.push(s), cwd: dir, goal: "Write three steps.", verify: "node check.js", on: ["aa"], worktree: true, id: "lk", worktreeDir: wtDir, setup });
+    assert.equal(r.status, "done");
+    const files = git(dir, "ls-tree", "-r", "--name-only", r.branch).split("\n");
+    assert.ok(files.includes("steps.txt"), "the agent's work is committed");
+    assert.ok(!files.includes("lock.json"), "the setup's own file is not");
+    assert.ok(lines.some((l) => /lock\.json was made by the setup command, not the agent/.test(l)), lines.join("\n"));
+  } finally { await gw.close(); }
+  // The agent changes that file (a new dependency, say): now it is the agent's work.
+  const dir2 = repo(), wt2 = mkdtempSync(join(tmpdir(), "wts-"));
+  const both = { id: "bb", kind: "cli", capabilities: () => ({ agentMode: true, cost: { billing: "subscription" }, quotaScope: "target" }),
+    async invoke(req) {
+      writeFileSync(join(req.cwd, "lock.json"), '{"dep":1}');
+      const st = join(req.cwd, "steps.txt");
+      writeFileSync(st, `${existsSync(st) ? readFileSync(st, "utf8") : ""}bb step\nbb step\nbb step\n`);
+      return { text: "added a dependency and the steps" };
+    } };
+  const gw2 = await gateway(dir2, [both]);
+  try {
+    const r = await relay(gw2, { ...quiet, cwd: dir2, goal: "Write three steps.", verify: "node check.js", on: ["bb"], worktree: true, id: "lk2", worktreeDir: wt2, setup });
+    assert.equal(r.status, "done");
+    assert.ok(git(dir2, "ls-tree", "-r", "--name-only", r.branch).split("\n").includes("lock.json"), "a setup file the agent changed is committed");
+    assert.equal(git(dir2, "show", `${r.branch}:lock.json`), '{"dep":1}');
+  } finally { await gw2.close(); }
+});
