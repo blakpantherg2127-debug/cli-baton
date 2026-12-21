@@ -59,7 +59,7 @@ const STOP = new Set("about after again against because before being below betwe
 export function splitSentences(text) {
   const out = [];
   let fenced = false;
-  for (const raw of String(text ?? "").split(/\r?\n/)) {
+  for (const raw of unwrapLines(String(text ?? "").split(/\r?\n/))) {
     // Fenced code is not prose: its lines are neither facts nor decisions.
     if (/^\s*```/.test(raw)) { fenced = !fenced; continue; }
     if (fenced) continue;
@@ -68,6 +68,30 @@ export function splitSentences(text) {
     const line = raw.replace(/^\s*(?:[-*•]|\d+[.)])\s+/, "").replace(/\*\*/g, "").trim();
     if (!line) continue;
     for (const s of line.split(/(?<=[.!?])\s+(?=[A-Z0-9`"'(\[])/)) { const t = s.trim(); if (t.length > 2) out.push(t); }
+  }
+  return out;
+}
+
+// A line that starts a list item, a heading, a table row, a quote or a code fence: never the rest of the line before it.
+const BLOCK_START = /^\s*(?:[-*•>|]|\d+[.)]\s|#{1,6}\s|```)/;
+// A hard-wrapped line is long, and stops where a sentence doesn't (found for real: a prompt wrapped
+// at 90 characters became "Never trust a" and "\"this should help\" claim — …" as two facts).
+const WRAP_MIN = 60;
+
+/**
+ * Joins hard-wrapped lines back into the lines they were: a long line that doesn't end a sentence
+ * runs on into the next one, unless that one starts a block of its own. Code fences are left alone.
+ */
+export function unwrapLines(lines) {
+  const out = [];
+  let fenced = false, open = false;
+  for (const line of lines) {
+    if (/^\s*```/.test(line)) { fenced = !fenced; out.push(line); open = false; continue; }
+    if (fenced) { out.push(line); continue; }
+    if (open && line.trim() && !BLOCK_START.test(line)) out[out.length - 1] = `${out[out.length - 1].trimEnd()} ${line.trim()}`;
+    else out.push(line);
+    const last = out[out.length - 1];
+    open = line.trim().length >= WRAP_MIN && !/[.!?:;]["')\]*]*\s*$/.test(last) && !/^\s*(?:#{1,6}\s|\|)/.test(last);
   }
   return out;
 }

@@ -220,3 +220,59 @@ test("real sessions: a bare 'Try again' isn't the latest request; 'yes, use X' i
   const yes = buildSkeleton(session([["user", "Pick a database."], ["assistant", "Postgres or MySQL?"], ["user", "yes, use Postgres 17"]]));
   assert.equal(yes.latest, "yes, use Postgres 17");
 });
+
+test("a hard-wrapped prompt becomes whole sentences, not one fragment per line (found for real)", async () => {
+  // A /goal wrapped at ~90 characters gave the handoff "Never trust a" and "\"this should help\" claim — …" as two facts.
+  const prompt = [
+    "Optimize this gaming PC. HP ENVY TE01-4xxx, Windows 11 Home build 26200, i7-13700",
+    "(16C/24T), 31.7GB RAM, RTX 3060, single C: drive. I game a lot and I suspect background",
+    "processes are eating CPU/GPU/RAM without me knowing. Method throughout: measure first,",
+    "root-cause from real data not guesswork, fix, then prove it with numbers. Never trust a",
+    "\"this should help\" claim — verify it changed something measurable.",
+    "",
+    "1) DISK SPACE FIRST — C: has only 24GB free of 953GB (2.5%). Windows needs headroom for the",
+    "pagefile, shader caches and game updates.",
+    "2) BASELINE — capture idle CPU/RAM/GPU/disk with nothing running before changing anything",
+    "- keep Docker Desktop",
+    "- keep Parsec"
+  ].join("\n");
+  const s = splitSentences(prompt);
+  assert.ok(s.includes("Never trust a \"this should help\" claim — verify it changed something measurable."), s.join("\n"));
+  assert.ok(s.includes("HP ENVY TE01-4xxx, Windows 11 Home build 26200, i7-13700 (16C/24T), 31.7GB RAM, RTX 3060, single C: drive."));
+  assert.ok(s.includes("Windows needs headroom for the pagefile, shader caches and game updates."));
+  assert.ok(!s.some((x) => /^Never trust a$|^pagefile,/.test(x)), "no fragment of a wrapped line on its own");
+  assert.ok(s.includes("BASELINE — capture idle CPU/RAM/GPU/disk with nothing running before changing anything"), "a numbered item ends where the next item starts");
+  assert.ok(s.includes("keep Docker Desktop") && s.includes("keep Parsec"), "list items stay apart");
+});
+
+test("unwrapping leaves short lines, headings, tables and code alone", async () => {
+  const { unwrapLines } = await import("../src/handoff.js");
+  const text = [
+    "Notes",
+    "The tests pass now.",
+    "## A heading that is long enough to look like a wrapped line of prose here",
+    "Next line after the heading",
+    "| a table row that is long enough to be mistaken for prose by the joiner |",
+    "| another row |",
+    "```",
+    "const x = someFunctionCallThatIsLongEnoughToLookWrapped(withArguments, andMore",
+    "  , more);",
+    "```",
+    "A line of prose that is long enough and ends with a colon, so it stays:",
+    "on its own line."
+  ];
+  const out = unwrapLines(text);
+  assert.equal(out[0], "Notes", "a short label line is not joined to the next");
+  assert.ok(out.includes("Next line after the heading"));
+  assert.ok(out.includes("| another row |"));
+  assert.ok(out.includes("  , more);"), "code inside a fence is never joined");
+  assert.ok(out.includes("on its own line."));
+});
+
+test("a relay's requirements from a hard-wrapped goal are whole sentences", async () => {
+  const { newLedger } = await import("../src/requirements.js");
+  const goal = "Add retries to the uploader: three attempts with exponential backoff, starting at two\nseconds, and give up with a clear error that names the file that failed to upload.";
+  const items = newLedger(goal).items.map((i) => i.text);
+  assert.ok(items.some((t) => /starting at two seconds/.test(t)), items.join(" | "));
+  assert.ok(!items.some((t) => /^seconds,/.test(t)));
+});
