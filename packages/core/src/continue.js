@@ -13,6 +13,7 @@ import { readLineage, writeLineage, writeHandoffFiles, firstMessage, interactive
 import { SELF } from "./self.js";
 import { wallInLog } from "./watch.js";
 import { trackRecordFor, taskKind } from "./track-record.js";
+import { tierRank } from "./tiers.js";
 
 const MAX_AUTO_SWITCHES = 3;
 // Errors that mean "this agent can't go on right now" rather than "this request is wrong".
@@ -31,7 +32,8 @@ export function continuationTargets(gw, fromTool, { interactive = false } = {}) 
   const rank = (a) => { const i = PREFERENCE.indexOf(a); return i < 0 ? PREFERENCE.length : i; };
   return gw.status().targets
     .filter((t) => t.state === "ready" && (t.capabilities?.agentMode || (interactive && INTERACTIVE[gw.config.targets[t.target]?.adapter])) && gw.config.targets[t.target]?.adapter !== fromTool)
-    .sort((a, b) => rank(gw.config.targets[a.target].adapter) - rank(gw.config.targets[b.target].adapter))
+    // Agent first, then its model: the balanced one before the biggest (D-171).
+    .sort((a, b) => rank(gw.config.targets[a.target].adapter) - rank(gw.config.targets[b.target].adapter) || tierRank(gw, a.target) - tierRank(gw, b.target))
     .map((t) => t.target);
 }
 

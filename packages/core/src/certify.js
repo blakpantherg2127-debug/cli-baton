@@ -8,13 +8,16 @@
 // the committed revision, and its behaviour command must exit 0 in the worktree without changing
 // a file. A command that does change files has its changes undone.
 
-import { runProcess } from "./process.js";
+import { runProcess, findExecutable } from "./process.js";
+import { existsSync } from "node:fs";
+import { join, isAbsolute } from "node:path";
 import { runVerify } from "./workspace.js";
 import { live, namedIdentifiers, verificationPrompt, judgeVerdicts, VERIFY_SCHEMA, REVIEW_VERIFY_SCHEMA } from "./requirements.js";
 
 /** A review with requirement verification off (--no-verify-requirements): an approval and its issues only. */
 const REVIEW_ONLY_SCHEMA = { type: "object", required: ["approve", "issues"], properties: { approve: { type: "boolean" }, issues: { type: "array", maxItems: 10, items: { type: "string" } } } };
 import { resolveOn } from "./continue.js";
+import { byTier } from "./tiers.js";
 
 const COOLING = new Set(["quota", "transient", "timeout"]);
 const DIFF_CHARS = 60000;
@@ -48,8 +51,13 @@ export function checkers(gw, st, { review, implementer }) {
   const s = (id) => status.find((t) => t.target === id);
   const implProviders = new Set([...impl].map((a) => Object.values(gw.config.targets).find((t) => t.adapter === a)?.provider).filter(Boolean));
   const ready = candidates.filter((id) => s(id)?.state === "ready");
-  // Another vendor first: a second opinion from the same model family adds less.
-  const ordered = [...ready.filter((id) => !implProviders.has(gw.config.targets[id]?.provider)), ...ready.filter((id) => implProviders.has(gw.config.targets[id]?.provider))];
+  // Another vendor first: a second opinion from the same model family adds less. Within each, the
+  // balanced model before the biggest (D-171), and a checker that already failed to answer in this
+  // relay (a prompt too large, a timeout, a backend down) after the rest: trying it first again
+  // only costs time.
+  const failed = (id) => Boolean(st.checkerFailed?.[id]);
+  const group = (ids) => [...byTier(gw, ids.filter((id) => !failed(id))), ...ids.filter(failed)];
+  const ordered = [...group(ready.filter((id) => !implProviders.has(gw.config.targets[id]?.provider))), ...group(ready.filter((id) => implProviders.has(gw.config.targets[id]?.provider)))];
   const cooling = candidates.map(s).filter((t) => t && t.state !== "ready" && t.until && COOLING.has(t.cls)).map((t) => ({ target: t.target, until: t.until }));
   return { ready: ordered, cooling, independent: independent.length, all: candidates.length };
 }
@@ -88,6 +96,24 @@ export async function material(st, o, items) {
  * What the judge needs to check evidence: a file's lines at HEAD, and a way to run a behaviour
  * command in the worktree that reports whether it changed anything (and undoes what it changed).
  */
+// Words both shells run themselves, with no program on PATH.
+const BUILTINS = new Set(["echo", "cd", "set", "test", "[", "type", "dir", "exit", "true", "false", "export", "if", "for", "call", "cmd", "start", "pushd", "popd", "printf", "env"]);
+
+/**
+ * Whether a checker's "command" can run: its first word is a shell builtin, a file, or a program
+ * on PATH (with PATHEXT on Windows). A sentence ("weekday returns Mon..Sun by UTC") isn't (D-172).
+ */
+export function isRunnable(cmd, cwd, env = process.env) {
+  const t = String(cmd ?? "").trim();
+  const m = /^(?:"([^"]+)"|'([^']+)'|([^\s;&|<>()]+))/.exec(t.replace(/^&\s+/, ""));
+  const first = m ? (m[1] ?? m[2] ?? m[3]) : "";
+  if (!first) return false;
+  if (/^\w+=/.test(first)) return true; // FOO=1 cmd …
+  if (BUILTINS.has(first.toLowerCase())) return true;
+  if (/[\\/]/.test(first) || isAbsolute(first)) return existsSync(isAbsolute(first) ? first : join(cwd ?? ".", first)) || existsSync(join(cwd ?? ".", first + ".exe")) || existsSync(join(cwd ?? ".", first + ".cmd"));
+  return Boolean(findExecutable(first, env));
+}
+
 export function evidenceDeps(st, o, gw) {
   const cache = new Map();
   return {
@@ -97,6 +123,8 @@ export function evidenceDeps(st, o, gw) {
       return cache.get(f);
     },
     async run(cmd) {
+      // A sentence where a command belongs isn't run (D-172): its first word is no program.
+      if (!isRunnable(cmd, o.cwd, gw.env ?? process.env)) return { exitCode: null, changed: false, notACommand: true };
       const before = await snapshot(o);
       let r = null;
       try { r = await runVerify(cmd, o.cwd, { signal: o.signal, env: gw.env, timeoutMs: CHECK_TIMEOUT_MS }); } catch { r = null; }
@@ -137,9 +165,9 @@ export async function ask(gw, st, o, info, id, { review, strict, noChange, tree,
   // anyway is undone before its answer is used.
   const before = await snapshot(o);
   try { r = await gw.run(`@${id}`, prompt, { schema: !verdicts ? REVIEW_ONLY_SCHEMA : review ? REVIEW_VERIFY_SCHEMA : VERIFY_SCHEMA, cwd: o.cwd, signal: o.signal }); }
-  catch (e) { const code = e.attempts?.find((a) => a.outcome === "error")?.code ?? e.code; info(`  ${id} could not ${review ? "review" : "check"}: ${code}`); return { error: code ?? "error", by: id }; }
+  catch (e) { const code = e.attempts?.find((a) => a.outcome === "error")?.code ?? e.code; info(`  ${id} could not ${review ? "review" : "check"}: ${code}`); st.checkerFailed = { ...st.checkerFailed, [id]: code ?? "error" }; return { error: code ?? "error", by: id }; }
   finally { if ((await snapshot(o)).status !== before.status) { info(`  ${id} changed files while checking; they were put back`); await restore(o, before); } }
-  addSpend?.(st, r);
+  addSpend?.(st, r, "checks");
   const data = r.data ?? {};
   const missing = !verdicts ? [] : await judgeVerdicts(L, data.requirements, { tree, by: id, noChange, deps, at, items });
   const issues = (data.issues ?? []).map((x) => String(x).trim()).filter(Boolean).slice(0, 10);

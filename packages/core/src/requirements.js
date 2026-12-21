@@ -28,7 +28,32 @@ export function askSentences(text) {
   return [...list.slice(0, MAX_ITEMS - 1), list.slice(MAX_ITEMS - 1).join(" ")];
 }
 
-const kindOf = (s) => (/\b(?:must not|mustn'?t|never|don'?t|do not|without|keep|only|no more than|at most|unchanged)\b/i.test(s) ? "constraint" : "requirement");
+// How to work, which the relay itself does: it runs the tests after every turn and commits a
+// checkpoint. A checker asked to prove "Run the tests as you go." can only spend tokens on it (D-172).
+const PROCESS = /^(?:please\s+)?(?:(?:run|re-?run|execute)\s+(?:the\s+|all\s+(?:the\s+)?)?(?:unit\s+)?tests?(?:\s+suite)?|commit\s+(?:your|the|each)\s+(?:work|changes?|step))(?:\s+(?:as\s+you\s+go|often|regularly|after\s+each\s+(?:change|step)|before\s+(?:you\s+)?(?:finish(?:ing)?|commit(?:ting)?|are\s+done)|when\s+(?:you(?:'re|\s+are)\s+)?done|at\s+the\s+end|to\s+check(?:\s+your\s+work)?))*\s*[.!]?$/i;
+// "The tests must still pass": shown by the relay's own test run, when that run is the project's
+// whole test command (D-172).
+const TESTS_PASS = /^(?:(?:make\s+sure|ensure|check)\s+(?:that\s+)?)?(?:all\s+)?(?:the\s+)?(?:existing\s+|other\s+)?tests?\s+(?:must|should|need\s+to|still)?\s*(?:still\s+)?pass(?:\s+(?:afterwards|after\s+the\s+change|at\s+the\s+end))?\s*[.!]?$|^(?:keep|leave)\s+(?:all\s+)?(?:the\s+)?(?:existing\s+)?tests\s+(?:green|passing)\s*[.!]?$|^(?:don'?t|do\s+not)\s+break\s+(?:the\s+|any\s+)?(?:existing\s+)?tests\s*[.!]?$/i;
+const kindOf = (s) => (PROCESS.test(s.trim()) ? "process" : TESTS_PASS.test(s.trim()) ? "tests-pass" : /\b(?:must not|mustn'?t|never|don'?t|do not|without|keep|only|no more than|at most|unchanged)\b/i.test(s) ? "constraint" : "requirement");
+
+/**
+ * Settles, with no model call, the items the relay's own run shows on this commit (D-172): how-to-
+ * work instructions ("Run the tests as you go."), and "the tests must still pass" when `verifyIsWhole`
+ * (the relay's test command is the user's own or the project's whole suite, not a narrow one).
+ * Call it only once the relay's test command passes on this commit. Returns the ids settled.
+ */
+export function settleByRelay(L, tree, { verify, verifyIsWhole = true, at = Date.now() } = {}) {
+  const settled = [];
+  for (const item of live(L)) {
+    if (holds(item, tree, L.rev)) continue;
+    const kind = item.kind === "process" || item.kind === "tests-pass" ? item.kind : kindOf(item.text);
+    if (kind === "process") record(L, item.id, { tree, rev: L.rev, kind: "relay", by: "relay", ok: true, detail: "the relay runs the tests after every turn and commits each step", at });
+    else if (kind === "tests-pass" && verifyIsWhole) record(L, item.id, { tree, rev: L.rev, kind: "relay", by: "relay", ok: true, detail: `\`${clip(String(verify ?? "the tests"), 80)}\` passes on this commit`, at });
+    else continue;
+    settled.push(item.id);
+  }
+  return settled;
+}
 
 /** A new ledger from the original ask. */
 export function newLedger(ask) {
@@ -157,7 +182,7 @@ export function ledgerRows(L, tree) {
 }
 
 const EVIDENCE = { type: "object", required: ["file", "line", "quote"], properties: { file: { type: "string" }, line: { type: "integer" }, quote: { type: "string" } } };
-const VERDICT = { type: "object", required: ["id", "met"], properties: { id: { type: "string" }, met: { type: "boolean" }, evidence: { type: "array", maxItems: 5, items: EVIDENCE }, check: { type: "string" }, missing: { type: "string" } } };
+const VERDICT = { type: "object", required: ["id", "met"], properties: { id: { type: "string" }, met: { type: "boolean" }, evidence: { type: "array", maxItems: 5, items: EVIDENCE }, check: { type: "string", description: "A shell command, run as is in the repository, that exits 0 only when the requirement holds; empty when the quotes show it. Never a description." }, missing: { type: "string" } } };
 /** What the verifier answers: a verdict for every requirement. */
 export const VERIFY_SCHEMA = { type: "object", required: ["requirements"], properties: { requirements: { type: "array", maxItems: 40, items: VERDICT } } };
 /** What a mandatory reviewer answers: the same verdicts, and whether it approves this exact revision. */
@@ -238,6 +263,18 @@ export async function carryOver(L, tree, deps, { at = Date.now() } = {}) {
   const carried = [];
   for (const item of live(L)) {
     if (holds(item, tree, L.rev)) continue;
+    // A requirement shown by quoted code on an earlier commit still holds while every quoted line
+    // is still there (D-172). Not a constraint: a later change elsewhere can break "never …".
+    const quoted = item.kind !== "constraint" && [...(item.evidence ?? [])].reverse().find((e) => e.ok && e.rev === L.rev && e.tree !== tree && e.kind === "quote" && e.quotes?.length);
+    if (quoted && deps.read) {
+      let all = true;
+      for (const q of quoted.quotes) if (!quoteHolds(await deps.read(q.file), q.line, q.quote)) { all = false; break; }
+      if (all) {
+        record(L, item.id, { tree, rev: L.rev, kind: "quote", by: "carried", ok: true, carried: true, quotes: quoted.quotes, detail: `the lines ${quoted.by} quoted are still there on this commit (${quoted.quotes.slice(0, 3).map((q) => `${q.file}:${q.line}`).join(", ")})`, at });
+        carried.push(item.id);
+        continue;
+      }
+    }
     const prior = [...(item.evidence ?? [])].reverse().find((e) => e.ok && e.rev === L.rev && e.tree !== tree && e.kind === "check" && e.command);
     if (!prior) continue;
     const r = await deps.run(prior.command);
@@ -266,7 +303,10 @@ export async function judgeVerdicts(L, verdicts, { tree, by, noChange, deps, at 
     let check = null;
     if (!emptyCheck(v.check)) {
       const r = await deps.run(v.check);
-      check = { command: v.check, ok: r.exitCode === 0 && !r.changed, exitCode: r.exitCode, changed: Boolean(r.changed) };
+      // A sentence where a command belongs ("weekday returns Mon..Sun by UTC") isn't a failed
+      // check: the shell can't find a program by that name (127; cmd: 9009). Found for real with
+      // Sonnet checking: two good turns were sent back over it (D-172). The quotes decide then.
+      if (!r.notACommand && r.exitCode !== 127 && r.exitCode !== 9009) check = { command: v.check, ok: r.exitCode === 0 && !r.changed, exitCode: r.exitCode, changed: Boolean(r.changed) };
     }
     const bad = quotes.length - good.length;
     let ok, detail;
@@ -274,7 +314,8 @@ export async function judgeVerdicts(L, verdicts, { tree, by, noChange, deps, at 
     else if (noChange && !check) { ok = false; detail = "no file changed, and the verifier gave no command that shows it already held"; }
     else if (!check && !good.length) { ok = false; detail = quotes.length ? `the lines the verifier quoted aren't in the code (${quotes.slice(0, 2).map((e) => `${e.file}:${e.line}`).join(", ")})` : "the verifier gave no evidence"; }
     else { ok = true; detail = [check ? `\`${clip(check.command, 80)}\` passes` : null, good.length ? `shown at ${good.slice(0, 3).join(", ")}` : null, bad ? `${bad} quote(s) didn't match` : null].filter(Boolean).join("; "); }
-    record(L, item.id, { tree, rev: L.rev, kind: check ? "check" : "quote", by, ok, detail, ...(check ? { command: check.command } : {}), at });
+    const kept = ok && !check ? quotes.filter((e) => good.includes(`${e.file}:${e.line}`)).slice(0, 5).map((e) => ({ file: e.file, line: e.line, quote: clip(String(e.quote ?? ""), 400) })) : null;
+    record(L, item.id, { tree, rev: L.rev, kind: check ? "check" : "quote", by, ok, detail, ...(check ? { command: check.command } : {}), ...(kept?.length ? { quotes: kept } : {}), at });
     if (!ok) missing.push({ id: item.id, text: item.text, why: detail });
   }
   return missing;
