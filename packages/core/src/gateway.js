@@ -621,7 +621,11 @@ export class Gateway {
         if (digest) sources.push({ id: "handoff-earlier", kind: "handoff", text: digest, priority: 45, shrink: ["tail"] });
         for (const n of session.notes.filter((x) => x.pinned)) sources.push({ id: `note-${n.ts}`, kind: "note", text: `${n.kind}: ${n.text}`, pinned: true });
         const recent = this.settings.session.recent_turns;
+        const said = session.turns.findIndex((t) => t.role === "user");
         session.turns.forEach((t, i) => {
+          // A stand-in for Codex's encrypted summary repeats turns the session already has when the
+          // rollout held them: then it costs tokens and adds nothing (D-176).
+          if (t.compaction && String(t.compaction).startsWith("codex") && said >= 0 && said < i) return;
           const isRecent = i >= session.turns.length - recent;
           const ss = splitSentences(t.text);
           sources.push({ id: `turn-${i}`, kind: "history", role: t.role, text: t.text, recency: i, priority: isRecent ? 70 : 30, summary: ss.length > 2 ? `${ss[0]} … ${ss[ss.length - 1]}` : undefined });
