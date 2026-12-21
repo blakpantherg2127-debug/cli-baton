@@ -293,3 +293,17 @@ test("the goal is the first real ask, not an opening \"tldr\" or \"hi\" (found f
   // A session whose only message is short still has a goal.
   assert.equal(buildSkeleton(session([["user", "hello"], ["assistant", "Hi."]])).goal, "hello");
 });
+
+test("sentences are never split inside inline code (found for real)", async () => {
+  // A relay goal quoting `… "CAN YOU …".` as an example became two broken requirements.
+  const goal = "When the summary puts the quoted /goal on its label's line, like `- Active /goal: \"CAN YOU TEST IT. THEN STOP\".`, the goal picks up the next sentence. The goal should be just the quoted ask. Run `npm test`. Then stop.";
+  assert.deepEqual(splitSentences(goal), [
+    "When the summary puts the quoted /goal on its label's line, like `- Active /goal: \"CAN YOU TEST IT. THEN STOP\".`, the goal picks up the next sentence.",
+    "The goal should be just the quoted ask.",
+    "Run `npm test`.",
+    "Then stop."
+  ]);
+  assert.deepEqual(splitSentences("It failed. `npm test` passes now."), ["It failed.", "`npm test` passes now."], "a sentence may still start with code");
+  const { newLedger } = await import("../src/requirements.js");
+  assert.ok(newLedger(goal).items.some((i) => /CAN YOU TEST IT\. THEN STOP".`, the goal picks up/.test(i.text)));
+});
