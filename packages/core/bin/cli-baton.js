@@ -14,7 +14,7 @@ const flags = new Set(rest.filter((a) => a.startsWith("--")));
 if (flags.has("--safe-permissions")) process.env.CLI_BATON_PERMISSIONS = "safe";
 const flag = (name, dflt) => { const i = rest.indexOf(name); return i >= 0 && rest[i + 1] && !rest[i + 1].startsWith("--") ? rest[i + 1] : dflt; };
 /** Options that take a value. */
-const VALUE_FLAGS = ["--port", "--config", "--tools", "--host", "--out", "--from", "--id", "--model", "--session", "--below", "--on", "--file", "--prompt", "--verify", "--matcher", "--max-turns", "--max-hours", "--relay", "--review-by", "--review-rounds", "--verify-rounds", "--correct", "--log", "--max-cost", "--max-tokens", "--max-crashes", "--max-restarts", "--queue", "--workers", "--setup", "--check", "--hidden-check", "--protect", "--switch-after", "--switch-at", "--verify-timeout", "--add", "--forget", "--record-install", "--ref", "--repo", "--prefix"];
+const VALUE_FLAGS = ["--port", "--config", "--tools", "--host", "--out", "--from", "--id", "--model", "--session", "--below", "--on", "--file", "--prompt", "--verify", "--matcher", "--max-turns", "--max-hours", "--relay", "--review-by", "--review-rounds", "--verify-rounds", "--correct", "--log", "--max-cost", "--max-tokens", "--max-crashes", "--max-restarts", "--queue", "--workers", "--setup", "--check", "--hidden-check", "--protect", "--switch-after", "--switch-at", "--brief", "--verify-timeout", "--add", "--forget", "--record-install", "--ref", "--repo", "--prefix"];
 const positional = rest.filter((a, i) => !a.startsWith("--") && !(i > 0 && rest[i - 1].startsWith("--") && VALUE_FLAGS.includes(rest[i - 1])));
 /** Every value of a flag that may be given more than once (--check a --check b). */
 const all = (name) => rest.flatMap((a, i) => (a === name && rest[i + 1] && !rest[i + 1].startsWith("--") ? [rest[i + 1]] : []));
@@ -64,6 +64,10 @@ const HELP_RELAY = `cli-baton relay: start a long task once, or finish a walled 
                          request with a quote or a command, not just the tests (--no-verify-requirements
                          to skip; --verify-rounds <n> repair rounds, default 2; unproven: unverified, exit 4)
            --correct "<text>"    a correction to what was asked; it replaces the parts of an earlier request it is about (a done relay reopens)
+           A brief goes with the first turn, a pickup and every switch: the project's conventions, the
+                         other agent's instruction file, a checklist for what the task touches; a short,
+                         vague goal is also read as concrete criteria by one cheap call (guidance only).
+                         --show-brief prints it without running; --brief free (no call) | off, --no-brief
            Exit codes: 0 done, 1 stuck or at a limit, 3 needs-review or changes-requested,
                          4 unverified, 5 paused or waiting for a reset (resume it)
            --supervise           restart the relay with --resume if its process dies before it finishes
@@ -158,6 +162,10 @@ The main path: watch, continue, relay
                          request with a quote or a command, not just the tests (--no-verify-requirements
                          to skip; --verify-rounds <n> repair rounds, default 2; unproven: unverified, exit 4)
            --correct "<text>"    a correction to what was asked; it replaces the parts of an earlier request it is about (a done relay reopens)
+           A brief goes with the first turn, a pickup and every switch: the project's conventions, the
+                         other agent's instruction file, a checklist for what the task touches; a short,
+                         vague goal is also read as concrete criteria by one cheap call (guidance only).
+                         --show-brief prints it without running; --brief free (no call) | off, --no-brief
            Exit codes: 0 done, 1 stuck or at a limit, 3 needs-review or changes-requested,
                          4 unverified, 5 paused or waiting for a reset (resume it)
            --supervise           restart the relay with --resume if its process dies before it finishes
@@ -401,7 +409,7 @@ async function main() {
       try {
         // Interactive by default in a terminal; --print (or no terminal, e.g. in scripts) runs headless.
         const interactive = !flags.has("--print") && Boolean(process.stdin.isTTY && process.stdout.isTTY);
-        await continueSession(gw, { cwd: process.cwd(), from: flag("--from"), file: flag("--file"), on: flag("--on"), prompt: flag("--prompt"), show: flags.has("--show"), fresh: flags.has("--fresh"), verify: flag("--verify"), allowEdits: flags.has("--allow-edits"), interactive,
+        await continueSession(gw, { cwd: process.cwd(), from: flag("--from"), file: flag("--file"), on: flag("--on"), prompt: flag("--prompt"), show: flags.has("--show"), brief: flags.has("--no-brief") ? "off" : flag("--brief"), fresh: flags.has("--fresh"), verify: flag("--verify"), allowEdits: flags.has("--allow-edits"), interactive,
           autoSwitch: !flags.has("--no-switch"), notify: async (n) => (await import("../src/wall.js")).desktopNotify(n) });
       } finally { await gw.close(); }
       return 0;
@@ -517,7 +525,7 @@ async function main() {
         maxCost: num("--max-cost"), maxTokens: num("--max-tokens"), maxCrashes: num("--max-crashes"), setup: flag("--setup"), verifyTimeoutMs: flag("--verify-timeout") != null ? Math.round(Number(flag("--verify-timeout")) * 60000) || undefined : undefined,
         check: all("--check"), hiddenCheck: all("--hidden-check"), protect: all("--protect"), cleanVerify: flags.has("--clean-verify"), allowTestChanges: flags.has("--allow-test-changes"), projectChecks: !flags.has("--no-project-checks"), keepProcesses: flags.has("--keep-processes"), updateBranch: !flags.has("--no-update-branch"), baseline: !flags.has("--no-baseline"),
         switchAfter: flags.has("--no-switch") ? 0 : num("--switch-after"), switchAt: flags.has("--no-switch") ? 100 : switchAt, maxRollbacks: flags.has("--no-rollback") ? 0 : undefined, learn: !flags.has("--no-learn"),
-        notify: (n) => desktopNotify(n), pr: flags.has("--pr"),
+        notify: (n) => desktopNotify(n), pr: flags.has("--pr"), brief: flags.has("--no-brief") ? "off" : flag("--brief"),
         notifyPhone: async (m) => (await import("../src/notify.js")).sendNotification(m, { config: gw.settings?.notify }) };
       try {
         if (queueFile) {
@@ -529,6 +537,12 @@ async function main() {
         }
         const split = splitArgumentProblem(rest, VALUE_FLAGS);
         if (split) { console.error(split); return 2; }
+        if (flags.has("--show-brief")) {
+          // The brief the first agent would get (D-176), without running the relay.
+          const { showBrief } = await import("../src/relay.js");
+          console.log(await showBrief(gw, { ...common, cwd: process.cwd(), goal: positional.join(" ") || undefined, verify: flag("--verify"), pickup: flags.has("--pickup"), from: flag("--from"), file: flag("--file"), signal: ac.signal, info: (m) => console.error(m) }));
+          return 0;
+        }
         const r = await relay(gw, { ...common, cwd: process.cwd(), goal: positional.join(" ") || undefined, verify: flag("--verify"), resume: flags.has("--resume"), pickup: flags.has("--pickup"), from: flag("--from"), file: flag("--file"),
           worktree, id, signal: ac.signal });
         return exitCodeFor(r.status);

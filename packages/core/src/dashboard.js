@@ -61,6 +61,8 @@ function relayRow(st, project, now, alive) {
     tests: st.turns?.at(-1)?.tests?.summary ?? st.baseline?.tests?.summary ?? null,
     spent: st.spent ?? { input: 0, output: 0, usd: 0 },
     spentChecks: st.spentBy?.checks ? st.spentBy.checks.input + st.spentBy.checks.output : 0,
+    // Which brief the agents got (D-176): off, lean, standard, or standard with a reading of the goal.
+    brief: st.brief?.variant ?? null, spentBrief: st.spentBy?.brief ? st.spentBy.brief.input + st.spentBy.brief.output : 0,
     apiUsd: Number.isFinite(st.spent?.apiUsd) ? st.spent.apiUsd : null, apiUnknown: st.spent?.apiUnknown ?? 0,
     verification: v ? { ok: Boolean(v.ok), full: fullCheck(st, v), note: v.note ?? null, problems: v.problems ?? [], checks: (v.checks ?? []).map((c) => ({ command: c.hidden ? `hidden: ${c.command}` : c.command, ok: c.exitCode === 0 })), clean: v.clean ? Boolean(v.clean.ok) : null, sha: v.sha ? String(v.sha).slice(0, 12) : null }
       : st.pendingVerification?.length ? { ok: false, full: false, problems: st.pendingVerification, note: null, checks: [], clean: null, sha: null } : null,
@@ -195,7 +197,7 @@ function relay(r){const ph=r.phase==="waiting"&&r.awaiting?["warn","waiting for 
  const now=r.agent?'on <b>'+esc(r.agent)+'</b> now':r.waitingUntil?'resumes '+rel(r.waitingUntil):'';
  const spend=r.spent&&(r.spent.input||r.spent.output)?num(r.spent.input+r.spent.output)+' tokens'+(r.spentChecks?' ('+num(r.spentChecks)+' on checks)':'')+(r.apiUsd?' · ≈'+usd(r.apiUsd)+' at API prices':'')+(r.spent.usd?' · '+usd(r.spent.usd):''):'';
  return '<div class="card"><div class="row"><span class="goal">'+esc(r.goal||"(picked up session)")+'</span><span class="st '+ph[0]+'">'+esc(ph[1])+'</span></div>'+
- '<div class="muted">'+where+' · '+(r.turns===1?"1 turn":r.turns?r.turns+" turns":"no turns yet")+(r.agents.length?' on '+r.agents.map(esc).join(", "):'')+(r.switches?' · switched '+r.switches+'×':'')+(now?' · '+now:'')+(r.tests?' · tests: '+esc(r.tests):'')+(spend?' · '+spend:'')+(r.startedAt?' · started '+rel(r.startedAt):'')+'</div>'+
+ '<div class="muted">'+where+' · '+(r.turns===1?"1 turn":r.turns?r.turns+" turns":"no turns yet")+(r.agents.length?' on '+r.agents.map(esc).join(", "):'')+(r.switches?' · switched '+r.switches+'×':'')+(now?' · '+now:'')+(r.tests?' · tests: '+esc(r.tests):'')+(spend?' · '+spend:'')+(r.brief?' · brief: '+esc(r.brief)+(r.spentBrief?' ('+num(r.spentBrief)+' tokens)':''):'')+(r.startedAt?' · started '+rel(r.startedAt):'')+'</div>'+
  (r.phase==="interrupted"?'<div class="muted">its process stopped (a crash, a reboot or a kill) before it finished; <code>cli-baton relay --resume-all</code> picks it up where it was</div>'+'<div class="muted"><button type="button" class="resume" data-path="'+esc(r.path)+'" data-id="'+esc(r.id)+'">Resume</button> <span class="rs">'+esc(said[(r.path??"")+"|"+(r.id??"")]||"")+'</span></div>':'')+(r.phase==="finished"?verif(r.verification,r.status)+(r.summary?'<div class="muted" style="white-space:pre-line">'+esc(r.summary)+'</div>':''):(r.verification?verif(r.verification,r.status):''))+(r.merge?'<div class="muted">'+(r.merge.clean?'merges cleanly into '+esc(r.merge.into):'conflicts with '+esc(r.merge.into)+' in '+r.merge.conflicts.map(esc).join(", "))+'</div>':'')+'</div>'}
 async function load(){const res=await fetch("/dashboard.json",{headers:{authorization:"Bearer "+token}});
  if(res.status===401){$("sub").textContent="Open the link printed by cli-baton dashboard (it carries the token).";return}
@@ -344,7 +346,7 @@ export function readClaudeWall(env = process.env, now = Date.now()) {
 
 export function renderDashboardText(d) {
   const lines = [`${d.counts.running} running, ${d.counts.waiting} waiting, ${d.counts.interrupted ? `${d.counts.interrupted} interrupted, ` : ""}${d.counts.queued} queued, ${d.counts.finished} finished (${d.counts.verified} done and verified)`];
-  for (const r of d.relays) lines.push(`  ${r.phase.padEnd(11)} ${r.project}: ${r.goal ?? "(picked up)"} · ${r.turns} turn(s)${r.agent ? ` · on ${r.agent}` : ""}${r.awaiting ? ` · waiting for ${r.awaiting}` : ""}${r.waitingUntil ? ` · resumes ${new Date(r.waitingUntil).toLocaleString()}` : ""}`);
+  for (const r of d.relays) lines.push(`  ${r.phase.padEnd(11)} ${r.project}: ${r.goal ?? "(picked up)"} · ${r.turns} turn(s)${r.agent ? ` · on ${r.agent}` : ""}${r.brief ? ` · brief: ${r.brief}` : ""}${r.awaiting ? ` · waiting for ${r.awaiting}` : ""}${r.waitingUntil ? ` · resumes ${new Date(r.waitingUntil).toLocaleString()}` : ""}`);
   for (const q of d.queued) lines.push(`  queued      ${q.project}: ${q.goal}`);
   lines.push("Agents:");
   for (const a of d.agents) lines.push(`  ${a.target.padEnd(16)} ${a.state}${a.until ? ` until ${new Date(a.until).toLocaleString()}` : ""}${a.claudeWall ? ` · at its limit in Claude Code (${a.claudeWall.window}) until ${new Date(a.claudeWall.resetsAt).toLocaleString()}` : ""}${a.usageNote ? ` · ${a.usageNote}` : ""}${(a.windows ?? (a.window ? [a.window] : [])).map((w) => ` · ${w.name}${w.usedPercent != null ? ` ${w.usedPercent}% used` : ""}${w.resetsAt ? `, resets ${new Date(w.resetsAt).toLocaleString()}` : ""}`).join("")}`);

@@ -1676,4 +1676,42 @@ and why. P-entries were provisional choices made while the design awaited approv
   it out when the turns it repeats are in the session, since then it would cost tokens for nothing.
   Earlier turns stay reachable word for word through `cli-baton hist` (D-174). `npm run eval` is
   unchanged: 97.9% / 98.8% / 97.9%, precision 98.2%.
+- **D-176 A brief with every handoff.** The people cli-baton is for don't write detailed goals:
+  their agent hit its limit and they want it finished. Until now an agent's first prompt was the
+  bare goal and "make <verify> pass", or "continue where we left off" for a pickup. A skilled user
+  would add more, and that is now added for them, on the first turn, a pickup, every switch to
+  another agent and `continue`.
+  - **The free part** (no model call, `src/brief.js`), read from the repository:
+    - the test command and where it came from;
+    - where tests live and how they're named (the existing tests nearest the files the task
+      names);
+    - the lint and type checks that must keep passing;
+    - the changelog and the shape of its newest entry, and a decisions log if there is one.
+
+    It also carries the other agent's instruction file (Codex never reads CLAUDE.md and Claude
+    never AGENTS.md): an excerpt up to 900 characters, or a pointer when it's longer. Then a short
+    checklist: always tests that fail without the change, never weakened tests, a scoped change and
+    saying what was chosen; plus HTTP, processes, dates and parsing, paths, CLI flags, concurrency
+    or secrets when the task's words or files call for them. For a pickup or a switch it says what's
+    done and what's still to do. It is capped at about 600 tokens, least valuable lines dropped
+    first, and repeats nothing the handoff says.
+  - **Sharpen** (one call): only for a vague goal (under about 40 words, no numbers, code, "must"
+    or list), on a ready agent's balanced model, never the best (tiers, D-171). It returns 3–8
+    acceptance criteria and edge cases against a strict schema. The prompt is the goal, the
+    project's language and the files the goal names: 100 tokens by cli-baton's estimate for "Add
+    dark mode.", and answers are capped at 600. The criteria go into the agent's prompt labelled
+    as cli-baton's reading, "guidance, not extra requirements". They are never added to the
+    requirements ledger, so the checker still checks only what the user asked, and cli-baton
+    can't invent a requirement and then burn turns enforcing it. It is cached per goal, so a
+    resume pays nothing again, and its tokens are counted as the brief's part of the spending
+    ("… on the brief") and in the API-price cost.
+  - `relay --show-brief` prints the first agent's brief without running anything. The relay says
+    in one line what was added, and the dashboard shows each relay's brief variant. `--brief free`
+    never calls, `--brief off` or `--no-brief` turns it off (also the `brief` setting and
+    CLI_BATON_BRIEF). `continue` makes no call of its own: it adds the free brief, and the
+    reading of the goal only when a relay already made one.
+
+  Whether the brief pays for itself is not measured yet: that needs real agents, so
+  `scripts/brief-ab.mjs` (part C) is for the maintainer to run. Measured so far, with scripted
+  agents: the sharpen prompt's size, the cap, and that the criteria never reach the ledger.
 

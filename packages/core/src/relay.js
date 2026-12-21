@@ -60,7 +60,8 @@ import { RE as HANDOFF_RE } from "./handoff.js";
 import { checkers, material, evidenceDeps, ask, implementerAdapters } from "./certify.js";
 export { FINAL_STATUSES, RELAY_EXIT, exitCodeFor, queueExitCode } from "./relay-status.js";
 import { mkdtempSync } from "node:fs";
-import { trackRecordFor, taskKind } from "./track-record.js";
+import { trackRecordFor, taskKind, langOf } from "./track-record.js";
+import { briefMode, isVague, sharpen, composeBrief, withBrief, briefLine } from "./brief.js";
 import { lessonsFor, detectConventions, fixedFailures, pitfallOf } from "./lessons.js";
 import { MARKER_VAR, findStrays, stopStrays, describeStrays } from "./strays.js";
 import { enableGitLongPaths } from "./longpaths.js";
@@ -523,6 +524,8 @@ async function runRelay(gw, o) {
     if (added.length) { st.pendingCorrections = [...(st.pendingCorrections ?? []), String(c)]; info(`  correction recorded: ${added.map((i) => i.id).join(", ")}${st.ledger.items.some((i) => i.status === "superseded" && added.some((a) => a.id === i.supersededBy)) ? " (it replaces an earlier requirement)" : ""}${added.some((i) => i.source === "kept") ? `; still asked from it: ${added.filter((i) => i.source === "kept").map((i) => i.id).join(", ")}` : ""}`); }
   }
   writeRelay(gw, st);
+  // The brief (D-176): decided once per relay, so a resume keeps it and pays nothing again.
+  if (!st.brief) await prepareBrief(gw, st, o, info);
   // What this project has taught earlier agents: recorded as the relay runs, and handed to every
   // agent the gateway calls here (--no-learn: neither).
   const lessons = o.learn === false ? null : lessonsFor(gw);
@@ -1087,8 +1090,14 @@ async function runRelay(gw, o) {
       if (!("hooksPath" in st)) st.hooksPath = (await git(o.cwd, ["config", "--get", "core.hooksPath"], o.signal)).out || null;
       snap = await checkoutSnapshot(o, st);
       writeRelay(gw, st);
+      // The first turn, a pickup and every switch to another agent get the brief (D-176).
+      let turnText = prompt;
+      if (st.brief?.mode && st.brief.mode !== "off" && (!st.turns.length || (last && target !== last))) {
+        const b = await turnBrief(gw, st, o, target).catch(() => null);
+        if (b?.text) { turnText = withBrief(prompt, b); info(`  ${briefLine(b)}`); }
+      }
       try {
-        result = await streamAgentTurn(gw, `@${target}`, prompt, { sessionId: st.sessionId, mode: "agent", allowEdits: true, ...(o.fullAccess != null ? { fullAccess: o.fullAccess } : {}), cwd: o.cwd, verify: st.verify, verifyRunId: runId, verifyTimeoutMs: st.verifyTimeoutMs ?? VERIFY_LIMIT_MS, signal: o.signal }, out);
+        result = await streamAgentTurn(gw, `@${target}`, turnText, { sessionId: st.sessionId, mode: "agent", allowEdits: true, ...(o.fullAccess != null ? { fullAccess: o.fullAccess } : {}), cwd: o.cwd, verify: st.verify, verifyRunId: runId, verifyTimeoutMs: st.verifyTimeoutMs ?? VERIFY_LIMIT_MS, signal: o.signal }, out);
         break;
       } catch (e) {
         failure = e;
@@ -1313,6 +1322,60 @@ function ledgerFrom(gw, st) {
   return L;
 }
 
+/**
+ * Decides a relay's brief once (D-176): its mode, and for a vague goal one cheap call that reads it
+ * as criteria. Their tokens are the brief's part of what the relay spent.
+ */
+async function prepareBrief(gw, st, o, info) { return prepareBriefWith(gw, st, o, info, (x) => writeRelay(gw, x)); }
+async function prepareBriefWith(gw, st, o, info, save) {
+  const mode = briefMode(o, gw.settings, gw.env);
+  st.brief = { mode, variant: mode === "off" ? "off" : "standard" };
+  const goal = st.goal ?? firstUserText(gw, st.sessionId);
+  if (mode === "full" && isVague(goal)) {
+    const r = await sharpen(gw, goal, { lang: langOf(o.cwd), signal: o.signal }).catch(() => null);
+    if (r) {
+      st.brief.criteria = r.criteria;
+      st.brief.variant = "standard+sharpen";
+      st.brief.sharpen = { target: r.target, promptTokens: r.promptTokens, cached: r.cached };
+      if (!r.cached) addSpend(st, r, "brief");
+      info(`  the goal is short, so ${r.cached ? "the reading of it made earlier is reused" : `${r.target} read it as ${r.criteria.length} criteria for the agents (guidance only; what you asked is still what is checked)`}`);
+    }
+  }
+  save(st);
+}
+
+/**
+ * `relay --show-brief`: the brief the first agent would get, without running anything. A vague
+ * goal's reading is made (one cheap call) and cached, so the relay itself reuses it.
+ */
+export async function showBrief(gw, o) {
+  const info = o.info ?? (() => {});
+  const picked = o.pickup ? await pickUp(gw, { cwd: o.cwd, from: o.from, file: o.file, env: o.env }) : null;
+  let verify = o.verify, verifyFrom = o.verify ? null : undefined;
+  if (!verify) { const f = inferVerify({ cwd: o.cwd, records: picked ? gw.sessionStore.records(picked.id) : null, tool: picked?.source?.tool }); verify = f?.command ?? null; verifyFrom = f?.from ?? null; }
+  const st = { goal: o.goal ?? null, sessionId: picked?.id ?? "show-brief", verify, verifyFrom, turns: [] };
+  const order = o.on?.length ? o.on.flatMap((x) => resolveOn(gw, x)) : continuationTargets(gw, picked?.switchFrom ?? null);
+  const target = order[0] ?? null;
+  await prepareBriefWith(gw, st, o, info, () => {});
+  const b = await turnBrief(gw, st, o, target);
+  const lines = [b.text || "(no brief: it is off)", "", `variant: ${st.brief.variant}${target ? ` · for ${target}` : ""} · ${b.tokens} tokens`];
+  if (st.brief.sharpen) lines.push(`reading of the goal: ${st.brief.sharpen.cached ? "reused from the cache" : `one call on ${st.brief.sharpen.target}, a ${st.brief.sharpen.promptTokens}-token prompt`}`);
+  return lines.join("\n");
+}
+
+const VERIFY_FROM = { session: "the test command the session last ran", project: "the project's own test command" };
+
+/** The brief for one agent's turn: the free part for its tool, and the criteria found once. */
+export async function turnBrief(gw, st, o, target) {
+  const tool = gw.config.targets[target]?.adapter ?? null;
+  let handoff = null, handoffText = "";
+  let session = null;
+  try { session = gw.sessionStore.load(st.sessionId); } catch { /* none yet */ }
+  if (session?.turns?.length) { const h = await gw.sessions.handoff(st.sessionId, { cwd: o.cwd }); handoff = h.sections; handoffText = h.text; }
+  return composeBrief({ cwd: o.cwd, goal: st.goal ?? handoff?.goal ?? "", texts: [handoff?.latest ?? ""], files: handoff?.files ?? [], verify: st.verify,
+    verifyFrom: st.verifyFrom ? VERIFY_FROM[st.verifyFrom] ?? null : null, tool, handoff, handoffText, variant: st.brief?.variant === "lean" ? "lean" : "standard" }, st.brief?.criteria ?? null);
+}
+
 function firstUserText(gw, id) {
   try { return gw.sessionStore.load(id).turns?.find((t) => t.role === "user")?.text ?? ""; } catch { return ""; }
 }
@@ -1338,10 +1401,13 @@ export function spentNote(st) {
   const n = (p) => (p ? p.input + p.output : 0);
   const total = n(st.spent);
   if (!total) return "";
-  const checks = n(st.spentBy?.checks);
+  const checks = n(st.spentBy?.checks), brief = n(st.spentBy?.brief);
   const usd = st.spent.usd ? ` ($${st.spent.usd.toFixed(2)} priced)` : "";
   const api = st.spent.apiUsd ? ` At API prices that would be about $${st.spent.apiUsd.toFixed(2)}${st.spent.apiUnknown ? ` (${st.spent.apiUnknown} run${st.spent.apiUnknown === 1 ? "" : "s"} with no known API price)` : ""}.` : "";
-  return (checks ? ` Spent ${total.toLocaleString("en-US")} tokens${usd}: ${(total - checks).toLocaleString("en-US")} on the work, ${checks.toLocaleString("en-US")} on checking it.` : ` Spent ${total.toLocaleString("en-US")} tokens${usd}.`) + api;
+  // The brief's reading of the goal is its own part (D-176), so it can be weighed against what it saves.
+  const f = (x) => x.toLocaleString("en-US");
+  const split = [checks && `${f(checks)} on checking it`, brief && `${f(brief)} on the brief`].filter(Boolean);
+  return (split.length ? ` Spent ${f(total)} tokens${usd}: ${f(total - checks - brief)} on the work, ${split.join(", ")}.` : ` Spent ${f(total)} tokens${usd}.`) + api;
 }
 /** A description of the spending limit that was reached, or null. */
 export function overBudget(st, cfg) {

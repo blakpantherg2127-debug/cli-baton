@@ -14,6 +14,8 @@ import { SELF } from "./self.js";
 import { wallInLog } from "./watch.js";
 import { trackRecordFor, taskKind } from "./track-record.js";
 import { tierRank } from "./tiers.js";
+import { composeBrief, withBrief, briefLine, cachedReading } from "./brief.js";
+import { inferVerify } from "./infer-verify.js";
 
 const MAX_AUTO_SWITCHES = 3;
 // Errors that mean "this agent can't go on right now" rather than "this request is wrong".
@@ -198,6 +200,19 @@ export async function pickUp(gw, o) {
   return { id, source, owner, session: gw.sessionStore.load(id), message, switchFrom: owner ? null : source.tool };
 }
 
+/**
+ * The brief for continuing on `tool` (D-176): the free part, and a reading of the goal only when a
+ * relay already made one (continuing makes no call of its own). null with --no-brief.
+ */
+export async function continueBrief(gw, id, o, tool, fromTool) {
+  if (o.brief === "off" || o.brief === false) return null;
+  const h = await gw.sessions.handoff(id, { cwd: o.cwd });
+  const found = o.verify ? null : inferVerify({ cwd: o.cwd, records: gw.sessionStore.records(id), tool: fromTool });
+  const goal = h.sections.goal ?? "";
+  return composeBrief({ cwd: o.cwd, goal, texts: [h.sections.latest ?? ""], files: h.sections.files ?? [], verify: o.verify ?? found?.command ?? null,
+    verifyFrom: o.verify ? null : found?.why ?? null, tool, handoff: h.sections, handoffText: h.text }, o.brief === "free" ? null : cachedReading(gw, goal));
+}
+
 const NONE_READY = (from) => new GatewayError(`no other agent is ready to continue a ${TOOL_NAMES[from] ?? from} session`, {
   code: "ALL_TARGETS_UNAVAILABLE",
   hint: `Install and sign in to another agent CLI (codex, claude, gemini), then run \`${SELF} detect\`. \`${SELF} status\` shows which ones are cooling down.`
@@ -233,7 +248,9 @@ export async function continueSession(gw, o) {
       if (!pick) {
         throw new GatewayError(`none of the ready agents (${order.join(", ")}) has an interactive UI cli-baton can open`, { code: "ALL_TARGETS_UNAVAILABLE", hint: `Use --print to continue headless, or install one of: ${Object.values(INTERACTIVE).map((x) => x.name).join(", ")}.` });
       }
-      const files = await writeHandoffFiles(gw, id, { fromName, cwd: o.cwd, tool: pick.tool });
+      const brief = await continueBrief(gw, id, o, pick.tool, source.tool).catch(() => null);
+      const files = await writeHandoffFiles(gw, id, { fromName, cwd: o.cwd, tool: pick.tool, brief: brief?.text });
+      if (brief?.text) info(briefLine(brief));
       const launchedAt = Date.now();
       writeLineage(gw, { sessionId: id, tool: pick.tool, target: pick.target, launchedAt, mergedUpTo: {} });
       info(`Opening ${pick.name} with the handoff (${files.turns} earlier turns: .clibaton/handoff.md, full conversation in .clibaton/transcript.md).\nWork there as usual. When you leave it, or it hits a limit, run \`${SELF} continue\` again to carry on elsewhere.\n`);
@@ -266,7 +283,9 @@ export async function continueSession(gw, o) {
     const model = `@${target}`;
     try {
       info(`Continuing on ${target} in ${o.cwd} …\n`);
-      const r = await streamTurn(gw, model, prompt, { sessionId: id, mode: "agent", cwd: o.cwd, ...(o.verify ? { verify: o.verify } : {}), ...(o.allowEdits ? { allowEdits: true } : {}) }, out);
+      const brief = await continueBrief(gw, id, o, gw.config.targets[target]?.adapter, source.tool).catch(() => null);
+      if (brief?.text) info(briefLine(brief));
+      const r = await streamTurn(gw, model, withBrief(prompt, brief), { sessionId: id, mode: "agent", cwd: o.cwd, ...(o.verify ? { verify: o.verify } : {}), ...(o.allowEdits ? { allowEdits: true } : {}) }, out);
       info(`\n↪ ${r?.handoff ? `handoff from ${r.handoff.from} (${r.handoff.tokens} tokens)` : "continued"} on ${r?.target ?? target} · session ${id}.${o.allowEdits ? "" : " (Without --allow-edits the agent may only be able to read; add it to let it edit files here.)"} Run again to keep going.`);
       return { id, target: r?.target, handoff: r?.handoff ?? null };
     } catch (e) {
