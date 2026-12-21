@@ -48,6 +48,7 @@ import { addedNetworkTests, describeNetworkTests } from "./test-network.js";
 import { addedTestRandomness, describeTestRandomness } from "./test-randomness.js";
 import { addedEnvReads, describeEnvReads } from "./env-vars.js";
 import { explainedByGoal } from "./goal-notes.js";
+import { inferVerify } from "./infer-verify.js";
 import { projectChecks, runProjectCheck, describeProjectFailure, notInstalled, loosenedConfig, checksWithOriginalConfig } from "./project-checks.js";
 export { TEST_FILE, TEST_DATA };
 import { takeRelayLock } from "./supervise.js";
@@ -284,6 +285,13 @@ function waitWhy(gw) {
  *   sleep?: (ms:number, signal?:AbortSignal)=>Promise<void>, now?: ()=>number, signal?: AbortSignal}} o
  * @returns {Promise<{status: "done"|"stuck"|"limit"|"unavailable", turns: number, branch: string, sessionId: string, tests?: object}>}
  */
+/** The inferred check, said out loud; with none, the relay can't tell when it's done (D-170). */
+function chosenVerify(found, info) {
+  if (!found) throw new GatewayError("relay needs --verify: the command that proves the task is done", { code: "INVALID_REQUEST", hint: 'cli-baton found no test command in the session or the project. Pass one, for example --verify "npm test"; the relay stops when it passes.' });
+  info(`  checking the work with \`${found.command}\` (${found.why}; --verify "<command>" picks another)`);
+  return found.command;
+}
+
 export async function relay(gw, o) {
   const locks = [];
   // On Windows, let git (cli-baton's and the agents') check out paths past 260 characters: the
@@ -424,7 +432,8 @@ async function runRelay(gw, o) {
   }
   if (!st) {
     if (!o.goal && !o.pickup) throw new GatewayError('usage: cli-baton relay "<goal>" --verify "<test command>"   (or --pickup to finish your latest Claude Code, Codex or Antigravity session)', { code: "INVALID_REQUEST" });
-    if (!o.verify) throw new GatewayError("relay needs --verify: the command that proves the task is done", { code: "INVALID_REQUEST", hint: 'For example --verify "npm test". The relay stops when it passes.' });
+    // No --verify: the project's own test command (D-170). A pickup looks at its session first, below.
+    if (!o.verify && !o.pickup) o.verify = chosenVerify(inferVerify({ cwd: o.cwd }), info);
     const stamp = new Date(now()).toISOString().replace(/[-:]/g, "").replace(/\..*$/, "").replace("T", "-");
     const base = (await git(o.cwd, ["rev-parse", "HEAD"], o.signal)).out || null;
     if (o.worktree && !o.pickup) {
@@ -455,6 +464,7 @@ async function runRelay(gw, o) {
     // uncommitted work is that session's, so it becomes the relay's first checkpoint, in place.
     const picked = o.pickup ? await pickUp(gw, { cwd: o.cwd, from: o.from, file: o.file, env: o.env }) : null;
     if (picked) info(picked.message);
+    if (!o.verify) o.verify = chosenVerify(inferVerify({ cwd: o.cwd, records: picked ? gw.sessionStore.records(picked.id) : null, tool: picked?.source?.tool }), info);
     // Build output the project's .gitignore misses (target/, node_modules/ …) isn't the user's work.
     const dirty = await git(o.cwd, ["status", "--porcelain", "--", ".", ":(exclude).clibaton", ...(await untrackedExclusions(o.cwd, info, o.signal))], o.signal);
     if (dirty.out && !picked && existing?.status === "running") throw new GatewayError("a relay in this folder was cut off before it finished, and left uncommitted work", { code: "INVALID_REQUEST", hint: `Run \`cli-baton relay --resume\`: it commits that work as a checkpoint on ${existing.branch} and carries on.` });

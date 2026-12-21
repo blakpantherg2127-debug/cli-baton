@@ -26,9 +26,9 @@ const HELP = `cli-baton: when your coding agent hits its usage limit, the task k
 The main path
   watch --install        once: from now on, notice when Claude Code or Codex hits its usage limit
   continue               carry on yourself in the next agent, with the handoff loaded (--show: preview it)
-  relay --pickup --verify "npm test"
+  relay --pickup [--verify "npm test"]
                          finish the session that just stopped, unattended, on a branch of its own
-  relay "<goal>" --verify "npm test"
+  relay "<goal>" [--verify "npm test"]
                          start a long task once and let it finish across your agents
 
 Setting up
@@ -48,8 +48,8 @@ docs/TROUBLESHOOTING.md has the steps.`;
 
 const HELP_RELAY = `cli-baton relay: start a long task once, or finish a walled session, across your agents
 
-  relay "<goal>" --verify "npm test" [--on codex,claude] [--max-turns 30] [--max-hours 24]
-  relay --pickup --verify "npm test" [--from claude|codex|agy]
+  relay "<goal>" [--verify "npm test"] [--on codex,claude] [--max-turns 30] [--max-hours 24]
+  relay --pickup [--verify "npm test"] [--from claude|codex|agy]
                          finish your latest Claude Code / Codex session for this folder unattended
                          start a long task once and let it finish across your agents: each turn goes
                          to the best ready agent (edits allowed) on a new branch, with a checkpoint
@@ -127,11 +127,11 @@ See docs/DONE.md for what "done" means.`;
 const HELP_ALL = `cli-baton <command>
 
 The main path: watch, continue, relay
-  watch [--relay "npm test"] [--log file]
+  watch [--relay auto|"npm test"] [--log file]
                          notice when Claude Code or Codex hits its usage limit, even used directly
                          (from their own log records): cli-baton routes around it until the reset
-                         and notifies you. --relay also starts \`relay --pickup\` in that folder.
-  watch --install [--relay "npm test"] | --uninstall | --status
+                         and notifies you. --relay also starts \`relay --pickup\` in that folder (auto: the check the session or project shows).
+  watch --install [--relay auto|"npm test"] | --uninstall | --status
                          start watch at login (per user: Startup folder, LaunchAgent or systemd user unit)
   continue [--on codex|claude|gemini] [--from claude|codex|agy] [--prompt "next step"]
                          pick up your latest Claude Code or Codex session for this folder: opens the
@@ -142,8 +142,8 @@ The main path: watch, continue, relay
                          handoff by itself (--no-switch: just tell me).
            --no-code-map         (continue and relay) leave out the handoff's code map: the files
                          the session touched or named, with their top-level symbols (on in a git repo)
-  relay "<goal>" --verify "npm test" [--on codex,claude] [--max-turns 30] [--max-hours 24]
-  relay --pickup --verify "npm test" [--from claude|codex|agy]
+  relay "<goal>" [--verify "npm test"] [--on codex,claude] [--max-turns 30] [--max-hours 24]
+  relay --pickup [--verify "npm test"] [--from claude|codex|agy]
                          finish your latest Claude Code / Codex session for this folder unattended
                          start a long task once and let it finish across your agents: each turn goes
                          to the best ready agent (edits allowed) on a new branch, with a checkpoint
@@ -441,7 +441,7 @@ async function main() {
       const startRelay = verify ? (wall) => {
         mkdirSync(join(wall.cwd, ".clibaton"), { recursive: true });
         const log = openSync(join(wall.cwd, ".clibaton", "relay.log"), "a");
-        const child = spawn(process.execPath, [process.argv[1], "relay", "--pickup", "--supervise", "--from", wall.tool, "--verify", verify], { cwd: wall.cwd, stdio: ["ignore", log, log], detached: true, windowsHide: true });
+        const child = spawn(process.execPath, [process.argv[1], "relay", "--pickup", "--supervise", "--from", wall.tool, ...(verify === "auto" ? [] : ["--verify", verify])], { cwd: wall.cwd, stdio: ["ignore", log, log], detached: true, windowsHide: true });
         child.unref();
         console.log(`  started relay (pid ${child.pid}) in ${wall.cwd}; log: .clibaton/relay.log`);
         return true;
@@ -454,7 +454,7 @@ async function main() {
         onError: (e) => console.error(`watch: ${e.message}`)
       });
       if (!w.watching) { lock.release(); await gw.close(); throw Object.assign(new Error("no Claude Code or Codex log folder found to watch"), { code: "CLI_NOT_FOUND" }); }
-      const how = verify ? `; a wall starts "relay --pickup --verify ${JSON.stringify(verify)}" in that folder` : "";
+      const how = verify ? `; a wall starts "relay --pickup${verify === "auto" ? "" : ` --verify ${JSON.stringify(verify)}`}" in that folder` : "";
       console.log(`Watching Claude Code and Codex for usage limits${how}. Ctrl-C to stop.`);
       await new Promise((res) => { process.once("SIGINT", res); process.once("SIGTERM", res); });
       w.close();
