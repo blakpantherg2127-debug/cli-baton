@@ -261,11 +261,14 @@ Experimental: these work, but may change or go away before 1.0
                          run prompts when quota allows; waits out walls until the official reset
   serve [--port 4100] [--allow-agent]
                          OpenAI-compatible server on 127.0.0.1 (bearer token required)
-  mcp [--allow-agent]    MCP server on stdio: baton_run, baton_handoff, baton_pickup, baton_sessions, baton_status, baton_quota
+  mcp [--allow-agent]    MCP server on stdio: baton_run, baton_handoff, baton_pickup, baton_history, baton_sessions, baton_status, baton_quota
   token                  print the server token (and where it is stored)
   memory status          state of CLAUDE.md / AGENTS.md / GEMINI.md vs .clibaton/memory.md
   memory render [--block] [--dry-run] [--tools claude,codex,gemini]
                          write the tool files from .clibaton/memory.md (never overwrites hand-written files)
+  hist <session> [N | from to | --grep text] [--json]
+                         every exact turn of a session: the prompts, one turn in full, a range, or a
+                         search; <session> is latest, a cli-baton id, or a Claude Code / Codex id or its start
   sessions list | show <id> | handoff <id> | delete <id>
   sessions export <id> [--out file] [--strip-paths]   write a cli-baton/session/1 file
   sessions import <file> [--from claude|codex] [--id name]
@@ -795,6 +798,22 @@ Then run \`${SELF} detect\` again. \`${SELF} doctor\` explains anything that loo
       }
       console.error(`unknown sessions command ${sub}`);
       return 2;
+    }
+    case "hist": {
+      // Every exact turn of a session (D-174): the user's prompts, one turn, a range, or a search.
+      const { resolveHistory, parseHistArgs, selectTurns, renderHistory, historyJson } = await import("../src/history.js");
+      const args = rest.filter((a, i) => !["--config", "--safe-permissions", "--no-code-map"].includes(a) && rest[i - 1] !== "--config");
+      const [session, ...more] = args;
+      if (!session || session.startsWith("--")) { console.error(`usage: ${SELF} hist <session> [N | from to | --grep text] [--json]\n  <session>: latest (this folder), a cli-baton session id, or a Claude Code / Codex session id or its start`); return 2; }
+      const gw = await createGateway({ ...gwOpts(), detect: false, config: { targets: {} } });
+      try {
+        const o = parseHistArgs(more);
+        const h = resolveHistory(gw, session, { cwd: process.cwd(), env: process.env });
+        const sel = selectTurns(h.turns, o);
+        const { redactDeep } = await import("../src/redact.js");
+        console.log(o.json ? JSON.stringify(redactDeep(historyJson(h, sel), gw.redact), null, 1) : gw.redact(renderHistory(h, sel)));
+      } finally { await gw.close(); }
+      return 0;
     }
     case "notify": {
       // Phone notifications (D-160): `notify --test` sends one test message to each channel set up.

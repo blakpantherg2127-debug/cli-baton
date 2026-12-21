@@ -4,11 +4,12 @@
 // called CLI keeps its own permission settings.
 import { createGateway } from "./gateway.js";
 import { GatewayError } from "./errors.js";
+import { redactDeep } from "./redact.js";
 
 export const MCP_PROTOCOL_VERSIONS = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"];
 const SERVER_INFO = { name: "cli-baton", title: "cli-baton", version: "0.2.0" };
 
-const INSTRUCTIONS = "cli-baton runs prompts on the user's own AI CLIs and APIs (claude, codex, agy, gemini, …) with quota-aware failover and portable sessions. Use baton_status or baton_quota to see what is available, baton_run to ask another model, baton_handoff to continue a session on a different backend, and baton_pickup to pick up where Claude Code or Codex left off in this folder. Sessions keep their context across backends.";
+const INSTRUCTIONS = "cli-baton runs prompts on the user's own AI CLIs and APIs (claude, codex, agy, gemini, …) with quota-aware failover and portable sessions. Use baton_status or baton_quota to see what is available, baton_run to ask another model, baton_handoff to continue a session on a different backend, baton_history for any exact earlier turn of a session, and baton_pickup to pick up where Claude Code or Codex left off in this folder. Sessions keep their context across backends.";
 
 export function toolDefinitions({ allowAgent = false } = {}) {
   const runProps = {
@@ -43,6 +44,13 @@ export function toolDefinitions({ allowAgent = false } = {}) {
       description: "Finds the latest Claude Code or Codex session for a folder (default: this server's working directory), imports it into cli-baton, and returns its handoff: the goal, decisions, corrections, files changed, workspace state and recent turns. Read it and continue the work yourself. Use when the user says something like \"continue where Claude left off\".",
       inputSchema: { type: "object", properties: { from: { type: "string", enum: ["claude", "codex", "agy"], description: "Which agent's session to pick up; default: the most recent one." }, cwd: { type: "string", description: "The project folder; default: the server's working directory." }, fresh: { type: "boolean", description: "Re-read the agent's log even if it was imported before." } }, additionalProperties: false },
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false }
+    },
+    {
+      name: "baton_history",
+      title: "Exact earlier turns of a session",
+      description: "Every exact turn of a session, also what a handoff left out: with no turn, the user's prompts numbered by turn; `turn` for one turn in full; `from` and `to` for a range; `grep` for the turns containing a text. `session` is \"latest\" (this folder), a cli-baton session id, or a Claude Code / Codex session id or its start.",
+      inputSchema: { type: "object", properties: { session: { type: "string" }, turn: { type: "integer", minimum: 1 }, from: { type: "integer", minimum: 1 }, to: { type: "integer", minimum: 1 }, grep: { type: "string" }, cwd: { type: "string", description: "The project folder for \"latest\"; default: the server's working directory." } }, required: ["session"], additionalProperties: false },
+      annotations: { readOnlyHint: true }
     },
     {
       name: "baton_sessions",
@@ -123,6 +131,13 @@ export async function callTool(gw, name, args = {}, { allowAgent = false, signal
         const h = await gw.sessions.handoff(p.id);
         const text = `${p.message}\n\n${h.text}\n\nContinue the work from here. cli-baton session: ${p.id}.`;
         return ok({ sessionId: p.id, from: p.source.tool, nativeId: p.source.id, turns: p.session.turns.length, sections: h.sections, text: h.text }, text);
+      }
+      case "baton_history": {
+        const { resolveHistory, selectTurns, renderHistory, historyJson } = await import("./history.js");
+        if (typeof args.session !== "string" || !args.session) throw new GatewayError("baton_history needs session", { code: "INVALID_REQUEST" });
+        const h = resolveHistory(gw, args.session, { cwd: args.cwd ?? gw.cwd ?? process.cwd(), env: gw.env });
+        const sel = selectTurns(h.turns, { n: args.turn, from: args.from, to: args.to, grep: args.grep });
+        return ok(redactDeep(historyJson(h, sel), gw.redact), gw.redact(renderHistory(h, sel)));
       }
       case "baton_sessions": {
         const a = args.action;

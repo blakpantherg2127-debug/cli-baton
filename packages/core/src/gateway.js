@@ -18,6 +18,7 @@ import { SessionStore, checkSessionId, NOTE_KINDS } from "./sessions.js";
 import { SPEC_ID, exportSession, validateSession, parseSessionText, upgradeRecord, fromClaudeCode, fromCodexRollout, unknownNote } from "./spec.js";
 import { buildSkeleton, renderHandoff, renderEarlier, handoffVariants, mergeHandoff, HANDOFF_SCHEMA, enrichmentPrompt, splitSentences, RE } from "./handoff.js";
 import { buildCodeMap, rankFiles, codeMapTokens } from "./code-map.js";
+import { historyLine, hasBatonMcp } from "./history.js";
 // The handoff file an interactive agent reads has no input budget of its own: its code map gets 2% of this.
 const HANDOFF_FILE_BUDGET = 32000;
 import { validateSchema, applyRules, ruleHints, parseJsonPayload, compileSchema } from "./schema.js";
@@ -601,7 +602,10 @@ export class Gateway {
         const merged = cp?.sections ? mergeHandoff(sk, cp.sections) : sk;
         // The structured handoff is the densest source: it outranks raw history. The condensed
         // digest of older turns is separate and goes first when the budget is tight.
-        sources.push({ id: "handoff", kind: "handoff", text: renderHandoff(merged, { from: session.lastTarget, turns: session.turns.length, earlier: false }), priority: 95, variants: handoffVariants(merged, { from: session.lastTarget }) });
+        // The handoff's last line says how to get any exact earlier turn back (D-174).
+        const mcp = hasBatonMcp(target?.adapter, this.env);
+        const history = { full: historyLine(session.id, { mcp }), compact: historyLine(session.id, { mcp, compact: true }) };
+        sources.push({ id: "handoff", kind: "handoff", text: renderHandoff(merged, { from: session.lastTarget, turns: session.turns.length, earlier: false, history }), priority: 95, variants: handoffVariants(merged, { from: session.lastTarget, history }) });
         // Coding handoff: the latest workspace state (plan, failing tests, changed files, commands)
         // right after the handoff; the diff itself is a separate, cuttable source.
         if (session.workspace) {
@@ -728,14 +732,14 @@ export class Gateway {
         }
         store.append(id, { type: "note", kind: note.kind, text: note.text.trim(), pinned: note.pinned ?? true });
       },
-      handoff: async (id, { enrich = false, model, signal, cwd, budget = HANDOFF_FILE_BUDGET } = {}) => {
+      handoff: async (id, { enrich = false, model, signal, cwd, budget = HANDOFF_FILE_BUDGET, tool } = {}) => {
         const s = store.load(id);
         let sections = buildSkeleton(s, { recentTurns: this.settings.session.recent_turns });
         if (s.latestCheckpoint?.sections) sections = mergeHandoff(sections, s.latestCheckpoint.sections);
         if (enrich) sections = mergeHandoff(sections, await this.enrich(s, model ?? this.settings.session.summarizer ?? (this.config.aliases.cheap ? "cheap" : Object.keys(this.config.aliases)[0]), signal));
         const map = await this.codeMapFor(s, { cwd, budget, sections });
         if (map) sections = { ...sections, codeMap: map };
-        return { sections, text: renderHandoff(sections, { from: s.lastTarget, turns: s.turns.length }) };
+        return { sections, text: renderHandoff(sections, { from: s.lastTarget, turns: s.turns.length, history: historyLine(s.id, { mcp: hasBatonMcp(tool, this.env) }) }) };
       },
       /** Raw stored records (as written). */
       records: (id) => store.records(id),

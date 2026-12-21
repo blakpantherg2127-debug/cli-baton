@@ -416,7 +416,7 @@ export const builtinAdapters: Adapter[];
 export function compileContext(opts: { sources: ContextSource[]; budget: number; family?: TokenFamily }): Promise<{ system: string; messages: Message[]; tokens: number; budget: number; trace: ContextTrace }>;
 export function estimateTokens(text: string, family?: TokenFamily): number;
 export function buildSkeleton(session: unknown, opts?: { recentTurns?: number; workspace?: string }): HandoffSections;
-export function renderHandoff(sections: HandoffSections, opts?: { from?: string; turns?: number; earlier?: boolean }): string;
+export function renderHandoff(sections: HandoffSections, opts?: { from?: string; turns?: number; earlier?: boolean; history?: string | { full: string; compact: string } }): string;
 export function mergeHandoff(skeleton: HandoffSections, enriched: Partial<HandoffSections> | null): HandoffSections;
 export function runProcess(opts: { bin: string; args?: string[]; stdin?: string; timeoutMs?: number; cwd?: string; env?: Record<string, string | undefined>; signal?: AbortSignal; maxOutputBytes?: number; graceMs?: number }): Promise<ProcessResult>;
 export function findExecutable(name: string, env?: Record<string, string | undefined>): string | null;

@@ -233,7 +233,7 @@ export async function continueSession(gw, o) {
       if (!pick) {
         throw new GatewayError(`none of the ready agents (${order.join(", ")}) has an interactive UI cli-baton can open`, { code: "ALL_TARGETS_UNAVAILABLE", hint: `Use --print to continue headless, or install one of: ${Object.values(INTERACTIVE).map((x) => x.name).join(", ")}.` });
       }
-      const files = await writeHandoffFiles(gw, id, { fromName, cwd: o.cwd });
+      const files = await writeHandoffFiles(gw, id, { fromName, cwd: o.cwd, tool: pick.tool });
       const launchedAt = Date.now();
       writeLineage(gw, { sessionId: id, tool: pick.tool, target: pick.target, launchedAt, mergedUpTo: {} });
       info(`Opening ${pick.name} with the handoff (${files.turns} earlier turns: .clibaton/handoff.md, full conversation in .clibaton/transcript.md).\nWork there as usual. When you leave it, or it hits a limit, run \`${SELF} continue\` again to carry on elsewhere.\n`);
