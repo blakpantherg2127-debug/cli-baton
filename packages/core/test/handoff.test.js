@@ -276,3 +276,20 @@ test("a relay's requirements from a hard-wrapped goal are whole sentences", asyn
   assert.ok(items.some((t) => /starting at two seconds/.test(t)), items.join(" | "));
   assert.ok(!items.some((t) => /^seconds,/.test(t)));
 });
+
+test("the goal is the first real ask, not an opening \"tldr\" or \"hi\" (found for real)", async () => {
+  const sk = buildSkeleton(session([
+    ["user", "tldr"],
+    ["assistant", "The project tracks tennis markets and records forecasts."],
+    ["user", "Build a paper-trading loop that starts with $1000 and checks prices every 30 minutes."],
+    ["assistant", "I'll set up the loop and a ledger for the trades."],
+    ["user", "Also log every hold decision so the cash-out rule can be graded."],
+    ["assistant", "Logged."],
+    ["user", "helloooooooo"]
+  ]));
+  assert.match(sk.goal, /^Build a paper-trading loop that starts with \$1000/);
+  assert.match(renderHandoff(sk), /Latest request from the user: Also log every hold decision/);
+  assert.match(renderHandoff(buildSkeleton(session([["user", "Fix the flaky upload test in ci."], ["assistant", "Fixed."], ["user", "merge it"]]))), /Latest request from the user: merge it/, "a two-word instruction still counts");
+  // A session whose only message is short still has a goal.
+  assert.equal(buildSkeleton(session([["user", "hello"], ["assistant", "Hi."]])).goal, "hello");
+});
