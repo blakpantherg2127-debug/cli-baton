@@ -7,7 +7,8 @@
   continues on another with a structured handoff;
 - **see what's available** (`baton_status`, `baton_quota`): which backends are ready, and when each
   subscription resets;
-- **pin facts and export sessions** (`baton_sessions`).
+- **pin facts and export sessions** (`baton_sessions`);
+- **follow relays** (`baton_events`): what relays did since the last look, as events with a cursor.
 
 All calls run on **your own** CLIs, logins and keys, with failover and quota-aware cooldowns. The
 server is **read-only by default**: the called CLIs run without tools in a neutral folder.
@@ -24,6 +25,7 @@ server is **read-only by default**: the called CLIs run without tools in a neutr
 | `baton_sessions` | `action`: `list`, `get`, `note` (`kind` + `text`), `export` | sessions, a session summary, or a `cli-baton/session/1` file |
 | `baton_status` | (none) | every target's state (ready / cooling until … / unavailable) and the aliases |
 | `baton_quota` | optional `refresh` | usage, reset and blocking window per provider from official signals |
+| `baton_events` | optional `since` (the last answer's cursor), `limit` | relay events since the cursor (started, each turn, switched agent, needs you, done) and the next cursor; read-only |
 
 Errors come back as tool results with `isError: true`, the error code, and a fix hint.
 

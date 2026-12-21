@@ -1964,3 +1964,35 @@ and why. P-entries were provisional choices made while the design awaited approv
   Tested with a stand-in `tailscale` (from the commands in its source) and over loopback; the
   LAN listener is tested only where the CI machine has a private address. Not tried with a real
   tailnet or a real phone: the maintainer's steps are in PROGRESS.md.
+
+- **D-187 Relay events: one small log, read by everything else.** Other tools (a status bar, a
+  bot, an agent with the MCP server) want to react to relays without reading cli-baton's state.
+  So a relay appends events to `events.jsonl` in the shared state folder: relay-started,
+  turn-finished, agent-switched, needs-you (limit, interrupted, stuck, done-not-merged, and the
+  relay's other end states) and done (verified or not, with the cost at API prices). Each kind
+  has a fixed list of fields, so a summary, a diff or code can't slip in; a goal is cut to 200
+  characters and a PR link must be https. The file keeps the last 1,000 events: it is read back
+  and trimmed only once it is big enough to hold more, so an append stays cheap.
+
+  An event id is the time in milliseconds, zero-padded, then 6 random hex digits. It is the
+  cursor: `eventsSince` finds it, and a cursor for an event already trimmed away still works
+  because ids sort by time. Readers: `cli-baton events [--follow] [--json] [--since]` and the
+  read-only MCP tool `baton_events` (`since`, `limit` → `events`, `cursor`, `more`). The MCP
+  server has no resources today, so there is no resource subscription; an agent polls with the
+  cursor, which is cheap.
+
+  Webhooks are opt-in: `cli-baton events --webhook <url>`, https only (plain http only to
+  localhost), no credentials in the URL, saved owner-only in the shared state folder with a
+  32-byte secret shown once. A delivery is a JSON POST signed with HMAC-SHA256 over
+  `<timestamp>.<body>`, with the event's kind and id in headers. It runs in the background: the
+  relay hands it over and goes on. A timeout (10 s), a lost connection, 5xx, 408 or 429 is tried
+  again after 1 s and 4 s; another 4xx isn't. After 3 tries the delivery is dropped with one note
+  giving only the URL's origin. "Dropped" means that event for that webhook; the webhook stays
+  saved, since one bad minute on the receiver shouldn't silently end it. Redirects aren't
+  followed. At exit, the CLI waits up to 5 s for deliveries in flight.
+
+  Phone notifications (D-160) now go out from the same points as the events, with the same
+  statuses, text and link as before: done, stuck, waiting for a reset and needs-review.
+
+  Tested with a fake fetch and a receiver on 127.0.0.1 that checks the signature; never with a
+  real remote webhook.
