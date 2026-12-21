@@ -9,12 +9,17 @@ import { splitArgumentProblem } from "../src/cli-args.js";
 
 const [cmd = "help", ...rest] = process.argv.slice(2);
 const flags = new Set(rest.filter((a) => a.startsWith("--")));
-// Editing agents run with full access by default; --safe-permissions limits them to edits, the
-// project's tests and read-only git, for this command and any relay it starts (D-149).
-if (flags.has("--safe-permissions")) process.env.CLI_BATON_PERMISSIONS = "safe";
+// How much editing agents may do without asking, for this command and any relay it starts:
+// auto by default (D-184); --permissions full|auto|safe, --full-access, --safe-permissions.
+{
+  const i = rest.indexOf("--permissions");
+  const mode = i >= 0 ? String(rest[i + 1] ?? "").toLowerCase() : flags.has("--full-access") ? "full" : flags.has("--safe-permissions") ? "safe" : null;
+  if (mode != null && !["auto", "full", "safe"].includes(mode)) { console.error("--permissions takes auto, full or safe"); process.exit(2); }
+  if (mode) process.env.CLI_BATON_PERMISSIONS = mode;
+}
 const flag = (name, dflt) => { const i = rest.indexOf(name); return i >= 0 && rest[i + 1] && !rest[i + 1].startsWith("--") ? rest[i + 1] : dflt; };
 /** Options that take a value. */
-const VALUE_FLAGS = ["--port", "--config", "--tools", "--host", "--out", "--from", "--id", "--model", "--session", "--below", "--on", "--file", "--prompt", "--verify", "--matcher", "--max-turns", "--max-hours", "--relay", "--review-by", "--review-rounds", "--verify-rounds", "--correct", "--log", "--max-cost", "--max-tokens", "--max-crashes", "--max-restarts", "--queue", "--workers", "--setup", "--check", "--hidden-check", "--protect", "--switch-after", "--switch-at", "--brief", "--for", "--verify-timeout", "--add", "--forget", "--record-install", "--ref", "--repo", "--prefix", "--order", "--skip"];
+const VALUE_FLAGS = ["--port", "--config", "--tools", "--host", "--out", "--from", "--id", "--model", "--session", "--below", "--on", "--file", "--prompt", "--verify", "--matcher", "--max-turns", "--max-hours", "--relay", "--review-by", "--review-rounds", "--verify-rounds", "--correct", "--log", "--max-cost", "--max-tokens", "--max-crashes", "--max-restarts", "--queue", "--workers", "--setup", "--check", "--hidden-check", "--protect", "--switch-after", "--switch-at", "--brief", "--for", "--verify-timeout", "--add", "--forget", "--record-install", "--ref", "--repo", "--prefix", "--order", "--skip", "--permissions"];
 const positional = rest.filter((a, i) => !a.startsWith("--") && !(i > 0 && rest[i - 1].startsWith("--") && VALUE_FLAGS.includes(rest[i - 1])));
 /** Every value of a flag that may be given more than once (--check a --check b). */
 const all = (name) => rest.flatMap((a, i) => (a === name && rest[i + 1] && !rest[i + 1].startsWith("--") ? [rest[i + 1]] : []));
@@ -80,6 +85,8 @@ const HELP_RELAY = `cli-baton relay: start a long task once, or finish a walled 
            --check "<cmd>"       an acceptance check that must pass too (repeat for more); it should fail
                          before the change, and the files it names may not be changed by the agents
            --protect "<glob>"    files the agents must not change (tests/**, repeat for more)
+           --permissions auto|full|safe  what agents may do without asking (default auto: each CLI
+                         reviews risky commands itself; full: no prompts, no sandbox; safe: edits and tests)
            --hidden-check "<cmd>"  like --check, but never shown to the agents, and run only once
                          everything else passes, so work can't be shaped to it; keep its files
                          outside the repository (repeat for more)
@@ -181,6 +188,8 @@ The main path: watch, continue, relay
            --check "<cmd>"       an acceptance check that must pass too (repeat for more); it should fail
                          before the change, and the files it names may not be changed by the agents
            --protect "<glob>"    files the agents must not change (tests/**, repeat for more)
+           --permissions auto|full|safe  what agents may do without asking (default auto: each CLI
+                         reviews risky commands itself; full: no prompts, no sandbox; safe: edits and tests)
            --hidden-check "<cmd>"  like --check, but never shown to the agents, and run only once
                          everything else passes, so work can't be shaped to it; keep its files
                          outside the repository (repeat for more)
@@ -301,9 +310,12 @@ Experimental: these work, but may change or go away before 1.0
   sessions validate <file>                            check a file against the session format
 
 Common: --config <file>   (default: ./clibaton.config.{json,yaml} or auto-detect)   --version   --help
-        --safe-permissions   editing agents run with full access by default (no permission prompts,
-                         any command, no sandbox); this limits them to edits, the project's tests and
-                         read-only git (also: CLI_BATON_PERMISSIONS=safe, or "permissions": "safe" in the config)`;
+        --permissions auto|full|safe   what editing agents may do without asking (default auto):
+                         auto: Claude Code's auto mode and Codex's automatic review approve routine
+                           commands and refuse risky ones (a check, not a sandbox); other CLIs as safe
+                         full: no permission prompts, any command, no sandbox (also --full-access)
+                         safe: edits, the project's tests and read-only git (also --safe-permissions)
+                         (also: CLI_BATON_PERMISSIONS, or "permissions" in the config)`;
 
 /** Asks a yes/no question on a terminal; anything but y/yes is no. Without a terminal, the default. */
 async function ask(question, dflt = false) {
@@ -943,7 +955,7 @@ Then run \`${SELF} detect\` again. \`${SELF} doctor\` explains anything that loo
     case "hist": {
       // Every exact turn of a session (D-175): the user's prompts, one turn, a range, or a search.
       const { resolveHistory, parseHistArgs, selectTurns, renderHistory, historyJson } = await import("../src/history.js");
-      const args = rest.filter((a, i) => !["--config", "--safe-permissions", "--no-code-map"].includes(a) && rest[i - 1] !== "--config");
+      const args = rest.filter((a, i) => !["--config", "--safe-permissions", "--full-access", "--permissions", "--no-code-map"].includes(a) && rest[i - 1] !== "--config" && rest[i - 1] !== "--permissions");
       const [session, ...more] = args;
       if (!session || session.startsWith("--")) { console.error(`usage: ${SELF} hist <session> [N | from to | --grep text] [--json]\n  <session>: latest (this folder), a cli-baton session id, or a Claude Code / Codex session id or its start`); return 2; }
       const gw = await createGateway({ ...gwOpts(), detect: false, config: { targets: {} } });

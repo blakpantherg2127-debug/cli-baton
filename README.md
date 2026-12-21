@@ -79,14 +79,21 @@ It edits code without you watching, so here is exactly what it does:
   `--pickup`, where they are the walled agent's work and become the first checkpoint.
 - **Every turn is a commit**, including a turn cut off by a limit or Ctrl-C. Review it with
   `git log` and `git diff main...baton/relay-…`, and keep it or delete the branch.
-- **Full access by default: agents can run any command.** An editing turn uses each CLI's
-  full-access mode (Claude `--dangerously-skip-permissions`, Codex
-  `--dangerously-bypass-approvals-and-sandbox`, Gemini `yolo`). No permission prompts and no
-  sandbox, so an agent can install, build and migrate unattended. It can also run anything as you,
-  outside the worktree too, and text in your repo or a page it reads could steer it. The checker
-  and reviewers stay read-only. **`--safe-permissions`** (or `CLI_BATON_PERMISSIONS=safe`, or
-  `"permissions": "safe"` in the config) limits agents to edits, your `--verify` command and
-  read-only git (Claude `acceptEdits`, Codex `workspace-write`).
+- **Auto permissions by default: each CLI reviews risky commands itself.** An editing turn uses
+  Claude Code's auto mode (`--permission-mode auto`) and Codex's automatic review (what
+  `--approve-for-me` sets: the `workspace-write` sandbox, with commands that need more sent to
+  Codex's reviewer). Routine work (installs, builds, tests) runs unattended, and actions that look
+  risky are refused. It is a check, not a sandbox: an action the task clearly asks for can still
+  reach outside the worktree (measured: both CLIs deleted a folder outside the project when the
+  prompt asked them to), and text in your repo or a page it reads could steer it. Gemini, agy
+  and OpenCode have no such mode, so they get edits and your tests. The checker and reviewers stay
+  read-only. Choose with **`--permissions auto|full|safe`** (or `CLI_BATON_PERMISSIONS`, or
+  `"permissions"` in the config):
+  - **`full`** (`--full-access`): each CLI's bypass mode (Claude `--dangerously-skip-permissions`,
+    Codex `--dangerously-bypass-approvals-and-sandbox`, Gemini `yolo`). No prompts, no sandbox,
+    any command as you.
+  - **`safe`** (`--safe-permissions`): edits, your `--verify` command and read-only git (Claude
+    `acceptEdits`, Codex `workspace-write`).
 - **Your tests decide "done", and can't be gamed.** It runs your `--verify` command after every
   turn, on your machine. Before it says done, your `--check` commands must pass too (and any
   `--hidden-check`, which agents never see), no protected file may have changed

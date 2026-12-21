@@ -457,7 +457,7 @@ async function runRelay(gw, o) {
       writeRelay(gw, st);
       const why = await ensureWorktree(gw, st, o, info);
       if (why) { st.status = "unavailable"; st.summary = why; st.endedAt = now(); writeRelay(gw, st); throw new GatewayError(why, { code: "INVALID_REQUEST", hint: why.startsWith("the setup command") ? "Pass --setup \"<command>\" to change the install step, or --setup none to skip it." : undefined }); }
-      info(`Relay ${id} started in its own worktree on branch ${st.branch}${st.into ? `, from ${st.into}` : ""}: ${st.worktree}\n${gw.fullAccess?.({ fullAccess: o.fullAccess }) ? "Agents run with full access (no permission prompts, any command, no sandbox); --safe-permissions limits them to edits and the project's tests.\n" : "Agents run with safe permissions: edits, the project's tests and read-only git.\n"}Your checkout is untouched. Stop any time with Ctrl-C; \`cli-baton relay --resume${o.queue ? "" : ` --id ${id}`}\` carries on.`);
+      info(`Relay ${id} started in its own worktree on branch ${st.branch}${st.into ? `, from ${st.into}` : ""}: ${st.worktree}\n${permissionLine(gw, o)}Your checkout is untouched. Stop any time with Ctrl-C; \`cli-baton relay --resume${o.queue ? "" : ` --id ${id}`}\` carries on.`);
     }
   }
   if (fresh) {
@@ -1121,7 +1121,7 @@ async function runRelay(gw, o) {
         if (b?.text) { turnText = withBrief(prompt, b); info(`  ${briefLine(b)}`); }
       }
       try {
-        result = await streamAgentTurn(gw, `@${target}`, turnText, { sessionId: st.sessionId, mode: "agent", allowEdits: true, ...(o.fullAccess != null ? { fullAccess: o.fullAccess } : {}), cwd: o.cwd, verify: st.verify, verifyRunId: runId, verifyTimeoutMs: st.verifyTimeoutMs ?? VERIFY_LIMIT_MS, signal: o.signal }, out);
+        result = await streamAgentTurn(gw, `@${target}`, turnText, { sessionId: st.sessionId, mode: "agent", allowEdits: true, ...(o.fullAccess != null ? { fullAccess: o.fullAccess } : {}), ...(o.permissions ? { permissions: o.permissions } : {}), cwd: o.cwd, verify: st.verify, verifyRunId: runId, verifyTimeoutMs: st.verifyTimeoutMs ?? VERIFY_LIMIT_MS, signal: o.signal }, out);
         break;
       } catch (e) {
         failure = e;
@@ -1993,3 +1993,10 @@ function firstLine(s) { return String(s ?? "").split(/\r?\n/).map((l) => l.trim(
 
 function hashOf(s) { return createHash("sha256").update(s).digest("hex").slice(0, 16); }
 
+/** One line on what the relay's agents may do without asking (D-184). */
+export function permissionLine(gw, o = {}) {
+  const mode = gw.permissionMode?.({ fullAccess: o.fullAccess, permissions: o.permissions }) ?? (gw.fullAccess?.({ fullAccess: o.fullAccess }) ? "full" : "safe");
+  if (mode === "full") return "Agents run with full access (no permission prompts, any command, no sandbox); --permissions auto lets each CLI review risky commands instead.\n";
+  if (mode === "safe") return "Agents run with safe permissions: edits, the project's tests and read-only git.\n";
+  return "Agents run in auto mode: Claude Code and Codex approve routine commands themselves and refuse risky ones (not a sandbox); other agents get edits and the project's tests. --permissions full or safe changes it.\n";
+}
