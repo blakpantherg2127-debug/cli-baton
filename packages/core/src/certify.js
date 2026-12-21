@@ -57,7 +57,7 @@ export function checkers(gw, st, { review, implementer }) {
   // relay (a prompt too large, a timeout, a backend down) after the rest: trying it first again
   // only costs time.
   const failed = (id) => Boolean(st.checkerFailed?.[id]);
-  // A model the user skipped (`cli-baton models --skip`) doesn't check either (D-181).
+  // A model the user skipped (`cli-baton models --skip`) doesn't check either (D-182).
   const skipped = new Set(readModelOrder(gw)?.skip ?? []);
   const group = (list) => { const ids = list.filter((id) => !skipped.has(id)); return [...byTier(gw, ids.filter((id) => !failed(id)), "check"), ...ids.filter(failed)]; };
   const ordered = [...group(ready.filter((id) => !implProviders.has(gw.config.targets[id]?.provider))), ...group(ready.filter((id) => implProviders.has(gw.config.targets[id]?.provider)))];

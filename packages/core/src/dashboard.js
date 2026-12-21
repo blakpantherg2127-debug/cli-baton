@@ -188,7 +188,7 @@ export async function dashboardReport(gw, { cwds = [], projects = null, now = Da
     at: now,
     counts: { running: active.filter((r) => r.phase === "running").length, waiting: active.filter((r) => r.phase === "waiting").length, interrupted: active.filter((r) => r.phase === "interrupted" && !r.dismissed).length, queued: queued.length, finished: relays.length - active.length, verified: verified.filter(isVerified).length },
     relays: active, queued, finished, agents, spending, stopped,
-    // The order agents are used in for work, and where it comes from (D-181).
+    // The order agents are used in for work, and where it comes from (D-182).
     order: (() => { try { const saved = readModelOrder(gw); return { ids: continuationTargets(gw, null), skip: saved?.skip ?? [], why: saved?.order.length ? "your order (cli-baton models)" : preferredTier(gw.env ?? process.env, { adapter: "claude" }).why }; } catch { return null; } })(),
     trackRecord: (() => { try { return trackRecordFor(gw).table(); } catch { return []; } })(),
     projects: list.map((p) => ({ name: p.name, path: p.path ?? null }))

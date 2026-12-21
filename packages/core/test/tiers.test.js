@@ -30,7 +30,7 @@ function gateway(env = {}, sharedDir = null) {
   };
 }
 
-test("tiers: for work, the model the user set in Claude Code goes first; with none set, the best (D-181)", () => {
+test("tiers: for work, the model the user set in Claude Code goes first; with none set, the best (D-182)", () => {
   assert.equal(tierOfModel("claude-sonnet-5"), "balanced");
   assert.equal(tierOfModel("opus"), "best");
   // Nothing set: the best first, as before D-171.
@@ -45,7 +45,7 @@ test("tiers: for work, the model the user set in Claude Code goes first; with no
   assert.equal(tierRank(gateway(), "codex"), 1, "an agent with one model sits with the best");
 });
 
-test("tiers: checks go to the balanced model first whatever the work uses; CLI_BATON_PREFER=best changes that (D-181)", () => {
+test("tiers: checks go to the balanced model first whatever the work uses; CLI_BATON_PREFER=best changes that (D-182)", () => {
   const gw = gateway({ CLAUDE_CONFIG_DIR: claudeDir("opus") });
   const st = { turns: [{ target: "codex" }] };
   const c = checkers(gw, st, { review: false }).ready;
@@ -62,7 +62,7 @@ test("checkers: a checker that failed to answer goes last for the rest of the re
   assert.ok(next.indexOf("agy-best") > next.indexOf("claude-haiku") && next.indexOf("claude-sonnet") > next.indexOf("claude-haiku"), next.join());
 });
 
-test("models: the user's own order and skips come first, for work, and a skipped model never checks (D-181)", () => {
+test("models: the user's own order and skips come first, for work, and a skipped model never checks (D-182)", () => {
   const shared = mkdtempSync(join(tmpdir(), "tiers-shared-"));
   const gw = gateway({}, shared);
   assert.equal(readModelOrder(gw), null);

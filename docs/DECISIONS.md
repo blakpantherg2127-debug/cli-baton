@@ -1687,7 +1687,7 @@ and why. P-entries were provisional choices made while the design awaited approv
   their two header lines into one. Retention is 97.9% / 98.8% / 97.9% at 25/35/50% budgets
   (before: 97.9% / 98.3% / 97.9%); handoff precision is unchanged at 98.2%. A test drops a fact
   from a handoff by the budget and gets it back word for word through `hist`.
-- **D-181 The user chooses which models are used, and in what order.** D-171 put Claude Sonnet
+- **D-182 The user chooses which models are used, and in what order.** D-171 put Claude Sonnet
   first for everyone, to save tokens on ~$20 plans. That was cli-baton choosing for the user, and
   the user said so. Now:
   - **The default follows what the user already chose in each CLI.** For Claude Code that is

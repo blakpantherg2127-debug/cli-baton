@@ -33,10 +33,10 @@ export function continuationTargets(gw, fromTool, { interactive = false } = {}) 
   const rank = (a) => { const i = PREFERENCE.indexOf(a); return i < 0 ? PREFERENCE.length : i; };
   const ids = gw.status().targets
     .filter((t) => t.state === "ready" && (t.capabilities?.agentMode || (interactive && INTERACTIVE[gw.config.targets[t.target]?.adapter])) && gw.config.targets[t.target]?.adapter !== fromTool)
-    // Agent first, then its model: the one the user set in that CLI, else the best (D-181).
+    // Agent first, then its model: the one the user set in that CLI, else the best (D-182).
     .sort((a, b) => rank(gw.config.targets[a.target].adapter) - rank(gw.config.targets[b.target].adapter) || tierRank(gw, a.target) - tierRank(gw, b.target))
     .map((t) => t.target);
-  // The user's own order and skips (`cli-baton models`) come first (D-181).
+  // The user's own order and skips (`cli-baton models`) come first (D-182).
   return applyModelOrder(gw, ids);
 }
 

@@ -1,4 +1,4 @@
-// Which model of an agent goes first (D-171, D-181).
+// Which model of an agent goes first (D-171, D-182).
 //
 // For work, the model the user already chose in that CLI goes first: Claude Code's `model` setting
 // (or ANTHROPIC_MODEL), as Codex's config.toml already decides Codex's model (D-167). With none

@@ -1,4 +1,4 @@
-// The user's own order of agents and models (D-181): `cli-baton models --order codex,claude-opus`
+// The user's own order of agents and models (D-182): `cli-baton models --order codex,claude-opus`
 // and `--skip agy-fast`. Machine-wide, in cli-baton's shared state folder. It comes before
 // everything cli-baton would choose by itself: the default order, the CLI's own model setting and
 // what the track record learned. An explicit --on list still overrides it for one relay.
