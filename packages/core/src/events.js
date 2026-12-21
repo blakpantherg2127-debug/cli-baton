@@ -113,3 +113,24 @@ export function renderEvent(e) {
     default: return `${when}  ${e.type}  ${where}`;
   }
 }
+
+/**
+ * Follows the log like tail -f: every `everyMs`, if the file changed (size or time), prints the
+ * events after `cursor` through `onEvents`. A trim of the log (past 1,000) repeats nothing: ids sort
+ * by time. Runs until `signal` aborts. `since`/`stat` are for tests.
+ */
+export async function followEvents(dir, cursor, { onEvents, everyMs = 2000, signal, since = eventsSince, stat = statSync, sleep = (ms) => new Promise((r) => { const t = setTimeout(r, ms); signal?.addEventListener("abort", () => { clearTimeout(t); r(); }, { once: true }); }) } = {}) {
+  const look = () => { try { const s = stat(eventsFile(dir)); return `${s.size}|${s.mtimeMs}`; } catch { return ""; } };
+  let last = look();
+  while (!signal?.aborted) {
+    await sleep(everyMs);
+    if (signal?.aborted) break;
+    const now = look();
+    if (now === last) continue;
+    last = now;
+    const next = since(dir, cursor, { limit: 1000 });
+    if (next.events.length) onEvents(next.events);
+    cursor = next.cursor;
+  }
+  return cursor;
+}
