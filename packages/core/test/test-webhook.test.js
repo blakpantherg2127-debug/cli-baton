@@ -61,7 +61,7 @@ test("sendTestEvent signs one sample event the receiver accepts, and says plainl
 test("cli: events --test-webhook sends it and prints the answer; exit 1 when it fails", async () => {
   const home = mkdtempSync(join(tmpdir(), "twh-cli-"));
   const env = { ...process.env, HOME: home, USERPROFILE: home, XDG_STATE_HOME: join(home, "state"), LOCALAPPDATA: join(home, "local") };
-  const dir = process.platform === "win32" ? join(home, "local", "cli-baton") : process.platform === "darwin" ? join(home, "Library", "Caches", "cli-baton") : join(home, "state", "cli-baton");
+  const dir = process.platform === "win32" ? join(home, ".cli-baton", "state") : process.platform === "darwin" ? join(home, "Library", "Caches", "cli-baton") : join(home, "state", "cli-baton");
   let secret = "";
   const rx = await receiver(() => secret);
   const run = (...a) => new Promise((res) => { const c = spawn(process.execPath, [CLI, "events", ...a], { cwd: home, env }); let out = "", err = ""; c.stdout.on("data", (d) => { out += d; }); c.stderr.on("data", (d) => { err += d; }); c.on("close", (code) => res({ code, out, err })); });

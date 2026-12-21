@@ -334,7 +334,7 @@ the bytes: the target is <50 ms for 200k tokens (~800 KB), measured in CI.
 
 | State | Where | Why |
 | --- | --- | --- |
-| Cooldowns (+ usage at each wall) | shared dir: `%LOCALAPPDATA%\cli-baton` / `~/Library/Caches/cli-baton` / `$XDG_STATE_HOME/cli-baton` | quotas belong to the account; every project and process on the machine must see one wall |
+| Cooldowns (+ usage at each wall) | shared dir (or `CLI_BATON_STATE_DIR`): `%USERPROFILE%\.cli-baton\state` (D-192) / `~/Library/Caches/cli-baton` / `$XDG_STATE_HOME/cli-baton` | quotas belong to the account; every project and process on the machine must see one wall; not `%LOCALAPPDATA%`, which Store apps redirect |
 | Sessions, handoffs, checkpoints | `./.clibaton/sessions/` | they belong to the project; gitignored by default |
 | Memory source | `./.clibaton/memory.md` | committed by the user if they want |
 | Ledger (optional) | `./.clibaton/ledger.jsonl` | off by default; on with `ledger: true` |

@@ -14,7 +14,7 @@ const CLI = fileURLToPath(new URL("../bin/cli-baton.js", import.meta.url));
 test("events --follow prints what is there, then each new event once, as it comes", async () => {
   const home = mkdtempSync(join(tmpdir(), "follow-"));
   const env = { ...process.env, HOME: home, USERPROFILE: home, XDG_STATE_HOME: join(home, "state"), LOCALAPPDATA: join(home, "local") };
-  const dir = process.platform === "win32" ? join(home, "local", "cli-baton") : process.platform === "darwin" ? join(home, "Library", "Caches", "cli-baton") : join(home, "state", "cli-baton");
+  const dir = process.platform === "win32" ? join(home, ".cli-baton", "state") : process.platform === "darwin" ? join(home, "Library", "Caches", "cli-baton") : join(home, "state", "cli-baton");
   const t0 = Date.now() - 60000;
   appendEvent(dir, makeEvent("relay-started", { relay: "1", project: "widget", goal: "Fix it" }, t0));
   const child = spawn(process.execPath, [CLI, "events", "--follow", "--json"], { cwd: home, env, stdio: ["ignore", "pipe", "pipe"] });

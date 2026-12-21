@@ -264,7 +264,7 @@ test("cli: events lists the log as text or JSON, from a cursor; --webhook shows 
   assert.equal(empty.status, 0);
   assert.match(empty.stdout, /No relay events yet/);
   // Where the CLI keeps its shared state on this platform, with this environment.
-  const dir = process.platform === "win32" ? join(home, "local", "cli-baton") : process.platform === "darwin" ? join(home, "Library", "Caches", "cli-baton") : join(home, "state", "cli-baton");
+  const dir = process.platform === "win32" ? join(home, ".cli-baton", "state") : process.platform === "darwin" ? join(home, "Library", "Caches", "cli-baton") : join(home, "state", "cli-baton");
   const a = appendEvent(dir, makeEvent("relay-started", { relay: "9", project: "widget", goal: "Fix the build" }, 1766300000000));
   appendEvent(dir, makeEvent("done", { relay: "9", project: "widget", verified: false, turns: 4 }, 1766300060000));
   const text = run();

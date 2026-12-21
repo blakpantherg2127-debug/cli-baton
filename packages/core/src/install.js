@@ -7,7 +7,7 @@ import { join, dirname, resolve, sep, parse } from "node:path";
 import { homedir, tmpdir } from "node:os";
 import { fileURLToPath } from "node:url";
 import { spawnSync, spawn } from "node:child_process";
-import { defaultSharedDir } from "./state.js";
+import { defaultSharedDir, legacySharedDir, LEGACY_MARKER } from "./state.js";
 
 /** The marker the install scripts leave in the app folder: only a folder with it is ever deleted. */
 export const MARKER = ".cli-baton-install.json";
@@ -82,6 +82,9 @@ export function uninstallPlan(info, { purge = false, env = process.env, npm = "n
   const kept = [];
   if (info.method === "git") kept.push(`the git checkout in ${info.appDir} (yours; unlink it with \`npm uninstall -g cli-baton\` and delete it yourself if you want)`);
   if (!purge && sharedDir && existsSync(sharedDir)) kept.push(`the shared state in ${sharedDir} (add --purge to delete it)`);
+  // Windows state from before D-192 stays where it was when it was copied to the new folder.
+  const legacy = process.platform === "win32" ? legacySharedDir(env) : null;
+  if (legacy && legacy !== sharedDir && existsSync(join(legacy, LEGACY_MARKER))) kept.push(`the old state in ${legacy}, copied to ${sharedDir} when cli-baton moved it (delete it yourself once nothing runs from it)`);
   kept.push("each project's .clibaton/ folder (sessions, relays, lessons): delete those per project if you want");
   return { steps, kept };
 }

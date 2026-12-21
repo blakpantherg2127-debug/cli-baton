@@ -14,11 +14,13 @@ into the issue.
 
 ## Things we hit for real, and what to do
 
-**The dashboard shows other relays and limits than a terminal inside Claude desktop does.** Windows
-gives apps installed from the Microsoft Store, like Claude desktop, their own private copy of
-`%LOCALAPPDATA%`, which is where cli-baton keeps its machine-wide state. So cli-baton run in Claude
-desktop's terminal and cli-baton run in a normal terminal keep separate relay lists and usage
-readings. Run cli-baton from one kind of terminal for one project.
+**The dashboard shows other relays and limits than a terminal inside Claude desktop does** (before
+0.2.0). Windows gives apps installed from the Microsoft Store, like Claude desktop, their own private
+copy of `%LOCALAPPDATA%`, where cli-baton used to keep its machine-wide state, so the two kinds of
+terminal kept separate relay lists and usage readings. cli-baton now keeps it in
+`%USERPROFILE%\.cli-baton\state`, which isn't redirected, and copies the old state there on first run
+from each kind of terminal (D-192). Relays started before that keep their worktrees where they were.
+A watcher still running the old version writes to the old place: restart it (`cli-baton watch`).
 
 **"12 records of a kind cli-baton doesn't know yet were skipped: …"** (when `continue` imports a
 session). Claude Code or Codex changed its log format: the log holds a kind of record cli-baton
