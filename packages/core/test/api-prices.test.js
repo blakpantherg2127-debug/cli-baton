@@ -48,3 +48,18 @@ test("API prices: the dashboard total says which relays it leaves out (found for
   assert.equal(d.spending.apiUsd.toFixed(2), "0.07");
   assert.deepEqual(d.spending.unpriced, { relays: 1, tokens: 794282 });
 });
+
+test("API prices: each agent's figure says how many of its turns had no price (D-173)", async () => {
+  const { mkdtempSync, mkdirSync } = await import("node:fs");
+  const { tmpdir } = await import("node:os");
+  const { join } = await import("node:path");
+  const { writeRelay } = await import("../src/relay.js");
+  const { dashboardReport } = await import("../src/dashboard.js");
+  const dir = mkdtempSync(join(tmpdir(), "api-agent-"));
+  mkdirSync(join(dir, ".clibaton"), { recursive: true });
+  const view = { stateDir: join(dir, ".clibaton") };
+  writeRelay(view, { version: 1, id: "a", worktree: join(dir, "wa"), goal: "A.", status: "done", startedAt: 1, endedAt: 2, turns: [{ n: 1, target: "codex", usage: { input: 10, output: 1, usd: 0 } }, { n: 2, target: "codex", usage: { input: 10, output: 1, usd: 0, apiUsd: 0.05 } }] });
+  const d = await dashboardReport({ env: {}, status: () => ({ targets: [] }) }, { projects: [{ name: "p", path: dir, stateDir: view.stateDir }], quota: false, sessions: false });
+  assert.equal(d.spending.byAgent.codex.apiUsd, 0.05);
+  assert.equal(d.spending.byAgent.codex.unpriced, 1);
+});
