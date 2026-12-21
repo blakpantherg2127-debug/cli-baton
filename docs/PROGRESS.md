@@ -1404,7 +1404,8 @@ agent and no real log: what needs the maintainer's PC is listed at the end.
 | D2 Codex's encrypted compaction | D-176 | #153 | the old import raised a false unknown-record warning and took the wrong goal from a rollout that starts at the compaction |
 | A The brief | D-177 | #155 | at most about 600 tokens; the sharpen prompt is 100 tokens for "Add dark mode." |
 | B Learning from results | D-178 | #156 | simulation only (part C) |
-| C Proof | D-179 | this one | the simulation below; `scripts/brief-ab.mjs` for real agents |
+| C Proof | D-179 | #157 | the simulation below; `scripts/brief-ab.mjs` for real agents |
+| D3 Pickup from inside the agent: `install-skill` | D-180 | the next one | files only; not tried in the real agents |
 
 **Eval (`npm run eval`), before and after.**
 
@@ -1444,4 +1445,8 @@ whether their branches get merged.
    correct rates, turns, API cost and cost per correct finish, with 95% intervals.
 6. After a few real relays: `cli-baton learn --show` and the dashboard's "What cli-baton
    learned". Merge or delete one relay branch, then reload the dashboard: the merge should count.
+7. `cli-baton install-skill`, then in Claude Code say "continue my last session with cli-baton"
+   (and try `/baton`), and in Codex the same (or `/prompts:baton` if it said it installed a
+   prompt). Check that each runs the right command and carries on. `cli-baton install-skill
+   --uninstall` should remove only what it added.
 
