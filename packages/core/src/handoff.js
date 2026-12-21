@@ -59,7 +59,7 @@ const STOP = new Set("about after again against because before being below betwe
 export function splitSentences(text) {
   const out = [];
   let fenced = false;
-  for (const raw of String(text ?? "").split(/\r?\n/)) {
+  for (const raw of unwrapLines(String(text ?? "").split(/\r?\n/))) {
     // Fenced code is not prose: its lines are neither facts nor decisions.
     if (/^\s*```/.test(raw)) { fenced = !fenced; continue; }
     if (fenced) continue;
@@ -68,6 +68,30 @@ export function splitSentences(text) {
     const line = raw.replace(/^\s*(?:[-*•]|\d+[.)])\s+/, "").replace(/\*\*/g, "").trim();
     if (!line) continue;
     for (const s of line.split(/(?<=[.!?])\s+(?=[A-Z0-9`"'(\[])/)) { const t = s.trim(); if (t.length > 2) out.push(t); }
+  }
+  return out;
+}
+
+// A line that starts a list item, a heading, a table row, a quote or a code fence: never the rest of the line before it.
+const BLOCK_START = /^\s*(?:[-*•>|]|\d+[.)]\s|#{1,6}\s|```)/;
+// A hard-wrapped line is long, and stops where a sentence doesn't (found for real: a prompt wrapped
+// at 90 characters became "Never trust a" and "\"this should help\" claim — …" as two facts).
+const WRAP_MIN = 60;
+
+/**
+ * Joins hard-wrapped lines back into the lines they were: a long line that doesn't end a sentence
+ * runs on into the next one, unless that one starts a block of its own. Code fences are left alone.
+ */
+export function unwrapLines(lines) {
+  const out = [];
+  let fenced = false, open = false;
+  for (const line of lines) {
+    if (/^\s*```/.test(line)) { fenced = !fenced; out.push(line); open = false; continue; }
+    if (fenced) { out.push(line); continue; }
+    if (open && line.trim() && !BLOCK_START.test(line)) out[out.length - 1] = `${out[out.length - 1].trimEnd()} ${line.trim()}`;
+    else out.push(line);
+    const last = out[out.length - 1];
+    open = line.trim().length >= WRAP_MIN && !/[.!?:;]["')\]*]*\s*$/.test(last) && !/^\s*(?:#{1,6}\s|\|)/.test(last);
   }
   return out;
 }
@@ -198,7 +222,9 @@ export function buildSkeleton(session, { recentTurns = 6, workspace } = {}) {
     }
   };
 
-  const firstUser = session.turns.find((t) => t.role === "user");
+  // The goal is the first real ask: an opening "tldr", "hi" or "continue" says nothing about the
+  // task (found for real: a 779-turn session's goal came out as "tldr").
+  const firstUser = session.turns.find((t) => t.role === "user" && isAsk(t.text)) ?? session.turns.find((t) => t.role === "user");
   let goalText = splitSentences(firstUser?.text ?? "")[0] ?? null;
   // A compacted session's earlier work survives only in its summary (D-154). Its sections say what
   // was asked, what is pending and what comes next; the rest is the summarizer's notes on code and
@@ -265,7 +291,8 @@ export function buildSkeleton(session, { recentTurns = 6, workspace } = {}) {
   // 2, then stop"), so without this the next agent can stop early (seen for real). Bare step orders
   // ("Continue.") say nothing new and are skipped.
   // In a compacted session the goal came from the summary, so the first message after it is a request like any other.
-  const lastAsk = [...userTurns].reverse().find((t) => !isStep(String(t.text ?? "").trim()) && (summaryGoal || t !== userTurns[0]));
+  // A one-word "hello" or "?" asks nothing either (found for real); "merge it" does.
+  const lastAsk = [...userTurns].reverse().find((t) => !isStep(String(t.text ?? "").trim()) && String(t.text ?? "").trim().split(/\s+/).filter((w) => /\w/.test(w)).length >= 2 && (summaryGoal || t !== firstUser));
   const lastAskIdx = lastAsk ? session.turns.indexOf(lastAsk) : -1;
   // The agent's open items from before the user's latest real instruction were answered by it
   // (seen for real: "still blocked on you" after the user had granted what was needed).
@@ -284,7 +311,7 @@ export function buildSkeleton(session, { recentTurns = 6, workspace } = {}) {
   }
   // The goal is what the user first asked. In a compacted session that ask is only in the summary,
   // and the first message after it is a mid-session request (seen for real), so the summary wins.
-  sections.goal = goalNote?.text ?? session.meta?.goal ?? summaryGoal ?? clip(splitSentences(userTurns[0]?.text ?? "").slice(0, 2).join(" "), MAX_USER_ITEM) ?? null;
+  sections.goal = goalNote?.text ?? session.meta?.goal ?? summaryGoal ?? clip(splitSentences(firstUser?.text ?? "").slice(0, 2).join(" "), MAX_USER_ITEM) ?? null;
   // A "next step" the agent moved past (two or more of its turns came after it) is stale. What it
   // was doing last is then the better pointer (seen for real).
   // Agent turns with real content: a turn that is only a limit message (it can repeat, seen for real) isn't one.
@@ -342,6 +369,8 @@ function dedupeSimilar(list) {
 // for real: "Try again" shown as the user's latest request). "yes, use Postgres 17" is not.
 const BARE = /^(?:yes|yep|yeah|ok(?:ay)?|sure|go|go on|carry on|resume|retry|try again|again|continue|proceed)[.!]*$/i;
 const isStep = (t) => BARE.test(t.trim()) || (RE.step.test(t) && t.split(/\s+/).length <= 6);
+/** A message that asks for something: at least three words, and not a bare step order. */
+const isAsk = (text) => { const t = String(text ?? "").trim(); return t.split(/\s+/).filter((w) => /\w/.test(w)).length >= 3 && !isStep(t); };
 
 const STARTERS = new Set("the this that these those we it its let's lets use our a an in on at before after each please actually correction update scratch got noted understood make if when then so and but also yes no ok okay sure thanks thank i you they there here what which who how why where all any some every most more many keep monitoring communication documentation edge automating rollback".split(" "));
 
