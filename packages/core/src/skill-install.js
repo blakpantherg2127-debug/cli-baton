@@ -26,7 +26,7 @@ export function skillBody(self = "cli-baton") {
 
 When the user asks, in their own words:
 - "continue my last session", "pick up where Claude/Codex left off": run \`${self} continue --show\` (add \`--from claude\` or \`--from codex\` when they name the agent). It prints the handoff of the latest session in this folder: the goal, decisions, what's done and what's open. Read it, check the repository's state, and carry on with the work yourself.
-- "show my sessions", "what was I doing": run \`${self} sessions list\`, and \`${self} hist latest\` for the user's prompts of the latest session, numbered by turn.
+- "show my sessions", "what was I doing": run \`${self} sessions list\`, then \`${self} hist <id>\` for the user's prompts of a session, numbered by turn. The newest session listed is usually this very conversation: show the one before it (found for real: \`hist latest\` from inside Claude Code showed the request that asked).
 - an exact earlier turn ("what did I say about the schema?"): \`${self} hist latest --grep <word>\`, or \`${self} hist <session> <N>\` for one turn in full.
 - "finish this unattended", "finish it while I'm away": run \`${self} relay --pickup --supervise\` in the background (it can take hours; don't wait for it). It works on a branch of its own and checks the work with the session's own test command; tell the user it started and that \`${self} dashboard\` shows how it's going.
 - "how much usage is left", "when does my limit reset": run \`${self} quota\` and answer from it.

@@ -97,6 +97,7 @@ export class Gateway {
     // State: machine-wide (cooldowns) and project (sessions, memory, ledger).
     const shared = o.sharedStateDir === false ? null : (o.sharedStateDir ?? defaultSharedDir(this.env));
     this.state = new StateStore({ dir: shared, now: this.now });
+    this.sharedDir = shared; // the user's model order lives here too (D-182)
     this.stateDir = o.stateDir === false ? null : resolve(cwd, o.stateDir ?? ".clibaton");
     this.sessionStore = new SessionStore({ dir: this.stateDir, redact: this.redact, now: this.now });
     this.memoryStore = new MemoryStore({ cwd, stateDir: this.stateDir });

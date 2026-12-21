@@ -14,7 +14,7 @@ const flags = new Set(rest.filter((a) => a.startsWith("--")));
 if (flags.has("--safe-permissions")) process.env.CLI_BATON_PERMISSIONS = "safe";
 const flag = (name, dflt) => { const i = rest.indexOf(name); return i >= 0 && rest[i + 1] && !rest[i + 1].startsWith("--") ? rest[i + 1] : dflt; };
 /** Options that take a value. */
-const VALUE_FLAGS = ["--port", "--config", "--tools", "--host", "--out", "--from", "--id", "--model", "--session", "--below", "--on", "--file", "--prompt", "--verify", "--matcher", "--max-turns", "--max-hours", "--relay", "--review-by", "--review-rounds", "--verify-rounds", "--correct", "--log", "--max-cost", "--max-tokens", "--max-crashes", "--max-restarts", "--queue", "--workers", "--setup", "--check", "--hidden-check", "--protect", "--switch-after", "--switch-at", "--brief", "--for", "--verify-timeout", "--add", "--forget", "--record-install", "--ref", "--repo", "--prefix"];
+const VALUE_FLAGS = ["--port", "--config", "--tools", "--host", "--out", "--from", "--id", "--model", "--session", "--below", "--on", "--file", "--prompt", "--verify", "--matcher", "--max-turns", "--max-hours", "--relay", "--review-by", "--review-rounds", "--verify-rounds", "--correct", "--log", "--max-cost", "--max-tokens", "--max-crashes", "--max-restarts", "--queue", "--workers", "--setup", "--check", "--hidden-check", "--protect", "--switch-after", "--switch-at", "--brief", "--for", "--verify-timeout", "--add", "--forget", "--record-install", "--ref", "--repo", "--prefix", "--order", "--skip"];
 const positional = rest.filter((a, i) => !a.startsWith("--") && !(i > 0 && rest[i - 1].startsWith("--") && VALUE_FLAGS.includes(rest[i - 1])));
 /** Every value of a flag that may be given more than once (--check a --check b). */
 const all = (name) => rest.flatMap((a, i) => (a === name && rest[i + 1] && !rest[i + 1].startsWith("--") ? [rest[i + 1]] : []));
@@ -256,6 +256,9 @@ Experimental: these work, but may change or go away before 1.0
   run "<prompt>" [--model best] [--session id] [--agent [--allow-edits]] [--verify "npm test"] [--json]
                          one prompt with failover across your backends, streamed; an agent that hits
                          its limit mid-answer hands over to the next one (--no-switch to stop instead)
+  models [--order a,b,c] [--skip x,y] [--reset]
+                         the order your agents and models are used in (relay, continue, pickup),
+                         and why; --order sets yours, --skip leaves some out, --reset goes back
   learn [--show | --reset]  what cli-baton learned from its relays: the best agent, model and brief
                          per kind of task (merged branches count most), and each checker's trust
   track-record [--reset] which agent finishes which kind of task on this machine (what relay and
@@ -621,6 +624,37 @@ async function main() {
       await checkMerges({ _learner: L, env: process.env });
       console.log(describeLearned(L.summary()));
       return 0;
+    }
+    case "models": {
+      const { readModelOrder, writeModelOrder } = await import("../src/model-order.js");
+      const { continuationTargets } = await import("../src/continue.js");
+      const { preferredTier } = await import("../src/tiers.js");
+      const gw = await createGateway(gwOpts());
+      try {
+        const known = Object.keys(gw.config.targets);
+        const ids = (v) => String(v ?? "").split(",").map((x) => x.trim()).filter(Boolean);
+        const unknown = (list) => list.filter((x) => !known.includes(x));
+        if (flags.has("--reset")) { writeModelOrder(gw, {}); console.log("Your order is cleared: the default order applies again."); }
+        else if (flag("--order") != null || flag("--skip") != null) {
+          const prev = readModelOrder(gw) ?? { order: [], skip: [] };
+          const order = flag("--order") != null ? ids(flag("--order")) : prev.order;
+          const skip = flag("--skip") != null ? ids(flag("--skip")) : prev.skip;
+          const bad = unknown([...order, ...skip]);
+          if (bad.length) { console.error(`Not an agent here: ${bad.join(", ")}. The agents: ${known.join(", ")}.`); return 2; }
+          writeModelOrder(gw, { order, skip });
+          console.log("Saved.");
+        }
+        const saved = readModelOrder(gw);
+        const ready = continuationTargets(gw, null);
+        const all = [...ready, ...known.filter((id) => !ready.includes(id) && !(saved?.skip ?? []).includes(id))];
+        console.log("\nThe order for work (relay, continue, pickup):");
+        all.forEach((id, i) => { const t = gw.config.targets[id]; const st = gw.status().targets.find((x) => x.target === id); console.log(`  ${String(i + 1).padStart(2)}. ${id.padEnd(16)} ${t.model ?? ""}${st && st.state !== "ready" ? `  (${st.state === "cooling" ? "at its limit" : st.state})` : ""}`); });
+        if (saved?.skip.length) console.log(`  never: ${saved.skip.join(", ")}`);
+        const why = saved?.order.length ? "your order (cli-baton models --order); the rest follow" : `${preferredTier(gw.env ?? process.env, { adapter: "claude" }).why} (Claude); Codex uses the model in its config.toml`;
+        console.log(`\nWhy: ${why}. Checks go to the balanced model first (CLI_BATON_PREFER=best for the best). --on picks agents for one relay.`);
+        if (!saved) console.log("Set yours: cli-baton models --order codex,claude-opus,claude-sonnet   (--skip agy-fast to leave one out)");
+        return 0;
+      } finally { await gw.close(); }
     }
     case "track-record": {
       const { TrackRecord } = await import("../src/track-record.js");

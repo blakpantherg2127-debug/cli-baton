@@ -1098,7 +1098,7 @@ export function costLines(runs) {
   const tokens = priced.reduce((n, r) => n + r.spent.tokens, 0), checks = priced.reduce((n, r) => n + r.spent.checks, 0);
   const usd = priced.reduce((n, r) => n + (r.spent.apiUsd || 0), 0), unpriced = priced.reduce((n, r) => n + r.spent.unpriced, 0);
   const good = runs.filter((r) => r.correctDone).length;
-  return [`- **Cost: ${tokens.toLocaleString("en-US")} tokens (${checks.toLocaleString("en-US")} on checks), about $${usd.toFixed(2)} at API prices${unpriced ? ` (${unpriced} agent runs with no known price)` : ""}; ${good ? `$${(usd / good).toFixed(2)} and ${Math.round(tokens / good).toLocaleString("en-US")} tokens per task finished correctly` : "no task finished correctly"}.**`];
+  return [`- **Cost: ${tokens.toLocaleString("en-US")} tokens (${checks.toLocaleString("en-US")} on checks), ${usd ? `about $${usd.toFixed(2)} at API prices${unpriced ? ` (${unpriced} agent runs with no known price, not included)` : ""}` : `no API price known for these runs' models (${unpriced} agent runs)`}; ${good ? `${usd ? `$${(usd / good).toFixed(2)} and ` : ""}${Math.round(tokens / good).toLocaleString("en-US")} tokens per task finished correctly` : "no task finished correctly"}.**`];
 }
 
 export function report(runs, agents) {

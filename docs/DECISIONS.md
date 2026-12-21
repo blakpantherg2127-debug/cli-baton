@@ -1785,7 +1785,8 @@ and why. P-entries were provisional choices made while the design awaited approv
     exactly today's. With evidence, the posterior mean less a cost penalty decides. On a small task
     (25 words or fewer, or docs and tests), at most one relay in five samples the posteriors
     instead (Thompson sampling), and never puts the best tier first unless CLI_BATON_PREFER=best.
-    An explicit `--on` list always wins. The first turn's agent is chosen this way; after that the
+    An explicit `--on` list always wins, and so does the user's own order (`cli-baton models`,
+    D-182): with one set, learning doesn't reorder agents. The first turn's agent is chosen this way; after that the
     existing track record and switching rules apply as before.
   - **Brief variants** (lean, standard, standard with a reading of the goal) are chosen by the same
     method per kind of task, rewarded by a verified done on the first turn less the tokens used.
@@ -1839,6 +1840,17 @@ and why. P-entries were provisional choices made while the design awaited approv
   `--uninstall` removes exactly that, and keeps a file the user has edited since. Not tried with the
   real CLIs from the cloud: the maintainer's steps are in PROGRESS.md.
 
+  Reviewed with `--show-brief` on cli-baton's own repository before merging, and fixed:
+  - It said "Tests live in docs/spec/, named *.md". A spec document in a `spec/` folder counted
+    as a test. Only code files are tests now, and a test named for a word of the goal ("the
+    dashboard" → `dashboard.test.js`) is the nearest.
+  - The reading of the goal said "written in CommonJS style" for an ES-module project, and "the
+    10 tests in dashboard.test.js" (there are more): the model hadn't seen the code and guessed.
+    It is now told so, and to describe only what the change must do.
+  - The checklist was dropped first when the brief was over its cap. It had the lowest priority,
+    the opposite of what was meant. Now the other agent's file and then the reading are trimmed
+    before the conventions, and the checklist and where a pickup stands stay.
+
 - **D-181 OpenCode and Pi, experimental.** Both run whichever provider the user set up in them,
   often a cheap or local model, which is what a second, cheaper agent in a relay needs. Neither CLI
   can be installed or run in the cloud where this was built, so both adapters come from each tool's
@@ -1872,3 +1884,22 @@ and why. P-entries were provisional choices made while the design awaited approv
   waits for the maintainer's run (PROGRESS.md, step 8). Measured: the adapter conformance kit
   passes for both against the fake CLI (10 checks each), and the 12 tests in
   `test/more-agents.test.js` cover the imports, the arguments and the event parsing.
+- **D-182 The user chooses which models are used, and in what order.** D-171 put Claude Sonnet
+  first for everyone, to save tokens on ~$20 plans. That was cli-baton choosing for the user, and
+  the user said so. Now:
+  - **The default follows what the user already chose in each CLI.** For Claude Code that is
+    ANTHROPIC_MODEL or the `model` in its settings.json, the way Codex's `config.toml` already
+    decides Codex's model (D-167). With nothing set, the best model goes first, as before D-171.
+    On the maintainer's PC, Claude Code is set to `claude-sonnet-5`, so Sonnet stays first there,
+    by the user's own setting.
+  - **`cli-baton models --order codex,claude-opus,claude-sonnet`** sets the order for relays,
+    `continue` and pickups, machine-wide. `--skip` leaves models out, for work and for checks.
+    `--reset` goes back to the default. `cli-baton models` shows the order and why.
+  - **The user's order comes before everything cli-baton chooses:** the default, the CLI's
+    setting, and what the track record learned (that reorders only when the user set no order).
+    `--on` still picks agents for one relay.
+  - **Checks still go to the balanced model first,** whatever the work uses: they were 42% of a
+    relay's tokens in the real baseline, and a second opinion doesn't need the biggest model.
+    CLI_BATON_PREFER=best (or balanced, or fast) overrides it for work and checks alike.
+
+  The dashboard shows the order above the Agents table, with where it comes from.

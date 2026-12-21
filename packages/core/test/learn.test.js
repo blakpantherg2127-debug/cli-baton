@@ -281,3 +281,20 @@ test("cli-baton learn: shows what was learned, honest about small samples; --res
   assert.match(spawnSync(process.execPath, [CLI, "learn"], { env, encoding: "utf8", cwd: home }).stdout, /Nothing learned yet/);
   assert.equal(armOf("codex", null), "codex");
 });
+
+test("relay: the user's own model order (cli-baton models) wins over what was learned (D-182)", async () => {
+  const { writeModelOrder } = await import("../src/model-order.js");
+  const dir = relayRepo(), log = [];
+  const L = new Learner({ rng: seeded(9) });
+  // Learned: Sonnet earns this kind of task. The user says Codex first.
+  for (let i = 0; i < 5; i++) L.addOutcome({ id: `s${i}`, kind: "feature/js", first: "claude:balanced", verified: true, merged: true, turns: 1, apiUsd: 0.1, at: Date.now(), falseDone: [] });
+  const shared = mkdtempSync(join(tmpdir(), "learn-shared-"));
+  const gw = await createGateway({ adapters: [stepper("codex", log), stepper("claude", log)], detect: false, stateDir: join(dir, ".clibaton"), sharedStateDir: shared,
+    config: { targets: { codex: { adapter: "codex", provider: "openai", tier: "balanced" }, sonnet: { adapter: "claude", provider: "anthropic", tier: "balanced" } } } });
+  try {
+    writeModelOrder(gw, { order: ["codex", "sonnet"] });
+    const r = await relay(gw, { verifyRequirements: false, out: { write() {} }, info: () => {}, cwd: dir, goal: "Add a step to the list.", verify: "node check.js", learner: L, checkMerges: async () => 0, brief: "off" });
+    assert.equal(r.status, "done");
+    assert.deepEqual(log, ["codex"], "the user's order, not the learned one");
+  } finally { await gw.close(); }
+});
