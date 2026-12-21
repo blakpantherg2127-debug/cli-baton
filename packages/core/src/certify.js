@@ -18,6 +18,7 @@ import { live, namedIdentifiers, verificationPrompt, judgeVerdicts, VERIFY_SCHEM
 const REVIEW_ONLY_SCHEMA = { type: "object", required: ["approve", "issues"], properties: { approve: { type: "boolean" }, issues: { type: "array", maxItems: 10, items: { type: "string" } } } };
 import { resolveOn } from "./continue.js";
 import { byTier } from "./tiers.js";
+import { readModelOrder } from "./model-order.js";
 
 const COOLING = new Set(["quota", "transient", "timeout"]);
 const DIFF_CHARS = 60000;
@@ -56,7 +57,9 @@ export function checkers(gw, st, { review, implementer }) {
   // relay (a prompt too large, a timeout, a backend down) after the rest: trying it first again
   // only costs time.
   const failed = (id) => Boolean(st.checkerFailed?.[id]);
-  const group = (ids) => [...byTier(gw, ids.filter((id) => !failed(id))), ...ids.filter(failed)];
+  // A model the user skipped (`cli-baton models --skip`) doesn't check either (D-182).
+  const skipped = new Set(readModelOrder(gw)?.skip ?? []);
+  const group = (list) => { const ids = list.filter((id) => !skipped.has(id)); return [...byTier(gw, ids.filter((id) => !failed(id)), "check"), ...ids.filter(failed)]; };
   const ordered = [...group(ready.filter((id) => !implProviders.has(gw.config.targets[id]?.provider))), ...group(ready.filter((id) => implProviders.has(gw.config.targets[id]?.provider)))];
   const cooling = candidates.map(s).filter((t) => t && t.state !== "ready" && t.until && COOLING.has(t.cls)).map((t) => ({ target: t.target, until: t.until }));
   return { ready: ordered, cooling, independent: independent.length, all: candidates.length };
