@@ -1945,6 +1945,7 @@ and why. P-entries were provisional choices made while the design awaited approv
   turns and 22 commands, with no unknown records. `continue --from opencode --show` gave a handoff
   with the user's goal, latest request and what was in progress. OpenCode turns still need the
   `opencode` command (D-181); the desktop app alone gives sessions to continue, not an agent to run.
+
 - **D-184 Editing agents run in auto mode by default.** D-149 made full access the default so a
   relay never stalls on a prompt no one can answer. Claude Code and Codex now each have a mode that
   answers those prompts themselves: Claude Code's auto mode (`--permission-mode auto`) and Codex's
@@ -1970,6 +1971,26 @@ and why. P-entries were provisional choices made while the design awaited approv
       it went through Codex's reviewer, which approved it. `codex exec --json` shows no reviewer
       events, so cli-baton can't report the reviewer's reasons.
     - The relay's start line says which mode it uses.
+
+- **D-185 Create PR for done work.** `relay --pr` opens a draft pull request at the end of a
+  relay, but most relays run without it, and their done work then waits in "Needs you" with only
+  a review and a merge command. A Create PR button there, and `cli-baton relay --open-pr --id
+  <id>`, open the same pull request later: one squashed commit on `baton/pr-<id>`, the same body
+  (goal, what was asked, tests before and after, turns, the review notes), opened with `gh`. The
+  relay's own branch is never pushed.
+  - Only a relay that is done, has turns, and isn't merged. Once per relay: one that already has
+    a pull request gives back its address, and the dashboard shows the link instead of the button.
+  - A problem (no GitHub remote, `gh` missing or not signed in, a refused push) is said in plain
+    words and kept on the relay, with the command to run again once it is fixed.
+  - POST /pr on the dashboard uses D-186's checks: the token or a paired device, and this
+    dashboard's own Origin. It accepts only a relay the dashboard's own report lists as done and
+    not merged, in a folder it knows. It starts `relay --open-pr` detached in that folder, with
+    its output in `.clibaton/relay.log`, like Resume. One at a time per relay: a second press
+    while it runs gets 409, and the check and the lock have no await between them.
+
+  Tested over loopback, with an injected opener in place of `gh`. Not tried against GitHub from
+  the button.
+
 - **D-186 The dashboard on a phone, opt-in, paired, CSRF-checked.** People on two $20 plans start
   a relay and walk away; what needs them (a stopped session, an interrupted relay, done work not
   merged) should reach their phone with a button, without opening their machine to the internet.
@@ -2037,3 +2058,53 @@ and why. P-entries were provisional choices made while the design awaited approv
 
   Tested with a fake fetch and a receiver on 127.0.0.1 that checks the signature; never with a
   real remote webhook.
+
+- **D-188 Auto mode falls back to safe on a CLI too old for it.** D-184 made auto the default:
+  Claude Code's `--permission-mode auto`, and for Codex the config `--approve-for-me` sets
+  (`approval_policy="on-request"`, `approvals_reviewer="auto_review"`). An older Claude Code
+  rejects `auto` as a mode, and an older Codex doesn't know the reviewer setting, so the turn
+  would fail on a machine nobody updated.
+  - The existing probe (`--version` and `--help`, cached per executable) decides. Claude: the
+    text of the `--permission-mode` option itself must list `auto` (the word elsewhere in the
+    help doesn't count). Codex: `exec --help` must list `--approve-for-me`.
+  - Supported: auto, as before. Not supported: that CLI's editing turns run safe (Claude
+    `acceptEdits`, Codex `workspace-write` alone), which both old versions have. Help that
+    couldn't be read at all counts as unknown and keeps auto: the CLI then says what is wrong.
+  - Said once, where people look: a line in the relay's start ("Codex 0.40.0 is too old for auto
+    mode, so it runs with safe permissions … Update it to get auto mode"), a `permissions:` line
+    per CLI in `cli-baton doctor`, and the same under each agent on the dashboard (auto, full,
+    safe, or "auto → safe: CLI too old"). Gemini, agy and OpenCode show safe: they have no auto
+    mode of their own (D-184).
+
+  Tested with the fake CLIs' modern and legacy help text, and a stand-in for the probe in the
+  relay test. Not checked against a real old Claude Code or Codex.
+
+- **D-189 Relay events on the dashboard.** The dashboard showed each relay's state but not what
+  just happened. D-187's event log has it.
+  - A "Recent" section, after "Queued": the last 20 events, newest first, one line each with how
+    long ago (started, turn N on an agent with its tests, switched agent, needs you and why, done
+    and whether it was verified).
+  - Under each relay that is still running: its last 3 events.
+  - Events of a dismissed relay are left out of both, like the relay itself (D-174).
+  - The event log is read once per refresh of the page, with one plain read: no file is held
+    open and nothing watches it. A button press (Resume, Dismiss, Create PR, Finish) doesn't read
+    it at all.
+  - An event matches its relay by the project folder's name and the relay's id (or branch, for a
+    relay saved before ids).
+
+  Tested with a temp state folder and the page's own script in Node. Not checked in a browser.
+
+- **D-190 The dashboard fits a phone.** D-186 made the dashboard reachable from a phone and gave
+  its buttons 44-pixel targets, but the tables (agents, queued tasks, spending, what was learned,
+  devices) stayed wide, so a phone scrolled sideways to read a reset time.
+  - At 640 pixels wide or less, "Needs you" stays first, its buttons fill the width, and every
+    table becomes stacked rows: each row a small card, each value on its own line under its
+    column's name. The names come from each table's header, set by the page's script after
+    each refresh; a row that spans columns (an agent with several usage windows) is left
+    unlabelled rather than labelled wrong.
+  - Long folder and branch names wrap anywhere. No rule in the page asks for more than 320
+    pixels of width.
+  - Still one page, no framework, no new request.
+
+  Tested statically: the page's CSS is read in Node, and the labelling function runs on a
+  stand-in table. Not checked in a real phone browser.

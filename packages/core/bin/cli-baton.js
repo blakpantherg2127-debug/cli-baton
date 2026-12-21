@@ -132,6 +132,8 @@ const HELP_RELAY = `cli-baton relay: start a long task once, or finish a walled 
                          all at their limit frees its worker for the next task until the reset. At the
                          end, branches that would conflict (with yours or each other) are listed.
   relay --resume-all     resume every relay on this machine that a crash or reboot cut off
+  relay --open-pr --id <id>
+                         open the draft pull request for a done relay that ran without --pr
 
 See docs/DONE.md for what "done" means.`;
 
@@ -233,6 +235,8 @@ The main path: watch, continue, relay
                          all at their limit frees its worker for the next task until the reset. At the
                          end, branches that would conflict (with yours or each other) are listed.
   relay --resume-all     resume every relay on this machine that a crash or reboot cut off
+  relay --open-pr --id <id>
+                         open the draft pull request for a done relay that ran without --pr
 
 Setting up and checking
   setup [--yes] [--no-watch] [--no-skill]   first run: checks Node and your agents, offers the watcher and the in-agent skill
@@ -541,6 +545,17 @@ async function main() {
         if (!found.length) console.log("No relay was cut off; nothing to resume.");
         return 0;
       }
+      if (flags.has("--open-pr")) {
+        // Create PR for done work (D-185): the draft pull request `relay --pr` would have opened.
+        const id = flag("--id");
+        if (!id) { console.error("usage: cli-baton relay --open-pr --id <id>   (the ids are in `cli-baton dashboard` and .clibaton/relays/)"); return 2; }
+        const { openPrFor } = await import("../src/open-pr.js");
+        const r = await openPrFor({ ...stateGw, cwd: process.cwd(), env: process.env }, { id });
+        if (r.ok) { console.log(r.already ? `Relay ${id} already has a pull request: ${r.url}` : `Opened a draft pull request: ${r.url}`); return 0; }
+        console.error(`No pull request: ${r.reason}`);
+        console.error(`When that's fixed, run this again in ${process.cwd()}: cli-baton relay --open-pr --id ${id}`);
+        return 1;
+      }
       const queueFile = flag("--queue");
       // A new goal relay works in a worktree of its own unless --in-place; --pickup finishes the
       // walled agent's work where it is.
@@ -726,6 +741,8 @@ Then run \`${SELF} detect\` again. \`${SELF} doctor\` explains anything that loo
       for (const d of gw.detected) console.log(`${d.found ? "✓" : "·"} ${d.adapter.padEnd(18)} ${d.found ? d.targets.join(", ") : d.reason}`);
       if (!Object.keys(gw.config.targets).length) line(false, "no backends found: install a CLI (claude, codex, agy, gemini) or set an API key");
       console.log("\nWhat each installed version supports (probed with --version/--help; no model calls):");
+      const { effectivePermissions } = await import("../src/permissions.js");
+      const asked = gw.permissionMode();
       for (const p of await gw.doctor()) {
         if (!p.installed) { console.log(`· ${p.adapter.padEnd(10)} ${p.reason ?? "not installed"}`); continue; }
         console.log(`✓ ${p.adapter.padEnd(10)} ${p.version ?? "?"}  driver: ${p.selected ?? "none"}`);
@@ -734,6 +751,9 @@ Then run \`${SELF} detect\` again. \`${SELF} doctor\` explains anything that loo
         for (const d of p.drivers ?? []) console.log(`     ${d.available ? (d.id === p.selected ? "▶" : "·") : "✗"} ${d.id.padEnd(11)} ${d.reason}`);
         const f = p.features ?? {};
         console.log(`     native resume: ${f.nativeResume ? "yes" : "no"} · structured output: ${f.structuredOutput ? "native" : "prompt"} · streaming: ${f.streaming ? "yes" : "no"} · quota signal: ${f.quotaSignal ?? "none"} · ACP: ${f.acp ? "yes" : "no"}`);
+        // What editing turns run with on this version (D-188): auto falls back to safe on a CLI too old for it.
+        const perm = effectivePermissions(asked, p.adapter, f.autoMode ?? null);
+        console.log(`     permissions: ${perm.label}${perm.fellBack ? ` (update ${p.adapter === "claude" ? "Claude Code" : "Codex"} for auto mode; until then: edits, the project's tests and read-only git)` : ""}`);
       }
       // The agents' own logs: does cli-baton still understand every kind of record in the newest one? (D-163)
       console.log("\nThe agents' newest logs (read only, never changed):");
@@ -985,12 +1005,9 @@ Then run \`${SELF} detect\` again. \`${SELF} doctor\` explains anything that loo
       if (!events.length && !json) console.log("No relay events yet. They appear as relays start, finish turns, switch agents, need you and finish.");
       show(events);
       if (!flags.has("--follow")) return 0;
-      for (;;) {
-        await new Promise((r) => setTimeout(r, 2000));
-        const next = ev.eventsSince(dir, cursor, { limit: 1000 });
-        show(next.events);
-        cursor = next.cursor;
-      }
+      // Like tail -f (D-187): read the log only when it changed, and print what is after the cursor.
+      await ev.followEvents(dir, cursor, { onEvents: show });
+      return 0;
     }
     case "notify": {
       // Phone notifications (D-160): `notify --test` sends one test message to each channel set up.
