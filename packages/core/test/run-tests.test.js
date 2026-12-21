@@ -25,7 +25,7 @@ test("where state goes", () => { writeFileSync(${JSON.stringify(out)}, defaultSh
   const r = spawnSync(process.execPath, [RUNNER, join(dir, "probe.test.mjs")], { encoding: "utf8", env: process.env });
   assert.equal(r.status, 0, r.stdout + r.stderr);
   const seen = readFileSync(out, "utf8");
-  assert.match(seen, /cli-baton-test-state-[^\\/]+[\\/].*cli-baton$/, "a folder the runner made");
+  assert.match(seen, /cli-baton-test-state-[^\\/]+[\\/].*(?:cli-baton|\.cli-baton[\\/]state)$/, "a folder the runner made");
   assert.ok(realpathSync(tmpdir()) && (seen.startsWith(tmpdir()) || seen.startsWith(realpathSync(tmpdir()))), `${seen} is in the temp folder`);
   const root = seen.slice(0, seen.search(/cli-baton-test-state-[^\\/]+/) + seen.match(/cli-baton-test-state-[^\\/]+/)[0].length);
   assert.equal(existsSync(root), false, "removed when the run ends");
