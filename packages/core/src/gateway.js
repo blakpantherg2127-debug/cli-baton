@@ -602,7 +602,7 @@ export class Gateway {
         const merged = cp?.sections ? mergeHandoff(sk, cp.sections) : sk;
         // The structured handoff is the densest source: it outranks raw history. The condensed
         // digest of older turns is separate and goes first when the budget is tight.
-        // The handoff's last line says how to get any exact earlier turn back (D-174).
+        // The handoff's last line says how to get any exact earlier turn back (D-175).
         const mcp = hasBatonMcp(target?.adapter, this.env);
         const history = { full: historyLine(session.id, { mcp }), compact: historyLine(session.id, { mcp, compact: true }) };
         sources.push({ id: "handoff", kind: "handoff", text: renderHandoff(merged, { from: session.lastTarget, turns: session.turns.length, earlier: false, history }), priority: 95, variants: handoffVariants(merged, { from: session.lastTarget, history }) });
@@ -623,7 +623,7 @@ export class Gateway {
         const said = session.turns.findIndex((t) => t.role === "user");
         session.turns.forEach((t, i) => {
           // A stand-in for Codex's encrypted summary repeats turns the session already has when the
-          // rollout held them: then it costs tokens and adds nothing (D-175).
+          // rollout held them: then it costs tokens and adds nothing (D-176).
           if (t.compaction && String(t.compaction).startsWith("codex") && said >= 0 && said < i) return;
           const isRecent = i >= session.turns.length - recent;
           const ss = splitSentences(t.text);

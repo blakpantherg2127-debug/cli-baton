@@ -1,4 +1,4 @@
-// Every exact turn reachable on demand (D-174): `cli-baton hist`, the MCP tool baton_history, and the
+// Every exact turn reachable on demand (D-175): `cli-baton hist`, the MCP tool baton_history, and the
 // line at the end of every handoff that says how. Temporary folders only; never the real home folder
 // or the network.
 import { test } from "node:test";
