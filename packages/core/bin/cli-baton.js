@@ -19,7 +19,7 @@ const flags = new Set(rest.filter((a) => a.startsWith("--")));
 }
 const flag = (name, dflt) => { const i = rest.indexOf(name); return i >= 0 && rest[i + 1] && !rest[i + 1].startsWith("--") ? rest[i + 1] : dflt; };
 /** Options that take a value. */
-const VALUE_FLAGS = ["--port", "--config", "--tools", "--host", "--out", "--from", "--id", "--model", "--session", "--below", "--on", "--file", "--prompt", "--verify", "--matcher", "--max-turns", "--max-hours", "--relay", "--review-by", "--review-rounds", "--verify-rounds", "--correct", "--log", "--max-cost", "--max-tokens", "--max-crashes", "--max-restarts", "--queue", "--workers", "--setup", "--check", "--hidden-check", "--protect", "--switch-after", "--switch-at", "--brief", "--for", "--verify-timeout", "--add", "--forget", "--record-install", "--ref", "--repo", "--prefix", "--order", "--skip", "--permissions"];
+const VALUE_FLAGS = ["--port", "--config", "--tools", "--host", "--out", "--from", "--id", "--model", "--session", "--below", "--on", "--file", "--prompt", "--verify", "--matcher", "--max-turns", "--max-hours", "--relay", "--review-by", "--review-rounds", "--verify-rounds", "--correct", "--log", "--max-cost", "--max-tokens", "--max-crashes", "--max-restarts", "--queue", "--workers", "--setup", "--check", "--hidden-check", "--protect", "--switch-after", "--switch-at", "--brief", "--for", "--verify-timeout", "--add", "--forget", "--record-install", "--ref", "--repo", "--prefix", "--order", "--skip", "--webhook", "--since", "--limit", "--permissions"];
 const positional = rest.filter((a, i) => !a.startsWith("--") && !(i > 0 && rest[i - 1].startsWith("--") && VALUE_FLAGS.includes(rest[i - 1])));
 /** Every value of a flag that may be given more than once (--check a --check b). */
 const all = (name) => rest.flatMap((a, i) => (a === name && rest[i + 1] && !rest[i + 1].startsWith("--") ? [rest[i + 1]] : []));
@@ -254,6 +254,8 @@ Setting up and checking
   report [--session id] [--save] [--out file]
                          redacted diagnostic bundle for a bug report; printed first, never sent
   cooldowns clear [<target>]
+  events [--follow] [--json] [--since <id>]   what relays did: started, turns, switches, needs you, done
+  events --webhook <https url> [--remove] | --webhooks   signed POSTs of every event to a URL
   notify [--test]        which phone notification channels are set up (ntfy, Telegram, Discord);
                          --test sends one test message to each
 
@@ -597,6 +599,8 @@ async function main() {
         }
         const r = await relay(gw, { ...common, cwd: process.cwd(), goal: positional.join(" ") || undefined, verify: flag("--verify"), resume: flags.has("--resume"), pickup: flags.has("--pickup"), from: flag("--from"), file: flag("--file"),
           worktree, id, signal: ac.signal });
+        // Webhook deliveries of the last events (D-187) get a few seconds before the process ends.
+        await (await import("../src/webhooks.js")).drainWebhooks(5000);
         return exitCodeFor(r.status);
       } finally { process.off("SIGINT", stop); process.off("SIGTERM", stop); await gw.close(); }
     }
@@ -952,6 +956,41 @@ Then run \`${SELF} detect\` again. \`${SELF} doctor\` explains anything that loo
         console.log(o.json ? JSON.stringify(redactDeep(historyJson(h, sel), gw.redact), null, 1) : gw.redact(renderHistory(h, sel)));
       } finally { await gw.close(); }
       return 0;
+    }
+    case "events": {
+      // Relay events for other tools (D-187): the log, a follow mode, and webhooks.
+      const { defaultSharedDir } = await import("../src/state.js");
+      const ev = await import("../src/events.js");
+      const wh = await import("../src/webhooks.js");
+      const dir = defaultSharedDir();
+      if (flags.has("--webhooks")) {
+        const list = wh.listWebhooks(dir);
+        console.log(list.length ? list.map((h) => `  ${h.url}`).join("\n") : "No webhooks. `cli-baton events --webhook <https url>` adds one.");
+        return 0;
+      }
+      const hook = flag("--webhook");
+      if (hook) {
+        if (flags.has("--remove")) { console.log(wh.removeWebhook(dir, hook) ? `Removed the webhook ${hook}.` : `No webhook ${hook}.`); return 0; }
+        try {
+          const { secret } = wh.addWebhook(dir, hook);
+          console.log(`Every relay event now goes to ${hook}, as a signed JSON POST.\nSecret (shown once; keep it with the receiver): ${secret}\nCheck X-Cli-Baton-Signature: sha256=HMAC-SHA256(secret, "<X-Cli-Baton-Timestamp>.<body>"). docs/TROUBLESHOOTING.md has an example.`);
+          return 0;
+        } catch (e) { console.error(`--webhook: ${e.message}`); return 2; }
+      }
+      const json = flags.has("--json"), limit = Number(flag("--limit", 50)) || 50;
+      const show = (list) => { for (const e of list) console.log(json ? JSON.stringify(e) : ev.renderEvent(e)); };
+      let events, cursor;
+      if (flag("--since")) ({ events, cursor } = ev.eventsSince(dir, flag("--since"), { limit }));
+      else { const all = ev.readEvents(dir); events = all.slice(-limit); cursor = all.at(-1)?.id ?? null; } // the newest ones
+      if (!events.length && !json) console.log("No relay events yet. They appear as relays start, finish turns, switch agents, need you and finish.");
+      show(events);
+      if (!flags.has("--follow")) return 0;
+      for (;;) {
+        await new Promise((r) => setTimeout(r, 2000));
+        const next = ev.eventsSince(dir, cursor, { limit: 1000 });
+        show(next.events);
+        cursor = next.cursor;
+      }
     }
     case "notify": {
       // Phone notifications (D-160): `notify --test` sends one test message to each channel set up.
