@@ -141,9 +141,10 @@ These work, but they aren't the main path and may change before 1.0.
 - **Pre-1.0:** commands and APIs may still change.
 - **Terms:** you're responsible for using each provider within its terms. cli-baton respects every
   limit it sees. It never rotates accounts or spends reset credits.
-- **Permissions:** editing agents run with full access by default: each CLI's bypass mode, no
-  prompts, no sandbox, any command (D-149). Use `--safe-permissions` (or
-  `CLI_BATON_PERMISSIONS=safe`) to limit them to edits, your tests and read-only git. Turns that
+- **Permissions:** editing agents run in auto mode by default: Claude Code's auto mode and Codex's
+  automatic review approve routine commands and refuse risky ones (D-184). It is a check, not a
+  sandbox. `--permissions full` (or `--full-access`) gives each CLI's bypass mode, no prompts and
+  no sandbox (D-149); `--safe-permissions` limits agents to edits, your tests and read-only git. Turns that
   may not edit (the checker, reviewers, `run` without `--allow-edits`) stay read-only. In the
   interactive agent, approvals work as usual.
 - **Gemini CLI:** Google ended personal Google-account sign-in for Gemini CLI, so use your own

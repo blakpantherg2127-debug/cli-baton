@@ -97,9 +97,11 @@ function baseArgs(req, format) {
   else args.push("--no-session-persistence");
   if (req.schema) args.push("--json-schema", JSON.stringify(req.schema));
   if (req.allowEdits && req.fullAccess && !refusesBypass()) {
-    args.push("--dangerously-skip-permissions"); // full access, the default (D-149)
+    args.push("--dangerously-skip-permissions"); // full access (D-149)
   } else if (req.allowEdits) {
-    args.push("--permission-mode", "acceptEdits");
+    // Auto, the default (D-184): Claude Code's own classifier approves or refuses each action;
+    // safe: edits only. Either way the project's tests and read-only git are allowed outright.
+    args.push("--permission-mode", req.permissions === "auto" ? "auto" : "acceptEdits");
     // Headless, a command that needs approval is refused (no one is there to give it), so the agent
     // couldn't run the tests it wrote (found for real). Allow the project's tests and read-only git.
     const rules = commandRules(req.allowCommands);

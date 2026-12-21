@@ -13,9 +13,10 @@ export const DEFAULTS = {
   output_reserve_tokens: 4096,
   context_safety: 0.04,          // fraction of the window kept free for estimate error
   ledger: false,
-  // What an editing agent may do: "full" (no permission prompts: any command, no sandbox) or
-  // "safe" (edits, the project's tests and read-only git). Full by default (D-149).
-  permissions: "full",
+  // What an editing agent may do without asking (D-184): "auto" (the default: Claude Code's auto
+  // mode and Codex's automatic review decide per command), "full" (no permission prompts, any
+  // command, no sandbox; D-149) or "safe" (edits, the project's tests and read-only git).
+  permissions: "auto",
   budgets: {},                   // provider -> { daily_usd, monthly_usd }
   session: { recent_turns: 6, checkpoint_every_turns: 8, enrich: true, summarizer: null }
 };
