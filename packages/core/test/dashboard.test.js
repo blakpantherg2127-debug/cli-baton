@@ -127,6 +127,43 @@ test("dashboard: a relay whose process is gone shows as interrupted, and a faile
   } finally { await gw.close(); }
 });
 
+test("dashboard: an interrupted relay is counted and says how to pick it up; an old stored error shows without git's progress lines (found for real)", async () => {
+  const dir = repo();
+  const gw = await gateway(dir);
+  try {
+    const view = { stateDir: join(dir, ".clibaton") };
+    writeRelay(view, { version: 1, pid: 999999999, goal: "Fix it.", status: "running", startedAt: Date.now(), turns: [] });
+    // Stored by a relay from before D-168, exactly as the real one was.
+    const old = "could not create a worktree at C:\\wt: Preparing worktree (new branch 'baton/x')\nerror: unable to create file a.md: Filename too long\nUpdating files: 74% (612/823)\rUpdating files: 100% (823/823), done.\nfatal: Could not reset index file to revision 'HEAD'.";
+    writeRelay(view, { version: 1, id: "u-1", worktree: join(dir, "wt"), goal: "Never started.", status: "unavailable", startedAt: 1, endedAt: 2, turns: [], summary: old });
+    const d = await dashboardReport(gw, { cwds: [dir], alive: () => false, quota: false });
+    assert.equal(d.counts.interrupted, 1);
+    assert.equal(d.counts.running + d.counts.waiting, 0);
+    assert.match(renderDashboardText(d), /0 running, 0 waiting, 1 interrupted, /);
+    const u = d.finished.find((r) => r.id === "u-1");
+    assert.ok(!/Updating files/.test(u.summary), u.summary);
+    assert.match(u.summary, /Filename too long[\s\S]*Could not reset index file/);
+
+    // The page counts it beside running and waiting and says what to run.
+    const token = "page-token-0123456789abcdef";
+    const s = await serveDashboard({ gateway: gw, token, port: 0, cwds: () => [dir] });
+    let page;
+    try { page = await (await fetch(s.url + "/")).text(); } finally { await s.close(); }
+    const script = page.split("<script>")[1].split("</script>")[0];
+    const els = {};
+    const sandbox = {
+      document: { getElementById: (id) => (els[id] ??= { innerHTML: "", textContent: "" }) },
+      location: { hash: `#token=${token}`, pathname: "/" }, localStorage: { getItem: () => null, setItem() {} }, history: { replaceState() {} },
+      URLSearchParams, Date, Math, Number, String, Object, setInterval: () => 0,
+      fetch: async () => ({ status: 200, json: async () => ({ ...d, projects: [dir] }) })
+    };
+    const run = new Function(...Object.keys(sandbox), `return (async () => { ${script.replace("load().catch", "await load().catch")} })();`);
+    await run(...Object.values(sandbox));
+    assert.match(els.stats.innerHTML, /<b>1<\/b><span>interrupted<\/span>/);
+    assert.match(els.relays.innerHTML, /Fix it\.[\s\S]*interrupted[\s\S]*cli-baton relay --resume-all/);
+  } finally { await gw.close(); }
+});
+
 test("dashboard server: loopback only, the page holds no data, the data needs the token", async () => {
   const dir = repo();
   const gw = await gateway(dir);
