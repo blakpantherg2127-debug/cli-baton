@@ -44,11 +44,11 @@ export function ignoreStateDir(gw) {
   if (!existsSync(ignore)) writeFileSync(ignore, "# cli-baton state: sessions, handoffs, memory. Not for version control.\n*\n");
 }
 
-export async function writeHandoffFiles(gw, id, { fromName, cwd }) {
+export async function writeHandoffFiles(gw, id, { fromName, cwd, tool }) {
   if (!gw.stateDir) throw new GatewayError("interactive continue needs a state folder (stateDir)", { code: "CONFIG_INVALID" });
   ignoreStateDir(gw);
   const session = gw.sessionStore.load(id);
-  const h = await gw.sessions.handoff(id, cwd ? { cwd } : {});
+  const h = await gw.sessions.handoff(id, { ...(cwd ? { cwd } : {}), ...(tool ? { tool } : {}) });
   const ws = session.workspace ? `\n\n## Workspace state (last recorded)\n${renderWorkspace(session.workspace, { diff: false })}` : "";
   const learned = gw.noLessons ? null : lessonsFor(gw).render();
   const lessons = learned ? `\n\n## This project\n${learned}` : "";

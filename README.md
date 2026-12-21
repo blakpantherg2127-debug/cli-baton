@@ -161,6 +161,13 @@ npx cli-baton continue --on gemini --prompt "finish step 4"
 npx cli-baton continue --print --allow-edits --verify "npm test"   # headless: one agent turn, edits allowed
 ```
 
+A handoff is compact, so it leaves things out, but nothing is lost: its last line names the session
+and how to get any exact earlier turn back. `cli-baton hist latest` lists your prompts by turn
+number; `hist <session> 12` prints turn 12 in full, `hist <session> 10 14` a range (long tool output
+shortened), and `--grep <text>` the turns that mention something. It reads the agent's own log while
+it's on this machine, including what came before a compaction. Agents with cli-baton's MCP server
+get the same as the `baton_history` tool.
+
 `cli-baton help relay` lists every relay option. Among them:
 - `--switch-at <percent>` (default 85; 100 turns it off) starts the next turn on another agent once
   the current one has used that much of a usage window, so a turn isn't cut off halfway by the limit.

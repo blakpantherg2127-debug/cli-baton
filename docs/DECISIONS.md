@@ -1662,3 +1662,28 @@ and why. P-entries were provisional choices made while the design awaited approv
     3 turns and ended "not done". The checker is now told that the order of work never counts
     against a result, only what a sentence asks the result to contain. One real Sonnet check of
     that same branch then found both requirements met, with evidence that holds, for $0.0075.
+- **D-175 Handoffs that lose nothing.** A handoff is a compact summary within a budget: whatever it
+  leaves out was gone for the next agent, which could only guess or ask. Now every exact turn is
+  one command away, and the handoff says so.
+  - `cli-baton hist <session>` lists the user's prompts by turn number; `hist <session> N` prints one
+    turn in full, `from to` a range, and `--grep <text>` the turns that mention a text (in the words
+    or in the tool calls); `--json` for scripts. `<session>` is "latest" for this folder, a
+    cli-baton session id, or a Claude Code or Codex session id or its first characters.
+  - It reads the agent's own log while it is on this machine, which also holds the tool calls with
+    their output and the turns before a compaction, else cli-baton's stored copy. Turns are numbered
+    over the session's turn records by the same converters an import uses, so a number means the
+    same turn in both. An imported session reads its log only while the stored turns still match it.
+  - Long tool output is shortened with a marker saying how much was left out: 600 characters per
+    call in a range or a search, 8,000 for one turn. A turn's own words are never shortened.
+  - The MCP server has the same as `baton_history` (read-only).
+  - Every handoff ends with one line naming the session and the command ("Exact earlier turns:
+    cli-baton hist claude-6f1c2d3e N (or --grep text)."), about 30 tokens by cli-baton's estimate. It
+    adds "MCP baton_history" only when the receiving agent has cli-baton's MCP server registered
+    (Claude Code's `.claude.json`, Codex's `config.toml`).
+
+  Measured: the line made `npm run eval` lose 8 facts at the 25% budget (97.9% → 94.6%), because a
+  compact rendering a few tokens over budget dropped a whole 15% step of facts. The compact
+  renderings now step in 5% increments, give the line a shorter form ("Exact turns: … N.") and fold
+  their two header lines into one. Retention is 97.9% / 98.8% / 97.9% at 25/35/50% budgets
+  (before: 97.9% / 98.3% / 97.9%); handoff precision is unchanged at 98.2%. A test drops a fact
+  from a handoff by the budget and gets it back word for word through `hist`.
