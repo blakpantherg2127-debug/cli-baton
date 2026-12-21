@@ -1945,6 +1945,25 @@ and why. P-entries were provisional choices made while the design awaited approv
   turns and 22 commands, with no unknown records. `continue --from opencode --show` gave a handoff
   with the user's goal, latest request and what was in progress. OpenCode turns still need the
   `opencode` command (D-181); the desktop app alone gives sessions to continue, not an agent to run.
+- **D-185 Create PR for done work.** `relay --pr` opens a draft pull request at the end of a
+  relay, but most relays run without it, and their done work then waits in "Needs you" with only
+  a review and a merge command. A Create PR button there, and `cli-baton relay --open-pr --id
+  <id>`, open the same pull request later: one squashed commit on `baton/pr-<id>`, the same body
+  (goal, what was asked, tests before and after, turns, the review notes), opened with `gh`. The
+  relay's own branch is never pushed.
+  - Only a relay that is done, has turns, and isn't merged. Once per relay: one that already has
+    a pull request gives back its address, and the dashboard shows the link instead of the button.
+  - A problem (no GitHub remote, `gh` missing or not signed in, a refused push) is said in plain
+    words and kept on the relay, with the command to run again once it is fixed.
+  - POST /pr on the dashboard uses D-186's checks: the token or a paired device, and this
+    dashboard's own Origin. It accepts only a relay the dashboard's own report lists as done and
+    not merged, in a folder it knows. It starts `relay --open-pr` detached in that folder, with
+    its output in `.clibaton/relay.log`, like Resume. One at a time per relay: a second press
+    while it runs gets 409, and the check and the lock have no await between them.
+
+  Tested over loopback, with an injected opener in place of `gh`. Not tried against GitHub from
+  the button.
+
 - **D-186 The dashboard on a phone, opt-in, paired, CSRF-checked.** People on two $20 plans start
   a relay and walk away; what needs them (a stopped session, an interrupted relay, done work not
   merged) should reach their phone with a button, without opening their machine to the internet.

@@ -125,6 +125,8 @@ const HELP_RELAY = `cli-baton relay: start a long task once, or finish a walled 
                          all at their limit frees its worker for the next task until the reset. At the
                          end, branches that would conflict (with yours or each other) are listed.
   relay --resume-all     resume every relay on this machine that a crash or reboot cut off
+  relay --open-pr --id <id>
+                         open the draft pull request for a done relay that ran without --pr
 
 See docs/DONE.md for what "done" means.`;
 
@@ -224,6 +226,8 @@ The main path: watch, continue, relay
                          all at their limit frees its worker for the next task until the reset. At the
                          end, branches that would conflict (with yours or each other) are listed.
   relay --resume-all     resume every relay on this machine that a crash or reboot cut off
+  relay --open-pr --id <id>
+                         open the draft pull request for a done relay that ran without --pr
 
 Setting up and checking
   setup [--yes] [--no-watch] [--no-skill]   first run: checks Node and your agents, offers the watcher and the in-agent skill
@@ -526,6 +530,17 @@ async function main() {
         const found = await resumeCutOffRelays();
         if (!found.length) console.log("No relay was cut off; nothing to resume.");
         return 0;
+      }
+      if (flags.has("--open-pr")) {
+        // Create PR for done work (D-185): the draft pull request `relay --pr` would have opened.
+        const id = flag("--id");
+        if (!id) { console.error("usage: cli-baton relay --open-pr --id <id>   (the ids are in `cli-baton dashboard` and .clibaton/relays/)"); return 2; }
+        const { openPrFor } = await import("../src/open-pr.js");
+        const r = await openPrFor({ ...stateGw, cwd: process.cwd(), env: process.env }, { id });
+        if (r.ok) { console.log(r.already ? `Relay ${id} already has a pull request: ${r.url}` : `Opened a draft pull request: ${r.url}`); return 0; }
+        console.error(`No pull request: ${r.reason}`);
+        console.error(`When that's fixed, run this again in ${process.cwd()}: cli-baton relay --open-pr --id ${id}`);
+        return 1;
       }
       const queueFile = flag("--queue");
       // A new goal relay works in a worktree of its own unless --in-place; --pickup finishes the
