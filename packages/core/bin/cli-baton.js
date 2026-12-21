@@ -19,7 +19,7 @@ const flags = new Set(rest.filter((a) => a.startsWith("--")));
 }
 const flag = (name, dflt) => { const i = rest.indexOf(name); return i >= 0 && rest[i + 1] && !rest[i + 1].startsWith("--") ? rest[i + 1] : dflt; };
 /** Options that take a value. */
-const VALUE_FLAGS = ["--port", "--config", "--tools", "--host", "--out", "--from", "--id", "--model", "--session", "--below", "--on", "--file", "--prompt", "--verify", "--matcher", "--max-turns", "--max-hours", "--relay", "--review-by", "--review-rounds", "--verify-rounds", "--correct", "--log", "--max-cost", "--max-tokens", "--max-crashes", "--max-restarts", "--queue", "--workers", "--setup", "--check", "--hidden-check", "--protect", "--switch-after", "--switch-at", "--brief", "--for", "--verify-timeout", "--add", "--forget", "--record-install", "--ref", "--repo", "--prefix", "--order", "--skip", "--webhook", "--since", "--limit", "--permissions"];
+const VALUE_FLAGS = ["--port", "--config", "--tools", "--host", "--out", "--from", "--id", "--model", "--session", "--below", "--on", "--file", "--prompt", "--verify", "--matcher", "--max-turns", "--max-hours", "--relay", "--review-by", "--review-rounds", "--verify-rounds", "--correct", "--log", "--max-cost", "--max-tokens", "--max-crashes", "--max-restarts", "--queue", "--workers", "--setup", "--check", "--hidden-check", "--protect", "--switch-after", "--switch-at", "--brief", "--for", "--verify-timeout", "--add", "--forget", "--record-install", "--ref", "--repo", "--prefix", "--order", "--skip", "--webhook", "--test-webhook", "--since", "--limit", "--permissions"];
 const positional = rest.filter((a, i) => !a.startsWith("--") && !(i > 0 && rest[i - 1].startsWith("--") && VALUE_FLAGS.includes(rest[i - 1])));
 /** Every value of a flag that may be given more than once (--check a --check b). */
 const all = (name) => rest.flatMap((a, i) => (a === name && rest[i + 1] && !rest[i + 1].startsWith("--") ? [rest[i + 1]] : []));
@@ -260,6 +260,7 @@ Setting up and checking
   cooldowns clear [<target>]
   events [--follow] [--json] [--since <id>]   what relays did: started, turns, switches, needs you, done
   events --webhook <https url> [--remove] | --webhooks   signed POSTs of every event to a URL
+  events --test-webhook <url>   send one signed test event to a saved webhook, to check the receiver
   notify [--test]        which phone notification channels are set up (ntfy, Telegram, Discord);
                          --test sends one test message to each
 
@@ -987,6 +988,14 @@ Then run \`${SELF} detect\` again. \`${SELF} doctor\` explains anything that loo
         const list = wh.listWebhooks(dir);
         console.log(list.length ? list.map((h) => `  ${h.url}`).join("\n") : "No webhooks. `cli-baton events --webhook <https url>` adds one.");
         return 0;
+      }
+      const testHook = flag("--test-webhook");
+      if (testHook) {
+        // One signed sample event, sent now, to check a receiver (D-187).
+        const r = await wh.sendTestEvent(dir, testHook);
+        if (r.ok) { console.log(`Sent a signed test event (done, relay "test") to ${testHook}: HTTP ${r.status}. The receiver should say its signature is good.`); return 0; }
+        console.error(`--test-webhook: ${r.error}`);
+        return 1;
       }
       const hook = flag("--webhook");
       if (hook) {
