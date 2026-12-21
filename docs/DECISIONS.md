@@ -2059,3 +2059,18 @@ and why. P-entries were provisional choices made while the design awaited approv
 
   Tested with the fake CLIs' modern and legacy help text, and a stand-in for the probe in the
   relay test. Not checked against a real old Claude Code or Codex.
+
+- **D-190 The dashboard fits a phone.** D-186 made the dashboard reachable from a phone and gave
+  its buttons 44-pixel targets, but the tables (agents, queued tasks, spending, what was learned,
+  devices) stayed wide, so a phone scrolled sideways to read a reset time.
+  - At 640 pixels wide or less, "Needs you" stays first, its buttons fill the width, and every
+    table becomes stacked rows: each row a small card, each value on its own line under its
+    column's name. The names come from each table's header, set by the page's script after
+    each refresh; a row that spans columns (an agent with several usage windows) is left
+    unlabelled rather than labelled wrong.
+  - Long folder and branch names wrap anywhere. No rule in the page asks for more than 320
+    pixels of width.
+  - Still one page, no framework, no new request.
+
+  Tested statically: the page's CSS is read in Node, and the labelling function runs on a
+  stand-in table. Not checked in a real phone browser.
