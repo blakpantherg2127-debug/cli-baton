@@ -2127,3 +2127,32 @@ and why. P-entries were provisional choices made while the design awaited approv
   The issue template, TROUBLESHOOTING and BETA say `bug-report`.
 
   Tested with fixture relays and events in temp folders, and the CLI on them.
+
+- **D-192 Windows state moves to `%USERPROFILE%\.cli-baton\state`.** It was in
+  `%LOCALAPPDATA%\cli-baton`. Windows gives apps from the Microsoft Store, Claude desktop among
+  them, a private copy of `%LOCALAPPDATA%`: a write there from the app's terminal lands in the copy
+  and a normal terminal never sees it. D-167 documented that and left it. A night of relays run from
+  inside Claude desktop showed what it costs:
+  - two dashboards, two relay lists, two sets of usage walls and two watchers on one machine, each
+    blind to the other;
+  - relay worktrees made in the private copy broke npm's workspace links: they point at the path
+    the app sees, which doesn't exist on disk, so a relay's own tests failed for no reason in its
+    code, and one turn spent about 200K tokens chasing it.
+
+  The user's own folder isn't redirected, so both kinds of terminal now share one state. The first
+  run of the new version copies the old state across, once per copy of the old folder: the marker
+  (`moved.json`) goes in the old folder, so the app's private copy and the real folder each come
+  across once and meet in the new one. A file already in the new folder wins, except the relay
+  registry and the event log, which are merged (relays by key, events by id, oldest first, the last
+  1,000 kept). The install scripts' `app` folder, scratch `work` folders and relay worktrees stay
+  where they are: git records a worktree's absolute path and the relay that owns it keeps working
+  from there. New worktrees go in the new folder. Nothing in the old folder is changed or deleted
+  but the marker. `uninstall` names it as kept. `CLI_BATON_STATE_DIR` sets the folder on any
+  platform. macOS and Linux are unchanged. The install folder (`%LOCALAPPDATA%\cli-baton\app`)
+  is unchanged too: the install script runs in a normal terminal, and moving it would break
+  upgrades of existing installs.
+
+  The test runner (#178) now also moves `USERPROFILE` to a temp folder on Windows and drops a
+  `CLI_BATON_STATE_DIR` of the developer's, so `npm test` still never writes to real state.
+  Tested in `test/state-home.test.js`: the folder per platform, the one-time copy, two copies
+  merging, and the first call doing the move.

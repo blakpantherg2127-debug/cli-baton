@@ -3,14 +3,86 @@
 // read-modify-write under a lock directory with atomic rename; reads are cached by file identity
 // (inode, size and mtime): two writes inside one clock tick share an mtime on Windows, but every
 // write renames a new file into place, so the inode changes.
-import { mkdirSync, readFileSync, writeFileSync, renameSync, rmSync, statSync, existsSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync, renameSync, rmSync, statSync, existsSync, readdirSync, cpSync } from "node:fs";
 import { join } from "node:path";
 import { homedir } from "node:os";
 
-export function defaultSharedDir(env = process.env) {
-  if (process.platform === "win32") return join(env.LOCALAPPDATA ?? join(homedir(), "AppData", "Local"), "cli-baton");
-  if (process.platform === "darwin") return join(homedir(), "Library", "Caches", "cli-baton");
+// On Windows the state lives in %USERPROFILE%\.cli-baton\state, not %LOCALAPPDATA%: apps from the
+// Microsoft Store (Claude desktop among them) get a private copy of %LOCALAPPDATA%, so cli-baton run
+// in their terminal and in a normal one kept two states that never met (D-192).
+// CLI_BATON_STATE_DIR overrides it on every platform.
+export function defaultSharedDir(env = process.env, platform = process.platform) {
+  if (env.CLI_BATON_STATE_DIR) return env.CLI_BATON_STATE_DIR;
+  if (platform === "win32") {
+    const dir = join(env.USERPROFILE || homedir(), ".cli-baton", "state");
+    const legacy = legacySharedDir(env);
+    if (legacy) moveLegacyStateOnce(legacy, dir);
+    return dir;
+  }
+  if (platform === "darwin") return join(homedir(), "Library", "Caches", "cli-baton");
   return join(env.XDG_STATE_HOME ?? join(homedir(), ".local", "state"), "cli-baton");
+}
+
+/** Where Windows state lived before D-192. */
+export function legacySharedDir(env = process.env) {
+  const base = env.LOCALAPPDATA || (env.USERPROFILE ? join(env.USERPROFILE, "AppData", "Local") : null);
+  return base ? join(base, "cli-baton") : null;
+}
+
+// Left where they are: the install scripts' app folder, scratch work folders, and relay worktrees
+// (git records their absolute paths, and the relays that own them keep working from there).
+const LEGACY_KEEP = new Set(["app", "work", "worktrees", "moved.json"]);
+export const LEGACY_MARKER = "moved.json";
+const moved = new Set();
+
+/**
+ * Copies the old Windows state into the new folder, once per copy of the old folder. The marker goes
+ * in the old folder: inside a Store app that is the app's private copy, so its state and a normal
+ * terminal's each come across once and meet in the new folder. Nothing in the old folder is changed
+ * or deleted but the marker. A file already in the new folder wins, except the relay registry and the
+ * event log, which are merged. Returns what was copied, or null when there was nothing to do.
+ */
+export function moveLegacyStateOnce(from, to, now = Date.now()) {
+  const key = `${from}|${to}`;
+  if (moved.has(key)) return null;
+  moved.add(key);
+  try {
+    if (from === to || !existsSync(from) || existsSync(join(from, LEGACY_MARKER))) return null;
+    mkdirSync(to, { recursive: true });
+    const copied = [];
+    for (const name of readdirSync(from)) {
+      if (LEGACY_KEEP.has(name) || name.endsWith(".lock") || name.endsWith(".tmp")) continue;
+      const src = join(from, name), dst = join(to, name);
+      if (!existsSync(dst)) { cpSync(src, dst, { recursive: true, errorOnExist: false, force: false }); copied.push(name); continue; }
+      if (name === "relays.json" && mergeRegistry(src, dst)) copied.push(name);
+      else if (name === "events.jsonl" && mergeEvents(src, dst)) copied.push(name);
+    }
+    writeFileSync(join(from, LEGACY_MARKER), JSON.stringify({ to, at: now, copied }) + "\n");
+    return { from, to, copied };
+  } catch { return null; } // never in the way: the old state stays where it was
+}
+
+function readJson(f) { try { return JSON.parse(readFileSync(f, "utf8")); } catch { return null; } }
+function writeAtomic(f, text) { const tmp = `${f}.${process.pid}.tmp`; writeFileSync(tmp, text); renameSync(tmp, f); }
+
+function mergeRegistry(src, dst) {
+  const a = readJson(src), b = readJson(dst);
+  if (!a?.relays || !b?.relays) return false;
+  const extra = Object.keys(a.relays).filter((k) => !(k in b.relays));
+  if (!extra.length) return false;
+  for (const k of extra) b.relays[k] = a.relays[k];
+  writeAtomic(dst, JSON.stringify(b, null, 2) + "\n");
+  return true;
+}
+
+function mergeEvents(src, dst, keep = 1000) {
+  const parse = (f) => readFileSync(f, "utf8").split("\n").filter(Boolean).map((l) => { try { return JSON.parse(l); } catch { return null; } }).filter((e) => e?.id);
+  const mine = parse(dst), ids = new Set(mine.map((e) => e.id));
+  const extra = parse(src).filter((e) => !ids.has(e.id));
+  if (!extra.length) return false;
+  const all = [...mine, ...extra].sort((x, y) => (x.at ?? 0) - (y.at ?? 0)).slice(-keep);
+  writeAtomic(dst, all.map((e) => JSON.stringify(e)).join("\n") + "\n");
+  return true;
 }
 
 function fileKey(file) {
