@@ -23,6 +23,7 @@ import { trackRecordFor } from "./track-record.js";
 import { learnerFor, checkMerges } from "./learn.js";
 import { GatewayError } from "./errors.js";
 import { readCookie, deviceCookie, allowedOrigins, allowedHosts, isPrivateAddress } from "./remote-access.js";
+import { readEvents as readEventLog } from "./events.js";
 
 const LOOPBACK = new Set(["127.0.0.1", "::1", "localhost"]);
 // Finished includes the relays that stopped short of done: waiting for an approval that nobody
@@ -86,7 +87,9 @@ function relayRow(st, project, now, alive) {
     // Relays from before D-168 stored git's progress lines in their message; shown without them.
     summary: st.summary ? gitError(st.summary) : null,
     dismissed: Boolean(st.dismissedAt),
-    merge: st.merge ? { into: st.merge.into, clean: st.merge.clean, conflicts: st.merge.conflicts ?? [] } : null
+    merge: st.merge ? { into: st.merge.into, clean: st.merge.clean, conflicts: st.merge.conflicts ?? [] } : null,
+    // The draft pull request `relay --pr` or the Create PR button opened (D-185); https only.
+    pr: typeof st.pr?.url === "string" && /^https:\/\/[^\s"'<>]+$/.test(st.pr.url) ? st.pr.url : null
   };
 }
 
@@ -94,7 +97,7 @@ function relayRow(st, project, now, alive) {
  * Everything the page shows, as data. `cwds` are project folders (see projectFolders).
  * @returns {Promise<object>}
  */
-export async function dashboardReport(gw, { cwds = [], projects = null, now = Date.now(), quota = true, refresh = false, alive = pidAlive, sessions = true, learnMerges = true } = {}) {
+export async function dashboardReport(gw, { cwds = [], projects = null, now = Date.now(), quota = true, refresh = false, alive = pidAlive, sessions = true, learnMerges = true, events = true, readEvents = readEventLog } = {}) {
   // A project is a folder with its state in .clibaton, or (for the bench and embedders) any state folder.
   const list = projects ?? cwds.map((cwd) => ({ name: basename(cwd), path: cwd, stateDir: join(cwd, ".clibaton") }));
   const relays = [], queued = [], states = [];
@@ -201,8 +204,34 @@ export async function dashboardReport(gw, { cwds = [], projects = null, now = Da
     trackRecord: (() => { try { return trackRecordFor(gw).table(); } catch { return []; } })(),
     // What cli-baton learned from its own relays (D-178); merges are checked first, at most every 10 minutes.
     learned: await (async () => { try { if (learnMerges) await checkMerges(gw); return learnerFor(gw).summary(); } catch { return null; } })(),
-    projects: list.map((p) => ({ name: p.name, path: p.path ?? null }))
+    projects: list.map((p) => ({ name: p.name, path: p.path ?? null })),
+    // Relay events (D-189): the last 20, and each running relay's last 3. One read of the log.
+    events: events ? eventView(gw.state?.dir ?? gw.sharedDir ?? null, relays, readEvents) : { recent: [], byRelay: {} }
   };
+}
+
+/** The relay a row or an event belongs to, as "<project>|<relay id or branch>". */
+const relayKey = (project, relay) => `${project ?? ""}|${relay ?? ""}`;
+
+/**
+ * The events the page shows (D-189), from one read of events.jsonl: the 20 newest, newest first,
+ * and the 3 newest of each relay still running. Events of dismissed relays are left out.
+ */
+export function eventView(dir, relays, read = readEventLog) {
+  if (!dir) return { recent: [], byRelay: {} };
+  let all = [];
+  try { all = read(dir) ?? []; } catch { all = []; }
+  const dismissed = new Set(relays.filter((r) => r.dismissed).map((r) => relayKey(r.project, r.id ?? r.branch)));
+  const running = new Set(relays.filter((r) => r.phase !== "finished" && !r.dismissed).map((r) => relayKey(r.project, r.id ?? r.branch)));
+  const kept = all.filter((e) => !dismissed.has(relayKey(e.project, e.relay)));
+  const byRelay = {};
+  for (let i = kept.length - 1; i >= 0; i--) {
+    const k = relayKey(kept[i].project, kept[i].relay);
+    if (!running.has(k)) continue;
+    const list = (byRelay[k] ??= []);
+    if (list.length < 3) list.push(kept[i]);
+  }
+  return { recent: kept.slice(-20).reverse(), byRelay };
 }
 
 const PAGE = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
@@ -218,12 +247,14 @@ h1{font-size:20px;margin:0 0 2px}h2{font-size:15px;margin:28px 0 10px;color:var(
 .bar{height:6px;background:var(--bar);border-radius:3px;overflow:hidden;margin-top:6px}.fill{height:100%}
 table{width:100%;border-collapse:collapse;font-size:14px}td,th{text-align:left;padding:6px 8px;border-bottom:1px solid var(--line);vertical-align:top}th{color:var(--muted);font-weight:600;font-size:13px}
 ul{margin:6px 0 0 18px;padding:0}button.copy{font-size:12px;margin-left:6px}details summary{cursor:pointer}.act{margin-top:6px}code{font-size:12px}.empty{color:var(--muted);font-size:14px}
+.evs{margin-top:6px;font-size:13px}.ev{padding:1px 0}
 #pairbox input{font-size:22px;letter-spacing:.2em;width:8em;padding:8px}.code{font-size:28px;font-weight:700;letter-spacing:.15em}
 @media (max-width:640px){main{padding:14px 10px 40px;overflow-wrap:anywhere}.act button,#pairbox button,#devices button,#rc{display:block;width:100%;min-height:44px;padding:10px 16px;font-size:16px;margin:6px 0}button.copy{display:none}.act .rs{display:block;margin-top:4px}.row{flex-direction:column;gap:2px}.st{white-space:normal}.stat{min-width:0;flex:1 1 30%;padding:8px}.stat b{font-size:18px}table,tbody,tr,td{display:block;width:100%;max-width:100%}table{font-size:14px}th{display:none}tr{border:1px solid var(--line);border-radius:10px;padding:6px 10px;margin:0 0 8px}td{border:0;padding:3px 0;overflow-wrap:anywhere}td[data-label]::before{content:attr(data-label);display:block;color:var(--muted);font-size:12px}code{word-break:break-all}#pairbox input{width:100%}}</style></head><body><main>
 <h1>cli-baton</h1><p class="sub" id="sub">Loading…</p><div id="pairbox" hidden><p>Enter the 6-digit code shown on the computer running <code>cli-baton dashboard</code>.</p><form id="pairform"><input id="paircode" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" maxlength="6" required aria-label="pairing code"> <button type="submit">Pair this device</button></form><p class="muted" id="pairmsg"></p></div><div class="stats" id="stats"></div>
 <h2>Needs you</h2><div id="needs"></div>
 <h2>Running and waiting</h2><div id="relays"></div>
 <h2>Queued</h2><div id="queued"></div>
+<h2>Recent</h2><div id="recent"></div>
 <h2>Agents</h2><p class="muted" id="order"></p><div id="agents"></div><p class="muted"><button id="rc" type="button">Refresh Claude usage</button> <span id="rcs">makes one tiny Claude call (Haiku, one word), which uses a sliver of the usage it reads</span></p>
 <div id="devwrap" hidden><h2>Devices</h2><div id="devices"></div></div>
 <h2>Spending</h2><div id="spend"></div>
@@ -245,18 +276,28 @@ function verif(v,status){if(!v)return'<div class="muted">not verified yet</div>'
  const checks=v.checks.map((c)=>'<span class="chip '+(c.ok?"ok":"bad")+'">'+(c.ok?"✓ ":"✗ ")+esc(c.command)+'</span>').join("");
  const clean=v.clean===null?"":'<span class="chip '+(v.clean?"ok":"bad")+'">'+(v.clean?"✓":"✗")+' fresh checkout</span>';
  return '<div>'+head+(v.sha?' <span class="muted">on '+esc(v.sha)+'</span>':'')+(v.note?' <span class="muted">· '+esc(v.note)+'</span>':'')+'</div>'+(checks||clean?'<div>'+checks+clean+'</div>':'')+(v.problems.length?'<ul>'+v.problems.map((p)=>'<li class="muted">'+esc(p)+'</li>').join("")+'</ul>':'')}
+// Relay events (D-189): one line each, with a relative time.
+let EV={recent:[],byRelay:{}};
+function evLine(e,where){const w=where?esc(e.project||"?")+': ':'';const t='<span class="muted">'+rel(e.at)+'</span> ';
+ if(e.type==="relay-started")return t+w+'started'+(e.goal?': '+esc(e.goal):'');
+ if(e.type==="turn-finished")return t+w+'turn '+esc(e.turn)+' on '+esc(e.agent||"?")+(e.tests?' · tests: '+esc(e.tests):'')+(e.apiUsd?' · ≈'+usd(e.apiUsd):'');
+ if(e.type==="agent-switched")return t+w+'switched '+esc(e.from)+' → '+esc(e.to)+(e.reason?' ('+esc(e.reason)+')':'');
+ if(e.type==="needs-you")return t+w+'<span class="warn">needs you</span>: '+esc(e.reason)+(e.until?' until '+at(e.until):'');
+ if(e.type==="done")return t+w+'<span class="'+(e.verified?'ok':'warn')+'">done'+(e.verified?', verified':', not verified')+'</span> in '+esc(e.turns)+' turn(s)';
+ return t+w+esc(e.type)}
 function relay(r){const ph=r.phase==="waiting"&&r.awaiting?["warn","waiting for "+r.awaiting]:PH[r.phase]||ST[r.status]||["",r.status];
  const where=esc(r.project)+(r.branch?' · <code>'+esc(r.branch)+'</code>':'');
  const now=r.agent?'on <b>'+esc(r.agent)+'</b> now':r.waitingUntil?'resumes '+rel(r.waitingUntil):'';
  const spend=r.spent&&(r.spent.input||r.spent.output)?num(r.spent.input+r.spent.output)+' tokens'+(r.spentChecks?' ('+num(r.spentChecks)+' on checks)':'')+(r.apiUsd?' · ≈'+usd(r.apiUsd)+' at API prices':'')+(r.spent.usd?' · '+usd(r.spent.usd):''):'';
  return '<div class="card"><div class="row"><span class="goal">'+esc(r.goal||"(picked up session)")+'</span><span class="st '+ph[0]+'">'+esc(ph[1])+'</span></div>'+
  '<div class="muted">'+where+' · '+(r.turns===1?"1 turn":r.turns?r.turns+" turns":"no turns yet")+(r.agents.length?' on '+r.agents.map(esc).join(", "):'')+(r.switches?' · switched '+r.switches+'×':'')+(now?' · '+now:'')+(r.tests?' · tests: '+esc(r.tests):'')+(spend?' · '+spend:'')+(r.brief?' · brief: '+esc(r.brief)+(r.spentBrief?' ('+num(r.spentBrief)+' tokens)':''):'')+(r.startedAt?' · started '+rel(r.startedAt):'')+'</div>'+
- (r.phase==="interrupted"?'<div class="muted">its process stopped (a crash, a reboot or a kill) before it finished; <code>cli-baton relay --resume-all</code> picks it up where it was</div>'+'<div class="muted"><button type="button" class="resume" data-path="'+esc(r.path)+'" data-id="'+esc(r.id)+'">Resume</button> <span class="rs">'+esc(said[(r.path??"")+"|"+(r.id??"")]||"")+'</span></div>':'')+(r.phase==="finished"?verif(r.verification,r.status)+(r.summary?'<details><summary class="muted">summary</summary><div class="muted" style="white-space:pre-line">'+esc(r.summary)+'</div></details>':''):(r.verification?verif(r.verification,r.status):''))+(r.merge?'<div class="muted">'+(r.merge.clean?'merges cleanly into '+esc(r.merge.into):'conflicts with '+esc(r.merge.into)+' in '+r.merge.conflicts.map(esc).join(", "))+'</div>':'')+'</div>'}
+ (r.phase==="interrupted"?'<div class="muted">its process stopped (a crash, a reboot or a kill) before it finished; <code>cli-baton relay --resume-all</code> picks it up where it was</div>'+'<div class="muted"><button type="button" class="resume" data-path="'+esc(r.path)+'" data-id="'+esc(r.id)+'">Resume</button> <span class="rs">'+esc(said[(r.path??"")+"|"+(r.id??"")]||"")+'</span></div>':'')+(r.phase==="finished"?verif(r.verification,r.status)+(r.summary?'<details><summary class="muted">summary</summary><div class="muted" style="white-space:pre-line">'+esc(r.summary)+'</div></details>':''):(r.verification?verif(r.verification,r.status):''))+(r.merge?'<div class="muted">'+(r.merge.clean?'merges cleanly into '+esc(r.merge.into):'conflicts with '+esc(r.merge.into)+' in '+r.merge.conflicts.map(esc).join(", "))+'</div>':'')+(r.phase!=="finished"&&(EV.byRelay[(r.project||"")+"|"+(r.id||r.branch||"")]||[]).length?'<div class="evs">'+EV.byRelay[(r.project||"")+"|"+(r.id||r.branch||"")].map((e)=>'<div class="ev">'+evLine(e,false)+'</div>').join("")+'</div>':'')+'</div>'}
 async function load(){const res=await fetch("/dashboard.json",{headers:auth()});
  if(res.status===401){const j=await res.json().catch(()=>({}));if(j.pair){$("sub").textContent="This device isn't paired yet.";$("pairbox").hidden=false;return}$("sub").textContent="Open the link printed by cli-baton dashboard (it carries the token).";return}
  $("pairbox").hidden=true;const d=await res.json();devices(d.access);$("sub").textContent=d.projects.length+" project(s) · updated "+new Date(d.at).toLocaleTimeString();
  const c=d.counts;$("stats").innerHTML=[["running",c.running],["waiting",c.waiting],...(c.interrupted?[["interrupted",c.interrupted]]:[]),["queued",c.queued],["finished",c.finished],["done and verified",c.verified]].map(([k,v])=>'<div class="stat"><b>'+v+'</b><span>'+k+'</span></div>').join("");
  $("needs").innerHTML=needs(d);
+ EV=d.events||{recent:[],byRelay:{}};$("recent").innerHTML=EV.recent.length?'<div class="evs">'+EV.recent.map((e)=>'<div class="ev">'+evLine(e,true)+'</div>').join("")+'</div>':'<p class="empty">No relay events yet.</p>';
  const shown=d.relays.filter((r)=>!r.dismissed);$("relays").innerHTML=shown.length?shown.map(relay).join(""):'<p class="empty">No relay is running.</p>';
  $("queued").innerHTML=d.queued.length?'<table><tr><th>task</th><th>project</th><th>state</th></tr>'+d.queued.map((q)=>'<tr><td>'+esc(q.goal)+'</td><td>'+esc(q.project)+'</td><td>'+(q.notBefore?'waits for a reset, '+rel(q.notBefore):esc(q.status))+(q.queueRunning?'':' <span class="muted">(queue not running)</span>')+'</td></tr>').join("")+'</table>':'<p class="empty">Nothing queued.</p>';
  $("order").innerHTML=d.order&&d.order.ids.length?'Order for work: <b>'+d.order.ids.map(esc).join(" → ")+'</b> · '+esc(d.order.why)+(d.order.skip.length?' · never: '+d.order.skip.map(esc).join(", "):'')+' · change it with <code>cli-baton models --order …</code>':'';
@@ -295,9 +336,14 @@ function needs(d){const out=[];
   out.push('<div class="card"><div class="row"><span class="goal">'+esc(s.ask||"(no request found in the log)")+'</span><span class="st warn">'+(s.tool==="claude"?"Claude Code":"Codex")+' stopped at its '+esc(s.window||"usage")+' limit</span></div>'+
   '<div class="muted">'+esc(s.cwd)+' · '+rel(s.at)+(s.until?' · its limit resets '+rel(s.until):'')+'</div><div class="act">'+(s.busy?'<span class="muted">a relay is already running in that folder</span>':'<button type="button" class="pickup" data-cwd="'+esc(s.cwd)+'" data-tool="'+esc(s.tool)+'" data-session="'+esc(s.sessionId)+'">Finish it unattended</button> <button type="button" class="dismiss-session" data-key="'+esc(s.tool+"|"+s.sessionId)+'" aria-label="Dismiss: leave it out of this list; nothing is deleted" title="leave it out of this list; nothing is deleted">Dismiss</button> <span class="rs muted">'+esc(said[k]||"another agent finishes it on a new branch in that folder, with tests after every turn")+'</span>')+'</div></div>')}
  for(const r of d.relays.filter((r)=>r.phase==="interrupted"&&!r.dismissed))out.push('<div class="card"><div class="row"><span class="goal">'+esc(r.goal||"(picked up session)")+'</span><span class="st bad">interrupted</span></div><div class="muted">'+esc(r.project)+'</div><div class="act"><button type="button" class="resume" data-path="'+esc(r.path)+'" data-id="'+esc(r.id)+'">Resume</button>'+dis(r)+' <span class="rs muted">'+esc(said[(r.path??"")+"|"+(r.id??"")]||"")+'</span></div></div>');
- for(const r of d.finished.filter((r)=>r.merged===false&&!r.dismissed))out.push('<div class="card"><div class="row"><span class="goal">'+esc(r.goal||"(picked up session)")+'</span><span class="st ok">done'+(r.verification&&r.verification.ok&&r.verification.full?' and verified':'')+', not merged yet</span></div><div class="muted">'+esc(r.project)+' · <code>'+esc(r.branch)+'</code> → '+esc(r.merge.into)+(r.merge.clean?' · merges cleanly':' · conflicts in '+r.merge.conflicts.map(esc).join(", "))+'</div><div class="act">'+copy('git -C "'+r.repo+'" diff '+r.merge.into+'...'+r.branch,'copy review command')+copy('git -C "'+r.repo+'" merge '+r.branch,'copy merge command')+dis(r)+'</div></div>');
+ for(const r of d.finished.filter((r)=>r.merged===false&&!r.dismissed))out.push('<div class="card"><div class="row"><span class="goal">'+esc(r.goal||"(picked up session)")+'</span><span class="st ok">done'+(r.verification&&r.verification.ok&&r.verification.full?' and verified':'')+', not merged yet</span></div><div class="muted">'+esc(r.project)+' · <code>'+esc(r.branch)+'</code> → '+esc(r.merge.into)+(r.merge.clean?' · merges cleanly':' · conflicts in '+r.merge.conflicts.map(esc).join(", "))+'</div><div class="act">'+copy('git -C "'+r.repo+'" diff '+r.merge.into+'...'+r.branch,'copy review command')+copy('git -C "'+r.repo+'" merge '+r.branch,'copy merge command')+(r.pr?' <a class="prlink" href="'+esc(r.pr)+'" target="_blank" rel="noopener noreferrer">pull request</a>':(r.id&&r.path?' <button type="button" class="openpr" data-path="'+esc(r.path)+'" data-id="'+esc(r.id)+'">Create PR</button>':''))+dis(r)+' <span class="rs muted">'+esc(said["pr|"+(r.path??"")+"|"+(r.id??"")]||"")+'</span></div></div>');
  for(const r of d.finished.filter((r)=>NEXT[r.status]&&r.id&&r.path&&!r.dismissed&&Date.now()-(r.endedAt||0)<7*86400000))out.push('<div class="card"><div class="row"><span class="goal">'+esc(r.goal||"(picked up session)")+'</span><span class="st '+(ST[r.status]||[""])[0]+'">'+esc((ST[r.status]||["",r.status])[1])+'</span></div><div class="muted">'+esc(r.project)+' · say what you want, and it carries on from its branch</div><div class="act">'+copy('cd "'+r.path+'"; cli-baton relay --resume --id '+r.id+' --correct "<what you want>"','copy the command')+dis(r)+'</div></div>');
  return out.length?out.join(""):'<p class="empty">Nothing needs you.</p>'}
+async function openPr(b){const k="pr|"+b.dataset.path+"|"+b.dataset.id,s=b.parentNode.querySelector(".rs");b.disabled=true;said[k]="starting…";if(s)s.textContent=said[k];
+ try{const r=await fetch("/pr",{method:"POST",headers:{...auth(),"content-type":"application/json"},body:JSON.stringify({project:b.dataset.path,id:b.dataset.id})});const j=await r.json().catch(()=>({}));
+  said[k]=j.ok?"opening the pull request (pid "+j.pid+"); log: .clibaton/relay.log in that folder":"not started: "+(j.reason||j.error||r.status)}
+ catch(e){said[k]="not started: "+e.message}
+ if(s)s.textContent=said[k];load().then(null,()=>{})}
 async function post(path,body){try{await fetch(path,{method:"POST",headers:{...auth(),"content-type":"application/json"},body:JSON.stringify(body)})}catch{}load().then(null,()=>{})}
 async function pickup(b){const k="p|"+b.dataset.tool+"|"+b.dataset.session,s=b.parentNode.querySelector(".rs");b.disabled=true;said[k]="starting…";if(s)s.textContent=said[k];
  try{const r=await fetch("/pickup",{method:"POST",headers:{...auth(),"content-type":"application/json"},body:JSON.stringify({cwd:b.dataset.cwd,tool:b.dataset.tool,session:b.dataset.session})});const j=await r.json().catch(()=>({}));
@@ -309,7 +355,7 @@ async function resume(b){const k=b.dataset.path+"|"+b.dataset.id,s=b.parentNode.
   said[k]=j.ok?"resumed (pid "+j.pid+"); log: .clibaton/relay.log":"not resumed: "+(j.reason||j.error||r.status)}
  catch(e){said[k]="not resumed: "+e.message}
  if(s)s.textContent=said[k];b.disabled=false;load().then(null,()=>{})}
-if(document.addEventListener)document.addEventListener("click",(e)=>{const t=e.target&&e.target.closest?e.target:null;if(!t)return;const b=t.closest("button.resume");if(b)return resume(b);const p=t.closest("button.pickup");if(p)return pickup(p);const x=t.closest("button.dismiss");if(x)return post("/dismiss",{project:x.dataset.path,id:x.dataset.id});const xs=t.closest("button.dismiss-session");if(xs)return post("/dismiss",{session:xs.dataset.key});const rv=t.closest("button.revoke");if(rv)return post("/devices/revoke",{id:rv.dataset.id});if(t.id==="newcode")return newCode();const c=t.closest("button.copy");if(c&&navigator.clipboard){navigator.clipboard.writeText(c.dataset.copy).then(()=>{c.textContent="copied"},()=>{c.textContent="copy failed"})}});
+if(document.addEventListener)document.addEventListener("click",(e)=>{const t=e.target&&e.target.closest?e.target:null;if(!t)return;const b=t.closest("button.resume");if(b)return resume(b);const p=t.closest("button.pickup");if(p)return pickup(p);const op=t.closest("button.openpr");if(op)return openPr(op);const x=t.closest("button.dismiss");if(x)return post("/dismiss",{project:x.dataset.path,id:x.dataset.id});const xs=t.closest("button.dismiss-session");if(xs)return post("/dismiss",{session:xs.dataset.key});const rv=t.closest("button.revoke");if(rv)return post("/devices/revoke",{id:rv.dataset.id});if(t.id==="newcode")return newCode();const c=t.closest("button.copy");if(c&&navigator.clipboard){navigator.clipboard.writeText(c.dataset.copy).then(()=>{c.textContent="copied"},()=>{c.textContent="copy failed"})}});
 $("rc").onclick=async()=>{const b=$("rc");b.disabled=true;$("rcs").textContent="asking Claude…";
  try{const r=await fetch("/refresh-claude",{method:"POST",headers:auth()});const j=await r.json();
   $("rcs").textContent=j.ok?(j.throttled?"refreshed under a minute ago; showing that reading":"refreshed just now on "+j.target):("not refreshed: "+(j.reason||j.error||r.status));await load();}
@@ -325,6 +371,21 @@ export function launchResume({ cwd, id, node = process.execPath, entry = process
   const log = openSync(join(cwd, ".clibaton", "relay.log"), "a");
   try {
     const child = spawn(node, [entry, "relay", "--resume", "--id", String(id)], { cwd, stdio: ["ignore", log, log], detached: true, windowsHide: true });
+    child.on("error", () => {});
+    child.unref();
+    return { pid: child.pid };
+  } finally { closeSync(log); }
+}
+
+/**
+ * Starts `cli-baton relay --open-pr --id <id>` in `cwd`, detached, with the node and the cli-baton
+ * this dashboard runs on; output to .clibaton/relay.log. Returns { pid } (D-185).
+ */
+export function launchOpenPr({ cwd, id, node = process.execPath, entry = process.argv[1] }) {
+  mkdirSync(join(cwd, ".clibaton"), { recursive: true });
+  const log = openSync(join(cwd, ".clibaton", "relay.log"), "a");
+  try {
+    const child = spawn(node, [entry, "relay", "--open-pr", "--id", String(id)], { cwd, stdio: ["ignore", log, log], detached: true, windowsHide: true });
     child.on("error", () => {});
     child.unref();
     return { pid: child.pid };
@@ -356,7 +417,7 @@ function readBody(req, limit = 16384) {
 }
 
 /** Starts the dashboard. Returns { url, close }. `launch` starts a resumed relay (see launchResume); tests pass their own. */
-export async function serveDashboard({ gateway, token, host = "127.0.0.1", port = 4120, cwds = () => [], alive, launch = launchResume, launchPickup = launchPickupRelay, remote = null }) {
+export async function serveDashboard({ gateway, token, host = "127.0.0.1", port = 4120, cwds = () => [], alive, launch = launchResume, launchPickup = launchPickupRelay, launchPr = launchOpenPr, remote = null }) {
   if (!LOOPBACK.has(host)) throw new GatewayError(`refusing to listen on ${host}: the dashboard is loopback only`, { code: "CONFIG_INVALID" });
   if (!token) throw new GatewayError("the dashboard needs a token", { code: "CONFIG_INVALID" });
   // Another device (D-186): only with remote set (dashboard --lan or --tailscale), only private LAN
@@ -366,6 +427,7 @@ export async function serveDashboard({ gateway, token, host = "127.0.0.1", port 
   if (remote && !remote.pairing) throw new GatewayError("reaching the dashboard from another device needs pairing", { code: "CONFIG_INVALID" });
   let lastLive = 0;
   const resumed = new Map(); // `${path}|${id}` → pid of the process this dashboard started (or "starting")
+  const prOpening = new Map(); // the same for Create PR (D-185): one at a time per relay
   const isAlive = alive ?? pidAlive;
   let origins = new Set(), hosts = new Set();
   const loopbackPeer = (req) => LOOPBACK.has(String(req.socket.remoteAddress ?? "").replace(/^::ffff:/, ""));
@@ -457,7 +519,7 @@ export async function serveDashboard({ gateway, token, host = "127.0.0.1", port 
         const folders = (typeof cwds === "function" ? cwds() : cwds).map((c) => resolve(c));
         const path = resolve(project);
         if (!folders.includes(path)) return send(404, { ok: false, reason: "not a project folder this dashboard knows" });
-        const d = await dashboardReport(gateway, { cwds: [path], quota: false, ...(alive ? { alive } : {}) });
+        const d = await dashboardReport(gateway, { cwds: [path], quota: false, events: false, ...(alive ? { alive } : {}) });
         const row = [...d.relays, ...d.finished].find((r) => r.id != null && String(r.id) === id && r.path && resolve(r.path) === path);
         if (!row) return send(404, { ok: false, reason: `no relay ${id} in ${path}` });
         const key = `${path}|${id}`, prev = resumed.get(key);
@@ -468,6 +530,32 @@ export async function serveDashboard({ gateway, token, host = "127.0.0.1", port 
         try { started = await launch({ cwd: path, id }); } catch (e) { resumed.delete(key); throw e; }
         if (!started?.pid) { resumed.delete(key); return send(500, { ok: false, reason: "the relay process did not start" }); }
         resumed.set(key, started.pid);
+        return send(200, { ok: true, pid: started.pid });
+      }
+      // Create PR (D-185): open the draft pull request for done work that isn't merged, only for a
+      // relay this dashboard's own report lists as done, not merged, with turns. One at a time per relay.
+      if (req.method === "POST" && url.pathname === "/pr") {
+        const a = allow(req, { post: true });
+        if (!a.ok) return refuse(a);
+        let ask;
+        try { ask = JSON.parse(await readBody(req)); } catch (e) { return send(e.status ?? 400, { ok: false, reason: e.status ? e.message : "the request is not JSON" }); }
+        const project = typeof ask?.project === "string" ? ask.project : "", id = typeof ask?.id === "string" || typeof ask?.id === "number" ? String(ask.id) : "";
+        if (!project || !id) return send(400, { ok: false, reason: "a project folder and a relay id are needed" });
+        const path = resolve(project);
+        if (!(typeof cwds === "function" ? cwds() : cwds).map((c) => resolve(c)).includes(path)) return send(404, { ok: false, reason: "not a project folder this dashboard knows" });
+        const d = await dashboardReport(gateway, { cwds: [path], quota: false, sessions: false, learnMerges: false, ...(alive ? { alive } : {}) });
+        const row = d.finished.find((r) => r.id != null && String(r.id) === id && r.path && resolve(r.path) === path);
+        if (!row) return send(404, { ok: false, reason: `no finished relay ${id} in ${path}` });
+        if (row.pr) return send(409, { ok: false, reason: `relay ${id} already has a pull request: ${row.pr}`, url: row.pr });
+        if (row.status !== "done" || row.merged !== false || !row.turns) return send(409, { ok: false, reason: `relay ${id} is ${row.status !== "done" ? row.status : row.merged ? "already merged" : !row.turns ? "done with no turns" : "not known to be unmerged"}; only done work that isn't merged gets a pull request` });
+        // No await between this check and the set below: a second click can't slip in.
+        const key = `${path}|${id}`, prev = prOpening.get(key);
+        if (prev === "starting" || (prev && isAlive(prev))) return send(409, { ok: false, reason: `a pull request is already being opened for relay ${id}${prev === "starting" ? "" : ` (pid ${prev})`}` });
+        prOpening.set(key, "starting");
+        let started;
+        try { started = await launchPr({ cwd: path, id }); } catch (e) { prOpening.delete(key); throw e; }
+        if (!started?.pid) { prOpening.delete(key); return send(500, { ok: false, reason: "the pull request process did not start" }); }
+        prOpening.set(key, started.pid);
         return send(200, { ok: true, pid: started.pid });
       }
       // Leave a relay or a stopped session out of "Needs you". Nothing is deleted; a relay still
@@ -482,7 +570,7 @@ export async function serveDashboard({ gateway, token, host = "127.0.0.1", port 
         if (!project || !id) return send(400, { ok: false, reason: "a project folder and a relay id, or a session, are needed" });
         const path = resolve(project);
         if (!(typeof cwds === "function" ? cwds() : cwds).map((c) => resolve(c)).includes(path)) return send(404, { ok: false, reason: "not a project folder this dashboard knows" });
-        const d = await dashboardReport(gateway, { cwds: [path], quota: false, sessions: false, ...(alive ? { alive } : {}) });
+        const d = await dashboardReport(gateway, { cwds: [path], quota: false, events: false, sessions: false, ...(alive ? { alive } : {}) });
         const row = [...d.relays, ...d.finished].find((r) => String(r.id) === id);
         if (!row) return send(404, { ok: false, reason: `no relay ${id} in ${path}` });
         if (row.phase !== "finished" && row.phase !== "interrupted") return send(409, { ok: false, reason: `relay ${id} is ${row.phase}; stop it first` });
@@ -500,7 +588,7 @@ export async function serveDashboard({ gateway, token, host = "127.0.0.1", port 
         try { ask = JSON.parse(await readBody(req)); } catch (e) { return send(e.status ?? 400, { ok: false, reason: e.status ? e.message : "the request is not JSON" }); }
         const { cwd, tool, session } = ask ?? {};
         if (typeof cwd !== "string" || typeof tool !== "string" || typeof session !== "string" || !cwd || !session) return send(400, { ok: false, reason: "a folder, a tool and a session id are needed" });
-        const d = await dashboardReport(gateway, { cwds: typeof cwds === "function" ? cwds() : cwds, quota: false, ...(alive ? { alive } : {}) });
+        const d = await dashboardReport(gateway, { cwds: typeof cwds === "function" ? cwds() : cwds, quota: false, events: false, ...(alive ? { alive } : {}) });
         const s = d.stopped.find((x) => x.tool === tool && String(x.sessionId) === session && samePath(x.cwd) === samePath(cwd));
         if (!s) return send(404, { ok: false, reason: "not a stopped session this dashboard lists" });
         if (s.busy) return send(409, { ok: false, reason: "a relay is already running in that folder" });

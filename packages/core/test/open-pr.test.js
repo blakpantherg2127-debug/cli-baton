@@ -1,0 +1,149 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { mkdtempSync, writeFileSync, realpathSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { execFileSync } from "node:child_process";
+import { writeRelay, readRelay } from "../src/relay.js";
+import { openPrFor, reviewNotes } from "../src/open-pr.js";
+
+const git = (cwd, ...a) => execFileSync("git", a, { cwd, stdio: "pipe" }).toString().trim();
+const tmp = (p) => realpathSync(mkdtempSync(join(tmpdir(), p)));
+
+function doneRelay(extra = {}) {
+  const r = tmp("openpr-");
+  git(r, "init", "-q", "-b", "main"); git(r, "config", "user.name", "T"); git(r, "config", "user.email", "t@example.invalid");
+  writeFileSync(join(r, "a"), "1"); git(r, "add", "-A"); git(r, "commit", "-qm", "a");
+  git(r, "switch", "-q", "-c", "baton/relay-x"); writeFileSync(join(r, "b"), "2"); git(r, "add", "-A"); git(r, "commit", "-qm", "b"); git(r, "switch", "-q", "main");
+  const gw = { stateDir: join(r, ".clibaton"), cwd: r, env: process.env };
+  const summary = "Done: b is added and the tests pass.\n\nReview before you merge:\n- a.txt was deleted outside the tests\n- a fixed wait was added";
+  writeRelay(gw, { version: 1, id: "x", worktree: join(r, "wt"), repo: r, goal: "Add b.", branch: "baton/relay-x", into: "main", status: "done", summary, turns: [{ n: 1, target: "claude", tests: { passed: 3, failed: 0, command: "npm test" } }], ...extra });
+  return { r, gw };
+}
+
+test("Create PR: a done relay gets one draft pull request with the relay's evidence, and a second ask gives back the same one (D-185)", async () => {
+  const { r, gw } = doneRelay();
+  const calls = [];
+  const openPr = async (a) => { calls.push(a); return { url: "https://github.com/o/r/pull/7", branch: "baton/pr-x", pushed: true }; };
+  const first = await openPrFor(gw, { id: "x", openPr });
+  assert.deepEqual(first, { ok: true, url: "https://github.com/o/r/pull/7", branch: "baton/pr-x" });
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].repo, r);
+  assert.equal(calls[0].branch, "baton/relay-x");
+  assert.equal(calls[0].into, "main");
+  assert.equal(calls[0].summary, "Done: b is added and the tests pass.", "the commit body is the done line, not the review notes");
+  assert.match(calls[0].body, /## Goal\n\nAdd b\./);
+  assert.match(calls[0].body, /3 passing, 0 failing after \(`npm test`\)/);
+  assert.match(calls[0].body, /- a\.txt was deleted outside the tests\n- a fixed wait was added/, "the review notes go into the pull request");
+  assert.equal(readRelay(gw, "x").pr.url, "https://github.com/o/r/pull/7", "saved, so the dashboard shows it");
+  const again = await openPrFor(gw, { id: "x", openPr });
+  assert.equal(again.already, true);
+  assert.equal(calls.length, 1, "never a second pull request");
+});
+
+test("Create PR: only for done work with turns, and a problem is said plainly and kept (D-185)", async () => {
+  const never = async () => { throw new Error("must not be called"); };
+  for (const [extra, why] of [[{ status: "stuck" }, /is stuck, not done/], [{ turns: [] }, /made no turns/]]) {
+    const { gw } = doneRelay(extra);
+    const r = await openPrFor(gw, { id: "x", openPr: never });
+    assert.equal(r.ok, false);
+    assert.match(r.reason, why);
+  }
+  const { gw } = doneRelay();
+  assert.match((await openPrFor(gw, { id: "nope", openPr: never })).reason, /no relay nope/);
+  const r = await openPrFor(gw, { id: "x", openPr: async () => ({ branch: "baton/pr-x", problem: "gh isn't signed in, so baton/pr-x wasn't pushed. Run gh auth login" }) });
+  assert.deepEqual(r, { ok: false, branch: "baton/pr-x", reason: "gh isn't signed in, so baton/pr-x wasn't pushed. Run gh auth login" });
+  assert.match(readRelay(gw, "x").pr.problem, /gh isn't signed in/);
+  assert.deepEqual(reviewNotes("x"), []);
+});
+
+// The dashboard's Create PR button (D-185): POST /pr, behind #163's auth and Origin check.
+import { serveDashboard, dashboardReport } from "../src/dashboard.js";
+import { spawnSync } from "node:child_process";
+import { fileURLToPath } from "node:url";
+
+const TOKEN = "openpr-token-0123456789abcdef";
+const fakeGw = () => ({ env: { HOME: tmp("openpr-home-") }, stateDir: null, status: () => ({ targets: [] }), sessionStore: { list: () => [] }, redact: (s) => s, config: { targets: {} } });
+/** A done relay whose branch isn't merged into main, with a merge state, as the dashboard lists it. */
+function unmerged(extra = {}) {
+  const made = doneRelay({ startedAt: Date.now() - 5000, endedAt: Date.now(), merge: { into: "main", clean: true, conflicts: [] }, ...extra });
+  return made;
+}
+
+test("Create PR on the dashboard: needs auth, this dashboard's Origin, a known folder and a done unmerged relay; one at a time (D-185)", async () => {
+  const { r } = unmerged();
+  const { r: stuck } = unmerged({ status: "stuck" });
+  const started = [], live = new Set();
+  const s = await serveDashboard({ gateway: fakeGw(), token: TOKEN, port: 0, cwds: () => [r, stuck], alive: (pid) => live.has(pid), launchPr: async (o) => { started.push(o); live.add(5151); return { pid: 5151 }; } });
+  const post = (body, headers = { authorization: `Bearer ${TOKEN}` }) => fetch(s.url + "/pr", { method: "POST", headers: { ...headers, "content-type": "application/json" }, body: JSON.stringify(body) });
+  try {
+    assert.equal((await post({ project: r, id: "x" }, {})).status, 401, "no token, no device: refused");
+    assert.equal((await post({ project: r, id: "x" }, { authorization: `Bearer ${TOKEN}`, origin: "https://evil.example" })).status, 403, "another site's page can't press it");
+    assert.equal((await post({ project: tmp("openpr-other-"), id: "x" })).status, 404, "a folder the dashboard doesn't know");
+    assert.equal((await post({ project: r, id: "nope" })).status, 404, "an unknown relay");
+    const notDone = await post({ project: stuck, id: "x" });
+    assert.equal(notDone.status, 409);
+    assert.match((await notDone.json()).reason, /stuck/);
+    assert.deepEqual(started, []);
+    const ok = await post({ project: r, id: "x" }, { authorization: `Bearer ${TOKEN}`, origin: new URL(s.url).origin });
+    assert.equal(ok.status, 200);
+    assert.deepEqual(await ok.json(), { ok: true, pid: 5151 });
+    assert.deepEqual(started, [{ cwd: r, id: "x" }]);
+    const twice = await post({ project: r, id: "x" });
+    assert.equal(twice.status, 409, "a double click while it runs");
+    assert.match((await twice.json()).reason, /already being opened/);
+    assert.equal(started.length, 1);
+  } finally { await s.close(); }
+});
+
+test("Create PR on the dashboard: two clicks at the same moment start one process (D-185)", async () => {
+  const { r } = unmerged();
+  let n = 0;
+  const s = await serveDashboard({ gateway: fakeGw(), token: TOKEN, port: 0, cwds: () => [r], alive: () => true, launchPr: async () => { n++; await new Promise((res) => setTimeout(res, 50)); return { pid: 6000 + n }; } });
+  try {
+    const both = await Promise.all([1, 2].map(() => fetch(s.url + "/pr", { method: "POST", headers: { authorization: `Bearer ${TOKEN}`, "content-type": "application/json" }, body: JSON.stringify({ project: r, id: "x" }) })));
+    assert.deepEqual(both.map((x) => x.status).sort(), [200, 409]);
+    assert.equal(n, 1);
+  } finally { await s.close(); }
+});
+
+test("Create PR on the dashboard: the button shows on done unmerged work, and a relay with a pull request shows its link instead (D-185)", async () => {
+  const { r } = unmerged();
+  const { r: withPr } = unmerged({ pr: { branch: "baton/pr-x", url: "https://github.com/o/r/pull/9" } });
+  const gw = fakeGw();
+  const s = await serveDashboard({ gateway: gw, token: TOKEN, port: 0, cwds: () => [r, withPr] });
+  try {
+    const d = await dashboardReport(gw, { cwds: [r, withPr], quota: false, sessions: false });
+    assert.deepEqual(d.finished.map((x) => x.pr).sort(), [null, "https://github.com/o/r/pull/9"].sort());
+    const page = await (await fetch(s.url + "/")).text();
+    const els = {};
+    const sandbox = {
+      document: { getElementById: (id) => (els[id] ??= { innerHTML: "", textContent: "" }) },
+      location: { hash: `#token=${TOKEN}`, pathname: "/" }, localStorage: { getItem: () => null, setItem() {} }, history: { replaceState() {} },
+      URLSearchParams, Date, Math, Number, String, Object, setInterval: () => 0, navigator: {},
+      fetch: async () => ({ status: 200, json: async () => d })
+    };
+    const run = new Function(...Object.keys(sandbox), `return (async () => { ${page.split("<script>")[1].split("</script>")[0].replace("load().catch", "await load().catch")} })();`);
+    await run(...Object.values(sandbox));
+    assert.equal((els.needs.innerHTML.match(/class="openpr"/g) ?? []).length, 1, "one Create PR button");
+    assert.match(els.needs.innerHTML, /<a class="prlink" href="https:\/\/github\.com\/o\/r\/pull\/9" target="_blank" rel="noopener noreferrer">pull request<\/a>/);
+    // A pr value that isn't an https link is never shown as one.
+    const { r: bad } = unmerged({ pr: { url: "javascript:alert(1)" } });
+    assert.equal((await dashboardReport(gw, { cwds: [bad], quota: false, sessions: false })).finished[0].pr, null);
+  } finally { await s.close(); }
+});
+
+test("cli: relay --open-pr needs --id, and says plainly why there is no pull request and what to run (D-185)", () => {
+  const CLI = fileURLToPath(new URL("../bin/cli-baton.js", import.meta.url));
+  const { r } = doneRelay({ status: "stuck" });
+  const env = { ...process.env, HOME: tmp("openpr-clihome-"), USERPROFILE: tmp("openpr-clihome-") };
+  const noId = spawnSync(process.execPath, [CLI, "relay", "--open-pr"], { cwd: r, encoding: "utf8", env });
+  assert.equal(noId.status, 2);
+  assert.match(noId.stderr, /usage: cli-baton relay --open-pr --id <id>/);
+  const stuck = spawnSync(process.execPath, [CLI, "relay", "--open-pr", "--id", "x"], { cwd: r, encoding: "utf8", env });
+  assert.equal(stuck.status, 1);
+  assert.match(stuck.stderr, /No pull request: relay x is stuck, not done/);
+  assert.match(stuck.stderr, /run this again in .*: cli-baton relay --open-pr --id x/);
+  const help = spawnSync(process.execPath, [CLI, "help", "relay"], { encoding: "utf8", env });
+  assert.match(help.stdout + help.stderr, /relay --open-pr --id <id>/);
+});

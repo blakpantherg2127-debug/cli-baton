@@ -1972,6 +1972,25 @@ and why. P-entries were provisional choices made while the design awaited approv
       events, so cli-baton can't report the reviewer's reasons.
     - The relay's start line says which mode it uses.
 
+- **D-185 Create PR for done work.** `relay --pr` opens a draft pull request at the end of a
+  relay, but most relays run without it, and their done work then waits in "Needs you" with only
+  a review and a merge command. A Create PR button there, and `cli-baton relay --open-pr --id
+  <id>`, open the same pull request later: one squashed commit on `baton/pr-<id>`, the same body
+  (goal, what was asked, tests before and after, turns, the review notes), opened with `gh`. The
+  relay's own branch is never pushed.
+  - Only a relay that is done, has turns, and isn't merged. Once per relay: one that already has
+    a pull request gives back its address, and the dashboard shows the link instead of the button.
+  - A problem (no GitHub remote, `gh` missing or not signed in, a refused push) is said in plain
+    words and kept on the relay, with the command to run again once it is fixed.
+  - POST /pr on the dashboard uses D-186's checks: the token or a paired device, and this
+    dashboard's own Origin. It accepts only a relay the dashboard's own report lists as done and
+    not merged, in a folder it knows. It starts `relay --open-pr` detached in that folder, with
+    its output in `.clibaton/relay.log`, like Resume. One at a time per relay: a second press
+    while it runs gets 409, and the check and the lock have no await between them.
+
+  Tested over loopback, with an injected opener in place of `gh`. Not tried against GitHub from
+  the button.
+
 - **D-186 The dashboard on a phone, opt-in, paired, CSRF-checked.** People on two $20 plans start
   a relay and walk away; what needs them (a stopped session, an interrupted relay, done work not
   merged) should reach their phone with a button, without opening their machine to the internet.
@@ -2059,6 +2078,21 @@ and why. P-entries were provisional choices made while the design awaited approv
 
   Tested with the fake CLIs' modern and legacy help text, and a stand-in for the probe in the
   relay test. Not checked against a real old Claude Code or Codex.
+
+- **D-189 Relay events on the dashboard.** The dashboard showed each relay's state but not what
+  just happened. D-187's event log has it.
+  - A "Recent" section, after "Queued": the last 20 events, newest first, one line each with how
+    long ago (started, turn N on an agent with its tests, switched agent, needs you and why, done
+    and whether it was verified).
+  - Under each relay that is still running: its last 3 events.
+  - Events of a dismissed relay are left out of both, like the relay itself (D-174).
+  - The event log is read once per refresh of the page, with one plain read: no file is held
+    open and nothing watches it. A button press (Resume, Dismiss, Create PR, Finish) doesn't read
+    it at all.
+  - An event matches its relay by the project folder's name and the relay's id (or branch, for a
+    relay saved before ids).
+
+  Tested with a temp state folder and the page's own script in Node. Not checked in a browser.
 
 - **D-190 The dashboard fits a phone.** D-186 made the dashboard reachable from a phone and gave
   its buttons 44-pixel targets, but the tables (agents, queued tasks, spending, what was learned,
