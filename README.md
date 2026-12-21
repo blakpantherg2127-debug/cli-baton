@@ -62,6 +62,8 @@ cli-baton relay --pickup                        # or let it finish unattended; r
   needs your local token; `--once` prints the same in the terminal.
   From your phone: `--tailscale` (your tailnet, HTTPS) or `--lan` (your private network), each
   with a one-time pairing code. See docs/TROUBLESHOOTING.md, "The dashboard on your phone".
+  Done work that isn't merged has a **Create PR** button: it opens the draft pull request
+  `relay --pr` would have opened (`cli-baton relay --open-pr --id <id>` does the same).
 
 ## What `relay` can and can't do
 
