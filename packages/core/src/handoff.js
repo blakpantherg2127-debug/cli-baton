@@ -163,7 +163,7 @@ export function summarySections(text) {
  * without a leading bold label ("**Background.**").
  */
 function summaryAsk(body) {
-  const quoted = /(?:\/goal|verbatim)[^\n]*\n+\s*>?\s*"([^"]{20,})/i.exec(String(body));
+  const quoted = /(?:\/goal|verbatim)[^\n"]*(?:\n+\s*>?\s*)?"([^"]{20,})/i.exec(String(body));
   if (quoted) return splitSentences(quoted[1]).slice(0, 2).join(" ");
   const lines = sectionLines(body).map((l) => l.replace(/^\*\*[^*]{1,40}\*\*\s*/, "")).filter(Boolean);
   return splitSentences(lines.join(" ")).slice(0, 2).join(" ");

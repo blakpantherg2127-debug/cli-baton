@@ -154,3 +154,17 @@ test("a real desktop-app compaction summary: notice first, titles without colons
   assert.ok(sk.open.includes("Rerun the cart suite after the fix merges."));
   assert.ok(!sk.open.some((o) => /Real-cart number/.test(o)), "the goal's own numbered list isn't taken for sections");
 });
+
+for (const separator of [" ", "\n", "\n> "]) {
+  test(`compacted session: quoted /goal excludes summary commentary (${JSON.stringify(separator)})`, () => {
+    const ask = "CAN YOU TEST NUNCI8 FROM THE API TO THE UI";
+    const summary = `This session is being continued from a previous conversation.
+1. Primary Request and Intent:
+- **Active /goal (Stop hook enforced):**${separator}"${ask}".
+The hook repeatedly refused to let me stop.
+2. Pending Tasks:
+- Finish testing the UI.`;
+    const sk = buildSkeleton(session([["system", summary]]));
+    assert.equal(sk.goal, ask);
+  });
+}
