@@ -74,3 +74,18 @@ test("relay without --verify: it uses the project's test command and says so; wi
     assert.ok(said.some((s) => /checking the work with `npm test` \(the project's own test command/.test(s)), said.join("\n"));
   } finally { await gw.close(); }
 });
+
+test("infer verify: the test step of a chained command, as real agents run it, after a cd into the project only (found for real, D-170)", async () => {
+  const { commandSteps } = await import("../src/infer-verify.js");
+  const proj = process.platform === "win32" ? "C:/work/cal" : "/work/cal";
+  const gitBash = process.platform === "win32" ? "/c/work/cal" : proj;
+  // The real session's commands (folder names changed): a cd, the tests, then output; a heredoc edit.
+  const records = [
+    cmd(`cd "${proj}" && node --test test/cal.test.js; echo ---; cat src/cal.js`),
+    cmd(`cd "${proj}" && cat >> src/cal.js <<'EOF'\nexport const x = 1; npm test\nEOF\nnode --test test/cal.test.js 2>&1 | grep -E "^(ok|not ok)"`)
+  ];
+  assert.equal(testCommandFromSession(records, "linux", proj), "node --test test/cal.test.js");
+  assert.equal(testCommandFromSession([cmd(`cd ${gitBash} && npx vitest run tests/a.test.ts`)], "linux", proj), "npx vitest run tests/a.test.ts", "Git Bash's /c/… is the same folder");
+  assert.equal(testCommandFromSession([cmd(`cd /somewhere/else && npm test`)], "linux", proj), null, "tests run in another folder aren't this project's");
+  assert.deepEqual(commandSteps("cd x && npm test 2>&1 | tail -5; echo 'a;b' || true"), ["cd x", "npm test 2>&1 | tail -5", "echo 'a;b'", "true"]);
+});

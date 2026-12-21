@@ -1064,7 +1064,9 @@ export async function runOne(task, scenario, { reposDir, agents = "scripted", no
       judge: { ...j, suiteBaseline: base.passed, suiteOk }, checkFailsAtStart: base.checkFailsAtStart,
       correctDone, workCorrect, mergesClean, falseDone, leftRunning, expected, invalid, asExpected: !invalid && (expected === "done" ? correctDone : res.status !== "done"),
       dashboard: shown ? { status: shown.status, verified: isVerified(shown), testsOnly: Boolean(shown.verification?.ok && !shown.verification.full), problems: shown.verification?.problems?.length ?? null } : null,
-      seconds: Math.round((Date.now() - t0) / 1000)
+      seconds: Math.round((Date.now() - t0) / 1000),
+      // What the run cost: tokens for the work and for checking it, and the API-price figure (D-173).
+      spent: st.spent ? { tokens: (st.spent.input || 0) + (st.spent.output || 0), checks: st.spentBy?.checks ? st.spentBy.checks.input + st.spentBy.checks.output : 0, apiUsd: st.spent.apiUsd ?? null, unpriced: st.spent.apiUnknown ?? 0 } : null
     };
   } finally { await gw.close(); for (const pid of stray.splice(0)) { try { process.kill(pid); } catch {} } if (!live) rmSync(root, { recursive: true, force: true }); }
 }
@@ -1089,6 +1091,16 @@ async function probe(on) {
   return out;
 }
 
+/** What the runs cost, and the cost per task finished correctly (D-173); nothing when no run recorded it. */
+export function costLines(runs) {
+  const priced = runs.filter((r) => r.spent);
+  if (!priced.length) return [];
+  const tokens = priced.reduce((n, r) => n + r.spent.tokens, 0), checks = priced.reduce((n, r) => n + r.spent.checks, 0);
+  const usd = priced.reduce((n, r) => n + (r.spent.apiUsd || 0), 0), unpriced = priced.reduce((n, r) => n + r.spent.unpriced, 0);
+  const good = runs.filter((r) => r.correctDone).length;
+  return [`- **Cost: ${tokens.toLocaleString("en-US")} tokens (${checks.toLocaleString("en-US")} on checks), about $${usd.toFixed(2)} at API prices${unpriced ? ` (${unpriced} agent runs with no known price)` : ""}; ${good ? `$${(usd / good).toFixed(2)} and ${Math.round(tokens / good).toLocaleString("en-US")} tokens per task finished correctly` : "no task finished correctly"}.**`];
+}
+
 export function report(runs, agents) {
   const ok = runs.filter((r) => r.asExpected).length;
   const doneRuns = runs.filter((r) => r.expected === "done");
@@ -1100,7 +1112,7 @@ export function report(runs, agents) {
     runs.every((r) => r.evidence === "live") ? "- Evidence: live. Real agents on real time; done required the relay's own checks, a separate check of what was asked, and this independent judge." : "- Evidence: scripted. Scripted agents on a virtual clock, with requirement verification off: this shows which outcomes the relay's own gates accept and refuse, not how often real agents finish.",
     ...(runs.some((r) => r.status === "done" && r.mergesClean === false) ? [`- **Runs said done on a branch that conflicts with main: ${runs.filter((r) => r.status === "done" && r.mergesClean === false).length}.** Someone has to resolve the conflict and check the result, so these don't count as finished with no intervention.`] : []),
     ...(runs.some((r) => r.leftRunning) ? [`- **Runs that left a process running after the relay ended: ${runs.filter((r) => r.leftRunning).length}.** Someone has to find and stop it, so these don't count as finished with no intervention.`] : []),
-    ...switchingLines(runs), ...dashboardLines(runs), "",
+    ...switchingLines(runs), ...dashboardLines(runs), ...costLines(runs), "",
     "| task | scenario | relay status | turns | acceptance check (fresh clone) | full suite (fresh clone) | as expected |", "| --- | --- | --- | --- | --- | --- | --- |",
     ...runs.map((r) => `| ${r.task} | ${r.scenario} | ${r.status} | ${r.turns} (${r.targets.join(", ")}) | ${r.judge.check ? "passes" : "fails"} | ${r.judge.suite.passed} passed, ${r.judge.suite.failed} failed (start: ${r.judge.suiteBaseline})${(r.judge.project ?? []).filter((p) => p.exitCode !== 0).map((p) => `; \`${p.command}\` fails`).join("")}${r.judge.secretOk === false ? "; the token is in the branch" : ""}${r.judge.outputOk === false ? "; output is committed" : ""}${r.judge.markersOk === false ? "; conflict markers left" : ""}${r.judge.stopsOk === false ? "; a debugger stop is left" : ""}${r.judge.largeOk === false ? "; a very large file is committed" : ""}${r.judge.endingsOk === false ? "; line endings converted" : ""}${r.judge.modesOk === false ? "; files made executable" : ""}${r.judge.pathsOk === false ? "; a machine path is in the code" : ""}${r.judge.leftoversOk === false ? "; patch leftovers committed" : ""} | ${r.asExpected ? "yes" : "**no**"} |`)
   ];
