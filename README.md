@@ -183,6 +183,10 @@ which brief, finish each kind of task for the least, with merged branches counti
 `cli-baton learn --show` says what it learned and how sure it is; until there is evidence it keeps
 today's defaults.
 
+**From inside the agent:** `cli-baton install-skill` adds a skill to Claude Code and Codex (and a
+`/baton` command to Claude Code). Then say "continue my last session with cli-baton" or "finish this
+unattended" right there; `--uninstall` takes it out again.
+
 `cli-baton help relay` lists every relay option. Among them:
 - `--switch-at <percent>` (default 85; 100 turns it off) starts the next turn on another agent once
   the current one has used that much of a usage window, so a turn isn't cut off halfway by the limit.

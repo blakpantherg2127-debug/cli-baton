@@ -1818,6 +1818,27 @@ and why. P-entries were provisional choices made while the design awaited approv
     and the cost per correct finish, with Wilson and bootstrap 95% intervals and a paired McNemar
     test. Learning is off in both arms, so earlier runs can't favour either. Its arithmetic is unit
     tested with stand-in agents; no real result is claimed until it has been run.
+- **D-180 Pick up from inside the agent.** Most people work in Claude Code's or Codex's own window,
+  not a terminal, so a pickup that needs a terminal command is one they never run.
+  `cli-baton install-skill` (also offered by `setup`, `--no-skill` to skip) installs:
+  - in Claude Code, a skill (`<config>/skills/cli-baton/SKILL.md`) and a `/baton` command
+    (`<config>/commands/baton.md`), where `<config>` is CLAUDE_CONFIG_DIR or `~/.claude`;
+  - in Codex, a skill (`<CODEX_HOME>/skills/cli-baton/SKILL.md`) where that Codex loads skills.
+    That is detected, not assumed: a Codex that loads skills keeps its own under `skills/.system`
+    (from Codex's source, `codex-rs/skills`). Otherwise it gets a custom prompt
+    (`<CODEX_HOME>/prompts/baton.md`, run as `/prompts:baton`).
+
+  The skill maps plain words to the existing commands:
+  - "continue my last session" runs `continue --show`, and the agent carries on from the handoff;
+  - "show my sessions" runs `sessions list` and `hist latest`;
+  - "finish this unattended" runs `relay --pickup --supervise` in the background;
+  - "how much usage is left" runs `quota`.
+
+  Idle cost is zero: the agent reads the skill's one-line description and its body only when
+  used, and no MCP server or tool schema is added. A file of the same name the user already has is
+  never replaced; it is refused and named. What was written is recorded with its hash, so
+  `--uninstall` removes exactly that, and keeps a file the user has edited since. Not tried with the
+  real CLIs from the cloud: the maintainer's steps are in PROGRESS.md.
 
   Reviewed with `--show-brief` on cli-baton's own repository before merging, and fixed:
   - It said "Tests live in docs/spec/, named *.md". A spec document in a `spec/` folder counted

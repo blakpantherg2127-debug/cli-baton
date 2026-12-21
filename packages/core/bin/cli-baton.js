@@ -3,7 +3,7 @@
 import { createGateway } from "../src/index.js";
 import { describeError } from "../src/errors.js";
 import { serve, resolveToken } from "../src/server.js";
-import { readFileSync, writeFileSync } from "node:fs";
+import { readFileSync, writeFileSync, existsSync as existsSyncSafe } from "node:fs";
 import { SELF } from "../src/self.js";
 import { splitArgumentProblem } from "../src/cli-args.js";
 
@@ -14,7 +14,7 @@ const flags = new Set(rest.filter((a) => a.startsWith("--")));
 if (flags.has("--safe-permissions")) process.env.CLI_BATON_PERMISSIONS = "safe";
 const flag = (name, dflt) => { const i = rest.indexOf(name); return i >= 0 && rest[i + 1] && !rest[i + 1].startsWith("--") ? rest[i + 1] : dflt; };
 /** Options that take a value. */
-const VALUE_FLAGS = ["--port", "--config", "--tools", "--host", "--out", "--from", "--id", "--model", "--session", "--below", "--on", "--file", "--prompt", "--verify", "--matcher", "--max-turns", "--max-hours", "--relay", "--review-by", "--review-rounds", "--verify-rounds", "--correct", "--log", "--max-cost", "--max-tokens", "--max-crashes", "--max-restarts", "--queue", "--workers", "--setup", "--check", "--hidden-check", "--protect", "--switch-after", "--switch-at", "--brief", "--verify-timeout", "--add", "--forget", "--record-install", "--ref", "--repo", "--prefix", "--order", "--skip"];
+const VALUE_FLAGS = ["--port", "--config", "--tools", "--host", "--out", "--from", "--id", "--model", "--session", "--below", "--on", "--file", "--prompt", "--verify", "--matcher", "--max-turns", "--max-hours", "--relay", "--review-by", "--review-rounds", "--verify-rounds", "--correct", "--log", "--max-cost", "--max-tokens", "--max-crashes", "--max-restarts", "--queue", "--workers", "--setup", "--check", "--hidden-check", "--protect", "--switch-after", "--switch-at", "--brief", "--for", "--verify-timeout", "--add", "--forget", "--record-install", "--ref", "--repo", "--prefix", "--order", "--skip"];
 const positional = rest.filter((a, i) => !a.startsWith("--") && !(i > 0 && rest[i - 1].startsWith("--") && VALUE_FLAGS.includes(rest[i - 1])));
 /** Every value of a flag that may be given more than once (--check a --check b). */
 const all = (name) => rest.flatMap((a, i) => (a === name && rest[i + 1] && !rest[i + 1].startsWith("--") ? [rest[i + 1]] : []));
@@ -32,7 +32,7 @@ The main path
                          start a long task once and let it finish across your agents
 
 Setting up
-  setup                  first run: checks Node and your agents, offers to start the watcher
+  setup                  first run: checks Node and your agents, offers the watcher and the in-agent skill
   doctor                 what is installed and signed in, and what each CLI version supports
   status                 which agents are ready, and which are waiting for a reset
 
@@ -225,7 +225,7 @@ The main path: watch, continue, relay
   relay --resume-all     resume every relay on this machine that a crash or reboot cut off
 
 Setting up and checking
-  setup [--yes] [--no-watch]   first run: checks Node and your agents, offers to start the watcher
+  setup [--yes] [--no-watch] [--no-skill]   first run: checks Node and your agents, offers the watcher and the in-agent skill
   doctor [--live]        environment checks and what each installed CLI version supports;
                          --live also makes one tiny real call per backend (uses quota); it also
                          reads the newest Claude Code and Codex logs (never changing them) and names
@@ -282,6 +282,9 @@ Experimental: these work, but may change or go away before 1.0
   hist <session> [N | from to | --grep text] [--json]
                          every exact turn of a session: the prompts, one turn in full, a range, or a
                          search; <session> is latest, a cli-baton id, or a Claude Code / Codex id or its start
+  install-skill [--for claude,codex] [--uninstall]
+                         a skill (and a /baton command) in Claude Code and Codex, so "continue my last
+                         session with cli-baton" or "finish this unattended" works inside them
   sessions list | show <id> | handoff <id> | delete <id>
   sessions export <id> [--out file] [--strip-paths]   write a cli-baton/session/1 file
   sessions import <file> [--from claude|codex] [--id name]
@@ -328,11 +331,36 @@ async function main() {
           console.log(`✓ watcher installed (${res.file}); it starts at your next login${res.warning ? `\n! starting it now failed: ${res.warning}` : ""}`);
         }
       }
+      // A skill in Claude Code and Codex, so "continue my last session" works inside them (D-180).
+      if (!flags.has("--no-skill")) {
+        const sk = await import("../src/skill-install.js");
+        const { defaultSharedDir } = await import("../src/state.js");
+        const pending = sk.plan(process.env, { self: SELF }).filter((it) => !existsSyncSafe(it.file));
+        if (pending.length && (flags.has("--yes") || await ask(`\nAdd a cli-baton skill to ${[...new Set(pending.map((p) => (p.agent === "claude" ? "Claude Code" : "Codex")))].join(" and ")}, so you can say "continue my last session" inside them? (it costs nothing until used)`))) {
+          console.log(sk.describeInstall(sk.installSkill({ stateDir: defaultSharedDir(), self: SELF })));
+        }
+      }
       ins.markSetupDone();
       const next = r.next.filter((n) => !(watcher && n.includes("watch --install")));
       console.log(`\n${r.ready ? "Ready." : "Not ready yet."} Next:`);
       for (const n of next) console.log(`  - ${n}`);
       return r.nodeOk ? 0 : 1;
+    }
+    case "install-skill": {
+      // Pick up a session from inside Claude Code or Codex, in plain words (D-180).
+      const sk = await import("../src/skill-install.js");
+      const { defaultSharedDir } = await import("../src/state.js");
+      if (flags.has("--uninstall")) {
+        const r = sk.uninstallSkill({ stateDir: defaultSharedDir() });
+        for (const f of r.removed) console.log(`removed ${f}`);
+        for (const f of r.kept) console.log(`kept ${f}: it was edited since cli-baton installed it`);
+        if (!r.removed.length && !r.kept.length) console.log("Nothing to remove: no cli-baton skill is installed.");
+        return 0;
+      }
+      const agents = flag("--for")?.split(",").map((x) => x.trim()).filter(Boolean);
+      const r = sk.installSkill({ stateDir: defaultSharedDir(), self: SELF, agents });
+      console.log(sk.describeInstall(r));
+      return r.refused.length ? 1 : 0;
     }
     case "upgrade": {
       const ins = await import("../src/install.js");
