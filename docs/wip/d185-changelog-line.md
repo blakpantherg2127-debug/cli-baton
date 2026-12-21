@@ -1,0 +1,1 @@
+- **Create PR for done work** (`test/open-pr.test.js`, D-185): `cli-baton relay --open-pr --id <id>`, and a Create PR button on the dashboard, open the draft pull request `relay --pr` would have opened, for a done relay that ran without it. Once per relay; the relay's own branch is never pushed.
