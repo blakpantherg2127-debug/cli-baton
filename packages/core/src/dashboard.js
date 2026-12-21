@@ -22,6 +22,7 @@ import { refreshClaudeUsage } from "./claude-usage.js";
 import { trackRecordFor } from "./track-record.js";
 import { learnerFor, checkMerges } from "./learn.js";
 import { GatewayError } from "./errors.js";
+import { readCookie, deviceCookie, allowedOrigins, allowedHosts, isPrivateAddress } from "./remote-access.js";
 
 const LOOPBACK = new Set(["127.0.0.1", "::1", "localhost"]);
 // Finished includes the relays that stopped short of done: waiting for an approval that nobody
@@ -212,12 +213,15 @@ h1{font-size:20px;margin:0 0 2px}h2{font-size:15px;margin:28px 0 10px;color:var(
 .ok{color:var(--ok)}.warn{color:var(--warn)}.bad{color:var(--bad)}.st{font-size:13px;font-weight:600;white-space:nowrap}
 .bar{height:6px;background:var(--bar);border-radius:3px;overflow:hidden;margin-top:6px}.fill{height:100%}
 table{width:100%;border-collapse:collapse;font-size:14px}td,th{text-align:left;padding:6px 8px;border-bottom:1px solid var(--line);vertical-align:top}th{color:var(--muted);font-weight:600;font-size:13px}
-ul{margin:6px 0 0 18px;padding:0}button.copy{font-size:12px;margin-left:6px}details summary{cursor:pointer}.act{margin-top:6px}code{font-size:12px}.empty{color:var(--muted);font-size:14px}</style></head><body><main>
-<h1>cli-baton</h1><p class="sub" id="sub">Loading…</p><div class="stats" id="stats"></div>
+ul{margin:6px 0 0 18px;padding:0}button.copy{font-size:12px;margin-left:6px}details summary{cursor:pointer}.act{margin-top:6px}code{font-size:12px}.empty{color:var(--muted);font-size:14px}
+#pairbox input{font-size:22px;letter-spacing:.2em;width:8em;padding:8px}.code{font-size:28px;font-weight:700;letter-spacing:.15em}
+@media (max-width:640px){main{padding:14px 10px 40px}.act button,#pairbox button,#devices button{min-height:44px;min-width:44px;padding:10px 16px;font-size:16px;margin:4px 6px 4px 0}button.copy{display:none}.stat{min-width:0;flex:1 1 30%;padding:8px}.stat b{font-size:18px}table{font-size:13px}td,th{padding:5px 4px}}</style></head><body><main>
+<h1>cli-baton</h1><p class="sub" id="sub">Loading…</p><div id="pairbox" hidden><p>Enter the 6-digit code shown on the computer running <code>cli-baton dashboard</code>.</p><form id="pairform"><input id="paircode" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" maxlength="6" required aria-label="pairing code"> <button type="submit">Pair this device</button></form><p class="muted" id="pairmsg"></p></div><div class="stats" id="stats"></div>
 <h2>Needs you</h2><div id="needs"></div>
 <h2>Running and waiting</h2><div id="relays"></div>
 <h2>Queued</h2><div id="queued"></div>
 <h2>Agents</h2><p class="muted" id="order"></p><div id="agents"></div><p class="muted"><button id="rc" type="button">Refresh Claude usage</button> <span id="rcs">makes one tiny Claude call (Haiku, one word), which uses a sliver of the usage it reads</span></p>
+<div id="devwrap" hidden><h2>Devices</h2><div id="devices"></div></div>
 <h2>Spending</h2><div id="spend"></div>
 <h2>Verification</h2><div id="finished"></div>
 <h2>What cli-baton learned</h2><div id="learned"></div>
@@ -225,6 +229,7 @@ ul{margin:6px 0 0 18px;padding:0}button.copy{font-size:12px;margin-left:6px}deta
 const token=new URLSearchParams(location.hash.slice(1)).get("token")||localStorage.getItem("clibaton-token")||"";
 if(token)try{localStorage.setItem("clibaton-token",token);history.replaceState(null,"",location.pathname)}catch{}
 const $=(id)=>document.getElementById(id);
+const auth=()=>token?{authorization:"Bearer "+token}:{};
 const esc=(s)=>String(s??"").replace(/[&<>"']/g,(c)=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"})[c]);
 const rel=(t)=>{if(!t)return"";const d=t-Date.now(),a=Math.abs(d),m=Math.round(a/60000),h=Math.floor(m/60),s=h?h+"h "+(m%60)+"m":m+"m";return d>0?"in "+s:s+" ago"};
 const at=(t)=>t?new Date(t).toLocaleString([], {month:"short",day:"numeric",hour:"numeric",minute:"2-digit"}):"";
@@ -243,9 +248,9 @@ function relay(r){const ph=r.phase==="waiting"&&r.awaiting?["warn","waiting for 
  return '<div class="card"><div class="row"><span class="goal">'+esc(r.goal||"(picked up session)")+'</span><span class="st '+ph[0]+'">'+esc(ph[1])+'</span></div>'+
  '<div class="muted">'+where+' · '+(r.turns===1?"1 turn":r.turns?r.turns+" turns":"no turns yet")+(r.agents.length?' on '+r.agents.map(esc).join(", "):'')+(r.switches?' · switched '+r.switches+'×':'')+(now?' · '+now:'')+(r.tests?' · tests: '+esc(r.tests):'')+(spend?' · '+spend:'')+(r.brief?' · brief: '+esc(r.brief)+(r.spentBrief?' ('+num(r.spentBrief)+' tokens)':''):'')+(r.startedAt?' · started '+rel(r.startedAt):'')+'</div>'+
  (r.phase==="interrupted"?'<div class="muted">its process stopped (a crash, a reboot or a kill) before it finished; <code>cli-baton relay --resume-all</code> picks it up where it was</div>'+'<div class="muted"><button type="button" class="resume" data-path="'+esc(r.path)+'" data-id="'+esc(r.id)+'">Resume</button> <span class="rs">'+esc(said[(r.path??"")+"|"+(r.id??"")]||"")+'</span></div>':'')+(r.phase==="finished"?verif(r.verification,r.status)+(r.summary?'<details><summary class="muted">summary</summary><div class="muted" style="white-space:pre-line">'+esc(r.summary)+'</div></details>':''):(r.verification?verif(r.verification,r.status):''))+(r.merge?'<div class="muted">'+(r.merge.clean?'merges cleanly into '+esc(r.merge.into):'conflicts with '+esc(r.merge.into)+' in '+r.merge.conflicts.map(esc).join(", "))+'</div>':'')+'</div>'}
-async function load(){const res=await fetch("/dashboard.json",{headers:{authorization:"Bearer "+token}});
- if(res.status===401){$("sub").textContent="Open the link printed by cli-baton dashboard (it carries the token).";return}
- const d=await res.json();$("sub").textContent=d.projects.length+" project(s) · updated "+new Date(d.at).toLocaleTimeString();
+async function load(){const res=await fetch("/dashboard.json",{headers:auth()});
+ if(res.status===401){const j=await res.json().catch(()=>({}));if(j.pair){$("sub").textContent="This device isn't paired yet.";$("pairbox").hidden=false;return}$("sub").textContent="Open the link printed by cli-baton dashboard (it carries the token).";return}
+ $("pairbox").hidden=true;const d=await res.json();devices(d.access);$("sub").textContent=d.projects.length+" project(s) · updated "+new Date(d.at).toLocaleTimeString();
  const c=d.counts;$("stats").innerHTML=[["running",c.running],["waiting",c.waiting],...(c.interrupted?[["interrupted",c.interrupted]]:[]),["queued",c.queued],["finished",c.finished],["done and verified",c.verified]].map(([k,v])=>'<div class="stat"><b>'+v+'</b><span>'+k+'</span></div>').join("");
  $("needs").innerHTML=needs(d);
  const shown=d.relays.filter((r)=>!r.dismissed);$("relays").innerHTML=shown.length?shown.map(relay).join(""):'<p class="empty">No relay is running.</p>';
@@ -266,6 +271,15 @@ function learned(l){if(!l||!l.relays)return'<p class="empty">Nothing yet: cli-ba
  const k=l.kinds.map((k)=>'<tr><td>'+esc(k.kind)+(k.few?' <span class="muted">('+k.relays+' relay'+(k.relays===1?'':'s')+': too few to be sure)</span>':'')+'</td><td>'+(k.best?esc(k.best.arm)+' <span class="muted">'+Math.round(k.best.mean*100)+'% over '+k.best.n+'</span>':'<span class="muted">–</span>')+'</td><td>'+(Object.entries(k.briefs).map(([v,b])=>esc(v)+': '+b.firstTurnDone+'/'+b.relays).join(", ")||'<span class="muted">–</span>')+'</td><td>'+k.verified+' verified, '+k.merged+' merged</td></tr>').join("");
  const c=l.checkers.map((c)=>'<span class="chip '+(c.n>=3&&c.trust<0.5?'bad':'')+'">'+esc(c.id)+' '+Math.round(c.trust*100)+'%'+(c.n<3?' (few)':'')+'</span>').join("");
  return '<table><tr><th>kind of task</th><th>best start</th><th>brief: done on turn 1</th><th>results</th></tr>'+k+'</table>'+(c?'<p class="muted">Checker trust: '+c+'</p>':'')}
+function devices(a){if(!a){$("devwrap").hidden=true;return}$("devwrap").hidden=false;
+ const list=a.devices.length?'<table><tr><th>device</th><th>paired</th><th>last seen</th><th></th></tr>'+a.devices.map((x)=>'<tr><td>'+esc(x.name)+(x.id===a.you?' <span class="muted">(this one)</span>':'')+'</td><td>'+at(x.createdAt)+'</td><td>'+(x.lastSeenAt?rel(x.lastSeenAt):'')+'</td><td><button type="button" class="revoke" data-id="'+esc(x.id)+'">Revoke</button></td></tr>').join("")+'</table>':'<p class="empty">No device paired yet.</p>';
+ $("devices").innerHTML=(a.urls.length?'<p class="muted">Open on the other device: '+a.urls.map((u)=>'<code>'+esc(u)+'</code>').join(" or ")+'</p>':'')+(a.via==="token"?'<p><button type="button" id="newcode">Pair a device</button> <span id="codeout"></span></p>':'')+list}
+async function newCode(){const r=await fetch("/pair/code",{method:"POST",headers:auth()});const j=await r.json().catch(()=>({}));
+ $("codeout").innerHTML=j.ok?'code <span class="code">'+esc(j.code)+'</span> <span class="muted">· good for one device until '+new Date(j.expiresAt).toLocaleTimeString()+'</span>':'<span class="bad">'+esc(j.error||r.status)+'</span>'}
+async function pair(e){e.preventDefault();$("pairmsg").textContent="pairing…";
+ const r=await fetch("/pair",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({code:$("paircode").value,name:/iPhone|iPad/.test(navigator.userAgent)?"iPhone":/Android/.test(navigator.userAgent)?"Android":"browser"})});
+ const j=await r.json().catch(()=>({}));if(j.ok){$("pairmsg").textContent="";load().then(null,()=>{})}else $("pairmsg").textContent=j.reason||j.error||("not paired ("+r.status+")")}
+if($("pairform"))$("pairform").onsubmit=pair;
 const said={};
 const dis=(r)=>r.id&&r.path?' <button type="button" class="dismiss" data-path="'+esc(r.path)+'" data-id="'+esc(r.id)+'" aria-label="Dismiss: leave it out of this list; nothing is deleted" title="leave it out of this list; nothing is deleted">Dismiss</button>':'';
 const copy=(text,label)=>'<button type="button" class="copy" data-copy="'+esc(text)+'">'+esc(label||"copy")+'</button>';
@@ -278,20 +292,20 @@ function needs(d){const out=[];
  for(const r of d.finished.filter((r)=>r.merged===false&&!r.dismissed))out.push('<div class="card"><div class="row"><span class="goal">'+esc(r.goal||"(picked up session)")+'</span><span class="st ok">done'+(r.verification&&r.verification.ok&&r.verification.full?' and verified':'')+', not merged yet</span></div><div class="muted">'+esc(r.project)+' · <code>'+esc(r.branch)+'</code> → '+esc(r.merge.into)+(r.merge.clean?' · merges cleanly':' · conflicts in '+r.merge.conflicts.map(esc).join(", "))+'</div><div class="act">'+copy('git -C "'+r.repo+'" diff '+r.merge.into+'...'+r.branch,'copy review command')+copy('git -C "'+r.repo+'" merge '+r.branch,'copy merge command')+dis(r)+'</div></div>');
  for(const r of d.finished.filter((r)=>NEXT[r.status]&&r.id&&r.path&&!r.dismissed&&Date.now()-(r.endedAt||0)<7*86400000))out.push('<div class="card"><div class="row"><span class="goal">'+esc(r.goal||"(picked up session)")+'</span><span class="st '+(ST[r.status]||[""])[0]+'">'+esc((ST[r.status]||["",r.status])[1])+'</span></div><div class="muted">'+esc(r.project)+' · say what you want, and it carries on from its branch</div><div class="act">'+copy('cd "'+r.path+'"; cli-baton relay --resume --id '+r.id+' --correct "<what you want>"','copy the command')+dis(r)+'</div></div>');
  return out.length?out.join(""):'<p class="empty">Nothing needs you.</p>'}
-async function post(path,body){try{await fetch(path,{method:"POST",headers:{authorization:"Bearer "+token,"content-type":"application/json"},body:JSON.stringify(body)})}catch{}load().then(null,()=>{})}
+async function post(path,body){try{await fetch(path,{method:"POST",headers:{...auth(),"content-type":"application/json"},body:JSON.stringify(body)})}catch{}load().then(null,()=>{})}
 async function pickup(b){const k="p|"+b.dataset.tool+"|"+b.dataset.session,s=b.parentNode.querySelector(".rs");b.disabled=true;said[k]="starting…";if(s)s.textContent=said[k];
- try{const r=await fetch("/pickup",{method:"POST",headers:{authorization:"Bearer "+token,"content-type":"application/json"},body:JSON.stringify({cwd:b.dataset.cwd,tool:b.dataset.tool,session:b.dataset.session})});const j=await r.json().catch(()=>({}));
+ try{const r=await fetch("/pickup",{method:"POST",headers:{...auth(),"content-type":"application/json"},body:JSON.stringify({cwd:b.dataset.cwd,tool:b.dataset.tool,session:b.dataset.session})});const j=await r.json().catch(()=>({}));
   said[k]=j.ok?"started (pid "+j.pid+"); log: .clibaton/relay.log in that folder":"not started: "+(j.reason||j.error||r.status)}
  catch(e){said[k]="not started: "+e.message}
  if(s)s.textContent=said[k];load().then(null,()=>{})}
 async function resume(b){const k=b.dataset.path+"|"+b.dataset.id,s=b.parentNode.querySelector(".rs");b.disabled=true;said[k]="starting…";if(s)s.textContent=said[k];
- try{const r=await fetch("/resume",{method:"POST",headers:{authorization:"Bearer "+token,"content-type":"application/json"},body:JSON.stringify({project:b.dataset.path,id:b.dataset.id})});const j=await r.json().catch(()=>({}));
+ try{const r=await fetch("/resume",{method:"POST",headers:{...auth(),"content-type":"application/json"},body:JSON.stringify({project:b.dataset.path,id:b.dataset.id})});const j=await r.json().catch(()=>({}));
   said[k]=j.ok?"resumed (pid "+j.pid+"); log: .clibaton/relay.log":"not resumed: "+(j.reason||j.error||r.status)}
  catch(e){said[k]="not resumed: "+e.message}
  if(s)s.textContent=said[k];b.disabled=false;load().then(null,()=>{})}
-if(document.addEventListener)document.addEventListener("click",(e)=>{const t=e.target&&e.target.closest?e.target:null;if(!t)return;const b=t.closest("button.resume");if(b)return resume(b);const p=t.closest("button.pickup");if(p)return pickup(p);const x=t.closest("button.dismiss");if(x)return post("/dismiss",{project:x.dataset.path,id:x.dataset.id});const xs=t.closest("button.dismiss-session");if(xs)return post("/dismiss",{session:xs.dataset.key});const c=t.closest("button.copy");if(c&&navigator.clipboard){navigator.clipboard.writeText(c.dataset.copy).then(()=>{c.textContent="copied"},()=>{c.textContent="copy failed"})}});
+if(document.addEventListener)document.addEventListener("click",(e)=>{const t=e.target&&e.target.closest?e.target:null;if(!t)return;const b=t.closest("button.resume");if(b)return resume(b);const p=t.closest("button.pickup");if(p)return pickup(p);const x=t.closest("button.dismiss");if(x)return post("/dismiss",{project:x.dataset.path,id:x.dataset.id});const xs=t.closest("button.dismiss-session");if(xs)return post("/dismiss",{session:xs.dataset.key});const rv=t.closest("button.revoke");if(rv)return post("/devices/revoke",{id:rv.dataset.id});if(t.id==="newcode")return newCode();const c=t.closest("button.copy");if(c&&navigator.clipboard){navigator.clipboard.writeText(c.dataset.copy).then(()=>{c.textContent="copied"},()=>{c.textContent="copy failed"})}});
 $("rc").onclick=async()=>{const b=$("rc");b.disabled=true;$("rcs").textContent="asking Claude…";
- try{const r=await fetch("/refresh-claude",{method:"POST",headers:{authorization:"Bearer "+token}});const j=await r.json();
+ try{const r=await fetch("/refresh-claude",{method:"POST",headers:auth()});const j=await r.json();
   $("rcs").textContent=j.ok?(j.throttled?"refreshed under a minute ago; showing that reading":"refreshed just now on "+j.target):("not refreshed: "+(j.reason||j.error||r.status));await load();}
  catch(e){$("rcs").textContent="not refreshed: "+e.message}finally{setTimeout(()=>{b.disabled=false},60000)}};
 load().catch((e)=>{$("sub").textContent="Could not load: "+e.message});setInterval(()=>load().catch(()=>{}),10000);</script></body></html>`;
@@ -336,36 +350,98 @@ function readBody(req, limit = 16384) {
 }
 
 /** Starts the dashboard. Returns { url, close }. `launch` starts a resumed relay (see launchResume); tests pass their own. */
-export async function serveDashboard({ gateway, token, host = "127.0.0.1", port = 4120, cwds = () => [], alive, launch = launchResume, launchPickup = launchPickupRelay }) {
+export async function serveDashboard({ gateway, token, host = "127.0.0.1", port = 4120, cwds = () => [], alive, launch = launchResume, launchPickup = launchPickupRelay, remote = null }) {
   if (!LOOPBACK.has(host)) throw new GatewayError(`refusing to listen on ${host}: the dashboard is loopback only`, { code: "CONFIG_INVALID" });
   if (!token) throw new GatewayError("the dashboard needs a token", { code: "CONFIG_INVALID" });
+  // Another device (D-186): only with remote set (dashboard --lan or --tailscale), only private LAN
+  // addresses, and only a device paired with a one-time code (or the token) may read or act.
+  const lanHosts = remote?.lanHosts ?? [];
+  for (const h of lanHosts) if (!isPrivateAddress(h)) throw new GatewayError(`refusing to listen on ${h}: only a private LAN address (10.x, 172.16-31.x, 192.168.x or an IPv6 fd00::/8 address) can be used`, { code: "CONFIG_INVALID" });
+  if (remote && !remote.pairing) throw new GatewayError("reaching the dashboard from another device needs pairing", { code: "CONFIG_INVALID" });
   let lastLive = 0;
   const resumed = new Map(); // `${path}|${id}` → pid of the process this dashboard started (or "starting")
   const isAlive = alive ?? pidAlive;
+  let origins = new Set(), hosts = new Set();
+  const loopbackPeer = (req) => LOOPBACK.has(String(req.socket.remoteAddress ?? "").replace(/^::ffff:/, ""));
+  /** Who is asking: the token holder, a paired device, or nobody. */
+  const who = (req) => {
+    if (tokenMatches(req.headers.authorization, token)) return { via: "token" };
+    const d = remote ? remote.pairing.verify(readCookie(req.headers.cookie)) : null;
+    return d ? { via: "device", device: d } : null;
+  };
+  /**
+   * May this request go on? A POST also needs a page of this dashboard as its Origin: always for a
+   * paired device (its cookie is sent by the browser on its own, which is what CSRF uses), and for
+   * the token whenever an Origin is sent. With remote on, the Host must be one of ours too.
+   */
+  const allow = (req, { post = false, auth = true } = {}) => {
+    if (remote && !hosts.has(String(req.headers.host ?? "").toLowerCase())) return { status: 421, error: "unknown host" };
+    const w = auth ? who(req) : { via: "none" };
+    if (!w) return { status: 401, error: "token required", pair: Boolean(remote) };
+    if (post) {
+      const o = req.headers.origin;
+      if (o ? !origins.has(String(o).toLowerCase()) : w.via !== "token") return { status: 403, error: "this request didn't come from a page of this dashboard" };
+    }
+    return { ok: true, ...w };
+  };
   const server = createServer(async (req, res) => {
     const url = new URL(req.url, "http://localhost");
     const sec = { "cache-control": "no-store", "x-frame-options": "DENY", "x-content-type-options": "nosniff", "referrer-policy": "no-referrer", "content-security-policy": "default-src 'self'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'" };
+    const send = (status, body, extra = {}) => { res.writeHead(status, { ...sec, "content-type": "application/json", ...extra }); return res.end(JSON.stringify(body)); };
+    const refuse = (a) => send(a.status, { error: a.error, ...(a.pair ? { pair: true } : {}) });
     try {
+      if (remote && !hosts.has(String(req.headers.host ?? "").toLowerCase())) return send(421, { error: "unknown host" });
       if (req.method === "GET" && url.pathname === "/") { res.writeHead(200, { ...sec, "content-type": "text/html; charset=utf-8" }); return res.end(PAGE); }
       if (req.method === "GET" && url.pathname === "/dashboard.json") {
-        if (!tokenMatches(req.headers.authorization, token)) { res.writeHead(401, { ...sec, "content-type": "application/json" }); return res.end(JSON.stringify({ error: "token required" })); }
+        const a = allow(req);
+        if (!a.ok) return refuse(a);
         const live = Date.now() - lastLive > 120000; // live quota reads at most every 2 minutes
         if (live) lastLive = Date.now();
         const body = await dashboardReport(gateway, { cwds: typeof cwds === "function" ? cwds() : cwds, refresh: live, ...(alive ? { alive } : {}) });
+        if (remote) body.access = { via: a.via, devices: remote.pairing.list(), urls: remote.urls ?? [], ...(a.device ? { you: a.device.id } : {}) };
         res.writeHead(200, { ...sec, "content-type": "application/json" });
         return res.end(JSON.stringify(body));
       }
+      // Pairing (D-186): a one-time code shown on this machine, then a device cookie.
+      if (remote && req.method === "POST" && url.pathname === "/pair") {
+        const a = allow(req, { post: true, auth: false });
+        if (!a.ok) return refuse(a);
+        if (!origins.has(String(req.headers.origin ?? "").toLowerCase())) return send(403, { error: "this request didn't come from a page of this dashboard" });
+        let ask;
+        try { ask = JSON.parse(await readBody(req, 1024)); } catch (e) { return send(e.status ?? 400, { ok: false, reason: "the request is not JSON" }); }
+        const r = remote.pairing.pair(ask?.code, { name: ask?.name });
+        if (!r.ok) return send(r.status, { ok: false, reason: r.reason });
+        const secure = loopbackPeer(req) && req.headers["x-forwarded-proto"] === "https";
+        return send(200, { ok: true, device: r.device }, { "set-cookie": deviceCookie(r.cookieValue, { secure }) });
+      }
+      // A new pairing code: only from this machine's own page (the token), never from a paired device.
+      if (remote && req.method === "POST" && url.pathname === "/pair/code") {
+        const a = allow(req, { post: true });
+        if (!a.ok) return refuse(a);
+        if (a.via !== "token") return send(403, { error: "pairing codes are made on the computer running cli-baton" });
+        const c = remote.pairing.newCode();
+        remote.onCode?.(c);
+        return send(200, { ok: true, ...c });
+      }
+      if (remote && req.method === "POST" && url.pathname === "/devices/revoke") {
+        const a = allow(req, { post: true });
+        if (!a.ok) return refuse(a);
+        let ask;
+        try { ask = JSON.parse(await readBody(req, 1024)); } catch (e) { return send(e.status ?? 400, { ok: false, reason: "the request is not JSON" }); }
+        return send(remote.pairing.revoke(ask?.id) ? 200 : 404, { ok: true });
+      }
       // One small Claude call to read its usage, only when the button asks (D-169).
       if (req.method === "POST" && url.pathname === "/refresh-claude") {
-        if (!tokenMatches(req.headers.authorization, token)) { res.writeHead(401, { ...sec, "content-type": "application/json" }); return res.end(JSON.stringify({ error: "token required" })); }
+        const a = allow(req, { post: true });
+        if (!a.ok) return refuse(a);
         const r = await refreshClaudeUsage(gateway);
         res.writeHead(200, { ...sec, "content-type": "application/json" });
         return res.end(JSON.stringify(r));
       }
       // Resume one interrupted relay, only one this dashboard's own report lists as interrupted.
       if (req.method === "POST" && url.pathname === "/resume") {
-        const send = (status, body) => { res.writeHead(status, { ...sec, "content-type": "application/json" }); return res.end(JSON.stringify(body)); };
-        if (!tokenMatches(req.headers.authorization, token)) return send(401, { error: "token required" });
+        const a = allow(req, { post: true });
+        if (!a.ok) return refuse(a);
         let ask;
         try { ask = JSON.parse(await readBody(req)); } catch (e) { return send(e.status ?? 400, { ok: false, reason: e.status ? e.message : "the request is not JSON" }); }
         const project = typeof ask?.project === "string" ? ask.project : "", id = typeof ask?.id === "string" || typeof ask?.id === "number" ? String(ask.id) : "";
@@ -391,8 +467,8 @@ export async function serveDashboard({ gateway, token, host = "127.0.0.1", port 
       // Leave a relay or a stopped session out of "Needs you". Nothing is deleted; a relay still
       // running can't be dismissed, so this never writes a state a live relay is writing (D-174).
       if (req.method === "POST" && url.pathname === "/dismiss") {
-        const send = (status, body) => { res.writeHead(status, { ...sec, "content-type": "application/json" }); return res.end(JSON.stringify(body)); };
-        if (!tokenMatches(req.headers.authorization, token)) return send(401, { error: "token required" });
+        const a = allow(req, { post: true });
+        if (!a.ok) return refuse(a);
         let ask;
         try { ask = JSON.parse(await readBody(req)); } catch (e) { return send(e.status ?? 400, { ok: false, reason: e.status ? e.message : "the request is not JSON" }); }
         if (typeof ask?.session === "string" && /^(claude|codex)\|[\w.-]{1,128}$/.test(ask.session)) return send(dismissSession(gateway, ask.session) ? 200 : 500, { ok: true });
@@ -412,8 +488,8 @@ export async function serveDashboard({ gateway, token, host = "127.0.0.1", port 
       }
       // Finish a session that stopped at a usage limit: only one this dashboard's own report lists (D-174).
       if (req.method === "POST" && url.pathname === "/pickup") {
-        const send = (status, body) => { res.writeHead(status, { ...sec, "content-type": "application/json" }); return res.end(JSON.stringify(body)); };
-        if (!tokenMatches(req.headers.authorization, token)) return send(401, { error: "token required" });
+        const a = allow(req, { post: true });
+        if (!a.ok) return refuse(a);
         let ask;
         try { ask = JSON.parse(await readBody(req)); } catch (e) { return send(e.status ?? 400, { ok: false, reason: e.status ? e.message : "the request is not JSON" }); }
         const { cwd, tool, session } = ask ?? {};
@@ -436,7 +512,25 @@ export async function serveDashboard({ gateway, token, host = "127.0.0.1", port 
   });
   await new Promise((ok, fail) => { server.once("error", fail); server.listen(port, host, ok); });
   const a = server.address();
-  return { url: `http://${a.family === "IPv6" ? `[${a.address}]` : a.address}:${a.port}`, close: () => new Promise((r) => server.close(() => r())) };
+  // The same page on each private LAN address too (dashboard --lan), on the same port.
+  const extra = [];
+  try {
+    for (const h of lanHosts) {
+      const s = createServer((req, res) => server.emit("request", req, res));
+      await new Promise((ok, fail) => { s.once("error", fail); s.listen(a.port, h, ok); });
+      extra.push(s);
+    }
+  } catch (e) { for (const s of extra) s.close(); await new Promise((r) => server.close(() => r())); throw e; }
+  origins = allowedOrigins({ port: a.port, lanHosts, httpsOrigins: (remote?.httpsOrigins ?? []).map((o) => String(o).toLowerCase()) });
+  hosts = allowedHosts(origins);
+  const fmt = (h) => (h.includes(":") ? `[${h}]` : h);
+  return {
+    url: `http://${a.family === "IPv6" ? `[${a.address}]` : a.address}:${a.port}`, port: a.port,
+    lanUrls: lanHosts.map((h) => `http://${fmt(h)}:${a.port}/`),
+    /** Adds the https origin `tailscale serve` gives this page, once it is known. */
+    addOrigin: (o) => { origins.add(String(o).toLowerCase()); hosts = allowedHosts(origins); },
+    close: () => Promise.all([server, ...extra].map((s) => new Promise((r) => s.close(() => r())))).then(() => {})
+  };
 }
 
 export { isVerified };

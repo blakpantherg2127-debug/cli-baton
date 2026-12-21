@@ -1468,3 +1468,25 @@ whether their branches get merged.
    Send back the `--format json` output of one OpenCode run and the `--mode json` output of one
    Pi run (with `--sanitize`, or with paths removed) so they can become recorded fixtures.
 
+
+## The dashboard on a phone, and relay events (2026-12-21)
+
+Two pull requests, built in the cloud with stand-ins for Tailscale, phones and webhooks.
+
+| Part | Decision | PR | Tested with |
+| --- | --- | --- | --- |
+| The dashboard on a phone: `--tailscale`, `--lan`, pairing | D-186 | the next one | a stand-in `tailscale`, loopback requests |
+
+**What the maintainer should run locally to try it with a real phone.**
+1. Tailscale on the PC and the phone, both signed in to one tailnet; MagicDNS and HTTPS
+   certificates on in the admin console.
+2. `cli-baton dashboard --tailscale`. It prints the `https://…ts.net/` address and a pairing
+   code. Open the address on the phone (on the tailnet), type the code, press **Pair this
+   device**. Check: the page loads, "Needs you" is first, the buttons are easy to tap, and the
+   agents' usage bars show.
+3. Press **Dismiss** on something from the phone, and see it gone on the PC's page. Then
+   **Revoke** the phone on the PC's page and reload the phone: it should ask for a code again.
+4. Type a wrong code five times: the sixth try says pairing is locked.
+5. Stop the dashboard (Ctrl+C) and run `tailscale serve status`: nothing of cli-baton's is left.
+6. On a home network: `cli-baton dashboard --lan`, open the printed `http://192.168.…:4120/` on
+   the phone (same Wi-Fi), and pair the same way.
