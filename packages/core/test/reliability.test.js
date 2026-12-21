@@ -52,6 +52,7 @@ test("crash drill: SIGKILL mid-edit, then --resume commits the unfinished edit a
   assert.equal(st.status, "done");
   assert.equal(st.inFlight, undefined);
   assert.equal(st.recoveries.length, 1);
+  assert.match(st.summary, /across 2 agent\(s\), with 1 turn\(s\) cut off/);
   const log = git(dir, "log", "--format=%s", "main..HEAD").split("\n").reverse();
   assert.match(log[1], /recovered work from turn 2 \(aa\)/, "the unfinished edit became its own checkpoint");
   assert.match(git(dir, "show", "--format=", log.length > 1 ? "HEAD~2" : "HEAD", "--", "steps.txt"), /partial aa edit/, "nothing the agent wrote was lost");
@@ -73,6 +74,7 @@ test("crash drill: --supervise restarts a killed relay by itself, with no one th
   assert.deepEqual(starts, [[], ["--resume"], ["--resume"]]);
   const st = readRelay(stateGw);
   assert.equal(st.recoveries.length, 2);
+  assert.match(st.summary, /across 2 agent\(s\), with 2 turn\(s\) cut off/);
   assert.equal(git(dir, "status", "--porcelain"), "");
   assert.equal(readFileSync(join(dir, "steps.txt"), "utf8").split("\n").filter(Boolean).length, 3);
 });

@@ -99,6 +99,8 @@ test("relay: a wall mid-task hands off to the next agent, tests decide when it's
     assert.equal(git(dir, "rev-list", "--count", "main..HEAD"), "3", "one checkpoint commit per turn");
     assert.equal(git(dir, "status", "--porcelain"), "", ".clibaton stays out of the checkpoints");
     assert.equal(notes.at(-1).title, "cli-baton relay: done");
+    assert.match(st.summary, /Done in 3 turn\(s\) across 2 agent\(s\)/);
+    assert.doesNotMatch(st.summary, /cut off/);
   } finally { await gw.close(); }
 });
 
@@ -218,11 +220,11 @@ test("relay --review: rejected after the last round is changes-requested, and wi
   } finally { await gw2.close(); }
 });
 
-test("relay: edits from a turn cut off mid-way are committed before the next agent continues", async () => {
+for (const code of ["QUOTA_LIMIT", "TIMEOUT"]) test(`relay: edits from a turn cut off mid-way (${code}) are committed before the next agent continues`, async () => {
   const clock = { t: Date.now() }, log = [];
   const halfway = { id: "aa", kind: "cli", capabilities: () => ({ agentMode: true }), invoke: async (req) => {
     writeFileSync(join(req.cwd, "steps.txt"), "aa step\n"); // real work done...
-    throw new GatewayError("aa: usage limit reached", { code: "QUOTA_LIMIT", untilMs: clock.t + 3600000 }); // ...then the wall
+    throw new GatewayError(`aa: ${code}`, { code, untilMs: clock.t + 3600000 }); // ...then the wall
   } };
   const dir = repo();
   const gw = await createGateway({ adapters: [halfway, agent("bb", { clock, log })], detect: false, now: () => clock.t, stateDir: join(dir, ".clibaton"), sharedStateDir: false,
@@ -233,6 +235,7 @@ test("relay: edits from a turn cut off mid-way are committed before the next age
     const subjects = git(dir, "log", "--format=%s", "main..HEAD").split("\n");
     assert.ok(subjects.includes("relay: partial work from interrupted turn 1 (aa)"), subjects.join(" | "));
     assert.equal(readRelay(gw).partials.length, 1);
+    assert.match(readRelay(gw).summary, /Done in 2 turn\(s\) across 2 agent\(s\), with 1 turn\(s\) cut off/);
     assert.equal(readFileSync(join(dir, "steps.txt"), "utf8").split("\n").filter(Boolean)[0], "aa step", "bb built on aa's partial work");
   } finally { await gw.close(); }
 });

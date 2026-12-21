@@ -946,7 +946,11 @@ async function runRelay(gw, o) {
       const noChange = Boolean(st.base) && (await git(o.cwd, ["rev-parse", `${st.base}^{tree}`], o.signal)).out === tree;
       const sw = `${st.switches?.length ? `, switching agents ${st.switches.length} time(s) on its own` : ""}${st.earlySwitches?.length ? `, switched early ${st.earlySwitches.length} time${st.earlySwitches.length === 1 ? "" : "s"} before a usage limit` : ""}`;
       const rolled = st.rollbacks?.length ? `, rolling back ${st.rollbacks.length} time${st.rollbacks.length === 1 ? "" : "s"} when the same tests kept failing` : "";
-      const done = `Done in ${st.turns.length} turn(s) across ${new Set(st.turns.map((t) => t.target)).size} agent(s)${sw}${rolled}: \`${st.verify}\` passes${head ? ` on commit ${head}` : ""}${ver?.note ? ` (${ver.note})` : ""}.`;
+      // Interrupted work lives outside completed turns, but its agents still contributed.
+      const cutOff = [...(st.partials ?? []), ...(st.recoveries ?? [])];
+      const agents = new Set([...st.turns, ...cutOff].map((t) => t.target));
+      const interrupted = cutOff.length ? `, with ${cutOff.length} turn(s) cut off` : "";
+      const done = `Done in ${st.turns.length} turn(s) across ${agents.size} agent(s)${interrupted}${sw}${rolled}: \`${st.verify}\` passes${head ? ` on commit ${head}` : ""}${ver?.note ? ` (${ver.note})` : ""}.`;
       const L = st.ledger;
       const rev = L?.rev ?? 0;
       const strict = st.verifyRequirements !== false && Boolean(L?.items?.length);
