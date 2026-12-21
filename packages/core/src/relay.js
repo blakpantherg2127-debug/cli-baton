@@ -471,7 +471,7 @@ async function runRelay(gw, o) {
       const why = await ensureWorktree(gw, st, o, info);
       if (why) { st.status = "unavailable"; st.summary = why; st.endedAt = now(); writeRelay(gw, st); throw new GatewayError(why, { code: "INVALID_REQUEST", hint: why.startsWith("the setup command") ? "Pass --setup \"<command>\" to change the install step, or --setup none to skip it." : undefined }); }
       await emit("relay-started", { goal: st.goal, branch: st.branch });
-      info(`Relay ${id} started in its own worktree on branch ${st.branch}${st.into ? `, from ${st.into}` : ""}: ${st.worktree}\n${permissionLine(gw, o)}Your checkout is untouched. Stop any time with Ctrl-C; \`cli-baton relay --resume${o.queue ? "" : ` --id ${id}`}\` carries on.`);
+      info(`Relay ${id} started in its own worktree on branch ${st.branch}${st.into ? `, from ${st.into}` : ""}: ${st.worktree}\n${permissionLine(gw, o)}${await autoFallbackLine(gw, o)}Your checkout is untouched. Stop any time with Ctrl-C; \`cli-baton relay --resume${o.queue ? "" : ` --id ${id}`}\` carries on.`);
     }
   }
   if (fresh) {
@@ -2023,4 +2023,13 @@ export function permissionLine(gw, o = {}) {
   if (mode === "full") return "Agents run with full access (no permission prompts, any command, no sandbox); --permissions auto lets each CLI review risky commands instead.\n";
   if (mode === "safe") return "Agents run with safe permissions: edits, the project's tests and read-only git.\n";
   return "Agents run in auto mode: Claude Code and Codex approve routine commands themselves and refuse risky ones (not a sandbox); other agents get edits and the project's tests. --permissions full or safe changes it.\n";
+}
+
+/** "Codex 0.40.0 is too old for auto mode, so it runs with safe permissions…", or "" (D-188). */
+async function autoFallbackLine(gw, o = {}) {
+  try {
+    if (!gw.permissionModes) return "";
+    const { fallbackLine } = await import("./permissions.js");
+    return fallbackLine(await gw.permissionModes({ fullAccess: o.fullAccess, permissions: o.permissions }));
+  } catch { return ""; }
 }

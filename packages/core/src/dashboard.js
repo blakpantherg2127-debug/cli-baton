@@ -147,6 +147,10 @@ export async function dashboardReport(gw, { cwds = [], projects = null, now = Da
   // A limit hit in Claude Code itself (cli-baton wasn't running it) is in Claude Code's own logs,
   // read only: the window and when it resets. Claude reports no percentage there (D-168).
   const claudeWall = readClaudeWall(gw.env, now);
+  // What each CLI's editing turns run with (D-188): auto, full, safe, or auto → safe on a CLI too old for it.
+  let perms = [];
+  try { perms = (await gw.permissionModes?.()) ?? []; } catch { perms = []; }
+  const permOf = new Map(perms.map((p) => [p.adapter, p.label]));
   const agents = gw.status().targets.map((t) => {
     const p = byProvider.get(t.provider);
     // A window that has reset since it was read says nothing about now (found for real: "seven_day ·
@@ -157,7 +161,7 @@ export async function dashboardReport(gw, { cwds = [], projects = null, now = Da
     const w = windows[0] ?? null;
     const stale = !w && (p?.windows ?? []).length > 0;
     return {
-      target: t.target, adapter: t.adapter, provider: t.provider, model: t.model ?? null, state: t.state,
+      target: t.target, adapter: t.adapter, provider: t.provider, model: t.model ?? null, state: t.state, permissions: permOf.get(t.adapter) ?? null,
       until: t.until ?? null, code: t.code ?? null, reason: t.reason ?? null, agentMode: Boolean(t.capabilities?.agentMode),
       window: w, windows,
       ...(t.adapter === "claude" && claudeWall && t.state === "ready" ? { claudeWall } : {}),
@@ -301,7 +305,7 @@ async function load(){const res=await fetch("/dashboard.json",{headers:auth()});
   return entries.map((w,i)=>{const u=w&&w.usedPercent!=null?w.usedPercent:null;const col=u==null?"":u>=95?"var(--bad)":u>=75?"var(--warn)":"var(--ok)";
   const lim=!w&&a.claudeWall?esc(a.claudeWall.window)+' <span class="muted">· seen '+rel(a.claudeWall.seenAt)+' in the Claude Code log</span>':w?esc(w.name)+(u!=null?' · '+u+'% used'+(w.readAt?' <span class="muted">· read '+rel(w.readAt)+'</span>':'')+'<div class="bar"><div class="fill" style="width:'+Math.min(100,u)+'%;background:'+col+'"></div></div>':''):'<span class="muted">'+(a.usageNote?esc(a.usageNote):a.adapter==="claude"?"reported during calls":"no official signal")+'</span>';
   const reset=!w&&a.claudeWall?at(a.claudeWall.resetsAt)+' <span class="muted">('+rel(a.claudeWall.resetsAt)+')</span>':!w&&a.until?at(a.until)+' <span class="muted">('+rel(a.until)+')</span>':w&&w.resetsAt?at(w.resetsAt)+' <span class="muted">('+rel(w.resetsAt)+')</span>':'';
-  return '<tr>'+(i?'':'<td rowspan="'+entries.length+'"><b>'+esc(a.target)+'</b><div class="muted">'+esc(a.provider)+(a.model?' · '+esc(a.model):'')+'</div></td><td rowspan="'+entries.length+'" class="'+st[0]+'">'+st[1]+(a.code&&a.state!=="ready"?'<div class="muted">'+esc(a.code)+'</div>':'')+'</td>')+'<td>'+lim+(!i&&a.predictedWall?'<div class="muted">at this pace, limit '+rel(a.predictedWall)+'</div>':'')+'</td><td>'+reset+'</td></tr>'}).join("")}).join("")+'</table>';
+  return '<tr>'+(i?'':'<td rowspan="'+entries.length+'"><b>'+esc(a.target)+'</b><div class="muted">'+esc(a.provider)+(a.model?' · '+esc(a.model):'')+'</div>'+(a.permissions?'<div class="muted perm">permissions: '+esc(a.permissions)+'</div>':'')+'</td><td rowspan="'+entries.length+'" class="'+st[0]+'">'+st[1]+(a.code&&a.state!=="ready"?'<div class="muted">'+esc(a.code)+'</div>':'')+'</td>')+'<td>'+lim+(!i&&a.predictedWall?'<div class="muted">at this pace, limit '+rel(a.predictedWall)+'</div>':'')+'</td><td>'+reset+'</td></tr>'}).join("")}).join("")+'</table>';
  const s=d.spending;const rows=Object.entries(s.byAgent);
  $("spend").innerHTML=(s.verified&&s.verified.priced&&s.verified.apiUsd?'<p><b>'+s.verified.count+' task(s) done and verified</b> · about '+usd(s.verified.apiUsd)+' of work at API prices, '+usd(s.verified.apiUsd/s.verified.priced)+' per verified task'+(s.verified.priced<s.verified.count?' <span class="muted">(of the '+s.verified.priced+' that recorded a price)</span>':'')+'</p>':'')+'<p>'+num(s.total.input)+' input and '+num(s.total.output)+' output tokens across the relays shown'+(s.total.usd?', '+usd(s.total.usd)+' priced':'')+(s.checks?', '+num(s.checks)+' of them on checking the work':'')+'.'+(s.apiUsd?' <b>At API prices: about '+usd(s.apiUsd)+'</b>'+(s.apiUnknown?' <span class="muted">('+s.apiUnknown+' run(s) with no known API price)</span>':'')+'.':'')+(s.unpriced&&s.unpriced.relays?' <span class="muted">Not included: '+s.unpriced.relays+' earlier relay(s), '+num(s.unpriced.tokens)+' tokens, run before API prices were recorded.</span>':'')+' <span class="muted">Subscriptions bill no price per call; the API figure is what the same work would cost on the API (for Claude the figure Claude Code reports, for Codex the OpenAI list prices).</span></p>'+(rows.length?'<table><tr><th>agent</th><th>turns</th><th>tokens</th><th>billed</th><th>at API prices</th></tr>'+rows.map(([k,v])=>'<tr><td>'+esc(k)+'</td><td>'+v.turns+'</td><td>'+num(v.input+v.output)+'</td><td>'+(usd(v.usd)||'<span class="muted">–</span>')+'</td><td>'+(v.apiUsd?'≈'+usd(v.apiUsd):'<span class="muted">–</span>')+(v.unpriced?' <span class="muted">('+(v.unpriced===v.turns?'no turn priced':v.unpriced+' of '+v.turns+' turns not priced')+')</span>':'')+'</td></tr>').join("")+'</table>':'');
  $("finished").innerHTML=d.finished.length?d.finished.map(relay).join(""):'<p class="empty">No finished task yet.</p>';
