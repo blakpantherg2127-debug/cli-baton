@@ -524,7 +524,7 @@ async function runRelay(gw, o) {
     if (added.length) { st.pendingCorrections = [...(st.pendingCorrections ?? []), String(c)]; info(`  correction recorded: ${added.map((i) => i.id).join(", ")}${st.ledger.items.some((i) => i.status === "superseded" && added.some((a) => a.id === i.supersededBy)) ? " (it replaces an earlier requirement)" : ""}${added.some((i) => i.source === "kept") ? `; still asked from it: ${added.filter((i) => i.source === "kept").map((i) => i.id).join(", ")}` : ""}`); }
   }
   writeRelay(gw, st);
-  // The brief (D-176): decided once per relay, so a resume keeps it and pays nothing again.
+  // The brief (D-177): decided once per relay, so a resume keeps it and pays nothing again.
   if (!st.brief) await prepareBrief(gw, st, o, info);
   // What this project has taught earlier agents: recorded as the relay runs, and handed to every
   // agent the gateway calls here (--no-learn: neither).
@@ -1090,7 +1090,7 @@ async function runRelay(gw, o) {
       if (!("hooksPath" in st)) st.hooksPath = (await git(o.cwd, ["config", "--get", "core.hooksPath"], o.signal)).out || null;
       snap = await checkoutSnapshot(o, st);
       writeRelay(gw, st);
-      // The first turn, a pickup and every switch to another agent get the brief (D-176).
+      // The first turn, a pickup and every switch to another agent get the brief (D-177).
       let turnText = prompt;
       if (st.brief?.mode && st.brief.mode !== "off" && (!st.turns.length || (last && target !== last))) {
         const b = await turnBrief(gw, st, o, target).catch(() => null);
@@ -1323,7 +1323,7 @@ function ledgerFrom(gw, st) {
 }
 
 /**
- * Decides a relay's brief once (D-176): its mode, and for a vague goal one cheap call that reads it
+ * Decides a relay's brief once (D-177): its mode, and for a vague goal one cheap call that reads it
  * as criteria. Their tokens are the brief's part of what the relay spent.
  */
 async function prepareBrief(gw, st, o, info) { return prepareBriefWith(gw, st, o, info, (x) => writeRelay(gw, x)); }
@@ -1404,7 +1404,7 @@ export function spentNote(st) {
   const checks = n(st.spentBy?.checks), brief = n(st.spentBy?.brief);
   const usd = st.spent.usd ? ` ($${st.spent.usd.toFixed(2)} priced)` : "";
   const api = st.spent.apiUsd ? ` At API prices that would be about $${st.spent.apiUsd.toFixed(2)}${st.spent.apiUnknown ? ` (${st.spent.apiUnknown} run${st.spent.apiUnknown === 1 ? "" : "s"} with no known API price)` : ""}.` : "";
-  // The brief's reading of the goal is its own part (D-176), so it can be weighed against what it saves.
+  // The brief's reading of the goal is its own part (D-177), so it can be weighed against what it saves.
   const f = (x) => x.toLocaleString("en-US");
   const split = [checks && `${f(checks)} on checking it`, brief && `${f(brief)} on the brief`].filter(Boolean);
   return (split.length ? ` Spent ${f(total)} tokens${usd}: ${f(total - checks - brief)} on the work, ${split.join(", ")}.` : ` Spent ${f(total)} tokens${usd}.`) + api;

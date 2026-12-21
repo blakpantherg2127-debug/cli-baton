@@ -108,7 +108,7 @@ export function clip(s, max = MAX_ITEM) {
 
 // A compaction summary: the system turn that opens a session the agent compacted (Claude Code
 // writes "This session is being continued from a previous conversation …" with numbered sections).
-// Codex's own summary and the stand-in cli-baton rebuilds when it's encrypted (D-175) count too.
+// Codex's own summary and the stand-in cli-baton rebuilds when it's encrypted (D-176) count too.
 const COMPACT_SUMMARY = /^\s*(?:this session is being continued from a previous conversation|summary of (?:the )?(?:earlier|previous) conversation|codex's own summary is encrypted)\b/i;
 export const isCompactSummary = (turn) => turn?.role === "system" && COMPACT_SUMMARY.test(String(turn.text ?? ""));
 
@@ -408,7 +408,7 @@ export function renderHandoff(sections, { from, turns, earlier = true, history }
   if (sections.codeMap) lines.push(sections.codeMap);
   if (sections.summary) lines.push(`### Summary\n${sections.summary}`);
   if (earlier && sections.earlier?.length) lines.push(renderEarlier(sections));
-  // Every exact turn stays reachable (D-174): the last line says how, in about 30 tokens.
+  // Every exact turn stays reachable (D-175): the last line says how, in about 30 tokens.
   if (history) lines.push(typeof history === "string" ? history : history.full);
   return lines.join("\n");
 }
@@ -427,7 +427,7 @@ export function handoffVariants(sections, { from, history } = {}) {
   // Facts and decisions interleave in time; re-sort is not possible without turn indexes, so the
   // facts block keeps its order and decisions (which include later changes) come after it.
   const render = (items, withExtras, withLatest = true) => {
-    // One header line: on a tight budget every line costs a fact (D-174).
+    // One header line: on a tight budget every line costs a fact (D-175).
     const lines = [`## Session handoff (compact${from ? `, from ${from}` : ""}; later items override earlier ones)`];
     if (sections.goal) lines.push(`Goal: ${clip(sections.goal).slice(0, 200)}`);
     if (withLatest && sections.latest) lines.push(`Latest request: ${(splitSentences(sections.latest)[0] ?? sections.latest).slice(0, 160)}`);
@@ -441,7 +441,7 @@ export function handoffVariants(sections, { from, history } = {}) {
   const out = [render(known, true), render(known, false)];
   // The tightest variants give the latest request's line back to facts (the request is usually
   // still among the recent turns); losing several facts for one line is the worse trade.
-  // Finer steps lose fewer facts when a rendering misses the budget by a few tokens (D-174: the
+  // Finer steps lose fewer facts when a rendering misses the budget by a few tokens (D-175: the
   // history line made the 15% steps drop a whole step on tight budgets).
   for (const keep of [0.95, 0.9, 0.85, 0.8, 0.75, 0.7, 0.62, 0.55, 0.4]) out.push(render(known.slice(Math.floor(known.length * (1 - keep))), false, false));
   return out;

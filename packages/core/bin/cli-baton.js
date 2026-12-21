@@ -538,7 +538,7 @@ async function main() {
         const split = splitArgumentProblem(rest, VALUE_FLAGS);
         if (split) { console.error(split); return 2; }
         if (flags.has("--show-brief")) {
-          // The brief the first agent would get (D-176), without running the relay.
+          // The brief the first agent would get (D-177), without running the relay.
           const { showBrief } = await import("../src/relay.js");
           console.log(await showBrief(gw, { ...common, cwd: process.cwd(), goal: positional.join(" ") || undefined, verify: flag("--verify"), pickup: flags.has("--pickup"), from: flag("--from"), file: flag("--file"), signal: ac.signal, info: (m) => console.error(m) }));
           return 0;
@@ -814,7 +814,7 @@ Then run \`${SELF} detect\` again. \`${SELF} doctor\` explains anything that loo
       return 2;
     }
     case "hist": {
-      // Every exact turn of a session (D-174): the user's prompts, one turn, a range, or a search.
+      // Every exact turn of a session (D-175): the user's prompts, one turn, a range, or a search.
       const { resolveHistory, parseHistArgs, selectTurns, renderHistory, historyJson } = await import("../src/history.js");
       const args = rest.filter((a, i) => !["--config", "--safe-permissions", "--no-code-map"].includes(a) && rest[i - 1] !== "--config");
       const [session, ...more] = args;

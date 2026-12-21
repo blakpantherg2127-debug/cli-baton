@@ -1,4 +1,4 @@
-// `cli-baton hist` and the MCP tool baton_history (D-174): every exact turn of a session, on demand.
+// `cli-baton hist` and the MCP tool baton_history (D-175): every exact turn of a session, on demand.
 // A handoff stays compact; what the budget left out is still one command away. Turns are numbered
 // from 1 over the session's turn records (the user's, the agent's, and a compaction's system turn),
 // using the same converters as an import, so a number means the same turn in the agent's own log

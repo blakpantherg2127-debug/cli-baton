@@ -158,7 +158,7 @@ test("relay: Claude's own rate_limit_event (the stand-in CLI at 91%) moves the n
     assert.ok(st.turns.slice(1).every((t) => t.target === "codex"), st.turns.map((t) => t.target).join());
     assert.ok(info.some((s) => s.includes("claude is at 91% of its 5-hour window; continuing on codex")), info.join("\n"));
     // claude worked one turn; its other call is writing the handoff for codex.
-    // (A turn's prompt may open with the brief, D-176.)
+    // (A turn's prompt may open with the brief, D-177.)
     const turns = fake.calls().filter((c) => /^(?:## Brief from cli-baton[\s\S]*## The task\n)?Add the three missing steps\./.test(c.prompt ?? ""));
     assert.equal(turns.length, 1, "claude worked one turn only");
   } finally { await gw.close(); }

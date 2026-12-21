@@ -1,4 +1,4 @@
-// The brief (D-176): what a skilled user would add when handing a task to an agent, so a one-line
+// The brief (D-177): what a skilled user would add when handing a task to an agent, so a one-line
 // goal gets the result a careful briefing would. The free part needs no model call: the project's
 // own conventions, the other agent's instruction file, a short checklist chosen by what the task
 // touches, and for a pickup where the work stands. The sharpen part is one cheap call, only for a

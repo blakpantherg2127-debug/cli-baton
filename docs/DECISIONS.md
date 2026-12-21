@@ -1624,7 +1624,7 @@ and why. P-entries were provisional choices made while the design awaited approv
 
   A model with no known price is counted as such and never guessed. Checked for real: a one-word
   Haiku call is $0.00016, and a one-word Codex call $0.0075.
-- **D-174 Handoffs that lose nothing.** A handoff is a compact summary within a budget: whatever it
+- **D-175 Handoffs that lose nothing.** A handoff is a compact summary within a budget: whatever it
   leaves out was gone for the next agent, which could only guess or ask. Now every exact turn is
   one command away, and the handoff says so.
   - `cli-baton hist <session>` lists the user's prompts by turn number; `hist <session> N` prints one
@@ -1649,7 +1649,7 @@ and why. P-entries were provisional choices made while the design awaited approv
   their two header lines into one. Retention is 97.9% / 98.8% / 97.9% at 25/35/50% budgets
   (before: 97.9% / 98.3% / 97.9%); handoff precision is unchanged at 98.2%. A test drops a fact
   from a handoff by the budget and gets it back word for word through `hist`.
-- **D-175 Codex's encrypted compaction.** When Codex compacts a session, its rollout gets a
+- **D-176 Codex's encrypted compaction.** When Codex compacts a session, its rollout gets a
   `compacted` row: `message` is the summary and `replacement_history` the history the session goes
   on with. When OpenAI's servers did the compacting, `message` is empty and the summary is an
   encrypted `compaction` item only OpenAI can read. Codex also writes that item, and the
@@ -1674,9 +1674,9 @@ and why. P-entries were provisional choices made while the design awaited approv
 
   The handoff reads it as a compaction summary, so it adds no facts of its own, and a prompt leaves
   it out when the turns it repeats are in the session, since then it would cost tokens for nothing.
-  Earlier turns stay reachable word for word through `cli-baton hist` (D-174). `npm run eval` is
+  Earlier turns stay reachable word for word through `cli-baton hist` (D-175). `npm run eval` is
   unchanged: 97.9% / 98.8% / 97.9%, precision 98.2%.
-- **D-176 A brief with every handoff.** The people cli-baton is for don't write detailed goals:
+- **D-177 A brief with every handoff.** The people cli-baton is for don't write detailed goals:
   their agent hit its limit and they want it finished. Until now an agent's first prompt was the
   bare goal and "make <verify> pass", or "continue where we left off" for a pickup. A skilled user
   would add more, and that is now added for them, on the first turn, a pickup, every switch to
