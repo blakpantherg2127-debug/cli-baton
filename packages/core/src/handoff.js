@@ -67,9 +67,19 @@ export function splitSentences(text) {
     if (/^\s*#{1,6}\s/.test(raw)) continue;
     const line = raw.replace(/^\s*(?:[-*•]|\d+[.)])\s+/, "").replace(/\*\*/g, "").trim();
     if (!line) continue;
-    for (const s of line.split(/(?<=[.!?])\s+(?=[A-Z0-9`"'(\[])/)) { const t = s.trim(); if (t.length > 2) out.push(t); }
+    for (const s of splitOutsideCode(line)) { const t = s.trim(); if (t.length > 2) out.push(t); }
   }
   return out;
+}
+
+/**
+ * Splits a line into sentences, never inside inline code (found for real: a goal quoting
+ * `- **Active /goal:** "CAN YOU ...".` as an example became two broken requirements).
+ */
+function splitOutsideCode(line) {
+  const spans = [];
+  const masked = line.replace(/`[^`\n]+`/g, (m) => `\u0000${spans.push(m) - 1}\u0001`);
+  return masked.split(/(?<=[.!?])\s+(?=[A-Z0-9`"'(\[\u0000])/).map((p) => p.replace(/\u0000(\d+)\u0001/g, (_, i) => spans[Number(i)]));
 }
 
 // A line that starts a list item, a heading, a table row, a quote or a code fence: never the rest of the line before it.
@@ -163,7 +173,7 @@ export function summarySections(text) {
  * without a leading bold label ("**Background.**").
  */
 function summaryAsk(body) {
-  const quoted = /(?:\/goal|verbatim)[^\n]*\n+\s*>?\s*"([^"]{20,})/i.exec(String(body));
+  const quoted = /(?:\/goal|verbatim)[^\n"]*(?:\n+\s*>?\s*)?"([^"]{20,})/i.exec(String(body));
   if (quoted) return splitSentences(quoted[1]).slice(0, 2).join(" ");
   const lines = sectionLines(body).map((l) => l.replace(/^\*\*[^*]{1,40}\*\*\s*/, "")).filter(Boolean);
   return splitSentences(lines.join(" ")).slice(0, 2).join(" ");

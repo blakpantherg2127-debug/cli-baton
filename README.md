@@ -64,6 +64,10 @@ cli-baton relay --pickup                        # or let it finish unattended; r
   with a one-time pairing code. See docs/TROUBLESHOOTING.md, "The dashboard on your phone".
   Done work that isn't merged has a **Create PR** button: it opens the draft pull request
   `relay --pr` would have opened (`cli-baton relay --open-pr --id <id>` does the same).
+- **What happened while you were away.** `cli-baton report` (default: the last 12 hours;
+  `--since 2d` or a date for more) says how many relays started, finished, were verified, merged
+  or got stuck, which ones need you and why, the tokens and the cost at API prices per agent, and
+  the pull requests opened. `--json` gives the same as data.
 
 ## What `relay` can and can't do
 
@@ -124,8 +128,9 @@ It edits code without you watching, so here is exactly what it does:
   that is at its limit.
 
 > **Your accounts, your terms.** cli-baton runs on your machine with your own CLI logins and API
-> keys. It is not a hosted service, it does not rotate accounts, it adds no permission flags, and it
-> respects every limit it sees. You are responsible for using each provider within its terms.
+> keys. It is not a hosted service and it does not rotate accounts. Editing agents run in the
+> permission mode you choose (auto by default, see above), and it respects every limit it sees.
+> You are responsible for using each provider within its terms.
 
 ## Does it actually work?
 
@@ -225,8 +230,8 @@ starts it at every login (no admin rights) and `watch --uninstall` removes it. I
 written bytes, so it costs nothing while you work.
 
 Headless (`--print`, `run --agent`) there's no one to approve, so the agent can only read unless
-you add `--allow-edits`, which turns on each vendor's official edit mode for this folder, never a
-"skip all permissions" mode.
+you add `--allow-edits`. Then it edits in this folder in the permission mode you chose (auto by
+default; `--permissions safe` for edits and tests only).
 
 ## Experimental
 
