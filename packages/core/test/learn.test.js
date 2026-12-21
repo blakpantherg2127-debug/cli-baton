@@ -1,4 +1,4 @@
-// Learning from cli-baton's own results (D-177): outcome records, merge detection, the reward, the
+// Learning from cli-baton's own results (D-178): outcome records, merge detection, the reward, the
 // routing and brief bandit, and checker trust. Seeded random numbers; temporary folders only; never
 // the real home folder or the network.
 import { test } from "node:test";

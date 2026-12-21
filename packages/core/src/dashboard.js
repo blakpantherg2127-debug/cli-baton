@@ -62,7 +62,7 @@ function relayRow(st, project, now, alive) {
     tests: st.turns?.at(-1)?.tests?.summary ?? st.baseline?.tests?.summary ?? null,
     spent: st.spent ?? { input: 0, output: 0, usd: 0 },
     spentChecks: st.spentBy?.checks ? st.spentBy.checks.input + st.spentBy.checks.output : 0,
-    // Which brief the agents got (D-176): off, lean, standard, or standard with a reading of the goal.
+    // Which brief the agents got (D-177): off, lean, standard, or standard with a reading of the goal.
     brief: st.brief?.variant ?? null, spentBrief: st.spentBy?.brief ? st.spentBy.brief.input + st.spentBy.brief.output : 0,
     apiUsd: Number.isFinite(st.spent?.apiUsd) ? st.spent.apiUsd : null, apiUnknown: st.spent?.apiUnknown ?? 0,
     verification: v ? { ok: Boolean(v.ok), full: fullCheck(st, v), note: v.note ?? null, problems: v.problems ?? [], checks: (v.checks ?? []).map((c) => ({ command: c.hidden ? `hidden: ${c.command}` : c.command, ok: c.exitCode === 0 })), clean: v.clean ? Boolean(v.clean.ok) : null, sha: v.sha ? String(v.sha).slice(0, 12) : null }
@@ -155,7 +155,7 @@ export async function dashboardReport(gw, { cwds = [], projects = null, now = Da
     counts: { running: active.filter((r) => r.phase === "running").length, waiting: active.filter((r) => r.phase === "waiting").length, interrupted: active.filter((r) => r.phase === "interrupted").length, queued: queued.length, finished: relays.length - active.length, verified: verified.filter(isVerified).length },
     relays: active, queued, finished, agents, spending,
     trackRecord: (() => { try { return trackRecordFor(gw).table(); } catch { return []; } })(),
-    // What cli-baton learned from its own relays (D-177); merges are checked first, at most every 10 minutes.
+    // What cli-baton learned from its own relays (D-178); merges are checked first, at most every 10 minutes.
     learned: await (async () => { try { if (learnMerges) await checkMerges(gw); return learnerFor(gw).summary(); } catch { return null; } })(),
     projects: list.map((p) => ({ name: p.name, path: p.path ?? null }))
   };

@@ -449,7 +449,7 @@ async function main() {
       const lock = auto.takeWatchLock(defaultSharedDir());
       if (!lock.ok) { console.log(`watch is already running (pid ${lock.pid}); nothing to do.`); return 0; }
       const gw = await createGateway(gwOpts());
-      // Whether finished relays' branches were merged since (D-177): what cli-baton learns from.
+      // Whether finished relays' branches were merged since (D-178): what cli-baton learns from.
       try { const { checkMerges } = await import("../src/learn.js"); await checkMerges(gw); } catch { /* learning never stops the watch */ }
       // Started at login, maybe after a reboot that cut relays off: resume them before watching.
       try { await resumeCutOffRelays(); } catch (e) { console.error(`watch: could not resume cut-off relays: ${e.message}`); }
@@ -542,7 +542,7 @@ async function main() {
         const split = splitArgumentProblem(rest, VALUE_FLAGS);
         if (split) { console.error(split); return 2; }
         if (flags.has("--show-brief")) {
-          // The brief the first agent would get (D-176), without running the relay.
+          // The brief the first agent would get (D-177), without running the relay.
           const { showBrief } = await import("../src/relay.js");
           console.log(await showBrief(gw, { ...common, cwd: process.cwd(), goal: positional.join(" ") || undefined, verify: flag("--verify"), pickup: flags.has("--pickup"), from: flag("--from"), file: flag("--file"), signal: ac.signal, info: (m) => console.error(m) }));
           return 0;
@@ -580,7 +580,7 @@ async function main() {
       return 0;
     }
     case "learn": {
-      // What cli-baton learned from its own relays (D-177): which agent, model tier and brief work
+      // What cli-baton learned from its own relays (D-178): which agent, model tier and brief work
       // best per kind of task, and how far each checker can be trusted. Local only.
       const { Learner, describeLearned, checkMerges } = await import("../src/learn.js");
       const { defaultSharedDir } = await import("../src/state.js");
@@ -831,7 +831,7 @@ Then run \`${SELF} detect\` again. \`${SELF} doctor\` explains anything that loo
       return 2;
     }
     case "hist": {
-      // Every exact turn of a session (D-174): the user's prompts, one turn, a range, or a search.
+      // Every exact turn of a session (D-175): the user's prompts, one turn, a range, or a search.
       const { resolveHistory, parseHistArgs, selectTurns, renderHistory, historyJson } = await import("../src/history.js");
       const args = rest.filter((a, i) => !["--config", "--safe-permissions", "--no-code-map"].includes(a) && rest[i - 1] !== "--config");
       const [session, ...more] = args;

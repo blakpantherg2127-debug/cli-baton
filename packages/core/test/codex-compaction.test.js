@@ -1,4 +1,4 @@
-// Codex sessions compacted by OpenAI's servers (D-175): the rollout's `compacted` row has an empty
+// Codex sessions compacted by OpenAI's servers (D-176): the rollout's `compacted` row has an empty
 // message and an encrypted summary only OpenAI can read. The import rebuilds a readable stand-in,
 // marked as one. The fixture is in the real rollout shape, with no real user content.
 // Temporary folders only; never the real home folder or the network.

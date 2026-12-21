@@ -201,7 +201,7 @@ export async function pickUp(gw, o) {
 }
 
 /**
- * The brief for continuing on `tool` (D-176): the free part, and a reading of the goal only when a
+ * The brief for continuing on `tool` (D-177): the free part, and a reading of the goal only when a
  * relay already made one (continuing makes no call of its own). null with --no-brief.
  */
 export async function continueBrief(gw, id, o, tool, fromTool) {
