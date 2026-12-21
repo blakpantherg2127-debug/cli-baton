@@ -280,7 +280,8 @@ Relays record what they do as events, so other tools can follow them: **relay-st
 are kept in `events.jsonl` in the shared state folder (next to `state.json`), the last 1,000
 only. An event never holds code, a diff or a summary, and a goal is cut to 200 characters.
 
-- `cli-baton events` shows the latest 50; `--follow` keeps printing new ones; `--json` prints one
+- `cli-baton events` shows the latest 50; `--follow` keeps printing new ones, like `tail -f` (it
+  looks every 2 seconds and reads the log only when it changed); `--json` prints one
   JSON object a line; `--since <id>` starts after that event (the id is the cursor).
 - The MCP tool `baton_events` takes `since` and `limit` and returns `events`, `cursor` and `more`.
   Pass the `cursor` back as `since` next time.

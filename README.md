@@ -62,6 +62,8 @@ cli-baton relay --pickup                        # or let it finish unattended; r
   needs your local token; `--once` prints the same in the terminal.
   From your phone: `--tailscale` (your tailnet, HTTPS) or `--lan` (your private network), each
   with a one-time pairing code. See docs/TROUBLESHOOTING.md, "The dashboard on your phone".
+  Done work that isn't merged has a **Create PR** button: it opens the draft pull request
+  `relay --pr` would have opened (`cli-baton relay --open-pr --id <id>` does the same).
 - **What happened while you were away.** `cli-baton report` (default: the last 12 hours;
   `--since 2d` or a date for more) says how many relays started, finished, were verified, merged
   or got stuck, which ones need you and why, the tokens and the cost at API prices per agent, and
@@ -89,7 +91,8 @@ It edits code without you watching, so here is exactly what it does:
   reach outside the worktree (measured: both CLIs deleted a folder outside the project when the
   prompt asked them to), and text in your repo or a page it reads could steer it. Gemini, agy
   and OpenCode have no such mode, so they get edits and your tests. The checker and reviewers stay
-  read-only. Choose with **`--permissions auto|full|safe`** (or `CLI_BATON_PERMISSIONS`, or
+  read-only. Auto needs a recent Claude Code and Codex; an older one gets safe instead, and the
+  relay's first lines and `cli-baton doctor` say so. Choose with **`--permissions auto|full|safe`** (or `CLI_BATON_PERMISSIONS`, or
   `"permissions"` in the config):
   - **`full`** (`--full-access`): each CLI's bypass mode (Claude `--dangerously-skip-permissions`,
     Codex `--dangerously-bypass-approvals-and-sandbox`, Gemini `yolo`). No prompts, no sandbox,
