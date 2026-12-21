@@ -29,7 +29,7 @@ Then work as usual. When an agent hits its limit, you get a notification. Then e
 
 ```bash
 cli-baton continue                              # carry on yourself in the next agent, handoff loaded
-cli-baton relay --pickup --verify "npm test"    # or let it finish unattended; review the branch later
+cli-baton relay --pickup                        # or let it finish unattended; review the branch later
 ```
 
 - **`continue`** finds your latest Claude Code, Codex or Antigravity session for this folder,
@@ -156,7 +156,7 @@ Measured on real CLIs, not mocks ([full results, method and limits](docs/bench/R
 
 ```bash
 npx cli-baton continue                     # open the next agent here, with the handoff loaded
-npx cli-baton relay --pickup --verify "npm test"   # or let cli-baton finish it unattended
+npx cli-baton relay --pickup                       # or let cli-baton finish it unattended
 npx cli-baton continue --on gemini --prompt "finish step 4"
 npx cli-baton continue --print --allow-edits --verify "npm test"   # headless: one agent turn, edits allowed
 ```
