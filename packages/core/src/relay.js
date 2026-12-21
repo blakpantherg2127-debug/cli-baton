@@ -215,10 +215,10 @@ export function turnPrompt(st, tests) {
   // Corrections the user made since the last turn: said first, whatever else the turn is about.
   if (st.pendingCorrections?.length) return `The user corrected the task. Where this differs from what was asked before, this holds now:\n${st.pendingCorrections.map((c) => `- ${c}`).join("\n")}\n\n${turnPrompt({ ...st, pendingCorrections: null }, tests)}`;
   if (!st.turns.length && st.pickedUp) {
-    return `Continue the task where we left off. Check the current state of the repo first. If the handoff says something was in progress when the session stopped, finish that first; then continue with the latest request. When the task is complete, \`${st.verify}\` must pass. cli-baton runs it after every turn and commits a checkpoint.`;
+    return `Continue the task where we left off. Check the current state of the repo first. If the handoff says something was in progress when the session stopped, finish that first; then continue with the latest request. When the task is complete, \`${st.verify}\` must pass. cli-baton runs it after every turn and commits a checkpoint.${testsAdvice(st) ? ` ${testsAdvice(st)}` : ""}`;
   }
   if (!st.turns.length) {
-    return `${st.goal}\n\nWork in this repository until the task is complete. When you are done, \`${st.verify}\` must pass. cli-baton runs it after every turn and commits a checkpoint. ${UNATTENDED}`;
+    return `${st.goal}\n\nWork in this repository until the task is complete. When you are done, \`${st.verify}\` must pass. cli-baton runs it after every turn and commits a checkpoint. ${testsAdvice(st) ? `${testsAdvice(st)} ` : ""}${UNATTENDED}`;
   }
   // The last turn ended on a question and changed nothing: say plainly that no one will answer.
   if (st.asked) {
@@ -241,10 +241,12 @@ export function turnPrompt(st, tests) {
   const failing = tests?.failures?.length ? ` Failing: ${tests.failures.slice(0, 8).map((f) => f.name ?? f).join("; ")}.` : "";
   const flaky = st.flaky?.length ? ` These tests are flaky (they failed and then passed with no change), so cli-baton re-runs them and doesn't count them; leave them alone: ${st.flaky.slice(0, 5).join("; ")}.` : "";
   const merged = st.catchUp?.pending ? ` cli-baton merged the latest \`${st.catchUp.into}\` into this branch, because it changed while you worked${st.catchUp.conflicts?.length ? ` (with conflicts in ${st.catchUp.conflicts.slice(0, 5).join(", ")})` : ""}: make the task's change work with what changed there, and don't undo those changes.` : "";
+  // A switched-in agent sees only these later prompts: with a slow suite it needs the advice too.
+  const slow = st.testMs >= SLOW_TESTS_MS ? ` ${testsAdvice(st)}` : "";
   const tried = st.tried?.length ? ` ${st.tried.map((t) => `Already tried, and it failed the same way: ${t}. Don't repeat it.`).join(" ")}` : "";
   return tests
-    ? `Continue the task. \`${st.verify}\` does not pass yet (${tests.summary ?? `${tests.failed} failed`}).${failing}${flaky}${merged}${tried}`
-    : `Continue the task.${tried}`;
+    ? `Continue the task. \`${st.verify}\` does not pass yet (${tests.summary ?? `${tests.failed} failed`}).${failing}${flaky}${merged}${tried}${slow}`
+    : `Continue the task.${tried}${slow}`;
 }
 
 /** The shortest time the tests get on each run; a suite that took longer before any change gets three times that. */
@@ -255,6 +257,24 @@ export const BASELINE_LIMIT_MS = 60 * 60000;
 const vopts = (st, o, gw) => ({ signal: o.signal, env: gw.env, timeoutMs: st.verifyTimeoutMs ?? VERIFY_LIMIT_MS });
 
 const UNATTENDED = "Nobody can answer questions while this runs: where something is unclear, choose what the goal most likely means, say what you chose in your final message, and carry on.";
+// Found for real on cli-baton's own 13-minute suite: Codex ran it inside its turn and hit the
+// 30-minute turn limit; Claude Code ran it again and again in the background (hitting its own
+// 10-minute limit, then restarting it). cli-baton runs the tests after every turn anyway.
+export const SLOW_TESTS_MS = 2 * 60000;
+/**
+ * A turn's time limit with a slow suite: the usual one (30 minutes, or the config's) plus room for
+ * two runs of the tests, in case the agent runs them anyway. Nothing changes for a fast suite.
+ */
+export function turnLimit(gw, st) {
+  if (!(st.testMs >= SLOW_TESTS_MS)) return {};
+  const base = gw.settings?.timeouts?.agent_ms ?? 1800000;
+  return { timeoutMs: base + 2 * st.testMs };
+}
+/** What a turn is told about a slow suite (nothing for a fast one): cli-baton runs it, so run only what the change touches. */
+export function testsAdvice(st) {
+  if (!(st.testMs >= SLOW_TESTS_MS)) return "";
+  return `\`${st.verify}\` takes about ${Math.round(st.testMs / 60000)} minutes, and cli-baton runs it after your turn: run only the tests for what you change, not the whole suite.`;
+}
 
 /**
  * The question a turn ended on, when its final message asks the user something: the last sentence
@@ -382,6 +402,7 @@ async function ensureWorktree(gw, st, o, info) {
     const v = await runVerify(st.setup, st.worktree, { signal: o.signal, env: gw.env, timeoutMs: 20 * 60000 }).catch((e) => ({ exitCode: null, summary: e.message }));
     if (o.learn !== false && !o.signal?.aborted) lessonsFor(gw).command(st.setup, "setup", v.exitCode === 0, v.exitCode === 0 ? null : (v.summary ?? `exit ${v.exitCode}`));
     if (v.exitCode !== 0) return `the setup command \`${st.setup}\` failed in the worktree (${v.summary ?? `exit ${v.exitCode}`})`;
+    await recordSetupFiles(st.worktree, o.signal);
   }
   return null;
 }
@@ -436,6 +457,9 @@ async function runRelay(gw, o) {
 
   const existing = o.resume ? pickResumable(gw, o) : readRelay(gw);
   let st = o.resume ? existing : null, fresh = false;
+  // Resuming a relay you dismissed makes it yours again: it shows on the dashboard and in "Needs
+  // you" once more (D-174). Kept, it ran and finished out of sight.
+  if (st?.dismissedAt) delete st.dismissedAt;
   if (o.resume && !st) throw new GatewayError("no relay to resume in this folder", { code: "INVALID_REQUEST", hint: 'Start one with `cli-baton relay "<goal>" --verify "npm test"`.' });
   const corrections = [].concat(o.correct ?? []).filter(Boolean);
   if (st?.status === "done" && o.resume) {
@@ -608,6 +632,7 @@ async function runRelay(gw, o) {
         else delete st.projectChecks;
       }
       st.baseline = { tests: summarize(v), checks, ...(project.length ? { project } : {}), at: now() };
+      if (longest >= SLOW_TESTS_MS) st.testMs = longest;
       if (!st.verifyTimeoutSet) {
         const floor = o.verifyTimeoutFloorMs ?? VERIFY_LIMIT_MS;
         st.verifyTimeoutMs = Math.max(floor, Math.ceil(3 * longest / 1000) * 1000);
@@ -1141,7 +1166,7 @@ async function runRelay(gw, o) {
         if (b?.text) { turnText = withBrief(prompt, b); info(`  ${briefLine(b)}`); }
       }
       try {
-        result = await streamAgentTurn(gw, `@${target}`, turnText, { sessionId: st.sessionId, mode: "agent", allowEdits: true, ...(o.fullAccess != null ? { fullAccess: o.fullAccess } : {}), ...(o.permissions ? { permissions: o.permissions } : {}), cwd: o.cwd, verify: st.verify, verifyRunId: runId, verifyTimeoutMs: st.verifyTimeoutMs ?? VERIFY_LIMIT_MS, signal: o.signal }, out);
+        result = await streamAgentTurn(gw, `@${target}`, turnText, { sessionId: st.sessionId, mode: "agent", allowEdits: true, ...(o.fullAccess != null ? { fullAccess: o.fullAccess } : {}), ...(o.permissions ? { permissions: o.permissions } : {}), cwd: o.cwd, verify: st.verify, verifyRunId: runId, verifyTimeoutMs: st.verifyTimeoutMs ?? VERIFY_LIMIT_MS, ...turnLimit(gw, st), signal: o.signal }, out);
         break;
       } catch (e) {
         failure = e;
@@ -1849,19 +1874,54 @@ const BUILD_DIRS = new Set(["target", "node_modules", "dist", "build", "out", ".
 const BIG_FILE = 25 * 1024 * 1024;
 const warned = new Set();
 
-/** Pathspecs that leave build output and huge new files out of `git add`. Cheap: git collapses untracked folders. */
+// Files the worktree's setup command made (found for real: `npm install` in a project with no lockfile
+// wrote package-lock.json, and the relay's pull request carried it as the agent's work). Kept in the
+// worktree's own git folder, so they last across a resume and go with the worktree.
+const SETUP_FILES = "cli-baton-setup-files.json";
+
+async function setupFilesPath(cwd, signal) {
+  const r = await git(cwd, ["rev-parse", "--path-format=absolute", "--git-dir"], signal);
+  return r.ok && r.out ? join(r.out, SETUP_FILES) : null;
+}
+
+/** Notes the untracked files the setup command left, with their content, so checkpoints leave them out. */
+export async function recordSetupFiles(cwd, signal) {
+  const r = await git(cwd, ["ls-files", "--others", "--exclude-standard", "--directory", "--no-empty-directory"], signal);
+  const files = r.out.split(/\r?\n/).filter((e) => e && !e.endsWith("/"));
+  const where = await setupFilesPath(cwd, signal);
+  if (!where) return;
+  const hashes = files.length ? (await git(cwd, ["hash-object", "--", ...files], signal)).out.split(/\r?\n/) : [];
+  writeFileSync(where, JSON.stringify(Object.fromEntries(files.map((p, i) => [p, hashes[i] ?? null]).filter(([, h]) => h))));
+}
+
+/** The setup command's files that are still exactly as it left them: { path: true }. */
+async function untouchedSetupFiles(cwd, candidates, signal) {
+  if (!candidates.length) return {};
+  const where = await setupFilesPath(cwd, signal);
+  let made;
+  try { made = JSON.parse(readFileSync(where, "utf8")); } catch { return {}; }
+  const mine = candidates.filter((p) => made[p]);
+  if (!mine.length) return {};
+  const now = (await git(cwd, ["hash-object", "--", ...mine], signal)).out.split(/\r?\n/);
+  return Object.fromEntries(mine.filter((p, i) => now[i] === made[p]).map((p) => [p, true]));
+}
+
+/** Pathspecs that leave build output, huge new files and the setup's own files out of `git add`. Cheap: git collapses untracked folders. */
 export async function untrackedExclusions(cwd, info = () => {}, signal) {
   const r = await git(cwd, ["ls-files", "--others", "--exclude-standard", "--directory", "--no-empty-directory"], signal);
   const out = [];
-  for (const entry of r.out.split(/\r?\n/).filter(Boolean)) {
+  const entries = r.out.split(/\r?\n/).filter(Boolean);
+  const fromSetup = await untouchedSetupFiles(cwd, entries.filter((e) => !e.endsWith("/")), signal);
+  for (const entry of entries) {
     const path = entry.replace(/\/$/, "");
     const base = path.split("/").at(-1);
     let why = null;
     if (entry.endsWith("/") && BUILD_DIRS.has(base)) why = "build or dependency output";
+    else if (fromSetup[path]) why = "made by the setup command, not the agent";
     else if (!entry.endsWith("/")) { try { if (statSync(join(cwd, path)).size > BIG_FILE) why = "over 25 MB"; } catch { /* gone */ } }
     if (!why) continue;
     out.push(`:(exclude)${path}`);
-    if (!warned.has(`${cwd}|${path}`)) { warned.add(`${cwd}|${path}`); info(`  (left out of checkpoints: ${path} is ${why}; add it to .gitignore)`); }
+    if (!warned.has(`${cwd}|${path}`)) { warned.add(`${cwd}|${path}`); info(fromSetup[path] ? `  (left out of checkpoints: ${path} was made by the setup command, not the agent)` : `  (left out of checkpoints: ${path} is ${why}; add it to .gitignore)`); }
   }
   return out;
 }

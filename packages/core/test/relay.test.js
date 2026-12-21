@@ -1000,3 +1000,18 @@ test("unlinkOutsideLinks removes links that leave the folder and keeps the ones 
   assert.ok(existsSync(join(outside, "keep.txt")), "the target is untouched");
   assert.ok(lstatSync(join(dir, "pkg", "inside")).isSymbolicLink(), "a link inside the folder stays");
 });
+
+test("a slow suite: turns are told cli-baton runs it and to run only what they change, and get time for it (found for real)", async () => {
+  const { turnPrompt, turnLimit, testsAdvice, SLOW_TESTS_MS } = await import("../src/relay.js");
+  const fast = { goal: "Fix it.", verify: "npm test", turns: [] };
+  assert.equal(turnPrompt(fast), "Fix it.\n\nWork in this repository until the task is complete. When you are done, `npm test` must pass. cli-baton runs it after every turn and commits a checkpoint. Nobody can answer questions while this runs: where something is unclear, choose what the goal most likely means, say what you chose in your final message, and carry on.", "a fast suite's prompt is unchanged");
+  assert.deepEqual(turnLimit({ settings: { timeouts: { agent_ms: 1800000 } } }, fast), {}, "nor a longer limit");
+  const slow = { ...fast, testMs: 13 * 60000 };
+  assert.match(turnPrompt(slow), /`npm test` takes about 13 minutes, and cli-baton runs it after your turn: run only the tests for what you change/);
+  const later = turnPrompt({ ...slow, turns: [{ n: 1 }] }, { failed: 2, summary: "2 failed", failures: [] });
+  assert.match(later, /takes about 13 minutes/, "an agent switched in later is told too");
+  assert.doesNotMatch(turnPrompt({ ...fast, turns: [{ n: 1 }] }, { failed: 2, summary: "2 failed", failures: [] }), /takes about/, "later prompts on a fast suite stay as short as before");
+  assert.deepEqual(turnLimit({ settings: { timeouts: { agent_ms: 1800000 } } }, slow), { timeoutMs: 1800000 + 26 * 60000 }, "room for two runs on top of the usual limit");
+  assert.equal(turnLimit({}, slow).timeoutMs, 1800000 + 26 * 60000);
+  assert.ok(SLOW_TESTS_MS === 120000 && testsAdvice({ verify: "x", testMs: 60000 }) === "");
+});
