@@ -288,3 +288,26 @@ test("worktree relay: a file the setup command made is not the agent's work, unl
     assert.equal(git(dir2, "show", `${r.branch}:lock.json`), '{"dep":1}');
   } finally { await gw2.close(); }
 });
+
+test("relay: a log the agent leaves at the top of the repo is not committed; a .log fixture in a folder is (found for real)", async () => {
+  const dir = repo(), lines = [];
+  const leaver = { id: "aa", kind: "cli", capabilities: () => ({ agentMode: true, cost: { billing: "subscription" }, quotaScope: "target" }),
+    async invoke(req) {
+      writeFileSync(join(req.cwd, "test-results.log"), "# pass 0\n".repeat(50));
+      writeFileSync(join(req.cwd, "run.OUT"), "x");
+      const { mkdirSync } = await import("node:fs");
+      mkdirSync(join(req.cwd, "test", "fixtures"), { recursive: true });
+      writeFileSync(join(req.cwd, "test", "fixtures", "sample.log"), "a fixture");
+      writeFileSync(join(req.cwd, "steps.txt"), "one\ntwo\nthree\n");
+      return { text: "wrote the steps" };
+    } };
+  const gw = await gateway(dir, [leaver]);
+  try {
+    const r = await relay(gw, { ...quiet, info: (s) => lines.push(s), cwd: dir, goal: "Write three steps.", verify: "node check.js", on: ["aa"] });
+    assert.equal(r.status, "done");
+    const files = git(dir, "ls-tree", "-r", "--name-only", r.branch).split("\n");
+    assert.ok(files.includes("steps.txt") && files.includes("test/fixtures/sample.log"), files.join(", "));
+    assert.ok(!files.includes("test-results.log") && !files.includes("run.OUT"), "the agent's scratch output is not committed");
+    assert.ok(lines.some((l) => /test-results\.log looks like a command's output; commit it yourself if it belongs/.test(l)));
+  } finally { await gw.close(); }
+});

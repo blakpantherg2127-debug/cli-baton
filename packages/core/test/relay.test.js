@@ -656,7 +656,13 @@ test("relay: a process a turn leaves running is stopped and reported; one you st
     assert.ok(isAlive(mine.pid), "your own process is left alone");
     assert.ok(lines.some((l) => /note: stopped a process left running after turn 1: .*setInterval.*\(pid \d+\)/.test(l)), lines.join("\n"));
     assert.match(readRelay(gw).summary, /Note: stopped a process left running after a turn/);
-    assert.equal(git(dir, "status", "--porcelain"), "", "nothing keeps writing to the work after it's committed");
+    // The process's dev.log is its output, so it stays out of the checkpoints (it is left untracked).
+    assert.equal(git(dir, "status", "--porcelain", "--untracked-files=no"), "", "nothing keeps writing to the work after it's committed");
+    // Stopped quickly enough (Linux), it never wrote its log at all.
+    const logSize = () => { try { return readFileSync(join(dir, "dev.log"), "utf8").length; } catch { return 0; } };
+    const size = logSize();
+    await new Promise((r) => setTimeout(r, 300));
+    assert.equal(logSize(), size, "and nothing writes to its log any more");
   } finally { mine.kill(); await gw.close(); }
 });
 

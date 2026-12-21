@@ -1872,6 +1872,10 @@ async function streamAgentTurn(gw, model, prompt, opts, out) {
 // whose .gitignore covered rust/target but not the target/ that `cargo test` at the root writes).
 const BUILD_DIRS = new Set(["target", "node_modules", "dist", "build", "out", ".next", ".nuxt", ".turbo", ".cache", "coverage", ".venv", "venv", "env", "__pycache__", ".pytest_cache", ".mypy_cache", ".ruff_cache", ".tox", ".gradle", "bin", "obj", ".parcel-cache", ".svelte-kit", ".test-tmp", ".nyc_output", "htmlcov", ".nox", ".hypothesis", ".eggs", "bower_components", ".angular"]);
 const BIG_FILE = 25 * 1024 * 1024;
+// A new log or output file at the top of the repository is a command's output, not the change
+// (found for real: an agent redirected its test runs into test-results.log, 315 KB, and the relay's
+// branch carried it). Only at the top: a fixture under test/ may well be a .log on purpose.
+const SCRATCH_OUTPUT = /^[^/]+\.(?:log|out|tmp)$/i;
 const warned = new Set();
 
 // Files the worktree's setup command made (found for real: `npm install` in a project with no lockfile
@@ -1918,10 +1922,11 @@ export async function untrackedExclusions(cwd, info = () => {}, signal) {
     let why = null;
     if (entry.endsWith("/") && BUILD_DIRS.has(base)) why = "build or dependency output";
     else if (fromSetup[path]) why = "made by the setup command, not the agent";
+    else if (SCRATCH_OUTPUT.test(path)) why = "a command's output";
     else if (!entry.endsWith("/")) { try { if (statSync(join(cwd, path)).size > BIG_FILE) why = "over 25 MB"; } catch { /* gone */ } }
     if (!why) continue;
     out.push(`:(exclude)${path}`);
-    if (!warned.has(`${cwd}|${path}`)) { warned.add(`${cwd}|${path}`); info(fromSetup[path] ? `  (left out of checkpoints: ${path} was made by the setup command, not the agent)` : `  (left out of checkpoints: ${path} is ${why}; add it to .gitignore)`); }
+    if (!warned.has(`${cwd}|${path}`)) { warned.add(`${cwd}|${path}`); info(fromSetup[path] ? `  (left out of checkpoints: ${path} was made by the setup command, not the agent)` : why === "a command's output" ? `  (left out of checkpoints: ${path} looks like a command's output; commit it yourself if it belongs)` : `  (left out of checkpoints: ${path} is ${why}; add it to .gitignore)`); }
   }
   return out;
 }
