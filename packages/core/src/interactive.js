@@ -44,7 +44,7 @@ export function ignoreStateDir(gw) {
   if (!existsSync(ignore)) writeFileSync(ignore, "# cli-baton state: sessions, handoffs, memory. Not for version control.\n*\n");
 }
 
-export async function writeHandoffFiles(gw, id, { fromName, cwd, tool }) {
+export async function writeHandoffFiles(gw, id, { fromName, cwd, tool, brief }) {
   if (!gw.stateDir) throw new GatewayError("interactive continue needs a state folder (stateDir)", { code: "CONFIG_INVALID" });
   ignoreStateDir(gw);
   const session = gw.sessionStore.load(id);
@@ -52,7 +52,7 @@ export async function writeHandoffFiles(gw, id, { fromName, cwd, tool }) {
   const ws = session.workspace ? `\n\n## Workspace state (last recorded)\n${renderWorkspace(session.workspace, { diff: false })}` : "";
   const learned = gw.noLessons ? null : lessonsFor(gw).render();
   const lessons = learned ? `\n\n## This project\n${learned}` : "";
-  const handoff = `# Handoff: continue this task\n\nThis work started in ${fromName}. Below is what you need to carry on: the goal, decisions and corrections (the later one wins), what's done, what's open, and the files involved. The full earlier conversation is in \`.clibaton/transcript.md\` if you need a detail. Check the repo's current state before changing anything.\n\n${h.text}${ws}${lessons}\n`;
+  const handoff = `# Handoff: continue this task\n\nThis work started in ${fromName}. Below is what you need to carry on: the goal, decisions and corrections (the later one wins), what's done, what's open, and the files involved. The full earlier conversation is in \`.clibaton/transcript.md\` if you need a detail. Check the repo's current state before changing anything.\n\n${h.text}${ws}${lessons}${brief ? `\n\n${brief}` : ""}\n`;
   let transcript = session.turns.map((t) => `### ${t.role === "user" ? "User" : t.role === "system" ? "Summary of earlier conversation" : `Assistant${t.target ? ` (${t.target})` : ""}`}\n\n${t.text}`).join("\n\n");
   if (transcript.length > MAX_TRANSCRIPT_CHARS) transcript = `(earlier turns omitted)\n\n${transcript.slice(-MAX_TRANSCRIPT_CHARS)}`;
   writeFileSync(join(gw.stateDir, "handoff.md"), handoff);
