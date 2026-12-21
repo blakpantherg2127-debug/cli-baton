@@ -178,6 +178,11 @@ test command, where the tests live, the lint and type checks, the other agent's 
 touches. A one-line goal is also read as concrete criteria by one cheap call; they guide the agent
 and are never checked. `relay --show-brief` shows it; `--no-brief` turns it off.
 
+cli-baton also learns from its own results, on your machine only: which agent and model tier, and
+which brief, finish each kind of task for the least, with merged branches counting most.
+`cli-baton learn --show` says what it learned and how sure it is; until there is evidence it keeps
+today's defaults.
+
 `cli-baton help relay` lists every relay option. Among them:
 - `--switch-at <percent>` (default 85; 100 turns it off) starts the next turn on another agent once
   the current one has used that much of a usage window, so a turn isn't cut off halfway by the limit.

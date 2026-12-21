@@ -18,6 +18,7 @@ import { live, namedIdentifiers, verificationPrompt, judgeVerdicts, VERIFY_SCHEM
 const REVIEW_ONLY_SCHEMA = { type: "object", required: ["approve", "issues"], properties: { approve: { type: "boolean" }, issues: { type: "array", maxItems: 10, items: { type: "string" } } } };
 import { resolveOn } from "./continue.js";
 import { byTier } from "./tiers.js";
+import { learnerFor } from "./learn.js";
 import { readModelOrder } from "./model-order.js";
 
 const COOLING = new Set(["quota", "transient", "timeout"]);
@@ -60,9 +61,42 @@ export function checkers(gw, st, { review, implementer }) {
   // A model the user skipped (`cli-baton models --skip`) doesn't check either (D-182).
   const skipped = new Set(readModelOrder(gw)?.skip ?? []);
   const group = (list) => { const ids = list.filter((id) => !skipped.has(id)); return [...byTier(gw, ids.filter((id) => !failed(id)), "check"), ...ids.filter(failed)]; };
-  const ordered = [...group(ready.filter((id) => !implProviders.has(gw.config.targets[id]?.provider))), ...group(ready.filter((id) => implProviders.has(gw.config.targets[id]?.provider)))];
+  let ordered = [...group(ready.filter((id) => !implProviders.has(gw.config.targets[id]?.provider))), ...group(ready.filter((id) => implProviders.has(gw.config.targets[id]?.provider)))];
+  // A checker that raised false alarms or wrote sentences where commands belong goes later (D-178).
+  if (st.learn !== false) ordered = learnerFor(gw).orderCheckers(ordered);
   const cooling = candidates.map(s).filter((t) => t && t.state !== "ready" && t.until && COOLING.has(t.cls)).map((t) => ({ target: t.target, until: t.until }));
   return { ready: ordered, cooling, independent: independent.length, all: candidates.length };
+}
+
+/**
+ * Checker calibration (D-178). A false alarm: a checker said a requirement wasn't shown, the next
+ * turn changed none of the files it is about, and a different checker then found it met with
+ * evidence that held. That checker's trust drops, and so does a checker's that writes a sentence
+ * where a command belongs (found for real, D-172). A verdict that held raises it.
+ */
+export async function calibrate(gw, st, o, { id, tree, items, missing, verdicts }) {
+  const learner = learnerFor(gw);
+  const failed = new Set(missing.map((m) => m.id));
+  const log = (st.checkLog ??= []);
+  let held = 0;
+  for (const it of items) {
+    const v = (verdicts ?? []).find((x) => x?.id === it.id);
+    if (!v) continue;
+    if (v.check && String(v.check).trim() && !isRunnable(v.check, o.cwd, gw.env)) learner.noteChecker(id, "badCommand");
+    const met = v.met === true && !failed.has(it.id);
+    const files = [...new Set((v.evidence ?? []).map((e) => e?.file).filter(Boolean))];
+    if (met) {
+      held++;
+      for (const e of log) {
+        if (e.req !== it.id || e.by === id || e.met || e.counted || e.tree === tree || !files.length) continue;
+        const same = await git(o.cwd, ["diff", "--quiet", e.tree, tree, "--", ...files], o.signal);
+        if (same.ok) { e.counted = true; learner.noteChecker(e.by, "falseAlarm"); st.falseAlarms = { ...st.falseAlarms, [e.by]: (st.falseAlarms?.[e.by] ?? 0) + 1 }; }
+      }
+    }
+    log.push({ req: it.id, by: id, met, tree });
+  }
+  if (held) learner.noteChecker(id, "good");
+  st.checkLog = log.slice(-200);
 }
 
 /** What the checker is shown: the change, the code the requirements name (with line numbers), and the file list. */
@@ -173,6 +207,7 @@ export async function ask(gw, st, o, info, id, { review, strict, noChange, tree,
   addSpend?.(st, r, "checks");
   const data = r.data ?? {};
   const missing = !verdicts ? [] : await judgeVerdicts(L, data.requirements, { tree, by: id, noChange, deps, at, items });
+  if (verdicts && st.learn !== false) await calibrate(gw, st, o, { id, tree, items, missing, verdicts: data.requirements ?? [] }).catch(() => {});
   const issues = (data.issues ?? []).map((x) => String(x).trim()).filter(Boolean).slice(0, 10);
   const approve = review ? data.approve === true && !missing.length : !missing.length;
   if (review) info(`  ${approve ? `✓ approved${issues.length ? ` (notes: ${issues.join("; ")})` : ""}` : `✗ not approved: ${[...issues, ...missing.map((m) => `${m.id} ${m.why}`)].join("; ") || "no reason given"}`}`);
