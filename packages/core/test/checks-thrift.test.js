@@ -75,3 +75,9 @@ test("checks: a checker's 'command' that starts with no program isn't run at all
   assert.equal(isRunnable("node -e 1", process.cwd()), true);
   assert.equal(isRunnable("echo ok", process.cwd()), true);
 });
+
+test("checks: the checker is told the order of work never counts against a result (found for real, D-174)", async () => {
+  const { verificationPrompt } = await import("../src/requirements.js");
+  const p = verificationPrompt({ items: [{ id: "R1", kind: "requirement", source: "ask", text: "First run the tests, then write them, then the code." }], verify: "npm test", stat: "", diff: "" });
+  assert.match(p, /order of work can't be shown from the result and never counts against it/);
+});
