@@ -3,7 +3,7 @@
 // or the network.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, mkdirSync, readFileSync, writeFileSync, copyFileSync } from "node:fs";
+import { mkdtempSync, mkdirSync, readFileSync, writeFileSync, copyFileSync, realpathSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { spawnSync } from "node:child_process";
@@ -52,7 +52,7 @@ test("a Codex rollout: shell calls carry their output, read from Codex's JSON wr
 });
 
 test("turn numbers are the same in the agent's log and in cli-baton's stored copy of it", async () => {
-  const cwd = mkdtempSync(join(tmpdir(), "hist-proj-"));
+  const cwd = realpathSync(mkdtempSync(join(tmpdir(), "hist-proj-"))); // macOS: /var is /private/var
   const { env } = home(cwd);
   const gw = await gateway(env);
   try {
@@ -71,7 +71,7 @@ test("turn numbers are the same in the agent's log and in cli-baton's stored cop
 });
 
 test("with the log gone, the stored session answers, with the same numbers", async () => {
-  const cwd = mkdtempSync(join(tmpdir(), "hist-proj-"));
+  const cwd = realpathSync(mkdtempSync(join(tmpdir(), "hist-proj-"))); // macOS: /var is /private/var
   const gw = await gateway({ HOME: mkdtempSync(join(tmpdir(), "hist-empty-")) });
   try {
     gw.sessions.import(readFileSync(FIX("claude-code-2.1.jsonl"), "utf8"), { from: "claude", id: "claude-6f1c2d3e" });
@@ -126,7 +126,7 @@ test("arguments: N, a range, --grep, --json; anything else is refused", () => {
 });
 
 test("a prefix that matches two sessions is refused, naming both", async () => {
-  const cwd = mkdtempSync(join(tmpdir(), "hist-proj-"));
+  const cwd = realpathSync(mkdtempSync(join(tmpdir(), "hist-proj-"))); // macOS: /var is /private/var
   const { home: h, env } = home(cwd);
   const proj = join(h, ".claude", "projects", claudeSlug(cwd));
   copyFileSync(FIX("claude-code-2.1.jsonl"), join(proj, "6f1c2d3e-1111-4000-8000-00000000c1a0.jsonl"));
@@ -192,7 +192,7 @@ test("a fact the budget dropped from the handoff comes back word for word throug
 });
 
 test("MCP baton_history: the same selection as hist, read-only", async () => {
-  const cwd = mkdtempSync(join(tmpdir(), "hist-proj-"));
+  const cwd = realpathSync(mkdtempSync(join(tmpdir(), "hist-proj-"))); // macOS: /var is /private/var
   const { env } = home(cwd);
   const gw = await gateway(env);
   try {
@@ -210,7 +210,7 @@ test("MCP baton_history: the same selection as hist, read-only", async () => {
 });
 
 test("cli-baton hist on the command line: the prompts, one turn, --json, and a usage line", () => {
-  const cwd = mkdtempSync(join(tmpdir(), "hist-proj-"));
+  const cwd = realpathSync(mkdtempSync(join(tmpdir(), "hist-proj-"))); // macOS: /var is /private/var
   const { env } = home(cwd);
   const run = (...a) => spawnSync(process.execPath, [CLI, "hist", ...a], { cwd, env: { PATH: process.env.PATH, SystemRoot: process.env.SystemRoot, ...env, CLI_BATON_NO_TIP: "1", CLI_BATON_STATE_DIR: join(cwd, ".clibaton") }, encoding: "utf8" });
   const list = run("latest");
