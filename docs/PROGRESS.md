@@ -1392,3 +1392,56 @@ Fact retention stayed at 97.9%, 98.3% and 97.9% in all three.
 - Run `cli-baton continue --show` on a few real long sessions, one compacted, and read Decisions and Facts. The 98.2% comes from rules written after reading the fixtures, so it isn't a held-out score.
 - Run `cli-baton doctor`, and add any record kinds it names as unknown that are harmless. The known-kinds list is from the shapes seen so far.
 - In a real handoff from a real repo: is the code map right and useful, and does an agent use it?
+
+## Handoffs that lose nothing, a brief, learning from results (2026-12-21)
+
+Stacked pull requests, each one part, none merged. All of it was built in the cloud, with no real
+agent and no real log: what needs the maintainer's PC is listed at the end.
+
+| Part | Decision | PR | Measured |
+| --- | --- | --- | --- |
+| D1 Handoffs that lose nothing: `cli-baton hist`, `baton_history` | D-175 | #152 | a fact the budget dropped comes back word for word; the handoff's line is 33 tokens |
+| D2 Codex's encrypted compaction | D-176 | #153 | the old import raised a false unknown-record warning and took the wrong goal from a rollout that starts at the compaction |
+| A The brief | D-177 | #155 | at most about 600 tokens; the sharpen prompt is 100 tokens for "Add dark mode." |
+| B Learning from results | D-178 | #156 | simulation only (part C) |
+| C Proof | D-179 | this one | the simulation below; `scripts/brief-ab.mjs` for real agents |
+
+**Eval (`npm run eval`), before and after.**
+
+| | Before (main, 2fd3d09) | After (every part) |
+| --- | --- | --- |
+| Fact retention at 25 / 35 / 50% budgets | 97.9 / 98.3 / 97.9% | 97.9 / 98.8 / 97.9% |
+| Handoff precision | 98.2% (54 of 55) | 98.2% (54 of 55) |
+| Recall | 95.2% (59 of 62) | 95.2% (59 of 62) |
+| Handoff file, average | 559 tokens | 589 tokens (+30: the history line) |
+
+The history line first cost 8 facts at the 25% budget (94.6%). D-175 has the measurement and the fix.
+
+**Simulated, not measured (C1, `test/learn-simulation.test.js`, fixed seeds).**
+- Routing: 4 fake agents, each with its own success rate and cost. Over 400 relays it settled on
+  the cheapest one that succeeds, which started 96 of the last 100. It never explored onto the
+  best tier, and with no evidence it kept the default order.
+- Brief: listed last, the variant with criteria was chosen at least 70 of the last 100 times where
+  criteria raise the first-turn finish rate.
+- Checkers: one that raises false alarms dropped under one half of trust and moved last.
+
+These are properties of the method, not results. Real data comes from real relays, and from
+whether their branches get merged.
+
+**What the maintainer should run locally to confirm it.**
+1. `git pull`, then check out the last branch of the stack, and `npm test` in packages/core.
+2. `cli-baton hist latest` in a folder where you used Claude Code or Codex. Then
+   `cli-baton hist latest <N>` for a turn, and `--grep <word>` for a word you remember. Compare
+   with the agent's own history, also before a compaction.
+3. `cli-baton continue --show` on a compacted Codex session, if you have one: is the stand-in
+   readable, and is the goal right?
+4. `cli-baton relay "<a one-line goal>" --show-brief` in a real project: are the tests, checks,
+   changelog and the other agent's file right? A vague goal makes one cheap call (cached).
+5. The brief, measured: prepare the clones once with
+   `node bench/real-repos.mjs --preflight --repos <dir>`, then run
+   `node scripts/brief-ab.mjs --agents claude,codex --repos <dir> --runs 2`. It runs about one
+   relay per task per arm per run on your subscriptions. Send back the JSON it writes, with the
+   correct rates, turns, API cost and cost per correct finish, with 95% intervals.
+6. After a few real relays: `cli-baton learn --show` and the dashboard's "What cli-baton
+   learned". Merge or delete one relay branch, then reload the dashboard: the merge should count.
+

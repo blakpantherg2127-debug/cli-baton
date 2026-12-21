@@ -1803,6 +1803,21 @@ and why. P-entries were provisional choices made while the design awaited approv
   agent that succeeds (96 of the last 100 relays) and never explored onto the best tier. The brief
   with criteria won where criteria helped (chosen in at least 70 of the last 100). A checker raising
   false alarms dropped under one half and moved last. Real data comes from real relays.
+- **D-179 How the brief and the learning are shown to work.** Two kinds of evidence, kept apart, as
+  with live and scripted runs (D-142).
+  - A simulation (`test/learn-simulation.test.js`) with fake agents whose success depends on their
+    model tier and on whether their prompt carried criteria, with fake costs and fixed seeds. It
+    shows three properties of the method, not real results:
+    - routing settles on the cheapest agent that succeeds;
+    - the brief with criteria wins where criteria help;
+    - a checker that raises false alarms loses trust.
+  - `scripts/brief-ab.mjs`, for the maintainer, with real agents. It runs the bench's tasks as
+    one-line goals ("Make Denque iterable."), with the brief off and on, in an order that
+    alternates which arm goes first. A run is correct only when the relay said done and both the
+    acceptance check and the hidden check pass. It reports turns, tokens, API-price cost, verdicts
+    and the cost per correct finish, with Wilson and bootstrap 95% intervals and a paired McNemar
+    test. Learning is off in both arms, so earlier runs can't favour either. Its arithmetic is unit
+    tested with stand-in agents; no real result is claimed until it has been run.
 
   Reviewed with `--show-brief` on cli-baton's own repository before merging, and fixed:
   - It said "Tests live in docs/spec/, named *.md". A spec document in a `spec/` folder counted
