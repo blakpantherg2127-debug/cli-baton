@@ -128,3 +128,27 @@ test("Needs you: a done relay not merged yet offers review and merge commands, a
     assert.equal(after.finished[0].dismissed, true);
   } finally { await s.close(); }
 });
+
+test("Needs you: a dismissed interrupted relay is gone from the running list too, and isn't counted (D-174)", async () => {
+  const r = tmp("needs-dis-");
+  const view = { stateDir: join(r, ".clibaton") };
+  writeRelay(view, { version: 1, id: "old", worktree: join(r, "wt"), goal: "Broken old relay.", status: "running", pid: 999999991, startedAt: 1, turns: [], dismissedAt: Date.now() });
+  const gw = { env: { HOME: tmp("needs-dis-home-") }, stateDir: null, status: () => ({ targets: [] }), sessionStore: { list: () => [] }, redact: (s) => s, config: { targets: {} } };
+  const d = await dashboardReport(gw, { cwds: [r], quota: false, alive: () => false });
+  assert.equal(d.counts.interrupted, 0);
+  const token = "needs-token-0123456789abcdef";
+  const s = await serveDashboard({ gateway: gw, token, port: 0, cwds: () => [r] });
+  try {
+    const page = await (await fetch(s.url + "/")).text();
+    const els = {};
+    const sandbox = {
+      document: { getElementById: (id) => (els[id] ??= { innerHTML: "", textContent: "" }) },
+      location: { hash: `#token=${token}`, pathname: "/" }, localStorage: { getItem: () => null, setItem() {} }, history: { replaceState() {} },
+      URLSearchParams, Date, Math, Number, String, Object, setInterval: () => 0, navigator: {},
+      fetch: async () => ({ status: 200, json: async () => d })
+    };
+    await new Function(...Object.keys(sandbox), `return (async () => { ${page.split("<script>")[1].split("</script>")[0].replace("load().catch", "await load().catch")} })();`)(...Object.values(sandbox));
+    assert.ok(!/Broken old relay/.test(els.relays.innerHTML), els.relays.innerHTML);
+    assert.ok(!/Broken old relay/.test(els.needs.innerHTML));
+  } finally { await s.close(); }
+});

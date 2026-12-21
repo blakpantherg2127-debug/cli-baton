@@ -19,6 +19,7 @@ const REVIEW_ONLY_SCHEMA = { type: "object", required: ["approve", "issues"], pr
 import { resolveOn } from "./continue.js";
 import { byTier } from "./tiers.js";
 import { learnerFor } from "./learn.js";
+import { readModelOrder } from "./model-order.js";
 
 const COOLING = new Set(["quota", "transient", "timeout"]);
 const DIFF_CHARS = 60000;
@@ -57,7 +58,9 @@ export function checkers(gw, st, { review, implementer }) {
   // relay (a prompt too large, a timeout, a backend down) after the rest: trying it first again
   // only costs time.
   const failed = (id) => Boolean(st.checkerFailed?.[id]);
-  const group = (ids) => [...byTier(gw, ids.filter((id) => !failed(id))), ...ids.filter(failed)];
+  // A model the user skipped (`cli-baton models --skip`) doesn't check either (D-182).
+  const skipped = new Set(readModelOrder(gw)?.skip ?? []);
+  const group = (list) => { const ids = list.filter((id) => !skipped.has(id)); return [...byTier(gw, ids.filter((id) => !failed(id)), "check"), ...ids.filter(failed)]; };
   let ordered = [...group(ready.filter((id) => !implProviders.has(gw.config.targets[id]?.provider))), ...group(ready.filter((id) => implProviders.has(gw.config.targets[id]?.provider)))];
   // A checker that raised false alarms or wrote sentences where commands belong goes later (D-178).
   if (st.learn !== false) ordered = learnerFor(gw).orderCheckers(ordered);

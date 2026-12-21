@@ -66,6 +66,7 @@ import { learnerFor, outcomeOf, armOf, claimsDone, isSmallTask, checkMerges } fr
 import { lessonsFor, detectConventions, fixedFailures, pitfallOf } from "./lessons.js";
 import { MARKER_VAR, findStrays, stopStrays, describeStrays } from "./strays.js";
 import { enableGitLongPaths } from "./longpaths.js";
+import { hasModelOrder } from "./model-order.js";
 
 const COOLING = new Set(["quota", "transient", "timeout"]);
 
@@ -1042,14 +1043,14 @@ async function runRelay(gw, o) {
     if (!st.turns.length && st.avoidFirst) { const other = ready.filter((t) => gw.config.targets[t]?.adapter !== st.avoidFirst); if (other.length) ready = other; }
     // Learned: the agent with the best track record on this kind of task goes first (an explicit
     // --on list keeps its order).
-    if (record && !onTargets && ready.length > 1) {
+    if (record && !onTargets && !hasModelOrder(gw) && ready.length > 1) {
       const r = record.rank(st.kind, ready.map((t) => ({ target: t, agent: adapterOf(t) })));
       if (r.reason && r.order.join() !== st.rankNote) { info(`  (${r.reason}; ${r.order[0]} first)`); st.rankNote = r.order.join(); }
       ready = r.order;
     }
     // The first turn's agent and model tier, from what earlier relays of this kind earned (D-178).
-    // With no evidence the default order stands; an explicit --on list always wins.
-    if (learner && !onTargets && !st.turns.length && !st.route && ready.length > 1) {
+    // With no evidence the default order stands; the user's own order (cli-baton models, D-182) and an explicit --on list always win.
+    if (learner && !onTargets && !hasModelOrder(gw) && !st.turns.length && !st.route && ready.length > 1) {
       st.small ??= isSmallTask(st.goal ?? firstUserText(gw, st.sessionId), st.kind);
       const r = learner.route(st.kind, ready.map((t) => ({ target: t, arm: armOf(adapterOf(t), tierOf(t)), tier: tierOf(t) })), { small: st.small, preferBest: (gw.env ?? process.env).CLI_BATON_PREFER === "best" });
       st.route = { first: r.order[0], explored: r.explored };

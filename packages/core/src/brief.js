@@ -20,6 +20,10 @@ export const BRIEF_MODES = ["off", "free", "full"];
 // ---------------------------------------------------------------- conventions read from the repo
 
 const TEST_FILE = /(?:^|\/)(?:tests?|__tests__|spec|specs)\/|\.(?:test|spec)\.[A-Za-z0-9]+$|_test\.(?:go|py|rb|exs?)$|(?:^|\/)test_[^/]+\.py$|Tests?\.(?:java|kt|cs|swift)$/;
+// Only code is a test: a document in a spec/ folder isn't (found for real: cli-baton's own brief said
+// "Tests live in docs/spec/, named *.md").
+const CODE = /\.(?:[cm]?[jt]sx?|py|go|rs|rb|java|kt|cs|swift|php|exs?|scala|c|cc|cpp|h|hpp|m|lua|dart|clj|hs|ml|sh)$/i;
+const isTest = (f) => TEST_FILE.test(f) && CODE.test(f);
 
 /** The repository's files (git's list; a short walk without git), forward slashes, at most `max`. */
 export function repoFiles(cwd, max = 20000) {
@@ -58,8 +62,8 @@ export function testNaming(file) {
  * The existing tests nearest the files the task names: the same name stem first, then the test
  * files closest in the folder tree. Returns { folder, naming, examples }, or null with no tests.
  */
-export function nearestTests(files, named = []) {
-  const tests = files.filter((f) => TEST_FILE.test(f));
+export function nearestTests(files, named = [], words = []) {
+  const tests = files.filter(isTest);
   if (!tests.length) return null;
   const stem = (f) => basename(f).replace(/\.(?:test|spec)(?=\.)/, "").replace(/^test_/, "").replace(/_test(?=\.)/, "").replace(/\.[^.]+$/, "").toLowerCase();
   const common = (a, b) => { const x = a.split("/"), y = b.split("/"); let i = 0; while (i < x.length - 1 && i < y.length - 1 && x[i] === y[i]) i++; return i; };
@@ -72,6 +76,9 @@ export function nearestTests(files, named = []) {
       if (v > score.get(t)) score.set(t, v);
     }
   }
+  // A test named for a word of the goal ("the dashboard" → dashboard.test.js) is the nearest.
+  const want = new Set(words.map((w) => String(w).toLowerCase()).filter((w) => w.length >= 4));
+  for (const t of tests) if (want.has(stem(t))) score.set(t, score.get(t) + 20);
   const ranked = [...tests].sort((a, b) => score.get(b) - score.get(a) || a.length - b.length || (a < b ? -1 : 1));
   const top = ranked[0];
   const folder = top.includes("/") ? top.slice(0, top.lastIndexOf("/") + 1) : "./";
@@ -178,7 +185,7 @@ export function briefSections({ cwd, goal = "", texts = [], files = [], verify =
   const conv = [];
   if (verify) conv.push(`The test command is \`${verify}\`${verifyFrom ? ` (${verifyFrom})` : ""}.`);
   if (variant !== "lean" && cwd) {
-    const t = nearestTests(repo, named);
+    const t = nearestTests(repo, named, String(goal ?? "").split(/[^A-Za-z0-9_-]+/));
     if (t) conv.push(`Tests live in ${t.folder}, named ${t.naming}; the nearest are ${t.examples.join(" and ")}.`);
     for (const c of projectChecks(cwd, verify ?? "").slice(0, 3)) conv.push(`\`${c}\` must keep passing too.`);
     const cl = changelogShape(cwd);
@@ -201,13 +208,13 @@ export function briefSections({ cwd, goal = "", texts = [], files = [], verify =
     const lines = [];
     if (done.length) lines.push(`Done so far: ${done.map((x) => clip(x, 140)).join("; ")}.`);
     if (todo.length) lines.push(`Still to do: ${todo.map((x) => clip(x, 140)).join("; ")}.`);
-    if (lines.length) { sections.push({ id: "pickup", title: "Where it stands", lines, priority: 4 }); parts.push("where it stands"); }
+    if (lines.length) { sections.push({ id: "pickup", title: "Where it stands", lines, priority: 5 }); parts.push("where it stands"); }
   }
   // The checklist.
   const signal = [goal, ...texts, ...named].join("\n");
   const chosen = checklistFor(signal);
   const lines = chosen.flatMap((c) => (variant === "lean" && !c.always ? [] : c.items));
-  sections.push({ id: "checklist", title: "Before you call it done", lines, priority: 1 });
+  sections.push({ id: "checklist", title: "Before you call it done", lines, priority: 4 });
   parts.push(`checklist${chosen.length > 1 && variant !== "lean" ? ` (${chosen.filter((c) => !c.always).map((c) => c.id).join(", ")})` : ""}`);
   return { sections, parts };
 }
@@ -255,6 +262,8 @@ export function sharpenPrompt(goal, { lang = null, files = [] } = {}) {
   return [
     "Read this coding task as a careful engineer would, and list 3 to 8 concrete acceptance criteria and edge cases that a finished change should meet.",
     "Each item: one short, checkable sentence. Stay within what the task asks; add no new features. Answer only with the JSON object.",
+    // It hasn't seen the code (found for real: "written in CommonJS style" for an ES-module project).
+    "You haven't seen the code: say only what the change must do, nothing about its style, files or tests.",
     lang ? `Project language: ${lang}.` : null,
     files.length ? `Files it names: ${files.slice(0, 6).join(", ")}.` : null,
     `Task: ${String(goal).trim().slice(0, 1200)}`
