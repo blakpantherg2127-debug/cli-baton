@@ -1687,3 +1687,31 @@ and why. P-entries were provisional choices made while the design awaited approv
   their two header lines into one. Retention is 97.9% / 98.8% / 97.9% at 25/35/50% budgets
   (before: 97.9% / 98.3% / 97.9%); handoff precision is unchanged at 98.2%. A test drops a fact
   from a handoff by the budget and gets it back word for word through `hist`.
+- **D-176 Codex's encrypted compaction.** When Codex compacts a session, its rollout gets a
+  `compacted` row: `message` is the summary and `replacement_history` the history the session goes
+  on with. When OpenAI's servers did the compacting, `message` is empty and the summary is an
+  encrypted `compaction` item only OpenAI can read. Codex also writes that item, and the
+  `context_compaction` item, as `response_item` rows of their own (its rollout policy persists both).
+
+  What the import did before, checked on a fixture in that shape:
+  - The `compacted` row was read past without a word, along with a summary Codex wrote itself.
+  - No turns were lost: the rollout keeps every turn before the compaction, and the goal (Codex's
+    `/goal`) came through.
+  - The `response_item` of type `compaction` raised "1 record of a kind cli-baton doesn't know yet
+    was skipped". It is known now, with `context_compaction` and `compaction_trigger`.
+  - A rollout that starts at the compaction lost what was asked before it: its goal became the next
+    request ("Now add a test for the 429 response…").
+
+  Now the row becomes a system turn. A readable summary is kept as is. An encrypted one gets a
+  stand-in, marked "Codex's own summary is encrypted; rebuilt from what's readable", with:
+  - the user messages Codex kept (injected instructions left out), the first one as the request;
+  - the conversation just before the compaction, newest first up to about 12k tokens: the user's
+    and the assistant's words in full, one line per tool call and the first meaningful line of its
+    output;
+  - the last assistant reply, always kept whole.
+
+  The handoff reads it as a compaction summary, so it adds no facts of its own, and a prompt leaves
+  it out when the turns it repeats are in the session, since then it would cost tokens for nothing.
+  Earlier turns stay reachable word for word through `cli-baton hist` (D-175). `npm run eval` is
+  unchanged: 97.9% / 98.8% / 97.9%, precision 98.2%.
+
