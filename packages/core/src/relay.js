@@ -215,10 +215,10 @@ export function turnPrompt(st, tests) {
   // Corrections the user made since the last turn: said first, whatever else the turn is about.
   if (st.pendingCorrections?.length) return `The user corrected the task. Where this differs from what was asked before, this holds now:\n${st.pendingCorrections.map((c) => `- ${c}`).join("\n")}\n\n${turnPrompt({ ...st, pendingCorrections: null }, tests)}`;
   if (!st.turns.length && st.pickedUp) {
-    return `Continue the task where we left off. Check the current state of the repo first. If the handoff says something was in progress when the session stopped, finish that first; then continue with the latest request. When the task is complete, \`${st.verify}\` must pass. cli-baton runs it after every turn and commits a checkpoint. ${testsAdvice(st)}`;
+    return `Continue the task where we left off. Check the current state of the repo first. If the handoff says something was in progress when the session stopped, finish that first; then continue with the latest request. When the task is complete, \`${st.verify}\` must pass. cli-baton runs it after every turn and commits a checkpoint.${testsAdvice(st) ? ` ${testsAdvice(st)}` : ""}`;
   }
   if (!st.turns.length) {
-    return `${st.goal}\n\nWork in this repository until the task is complete. When you are done, \`${st.verify}\` must pass. cli-baton runs it after every turn and commits a checkpoint. ${testsAdvice(st)} ${UNATTENDED}`;
+    return `${st.goal}\n\nWork in this repository until the task is complete. When you are done, \`${st.verify}\` must pass. cli-baton runs it after every turn and commits a checkpoint. ${testsAdvice(st) ? `${testsAdvice(st)} ` : ""}${UNATTENDED}`;
   }
   // The last turn ended on a question and changed nothing: say plainly that no one will answer.
   if (st.asked) {
@@ -257,9 +257,9 @@ export const BASELINE_LIMIT_MS = 60 * 60000;
 const vopts = (st, o, gw) => ({ signal: o.signal, env: gw.env, timeoutMs: st.verifyTimeoutMs ?? VERIFY_LIMIT_MS });
 
 const UNATTENDED = "Nobody can answer questions while this runs: where something is unclear, choose what the goal most likely means, say what you chose in your final message, and carry on.";
-// Found for real on cli-baton's own 13-minute suite: Codex ran it twice inside its turn and hit the
-// 30-minute turn limit; Claude Code started it in the background and ended its turn, waiting for a
-// notice that never comes in a headless run. cli-baton runs the tests after every turn anyway.
+// Found for real on cli-baton's own 13-minute suite: Codex ran it inside its turn and hit the
+// 30-minute turn limit; Claude Code ran it again and again in the background (hitting its own
+// 10-minute limit, then restarting it). cli-baton runs the tests after every turn anyway.
 export const SLOW_TESTS_MS = 2 * 60000;
 /**
  * A turn's time limit with a slow suite: the usual one (30 minutes, or the config's) plus room for
@@ -270,11 +270,10 @@ export function turnLimit(gw, st) {
   const base = gw.settings?.timeouts?.agent_ms ?? 1800000;
   return { timeoutMs: base + 2 * st.testMs };
 }
-/** What a turn is told about running tests: never in the background, and with a slow suite, only what the change touches. */
+/** What a turn is told about a slow suite (nothing for a fast one): cli-baton runs it, so run only what the change touches. */
 export function testsAdvice(st) {
-  const bg = "Don't start commands in the background: your turn ends when you stop, and nothing tells you when they finish.";
-  if (!(st.testMs >= SLOW_TESTS_MS)) return bg;
-  return `\`${st.verify}\` takes about ${Math.round(st.testMs / 60000)} minutes, and cli-baton runs it after your turn: run only the tests for what you change, not the whole suite. ${bg}`;
+  if (!(st.testMs >= SLOW_TESTS_MS)) return "";
+  return `\`${st.verify}\` takes about ${Math.round(st.testMs / 60000)} minutes, and cli-baton runs it after your turn: run only the tests for what you change, not the whole suite.`;
 }
 
 /**
