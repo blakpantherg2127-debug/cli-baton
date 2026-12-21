@@ -1503,3 +1503,30 @@ Two pull requests, built in the cloud with stand-ins for Tailscale, phones and w
    relay should go on at the same speed and print one "wasn't delivered … dropped" note per event.
 4. Optional: a real HTTPS receiver (for example a request bin you control); the payload has the
    folder's name, the relay id and the events above, never code.
+
+## Overnight, 2026-12-21: Create PR, auto mode's safety net, the dashboard's events, `report`
+
+Built in the cloud with the fake CLIs and stand-ins; nothing ran on a real agent. docs/OVERNIGHT.md
+has what is open and what to check on a real machine.
+
+| Part | Decision | PR | Tested with |
+| --- | --- | --- | --- |
+| Create PR for done work: `relay --open-pr`, a dashboard button | D-185 | #167 | an injected opener in place of `gh`, loopback requests |
+| Auto mode falls back to safe on a CLI too old for it | D-188 | #168 | the fake CLIs' modern and legacy help |
+| Relay events on the dashboard: Recent, each running relay's last 3 | D-189 | #171 | a temp state folder, the page's script in Node |
+| The dashboard fits a phone: stacked tables, full-width buttons | D-190 | #170 | the page's CSS read in Node |
+| `cli-baton report`: what happened overnight; `bug-report` for the bundle | D-191 | #172 | fixture relays and events |
+| `events --follow` reads the log only when it changes | D-187 | #174 | the CLI on a temp state folder |
+| `events --test-webhook`, and the signature check in Python | D-187 | #176 | receivers on 127.0.0.1 (Node, and the Python one by hand) |
+| A resumed relay you had dismissed shows again (bug) | | #177 | a scripted relay |
+| The README's commands are checked against the CLI's help | | #173 | the CLI's own help |
+| `npm test` uses a state folder of its own (bug in the tests) | | #178 | a full run; the real state folder unchanged |
+| Tests for the least-covered files (HTTP streams, DeepSeek, npm shims) | | #179 | a local fake HTTP server |
+
+**What the maintainer should run locally.**
+1. `cli-baton doctor`: each agent has a `permissions:` line. On an up-to-date Claude Code and
+   Codex it says `auto`.
+2. A relay without `--pr` that ends done: press **Create PR** on the dashboard's "Needs you"
+   card. A draft PR opens on `baton/pr-<id>`, and the card then shows its link.
+3. The dashboard on your phone: no sideways scrolling, and "Recent" lists the latest events.
+4. In the morning: `cli-baton report` (or `--since 2d`) lists what the night's relays did.
