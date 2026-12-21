@@ -170,7 +170,8 @@ are emulated: one delta when the call completes.
   tools disabled in a neutral temp directory, so they don't pick up the host project's context
   by accident (current flags: `--tools ""`, `--sandbox read-only`, `--disable shell_tool`, …).
 - **`agent`:** the CLI runs in `cwd` with whatever tools and permissions the *user's own CLI
-  config* allows. The gateway adds no permission flags. The handoff (§6) adds workspace
+  config* allows. Read-only agent turns add no permission flags; an editing turn runs in the
+  permission mode the user chose (auto, full or safe; D-184, D-188). The handoff (§6) adds workspace
   state: `git status`, the diff stat, and files touched since the session started. This is the
   mode for "start a coding task on Claude, finish on Codex".
 
