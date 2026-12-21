@@ -1624,6 +1624,44 @@ and why. P-entries were provisional choices made while the design awaited approv
 
   A model with no known price is counted as such and never guessed. Checked for real: a one-word
   Haiku call is $0.00016, and a one-word Codex call $0.0075.
+- **D-174 The dashboard leads with what needs you, and every item has its action.** The page
+  showed state; what to do about it was left to the reader. A "Needs you" list now comes first:
+  - **Stopped sessions:** a Claude Code or Codex session (the last 24 hours) whose last activity is
+    its usage wall, shown with its folder, the limit and the user's last request. **Finish it
+    unattended** starts `relay --pickup --from <tool> --file <its log>` there. Detection reads the
+    agents' own logs, read only, as `watch` does. A Codex log's folder comes from its first line,
+    which a long session's tail doesn't contain.
+    - Never offered: a session that went on after its wall, one a relay already picked up, one
+      cli-baton ran itself (its native id is in a cli-baton session; found for real: two of the
+      four walls of the last week were cli-baton's own relay agents), and anything in cli-baton's
+      worktree, bench or test folders.
+  - **Interrupted relays:** Resume.
+  - **Done work not merged yet** (the last 7 days, the branch not in its target): commands to
+    review and merge it, with copy buttons. Squash merges into a different branch aren't seen as
+    merged yet.
+  - **Stuck or unproven relays:** the exact command to carry on with a correction.
+
+  Each item can be dismissed. Nothing is deleted: a relay gets a `dismissedAt` mark, written only
+  when it is finished or interrupted, never while it runs. A session goes on a list in the state
+  folder. Both POST endpoints need the token. Finish-it only starts a session the dashboard itself
+  lists, and never twice. The Spending section opens with the verified work's value at API prices
+  and its cost per verified task, and long summaries fold away. The other Codex models are now
+  priced too (OpenAI's pricing page, 2026-12-20), and the real-repo bench records each run's
+  tokens, checks and API-price cost, with a cost-per-verified-task line.
+
+  Found for real while checking this end to end, with a real Claude Code session cut off after 3
+  turns and picked up through the Finish button's own launcher:
+  - **The session's test command wasn't found.** Agents never run a bare test command. They run
+    `cd "<project>" && node --test test/cal.test.js; echo ---; cat src/cal.js`, which D-170 left
+    out as chained, so the relay fell back to `npm test`. A command line is now split into its
+    steps (newlines, &&, ||, ; outside quotes, heredoc bodies skipped). A step counts after a `cd`
+    into the project itself (Git Bash's `/c/…` too), never after a `cd` anywhere else.
+  - **Finished work was sent back over the order of work.** "First run the tests, then write them,
+    then the code, running them after each step": Sonnet rightly said the order can't be shown
+    from a result. The relay still counted it as unmet, so correct work (7 tests passing) took
+    3 turns and ended "not done". The checker is now told that the order of work never counts
+    against a result, only what a sentence asks the result to contain. One real Sonnet check of
+    that same branch then found both requirements met, with evidence that holds, for $0.0075.
 - **D-175 Handoffs that lose nothing.** A handoff is a compact summary within a budget: whatever it
   leaves out was gone for the next agent, which could only guess or ask. Now every exact turn is
   one command away, and the handoff says so.
