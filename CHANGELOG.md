@@ -6,6 +6,7 @@ before 1.0, minor versions may change the API.
 ## 0.2.0 (not yet published)
 
 ### cli-baton
+- **The dashboard counts an interrupted relay and says how to pick it up** (`test/dashboard.test.js`): a relay whose process stopped before it finished was listed but counted in none of the boxes; it now has its own count and points to `cli-baton relay --resume-all`. Errors stored by older relays show without git's progress lines too.
 - **Refresh Claude usage on request** (`test/dashboard.test.js`, D-169): a dashboard button and `cli-baton quota --refresh-claude` make one tiny Claude call (Haiku, one word) to read Claude's current usage; never on its own, at most once a minute.
 - **Usage readings say how old they are, and a limit hit in Claude Code shows on the dashboard** (`test/dashboard.test.js`, D-168): "12% used · read 35h ago"; a limit Claude Code hit on its own is read from its logs (read only) and shown until it resets. Worktree errors drop git's progress lines.
 - **The dashboard shows only usage still in effect, and Codex runs the model you chose** (`test/dashboard.test.js`, D-167): a window that has reset since it was read is no longer shown as current; the model in Codex's config.toml is used when your account has it, the account default only as a fallback.

@@ -9,7 +9,7 @@ import { existsSync, readdirSync, statSync, openSync, readSync, closeSync } from
 import { claudeProjectsDir } from "./locate.js";
 import { join, resolve, basename } from "node:path";
 import { tokenMatches } from "./server.js";
-import { listRelays } from "./relay.js";
+import { listRelays, gitError } from "./relay.js";
 import { readQueue } from "./relay-queue.js";
 import { readRegistry, pidAlive } from "./supervise.js";
 import { quotaReport } from "./quota-view.js";
@@ -61,7 +61,8 @@ function relayRow(st, project, now, alive) {
     spent: st.spent ?? { input: 0, output: 0, usd: 0 },
     verification: v ? { ok: Boolean(v.ok), full: fullCheck(st, v), note: v.note ?? null, problems: v.problems ?? [], checks: (v.checks ?? []).map((c) => ({ command: c.hidden ? `hidden: ${c.command}` : c.command, ok: c.exitCode === 0 })), clean: v.clean ? Boolean(v.clean.ok) : null, sha: v.sha ? String(v.sha).slice(0, 12) : null }
       : st.pendingVerification?.length ? { ok: false, full: false, problems: st.pendingVerification, note: null, checks: [], clean: null, sha: null } : null,
-    summary: st.summary ?? null,
+    // Relays from before D-168 stored git's progress lines in their message; shown without them.
+    summary: st.summary ? gitError(st.summary) : null,
     merge: st.merge ? { into: st.merge.into, clean: st.merge.clean, conflicts: st.merge.conflicts ?? [] } : null
   };
 }
@@ -136,7 +137,7 @@ export async function dashboardReport(gw, { cwds = [], projects = null, now = Da
   const verified = relays.filter((r) => r.verification);
   return {
     at: now,
-    counts: { running: active.filter((r) => r.phase === "running").length, waiting: active.filter((r) => r.phase === "waiting").length, queued: queued.length, finished: relays.length - active.length, verified: verified.filter(isVerified).length },
+    counts: { running: active.filter((r) => r.phase === "running").length, waiting: active.filter((r) => r.phase === "waiting").length, interrupted: active.filter((r) => r.phase === "interrupted").length, queued: queued.length, finished: relays.length - active.length, verified: verified.filter(isVerified).length },
     relays: active, queued, finished, agents, spending,
     trackRecord: (() => { try { return trackRecordFor(gw).table(); } catch { return []; } })(),
     projects: list.map((p) => ({ name: p.name, path: p.path ?? null }))
@@ -183,11 +184,11 @@ function relay(r){const ph=r.phase==="waiting"&&r.awaiting?["warn","waiting for 
  const spend=r.spent&&(r.spent.input||r.spent.output)?num(r.spent.input+r.spent.output)+' tokens'+(r.spent.usd?' · '+usd(r.spent.usd):''):'';
  return '<div class="card"><div class="row"><span class="goal">'+esc(r.goal||"(picked up session)")+'</span><span class="st '+ph[0]+'">'+esc(ph[1])+'</span></div>'+
  '<div class="muted">'+where+' · '+(r.turns===1?"1 turn":r.turns?r.turns+" turns":"no turns yet")+(r.agents.length?' on '+r.agents.map(esc).join(", "):'')+(r.switches?' · switched '+r.switches+'×':'')+(now?' · '+now:'')+(r.tests?' · tests: '+esc(r.tests):'')+(spend?' · '+spend:'')+(r.startedAt?' · started '+rel(r.startedAt):'')+'</div>'+
- (r.phase==="finished"?verif(r.verification,r.status)+(r.summary?'<div class="muted" style="white-space:pre-line">'+esc(r.summary)+'</div>':''):(r.verification?verif(r.verification,r.status):''))+(r.merge?'<div class="muted">'+(r.merge.clean?'merges cleanly into '+esc(r.merge.into):'conflicts with '+esc(r.merge.into)+' in '+r.merge.conflicts.map(esc).join(", "))+'</div>':'')+'</div>'}
+ (r.phase==="interrupted"?'<div class="muted">its process stopped (a crash, a reboot or a kill) before it finished; <code>cli-baton relay --resume-all</code> picks it up where it was</div>':'')+(r.phase==="finished"?verif(r.verification,r.status)+(r.summary?'<div class="muted" style="white-space:pre-line">'+esc(r.summary)+'</div>':''):(r.verification?verif(r.verification,r.status):''))+(r.merge?'<div class="muted">'+(r.merge.clean?'merges cleanly into '+esc(r.merge.into):'conflicts with '+esc(r.merge.into)+' in '+r.merge.conflicts.map(esc).join(", "))+'</div>':'')+'</div>'}
 async function load(){const res=await fetch("/dashboard.json",{headers:{authorization:"Bearer "+token}});
  if(res.status===401){$("sub").textContent="Open the link printed by cli-baton dashboard (it carries the token).";return}
  const d=await res.json();$("sub").textContent=d.projects.length+" project(s) · updated "+new Date(d.at).toLocaleTimeString();
- const c=d.counts;$("stats").innerHTML=[["running",c.running],["waiting",c.waiting],["queued",c.queued],["finished",c.finished],["done and verified",c.verified]].map(([k,v])=>'<div class="stat"><b>'+v+'</b><span>'+k+'</span></div>').join("");
+ const c=d.counts;$("stats").innerHTML=[["running",c.running],["waiting",c.waiting],...(c.interrupted?[["interrupted",c.interrupted]]:[]),["queued",c.queued],["finished",c.finished],["done and verified",c.verified]].map(([k,v])=>'<div class="stat"><b>'+v+'</b><span>'+k+'</span></div>').join("");
  $("relays").innerHTML=d.relays.length?d.relays.map(relay).join(""):'<p class="empty">No relay is running.</p>';
  $("queued").innerHTML=d.queued.length?'<table><tr><th>task</th><th>project</th><th>state</th></tr>'+d.queued.map((q)=>'<tr><td>'+esc(q.goal)+'</td><td>'+esc(q.project)+'</td><td>'+(q.notBefore?'waits for a reset, '+rel(q.notBefore):esc(q.status))+(q.queueRunning?'':' <span class="muted">(queue not running)</span>')+'</td></tr>').join("")+'</table>':'<p class="empty">Nothing queued.</p>';
  $("agents").innerHTML='<table><tr><th>agent</th><th>state</th><th>limit</th><th>reset</th></tr>'+d.agents.map((a)=>{const st=a.claudeWall?["warn","at its limit (in Claude Code)"]:a.state==="ready"?["ok","ready"]:a.state==="cooling"?["warn","at its limit"]:a.state==="over-budget"?["warn","over budget"]:["bad",a.state];
@@ -269,7 +270,7 @@ export function readClaudeWall(env = process.env, now = Date.now()) {
 }
 
 export function renderDashboardText(d) {
-  const lines = [`${d.counts.running} running, ${d.counts.waiting} waiting, ${d.counts.queued} queued, ${d.counts.finished} finished (${d.counts.verified} done and verified)`];
+  const lines = [`${d.counts.running} running, ${d.counts.waiting} waiting, ${d.counts.interrupted ? `${d.counts.interrupted} interrupted, ` : ""}${d.counts.queued} queued, ${d.counts.finished} finished (${d.counts.verified} done and verified)`];
   for (const r of d.relays) lines.push(`  ${r.phase.padEnd(11)} ${r.project}: ${r.goal ?? "(picked up)"} · ${r.turns} turn(s)${r.agent ? ` · on ${r.agent}` : ""}${r.awaiting ? ` · waiting for ${r.awaiting}` : ""}${r.waitingUntil ? ` · resumes ${new Date(r.waitingUntil).toLocaleString()}` : ""}`);
   for (const q of d.queued) lines.push(`  queued      ${q.project}: ${q.goal}`);
   lines.push("Agents:");
