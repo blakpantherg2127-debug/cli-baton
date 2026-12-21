@@ -255,6 +255,8 @@ Experimental: these work, but may change or go away before 1.0
   run "<prompt>" [--model best] [--session id] [--agent [--allow-edits]] [--verify "npm test"] [--json]
                          one prompt with failover across your backends, streamed; an agent that hits
                          its limit mid-answer hands over to the next one (--no-switch to stop instead)
+  learn [--show | --reset]  what cli-baton learned from its relays: the best agent, model and brief
+                         per kind of task (merged branches count most), and each checker's trust
   track-record [--reset] which agent finishes which kind of task on this machine (what relay and
                          continue learn from); counts only, no goals or code
   lessons [--add "<note>"] [--forget note|fix|command <n>] [--clear] [--json]
@@ -447,6 +449,8 @@ async function main() {
       const lock = auto.takeWatchLock(defaultSharedDir());
       if (!lock.ok) { console.log(`watch is already running (pid ${lock.pid}); nothing to do.`); return 0; }
       const gw = await createGateway(gwOpts());
+      // Whether finished relays' branches were merged since (D-177): what cli-baton learns from.
+      try { const { checkMerges } = await import("../src/learn.js"); await checkMerges(gw); } catch { /* learning never stops the watch */ }
       // Started at login, maybe after a reboot that cut relays off: resume them before watching.
       try { await resumeCutOffRelays(); } catch (e) { console.error(`watch: could not resume cut-off relays: ${e.message}`); }
       const startRelay = verify ? (wall) => {
@@ -573,6 +577,19 @@ async function main() {
       console.log(L.table());
       const text = L.render();
       if (text) console.log(`\nWhat every agent here is told:\n\n${text}`);
+      return 0;
+    }
+    case "learn": {
+      // What cli-baton learned from its own relays (D-177): which agent, model tier and brief work
+      // best per kind of task, and how far each checker can be trusted. Local only.
+      const { Learner, describeLearned, checkMerges } = await import("../src/learn.js");
+      const { defaultSharedDir } = await import("../src/state.js");
+      const { join } = await import("node:path");
+      const L = new Learner({ file: join(defaultSharedDir(), "learned.json") });
+      if (flags.has("--reset")) { L.reset(); console.log("What cli-baton learned is cleared; it starts again from its defaults."); return 0; }
+      if (!flags.has("--show") && rest.some((a) => a.startsWith("--"))) { console.error("usage: cli-baton learn [--show | --reset]"); return 2; }
+      await checkMerges({ _learner: L, env: process.env });
+      console.log(describeLearned(L.summary()));
       return 0;
     }
     case "track-record": {

@@ -62,6 +62,7 @@ export { FINAL_STATUSES, RELAY_EXIT, exitCodeFor, queueExitCode } from "./relay-
 import { mkdtempSync } from "node:fs";
 import { trackRecordFor, taskKind, langOf } from "./track-record.js";
 import { briefMode, isVague, sharpen, composeBrief, withBrief, briefLine } from "./brief.js";
+import { learnerFor, outcomeOf, armOf, claimsDone, isSmallTask, checkMerges } from "./learn.js";
 import { lessonsFor, detectConventions, fixedFailures, pitfallOf } from "./lessons.js";
 import { MARKER_VAR, findStrays, stopStrays, describeStrays } from "./strays.js";
 import { enableGitLongPaths } from "./longpaths.js";
@@ -529,7 +530,7 @@ async function runRelay(gw, o) {
   // What this project has taught earlier agents: recorded as the relay runs, and handed to every
   // agent the gateway calls here (--no-learn: neither).
   const lessons = o.learn === false ? null : lessonsFor(gw);
-  if (o.learn === false) gw.noLessons = true;
+  if (o.learn === false) { gw.noLessons = true; st.learn = false; }
   // Completion verification settings live in the state, so a resume keeps them.
   if (!st.turns.length && !st.verification) {
     st.checks = [...new Set([...(st.checks ?? []), ...[].concat(o.check ?? []).filter(Boolean)])];
@@ -620,6 +621,12 @@ async function runRelay(gw, o) {
   const adapterOf = (t) => gw.config.targets[t]?.adapter ?? t;
   if (!st.kind) { st.kind = taskKind(st.goal ?? firstUserText(gw, st.sessionId), o.cwd); writeRelay(gw, st); }
   const record = o.learn === false ? null : (o.trackRecord ?? trackRecordFor(gw));
+  // What earlier relays taught (D-177): before a new relay decides anything, whether this repo's
+  // finished relays were merged since, the strongest signal there is.
+  const learner = o.learn === false ? null : (o.learner ?? learnerFor(gw));
+  const tierOf = (t) => gw.config.targets[t]?.tier ?? null;
+  const repoDir = o.repo ?? st.repo ?? o.cwd;
+  if (learner && !st.turns.length) await (o.checkMerges ?? checkMerges)(gw, { repo: repoDir, signal: o.signal });
   const agentTargets = onTargets ?? Object.keys(gw.config.targets).filter((id) => gw.status().targets.find((s) => s.target === id)?.capabilities?.agentMode);
   const agentCount = new Set(agentTargets.map(adapterOf)).size;
   // With other agents to switch to, "stuck" waits until the next agent has had its turns too.
@@ -795,6 +802,8 @@ async function runRelay(gw, o) {
     }
     st.status = status; st.summary = summary; st.endedAt = now();
     writeRelay(gw, st);
+    // One small outcome record per relay (D-177), local only.
+    try { learner?.addOutcome(outcomeOf(st, { adapterOf, tierOf, now: now(), repo: repoDir })); } catch (e) { info(`  note: couldn't record what this relay taught: ${e.message}`); }
     notify({ title: relayTitle(status), message: summary });
     await phone(status, doneLine, st.pr?.url);
     info(`\n${status === "done" ? "✓" : "■"} ${summary}`);
@@ -816,6 +825,9 @@ async function runRelay(gw, o) {
       st.verifyFailures = st.lastFailedTree === tree ? (st.verifyFailures ?? 0) + 1 : 1;
       st.lastFailedTree = tree;
       st.pendingVerification = ver.problems;
+      // The tests pass but the work isn't verified: a done claim on that turn was false (D-177).
+      const lastTurn = st.turns.at(-1);
+      if (lastTurn?.claimedDone) lastTurn.falseDone = true;
       writeRelay(gw, st);
       for (const p of ver.problems) { const k = pitfallOf(p); if (k) lessons?.pitfall(k[0], k[1]); }
       info(`  ✗ not done yet: ${ver.problems.join("; ")}`);
@@ -1035,6 +1047,17 @@ async function runRelay(gw, o) {
       if (r.reason && r.order.join() !== st.rankNote) { info(`  (${r.reason}; ${r.order[0]} first)`); st.rankNote = r.order.join(); }
       ready = r.order;
     }
+    // The first turn's agent and model tier, from what earlier relays of this kind earned (D-177).
+    // With no evidence the default order stands; an explicit --on list always wins.
+    if (learner && !onTargets && !st.turns.length && !st.route && ready.length > 1) {
+      st.small ??= isSmallTask(st.goal ?? firstUserText(gw, st.sessionId), st.kind);
+      const r = learner.route(st.kind, ready.map((t) => ({ target: t, arm: armOf(adapterOf(t), tierOf(t)), tier: tierOf(t) })), { small: st.small, preferBest: (gw.env ?? process.env).CLI_BATON_PREFER === "best" });
+      st.route = { first: r.order[0], explored: r.explored };
+      learner.noteRoute(r.explored);
+      if (r.reason) info(`  (${r.reason}; ${r.order[0]} first)`);
+      ready = r.order;
+      writeRelay(gw, st);
+    }
     // An agent that keeps failing goes to the back: the work moves to the next agent with no command.
     const demoted = (st.demoted ?? []).filter((t) => ready.includes(t));
     const fresh_ = ready.filter((t) => !demoted.includes(t));
@@ -1154,7 +1177,9 @@ async function runRelay(gw, o) {
     addSpend(st, result);
     delete st.inFlight;
     st.crashes = 0;
-    st.turns.push({ n: st.turns.length + 1, target: result.target, handoffFrom: result.handoff?.from ?? null, at: now(), tests: lastTests, commit: commit.sha, diffHash: commit.treeHash, head: (await git(o.cwd, ["rev-parse", "HEAD"], o.signal)).out || null, headBefore, ...(result.usage ? { usage: { input: result.usage.input ?? 0, output: result.usage.output ?? 0, usd: result.cost?.usd ?? 0, ...(Number.isFinite(result.cost?.apiUsd) ? { apiUsd: result.cost.apiUsd } : {}) } } : {}), ...(commit.ok ? {} : { uncommitted: true }) });
+    // An agent that says it's finished while the tests fail made a false done claim (D-177).
+    const claimed = claimsDone(result.text);
+    st.turns.push({ n: st.turns.length + 1, target: result.target, ...(claimed ? { claimedDone: true, ...(passes(lastTests) ? {} : { falseDone: true }) } : {}), handoffFrom: result.handoff?.from ?? null, at: now(), tests: lastTests, commit: commit.sha, diffHash: commit.treeHash, head: (await git(o.cwd, ["rev-parse", "HEAD"], o.signal)).out || null, headBefore, ...(result.usage ? { usage: { input: result.usage.input ?? 0, output: result.usage.output ?? 0, usd: result.cost?.usd ?? 0, ...(Number.isFinite(result.cost?.apiUsd) ? { apiUsd: result.cost.apiUsd } : {}) } } : {}), ...(commit.ok ? {} : { uncommitted: true }) });
     // A turn that changed nothing and ended on a question waited for an answer no one will give.
     const question = !commit.sha && commit.ok ? questionIn(result.text) : null;
     if (question) {
@@ -1329,9 +1354,18 @@ function ledgerFrom(gw, st) {
 async function prepareBrief(gw, st, o, info) { return prepareBriefWith(gw, st, o, info, (x) => writeRelay(gw, x)); }
 async function prepareBriefWith(gw, st, o, info, save) {
   const mode = briefMode(o, gw.settings, gw.env);
-  st.brief = { mode, variant: mode === "off" ? "off" : "standard" };
   const goal = st.goal ?? firstUserText(gw, st.sessionId);
-  if (mode === "full" && isVague(goal)) {
+  // Which brief: today's default first (a reading of the goal when it is vague), unless earlier
+  // relays of this kind showed another does better for the tokens (D-177).
+  const options = mode === "off" ? ["off"] : [...(mode === "full" && isVague(goal) ? ["standard+sharpen"] : []), "standard", "lean"];
+  let variant = options[0], explored = false;
+  const learner = o.learn === false || mode === "off" ? null : (o.learner ?? learnerFor(gw));
+  if (learner) {
+    const kind = st.kind ?? taskKind(goal, o.cwd);
+    ({ variant, explored } = learner.briefVariant(kind, options, { small: isSmallTask(goal, kind) }));
+  }
+  st.brief = { mode, variant: variant === "standard+sharpen" ? "standard" : variant, ...(explored ? { explored: true } : {}) };
+  if (variant === "standard+sharpen") {
     const r = await sharpen(gw, goal, { lang: langOf(o.cwd), signal: o.signal }).catch(() => null);
     if (r) {
       st.brief.criteria = r.criteria;

@@ -16,6 +16,7 @@ import { readRegistry, pidAlive } from "./supervise.js";
 import { quotaReport } from "./quota-view.js";
 import { refreshClaudeUsage } from "./claude-usage.js";
 import { trackRecordFor } from "./track-record.js";
+import { learnerFor, checkMerges } from "./learn.js";
 import { GatewayError } from "./errors.js";
 
 const LOOPBACK = new Set(["127.0.0.1", "::1", "localhost"]);
@@ -76,7 +77,7 @@ function relayRow(st, project, now, alive) {
  * Everything the page shows, as data. `cwds` are project folders (see projectFolders).
  * @returns {Promise<object>}
  */
-export async function dashboardReport(gw, { cwds = [], projects = null, now = Date.now(), quota = true, refresh = false, alive = pidAlive } = {}) {
+export async function dashboardReport(gw, { cwds = [], projects = null, now = Date.now(), quota = true, refresh = false, alive = pidAlive, learnMerges = true } = {}) {
   // A project is a folder with its state in .clibaton, or (for the bench and embedders) any state folder.
   const list = projects ?? cwds.map((cwd) => ({ name: basename(cwd), path: cwd, stateDir: join(cwd, ".clibaton") }));
   const relays = [], queued = [], states = [];
@@ -154,6 +155,8 @@ export async function dashboardReport(gw, { cwds = [], projects = null, now = Da
     counts: { running: active.filter((r) => r.phase === "running").length, waiting: active.filter((r) => r.phase === "waiting").length, interrupted: active.filter((r) => r.phase === "interrupted").length, queued: queued.length, finished: relays.length - active.length, verified: verified.filter(isVerified).length },
     relays: active, queued, finished, agents, spending,
     trackRecord: (() => { try { return trackRecordFor(gw).table(); } catch { return []; } })(),
+    // What cli-baton learned from its own relays (D-177); merges are checked first, at most every 10 minutes.
+    learned: await (async () => { try { if (learnMerges) await checkMerges(gw); return learnerFor(gw).summary(); } catch { return null; } })(),
     projects: list.map((p) => ({ name: p.name, path: p.path ?? null }))
   };
 }
@@ -177,6 +180,7 @@ ul{margin:6px 0 0 18px;padding:0}code{font-size:12px}.empty{color:var(--muted);f
 <h2>Agents</h2><div id="agents"></div><p class="muted"><button id="rc" type="button">Refresh Claude usage</button> <span id="rcs">makes one tiny Claude call (Haiku, one word), which uses a sliver of the usage it reads</span></p>
 <h2>Spending</h2><div id="spend"></div>
 <h2>Verification</h2><div id="finished"></div>
+<h2>What cli-baton learned</h2><div id="learned"></div>
 </main><script>
 const token=new URLSearchParams(location.hash.slice(1)).get("token")||localStorage.getItem("clibaton-token")||"";
 if(token)try{localStorage.setItem("clibaton-token",token);history.replaceState(null,"",location.pathname)}catch{}
@@ -214,7 +218,12 @@ async function load(){const res=await fetch("/dashboard.json",{headers:{authoriz
   return '<tr>'+(i?'':'<td rowspan="'+entries.length+'"><b>'+esc(a.target)+'</b><div class="muted">'+esc(a.provider)+(a.model?' · '+esc(a.model):'')+'</div></td><td rowspan="'+entries.length+'" class="'+st[0]+'">'+st[1]+(a.code&&a.state!=="ready"?'<div class="muted">'+esc(a.code)+'</div>':'')+'</td>')+'<td>'+lim+(!i&&a.predictedWall?'<div class="muted">at this pace, limit '+rel(a.predictedWall)+'</div>':'')+'</td><td>'+reset+'</td></tr>'}).join("")}).join("")+'</table>';
  const s=d.spending;const rows=Object.entries(s.byAgent);
  $("spend").innerHTML='<p>'+num(s.total.input)+' input and '+num(s.total.output)+' output tokens across the relays shown'+(s.total.usd?', '+usd(s.total.usd)+' priced':'')+(s.checks?', '+num(s.checks)+' of them on checking the work':'')+'.'+(s.apiUsd?' <b>At API prices: about '+usd(s.apiUsd)+'</b>'+(s.apiUnknown?' <span class="muted">('+s.apiUnknown+' run(s) with no known API price)</span>':'')+'.':'')+(s.unpriced&&s.unpriced.relays?' <span class="muted">Not included: '+s.unpriced.relays+' earlier relay(s), '+num(s.unpriced.tokens)+' tokens, run before API prices were recorded.</span>':'')+' <span class="muted">Subscriptions bill no price per call; the API figure is what the same work would cost on the API (for Claude the figure Claude Code reports, for Codex the OpenAI list prices).</span></p>'+(rows.length?'<table><tr><th>agent</th><th>turns</th><th>tokens</th><th>billed</th><th>at API prices</th></tr>'+rows.map(([k,v])=>'<tr><td>'+esc(k)+'</td><td>'+v.turns+'</td><td>'+num(v.input+v.output)+'</td><td>'+(usd(v.usd)||'<span class="muted">–</span>')+'</td><td>'+(v.apiUsd?'≈'+usd(v.apiUsd):'<span class="muted">–</span>')+'</td></tr>').join("")+'</table>':'');
- $("finished").innerHTML=d.finished.length?d.finished.map(relay).join(""):'<p class="empty">No finished task yet.</p>'}
+ $("finished").innerHTML=d.finished.length?d.finished.map(relay).join(""):'<p class="empty">No finished task yet.</p>';
+ $("learned").innerHTML=learned(d.learned)}
+function learned(l){if(!l||!l.relays)return'<p class="empty">Nothing yet: cli-baton learns from relays as they finish, and from whether you merge their branches.</p>';
+ const k=l.kinds.map((k)=>'<tr><td>'+esc(k.kind)+(k.few?' <span class="muted">('+k.relays+' relay'+(k.relays===1?'':'s')+': too few to be sure)</span>':'')+'</td><td>'+(k.best?esc(k.best.arm)+' <span class="muted">'+Math.round(k.best.mean*100)+'% over '+k.best.n+'</span>':'<span class="muted">–</span>')+'</td><td>'+(Object.entries(k.briefs).map(([v,b])=>esc(v)+': '+b.firstTurnDone+'/'+b.relays).join(", ")||'<span class="muted">–</span>')+'</td><td>'+k.verified+' verified, '+k.merged+' merged</td></tr>').join("");
+ const c=l.checkers.map((c)=>'<span class="chip '+(c.n>=3&&c.trust<0.5?'bad':'')+'">'+esc(c.id)+' '+Math.round(c.trust*100)+'%'+(c.n<3?' (few)':'')+'</span>').join("");
+ return '<table><tr><th>kind of task</th><th>best start</th><th>brief: done on turn 1</th><th>results</th></tr>'+k+'</table>'+(c?'<p class="muted">Checker trust: '+c+'</p>':'')}
 const said={};
 async function resume(b){const k=b.dataset.path+"|"+b.dataset.id,s=b.parentNode.querySelector(".rs");b.disabled=true;said[k]="starting…";if(s)s.textContent=said[k];
  try{const r=await fetch("/resume",{method:"POST",headers:{authorization:"Bearer "+token,"content-type":"application/json"},body:JSON.stringify({project:b.dataset.path,id:b.dataset.id})});const j=await r.json().catch(()=>({}));
@@ -352,6 +361,7 @@ export function renderDashboardText(d) {
   for (const a of d.agents) lines.push(`  ${a.target.padEnd(16)} ${a.state}${a.until ? ` until ${new Date(a.until).toLocaleString()}` : ""}${a.claudeWall ? ` · at its limit in Claude Code (${a.claudeWall.window}) until ${new Date(a.claudeWall.resetsAt).toLocaleString()}` : ""}${a.usageNote ? ` · ${a.usageNote}` : ""}${(a.windows ?? (a.window ? [a.window] : [])).map((w) => ` · ${w.name}${w.usedPercent != null ? ` ${w.usedPercent}% used` : ""}${w.resetsAt ? `, resets ${new Date(w.resetsAt).toLocaleString()}` : ""}`).join("")}`);
   const t = d.spending.total;
   lines.push(`Spending: ${t.input + t.output} tokens${t.usd ? `, $${t.usd.toFixed(2)} priced` : ""}${d.spending.apiUsd ? `, about $${d.spending.apiUsd.toFixed(2)} at API prices` : ""}`);
+  if (d.learned?.relays) lines.push(`Learned from ${d.learned.relays} relay(s): ${d.learned.kinds.map((k) => `${k.kind}${k.best ? ` → ${k.best.arm}` : ""}${k.few ? " (too few to be sure)" : ""}`).join("; ")}`);
   if (d.finished.length) lines.push("Finished:");
   const short = { "needs-review": "not done: needs a review", "changes-requested": "not done: the reviewer asked for changes", unverified: "not done: not shown to do what was asked" };
   for (const r of d.finished.slice(0, 10)) lines.push(`  ${r.status.padEnd(11)} ${r.project}: ${r.goal ?? "(picked up)"} · ${short[r.status] ?? (r.verification ? (r.verification.ok ? (r.verification.full && r.status === "done" ? "verified" : r.status === "done" ? "tests pass, nothing more checked" : "verification passed") : `not verified: ${r.verification.problems[0] ?? ""}`) : "no verification")}`);

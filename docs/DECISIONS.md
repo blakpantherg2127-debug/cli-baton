@@ -1714,4 +1714,54 @@ and why. P-entries were provisional choices made while the design awaited approv
   Whether the brief pays for itself is not measured yet: that needs real agents, so
   `scripts/brief-ab.mjs` (part C) is for the maintainer to run. Measured so far, with scripted
   agents: the sharpen prompt's size, the cap, and that the criteria never reach the ledger.
+- **D-177 cli-baton learns which agent, model and brief work best per kind of task.** The people
+  cli-baton is for can't waste tokens, and today's order (Codex and Sonnet first, D-171) is a good
+  guess, not a measurement. cli-baton now learns from its own results, locally, with no model
+  training (`src/learn.js`).
+  - **One outcome record per relay**, kept in the machine's shared state folder (the last 300, no
+    goals or code). It holds:
+    - the kind of task, each turn's agent and model tier, and the brief variant;
+    - turns, verified or not, rollbacks, and turns where an agent said it was done while the tests
+      failed or verification refused it;
+    - tokens and API-price cost by part (work, checks, brief), and each checker's false alarms;
+    - later, whether it was merged.
+  - **Merge detection**, the strongest signal: the user kept the work. It runs when the dashboard
+    loads (at most every 10 minutes), when `watch` starts, and when a new relay starts in that
+    repo. A record counts as merged when:
+    - the branch's last commit is in its target; or
+    - a commit on the target since then has the same `git patch-id --stable` as the branch's whole
+      change (a squash merge); or
+    - `gh` says the `--pr` relay's pull request was merged.
+
+    No merge after 14 days, or the branch deleted without one, counts as not merged.
+  - **Reward**, from −1 to 1:
+    - verified and merged: 1;
+    - verified and not yet decided: 0.3, or 0.1 once rejected or past 14 days;
+    - a done claim the checks disproved: −1;
+    - minus 0.25 per API-price dollar and 0.03 per turn.
+
+    "The checker said yes" alone earns nothing, or cli-baton would learn to please its checker.
+    Hidden checks and the tests that failed before the change already decide "verified" (D-142).
+  - **Routing**: per kind of task, each (agent, model tier) has a Beta posterior over its relays'
+    rewards. Its prior is today's place in the default order, so with no evidence the order is
+    exactly today's. With evidence, the posterior mean less a cost penalty decides. On a small task
+    (25 words or fewer, or docs and tests), at most one relay in five samples the posteriors
+    instead (Thompson sampling), and never puts the best tier first unless CLI_BATON_PREFER=best.
+    An explicit `--on` list always wins. The first turn's agent is chosen this way; after that the
+    existing track record and switching rules apply as before.
+  - **Brief variants** (lean, standard, standard with a reading of the goal) are chosen by the same
+    method per kind of task, rewarded by a verified done on the first turn less the tokens used.
+  - **Checker trust**: a false alarm is a checker saying a requirement isn't shown when the next
+    turn changes none of the files a different checker then quotes to show it met. That lowers the
+    checker's trust, and so does writing a sentence where a command belongs (the real Sonnet case in
+    D-172). A verdict that holds raises it. With 3 or more of these known and trust under one half,
+    the checker moves after the others.
+  - `cli-baton learn --show` and `--reset`, and a dashboard section "What cli-baton learned": per
+    kind of task the best start so far, the brief variants' first-turn results, merged and verified
+    counts, and checker trust. Under 10 relays of a kind it says "too few to be sure".
+
+  Measured: only in simulation so far (part C). With a fixed seed, routing settled on the cheapest
+  agent that succeeds (96 of the last 100 relays) and never explored onto the best tier. The brief
+  with criteria won where criteria helped (chosen in at least 70 of the last 100). A checker raising
+  false alarms dropped under one half and moved last. Real data comes from real relays.
 
