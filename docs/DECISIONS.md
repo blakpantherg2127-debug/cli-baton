@@ -2037,3 +2037,18 @@ and why. P-entries were provisional choices made while the design awaited approv
 
   Tested with a fake fetch and a receiver on 127.0.0.1 that checks the signature; never with a
   real remote webhook.
+
+- **D-189 Relay events on the dashboard.** The dashboard showed each relay's state but not what
+  just happened. D-187's event log has it.
+  - A "Recent" section, after "Queued": the last 20 events, newest first, one line each with how
+    long ago (started, turn N on an agent with its tests, switched agent, needs you and why, done
+    and whether it was verified).
+  - Under each relay that is still running: its last 3 events.
+  - Events of a dismissed relay are left out of both, like the relay itself (D-174).
+  - The event log is read once per refresh of the page, with one plain read: no file is held
+    open and nothing watches it. A button press (Resume, Dismiss, Create PR, Finish) doesn't read
+    it at all.
+  - An event matches its relay by the project folder's name and the relay's id (or branch, for a
+    relay saved before ids).
+
+  Tested with a temp state folder and the page's own script in Node. Not checked in a browser.
