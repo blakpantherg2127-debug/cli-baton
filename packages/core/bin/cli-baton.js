@@ -985,12 +985,9 @@ Then run \`${SELF} detect\` again. \`${SELF} doctor\` explains anything that loo
       if (!events.length && !json) console.log("No relay events yet. They appear as relays start, finish turns, switch agents, need you and finish.");
       show(events);
       if (!flags.has("--follow")) return 0;
-      for (;;) {
-        await new Promise((r) => setTimeout(r, 2000));
-        const next = ev.eventsSince(dir, cursor, { limit: 1000 });
-        show(next.events);
-        cursor = next.cursor;
-      }
+      // Like tail -f (D-187): read the log only when it changed, and print what is after the cursor.
+      await ev.followEvents(dir, cursor, { onEvents: show });
+      return 0;
     }
     case "notify": {
       // Phone notifications (D-160): `notify --test` sends one test message to each channel set up.
