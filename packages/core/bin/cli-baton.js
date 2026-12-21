@@ -49,7 +49,7 @@ docs/TROUBLESHOOTING.md has the steps.`;
 const HELP_RELAY = `cli-baton relay: start a long task once, or finish a walled session, across your agents
 
   relay "<goal>" [--verify "npm test"] [--on codex,claude] [--max-turns 30] [--max-hours 24]
-  relay --pickup [--verify "npm test"] [--from claude|codex|agy]
+  relay --pickup [--verify "npm test"] [--from claude|codex|agy|opencode]
                          finish your latest Claude Code / Codex session for this folder unattended
                          start a long task once and let it finish across your agents: each turn goes
                          to the best ready agent (edits allowed) on a new branch, with a checkpoint
@@ -137,7 +137,7 @@ The main path: watch, continue, relay
                          and notifies you. --relay also starts \`relay --pickup\` in that folder (auto: the check the session or project shows).
   watch --install [--relay auto|"npm test"] | --uninstall | --status
                          start watch at login (per user: Startup folder, LaunchAgent or systemd user unit)
-  continue [--on codex|claude|gemini] [--from claude|codex|agy] [--prompt "next step"]
+  continue [--on codex|claude|gemini] [--from claude|codex|agy|opencode] [--prompt "next step"]
                          pick up your latest Claude Code or Codex session for this folder: opens the
                          next agent in this terminal with the handoff loaded; run it again later to
                          carry on elsewhere (the history follows). --show: print the handoff only.
@@ -148,7 +148,7 @@ The main path: watch, continue, relay
            --no-code-map         (continue and relay) leave out the handoff's code map: the files
                          the session touched or named, with their top-level symbols (on in a git repo)
   relay "<goal>" [--verify "npm test"] [--on codex,claude] [--max-turns 30] [--max-hours 24]
-  relay --pickup [--verify "npm test"] [--from claude|codex|agy]
+  relay --pickup [--verify "npm test"] [--from claude|codex|agy|opencode]
                          finish your latest Claude Code / Codex session for this folder unattended
                          start a long task once and let it finish across your agents: each turn goes
                          to the best ready agent (edits allowed) on a new branch, with a checkpoint
