@@ -1,9 +1,10 @@
 // `cli-baton dashboard --tailscale` (D-186): the loopback dashboard, reachable over HTTPS from the
 // user's own tailnet only, through `tailscale serve`. Never `funnel`, which would put it on the
 // internet. The mapping is made in Tailscale's foreground mode (no --bg): it belongs to the
-// `tailscale serve` process cli-baton starts and ends with it, even if cli-baton is killed
-// (Tailscale's own design: a foreground config lives only as long as its CLI session, so an
-// ungraceful exit leaves no port open). Other serve mappings are never touched, and a port one of
+// `tailscale serve` process cli-baton starts, and ends with that process (Tailscale's own design:
+// a foreground config lives only as long as its CLI session). cli-baton stops it on exit and
+// Ctrl-C. If cli-baton is killed outright (Task Manager, kill -9), that process can outlive it and
+// keep the mapping, pointing at a port nothing listens on, until it is ended too. Other serve mappings are never touched, and a port one of
 // them already uses is not taken.
 import { findCli, runProcess, startProcess } from "./process.js";
 import { GatewayError } from "./errors.js";
