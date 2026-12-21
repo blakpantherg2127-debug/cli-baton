@@ -17,16 +17,16 @@ tagged or announced, and no real Claude Code, Codex, agy or Gemini ran.
 - #172 `cli-baton report`: what happened overnight (D-191)
 - #176 `events --test-webhook`, and the signature check in Python
 - #179 Tests for the least-covered files (HTTP streams, DeepSeek, npm shims)
+- #173 README pass, and a test that checks every command the README shows
+- #178 `npm test` uses a state folder of its own, so tests no longer write to yours
 
 ## Open, and why
 
-- #173 README pass and a test of every command it shows. A Windows job failed in the strays
-  test (`relay.test.js`), which the diff doesn't touch; it is being re-run once.
-- #178 `npm test` uses a state folder of its own. Its macOS job was cancelled (runner capacity);
-  it is being re-run once. Every other job passed.
-- This file's PR. I merge these when their CI is green.
+- This file's PR. I merge it when its CI is green.
+- GitHub's macOS node 22 runner was cancelled for capacity on most runs (no test failed). I
+  merged when every other job passed, as you allowed.
 - Each merge into main conflicted with the next PR's CHANGELOG and DECISIONS lines, so most PRs
-  needed main merged in and a second CI run. GitHub's macOS runners queued for long stretches.
+  needed main merged in and a second CI run.
 
 ## Needs you
 
@@ -53,5 +53,5 @@ tagged or announced, and no real Claude Code, Codex, agy or Gemini ran.
 4. `cli-baton report` (D-191): run it in the morning after real relays.
 5. A real webhook: `cli-baton events --webhook <url>`, then `--test-webhook <url>`. The Node and
    Python receivers in TROUBLESHOOTING should say "signature ok".
-6. `npm test` on Windows once #178 is in: your own `%LOCALAPPDATA%\cli-baton\events.jsonl`
+6. `npm test` on Windows (#178): your own `%LOCALAPPDATA%\cli-baton\events.jsonl`
    shouldn't change.
