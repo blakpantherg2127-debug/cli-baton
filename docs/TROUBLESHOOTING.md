@@ -253,6 +253,61 @@ wasn't made. The message says why and what to run. The usual causes:
 
 The squashed branch `baton/pr-<id>` is ready locally either way.
 
+## Relay events and webhooks
+
+Relays record what they do as events, so other tools can follow them: **relay-started**,
+**turn-finished** (agent, test result, tokens, cost at API prices), **agent-switched**,
+**needs-you** (`limit` with an `until` time, `interrupted`, `stuck`, `done-not-merged`,
+`needs-review`, …) and **done** (`verified` true or false, turns, cost, the PR link if any). They
+are kept in `events.jsonl` in the shared state folder (next to `state.json`), the last 1,000
+only. An event never holds code, a diff or a summary, and a goal is cut to 200 characters.
+
+- `cli-baton events` shows the latest 50; `--follow` keeps printing new ones; `--json` prints one
+  JSON object a line; `--since <id>` starts after that event (the id is the cursor).
+- The MCP tool `baton_events` takes `since` and `limit` and returns `events`, `cursor` and `more`.
+  Pass the `cursor` back as `since` next time.
+- Webhooks: `cli-baton events --webhook <url>` saves one and prints its secret **once**. The URL
+  must be https; plain http only to `localhost`, `127.0.0.1` or `[::1]`. `--webhooks` lists them,
+  `--webhook <url> --remove` removes one. They are kept owner-only in `webhooks.json` in the
+  shared state folder.
+
+Each delivery is a `POST` with the event as its JSON body and these headers:
+`X-Cli-Baton-Event` (the kind), `X-Cli-Baton-Delivery` (the event id),
+`X-Cli-Baton-Timestamp` (seconds) and `X-Cli-Baton-Signature: sha256=<hex>`, the HMAC-SHA256 of
+`<timestamp>.<body>` with the secret. Check the signature on the raw body, and refuse old
+timestamps. A small receiver to try it (Node, no packages):
+
+```js
+// receiver.mjs: run with  CLI_BATON_WEBHOOK_SECRET=<the secret> node receiver.mjs
+import { createServer } from "node:http";
+import { createHmac, timingSafeEqual } from "node:crypto";
+const secret = process.env.CLI_BATON_WEBHOOK_SECRET;
+createServer((req, res) => {
+  let body = "";
+  req.on("data", (c) => { body += c; });
+  req.on("end", () => {
+    const ts = req.headers["x-cli-baton-timestamp"] ?? "";
+    const want = Buffer.from(`sha256=${createHmac("sha256", secret).update(`${ts}.${body}`).digest("hex")}`);
+    const got = Buffer.from(String(req.headers["x-cli-baton-signature"] ?? ""));
+    const fresh = Math.abs(Date.now() / 1000 - Number(ts)) < 300;
+    const ok = fresh && got.length === want.length && timingSafeEqual(got, want);
+    console.log(ok ? "signature ok" : "BAD signature", req.headers["x-cli-baton-event"], body);
+    res.statusCode = ok ? 204 : 401;
+    res.end();
+  });
+}).listen(8787, "127.0.0.1");
+```
+
+A delivery runs in the background: the relay never waits for it. A failure (no answer in 10
+seconds, no connection, HTTP 5xx, 408 or 429) is tried again after 1 and then 4 more seconds. A
+refusal (another 4xx) isn't. After that the event is dropped for that webhook with a note such
+as `note: the done event wasn't delivered to the webhook at https://hooks.example.com (HTTP 503,
+3 tries); it was dropped (the relay goes on)`. The note gives only the URL's origin, since a path
+can hold a token. Redirects aren't followed. When a relay ends, cli-baton waits up to 5 seconds
+for deliveries still in flight before it exits.
+
+Phone notifications (above) are unchanged: they go out on the same events as before.
+
 ## Every error code
 
 Every error is a `GatewayError` with a `cls` (which drives failover and cooldowns), a `code`,

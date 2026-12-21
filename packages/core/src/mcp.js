@@ -9,7 +9,7 @@ import { redactDeep } from "./redact.js";
 export const MCP_PROTOCOL_VERSIONS = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"];
 const SERVER_INFO = { name: "cli-baton", title: "cli-baton", version: "0.2.0" };
 
-const INSTRUCTIONS = "cli-baton runs prompts on the user's own AI CLIs and APIs (claude, codex, agy, gemini, …) with quota-aware failover and portable sessions. Use baton_status or baton_quota to see what is available, baton_run to ask another model, baton_handoff to continue a session on a different backend, baton_history for any exact earlier turn of a session, and baton_pickup to pick up where Claude Code or Codex left off in this folder. Sessions keep their context across backends.";
+const INSTRUCTIONS = "cli-baton runs prompts on the user's own AI CLIs and APIs (claude, codex, agy, gemini, …) with quota-aware failover and portable sessions. Use baton_status or baton_quota to see what is available, baton_run to ask another model, baton_handoff to continue a session on a different backend, baton_history for any exact earlier turn of a session, baton_events for what relays did since your last look, and baton_pickup to pick up where Claude Code or Codex left off in this folder. Sessions keep their context across backends.";
 
 export function toolDefinitions({ allowAgent = false } = {}) {
   const runProps = {
@@ -72,6 +72,13 @@ export function toolDefinitions({ allowAgent = false } = {}) {
       description: "Usage, next reset and the blocking window per provider, from official signals (Codex is read live; Claude reports during calls).",
       inputSchema: { type: "object", properties: { refresh: { type: "boolean", description: "Read live where an official account read exists (default true)." } }, additionalProperties: false },
       annotations: { readOnlyHint: true }
+    },
+    {
+      name: "baton_events",
+      title: "What relays did since a cursor",
+      description: "Relay events, oldest first: relay-started, turn-finished (agent, tests, tokens, API-price cost), agent-switched, needs-you (limit, interrupted, stuck, done-not-merged, …) and done (verified or not). Pass the cursor from the last answer as `since` to get only what is new.",
+      inputSchema: { type: "object", properties: { since: { type: "string", description: "The cursor from the previous answer; leave out for the latest events." }, limit: { type: "integer", minimum: 1, maximum: 500, description: "At most this many events (default 50)." } }, additionalProperties: false },
+      annotations: { readOnlyHint: true, idempotentHint: true, openWorldHint: false }
     }
   ];
 }
@@ -155,6 +162,15 @@ export async function callTool(gw, name, args = {}, { allowAgent = false, signal
       case "baton_quota": {
         const rows = await gw.quota({ refresh: args.refresh !== false });
         return ok({ providers: rows.map((r) => ({ provider: r.provider, allowed: r.snapshot?.allowed ?? null, source: r.snapshot?.source ?? null, windows: (r.snapshot?.windows ?? []).map((w) => ({ name: w.name, usedPercent: w.usedPercent, resetsAt: iso(w.resetsAt) })), cooldowns: r.cooldowns.map((c) => ({ target: c.target, until: iso(c.until), code: c.code ?? null })), error: r.error })) });
+      }
+      case "baton_events": {
+        const { eventsSince, readEvents, renderEvent } = await import("./events.js");
+        const dir = gw.state?.dir ?? null;
+        const limit = Math.max(1, Math.min(500, Number(args.limit) || 50));
+        let r;
+        if (typeof args.since === "string" && args.since) r = eventsSince(dir, args.since, { limit });
+        else { const all = readEvents(dir); const events = all.slice(-limit); r = { events, cursor: all.at(-1)?.id ?? null, more: false }; }
+        return ok({ events: r.events, cursor: r.cursor, more: r.more }, r.events.length ? r.events.map(renderEvent).join("\n") : "No new relay events.");
       }
       default:
         throw new GatewayError(`unknown tool ${name}`, { code: "INVALID_REQUEST" });
