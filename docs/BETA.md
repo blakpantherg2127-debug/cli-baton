@@ -78,7 +78,7 @@ Use a real task of your own in a git repo, one that takes more than a few turns.
 4. Later, run `cli-baton continue` again (say, back on Claude after the reset). The history from
    both agents follows you.
 
-5. Or don't come back at all: `cli-baton relay --pickup --verify "npm test"` finishes the session
+5. Or don't come back at all: `cli-baton relay --pickup` finishes the session
    that stopped, unattended, on a branch of its own, and calls it done only when
    [every check](DONE.md) passes. Review the branch afterwards and tell us whether "done" was
    really done.

@@ -1,0 +1,97 @@
+// Claude Code and Codex sessions that stopped at a usage limit and weren't finished: what the
+// dashboard offers to finish with one click (`relay --pickup`). Read only, from the agents' own logs,
+// the same way `watch` finds walls; nothing is written.
+import { existsSync, readdirSync, statSync, openSync, readSync, closeSync } from "node:fs";
+import { join } from "node:path";
+import { claudeProjectsDir, codexSessionsDir } from "./locate.js";
+import { wallInLog } from "./watch.js";
+
+/** A session that went on after its wall (the limit reset and the user carried on) isn't stopped. */
+const STOPPED_WITHIN_MS = 10 * 60000;
+
+function newest(files, since, max) {
+  return files.map((file) => { try { return { file, mtime: statSync(file).mtimeMs }; } catch { return null; } })
+    .filter((x) => x && x.mtime >= since).sort((a, b) => b.mtime - a.mtime).slice(0, max);
+}
+
+function claudeLogs(env) {
+  const root = claudeProjectsDir(env), out = [];
+  try { for (const d of readdirSync(root)) { try { for (const f of readdirSync(join(root, d))) if (f.endsWith(".jsonl")) out.push(join(root, d, f)); } catch { /* not a folder */ } } } catch { /* no Claude Code */ }
+  return out;
+}
+
+function codexLogs(env, now, days = 2) {
+  const root = codexSessionsDir(env), out = [];
+  if (!existsSync(root)) return out;
+  for (let d = 0; d < days; d++) {
+    const t = new Date(now - d * 86400000);
+    const dir = join(root, String(t.getFullYear()), String(t.getMonth() + 1).padStart(2, "0"), String(t.getDate()).padStart(2, "0"));
+    try { for (const f of readdirSync(dir)) if (/^rollout-.*\.jsonl$/.test(f)) out.push(join(dir, f)); } catch { /* no sessions that day */ }
+  }
+  return out;
+}
+
+function codexMeta(file) {
+  let fd;
+  try {
+    fd = openSync(file, "r");
+    const buf = Buffer.alloc(64 * 1024), n = readSync(fd, buf, 0, buf.length, 0);
+    const r = JSON.parse(buf.subarray(0, n).toString("utf8").split(/\r?\n/)[0]);
+    return r.type === "session_meta" ? { cwd: r.payload?.cwd ?? null, id: r.payload?.id ?? null } : null;
+  } catch { return null; } finally { if (fd != null) closeSync(fd); }
+}
+
+/** The last thing the user asked in a log's tail (up to 160 characters), so the session is recognizable. */
+export function lastAsk(file, tool) {
+  let fd;
+  try { fd = openSync(file, "r"); } catch { return null; }
+  try {
+    const size = statSync(file).size, len = Math.min(size, 512 * 1024), buf = Buffer.alloc(len);
+    readSync(fd, buf, 0, len, size - len);
+    let ask = askIn(buf.toString("utf8"), tool);
+    // A long session's tail may hold no request at all: then its first one, from the start.
+    if (!ask && size > len) { const head = Buffer.alloc(len); readSync(fd, head, 0, len, 0); ask = askIn(head.toString("utf8"), tool); }
+    return ask ? (ask.length > 160 ? `${ask.slice(0, 159)}…` : ask) : null;
+  } catch { return null; } finally { closeSync(fd); }
+}
+
+function askIn(text, tool) {
+  {
+    let ask = null;
+    for (const line of text.split("\n")) {
+      if (!line.includes(tool === "claude" ? '"type":"user"' : '"user_message"')) continue;
+      let r; try { r = JSON.parse(line); } catch { continue; }
+      let t = null;
+      if (tool === "claude" && r.type === "user" && !r.isMeta && !r.isSidechain) {
+        const c = r.message?.content;
+        t = typeof c === "string" ? c : Array.isArray(c) ? c.filter((b) => b?.type === "text").map((b) => b.text).join(" ") : null;
+      } else if (tool === "codex" && r.payload?.type === "user_message") t = r.payload.message;
+      t = String(t ?? "").replace(/<[^>]+>[\s\S]*?<\/[^>]+>/g, " ").replace(/\s+/g, " ").trim();
+      if (t && !t.startsWith("<")) ask = t;
+    }
+    return ask;
+  }
+}
+
+/**
+ * Sessions that stopped at a usage limit in the last `hours`: [{ tool, file, sessionId, cwd,
+ * window, until, at, ask }], newest first. `handled(tool, sessionId)` leaves out sessions a relay
+ * already picked up. Only sessions whose last activity is the wall count.
+ */
+export function stoppedSessions({ env = process.env, now = Date.now(), hours = 24, perTool = 12, handled = () => false } = {}) {
+  const since = now - hours * 3600000, out = [];
+  for (const [tool, files] of [["claude", claudeLogs(env)], ["codex", codexLogs(env, now)]]) {
+    for (const { file, mtime } of newest(files, since, perTool)) {
+      const w = wallInLog(file, tool, since);
+      if (!w?.ts || mtime - w.ts > STOPPED_WITHIN_MS) continue;
+      // Codex writes its folder and thread id only in the log's first line.
+      const meta = tool === "codex" ? codexMeta(file) : null;
+      const cwd = w.cwd ?? meta?.cwd ?? null;
+      if (!cwd || !existsSync(cwd)) continue;
+      const sessionId = w.sessionId ?? meta?.id ?? file.replace(/^.*[\\/]/, "").replace(/\.jsonl$/, "");
+      if (handled(tool, sessionId)) continue;
+      out.push({ tool, file, sessionId, cwd, window: w.window ?? null, until: w.until ?? null, at: w.ts, ask: lastAsk(file, tool) });
+    }
+  }
+  return out.sort((a, b) => b.at - a.at);
+}
