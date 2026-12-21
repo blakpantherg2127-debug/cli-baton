@@ -109,3 +109,22 @@ export function createWebhookSender({ dir, fetch: fetchFn = globalThis.fetch, sl
     }
   };
 }
+
+/**
+ * Sends one signed sample event to a saved webhook, once, and waits for the answer: for checking a
+ * receiver. Returns { ok, status?, error?, event }. A URL that isn't saved has no secret to sign with.
+ */
+export async function sendTestEvent(dir, url, { fetch: fetchFn = globalThis.fetch, now = () => Date.now(), timeoutMs = 10000 } = {}) {
+  const hook = readHooks(dir).find((h) => h.url === url);
+  if (!hook) return { ok: false, error: `${url} isn't a saved webhook; add it first with \`cli-baton events --webhook ${url}\`` };
+  const { makeEvent } = await import("./events.js");
+  const event = makeEvent("done", { relay: "test", project: "cli-baton-test", verified: true, turns: 1 }, now());
+  const body = JSON.stringify(event);
+  const ts = Math.floor(now() / 1000);
+  try {
+    const res = await fetchFn(hook.url, { method: "POST", body, signal: AbortSignal.timeout(timeoutMs), redirect: "error", headers: { "content-type": "application/json", "user-agent": "cli-baton-webhook", "x-cli-baton-event": event.type, "x-cli-baton-delivery": event.id, "x-cli-baton-timestamp": String(ts), "x-cli-baton-signature": signature(hook.secret, ts, body), "x-cli-baton-test": "1" } });
+    return res?.ok ? { ok: true, status: res.status, event } : { ok: false, status: res?.status, error: `the receiver answered HTTP ${res?.status ?? "?"}`, event };
+  } catch (e) {
+    return { ok: false, error: e?.name === "TimeoutError" ? `no answer in ${Math.round(timeoutMs / 1000)} seconds` : `no connection (${String(e?.cause?.code ?? e?.message ?? e).slice(0, 80)})`, event };
+  }
+}
