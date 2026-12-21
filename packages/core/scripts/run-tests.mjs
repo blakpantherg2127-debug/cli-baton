@@ -5,7 +5,7 @@
 // events.jsonl, which then showed on their dashboard and in `cli-baton report`.
 // Usage: node scripts/run-tests.mjs [node --test options and files]
 import { spawn } from "node:child_process";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -14,6 +14,7 @@ const env = { ...process.env, XDG_STATE_HOME: join(root, "state"), LOCALAPPDATA:
 delete env.NODE_TEST_CONTEXT; // started from inside a test, it still runs as a test run of its own
 // macOS keeps it under ~/Library/Caches, which only HOME moves. Tests that need a home set their own.
 if (process.platform === "darwin") env.HOME = join(root, "home");
+for (const d of [env.XDG_STATE_HOME, env.LOCALAPPDATA, ...(process.platform === "darwin" ? [env.HOME] : [])]) mkdirSync(d, { recursive: true });
 const child = spawn(process.execPath, ["--test", ...process.argv.slice(2)], { stdio: "inherit", env });
 const done = (code) => { try { rmSync(root, { recursive: true, force: true }); } catch { /* best effort */ } process.exit(code ?? 1); };
 child.on("exit", (code, signal) => done(signal ? 1 : code));
