@@ -394,6 +394,7 @@ test("Resume button: each interrupted relay gets one, a click posts its folder a
   try {
     const view = { stateDir: join(dir, ".clibaton") };
     writeRelay(view, { version: 1, id: "r-1", worktree: join(dir, "w1"), pid: 999999991, goal: "Cut off <b>.", status: "running", startedAt: 1, turns: [] });
+    writeRelay(view, { version: 1, pid: 999999992, goal: "Legacy interrupted relay without an id.", status: "running", startedAt: 1, turns: [] });
     writeRelay(view, { version: 1, id: "run-1", worktree: join(dir, "w2"), pid: process.pid, goal: "Running.", status: "running", startedAt: 1, turns: [] });
     const d = await dashboardReport(gw, { cwds: [dir], alive: (p) => p === process.pid, quota: false });
     const token = "page-token-0123456789abcdef";
@@ -408,16 +409,24 @@ test("Resume button: each interrupted relay gets one, a click posts its folder a
       location: { hash: `#token=${token}`, pathname: "/" }, localStorage: { getItem: () => null, setItem() {} }, history: { replaceState() {} },
       URLSearchParams, Date, Math, Number, String, Object, JSON, setInterval: () => 0, setTimeout: () => 0,
       fetch: async (u, o) => {
-        if (u === "/resume") { posts.push({ method: o.method, auth: o.headers.authorization, body: JSON.parse(o.body) }); return { status: 200, json: async () => ({ ok: true, pid: 4242 }) }; }
+        if (u === "/resume") {
+          const body = JSON.parse(o.body);
+          posts.push({ method: o.method, auth: o.headers.authorization, body });
+          return body.id ? { status: 200, json: async () => ({ ok: true, pid: 4242 }) }
+            : { status: 400, json: async () => ({ ok: false, reason: "a project folder and a relay id are needed" }) };
+        }
         return { status: 200, json: async () => ({ ...d, projects: [dir] }) };
       }
     };
     const run = new Function(...Object.keys(sandbox), `return (async () => { ${script.replace("load().catch", "await load().catch")} })();`);
     await run(...Object.values(sandbox));
     const buttons = els.relays.innerHTML.match(/<button[^>]*class="resume"[^>]*>/g) ?? [];
-    assert.equal(buttons.length, 1, "only the interrupted relay has a Resume button");
-    assert.match(buttons[0], /data-id="r-1"/);
-    assert.ok(buttons[0].includes(`data-path="${d.relays.find((r) => r.id === "r-1").path}"`));
+    assert.equal(buttons.length, d.relays.filter((r) => r.phase === "interrupted").length, "every interrupted relay has a Resume button, including legacy state without an id");
+    assert.equal(buttons.length, 2);
+    assert.match(els.relays.innerHTML, /Legacy interrupted relay without an id\.[\s\S]*?class="resume" data-path="[^"]+" data-id=""/);
+    const identified = buttons.find((b) => b.includes('data-id="r-1"'));
+    assert.ok(identified);
+    assert.ok(identified.includes(`data-path="${d.relays.find((r) => r.id === "r-1").path}"`));
     assert.ok(typeof onClick === "function", "the page listens for clicks");
     const status = { textContent: "" };
     const button = { disabled: false, dataset: { path: dir, id: "r-1" }, parentNode: { querySelector: () => status } };
@@ -425,5 +434,10 @@ test("Resume button: each interrupted relay gets one, a click posts its folder a
     for (let i = 0; i < 20 && !/resumed/.test(status.textContent); i++) await new Promise((r) => setImmediate(r));
     assert.deepEqual(posts, [{ method: "POST", auth: `Bearer ${token}`, body: { project: dir, id: "r-1" } }]);
     assert.match(status.textContent, /resumed \(pid 4242\)/);
+    button.dataset.id = "";
+    onClick({ target: { closest: () => button } });
+    for (let i = 0; i < 20 && !/not resumed/.test(status.textContent); i++) await new Promise((r) => setImmediate(r));
+    assert.match(status.textContent, /not resumed: a project folder and a relay id are needed/);
+    assert.deepEqual(posts[1].body, { project: dir, id: "" });
   } finally { await gw.close(); }
 });
