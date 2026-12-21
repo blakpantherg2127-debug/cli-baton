@@ -271,7 +271,9 @@ export async function serveDashboard({ gateway, token, host = "127.0.0.1", port 
         let ask;
         try { ask = JSON.parse(await readBody(req)); } catch (e) { return send(e.status ?? 400, { ok: false, reason: e.status ? e.message : "the request is not JSON" }); }
         const project = typeof ask?.project === "string" ? ask.project : "", id = typeof ask?.id === "string" || typeof ask?.id === "number" ? String(ask.id) : "";
-        if (!project || !id) return send(400, { ok: false, reason: "a project folder and a relay id are needed" });
+        if (!project) return send(400, { ok: false, reason: "a project folder and a relay id are needed" });
+        // A relay saved by an older cli-baton has no id, and --resume --id needs one.
+        if (!id) return send(400, { ok: false, reason: `this relay was saved by an older cli-baton without an id; run \`cli-baton relay --resume-all\` in ${resolve(project)}` });
         const folders = (typeof cwds === "function" ? cwds() : cwds).map((c) => resolve(c));
         const path = resolve(project);
         if (!folders.includes(path)) return send(404, { ok: false, reason: "not a project folder this dashboard knows" });

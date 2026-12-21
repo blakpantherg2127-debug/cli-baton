@@ -347,6 +347,9 @@ test("Resume button: POST /resume starts only an interrupted relay of a known pr
     assert.equal((await post({ project: dir, id: "r-1" }, null)).status, 401);
     assert.equal((await post({ project: dir, id: "r-1" }, "Bearer wrong")).status, 401);
     assert.equal((await fetch(s.url + "/resume", { headers: { authorization: `Bearer ${token}` } })).status, 404, "only a POST resumes");
+    const noId = await post({ project: dir, id: "" });
+    assert.equal(noId.status, 400);
+    assert.match((await noId.json()).reason, /older cli-baton without an id; run `cli-baton relay --resume-all`/);
     const unknown = await post({ project: dir, id: "nope" });
     assert.equal(unknown.status, 404);
     assert.match((await unknown.json()).reason, /no relay nope/);
@@ -413,7 +416,7 @@ test("Resume button: each interrupted relay gets one, a click posts its folder a
           const body = JSON.parse(o.body);
           posts.push({ method: o.method, auth: o.headers.authorization, body });
           return body.id ? { status: 200, json: async () => ({ ok: true, pid: 4242 }) }
-            : { status: 400, json: async () => ({ ok: false, reason: "a project folder and a relay id are needed" }) };
+            : { status: 400, json: async () => ({ ok: false, reason: "this relay was saved by an older cli-baton without an id; run `cli-baton relay --resume-all` in C:\\x" }) };
         }
         return { status: 200, json: async () => ({ ...d, projects: [dir] }) };
       }
@@ -437,7 +440,7 @@ test("Resume button: each interrupted relay gets one, a click posts its folder a
     button.dataset.id = "";
     onClick({ target: { closest: () => button } });
     for (let i = 0; i < 20 && !/not resumed/.test(status.textContent); i++) await new Promise((r) => setImmediate(r));
-    assert.match(status.textContent, /not resumed: a project folder and a relay id are needed/);
+    assert.match(status.textContent, /not resumed: this relay was saved by an older cli-baton without an id; run `cli-baton relay --resume-all`/);
     assert.deepEqual(posts[1].body, { project: dir, id: "" });
   } finally { await gw.close(); }
 });
