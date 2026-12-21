@@ -11,6 +11,7 @@ import { lastLines } from "../prompt.js";
 import { estimateTokens } from "../tokens.js";
 import { toStrictSchema, stripStrictNulls, isStrictSchema } from "../schema.js";
 import { probeCli, helpHas } from "../probe.js";
+import { openaiApiUsd } from "../api-prices.js";
 import { readCodexQuota, runAppServerTurn, listCodexModels } from "./codex-app-server.js";
 
 /** The model to pin: the configured one when the account offers it, else the account's default (D-167). */
@@ -169,6 +170,8 @@ export default defineAdapter({
     return {
       text,
       usage: { input: Math.max(0, input), output: u ? Number(u.output_tokens ?? 0) : estimateTokens(text, "openai") },
+      // At OpenAI's API list prices, for the model this turn ran on (D-173); null when unknown.
+      apiUsd: u ? openaiApiUsd(req.target.model, u) : null,
       nativeId: ev.threadId ?? resume ?? null,
       model: req.target.model ?? "codex-default",
       todos: ev.todos,

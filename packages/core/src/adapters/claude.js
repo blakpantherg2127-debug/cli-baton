@@ -144,6 +144,8 @@ export function parseClaudeStream(stdout, { now = Date.now() } = {}) {
       out.text = String(m.result ?? "");
       out.structured = m.structured_output ?? m.structuredOutput ?? null;
       out.usage = m.usage ?? null;
+      // Claude Code's own figure at Anthropic's API list prices, reported on a subscription too (D-173).
+      if (Number.isFinite(Number(m.total_cost_usd))) out.apiUsd = Number(m.total_cost_usd);
       if (m.is_error) out.error = `${m.api_error_status ? `${m.api_error_status} ` : ""}${m.result ?? m.terminal_reason ?? m.subtype ?? "error"}`;
       if (m.modelUsage) out.model = Object.keys(m.modelUsage)[0] ?? out.model;
     }
@@ -163,6 +165,7 @@ export function resultFrom(parsed, req) {
   return {
     text,
     usage: usageOf(parsed.usage, req, text),
+    ...(parsed.apiUsd != null ? { apiUsd: parsed.apiUsd } : {}),
     nativeId: parsed.sessionId ?? req.native?.resumeId ?? req.native?.newId,
     model: parsed.model ?? req.target.model,
     quota: level && level.level !== "blocked" ? { level: level.level, reason: level.reason } : null,
@@ -215,7 +218,7 @@ async function invokeJson(req, ctx, bin) {
     if (r.code === 0) throw new GatewayError(`claude printed output that is not JSON: ${out.slice(0, 300)}`, { code: "BAD_JSON" });
     throw new GatewayError(`claude exited with code ${r.code}: ${out}`);
   }
-  const res = resultFrom({ text: String(env.result ?? ""), structured: env.structured_output ?? env.structuredOutput ?? null, usage: env.usage, sessionId: env.session_id, model: env.model, quota: null, todos: null, toolUses: [] }, req);
+  const res = resultFrom({ text: String(env.result ?? ""), structured: env.structured_output ?? env.structuredOutput ?? null, usage: env.usage, sessionId: env.session_id, model: env.model, quota: null, todos: null, toolUses: [], ...(Number.isFinite(Number(env.total_cost_usd)) ? { apiUsd: Number(env.total_cost_usd) } : {}) }, req);
   return { ...res, quota: usageWarning(r.stderr), driver: "json" };
 }
 

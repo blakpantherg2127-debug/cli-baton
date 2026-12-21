@@ -52,7 +52,7 @@ import { inferVerify } from "./infer-verify.js";
 import { projectChecks, runProjectCheck, describeProjectFailure, notInstalled, loosenedConfig, checksWithOriginalConfig } from "./project-checks.js";
 export { TEST_FILE, TEST_DATA };
 import { takeRelayLock } from "./supervise.js";
-import { newLedger, correct, addFindings, live, unmet, describeLedger, carryOver, ledgerRows } from "./requirements.js";
+import { newLedger, correct, addFindings, live, unmet, describeLedger, carryOver, settleByRelay, ledgerRows } from "./requirements.js";
 import { openDraftPr, prBody } from "./pr.js";
 import { NOTIFY_STATUSES } from "./notify.js";
 import { relayTitle } from "./relay-status.js";
@@ -289,7 +289,7 @@ function waitWhy(gw) {
 function chosenVerify(found, info) {
   if (!found) throw new GatewayError("relay needs --verify: the command that proves the task is done", { code: "INVALID_REQUEST", hint: 'cli-baton found no test command in the session or the project. Pass one, for example --verify "npm test"; the relay stops when it passes.' });
   info(`  checking the work with \`${found.command}\` (${found.why}; --verify "<command>" picks another)`);
-  return found.command;
+  return found;
 }
 
 export async function relay(gw, o) {
@@ -433,7 +433,7 @@ async function runRelay(gw, o) {
   if (!st) {
     if (!o.goal && !o.pickup) throw new GatewayError('usage: cli-baton relay "<goal>" --verify "<test command>"   (or --pickup to finish your latest Claude Code, Codex or Antigravity session)', { code: "INVALID_REQUEST" });
     // No --verify: the project's own test command (D-170). A pickup looks at its session first, below.
-    if (!o.verify && !o.pickup) o.verify = chosenVerify(inferVerify({ cwd: o.cwd }), info);
+    if (!o.verify && !o.pickup) ({ command: o.verify, from: o.verifyFrom } = chosenVerify(inferVerify({ cwd: o.cwd }), info));
     const stamp = new Date(now()).toISOString().replace(/[-:]/g, "").replace(/\..*$/, "").replace("T", "-");
     const base = (await git(o.cwd, ["rev-parse", "HEAD"], o.signal)).out || null;
     if (o.worktree && !o.pickup) {
@@ -444,7 +444,7 @@ async function runRelay(gw, o) {
       if (readRelay(gw, id)) throw new GatewayError(`a relay with id ${id} already exists`, { code: "INVALID_REQUEST", hint: `Resume it with \`cli-baton relay --resume --id ${id}\`.` });
       const into = (await git(o.cwd, ["symbolic-ref", "--quiet", "--short", "HEAD"], o.signal)).out || base;
       const topDir = top.out;
-      st = { version: 1, id, pid: process.pid, goal: o.goal ?? null, verify: o.verify, branch: `baton/relay-${id}`, base, into, worktree: join(worktreeRoot(gw, topDir, o), id), repo: topDir,
+      st = { version: 1, id, pid: process.pid, goal: o.goal ?? null, verify: o.verify, ...(o.verifyFrom ? { verifyFrom: o.verifyFrom } : {}), branch: `baton/relay-${id}`, base, into, worktree: join(worktreeRoot(gw, topDir, o), id), repo: topDir,
         setup: o.setup === "none" ? null : o.setup ?? detectSetup(topDir), ...(o.queue ? { queue: o.queue } : {}),
         review: o.review ? { by: o.reviewBy ?? null } : null, reviews: [], sessionId: `relay-${id}`, startedAt: now(), status: "running", turns: [] };
       fresh = true;
@@ -464,7 +464,7 @@ async function runRelay(gw, o) {
     // uncommitted work is that session's, so it becomes the relay's first checkpoint, in place.
     const picked = o.pickup ? await pickUp(gw, { cwd: o.cwd, from: o.from, file: o.file, env: o.env }) : null;
     if (picked) info(picked.message);
-    if (!o.verify) o.verify = chosenVerify(inferVerify({ cwd: o.cwd, records: picked ? gw.sessionStore.records(picked.id) : null, tool: picked?.source?.tool }), info);
+    if (!o.verify) ({ command: o.verify, from: o.verifyFrom } = chosenVerify(inferVerify({ cwd: o.cwd, records: picked ? gw.sessionStore.records(picked.id) : null, tool: picked?.source?.tool }), info));
     // Build output the project's .gitignore misses (target/, node_modules/ …) isn't the user's work.
     const dirty = await git(o.cwd, ["status", "--porcelain", "--", ".", ":(exclude).clibaton", ...(await untrackedExclusions(o.cwd, info, o.signal))], o.signal);
     if (dirty.out && !picked && existing?.status === "running") throw new GatewayError("a relay in this folder was cut off before it finished, and left uncommitted work", { code: "INVALID_REQUEST", hint: `Run \`cli-baton relay --resume\`: it commits that work as a checkpoint on ${existing.branch} and carries on.` });
@@ -478,7 +478,7 @@ async function runRelay(gw, o) {
     const sw = await git(o.cwd, ["switch", "-c", branch], o.signal);
     if (!sw.ok) throw new GatewayError(`could not create branch ${branch}: ${sw.err}`, { code: "INVALID_REQUEST" });
     if (picked && dirty.out) await checkpoint(o.cwd, info, `relay: work in progress from the ${picked.source.tool} session`, o.signal);
-    st = { version: 1, pid: process.pid, goal: o.goal ?? null, verify: o.verify, branch, base, review: o.review ? { by: o.reviewBy ?? null } : null, reviews: [], sessionId: picked ? picked.id : `relay-${stamp}`, startedAt: now(), status: "running", turns: [],
+    st = { version: 1, pid: process.pid, goal: o.goal ?? null, verify: o.verify, ...(o.verifyFrom ? { verifyFrom: o.verifyFrom } : {}), branch, base, review: o.review ? { by: o.reviewBy ?? null } : null, reviews: [], sessionId: picked ? picked.id : `relay-${stamp}`, startedAt: now(), status: "running", turns: [],
       ...(picked ? { pickedUp: { tool: picked.source.tool, nativeId: String(picked.source.id) }, avoidFirst: picked.switchFrom } : {}) };
     writeRelay(gw, st);
     info(`Relay started on branch ${branch} (session ${st.sessionId}). Stop any time with Ctrl-C; \`cli-baton relay --resume\` carries on.`);
@@ -645,6 +645,7 @@ async function runRelay(gw, o) {
       const m = await mergeCheck(o.repo, st.branch, st.into, o.signal).catch(() => null);
       if (m) { st.merge = m; extra = { ...extra, merge: m }; summary += m.clean ? ` It merges cleanly into ${m.into}.` : ` It conflicts with ${m.into} in ${m.conflicts.join(", ")}: resolve those when you merge.`; }
     }
+    summary += spentNote(st);
     // Every dependency the work adds or changes, named for review: a package an agent added is code
     // nobody on the project chose yet. Measured against what the branch goes into, so what main
     // itself added while the relay ran isn't listed.
@@ -895,9 +896,15 @@ async function runRelay(gw, o) {
       // 1. What was asked, checked by a separate read-only context (a mandatory reviewer checks it below instead).
       // A requirement a passing behaviour check showed on an earlier commit is checked again by
       // running that command, with no model call; the checker is asked only about the rest (D-155).
+      // How-to-work instructions, and "the tests must pass" when the relay's test command is the
+      // whole suite, are shown by the relay's own run; a requirement shown by quoted code earlier
+      // still holds while those lines are there. Neither needs a model call (D-172).
       if (strict && !st.review && unmet(L, tree).length) {
+        const settled = settleByRelay(L, tree, { verify: st.verify, verifyIsWhole: st.verifyFrom !== "session", at: now() });
+        if (settled.length) info(`  ${settled.join(", ")} shown by the relay's own run (no model call)`);
         const carried = await carryOver(L, tree, deps, { at: now() });
-        if (carried.length) { info(`  ${carried.join(", ")} still shown on this commit by the same check${carried.length === 1 ? "" : "s"} (no model call)`); writeRelay(gw, st); }
+        if (carried.length) info(`  ${carried.join(", ")} still shown on this commit, as on the last one (no model call)`);
+        if (settled.length || carried.length) writeRelay(gw, st);
       }
       if (strict && !st.review && unmet(L, tree).length) {
         const c = checkers(gw, st, { review: false, implementer });
@@ -1138,7 +1145,7 @@ async function runRelay(gw, o) {
     addSpend(st, result);
     delete st.inFlight;
     st.crashes = 0;
-    st.turns.push({ n: st.turns.length + 1, target: result.target, handoffFrom: result.handoff?.from ?? null, at: now(), tests: lastTests, commit: commit.sha, diffHash: commit.treeHash, head: (await git(o.cwd, ["rev-parse", "HEAD"], o.signal)).out || null, headBefore, ...(result.usage ? { usage: { input: result.usage.input ?? 0, output: result.usage.output ?? 0, usd: result.cost?.usd ?? 0 } } : {}), ...(commit.ok ? {} : { uncommitted: true }) });
+    st.turns.push({ n: st.turns.length + 1, target: result.target, handoffFrom: result.handoff?.from ?? null, at: now(), tests: lastTests, commit: commit.sha, diffHash: commit.treeHash, head: (await git(o.cwd, ["rev-parse", "HEAD"], o.signal)).out || null, headBefore, ...(result.usage ? { usage: { input: result.usage.input ?? 0, output: result.usage.output ?? 0, usd: result.cost?.usd ?? 0, ...(Number.isFinite(result.cost?.apiUsd) ? { apiUsd: result.cost.apiUsd } : {}) } } : {}), ...(commit.ok ? {} : { uncommitted: true }) });
     // A turn that changed nothing and ended on a question waited for an answer no one will give.
     const question = !commit.sha && commit.ok ? questionIn(result.text) : null;
     if (question) {
@@ -1310,12 +1317,31 @@ function firstUserText(gw, id) {
   try { return gw.sessionStore.load(id).turns?.find((t) => t.role === "user")?.text ?? ""; } catch { return ""; }
 }
 
-/** Adds a run's reported usage to the relay's running total (kept in the state, so it survives restarts). */
-function addSpend(st, r) {
-  const s = (st.spent ??= { input: 0, output: 0, usd: 0 });
-  s.input += Number(r?.usage?.input) || 0;
-  s.output += Number(r?.usage?.output) || 0;
-  s.usd += Number(r?.cost?.usd) || 0;
+/**
+ * Adds a run's reported usage to the relay's running total (kept in the state, so it survives
+ * restarts), and to its part: the work itself, or the checks and reviews of it (D-172).
+ */
+function addSpend(st, r, part = "work") {
+  for (const s of [(st.spent ??= { input: 0, output: 0, usd: 0 }), ((st.spentBy ??= {})[part] ??= { input: 0, output: 0, usd: 0 })]) {
+    s.input += Number(r?.usage?.input) || 0;
+    s.output += Number(r?.usage?.output) || 0;
+    s.usd += Number(r?.cost?.usd) || 0;
+    // What it would cost at API list prices (D-173), and how many runs had no such price.
+    const api = r?.cost?.apiUsd;
+    if (Number.isFinite(api)) s.apiUsd = (s.apiUsd ?? 0) + api;
+    else if (r) s.apiUnknown = (s.apiUnknown ?? 0) + 1;
+  }
+}
+
+/** " Spent N tokens: X on the work, Y on checks." for the summary, or "" with nothing reported. */
+export function spentNote(st) {
+  const n = (p) => (p ? p.input + p.output : 0);
+  const total = n(st.spent);
+  if (!total) return "";
+  const checks = n(st.spentBy?.checks);
+  const usd = st.spent.usd ? ` ($${st.spent.usd.toFixed(2)} priced)` : "";
+  const api = st.spent.apiUsd ? ` At API prices that would be about $${st.spent.apiUsd.toFixed(2)}${st.spent.apiUnknown ? ` (${st.spent.apiUnknown} run${st.spent.apiUnknown === 1 ? "" : "s"} with no known API price)` : ""}.` : "";
+  return (checks ? ` Spent ${total.toLocaleString("en-US")} tokens${usd}: ${(total - checks).toLocaleString("en-US")} on the work, ${checks.toLocaleString("en-US")} on checking it.` : ` Spent ${total.toLocaleString("en-US")} tokens${usd}.`) + api;
 }
 /** A description of the spending limit that was reached, or null. */
 export function overBudget(st, cfg) {

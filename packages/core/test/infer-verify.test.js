@@ -54,8 +54,8 @@ test("infer verify: the project's own test command, with its runner and its virt
   assert.equal(projectTestCommand(dir()), null);
 
   // The session wins over the project: it is how the agent was checking this very work.
-  assert.deepEqual(inferVerify({ cwd: a, records: [cmd("npx vitest run tests/x.test.ts")], tool: "codex", platform: "linux" }), { command: "npx vitest run tests/x.test.ts", why: "the test command your Codex session last ran" });
-  assert.deepEqual(inferVerify({ cwd: a, records: [] }), { command: "pnpm test", why: "the project's own test command" });
+  assert.deepEqual(inferVerify({ cwd: a, records: [cmd("npx vitest run tests/x.test.ts")], tool: "codex", platform: "linux" }), { command: "npx vitest run tests/x.test.ts", from: "session", why: "the test command your Codex session last ran" });
+  assert.deepEqual(inferVerify({ cwd: a, records: [] }), { command: "pnpm test", from: "project", why: "the project's own test command" });
 });
 
 test("relay without --verify: it uses the project's test command and says so; with none to find, it asks for one (D-170)", async () => {

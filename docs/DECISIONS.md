@@ -1582,3 +1582,45 @@ and why. P-entries were provisional choices made while the design awaited approv
   chained, redirected, changes folder, or (on Windows) has single quotes is skipped rather than
   guessed at. Lints, installs, builds and watchers never count as the check. With nothing found,
   the relay still asks for `--verify`. `watch --relay auto` starts pickups that infer their check.
+- **D-171 Sonnet before Opus, and a checker that failed waits its turn.** Most people run
+  cli-baton on two ~$20 plans. On those, Claude's biggest model uses a usage window several times
+  faster for the same work. Measured on cli-baton's own relays: one Opus turn used about 300k
+  tokens, and Sonnet finished a comparable task in 4 turns. So, for work and for checks, an agent's
+  balanced model (Claude Sonnet) now goes first, then the best (Opus), and the fast one (Haiku)
+  last. `CLI_BATON_PREFER=best` restores the biggest model first, and an explicit `--on` list
+  keeps its order. Also found for real: after a turn, the requirements check tried five agents
+  that each failed to answer (two prompts too large, a timeout, a quota, a backend down) before
+  one that could, and it would have tried them first again in the next round. A checker that
+  failed to answer now goes after the others for the rest of the relay.
+- **D-172 Checks that can't change the answer aren't asked, and checks show their cost.** Three
+  kinds of requirement are now settled with no model call:
+  1. How-to-work instructions the relay carries out itself, such as "Run the tests as you go."
+     or "commit each step". A checker was asked to prove exactly that one in the real ISO-week
+     pickup.
+  2. "The tests must still pass", shown by the relay's own passing run, but only when that run is
+     the user's command or the project's whole suite, never a narrow one taken from a session.
+  3. A requirement shown by quoted code on an earlier commit, while every quoted line is still
+     there. A constraint ("never …") is always asked again, since a change elsewhere can break it.
+
+  A model is asked only about what is left, and with nothing left, not at all. What a relay spent
+  is now split into the work and the checking of it. The summary ends "Spent N tokens: X on the
+  work, Y on checking it", and the dashboard shows the checks' share.
+
+  Found for real once Sonnet checked: it wrote a sentence where a command belongs ("weekday
+  returns Mon..Sun by UTC"), the relay ran it, the shell failed, and two good turns were sent back:
+  3 turns, about $0.24 at API prices, "not done". A checker's command whose first word is no
+  program, file or shell builtin is no longer run; its quotes decide. The same task then finished
+  in 1 turn, about $0.07.
+- **D-173 What the work would cost on the API.** Claude Pro/Max and ChatGPT Plus/Pro are priced
+  far below what the same tokens cost on the API, and show no price per call. A relay now adds up
+  what its work would cost at API list prices, and the dashboard and the summary show it ("At API
+  prices that would be about $3.46").
+  - For Claude, the figure is Claude Code's own `total_cost_usd`, which it reports on a
+    subscription too.
+  - For Codex, which reports only tokens, it is priced from OpenAI's published rates for the
+    model (gpt-6.1-sol: $2 input, $0.10 cached input, $10 output per 1M tokens, from the model's
+    page, checked 2026-12-20). The long-context rate applies per request and a turn makes many,
+    so very long turns are a floor.
+
+  A model with no known price is counted as such and never guessed. Checked for real: a one-word
+  Haiku call is $0.00016, and a one-word Codex call $0.0075.

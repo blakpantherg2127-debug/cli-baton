@@ -500,7 +500,7 @@ export class Gateway {
       const out = {
         text, data, target: id, model: result.model ?? target.model ?? null, alias, slice, explored: explored && id === targets[0],
         sessionId: session?.id, handoff,
-        usage, cost: { usd, basis: caps.cost.billing === "subscription" ? "subscription" : caps.cost.billing === "free" ? "free" : usage.estimated ? "estimated" : "reported" },
+        usage, cost: { usd, basis: caps.cost.billing === "subscription" ? "subscription" : caps.cost.billing === "free" ? "free" : usage.estimated ? "estimated" : "reported", apiUsd: Number.isFinite(result.apiUsd) ? result.apiUsd : caps.cost.billing === "metered" ? usd : null },
         attempts, trace: compiled.trace, latencyMs: this.now() - started, requestId, cached: false
       };
       // Backends without native streaming: the validated answer is emitted as one delta.

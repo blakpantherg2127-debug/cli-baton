@@ -60,6 +60,8 @@ function relayRow(st, project, now, alive) {
     startedAt: st.startedAt ?? null, endedAt: st.endedAt ?? null, awaiting: st.pendingApproval && !FINISHED.has(st.status) ? (st.pendingApproval.kind === "review" ? "a review" : "a check of what was asked") : null, waitingUntil: st.waitingUntil && st.waitingUntil > now ? st.waitingUntil : null,
     tests: st.turns?.at(-1)?.tests?.summary ?? st.baseline?.tests?.summary ?? null,
     spent: st.spent ?? { input: 0, output: 0, usd: 0 },
+    spentChecks: st.spentBy?.checks ? st.spentBy.checks.input + st.spentBy.checks.output : 0,
+    apiUsd: Number.isFinite(st.spent?.apiUsd) ? st.spent.apiUsd : null, apiUnknown: st.spent?.apiUnknown ?? 0,
     verification: v ? { ok: Boolean(v.ok), full: fullCheck(st, v), note: v.note ?? null, problems: v.problems ?? [], checks: (v.checks ?? []).map((c) => ({ command: c.hidden ? `hidden: ${c.command}` : c.command, ok: c.exitCode === 0 })), clean: v.clean ? Boolean(v.clean.ok) : null, sha: v.sha ? String(v.sha).slice(0, 12) : null }
       : st.pendingVerification?.length ? { ok: false, full: false, problems: st.pendingVerification, note: null, checks: [], clean: null, sha: null } : null,
     // Relays from before D-168 stored git's progress lines in their message; shown without them.
@@ -130,10 +132,17 @@ export async function dashboardReport(gw, { cwds = [], projects = null, now = Da
   // Spending: what each relay's turns reported (tokens, and dollars where the backend prices them).
   const spending = { total: { input: 0, output: 0, usd: 0 }, byAgent: {} };
   for (const r of relays) for (const k of ["input", "output", "usd"]) spending.total[k] += Number(r.spent?.[k]) || 0;
+  spending.checks = relays.reduce((n, r) => n + (r.spentChecks || 0), 0);
+  // At API list prices (D-173): what subscriptions don't show. Runs with no known price are counted.
+  spending.apiUsd = relays.reduce((n, r) => n + (r.apiUsd || 0), 0);
+  spending.apiUnknown = relays.reduce((n, r) => n + (r.apiUnknown || 0), 0);
+  // Relays from before API prices were recorded: their tokens aren't in the API figure, and the page says so.
+  const unpriced = relays.filter((r) => r.apiUsd == null && ((r.spent?.input || 0) + (r.spent?.output || 0)) > 0);
+  spending.unpriced = { relays: unpriced.length, tokens: unpriced.reduce((n, r) => n + r.spent.input + r.spent.output, 0) };
   for (const st of states) {
     for (const t of st.turns ?? []) {
-      const a = (spending.byAgent[t.target] ??= { turns: 0, input: 0, output: 0, usd: 0 });
-      a.turns++; a.input += Number(t.usage?.input) || 0; a.output += Number(t.usage?.output) || 0; a.usd += Number(t.usage?.usd) || 0;
+      const a = (spending.byAgent[t.target] ??= { turns: 0, input: 0, output: 0, usd: 0, apiUsd: 0 });
+      a.turns++; a.input += Number(t.usage?.input) || 0; a.output += Number(t.usage?.output) || 0; a.usd += Number(t.usage?.usd) || 0; a.apiUsd += Number(t.usage?.apiUsd) || 0;
     }
   }
 
@@ -184,7 +193,7 @@ function verif(v,status){if(!v)return'<div class="muted">not verified yet</div>'
 function relay(r){const ph=r.phase==="waiting"&&r.awaiting?["warn","waiting for "+r.awaiting]:PH[r.phase]||ST[r.status]||["",r.status];
  const where=esc(r.project)+(r.branch?' · <code>'+esc(r.branch)+'</code>':'');
  const now=r.agent?'on <b>'+esc(r.agent)+'</b> now':r.waitingUntil?'resumes '+rel(r.waitingUntil):'';
- const spend=r.spent&&(r.spent.input||r.spent.output)?num(r.spent.input+r.spent.output)+' tokens'+(r.spent.usd?' · '+usd(r.spent.usd):''):'';
+ const spend=r.spent&&(r.spent.input||r.spent.output)?num(r.spent.input+r.spent.output)+' tokens'+(r.spentChecks?' ('+num(r.spentChecks)+' on checks)':'')+(r.apiUsd?' · ≈'+usd(r.apiUsd)+' at API prices':'')+(r.spent.usd?' · '+usd(r.spent.usd):''):'';
  return '<div class="card"><div class="row"><span class="goal">'+esc(r.goal||"(picked up session)")+'</span><span class="st '+ph[0]+'">'+esc(ph[1])+'</span></div>'+
  '<div class="muted">'+where+' · '+(r.turns===1?"1 turn":r.turns?r.turns+" turns":"no turns yet")+(r.agents.length?' on '+r.agents.map(esc).join(", "):'')+(r.switches?' · switched '+r.switches+'×':'')+(now?' · '+now:'')+(r.tests?' · tests: '+esc(r.tests):'')+(spend?' · '+spend:'')+(r.startedAt?' · started '+rel(r.startedAt):'')+'</div>'+
  (r.phase==="interrupted"?'<div class="muted">its process stopped (a crash, a reboot or a kill) before it finished; <code>cli-baton relay --resume-all</code> picks it up where it was</div>'+'<div class="muted"><button type="button" class="resume" data-path="'+esc(r.path)+'" data-id="'+esc(r.id)+'">Resume</button> <span class="rs">'+esc(said[(r.path??"")+"|"+(r.id??"")]||"")+'</span></div>':'')+(r.phase==="finished"?verif(r.verification,r.status)+(r.summary?'<div class="muted" style="white-space:pre-line">'+esc(r.summary)+'</div>':''):(r.verification?verif(r.verification,r.status):''))+(r.merge?'<div class="muted">'+(r.merge.clean?'merges cleanly into '+esc(r.merge.into):'conflicts with '+esc(r.merge.into)+' in '+r.merge.conflicts.map(esc).join(", "))+'</div>':'')+'</div>'}
@@ -202,7 +211,7 @@ async function load(){const res=await fetch("/dashboard.json",{headers:{authoriz
   const reset=!w&&a.claudeWall?at(a.claudeWall.resetsAt)+' <span class="muted">('+rel(a.claudeWall.resetsAt)+')</span>':!w&&a.until?at(a.until)+' <span class="muted">('+rel(a.until)+')</span>':w&&w.resetsAt?at(w.resetsAt)+' <span class="muted">('+rel(w.resetsAt)+')</span>':'';
   return '<tr>'+(i?'':'<td rowspan="'+entries.length+'"><b>'+esc(a.target)+'</b><div class="muted">'+esc(a.provider)+(a.model?' · '+esc(a.model):'')+'</div></td><td rowspan="'+entries.length+'" class="'+st[0]+'">'+st[1]+(a.code&&a.state!=="ready"?'<div class="muted">'+esc(a.code)+'</div>':'')+'</td>')+'<td>'+lim+(!i&&a.predictedWall?'<div class="muted">at this pace, limit '+rel(a.predictedWall)+'</div>':'')+'</td><td>'+reset+'</td></tr>'}).join("")}).join("")+'</table>';
  const s=d.spending;const rows=Object.entries(s.byAgent);
- $("spend").innerHTML='<p>'+num(s.total.input)+' input and '+num(s.total.output)+' output tokens across the relays shown'+(s.total.usd?', '+usd(s.total.usd)+' priced':'')+'. <span class="muted">Subscription CLIs report no price.</span></p>'+(rows.length?'<table><tr><th>agent</th><th>turns</th><th>tokens</th><th>priced</th></tr>'+rows.map(([k,v])=>'<tr><td>'+esc(k)+'</td><td>'+v.turns+'</td><td>'+num(v.input+v.output)+'</td><td>'+(usd(v.usd)||'<span class="muted">–</span>')+'</td></tr>').join("")+'</table>':'');
+ $("spend").innerHTML='<p>'+num(s.total.input)+' input and '+num(s.total.output)+' output tokens across the relays shown'+(s.total.usd?', '+usd(s.total.usd)+' priced':'')+(s.checks?', '+num(s.checks)+' of them on checking the work':'')+'.'+(s.apiUsd?' <b>At API prices: about '+usd(s.apiUsd)+'</b>'+(s.apiUnknown?' <span class="muted">('+s.apiUnknown+' run(s) with no known API price)</span>':'')+'.':'')+(s.unpriced&&s.unpriced.relays?' <span class="muted">Not included: '+s.unpriced.relays+' earlier relay(s), '+num(s.unpriced.tokens)+' tokens, run before API prices were recorded.</span>':'')+' <span class="muted">Subscriptions bill no price per call; the API figure is what the same work would cost on the API (for Claude the figure Claude Code reports, for Codex the OpenAI list prices).</span></p>'+(rows.length?'<table><tr><th>agent</th><th>turns</th><th>tokens</th><th>billed</th><th>at API prices</th></tr>'+rows.map(([k,v])=>'<tr><td>'+esc(k)+'</td><td>'+v.turns+'</td><td>'+num(v.input+v.output)+'</td><td>'+(usd(v.usd)||'<span class="muted">–</span>')+'</td><td>'+(v.apiUsd?'≈'+usd(v.apiUsd):'<span class="muted">–</span>')+'</td></tr>').join("")+'</table>':'');
  $("finished").innerHTML=d.finished.length?d.finished.map(relay).join(""):'<p class="empty">No finished task yet.</p>'}
 const said={};
 async function resume(b){const k=b.dataset.path+"|"+b.dataset.id,s=b.parentNode.querySelector(".rs");b.disabled=true;said[k]="starting…";if(s)s.textContent=said[k];
@@ -340,7 +349,7 @@ export function renderDashboardText(d) {
   lines.push("Agents:");
   for (const a of d.agents) lines.push(`  ${a.target.padEnd(16)} ${a.state}${a.until ? ` until ${new Date(a.until).toLocaleString()}` : ""}${a.claudeWall ? ` · at its limit in Claude Code (${a.claudeWall.window}) until ${new Date(a.claudeWall.resetsAt).toLocaleString()}` : ""}${a.usageNote ? ` · ${a.usageNote}` : ""}${(a.windows ?? (a.window ? [a.window] : [])).map((w) => ` · ${w.name}${w.usedPercent != null ? ` ${w.usedPercent}% used` : ""}${w.resetsAt ? `, resets ${new Date(w.resetsAt).toLocaleString()}` : ""}`).join("")}`);
   const t = d.spending.total;
-  lines.push(`Spending: ${t.input + t.output} tokens${t.usd ? `, $${t.usd.toFixed(2)} priced` : ""}`);
+  lines.push(`Spending: ${t.input + t.output} tokens${t.usd ? `, $${t.usd.toFixed(2)} priced` : ""}${d.spending.apiUsd ? `, about $${d.spending.apiUsd.toFixed(2)} at API prices` : ""}`);
   if (d.finished.length) lines.push("Finished:");
   const short = { "needs-review": "not done: needs a review", "changes-requested": "not done: the reviewer asked for changes", unverified: "not done: not shown to do what was asked" };
   for (const r of d.finished.slice(0, 10)) lines.push(`  ${r.status.padEnd(11)} ${r.project}: ${r.goal ?? "(picked up)"} · ${short[r.status] ?? (r.verification ? (r.verification.ok ? (r.verification.full && r.status === "done" ? "verified" : r.status === "done" ? "tests pass, nothing more checked" : "verification passed") : `not verified: ${r.verification.problems[0] ?? ""}`) : "no verification")}`);
