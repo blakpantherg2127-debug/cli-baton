@@ -5,6 +5,7 @@ import { fileURLToPath } from "node:url";
 import { homedir, tmpdir } from "node:os";
 import { compileSchema } from "./schema.js";
 import { GatewayError } from "./errors.js";
+import { estimateTokens } from "./tokens.js";
 
 export const SPEC_ID = "cli-baton/session/1";
 export const RECORD_TYPES = ["session", "turn", "native", "note", "handoff", "checkpoint", "workspace", "command", "quota"];
@@ -212,7 +213,9 @@ export const KNOWN_RECORDS = {
     "pr-link", "call-started", "relocated", "denial-counts", "ai-title", "artifact-autoreact-ledger"]),
   claudeBlocks: new Set(["text", "tool_use", "tool_result", "thinking", "redacted_thinking", "image", "document", "server_tool_use", "web_search_tool_result", "web_fetch_tool_result", "mcp_tool_use", "mcp_tool_result", "container_upload"]),
   codex: new Set(["session_meta", "response_item", "event_msg", "turn_context", "compacted", "token_usage_record", "world_state", "inter_agent_communication_metadata"]),
-  codexItems: new Set(["message", "reasoning", "function_call", "function_call_output", "custom_tool_call", "custom_tool_call_output", "local_shell_call", "web_search_call", "ghost_snapshot", "compaction_summary", "additional_tools", "agent_message", "configuration_update", "tool_search_call", "tool_search_output"]),
+  codexItems: new Set(["message", "reasoning", "function_call", "function_call_output", "custom_tool_call", "custom_tool_call_output", "local_shell_call", "web_search_call", "ghost_snapshot", "compaction_summary", "additional_tools", "agent_message", "configuration_update", "tool_search_call", "tool_search_output",
+    // OpenAI's server-side compaction (D-175): an encrypted summary only OpenAI can read. Codex writes both to its rollout.
+    "compaction", "context_compaction", "compaction_trigger"]),
   codexEvents: new Set(["token_count", "agent_message", "user_message", "agent_reasoning", "agent_reasoning_raw_content", "agent_reasoning_section_break", "task_started", "task_complete", "turn_aborted", "exec_command_begin", "exec_command_end", "patch_apply_begin", "patch_apply_end", "web_search_begin", "web_search_end", "mcp_tool_call_begin", "mcp_tool_call_end", "entered_review_mode", "exited_review_mode", "context_compacted", "turn_diff", "plan_update", "view_image_tool_call", "stream_error", "error", "background_event", "session_configured", "shutdown_complete", "item_completed", "thread_settings_applied", "thread_goal_updated"]),
   acp: new Set(["user_message_chunk", "agent_message_chunk", "agent_thought_chunk", "tool_call", "tool_call_update", "plan", "available_commands_update", "current_mode_update", "session_info_update"])
 };
@@ -328,13 +331,13 @@ function clipText(s, n) { const x = String(s).trim(); return x.length > n ? `${x
 // Only the exact shapes Codex writes are trusted: {"timestamp":"…",["ordinal":N,]"type":"…","payload":{"type":"…"
 // (the ordinal arrived in later versions; seen in real rollouts).
 const CODEX_HEAD = /^\{"timestamp":"[^"]*",(?:"ordinal":\d+,)?"type":"(\w+)"(?:,"payload":\{"type":"(\w+)")?/;
-const CODEX_ITEMS = new Set(["message", "function_call", "custom_tool_call"]);
+const CODEX_ITEMS = new Set(["message", "function_call", "custom_tool_call", "function_call_output", "custom_tool_call_output"]);
 function codexTurnLine(l, unknown) {
   const m = CODEX_HEAD.exec(l.slice(0, 160));
   if (!m) return true;
   const [, t, pt] = m;
   if (unknown) codexKind(t, pt, unknown);
-  if (t === "session_meta") return true;
+  if (t === "session_meta" || t === "compacted") return true;
   if (t === "response_item") return pt === undefined || CODEX_ITEMS.has(pt);
   if (t === "event_msg") return pt === undefined || pt === "token_count" || pt === "thread_goal_updated";
   return false;
@@ -352,6 +355,64 @@ function codexKind(t, pt, unknown) {
   else if (t === "event_msg" && pt && !KNOWN_RECORDS.codexEvents.has(pt)) unknown.add(`event_msg ${pt}`);
 }
 
+// ---------------------------------------------------------------- Codex compaction (D-175)
+// When Codex compacts a session, its rollout gets a `compacted` row: `message` is Codex's summary,
+// and `replacement_history` the history the session goes on with. When OpenAI's servers compacted
+// it, `message` is empty and the summary is an encrypted `compaction` item only OpenAI can read. The
+// import then rebuilds a readable stand-in, marked as one: what the user asked (the messages Codex
+// kept), the conversation just before the compaction, and the last reply. The turns before it stay
+// in the rollout, so `cli-baton hist` still has them word for word.
+export const CODEX_STAND_IN = "Codex's own summary is encrypted; rebuilt from what's readable.";
+const STAND_IN_TOKENS = 12000;
+
+/** A tool's output as Codex records it: plain text, or JSON with an `output` field. */
+function codexOutput(v) {
+  if (typeof v !== "string") return textOfBlocks(v);
+  try { const o = JSON.parse(v); if (o && typeof o.output === "string") return o.output; } catch { /* plain text */ }
+  return v;
+}
+
+/** The first line of a tool's output that says something (not blank, not only punctuation). */
+export function firstMeaningfulLine(out) {
+  for (const l of String(out ?? "").split(/\r?\n/)) {
+    const t = l.trim();
+    if (t && /[A-Za-z0-9]/.test(t) && !/^>\s/.test(t)) return clipText(t, 200);
+  }
+  return "";
+}
+
+/** The system turn a `compacted` row becomes: Codex's own summary when readable, else a stand-in. */
+export function codexCompaction(p, convo, ts) {
+  const summary = String(p?.message ?? "").trim();
+  if (summary) return { type: "turn", ts, role: "system", text: `Summary of the earlier conversation (Codex's own):\n${summary}`, compaction: "codex" };
+  const kept = [];
+  for (const it of Array.isArray(p?.replacement_history) ? p.replacement_history : []) {
+    if (it?.type !== "message" || it.role !== "user") continue;
+    const t = codexUserText(textOfBlocks(it.content));
+    if (t && !kept.includes(t)) kept.push(t);
+  }
+  const encrypted = (p?.replacement_history ?? []).some((it) => it?.type === "compaction" || it?.type === "context_compaction");
+  // A row with neither a summary nor an encrypted one (older Codex versions) carries nothing to rebuild.
+  if (!encrypted) return null;
+  // The conversation just before the compaction, newest first until the budget is spent; the last
+  // reply is always kept, whole.
+  const lines = [];
+  let used = 0;
+  const lastReply = convo.findLastIndex((x) => x.role === "assistant");
+  for (let i = convo.length - 1; i >= 0; i--) {
+    const x = convo[i];
+    const line = x.call ? `  → ${x.call}: ${clipText(String(x.input).replace(/\s+/g, " "), 200)}${x.output ? `\n    ${x.output}` : ""}` : `${x.role === "user" ? "User" : "Assistant"}: ${x.text}`;
+    const cost = estimateTokens(line);
+    if (used + cost > STAND_IN_TOKENS && i !== lastReply) { if (i < lastReply) break; continue; }
+    lines.unshift(line);
+    used += cost;
+  }
+  const parts = [CODEX_STAND_IN];
+  if (kept.length) parts.push(`1. Primary Request and Intent:\n${kept[0]}`, `6. All User Messages:\n${kept.map((k) => `- ${k.replace(/\n+/g, " ")}`).join("\n")}`);
+  if (lines.length) parts.push(`8. Current Work:\nThe conversation just before the compaction:\n${lines.join("\n")}`);
+  return { type: "turn", ts, role: "system", text: parts.join("\n\n"), compaction: "codex-encrypted" };
+}
+
 export function fromCodexRollout(text, { id } = {}) {
   const out = [];
   let goal = null, goalTs = null;
@@ -362,6 +423,8 @@ export function fromCodexRollout(text, { id } = {}) {
   // and yields a kept line right after asking about it, so this always describes the record in hand.
   let fast = false;
   const keep = (l) => { fast = CODEX_HEAD.test(l.slice(0, 160)); return codexTurnLine(l, unknown); };
+  // What was said since the last compaction, for a stand-in when Codex's own summary is encrypted (D-175).
+  let convo = [];
   for (const m of jsonLines(text, keep, { damaged })) {
     const ts = m.timestamp ?? null;
     const p = m.payload ?? {};
@@ -369,13 +432,23 @@ export function fromCodexRollout(text, { id } = {}) {
     if (!fast) codexKind(String(m.type ?? "(no type)"), typeof p.type === "string" ? p.type : undefined, unknown);
     if (m.type === "session_meta") { threadId = p.id ?? p.session_id ?? threadId; created = p.timestamp ?? ts ?? created; cwd = p.cwd ?? cwd; git = p.git ?? git; cliVersion = p.cli_version ?? cliVersion; continue; }
     if (!ts) continue;
+    if (m.type === "compacted") {
+      const turn = codexCompaction(p, convo, ts ?? out.at(-1)?.ts ?? created);
+      if (turn) out.push(turn);
+      convo = [];
+      continue;
+    }
     if (m.type === "response_item" && p.type === "message" && (p.role === "user" || p.role === "assistant")) {
       const t = p.role === "user" ? codexUserText(textOfBlocks(p.content)) : textOfBlocks(p.content);
-      if (t && t.trim()) out.push({ type: "turn", ts, role: p.role, text: t, ...(p.role === "assistant" ? { actor: { tool: "codex" } } : {}) });
-    } else if (m.type === "response_item" && (p.type === "function_call" || p.type === "custom_tool_call") && /shell|exec/.test(p.name ?? "")) {
+      if (t && t.trim()) { out.push({ type: "turn", ts, role: p.role, text: t, ...(p.role === "assistant" ? { actor: { tool: "codex" } } : {}) }); convo.push({ role: p.role, text: t }); }
+    } else if (m.type === "response_item" && (p.type === "function_call_output" || p.type === "custom_tool_call_output")) {
+      const call = convo.findLast((x) => x.call && x.id === p.call_id);
+      if (call) call.output = firstMeaningfulLine(codexOutput(p.output));
+    } else if (m.type === "response_item" && (p.type === "function_call" || p.type === "custom_tool_call")) {
       let cmd = p.input ?? p.arguments ?? "";
       try { const a = JSON.parse(p.arguments ?? "{}"); cmd = Array.isArray(a.command) ? a.command.join(" ") : a.cmd ?? a.command ?? cmd; } catch { /* plain input */ }
-      if (cmd) out.push({ type: "command", ts, command: String(cmd).slice(0, 2000) });
+      convo.push({ call: p.name ?? p.type, id: p.call_id, input: typeof cmd === "string" ? cmd : JSON.stringify(cmd) });
+      if (cmd && /shell|exec/.test(p.name ?? "")) out.push({ type: "command", ts, command: String(cmd).slice(0, 2000) });
     } else if (m.type === "event_msg" && p.type === "thread_goal_updated" && p.goal) {
       // Codex's own /goal (D-165): the latest active objective is the session's goal.
       const o = decodeEntities(String(p.goal.objective ?? "")).trim();

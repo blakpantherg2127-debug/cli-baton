@@ -108,7 +108,8 @@ export function clip(s, max = MAX_ITEM) {
 
 // A compaction summary: the system turn that opens a session the agent compacted (Claude Code
 // writes "This session is being continued from a previous conversation …" with numbered sections).
-const COMPACT_SUMMARY = /^\s*(?:this session is being continued from a previous conversation|summary of (?:the )?(?:earlier|previous) conversation)\b/i;
+// Codex's own summary and the stand-in cli-baton rebuilds when it's encrypted (D-175) count too.
+const COMPACT_SUMMARY = /^\s*(?:this session is being continued from a previous conversation|summary of (?:the )?(?:earlier|previous) conversation|codex's own summary is encrypted)\b/i;
 export const isCompactSummary = (turn) => turn?.role === "system" && COMPACT_SUMMARY.test(String(turn.text ?? ""));
 
 /**
