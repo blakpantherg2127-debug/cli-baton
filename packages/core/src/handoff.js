@@ -197,7 +197,8 @@ export function notAFact(s, user) {
   // A statement about such an action ("Merge order is #119 first, because …") is a fact too.
   if (user && ONE_TIME_ACTION.test(t) && !/\b(?:never|don'?t|do not|must not|mustn'?t|shouldn'?t|should not|avoid|unless|because)\b/i.test(t) && !/^\W*\w+(?:\s+\w+)?\s+(?:is|are|was|were)\b/i.test(t)) return true;
   if (user) return isRequest(t);
-  return RE.status.test(t) || RE.echo.test(t) || (RE.remark.test(t) && t.split(/\s+/).length <= 8) || REAL_NOISE.some((re) => re.test(t));
+  // A test-run report is a status of that moment, not a lasting fact (D-216).
+  return RE.status.test(t) || TEST_STATUS.test(t) || RE.echo.test(t) || (RE.remark.test(t) && t.split(/\s+/).length <= 8) || REAL_NOISE.some((re) => re.test(t));
 }
 
 const ONE_TIME_ACTION = /^(?:(?:ok(?:ay)?|now|then|please|go ahead and|can you|could you)[,\s]+)*(?:commit|push|merge|deploy|publish|release|tag|delete|remove|drop|send|email|post|open (?:a )?(?:pr|pull request))\b|\b(?:and|then) (?:push|deploy|publish|release|merge)\b|\bpush (?:it |them |this |these |everything )?to (?:origin|main|master|the remote|github)\b/i;
@@ -352,10 +353,12 @@ export function buildSkeleton(session, { recentTurns = 6, workspace } = {}) {
   if (wall && wall.turn >= (agentTurns.at(-1) ?? -1) - 1) sections.stopped = wall.text;
   sections.latest = lastAsk ? clip(String(lastAsk.text).trim(), MAX_USER_ITEM) : null;
   const older = session.turns.slice(0, Math.max(0, session.turns.length - recentTurns));
-  // Condensed older turns: only sentences that carry specifics survive.
+  // Condensed older turns: only sentences that carry specifics survive. A test-run report is left out
+  // when a later turn reports one too (D-216): the latest result is the one that matters.
   let prevGist = null;
-  sections.earlier = older.map((t) => {
-    const ss = splitSentences(t.text);
+  const lastTestTurn = session.turns.findLastIndex((t) => t.role === "assistant" && splitSentences(t.text).some((x) => TEST_STATUS.test(x)));
+  sections.earlier = older.map((t, ti) => {
+    const ss = splitSentences(t.text).filter((x) => ti === lastTestTurn || !TEST_STATUS.test(x) || t.role !== "assistant");
     const keep = ss.filter(isConcrete).slice(0, 3);
     const gist = keep.length ? keep.join(" ") : t.role === "user" ? ss[0] ?? "" : "";
     if (!gist) return null;
@@ -378,10 +381,15 @@ export function similar(a, b) {
   // Near-equal, or the shorter line says nothing the longer one doesn't.
   return n / (x.size + y.size - n) >= 0.6 || n / Math.min(x.size, y.size) >= 0.85;
 }
+// A test-run report ("The full suite passes: 215 passed, 1 skipped."): two of them are the same news
+// with other counts, so only the latest is kept (D-216, found for real: a 380-turn session's handoff
+// repeated it 18 times).
+export const TEST_STATUS = /\b\d+ (?:passed|passing|tests? pass(?:ed)?)\b|\b(?:full |whole |test )?(?:test )?suite\b[^.]{0,40}\b(?:pass(?:es|ed)?|green)\b|\ball (?:\d+ )?tests? pass/i;
+const sameTestNews = (a, b) => TEST_STATUS.test(a) && TEST_STATUS.test(b);
 function dedupeSimilar(list) {
   for (let i = 0; i < list.length; i++) {
     if (list[i].pinned || list[i].superseded) continue;
-    if (list.slice(i + 1).some((later) => !later.superseded && similar(list[i].text, later.text))) list[i].superseded = true;
+    if (list.slice(i + 1).some((later) => !later.superseded && (similar(list[i].text, later.text) || sameTestNews(list[i].text, later.text)))) list[i].superseded = true;
   }
 }
 

@@ -245,3 +245,16 @@ test("D-216: Codex's patches inside an exec call are read as the files it edited
   assert.deepEqual(recs.filter((r) => r.type === "file").map((r) => r.path), ["C:/proj/src/a.js", "C:/proj/src/a.test.js"]);
 });
 
+
+test("D-216: a handoff keeps only the latest test-run report, not every one (a 380-turn session repeated it 18 times)", () => {
+  const s = new Session("t");
+  const turns = [["user", "Build the flight controller tuner."]];
+  for (const n of [79, 89, 133, 150, 200]) turns.push(["assistant", `Added the ${n}-step check to tuner.py. The full test suite passed (${n} passed, 1 skipped).`]);
+  turns.push(["assistant", "The full suite passes: 215 passed, 1 skipped, so the mission changes broke nothing."]);
+  for (const [role, text] of turns) s.apply({ type: "turn", role, text, ...(role === "assistant" ? { target: "x" } : {}) });
+  const sk = buildSkeleton(s, { recentTurns: 2 });
+  const reports = [...sk.done, ...sk.earlier].filter((x) => /\d+ passed/.test(x));
+  assert.equal(reports.length, 1, reports.join("\n"));
+  assert.match(reports[0], /215 passed/);
+  assert.ok(sk.earlier.some((x) => /tuner\.py/.test(x)), "the rest of each turn stays");
+});
