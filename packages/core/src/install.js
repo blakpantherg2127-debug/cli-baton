@@ -2,7 +2,7 @@
 // scripts/install.ps1 at the repo root) put a clone in an app folder and link the command from
 // it; `setup` checks what's there and offers to start the watcher; `upgrade` and `uninstall` work
 // out how this copy was installed and act on that, and only that.
-import { existsSync, readFileSync, writeFileSync, mkdirSync, rmSync, realpathSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync, mkdirSync, rmSync, realpathSync, readdirSync, rmdirSync } from "node:fs";
 import { join, dirname, resolve, sep, parse } from "node:path";
 import { homedir, tmpdir } from "node:os";
 import { fileURLToPath } from "node:url";
@@ -71,22 +71,28 @@ export function upgradePlan(info, { ref = null, npm = "npm" } = {}) {
 }
 
 /** What `uninstall` removes. Nothing outside this list is touched. */
-export function uninstallPlan(info, { purge = false, env = process.env, npm = "npm", sharedDir = defaultSharedDir(env), loginItemFile = null, hookFile = null } = {}) {
+export function uninstallPlan(info, { purge = false, env = process.env, npm = "npm", sharedDir = defaultSharedDir(env), loginItemFile = null, hookFile = null, skillFiles = [] } = {}) {
   const steps = [];
   if (loginItemFile && existsSync(loginItemFile)) steps.push({ kind: "login-item", path: loginItemFile, why: "stop and remove the watcher that starts at login" });
   if (hookFile) steps.push({ kind: "hook", path: hookFile, why: "remove the cli-baton hook from Claude Code's user settings (other hooks stay)" });
+  // Before the state goes: the list of what install-skill wrote is kept there (D-212).
+  if (skillFiles.some((f) => existsSync(f))) steps.push({ kind: "skills", why: "remove the cli-baton skill and /baton command from Claude Code and Codex (a file you edited since stays)" });
   // The script links into the global npm folder, or into its own prefix when that isn't writable.
   const prefix = info.marker?.prefix;
   if (info.method === "script" || info.method === "npm") steps.push({ kind: "command", cmd: [npm, "uninstall", "-g", ...(prefix ? ["--prefix", prefix] : []), "cli-baton"], why: "remove the cli-baton command", afterExit: true });
   // Only a folder the install script made (it has the marker) is deleted; a contributor's checkout never is.
   if (info.method === "script" && info.appDir && existsSync(join(info.appDir, MARKER))) steps.push({ kind: "dir", path: info.appDir, why: "delete the app folder the install script made" });
-  if (purge && sharedDir && existsSync(sharedDir)) steps.push({ kind: "dir", path: sharedDir, why: "delete cli-baton's shared state: cooldowns, quota history, track record, relay registry, token" });
+  if (purge && sharedDir && existsSync(sharedDir)) steps.push({ kind: "dir", path: sharedDir, why: "delete cli-baton's shared state: cooldowns, quota history, track record, relay registry, token", thenEmptyParent: /[\\/]\.cli-baton[\\/]state$/.test(sharedDir) });
+  // Windows state from before D-192: the old folder, once its contents were copied to the new one.
+  const legacy = process.platform === "win32" || env.CLIBATON_TEST_LEGACY ? legacySharedDir(env) : null;
+  const legacyOld = legacy && legacy !== sharedDir && existsSync(join(legacy, LEGACY_MARKER));
+  const holdsApp = legacyOld && info.appDir && resolve(info.appDir).toLowerCase().startsWith(resolve(legacy).toLowerCase() + sep);
+  if (purge && legacyOld && !holdsApp) steps.push({ kind: "dir", path: legacy, why: "delete the old state from before cli-baton moved it (D-192), already copied to the new folder" });
   const kept = [];
   if (info.method === "git") kept.push(`the git checkout in ${info.appDir} (yours; unlink it with \`npm uninstall -g cli-baton\` and delete it yourself if you want)`);
   if (!purge && sharedDir && existsSync(sharedDir)) kept.push(`the shared state in ${sharedDir} (add --purge to delete it)`);
   // Windows state from before D-192 stays where it was when it was copied to the new folder.
-  const legacy = process.platform === "win32" ? legacySharedDir(env) : null;
-  if (legacy && legacy !== sharedDir && existsSync(join(legacy, LEGACY_MARKER))) kept.push(`the old state in ${legacy}, copied to ${sharedDir} when cli-baton moved it (delete it yourself once nothing runs from it)`);
+  if (legacyOld && (!purge || holdsApp)) kept.push(`the old state in ${legacy}, copied to ${sharedDir} when cli-baton moved it (${holdsApp ? "it holds the app folder; delete it yourself after uninstalling" : "add --purge to delete it"})`);
   kept.push("each project's .clibaton/ folder (sessions, relays, lessons): delete those per project if you want");
   return { steps, kept };
 }
@@ -111,9 +117,16 @@ export function runStep(step, { platform = process.platform, run = (cmd, cwd) =>
     const p = resolve(step.path);
     if (!safeToDelete(p)) return { ok: false, detail: `refusing to delete ${p}` };
     remove(p);
+    // %USERPROFILE%\.cli-baton is cli-baton's own; once its state folder is gone and it's empty, it goes too.
+    if (step.thenEmptyParent) removeIfEmpty(dirname(p));
     return { ok: !existsSync(p), detail: "" };
   }
   return { ok: true, detail: "" };
+}
+
+/** Removes a folder only when it is empty and safe to delete. */
+export function removeIfEmpty(dir) {
+  try { if (safeToDelete(dir) && !readdirSync(dir).length) rmdirSync(dir); } catch { /* not empty, or gone */ }
 }
 
 /** Never a home folder, a drive root or anything shallower than two levels. */

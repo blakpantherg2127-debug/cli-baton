@@ -86,6 +86,9 @@ export function installSkill({ env = process.env, stateDir, self = "cli-baton", 
   return res;
 }
 
+/** The files install-skill wrote, as its list in the state folder has them. */
+export function installedSkillFiles(stateDir) { return readManifest(stateDir).files.map((f) => f.file); }
+
 /** Removes exactly what install-skill wrote, unless the user has edited it since. */
 export function uninstallSkill({ stateDir } = {}) {
   const m = readManifest(stateDir);
@@ -95,9 +98,12 @@ export function uninstallSkill({ stateDir } = {}) {
     if (sha(readFileSync(f.file, "utf8")) !== f.sha) { res.kept.push(f.file); continue; }
     rmSync(f.file, { force: true });
     res.removed.push(f.file);
-    // The skill's own folder goes too when it is empty now.
-    const dir = dirname(f.file);
-    try { if (/[\\/]cli-baton$/.test(dir) && !readdirSync(dir).length) rmdirSync(dir); } catch { /* leave it */ }
+    // The skill's own folder goes too when it is empty now, and so do skills/ and commands/ when
+    // nothing else is in them (cli-baton made them if Claude Code hadn't); the agent's own folder stays (D-212).
+    let dir = dirname(f.file);
+    for (let i = 0; i < 2 && /[\\/](?:cli-baton|skills|commands)$/.test(dir); i++, dir = dirname(dir)) {
+      try { if (readdirSync(dir).length) break; rmdirSync(dir); } catch { break; }
+    }
   }
   writeManifest(stateDir, { files: m.files.filter((f) => res.kept.includes(f.file)) });
   return res;
