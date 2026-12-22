@@ -104,3 +104,11 @@ test("the page's commands run in a small git repo with the fake Claude Code", { 
   }
   assert.ok(ran.length >= 6, `ran ${ran.join(" | ")}`);
 });
+
+test("README's first screen: the pitch, the quickstart link and an honest status, in its first 40 lines", () => {
+  const first = readFileSync(join(ROOT, "README.md"), "utf8").split("\n").slice(0, 40).join("\n");
+  assert.match(first, /\[docs\/QUICKSTART\.md\]\(docs\/QUICKSTART\.md\)/, "links the quickstart");
+  assert.match(first, /\*\*Status:\*\* beta, and not on npm yet\./, "says what state it's in");
+  assert.match(first, /stand-in agents/, "and what was tested with fakes");
+  assert.equal((first.match(/^- \*\*/gm) ?? []).length, 3, "three bullets");
+});
