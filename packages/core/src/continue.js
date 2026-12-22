@@ -2,9 +2,9 @@
 // agent, in the same repo. In a terminal it opens that agent's own interactive UI with the handoff
 // loaded; with --print it runs one headless agent turn and streams it. `cli-baton run`: one prompt
 // with failover.
-import { join } from "node:path";
+import { join, dirname } from "node:path";
 import { tmpdir } from "node:os";
-import { readFileSync, statSync } from "node:fs";
+import { readFileSync, statSync, existsSync } from "node:fs";
 import { latestSession, claudeProjectsDir, codexSessionsDir, claudeSlug } from "./locate.js";
 import { GatewayError } from "./errors.js";
 import { fromClaudeCode, fromCodexRollout, unknownNote } from "./spec.js";
@@ -163,6 +163,16 @@ export async function pickUp(gw, o) {
       const a = await pickAgySession({ bin: agy, env, cwd: o.cwd, since: source?.mtime ?? 0, wantRecords: (s) => !known(s) }).catch(() => null);
       if (a) source = { ...a.source, records: a.records };
     }
+    // Run from a subfolder of the project (found for real: `continue` in C:\PS5\core found nothing,
+    // with a Claude Code session for C:\PS5): the agent logs are filed under the folder it started in,
+    // so the folders above, up to the repository's root, are looked in too (D-216).
+    if (!source && o.from !== "agy") {
+      for (let dir = o.cwd; !existsSync(join(dir, ".git")) && dirname(dir) !== dir;) {
+        dir = dirname(dir);
+        const up = latestSession(dir, { from: o.from, env });
+        if (up) { source = { ...up, foundFor: dir }; break; }
+      }
+    }
     if (!source) {
       throw new GatewayError(`no ${o.from ? TOOL_NAMES[o.from] : "Claude Code, Codex or Antigravity"} session found for ${o.cwd}`, {
         code: "INVALID_REQUEST",
@@ -217,6 +227,7 @@ export async function pickUp(gw, o) {
   }
   // Imported from a tool: continue on a different agent. Our own headless session: stay with the
   // agent that was doing the work while it is ready.
+  if (source.foundFor) message += ` (It was started in ${source.foundFor}, the project this folder is part of.)`;
   return { id, source, owner, session: gw.sessionStore.load(id), message, switchFrom: owner ? null : source.tool };
 }
 

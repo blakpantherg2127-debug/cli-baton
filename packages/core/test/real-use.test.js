@@ -412,3 +412,29 @@ test("D-216: Claude's streamed messages are separate lines, not glued together",
   for await (const c of claude.stream({ prompt: "x", mode: "agent", cwd: tmpdir(), target: { id: "claude", bin: process.execPath, driver: "stream-json" } }, ctx)) if (c.type === "text") text += c.delta;
   assert.equal(text, "Need to know how to run the demo.\nI added a section.");
 });
+
+test("D-216: continue from a subfolder of the project finds the session started at its root", async () => {
+  const { pickUp } = await import("../src/continue.js");
+  const { claudeSlug } = await import("../src/locate.js");
+  const dir = repo();
+  mkdirSync(join(dir, "core", "deep"), { recursive: true });
+  const home = mkdtempSync(join(tmpdir(), "sub-home-"));
+  const env = { PATH: process.env.PATH, SystemRoot: process.env.SystemRoot, HOME: home, USERPROFILE: home, CLAUDE_CONFIG_DIR: join(home, ".claude"), CODEX_HOME: join(home, ".codex") };
+  const logDir = join(home, ".claude", "projects", claudeSlug(dir));
+  mkdirSync(logDir, { recursive: true });
+  writeFileSync(join(logDir, "s1.jsonl"), [
+    { type: "user", sessionId: "s1", cwd: dir, timestamp: "2026-12-20T10:00:00Z", message: { role: "user", content: "Write three steps." } },
+    { type: "assistant", sessionId: "s1", cwd: dir, timestamp: "2026-12-20T10:00:05Z", message: { role: "assistant", content: [{ type: "text", text: "Working on it." }] } }
+  ].map((x) => JSON.stringify(x)).join("\n") + "\n");
+  const gw = await createGateway({ adapters: [], detect: false, stateDir: join(home, "state"), sharedStateDir: false, env });
+  try {
+    const r = await pickUp(gw, { cwd: join(dir, "core", "deep"), from: "claude", env });
+    assert.match(r.message, /It was started in .+, the project this folder is part of\./);
+    // Never above the repository: a session for a folder that holds the repo isn't this project's.
+    const outer = mkdtempSync(join(tmpdir(), "sub-outer-"));
+    const inner = join(outer, "proj"); mkdirSync(inner); execFileSync("git", ["init", "-q", inner]);
+    const outerLogs = join(home, ".claude", "projects", claudeSlug(outer)); mkdirSync(outerLogs, { recursive: true });
+    writeFileSync(join(outerLogs, "s2.jsonl"), readFileSync(join(logDir, "s1.jsonl"), "utf8").replaceAll('"s1"', '"s2"'));
+    await assert.rejects(pickUp(gw, { cwd: inner, from: "claude", env }), /no Claude Code session found/);
+  } finally { await gw.close(); }
+});
