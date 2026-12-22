@@ -54,7 +54,8 @@ export async function overnightReport({ projects = [], eventsDir = null, since, 
         stuck: ENDED_NOT_DONE.has(st.status) && ended,
         interrupted: st.status === "running" && !(st.pid && alive(st.pid)),
         pr: typeof st.pr?.url === "string" && /^https:\/\//.test(st.pr.url) ? st.pr.url : null,
-        merged: null, dismissed: Boolean(st.dismissedAt), needs: null
+        merged: null, dismissed: Boolean(st.dismissedAt), needs: null,
+        alreadyFailing: st.status === "done" && Array.isArray(st.leftFailing) ? st.leftFailing.length : 0
       };
       if (row.done && st.branch && (st.merge?.into ?? st.into) && (st.repo ?? p.path)) row.merged = await merged(st.repo ?? p.path, st.branch, st.merge?.into ?? st.into);
       rows.set(keyOf(row.project, id), row);
@@ -96,6 +97,8 @@ export async function overnightReport({ projects = [], eventsDir = null, since, 
     needing,
     agents,
     prs: all.filter((r) => r.pr && (r.done || r.started)).map((r) => ({ project: r.project, id: r.id, url: r.pr })),
+    // Tests that failed before a relay started and that its goal didn't ask to fix (D-193): done didn't wait for them.
+    alreadyFailing: all.filter((r) => r.alreadyFailing > 0 && r.done).map((r) => ({ project: r.project, id: r.id, tests: r.alreadyFailing })),
     events: events.length
   };
 }
@@ -109,6 +112,7 @@ export function renderOvernight(r) {
   const out = [];
   const x = r.relays;
   out.push(`Since ${when(r.since)}: ${x.started} relay(s) started, ${x.done} done (${x.verified} verified, ${x.merged} merged), ${x.stuck} stuck, ${x.needYou} need you.`);
+  for (const a of r.alreadyFailing ?? []) out.push(`  ${a.project}${a.id ? ` · relay ${a.id}` : ""}: ${a.tests} test${a.tests === 1 ? " was" : "s were"} already failing before the relay started (left out with --ignore-failing-before; worth a look).`);
   if (r.needing.length) {
     out.push("", "Needs you:");
     for (const w of r.needing) out.push(`  - ${w.project}${w.id ? ` · relay ${w.id}` : ""}${w.goal ? `: ${String(w.goal).slice(0, 80)}` : ""}`, `    ${w.why}`);
