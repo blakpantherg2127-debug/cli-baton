@@ -29,6 +29,7 @@ const keyOf = (project, relay) => `${project ?? ""}|${relay ?? ""}`;
 export async function overnightReport({ projects = [], eventsDir = null, since, now = Date.now(), alive = () => false, merged = mergedInto, readLog = readEvents } = {}) {
   const from = since ?? now - 12 * 3600000;
   const rows = new Map(); // key → what we know of one relay
+  const byRepo = new Map(); // the same rows, by the name their events use
   const agents = {};
   const add = (target, u) => {
     const a = (agents[target] ??= { turns: 0, input: 0, output: 0, apiUsd: 0, unpriced: 0 });
@@ -61,6 +62,9 @@ export async function overnightReport({ projects = [], eventsDir = null, since, 
       };
       if (row.done && st.branch && (st.merge?.into ?? st.into) && (st.repo ?? p.path)) row.merged = await merged(st.repo ?? p.path, st.branch, st.merge?.into ?? st.into);
       rows.set(keyOf(row.project, id), row);
+      // Its events name the project by the relay's own repository (D-207), which differs from the
+      // folder's name when that was reached by a link or an 8.3 short name (AREPOW~1).
+      if (st.repo && basename(st.repo) !== row.project) byRepo.set(keyOf(basename(st.repo), id), row);
     }
   }
   // The event log: relays in folders cli-baton doesn't know, and why a relay needs you.
@@ -68,7 +72,7 @@ export async function overnightReport({ projects = [], eventsDir = null, since, 
   try { events = (readLog(eventsDir) ?? []).filter((e) => (e.at ?? 0) >= from); } catch { events = []; }
   for (const e of events) {
     const k = keyOf(e.project, e.relay);
-    let row = rows.get(k);
+    let row = rows.get(k) ?? byRepo.get(k);
     if (!row) {
       row = { project: e.project ?? "?", id: e.relay ?? null, goal: null, branch: e.branch ?? null, started: false, status: null, done: false, verified: false, stuck: false, interrupted: false, pr: null, merged: null, dismissed: false, needs: null, fromEvents: true };
       rows.set(k, row);

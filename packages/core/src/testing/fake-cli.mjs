@@ -8,7 +8,8 @@
 //   FAKE_CLI_SCENARIO  path to JSON: { "<kind>": { "sequence": [step...], "default": step } }
 //   FAKE_CLI_STATE     directory for the call counter and calls.jsonl (prompt, args, mode)
 // Step: "ok" | "quota" | "transient" | "auth" | "garbage" | "empty" | "crash" | "hang" | "slow"
-//       | "warn" | { mode, text, delayMs, resetText }
+//       | "warn" | { mode, text, delayMs, resetText, append }
+// append: a file name; an answered turn (no schema) adds the line "fake step" to it in the agent's folder.
 // "ok" answers with `fake <kind>: <first 60 chars of the prompt>` or, when a schema is requested,
 // a JSON example that matches it.
 import { readFileSync, writeFileSync, appendFileSync, mkdirSync, existsSync, rmSync } from "node:fs";
@@ -114,6 +115,8 @@ async function main() {
   let answer = step.text ?? (schema ? JSON.stringify(exampleFor(schema)) : `fake ${kind}: ${prompt.replace(/\s+/g, " ").slice(0, 60)}`);
   if (mode === "empty") answer = "";
   const fail = mode === "quota" ? (step.resetText ?? QUOTA[kind]) : mode === "auth" ? AUTH[kind] : mode === "transient" ? "API Error: 529 Overloaded" : null;
+  // { append: "file" }: a turn that edits the project, one line added to that file in the agent's folder (D-207).
+  if (step.append && !fail && !schema && mode !== "empty") appendFileSync(join(process.cwd(), step.append), "fake step\n");
 
   if (kind === "claude" && argVal("--output-format") === "stream-json") {
     const sessionId = argVal("--resume") ?? argVal("--session-id") ?? randomUUID();

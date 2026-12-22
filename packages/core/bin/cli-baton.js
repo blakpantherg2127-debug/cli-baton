@@ -926,13 +926,13 @@ Then run \`${SELF} detect\` again. \`${SELF} doctor\` explains anything that loo
       // with --save or --session still makes that bundle, as it did before.
       if (!flags.has("--save") && !flags.has("--session")) {
         const { overnightReport, renderOvernight, parseSince } = await import("../src/overnight.js");
-        const { projectFolders } = await import("../src/dashboard.js");
+        const { projectFolders, projectName } = await import("../src/dashboard.js");
         const { defaultSharedDir } = await import("../src/state.js");
-        const { basename, join } = await import("node:path");
+        const { join } = await import("node:path");
         let since;
         try { since = parseSince(flag("--since", "12h")); } catch (e) { console.error(e.message); return 2; }
         const shared = defaultSharedDir();
-        const projects = projectFolders({ registryDir: shared, cwd: process.cwd() }).map((p) => ({ name: basename(p), path: p, stateDir: join(p, ".clibaton") }));
+        const projects = projectFolders({ registryDir: shared, cwd: process.cwd() }).map((p) => ({ name: projectName(p), path: p, stateDir: join(p, ".clibaton") }));
         const alive = (pid) => { try { process.kill(pid, 0); return true; } catch (e) { return e.code === "EPERM"; } };
         const r = await overnightReport({ projects, eventsDir: shared, since, alive });
         console.log(flags.has("--json") ? JSON.stringify(r, null, 2) : renderOvernight(r));
