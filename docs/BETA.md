@@ -67,10 +67,13 @@ to fix anything missing. Where the README says `npx cli-baton …`, type `cli-ba
 ## Your first 15 minutes
 
 1. `cli-baton setup` (the installer already ran it): are all the agents you use listed with ✓?
-2. `cli-baton watch --install`, once. From then on cli-baton notices when Claude Code or Codex
+2. `cli-baton beta-check`: about ten seconds, no model call. One line per step (git, doctor, a
+   handoff, a one-turn relay with a fake agent, the dashboard, `report`), and the fix for any that
+   fails. It works in a temp folder and changes nothing on your machine.
+3. `cli-baton watch --install`, once. From then on cli-baton notices when Claude Code or Codex
    hits its usage limit, even when you use them directly, and tells you. `watch --uninstall`
    removes it.
-3. Then the main thing below.
+4. Then the main thing below.
 
 ## The main thing to try: survive a usage limit
 
