@@ -71,7 +71,9 @@ cli-baton relay --pickup                        # or let it finish unattended; r
 
 ## What `relay` can and can't do
 
-It edits code without you watching, so here is exactly what it does:
+It edits code without you watching, so here is exactly what it does. `cli-baton relay "<goal>" --plan`
+prints all of it for your repo first (the test command, setup, permissions, agent order, branch and
+worktree), with no model call and no change to anything.
 
 - **Its own branch, in its own worktree.** It creates `baton/relay-…` from your current commit and
   works there, in a git worktree outside your checkout, so you can keep working and several relays

@@ -1595,6 +1595,82 @@ export async function showBrief(gw, o) {
   return lines.join("\n");
 }
 
+/**
+ * What a relay would do, before it does anything (D-203): no model call, no worktree, no branch and
+ * no change to the repo. Each field comes from the code the relay itself uses to decide it.
+ * @returns {Promise<object>}
+ */
+export async function relayPlan(gw, o) {
+  const top = await git(o.cwd, ["rev-parse", "--show-toplevel"], o.signal);
+  if (!top.ok) throw new GatewayError(`${o.cwd} is not a git repository`, { code: "INVALID_REQUEST", hint: "relay works on a branch of its own and commits a checkpoint after every turn, so it needs git. Run `git init` and commit first." });
+  if (!o.goal && !o.pickup) throw new GatewayError('usage: cli-baton relay "<goal>" --plan   (or --pickup --plan)', { code: "INVALID_REQUEST" });
+  const cfg = { ...RELAY_DEFAULTS, ...Object.fromEntries(Object.entries(o).filter(([k, v]) => k in RELAY_DEFAULTS && v != null)) };
+  const picked = o.pickup ? await pickUp(gw, { cwd: o.cwd, from: o.from, file: o.file, env: o.env }) : null;
+  const goal = o.goal ?? (picked ? firstUserText(gw, picked.id) : null);
+  let verify = o.verify ? { command: o.verify, from: "--verify", why: "you passed --verify" } : null;
+  if (!verify) {
+    const f = inferVerify({ cwd: o.cwd, records: picked ? gw.sessionStore.records(picked.id) : null, tool: picked?.source?.tool });
+    verify = f ? { command: f.command, from: f.from, why: f.why } : null;
+  }
+  const worktreeMode = Boolean(o.worktree && !o.pickup);
+  const topDir = top.out;
+  const into = (await git(o.cwd, ["symbolic-ref", "--quiet", "--short", "HEAD"], o.signal)).out || (await git(o.cwd, ["rev-parse", "HEAD"], o.signal)).out || null;
+  const id = o.id ?? "<id>";
+  const branch = worktreeMode ? `baton/relay-${id}` : "baton/relay-<date-time>";
+  const worktree = worktreeMode ? join(worktreeRoot(gw, topDir, o), id) : null;
+  const setup = worktreeMode ? (o.setup === "none" ? null : o.setup ?? detectSetup(topDir)) : null;
+  const dirty = (await git(o.cwd, ["status", "--porcelain", "--", ".", ":(exclude).clibaton"], o.signal)).out;
+  // The agents, in the order the first turn would try them, and why.
+  const onTargets = o.on?.length ? o.on.flatMap((n) => resolveOn(gw, n)) : null;
+  let order = onTargets ? onTargets.filter((t) => gw.status().targets.some((x) => x.target === t && x.state === "ready" && x.capabilities?.agentMode)) : continuationTargets(gw, picked?.switchFrom ?? null);
+  const why = [onTargets ? "--on sets the order" : hasModelOrder(gw) ? "your own order (cli-baton models)" : "the default order: agent first, then its best model"];
+  const adapterOf = (t) => gw.config.targets[t]?.adapter ?? t;
+  const tierOf = (t) => gw.config.targets[t]?.tier ?? null;
+  if (o.learn !== false && !onTargets && !hasModelOrder(gw) && order.length > 1) {
+    const kind = taskKind(goal ?? "", o.cwd);
+    const record = o.trackRecord ?? trackRecordFor(gw);
+    const r = record.rank(kind, order.map((t) => ({ target: t, agent: adapterOf(t) })));
+    if (r.reason) { order = r.order; why.push(r.reason); }
+    const learner = o.learner ?? learnerFor(gw);
+    const l = learner.route(kind, order.map((t) => ({ target: t, arm: armOf(adapterOf(t), tierOf(t)), tier: tierOf(t) })), { small: false });
+    if (l.reason) { order = l.order; why.push(l.reason); }
+  }
+  const modes = gw.permissionModes ? await gw.permissionModes({ fullAccess: o.fullAccess, permissions: o.permissions }).catch(() => []) : [];
+  const mode = gw.permissionMode?.({ fullAccess: o.fullAccess, permissions: o.permissions }) ?? "safe";
+  const problems = [];
+  if (!verify) problems.push('no test command found: pass --verify "<command>"');
+  if (!worktreeMode && dirty && !picked) problems.push("the working tree has uncommitted changes: commit or stash them first (or drop --in-place)");
+  if (!order.length) problems.push("no agent is ready: `cli-baton status` says why");
+  return {
+    goal, pickup: picked ? { id: picked.id, tool: picked.source?.tool ?? null } : null,
+    verify, setup, setupFrom: !worktreeMode ? null : o.setup === "none" ? "--setup none" : o.setup ? "--setup" : setup ? "from the project's lock file or package.json" : null,
+    permissions: { mode, agents: modes.map((m) => ({ target: m.target ?? null, adapter: m.adapter ?? null, label: m.label ?? m.mode ?? null, fellBack: Boolean(m.fellBack) })) },
+    agents: order, agentsWhy: why,
+    branch, into, worktree, inPlace: !worktreeMode,
+    limits: { maxTurns: cfg.maxTurns, maxHours: cfg.maxHours, maxCost: cfg.maxCost, maxTokens: cfg.maxTokens, switchAt: cfg.switchAt },
+    pr: o.pr ? `when done, one squashed commit on baton/pr-${id}, pushed and opened as a draft pull request (needs gh signed in)` : null,
+    problems
+  };
+}
+
+/** The plan as text for the terminal. */
+export function renderPlan(p) {
+  const out = [];
+  out.push("Plan (nothing has run: no model call, no branch, no worktree):");
+  out.push(`  goal: ${p.goal ?? "(none)"}${p.pickup ? ` (from your ${p.pickup.tool ?? "agent"} session ${p.pickup.id})` : ""}`);
+  out.push(`  tests: ${p.verify ? `\`${p.verify.command}\` (${p.verify.why})` : "none found"}`);
+  out.push(`  setup: ${p.inPlace ? "none (it works in your checkout)" : p.setup ? `\`${p.setup}\` (${p.setupFrom})` : `none (${p.setupFrom ?? "no lock file"})`}`);
+  out.push(`  permissions: ${p.permissions.mode}${p.permissions.agents.length ? ` · ${p.permissions.agents.map((a) => `${a.adapter ?? a.target}: ${a.label}`).join(", ")}` : ""}`);
+  out.push(`  agents, in order: ${p.agents.length ? p.agents.join(", ") : "none ready"} (${p.agentsWhy.join("; ")})`);
+  out.push(`  branch: ${p.branch}${p.into ? ` from ${p.into}` : ""}`);
+  out.push(`  where: ${p.inPlace ? "your checkout (in place)" : p.worktree}`);
+  const l = p.limits;
+  out.push(`  limits: ${l.maxTurns} turns, ${l.maxHours} hours${l.maxCost != null ? `, $${l.maxCost}` : ""}${l.maxTokens != null ? `, ${l.maxTokens} tokens` : ""}; switches agent at ${l.switchAt}% of a usage window${l.switchAt >= 100 ? " (off)" : ""}`);
+  out.push(`  pull request: ${p.pr ?? "none (add --pr, or press Create PR on the dashboard when it's done)"}`);
+  if (p.problems.length) { out.push("", "It wouldn't start as it is:"); for (const x of p.problems) out.push(`  - ${x}`); }
+  return out.join("\n");
+}
+
 const VERIFY_FROM = { session: "the test command the session last ran", project: "the project's own test command" };
 
 /** The brief for one agent's turn: the free part for its tool, and the criteria found once. */
