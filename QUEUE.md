@@ -140,7 +140,7 @@ BASE: main
 MERGE: when green
 
 ## 9. Every error a new user can hit says how to fix it
-STATUS: PR #204 (local: its 'every agent at its usage limit' test ran the REAL codex and gemini CLIs on a machine that has them; local pushed a fix that blocks every agent but the fake; tests pass on Windows; merges when green)
+STATUS: DONE (#204 merged)
 FOR: cloud
 WHY: beta readiness. A tester who hits an error with no next step leaves. Errors with a hint exist, but
 nothing checks that the common first-hour ones have one.
