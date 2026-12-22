@@ -89,7 +89,7 @@ test("relay --pr: done pushes one squashed commit on baton/pr-<id> and opens a d
     assert.match(msg, /^chore: write the two steps in steps\.txt\n\nWrite the two steps in steps\.txt\. Keep check\.js as it is\.\n\nDone in 2 turn\(s\)/);
     assert.doesNotMatch(msg, /Co-Authored-By|Generated with/i);
     // The draft: gh was asked for exactly that, with the body holding what the goal asked for.
-    const create = gh.calls().find((c) => c.args[0] === "pr");
+    const create = gh.calls().find((c) => c.args[0] === "pr" && c.args[1] === "create");
     assert.deepEqual(create.args.slice(0, 7), ["pr", "create", "--draft", "--head", "baton/pr-p1", "--base", "main"]);
     assert.equal(create.args[create.args.indexOf("--title") + 1], "chore: write the two steps in steps.txt");
     for (const part of ["## Goal\n\nWrite the two steps in steps.txt. Keep check.js as it is.", "## What was asked, and the evidence", "## Tests\n\n0 passing, 2 failing before → 2 passing, 0 failing after (`node check.js`)", "## Agents and turns\n\n2 turns: aa 2.", "## Notes for review", "The relay's own commits are on `baton/relay-p1`."]) assert.ok(create.body.includes(part), `${part}\n---\n${create.body}`);
@@ -160,8 +160,9 @@ test("openDraftPr: gh not installed is said plainly (POSIX: a PATH with only git
 });
 
 test("commit style, message and body", async () => {
-  assert.deepEqual(commitStyle(["feat: a", "fix(io): b", "chore: c"]), { conventional: true, lower: true, period: false });
-  assert.deepEqual(commitStyle(["Add the thing", "Fix the other.", "Update docs"]), { conventional: false, lower: false, period: false });
+  const pick = ({ conventional, lower, period }) => ({ conventional, lower, period });
+  assert.deepEqual(pick(commitStyle(["feat: a", "fix(io): b", "chore: c"])), { conventional: true, lower: true, period: false });
+  assert.deepEqual(pick(commitStyle(["Add the thing", "Fix the other.", "Update docs"])), { conventional: false, lower: false, period: false });
   assert.equal(prMessage({ goal: "add rotate(n) to FixedDeque. And test it.", summary: "Done in 3 turn(s).", kind: "feature/js", style: { conventional: true, lower: true } }).subject, "feat: add rotate(n) to FixedDeque");
   assert.equal(prMessage({ goal: "fix the parser", summary: "", kind: "fix/js", style: { conventional: false, lower: false } }).subject, "Fix the parser");
   assert.ok(prMessage({ goal: "x ".repeat(80), summary: "" }).subject.length <= 73);
