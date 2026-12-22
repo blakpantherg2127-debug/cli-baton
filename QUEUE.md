@@ -45,7 +45,7 @@ BASE: main
 MERGE: when green
 
 ## 3. README and BETA say where things live now
-STATUS: TAKEN by cloud
+STATUS: PR #194
 WHY: D-192 and D-196 moved Windows state to %USERPROFILE%\.cli-baton\state and the install folder to
 %USERPROFILE%\.cli-baton\app; the README and docs/BETA.md may still describe the old places or not say.
 BUILD: README (install and "where cli-baton keeps things") and docs/BETA.md: one short table of folders per
