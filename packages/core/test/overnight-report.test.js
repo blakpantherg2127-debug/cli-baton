@@ -103,5 +103,5 @@ test("cli: report prints the summary, --json the data; report --save still makes
   assert.equal(JSON.parse(readFileSync(out, "utf8")).kind, "cli-baton bug report");
   const help = run("help", "all");
   assert.match(help.stdout, /report \[--since 12h\] \[--json\]/);
-  assert.match(help.stdout, /bug-report \[--session id\] \[--save\]/);
+  assert.match(help.stdout, /bug-report \[--session id\] \[--last-crash\] \[--save\]/);
 });

@@ -269,7 +269,7 @@ Setting up and checking
   help [relay|all]       the short help; \`help relay\` lists every relay option, \`help all\` every command
   report [--since 12h] [--json]   what happened while you were away: relays started, done, verified,
                          merged, stuck and needing you; tokens and API-price cost per agent; PRs opened
-  bug-report [--session id] [--save] [--out file]
+  bug-report [--session id] [--last-crash] [--save] [--out file]
                          redacted diagnostic bundle for a bug report; printed first, never sent
   cooldowns clear [<target>]
   events [--follow] [--json] [--since <id>]   what relays did: started, turns, switches, needs you, done
@@ -343,6 +343,8 @@ async function ask(question, dflt = false) {
 }
 
 async function main() {
+  // Only the tests set this: a crash on purpose, to check what a tester sees (D-210).
+  if (cmd === "__crash" && process.env.CLI_BATON_TEST_CRASH === "1") throw new TypeError(`a deliberate crash for the test (${process.env.CLI_BATON_TEST_CRASH_DETAIL ?? ""})`);
   // First run: one line pointing at `setup`, on a terminal only, until setup has run once.
   if (process.stdout.isTTY && !["setup", "help", "--help", "-h", "version", "--version", "-v", "wall", "mcp", "uninstall", "upgrade"].includes(cmd) && !process.env.CLI_BATON_NO_TIP) {
     try { const ins = await import("../src/install.js"); if (!ins.setupDone()) console.error("Tip: run `cli-baton setup` once to check your agents and start the watcher.\n"); } catch { /* never block a command on the tip */ }
@@ -944,7 +946,14 @@ Then run \`${SELF} detect\` again. \`${SELF} doctor\` explains anything that loo
       // Opt-in, redacted, printed in full first, saved only with --save, never sent anywhere.
       const gw = await createGateway(gwOpts());
       const { buildReport, suspiciousLines } = await import("../src/report.js");
-      const text = JSON.stringify(await buildReport(gw, { sessionId: flag("--session") }), null, 2);
+      let crash;
+      if (flags.has("--last-crash")) {
+        const { lastCrash } = await import("../src/crash.js");
+        const { defaultSharedDir } = await import("../src/state.js");
+        crash = lastCrash(defaultSharedDir());
+        if (!crash) console.error("No crash has been saved on this machine, so the report has no lastCrash.\n");
+      }
+      const text = JSON.stringify(await buildReport(gw, { sessionId: flag("--session"), lastCrash: crash }), null, 2);
       process.stdout.write(text + "\n");
       const warn = suspiciousLines(text);
       if (warn.length) console.error(`\n! These lines may still contain personal data; check them before sharing:\n${warn.join("\n")}`);
@@ -1124,7 +1133,22 @@ Then run \`${SELF} detect\` again. \`${SELF} doctor\` explains anything that loo
   }
 }
 
-main().then((code) => { if (code !== undefined) process.exitCode = code; }, (e) => { console.error(describeError(e)); process.exitCode = 1; });
+main().then((code) => { if (code !== undefined) process.exitCode = code; }, async (e) => {
+  // A GatewayError says what happened and what to do; anything else is a bug in cli-baton (D-210).
+  const crash = await import("../src/crash.js");
+  if (!crash.isUnexpected(e)) { console.error(describeError(e)); process.exitCode = 1; return; }
+  let saved = null, file = null;
+  try {
+    const { defaultSharedDir } = await import("../src/state.js");
+    const dir = defaultSharedDir();
+    const version = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")).version;
+    saved = crash.saveCrash(e, { stateDir: dir, version });
+    file = saved ? crash.crashFile(dir) : null;
+  } catch { /* report it below instead */ }
+  for (const line of crash.crashLines({ saved: Boolean(saved), file })) console.error(line);
+  if (!saved) console.error(crash.crashScrubber()(e?.stack ?? String(e)));
+  process.exitCode = crash.CRASH_EXIT;
+});
 
 /** Resumes, supervised and detached, every relay on this machine that a crash or reboot cut off. */
 async function resumeCutOffRelays() {

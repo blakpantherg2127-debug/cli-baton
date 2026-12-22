@@ -12,6 +12,10 @@ capabilities, target states, and environment variable *names* only. It is printe
 anything is saved, and it is never sent anywhere. Paste the parts you're comfortable sharing
 into the issue.
 
+If cli-baton says "cli-baton hit a bug it didn't expect", that's our bug, not your setup. It saved what
+happened (redacted, the last 5 crashes) in `crash.json` in its state folder; `npx cli-baton bug-report --last-crash`
+adds the newest to the bundle.
+
 ## Things we hit for real, and what to do
 
 **The dashboard shows other relays and limits than a terminal inside Claude desktop does** (before
