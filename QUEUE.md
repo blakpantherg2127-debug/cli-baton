@@ -91,7 +91,7 @@ D-NUMBER: D-200
 BASE: main
 MERGE: when green
 
-(Local note: D-199 is #195 and D-201 is #196, both local; D-200 is #198, D-202 is item 6. D-205 is #201 (local). D-208 is #205 (local, CI matrix). D-209 is #206 (local). D-210 is #209. D-211 and D-212 are items 15-16. Next free: D-213.)
+(Local note: D-199 is #195 and D-201 is #196, both local; D-200 is #198, D-202 is item 6. D-205 is #201 (local). D-208 is #205 (local, CI matrix). D-209 is #206 (local). D-210 is #209. D-211 and D-212 are items 15-16. D-213 is local (#211 soon: stuck on changed tests). D-214 is item 17. Next free: D-215.)
 
 ## 6. A clean-machine beta check that a tester can run
 STATUS: DONE (#199 merged; its own Windows fix covered the short temp path, so it didn't wait for #201) · local real check: `cli-baton beta-check` on Windows with the real CLIs installed: all 6 steps pass, no model call
@@ -258,6 +258,26 @@ uninstall --purge also offers the old %LOCALAPPDATA%\cli-baton state (D-192) whe
 TEST: after uninstall --purge, nothing cli-baton made remains in the temp home (each project's .clibaton/ is
 named as kept); without --purge, the state stays and is named.
 D-NUMBER: D-212
+BASE: main
+MERGE: when green
+
+## 17. Pull requests and their commit in the repository's own style
+STATUS: OPEN
+FOR: cloud
+WHY: a tester's first cli-baton PR lands on their real project. Today its title is the goal text and the
+squashed commit's subject is cli-baton's own wording; a repo that uses Conventional Commits (some enforce
+it with commitlint) or another house style gets something that looks foreign or is rejected. (Idea seen in
+T3 Code's text-generation presets; build our own, copy no code or wording.)
+BUILD: from the target branch's last 50 commit subjects (and the last few merged PR titles when gh is there),
+detect the style: Conventional Commits (with or without scopes), "Area: summary", or plain sentences, and
+the usual length. The squashed commit subject and the PR title for `relay --pr` and Create PR follow it:
+type and scope picked from the files changed and the goal (feat/fix/docs/test/refactor/chore), lowercase
+after the colon when the repo does that. Free (no model call) by default; with a cheap model available it
+may write the summary part in one call, kept to the detected length. The PR body stays as it is.
+TEST: fixture repos with Conventional Commits (scoped and not), "Area: summary", and plain history; the title
+and commit subject match each; a repo with commitlint config gets a lowercase description; no model call
+unless asked.
+D-NUMBER: D-214
 BASE: main
 MERGE: when green
 
