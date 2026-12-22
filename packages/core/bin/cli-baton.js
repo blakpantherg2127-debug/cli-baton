@@ -73,6 +73,8 @@ const HELP_RELAY = `cli-baton relay: start a long task once, or finish a walled 
                          other agent's instruction file, a checklist for what the task touches; a short,
                          vague goal is also read as concrete criteria by one cheap call (guidance only).
                          --show-brief prints it without running; --brief free (no call) | off, --no-brief
+           --plan [--json]       what it would do (tests, setup, permissions, agent order, branch, worktree,
+                         limits, --pr), with no model call and no change to the repo
            Exit codes: 0 done, 1 stuck or at a limit, 3 needs-review or changes-requested,
                          4 unverified, 5 paused or waiting for a reset (resume it)
            --supervise           restart the relay with --resume if its process dies before it finishes
@@ -179,6 +181,8 @@ The main path: watch, continue, relay
                          other agent's instruction file, a checklist for what the task touches; a short,
                          vague goal is also read as concrete criteria by one cheap call (guidance only).
                          --show-brief prints it without running; --brief free (no call) | off, --no-brief
+           --plan [--json]       what it would do (tests, setup, permissions, agent order, branch, worktree,
+                         limits, --pr), with no model call and no change to the repo
            Exit codes: 0 done, 1 stuck or at a limit, 3 needs-review or changes-requested,
                          4 unverified, 5 paused or waiting for a reset (resume it)
            --supervise           restart the relay with --resume if its process dies before it finishes
@@ -615,6 +619,13 @@ async function main() {
         }
         const split = splitArgumentProblem(rest, VALUE_FLAGS);
         if (split) { console.error(split); return 2; }
+        if (flags.has("--plan")) {
+          // What the relay would do, with no model call and no change to the repo (D-203).
+          const { relayPlan, renderPlan } = await import("../src/relay.js");
+          const p = await relayPlan(gw, { ...common, cwd: process.cwd(), goal: positional.join(" ") || undefined, verify: flag("--verify"), pickup: flags.has("--pickup"), from: flag("--from"), file: flag("--file"), worktree, id: flag("--id"), signal: ac.signal });
+          console.log(flags.has("--json") ? JSON.stringify(p, null, 2) : renderPlan(p));
+          return 0;
+        }
         if (flags.has("--show-brief")) {
           // The brief the first agent would get (D-177), without running the relay.
           const { showBrief } = await import("../src/relay.js");
