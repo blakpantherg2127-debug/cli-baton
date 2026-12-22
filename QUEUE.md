@@ -31,7 +31,7 @@ BASE: main
 MERGE: when green
 
 ## 2. Dashboard and report show why a relay couldn't run, and tests left failing
-STATUS: PR #193
+STATUS: DONE (#193 merged; squash message set by hand, so no footer reached main)
 WHY: D-194 (#189) stops a relay before any agent when setup leaves broken links; the dashboard says only
 "couldn't run". D-193 records st.failingBefore and st.leftFailing; neither shows on the dashboard.
 BUILD: packages/core/src/dashboard.js: a relay card with status "unavailable" shows the first line of its
@@ -45,7 +45,7 @@ BASE: main
 MERGE: when green
 
 ## 3. README and BETA say where things live now
-STATUS: OPEN
+STATUS: TAKEN by cloud
 WHY: D-192 and D-196 moved Windows state to %USERPROFILE%\.cli-baton\state and the install folder to
 %USERPROFILE%\.cli-baton\app; the README and docs/BETA.md may still describe the old places or not say.
 BUILD: README (install and "where cli-baton keeps things") and docs/BETA.md: one short table of folders per
