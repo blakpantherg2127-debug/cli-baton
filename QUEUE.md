@@ -62,7 +62,7 @@ BASE: main
 MERGE: when green
 
 ## 4. A one-page quickstart that is tested
-STATUS: PR #197 (local reviewed, tests pass on Windows; merge after #198, since step 2 relies on doctor naming install commands)
+STATUS: PR #197 (local merged main into it after #196/#198; merges when green)
 FOR: cloud
 WHY: beta readiness. A tester needs one page from install to a first finished relay; README is long, and
 nothing checks that its first steps still work as written.
@@ -77,7 +77,7 @@ BASE: main
 MERGE: when green
 
 ## 5. The first run with nothing installed, or with one agent
-STATUS: PR #198 (local reviewed, tests pass on Windows; merges when green)
+STATUS: DONE (#198 merged)
 FOR: cloud
 WHY: beta readiness. A tester's first commands decide whether they stay. With no agent CLI installed,
 or only one, cli-baton should say plainly what works and what to do next, not print a long list or fail.
@@ -91,10 +91,10 @@ D-NUMBER: D-200
 BASE: main
 MERGE: when green
 
-(Local note: D-199 is #195 and D-201 is #196, both local; D-200 is #198, D-202 is item 6. Next free: D-205.)
+(Local note: D-199 is #195 and D-201 is #196, both local; D-200 is #198, D-202 is item 6. D-205 is #201 (local). Next free: D-208.)
 
 ## 6. A clean-machine beta check that a tester can run
-STATUS: PR #199
+STATUS: PR #199 (its Windows test found a real bug: sessions not found under 8.3 short paths; local fix is #201 (D-205); after it merges, merge main into #199)
 FOR: cloud
 WHY: beta readiness. CI checks the install in temporary folders, but no single command tells a tester
 "your machine is ready, and here is what you'll see". The first minutes decide whether a tester stays.
@@ -152,6 +152,34 @@ docs/TROUBLESHOOTING.md.
 TEST: a test that triggers each one through the real CLI on temp folders with the fakes and checks the
 message and its fix line; it fails if a new error code is added without a hint.
 D-NUMBER: D-204
+BASE: main
+MERGE: when green
+
+## 10. The dashboard's first visit shows how to start
+STATUS: OPEN
+FOR: cloud
+WHY: beta readiness. A tester who opens the dashboard before running anything sees empty tables.
+BUILD: when there are no relays, no stopped sessions and no events, the page shows three steps instead of
+empty sections (doctor, continue when an agent stops, a first relay), each with its command and a copy
+button, and a link to docs/QUICKSTART.md. As soon as anything exists, the normal page. Phone layout too.
+TEST: the page's data and HTML for an empty state folder (the steps show, escaped) and for one relay (they
+don't); run the page's own script in Node the way dashboard tests do.
+D-NUMBER: D-206
+BASE: main
+MERGE: when green
+
+## 11. Folders with spaces and short names, everywhere a relay touches
+STATUS: OPEN
+FOR: cloud
+WHY: D-205 found that one folder spelled two ways broke `continue`. Windows users often have a space or a
+long name in their user folder, so their projects, %TEMP% and worktrees may be reached by spaced or 8.3
+paths. Nothing tests a whole relay there.
+BUILD: run a whole relay with the fake agent on a repo inside a folder with spaces (and, on Windows, by its
+8.3 short name): setup command, baseline, worktree, a turn, checkpoint, verify, the done line, the
+dashboard row, `report`. Fix whatever breaks (quoting in commands, path comparisons, slugs).
+TEST: the relay above passes on every system in CI; the Windows 8.3 part skips on a drive without short
+names, as test/short-paths.test.js does.
+D-NUMBER: D-207
 BASE: main
 MERGE: when green
 
