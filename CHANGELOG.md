@@ -6,7 +6,6 @@ before 1.0, minor versions may change the API.
 ## 0.2.0 (not yet published)
 
 ### cli-baton
-- **`relay --plan`** (`test/relay-plan.test.js`, D-203): what a relay would do before it does anything: the test command and where it came from, setup, permissions per agent, the agent order and why, the branch and worktree, limits and what `--pr` would do. No model call, no change to the repo; `--json` for data.
 - **The first run with no agent, or one, says what to do next** (`test/first-run.test.js`, D-200): `cli-baton` with no arguments, `setup` and `doctor` end with the install command for each agent when none is found, and exit 0. With one agent, they say relay still works (it waits for the reset and carries on) and that a second lets it switch. `setup` now counts the Gemini CLI as an agent.
 - **README and BETA say where cli-baton keeps things** (`test/where-things-live.test.js`): one table of folders per system (the app, the shared state, each project's `.clibaton/`), `CLI_BATON_HOME` and `CLI_BATON_STATE_DIR`, and the one-time copy of old Windows state. A test checks the table against the folders the code uses.
 - **The dashboard and `report` say why a relay couldn't run** (`test/why-couldnt-run.test.js`, D-198): a relay that couldn't run shows the first line of its summary (broken links, no agent) on its card and under "Needs you" in `cli-baton report`. A relay's card also says how many tests failed before it started, or were left out with `--ignore-failing-before`.
