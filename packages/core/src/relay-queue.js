@@ -31,13 +31,20 @@ function writeQueue(gw, q) {
 }
 
 /**
- * Reads a task list: a JSON array of { goal, verify?, id?, setup? } (or { tasks: [...] }).
+ * Reads a task list: plain text with one task per line, or a JSON array of { goal, verify?, id?, setup? }
+ * (or { tasks: [...] }).
  * A task without an id gets one from its goal, so the same file always maps to the same relays.
  */
 export function loadTasks(text, { verify } = {}) {
-  let list = JSON.parse(text);
+  // A plain text file with one task per line works too (D-216, found for real: a list of goals, the way a
+  // person writes one, crashed cli-baton). Blank lines and # comments are skipped.
+  const raw = String(text ?? "").replace(/^\uFEFF/, "");
+  let list;
+  if (/^\s*[[{]/.test(raw)) {
+    try { list = JSON.parse(raw); } catch (e) { throw new GatewayError(`the task file isn't valid JSON: ${e.message}`, { code: "INVALID_REQUEST", hint: 'Fix the JSON, for example [{"goal": "Add a drain() method", "verify": "npm test"}], or write one task per line as plain text.' }); }
+  } else list = raw.split(/\r?\n/).map((l) => l.trim()).filter((l) => l && !l.startsWith("#"));
   if (!Array.isArray(list)) list = list?.tasks;
-  if (!Array.isArray(list) || !list.length) throw new GatewayError("the task file must hold a JSON array of tasks", { code: "INVALID_REQUEST", hint: 'For example [{"goal": "Add a drain() method", "verify": "npm test"}].' });
+  if (!Array.isArray(list) || !list.length) throw new GatewayError("the task file holds no tasks", { code: "INVALID_REQUEST", hint: 'Write one task per line, or a JSON array such as [{"goal": "Add a drain() method", "verify": "npm test"}].' });
   const seen = new Set();
   return list.map((t, i) => {
     const goal = typeof t === "string" ? t : t.goal;

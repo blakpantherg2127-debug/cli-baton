@@ -356,3 +356,11 @@ test("D-216: continue says when it runs headless because there's no terminal", a
   const show = spawnSync(process.execPath, [CLI, "continue", "--show", "--from", "claude"], { cwd: h, env, encoding: "utf8", timeout: 60000 });
   assert.doesNotMatch(show.stderr, /No terminal here/);
 });
+
+test("D-216: a queue file can be plain text, one task per line; broken JSON is an error, not a crash", async () => {
+  const { loadTasks } = await import("../src/relay-queue.js");
+  assert.deepEqual(loadTasks("add a FAQ section\n# not a task\n\n  add SECURITY.md  \n", { verify: "exit 0" }).map((t) => t.goal), ["add a FAQ section", "add SECURITY.md"]);
+  assert.throws(() => loadTasks('[{"goal": "x",', { verify: "exit 0" }), (e) => e.code === "INVALID_REQUEST" && /isn't valid JSON/.test(e.message));
+  assert.throws(() => loadTasks("\n# nothing\n", { verify: "exit 0" }), (e) => e.code === "INVALID_REQUEST" && /holds no tasks/.test(e.message));
+  assert.equal(loadTasks('[{"goal": "a", "verify": "npm test"}]').length, 1, "JSON still works");
+});

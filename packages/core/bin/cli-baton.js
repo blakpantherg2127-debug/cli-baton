@@ -133,7 +133,8 @@ const HELP_RELAY = `cli-baton relay: start a long task once, or finish a walled 
                          the original versions of any test file the work changed still pass, and
                          the project's own checks that passed before any change still pass.
   relay --queue tasks.json [--workers 2] [--verify "npm test"]
-                         run several tasks, each a relay in its own worktree. A task whose agents are
+                         run several tasks, each a relay in its own worktree (the file: one task per
+                         line, or a JSON array of {"goal", "verify"}). A task whose agents are
                          all at their limit frees its worker for the next task until the reset. At the
                          end, branches that would conflict (with yours or each other) are listed.
   relay --resume-all     resume every relay on this machine that a crash or reboot cut off
@@ -241,7 +242,8 @@ The main path: watch, continue, relay
                          the original versions of any test file the work changed still pass, and
                          the project's own checks that passed before any change still pass.
   relay --queue tasks.json [--workers 2] [--verify "npm test"]
-                         run several tasks, each a relay in its own worktree. A task whose agents are
+                         run several tasks, each a relay in its own worktree (the file: one task per
+                         line, or a JSON array of {"goal", "verify"}). A task whose agents are
                          all at their limit frees its worker for the next task until the reset. At the
                          end, branches that would conflict (with yours or each other) are listed.
   relay --resume-all     resume every relay on this machine that a crash or reboot cut off
