@@ -77,7 +77,7 @@ BASE: main
 MERGE: when green
 
 ## 5. The first run with nothing installed, or with one agent
-STATUS: TAKEN by cloud
+STATUS: PR #198
 FOR: cloud
 WHY: beta readiness. A tester's first commands decide whether they stay. With no agent CLI installed,
 or only one, cli-baton should say plainly what works and what to do next, not print a long list or fail.
