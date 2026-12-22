@@ -294,3 +294,23 @@ test("D-216: a finished relay stays registered (its project stays on the dashboa
   const left = Object.keys(JSON.parse(readFileSync(join(dir, "relays.json"), "utf8")).relays);
   assert.deepEqual(left, [`${recent}#a`]);
 });
+
+test("D-216: with no test command, the hint suggests a check that fits the project, and exit 0 is said plainly", async () => {
+  const { suggestVerify } = await import("../src/relay.js");
+  const cmake = mkdtempSync(join(tmpdir(), "cmake-")); writeFileSync(join(cmake, "CMakeLists.txt"), "project(x)\n");
+  const cargo = mkdtempSync(join(tmpdir(), "cargo-")); writeFileSync(join(cargo, "Cargo.toml"), "[package]\n");
+  const empty = mkdtempSync(join(tmpdir(), "empty-"));
+  assert.equal(suggestVerify(cmake), "cmake --build build");
+  assert.equal(suggestVerify(cargo), "cargo test");
+  assert.equal(suggestVerify(empty), null);
+  // A relay with --verify "exit 0": the done line says done rests on the check of what was asked.
+  const dir = repo();
+  const gw = await gatewayWith(dir, (cwd) => writeFileSync(join(cwd, "steps.txt"), "a\nb\nc\n"));
+  try {
+    const r = await relay(gw, { ...quiet, cwd: dir, goal: "Write three steps.", verify: "exit 0", setup: "none" });
+    assert.equal(r.status, "done");
+    const st = readRelay(gw);
+    assert.match(st.summary, /no test command \(--verify "exit 0"\), so done rests on the check of what was asked/);
+    assert.doesNotMatch(st.summary, /tests pass, \d+ before/);
+  } finally { await gw.close(); }
+});

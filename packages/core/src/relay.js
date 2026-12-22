@@ -291,6 +291,8 @@ export const BASELINE_LIMIT_MS = 60 * 60000;
 /** Options for running the test command or a check: the relay's own time limit for this suite. */
 const vopts = (st, o, gw) => ({ signal: o.signal, env: gw.env, timeoutMs: st.verifyTimeoutMs ?? VERIFY_LIMIT_MS });
 
+/** A --verify that checks nothing (D-216): done then rests on the check of what was asked. */
+export const NO_CHECK = /^(?:exit 0|true|:|exit \/b 0)$/i;
 const UNATTENDED = "Nobody can answer questions while this runs: where something is unclear, choose what the goal most likely means, say what you chose in your final message, and carry on.";
 // Found for real on cli-baton's own 13-minute suite: Codex ran it inside its turn and hit the
 // 30-minute turn limit; Claude Code ran it again and again in the background (hitting its own
@@ -467,8 +469,28 @@ function waitWhy(gw) {
  * @returns {Promise<{status: "done"|"stuck"|"limit"|"unavailable", turns: number, branch: string, sessionId: string, tests?: object}>}
  */
 /** The inferred check, said out loud; with none, the relay can't tell when it's done (D-170). */
-function chosenVerify(found, info) {
-  if (!found) throw new GatewayError("relay needs --verify: the command that proves the task is done", { code: "INVALID_REQUEST", hint: 'cli-baton found no test command in the session or the project. Pass one, for example --verify "npm test"; the relay stops when it passes.' });
+/**
+ * A check that fits a project with no test command (D-216, found for real: a C++/CMake project was told
+ * to try --verify "npm test"). A build that must succeed is better than nothing.
+ */
+export function suggestVerify(cwd) {
+  const has = (f) => { try { return existsSync(join(cwd, f)); } catch { return false; } };
+  if (has("CMakeLists.txt")) return "cmake --build build";
+  if (has("Cargo.toml")) return "cargo test";
+  if (has("go.mod")) return "go test ./...";
+  if (has("pom.xml")) return "mvn -q test";
+  if (has("gradlew") || has("build.gradle") || has("build.gradle.kts")) return process.platform === "win32" ? "gradlew.bat test" : "./gradlew test";
+  if (has("Makefile") || has("makefile")) return "make";
+  try { if (readdirSync(cwd).some((f) => /\.(?:sln|csproj|fsproj)$/i.test(f))) return "dotnet test"; } catch { /* unreadable */ }
+  if (has("package.json")) return "npm run build";
+  if (has("pyproject.toml") || has("setup.py")) return "python -m pytest";
+  return null;
+}
+function chosenVerify(found, info, cwd) {
+  if (!found) {
+    const s = cwd ? suggestVerify(cwd) : null;
+    throw new GatewayError("relay needs --verify: the command that proves the task is done", { code: "INVALID_REQUEST", hint: `cli-baton found no test command in the session or the project. Pass the command that shows the task is done${s ? `; for this project, --verify "${s}" checks that it still builds` : ', for example --verify "npm test"'}. With no check at all, --verify "exit 0" leaves done to the check of what was asked (a reading of your goal against the work).` });
+  }
   info(`  checking the work with \`${found.command}\` (${found.why}; --verify "<command>" picks another)`);
   return found;
 }
@@ -644,7 +666,7 @@ async function runRelay(gw, o) {
   if (!st) {
     if (!o.goal && !o.pickup) throw new GatewayError('usage: cli-baton relay "<goal>" --verify "<test command>"   (or --pickup to finish your latest Claude Code, Codex or Antigravity session)', { code: "INVALID_REQUEST" });
     // No --verify: the project's own test command (D-170). A pickup looks at its session first, below.
-    if (!o.verify && !o.pickup) ({ command: o.verify, from: o.verifyFrom } = chosenVerify(inferVerify({ cwd: o.cwd }), info));
+    if (!o.verify && !o.pickup) ({ command: o.verify, from: o.verifyFrom } = chosenVerify(inferVerify({ cwd: o.cwd }), info, o.cwd));
     const stamp = new Date(now()).toISOString().replace(/[-:]/g, "").replace(/\..*$/, "").replace("T", "-");
     const base = (await git(o.cwd, ["rev-parse", "HEAD"], o.signal)).out || null;
     if (o.worktree && !o.pickup) {
@@ -681,7 +703,7 @@ async function runRelay(gw, o) {
     // uncommitted work is that session's, so it becomes the relay's first checkpoint, in place.
     const picked = o.pickup ? await pickUp(gw, { cwd: o.cwd, from: o.from, file: o.file, env: o.env }) : null;
     if (picked) info(picked.message);
-    if (!o.verify) ({ command: o.verify, from: o.verifyFrom } = chosenVerify(inferVerify({ cwd: o.cwd, records: picked ? gw.sessionStore.records(picked.id) : null, tool: picked?.source?.tool }), info));
+    if (!o.verify) ({ command: o.verify, from: o.verifyFrom } = chosenVerify(inferVerify({ cwd: o.cwd, records: picked ? gw.sessionStore.records(picked.id) : null, tool: picked?.source?.tool }), info, o.cwd));
     // Build output the project's .gitignore misses (target/, node_modules/ …) isn't the user's work.
     const dirty = await git(o.cwd, ["status", "--porcelain", "--", ".", ":(exclude).clibaton", ...(await untrackedExclusions(o.cwd, info, o.signal))], o.signal);
     if (dirty.out && !picked && existing?.status === "running") throw new GatewayError("a relay in this folder was cut off before it finished, and left uncommitted work", { code: "INVALID_REQUEST", hint: `Run \`cli-baton relay --resume\`: it commits that work as a checkpoint on ${existing.branch} and carries on.` });
@@ -1158,7 +1180,7 @@ async function runRelay(gw, o) {
       const agents = new Set([...st.turns, ...cutOff].map((t) => t.target));
       const interrupted = cutOff.length ? `, with ${cutOff.length} turn(s) cut off` : "";
       const before = failingBeforeWords(st, lastTests);
-      const done = `${st.turns.length || cutOff.length ? `Done in ${st.turns.length} turn(s) across ${agents.size} agent(s)` : "Done with no agent turn: the picked-up session had already finished the work"}${interrupted}${sw}${rolled}: \`${st.verify}\` passes${before ? ` but for the tests that failed before` : ""}${head ? ` on commit ${head}` : ""}${ver?.note ? ` (${ver.note})` : ""}.${before ? ` ${before[0].toUpperCase()}${before.slice(1)}.` : ""}`;
+      const done = `${st.turns.length || cutOff.length ? `Done in ${st.turns.length} turn(s) across ${agents.size} agent(s)` : "Done with no agent turn: the picked-up session had already finished the work"}${interrupted}${sw}${rolled}: ${NO_CHECK.test(String(st.verify ?? "").trim()) ? `no test command (--verify "${st.verify}"), so done rests on the check of what was asked` : `\`${st.verify}\` passes`}${before ? ` but for the tests that failed before` : ""}${head ? ` on commit ${head}` : ""}${ver?.note ? ` (${ver.note})` : ""}.${before ? ` ${before[0].toUpperCase()}${before.slice(1)}.` : ""}`;
       const L = st.ledger;
       const rev = L?.rev ?? 0;
       const strict = st.verifyRequirements !== false && Boolean(L?.items?.length);
@@ -1879,7 +1901,7 @@ export async function verifyCompletion(gw, st, o, info, tests) {
   const base = st.baseline?.tests;
   if (base && Number.isInteger(base.passed) && base.passed > 0 && Number.isInteger(tests?.passed)) {
     if (tests.passed < base.passed) { if (!focused.length) problems.push(`only ${tests.passed} tests pass now, but ${base.passed} passed before any change: tests were removed, skipped or broken. Bring them back`); }
-    else notes.push(`${tests.passed} tests pass, ${base.passed} before`);
+    else if (!NO_CHECK.test(String(st.verify ?? "").trim())) notes.push(`${tests.passed} tests pass, ${base.passed} before`);
   }
   // 4. Every acceptance check passes.
   for (const c of st.checks ?? []) {
