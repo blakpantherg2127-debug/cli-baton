@@ -62,7 +62,7 @@ BASE: main
 MERGE: when green
 
 ## 4. A one-page quickstart that is tested
-STATUS: PR #197 (local merged main into it after #196/#198; merges when green)
+STATUS: DONE (#197 merged)
 FOR: cloud
 WHY: beta readiness. A tester needs one page from install to a first finished relay; README is long, and
 nothing checks that its first steps still work as written.
@@ -121,7 +121,7 @@ BASE: main
 MERGE: when green
 
 ## 8. `relay --plan`: what a relay would do, before it does anything
-STATUS: PR #200 (local reviewed, tests pass on Windows; merges when green)
+STATUS: DONE (#200 merged)
 FOR: cloud
 WHY: beta readiness. A tester hands their repo to agents running unattended in auto mode; they need to see
 first what will happen. Today the only way to learn the inferred test command, the setup step, the agent
