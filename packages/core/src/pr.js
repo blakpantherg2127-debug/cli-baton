@@ -24,27 +24,100 @@ export async function githubRemote(cwd, env) {
   return remotes.find((r) => r.name === "origin" && gh(r.url)) ?? remotes.find((r) => gh(r.url)) ?? null;
 }
 
-/** Conventional commits, capitals and full stops, from the subjects of recent commits. */
-export function commitStyle(subjects) {
-  const s = subjects.filter(Boolean).slice(0, 30);
+const TYPES = "feat|fix|chore|docs|refactor|test|tests|perf|build|ci|style|revert";
+const CONVENTIONAL = new RegExp(`^(${TYPES})(\\(([^)]+)\\))?!?: `);
+// "Area: summary": a short lower-case word or path before the colon that isn't a conventional type.
+const AREA = /^([a-z0-9][\w./-]{0,24}): \S/;
+
+/**
+ * The repository's house style for a commit subject or PR title (D-214), from recent commit subjects
+ * (and merged PR titles): Conventional Commits with or without scopes, "Area: summary", or plain
+ * sentences; capitals and full stops; the usual length. A commitlint config means Conventional
+ * Commits with a lower-case description, whatever the history says.
+ */
+export function commitStyle(subjects, { commitlint = false } = {}) {
+  const s = subjects.map((x) => String(x ?? "").trim()).filter(Boolean).filter((x) => !/^Merge (branch|pull request|remote-tracking)/.test(x)).slice(0, 50);
   const half = (n) => s.length > 0 && n * 2 >= s.length;
-  const conventional = half(s.filter((x) => /^(feat|fix|chore|docs|refactor|test|tests|perf|build|ci|style|revert)(\([^)]+\))?!?: /.test(x)).length);
-  const body = s.map((x) => x.replace(/^[a-z]+(\([^)]+\))?!?: /, ""));
-  return { conventional, lower: half(body.filter((x) => /^[a-z]/.test(x)).length), period: half(body.filter((x) => /\.$/.test(x)).length) };
+  const conv = s.map((x) => x.match(CONVENTIONAL)).filter(Boolean);
+  const conventional = commitlint || half(conv.length);
+  const areas = conventional ? [] : s.map((x) => x.match(AREA)?.[1]).filter(Boolean);
+  const kind = conventional ? "conventional" : half(areas.length) ? "area" : "plain";
+  const body = s.map((x) => x.replace(CONVENTIONAL, "").replace(kind === "area" ? AREA : /^$/, (m) => m.slice(-1)).trimStart());
+  const count = (list) => list.reduce((m, x) => m.set(x, (m.get(x) ?? 0) + 1), new Map());
+  const scopes = count(conv.map((m) => m[3]).filter(Boolean));
+  const lengths = s.map((x) => x.length).sort((a, b) => a - b);
+  // The usual length: three quarters of the subjects are this long or shorter (never under 50 or over 100).
+  const usual = lengths.length ? lengths[Math.min(lengths.length - 1, Math.floor(lengths.length * 0.75))] : 72;
+  return {
+    conventional, kind,
+    lower: commitlint || half(body.filter((x) => /^[a-z]/.test(x)).length),
+    period: half(body.filter((x) => /\.$/.test(x)).length),
+    // Scopes only when most conventional subjects have one.
+    scoped: conventional && conv.filter((m) => m[3]).length * 2 > conv.length,
+    scopes: [...scopes.keys()].sort((a, b) => scopes.get(b) - scopes.get(a)),
+    areas: [...count(areas).keys()],
+    maxLength: Math.max(50, Math.min(100, usual)),
+    commitlint
+  };
 }
 
-/** The squashed commit's message: a subject from the goal in the repository's style, then the goal and the done summary. */
-export function prMessage({ goal, summary, kind, style }) {
+/** Whether the repository enforces Conventional Commits with commitlint (a config file, or a "commitlint" key in package.json). */
+export function hasCommitlint(files = [], packageJson = null) {
+  return files.some((f) => /^(\.commitlintrc(\.(json|ya?ml|js|cjs|mjs|ts))?|commitlint\.config\.(js|cjs|mjs|ts))$/.test(f)) || Boolean(packageJson?.commitlint);
+}
+
+const isDoc = (f) => /\.(md|mdx|rst|adoc)$/i.test(f) || /(^|\/)docs?\//i.test(f);
+const isTest = (f) => /(^|\/)(tests?|__tests__|spec)\//i.test(f) || /[._-](test|spec)\.[a-z]+$/i.test(f);
+
+/** The change's type: from the relay's kind of task, else the files it changed, else the goal's wording. */
+export function changeType({ kind, files = [], goal = "" }) {
+  const k = { fix: "fix", feature: "feat", refactor: "refactor", test: "test", docs: "docs" }[String(kind ?? "").split("/")[0]];
+  if (k) return k;
+  if (files.length && files.every(isDoc)) return "docs";
+  if (files.length && files.every(isTest)) return "test";
+  const g = String(goal).toLowerCase();
+  if (/\b(fix|bug|broken|crash|regression|wrong|error)\b/.test(g)) return "fix";
+  if (/\brefactor|clean ?up|rename|simplif/.test(g)) return "refactor";
+  if (/\b(add|new|support|implement|introduce|allow|let)\b/.test(g)) return "feat";
+  return "chore";
+}
+
+/** A scope or area for the change: one the history already uses that the changed files point to, else the files' shared folder. */
+export function changeScope({ files = [], known = [], fallback = false }) {
+  const parts = (f) => f.toLowerCase().replace(/\.[^./]+$/, "").split(/[\\/]/);
+  for (const k of known) if (files.some((f) => parts(f).includes(k.toLowerCase()))) return k;
+  if (!fallback || !files.length) return null;
+  const dirs = files.map((f) => f.split(/[\\/]/).filter(Boolean));
+  const shared = [];
+  for (let i = 0; dirs.every((d) => d.length > i + 1 && d[i] === dirs[0][i]); i++) shared.push(dirs[0][i]);
+  const generic = new Set(["src", "lib", "packages", "app", "apps", "pkg", "internal", "core"]);
+  const name = [...shared].reverse().find((x) => !generic.has(x.toLowerCase()));
+  return name ? name.toLowerCase() : files.length === 1 ? parts(files[0]).at(-1) : null;
+}
+
+/** The squashed commit's message (and the PR's title): a subject from the goal in the repository's style, then the goal and the done summary. */
+export function prMessage({ goal, summary, kind, style, files = [] }) {
   const g = String(goal ?? "").replace(/\s+/g, " ").trim();
-  let subject = (g.match(/^.+?[.!?](?=\s|$)/)?.[0] ?? g).replace(/[.!?]+$/, "") || "Work from a cli-baton relay";
-  if (subject.length > 72) subject = `${subject.slice(0, 72).replace(/\s+\S*$/, "")}…`;
-  const type = { fix: "fix", feature: "feat", refactor: "refactor", test: "test", docs: "docs" }[String(kind ?? "").split("/")[0]] ?? "chore";
-  if (style?.lower) subject = subject[0].toLowerCase() + subject.slice(1);
-  else subject = subject[0].toUpperCase() + subject.slice(1);
-  if (style?.period && !/[.…]$/.test(subject)) subject += ".";
-  if (style?.conventional) subject = `${type}: ${style.lower ? subject : subject[0].toLowerCase() + subject.slice(1)}`;
+  let text = (g.match(/^.+?[.!?](?=\s|$)/)?.[0] ?? g).replace(/[.!?]+$/, "") || "Work from a cli-baton relay";
+  const lower = (x) => x[0].toLowerCase() + x.slice(1);
+  const upper = (x) => x[0].toUpperCase() + x.slice(1);
+  let prefix = "";
+  if (style?.conventional) {
+    const scope = style.scoped ? changeScope({ files, known: style.scopes ?? [], fallback: true }) : changeScope({ files, known: style.scopes ?? [] });
+    prefix = `${changeType({ kind, files, goal: g })}${scope ? `(${scope})` : ""}: `;
+    // After a conventional type the description is lower-case unless the history capitalises it.
+    text = style.lower || style.commitlint ? lower(text) : upper(text);
+  } else if (style?.kind === "area") {
+    const area = changeScope({ files, known: style.areas ?? [], fallback: true });
+    if (area) prefix = `${area}: `;
+    text = style.lower ? lower(text) : upper(text);
+  } else text = style?.lower ? lower(text) : upper(text);
+  const max = (style?.maxLength ?? 72) - prefix.length;
+  if (text.length > max) text = `${text.slice(0, max).replace(/\s+\S*$/, "")}…`;
+  if (style?.period && !/[.…]$/.test(text)) text += ".";
+  const subject = prefix + text;
   const done = String(summary ?? "").split(/\n\s*\n/)[0].trim();
-  const bodyParts = [g.length > subject.length ? wrap(g) : null, done ? wrap(done) : null].filter(Boolean);
+  const bodyParts = [g.length > text.length ? wrap(g) : null, done ? wrap(done) : null].filter(Boolean);
   return { subject, message: `${subject}\n\n${bodyParts.join("\n\n")}`.trim() };
 }
 
@@ -86,6 +159,23 @@ export function prBody({ goal, requirements = [], testsBefore, testsAfter, turns
 }
 
 /**
+ * The house style of the branch a pull request goes into: its last 50 commit subjects, the last
+ * merged PR titles when gh is there and signed in, and whether commitlint is configured. No model call.
+ */
+export async function repoStyle({ repo, ref = "HEAD", env = process.env, gh = findExecutable("gh", env) }) {
+  const subjects = (await run("git", ["log", "-50", "--format=%s", ref], repo, env)).out.split(/\r?\n/);
+  let titles = [];
+  if (gh) {
+    const t = await run(gh, ["pr", "list", "--state", "merged", "--limit", "10", "--json", "title", "--jq", ".[].title"], repo, env);
+    if (t.ok) titles = t.out.split(/\r?\n/).filter(Boolean);
+  }
+  const top = (await run("git", ["ls-tree", "--name-only", ref], repo, env)).out.split(/\r?\n/);
+  let pkg = null;
+  try { pkg = JSON.parse((await run("git", ["show", `${ref}:package.json`], repo, env)).out || "null"); } catch { pkg = null; }
+  return commitStyle([...titles, ...subjects], { commitlint: hasCommitlint(top, pkg) });
+}
+
+/**
  * Makes the squashed branch and opens the draft pull request.
  * @returns {Promise<{ url?: string, branch: string, pushed?: boolean, problem?: string }>}
  */
@@ -98,8 +188,9 @@ export async function openDraftPr({ repo, branch, into, base, relayId, goal, sum
   const tree = (await run("git", ["rev-parse", `${branch}^{tree}`], repo, env)).out;
   if (!parent || !tree) return { branch: prBranch, problem: `couldn't find the relay's branch ${branch} or where it started, so no pull request was made` };
   if ((await run("git", ["rev-parse", `${parent}^{tree}`], repo, env)).out === tree) return { branch: prBranch, problem: `the relay's work changes nothing compared with ${intoRef ?? "where it started"}, so there's nothing to open a pull request for` };
-  const subjects = (await run("git", ["log", "-30", "--format=%s", parent], repo, env)).out.split(/\r?\n/);
-  const { subject, message } = prMessage({ goal, summary, kind, style: commitStyle(subjects) });
+  const style = await repoStyle({ repo, ref: intoRef ?? parent, env });
+  const files = (await run("git", ["diff", "--name-only", parent, tree], repo, env)).out.split(/\r?\n/).filter(Boolean);
+  const { subject, message } = prMessage({ goal, summary, kind, style, files });
   let c = await run("git", ["commit-tree", tree, "-p", parent, "-m", message], repo, env);
   if (!c.ok && /tell me who you are|user\.email|user\.name/i.test(c.err)) c = await run("git", ["-c", "user.name=cli-baton relay", "-c", "user.email=cli-baton-relay@users.noreply.github.com", "commit-tree", tree, "-p", parent, "-m", message], repo, env);
   if (!c.ok || !c.out) return { branch: prBranch, problem: `couldn't make the squashed commit: ${firstLine(c.err)}` };
