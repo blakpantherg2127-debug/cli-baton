@@ -62,7 +62,7 @@ BASE: main
 MERGE: when green
 
 ## 4. A one-page quickstart that is tested
-STATUS: PR #197
+STATUS: PR #197 (local reviewed, tests pass on Windows; merge after #198, since step 2 relies on doctor naming install commands)
 FOR: cloud
 WHY: beta readiness. A tester needs one page from install to a first finished relay; README is long, and
 nothing checks that its first steps still work as written.
@@ -77,7 +77,7 @@ BASE: main
 MERGE: when green
 
 ## 5. The first run with nothing installed, or with one agent
-STATUS: PR #198
+STATUS: PR #198 (local reviewed, tests pass on Windows; merges when green)
 FOR: cloud
 WHY: beta readiness. A tester's first commands decide whether they stay. With no agent CLI installed,
 or only one, cli-baton should say plainly what works and what to do next, not print a long list or fail.
@@ -91,7 +91,7 @@ D-NUMBER: D-200
 BASE: main
 MERGE: when green
 
-(Local note: D-199 is #195 and D-201 is #196, both local. Next free: D-202.)
+(Local note: D-199 is #195 and D-201 is #196, both local; D-200 is #198, D-202 is item 6. Next free: D-205.)
 
 ## 6. A clean-machine beta check that a tester can run
 STATUS: TAKEN by cloud
@@ -117,6 +117,41 @@ BUILD: local only (real CLIs, Windows): run RelayBench's tasks on main, at most 
 tick, cheapest models first, results in packages/core/bench/relay-results/, a short write-up in docs.
 TEST: the recorded runs replay in CI (the RelayBench replay step).
 D-NUMBER: none
+BASE: main
+MERGE: when green
+
+## 8. `relay --plan`: what a relay would do, before it does anything
+STATUS: OPEN
+FOR: cloud
+WHY: beta readiness. A tester hands their repo to agents running unattended in auto mode; they need to see
+first what will happen. Today the only way to learn the inferred test command, the setup step, the agent
+order and where the worktree goes is to start a relay.
+BUILD: `cli-baton relay "<goal>" --plan` (also with --pickup): prints, with no model call, no worktree and
+no change to the repo: the goal (or the picked-up session's), the test command and where it came from, the
+setup command, the permission mode per agent (auto / safe / full, with D-188's fallback), the agent order
+and why, the branch and worktree path it would use, the time and spend limits, and what --pr would do.
+Exit 0. `--json` gives the same as data. Reuse the code relay uses to decide each of these, so the plan
+can't drift from what it does.
+TEST: on a temp repo with the fakes: the plan's fields match what a real relay then records in its state
+for the same options (start one with a stand-in agent and compare); nothing in the repo changes and no
+agent is invoked by --plan.
+D-NUMBER: D-203
+BASE: main
+MERGE: when green
+
+## 9. Every error a new user can hit says how to fix it
+STATUS: OPEN
+FOR: cloud
+WHY: beta readiness. A tester who hits an error with no next step leaves. Errors with a hint exist, but
+nothing checks that the common first-hour ones have one.
+BUILD: list the errors a first-time user can hit (not a git repo, no commits yet, no test command found,
+uncommitted changes in the way, no agent ready, every agent at its limit, --verify that never exits,
+gh not signed in for --pr, a relay already running in this folder, an unknown flag). For each, the CLI
+prints what happened and one line saying what to do. Fix the ones that don't. One table in
+docs/TROUBLESHOOTING.md.
+TEST: a test that triggers each one through the real CLI on temp folders with the fakes and checks the
+message and its fix line; it fails if a new error code is added without a hint.
+D-NUMBER: D-204
 BASE: main
 MERGE: when green
 
