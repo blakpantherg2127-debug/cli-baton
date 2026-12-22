@@ -350,18 +350,37 @@ const OUTSIDE_REASON = /\b(?:not installed|isn'?t installed|is not installed|not
 export function outsideCodeIn(text, tests) {
   const t = String(text ?? "").replace(/```[\s\S]*?```/g, " ");
   if (!t.trim() || !tests?.length) return [];
-  const sentences = t.split(/(?<=[.!?])\s+|\n+/).map((x) => x.trim()).filter(Boolean);
+  // Found on a real agent (D-199): Claude Haiku wrote "`config parses with jq`: still fails, for a
+  // reason outside the code. `jq` is not installed on this machine, …", with the test in one sentence
+  // and the reason in the next. So the reason may sit in the sentence naming the test or in the next
+  // two sentences of the same line or bullet, as long as those don't name another of the tests.
+  const lines = t.split(/\n+/).map((x) => x.trim()).filter(Boolean);
+  const sentencesOf = (l) => l.split(/(?<=[.!?])\s+/).map((x) => x.trim()).filter(Boolean);
+  const FAILS = /\b(?:fail|fails|failing|failed|can'?t|cannot|won'?t|errors?|throws?)\b/i;
+  // The words the prompt itself asks for (D-193), which name no reason of their own.
+  const OUTSIDE_WORDS = /\boutside (?:of )?the code\b/i;
+  const names = tests.map(String).filter(Boolean);
+  // A short name ("a", "parse") turns up anywhere: it counts only in backticks.
+  const isNamed = (x, n) => x.includes(`\`${n}\``) || (n.length >= 6 && x.includes(n));
+  const strip = (x, n) => { const y = x.split(`\`${n}\``).join(" "); return n.length >= 6 ? y.split(n).join(" ") : y; };
   const out = [];
-  for (const name of tests) {
-    const n = String(name);
-    if (!n) continue;
-    // A short name ("a", "parse") turns up anywhere: it counts only in backticks.
-    const named = (x) => x.includes(`\`${n}\``) || (n.length >= 6 && x.includes(n));
-    const without = (x) => { const y = x.split(`\`${n}\``).join(" "); return n.length >= 6 ? y.split(n).join(" ") : y; };
-    const hit = [...sentences].reverse().find((x) => { const rest = without(x); return named(x) && OUTSIDE_REASON.test(rest) && /\b(?:fail|fails|failing|failed|can'?t|cannot|won'?t|errors?)\b/i.test(rest); });
-    if (!hit) continue;
-    const cut = without(hit).replace(/`/g, "");
-    const m = cut.match(/\b(?:because|since|as)\b\s*(.+)$/i);
+  for (const n of names) {
+    let found = null;
+    for (const l of [...lines].reverse()) {
+      const ss = sentencesOf(l);
+      for (let i = ss.length - 1; i >= 0 && !found; i--) {
+        if (!isNamed(ss[i], n) || !FAILS.test(strip(ss[i], n))) continue;
+        const win = [strip(ss[i], n)];
+        for (const next of ss.slice(i + 1, i + 3)) { if (names.some((m) => m !== n && isNamed(next, m))) break; win.push(strip(next, n)); }
+        const concrete = win.find((x) => OUTSIDE_REASON.test(x));
+        if (concrete) found = concrete;
+        else if (win.some((x) => OUTSIDE_WORDS.test(x))) found = "a reason outside the code (the agent named none)";
+      }
+      if (found) break;
+    }
+    if (!found) continue;
+    const cut = found.replace(/`/g, "");
+    const m = cut.match(/\b(?:because|since)\b\s*(.+)$/i);
     let reason = (m ? m[1] : cut).replace(/\s+/g, " ").replace(/^[\s:,;-]+/, "").trim();
     if (reason.length > 200) reason = `${reason.slice(0, 199).trimEnd()}…`;
     if (reason) out.push({ test: n, reason });
