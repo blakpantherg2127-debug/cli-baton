@@ -13,7 +13,7 @@ there), and follow its self-healing and pivoting rules.
 ---
 
 ## 1. Surface an agent's "this fails for a reason outside the code"
-STATUS: PR #192 (local review pushed a fix for false positives; local merges it when green)
+STATUS: DONE (local review pushed a fix for false positives; local merges it when green)
 WHY: D-193 (#187) tells agents, in every prompt, to say in their final message when a test that failed
 before the relay started fails for a reason outside the code (missing tool, broken install, no network).
 Nothing reads that answer yet, so it's lost in the session log.
@@ -31,7 +31,7 @@ BASE: main
 MERGE: when green
 
 ## 2. Dashboard and report show why a relay couldn't run, and tests left failing
-STATUS: OPEN
+STATUS: TAKEN by cloud
 WHY: D-194 (#189) stops a relay before any agent when setup leaves broken links; the dashboard says only
 "couldn't run". D-193 records st.failingBefore and st.leftFailing; neither shows on the dashboard.
 BUILD: packages/core/src/dashboard.js: a relay card with status "unavailable" shows the first line of its
