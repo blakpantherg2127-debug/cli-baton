@@ -5,13 +5,25 @@
 // events.jsonl, which then showed on their dashboard and in `cli-baton report`.
 // Usage: node scripts/run-tests.mjs [node --test options and files]
 import { spawn } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, existsSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, delimiter } from "node:path";
 
 const root = mkdtempSync(join(tmpdir(), "cli-baton-test-state-"));
 const env = { ...process.env, XDG_STATE_HOME: join(root, "state"), LOCALAPPDATA: join(root, "local") };
-delete env.NODE_TEST_CONTEXT; // started from inside a test, it still runs as a test run of its own
+delete env.NODE_TEST_CONTEXT;
+// No real agent can be reached from a test (D-209): a test that spawned the CLI with the developer's
+// environment ran real Codex and Gemini turns on a machine that has them, and CI never shows it, having
+// none. So the suite runs as CI does: folders holding an agent CLI leave PATH, agent overrides the
+// developer set are dropped (tests point them at the fakes themselves), and API keys go.
+const AGENT_CLIS = ["claude", "codex", "gemini", "agy", "opencode", "pi"];
+const EXTS = process.platform === "win32" ? ["", ".exe", ".cmd", ".bat", ".ps1"] : [""];
+const pathKey = Object.keys(env).find((k) => k.toUpperCase() === "PATH") ?? "PATH";
+const dirs = String(env[pathKey] ?? "").split(delimiter).filter(Boolean);
+const withAgent = dirs.filter((d) => AGENT_CLIS.some((a) => EXTS.some((e) => existsSync(join(d, a + e)))));
+env[pathKey] = dirs.filter((d) => !withAgent.includes(d)).join(delimiter);
+for (const k of Object.keys(env)) if (/^(CLAUDE|CODEX|GEMINI_CLI|AGY|OPENCODE|PI)_BIN$/.test(k) || /_API_KEY$|^ANTHROPIC_AUTH_TOKEN$/.test(k)) delete env[k];
+if (withAgent.length) console.log(`# test runner: ${withAgent.length} folder(s) with an agent CLI left off PATH, so no test can reach a real agent`); // started from inside a test, it still runs as a test run of its own
 // macOS keeps it under ~/Library/Caches, which only HOME moves; Windows under %USERPROFILE%\.cli-baton
 // (D-192). Tests that need a home set their own. A CLI_BATON_STATE_DIR of yours would win: drop it.
 delete env.CLI_BATON_STATE_DIR;
