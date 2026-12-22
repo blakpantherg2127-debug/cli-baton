@@ -5,7 +5,7 @@ body:
   - type: markdown
     attributes:
       value: |
-        Thanks for testing. `npx cli-baton bug-report` prints a redacted diagnostic bundle (versions, what each CLI supports, target states, quota windows). Read it, and attach it with `--save` if you're comfortable. Nothing is ever sent automatically.
+        Thanks for testing. Quickest: in your project's folder run `npx cli-baton feedback "what happened"` and paste what it prints; it is redacted. For more detail, `npx cli-baton bug-report` prints a redacted diagnostic bundle (versions, what each CLI supports, target states, quota windows). Read it, and attach it with `--save` if you're comfortable. Nothing is ever sent automatically.
   - type: textarea
     id: what
     attributes:

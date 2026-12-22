@@ -142,6 +142,10 @@ These work, but they aren't the main path and may change before 1.0.
 
 ## Reporting
 
+- **Any report, the quick way:** in the project's folder, `cli-baton feedback "what happened"` prints
+  a ready-to-paste issue body: your words, versions, the agents it found and their modes, the last
+  relay in that folder (no code or diffs) and the last crash. It's redacted and never sent; paste it
+  into either template below.
 - **Something broke:** open an issue with the **Bug report** template. Paste the error code and
   hint (every error has them). Optionally attach the output of `cli-baton bug-report --save`: a
   redacted bundle with versions, CLI support and target states. It's printed in full before it's
