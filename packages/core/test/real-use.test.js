@@ -175,3 +175,28 @@ test("D-216: the dashboard cuts a long goal to about 200 characters, the whole o
   assert.equal(gl({ goal: "short <goal>" }), "short &lt;goal&gt;");
   assert.equal(gl({ goal: null }), "(picked up session)");
 });
+
+test("D-216: a relay cut off days ago, or dismissed, is never resumed by --resume-all; a fresh one is", async () => {
+  const { interruptedRelays, STALE_CUT_OFF_MS } = await import("../src/supervise.js");
+  const dir = mkdtempSync(join(tmpdir(), "cut-off-"));
+  const now = Date.parse("2026-12-22T12:00:00Z");
+  const cwds = ["fresh", "stale", "dismissed"].map((n) => { const d = join(dir, n); mkdirSync(d); return d; });
+  writeFileSync(join(dir, "relays.json"), JSON.stringify({ relays: Object.fromEntries(cwds.map((c, i) => [`${c}#r${i}`, { cwd: c, id: `r${i}`, at: now }])) }));
+  const states = {
+    fresh: { status: "running", pid: 999999, branch: "b0", goal: "fresh work", startedAt: now - 3600000, turns: [] },
+    stale: { status: "running", pid: 999998, branch: "b1", goal: "old test", startedAt: now - STALE_CUT_OFF_MS - 86400000, turns: [] },
+    dismissed: { status: "running", pid: 999997, branch: "b2", goal: "dismissed", startedAt: now - 3600000, dismissedAt: now - 60000, turns: [] }
+  };
+  // The registry entry's own time is when it was registered; the stale one was registered days ago too.
+  const reg = JSON.parse(readFileSync(join(dir, "relays.json"), "utf8"));
+  reg.relays[`${cwds[1]}#r1`].at = states.stale.startedAt;
+  writeFileSync(join(dir, "relays.json"), JSON.stringify(reg));
+  const found = interruptedRelays(dir, (cwd) => states[cwd.split(/[\\/]/).pop()], () => false, { now });
+  assert.deepEqual(found.map((r) => r.goal), ["fresh work"]);
+});
+
+test("D-216: the text dashboard says how to carry on an interrupted relay", async () => {
+  const { renderDashboardText } = await import("../src/dashboard.js");
+  const d = { counts: { running: 0, waiting: 0, interrupted: 1, queued: 0, finished: 0, verified: 0 }, relays: [{ phase: "interrupted", project: "p", goal: "g", turns: 1 }], queued: [], stopped: [], agents: [], spending: { total: { input: 0, output: 0 } }, finished: [] };
+  assert.match(renderDashboardText(d), /interrupted: its process stopped before it finished; `cli-baton relay --resume-all` carries on/);
+});

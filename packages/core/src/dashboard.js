@@ -702,6 +702,8 @@ export function readClaudeWall(env = process.env, now = Date.now()) {
 export function renderDashboardText(d) {
   const lines = [`${d.counts.running} running, ${d.counts.waiting} waiting, ${d.counts.interrupted ? `${d.counts.interrupted} interrupted, ` : ""}${d.counts.queued} queued, ${d.counts.finished} finished (${d.counts.verified} done and verified)`];
   for (const r of d.relays) lines.push(`  ${r.phase.padEnd(11)} ${r.project}: ${r.goal ?? "(picked up)"} · ${r.turns} turn(s)${r.agent ? ` · on ${r.agent}` : ""}${r.brief ? ` · brief: ${r.brief}` : ""}${r.awaiting ? ` · waiting for ${r.awaiting}` : ""}${r.waitingUntil ? ` · resumes ${new Date(r.waitingUntil).toLocaleString()}` : ""}`);
+  // How to carry on is said in the terminal too, not only by the page's Resume button (D-216).
+  if (d.relays.some((r) => r.phase === "interrupted" && !r.dismissed)) lines.push("  (interrupted: its process stopped before it finished; `cli-baton relay --resume-all` carries on, or Resume on the dashboard page)");
   for (const q of d.queued) lines.push(`  queued      ${q.project}: ${q.goal}`);
   for (const x of d.stopped ?? []) lines.push(`  stopped     ${x.tool === "claude" ? "Claude Code" : "Codex"} at its ${x.window ?? "usage"} limit in ${x.cwd}${x.ask ? `: ${x.ask}` : ""} (finish it: cli-baton relay --pickup --from ${x.tool})`);
   lines.push("Agents:");

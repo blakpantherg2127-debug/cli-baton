@@ -777,6 +777,14 @@ Then run \`${SELF} detect\` again. \`${SELF} doctor\` explains anything that loo
       for (const t of gw.status().targets) console.log(`${t.state === "ready" ? "✓" : "✗"} ${t.target.padEnd(18)} ${String(t.model ?? "(default)").padEnd(26)} ${t.state}${t.until ? ` until ${when(t.until)}` : ""}${t.code ? ` [${t.code}]` : ""}`);
       console.log("");
       for (const a of gw.status().aliases) console.log(`  ${a.alias.padEnd(13)} ${a.available ? `ready: ${a.ready.join(", ")}` : `none ready; next at ${when(a.nextReadyAt)}`}`);
+      // Relays whose process stopped before they finished (D-216, found for real: a user who came back
+      // after a crash and typed `status` wasn't told).
+      const cut = await cutOffRelays().catch(() => []);
+      if (cut.length) {
+        console.log(`\n! ${cut.length === 1 ? "A relay was" : `${cut.length} relays were`} cut off before ${cut.length === 1 ? "it" : "they"} finished (a crash, a reboot or a kill):`);
+        for (const r of cut.slice(0, 5)) console.log(`  ${r.cwd}${r.goal ? `: ${String(r.goal).slice(0, 100)}` : ""}`);
+        console.log("  `cli-baton relay --resume-all` carries on where each was.");
+      }
       return 0;
     }
     case "doctor": {
@@ -1182,6 +1190,19 @@ main().then((code) => { if (code !== undefined) process.exitCode = code; }, asyn
 });
 
 /** Resumes, supervised and detached, every relay on this machine that a crash or reboot cut off. */
+/** Relays on this machine that a crash or reboot cut off: [{ cwd, goal, args }]. */
+async function cutOffRelays() {
+  const { join } = await import("node:path");
+  const { readRelay } = await import("../src/relay.js");
+  const { interruptedRelays } = await import("../src/supervise.js");
+  const { defaultSharedDir } = await import("../src/state.js");
+  return interruptedRelays(defaultSharedDir(), (cwd, entry) => {
+    const stateDir = join(cwd, ".clibaton");
+    if (entry.queue) { try { return JSON.parse(readFileSync(join(stateDir, "queue.json"), "utf8")); } catch { return null; } }
+    return readRelay({ stateDir }, entry.id);
+  });
+}
+
 async function resumeCutOffRelays() {
   const { mkdirSync, openSync } = await import("node:fs");
   const { join } = await import("node:path");
