@@ -169,7 +169,7 @@ BASE: main
 MERGE: when green
 
 ## 11. Folders with spaces and short names, everywhere a relay touches
-STATUS: PR #203 (local reviewed; its report change broke a D-193 test that assumed a display name; local updated that test on the branch; merges when green)
+STATUS: PR #203 (cloud fixed the report naming in code, keeping given names; local checked: 13 tests pass on Windows; merges when green)
 FOR: cloud
 WHY: D-205 found that one folder spelled two ways broke `continue`. Windows users often have a space or a
 long name in their user folder, so their projects, %TEMP% and worktrees may be reached by spaced or 8.3
