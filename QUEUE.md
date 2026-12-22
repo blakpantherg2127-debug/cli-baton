@@ -11,7 +11,7 @@ failed test doesn't count) and the item says MERGE: when green.
 ---
 
 ## 1. Surface an agent's "this fails for a reason outside the code"
-STATUS: OPEN
+STATUS: TAKEN by cloud
 WHY: D-193 (#187) tells agents, in every prompt, to say in their final message when a test that failed
 before the relay started fails for a reason outside the code (missing tool, broken install, no network).
 Nothing reads that answer yet, so it's lost in the session log.
