@@ -145,3 +145,33 @@ test("D-216: a picked-up session that had finished and passes the tests is check
     assert.equal(st.pickedUp.task, "write three steps into steps.txt", "the dashboard shows the session's task");
   } finally { await gw.close(); }
 });
+
+test("D-216: a done in-place relay is checked against the branch it started from, so the dashboard's Needs you lists it", async () => {
+  const dir = repo();
+  const gw = await gatewayWith(dir, (cwd) => writeFileSync(join(cwd, "steps.txt"), "a\nb\nc\n"));
+  try {
+    const r = await relay(gw, { ...quiet, cwd: dir, goal: "Write three steps.", verify: "node check.js", setup: "none" });
+    assert.equal(r.status, "done");
+    const st = readRelay(gw);
+    assert.equal(st.merge?.into, "main");
+    assert.equal(st.merge?.clean, true);
+    const { dashboardReport } = await import("../src/dashboard.js");
+    const d = await dashboardReport(gw, { projects: [{ name: "p", path: dir, stateDir: join(dir, ".clibaton") }], quota: false, sessions: false, learnMerges: false, events: false });
+    const row = d.finished.find((x) => x.branch === st.branch);
+    assert.equal(row.merged, false, "done work not merged yet: it needs the user");
+  } finally { await gw.close(); }
+});
+
+test("D-216: the dashboard cuts a long goal to about 200 characters, the whole of it on hover", async () => {
+  const { dashboardPage } = await import("../src/dashboard.js").then((m) => ({ dashboardPage: m.dashboardHtml ?? m.renderDashboardHtml ?? m.DASHBOARD_HTML ?? null }));
+  const src = typeof dashboardPage === "function" ? dashboardPage() : String(dashboardPage ?? "");
+  const html = src || (await import("node:fs")).readFileSync(new URL("../src/dashboard.js", import.meta.url), "utf8");
+  const m = html.match(/const gl=\(r\)=>\{[^\n]*\};/);
+  assert.ok(m, "the page has the goal-shortening helper");
+  const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
+  const gl = new Function("esc", `${m[0]}; return gl;`)(esc);
+  const long = gl({ goal: "x".repeat(300) });
+  assert.match(long, /^<span title="x{300}">x{197}…<\/span>$/);
+  assert.equal(gl({ goal: "short <goal>" }), "short &lt;goal&gt;");
+  assert.equal(gl({ goal: null }), "(picked up session)");
+});

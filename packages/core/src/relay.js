@@ -852,8 +852,11 @@ async function runRelay(gw, o) {
     if ((status === "stuck" || status === "limit") && onlyFailingBefore(st, lastTests) && !excusedTests(st).length) summary += ` Every test still failing already failed before the relay started (${listTests(failNames(lastTests), 5)}). If they aren't part of the task, \`cli-baton relay --resume --ignore-failing-before\` finishes without them.`;
     if (status === "stuck" || status === "limit") summary += outsideCodeWords(st);
     if (status === "done" && !passes(lastTests) && excusedTests(st).length) st.leftFailing = [...new Set(failNames(lastTests))].slice(0, 200);
-    if (st.worktree && st.into && (st.turns.length || st.partials?.length || st.recoveries?.length)) {
-      const m = await mergeCheck(o.repo, st.branch, st.into, o.signal).catch(() => null);
+    // An in-place relay is checked against the branch the user started from (D-216, found for real: done
+    // pickups never reached the dashboard's "Needs you", which lists done work that isn't merged).
+    const mergeInto = st.worktree ? st.into : st.startBranch;
+    if (mergeInto && (st.turns.length || st.partials?.length || st.recoveries?.length || st.checkedAsFound)) {
+      const m = await mergeCheck(st.worktree ? o.repo : (o.repo ?? o.cwd), st.branch, mergeInto, o.signal).catch(() => null);
       if (m) { st.merge = m; extra = { ...extra, merge: m }; summary += m.clean ? ` It merges cleanly into ${m.into}.` : ` It conflicts with ${m.into} in ${m.conflicts.join(", ")}: resolve those when you merge.`; }
     }
     summary += spentNote(st);
