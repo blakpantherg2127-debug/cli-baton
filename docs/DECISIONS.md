@@ -2262,6 +2262,25 @@ and why. P-entries were provisional choices made while the design awaited approv
   card's summary. Tested in `test/why-couldnt-run.test.js` with fixture relays in a temp state folder,
   the dashboard's data, the page's own `why()` and `esc()` run in Node, and the report's text.
 
+- **D-200 The first run with no agent, or one, says what to do next.** A tester's first commands
+  decide whether they stay. With no agent CLI installed, `doctor` ended on "✗ no backends found" and
+  exited 1, `cli-baton` with no arguments exited 2, and `setup` gave one long line. With one agent,
+  `setup` said only that switching needs a second. Now `cli-baton` with no arguments, `setup` and
+  `doctor` end the same way:
+  - no agent: three lines, "No coding agent found. Install one and sign in to it, then run
+    `cli-baton doctor` again:", then the install command for Claude Code, Codex and the Gemini CLI,
+    and how to point cli-baton at Antigravity's `agy`. Exit 0: nothing is broken yet.
+  - one agent: relay still works with it (at a usage limit it waits for the reset and carries on with
+    the same agent), and a second agent lets it switch at a limit instead, with the command for each
+    of the others.
+  - two or more: nothing extra. `help` and an unknown command are as before.
+
+  It reuses the detection `doctor` already does. `setup` had a bug on the way: it looked for an agent
+  named "gemini", but the Gemini CLI's adapter is "gemini-cli", so a machine with only the Gemini CLI
+  was "not ready". It counts now. Tested in `test/first-run.test.js` with the real CLI on a PATH
+  holding only node and git, then one fake Claude Code, and a temp HOME. `scripts/beta-check.mjs`
+  expects doctor's exit 0 now.
+
 - **D-203 `relay --plan`: what a relay would do, before it does anything.** A tester hands their repo
   to agents running unattended in auto mode, and the only way to learn the test command, the setup
   step, the agent order and where the worktree goes was to start a relay. `cli-baton relay "<goal>"
@@ -2283,4 +2302,3 @@ and why. P-entries were provisional choices made while the design awaited approv
   Tested in `test/relay-plan.test.js`: on a temp repo with stand-in agents, the plan matches what a
   relay then records for the same options, the plan invokes no agent and changes no branch, file or
   state; and the CLI's `--plan` and `--plan --json` with the fake Claude Code.
-

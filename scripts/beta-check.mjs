@@ -58,10 +58,10 @@ check(["watch", "continue", "relay"].every((c) => new RegExp(`^\\s+${c}\\b`, "m"
 
 // "Your first 15 minutes", in order.
 let r = baton("setup");
-check(r.status === 0 && /Node \d/.test(r.out) && /Install and sign in to at least one coding agent/.test(r.out), "setup: checks Node and says what to install when no agent is found", r.out);
+check(r.status === 0 && /Node \d/.test(r.out) && /No coding agent found/.test(r.out), "setup: checks Node and says what to install when no agent is found", r.out);
 r = baton("doctor");
-// With no agent at all, doctor exits 1 (nothing can run yet) and gives the install command for each.
-check(r.status === 1 && ["@anthropic-ai/claude-code", "@openai/codex", "@google/gemini-cli"].every((p) => r.out.includes(p)), "doctor: lists the CLIs and the install command for each missing one", r.out);
+// With no agent at all, doctor exits 0 (nothing is broken, D-200) and gives the install command for each.
+check(r.status === 0 && /No coding agent found/.test(r.out) && ["@anthropic-ai/claude-code", "@openai/codex", "@google/gemini-cli"].every((p) => r.out.includes(p)), "doctor: lists the CLIs and the install command for each missing one", r.out);
 r = baton("lessons");
 check(r.status === 0 && /Nothing learned in this project yet/.test(r.out), "lessons: empty at first, as the guide says", r.out);
 r = baton("dashboard", "--once");
