@@ -247,7 +247,7 @@ BASE: main
 MERGE: when green
 
 ## 16. Uninstall leaves nothing a tester didn't keep
-STATUS: TAKEN by cloud
+STATUS: PR #210
 FOR: cloud
 WHY: beta readiness. A tester who tries cli-baton and leaves must be able to remove all of it: the login
 watcher, the skill and /baton command in Claude Code and Codex, the Claude Code hook, the app folder, and
