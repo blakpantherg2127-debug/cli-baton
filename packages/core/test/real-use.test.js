@@ -258,3 +258,18 @@ test("D-216: a handoff keeps only the latest test-run report, not every one (a 3
   assert.match(reports[0], /215 passed/);
   assert.ok(sk.earlier.some((x) => /tuner\.py/.test(x)), "the rest of each turn stays");
 });
+
+test("D-216: the session list says what each session was for and how it ended, not ids and kilobytes", async () => {
+  const { sessionSummaries } = await import("../src/continue.js");
+  const dir = repo();
+  const gw = await gatewayWith(dir, () => {});
+  try {
+    gw.sessionStore.append("claude-aaaa1111", { type: "turn", role: "user", text: "add a stats command for the tiers" }, { type: "turn", role: "assistant", text: "Done." });
+    gw.sessionStore.append("relay-1", { type: "turn", role: "user", text: "## Brief from cli-baton\n### This project\n- tests: npm test" });
+    const list = sessionSummaries(gw);
+    const byId = Object.fromEntries(list.map((s) => [s.id, s]));
+    assert.equal(byId["claude-aaaa1111"].goal, "add a stats command for the tiers");
+    assert.equal(byId["claude-aaaa1111"].turns, 2);
+    assert.equal(byId["relay-1"].goal, "(a cli-baton run)");
+  } finally { await gw.close(); }
+});

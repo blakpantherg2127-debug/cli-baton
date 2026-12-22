@@ -399,3 +399,20 @@ export function ownerSession(gw, nativeId) {
   }
   return null;
 }
+
+/**
+ * What each saved session was for (D-216): newest first, with its turns, how it ended and its first
+ * request, so a list says more than ids and kilobytes. A run cli-baton made is labelled as one.
+ * @returns {{id:string, updatedAt:number, bytes:number, turns:number, ended:string|null, goal:string}[]}
+ */
+export function sessionSummaries(gw, { limit = 20 } = {}) {
+  const all = gw.sessions.list().sort((a, b) => (b.updatedAt ?? 0) - (a.updatedAt ?? 0));
+  return (limit ? all.slice(0, limit) : all).map((s) => {
+    let v = null;
+    try { v = gw.sessions.get(s.id); } catch { /* unreadable: listed plainly */ }
+    const first = String(v?.notes?.findLast?.((n) => n.kind === "goal")?.text ?? v?.meta?.goal ?? v?.turns?.find((t) => t.role === "user")?.text ?? "").replace(/\s+/g, " ").trim();
+    const goal = /^#{1,3} (?:System|Brief from cli-baton|Handoff)\b/.test(first) ? "(a cli-baton run)" : first.length > 200 ? `${first.slice(0, 199)}…` : first;
+    return { ...s, turns: v?.turns?.length ?? 0, ended: v?.meta?.ended ?? null, goal };
+  });
+}
+

@@ -1042,7 +1042,18 @@ Then run \`${SELF} detect\` again. \`${SELF} doctor\` explains anything that loo
     case "sessions": {
       const gw = await createGateway({ ...gwOpts(), detect: false, config: { targets: {} } });
       const [sub, id] = positional;
-      if (!sub || sub === "list") { for (const s of gw.sessions.list()) console.log(`${s.id.padEnd(40)} ${(s.bytes / 1024).toFixed(1)} KB  ${when(s.updatedAt)}`); return 0; }
+      if (!sub || sub === "list") {
+        // What each session was for, not its size (D-216, found for real: a user asking their agent to
+        // "show my sessions" got ids and kilobytes). The newest 20; --all for every one.
+        const { sessionSummaries } = await import("../src/continue.js");
+        const all = gw.sessions.list();
+        const ENDED = { answer: "ended on an answer", work: "cut off mid-work", asked: "ended on your message" };
+        for (const v of sessionSummaries(gw, { limit: flags.has("--all") ? 0 : 20 })) {
+          console.log(`${v.id.padEnd(28)} ${when(v.updatedAt).padEnd(22)} ${String(v.turns).padStart(4)} turn${v.turns === 1 ? " " : "s"}  ${(ENDED[v.ended] ?? "").padEnd(21)} ${v.goal.length > 70 ? `${v.goal.slice(0, 69)}…` : v.goal}`);
+        }
+        if (!flags.has("--all") && all.length > 20) console.log(`(${all.length - 20} older; --all lists every one)`);
+        return 0;
+      }
       if (!id) { console.error("session id required"); return 2; }
       if (sub === "show") { const s = gw.sessions.get(id); if (!s) { console.error("no such session"); return 1; } for (const t of s.turns) console.log(`\n[${t.role}${t.target ? ` @${t.target}` : ""}] ${t.text}`); return 0; }
       if (sub === "handoff") { console.log((await gw.sessions.handoff(id)).text); return 0; }
