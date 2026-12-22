@@ -262,7 +262,7 @@ BASE: main
 MERGE: when green
 
 ## 17. Pull requests and their commit in the repository's own style
-STATUS: OPEN
+STATUS: TAKEN by cloud
 FOR: cloud
 WHY: a tester's first cli-baton PR lands on their real project. Today its title is the goal text and the
 squashed commit's subject is cli-baton's own wording; a repo that uses Conventional Commits (some enforce
