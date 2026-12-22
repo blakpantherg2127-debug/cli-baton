@@ -109,7 +109,7 @@ BASE: main
 MERGE: when green
 
 ## 7. Rerun the real-agent benchmark on the current code
-STATUS: OPEN (local plan: relay condition only, claude-haiku + codex, 3 tasks, one task per tick, --max-turns 4, so about 12 real calls over 3 ticks; starts when #206/#207 are merged)
+STATUS: TAKEN by local (task 1 of 3 running: bugfix-dates, relay, claude-haiku + codex, max 4 turns)
 FOR: local
 WHY: beta proof. The only handoff numbers are from older builds; a tester and the README need one honest
 number from the code that ships.
@@ -184,7 +184,7 @@ BASE: main
 MERGE: when green
 
 ## 12. The test suite can never call a real agent
-STATUS: PR #206 (local; full suite on Windows with real CLIs present: 798 pass, 1 timing flake fixed in #207)
+STATUS: DONE (#206 merged)
 FOR: local
 WHY: #204's test ran real Codex and Gemini turns on a developer machine with those CLIs installed (it set
 only CLAUDE_BIN to the fake). Any test that spawns the CLI with the developer's environment can do the
@@ -200,7 +200,7 @@ BASE: main
 MERGE: when green
 
 ## 13. An unexpected crash tells the tester what to send
-STATUS: PR #209
+STATUS: PR #209 (local reviewed: only unexpected errors, secrets and home folders scrubbed; 12 tests pass on Windows; merges when green)
 FOR: cloud
 WHY: beta readiness. When cli-baton itself throws something it didn't expect, a tester sees a Node stack
 trace and nothing else, and the report they send lacks what we need.
