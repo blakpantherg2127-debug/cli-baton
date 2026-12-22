@@ -438,3 +438,27 @@ test("D-216: continue from a subfolder of the project finds the session started 
     await assert.rejects(pickUp(gw, { cwd: inner, from: "claude", env }), /no Claude Code session found/);
   } finally { await gw.close(); }
 });
+
+test("D-216: installing the hook keeps your Claude settings as they were once, and never overwrites a file it can't read", async () => {
+  const { installHook, uninstallHook, settingsBackup } = await import("../src/wall.js");
+  const d = mkdtempSync(join(tmpdir(), "hook-"));
+  const file = join(d, "settings.json");
+  const original = '{\n    "model": "opus",\n    "hooks": { "Stop": [] }\n}\n';
+  writeFileSync(file, original);
+  assert.equal(installHook({ file, command: "node cli-baton.js wall --hook" }).added, true);
+  assert.equal(readFileSync(settingsBackup(file), "utf8"), original, "the original, byte for byte");
+  assert.equal(JSON.parse(readFileSync(file, "utf8")).model, "opus");
+  installHook({ file, command: "node cli-baton.js wall --hook" }); // already there: the file isn't rewritten
+  uninstallHook({ file });
+  assert.equal(readFileSync(file, "utf8"), original, "nothing else changed: the original is back, formatting and all");
+  assert.equal(existsSync(settingsBackup(file)), false, "and the backup is gone with it");
+  installHook({ file, command: "node cli-baton.js wall --hook" });
+  const edited = JSON.parse(readFileSync(file, "utf8")); edited.theme = "dark"; writeFileSync(file, JSON.stringify(edited));
+  uninstallHook({ file });
+  assert.equal(JSON.parse(readFileSync(file, "utf8")).theme, "dark", "your later edit is kept");
+  assert.equal(readFileSync(settingsBackup(file), "utf8"), original, "and the original stays beside it");
+  const broken = '{ "model": "opus", // my note\n}';
+  writeFileSync(file, broken);
+  assert.throws(() => installHook({ file, command: "node cli-baton.js wall --hook" }), /isn't valid JSON .*left it alone/);
+  assert.equal(readFileSync(file, "utf8"), broken);
+});
