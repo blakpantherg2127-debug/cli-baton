@@ -2248,3 +2248,17 @@ and why. P-entries were provisional choices made while the design awaited approv
   records nothing. Tested in `test/outside-code.test.js` with a stand-in agent on a real git repo, a
   temp event log, the dashboard's data, and the page's own escaping. Not tried on a real agent yet.
 
+- **D-198 The dashboard and `report` say why a relay couldn't run, and how many tests failed before
+  it started.** D-194 stops a relay before any agent when setup leaves broken links, and writes why in
+  its summary, but the dashboard said only "couldn't run". D-193 records the tests that failed before a
+  relay started, and none of that showed on the dashboard either. Now:
+  - a relay card with status "unavailable" shows its summary's first line (300 characters, escaped);
+  - a relay with tests that failed before it started shows "N tests failed before it started", or
+    with `--ignore-failing-before`, "N tests left out (failed before it started)";
+  - `cli-baton report` lists a relay that couldn't run under "Needs you" with that first line
+    (200 characters), in place of "unavailable: say what you want with --correct".
+
+  Only the first line: the rest of a summary can be long, and the full text is one click away in the
+  card's summary. Tested in `test/why-couldnt-run.test.js` with fixture relays in a temp state folder,
+  the dashboard's data, the page's own `why()` and `esc()` run in Node, and the report's text.
+

@@ -5,7 +5,7 @@
 import { basename, join } from "node:path";
 import { listRelays } from "./relay.js";
 import { readEvents } from "./events.js";
-import { mergedInto } from "./dashboard.js";
+import { mergedInto, firstLine } from "./dashboard.js";
 
 const ENDED_NOT_DONE = new Set(["stuck", "unverified", "needs-review", "changes-requested", "unavailable"]);
 const UNITS = { m: 60000, h: 3600000, d: 86400000, w: 604800000 };
@@ -55,7 +55,9 @@ export async function overnightReport({ projects = [], eventsDir = null, since, 
         interrupted: st.status === "running" && !(st.pid && alive(st.pid)),
         pr: typeof st.pr?.url === "string" && /^https:\/\//.test(st.pr.url) ? st.pr.url : null,
         merged: null, dismissed: Boolean(st.dismissedAt), needs: null,
-        alreadyFailing: st.status === "done" && Array.isArray(st.leftFailing) ? st.leftFailing.length : 0
+        alreadyFailing: st.status === "done" && Array.isArray(st.leftFailing) ? st.leftFailing.length : 0,
+        // Why it couldn't run (D-198): the first line of its summary.
+        cause: st.status === "unavailable" && st.summary ? firstLine(st.summary, 200) : null
       };
       if (row.done && st.branch && (st.merge?.into ?? st.into) && (st.repo ?? p.path)) row.merged = await merged(st.repo ?? p.path, st.branch, st.merge?.into ?? st.into);
       rows.set(keyOf(row.project, id), row);
@@ -85,6 +87,7 @@ export async function overnightReport({ projects = [], eventsDir = null, since, 
   for (const r of all) {
     if (r.dismissed) continue;
     const why = r.interrupted ? "interrupted: `cli-baton relay --resume-all` carries on"
+      : r.stuck && r.status === "unavailable" ? `couldn't run${r.cause ? `: ${r.cause}` : ""}`
       : r.stuck ? `${r.status}: say what you want with --correct`
       : r.done && r.merged === false ? `done, not merged${r.pr ? `: ${r.pr}` : ""}`
       : r.needs;
