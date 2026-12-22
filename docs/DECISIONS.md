@@ -2181,3 +2181,15 @@ and why. P-entries were provisional choices made while the design awaited approv
 
   Tested in `test/failing-before.test.js`: the default prompts and limit summary, resume with the
   flag, the flag from the start, a test the goal names, the rules, and the report line.
+
+- **D-195 `doctor` says where state lives.** After D-192 there can be two folders on Windows, and
+  the old one can still be in use by a watcher an older cli-baton started at login. `doctor` had one
+  line naming the state folder. Its "State" section now says:
+  - the folder, and "(set by CLI_BATON_STATE_DIR)" when that chose it;
+  - on Windows, when the old `%LOCALAPPDATA%\cli-baton` exists: when its state was copied (from the
+    marker D-192 leaves there), or that the next command copies it;
+  - a watcher whose PID is in the old folder's `watch.pid` and still running: stop it and run
+    `cli-baton watch` again, so it uses the new folder.
+
+  It reads two small files and checks one PID; nothing is changed. Tested in
+  `test/doctor-state.test.js` with temp folders, a stand-in for the PID check, and the real CLI.

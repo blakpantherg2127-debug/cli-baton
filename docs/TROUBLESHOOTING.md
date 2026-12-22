@@ -20,7 +20,7 @@ copy of `%LOCALAPPDATA%`, where cli-baton used to keep its machine-wide state, s
 terminal kept separate relay lists and usage readings. cli-baton now keeps it in
 `%USERPROFILE%\.cli-baton\state`, which isn't redirected, and copies the old state there on first run
 from each kind of terminal (D-192). Relays started before that keep their worktrees where they were.
-A watcher still running the old version writes to the old place: restart it (`cli-baton watch`).
+A watcher still running the old version writes to the old place: restart it (`cli-baton watch`). `cli-baton doctor` shows where state is, whether the old state was copied, and any watcher still running from the old folder.
 
 **"12 records of a kind cli-baton doesn't know yet were skipped: …"** (when `continue` imports a
 session). Claude Code or Codex changed its log format: the log holds a kind of record cli-baton
