@@ -16,7 +16,7 @@ import { GatewayError } from "./errors.js";
 import { runProcess } from "./process.js";
 import { continuationTargets, resolveOn, pickUp } from "./continue.js";
 import { ignoreStateDir } from "./interactive.js";
-import { unlinkOutsideLinks } from "./links.js";
+import { unlinkOutsideLinks, brokenLinks } from "./links.js";
 import { runVerify, minutes } from "./workspace.js";
 import { dependencyChanges, describeDependencies } from "./deps.js";
 import { TEST_FILE, TEST_DATA, removedNames, describeRemoved } from "./names.js";
@@ -470,6 +470,19 @@ async function ensureWorktree(gw, st, o, info) {
     const v = await runVerify(st.setup, st.worktree, { signal: o.signal, env: gw.env, timeoutMs: 20 * 60000 }).catch((e) => ({ exitCode: null, summary: e.message }));
     if (o.learn !== false && !o.signal?.aborted) lessonsFor(gw).command(st.setup, "setup", v.exitCode === 0, v.exitCode === 0 ? null : (v.summary ?? `exit ${v.exitCode}`));
     if (v.exitCode !== 0) return `the setup command \`${st.setup}\` failed in the worktree (${v.summary ?? `exit ${v.exitCode}`})`;
+    // Links the setup left pointing nowhere (D-194): the tests would fail for a reason no agent can
+    // fix in the code. Setup runs once more; if they are still broken, the relay doesn't start.
+    let broken = brokenLinks(st.worktree);
+    if (broken.length) {
+      info(`  the setup left ${broken.length === 1 ? "a broken link" : `${broken.length} broken links`} in node_modules (${broken[0].link} → ${broken[0].target}, which doesn't exist); running it once more`);
+      const again = await runVerify(st.setup, st.worktree, { signal: o.signal, env: gw.env, timeoutMs: 20 * 60000 }).catch((e) => ({ exitCode: null, summary: e.message }));
+      broken = again.exitCode === 0 ? brokenLinks(st.worktree) : broken;
+      if (again.exitCode !== 0) return `the setup command \`${st.setup}\` failed in the worktree on its second run (${again.summary ?? `exit ${again.exitCode}`})`;
+    }
+    if (broken.length) {
+      const list = broken.slice(0, 3).map((b) => `${b.link} points to ${b.target}`).join("; ");
+      return `the setup command \`${st.setup}\` left ${broken.length === 1 ? "a broken link" : `${broken.length} broken links`} in node_modules, twice: ${list}${broken.length > 3 ? `, and ${broken.length - 3} more` : ""}, which doesn't exist. The tests would fail for a reason no agent can fix, so no agent was started`;
+    }
     await recordSetupFiles(st.worktree, o.signal);
   }
   return null;
@@ -561,7 +574,12 @@ async function runRelay(gw, o) {
       if (dirtyHere.out) info(`  (your uncommitted changes stay in your checkout and are not part of this relay; it starts from commit ${String(base).slice(0, 8)})`);
       writeRelay(gw, st);
       const why = await ensureWorktree(gw, st, o, info);
-      if (why) { st.status = "unavailable"; st.summary = why; st.endedAt = now(); writeRelay(gw, st); throw new GatewayError(why, { code: "INVALID_REQUEST", hint: why.startsWith("the setup command") ? "Pass --setup \"<command>\" to change the install step, or --setup none to skip it." : undefined }); }
+      if (why) {
+        st.status = "unavailable"; st.summary = why; st.endedAt = now(); writeRelay(gw, st);
+        await emit("needs-you", { reason: "unavailable", branch: st.branch });
+        const links = /broken links? in node_modules/.test(why);
+        throw new GatewayError(why, { code: "INVALID_REQUEST", hint: links ? "A link npm made points to a path that doesn't exist. On Windows this happens when cli-baton's folder is one a Microsoft Store app (Claude desktop) redirects: update cli-baton (D-192), or run it from a normal terminal. Otherwise check that the workspace packages are where package.json says." : why.startsWith("the setup command") ? "Pass --setup \"<command>\" to change the install step, or --setup none to skip it." : undefined });
+      }
       await emit("relay-started", { goal: st.goal, branch: st.branch });
       info(`Relay ${id} started in its own worktree on branch ${st.branch}${st.into ? `, from ${st.into}` : ""}: ${st.worktree}\n${permissionLine(gw, o)}${await autoFallbackLine(gw, o)}Your checkout is untouched. Stop any time with Ctrl-C; \`cli-baton relay --resume${o.queue ? "" : ` --id ${id}`}\` carries on.`);
     }

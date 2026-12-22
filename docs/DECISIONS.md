@@ -2181,3 +2181,21 @@ and why. P-entries were provisional choices made while the design awaited approv
 
   Tested in `test/failing-before.test.js`: the default prompts and limit summary, resume with the
   flag, the flag from the start, a test the goal names, the rules, and the report line.
+
+- **D-194 A broken setup is caught before any agent starts.** A relay's worktree is set up with
+  the project's install command (`npm ci`). On a machine where cli-baton's folder was one Windows
+  redirects for a Store app (D-192), npm's workspace links pointed at a path the disk didn't have.
+  Every test that loaded a sibling package failed, at the baseline and after every turn, and an agent
+  spent a turn on it. No change to the code could fix it.
+
+  Now, after setup, cli-baton looks for links in `node_modules` whose target doesn't exist: at the
+  top, in its `@scope` folders, and in a workspace's own `node_modules` up to two levels down. It
+  never follows a link, and it reads only the link itself, so it costs milliseconds. If any are
+  broken, setup runs once more (a half-finished install can leave one). If they are still broken,
+  the relay stops before any agent turn: status "couldn't run", a needs-you event, and a reason
+  naming up to three links and where they point, with a hint on the usual causes. Not every dangling
+  link breaks the tests, but one in `node_modules` almost always means a package can't be loaded,
+  and stopping early costs the user one command instead of an agent's turns.
+
+  Tested in `test/broken-links.test.js`: what counts as broken, setup that stays broken (two setup
+  runs, no agent), and setup that a second run fixes.

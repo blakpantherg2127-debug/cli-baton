@@ -273,7 +273,7 @@ const rel=(t)=>{if(!t)return"";const d=t-Date.now(),a=Math.abs(d),m=Math.round(a
 const at=(t)=>t?new Date(t).toLocaleString([], {month:"short",day:"numeric",hour:"numeric",minute:"2-digit"}):"";
 const num=(n)=>Number(n||0).toLocaleString();const usd=(n)=>n?"$"+Number(n).toFixed(2):"";
 const PH={running:["ok","running"],waiting:["warn","waiting for a reset"],interrupted:["bad","interrupted"],paused:["warn","paused"]};
-const ST={done:["ok","done"],stuck:["bad","stuck"],limit:["warn","stopped at a limit"],unavailable:["bad","no agent available"],"needs-review":["warn","not done: needs a review"],"changes-requested":["bad","not done: changes requested"],unverified:["bad","not done: not shown to do what was asked"]};
+const ST={done:["ok","done"],stuck:["bad","stuck"],limit:["warn","stopped at a limit"],unavailable:["bad","couldn't run"],"needs-review":["warn","not done: needs a review"],"changes-requested":["bad","not done: changes requested"],unverified:["bad","not done: not shown to do what was asked"]};
 function verif(v,status){if(!v)return'<div class="muted">not verified yet</div>';
  const head=v.ok&&!v.full?'<span class="warn">~ its tests pass, nothing more was checked</span>':v.ok&&status==="done"?'<span class="ok">✓ verified</span>':v.ok?'<span class="ok">✓ verification passed</span>':'<span class="bad">✗ not verified</span>';
  const checks=v.checks.map((c)=>'<span class="chip '+(c.ok?"ok":"bad")+'">'+(c.ok?"✓ ":"✗ ")+esc(c.command)+'</span>').join("");

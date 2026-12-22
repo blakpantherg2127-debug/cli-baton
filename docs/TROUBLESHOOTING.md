@@ -22,6 +22,12 @@ terminal kept separate relay lists and usage readings. cli-baton now keeps it in
 from each kind of terminal (D-192). Relays started before that keep their worktrees where they were.
 A watcher still running the old version writes to the old place: restart it (`cli-baton watch`).
 
+**"the setup command `npm ci` left a broken link in node_modules, twice"** (relay, before any agent).
+A link npm made in the relay's worktree points to a folder that doesn't exist, so the tests would
+fail for a reason no agent can fix in the code. On Windows, the usual cause was cli-baton's folder
+being one a Microsoft Store app (Claude desktop) redirects; cli-baton 0.2.0 moved it (D-192), so
+update. Otherwise, check that the workspace packages are where `package.json` says.
+
 **"12 records of a kind cli-baton doesn't know yet were skipped: …"** (when `continue` imports a
 session). Claude Code or Codex changed its log format: the log holds a kind of record cli-baton
 doesn't read yet. Everything else was imported, and the handoff uses it. What those records hold
