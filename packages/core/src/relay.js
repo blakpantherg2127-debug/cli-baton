@@ -716,7 +716,10 @@ async function runRelay(gw, o) {
     // probably the user's own (D-216, found for real: a user's README edit became the first checkpoint,
     // "work in progress from the claude session", of a session that had edited nothing).
     if (dirty.out && picked) {
-      const mine = notTheSessions(o.cwd, porcelainPaths(dirty.out), gw.sessionStore.records(picked.id), picked.source.tool);
+      // Every file, as git names it (D-217, found for real: a new folder came back as "newdir/" and a name
+      // with spaces or accents in quotes and escapes, so the session's own new files were refused).
+      const listed = await git(o.cwd, ["-c", "core.quotepath=false", "status", "--porcelain", "-z", "--untracked-files=all", "--", ".", ":(exclude).clibaton", ...(await untrackedExclusions(o.cwd, info, o.signal))], o.signal);
+      const mine = notTheSessions(o.cwd, zPaths(listed.out), gw.sessionStore.records(picked.id), picked.source.tool);
       if (mine.length) throw new GatewayError(`${mine.length === 1 ? "this file has" : "these files have"} uncommitted changes the ${picked.source.tool === "codex" ? "Codex" : "Claude Code"} session didn't make: ${mine.slice(0, 8).join(", ")}${mine.length > 8 ? ` and ${mine.length - 8} more` : ""}. The relay would commit them as the session's work.`, { code: "INVALID_REQUEST", hint: `If they're yours, set them aside first (\`git stash push -- ${mine.slice(0, 3).map((f) => (/\s/.test(f) ? `"${f}"` : f)).join(" ")}${mine.length > 3 ? " …" : ""}\`) or commit them, then run \`cli-baton relay --pickup\` again.` });
     }
     if (dirty.out && !picked) throw new GatewayError("the working tree has uncommitted changes", { code: "INVALID_REQUEST", hint: "Commit or stash them first: the relay commits a checkpoint after every turn on a branch of its own, and must not sweep your own edits into it. (With --pickup, uncommitted work is taken to be the agent session's, and becomes the first checkpoint.)" });
@@ -2442,6 +2445,19 @@ async function checkpoint(cwd, info, message, signal) {
 }
 
 /** Paths from `git status --porcelain` output; the output is trimmed, so the first line may have lost its leading space. */
+/** Paths from `git status --porcelain -z`: "XY path\0", with a rename's original path as the next entry. */
+export function zPaths(out) {
+  const parts = String(out ?? "").split("\0");
+  const paths = [];
+  for (let i = 0; i < parts.length; i++) {
+    // The status is two characters, but the output may arrive trimmed, losing a leading space.
+    const m = /^([ MADRCUT?!]{1,2}) (.+)$/s.exec(parts[i]);
+    if (!m) continue;
+    paths.push(m[2]);
+    if (/[RC]/.test(m[1])) i++; // the original path of a rename or copy
+  }
+  return paths;
+}
 function porcelainPaths(out) { return String(out ?? "").split(/\r?\n/).filter(Boolean).map((l) => l.replace(/^\s*\S{1,2}\s+/, "")); }
 
 function firstLine(s) { return String(s ?? "").split(/\r?\n/).map((l) => l.trim()).find(Boolean)?.slice(0, 300) ?? ""; }

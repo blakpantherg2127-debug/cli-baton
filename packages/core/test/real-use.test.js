@@ -494,3 +494,15 @@ test("D-217: relay --pickup from a subfolder works from the repository root; a s
     assert.match(p.message, /Imported your Claude Code session .*\(2 turns\)/);
   } finally { await gw.close(); }
 });
+
+test("D-217: the pickup guard knows the session's new folders and files with spaces or accents in their names", async () => {
+  const { notTheSessions, zPaths } = await import("../src/relay.js");
+  assert.deepEqual(zPaths("M CONTRIBUTING.md\0?? docs/my notes.md\0R  new.js\0old.js\0?? café.md\0"), ["CONTRIBUTING.md", "docs/my notes.md", "new.js", "café.md"]);
+  const dir = repo();
+  mkdirSync(join(dir, "newdir")); mkdirSync(join(dir, "docs"));
+  writeFileSync(join(dir, "newdir", "feature.js"), "x"); writeFileSync(join(dir, "docs", "my notes.md"), "y"); writeFileSync(join(dir, "café.md"), "z");
+  const out = execFileSync("git", ["-C", dir, "-c", "core.quotepath=false", "status", "--porcelain", "-z", "--untracked-files=all"], { encoding: "utf8" }).trim();
+  const recs = [{ type: "turn", role: "user", content: "make it" }, ...["newdir/feature.js", "docs/my notes.md", "café.md"].map((f) => ({ type: "file", path: join(dir, f) }))];
+  assert.deepEqual(notTheSessions(dir, zPaths(out), recs, "claude"), []);
+  assert.deepEqual(notTheSessions(dir, zPaths(out), recs.slice(0, 3), "claude"), ["café.md"], "a file it didn't make is still named");
+});
