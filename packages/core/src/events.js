@@ -121,7 +121,10 @@ export function renderEvent(e) {
  */
 export async function followEvents(dir, cursor, { onEvents, everyMs = 2000, signal, since = eventsSince, stat = statSync, sleep = (ms) => new Promise((r) => { const t = setTimeout(r, ms); signal?.addEventListener("abort", () => { clearTimeout(t); r(); }, { once: true }); }) } = {}) {
   const look = () => { try { const s = stat(eventsFile(dir)); return `${s.size}|${s.mtimeMs}`; } catch { return ""; } };
-  let last = look();
+  // The first look always reads: events appended after the caller's last read and before this
+  // started would otherwise be taken as seen (found on CI: the CLI printed, then the log grew, then
+  // following began). The cursor keeps anything from printing twice.
+  let last = null;
   while (!signal?.aborted) {
     await sleep(everyMs);
     if (signal?.aborted) break;
