@@ -101,14 +101,17 @@ test("setupReport: Node, the agents found, and what to do next", () => {
   assert.equal(two.ready, true);
   assert.deepEqual(two.agents, ["claude", "codex"]);
   assert.ok(two.next.some((n) => n.includes("watch --install")));
-  assert.ok(!two.next.some((n) => n.includes("switching needs a second")));
+  assert.ok(!two.lines.some((n) => n.includes("A second agent")));
   const one = setupReport({ nodeVersion: "24.1.0", detected: [{ adapter: "claude", found: true, targets: ["claude-opus"] }], watcherInstalled: true });
-  assert.ok(one.next.some((n) => n.includes("switching needs a second (codex or gemini)")), "the agent already found isn't suggested as the second");
+  assert.ok(one.lines.some((n) => n.startsWith("A second agent lets it switch at a limit instead: Codex") && !n.includes("Claude Code (")), "the agent already found isn't suggested as the second");
+  // The Gemini CLI's adapter is "gemini-cli": it counts as an agent (D-200).
+  assert.deepEqual(setupReport({ nodeVersion: "24.1.0", detected: [{ adapter: "gemini-cli", found: true, targets: ["gemini"] }] }).agents, ["gemini-cli"]);
   assert.ok(!one.next.some((n) => n.includes("watch --install")));
   const none = setupReport({ nodeVersion: "22.12.0", detected: [] });
   assert.deepEqual([none.ready, none.nodeOk], [false, false]);
   assert.match(none.lines[0], /needs 22\.13 or newer/);
-  assert.ok(none.next[0].startsWith("Install and sign in to at least one coding agent"));
+  assert.equal(none.next[0], "Install a coding agent and sign in to it: the commands are above.");
+  assert.ok(none.lines.some((l) => l.startsWith("No coding agent found.")));
 });
 
 test("first-run tip state and the default app folder", () => {
