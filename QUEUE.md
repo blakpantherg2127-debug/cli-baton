@@ -31,7 +31,7 @@ BASE: main
 MERGE: when green
 
 ## 2. Dashboard and report show why a relay couldn't run, and tests left failing
-STATUS: TAKEN by cloud
+STATUS: PR #193
 WHY: D-194 (#189) stops a relay before any agent when setup leaves broken links; the dashboard says only
 "couldn't run". D-193 records st.failingBefore and st.leftFailing; neither shows on the dashboard.
 BUILD: packages/core/src/dashboard.js: a relay card with status "unavailable" shows the first line of its
