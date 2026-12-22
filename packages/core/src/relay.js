@@ -664,11 +664,13 @@ async function runRelay(gw, o) {
     let branch = `baton/relay-${stamp}`;
     for (let n = 2; (await git(o.cwd, ["rev-parse", "--verify", "--quiet", `refs/heads/${branch}`], o.signal)).ok; n++) branch = `baton/relay-${stamp}-${n}`;
     const base = (await git(o.cwd, ["rev-parse", "HEAD"], o.signal)).out || null;
+    // The branch the user was on: a done relay puts the checkout back there (D-215).
+    const startBranch = (await git(o.cwd, ["branch", "--show-current"], o.signal)).out || null;
     lockRelay(gw, o, { worktree: null });
     const sw = await git(o.cwd, ["switch", "-c", branch], o.signal);
     if (!sw.ok) throw new GatewayError(`could not create branch ${branch}: ${gitError(sw.err)}`, { code: "INVALID_REQUEST", hint: "Check that git can write to this repository (no rebase or merge in progress, no lock left in .git), then run it again." });
     if (picked && dirty.out) await checkpoint(o.cwd, info, `relay: work in progress from the ${picked.source.tool} session`, o.signal);
-    st = { version: 1, pid: process.pid, goal: o.goal ?? null, verify: o.verify, ...(o.verifyFrom ? { verifyFrom: o.verifyFrom } : {}), branch, base, review: o.review ? { by: o.reviewBy ?? null } : null, reviews: [], sessionId: picked ? picked.id : `relay-${stamp}`, startedAt: now(), status: "running", turns: [],
+    st = { version: 1, pid: process.pid, goal: o.goal ?? null, verify: o.verify, ...(o.verifyFrom ? { verifyFrom: o.verifyFrom } : {}), branch, base, ...(startBranch ? { startBranch } : {}), review: o.review ? { by: o.reviewBy ?? null } : null, reviews: [], sessionId: picked ? picked.id : `relay-${stamp}`, startedAt: now(), status: "running", turns: [],
       ...(picked ? { pickedUp: { tool: picked.source.tool, nativeId: String(picked.source.id) }, avoidFirst: picked.switchFrom } : {}) };
     writeRelay(gw, st);
     await emit("relay-started", { goal: st.goal, branch });
@@ -987,6 +989,16 @@ async function runRelay(gw, o) {
       if (rm.ok) st.worktreeRemoved = true;
     }
     const doneLine = summary;
+    // An in-place relay works on its own branch in the user's checkout (D-215). Found for real on a
+    // user's project: the done line said "review and merge branch X", and the checkout was left on X
+    // without a word, so the user would have carried on working on the relay's branch. The checkout
+    // stays there, since that's where the finished work can be seen, and the summary says so and how
+    // to keep or drop it.
+    if (!st.worktree && st.startBranch && st.branch && st.startBranch !== st.branch && (await git(o.cwd, ["branch", "--show-current"], o.signal)).out === st.branch) {
+      summary += status === "done"
+        ? `\n\nYour checkout is on ${st.branch}, the relay's branch, with the finished work (it was on ${st.startBranch}). To keep the work: \`git switch ${st.startBranch}\` then \`git merge ${st.branch}\`. To drop it: \`git switch ${st.startBranch}\` then \`git branch -D ${st.branch}\`.`
+        : `\n\nYour checkout is on ${st.branch}, the relay's branch (it was on ${st.startBranch}), so you can look at the work. \`git switch ${st.startBranch}\` goes back; \`cli-baton relay --resume\` carries on.`;
+    }
     if (review.length) summary += `\n\nReview before you merge:\n${review.map((r) => `- ${r}`).join("\n")}`;
     summary += asked;
     // --pr: the work as one squashed commit on baton/pr-<id>, pushed and opened as a draft (D-160).

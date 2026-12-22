@@ -190,9 +190,16 @@ const sectionLines = (body) => String(body ?? "").split(/\n+/).map((l) => l.repl
 export function notAFact(s, user) {
   const t = String(s).trim();
   if (RE.tableRow.test(t) || /\?$/.test(t)) return true;
+  // An order to do something once (commit, push, merge, deploy, publish, delete, send) is an event, not
+  // a standing rule (D-215, found for real: "Commit these changes to main and push to origin." was handed
+  // to the next agent as a fact, where it reads as permission to push again).
+  // A prohibition ("never push to main") is a standing rule, so it stays.
+  if (user && ONE_TIME_ACTION.test(t) && !/\b(?:never|don'?t|do not|must not|mustn'?t|shouldn'?t|should not|avoid|unless)\b/i.test(t)) return true;
   if (user) return isRequest(t);
   return RE.status.test(t) || RE.echo.test(t) || (RE.remark.test(t) && t.split(/\s+/).length <= 8) || REAL_NOISE.some((re) => re.test(t));
 }
+
+const ONE_TIME_ACTION = /^(?:(?:ok(?:ay)?|now|then|please|go ahead and|can you|could you)[,\s]+)*(?:commit|push|merge|deploy|publish|release|tag|delete|remove|drop|send|email|post|open (?:a )?(?:pr|pull request))\b|\b(?:and|then) (?:push|deploy|publish|release|merge)\b|\bpush (?:it |them |this |these |everything )?to (?:origin|main|master|the remote|github)\b/i;
 
 // Shapes of noise seen on real long sessions that the fixtures lacked (D-165).
 const REAL_NOISE = [
@@ -334,6 +341,10 @@ export function buildSkeleton(session, { recentTurns = 6, workspace } = {}) {
     const said = agentTurns.slice(-2).flatMap((i) => splitSentences(session.turns[i].text)).filter((x) => !RE.limit.test(x));
     if (said.length) sections.inProgress = clip(said.slice(-3).join(" "));
   }
+  // A session whose last word was the agent's finished answer didn't stop mid-work (D-215, found for
+  // real: a session that ended on a full reply was handed over as "in progress, finish this first").
+  // The importers record how it ended; with no record, it's taken as cut off, as before.
+  if (sections.inProgress && session.meta?.ended === "answer" && !wall) { sections.lastSaid = sections.inProgress; delete sections.inProgress; }
   // An unfinished step the agent was on when it stopped is said once, under "In progress", not
   // again under Open items.
   if (sections.inProgress) sections.open = sections.open.filter((t) => !sections.inProgress.includes(t));
@@ -434,6 +445,7 @@ export function renderHandoff(sections, { from, turns, earlier = true, history }
   // Where the work stands comes before the lists: an agent reads the top first (seen for real: with
   // this at the bottom, the next agent took up the latest request and left a half-done fix unfinished).
   if (sections.inProgress) lines.push(`In progress when the session stopped (finish this first): ${sections.inProgress}`);
+  if (sections.lastSaid) lines.push(`The session ended on a finished answer, not mid-work. Its last words: ${sections.lastSaid}`);
   if (sections.stopped) lines.push(`The previous agent stopped here because it hit its usage limit ("${sections.stopped}"). Pick up the work in progress; don't start over.`);
   const titles = { decisions: "Decisions", facts: "Facts and constraints", done: "Done", open: "Open items", files: "Key files" };
   for (const sec of SECTION_ORDER) {
