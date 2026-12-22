@@ -210,8 +210,11 @@ export async function dashboardReport(gw, { cwds = [], projects = null, now = Da
   // What the verified work was worth at API prices, and per task (only relays that recorded a price).
   const good = relays.filter((r) => isVerified(r) && r.apiUsd != null);
   spending.verified = { count: relays.filter(isVerified).length, priced: good.length, apiUsd: good.reduce((n, r) => n + r.apiUsd, 0) };
+  const eventData = events ? eventView(gw.state?.dir ?? gw.sharedDir ?? null, relays, readEvents) : { recent: [], byRelay: {} };
   return {
     at: now,
+    // Nothing to show yet (D-206): the page shows how to start instead of empty sections.
+    firstVisit: relays.length === 0 && queued.length === 0 && stopped.length === 0 && eventData.recent.length === 0,
     counts: { running: active.filter((r) => r.phase === "running").length, waiting: active.filter((r) => r.phase === "waiting").length, interrupted: active.filter((r) => r.phase === "interrupted" && !r.dismissed).length, queued: queued.length, finished: relays.length - active.length, verified: verified.filter(isVerified).length },
     relays: active, queued, finished, agents, spending, stopped,
     // The order agents are used in for work, and where it comes from (D-182).
@@ -221,7 +224,7 @@ export async function dashboardReport(gw, { cwds = [], projects = null, now = Da
     learned: await (async () => { try { if (learnMerges) await checkMerges(gw); return learnerFor(gw).summary(); } catch { return null; } })(),
     projects: list.map((p) => ({ name: p.name, path: p.path ?? null })),
     // Relay events (D-189): the last 20, and each running relay's last 3. One read of the log.
-    events: events ? eventView(gw.state?.dir ?? gw.sharedDir ?? null, relays, readEvents) : { recent: [], byRelay: {} }
+    events: eventData
   };
 }
 
@@ -262,19 +265,20 @@ h1{font-size:20px;margin:0 0 2px}h2{font-size:15px;margin:28px 0 10px;color:var(
 .bar{height:6px;background:var(--bar);border-radius:3px;overflow:hidden;margin-top:6px}.fill{height:100%}
 table{width:100%;border-collapse:collapse;font-size:14px}td,th{text-align:left;padding:6px 8px;border-bottom:1px solid var(--line);vertical-align:top}th{color:var(--muted);font-weight:600;font-size:13px}
 ul{margin:6px 0 0 18px;padding:0}button.copy{font-size:12px;margin-left:6px}details summary{cursor:pointer}.act{margin-top:6px}code{font-size:12px}.empty{color:var(--muted);font-size:14px}
+.start ol{margin:8px 0 0 20px;padding:0}.start li{margin:0 0 12px}.start pre{margin:4px 0 0;padding:8px 10px;background:var(--chip);border-radius:6px;white-space:pre-wrap;overflow-wrap:anywhere}.start pre code{font-size:13px}
 .evs{margin-top:6px;font-size:13px}.ev{padding:1px 0}
 #pairbox input{font-size:22px;letter-spacing:.2em;width:8em;padding:8px}.code{font-size:28px;font-weight:700;letter-spacing:.15em}
-@media (max-width:640px){main{padding:14px 10px 40px;overflow-wrap:anywhere}.act button,#pairbox button,#devices button,#rc{display:block;width:100%;min-height:44px;padding:10px 16px;font-size:16px;margin:6px 0}button.copy{display:none}.act .rs{display:block;margin-top:4px}.row{flex-direction:column;gap:2px}.st{white-space:normal}.stat{min-width:0;flex:1 1 30%;padding:8px}.stat b{font-size:18px}table,tbody,tr,td{display:block;width:100%;max-width:100%}table{font-size:14px}th{display:none}tr{border:1px solid var(--line);border-radius:10px;padding:6px 10px;margin:0 0 8px}td{border:0;padding:3px 0;overflow-wrap:anywhere}td[data-label]::before{content:attr(data-label);display:block;color:var(--muted);font-size:12px}code{word-break:break-all}#pairbox input{width:100%}}</style></head><body><main>
+@media (max-width:640px){main{padding:14px 10px 40px;overflow-wrap:anywhere}.act button,#pairbox button,#devices button,#rc{display:block;width:100%;min-height:44px;padding:10px 16px;font-size:16px;margin:6px 0}button.copy{display:none}.start button.copy{display:block;width:100%;min-height:44px;margin:6px 0 0;font-size:16px}.act .rs{display:block;margin-top:4px}.row{flex-direction:column;gap:2px}.st{white-space:normal}.stat{min-width:0;flex:1 1 30%;padding:8px}.stat b{font-size:18px}table,tbody,tr,td{display:block;width:100%;max-width:100%}table{font-size:14px}th{display:none}tr{border:1px solid var(--line);border-radius:10px;padding:6px 10px;margin:0 0 8px}td{border:0;padding:3px 0;overflow-wrap:anywhere}td[data-label]::before{content:attr(data-label);display:block;color:var(--muted);font-size:12px}code{word-break:break-all}#pairbox input{width:100%}}</style></head><body><main>
 <h1>cli-baton</h1><p class="sub" id="sub">Loading…</p><div id="pairbox" hidden><p>Enter the 6-digit code shown on the computer running <code>cli-baton dashboard</code>.</p><form id="pairform"><input id="paircode" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" maxlength="6" required aria-label="pairing code"> <button type="submit">Pair this device</button></form><p class="muted" id="pairmsg"></p></div><div class="stats" id="stats"></div>
-<h2>Needs you</h2><div id="needs"></div>
+<div id="start" hidden></div><div id="act1"><h2>Needs you</h2><div id="needs"></div>
 <h2>Running and waiting</h2><div id="relays"></div>
 <h2>Queued</h2><div id="queued"></div>
-<h2>Recent</h2><div id="recent"></div>
+<h2>Recent</h2><div id="recent"></div></div>
 <h2>Agents</h2><p class="muted" id="order"></p><div id="agents"></div><p class="muted"><button id="rc" type="button">Refresh Claude usage</button> <span id="rcs">makes one tiny Claude call (Haiku, one word), which uses a sliver of the usage it reads</span></p>
 <div id="devwrap" hidden><h2>Devices</h2><div id="devices"></div></div>
-<h2>Spending</h2><div id="spend"></div>
+<div id="act2"><h2>Spending</h2><div id="spend"></div>
 <h2>Verification</h2><div id="finished"></div>
-<h2>What cli-baton learned</h2><div id="learned"></div>
+<h2>What cli-baton learned</h2><div id="learned"></div></div>
 </main><script>
 const token=new URLSearchParams(location.hash.slice(1)).get("token")||localStorage.getItem("clibaton-token")||"";
 if(token)try{localStorage.setItem("clibaton-token",token);history.replaceState(null,"",location.pathname)}catch{}
@@ -311,6 +315,7 @@ function relay(r){const ph=r.phase==="waiting"&&r.awaiting?["warn","waiting for 
 async function load(){const res=await fetch("/dashboard.json",{headers:auth()});
  if(res.status===401){const j=await res.json().catch(()=>({}));if(j.pair){$("sub").textContent="This device isn't paired yet.";$("pairbox").hidden=false;return}$("sub").textContent="Open the link printed by cli-baton dashboard (it carries the token).";return}
  $("pairbox").hidden=true;const d=await res.json();devices(d.access);$("sub").textContent=d.projects.length+" project(s) · updated "+new Date(d.at).toLocaleTimeString();
+ const first=Boolean(d.firstVisit);$("start").hidden=!first;$("start").innerHTML=first?start():"";$("act1").hidden=first;$("act2").hidden=first;$("stats").hidden=first;
  const c=d.counts;$("stats").innerHTML=[["running",c.running],["waiting",c.waiting],...(c.interrupted?[["interrupted",c.interrupted]]:[]),["queued",c.queued],["finished",c.finished],["done and verified",c.verified]].map(([k,v])=>'<div class="stat"><b>'+v+'</b><span>'+k+'</span></div>').join("");
  $("needs").innerHTML=needs(d);
  EV=d.events||{recent:[],byRelay:{}};$("recent").innerHTML=EV.recent.length?'<div class="evs">'+EV.recent.map((e)=>'<div class="ev">'+evLine(e,true)+'</div>').join("")+'</div>':'<p class="empty">No relay events yet.</p>';
@@ -348,6 +353,9 @@ const dis=(r)=>r.id&&r.path?' <button type="button" class="dismiss" data-path="'
 const copy=(text,label)=>'<button type="button" class="copy" data-copy="'+esc(text)+'">'+esc(label||"copy")+'</button>';
 function oc(r){return (r.outsideCode||[]).map((x)=>'<div class="muted outside">'+esc(x.agent||"An agent")+' says <code>'+esc(x.test)+'</code> fails because '+esc(x.reason)+'</div>').join("")}
 const NEXT={stuck:1,unverified:1,"needs-review":1,"changes-requested":1,limit:1};
+const QUICKSTART="https://github.com/blakpantherg2127-debug/cli-baton/blob/main/docs/QUICKSTART.md";
+const STEPS=[["Check which agents are installed and signed in","npx cli-baton doctor","A ✓ for each agent it found. A missing one comes with the command that installs it."],["When Claude Code or Codex stops at its limit, carry on with another agent","npx cli-baton continue","Run it in the project's folder. <code>--show</code> first prints the handoff the next agent reads, and costs nothing."],["Give it a task to finish on its own branch, with tests after every turn",'npx cli-baton relay "Add a --json flag to the report command" --verify "npm test"',"Run it in a git project with tests. It shows up on this page as it runs."]];
+function start(){return '<div class="card start"><b>Nothing here yet. Three steps to start:</b><ol>'+STEPS.map(([t,cmd,n])=>'<li>'+esc(t)+'<pre><code>'+esc(cmd)+'</code></pre>'+copy(cmd,"copy")+'<div class="muted">'+n+'</div></li>').join("")+'</ol><div class="muted">Every step, with what you should see: <a href="'+QUICKSTART+'" target="_blank" rel="noopener">the quickstart</a>. This page fills in as soon as a relay runs or an agent stops at its limit.</div></div>'}
 function needs(d){const out=[];
  for(const s of d.stopped||[]){const k="p|"+s.tool+"|"+s.sessionId;
   out.push('<div class="card"><div class="row"><span class="goal">'+esc(s.ask||"(no request found in the log)")+'</span><span class="st warn">'+(s.tool==="claude"?"Claude Code":"Codex")+' stopped at its '+esc(s.window||"usage")+' limit</span></div>'+
