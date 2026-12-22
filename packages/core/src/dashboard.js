@@ -5,7 +5,7 @@
 // never reaches a server log), like `quota --serve`.
 import { createServer } from "node:http";
 import { FINAL_STATUSES } from "./relay-status.js";
-import { existsSync, readdirSync, statSync, openSync, readSync, closeSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, realpathSync, readdirSync, statSync, openSync, readSync, closeSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { spawn, execFile } from "node:child_process";
 import { stoppedSessions } from "./stopped-sessions.js";
 import { ownerSession, continuationTargets } from "./continue.js";
@@ -33,10 +33,19 @@ const MAX_FINISHED = 30;
 
 /** The project folders to show: every relay this machine registered, and the current folder. */
 export function projectFolders({ registryDir = null, cwd = null } = {}) {
-  const set = new Set();
-  if (cwd) set.add(resolve(cwd));
-  if (registryDir) for (const r of Object.values(readRegistry(registryDir).relays ?? {})) if (r?.cwd) set.add(resolve(r.cwd));
-  return [...set].filter((d) => existsSync(join(d, ".clibaton")));
+  // One folder spelled two ways (a link, or a Windows 8.3 short name) is one project, or its relays
+  // would show, and be counted, twice (D-207). The first spelling seen is kept.
+  const seen = new Map();
+  const add = (p) => { const d = resolve(p); const k = folderKey(d); if (!seen.has(k)) seen.set(k, d); };
+  if (cwd) add(cwd);
+  if (registryDir) for (const r of Object.values(readRegistry(registryDir).relays ?? {})) if (r?.cwd) add(r.cwd);
+  return [...seen.values()].filter((d) => existsSync(join(d, ".clibaton")));
+}
+/** A folder's one spelling: links and 8.3 short names resolved, case folded on Windows. */
+function folderKey(p) {
+  let d = p;
+  try { d = realpathSync.native(p); } catch { /* gone: compare as written */ }
+  return process.platform === "win32" ? d.toLowerCase() : d;
 }
 
 /** Where a relay is now: running (a live process), waiting for a reset, paused, or finished. */
