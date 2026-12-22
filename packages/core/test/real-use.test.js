@@ -314,3 +314,8 @@ test("D-216: with no test command, the hint suggests a check that fits the proje
     assert.doesNotMatch(st.summary, /tests pass, \d+ before/);
   } finally { await gw.close(); }
 });
+
+test("D-216: an interrupted relay's card says which agent it was on when it stopped, not 'now'", () => {
+  const src = readFileSync(new URL("../src/dashboard.js", import.meta.url), "utf8");
+  assert.match(src, /r\.phase==="interrupted"\?'was on <b>'\+esc\(r\.agent\)\+'<\/b> when it stopped'/);
+});

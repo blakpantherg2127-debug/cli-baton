@@ -321,7 +321,7 @@ function evLine(e,where){const w=where?esc(e.project||"?")+': ':'';const t='<spa
  return t+w+esc(e.type)}
 function relay(r){const ph=r.phase==="waiting"&&r.awaiting?["warn","waiting for "+r.awaiting]:PH[r.phase]||ST[r.status]||["",r.status];
  const where=esc(r.project)+(r.branch?' · <code>'+esc(r.branch)+'</code>':'');
- const now=r.agent?'on <b>'+esc(r.agent)+'</b> now':r.waitingUntil?'resumes '+rel(r.waitingUntil):'';
+ const now=r.agent?(r.phase==="interrupted"?'was on <b>'+esc(r.agent)+'</b> when it stopped':'on <b>'+esc(r.agent)+'</b> now'):r.waitingUntil?'resumes '+rel(r.waitingUntil):'';
  const spend=r.spent&&(r.spent.input||r.spent.output)?num(r.spent.input+r.spent.output)+' tokens'+(r.spentChecks?' ('+num(r.spentChecks)+' on checks)':'')+(r.apiUsd?' · ≈'+usd(r.apiUsd)+' at API prices':'')+(r.spent.usd?' · '+usd(r.spent.usd):''):'';
  return '<div class="card"><div class="row"><span class="goal">'+gl(r)+'</span><span class="st '+ph[0]+'">'+esc(ph[1])+'</span></div>'+
  '<div class="muted">'+where+' · '+(r.turns===1?"1 turn":r.turns?r.turns+" turns":"no turns yet")+(r.agents.length?' on '+r.agents.map(esc).join(", "):'')+(r.switches?' · switched '+r.switches+'×':'')+(now?' · '+now:'')+(r.tests?' · tests: '+esc(r.tests):'')+(spend?' · '+spend:'')+(r.brief?' · brief: '+esc(r.brief)+(r.spentBrief?' ('+num(r.spentBrief)+' tokens)':''):'')+(r.startedAt?' · started '+rel(r.startedAt):'')+'</div>'+why(r)+
