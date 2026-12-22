@@ -757,7 +757,13 @@ Then run \`${SELF} detect\` again. \`${SELF} doctor\` explains anything that loo
       for (const v of ["ANTHROPIC_API_KEY", "CODEX_API_KEY"]) if (process.env[v]) line(false, `${v} is set: the ${v.startsWith("ANTHROPIC") ? "claude" : "codex"} CLI would bill the API instead of your subscription`);
       const gw = await createGateway({ ...gwOpts(), stateDir: false });
       for (const d of gw.detected) console.log(`${d.found ? "✓" : "·"} ${d.adapter.padEnd(18)} ${d.found ? d.targets.join(", ") : d.reason}`);
-      if (!Object.keys(gw.config.targets).length) line(false, "no backends found: install a CLI (claude, codex, agy, gemini) or set an API key");
+      // No agent, or one: the next step, not a failure (D-200). Nothing can run yet, but nothing is broken.
+      {
+        const fr = await import("../src/first-run.js");
+        const agents = fr.agentsFound(gw.detected);
+        if (!Object.keys(gw.config.targets).length) console.log("· no backends found: install a CLI (claude, codex, agy, gemini) or set an API key");
+        for (const l of fr.firstRunLines(agents)) console.log(l);
+      }
       console.log("\nWhat each installed version supports (probed with --version/--help; no model calls):");
       const { effectivePermissions } = await import("../src/permissions.js");
       const asked = gw.permissionMode();
@@ -1089,6 +1095,15 @@ Then run \`${SELF} detect\` again. \`${SELF} doctor\` explains anything that loo
     default: {
       const topic = ["help", "--help", "-h"].includes(cmd) ? positional[0] : null;
       console.log(topic === "all" ? HELP_ALL : topic === "relay" ? HELP_RELAY : HELP);
+      // No arguments: the first thing a new user runs. With no agent, or one, it says what to do next (D-200).
+      if (process.argv.length <= 2) {
+        const fr = await import("../src/first-run.js");
+        const gw = await createGateway({ ...gwOpts(), stateDir: false });
+        const lines = fr.firstRunLines(fr.agentsFound(gw.detected));
+        await gw.close();
+        if (lines.length) console.log(`\n${lines.join("\n")}`);
+        return 0;
+      }
       return cmd === "help" || cmd === "--help" || cmd === "-h" ? 0 : 2;
     }
   }
