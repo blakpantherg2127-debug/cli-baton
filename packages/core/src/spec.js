@@ -288,6 +288,10 @@ export function fromClaudeCode(text, { id } = {}) {
       for (const c of Array.isArray(m.message.content) ? m.message.content : []) {
         if (c.type !== "tool_use") continue;
         if (c.name === "Bash" && c.input?.command) out.push({ type: "command", ts, command: String(c.input.command) });
+        // The files it edited (D-216): a pickup tells them from the user's own uncommitted edits.
+        // Any tool that names a file and doesn't only read it (Edit, Write, MultiEdit, NotebookEdit, and later ones).
+        const edited = !["Read", "Glob", "Grep", "LS", "NotebookRead", "WebFetch", "WebSearch"].includes(c.name) ? (c.input?.file_path ?? c.input?.notebook_path ?? null) : null;
+        if (edited) out.push({ type: "file", ts, path: String(edited) });
         if (c.name === "TodoWrite" && Array.isArray(c.input?.todos)) out.push({ type: "workspace", ts, todos: c.input.todos.map((x) => ({ text: x.content ?? "", status: x.status ?? "pending" })) });
       }
     }
@@ -458,6 +462,11 @@ export function fromCodexRollout(text, { id } = {}) {
       convo.push({ call: p.name ?? p.type, id: p.call_id, input: typeof cmd === "string" ? cmd : JSON.stringify(cmd) });
       ended = "work";
       if (cmd && /shell|exec/.test(p.name ?? "")) out.push({ type: "command", ts, command: String(cmd).slice(0, 2000) });
+      // The files a patch edited (D-216), as for Claude Code.
+      // Newer Codex wraps the patch in an `exec` call's code, as a string with escaped newlines (found
+      // for real), so the markers are matched anywhere in the input.
+      const patchText = String(p.input ?? p.arguments ?? "");
+      if (/\*\*\* Begin Patch/.test(patchText)) for (const f of patchText.matchAll(/\*\*\* (?:Add|Update|Delete) File: ([^\n\r"\\]+?)(?:\\[nr]|[\n\r"]|$)/g)) out.push({ type: "file", ts, path: f[1].trim() });
     } else if (m.type === "event_msg" && p.type === "thread_goal_updated" && p.goal) {
       // Codex's own /goal (D-165): the latest active objective is the session's goal.
       const o = decodeEntities(String(p.goal.objective ?? "")).trim();

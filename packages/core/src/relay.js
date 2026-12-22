@@ -10,7 +10,7 @@
 // State lives in <stateDir>/relay.json, so `cli-baton relay --resume` picks up after an
 // interruption (Ctrl-C, a closed terminal, a reboot).
 import { existsSync, readFileSync, writeFileSync, statSync, renameSync, copyFileSync, rmSync, mkdirSync, readdirSync } from "node:fs";
-import { join, dirname, basename } from "node:path";
+import { join, dirname, basename, relative, resolve } from "node:path";
 import { createHash, randomBytes } from "node:crypto";
 import { GatewayError } from "./errors.js";
 import { runProcess } from "./process.js";
@@ -208,6 +208,33 @@ export function gitError(err) {
 async function git(cwd, args, signal) {
   const r = await runProcess({ bin: "git", args, cwd, timeoutMs: 60000, signal });
   return { ok: r.code === 0, out: `${r.stdout}`.trim(), err: `${r.stderr}`.trim() };
+}
+
+/**
+ * The uncommitted files a picked-up session can't have made (D-216): ones it never edited, when its log
+ * says what it edited (Claude Code and Codex), and it either edited files or ran no commands (a command
+ * may have changed the others). Lockfiles a command rewrites are never counted.
+ */
+const READ_ONLY = /^(?:cd|ls|dir|cat|type|head|tail|less|more|grep|egrep|fgrep|rg|ag|find|fd|tree|pwd|echo|printf|wc|sort|uniq|cut|tr|stat|file|du|df|which|where|whoami|date|env|printenv|get-childitem|gci|get-content|gc|select-string|test|true|\[|git\s+(?:log|status|diff|show|branch|rev-parse|ls-files|blame|grep|describe|remote|config\s+--get|shortlog|tag\s+--list))\b/i;
+/** Whether every part of a shell command only reads (D-216): no file redirect, no find -delete/-exec, no sed -i. */
+export function readOnlyCommand(cmd) {
+  const c = String(cmd ?? "");
+  if (/(^|[^0-9&2])>{1,2}\s*(?!\/dev\/null|nul\b|&)/i.test(c) || /\s-(?:delete|exec(?:dir)?)\b|\bsed\s+-i\b|\btee\b/i.test(c)) return false;
+  return c.split(/&&|\|\||;|\|/).map((x) => x.trim()).filter(Boolean).every((x) => READ_ONLY.test(x));
+}
+
+export function notTheSessions(cwd, dirtyFiles, records, tool) {
+  if (!["claude", "codex"].includes(tool) || !dirtyFiles.length) return [];
+  const norm = (p) => { const r = relative(cwd, resolve(cwd, String(p))).replace(/\\/g, "/"); return process.platform === "win32" ? r.toLowerCase() : r; };
+  const edited = new Set((records ?? []).filter((r) => r.type === "file" && r.path).map((r) => norm(r.path)));
+  // Only a command that may change files counts: `git log && find …` (found for real) changed nothing.
+  const commands = (records ?? []).filter((r) => r.type === "command");
+  const ran = commands.some((r) => !readOnlyCommand(r.command));
+  // No edit recorded: a command that writes may have made the changes, and a log with no tool activity
+  // at all can't say who did; only a session that just read things (found for real) clearly didn't.
+  if (!edited.size && (ran || !commands.length)) return [];
+  const LOCK = /(^|\/)(package-lock\.json|npm-shrinkwrap\.json|yarn\.lock|pnpm-lock\.yaml|bun\.lockb?|Cargo\.lock|poetry\.lock|uv\.lock|Pipfile\.lock|composer\.lock|Gemfile\.lock|go\.sum)$/i;
+  return dirtyFiles.filter((f) => !LOCK.test(f) && !edited.has(norm(f)) && !f.replace(/\\/g, "/").startsWith(".clibaton/"));
 }
 
 /** The prompt for a turn: the goal first, then short "continue" prompts that carry the test state. */
@@ -658,6 +685,13 @@ async function runRelay(gw, o) {
     // Build output the project's .gitignore misses (target/, node_modules/ …) isn't the user's work.
     const dirty = await git(o.cwd, ["status", "--porcelain", "--", ".", ":(exclude).clibaton", ...(await untrackedExclusions(o.cwd, info, o.signal))], o.signal);
     if (dirty.out && !picked && existing?.status === "running") throw new GatewayError("a relay in this folder was cut off before it finished, and left uncommitted work", { code: "INVALID_REQUEST", hint: `Run \`cli-baton relay --resume\`: it commits that work as a checkpoint on ${existing.branch} and carries on.` });
+    // With --pickup, uncommitted work is taken to be the session's. A file the session never edited is
+    // probably the user's own (D-216, found for real: a user's README edit became the first checkpoint,
+    // "work in progress from the claude session", of a session that had edited nothing).
+    if (dirty.out && picked) {
+      const mine = notTheSessions(o.cwd, porcelainPaths(dirty.out), gw.sessionStore.records(picked.id), picked.source.tool);
+      if (mine.length) throw new GatewayError(`${mine.length === 1 ? "this file has" : "these files have"} uncommitted changes the ${picked.source.tool === "codex" ? "Codex" : "Claude Code"} session didn't make: ${mine.slice(0, 8).join(", ")}${mine.length > 8 ? ` and ${mine.length - 8} more` : ""}. The relay would commit them as the session's work.`, { code: "INVALID_REQUEST", hint: `If they're yours, set them aside first (\`git stash push -- ${mine.slice(0, 3).map((f) => (/\s/.test(f) ? `"${f}"` : f)).join(" ")}${mine.length > 3 ? " …" : ""}\`) or commit them, then run \`cli-baton relay --pickup\` again.` });
+    }
     if (dirty.out && !picked) throw new GatewayError("the working tree has uncommitted changes", { code: "INVALID_REQUEST", hint: "Commit or stash them first: the relay commits a checkpoint after every turn on a branch of its own, and must not sweep your own edits into it. (With --pickup, uncommitted work is taken to be the agent session's, and becomes the first checkpoint.)" });
     const stamp = new Date(now()).toISOString().replace(/[-:]/g, "").replace(/\..*$/, "").replace("T", "-");
     // Two relays started in the same second would get the same name: the second takes a suffix.

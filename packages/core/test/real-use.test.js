@@ -130,6 +130,8 @@ test("D-216: a picked-up session that had finished and passes the tests is check
   const at = new Date().toISOString();
   writeFileSync(join(home, ".claude", "projects", slug, "s1.jsonl"), [
     JSON.stringify({ type: "user", timestamp: at, sessionId: "s1", cwd: dir, message: { role: "user", content: "write three steps into steps.txt" } }),
+    JSON.stringify({ type: "assistant", timestamp: at, sessionId: "s1", cwd: dir, message: { role: "assistant", content: [{ type: "tool_use", name: "Write", input: { file_path: join(dir, "steps.txt") } }] } }),
+    JSON.stringify({ type: "user", timestamp: at, sessionId: "s1", cwd: dir, message: { role: "user", content: [{ type: "tool_result", content: "ok" }] } }),
     JSON.stringify({ type: "assistant", timestamp: at, sessionId: "s1", cwd: dir, message: { role: "assistant", content: [{ type: "text", text: "Wrote three steps to steps.txt." }] } })
   ].join("\n") + "\n");
   let turns = 0;
@@ -200,3 +202,46 @@ test("D-216: the text dashboard says how to carry on an interrupted relay", asyn
   const d = { counts: { running: 0, waiting: 0, interrupted: 1, queued: 0, finished: 0, verified: 0 }, relays: [{ phase: "interrupted", project: "p", goal: "g", turns: 1 }], queued: [], stopped: [], agents: [], spending: { total: { input: 0, output: 0 } }, finished: [] };
   assert.match(renderDashboardText(d), /interrupted: its process stopped before it finished; `cli-baton relay --resume-all` carries on/);
 });
+
+test("D-216: --pickup won't sweep a file the session never edited into its commits (the user's own edit)", async () => {
+  const dir = repo();
+  writeFileSync(join(dir, "notes.md"), "mine\n");
+  git(dir, "add", "-A"); git(dir, "commit", "-qm", "notes");
+  // The session edited steps.txt; the user edited notes.md on their own.
+  writeFileSync(join(dir, "steps.txt"), "a\n");
+  writeFileSync(join(dir, "notes.md"), "mine, edited by me\n");
+  const home = mkdtempSync(join(tmpdir(), "pickup-mine-"));
+  const slug = dir.replace(/[^a-zA-Z0-9]/g, "-");
+  mkdirSync(join(home, ".claude", "projects", slug), { recursive: true });
+  const at = new Date().toISOString();
+  writeFileSync(join(home, ".claude", "projects", slug, "s1.jsonl"), [
+    JSON.stringify({ type: "user", timestamp: at, sessionId: "s1", cwd: dir, message: { role: "user", content: "write three steps into steps.txt" } }),
+    JSON.stringify({ type: "assistant", timestamp: at, sessionId: "s1", cwd: dir, message: { role: "assistant", content: [{ type: "tool_use", name: "Edit", input: { file_path: join(dir, "steps.txt") } }] } }),
+    JSON.stringify({ type: "user", timestamp: at, sessionId: "s1", cwd: dir, message: { role: "user", content: [{ type: "tool_result", content: "ok" }] } })
+  ].join("\n") + "\n");
+  const gw = await gatewayWith(dir, () => assert.fail("no agent turn"));
+  gw.env = { ...gw.env, HOME: home, USERPROFILE: home, CLAUDE_CONFIG_DIR: join(home, ".claude") };
+  try {
+    await assert.rejects(relay(gw, { ...quiet, cwd: dir, pickup: true, from: "claude", verify: "node check.js", setup: "none", env: gw.env }), (e) => {
+      assert.match(e.message, /this file has uncommitted changes the Claude Code session didn't make: notes\.md\. The relay would commit them as the session's work\./);
+      assert.match(e.hint, /git stash push -- notes\.md/);
+      return true;
+    });
+    assert.equal(git(dir, "branch", "--show-current"), "main", "nothing was switched");
+    assert.equal(readFileSync(join(dir, "notes.md"), "utf8"), "mine, edited by me\n", "the user's edit is where it was");
+  } finally { await gw.close(); }
+});
+
+test("D-216: which commands only read, so they couldn't have made a file change", async () => {
+  const { readOnlyCommand } = await import("../src/relay.js");
+  for (const c of ["git log --oneline -5 && find . -iname '*x*' | head", "grep -rn foo src 2>/dev/null", "git status"]) assert.equal(readOnlyCommand(c), true, c);
+  for (const c of ["npm test", "echo hi > out.txt", "sed -i s/a/b/ f.js", "find . -name x -delete", "npm run format"]) assert.equal(readOnlyCommand(c), false, c);
+});
+
+test("D-216: Codex's patches inside an exec call are read as the files it edited", () => {
+  const ev = (type, payload) => JSON.stringify({ type, timestamp: "2026-12-22T09:00:00Z", payload });
+  const code = 'text(await tools.apply_patch("*** Begin Patch\\n*** Update File: C:/proj/src/a.js\\n@@\\n-x\\n+y\\n*** Add File: C:/proj/src/a.test.js\\n+t\\n*** End Patch"))';
+  const recs = fromCodexRollout([ev("session_meta", { id: "t1", cwd: "C:/proj" }), ev("response_item", { type: "custom_tool_call", name: "exec", call_id: "c1", input: code })].join("\n"));
+  assert.deepEqual(recs.filter((r) => r.type === "file").map((r) => r.path), ["C:/proj/src/a.js", "C:/proj/src/a.test.js"]);
+});
+
