@@ -250,7 +250,9 @@ test("relay: a webhook that never answers doesn't slow the relay; deliveries go 
     const started = Date.now();
     const r = await relay(gw, { verifyRequirements: false, learn: false, out: { write() {} }, info: () => {}, cwd: dir, goal: "Write two steps.", verify: "node check.js", on: ["aa"], eventsDir: events, webhooks: hooks, sleep: async () => assert.fail("no wait") });
     assert.equal(r.status, "done");
-    assert.ok(Date.now() - started < 20000);
+    // A webhook that never answers would hold the relay forever, so any finite bound shows it didn't
+    // wait; 20 s was exceeded on a busy Windows machine (21.9 s, several suites at once).
+    assert.ok(Date.now() - started < 60000);
     assert.deepEqual(calls, ["relay-started", "turn-finished", "turn-finished", "done", "needs-you"], "every event was handed to the webhook");
     assert.equal(hooks.pending(), 5, "and the relay finished without waiting for any of them");
   } finally { await gw.close(); }

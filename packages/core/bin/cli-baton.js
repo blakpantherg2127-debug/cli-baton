@@ -5,7 +5,7 @@ import { describeError } from "../src/errors.js";
 import { serve, resolveToken } from "../src/server.js";
 import { readFileSync, writeFileSync, existsSync as existsSyncSafe } from "node:fs";
 import { SELF } from "../src/self.js";
-import { splitArgumentProblem } from "../src/cli-args.js";
+import { splitArgumentProblem, unknownOptions, optionsIn } from "../src/cli-args.js";
 
 const [cmd = "help", ...rest] = process.argv.slice(2);
 const flags = new Set(rest.filter((a) => a.startsWith("--")));
@@ -559,6 +559,8 @@ async function main() {
       const { resolve } = await import("node:path");
       const num = (n) => (flag(n) != null ? Number(flag(n)) : undefined);
       const stateGw = { stateDir: resolve(process.cwd(), ".clibaton") };
+      // An option nothing reads would be ignored, and the relay would start without it (D-204).
+      { const bad = unknownOptions(rest, optionsIn(readFileSync(new URL(import.meta.url), "utf8")), "relay"); if (bad) { console.error(bad); return 2; } }
       if (flags.has("--resume-all")) {
         // After a reboot: resume every relay on this machine that was cut off, each supervised and detached.
         const found = await resumeCutOffRelays();
@@ -929,13 +931,13 @@ Then run \`${SELF} detect\` again. \`${SELF} doctor\` explains anything that loo
       // with --save or --session still makes that bundle, as it did before.
       if (!flags.has("--save") && !flags.has("--session")) {
         const { overnightReport, renderOvernight, parseSince } = await import("../src/overnight.js");
-        const { projectFolders } = await import("../src/dashboard.js");
+        const { projectFolders, projectName } = await import("../src/dashboard.js");
         const { defaultSharedDir } = await import("../src/state.js");
-        const { basename, join } = await import("node:path");
+        const { join } = await import("node:path");
         let since;
         try { since = parseSince(flag("--since", "12h")); } catch (e) { console.error(e.message); return 2; }
         const shared = defaultSharedDir();
-        const projects = projectFolders({ registryDir: shared, cwd: process.cwd() }).map((p) => ({ name: basename(p), path: p, stateDir: join(p, ".clibaton") }));
+        const projects = projectFolders({ registryDir: shared, cwd: process.cwd() }).map((p) => ({ name: projectName(p), path: p, stateDir: join(p, ".clibaton") }));
         const alive = (pid) => { try { process.kill(pid, 0); return true; } catch (e) { return e.code === "EPERM"; } };
         const r = await overnightReport({ projects, eventsDir: shared, since, alive });
         console.log(flags.has("--json") ? JSON.stringify(r, null, 2) : renderOvernight(r));
@@ -1143,7 +1145,9 @@ Then run \`${SELF} detect\` again. \`${SELF} doctor\` explains anything that loo
         if (lines.length) console.log(`\n${lines.join("\n")}`);
         return 0;
       }
-      return cmd === "help" || cmd === "--help" || cmd === "-h" ? 0 : 2;
+      if (cmd === "help" || cmd === "--help" || cmd === "-h") return 0;
+      console.error(`\nunknown command "${cmd}". \`cli-baton help all\` lists every command.`);
+      return 2;
     }
   }
 }

@@ -33,3 +33,28 @@ test("where state goes", () => { writeFileSync(${JSON.stringify(out)}, defaultSh
   writeFileSync(join(dir, "fails.test.mjs"), 'import { test } from "node:test"; test("no", () => { throw new Error("x"); });');
   assert.notEqual(spawnSync(process.execPath, [RUNNER, join(dir, "fails.test.mjs")], { encoding: "utf8" }).status, 0);
 });
+
+test("the test runner keeps every real agent out of reach: agent folders off PATH, overrides and API keys dropped (D-209)", () => {
+  const dir = mkdtempSync(join(tmpdir(), "runner-agents-"));
+  const agents = mkdtempSync(join(tmpdir(), "runner-fake-real-agent-"));
+  // A stand-in for a real Codex on the developer's PATH.
+  writeFileSync(join(agents, process.platform === "win32" ? "codex.cmd" : "codex"), process.platform === "win32" ? "@exit /b 1\r\n" : "#!/bin/sh\nexit 1\n", { mode: 0o755 });
+  const out = join(dir, "seen.json");
+  writeFileSync(join(dir, "probe.test.mjs"), `
+import { test } from "node:test";
+import { writeFileSync } from "node:fs";
+test("what a test sees", () => {
+  const key = Object.keys(process.env).find((k) => k.toUpperCase() === "PATH");
+  writeFileSync(${JSON.stringify(out)}, JSON.stringify({ path: process.env[key], codexBin: process.env.CODEX_BIN ?? null, key: process.env.OPENAI_API_KEY ?? null }));
+});
+`);
+  const pathKey = Object.keys(process.env).find((k) => k.toUpperCase() === "PATH") ?? "PATH";
+  const env = { ...process.env, [pathKey]: `${agents}${process.platform === "win32" ? ";" : ":"}${process.env[pathKey]}`, CODEX_BIN: join(agents, "codex"), OPENAI_API_KEY: "sk-test-not-real" };
+  const r = spawnSync(process.execPath, [RUNNER, join(dir, "probe.test.mjs")], { encoding: "utf8", env });
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  const seen = JSON.parse(readFileSync(out, "utf8"));
+  assert.ok(!seen.path.split(process.platform === "win32" ? ";" : ":").includes(agents), "the folder with an agent CLI is off PATH");
+  assert.equal(seen.codexBin, null, "the developer's agent override is dropped");
+  assert.equal(seen.key, null, "API keys are dropped");
+  assert.match(r.stdout, /folder\(s\) with an agent CLI left off PATH/);
+});

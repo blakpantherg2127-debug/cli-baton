@@ -18,6 +18,30 @@ export function unbalanced(cmd) {
  * leaves a bracket or quote open, or words after the options when the goal was already given
  * before them. `valueFlags` are the options that take a value.
  */
+/**
+ * The options in `rest` that aren't in `known` (D-204): a typo would otherwise be ignored, and a
+ * relay would start without what was asked. Returns the message, or null.
+ */
+export function unknownOptions(rest, known, command) {
+  const bad = [...new Set(rest.filter((a) => /^--[a-z]/i.test(a)).map((a) => a.replace(/=.*$/, "")).filter((a) => !known.has(a)))];
+  if (!bad.length) return null;
+  const near = (b) => [...known].map((k) => ({ k, d: distance(b, k) })).sort((x, y) => x.d - y.d)[0];
+  return bad.map((b) => { const n = near(b); return `unknown option ${b} for ${command}${n && n.d <= 3 ? ` (did you mean ${n.k}?)` : ""}`; }).join("\n") + `\n\`cli-baton help ${command}\` lists every option. Nothing was started.`;
+}
+
+/** Edit distance, for "did you mean". */
+function distance(a, b) {
+  const d = Array.from({ length: a.length + 1 }, (_, i) => [i, ...Array(b.length).fill(0)]);
+  for (let j = 1; j <= b.length; j++) d[0][j] = j;
+  for (let i = 1; i <= a.length; i++) for (let j = 1; j <= b.length; j++) d[i][j] = Math.min(d[i - 1][j] + 1, d[i][j - 1] + 1, d[i - 1][j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+  return d[a.length][b.length];
+}
+
+/** Every option this command line reads anywhere: the quoted "--…" literals in its source. */
+export function optionsIn(source) {
+  return new Set([...String(source).matchAll(/"(--[a-z][a-z0-9-]*)"/g)].map((m) => m[1]));
+}
+
 export function splitArgumentProblem(rest, valueFlags) {
   const isValue = (i) => i > 0 && rest[i - 1].startsWith("--") && valueFlags.includes(rest[i - 1]);
   const firstOpt = rest.findIndex((a) => a.startsWith("--"));
