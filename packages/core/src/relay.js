@@ -671,7 +671,8 @@ async function runRelay(gw, o) {
     if (!sw.ok) throw new GatewayError(`could not create branch ${branch}: ${gitError(sw.err)}`, { code: "INVALID_REQUEST", hint: "Check that git can write to this repository (no rebase or merge in progress, no lock left in .git), then run it again." });
     if (picked && dirty.out) await checkpoint(o.cwd, info, `relay: work in progress from the ${picked.source.tool} session`, o.signal);
     st = { version: 1, pid: process.pid, goal: o.goal ?? null, verify: o.verify, ...(o.verifyFrom ? { verifyFrom: o.verifyFrom } : {}), branch, base, ...(startBranch ? { startBranch } : {}), review: o.review ? { by: o.reviewBy ?? null } : null, reviews: [], sessionId: picked ? picked.id : `relay-${stamp}`, startedAt: now(), status: "running", turns: [],
-      ...(picked ? { pickedUp: { tool: picked.source.tool, nativeId: String(picked.source.id) }, avoidFirst: picked.switchFrom } : {}) };
+      // What the picked-up session was asked, for the dashboard and the report only (D-216): they showed "(picked up)".
+      ...(picked ? { pickedUp: { tool: picked.source.tool, nativeId: String(picked.source.id), ...(firstUserText(gw, picked.id) ? { task: String(firstUserText(gw, picked.id)).slice(0, 300) } : {}) }, avoidFirst: picked.switchFrom } : {}) };
     writeRelay(gw, st);
     await emit("relay-started", { goal: st.goal, branch });
     info(`Relay started on branch ${branch} (session ${st.sessionId}). Stop any time with Ctrl-C; \`cli-baton relay --resume\` carries on.`);
@@ -1002,7 +1003,7 @@ async function runRelay(gw, o) {
     if (review.length) summary += `\n\nReview before you merge:\n${review.map((r) => `- ${r}`).join("\n")}`;
     summary += asked;
     // --pr: the work as one squashed commit on baton/pr-<id>, pushed and opened as a draft (D-160).
-    if (status === "done" && o.pr && st.turns.length) {
+    if (status === "done" && o.pr && (st.turns.length || st.checkedAsFound)) {
       const tree = (await git(o.repo ?? o.cwd, ["rev-parse", `${st.branch}^{tree}`], o.signal)).out;
       const relayId = String(st.id ?? st.branch.replace(/^baton\/relay-/, ""));
       const body = prBody({ goal: st.goal, requirements: st.ledger ? ledgerRows(st.ledger, tree) : [], testsBefore: st.baseline?.tests, testsAfter: lastTests, turns: st.turns, earlySwitches: st.earlySwitches?.length ?? 0, rollbacks: st.rollbacks?.length ?? 0, review, relayId, branch: st.branch });
@@ -1018,7 +1019,7 @@ async function runRelay(gw, o) {
     if (status === "done") {
       await emit("done", { verified: Boolean(st.verification?.ok), turns: st.turns.length, apiUsd: st.spent?.apiUsd, branch: st.branch, pr: st.pr?.url }, { phone: status, text: doneLine, pr: st.pr?.url });
       // Done work waits for someone to merge it (D-174); a draft pull request is how --pr hands it over.
-      if (st.branch && st.turns.length) await emit("needs-you", { reason: "done-not-merged", branch: st.branch, into: st.into, pr: st.pr?.url });
+      if (st.branch && (st.turns.length || st.checkedAsFound)) await emit("needs-you", { reason: "done-not-merged", branch: st.branch, into: st.into, pr: st.pr?.url });
     } else await emit("needs-you", { reason: status, branch: st.branch, outsideCode: outsideCodeEvent(st) }, { phone: status, text: doneLine, pr: st.pr?.url });
     info(`\n${status === "done" ? "✓" : "■"} ${summary}`);
     return { status, turns: st.turns.length, branch: st.branch, sessionId: st.sessionId, tests: lastTests, ...extra };
@@ -1120,7 +1121,7 @@ async function runRelay(gw, o) {
       const agents = new Set([...st.turns, ...cutOff].map((t) => t.target));
       const interrupted = cutOff.length ? `, with ${cutOff.length} turn(s) cut off` : "";
       const before = failingBeforeWords(st, lastTests);
-      const done = `Done in ${st.turns.length} turn(s) across ${agents.size} agent(s)${interrupted}${sw}${rolled}: \`${st.verify}\` passes${before ? ` but for the tests that failed before` : ""}${head ? ` on commit ${head}` : ""}${ver?.note ? ` (${ver.note})` : ""}.${before ? ` ${before[0].toUpperCase()}${before.slice(1)}.` : ""}`;
+      const done = `${st.turns.length || cutOff.length ? `Done in ${st.turns.length} turn(s) across ${agents.size} agent(s)` : "Done with no agent turn: the picked-up session had already finished the work"}${interrupted}${sw}${rolled}: \`${st.verify}\` passes${before ? ` but for the tests that failed before` : ""}${head ? ` on commit ${head}` : ""}${ver?.note ? ` (${ver.note})` : ""}.${before ? ` ${before[0].toUpperCase()}${before.slice(1)}.` : ""}`;
       const L = st.ledger;
       const rev = L?.rev ?? 0;
       const strict = st.verifyRequirements !== false && Boolean(L?.items?.length);
@@ -1203,6 +1204,23 @@ async function runRelay(gw, o) {
   };
   // A relay resumed while it waited for a check or an approval asks for it again before any agent works.
   let regate = Boolean(st.pendingApproval);
+  // A picked-up session that had already finished (it ended on its answer) and whose work passes the
+  // tests before any change: check what was asked before any agent turn (D-216). Found for real: a
+  // Codex session finished but couldn't run the tests in its sandbox; the relay's baseline passed 440
+  // of 440 on its work, and an Opus turn (94K tokens) was spent running them again.
+  if (st.pickedUp && !st.turns.length && !st.checkedAsFound && passes(st.baseline?.tests)) {
+    let ended = null;
+    try { ended = gw.sessionStore.load(st.sessionId)?.meta?.ended ?? null; } catch { /* no session */ }
+    if (ended === "answer") {
+      st.checkedAsFound = true;
+      lastTests = st.baseline.tests;
+      writeRelay(gw, st);
+      info(`  the picked-up session had finished, and \`${st.verify}\` passes on its work: checking what was asked before any agent turn`);
+      const r = await onPass(null);
+      if (r) return r;
+      info("  not done yet as found: the agents carry on");
+    }
+  }
 
   while (true) {
     if (o.signal?.aborted) return await pausedResult();

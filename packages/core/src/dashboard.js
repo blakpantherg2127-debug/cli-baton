@@ -91,7 +91,7 @@ function relayRow(st, project, now, alive) {
   const v = st.verification;
   const used = [...new Set((st.turns ?? []).map((t) => t.target))];
   return {
-    project, id: st.id ?? null, goal: st.goal ?? null, branch: st.branch ?? null, status: st.status, phase: p,
+    project, id: st.id ?? null, goal: st.goal ?? st.pickedUp?.task ?? null, branch: st.branch ?? null, status: st.status, phase: p,
     agent: st.inFlight?.target ?? null, agents: used, turns: st.turns?.length ?? 0, switches: st.switches?.length ?? 0,
     startedAt: st.startedAt ?? null, endedAt: st.endedAt ?? null, awaiting: st.pendingApproval && !FINISHED.has(st.status) ? (st.pendingApproval.kind === "review" ? "a review" : "a check of what was asked") : null, waitingUntil: st.waitingUntil && st.waitingUntil > now ? st.waitingUntil : null,
     tests: st.turns?.at(-1)?.tests?.summary ?? st.baseline?.tests?.summary ?? null,
