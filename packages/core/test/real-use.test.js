@@ -506,3 +506,18 @@ test("D-217: the pickup guard knows the session's new folders and files with spa
   assert.deepEqual(notTheSessions(dir, zPaths(out), recs, "claude"), []);
   assert.deepEqual(notTheSessions(dir, zPaths(out), recs.slice(0, 3), "claude"), ["café.md"], "a file it didn't make is still named");
 });
+
+test("D-217: Codex's patched files are known by full path, so a session run in a subfolder is still recognised from the root", async () => {
+  const { notTheSessions } = await import("../src/relay.js");
+  const dir = repo();
+  const sub = join(dir, "core");
+  mkdirSync(sub);
+  writeFileSync(join(sub, "x.js"), "1");
+  const lines = [
+    { timestamp: "2026-12-20T10:00:00Z", type: "session_meta", payload: { id: "t1", cwd: sub, timestamp: "2026-12-20T10:00:00Z" } },
+    { timestamp: "2026-12-20T10:00:01Z", type: "response_item", payload: { type: "message", role: "user", content: [{ type: "input_text", text: "Add x.js." }] } },
+    { timestamp: "2026-12-20T10:00:02Z", type: "response_item", payload: { type: "custom_tool_call", name: "apply_patch", input: "*** Begin Patch\n*** Add File: x.js\n+1\n*** End Patch" } }
+  ].map((x) => JSON.stringify(x)).join("\n");
+  const recs = fromCodexRollout(lines);
+  assert.deepEqual(notTheSessions(dir, ["core/x.js"], recs, "codex"), []);
+});
