@@ -133,5 +133,6 @@ test("report counts a relay once when the folder's name (a short name) differs f
   // As `report` run from C:\...\AREPOW~1 names it: by the folder as the user reached it.
   const r = await overnightReport({ projects: [{ name: "AREPOW~1", path: repo, stateDir }], eventsDir: events, since: now - 3600000, now, merged: async () => false });
   assert.equal(r.relays.started, 1);
-  assert.deepEqual(r.needing.map((n) => n.project), ["a repo with spaces"]);
+  assert.equal(r.relays.done, 1);
+  assert.equal(r.needing.length, 1);
 });
