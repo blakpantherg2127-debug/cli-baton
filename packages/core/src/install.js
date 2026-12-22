@@ -7,6 +7,7 @@ import { join, dirname, resolve, sep, parse } from "node:path";
 import { homedir, tmpdir } from "node:os";
 import { fileURLToPath } from "node:url";
 import { spawnSync, spawn } from "node:child_process";
+import { firstRunLines } from "./first-run.js";
 import { defaultSharedDir, legacySharedDir, LEGACY_MARKER } from "./state.js";
 
 /** The marker the install scripts leave in the app folder: only a folder with it is ever deleted. */
@@ -136,16 +137,16 @@ export function setupReport({ detected = [], nodeVersion = process.versions.node
   const [major, minor] = nodeVersion.split(".").map(Number);
   const nodeOk = major > 22 || (major === 22 && minor >= 13);
   const found = detected.filter((d) => d.found);
-  const agents = found.filter((d) => ["claude", "codex", "gemini", "agy"].includes(d.adapter));
+  // "gemini-cli" is the Gemini CLI's adapter name; "gemini" is kept for configs that name it so.
+  const agents = found.filter((d) => ["claude", "codex", "gemini-cli", "gemini", "agy"].includes(d.adapter));
   const lines = [];
   lines.push(`${nodeOk ? "✓" : "✗"} Node ${nodeVersion}${nodeOk ? "" : " (cli-baton needs 22.13 or newer: https://nodejs.org)"}`);
   for (const d of detected) lines.push(`${d.found ? "✓" : "·"} ${d.adapter.padEnd(18)} ${d.found ? d.targets.join(", ") : d.reason ?? "not found"}`);
   const next = [];
-  if (!agents.length) next.push("Install and sign in to at least one coding agent: Claude Code (`claude`), Codex (`codex`) or Gemini CLI (`gemini`). Two or more let cli-baton switch between them.");
-  else if (agents.length === 1) {
-    const others = ["claude", "codex", "gemini"].filter((a) => a !== agents[0].adapter);
-    next.push(`Only ${agents[0].adapter} was found. cli-baton works with one agent, but switching needs a second (${others.join(" or ")}).`);
-  }
+  // None or one agent: the same next step `doctor` and `cli-baton` give (D-200).
+  const first = firstRunLines(agents.map((a) => (a.adapter === "gemini" ? "gemini-cli" : a.adapter)));
+  if (first.length) lines.push("", ...first);
+  if (!agents.length) next.push("Install a coding agent and sign in to it: the commands are above.");
   if (!watcherInstalled) next.push("Start the watcher at login, so a usage limit in Claude Code or Codex is noticed without you: `cli-baton watch --install`.");
   next.push("In a project where an agent stopped at its limit: `cli-baton continue` (or `cli-baton relay --pickup` to let it finish unattended; it uses the test command the session or the project shows).");
   next.push("See everything at once: `cli-baton dashboard`.");
