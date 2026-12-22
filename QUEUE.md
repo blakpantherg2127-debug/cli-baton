@@ -109,7 +109,7 @@ BASE: main
 MERGE: when green
 
 ## 7. Rerun the real-agent benchmark on the current code
-STATUS: OPEN
+STATUS: OPEN (local plan: relay condition only, claude-haiku + codex, 3 tasks, one task per tick, --max-turns 4, so about 12 real calls over 3 ticks; starts when #206/#207 are merged)
 FOR: local
 WHY: beta proof. The only handoff numbers are from older builds; a tester and the README need one honest
 number from the code that ships.
