@@ -339,7 +339,9 @@ export function failingBeforeNote(st) {
 }
 // A reason outside the code, as the prompt asks agents to name one (D-193): a missing tool, a broken
 // install, no network, a permission.
-const OUTSIDE_REASON = /\b(?:not installed|isn'?t installed|is not installed|not on (?:the )?path|missing|not found|broken install|install is broken|no network|no internet|network|offline|permission|access denied|can'?t run|cannot run|not available|unavailable)\b/i;
+// Bare "missing", "not found" or "network" are left out: "fails because parseDate is missing" is a bug in
+// the code, the opposite of what this records.
+const OUTSIDE_REASON = /\b(?:not installed|isn'?t installed|is not installed|not on (?:the )?path|missing (?:tool|binary|command|executable|program|dependency|system package)|(?:tool|binary|command|executable|program) (?:is )?missing|command not found|not found on (?:the )?path|ENOENT|broken install|install is broken|no network|no internet|(?:without|blocked) network|network (?:access )?(?:is )?(?:blocked|unavailable|down|isn'?t available)|offline|permission denied|access denied|not permitted|sandbox(?:ed)? (?:blocks|blocked|denies|denied))\b/i;
 /**
  * The tests that failed before the relay started that a turn's final text says fail for a reason
  * outside the code, each with that reason (200 characters, plain text, never code) (D-197).

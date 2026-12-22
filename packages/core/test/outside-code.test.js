@@ -77,6 +77,11 @@ test("the rules: a reason outside the code next to a failing test, 200 character
   // Named without a reason, or with a reason that isn't about it failing: nothing.
   assert.deepEqual(outsideCodeIn("`parses input` now passes.", tests), []);
   assert.deepEqual(outsideCodeIn("`parses input` was missing a semicolon; fixed.", tests), []);
+  // A bug in the code is not a reason outside it (found in review): bare "missing", "not found", "network".
+  assert.deepEqual(outsideCodeIn("`parses input` fails because parseDate is missing.", tests), []);
+  assert.deepEqual(outsideCodeIn("`parses input` fails: the fixture file was not found.", tests), []);
+  assert.deepEqual(outsideCodeIn("`parses input` fails because the network mock returns 500.", tests), []);
+  assert.deepEqual(outsideCodeIn("`parses input` fails because jq: command not found.", tests), [{ test: "parses input", reason: "jq: command not found." }]);
   // A short name counts only in backticks.
   assert.deepEqual(outsideCodeIn("a test fails: no network here.", tests), []);
   assert.deepEqual(outsideCodeIn("`a` fails because there is no network here.", tests), [{ test: "a", reason: "there is no network here." }]);
