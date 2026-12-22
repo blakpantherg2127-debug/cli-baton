@@ -68,6 +68,11 @@ export function dismissedSessions(gw) { const f = dismissedFile(gw); try { retur
 function dismissSession(gw, key) { const f = dismissedFile(gw); if (!f) return false; const list = [...new Set([...dismissedSessions(gw), key])].slice(-200); mkdirSync(join(f, ".."), { recursive: true }); writeFileSync(f, JSON.stringify({ sessions: list })); return true; }
 const isVerified = (r) => r.status === "done" && Boolean(r.verification?.ok && r.verification.full);
 
+/** A text's first non-empty line, at most `max` characters. */
+export function firstLine(text, max = 300) {
+  const l = String(text ?? "").split(/\r?\n/).map((x) => x.trim()).find(Boolean) ?? "";
+  return l.length > max ? `${l.slice(0, max - 1).trimEnd()}…` : l;
+}
 function relayRow(st, project, now, alive) {
   const p = phase(st, alive);
   const v = st.verification;
@@ -93,6 +98,11 @@ function relayRow(st, project, now, alive) {
     // Why the last try to open one didn't (no GitHub remote, gh signed out …), so the page can say so:
     // it ran in the background, and otherwise only .clibaton/relay.log had the reason (found for real).
     prProblem: !st.pr?.url && typeof st.pr?.problem === "string" ? st.pr.problem.slice(0, 400) : null,
+    // Why a relay couldn't run (D-194's broken links, no agent …): its summary's first line (D-198).
+    unavailable: st.status === "unavailable" && st.summary ? firstLine(gitError(st.summary), 300) : null,
+    // Tests that failed before it started (D-193), and whether --ignore-failing-before left them out.
+    failingBefore: Array.isArray(st.failingBefore) ? st.failingBefore.length : 0,
+    leftOut: Boolean(st.ignoreFailingBefore) && Array.isArray(st.failingBefore) && st.failingBefore.length > 0,
     // Tests that failed before the relay, that an agent says fail for a reason outside the code (D-197).
     outsideCode: Array.isArray(st.outsideCode) ? st.outsideCode.slice(-5).map((x) => ({ test: String(x.test ?? "").slice(0, 200), reason: String(x.reason ?? "").slice(0, 200), agent: x.agent ?? null })) : []
   };
@@ -283,6 +293,7 @@ function verif(v,status){if(!v)return'<div class="muted">not verified yet</div>'
  return '<div>'+head+(v.sha?' <span class="muted">on '+esc(v.sha)+'</span>':'')+(v.note?' <span class="muted">· '+esc(v.note)+'</span>':'')+'</div>'+(checks||clean?'<div>'+checks+clean+'</div>':'')+(v.problems.length?'<ul>'+v.problems.map((p)=>'<li class="muted">'+esc(p)+'</li>').join("")+'</ul>':'')}
 // Relay events (D-189): one line each, with a relative time.
 let EV={recent:[],byRelay:{}};
+function why(r){return (r.unavailable?'<div class="muted why">'+esc(r.unavailable)+'</div>':'')+(r.failingBefore?'<div class="muted">'+(r.leftOut?r.failingBefore+(r.failingBefore===1?' test':' tests')+' left out (failed before it started)':r.failingBefore+(r.failingBefore===1?' test':' tests')+' failed before it started')+'</div>':'')}
 function evLine(e,where){const w=where?esc(e.project||"?")+': ':'';const t='<span class="muted">'+rel(e.at)+'</span> ';
  if(e.type==="relay-started")return t+w+'started'+(e.goal?': '+esc(e.goal):'');
  if(e.type==="turn-finished")return t+w+'turn '+esc(e.turn)+' on '+esc(e.agent||"?")+(e.tests?' · tests: '+esc(e.tests):'')+(e.apiUsd?' · ≈'+usd(e.apiUsd):'');
@@ -295,7 +306,7 @@ function relay(r){const ph=r.phase==="waiting"&&r.awaiting?["warn","waiting for 
  const now=r.agent?'on <b>'+esc(r.agent)+'</b> now':r.waitingUntil?'resumes '+rel(r.waitingUntil):'';
  const spend=r.spent&&(r.spent.input||r.spent.output)?num(r.spent.input+r.spent.output)+' tokens'+(r.spentChecks?' ('+num(r.spentChecks)+' on checks)':'')+(r.apiUsd?' · ≈'+usd(r.apiUsd)+' at API prices':'')+(r.spent.usd?' · '+usd(r.spent.usd):''):'';
  return '<div class="card"><div class="row"><span class="goal">'+esc(r.goal||"(picked up session)")+'</span><span class="st '+ph[0]+'">'+esc(ph[1])+'</span></div>'+
- '<div class="muted">'+where+' · '+(r.turns===1?"1 turn":r.turns?r.turns+" turns":"no turns yet")+(r.agents.length?' on '+r.agents.map(esc).join(", "):'')+(r.switches?' · switched '+r.switches+'×':'')+(now?' · '+now:'')+(r.tests?' · tests: '+esc(r.tests):'')+(spend?' · '+spend:'')+(r.brief?' · brief: '+esc(r.brief)+(r.spentBrief?' ('+num(r.spentBrief)+' tokens)':''):'')+(r.startedAt?' · started '+rel(r.startedAt):'')+'</div>'+
+ '<div class="muted">'+where+' · '+(r.turns===1?"1 turn":r.turns?r.turns+" turns":"no turns yet")+(r.agents.length?' on '+r.agents.map(esc).join(", "):'')+(r.switches?' · switched '+r.switches+'×':'')+(now?' · '+now:'')+(r.tests?' · tests: '+esc(r.tests):'')+(spend?' · '+spend:'')+(r.brief?' · brief: '+esc(r.brief)+(r.spentBrief?' ('+num(r.spentBrief)+' tokens)':''):'')+(r.startedAt?' · started '+rel(r.startedAt):'')+'</div>'+why(r)+
  (r.phase==="interrupted"?'<div class="muted">its process stopped (a crash, a reboot or a kill) before it finished; <code>cli-baton relay --resume-all</code> picks it up where it was</div>'+'<div class="muted"><button type="button" class="resume" data-path="'+esc(r.path)+'" data-id="'+esc(r.id)+'">Resume</button> <span class="rs">'+esc(said[(r.path??"")+"|"+(r.id??"")]||"")+'</span></div>':'')+(r.phase==="finished"?verif(r.verification,r.status)+(r.summary?'<details><summary class="muted">summary</summary><div class="muted" style="white-space:pre-line">'+esc(r.summary)+'</div></details>':''):(r.verification?verif(r.verification,r.status):''))+(r.merge?'<div class="muted">'+(r.merge.clean?'merges cleanly into '+esc(r.merge.into):'conflicts with '+esc(r.merge.into)+' in '+r.merge.conflicts.map(esc).join(", "))+'</div>':'')+(r.phase!=="finished"&&(EV.byRelay[(r.project||"")+"|"+(r.id||r.branch||"")]||[]).length?'<div class="evs">'+EV.byRelay[(r.project||"")+"|"+(r.id||r.branch||"")].map((e)=>'<div class="ev">'+evLine(e,false)+'</div>').join("")+'</div>':'')+'</div>'}
 async function load(){const res=await fetch("/dashboard.json",{headers:auth()});
  if(res.status===401){const j=await res.json().catch(()=>({}));if(j.pair){$("sub").textContent="This device isn't paired yet.";$("pairbox").hidden=false;return}$("sub").textContent="Open the link printed by cli-baton dashboard (it carries the token).";return}
