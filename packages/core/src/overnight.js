@@ -48,7 +48,8 @@ export async function overnightReport({ projects = [], eventsDir = null, since, 
       const id = st.id ?? st.branch ?? null;
       const ended = (st.endedAt ?? 0) >= from;
       const row = {
-        project: p.name ?? basename(p.path ?? ""), id, goal: st.goal ?? null, branch: st.branch ?? null,
+        // The relay's own repository names it, as its events do (D-207); the folder may be a link or a short name.
+        project: st.repo ? basename(st.repo) : p.name ?? basename(p.path ?? ""), id, goal: st.goal ?? null, branch: st.branch ?? null,
         started: (st.startedAt ?? 0) >= from, status: st.status ?? null,
         done: st.status === "done" && ended, verified: st.status === "done" && ended && Boolean(st.verification?.ok),
         stuck: ENDED_NOT_DONE.has(st.status) && ended,

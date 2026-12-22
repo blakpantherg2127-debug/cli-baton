@@ -87,6 +87,13 @@ test("a whole relay in folders with spaces", () => {
   wholeRelay(s, s.proj);
 });
 
+test("the same project reached through a link with another name", () => {
+  const s = setup();
+  const link = join(s.root, "link to the repo");
+  symlinkSync(s.proj, link, process.platform === "win32" ? "junction" : "dir");
+  wholeRelay(s, link);
+});
+
 test("on Windows, the same project reached by its 8.3 short name", (t) => {
   if (process.platform !== "win32") return t.skip("Windows only");
   const s = setup();
@@ -109,4 +116,22 @@ test("the dashboard and report list one project once, whichever way its folder i
   registerRelay(registry, real, { id: "r1" });
   assert.deepEqual(projectFolders({ registryDir: registry, cwd: link }), [link], "the current folder's spelling, once");
   assert.deepEqual(projectFolders({ registryDir: registry, cwd: real }), [real]);
+});
+
+test("report counts a relay once when the folder's name (a short name) differs from its repository's", async () => {
+  const { overnightReport } = await import("../src/overnight.js");
+  const { writeRelay } = await import("../src/relay.js");
+  const { appendEvent, makeEvent } = await import("../src/events.js");
+  const root = realpathSync.native(mkdtempSync(join(tmpdir(), "spaced paths ")));
+  const repo = join(root, "a repo with spaces");
+  const stateDir = join(repo, ".clibaton");
+  const now = Date.now();
+  writeRelay({ stateDir }, { version: 1, id: "r1", repo, goal: "Add a step", branch: "baton/relay-r1", into: "main", status: "done", startedAt: now - 60000, endedAt: now - 1000, turns: [], verification: { ok: true } });
+  const events = join(root, "state dir");
+  appendEvent(events, makeEvent("relay-started", { relay: "r1", project: "a repo with spaces", goal: "Add a step" }, now - 60000));
+  appendEvent(events, makeEvent("done", { relay: "r1", project: "a repo with spaces", verified: true, turns: 1 }, now - 1000));
+  // As `report` run from C:\...\AREPOW~1 names it: by the folder as the user reached it.
+  const r = await overnightReport({ projects: [{ name: "AREPOW~1", path: repo, stateDir }], eventsDir: events, since: now - 3600000, now, merged: async () => false });
+  assert.equal(r.relays.started, 1);
+  assert.deepEqual(r.needing.map((n) => n.project), ["a repo with spaces"]);
 });

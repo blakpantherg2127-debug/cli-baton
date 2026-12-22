@@ -41,6 +41,10 @@ export function projectFolders({ registryDir = null, cwd = null } = {}) {
   if (registryDir) for (const r of Object.values(readRegistry(registryDir).relays ?? {})) if (r?.cwd) add(r.cwd);
   return [...seen.values()].filter((d) => existsSync(join(d, ".clibaton")));
 }
+/** A project's name as relays and their events record it: the folder's own name, not a link's or an 8.3 short name like AREPOW~1. */
+export function projectName(p) {
+  try { return basename(realpathSync.native(p)); } catch { return basename(p); }
+}
 /** A folder's one spelling: links and 8.3 short names resolved, case folded on Windows. */
 function folderKey(p) {
   let d = p;
@@ -123,7 +127,7 @@ function relayRow(st, project, now, alive) {
  */
 export async function dashboardReport(gw, { cwds = [], projects = null, now = Date.now(), quota = true, refresh = false, alive = pidAlive, sessions = true, learnMerges = true, events = true, readEvents = readEventLog } = {}) {
   // A project is a folder with its state in .clibaton, or (for the bench and embedders) any state folder.
-  const list = projects ?? cwds.map((cwd) => ({ name: basename(cwd), path: cwd, stateDir: join(cwd, ".clibaton") }));
+  const list = projects ?? cwds.map((cwd) => ({ name: projectName(cwd), path: cwd, stateDir: join(cwd, ".clibaton") }));
   const relays = [], queued = [], states = [];
   for (const { name: project, path, stateDir } of list) {
     const view = { stateDir };
