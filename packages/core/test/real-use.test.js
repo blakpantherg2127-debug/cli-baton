@@ -332,3 +332,15 @@ test("D-216: doctor says OpenCode Desktop was found when its database is there, 
   const r = spawnSync(process.execPath, [CLI, "doctor"], { cwd: h, env, encoding: "utf8", timeout: 120000 });
   assert.match(r.stdout, /opencode\s+OpenCode Desktop found: its sessions can be continued/);
 });
+
+test("D-216: an agent stopped by a signal (Ctrl-C, terminated) isn't failed over to the next, pricier agent", async () => {
+  const { GatewayError } = await import("../src/errors.js");
+  let second = 0;
+  const a = { id: "aa", kind: "cli", capabilities: () => ({ agentMode: true }), invoke: async () => { throw new GatewayError("claude exited with code 143: {\"type\":\"stream_event\"}"); } };
+  const b = { id: "bb", kind: "cli", capabilities: () => ({ agentMode: true }), invoke: async () => { second++; return { text: "ok", usage: { input: 1, output: 1 } }; } };
+  const gw = await createGateway({ adapters: [a, b], detect: false, stateDir: false, sharedStateDir: false, config: { targets: { aa: { adapter: "aa", provider: "p1" }, bb: { adapter: "bb", provider: "p2" } }, aliases: { both: ["aa", "bb"] } } });
+  try {
+    await assert.rejects(gw.run("both", "hi"), (e) => { assert.equal(e.code, "CANCELLED"); assert.match(e.message, /aa was stopped \(Ctrl-C or terminated\); no other agent was tried/); return true; });
+    assert.equal(second, 0, "the next agent never started");
+  } finally { await gw.close(); }
+});

@@ -444,6 +444,13 @@ export class Gateway {
         sem.release();
         ctx.cleanup();
         if (signal.aborted) throw abortError(signal);
+        // The agent's process was stopped from outside (Ctrl-C reached it, or it was terminated): the
+        // user is stopping, so no other agent is tried (D-216, found for real: a stopped Sonnet turn
+        // was taken for a backend error and the next try went to Opus).
+        if (/\bexited with code (?:130|143|3221225786|-1073741510)\b/.test(String(error?.message ?? ""))) {
+          attempts.push({ target: id, outcome: "error", cls: "cancelled", code: "CANCELLED", reason: "its process was stopped (Ctrl-C or terminated)", latencyMs: this.now() - t0 });
+          throw new GatewayError(`${id} was stopped (Ctrl-C or terminated); no other agent was tried`, { code: "CANCELLED", target: id, attempts });
+        }
         if (error?.quotaSnapshot) this.recordQuota(target, error.quotaSnapshot);
         const custom = adapter.classifyError?.(error, ctx);
         const c = custom ? { ...classifyError(error, { now: this.now(), cooldowns: this.settings.cooldowns, parseReset: adapter.parseReset }), ...custom } : classifyError(error, { now: this.now(), cooldowns: this.settings.cooldowns, parseReset: adapter.parseReset });
