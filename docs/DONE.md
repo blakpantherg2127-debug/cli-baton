@@ -27,6 +27,11 @@ A relay is **done** only when all of these hold for one committed revision on it
    the relay runs your test command once more with the original versions of those files, and they
    must pass on the new code. Tests the agent added to those files don't
    count here. If the goal itself changes what those tests check, pass `--allow-test-changes`.
+   **Tests that already failed before the relay started still count,** since they are usually
+   the task. Every prompt names them, and tells the agent to say so, not chase one that fails for
+   a reason outside the code (a missing tool, a broken install). If they aren't the task, pass
+   `--ignore-failing-before`, also with `--resume`: done then doesn't wait for them (any the goal
+   names still count), and the done line says how many were left failing.
 3. **Every acceptance check passes** (`--check "node check.js"`, as many as you like). This is how
    you say what "finished" means beyond "the old tests still pass".
    **Every hidden check passes too** (`--hidden-check "node ~/checks/rotate-edge.js"`). A hidden

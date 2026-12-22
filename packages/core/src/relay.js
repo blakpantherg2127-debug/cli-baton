@@ -212,8 +212,14 @@ async function git(cwd, args, signal) {
 
 /** The prompt for a turn: the goal first, then short "continue" prompts that carry the test state. */
 export function turnPrompt(st, tests) {
+  const note = failingBeforeNote(st);
+  const body = promptBody(st, tests);
+  return note ? `${body}\n\n${note}` : body;
+}
+
+function promptBody(st, tests) {
   // Corrections the user made since the last turn: said first, whatever else the turn is about.
-  if (st.pendingCorrections?.length) return `The user corrected the task. Where this differs from what was asked before, this holds now:\n${st.pendingCorrections.map((c) => `- ${c}`).join("\n")}\n\n${turnPrompt({ ...st, pendingCorrections: null }, tests)}`;
+  if (st.pendingCorrections?.length) return `The user corrected the task. Where this differs from what was asked before, this holds now:\n${st.pendingCorrections.map((c) => `- ${c}`).join("\n")}\n\n${promptBody({ ...st, pendingCorrections: null }, tests)}`;
   if (!st.turns.length && st.pickedUp) {
     return `Continue the task where we left off. Check the current state of the repo first. If the handoff says something was in progress when the session stopped, finish that first; then continue with the latest request. When the task is complete, \`${st.verify}\` must pass. cli-baton runs it after every turn and commits a checkpoint.${testsAdvice(st) ? ` ${testsAdvice(st)}` : ""}`;
   }
@@ -222,7 +228,7 @@ export function turnPrompt(st, tests) {
   }
   // The last turn ended on a question and changed nothing: say plainly that no one will answer.
   if (st.asked) {
-    const rest = turnPrompt({ ...st, asked: null }, tests);
+    const rest = promptBody({ ...st, asked: null }, tests);
     return `You ended your last turn with a question and changed nothing ("${st.asked.question}"). Nobody can answer: this runs unattended. Choose what the goal most likely means, say what you chose in your final message, and do the task now.\n\n${rest}`;
   }
   if (st.uncommitted) {
@@ -238,7 +244,9 @@ export function turnPrompt(st, tests) {
   if (st.pendingReview) {
     return `Continue the task. \`${st.verify}\` passes, but a reviewer (${st.pendingReview.by}) found these problems. Fix them, and keep \`${st.verify}\` passing:\n${st.pendingReview.issues.map((i) => `- ${i}`).join("\n")}`;
   }
-  const failing = tests?.failures?.length ? ` Failing: ${tests.failures.slice(0, 8).map((f) => f.name ?? f).join("; ")}.` : "";
+  const excused = new Set(excusedTests(st));
+  const now = (tests?.failures ?? []).map((f) => f.name ?? f).filter((n) => !excused.has(n));
+  const failing = now.length ? ` Failing: ${now.slice(0, 8).join("; ")}.` : "";
   const flaky = st.flaky?.length ? ` These tests are flaky (they failed and then passed with no change), so cli-baton re-runs them and doesn't count them; leave them alone: ${st.flaky.slice(0, 5).join("; ")}.` : "";
   const merged = st.catchUp?.pending ? ` cli-baton merged the latest \`${st.catchUp.into}\` into this branch, because it changed while you worked${st.catchUp.conflicts?.length ? ` (with conflicts in ${st.catchUp.conflicts.slice(0, 5).join(", ")})` : ""}: make the task's change work with what changed there, and don't undo those changes.` : "";
   // A switched-in agent sees only these later prompts: with a slow suite it needs the advice too.
@@ -274,6 +282,66 @@ export function turnLimit(gw, st) {
 export function testsAdvice(st) {
   if (!(st.testMs >= SLOW_TESTS_MS)) return "";
   return `\`${st.verify}\` takes about ${Math.round(st.testMs / 60000)} minutes, and cli-baton runs it after your turn: run only the tests for what you change, not the whole suite.`;
+}
+
+/**
+ * Tests that already failed before any change (D-193). Usually they are the task: an acceptance test
+ * written first. Sometimes they fail for a reason outside the code (a broken install, a missing tool,
+ * no network), and an agent told only "make the tests pass" chases them: a night of relays on a
+ * machine whose npm links were broken spent about 200K tokens in one turn that way. So every prompt
+ * names them and says what to do when one can't be fixed in the code; done still needs them to pass,
+ * unless --ignore-failing-before says they aren't part of the task (a test the goal names stays part
+ * of it). A relay stuck on those tests alone says so, and how to go on.
+ */
+export function failingAtBaseline(v) {
+  if (!v || v.incomplete || passes(v)) return [];
+  const names = failNames(v);
+  if (!names.length || !Number.isInteger(v.failed) || v.failed > names.length) return [];
+  return [...new Set(names)].slice(0, 200);
+}
+/** The tests done doesn't wait for: with --ignore-failing-before, those that failed before, but for any the goal names. */
+export function excusedTests(st) {
+  if (!st?.ignoreFailingBefore || !st.failingBefore?.length) return [];
+  const goal = String(st.goal ?? "").toLowerCase();
+  // A short name ("a", "parse") would be found in almost any goal: only a name of 6 characters or more counts as named.
+  return st.failingBefore.filter((n) => String(n).length < 6 || !goal.includes(String(n).toLowerCase()));
+}
+/** Whether a test run finishes the task: it passes, or (with --ignore-failing-before) every test that fails failed before. */
+export function passesTask(st, t) {
+  if (passes(t)) return true;
+  const excused = excusedTests(st);
+  if (!excused.length || !t || t.incomplete) return false;
+  const names = failNames(t);
+  if (!names.length || !Number.isInteger(t.failed) || t.failed > names.length) return false;
+  const set = new Set(excused);
+  return names.every((n) => set.has(n));
+}
+/** Whether every test still failing failed before the relay started (and none is excused): the hint for a stuck relay. */
+export function onlyFailingBefore(st, t) {
+  if (!st?.failingBefore?.length || !t || t.incomplete || passes(t)) return false;
+  const names = failNames(t);
+  if (!names.length || !Number.isInteger(t.failed) || t.failed > names.length) return false;
+  const set = new Set(st.failingBefore);
+  return names.every((n) => set.has(n));
+}
+const listTests = (a, max = 8) => `${a.slice(0, max).map((n) => `\`${n}\``).join(", ")}${a.length > max ? ` and ${a.length - max} more` : ""}`;
+/** What every prompt says about those tests, or "". */
+export function failingBeforeNote(st) {
+  const a = st.failingBefore ?? [];
+  if (!a.length) return "";
+  const one = a.length === 1;
+  const excused = new Set(excusedTests(st));
+  if (excused.size) {
+    const left = a.filter((n) => !excused.has(n));
+    return `${excused.size === 1 ? "This test" : `These ${excused.size} tests`} already failed before any change and ${excused.size === 1 ? "is" : "are"} not part of this task: ${listTests([...excused])}. Leave ${excused.size === 1 ? "it" : "them"} alone and don't spend time on ${excused.size === 1 ? "it" : "them"}; cli-baton doesn't count ${excused.size === 1 ? "it" : "them"}.${left.length ? ` ${left.length === 1 ? "This one" : "These"} also failed before, and the task names ${left.length === 1 ? "it" : "them"}, so ${left.length === 1 ? "it is" : "they are"} part of the work: ${listTests(left)}.` : ""}`;
+  }
+  return `${one ? "This test" : `These ${a.length} tests`} already failed before any change: ${listTests(a)}. ${one ? "It is" : "They are"} probably what the task is about. If one fails for a reason outside the code (a tool that isn't installed, a broken install, no network), don't chase it: say which and why in your final message.`;
+}
+/** The done line's words for tests left failing that failed before, or "". */
+export function failingBeforeWords(st, t) {
+  if (passes(t)) return "";
+  const n = new Set(failNames(t)).size;
+  return n ? `${n} test${n === 1 ? " was" : "s were"} already failing before the relay started (left out with --ignore-failing-before)` : "";
 }
 
 /**
@@ -556,6 +624,8 @@ async function runRelay(gw, o) {
   }
 
   if (st.worktree) o = { ...o, cwd: st.worktree, repo: st.repo ?? o.repo };
+  // Also on --resume: a relay stuck on tests that failed before it started can go on without them (D-193).
+  if (o.ignoreFailingBefore && !st.ignoreFailingBefore) { st.ignoreFailingBefore = true; writeRelay(gw, st); }
   // What was asked, kept apart from what the agents say they did: the original ask, the user's
   // corrections and what they superseded, and review findings still open (D-142).
   if (!("verifyRequirements" in st)) st.verifyRequirements = o.verifyRequirements !== false;
@@ -632,6 +702,8 @@ async function runRelay(gw, o) {
         else delete st.projectChecks;
       }
       st.baseline = { tests: summarize(v), checks, ...(project.length ? { project } : {}), at: now() };
+      const before = failingAtBaseline(v);
+      if (before.length) st.failingBefore = before;
       if (longest >= SLOW_TESTS_MS) st.testMs = longest;
       if (!st.verifyTimeoutSet) {
         const floor = o.verifyTimeoutFloorMs ?? VERIFY_LIMIT_MS;
@@ -692,6 +764,9 @@ async function runRelay(gw, o) {
     const stopped = st.strays?.filter((x) => x.stopped) ?? [];
     if (stopped.length) summary += ` Note: stopped ${stopped.length === 1 ? "a process" : `${stopped.length} processes`} left running after a turn (${describeStrays(stopped)}).`;
     if (left.length) summary += ` Note: ${left.length === 1 ? "a process" : `${left.length} processes`} left running after a turn ${left.length === 1 ? "is" : "are"} still running (${describeStrays(left)}).`;
+    // Stuck on tests that failed before the relay started, and nothing else (D-193): say so, and how to go on if they aren't the task.
+    if ((status === "stuck" || status === "limit") && onlyFailingBefore(st, lastTests) && !excusedTests(st).length) summary += ` Every test still failing already failed before the relay started (${listTests(failNames(lastTests), 5)}). If they aren't part of the task, \`cli-baton relay --resume --ignore-failing-before\` finishes without them.`;
+    if (status === "done" && !passes(lastTests) && excusedTests(st).length) st.leftFailing = [...new Set(failNames(lastTests))].slice(0, 200);
     if (st.worktree && st.into && (st.turns.length || st.partials?.length || st.recoveries?.length)) {
       const m = await mergeCheck(o.repo, st.branch, st.into, o.signal).catch(() => null);
       if (m) { st.merge = m; extra = { ...extra, merge: m }; summary += m.clean ? ` It merges cleanly into ${m.into}.` : ` It conflicts with ${m.into} in ${m.conflicts.join(", ")}: resolve those when you merge.`; }
@@ -892,7 +967,7 @@ async function runRelay(gw, o) {
     }
     if (!u?.merged) break;
     lastTests = summarize(await rerunIfFlaky(st, await runVerify(st.verify, o.cwd, vopts(st, o, gw)).catch(() => null), () => runVerify(st.verify, o.cwd, vopts(st, o, gw)).catch(() => null), info));
-    if (!passes(lastTests)) {
+    if (!passesTask(st, lastTests)) {
       writeRelay(gw, st);
       info(`  ✗ not done yet: after merging the latest ${st.into}, \`${st.verify}\` ${lastTests?.summary ?? "fails"}`);
       return null;
@@ -950,7 +1025,8 @@ async function runRelay(gw, o) {
       const cutOff = [...(st.partials ?? []), ...(st.recoveries ?? [])];
       const agents = new Set([...st.turns, ...cutOff].map((t) => t.target));
       const interrupted = cutOff.length ? `, with ${cutOff.length} turn(s) cut off` : "";
-      const done = `Done in ${st.turns.length} turn(s) across ${agents.size} agent(s)${interrupted}${sw}${rolled}: \`${st.verify}\` passes${head ? ` on commit ${head}` : ""}${ver?.note ? ` (${ver.note})` : ""}.`;
+      const before = failingBeforeWords(st, lastTests);
+      const done = `Done in ${st.turns.length} turn(s) across ${agents.size} agent(s)${interrupted}${sw}${rolled}: \`${st.verify}\` passes${before ? ` but for the tests that failed before` : ""}${head ? ` on commit ${head}` : ""}${ver?.note ? ` (${ver.note})` : ""}.${before ? ` ${before[0].toUpperCase()}${before.slice(1)}.` : ""}`;
       const L = st.ledger;
       const rev = L?.rev ?? 0;
       const strict = st.verifyRequirements !== false && Boolean(L?.items?.length);
@@ -1039,7 +1115,7 @@ async function runRelay(gw, o) {
     if (regate) {
       regate = false;
       const at = (await git(o.cwd, ["rev-parse", "HEAD"], o.signal)).out;
-      if (at === st.pendingApproval.commit && passes(lastTests)) {
+      if (at === st.pendingApproval.commit && passesTask(st, lastTests)) {
         info(`  the work on ${at.slice(0, 7)} passed before and waits for ${st.pendingApproval.kind === "review" ? "a review" : "a check of what was asked"}; asking again`);
         const r = await onPass(st.turns.at(-1)?.target);
         if (r) return r;
@@ -1068,7 +1144,7 @@ async function runRelay(gw, o) {
         if (t) { if (c.sha) t.commit = c.sha; t.diffHash = c.treeHash; delete t.uncommitted; }
         writeRelay(gw, st);
         info(`  checkpoint committed on retry${c.sha ? ` · ${c.sha.slice(0, 8)}` : ""}`);
-        if (passes(lastTests)) {
+        if (passesTask(st, lastTests)) {
           // The passing check ran before the commit: run it again on the committed revision.
           let v;
           try {
@@ -1078,8 +1154,8 @@ async function runRelay(gw, o) {
           lastTests = summarize(v);
           if (t) t.tests = lastTests;
           writeRelay(gw, st);
-          info(`  ${passes(lastTests) ? "✓" : "✗"} ${st.verify} on the committed revision: ${lastTests.summary}`);
-          if (passes(lastTests)) { const r = await onPass(t?.target); if (r) return r; }
+          info(`  ${passesTask(st, lastTests) ? "✓" : "✗"} ${st.verify} on the committed revision: ${lastTests.summary}`);
+          if (passesTask(st, lastTests)) { const r = await onPass(t?.target); if (r) return r; }
         }
         continue;
       }
@@ -1208,28 +1284,28 @@ async function runRelay(gw, o) {
     // would pass a regression (reproduced: verify output over its limit reused the last pass).
     lastTests = summarize(ws && ws.runId === runId ? ws : null) ?? { command: st.verify, exitCode: null, incomplete: "NO_RESULT", passed: 0, failed: 0, summary: "no result for this turn", failures: [] };
     await afterTurn(o, st, info, snap, o.signal);
-    if (!passes(lastTests)) lastTests = summarize(await rerunIfFlaky(st, lastTests, () => runVerify(st.verify, o.cwd, vopts(st, o, gw)).catch(() => null), info));
-    let passed = passes(lastTests);
+    if (!passesTask(st, lastTests)) lastTests = summarize(await rerunIfFlaky(st, lastTests, () => runVerify(st.verify, o.cwd, vopts(st, o, gw)).catch(() => null), info));
+    let passed = passesTask(st, lastTests);
     const commit = await checkpoint(o.cwd, info, `relay turn ${st.turns.length + 1} (${result.target}): ${passed ? "tests pass" : lastTests.summary ?? `${lastTests.failed} failing`}`, o.signal);
     // The agent changed nothing and the tests still fail. Before that counts as no progress, run
     // them once more on the same code: a test the task started with may be one that flakes.
     const unchanged = commit.ok && Boolean(kept(st.turns.at(-1))?.diffHash) && kept(st.turns.at(-1)).diffHash === commit.treeHash;
     if (!passed && unchanged) {
       lastTests = summarize(await rerunIfFlaky(st, lastTests, () => runVerify(st.verify, o.cwd, vopts(st, o, gw)).catch(() => null), info, { always: true }));
-      passed = passes(lastTests);
+      passed = passesTask(st, lastTests);
     }
     // A commit hook changed what was committed: the passing run was on other code. Run it on the commit.
     if (passed && commit.ok && commit.hookChanged) {
       info(`  a commit hook changed what was committed; running \`${st.verify}\` again on the commit`);
       lastTests = summarize(await rerunIfFlaky(st, await runVerify(st.verify, o.cwd, vopts(st, o, gw)).catch(() => null), () => runVerify(st.verify, o.cwd, vopts(st, o, gw)).catch(() => null), info));
-      passed = passes(lastTests);
+      passed = passesTask(st, lastTests);
     }
     addSpend(st, result);
     delete st.inFlight;
     st.crashes = 0;
     // An agent that says it's finished while the tests fail made a false done claim (D-178).
     const claimed = claimsDone(result.text);
-    st.turns.push({ n: st.turns.length + 1, target: result.target, ...(claimed ? { claimedDone: true, ...(passes(lastTests) ? {} : { falseDone: true }) } : {}), handoffFrom: result.handoff?.from ?? null, at: now(), tests: lastTests, commit: commit.sha, diffHash: commit.treeHash, head: (await git(o.cwd, ["rev-parse", "HEAD"], o.signal)).out || null, headBefore, ...(result.usage ? { usage: { input: result.usage.input ?? 0, output: result.usage.output ?? 0, usd: result.cost?.usd ?? 0, ...(Number.isFinite(result.cost?.apiUsd) ? { apiUsd: result.cost.apiUsd } : {}) } } : {}), ...(commit.ok ? {} : { uncommitted: true }) });
+    st.turns.push({ n: st.turns.length + 1, target: result.target, ...(claimed ? { claimedDone: true, ...(passesTask(st, lastTests) ? {} : { falseDone: true }) } : {}), handoffFrom: result.handoff?.from ?? null, at: now(), tests: lastTests, commit: commit.sha, diffHash: commit.treeHash, head: (await git(o.cwd, ["rev-parse", "HEAD"], o.signal)).out || null, headBefore, ...(result.usage ? { usage: { input: result.usage.input ?? 0, output: result.usage.output ?? 0, usd: result.cost?.usd ?? 0, ...(Number.isFinite(result.cost?.apiUsd) ? { apiUsd: result.cost.apiUsd } : {}) } } : {}), ...(commit.ok ? {} : { uncommitted: true }) });
     // A turn that changed nothing and ended on a question waited for an answer no one will give.
     const question = !commit.sha && commit.ok ? questionIn(result.text) : null;
     if (question) {
@@ -1774,7 +1850,7 @@ async function cleanCheckout(gw, st, o, info, sha) {
       const once = () => runVerify(c, dir, vopts(st, o, gw)).catch((e) => ({ exitCode: null, summary: e.message }));
       // The same code just passed in the worktree, so a test that fails here may be a flake.
       const r = c === st.verify ? await rerunIfFlaky(st, await once(), once, info, { always: true, twice: true }) : await once();
-      if (r.exitCode !== 0) return { ok: false, problem: hidden ? "a hidden acceptance check fails" : `\`${c}\` fails (${r.summary ?? `exit ${r.exitCode}`})` };
+      if (c === st.verify ? !passesTask(st, r) : r.exitCode !== 0) return { ok: false, problem: hidden ? "a hidden acceptance check fails" : `\`${c}\` fails (${r.summary ?? `exit ${r.exitCode}`})` };
       // A test file that exists on disk but isn't committed (untracked, ignored) runs here only if committed.
       const base = st.baseline?.tests?.passed;
       if (c === st.verify && r.counted && Number.isInteger(base) && base > 0 && r.passed < base) return { ok: false, problem: `only ${r.passed} tests pass, but ${base} passed before any change: a test file isn't committed (untracked or ignored?). Commit it` };
@@ -1806,7 +1882,9 @@ async function learnFromTurn(lessons, st, o, tests, commit, agent) {
 }
 
 function summarize(t) {
-  return t ? { command: t.command, exitCode: t.exitCode, ...(t.incomplete ? { incomplete: t.incomplete } : {}), ...(t.flaky ? { flaky: t.flaky } : {}), passed: t.passed, failed: t.failed, summary: t.summary, failures: (t.failures ?? []).slice(0, 20) } : null;
+  // Past 20 failures only their names are kept, so the tests that failed before any change (D-193) can still be told apart.
+  const more = (t?.failures?.length ?? 0) > 20 ? { failedNames: failNames(t).slice(0, 200) } : {};
+  return t ? { command: t.command, exitCode: t.exitCode, ...(t.incomplete ? { incomplete: t.incomplete } : {}), ...(t.flaky ? { flaky: t.flaky } : {}), passed: t.passed, failed: t.failed, summary: t.summary, failures: (t.failures ?? []).slice(0, 20), ...more } : null;
 }
 /** The verify command's exit code decides; a check that didn't finish never passes; older records without an exit code fall back to the counts. */
 export function passes(t) {
@@ -1814,7 +1892,7 @@ export function passes(t) {
   return Number.isInteger(t.exitCode) ? t.exitCode === 0 : t.failed === 0 && t.passed > 0;
 }
 
-const failNames = (t) => (t?.failures ?? []).map((f) => (typeof f === "string" ? f : f?.name)).filter(Boolean);
+const failNames = (t) => (t?.failedNames ?? (t?.failures ?? []).map((f) => (typeof f === "string" ? f : f?.name))).filter(Boolean);
 
 /**
  * Flaky tests. A failing run whose failures could be flakes is run again on the same code; a test

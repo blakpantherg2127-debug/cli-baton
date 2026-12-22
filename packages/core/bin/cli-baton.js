@@ -111,6 +111,9 @@ const HELP_RELAY = `cli-baton relay: start a long task once, or finish a walled 
            --clean-verify        before done, run setup, verify and checks again in a fresh checkout
            --allow-test-changes  accept work that changes what existing tests expect (by default
                          the original versions of any test file the work changed must still pass)
+           --ignore-failing-before  tests that already failed before the relay started aren't
+                         part of the task: done doesn't wait for them and the agents leave them
+                         alone (a test the goal names still counts); works with --resume too
            --no-project-checks   don't require the project's own checks besides its tests (a
                          typecheck or lint script, make lint, go vet) to pass at done; by default
                          those that pass before any change must still pass
@@ -214,6 +217,9 @@ The main path: watch, continue, relay
            --clean-verify        before done, run setup, verify and checks again in a fresh checkout
            --allow-test-changes  accept work that changes what existing tests expect (by default
                          the original versions of any test file the work changed must still pass)
+           --ignore-failing-before  tests that already failed before the relay started aren't
+                         part of the task: done doesn't wait for them and the agents leave them
+                         alone (a test the goal names still counts); works with --resume too
            --no-project-checks   don't require the project's own checks besides its tests (a
                          typecheck or lint script, make lint, go vet) to pass at done; by default
                          those that pass before any change must still pass
@@ -595,7 +601,7 @@ async function main() {
         review: flags.has("--review") || flags.has("--review-by"), reviewBy: flag("--review-by"), reviewRounds: num("--review-rounds"),
         verifyRequirements: !flags.has("--no-verify-requirements"), verifyRounds: num("--verify-rounds"), correct: all("--correct"),
         maxCost: num("--max-cost"), maxTokens: num("--max-tokens"), maxCrashes: num("--max-crashes"), setup: flag("--setup"), verifyTimeoutMs: flag("--verify-timeout") != null ? Math.round(Number(flag("--verify-timeout")) * 60000) || undefined : undefined,
-        check: all("--check"), hiddenCheck: all("--hidden-check"), protect: all("--protect"), cleanVerify: flags.has("--clean-verify"), allowTestChanges: flags.has("--allow-test-changes"), projectChecks: !flags.has("--no-project-checks"), keepProcesses: flags.has("--keep-processes"), updateBranch: !flags.has("--no-update-branch"), baseline: !flags.has("--no-baseline"),
+        check: all("--check"), hiddenCheck: all("--hidden-check"), protect: all("--protect"), cleanVerify: flags.has("--clean-verify"), allowTestChanges: flags.has("--allow-test-changes"), ignoreFailingBefore: flags.has("--ignore-failing-before"), projectChecks: !flags.has("--no-project-checks"), keepProcesses: flags.has("--keep-processes"), updateBranch: !flags.has("--no-update-branch"), baseline: !flags.has("--no-baseline"),
         switchAfter: flags.has("--no-switch") ? 0 : num("--switch-after"), switchAt: flags.has("--no-switch") ? 100 : switchAt, maxRollbacks: flags.has("--no-rollback") ? 0 : undefined, learn: !flags.has("--no-learn"),
         notify: (n) => desktopNotify(n), pr: flags.has("--pr"), brief: flags.has("--no-brief") ? "off" : flag("--brief"),
         notifyPhone: async (m) => (await import("../src/notify.js")).sendNotification(m, { config: gw.settings?.notify }) };
