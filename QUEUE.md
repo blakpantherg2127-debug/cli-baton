@@ -200,7 +200,7 @@ BASE: main
 MERGE: when green
 
 ## 13. An unexpected crash tells the tester what to send
-STATUS: TAKEN by cloud
+STATUS: PR #209
 FOR: cloud
 WHY: beta readiness. When cli-baton itself throws something it didn't expect, a tester sees a Node stack
 trace and nothing else, and the report they send lacks what we need.
@@ -216,7 +216,7 @@ BASE: main
 MERGE: when green
 
 ## 14. The README's first screen sells and starts the beta
-STATUS: TAKEN by cloud
+STATUS: PR #208
 FOR: cloud
 WHY: beta readiness. A tester decides from the first screen of the README. It should say in five lines what
 cli-baton does, show one real relay's done line, link QUICKSTART.md, and say what's been tested for real.
