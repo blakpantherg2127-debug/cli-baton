@@ -871,6 +871,7 @@ async function runRelay(gw, o) {
   // Where a rollback may go back to at most: the branch as it was before the first turn (D-159).
   if (!st.turns.length && !st.startHead) { st.startHead = (await git(o.cwd, ["rev-parse", "HEAD"], o.signal)).out || null; writeRelay(gw, st); }
   let failedRounds = 0;
+  let lastFail = null; // the last agent failure this round, for the summary (D-216)
   const onTargets = o.on?.length ? o.on.flatMap((n) => resolveOn(gw, n)) : null;
   // Automatic switching and learning: what kind of task this is, and each agent's track record on it.
   const adapterOf = (t) => gw.config.targets[t]?.adapter ?? t;
@@ -1437,6 +1438,8 @@ async function runRelay(gw, o) {
         if (o.signal?.aborted) break;
         const a = e.attempts?.find((x) => x.outcome === "error") ?? e.attempts?.[0];
         info(`  ${target} stopped: ${a?.code ?? e.code}${a?.reason ? `: ${a.reason}` : ""}`);
+        // Kept for the summary if no agent can go on: what went wrong and how to fix it (D-216).
+        lastFail = { target, code: a?.code ?? e.code, cls: a?.cls ?? null, reason: a?.reason ?? e.message, hint: a?.hint ?? e.hint ?? null };
         stops[target] = COOLING.has(a?.cls) ? "limit" : "error";
         record?.record(st.kind, adapterOf(target), stops[target]);
       }
@@ -1446,9 +1449,14 @@ async function runRelay(gw, o) {
       // Every candidate failed this round. Agents at a limit are waited out at the top of the loop.
       // Other failures (sign-in, bad output) don't fix themselves: retry a few rounds, then stop.
       const stillReady = ordered.filter((t) => gw.status().targets.some((s) => s.target === t && s.state === "ready"));
-      if (!stillReady.length) continue; // every one of them just hit a limit: wait for the reset
-      if (++failedRounds < cfg.failedRounds) continue;
-      return await finish("unavailable", `No agent could take turn ${st.turns.length + 1}: ${failure?.code ?? "error"}. Work so far is on ${st.branch}.`);
+      if (!stillReady.length && !["config", "auth"].includes(lastFail?.cls)) continue; // every one of them just hit a limit: wait for the reset
+      // A sign-in or setup problem (an untrusted folder, say) doesn't fix itself: no more rounds (D-216).
+      if (++failedRounds < cfg.failedRounds && !["config", "auth"].includes(lastFail?.cls)) continue;
+      // Found for real: "No agent could take turn 1: ALL_TARGETS_COOLING", with the agent's own reason and
+      // fix (trust the folder in Gemini) nowhere in what the user saw.
+      const reason = String(lastFail?.reason ?? lastFail?.code ?? "").slice(0, 300).replace(/\s+$/, "");
+      const why = lastFail ? ` ${lastFail.target}: ${reason}${/[.!?]$/.test(reason) ? "" : "."}${lastFail.hint ? ` ${lastFail.hint}` : ""}` : "";
+      return await finish("unavailable", `No agent could take turn ${st.turns.length + 1}: ${lastFail?.code ?? failure?.code ?? "error"}.${why} Work so far is on ${st.branch}.`);
     }
 
     failedRounds = 0;

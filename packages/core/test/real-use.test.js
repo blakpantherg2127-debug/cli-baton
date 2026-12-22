@@ -364,3 +364,25 @@ test("D-216: a queue file can be plain text, one task per line; broken JSON is a
   assert.throws(() => loadTasks("\n# nothing\n", { verify: "exit 0" }), (e) => e.code === "INVALID_REQUEST" && /holds no tasks/.test(e.message));
   assert.equal(loadTasks('[{"goal": "a", "verify": "npm test"}]').length, 1, "JSON still works");
 });
+
+test("D-216: a relay's worktree inherits your Gemini trust of its repository; an untrusted one stops at once with the fix", async () => {
+  const { geminiTrusts } = await import("../src/adapters/gemini-cli.js");
+  const h = mkdtempSync(join(tmpdir(), "gem-"));
+  mkdirSync(join(h, ".gemini"));
+  writeFileSync(join(h, ".gemini", "trustedFolders.json"), JSON.stringify({ "c:/work": "TRUST_FOLDER", "c:/work/secret": "DO_NOT_TRUST", "c:/other/child": "TRUST_PARENT" }));
+  const env = { HOME: h, USERPROFILE: h };
+  assert.equal(geminiTrusts("C:\\work\\proj", env), true);
+  assert.equal(geminiTrusts("C:\\work\\secret\\x", env), false, "DO_NOT_TRUST wins");
+  assert.equal(geminiTrusts("C:\\other\\sibling", env), true, "TRUST_PARENT trusts the parent's folders");
+  assert.equal(geminiTrusts("C:\\elsewhere", env), false);
+  // A relay whose only agent fails on setup stops after one round and says how to fix it.
+  const { GatewayError } = await import("../src/errors.js");
+  const dir = repo();
+  const a = { id: "aa", kind: "cli", capabilities: () => ({ agentMode: true }), invoke: async () => { throw new GatewayError("gemini refused to run in an untrusted folder", { code: "CONFIG_INVALID", hint: "Trust that folder in Gemini once." }); } };
+  const gw = await createGateway({ adapters: [a], detect: false, stateDir: join(dir, ".clibaton"), sharedStateDir: false, config: { targets: { aa: { adapter: "aa", provider: "aa" } } } });
+  try {
+    const r = await relay(gw, { ...quiet, cwd: dir, goal: "Write three steps.", verify: "node check.js", setup: "none" });
+    assert.equal(r.status, "unavailable");
+    assert.match(readRelay(gw).summary, /No agent could take turn 1: CONFIG_INVALID\. aa: gemini refused to run in an untrusted folder\. Trust that folder in Gemini once\./);
+  } finally { await gw.close(); }
+});
