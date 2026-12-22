@@ -195,7 +195,9 @@ export class Learner {
     const was = scored.find((c) => c.target === candidates[0].target);
     const rel = (n) => `${n} relay${n === 1 ? "" : "s"}`;
     const reason = !changed ? null
-      : explore ? `learned: ${order[0].arm} tried for this kind of task (${rel(order[0].n)})`
+      // Found for real: "learned: claude:balanced tried for this kind of task (0 relays)". Exploring
+      // isn't something learned; say it's a try, and on what (D-216).
+      : explore ? (order[0].n ? `trying ${order[0].arm} again on ${kind} to compare (${rel(order[0].n)} so far)` : `trying ${order[0].arm} on ${kind} to learn how it does (no relays yet)`)
       // Moved ahead without a record of its own: say why, which is the first choice's record (D-216).
       : order[0].n ? `learned: ${order[0].arm} did best on ${kind} (${rel(order[0].n)})`
       : `learned: ${was?.arm ?? candidates[0].arm} did poorly on ${kind} (${rel(was?.n ?? 0)}), so ${order[0].arm} goes first`;

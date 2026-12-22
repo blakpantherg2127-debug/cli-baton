@@ -384,5 +384,31 @@ test("D-216: a relay's worktree inherits your Gemini trust of its repository; an
     const r = await relay(gw, { ...quiet, cwd: dir, goal: "Write three steps.", verify: "node check.js", setup: "none" });
     assert.equal(r.status, "unavailable");
     assert.match(readRelay(gw).summary, /No agent could take turn 1: CONFIG_INVALID\. aa: gemini refused to run in an untrusted folder\. Trust that folder in Gemini once\./);
+    // In its own worktree, a relay that never ran a turn leaves neither the worktree nor an empty branch.
+    const wtDir = mkdtempSync(join(tmpdir(), "gem-wt-"));
+    const w = await relay(gw, { ...quiet, cwd: dir, goal: "Write three steps.", verify: "node check.js", worktree: true, id: "g1", worktreeDir: wtDir, setup: "none" });
+    assert.equal(w.status, "unavailable");
+    const st = readRelay(gw, "g1");
+    assert.match(st.summary, /Nothing was done, so its worktree and branch were removed\./);
+    assert.doesNotMatch(st.summary, /Work so far is on/);
+    assert.equal(existsSync(st.worktree), false);
+    assert.equal(execFileSync("git", ["-C", dir, "branch", "--list", "baton/relay-g1"], { encoding: "utf8" }).trim(), "");
   } finally { await gw.close(); }
+});
+
+test("D-216: Claude's streamed messages are separate lines, not glued together", async () => {
+  const { default: claude } = await import("../src/adapters/claude.js");
+  const ev = (event) => JSON.stringify({ type: "stream_event", event });
+  const lines = [
+    ev({ type: "content_block_start", index: 0, content_block: { type: "text", text: "" } }),
+    ev({ type: "content_block_delta", index: 0, delta: { type: "text_delta", text: "Need to know how to run the demo." } }),
+    ev({ type: "content_block_start", index: 1, content_block: { type: "tool_use", name: "Read" } }),
+    ev({ type: "content_block_start", index: 2, content_block: { type: "text", text: "" } }),
+    ev({ type: "content_block_delta", index: 2, delta: { type: "text_delta", text: "I added a section." } }),
+    JSON.stringify({ type: "result", subtype: "success", is_error: false, result: "I added a section.", session_id: "s1", usage: { input_tokens: 5, output_tokens: 5 } })
+  ].join("\n") + "\n";
+  const ctx = { env: {}, now: () => Date.now(), workDir: tmpdir(), log: { warn() {} }, spawn: async (o) => { o.onStdout?.(lines); return { code: 0, stdout: lines, stderr: "" }; } };
+  let text = "";
+  for await (const c of claude.stream({ prompt: "x", mode: "agent", cwd: tmpdir(), target: { id: "claude", bin: process.execPath, driver: "stream-json" } }, ctx)) if (c.type === "text") text += c.delta;
+  assert.equal(text, "Need to know how to run the demo.\nI added a section.");
 });

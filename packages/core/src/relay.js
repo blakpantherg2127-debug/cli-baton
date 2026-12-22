@@ -1048,6 +1048,18 @@ async function runRelay(gw, o) {
       const lines = describeLedger(st.ledger, tree);
       if (lines.length) asked = `\n\nWhat was asked:\n${lines.map((l) => `  ${l}`).join("\n")}`;
     }
+    // A relay that couldn't start and did nothing leaves no worktree or empty branch behind (D-216, found
+    // for real: two Gemini relays that never ran a turn left both, and said "Work so far is on …").
+    if (st.worktree && status !== "done" && !st.turns.length && !st.partials?.length && !st.recoveries?.length && st.base
+      && !(await git(o.cwd, ["status", "--porcelain"], o.signal)).out && (await git(o.repo, ["rev-list", "--count", `${st.base}..${st.branch}`], o.signal)).out === "0") {
+      unlinkOutsideLinks(st.worktree);
+      const rm = await git(o.repo, ["worktree", "remove", "--force", st.worktree], o.signal);
+      if (rm.ok) {
+        st.worktreeRemoved = true;
+        if ((await git(o.repo, ["branch", "-D", st.branch], o.signal)).ok) st.branchRemoved = true;
+        summary = summary.replace(/ Work so far is on [^ ]+\.$/, "").replace(/ Work so far is on [^ ]+\./, "") + " Nothing was done, so its worktree and branch were removed.";
+      }
+    }
     if (st.worktree && status === "done" && !(await git(o.cwd, ["status", "--porcelain"], o.signal)).out) {
       // Everything is committed on the branch, so the worktree (and its installed dependencies) can go.
       unlinkOutsideLinks(st.worktree); // never through a link: see links.js
