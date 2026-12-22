@@ -62,7 +62,9 @@ export async function betaCheck({ cli, node = process.execPath, env = process.en
       made = git("init", "-q").status === 0 && git("add", "-A").status === 0 && git("-c", "user.name=beta", "-c", "user.email=beta@example.invalid", "commit", "-qm", "start").status === 0;
       if (made) {
         // A Claude Code session in this project that stopped partway.
-        const top = git("rev-parse", "--show-toplevel").stdout.trim() || proj;
+        // The folder as cli-baton will see it (process.cwd()): on macOS that's the real path under
+        // /private, and on Windows it can be the short 8.3 form of the temp folder.
+        const top = spawnSync(node, ["-e", "process.stdout.write(process.cwd())"], { cwd: proj, encoding: "utf8" }).stdout || proj;
         const logDir = join(home, ".claude", "projects", top.replace(/[^A-Za-z0-9]/g, "-"));
         mkdirSync(logDir, { recursive: true });
         const t = Date.now() - 60000;
