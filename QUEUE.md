@@ -231,7 +231,7 @@ BASE: main
 MERGE: when green
 
 ## 15. `cli-baton feedback`: a tester's report in one command
-STATUS: OPEN
+STATUS: TAKEN by cloud
 FOR: cloud
 WHY: beta readiness. Testers will send feedback; what they send should hold what we need (versions, which
 agents, what the last relay did and why it stopped) and nothing private, without them assembling it.
@@ -247,7 +247,7 @@ BASE: main
 MERGE: when green
 
 ## 16. Uninstall leaves nothing a tester didn't keep
-STATUS: OPEN
+STATUS: TAKEN by cloud
 FOR: cloud
 WHY: beta readiness. A tester who tries cli-baton and leaves must be able to remove all of it: the login
 watcher, the skill and /baton command in Claude Code and Codex, the Claude Code hook, the app folder, and
