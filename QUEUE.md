@@ -62,7 +62,7 @@ BASE: main
 MERGE: when green
 
 ## 4. A one-page quickstart that is tested
-STATUS: TAKEN by cloud
+STATUS: PR #197
 FOR: cloud
 WHY: beta readiness. A tester needs one page from install to a first finished relay; README is long, and
 nothing checks that its first steps still work as written.
