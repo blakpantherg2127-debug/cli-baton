@@ -364,6 +364,25 @@ for deliveries still in flight before it exits.
 
 Phone notifications (above) are unchanged: they go out on the same events as before.
 
+## The first hour: what you might see, and what to do
+
+Each of these prints what happened and one line saying what to do. `test/first-hour-errors.test.js`
+triggers every one through the real CLI.
+
+| you see | what to do |
+| --- | --- |
+| `… is not a git repository` | Run `git init` and commit first. A relay works on a branch of a git repository. |
+| `the repository has no commits yet, so a relay has nothing to branch from` | Commit what's there (`git add -A` then `git commit -m start`), then run the relay again. |
+| `relay needs --verify: the command that proves the task is done` | No test command was found in the project. Pass one, for example `--verify "npm test"`. |
+| `the working tree has uncommitted changes` | Only with `--in-place`. Commit or stash them first, or drop `--in-place` so the relay works in its own worktree. |
+| `No agent can continue: none is ready …` | `cli-baton doctor` shows which agent CLIs it found and why each isn't ready (not installed, not signed in). |
+| `Every agent is at its usage limit. Waiting until …` | Nothing to fix: the relay carries on at the earliest reset. Stop it with Ctrl-C and run `cli-baton relay --resume --id <id>` later. |
+| `` `<command>` did not finish within … `` | The `--verify` command never exits (a watcher, or a hang). Give one that runs once and exits, or raise `--verify-timeout <minutes>`. |
+| `No pull request: …` | `gh` is missing or not signed in (`gh auth login`). The relay's work is kept; the line under it gives the command to open the pull request later. |
+| `a relay in this folder is already running (pid …)` | Wait for it, or stop it with Ctrl-C in its terminal. A relay that crashed leaves no lock that blocks you: a dead pid is ignored. |
+| `unknown option --x for relay (did you mean --y?)` | Fix the spelling; `cli-baton help relay` lists every option. Nothing was started. |
+| `unknown command "x"` | `cli-baton help all` lists every command. |
+
 ## Every error code
 
 Every error is a `GatewayError` with a `cls` (which drives failover and cooldowns), a `code`,
