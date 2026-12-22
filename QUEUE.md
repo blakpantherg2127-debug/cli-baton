@@ -91,10 +91,10 @@ D-NUMBER: D-200
 BASE: main
 MERGE: when green
 
-(Local note: D-199 is #195 and D-201 is #196, both local; D-200 is #198, D-202 is item 6. D-205 is #201 (local). D-208 is #205 (local, CI matrix). Next free: D-210.)
+(Local note: D-199 is #195 and D-201 is #196, both local; D-200 is #198, D-202 is item 6. D-205 is #201 (local). D-208 is #205 (local, CI matrix). D-209 is #206 (local). Next free: D-212.)
 
 ## 6. A clean-machine beta check that a tester can run
-STATUS: DONE (#199 merged; its own Windows fix covered the short temp path, so it didn't wait for #201)
+STATUS: DONE (#199 merged; its own Windows fix covered the short temp path, so it didn't wait for #201) · local real check: `cli-baton beta-check` on Windows with the real CLIs installed: all 6 steps pass, no model call
 FOR: cloud
 WHY: beta readiness. CI checks the install in temporary folders, but no single command tells a tester
 "your machine is ready, and here is what you'll see". The first minutes decide whether a tester stays.
@@ -184,7 +184,7 @@ BASE: main
 MERGE: when green
 
 ## 12. The test suite can never call a real agent
-STATUS: TAKEN by local
+STATUS: PR #206 (local; full suite on Windows with real CLIs present: 798 pass, 1 timing flake fixed in #207)
 FOR: local
 WHY: #204's test ran real Codex and Gemini turns on a developer machine with those CLIs installed (it set
 only CLAUDE_BIN to the fake). Any test that spawns the CLI with the developer's environment can do the
@@ -196,6 +196,37 @@ guard: a fake "real agent" first on PATH that fails the suite loudly if it is ev
 TEST: the whole suite on this Windows machine (which has the real CLIs) runs with the guard and calls
 nothing real; a test proves the guard trips when a test leaks the developer's PATH.
 D-NUMBER: D-209
+BASE: main
+MERGE: when green
+
+## 13. An unexpected crash tells the tester what to send
+STATUS: OPEN
+FOR: cloud
+WHY: beta readiness. When cli-baton itself throws something it didn't expect, a tester sees a Node stack
+trace and nothing else, and the report they send lacks what we need.
+BUILD: one top-level handler in bin/cli-baton.js for errors that aren't a GatewayError: print one line
+("cli-baton hit a bug it didn't expect"), the command to run (`cli-baton bug-report --last-crash`), and
+save the stack, the command line (arguments with secrets redacted the way bug-report already redacts),
+versions and the time to crash.json in the state folder (last 5 kept). bug-report --last-crash adds the
+newest, redacted. Exit 70. A GatewayError keeps its normal message and hint.
+TEST: a test command that throws on purpose (behind an env var only tests set) prints the one line and the
+command, writes crash.json with no secret from a fake env var in it, and bug-report --last-crash includes it.
+D-NUMBER: D-210
+BASE: main
+MERGE: when green
+
+## 14. The README's first screen sells and starts the beta
+STATUS: OPEN
+FOR: cloud
+WHY: beta readiness. A tester decides from the first screen of the README. It should say in five lines what
+cli-baton does, show one real relay's done line, link QUICKSTART.md, and say what's been tested for real.
+BUILD: rewrite the README above its first section: a one-sentence pitch, 3 short bullets (continue at a
+limit, finish unattended and verified, see it from your phone), a short real example (a done line from
+docs/DECISIONS.md's recorded real runs), "Start: docs/QUICKSTART.md", and one honest line on status (beta,
+unpublished, tested on Windows/macOS/Linux with Claude Code, Codex, Gemini, agy). Everything else stays.
+TEST: readme-commands and quickstart tests still pass; the first 40 lines link QUICKSTART.md and hold no
+command that doesn't exist (checked by the existing README command test).
+D-NUMBER: none
 BASE: main
 MERGE: when green
 
