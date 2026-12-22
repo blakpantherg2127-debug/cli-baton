@@ -216,7 +216,7 @@ BASE: main
 MERGE: when green
 
 ## 14. The README's first screen sells and starts the beta
-STATUS: PR #208
+STATUS: DONE (#208 merged)
 FOR: cloud
 WHY: beta readiness. A tester decides from the first screen of the README. It should say in five lines what
 cli-baton does, show one real relay's done line, link QUICKSTART.md, and say what's been tested for real.
