@@ -7,6 +7,8 @@ here (the local session assigns them), merge main into a branch instead of rebas
 tag, release, change visibility, contact anyone, force-push main, commit secrets or personal paths,
 or add attribution lines. Squash-merge when every CI job passed (a macOS job GitHub cancelled with no
 failed test doesn't count) and the item says MERGE: when green.
+Read ORCHESTRA.md: log every problem with the process to orchestra-log.jsonl (both sessions may append
+there), and follow its self-healing and pivoting rules.
 
 ---
 
