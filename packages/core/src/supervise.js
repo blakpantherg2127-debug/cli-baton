@@ -117,16 +117,30 @@ export function registerRelay(dir, cwd, extra = {}) {
  * with the `relay` arguments that resume it. Entries that no longer hold a relay are dropped.
  * @param {(cwd:string, entry:{id?:string, queue?:string}) => any} readStateAt
  */
-export function interruptedRelays(dir, readStateAt, alive = pidAlive) {
+/** A relay cut off longer ago than this isn't resumed by --resume-all or listed (D-216): `--resume --id` still works. */
+export const STALE_CUT_OFF_MS = 3 * 86400000;
+
+export function interruptedRelays(dir, readStateAt, alive = pidAlive, { now = Date.now(), staleAfterMs = STALE_CUT_OFF_MS } = {}) {
   const reg = readRegistry(dir);
   const out = [];
   let changed = false;
   for (const [key, r] of Object.entries(reg.relays)) {
     const st = existsSync(r.cwd) ? readStateAt(r.cwd, r) : null;
-    if (!st || FINAL.has(st.status) || !st.status) { if (!st || st.status === "done") { delete reg.relays[key]; changed = true; } continue; }
+    // A finished relay stays registered: the registry is how the dashboard and `report` find its
+    // project, and done work waits there to be merged (D-216, found for real: once a relay was done,
+    // `status` dropped it, and its project vanished from the report). Only an entry whose folder or
+    // state is gone is dropped.
+    if (!st) { delete reg.relays[key]; changed = true; continue; }
+    // A relay that finished a month ago has had its time on the dashboard: dropped, so the registry stays small.
+    if ((FINAL.has(st.status) || !st.status) && Number(st.endedAt) && now - Number(st.endedAt) > 30 * 86400000) { delete reg.relays[key]; changed = true; continue; }
+    if (FINAL.has(st.status) || !st.status) continue;
     // A queue task waiting for a reset is part of its queue, which resumes it.
+    // One the user dismissed, or cut off days ago (found for real: a test relay from three days before in
+    // a temp folder would have been resumed, spending real agent turns), stays where it is.
+    const last = Math.max(Number(st.turns?.at?.(-1)?.at) || 0, Number(st.startedAt) || 0, Number(r.at) || 0);
+    if (st.dismissedAt || (last && now - last > staleAfterMs)) continue;
     if (["running", "waiting"].includes(st.status) && !(st.pid && alive(st.pid)) && (r.queue || st.status === "running")) {
-      out.push({ cwd: r.cwd, branch: r.queue ? "queue" : st.branch, args: r.queue ? ["--queue", r.queue] : r.id ? ["--resume", "--id", r.id] : ["--resume"] });
+      out.push({ cwd: r.cwd, branch: r.queue ? "queue" : st.branch, goal: r.queue ? null : (st.goal ?? st.pickedUp?.task ?? null), args: r.queue ? ["--queue", r.queue] : r.id ? ["--resume", "--id", r.id] : ["--resume"] });
     }
   }
   if (changed) { try { writeFileSync(registryFile(dir), JSON.stringify(reg, null, 2)); } catch { /* best effort */ } }

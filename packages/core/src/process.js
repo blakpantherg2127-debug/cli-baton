@@ -1,7 +1,7 @@
 // Child processes for CLI adapters: whole-tree kill on timeout/abort on every OS, output caps,
 // and executable discovery (PATH + PATHEXT, npm .cmd shims resolved to their Node entry point).
 import { spawn, spawnSync } from "node:child_process";
-import { existsSync, readFileSync, statSync } from "node:fs";
+import { existsSync, readFileSync, statSync, openSync, readSync, closeSync } from "node:fs";
 import { delimiter, dirname, isAbsolute, join, resolve } from "node:path";
 import { GatewayError } from "./errors.js";
 
@@ -93,9 +93,29 @@ export function findExecutable(name, env = process.env) {
 }
 const rank = (ext) => ({ ".exe": 0, ".com": 1, ".cmd": 2, ".bat": 3 })[ext] ?? 4;
 
+/**
+ * Windows: a program that is a "#!" script on PATH (no .exe/.cmd of that name), which cmd.exe can't
+ * run but Git's sh can (D-215, found for real: a user's `make` was ~/bin/make, "#!/bin/sh" calling
+ * mingw32-make, so cli-baton reported `make lint` as not installed). Returns the sh to run the
+ * command with, or null.
+ */
+export function shellForScript(name, env = process.env) {
+  if (!isWin || !name || /[\\/]/.test(name) || findExecutable(name, env)) return null;
+  const pathVar = env.PATH ?? env.Path ?? env.path ?? "";
+  const script = pathVar.split(delimiter).filter(Boolean).map((d) => join(d, name)).find((p) => {
+    try { if (!statSync(p).isFile()) return false; const fd = openSync(p, "r"); try { const b = Buffer.alloc(2); readSync(fd, b, 0, 2, 0); return b.toString() === "#!"; } finally { closeSync(fd); } } catch { return false; }
+  });
+  if (!script) return null;
+  const git = findExecutable("git", env);
+  const near = git ? [join(dirname(git), "..", "usr", "bin", "sh.exe"), join(dirname(git), "..", "bin", "sh.exe"), join(dirname(git), "sh.exe")] : [];
+  return findExecutable("sh", env) ?? near.find((p) => existsSync(p)) ?? null;
+}
+
 // Resolve a CLI: explicit env override, extra well-known locations, then PATH.
 export function findCli(name, { env = process.env, envVar, candidates = [] } = {}) {
-  if (envVar && env[envVar]) return env[envVar];
+  // An override counts only when it names something that exists (D-216, found for real: an OPENCODE_BIN
+  // naming no file showed as installed in doctor). A bare name is looked up on PATH.
+  if (envVar && env[envVar]) { const v = env[envVar]; return /[\\/]/.test(v) ? (existsSync(v) ? v : null) : findExecutable(v, env); }
   for (const c of candidates.filter(Boolean)) if (existsSync(c)) return c;
   return findExecutable(name, env);
 }

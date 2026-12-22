@@ -7,6 +7,34 @@ import { findCli, npmShimTarget } from "../process.js";
 import { schemaInstructions, lastLines } from "../prompt.js";
 import { estimateTokens } from "../tokens.js";
 import { probeCli, helpHas } from "../probe.js";
+import { readFileSync } from "node:fs";
+import { join, dirname, resolve } from "node:path";
+import { homedir } from "node:os";
+import { spawnSync } from "node:child_process";
+
+/**
+ * Whether you trusted a folder in Gemini CLI (~/.gemini/trustedFolders.json): itself or a folder above
+ * it marked TRUST_FOLDER, or a folder whose parent you trusted with TRUST_PARENT; DO_NOT_TRUST wins.
+ */
+export function geminiTrusts(folder, env = process.env) {
+  let map;
+  try { map = JSON.parse(readFileSync(join(env.GEMINI_CLI_HOME || env.HOME || env.USERPROFILE || homedir(), ".gemini", "trustedFolders.json"), "utf8")); } catch { return false; }
+  const norm = (p) => resolve(String(p)).replace(/\\/g, "/").replace(/\/+$/, "").toLowerCase();
+  const f = norm(folder);
+  const under = (k) => f === k || f.startsWith(`${k}/`);
+  const rules = Object.entries(map ?? {}).map(([k, v]) => [norm(k), v]);
+  if (rules.some(([k, v]) => v === "DO_NOT_TRUST" && under(k))) return false;
+  return rules.some(([k, v]) => (v === "TRUST_FOLDER" && under(k)) || (v === "TRUST_PARENT" && under(norm(dirname(k)))));
+}
+
+/** The repository a git worktree belongs to (its main checkout), or null when the folder isn't a linked worktree. */
+export function worktreeOrigin(cwd) {
+  const r = spawnSync("git", ["-C", cwd, "rev-parse", "--path-format=absolute", "--git-common-dir", "--show-toplevel"], { encoding: "utf8", timeout: 10000, windowsHide: true });
+  if (r.status !== 0) return null;
+  const [common, top] = String(r.stdout).trim().split(/\r?\n/);
+  const origin = common ? dirname(common) : null;
+  return origin && top && resolve(origin).toLowerCase() !== resolve(top).toLowerCase() ? origin : null;
+}
 
 /** What this gemini version supports (from --help and --version; no model calls). */
 export async function probeGemini(bin, env) {
@@ -45,14 +73,16 @@ export function parseGeminiJson(stdout) {
 export const GEMINI_EXIT = { 41: "AUTH_REQUIRED", 42: "INVALID_REQUEST", 44: "BACKEND_ERROR", 52: "CONFIG_INVALID", 53: "QUOTA_LIMIT", 55: "CONFIG_INVALID", 130: "CANCELLED" };
 
 /** The error a Gemini headless run reported, from whichever stream it used. */
-export function geminiError(r, { hasApiKey = false } = {}) {
+export function geminiError(r, { hasApiKey = false, origin = null } = {}) {
   const j = parseGeminiJson(r.stdout)?.error ? parseGeminiJson(r.stdout) : parseGeminiJson(r.stderr);
   const err = j?.error;
   if (!err && r.code === 0) return null;
   const code = GEMINI_EXIT[err?.code ?? r.code];
   // Seen for real on 0.73.0: headless runs refuse an untrusted folder (exit 55).
   if (/not running in a trusted directory/i.test(`${r.stderr}\n${r.stdout}`)) {
-    return new GatewayError("gemini refused to run in an untrusted folder", { code: "CONFIG_INVALID", hint: "Trust this folder once: run `gemini` here and choose \"Trust folder\". cli-baton never trusts your project folders for you." });
+    return new GatewayError("gemini refused to run in an untrusted folder", { code: "CONFIG_INVALID", hint: origin
+      ? `This is a relay's copy of ${origin}. Trust that folder in Gemini once (run \`gemini\` there and choose "Trust folder"), and relays there can use Gemini. cli-baton never trusts a folder you haven't.`
+      : "Trust this folder once: run `gemini` here and choose \"Trust folder\". cli-baton never trusts your project folders for you." });
   }
   // Seen for real: the signed-in Google account wins over GEMINI_API_KEY until API-key auth is selected.
   if (/Resource has been exhausted|Status: 429/i.test(`${r.stderr}\n${r.stdout}`) && /cached credentials/i.test(`${r.stderr}\n${r.stdout}`)) {
@@ -98,7 +128,10 @@ export default defineAdapter({
     if (probe.promptFlag) args.push("-p", "");
     // Plain prompts run in cli-baton's own empty work folder, which is safe to trust for the run.
     // Agent mode runs in your project: the folder's trust stays your decision.
-    if (probe.skipTrust && req.mode !== "agent") args.push("--skip-trust");
+    // A relay works in a git worktree, a new folder Gemini has never seen (D-216, found for real: Gemini
+    // refused every relay turn). It inherits your decision about the repository it was made from.
+    const origin = req.mode === "agent" && probe.skipTrust ? worktreeOrigin(req.cwd) : null;
+    if (probe.skipTrust && (req.mode !== "agent" || (origin && geminiTrusts(origin, ctx.env)))) args.push("--skip-trust");
     if (req.target.model) args.push("-m", req.target.model);
     if (req.mode !== "agent") args.push("--approval-mode", "default", "-e", "none");
     else if (req.allowEdits) args.push("--approval-mode", req.fullAccess ? "yolo" : "auto_edit");
@@ -107,7 +140,7 @@ export default defineAdapter({
     if (req.schema) prompt += `\n\n${schemaInstructions(req.schema)}`;
     const r = await ctx.spawn({ bin, args, stdin: prompt, cwd: req.mode === "agent" ? req.cwd : ctx.workDir });
     const j = parseGeminiJson(r.stdout);
-    const failure = geminiError(r, { hasApiKey: Boolean(envOf(ctx, "GEMINI_API_KEY")) });
+    const failure = geminiError(r, { hasApiKey: Boolean(envOf(ctx, "GEMINI_API_KEY")), origin });
     if (failure) throw failure;
     if (!j) throw new GatewayError(`gemini printed output that is not JSON: ${lastLines(r.stdout, 3, 300)}`, { code: "BAD_JSON" });
     const text = String(j.response ?? "").trim();

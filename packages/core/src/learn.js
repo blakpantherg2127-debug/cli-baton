@@ -182,14 +182,25 @@ export class Learner {
       const s = stats[c.arm] ?? { a: 0, b: 0, n: 0, cost: 0 };
       const a = prior(i).a + s.a, b = prior(i).b + s.b;
       const banned = explore && c.tier === "best" && !preferBest;
-      const value = (explore && !banned ? betaSample(a, b, this.rng) : a / (a + b)) - COST_WEIGHT * 0.5 * s.cost;
+      // The most expensive model is never moved first on no relays of its own (D-216, found for real:
+      // Opus went first on "did best (0 relays)" after the arms with a record scored lower).
+      const untriedBest = !s.n && c.tier === "best" && !preferBest ? 1 : 0;
+      const value = (explore && !banned ? betaSample(a, b, this.rng) : a / (a + b)) - COST_WEIGHT * 0.5 * s.cost - untriedBest;
       return { ...c, i, value, n: s.n };
     });
     const order = [...scored].sort((x, y) => y.value - x.value || x.i - y.i);
     // Exploring may not put the best tier first; a sample can't buy the most expensive model.
     if (explore && !preferBest && order[0].tier === "best") { const k = order.findIndex((c) => c.tier !== "best"); if (k > 0) order.unshift(...order.splice(k, 1)); }
     const changed = order[0].target !== candidates[0].target;
-    const reason = changed ? `learned: ${order[0].arm} ${explore ? "tried for this kind of task" : `did best on ${kind}`} (${order[0].n} relay${order[0].n === 1 ? "" : "s"})` : null;
+    const was = scored.find((c) => c.target === candidates[0].target);
+    const rel = (n) => `${n} relay${n === 1 ? "" : "s"}`;
+    const reason = !changed ? null
+      // Found for real: "learned: claude:balanced tried for this kind of task (0 relays)". Exploring
+      // isn't something learned; say it's a try, and on what (D-216).
+      : explore ? (order[0].n ? `trying ${order[0].arm} again on ${kind} to compare (${rel(order[0].n)} so far)` : `trying ${order[0].arm} on ${kind} to learn how it does (no relays yet)`)
+      // Moved ahead without a record of its own: say why, which is the first choice's record (D-216).
+      : order[0].n ? `learned: ${order[0].arm} did best on ${kind} (${rel(order[0].n)})`
+      : `learned: ${was?.arm ?? candidates[0].arm} did poorly on ${kind} (${rel(was?.n ?? 0)}), so ${order[0].arm} goes first`;
     return { order: order.map((c) => c.target), explored: explore && changed, reason };
   }
 

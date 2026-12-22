@@ -3,8 +3,8 @@
 // line (.clibaton/sessions/<id>.jsonl). A torn last line (crash mid-write) is ignored on load.
 // 0.1 files (no header, numeric ts) are read and upgraded on the fly. Everything is redacted
 // before it is written.
-import { mkdirSync, appendFileSync, readFileSync, existsSync, readdirSync, rmSync, statSync } from "node:fs";
-import { join } from "node:path";
+import { mkdirSync, appendFileSync, readFileSync, existsSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { join, dirname, basename } from "node:path";
 import { GatewayError } from "./errors.js";
 import { redactDeep } from "./redact.js";
 import { estimateTokens } from "./tokens.js";
@@ -54,6 +54,19 @@ export class Session {
   get goal() { return this.notes.findLast?.((n) => n.kind === "goal")?.text ?? this.meta?.goal ?? this.turns.find((t) => t.role === "user")?.text ?? null; }
   get latestCheckpoint() { return this.checkpoints[this.checkpoints.length - 1] ?? null; }
   toJSON() { return { id: this.id, meta: this.meta, turns: this.turns, natives: this.natives, sources: this.sources, notes: this.notes, handoffs: this.handoffs, checkpoints: this.checkpoints, workspace: this.workspace, lastTarget: this.lastTarget }; }
+}
+
+/**
+ * The state folder keeps itself out of git, as relays and `continue` already made it do (D-215): an
+ * import alone (`continue --show`) created .clibaton/ with no .gitignore, so it showed in the user's
+ * `git status` (found for real).
+ */
+function makeStateDir(dir) {
+  mkdirSync(dir, { recursive: true });
+  // Only a folder named .clibaton: a state folder set elsewhere (a project's root, say) is left alone.
+  if (basename(dirname(dir)) !== ".clibaton") return;
+  const ignore = join(dirname(dir), ".gitignore");
+  try { if (!existsSync(ignore)) writeFileSync(ignore, "# cli-baton state: sessions, handoffs, memory. Not for version control.\n*\n"); } catch { /* best effort */ }
 }
 
 export class SessionStore {
@@ -113,7 +126,7 @@ export class SessionStore {
     for (const r of clean) if (r.type === "turn" && r.tokens == null) r.tokens = estimateTokens(r.text);
     const lines = this.exists(id) ? clean : [this.header(id, headerFields), ...clean];
     if (!this.dir) { const list = this.mem.get(id) ?? []; list.push(...lines); this.mem.set(id, list); return clean; }
-    mkdirSync(this.dir, { recursive: true });
+    makeStateDir(this.dir);
     appendFileSync(this.path(id), lines.map((r) => JSON.stringify(r)).join("\n") + "\n");
     return clean;
   }
@@ -124,7 +137,7 @@ export class SessionStore {
     if (this.exists(id)) throw new GatewayError(`session ${id} already exists; import under another id or delete it first`, { code: "INVALID_REQUEST" });
     const clean = records.map((r) => redactDeep(r.type === "session" ? { ...r, id } : r, this.redact));
     if (!this.dir) { this.mem.set(id, clean); return clean.length; }
-    mkdirSync(this.dir, { recursive: true });
+    makeStateDir(this.dir);
     appendFileSync(this.path(id), clean.map((r) => JSON.stringify(r)).join("\n") + "\n");
     return clean.length;
   }

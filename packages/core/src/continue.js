@@ -2,9 +2,9 @@
 // agent, in the same repo. In a terminal it opens that agent's own interactive UI with the handoff
 // loaded; with --print it runs one headless agent turn and streams it. `cli-baton run`: one prompt
 // with failover.
-import { join } from "node:path";
+import { join, dirname } from "node:path";
 import { tmpdir } from "node:os";
-import { readFileSync, statSync } from "node:fs";
+import { readFileSync, statSync, existsSync } from "node:fs";
 import { latestSession, claudeProjectsDir, codexSessionsDir, claudeSlug } from "./locate.js";
 import { GatewayError } from "./errors.js";
 import { fromClaudeCode, fromCodexRollout, unknownNote } from "./spec.js";
@@ -163,6 +163,20 @@ export async function pickUp(gw, o) {
       const a = await pickAgySession({ bin: agy, env, cwd: o.cwd, since: source?.mtime ?? 0, wantRecords: (s) => !known(s) }).catch(() => null);
       if (a) source = { ...a.source, records: a.records };
     }
+    // Run from a subfolder of the project (found for real: `continue` in C:\PS5\core found nothing,
+    // with a Claude Code session for C:\PS5): the agent logs are filed under the folder it started in,
+    // so the folders above, up to the repository's root, are looked in too (D-216).
+    // Outside a repository nothing is looked in above the folder: a session for some folder that
+    // merely contains this one isn't this project's (the suite caught that).
+    let root = o.cwd;
+    while (!existsSync(join(root, ".git")) && dirname(root) !== root) root = dirname(root);
+    if (!source && o.from !== "agy" && existsSync(join(root, ".git")) && root !== o.cwd) {
+      for (let dir = dirname(o.cwd); ; dir = dirname(dir)) {
+        const up = latestSession(dir, { from: o.from, env });
+        if (up) { source = { ...up, foundFor: dir }; break; }
+        if (dir === root || dirname(dir) === dir) break;
+      }
+    }
     if (!source) {
       throw new GatewayError(`no ${o.from ? TOOL_NAMES[o.from] : "Claude Code, Codex or Antigravity"} session found for ${o.cwd}`, {
         code: "INVALID_REQUEST",
@@ -217,6 +231,7 @@ export async function pickUp(gw, o) {
   }
   // Imported from a tool: continue on a different agent. Our own headless session: stay with the
   // agent that was doing the work while it is ready.
+  if (source.foundFor) message += ` (It was started in ${source.foundFor}, the project this folder is part of.)`;
   return { id, source, owner, session: gw.sessionStore.load(id), message, switchFrom: owner ? null : source.tool };
 }
 
@@ -399,3 +414,20 @@ export function ownerSession(gw, nativeId) {
   }
   return null;
 }
+
+/**
+ * What each saved session was for (D-216): newest first, with its turns, how it ended and its first
+ * request, so a list says more than ids and kilobytes. A run cli-baton made is labelled as one.
+ * @returns {{id:string, updatedAt:number, bytes:number, turns:number, ended:string|null, goal:string}[]}
+ */
+export function sessionSummaries(gw, { limit = 20 } = {}) {
+  const all = gw.sessions.list().sort((a, b) => (b.updatedAt ?? 0) - (a.updatedAt ?? 0));
+  return (limit ? all.slice(0, limit) : all).map((s) => {
+    let v = null;
+    try { v = gw.sessions.get(s.id); } catch { /* unreadable: listed plainly */ }
+    const first = String(v?.notes?.findLast?.((n) => n.kind === "goal")?.text ?? v?.meta?.goal ?? v?.turns?.find((t) => t.role === "user")?.text ?? "").replace(/\s+/g, " ").trim();
+    const goal = /^#{1,3} (?:System|Brief from cli-baton|Handoff)\b/.test(first) ? "(a cli-baton run)" : first.length > 200 ? `${first.slice(0, 199)}…` : first;
+    return { ...s, turns: v?.turns?.length ?? 0, ended: v?.meta?.ended ?? null, goal };
+  });
+}
+

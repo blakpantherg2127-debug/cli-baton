@@ -133,7 +133,8 @@ const HELP_RELAY = `cli-baton relay: start a long task once, or finish a walled 
                          the original versions of any test file the work changed still pass, and
                          the project's own checks that passed before any change still pass.
   relay --queue tasks.json [--workers 2] [--verify "npm test"]
-                         run several tasks, each a relay in its own worktree. A task whose agents are
+                         run several tasks, each a relay in its own worktree (the file: one task per
+                         line, or a JSON array of {"goal", "verify"}). A task whose agents are
                          all at their limit frees its worker for the next task until the reset. At the
                          end, branches that would conflict (with yours or each other) are listed.
   relay --resume-all     resume every relay on this machine that a crash or reboot cut off
@@ -241,7 +242,8 @@ The main path: watch, continue, relay
                          the original versions of any test file the work changed still pass, and
                          the project's own checks that passed before any change still pass.
   relay --queue tasks.json [--workers 2] [--verify "npm test"]
-                         run several tasks, each a relay in its own worktree. A task whose agents are
+                         run several tasks, each a relay in its own worktree (the file: one task per
+                         line, or a JSON array of {"goal", "verify"}). A task whose agents are
                          all at their limit frees its worker for the next task until the reset. At the
                          end, branches that would conflict (with yours or each other) are listed.
   relay --resume-all     resume every relay on this machine that a crash or reboot cut off
@@ -497,6 +499,8 @@ async function main() {
       try {
         // Interactive by default in a terminal; --print (or no terminal, e.g. in scripts) runs headless.
         const interactive = !flags.has("--print") && Boolean(process.stdin.isTTY && process.stdout.isTTY);
+        // Said when there's no terminal, so it isn't a surprise that an agent works here on its own (D-216).
+        if (!interactive && !flags.has("--print") && !flags.has("--show")) console.error("No terminal here, so `continue` runs the next agent headless: one turn, working in this folder. (In a terminal it opens the agent for you; --show only previews the handoff.)");
         await continueSession(gw, { cwd: process.cwd(), from: flag("--from"), file: flag("--file"), on: flag("--on"), prompt: flag("--prompt"), show: flags.has("--show"), brief: flags.has("--no-brief") ? "off" : flag("--brief"), fresh: flags.has("--fresh"), verify: flag("--verify"), allowEdits: flags.has("--allow-edits"), interactive,
           autoSwitch: !flags.has("--no-switch"), notify: async (n) => (await import("../src/wall.js")).desktopNotify(n) });
       } finally { await gw.close(); }
@@ -777,6 +781,14 @@ Then run \`${SELF} detect\` again. \`${SELF} doctor\` explains anything that loo
       for (const t of gw.status().targets) console.log(`${t.state === "ready" ? "✓" : "✗"} ${t.target.padEnd(18)} ${String(t.model ?? "(default)").padEnd(26)} ${t.state}${t.until ? ` until ${when(t.until)}` : ""}${t.code ? ` [${t.code}]` : ""}`);
       console.log("");
       for (const a of gw.status().aliases) console.log(`  ${a.alias.padEnd(13)} ${a.available ? `ready: ${a.ready.join(", ")}` : `none ready; next at ${when(a.nextReadyAt)}`}`);
+      // Relays whose process stopped before they finished (D-216, found for real: a user who came back
+      // after a crash and typed `status` wasn't told).
+      const cut = await cutOffRelays().catch(() => []);
+      if (cut.length) {
+        console.log(`\n! ${cut.length === 1 ? "A relay was" : `${cut.length} relays were`} cut off before ${cut.length === 1 ? "it" : "they"} finished (a crash, a reboot or a kill):`);
+        for (const r of cut.slice(0, 5)) console.log(`  ${r.cwd}${r.goal ? `: ${String(r.goal).slice(0, 100)}` : ""}`);
+        console.log("  `cli-baton relay --resume-all` carries on where each was.");
+      }
       return 0;
     }
     case "doctor": {
@@ -786,7 +798,12 @@ Then run \`${SELF} detect\` again. \`${SELF} doctor\` explains anything that loo
       line(major >= 22, `Node ${process.versions.node} (needs 22+)`);
       for (const v of ["ANTHROPIC_API_KEY", "CODEX_API_KEY"]) if (process.env[v]) line(false, `${v} is set: the ${v.startsWith("ANTHROPIC") ? "claude" : "codex"} CLI would bill the API instead of your subscription`);
       const gw = await createGateway({ ...gwOpts(), stateDir: false });
-      for (const d of gw.detected) console.log(`${d.found ? "✓" : "·"} ${d.adapter.padEnd(18)} ${d.found ? d.targets.join(", ") : d.reason}`);
+      // OpenCode Desktop keeps its sessions in its own database (D-183): found, it isn't "not installed"
+      // (D-216, found for real: doctor said so on a machine with OpenCode Desktop).
+      const { openCodeDbPath } = await import("../src/opencode-db.js");
+      const ocDesktop = existsSyncSafe(openCodeDbPath(process.env));
+      const ocNote = "OpenCode Desktop found: its sessions can be continued (continue, relay --pickup); the opencode command isn't on PATH, so it takes no relay turns (set OPENCODE_BIN to use it)";
+      for (const d of gw.detected) console.log(`${d.found ? "✓" : "·"} ${d.adapter.padEnd(18)} ${d.found ? d.targets.join(", ") : d.adapter === "opencode" && ocDesktop ? ocNote : d.reason}`);
       // No agent, or one: the next step, not a failure (D-200). Nothing can run yet, but nothing is broken.
       {
         const fr = await import("../src/first-run.js");
@@ -798,7 +815,7 @@ Then run \`${SELF} detect\` again. \`${SELF} doctor\` explains anything that loo
       const { effectivePermissions } = await import("../src/permissions.js");
       const asked = gw.permissionMode();
       for (const p of await gw.doctor()) {
-        if (!p.installed) { console.log(`· ${p.adapter.padEnd(10)} ${p.reason ?? "not installed"}`); continue; }
+        if (!p.installed) { console.log(`· ${p.adapter.padEnd(10)} ${p.adapter === "opencode" && ocDesktop ? "OpenCode Desktop found (its sessions can be continued); no opencode command on PATH" : p.reason ?? "not installed"}`); continue; }
         console.log(`✓ ${p.adapter.padEnd(10)} ${p.version ?? "?"}  driver: ${p.selected ?? "none"}`);
         // OpenCode and Pi (D-181): built from their docs, not yet run against the real CLIs.
         if (p.experimental) console.log(`     ! ${p.experimental}; use it as @${p.targets?.[0] ?? p.adapter} or --on ${p.adapter} (it joins no alias)`);
@@ -1034,7 +1051,18 @@ Then run \`${SELF} detect\` again. \`${SELF} doctor\` explains anything that loo
     case "sessions": {
       const gw = await createGateway({ ...gwOpts(), detect: false, config: { targets: {} } });
       const [sub, id] = positional;
-      if (!sub || sub === "list") { for (const s of gw.sessions.list()) console.log(`${s.id.padEnd(40)} ${(s.bytes / 1024).toFixed(1)} KB  ${when(s.updatedAt)}`); return 0; }
+      if (!sub || sub === "list") {
+        // What each session was for, not its size (D-216, found for real: a user asking their agent to
+        // "show my sessions" got ids and kilobytes). The newest 20; --all for every one.
+        const { sessionSummaries } = await import("../src/continue.js");
+        const all = gw.sessions.list();
+        const ENDED = { answer: "ended on an answer", work: "cut off mid-work", asked: "ended on your message" };
+        for (const v of sessionSummaries(gw, { limit: flags.has("--all") ? 0 : 20 })) {
+          console.log(`${v.id.padEnd(28)} ${when(v.updatedAt).padEnd(22)} ${String(v.turns).padStart(4)} turn${v.turns === 1 ? " " : "s"}  ${(ENDED[v.ended] ?? "").padEnd(21)} ${v.goal.length > 70 ? `${v.goal.slice(0, 69)}…` : v.goal}`);
+        }
+        if (!flags.has("--all") && all.length > 20) console.log(`(${all.length - 20} older; --all lists every one)`);
+        return 0;
+      }
       if (!id) { console.error("session id required"); return 2; }
       if (sub === "show") { const s = gw.sessions.get(id); if (!s) { console.error("no such session"); return 1; } for (const t of s.turns) console.log(`\n[${t.role}${t.target ? ` @${t.target}` : ""}] ${t.text}`); return 0; }
       if (sub === "handoff") { console.log((await gw.sessions.handoff(id)).text); return 0; }
@@ -1182,6 +1210,19 @@ main().then((code) => { if (code !== undefined) process.exitCode = code; }, asyn
 });
 
 /** Resumes, supervised and detached, every relay on this machine that a crash or reboot cut off. */
+/** Relays on this machine that a crash or reboot cut off: [{ cwd, goal, args }]. */
+async function cutOffRelays() {
+  const { join } = await import("node:path");
+  const { readRelay } = await import("../src/relay.js");
+  const { interruptedRelays } = await import("../src/supervise.js");
+  const { defaultSharedDir } = await import("../src/state.js");
+  return interruptedRelays(defaultSharedDir(), (cwd, entry) => {
+    const stateDir = join(cwd, ".clibaton");
+    if (entry.queue) { try { return JSON.parse(readFileSync(join(stateDir, "queue.json"), "utf8")); } catch { return null; } }
+    return readRelay({ stateDir }, entry.id);
+  });
+}
+
 async function resumeCutOffRelays() {
   const { mkdirSync, openSync } = await import("node:fs");
   const { join } = await import("node:path");
