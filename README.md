@@ -23,7 +23,7 @@ irm https://raw.githubusercontent.com/blakpantherg2127-debug/cli-baton/main/scri
 It needs Node 22.13+ and git, installs the `cli-baton` command, and runs `cli-baton setup`, which
 checks your agents and offers to start the watcher at login (so cli-baton notices when Claude Code
 or Codex hits its limit). `cli-baton upgrade` updates it; `cli-baton uninstall` removes it. Prefer
-to see each step? [docs/BETA.md](docs/BETA.md) does the same by hand.
+to see each step? [docs/BETA.md](docs/BETA.md) does the same by hand. [Where it keeps things](#where-cli-baton-keeps-things) lists its folders.
 
 Then work as usual. When an agent hits its limit, you get a notification. Then either:
 
@@ -326,6 +326,19 @@ Packages in this repo:
 | [`cli-baton-jobs`](packages/jobs) | crash-proof batch jobs: checkpoints, supervisor, quota-aware scheduling, playbooks |
 | [`cli-baton-learn`](packages/learn) | routing that learns from your ratings, per alias and slice |
 | [`clients/python`](clients/python) | stdlib-only Python client for the server |
+
+## Where cli-baton keeps things
+
+| | Windows | macOS | Linux |
+| --- | --- | --- | --- |
+| The app (install scripts) | `%USERPROFILE%\.cli-baton\app` | `~/.cli-baton/app` | `~/.cli-baton/app` |
+| Shared state (usage limits, the relay list, events, the watcher) | `%USERPROFILE%\.cli-baton\state` | `~/Library/Caches/cli-baton` | `$XDG_STATE_HOME/cli-baton` (else `~/.local/state/cli-baton`) |
+| Each project's sessions, relays and lessons | `.clibaton\` in the project | `.clibaton/` in the project | `.clibaton/` in the project |
+
+`CLI_BATON_HOME` sets the app folder and `CLI_BATON_STATE_DIR` the shared state folder, on any
+system. On Windows, cli-baton before 0.2.0 kept its state in `%LOCALAPPDATA%\cli-baton`; the first
+run of 0.2.0 copies it to the new folder once and changes nothing in the old one. `cli-baton doctor`
+says which folder is in use.
 
 ## Docs
 

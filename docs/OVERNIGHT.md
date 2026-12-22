@@ -53,5 +53,5 @@ tagged or announced, and no real Claude Code, Codex, agy or Gemini ran.
 4. `cli-baton report` (D-191): run it in the morning after real relays.
 5. A real webhook: `cli-baton events --webhook <url>`, then `--test-webhook <url>`. The Node and
    Python receivers in TROUBLESHOOTING should say "signature ok".
-6. `npm test` on Windows (#178): your own `%LOCALAPPDATA%\cli-baton\events.jsonl`
+6. `npm test` on Windows (#178): your own `events.jsonl` (then in `%LOCALAPPDATA%\cli-baton`, now in `%USERPROFILE%\.cli-baton\state`)
    shouldn't change.

@@ -34,6 +34,19 @@ isn't writable, it prints the one line to add to your shell profile.
 the command and the app folder. `--purge` also deletes cli-baton's shared state (cooldowns, quota
 history, track record). It never touches your projects' `.clibaton/` folders.
 
+**Where it keeps things:**
+
+| | Windows | macOS | Linux |
+| --- | --- | --- | --- |
+| The app (install scripts) | `%USERPROFILE%\.cli-baton\app` | `~/.cli-baton/app` | `~/.cli-baton/app` |
+| Shared state (usage limits, the relay list, events, the watcher) | `%USERPROFILE%\.cli-baton\state` | `~/Library/Caches/cli-baton` | `$XDG_STATE_HOME/cli-baton` (else `~/.local/state/cli-baton`) |
+| Each project's sessions, relays and lessons | `.clibaton\` in the project | `.clibaton/` in the project | `.clibaton/` in the project |
+
+`CLI_BATON_HOME` sets the app folder and `CLI_BATON_STATE_DIR` the shared state folder, on any
+system. On Windows, cli-baton before 0.2.0 kept its state in `%LOCALAPPDATA%\cli-baton`; the first
+run of 0.2.0 copies it to the new folder once and changes nothing in the old one. `cli-baton doctor`
+says which folder is in use.
+
 <details><summary>Install by hand instead</summary>
 
 ```bash

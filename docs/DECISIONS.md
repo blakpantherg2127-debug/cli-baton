@@ -2262,7 +2262,6 @@ and why. P-entries were provisional choices made while the design awaited approv
   card's summary. Tested in `test/why-couldnt-run.test.js` with fixture relays in a temp state folder,
   the dashboard's data, the page's own `why()` and `esc()` run in Node, and the report's text.
 
-
 - **D-199 D-197's detector, tried on a real agent.** The check D-197's item asked for: a scratch repo with
   a code bug and a test that needs `jq`, which isn't installed; one relay turn on Claude Haiku (61K
   tokens, about $0.01 at API prices). The agent fixed the bug and wrote, as D-193 asks, "`config parses
