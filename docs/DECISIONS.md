@@ -2211,3 +2211,20 @@ and why. P-entries were provisional choices made while the design awaited approv
 
   It reads two small files and checks one PID; nothing is changed. Tested in
   `test/doctor-state.test.js` with temp folders, a stand-in for the PID check, and the real CLI.
+
+- **D-196 The Windows install folder moves to `%USERPROFILE%\.cli-baton\app`.** D-192 moved the
+  state out of `%LOCALAPPDATA%` and left the install script's folder there, so upgrades of existing
+  installs wouldn't break. That was the wrong trade. Someone who runs the one-line install from
+  Claude desktop's terminal, or any Microsoft Store app's, gets the clone in that app's private copy
+  of `%LOCALAPPDATA%`, and the `cli-baton` command npm links points at a folder no other terminal
+  can see. cli-baton is not published and has no beta testers yet, so no script install exists to
+  break; now is the cheap time.
+  - `install.ps1` and `defaultAppDir` use `%USERPROFILE%\.cli-baton\app`, the same as
+    `~/.cli-baton/app` on macOS and Linux, and beside the state folder. `CLI_BATON_HOME` still wins.
+  - Running the script over an install in the old folder makes a fresh one in the new folder and
+    links the command to it. It names the old folder and says it can be deleted, and deletes nothing.
+  - `cli-baton upgrade` and `uninstall` go by the running install's own marker, so an install in the
+    old folder keeps upgrading and uninstalling where it is.
+
+  Tested: `defaultAppDir` per platform in `install.test.js`; the script parses in PowerShell; CI's
+  install check runs the script on Windows with `CLI_BATON_HOME` set.

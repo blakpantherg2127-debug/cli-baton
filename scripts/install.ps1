@@ -2,7 +2,7 @@
 #
 #   irm https://raw.githubusercontent.com/blakpantherg2127-debug/cli-baton/main/scripts/install.ps1 | iex
 #
-# It clones cli-baton into %LOCALAPPDATA%\cli-baton\app, installs what it needs to run, links the
+# It clones cli-baton into %USERPROFILE%\.cli-baton\app, installs what it needs to run, links the
 # `cli-baton` command into npm's global folder, and runs `cli-baton setup`. Running it again
 # updates that install. It changes no npm, PATH or other settings.
 #
@@ -23,7 +23,11 @@ function Run($exe, [string[]]$argv, $where) {
 
 $Repo = if ($env:CLI_BATON_REPO) { $env:CLI_BATON_REPO } else { 'https://github.com/blakpantherg2127-debug/cli-baton.git' }
 $Ref = if ($env:CLI_BATON_REF) { $env:CLI_BATON_REF } else { 'main' }
-$App = if ($env:CLI_BATON_HOME) { $env:CLI_BATON_HOME } else { Join-Path $env:LOCALAPPDATA 'cli-baton\app' }
+# Not %LOCALAPPDATA%: apps from the Microsoft Store (Claude desktop among them) get a private copy of
+# it, so an install made from their terminal would be invisible to every other terminal (D-196).
+$App = if ($env:CLI_BATON_HOME) { $env:CLI_BATON_HOME } else { Join-Path $env:USERPROFILE '.cli-baton\app' }
+# Where installs went before D-196: still works, but the command now points at the new one.
+$OldApp = if ($env:CLI_BATON_HOME -or -not $env:LOCALAPPDATA) { $null } else { Join-Path $env:LOCALAPPDATA 'cli-baton\app' }
 $Marker = Join-Path $App '.cli-baton-install.json'
 
 # 1. What it needs: Node 22.13+, npm and git.
@@ -57,6 +61,9 @@ $Bin = Join-Path $App 'packages\core\bin\cli-baton.js'
 & node $Bin setup --record-install $App --ref $Ref --repo $Repo
 if ($LASTEXITCODE -ne 0) { Fail 'could not record the install.' }
 Write-Host "cli-baton $(& node $Bin version) installed"
+if ($OldApp -and (Test-Path (Join-Path $OldApp '.cli-baton-install.json'))) {
+  Write-Host "An earlier install is in $OldApp. The cli-baton command now runs this one, in $App; delete the old folder when nothing runs from it."
+}
 if (-not (Get-Command cli-baton -ErrorAction SilentlyContinue)) {
   $globalBin = (& npm prefix -g)
   Write-Host ''
