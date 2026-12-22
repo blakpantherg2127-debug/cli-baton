@@ -2173,3 +2173,27 @@ and why. P-entries were provisional choices made while the design awaited approv
 
   Tested: `defaultAppDir` per platform in `install.test.js`; the script parses in PowerShell; CI's
   install check runs the script on Windows with `CLI_BATON_HOME` set.
+- **D-193 Tests that failed before the relay started.** A relay runs the tests once before any
+  change. Until now, what failed there was simply the work: every later prompt said "does not pass
+  yet" and listed failures. On a machine whose npm workspace links were broken (D-192), a relay's
+  baseline failed for a reason no code change could fix, and one turn spent about 200K tokens on it.
+  - **The agents are told, every turn.** Every prompt names the tests that failed before any change
+    and says what to do when one fails for a reason outside the code (a tool that isn't installed,
+    a broken install, no network): don't chase it, and say which and why in the final message.
+  - **Done still needs them.** Excusing them by default was the first plan, and it was wrong: the
+    test that fails before any change is usually the acceptance test the user wrote for the task.
+    Excusing it would call work done without doing it. So done is unchanged by default.
+  - **`--ignore-failing-before` says they aren't the task.** Done then waits only for tests that
+    passed before, plus any failing-before test the goal names (a name of 6 characters or more found
+    in the goal). Prompts tell the agent to leave the rest alone. It works with `--resume`, so a
+    stuck relay can go on without them. A new failure, or one without a name, always counts.
+  - **A relay stuck on them alone says so.** When a relay stops (stuck, or a turn or time limit) and
+    every test still failing failed before it started, the summary says that and gives the
+    `--resume --ignore-failing-before` command.
+  - **The done line and `report` count what was left out.** "1 test was already failing before
+    the relay started (left out with --ignore-failing-before)". `cli-baton report` lists each
+    finished relay that left such tests failing. Past 20 failures, a turn's record keeps their names
+    too, so they can still be told apart.
+
+  Tested in `test/failing-before.test.js`: the default prompts and limit summary, resume with the
+  flag, the flag from the start, a test the goal names, the rules, and the report line.
