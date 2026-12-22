@@ -49,7 +49,7 @@ BASE: main
 MERGE: when green
 
 ## 3. README and BETA say where things live now
-STATUS: PR #194 (local reviewed: table matches the code; pushed a missing full stop; merges when green)
+STATUS: DONE (#194 merged) (local reviewed: table matches the code; pushed a missing full stop; merges when green)
 WHY: D-192 and D-196 moved Windows state to %USERPROFILE%\.cli-baton\state and the install folder to
 %USERPROFILE%\.cli-baton\app; the README and docs/BETA.md may still describe the old places or not say.
 BUILD: README (install and "where cli-baton keeps things") and docs/BETA.md: one short table of folders per
@@ -62,7 +62,7 @@ BASE: main
 MERGE: when green
 
 ## 4. A one-page quickstart that is tested
-STATUS: OPEN
+STATUS: TAKEN by cloud
 FOR: cloud
 WHY: beta readiness. A tester needs one page from install to a first finished relay; README is long, and
 nothing checks that its first steps still work as written.
