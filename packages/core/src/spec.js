@@ -241,7 +241,10 @@ export function unknownNote(u) {
 // snapshots, tool output). Only user and assistant records are parsed; tool results (user records
 // carrying toolUseResult) are skipped before parsing too. Claude writes compact JSON, so a
 // record's own type always appears as "type":"user" / "type":"assistant".
-const claudeTurnLine = (l) => (l.includes('"type":"assistant"') || (l.includes('"type":"user"') && !l.includes('"toolUseResult"')));
+// Claude Code writes compact JSON; a log written by another tool may put spaces around the colon, and
+// was then read as 0 turns (found on a hand-made log, D-217).
+const claudeTurnLine = (l) => (l.includes('"type":"assistant"') || (l.includes('"type":"user"') && !l.includes('"toolUseResult"'))
+  || (/"type"\s*:\s*"(?:assistant|user)"/.test(l) && !/"toolUseResult"\s*:/.test(l)));
 
 /** The records, with the line numbers an import read past (a damaged stretch of the vendor's log). */
 function withDamage(records, damaged) {

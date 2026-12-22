@@ -703,6 +703,11 @@ async function runRelay(gw, o) {
     // uncommitted work is that session's, so it becomes the relay's first checkpoint, in place.
     const picked = o.pickup ? await pickUp(gw, { cwd: o.cwd, from: o.from, file: o.file, env: o.env }) : null;
     if (picked) info(picked.message);
+    // A session with no request in it gives a relay nothing to finish: found for real (D-217), a log
+    // read as 0 turns, the agent asked "what should I continue?", and the relay still said Done.
+    if (picked && !o.goal && !String(firstUserText(gw, picked.id) ?? "").trim()) {
+      throw new GatewayError(`the ${({ claude: "Claude Code", codex: "Codex", agy: "Antigravity" })[picked.source.tool] ?? picked.source.tool} session has no request in it, so there is nothing to finish`, { code: "INVALID_REQUEST", hint: 'Say what to do: `cli-baton relay --pickup "<what the session was doing>"` adds it as the goal, or `cli-baton relay "<goal>"` starts fresh.' });
+    }
     if (!o.verify) ({ command: o.verify, from: o.verifyFrom } = chosenVerify(inferVerify({ cwd: o.cwd, records: picked ? gw.sessionStore.records(picked.id) : null, tool: picked?.source?.tool }), info, o.cwd));
     // Build output the project's .gitignore misses (target/, node_modules/ …) isn't the user's work.
     const dirty = await git(o.cwd, ["status", "--porcelain", "--", ".", ":(exclude).clibaton", ...(await untrackedExclusions(o.cwd, info, o.signal))], o.signal);

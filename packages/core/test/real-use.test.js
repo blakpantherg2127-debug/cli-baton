@@ -465,3 +465,32 @@ test("D-216: installing the hook keeps your Claude settings as they were once, a
   assert.throws(() => installHook({ file, command: "node cli-baton.js wall --hook" }), /isn't valid JSON .*left it alone/);
   assert.equal(readFileSync(file, "utf8"), broken);
 });
+
+test("D-217: relay --pickup from a subfolder works from the repository root; a session with no request is refused; an empty import is read again", async () => {
+  const { spawnSync } = await import("node:child_process");
+  const { pickUp } = await import("../src/continue.js");
+  const dir = repo();
+  mkdirSync(join(dir, "core", "deep"), { recursive: true });
+  const scratch = mkdtempSync(join(tmpdir(), "d217-"));
+  const log = join(scratch, "s.jsonl");
+  writeFileSync(log, "");
+  const cli = join(process.cwd(), "bin", "cli-baton.js");
+  const r = spawnSync(process.execPath, [cli, "relay", "--pickup", "--file", log, "--from", "claude", "--verify", "exit 0"], { cwd: join(dir, "core", "deep"), encoding: "utf8", env: { ...process.env, CLI_BATON_NO_TIP: "1" } });
+  assert.match(r.stderr, /working from the repository's root/);
+  assert.match(r.stderr + r.stdout, /session has no request in it, so there is nothing to finish/);
+  assert.equal(existsSync(join(dir, "core", "deep", ".clibaton")), false, "no state in the subfolder");
+  assert.equal(execFileSync("git", ["-C", dir, "branch", "--show-current"], { encoding: "utf8" }).trim(), "main", "nothing was started");
+  // A log written with spaces around the colons (another tool, a hand edit) is still read.
+  const rec = (o) => JSON.stringify(o, null, 0).replace(/":/g, '": ');
+  writeFileSync(log, [
+    rec({ type: "user", sessionId: "x1", cwd: dir, timestamp: "2026-12-20T10:00:00Z", message: { role: "user", content: "Write three steps." } }),
+    rec({ type: "assistant", sessionId: "x1", cwd: dir, timestamp: "2026-12-20T10:00:05Z", message: { role: "assistant", content: [{ type: "text", text: "Working on it." }] } })
+  ].join("\n") + "\n");
+  assert.equal(fromClaudeCode(readFileSync(log, "utf8")).filter((x) => x.type === "turn").length, 2);
+  // The empty import made by the refused run above doesn't hide what the log holds now.
+  const gw = await createGateway({ adapters: [], detect: false, stateDir: join(dir, ".clibaton"), sharedStateDir: false });
+  try {
+    const p = await pickUp(gw, { cwd: dir, from: "claude", file: log });
+    assert.match(p.message, /Imported your Claude Code session .*\(2 turns\)/);
+  } finally { await gw.close(); }
+});

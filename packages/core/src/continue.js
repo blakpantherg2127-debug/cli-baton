@@ -208,6 +208,9 @@ export async function pickUp(gw, o) {
   const prior = owner || o.fresh ? null : importedSession(gw, source.id);
   const id = owner ?? prior ?? importedId(source.tool, source.id);
   if (o.fresh && gw.sessionStore.exists(id)) gw.sessions.delete(id);
+  // An earlier import that read no turn at all (an empty or unreadable log) is read again from scratch:
+  // its "read up to" mark would hide everything the log holds now (found on a test log, D-217).
+  else if (!owner && gw.sessionStore.exists(id) && !gw.sessionStore.records(id).some((r) => r.type === "turn")) gw.sessions.delete(id);
   let message;
   if (owner) message = `Continuing cli-baton session ${id} (the latest ${TOOL_NAMES[source.tool]} log came from cli-baton's last run).`;
   else if (gw.sessionStore.exists(id)) {
