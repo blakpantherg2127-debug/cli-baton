@@ -252,7 +252,7 @@ BASE: main
 MERGE: when green
 
 ## 16. Uninstall leaves nothing a tester didn't keep
-STATUS: PR #210 (local reviewed: purge deletes the old state only after its copy, never the running app; junctions unlinked, not followed; 21 tests pass on Windows; merges when green)
+STATUS: DONE (#210 merged)
 FOR: cloud
 WHY: beta readiness. A tester who tries cli-baton and leaves must be able to remove all of it: the login
 watcher, the skill and /baton command in Claude Code and Codex, the Claude Code hook, the app folder, and
