@@ -48,7 +48,8 @@ function installEverything({ h, env }) {
   assert.equal(hook.status, 0, hook.out);
   const made = tree(h).filter((p) => !before.includes(p));
   assert.ok(made.some((p) => /SKILL\.md$/.test(p)), `the skill was installed: ${made.join(", ")}`);
-  assert.ok(made.some((p) => /cli-baton-watch/.test(p)), "the watcher was installed");
+  // Windows and Linux name the login item cli-baton-watch…; macOS names its LaunchAgent dev.clibaton.watch.plist.
+  assert.ok(made.some((p) => /cli-baton-watch|dev\.clibaton\.watch/.test(p)), `the watcher was installed: ${made.join(", ")}`);
   return { before, hook };
 }
 
@@ -71,7 +72,7 @@ test("without --purge the state stays, and uninstall names it", () => {
   assert.match(u.out, /the shared state in .+ \(add --purge to delete it\)/);
   const left = tree(s.h).filter((p) => !before.includes(p));
   assert.ok(left.length > 0, "the state is still there");
-  assert.ok(!left.some((p) => /SKILL\.md$|baton\.md$|cli-baton-watch/.test(p)), `the skill, the command and the watcher are gone: ${left.join(", ")}`);
+  assert.ok(!left.some((p) => /SKILL\.md$|baton\.md$|cli-baton-watch|dev\.clibaton\.watch/.test(p)), `the skill, the command and the watcher are gone: ${left.join(", ")}`);
 });
 
 test("the old Windows state from before D-192: deleted with --purge once its marker is there, named otherwise", async () => {
