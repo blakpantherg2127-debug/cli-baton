@@ -344,3 +344,15 @@ test("D-216: an agent stopped by a signal (Ctrl-C, terminated) isn't failed over
     assert.equal(second, 0, "the next agent never started");
   } finally { await gw.close(); }
 });
+
+test("D-216: continue says when it runs headless because there's no terminal", async () => {
+  const { spawnSync } = await import("node:child_process");
+  const { fileURLToPath } = await import("node:url");
+  const CLI = fileURLToPath(new URL("../bin/cli-baton.js", import.meta.url));
+  const h = mkdtempSync(join(tmpdir(), "no-tty-"));
+  const env = { ...process.env, HOME: h, USERPROFILE: h, CLAUDE_CONFIG_DIR: join(h, ".claude"), CODEX_HOME: join(h, ".codex"), CLI_BATON_STATE_DIR: join(h, "state"), CLI_BATON_NO_TIP: "1" };
+  const r = spawnSync(process.execPath, [CLI, "continue", "--from", "claude"], { cwd: h, env, encoding: "utf8", timeout: 60000 });
+  assert.match(r.stderr, /No terminal here, so `continue` runs the next agent headless: one turn, working in this folder/);
+  const show = spawnSync(process.execPath, [CLI, "continue", "--show", "--from", "claude"], { cwd: h, env, encoding: "utf8", timeout: 60000 });
+  assert.doesNotMatch(show.stderr, /No terminal here/);
+});

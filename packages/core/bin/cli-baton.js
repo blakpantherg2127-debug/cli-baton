@@ -497,6 +497,8 @@ async function main() {
       try {
         // Interactive by default in a terminal; --print (or no terminal, e.g. in scripts) runs headless.
         const interactive = !flags.has("--print") && Boolean(process.stdin.isTTY && process.stdout.isTTY);
+        // Said when there's no terminal, so it isn't a surprise that an agent works here on its own (D-216).
+        if (!interactive && !flags.has("--print") && !flags.has("--show")) console.error("No terminal here, so `continue` runs the next agent headless: one turn, working in this folder. (In a terminal it opens the agent for you; --show only previews the handoff.)");
         await continueSession(gw, { cwd: process.cwd(), from: flag("--from"), file: flag("--file"), on: flag("--on"), prompt: flag("--prompt"), show: flags.has("--show"), brief: flags.has("--no-brief") ? "off" : flag("--brief"), fresh: flags.has("--fresh"), verify: flag("--verify"), allowEdits: flags.has("--allow-edits"), interactive,
           autoSwitch: !flags.has("--no-switch"), notify: async (n) => (await import("../src/wall.js")).desktopNotify(n) });
       } finally { await gw.close(); }
