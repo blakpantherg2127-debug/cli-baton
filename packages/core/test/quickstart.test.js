@@ -3,7 +3,7 @@
 // no model). A renamed flag is caught. README links the page first.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync, mkdtempSync, mkdirSync, writeFileSync, existsSync, chmodSync } from "node:fs";
+import { readFileSync, mkdtempSync, mkdirSync, writeFileSync, existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { spawn, spawnSync } from "node:child_process";
@@ -82,7 +82,6 @@ test("the page's commands run in a small git repo with the fake Claude Code", { 
     { type: "user", sessionId: "s1", cwd: real, timestamp: new Date(t0).toISOString(), message: { role: "user", content: "Add a --json flag to the report command." } },
     { type: "assistant", sessionId: "s1", cwd: real, timestamp: new Date(t0 + 5000).toISOString(), message: { role: "assistant", model: "claude-sonnet", content: [{ type: "text", text: "Added the flag; the tests are still to write." }] } }
   ].map((r) => JSON.stringify(r)).join("\n") + "\n");
-  chmodSync(FAKE_CLI_PATH, 0o755);
   const runEnv = { ...env, CLAUDE_BIN: FAKE_CLI_PATH, FAKE_CLI_KIND: "claude", FAKE_CLI_STATE: tmp("quickstart-fake-") };
   const ran = [];
   for (const c of docCommands(PAGE)) {

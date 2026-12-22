@@ -1,0 +1,1 @@
+- **A one-page quickstart, tested** (`docs/QUICKSTART.md`, `test/quickstart.test.js`): install, `doctor`, `continue`, a first relay, the dashboard and `report`, each with what you should see. README links it first. A test checks every command and option on the page against the CLI's help and runs them in a temp git repo with the fake Claude Code.
