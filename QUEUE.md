@@ -109,7 +109,7 @@ BASE: main
 MERGE: when green
 
 ## 7. Rerun the real-agent benchmark on the current code
-STATUS: TAKEN by local (task 1/3 bugfix-dates: done, hidden tests 3/3, after both agents were walled mid-turn and Claude came back with the handoff; tasks 2-3 next ticks)
+STATUS: TAKEN by local (task 1/3 bugfix-dates: done, hidden tests 3/3, after both agents were walled mid-turn and Claude came back with the handoff; task 2 ledger-chat running)
 FOR: local
 WHY: beta proof. The only handoff numbers are from older builds; a tester and the README need one honest
 number from the code that ships.
@@ -200,7 +200,7 @@ BASE: main
 MERGE: when green
 
 ## 13. An unexpected crash tells the tester what to send
-STATUS: PR #209 (local reviewed: only unexpected errors, secrets and home folders scrubbed; 12 tests pass on Windows; merges when green)
+STATUS: DONE (#209 merged)
 FOR: cloud
 WHY: beta readiness. When cli-baton itself throws something it didn't expect, a tester sees a Node stack
 trace and nothing else, and the report they send lacks what we need.
@@ -247,7 +247,7 @@ BASE: main
 MERGE: when green
 
 ## 16. Uninstall leaves nothing a tester didn't keep
-STATUS: PR #210
+STATUS: PR #210 (local reviewed: purge deletes the old state only after its copy, never the running app; junctions unlinked, not followed; 21 tests pass on Windows; merges when green)
 FOR: cloud
 WHY: beta readiness. A tester who tries cli-baton and leaves must be able to remove all of it: the login
 watcher, the skill and /baton command in Claude Code and Codex, the Claude Code hook, the app folder, and
