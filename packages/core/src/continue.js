@@ -166,11 +166,15 @@ export async function pickUp(gw, o) {
     // Run from a subfolder of the project (found for real: `continue` in C:\PS5\core found nothing,
     // with a Claude Code session for C:\PS5): the agent logs are filed under the folder it started in,
     // so the folders above, up to the repository's root, are looked in too (D-216).
-    if (!source && o.from !== "agy") {
-      for (let dir = o.cwd; !existsSync(join(dir, ".git")) && dirname(dir) !== dir;) {
-        dir = dirname(dir);
+    // Outside a repository nothing is looked in above the folder: a session for some folder that
+    // merely contains this one isn't this project's (the suite caught that).
+    let root = o.cwd;
+    while (!existsSync(join(root, ".git")) && dirname(root) !== root) root = dirname(root);
+    if (!source && o.from !== "agy" && existsSync(join(root, ".git")) && root !== o.cwd) {
+      for (let dir = dirname(o.cwd); ; dir = dirname(dir)) {
         const up = latestSession(dir, { from: o.from, env });
         if (up) { source = { ...up, foundFor: dir }; break; }
+        if (dir === root || dirname(dir) === dir) break;
       }
     }
     if (!source) {

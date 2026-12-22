@@ -436,6 +436,9 @@ test("D-216: continue from a subfolder of the project finds the session started 
     const outerLogs = join(home, ".claude", "projects", claudeSlug(outer)); mkdirSync(outerLogs, { recursive: true });
     writeFileSync(join(outerLogs, "s2.jsonl"), readFileSync(join(logDir, "s1.jsonl"), "utf8").replaceAll('"s1"', '"s2"'));
     await assert.rejects(pickUp(gw, { cwd: inner, from: "claude", env }), /no Claude Code session found/);
+    // And outside any repository, nothing above the folder is looked in at all.
+    const loose = join(outer, "notes"); mkdirSync(loose);
+    await assert.rejects(pickUp(gw, { cwd: loose, from: "claude", env }), /no Claude Code session found/);
   } finally { await gw.close(); }
 });
 
