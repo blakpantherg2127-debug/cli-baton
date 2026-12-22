@@ -5,7 +5,7 @@
 //   Codex:       $CODEX_HOME or ~/.codex, then sessions/YYYY/MM/DD/rollout-*.jsonl, cwd in the first record
 //   Pi:          $PI_CODING_AGENT_SESSION_DIR, or $PI_CODING_AGENT_DIR or ~/.pi/agent, then sessions/--<cwd>--/*.jsonl
 //                (experimental, D-181: from Pi's docs and source; looked at only with --from pi)
-import { existsSync, readdirSync, statSync, openSync, readSync, closeSync } from "node:fs";
+import { existsSync, readdirSync, statSync, openSync, readSync, closeSync, realpathSync } from "node:fs";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 
@@ -21,9 +21,16 @@ export const piSlug = (cwd) => `--${resolve(cwd).replace(/^[/\\]/, "").replace(/
 /** Claude Code's folder name for a working directory. */
 export const claudeSlug = (cwd) => resolve(cwd).replace(/[^a-zA-Z0-9]/g, "-");
 
+// One folder can be spelled two ways: through a link, or on Windows with an 8.3 short name
+// (C:\Users\RUNNER~1\… for C:\Users\runneradmin\…, found on CI, D-205). An agent records the spelling
+// its own process had, and `continue` may run from the other, so both are tried.
+const real = (p) => { try { return realpathSync.native(resolve(String(p))); } catch { return resolve(String(p)); } };
+/** The spellings of a folder to look for: as given, and the filesystem's own (long names, links resolved). */
+export const pathSpellings = (cwd) => [...new Set([resolve(String(cwd)), real(cwd)])];
 const samePath = (a, b) => {
-  const norm = (p) => resolve(String(p)).replace(/[\\/]+$/, "");
-  return process.platform === "win32" ? norm(a).toLowerCase() === norm(b).toLowerCase() : norm(a) === norm(b);
+  const norm = (p) => String(p).replace(/[\\/]+$/, "");
+  const eq = (x, y) => (process.platform === "win32" ? norm(x).toLowerCase() === norm(y).toLowerCase() : norm(x) === norm(y));
+  return pathSpellings(a).some((x) => pathSpellings(b).some((y) => eq(x, y)));
 };
 
 function firstLine(file, max = 64 * 1024) {
@@ -40,8 +47,8 @@ const newestFirst = (files) => files.map((f) => ({ file: f, mtime: statSync(f).m
 
 /** Claude Code sessions for a folder, newest first: [{ tool, file, mtime, id }] */
 export function claudeSessions(cwd, env = process.env) {
-  const dir = join(claudeProjectsDir(env), claudeSlug(cwd));
-  return newestFirst(listFiles(dir, /\.jsonl$/)).map((x) => ({ tool: "claude", ...x, id: x.file.replace(/^.*[\\/]/, "").replace(/\.jsonl$/, "") }));
+  const files = [...new Set(pathSpellings(cwd).flatMap((p) => listFiles(join(claudeProjectsDir(env), claudeSlug(p)), /\.jsonl$/)))];
+  return newestFirst(files).map((x) => ({ tool: "claude", ...x, id: x.file.replace(/^.*[\\/]/, "").replace(/\.jsonl$/, "") }));
 }
 
 /** Codex sessions whose recorded cwd is this folder, newest first. Looks back `days` days. */
@@ -68,9 +75,9 @@ export function codexSessions(cwd, env = process.env, { days = 30, now = Date.no
 /** Pi sessions for a folder, newest first. PI_CODING_AGENT_SESSION_DIR holds them flat; the default root has one folder per cwd. */
 export function piSessions(cwd, env = process.env) {
   const flat = Boolean(env.PI_CODING_AGENT_SESSION_DIR);
-  const dir = flat ? piSessionsRoot(env) : join(piSessionsRoot(env), piSlug(cwd));
+  const dirs = flat ? [piSessionsRoot(env)] : [...new Set(pathSpellings(cwd).map((p) => join(piSessionsRoot(env), piSlug(p))))];
   const out = [];
-  for (const x of newestFirst(listFiles(dir, /\.jsonl$/))) {
+  for (const x of newestFirst([...new Set(dirs.flatMap((d) => listFiles(d, /\.jsonl$/)))])) {
     try {
       const head = JSON.parse(firstLine(x.file));
       if (head?.type !== "session" || (flat && head.cwd && !samePath(head.cwd, cwd))) continue;
