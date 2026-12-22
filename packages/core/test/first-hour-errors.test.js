@@ -73,7 +73,7 @@ test("a repository with no commits yet", () => {
 test("no test command found", () => {
   const r = baton(repo({ files: { "a.txt": "hi\n" } }), envFor(), "relay", "do x");
   assert.equal(r.status, 1);
-  assert.match(r.out, /relay needs --verify: the command that proves the task is done\nhint: .*Pass one, for example --verify "npm test"/);
+  assert.match(r.out, /relay needs --verify: the command that proves the task is done\nhint: .*Pass the command that shows the task is done, for example --verify "npm test"\. With no check at all, --verify "exit 0"/);
 });
 
 test("uncommitted changes in the way (in place)", () => {

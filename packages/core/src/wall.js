@@ -5,11 +5,12 @@
 // `npx cli-baton continue`. StopFailure output can't appear in Claude Code's own UI (its docs: only
 // `terminalSequence` is honored), hence the desktop notification.
 import { spawn } from "node:child_process";
-import { existsSync, readFileSync, writeFileSync, mkdirSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync, mkdirSync, copyFileSync, renameSync } from "node:fs";
 import { homedir } from "node:os";
 import { join, dirname } from "node:path";
 import { parseResetTime, classifyText } from "./errors.js";
 import { SELF } from "./self.js";
+import { GatewayError } from "./errors.js";
 
 export const WALL_MESSAGE = `Claude Code hit its usage limit. Continue on another agent: ${SELF} continue`;
 const MARK = /cli-baton(?:\.js)?"?\s+wall\b/;
@@ -80,7 +81,23 @@ export function hookCommand({ entry = process.argv[1], node = process.execPath }
   return `"${fwd(node)}" "${fwd(entry)}" wall --from claude`;
 }
 
-const readJson = (file) => (existsSync(file) ? JSON.parse(readFileSync(file, "utf8") || "{}") : {});
+// Your agent's own settings file: never overwritten with something cli-baton couldn't read, kept once
+// as it was before cli-baton first changed it, and written whole or not at all (a crash mid-write would
+// leave Claude Code with broken settings). Prompted by Bifrost's restore receipts (D-216).
+const readJson = (file) => {
+  if (!existsSync(file)) return {};
+  const text = readFileSync(file, "utf8");
+  try { return JSON.parse(text.replace(/^\uFEFF/, "") || "{}"); }
+  catch (e) { throw new GatewayError(`${file} isn't valid JSON (${e.message}), so cli-baton left it alone`, { code: "CONFIG_INVALID", hint: "Fix the file (Claude Code reads it too), then run the command again." }); }
+};
+export const settingsBackup = (file) => `${file}.before-cli-baton`;
+function writeSettings(file, s) {
+  mkdirSync(dirname(file), { recursive: true });
+  if (existsSync(file) && !existsSync(settingsBackup(file))) copyFileSync(file, settingsBackup(file));
+  const tmp = `${file}.${process.pid}.tmp`;
+  writeFileSync(tmp, `${JSON.stringify(s, null, 2)}\n`);
+  renameSync(tmp, file);
+}
 
 /** Adds the StopFailure hook (idempotent). Returns { file, added }. */
 export function installHook({ file, command, matcher = "rate_limit" }) {
@@ -89,8 +106,7 @@ export function installHook({ file, command, matcher = "rate_limit" }) {
   s.hooks.StopFailure ??= [];
   const exists = s.hooks.StopFailure.some((g) => (g.hooks ?? []).some((h) => MARK.test(h.command ?? "")));
   if (!exists) s.hooks.StopFailure.push({ matcher, hooks: [{ type: "command", command, timeout: 30 }] });
-  mkdirSync(dirname(file), { recursive: true });
-  writeFileSync(file, `${JSON.stringify(s, null, 2)}\n`);
+  if (!exists) writeSettings(file, s);
   return { file, added: !exists };
 }
 
@@ -102,7 +118,14 @@ export function uninstallHook({ file }) {
   let removed = 0;
   const kept = groups.map((g) => ({ ...g, hooks: (g.hooks ?? []).filter((h) => { const ours = MARK.test(h.command ?? ""); if (ours) removed++; return !ours; }) })).filter((g) => g.hooks.length);
   if (s.hooks) { if (kept.length) s.hooks.StopFailure = kept; else delete s.hooks.StopFailure; if (!Object.keys(s.hooks).length) delete s.hooks; }
-  writeFileSync(file, `${JSON.stringify(s, null, 2)}\n`);
+  if (removed) {
+    // Nothing else changed since cli-baton added its hook: the original goes back byte for byte (its
+    // formatting too) and the backup with it. Otherwise your later edits are kept, and so is the backup.
+    let orig = null;
+    try { orig = JSON.parse(readFileSync(settingsBackup(file), "utf8").replace(/^\uFEFF/, "") || "{}"); } catch { /* no backup */ }
+    if (orig && JSON.stringify(orig) === JSON.stringify(s)) renameSync(settingsBackup(file), file);
+    else writeSettings(file, s);
+  }
   return { file, removed };
 }
 

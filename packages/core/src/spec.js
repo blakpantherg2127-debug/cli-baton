@@ -252,6 +252,9 @@ function withDamage(records, damaged) {
 export function fromClaudeCode(text, { id } = {}) {
   const out = [];
   let sessionId = null, created = null, cwd = null, branch = null, lastModel = null;
+  // How it ended (D-215): "answer" (the agent's final reply), "work" (a tool call or its result: cut
+  // off mid-work) or "asked" (the user's message, unanswered).
+  let ended = null;
   const damaged = { lines: [] };
   const unknown = census();
   // A line that isn't a turn is skipped unparsed when its kind is known; one of an unknown kind is
@@ -272,6 +275,9 @@ export function fromClaudeCode(text, { id } = {}) {
     if (m.cwd) cwd ??= m.cwd;
     if (m.gitBranch) branch = m.gitBranch;
     if (!ts || m.isSidechain) continue;
+    const blocks = Array.isArray(m.message?.content) ? m.message.content : [];
+    if (m.type === "assistant") ended = blocks.some((c) => c?.type === "tool_use" || c?.type === "server_tool_use" || c?.type === "mcp_tool_use") ? "work" : textOfBlocks(m.message?.content).trim() ? "answer" : ended;
+    else if (m.type === "user") ended = blocks.some((c) => c?.type === "tool_result") ? "work" : (typeof m.message?.content === "string" || blocks.some((c) => c?.type === "text")) && !m.isMeta ? "asked" : ended;
     if (m.type === "user" && m.message) {
       const u = claudeUserTurn(m, textOfBlocks(m.message.content));
       if (u) out.push({ type: "turn", ts, ...u });
@@ -282,11 +288,15 @@ export function fromClaudeCode(text, { id } = {}) {
       for (const c of Array.isArray(m.message.content) ? m.message.content : []) {
         if (c.type !== "tool_use") continue;
         if (c.name === "Bash" && c.input?.command) out.push({ type: "command", ts, command: String(c.input.command) });
+        // The files it edited (D-216): a pickup tells them from the user's own uncommitted edits.
+        // Any tool that names a file and doesn't only read it (Edit, Write, MultiEdit, NotebookEdit, and later ones).
+        const edited = !["Read", "Glob", "Grep", "LS", "NotebookRead", "WebFetch", "WebSearch"].includes(c.name) ? (c.input?.file_path ?? c.input?.notebook_path ?? null) : null;
+        if (edited) out.push({ type: "file", ts, path: String(edited) });
         if (c.name === "TodoWrite" && Array.isArray(c.input?.todos)) out.push({ type: "workspace", ts, todos: c.input.todos.map((x) => ({ text: x.content ?? "", status: x.status ?? "pending" })) });
       }
     }
   }
-  const header = { type: "session", spec: SPEC_ID, id: id ?? sessionId ?? "imported-claude", created: created ?? new Date().toISOString(), producer: { ...PRODUCER, importedFrom: "claude" }, ...(cwd ? { cwd } : {}) };
+  const header = { type: "session", spec: SPEC_ID, id: id ?? sessionId ?? "imported-claude", created: created ?? new Date().toISOString(), producer: { ...PRODUCER, importedFrom: "claude" }, ...(cwd ? { cwd } : {}), ...(ended ? { ended } : {}) };
   const tail = [];
   if (sessionId) tail.push({ type: "native", ts: out.at(-1)?.ts ?? header.created, actor: { tool: "claude" }, id: sessionId, kind: "session" });
   if (branch) tail.push({ type: "workspace", ts: out.at(-1)?.ts ?? header.created, branch });
@@ -425,6 +435,7 @@ export function fromCodexRollout(text, { id } = {}) {
   const keep = (l) => { fast = CODEX_HEAD.test(l.slice(0, 160)); return codexTurnLine(l, unknown); };
   // What was said since the last compaction, for a stand-in when Codex's own summary is encrypted (D-176).
   let convo = [];
+  let ended = null; // as for Claude Code (D-215): "answer", "work" or "asked"
   for (const m of jsonLines(text, keep, { damaged })) {
     const ts = m.timestamp ?? null;
     const p = m.payload ?? {};
@@ -440,15 +451,22 @@ export function fromCodexRollout(text, { id } = {}) {
     }
     if (m.type === "response_item" && p.type === "message" && (p.role === "user" || p.role === "assistant")) {
       const t = p.role === "user" ? codexUserText(textOfBlocks(p.content)) : textOfBlocks(p.content);
-      if (t && t.trim()) { out.push({ type: "turn", ts, role: p.role, text: t, ...(p.role === "assistant" ? { actor: { tool: "codex" } } : {}) }); convo.push({ role: p.role, text: t }); }
+      if (t && t.trim()) { out.push({ type: "turn", ts, role: p.role, text: t, ...(p.role === "assistant" ? { actor: { tool: "codex" } } : {}) }); convo.push({ role: p.role, text: t }); ended = p.role === "assistant" ? "answer" : "asked"; }
     } else if (m.type === "response_item" && (p.type === "function_call_output" || p.type === "custom_tool_call_output")) {
+      ended = "work";
       const call = convo.findLast((x) => x.call && x.id === p.call_id);
       if (call) call.output = firstMeaningfulLine(codexOutput(p.output));
     } else if (m.type === "response_item" && (p.type === "function_call" || p.type === "custom_tool_call")) {
       let cmd = p.input ?? p.arguments ?? "";
       try { const a = JSON.parse(p.arguments ?? "{}"); cmd = Array.isArray(a.command) ? a.command.join(" ") : a.cmd ?? a.command ?? cmd; } catch { /* plain input */ }
       convo.push({ call: p.name ?? p.type, id: p.call_id, input: typeof cmd === "string" ? cmd : JSON.stringify(cmd) });
+      ended = "work";
       if (cmd && /shell|exec/.test(p.name ?? "")) out.push({ type: "command", ts, command: String(cmd).slice(0, 2000) });
+      // The files a patch edited (D-216), as for Claude Code.
+      // Newer Codex wraps the patch in an `exec` call's code, as a string with escaped newlines (found
+      // for real), so the markers are matched anywhere in the input.
+      const patchText = String(p.input ?? p.arguments ?? "");
+      if (/\*\*\* Begin Patch/.test(patchText)) for (const f of patchText.matchAll(/\*\*\* (?:Add|Update|Delete) File: ([^\n\r"\\]+?)(?:\\[nr]|[\n\r"]|$)/g)) out.push({ type: "file", ts, path: f[1].trim() });
     } else if (m.type === "event_msg" && p.type === "thread_goal_updated" && p.goal) {
       // Codex's own /goal (D-165): the latest active objective is the session's goal.
       const o = decodeEntities(String(p.goal.objective ?? "")).trim();
@@ -460,7 +478,7 @@ export function fromCodexRollout(text, { id } = {}) {
       if (windows.length) out.push({ type: "quota", ts, provider: "openai", source: "codex rollout token_count", allowed: null, windows });
     }
   }
-  const header = { type: "session", spec: SPEC_ID, id: id ?? threadId ?? "imported-codex", created: created ?? out[0]?.ts ?? new Date().toISOString(), producer: { ...PRODUCER, importedFrom: "codex" }, ...(cwd ? { cwd } : {}) };
+  const header = { type: "session", spec: SPEC_ID, id: id ?? threadId ?? "imported-codex", created: created ?? out[0]?.ts ?? new Date().toISOString(), producer: { ...PRODUCER, importedFrom: "codex" }, ...(cwd ? { cwd } : {}), ...(ended ? { ended } : {}) };
   const tail = [];
   if (goal) tail.push({ type: "note", ts: goalTs ?? out.at(-1)?.ts ?? header.created, kind: "goal", text: goal.slice(0, 4000) });
   if (threadId) tail.push({ type: "native", ts: out.at(-1)?.ts ?? header.created, actor: { tool: "codex" }, id: threadId, kind: "thread" });

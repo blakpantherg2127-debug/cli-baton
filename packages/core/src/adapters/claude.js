@@ -184,7 +184,7 @@ export function resultFrom(parsed, req) {
 async function invokeStreamJson(req, ctx, bin, onDelta) {
   const args = baseArgs(req, "stream-json");
   if (onDelta) args.push("--include-partial-messages");
-  let pending = "";
+  let pending = "", streamed = false;
   const r = await ctx.spawn({
     bin, args, stdin: req.prompt, cwd: req.mode === "agent" ? req.cwd : ctx.workDir,
     onStdout: onDelta ? (chunk) => {
@@ -193,7 +193,12 @@ async function invokeStreamJson(req, ctx, bin, onDelta) {
       while ((i = pending.indexOf("\n")) >= 0) {
         const line = pending.slice(0, i); pending = pending.slice(i + 1);
         if (!line.startsWith('{"type":"stream_event"')) continue;
-        try { const e = JSON.parse(line).event; if (e?.type === "content_block_delta" && e.delta?.type === "text_delta" && e.delta.text) onDelta(e.delta.text); } catch { /* partial noise */ }
+        try {
+          const e = JSON.parse(line).event;
+          // Each text block is its own message: found for real, "…how to run the demo.I added a…" (D-216).
+          if (e?.type === "content_block_start" && e.content_block?.type === "text" && streamed) onDelta("\n");
+          if (e?.type === "content_block_delta" && e.delta?.type === "text_delta" && e.delta.text) { onDelta(e.delta.text); streamed = true; }
+        } catch { /* partial noise */ }
       }
     } : undefined
   });

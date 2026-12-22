@@ -2,7 +2,7 @@
 // test result, the agent's plan/todos and the commands it ran. Recorded as a `workspace` record
 // (cli-baton/session/1) after each agent turn and rendered into the handoff a new backend reads.
 import { createHash } from "node:crypto";
-import { runProcess } from "./process.js";
+import { runProcess, shellForScript } from "./process.js";
 import { existsSync as exists } from "node:fs";
 import { join as joinPath, delimiter } from "node:path";
 
@@ -240,8 +240,11 @@ export function parseTestOutput(text) {
  * is the user's own choice: cli-baton only runs one when it is configured.
  */
 export async function runVerify(command, cwd, { signal, timeoutMs = 300000, env, maxOutputBytes = 8 * 1024 * 1024 } = {}) {
-  const isWin = process.platform === "win32";
-  const bin = isWin ? (process.env.ComSpec || "cmd.exe") : "/bin/sh";
+  // Windows: a program that is a "#!" script (a ~/bin/make wrapper, say) runs through Git's sh, since
+  // cmd.exe can't run it (D-215).
+  const sh = process.platform === "win32" ? shellForScript(/^\s*([^\s"'&|<>]+)/.exec(command)?.[1], env ?? process.env) : null;
+  const isWin = process.platform === "win32" && !sh;
+  const bin = sh ?? (isWin ? (process.env.ComSpec || "cmd.exe") : "/bin/sh");
   // Windows: cmd /s /c "<command>" with verbatim arguments, as Node's own shell option does, so a
   // command with quotes ("C:\path with spaces\python.exe" -m pytest) reaches cmd as written. Without
   // it Node escapes the quotes and cmd can't find the program (found on a real project).

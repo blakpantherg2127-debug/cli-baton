@@ -148,7 +148,8 @@ export async function callTool(gw, name, args = {}, { allowAgent = false, signal
       }
       case "baton_sessions": {
         const a = args.action;
-        if (a === "list") return ok({ sessions: gw.sessions.list() });
+        // What each was for, newest first (D-216): an agent showing them to its user needs more than ids.
+        if (a === "list") { const { sessionSummaries } = await import("./continue.js"); return ok({ sessions: sessionSummaries(gw, { limit: 50 }) }); }
         if (!args.sessionId) throw new GatewayError(`baton_sessions ${a} needs sessionId`, { code: "INVALID_REQUEST" });
         if (a === "get") { const s = gw.sessions.get(args.sessionId); if (!s) throw new GatewayError(`no session ${args.sessionId}`, { code: "INVALID_REQUEST" }); return ok({ id: s.id, lastTarget: s.lastTarget, turns: s.turns.length, notes: s.notes, natives: s.natives, recent: s.turns.slice(-6).map((t) => ({ role: t.role, text: t.text.slice(0, 2000), by: t.actor?.target ?? null })) }); }
         if (a === "note") { gw.sessions.note(args.sessionId, { kind: args.kind, text: args.text }); return ok({ ok: true }, `pinned ${args.kind}: ${args.text}`); }
