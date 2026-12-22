@@ -273,3 +273,11 @@ test("D-216: the session list says what each session was for and how it ended, n
     assert.equal(byId["relay-1"].goal, "(a cli-baton run)");
   } finally { await gw.close(); }
 });
+
+test("D-216: Antigravity's limit message is recognized as the limit, not handed over as work in progress", () => {
+  const s = new Session("a");
+  for (const [role, text] of [["user", "Translate these 84 lines."], ["assistant", "⚠ Individual quota reached. Please upgrade your subscription to increase your limits. Resets in 108h51m28s."]]) s.apply({ type: "turn", role, text, ...(role === "assistant" ? { target: "agy" } : {}) });
+  const h = renderHandoff(buildSkeleton(s), { from: "agy", turns: 2 });
+  assert.doesNotMatch(h, /In progress when the session stopped/);
+  assert.match(h, /stopped here because it hit its usage limit/);
+});

@@ -29,7 +29,9 @@ export const RE = {
   chatter: /(?::\s*$|\b(?:if you(?:'d| would)? (?:like|want|prefer)|let me know|tell me (?:if|whether|when|which)|do you want|want me to|shall i|should i)\b)/i,
   // A vendor's usage-limit message ("You've hit your 5-hour limit · resets 10pm"): the agent
   // stopped here. It is not a fact about the task (seen in a real Claude Code session).
-  limit: /\b(?:(?:hit|reached|exceeded) (?:your |the )?(?:\S+ )?(?:usage |session |weekly |daily |rate )?limit|usage limit|quota (?:exceeded|reached)|rate.?limited)\b/i,
+  // Antigravity's wording too (D-216, found for real: "Please upgrade your subscription to increase your
+  // limits. Resets in 108h51m28s." was handed over as the work in progress).
+  limit: /\b(?:(?:hit|reached|exceeded) (?:your |the )?(?:\S+ )?(?:usage |session |weekly |daily |rate )?limit|usage limit|quota (?:exceeded|reached)|rate.?limited|upgrade your (?:subscription|plan) to (?:increase|raise|get more)|resets in \d+h[\dms ]*)/i,
   // An agent narrating what it is about to do ("Checking …", "Now the form.", "Server is up.").
   // Useful as "what was in progress", never as a decision or a fact.
   narration: /^(?:(?:(?:instead|so|ok(?:ay)?|then|now|first|next|right|alright|actually),?\s+)?(?:I'?ll|I will|I'm going to|let me)\b|goal:|[A-Z][a-z]+ing\b(?! (?:works|passes|is|was|are|were|fails)\b)|.*\bnext\.$|(?:(?:ok(?:ay)?|good|great|done|so)[,.!]?\s+)?(?:now|next|then|first|still|also|again|checking|reading|looking|going|filling|signing|switching|testing|restarting|running|trying|retrying|opening|clicking|writing|adding|building|wiring|porting|making|doing|starting|continuing|resuming|pausing|waiting|creating|updating|fixing|moving|re-?checking|verifying|confirming|registering|installing|loading|fetching|searching|submitting|investigating|re-?running|working|pinpointing|mapping|preparing|choosing|selecting|previewing)\b)/i,
