@@ -337,6 +337,46 @@ export function failingBeforeNote(st) {
   }
   return `${one ? "This test" : `These ${a.length} tests`} already failed before any change: ${listTests(a)}. ${one ? "It is" : "They are"} probably what the task is about. If one fails for a reason outside the code (a tool that isn't installed, a broken install, no network), don't chase it: say which and why in your final message.`;
 }
+// A reason outside the code, as the prompt asks agents to name one (D-193): a missing tool, a broken
+// install, no network, a permission.
+const OUTSIDE_REASON = /\b(?:not installed|isn'?t installed|is not installed|not on (?:the )?path|missing|not found|broken install|install is broken|no network|no internet|network|offline|permission|access denied|can'?t run|cannot run|not available|unavailable)\b/i;
+/**
+ * The tests that failed before the relay started that a turn's final text says fail for a reason
+ * outside the code, each with that reason (200 characters, plain text, never code) (D-197).
+ * @returns {{test: string, reason: string}[]}
+ */
+export function outsideCodeIn(text, tests) {
+  const t = String(text ?? "").replace(/```[\s\S]*?```/g, " ");
+  if (!t.trim() || !tests?.length) return [];
+  const sentences = t.split(/(?<=[.!?])\s+|\n+/).map((x) => x.trim()).filter(Boolean);
+  const out = [];
+  for (const name of tests) {
+    const n = String(name);
+    if (!n) continue;
+    // A short name ("a", "parse") turns up anywhere: it counts only in backticks.
+    const named = (x) => x.includes(`\`${n}\``) || (n.length >= 6 && x.includes(n));
+    const without = (x) => { const y = x.split(`\`${n}\``).join(" "); return n.length >= 6 ? y.split(n).join(" ") : y; };
+    const hit = [...sentences].reverse().find((x) => { const rest = without(x); return named(x) && OUTSIDE_REASON.test(rest) && /\b(?:fail|fails|failing|failed|can'?t|cannot|won'?t|errors?)\b/i.test(rest); });
+    if (!hit) continue;
+    const cut = without(hit).replace(/`/g, "");
+    const m = cut.match(/\b(?:because|since|as)\b\s*(.+)$/i);
+    let reason = (m ? m[1] : cut).replace(/\s+/g, " ").replace(/^[\s:,;-]+/, "").trim();
+    if (reason.length > 200) reason = `${reason.slice(0, 199).trimEnd()}…`;
+    if (reason) out.push({ test: n, reason });
+  }
+  return out;
+}
+/** The summary's words for what agents said about tests failing for a reason outside the code, or "". */
+export function outsideCodeWords(st) {
+  const a = st.outsideCode ?? [];
+  if (!a.length) return "";
+  return a.slice(0, 3).map((x) => ` ${x.agent ? `${x.agent} says` : "An agent says"} \`${x.test}\` fails because ${x.reason.replace(/[.\s]+$/, "")}.`).join("") + (a.length > 3 ? ` (${a.length - 3} more in the relay's state.)` : "");
+}
+/** The event's copy of st.outsideCode: test, reason and agent only, or undefined when there is none. */
+export function outsideCodeEvent(st) {
+  const a = st.outsideCode ?? [];
+  return a.length ? a.slice(-10).map((x) => ({ test: String(x.test).slice(0, 200), reason: String(x.reason).slice(0, 200), agent: x.agent ?? null })) : undefined;
+}
 /** The done line's words for tests left failing that failed before, or "". */
 export function failingBeforeWords(st, t) {
   if (passes(t)) return "";
@@ -784,6 +824,7 @@ async function runRelay(gw, o) {
     if (left.length) summary += ` Note: ${left.length === 1 ? "a process" : `${left.length} processes`} left running after a turn ${left.length === 1 ? "is" : "are"} still running (${describeStrays(left)}).`;
     // Stuck on tests that failed before the relay started, and nothing else (D-193): say so, and how to go on if they aren't the task.
     if ((status === "stuck" || status === "limit") && onlyFailingBefore(st, lastTests) && !excusedTests(st).length) summary += ` Every test still failing already failed before the relay started (${listTests(failNames(lastTests), 5)}). If they aren't part of the task, \`cli-baton relay --resume --ignore-failing-before\` finishes without them.`;
+    if (status === "stuck" || status === "limit") summary += outsideCodeWords(st);
     if (status === "done" && !passes(lastTests) && excusedTests(st).length) st.leftFailing = [...new Set(failNames(lastTests))].slice(0, 200);
     if (st.worktree && st.into && (st.turns.length || st.partials?.length || st.recoveries?.length)) {
       const m = await mergeCheck(o.repo, st.branch, st.into, o.signal).catch(() => null);
@@ -943,7 +984,7 @@ async function runRelay(gw, o) {
       await emit("done", { verified: Boolean(st.verification?.ok), turns: st.turns.length, apiUsd: st.spent?.apiUsd, branch: st.branch, pr: st.pr?.url }, { phone: status, text: doneLine, pr: st.pr?.url });
       // Done work waits for someone to merge it (D-174); a draft pull request is how --pr hands it over.
       if (st.branch && st.turns.length) await emit("needs-you", { reason: "done-not-merged", branch: st.branch, into: st.into, pr: st.pr?.url });
-    } else await emit("needs-you", { reason: status, branch: st.branch }, { phone: status, text: doneLine, pr: st.pr?.url });
+    } else await emit("needs-you", { reason: status, branch: st.branch, outsideCode: outsideCodeEvent(st) }, { phone: status, text: doneLine, pr: st.pr?.url });
     info(`\n${status === "done" ? "✓" : "■"} ${summary}`);
     return { status, turns: st.turns.length, branch: st.branch, sessionId: st.sessionId, tests: lastTests, ...extra };
   };
@@ -1228,13 +1269,13 @@ async function runRelay(gw, o) {
         // In a queue: don't hold a worker slot while waiting; the queue resumes this relay after the reset.
         st.status = "waiting"; st.waitingUntil = now() + wait; writeRelay(gw, st);
         info(`Every agent is ${waitWhy(gw).what} until ${new Date(now() + wait).toLocaleString()}; this task waits and frees its worker.`);
-        await emit("needs-you", { reason: "limit", until: now() + wait, branch: st.branch }, { phone: "waiting", text: `Every agent is at its usage limit; this task waits until ${new Date(now() + wait).toLocaleTimeString()}.` });
+        await emit("needs-you", { reason: "limit", until: now() + wait, branch: st.branch, outsideCode: outsideCodeEvent(st) }, { phone: "waiting", text: `Every agent is at its usage limit; this task waits until ${new Date(now() + wait).toLocaleTimeString()}.` });
         return { status: "waiting", until: now() + wait, turns: st.turns.length, branch: st.branch, sessionId: st.sessionId, id: st.id };
       }
       const why = waitWhy(gw);
       info(`Every agent is ${why.what}. Waiting until ${new Date(now() + wait).toLocaleString()} (${why.until}), then continuing.`);
       notify({ title: "cli-baton relay: waiting for a reset", message: `Every agent is at its limit. Continuing at ${new Date(now() + wait).toLocaleTimeString()}.` });
-      await emit("needs-you", { reason: "limit", until: now() + wait, branch: st.branch }, { phone: "waiting", text: `Every agent is at its usage limit; continuing at ${new Date(now() + wait).toLocaleTimeString()}.` });
+      await emit("needs-you", { reason: "limit", until: now() + wait, branch: st.branch, outsideCode: outsideCodeEvent(st) }, { phone: "waiting", text: `Every agent is at its usage limit; continuing at ${new Date(now() + wait).toLocaleTimeString()}.` });
       st.waitingUntil = now() + wait; writeRelay(gw, st);
       await sleep(wait, o.signal);
       delete st.waitingUntil;
@@ -1331,6 +1372,13 @@ async function runRelay(gw, o) {
       st.questions = [...(st.questions ?? []), { turn: st.turns.length, target: result.target, question }].slice(-10);
       info(`  note: ${result.target} asked "${question.slice(0, 160)}" and changed nothing; the next turn is told nobody can answer`);
     } else delete st.asked;
+    // What the agent said about tests that failed before for a reason outside the code (D-197).
+    if (st.failingBefore?.length) {
+      for (const x of outsideCodeIn(result.text, st.failingBefore)) {
+        st.outsideCode = [...(st.outsideCode ?? []).filter((y) => y.test !== x.test), { ...x, turn: st.turns.length, agent: result.target }].slice(-20);
+        info(`  note: ${result.target} says \`${x.test}\` fails because ${x.reason.slice(0, 160)}`);
+      }
+    }
     if (commit.ok) delete st.uncommitted;
     else st.uncommitted = { error: commit.error, failures: (st.uncommitted?.failures ?? 0) + 1 };
     if (lessons) await learnFromTurn(lessons, st, o, lastTests, commit, adapterOf(result.target));

@@ -7,7 +7,7 @@
 //   relay-started  { relay, project, goal, branch }
 //   turn-finished  { relay, project, turn, agent, tests, tokens: { input, output }, apiUsd }
 //   agent-switched { relay, project, from, to, reason }
-//   needs-you      { relay, project, reason: limit | interrupted | stuck | done-not-merged | needs-review | changes-requested | unverified | unavailable, until?, branch?, into?, pr? }
+//   needs-you      { relay, project, reason: limit | interrupted | stuck | done-not-merged | needs-review | changes-requested | unverified | unavailable, until?, branch?, into?, pr?, outsideCode? }
 //   done           { relay, project, verified, turns, apiUsd, branch, pr? }
 import { appendFileSync, existsSync, mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -33,7 +33,7 @@ const FIELDS = {
   "relay-started": ["goal", "branch"],
   "turn-finished": ["turn", "agent", "tests", "tokens", "apiUsd"],
   "agent-switched": ["from", "to", "reason"],
-  "needs-you": ["reason", "until", "branch", "into", "pr"],
+  "needs-you": ["reason", "until", "branch", "into", "pr", "outsideCode"],
   done: ["verified", "turns", "apiUsd", "branch", "pr"]
 };
 
