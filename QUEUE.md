@@ -231,7 +231,7 @@ BASE: main
 MERGE: when green
 
 ## 15. `cli-baton feedback`: a tester's report in one command
-STATUS: TAKEN by cloud
+STATUS: PR #211
 FOR: cloud
 WHY: beta readiness. Testers will send feedback; what they send should hold what we need (versions, which
 agents, what the last relay did and why it stopped) and nothing private, without them assembling it.
