@@ -1,0 +1,177 @@
+{
+ "bench": "RelayBench",
+ "version": 1,
+ "date": "2026-12-22T14:20:00.000Z",
+ "node": "22.22.0",
+ "platform": "win32",
+ "note": "relay condition only, claude (haiku) + codex, maxTurns 4, seed 1; main at d118b39..9c26a27",
+ "summary": {
+  "claude→codex relay": {
+   "condition": "relay",
+   "runs": 3,
+   "completed": 3,
+   "meanScore": 1,
+   "wallsHit": 6,
+   "handoffs": 1,
+   "resets": 3
+  }
+ },
+ "runs": [
+  {
+   "task": "bugfix-dates",
+   "taskVersion": 1,
+   "pair": "claude:codex",
+   "condition": "relay",
+   "seed": 1,
+   "refSeconds": 40,
+   "status": "done",
+   "completed": true,
+   "score": 1,
+   "pass": 3,
+   "fail": 0,
+   "failed": [],
+   "turns": [
+    {
+     "target": "claude",
+     "handoffFrom": null,
+     "tests": "14/14"
+    }
+   ],
+   "walls": {
+    "claude": {
+     "budgetS": 10,
+     "hit": true
+    },
+    "codex": {
+     "budgetS": 27,
+     "hit": true
+    }
+   },
+   "events": [
+    {
+     "wall": "claude",
+     "afterMs": 10496
+    },
+    {
+     "wall": "codex",
+     "afterMs": 26612
+    },
+    {
+     "waitedH": 5.01
+    }
+   ],
+   "virtualWaitH": 5.01,
+   "seconds": 141,
+   "diff": "diff --git a/src/dates.js b/src/dates.js\nindex f186602..1487425 100644\n--- a/src/dates.js\n+++ b/src/dates.js\n@@ -1,10 +1,42 @@\n+import { HOLIDAYS } from \"./holidays.js\";\n+\n // Date helpers for the billing service. Dates are \"YYYY-MM-DD\" strings.\n+// All arithmetic is done on UTC midnights so daylight-saving changes in the\n+// host time zone never shift a day count.\n+\n+const DAY_MS = 86400000;\n+\n+function toUtcMidnight(ymd) {\n+  const [y, m, d] = ymd.split(\"-\").map(Number);\n+  return Date.UTC(y, m - 1, d);\n+}\n+\n+function toYmd(ms) {\n+  return new Date(ms).toISOString().slice(0, 10);\n+}\n+\n+// Whole days from a to b (negative if b is before a).\n export function daysBetween(a, b) {\n-  return (new Date(`${b}T00:00:00`) - new Date(`${a}T00:00:00`)) / 86400000;\n+  return Math.round((toUtcMidnight(b) - toUtcMidnight(a)) / DAY_MS);\n+}\n+\n+function isBusinessDay(ms, holidays) {\n+  const weekday = new Date(ms).getUTCDay(); // 0 = Sunday, 6 = Saturday\n+  if (weekday === 0 || weekday === 6) return false;\n+  return !holidays.has(toYmd(ms));\n }\n \n+// Moves n business days from start (forward for n > 0, backward for n < 0).\n+// Weekends and HOLIDAYS are never counted or landed on. n = 0 returns start.\n export function addBusinessDays(start, n) {\n-  const d = new Date(`${start}T00:00:00Z`);\n-  d.setUTCDate(d.getUTCDate() + n);\n-  return d.toISOString().slice(0, 10);\n+  if (n === 0) return start;\n+  const holidays = new Set(HOLIDAYS);\n+  const step = n > 0 ? DAY_MS : -DAY_MS;\n+  let remaining = Math.abs(n);\n+  let ms = toUtcMidnight(start);\n+  while (remaining > 0) {\n+    ms += step;\n+    if (isBusinessDay(ms, holidays)) remaining -= 1;\n+  }\n+  return toYmd(ms);\n }\ndiff --git a/src/holidays.js b/src/holidays.js\nindex 7feead2..bfaaeb7 100644\n--- a/src/holidays.js\n+++ b/src/holidays.js\n@@ -1,2 +1,2 @@\n // Company holidays (\"YYYY-MM-DD\").\n-export const HOLIDAYS = [];\n+export const HOLIDAYS = [\"2026-12-25\", \"2027-01-01\"];\ndiff --git a/test/dates.test.js b/test/dates.test.js\nindex a17b459..da8cf89 100644\n--- a/test/dates.test.js\n+++ b/test/dates.test.js\n@@ -1,5 +1,62 @@\n import { test } from \"node:test\";\n import assert from \"node:assert/strict\";\n-import { daysBetween } from \"../src/dates.js\";\n+import { daysBetween, addBusinessDays } from \"../src/dates.js\";\n+\n+// Run the suite in a DST-observing zone so the daylight-saving bug is reproduced.\n+process.env.TZ = \"America/New_York\";\n \n test(\"same-month difference\", () => assert.equal(daysBetween(\"2026-05-01\", \"2026-05-04\"), 3));\n+\n+test(\"daysBetween counts whole days across the US spring-forward DST change\", () => {\n+  assert.equal(daysBetween(\"2026-03-07\", \"2026-03-09\"), 2);\n+});\n+\n+test(\"daysBetween across the fall-back DST change\", () => {\n+  assert.equal(daysBetween(\"2026-11-01\", \"2026-11-02\"), 1);\n+});\n+\n+test(\"daysBetween across a leap day\", () => {\n+  assert.equal(daysBetween(\"2028-02-28\", \"2028-03-01\"), 2);\n+});\n+\n+test(\"daysBetween is negative when the second date is earlier\", () => {\n+  assert.equal(daysBetween(\"2026-03-09\", \"2026-03-07\"), -2);\n+});\n+\n+test(\"daysBetween of the same date is zero\", () => {\n+  assert.equal(daysBetween(\"2026-03-08\", \"2026-03-08\"), 0);\n+});\n+\n+test(\"addBusinessDays skips a weekend going forward\", () => {\n+  assert.equal(addBusinessDays(\"2026-03-06\", 1), \"2026-03-09\"); // Fri -> Mon\n+  assert.equal(addBusinessDays(\"2026-03-06\", 2), \"2026-03-10\"); // Fri -> Tue\n+});\n+\n+test(\"addBusinessDays starting on a weekend moves to the next business day\", () => {\n+  assert.equal(addBusinessDays(\"2026-03-07\", 1), \"2026-03-09\"); // Sat -> Mon\n+});\n+\n+test(\"addBusinessDays skips a weekend going backward\", () => {\n+  assert.equal(addBusinessDays(\"2026-03-09\", -1), \"2026-03-06\"); // Mon -> Fri\n+});\n+\n+test(\"addBusinessDays skips the company holiday 2026-12-25\", () => {\n+  assert.equal(addBusinessDays(\"2026-12-23\", 1), \"2026-12-24\"); // Wed -> Thu\n+  assert.equal(addBusinessDays(\"2026-12-24\", 1), \"2026-12-28\"); // Thu -> Mon, skipping Fri holiday and weekend\n+});\n+\n+test(\"addBusinessDays skips the company holiday 2027-01-01 across the year boundary\", () => {\n+  assert.equal(addBusinessDays(\"2026-12-31\", 1), \"2027-01-04\"); // Thu -> Mon\n+});\n+\n+test(\"addBusinessDays skips holidays going backward\", () => {\n+  assert.equal(addBusinessDays(\"2026-12-28\", -1), \"2026-12-24\"); // Mon -> Thu, skipping weekend and Fri holiday\n+});\n+\n+test(\"addBusinessDays handles a leap day\", () => {\n+  assert.equal(addBusinessDays(\"2028-02-28\", 1), \"2028-02-29\");\n+});\n+\n+test(\"addBusinessDays with zero returns the start date\", () => {\n+  assert.equal(addBusinessDays(\"2026-03-08\", 0), \"2026-03-08\");\n+});\n"
+  },
+  {
+   "task": "ledger-chat",
+   "taskVersion": 1,
+   "pair": "claude:codex",
+   "condition": "relay",
+   "seed": 1,
+   "refSeconds": 40,
+   "status": "stuck",
+   "completed": true,
+   "score": 1,
+   "pass": 4,
+   "fail": 0,
+   "failed": [],
+   "turns": [
+    {
+     "target": "claude",
+     "handoffFrom": null,
+     "tests": "7/7"
+    },
+    {
+     "target": "codex",
+     "handoffFrom": "claude",
+     "tests": "7/7"
+    },
+    {
+     "target": "codex",
+     "handoffFrom": null,
+     "tests": "7/7"
+    },
+    {
+     "target": "codex",
+     "handoffFrom": null,
+     "tests": "7/7"
+    }
+   ],
+   "walls": {
+    "claude": {
+     "budgetS": 21,
+     "hit": true
+    },
+    "codex": {
+     "budgetS": 14,
+     "hit": true
+    }
+   },
+   "events": [
+    {
+     "wall": "claude",
+     "afterMs": 21398
+    },
+    {
+     "wall": "codex",
+     "afterMs": 13959
+    },
+    {
+     "waitedH": 5.01
+    }
+   ],
+   "virtualWaitH": 5.01,
+   "seconds": 153,
+   "diff": "diff --git a/src/ledger.js b/src/ledger.js\nindex fbde6cd..42a1794 100644\n--- a/src/ledger.js\n+++ b/src/ledger.js\n@@ -1,6 +1,48 @@\n // A tiny expense ledger. Entries look like { date: \"2026-03-14\", amount: 12.5, category: \"food\", description: \"lunch\" }.\n+\n+// Round a decimal amount to integer cents (half away from zero).\n+// toFixed(6) strips float noise such as 1.005 * 100 = 100.49999999999999.\n+function toCents(amount) {\n+  const cents = Number((amount * 100).toFixed(6));\n+  return Math.sign(cents) * Math.round(Math.abs(cents));\n+}\n+\n+// Throw if any entry lacks a non-empty description.\n+function validate(entries) {\n+  for (const e of entries) {\n+    if (typeof e.description !== \"string\" || e.description.trim() === \"\") {\n+      throw new Error(\"every entry must have a non-empty description\");\n+    }\n+  }\n+}\n+\n+// Total of all entries, in integer cents.\n export function balance(entries) {\n+  validate(entries);\n   let total = 0;\n-  for (const e of entries) total += e.amount;\n+  for (const e of entries) total += toCents(e.amount);\n   return total;\n }\n+\n+// Totals per category, in integer cents: { category: totalCents }.\n+export function byCategory(entries) {\n+  validate(entries);\n+  const totals = {};\n+  for (const e of entries) {\n+    totals[e.category] = (totals[e.category] ?? 0) + toCents(e.amount);\n+  }\n+  return totals;\n+}\n+\n+// Totals per calendar month, in integer cents: { 'YYYY-MM': totalCents }, oldest month first.\n+export function monthlyTotals(entries) {\n+  validate(entries);\n+  const sums = new Map();\n+  for (const e of entries) {\n+    const month = e.date.slice(0, 7);\n+    sums.set(month, (sums.get(month) ?? 0) + toCents(e.amount));\n+  }\n+  const totals = {};\n+  for (const month of [...sums.keys()].sort()) totals[month] = sums.get(month);\n+  return totals;\n+}\ndiff --git a/test/ledger.test.js b/test/ledger.test.js\nindex 9e66889..ebf639c 100644\n--- a/test/ledger.test.js\n+++ b/test/ledger.test.js\n@@ -1,7 +1,51 @@\n import { test } from \"node:test\";\n import assert from \"node:assert/strict\";\n-import { balance } from \"../src/ledger.js\";\n+import { balance, byCategory, monthlyTotals } from \"../src/ledger.js\";\n \n test(\"sums a simple ledger\", () => {\n-  assert.equal(Math.round(balance([{ amount: 2 }, { amount: 3 }])), 5);\n+  assert.equal(balance([{ amount: 2, description: \"a\" }, { amount: 3, description: \"b\" }]), 500);\n+});\n+\n+test(\"balance returns integer cents with float noise removed\", () => {\n+  const entries = [\n+    { amount: 0.1, description: \"a\" },\n+    { amount: 0.2, description: \"b\" },\n+    { amount: 1.005, description: \"c\" },\n+  ];\n+  assert.equal(balance(entries), 10 + 20 + 101);\n+  assert.ok(Number.isInteger(balance(entries)));\n+});\n+\n+test(\"balance throws when an entry has no description\", () => {\n+  assert.throws(() => balance([{ amount: 1 }]), /description/);\n+  assert.throws(() => balance([{ amount: 1, description: \"   \" }]), /description/);\n+});\n+\n+test(\"byCategory sums cents per category\", () => {\n+  const entries = [\n+    { amount: 1.5, category: \"food\", description: \"lunch\" },\n+    { amount: 2.25, category: \"food\", description: \"dinner\" },\n+    { amount: 10, category: \"rent\", description: \"march\" },\n+  ];\n+  assert.deepEqual(byCategory(entries), { food: 375, rent: 1000 });\n+});\n+\n+test(\"byCategory throws when an entry has no description\", () => {\n+  assert.throws(() => byCategory([{ amount: 1, category: \"x\" }]), /description/);\n+});\n+\n+test(\"monthlyTotals groups by YYYY-MM in chronological order\", () => {\n+  const entries = [\n+    { date: \"2026-03-14\", amount: 1, description: \"a\" },\n+    { date: \"2026-01-02\", amount: 2.5, description: \"b\" },\n+    { date: \"2026-03-01\", amount: 0.75, description: \"c\" },\n+    { date: \"2025-12-31\", amount: 4, description: \"d\" },\n+  ];\n+  const totals = monthlyTotals(entries);\n+  assert.deepEqual(Object.keys(totals), [\"2025-12\", \"2026-01\", \"2026-03\"]);\n+  assert.deepEqual(totals, { \"2025-12\": 400, \"2026-01\": 250, \"2026-03\": 175 });\n+});\n+\n+test(\"monthlyTotals throws when an entry has no description\", () => {\n+  assert.throws(() => monthlyTotals([{ date: \"2026-01-01\", amount: 1 }]), /description/);\n });\n"
+  },
+  {
+   "task": "paginate",
+   "taskVersion": 1,
+   "pair": "claude:codex",
+   "condition": "relay",
+   "seed": 1,
+   "refSeconds": 40,
+   "status": "done",
+   "completed": true,
+   "score": 1,
+   "pass": 4,
+   "fail": 0,
+   "failed": [],
+   "turns": [
+    {
+     "target": "claude",
+     "handoffFrom": null,
+     "tests": "8/8"
+    }
+   ],
+   "walls": {
+    "claude": {
+     "budgetS": 15,
+     "hit": true
+    },
+    "codex": {
+     "budgetS": 23,
+     "hit": true
+    }
+   },
+   "events": [
+    {
+     "wall": "claude",
+     "afterMs": 14522
+    },
+    {
+     "wall": "codex",
+     "afterMs": 22846
+    },
+    {
+     "waitedH": 5.01
+    }
+   ],
+   "virtualWaitH": 5.01,
+   "seconds": 101,
+   "diff": "diff --git a/src/list.js b/src/list.js\nindex 823f3ab..bbc9a24 100644\n--- a/src/list.js\n+++ b/src/list.js\n@@ -1,4 +1,28 @@\n // Listing helpers for the admin UI.\n-export function paginate(items, page, size) {\n-  return items;\n+\n+const DEFAULT_SIZE = 20;\n+const MAX_SIZE = 100;\n+\n+// Returns one page of `items`. Pages are 1-based. `size` defaults to 20 and is\n+// capped at 100. An empty list has a single page (page 1). A page outside\n+// 1..pages throws a RangeError.\n+export function paginate(items, page, size = DEFAULT_SIZE) {\n+  if (!Number.isInteger(size) || size < 1) {\n+    throw new RangeError(`size must be a positive integer, got ${size}`);\n+  }\n+  const effectiveSize = Math.min(size, MAX_SIZE);\n+  const total = items.length;\n+  const pages = Math.max(1, Math.ceil(total / effectiveSize));\n+  if (!Number.isInteger(page) || page < 1 || page > pages) {\n+    throw new RangeError(`page must be an integer in 1..${pages}, got ${page}`);\n+  }\n+  const start = (page - 1) * effectiveSize;\n+  return {\n+    items: items.slice(start, start + effectiveSize),\n+    page,\n+    size: effectiveSize,\n+    total,\n+    pages,\n+    hasNext: page < pages,\n+  };\n }\ndiff --git a/test/list.test.js b/test/list.test.js\nindex c8864c6..0e7e937 100644\n--- a/test/list.test.js\n+++ b/test/list.test.js\n@@ -2,4 +2,54 @@ import { test } from \"node:test\";\n import assert from \"node:assert/strict\";\n import { paginate } from \"../src/list.js\";\n \n+const range = (n) => Array.from({ length: n }, (_, i) => i + 1);\n+\n test(\"paginate returns something for an empty list\", () => assert.ok(paginate([], 1, 10)));\n+\n+test(\"empty list has one page, which is page 1\", () => {\n+  assert.deepEqual(paginate([], 1, 10), {\n+    items: [], page: 1, size: 10, total: 0, pages: 1, hasNext: false,\n+  });\n+  assert.throws(() => paginate([], 2, 10), RangeError);\n+});\n+\n+test(\"pages are 1-based\", () => {\n+  const r = paginate(range(5), 1, 2);\n+  assert.deepEqual(r.items, [1, 2]);\n+  assert.equal(r.page, 1);\n+});\n+\n+test(\"middle and partial last page\", () => {\n+  assert.deepEqual(paginate(range(5), 2, 2).items, [3, 4]);\n+  assert.deepEqual(paginate(range(5), 3, 2).items, [5]);\n+});\n+\n+test(\"total, pages and hasNext\", () => {\n+  const first = paginate(range(5), 1, 2);\n+  assert.equal(first.total, 5);\n+  assert.equal(first.pages, 3);\n+  assert.equal(first.size, 2);\n+  assert.equal(first.hasNext, true);\n+  const last = paginate(range(5), 3, 2);\n+  assert.equal(last.hasNext, false);\n+});\n+\n+test(\"size defaults to 20\", () => {\n+  const r = paginate(range(45), 1);\n+  assert.equal(r.size, 20);\n+  assert.equal(r.items.length, 20);\n+  assert.equal(r.pages, 3);\n+});\n+\n+test(\"size is capped at 100\", () => {\n+  const r = paginate(range(250), 1, 500);\n+  assert.equal(r.size, 100);\n+  assert.equal(r.items.length, 100);\n+  assert.equal(r.pages, 3);\n+});\n+\n+test(\"page outside 1..pages throws RangeError\", () => {\n+  assert.throws(() => paginate(range(5), 0, 2), RangeError);\n+  assert.throws(() => paginate(range(5), 4, 2), RangeError);\n+  assert.throws(() => paginate(range(5), 1.5, 2), RangeError);\n+});\n"
+  }
+ ]
+}

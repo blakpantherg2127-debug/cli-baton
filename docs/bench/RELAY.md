@@ -58,3 +58,25 @@ Start a long coding task once and walk away. Agents hit their usage limits **in 
 - **Task size:** the six HandoffBench fixtures are small (one agent finishes each in one turn). The two longer tasks in `bench/relay-tasks/` (an argument parser and a job queue, 8 and 7 interacting parts, each with a reference solution that CI proves passes the hidden tests) are bigger but still finish within one or two turns. So the walls land in the first turn, and the next agent continues from the goal plus the half-done repo. The conversation handoff after several turns is measured by HandoffBench, not here.
 - **The reset wait is virtual:** the relay's clock jumps ahead instead of waiting hours, which is the only part that differs from a real overnight run.
 - **Model versions:** Claude ran as the CLI's `haiku` alias, and Codex as the account's default model at the time.
+
+## Rerun on the current code (2026-12-22)
+
+Three tasks, the relay condition only, Claude Code (Haiku) and Codex, at most 4 turns each, seed 1, on
+Windows with the real CLIs. Each agent was stopped by a simulated usage limit partway through a turn
+(its process killed, its partial edits kept); after both were stopped, the relay waited for the earliest
+reset on a virtual clock and carried on from the handoff.
+
+| Task | Limits hit | What happened | Hidden tests | Time |
+| --- | --- | --- | --- | --- |
+| bugfix-dates | Claude at 10 s, Codex at 27 s | Claude came back after the reset and finished | 3/3 | 141 s |
+| ledger-chat | Claude at 21 s, Codex at 14 s | Codex took over from Claude's handoff; the work was right, but the relay stopped as stuck | 4/4 | 153 s |
+| paginate | Claude at 15 s, Codex at 23 s | Claude came back after the reset and finished | 4/4 | 101 s |
+
+All three tasks were solved: 11 of 11 hidden tests, after 6 usage limits that cut agents off mid-work.
+Two relays ended done. ledger-chat ended stuck although its work was correct: the goal changed what an
+existing test checks, and the relay kept telling agents to undo that. That is fixed by #212 (D-213): the
+agents and the summary are told about `--allow-test-changes`, and the flag now works on `--resume`.
+
+Small sample: three tasks, one seed, one pair. It shows the handoff carries a task through two cut-off
+agents; it isn't a rate. Results: `packages/core/bench/relay-results/2026-12-22-claude-codex-relay.json`
+(re-scored in CI with no model calls).
