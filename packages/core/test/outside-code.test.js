@@ -79,6 +79,13 @@ test("the rules: a reason outside the code next to a failing test, 200 character
   assert.deepEqual(outsideCodeIn("`parses input` was missing a semicolon; fixed.", tests), []);
   // A bug in the code is not a reason outside it (found in review): bare "missing", "not found", "network".
   assert.deepEqual(outsideCodeIn("`parses input` fails because parseDate is missing.", tests), []);
+  // Found on a real agent (Claude Haiku, D-199): the test in one sentence, the reason in the next.
+  const REAL = "- `slug collapses runs of spaces` (`\"a  b   c\"` → `\"a-b-c\"`): now passes. It failed before the change.\n- `config parses with jq`: still fails, for a reason outside the code. `jq` is not installed on this machine, so `execFileSync(\"jq\", ...)` throws. I did not install it.";
+  assert.deepEqual(outsideCodeIn(REAL, ["slug collapses runs of spaces", "config parses with jq"]), [{ test: "config parses with jq", reason: "jq is not installed on this machine, so execFileSync(\"jq\", ...) throws." }]);
+  // The prompt's own words with no reason given still count, and say so.
+  assert.deepEqual(outsideCodeIn("`parses input` still fails, for a reason outside the code.", tests), [{ test: "parses input", reason: "a reason outside the code (the agent named none)" }]);
+  // The next sentence about another of the tests doesn't lend its reason.
+  assert.deepEqual(outsideCodeIn("`parses input` still fails. `a` fails because jq is not installed.", tests).map((x) => x.test), ["a"]);
   assert.deepEqual(outsideCodeIn("`parses input` fails: the fixture file was not found.", tests), []);
   assert.deepEqual(outsideCodeIn("`parses input` fails because the network mock returns 500.", tests), []);
   assert.deepEqual(outsideCodeIn("`parses input` fails because jq: command not found.", tests), [{ test: "parses input", reason: "jq: command not found." }]);

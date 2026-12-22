@@ -2262,6 +2262,19 @@ and why. P-entries were provisional choices made while the design awaited approv
   card's summary. Tested in `test/why-couldnt-run.test.js` with fixture relays in a temp state folder,
   the dashboard's data, the page's own `why()` and `esc()` run in Node, and the report's text.
 
+- **D-199 D-197's detector, tried on a real agent.** The check D-197's item asked for: a scratch repo with
+  a code bug and a test that needs `jq`, which isn't installed; one relay turn on Claude Haiku (61K
+  tokens, about $0.01 at API prices). The agent fixed the bug and wrote, as D-193 asks, "`config parses
+  with jq`: still fails, for a reason outside the code. `jq` is not installed on this machine, so
+  `execFileSync(...)` throws." D-197 recorded nothing. It wanted the test, "fails" and the reason in one
+  sentence, and it didn't know the prompt's own words "outside the code".
+  - The reason may now be in the sentence that names the test or in the next two sentences of the same
+    line or bullet, unless one of those names another of the tests.
+  - "Outside the code" with no reason counts too, as "a reason outside the code (the agent named none)".
+  - "as" no longer starts the reason ("such as" cut reasons short); "because" and "since" do.
+
+  Tested with the real agent's text verbatim, and on the relay's full output.
+
 - **D-200 The first run with no agent, or one, says what to do next.** A tester's first commands
   decide whether they stay. With no agent CLI installed, `doctor` ended on "✗ no backends found" and
   exited 1, `cli-baton` with no arguments exited 2, and `setup` gave one long line. With one agent,
@@ -2280,4 +2293,3 @@ and why. P-entries were provisional choices made while the design awaited approv
   was "not ready". It counts now. Tested in `test/first-run.test.js` with the real CLI on a PATH
   holding only node and git, then one fake Claude Code, and a temp HOME. `scripts/beta-check.mjs`
   expects doctor's exit 0 now.
-
