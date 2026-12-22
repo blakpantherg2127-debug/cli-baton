@@ -45,7 +45,7 @@ BASE: main
 MERGE: when green
 
 ## 3. README and BETA say where things live now
-STATUS: PR #194
+STATUS: PR #194 (local reviewed: table matches the code; pushed a missing full stop; merges when green)
 WHY: D-192 and D-196 moved Windows state to %USERPROFILE%\.cli-baton\state and the install folder to
 %USERPROFILE%\.cli-baton\app; the README and docs/BETA.md may still describe the old places or not say.
 BUILD: README (install and "where cli-baton keeps things") and docs/BETA.md: one short table of folders per
@@ -70,4 +70,20 @@ TEST: the new test passes; it fails if a flag on the page is renamed (check by e
 D-NUMBER: none
 BASE: main
 MERGE: when green
+
+## 5. The first run with nothing installed, or with one agent
+STATUS: OPEN
+WHY: beta readiness. A tester's first commands decide whether they stay. With no agent CLI installed,
+or only one, cli-baton should say plainly what works and what to do next, not print a long list or fail.
+BUILD: `cli-baton` with no arguments, `cli-baton setup` and `cli-baton doctor` on a PATH with no agent CLIs:
+a three-line "what to do next" (install one of claude/codex/gemini/agy, with the one command for each),
+exit 0. With exactly one agent: say relay still works (it continues on the same agent after a reset)
+and that a second agent lets it switch at a limit. Reuse the detection that doctor already does.
+TEST: run the real CLI with PATH set to a temp folder holding none / one fake CLI (the fakes in test/);
+check the lines and the exit code; nothing else on the machine is read.
+D-NUMBER: D-200
+BASE: main
+MERGE: when green
+
+(Local note: D-199 is taken by the local PR #195. Next free: D-201.)
 
