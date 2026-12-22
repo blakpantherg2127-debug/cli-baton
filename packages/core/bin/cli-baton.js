@@ -762,7 +762,10 @@ Then run \`${SELF} detect\` again. \`${SELF} doctor\` explains anything that loo
       console.log("\nThe agents' newest logs (read only, never changed):");
       const { logHealth, logHealthLines } = await import("../src/log-health.js");
       for (const l of logHealthLines(logHealth(process.env))) console.log(l);
-      console.log(`\nState: cooldowns and quota in ${gw.state.dir ?? "memory"}; sessions in ./.clibaton/ of each project`);
+      // Where state lives, and on Windows the folder it moved from (D-192, D-195).
+      console.log("\nState:");
+      const { stateLocation, stateLocationLines } = await import("../src/state.js");
+      for (const l of stateLocationLines(stateLocation())) console.log(l);
       console.log("");
       for (const t of gw.status().targets) if (t.state !== "ready") console.log(`! ${t.target} is ${t.state}${t.until ? ` until ${when(t.until)}` : ""}: ${t.reason ?? ""}`.slice(0, 300));
       if (flags.has("--live")) {
