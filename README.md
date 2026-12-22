@@ -8,6 +8,8 @@ subscriptions and logins. It runs on your machine; nothing is hosted.
 
 ## Start here
 
+New here? [docs/QUICKSTART.md](docs/QUICKSTART.md) goes from install to a first finished relay in six steps.
+
 macOS or Linux:
 
 ```bash
