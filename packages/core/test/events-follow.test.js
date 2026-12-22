@@ -53,6 +53,19 @@ test("followEvents reads the log only when it changed, and moves its cursor", as
   };
   const end = await followEvents(dir, a.id, { onEvents: (e) => got.push(...e), signal: ac.signal, sleep, since: (...x) => { reads++; return eventsSince(...x); } });
   assert.deepEqual(got.map((e) => e.type), ["done"]);
-  assert.equal(reads, 1, "five looks, one read: only after the file changed");
+  assert.equal(reads, 2, "one read at the start, then only after the file changed");
   assert.equal(end, got[0].id);
+});
+
+test("followEvents prints what was appended after the caller's last read and before it started", async () => {
+  const { followEvents } = await import("../src/events.js");
+  const dir = mkdtempSync(join(tmpdir(), "follow-race-"));
+  const a = appendEvent(dir, makeEvent("relay-started", { relay: "1", project: "w" }, 1000));
+  // The caller printed up to `a`; then, before following began, the log grew.
+  appendEvent(dir, makeEvent("turn-finished", { relay: "1", project: "w", turn: 1, agent: "claude" }, 1500));
+  const ac = new AbortController();
+  const got = [];
+  let ticks = 0;
+  await followEvents(dir, a.id, { onEvents: (e) => got.push(...e), signal: ac.signal, sleep: async () => { if (++ticks === 3) ac.abort(); } });
+  assert.deepEqual(got.map((e) => e.type), ["turn-finished"], "printed once");
 });
