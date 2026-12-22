@@ -94,7 +94,7 @@ MERGE: when green
 (Local note: D-199 is #195 and D-201 is #196, both local; D-200 is #198, D-202 is item 6. Next free: D-205.)
 
 ## 6. A clean-machine beta check that a tester can run
-STATUS: TAKEN by cloud
+STATUS: PR #199
 FOR: cloud
 WHY: beta readiness. CI checks the install in temporary folders, but no single command tells a tester
 "your machine is ready, and here is what you'll see". The first minutes decide whether a tester stays.
