@@ -91,7 +91,7 @@ D-NUMBER: D-200
 BASE: main
 MERGE: when green
 
-(Local note: D-199 is #195 and D-201 is #196, both local; D-200 is #198, D-202 is item 6. D-205 is #201 (local). Next free: D-208.)
+(Local note: D-199 is #195 and D-201 is #196, both local; D-200 is #198, D-202 is item 6. D-205 is #201 (local). D-208 is #205 (local, CI matrix). Next free: D-210.)
 
 ## 6. A clean-machine beta check that a tester can run
 STATUS: PR #199 (its Windows test found a real bug: sessions not found under 8.3 short paths; local fix is #201 (D-205); after it merges, merge main into #199)
@@ -121,7 +121,7 @@ BASE: main
 MERGE: when green
 
 ## 8. `relay --plan`: what a relay would do, before it does anything
-STATUS: PR #200 (local reviewed: reuses the relay's own decisions; tests pass on Windows; merges when green)
+STATUS: PR #200 (local reviewed, tests pass on Windows; merges when green)
 FOR: cloud
 WHY: beta readiness. A tester hands their repo to agents running unattended in auto mode; they need to see
 first what will happen. Today the only way to learn the inferred test command, the setup step, the agent
@@ -140,7 +140,7 @@ BASE: main
 MERGE: when green
 
 ## 9. Every error a new user can hit says how to fix it
-STATUS: PR #204
+STATUS: PR #204 (local: its 'every agent at its usage limit' test ran the REAL codex and gemini CLIs on a machine that has them; local pushed a fix that blocks every agent but the fake; tests pass on Windows; merges when green)
 FOR: cloud
 WHY: beta readiness. A tester who hits an error with no next step leaves. Errors with a hint exist, but
 nothing checks that the common first-hour ones have one.
@@ -156,7 +156,7 @@ BASE: main
 MERGE: when green
 
 ## 10. The dashboard's first visit shows how to start
-STATUS: PR #202
+STATUS: PR #202 (local reviewed, 17 tests pass on Windows; merges when green)
 FOR: cloud
 WHY: beta readiness. A tester who opens the dashboard before running anything sees empty tables.
 BUILD: when there are no relays, no stopped sessions and no events, the page shows three steps instead of
@@ -169,7 +169,7 @@ BASE: main
 MERGE: when green
 
 ## 11. Folders with spaces and short names, everywhere a relay touches
-STATUS: PR #203
+STATUS: PR #203 (local reviewed: also fixes projects counted twice under two spellings; 19 tests pass on Windows; merges when green)
 FOR: cloud
 WHY: D-205 found that one folder spelled two ways broke `continue`. Windows users often have a space or a
 long name in their user folder, so their projects, %TEMP% and worktrees may be reached by spaced or 8.3
@@ -180,6 +180,22 @@ dashboard row, `report`. Fix whatever breaks (quoting in commands, path comparis
 TEST: the relay above passes on every system in CI; the Windows 8.3 part skips on a drive without short
 names, as test/short-paths.test.js does.
 D-NUMBER: D-207
+BASE: main
+MERGE: when green
+
+## 12. The test suite can never call a real agent
+STATUS: OPEN
+FOR: local
+WHY: #204's test ran real Codex and Gemini turns on a developer machine with those CLIs installed (it set
+only CLAUDE_BIN to the fake). Any test that spawns the CLI with the developer's environment can do the
+same, spending their quota and leaving work in their accounts. CI never shows it: it has no real CLIs.
+BUILD: scripts/run-tests.mjs (the suite's runner) sets every agent override the tests don't set
+(CLAUDE_BIN, CODEX_BIN, GEMINI_CLI_BIN, AGY_BIN, OPENCODE_BIN, PI_BIN) to a path that names no file, and
+drops API keys, unless a test sets its own; tests that need a fake already point the override at it. Add a
+guard: a fake "real agent" first on PATH that fails the suite loudly if it is ever run.
+TEST: the whole suite on this Windows machine (which has the real CLIs) runs with the guard and calls
+nothing real; a test proves the guard trips when a test leaks the developer's PATH.
+D-NUMBER: D-209
 BASE: main
 MERGE: when green
 
