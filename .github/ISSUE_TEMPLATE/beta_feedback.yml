@@ -2,6 +2,9 @@ name: Beta feedback
 description: How cli-baton worked for your long or multi-agent work.
 labels: [beta]
 body:
+  - type: markdown
+    attributes:
+      value: "Quickest: in your project's folder run `cli-baton feedback \"what happened\"` and paste what it prints into the last box. It's redacted and nothing is sent anywhere."
   - type: dropdown
     id: use
     attributes:

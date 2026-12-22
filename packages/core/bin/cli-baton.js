@@ -269,6 +269,9 @@ Setting up and checking
   help [relay|all]       the short help; \`help relay\` lists every relay option, \`help all\` every command
   report [--since 12h] [--json]   what happened while you were away: relays started, done, verified,
                          merged, stuck and needing you; tokens and API-price cost per agent; PRs opened
+  feedback ["what happened"] [--save] [--out file]
+                         a ready-to-paste issue body: your words, versions, agents, this folder's last
+                         relay and the last crash, redacted; printed (or saved), never sent
   bug-report [--session id] [--last-crash] [--save] [--out file]
                          redacted diagnostic bundle for a bug report; printed first, never sent
   cooldowns clear [<target>]
@@ -963,6 +966,22 @@ Then run \`${SELF} detect\` again. \`${SELF} doctor\` explains anything that loo
         console.error(`\nsaved ${file}. Read it before attaching it to an issue; nothing was sent anywhere.`);
       } else console.error("\nNothing was saved or sent. Add --save to write this to a file you can attach to an issue.");
       await gw.close();
+      return 0;
+    }
+    case "feedback": {
+      // A tester's report in one command (D-211): printed, saved with --save, never sent.
+      const gw = await createGateway({ ...gwOpts(), stateDir: false });
+      const { gatherFeedback } = await import("../src/feedback.js");
+      const { defaultSharedDir } = await import("../src/state.js");
+      const version = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")).version;
+      const body = await gatherFeedback(gw, { words: positional.join(" "), cwd: process.cwd(), sharedDir: defaultSharedDir(), version });
+      await gw.close();
+      process.stdout.write(body);
+      if (flags.has("--save")) {
+        const file = flag("--out") ?? `cli-baton-feedback-${new Date().toISOString().replace(/[:.]/g, "-")}.md`;
+        writeFileSync(file, body);
+        console.error(`\nsaved ${file}. Read it, then paste it into a new issue; nothing was sent anywhere.`);
+      } else console.error("\nPaste the text above into a new issue (the Beta feedback or Bug report template). Nothing was saved or sent; --save writes it to a file.");
       return 0;
     }
     case "mcp": {
