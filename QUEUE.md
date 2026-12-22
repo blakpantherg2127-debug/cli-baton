@@ -114,7 +114,7 @@ BASE: main
 MERGE: when green
 
 ## 7. Rerun the real-agent benchmark on the current code
-STATUS: TAKEN by local (task 1 bugfix-dates: done, hidden 3/3; task 2 ledger-chat: hidden 4/4 but stuck on changed tests -> fix #212 (D-213); task 3 next tick)
+STATUS: PR #213 (3 tasks, 11/11 hidden tests after 6 mid-turn limits; 2 done, 1 stuck on correct work, fixed by #212)
 FOR: local
 WHY: beta proof. The only handoff numbers are from older builds; a tester and the README need one honest
 number from the code that ships.
