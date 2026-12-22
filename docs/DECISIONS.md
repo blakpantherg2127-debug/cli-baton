@@ -2280,4 +2280,3 @@ and why. P-entries were provisional choices made while the design awaited approv
   was "not ready". It counts now. Tested in `test/first-run.test.js` with the real CLI on a PATH
   holding only node and git, then one fake Claude Code, and a temp HOME. `scripts/beta-check.mjs`
   expects doctor's exit 0 now.
-
