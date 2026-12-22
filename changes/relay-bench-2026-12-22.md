@@ -1,0 +1,1 @@
+- **RelayBench rerun on the current code** (docs/bench/RELAY.md): three tasks, Claude Code (Haiku) and Codex, each cut off mid-turn by a simulated limit; all three solved (11/11 hidden tests), two relays done, one stuck on correct work (fixed by D-213).
