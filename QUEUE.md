@@ -184,7 +184,7 @@ BASE: main
 MERGE: when green
 
 ## 12. The test suite can never call a real agent
-STATUS: OPEN
+STATUS: TAKEN by local
 FOR: local
 WHY: #204's test ran real Codex and Gemini turns on a developer machine with those CLIs installed (it set
 only CLAUDE_BIN to the fake). Any test that spawns the CLI with the developer's environment can do the
