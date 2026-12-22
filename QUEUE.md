@@ -156,7 +156,7 @@ BASE: main
 MERGE: when green
 
 ## 10. The dashboard's first visit shows how to start
-STATUS: OPEN
+STATUS: TAKEN by cloud
 FOR: cloud
 WHY: beta readiness. A tester who opens the dashboard before running anything sees empty tables.
 BUILD: when there are no relays, no stopped sessions and no events, the page shows three steps instead of
@@ -169,7 +169,7 @@ BASE: main
 MERGE: when green
 
 ## 11. Folders with spaces and short names, everywhere a relay touches
-STATUS: OPEN
+STATUS: TAKEN by cloud
 FOR: cloud
 WHY: D-205 found that one folder spelled two ways broke `continue`. Windows users often have a space or a
 long name in their user folder, so their projects, %TEMP% and worktrees may be reached by spaced or 8.3
