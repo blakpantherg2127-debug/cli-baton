@@ -91,7 +91,7 @@ D-NUMBER: D-200
 BASE: main
 MERGE: when green
 
-(Local note: D-199 is #195 and D-201 is #196, both local; D-200 is #198, D-202 is item 6. D-205 is #201 (local). D-208 is #205 (local, CI matrix). D-209 is #206 (local). D-210 is #209. D-211 and D-212 are items 15-16. D-213 is local (#211 soon: stuck on changed tests). D-214 is item 17. Next free: D-215.)
+(Local note: D-199 is #195 and D-201 is #196, both local; D-200 is #198, D-202 is item 6. D-205 is #201 (local). D-208 is #205 (local, CI matrix). D-209 is #206 (local). D-210 is #209. D-211 and D-212 are items 15-16. D-213 is local #212 (stuck on changed tests). D-214 is item 17. Next free: D-215.)
 
 ## 6. A clean-machine beta check that a tester can run
 STATUS: DONE (#199 merged; its own Windows fix covered the short temp path, so it didn't wait for #201) · local real check: `cli-baton beta-check` on Windows with the real CLIs installed: all 6 steps pass, no model call
@@ -109,7 +109,7 @@ BASE: main
 MERGE: when green
 
 ## 7. Rerun the real-agent benchmark on the current code
-STATUS: TAKEN by local (task 1/3 bugfix-dates: done, hidden tests 3/3, after both agents were walled mid-turn and Claude came back with the handoff; task 2 ledger-chat running)
+STATUS: TAKEN by local (task 1 bugfix-dates: done, hidden 3/3; task 2 ledger-chat: hidden 4/4 but stuck on changed tests -> fix #212 (D-213); task 3 next tick)
 FOR: local
 WHY: beta proof. The only handoff numbers are from older builds; a tester and the README need one honest
 number from the code that ships.
