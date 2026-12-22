@@ -2228,3 +2228,23 @@ and why. P-entries were provisional choices made while the design awaited approv
 
   Tested: `defaultAppDir` per platform in `install.test.js`; the script parses in PowerShell; CI's
   install check runs the script on Windows with `CLI_BATON_HOME` set.
+
+- **D-197 An agent's word that a test fails for a reason outside the code is kept.** D-193 tells
+  agents, in every prompt, to say in their final message when a test that failed before the relay
+  started fails for a reason outside the code. Nothing read that answer, so it stayed in the session
+  log. Now, after each turn, when the relay has tests that failed before:
+  - a sentence of the turn's final message that names one of those tests, says it fails, and gives a
+    reason outside the code (a missing tool, not installed, a broken install, no network, a
+    permission) is recorded in the relay's state as `outsideCode`: the test, the reason, the turn and
+    the agent. One entry per test; a later turn's replaces an earlier one.
+  - the reason is plain text of 200 characters at most. Code blocks are dropped before reading, and
+    a test name shorter than 6 characters counts only in backticks.
+  - a stuck or limit relay's summary says it ("codex says `the tool is installed` fails because jq
+    isn't installed here."), up to three of them.
+  - the needs-you event carries the field `outsideCode` (test, reason, agent), and the dashboard's
+    "Needs you" card for that relay shows each one.
+
+  A sentence that names the test without saying it fails (`parses input` was missing a semicolon)
+  records nothing. Tested in `test/outside-code.test.js` with a stand-in agent on a real git repo, a
+  temp event log, the dashboard's data, and the page's own escaping. Not tried on a real agent yet.
+
