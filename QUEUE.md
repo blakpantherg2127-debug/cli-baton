@@ -140,7 +140,7 @@ BASE: main
 MERGE: when green
 
 ## 9. Every error a new user can hit says how to fix it
-STATUS: TAKEN by cloud
+STATUS: PR #204
 FOR: cloud
 WHY: beta readiness. A tester who hits an error with no next step leaves. Errors with a hint exist, but
 nothing checks that the common first-hour ones have one.
