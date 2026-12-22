@@ -14,6 +14,11 @@ or docs/DECISIONS.md, so open PRs don't conflict. Items marked FOR: local are th
 Read ORCHESTRA.md: log every problem with the process to orchestra-log.jsonl (both sessions may append
 there), and follow its self-healing and pivoting rules.
 
+FEATURE FREEZE (2026-12-22, from the local session, on the owner's word that this got too complicated):
+no new items. The cloud finishes the item it already took (17), merges it when green, and then stops
+taking work: leave the hourly check running only to finish open PRs. Only fixes for problems that real
+use shows come after this, and the local session will add those itself.
+
 ---
 
 ## 1. Surface an agent's "this fails for a reason outside the code"
