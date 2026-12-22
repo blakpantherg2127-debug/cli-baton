@@ -578,6 +578,8 @@ async function runRelay(gw, o) {
   const top = await git(o.cwd, ["rev-parse", "--show-toplevel"], o.signal);
   if (!top.ok) throw new GatewayError(`${o.cwd} is not a git repository`, { code: "INVALID_REQUEST", hint: "relay works on a branch of its own and commits a checkpoint after every turn, so it needs git. Run `git init` and commit first." });
 
+  // A repository with no commit yet has nothing to branch from (D-204).
+  if (!o.resume && !(await git(o.cwd, ["rev-parse", "--verify", "--quiet", "HEAD"], o.signal)).ok) throw new GatewayError("the repository has no commits yet, so a relay has nothing to branch from", { code: "INVALID_REQUEST", hint: "Commit what's there first (`git add -A` then `git commit -m start`), then run the relay again." });
   const existing = o.resume ? pickResumable(gw, o) : readRelay(gw);
   let st = o.resume ? existing : null, fresh = false;
   // Resuming a relay you dismissed makes it yours again: it shows on the dashboard and in "Needs
@@ -645,7 +647,7 @@ async function runRelay(gw, o) {
     const base = (await git(o.cwd, ["rev-parse", "HEAD"], o.signal)).out || null;
     lockRelay(gw, o, { worktree: null });
     const sw = await git(o.cwd, ["switch", "-c", branch], o.signal);
-    if (!sw.ok) throw new GatewayError(`could not create branch ${branch}: ${sw.err}`, { code: "INVALID_REQUEST" });
+    if (!sw.ok) throw new GatewayError(`could not create branch ${branch}: ${gitError(sw.err)}`, { code: "INVALID_REQUEST", hint: "Check that git can write to this repository (no rebase or merge in progress, no lock left in .git), then run it again." });
     if (picked && dirty.out) await checkpoint(o.cwd, info, `relay: work in progress from the ${picked.source.tool} session`, o.signal);
     st = { version: 1, pid: process.pid, goal: o.goal ?? null, verify: o.verify, ...(o.verifyFrom ? { verifyFrom: o.verifyFrom } : {}), branch, base, review: o.review ? { by: o.reviewBy ?? null } : null, reviews: [], sessionId: picked ? picked.id : `relay-${stamp}`, startedAt: now(), status: "running", turns: [],
       ...(picked ? { pickedUp: { tool: picked.source.tool, nativeId: String(picked.source.id) }, avoidFirst: picked.switchFrom } : {}) };
@@ -661,7 +663,7 @@ async function runRelay(gw, o) {
     if (!crashed) st.stallFrom = st.turns.length;
     if (st.uncommitted) st.uncommitted.failures = 0;
     const why = await ensureWorktree(gw, st, { ...o, repo: st.repo ?? o.repo }, info);
-    if (why) throw new GatewayError(why, { code: "INVALID_REQUEST" });
+    if (why) throw new GatewayError(why, { code: "INVALID_REQUEST", hint: why.startsWith("the setup command") ? "Pass --setup \"<command>\" to change the install step, or --setup none to skip it." : "Check that git can write to the worktree's folder, then run `cli-baton relay --resume` again." });
     info(`Resuming relay ${st.id} on ${st.branch} after ${st.turns.length} turn(s)${crashed ? ", after its process ended unexpectedly" : ""}.`);
     writeRelay(gw, st);
     await recoverInFlight(gw, st, { ...o, cwd: st.worktree }, info, now);
@@ -975,7 +977,7 @@ async function runRelay(gw, o) {
       const body = prBody({ goal: st.goal, requirements: st.ledger ? ledgerRows(st.ledger, tree) : [], testsBefore: st.baseline?.tests, testsAfter: lastTests, turns: st.turns, earlySwitches: st.earlySwitches?.length ?? 0, rollbacks: st.rollbacks?.length ?? 0, review, relayId, branch: st.branch });
       const p = await (o.openPr ?? openDraftPr)({ repo: o.repo ?? o.cwd, branch: st.branch, into: st.into, base: st.base, relayId, goal: st.goal ?? firstUserText(gw, st.sessionId), summary: doneLine, kind: st.kind, body, env: gw.env });
       st.pr = { branch: p.branch, ...(p.url ? { url: p.url } : {}), ...(p.pushed ? { pushed: true } : {}), ...(p.problem ? { problem: p.problem } : {}) };
-      summary += p.url ? `\n\nDraft pull request: ${p.url} (one squashed commit on ${p.branch}).` : `\n\nNo pull request: ${p.problem} The relay is still done.`;
+      summary += p.url ? `\n\nDraft pull request: ${p.url} (one squashed commit on ${p.branch}).` : `\n\nNo pull request: ${String(p.problem).replace(/[.\s]*$/, ".")} The relay is still done.`;
     }
     st.status = status; st.summary = summary; st.endedAt = now();
     writeRelay(gw, st);
