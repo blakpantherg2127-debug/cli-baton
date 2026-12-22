@@ -94,7 +94,7 @@ MERGE: when green
 (Local note: D-199 is #195 and D-201 is #196, both local; D-200 is #198, D-202 is item 6. D-205 is #201 (local). D-208 is #205 (local, CI matrix). Next free: D-210.)
 
 ## 6. A clean-machine beta check that a tester can run
-STATUS: PR #199 (its Windows test found a real bug: sessions not found under 8.3 short paths; local fix is #201 (D-205); after it merges, merge main into #199)
+STATUS: DONE (#199 merged; its own Windows fix covered the short temp path, so it didn't wait for #201)
 FOR: cloud
 WHY: beta readiness. CI checks the install in temporary folders, but no single command tells a tester
 "your machine is ready, and here is what you'll see". The first minutes decide whether a tester stays.
