@@ -194,7 +194,8 @@ export function notAFact(s, user) {
   // a standing rule (D-215, found for real: "Commit these changes to main and push to origin." was handed
   // to the next agent as a fact, where it reads as permission to push again).
   // A prohibition ("never push to main") is a standing rule, so it stays.
-  if (user && ONE_TIME_ACTION.test(t) && !/\b(?:never|don'?t|do not|must not|mustn'?t|shouldn'?t|should not|avoid|unless)\b/i.test(t)) return true;
+  // A statement about such an action ("Merge order is #119 first, because …") is a fact too.
+  if (user && ONE_TIME_ACTION.test(t) && !/\b(?:never|don'?t|do not|must not|mustn'?t|shouldn'?t|should not|avoid|unless|because)\b/i.test(t) && !/^\W*\w+(?:\s+\w+)?\s+(?:is|are|was|were)\b/i.test(t)) return true;
   if (user) return isRequest(t);
   return RE.status.test(t) || RE.echo.test(t) || (RE.remark.test(t) && t.split(/\s+/).length <= 8) || REAL_NOISE.some((re) => re.test(t));
 }

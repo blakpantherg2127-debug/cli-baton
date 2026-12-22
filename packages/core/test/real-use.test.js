@@ -107,3 +107,41 @@ test("Windows: a program that is a '#!' script on PATH runs through sh (a ~/bin/
   assert.equal(shellForScript("no-such-program-xyz", env), null);
   mkdirSync(join(bin, "sub"), { recursive: true });
 });
+
+test("D-216: learning never moves an untried best-tier model first, and says why the order changed", async () => {
+  const { Learner, seeded } = await import("../src/learn.js");
+  const L = new Learner({ rng: seeded(2) });
+  for (let i = 0; i < 4; i++) L.addOutcome({ id: `c${i}`, kind: "other/js", first: "codex:balanced", verified: false, turns: 6, apiUsd: 1, at: Date.now(), falseDone: [] });
+  const c = [{ target: "codex", arm: "codex:balanced", tier: "balanced" }, { target: "opus", arm: "claude:best", tier: "best" }, { target: "sonnet", arm: "claude:balanced", tier: "balanced" }];
+  const r = L.route("other/js", c);
+  assert.notEqual(r.order[0], "opus", "not the most expensive model on no record of its own");
+  assert.equal(r.order[0], "sonnet");
+  assert.match(r.reason, /learned: codex:balanced did poorly on other\/js \(4 relays\), so claude:balanced goes first/);
+  assert.equal(L.route("other/js", c, { preferBest: true }).order[0] !== undefined, true);
+});
+
+test("D-216: a picked-up session that had finished and passes the tests is checked before any agent turn", async () => {
+  const dir = repo();
+  // The session's work, already done in the checkout (uncommitted), and its log ending on an answer.
+  writeFileSync(join(dir, "steps.txt"), "a\nb\nc\n");
+  const home = mkdtempSync(join(tmpdir(), "pickup-home-"));
+  const slug = dir.replace(/[^a-zA-Z0-9]/g, "-");
+  mkdirSync(join(home, ".claude", "projects", slug), { recursive: true });
+  const at = new Date().toISOString();
+  writeFileSync(join(home, ".claude", "projects", slug, "s1.jsonl"), [
+    JSON.stringify({ type: "user", timestamp: at, sessionId: "s1", cwd: dir, message: { role: "user", content: "write three steps into steps.txt" } }),
+    JSON.stringify({ type: "assistant", timestamp: at, sessionId: "s1", cwd: dir, message: { role: "assistant", content: [{ type: "text", text: "Wrote three steps to steps.txt." }] } })
+  ].join("\n") + "\n");
+  let turns = 0;
+  const gw = await gatewayWith(dir, () => { turns++; });
+  gw.env = { ...gw.env, HOME: home, USERPROFILE: home, CLAUDE_CONFIG_DIR: join(home, ".claude") };
+  try {
+    const r = await relay(gw, { ...quiet, cwd: dir, pickup: true, from: "claude", verify: "node check.js", setup: "none", env: gw.env });
+    assert.equal(r.status, "done", readRelay(gw)?.summary);
+    assert.equal(turns, 0, "no agent turn");
+    const st = readRelay(gw);
+    assert.equal(st.checkedAsFound, true);
+    assert.match(st.summary, /^Done with no agent turn: the picked-up session had already finished the work/);
+    assert.equal(st.pickedUp.task, "write three steps into steps.txt", "the dashboard shows the session's task");
+  } finally { await gw.close(); }
+});
