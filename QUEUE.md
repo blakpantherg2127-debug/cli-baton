@@ -91,7 +91,7 @@ D-NUMBER: D-200
 BASE: main
 MERGE: when green
 
-(Local note: D-199 is #195 and D-201 is #196, both local; D-200 is #198, D-202 is item 6. D-205 is #201 (local). D-208 is #205 (local, CI matrix). D-209 is #206 (local). Next free: D-212.)
+(Local note: D-199 is #195 and D-201 is #196, both local; D-200 is #198, D-202 is item 6. D-205 is #201 (local). D-208 is #205 (local, CI matrix). D-209 is #206 (local). D-210 is #209. D-211 and D-212 are items 15-16. Next free: D-213.)
 
 ## 6. A clean-machine beta check that a tester can run
 STATUS: DONE (#199 merged; its own Windows fix covered the short temp path, so it didn't wait for #201) · local real check: `cli-baton beta-check` on Windows with the real CLIs installed: all 6 steps pass, no model call
@@ -227,6 +227,37 @@ unpublished, tested on Windows/macOS/Linux with Claude Code, Codex, Gemini, agy)
 TEST: readme-commands and quickstart tests still pass; the first 40 lines link QUICKSTART.md and hold no
 command that doesn't exist (checked by the existing README command test).
 D-NUMBER: none
+BASE: main
+MERGE: when green
+
+## 15. `cli-baton feedback`: a tester's report in one command
+STATUS: OPEN
+FOR: cloud
+WHY: beta readiness. Testers will send feedback; what they send should hold what we need (versions, which
+agents, what the last relay did and why it stopped) and nothing private, without them assembling it.
+BUILD: `cli-baton feedback ["what happened, in your words"]` prints a ready-to-paste issue body: their words,
+cli-baton/Node/OS versions, the agents found and their modes, the last relay in this folder (status, turns,
+agents, the done or stop line, failing test names, no code or diffs), the last crash if any (D-210), all
+through bug-report's redaction. Printed only; --save writes it to a file; nothing is sent. The issue
+template and docs/BETA.md point to it.
+TEST: on a temp repo with a finished fake relay: the body has each part, a fake secret in the environment and
+the home folder don't appear, and with no relay it says so instead of failing.
+D-NUMBER: D-211
+BASE: main
+MERGE: when green
+
+## 16. Uninstall leaves nothing a tester didn't keep
+STATUS: OPEN
+FOR: cloud
+WHY: beta readiness. A tester who tries cli-baton and leaves must be able to remove all of it: the login
+watcher, the skill and /baton command in Claude Code and Codex, the Claude Code hook, the app folder, and
+(with --purge) the state, including the old Windows state folder from before D-192.
+BUILD: a test that installs everything into a temp home (setup --yes with the fakes, watch --install,
+install-skill), then runs uninstall --purge, and lists every file left under that home; fix what's left.
+uninstall --purge also offers the old %LOCALAPPDATA%\cli-baton state (D-192) when its marker is there.
+TEST: after uninstall --purge, nothing cli-baton made remains in the temp home (each project's .clibaton/ is
+named as kept); without --purge, the state stays and is named.
+D-NUMBER: D-212
 BASE: main
 MERGE: when green
 
