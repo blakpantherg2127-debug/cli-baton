@@ -121,7 +121,7 @@ BASE: main
 MERGE: when green
 
 ## 8. `relay --plan`: what a relay would do, before it does anything
-STATUS: PR #200
+STATUS: PR #200 (local reviewed: reuses the relay's own decisions; tests pass on Windows; merges when green)
 FOR: cloud
 WHY: beta readiness. A tester hands their repo to agents running unattended in auto mode; they need to see
 first what will happen. Today the only way to learn the inferred test command, the setup step, the agent
