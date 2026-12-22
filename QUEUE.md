@@ -77,7 +77,7 @@ BASE: main
 MERGE: when green
 
 ## 5. The first run with nothing installed, or with one agent
-STATUS: OPEN
+STATUS: TAKEN by cloud
 FOR: cloud
 WHY: beta readiness. A tester's first commands decide whether they stay. With no agent CLI installed,
 or only one, cli-baton should say plainly what works and what to do next, not print a long list or fail.
@@ -94,7 +94,7 @@ MERGE: when green
 (Local note: D-199 is #195 and D-201 is #196, both local. Next free: D-202.)
 
 ## 6. A clean-machine beta check that a tester can run
-STATUS: OPEN
+STATUS: TAKEN by cloud
 FOR: cloud
 WHY: beta readiness. CI checks the install in temporary folders, but no single command tells a tester
 "your machine is ready, and here is what you'll see". The first minutes decide whether a tester stays.
