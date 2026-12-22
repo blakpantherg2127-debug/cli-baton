@@ -6,6 +6,7 @@ before 1.0, minor versions may change the API.
 ## 0.2.0 (not yet published)
 
 ### cli-baton
+- **`cli-baton beta-check`** (`test/beta-check.test.js`, D-202): is this machine ready for the beta? git, `doctor`, then `continue --show`, a one-turn relay, the dashboard and `report` in a temp folder with a fake agent, one line each with the fix for any that fails. No model call; exit 1 if a step fails.
 - **README and BETA say where cli-baton keeps things** (`test/where-things-live.test.js`): one table of folders per system (the app, the shared state, each project's `.clibaton/`), `CLI_BATON_HOME` and `CLI_BATON_STATE_DIR`, and the one-time copy of old Windows state. A test checks the table against the folders the code uses.
 - **The dashboard and `report` say why a relay couldn't run** (`test/why-couldnt-run.test.js`, D-198): a relay that couldn't run shows the first line of its summary (broken links, no agent) on its card and under "Needs you" in `cli-baton report`. A relay's card also says how many tests failed before it started, or were left out with `--ignore-failing-before`.
 - **An agent's word that a test fails for a reason outside the code is kept** (`test/outside-code.test.js`, D-197): when a turn's final message says a test that failed before the relay started fails because of a missing tool, a broken install, no network or a permission, the relay records it. A stuck relay's summary, the needs-you event (`outsideCode`) and the dashboard card say which test and why.

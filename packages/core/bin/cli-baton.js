@@ -246,6 +246,8 @@ The main path: watch, continue, relay
 
 Setting up and checking
   setup [--yes] [--no-watch] [--no-skill]   first run: checks Node and your agents, offers the watcher and the in-agent skill
+  beta-check [--keep]    is this machine ready for the beta? git, doctor, then continue --show, a relay,
+                         the dashboard and report in a temp folder with a fake agent; no model call
   doctor [--live]        environment checks and what each installed CLI version supports;
                          --live also makes one tiny real call per backend (uses quota); it also
                          reads the newest Claude Code and Codex logs (never changing them) and names
@@ -635,6 +637,13 @@ async function main() {
         await runPrompt(gw, { prompt: positional.join(" "), model: flag("--model", "best"), sessionId: flag("--session"), agent: flags.has("--agent"), allowEdits: flags.has("--allow-edits"), cwd: process.cwd(), verify: flag("--verify"), json: flags.has("--json"), switchOnLimit: !flags.has("--no-switch") });
       } finally { await gw.close(); }
       return 0;
+    }
+    case "beta-check": {
+      // Is this machine ready for the beta? No model call; nothing on the machine changes (D-202).
+      const { betaCheck } = await import("../src/beta-check.js");
+      const { fileURLToPath } = await import("node:url");
+      const r = await betaCheck({ cli: fileURLToPath(import.meta.url), keep: flags.has("--keep") });
+      return r.ok ? 0 : 1;
     }
     case "lessons": {
       const { ProjectLessons } = await import("../src/lessons.js");

@@ -2262,3 +2262,18 @@ and why. P-entries were provisional choices made while the design awaited approv
   card's summary. Tested in `test/why-couldnt-run.test.js` with fixture relays in a temp state folder,
   the dashboard's data, the page's own `why()` and `esc()` run in Node, and the report's text.
 
+- **D-202 `cli-baton beta-check`: is this machine ready, and what will a tester see?** CI checks the
+  install in temp folders, but no single command told a tester "your machine is ready". It runs six
+  steps and prints one line each, ✓ or ✗ with the fix, and exits 1 if any fails:
+  - git is installed;
+  - `doctor`, on the machine as it is: exit 0 and at least one coding agent found;
+  - then, sealed in a temp home and a temp git project with the fake Claude Code as the only agent
+    it uses: `continue --show` on a session that stopped, a one-turn relay (`--on claude --brief off
+    --no-verify-requirements`), the dashboard served and its page fetched once, and `report`.
+
+  No model call, and nothing on the machine changes: the temp folder is removed at the end
+  (`--keep` keeps it). It is the command form of `scripts/beta-check.mjs`, which stays the CI check of
+  every command in docs/BETA.md. Tested in `test/beta-check.test.js` with the fake agent (every step
+  passes) and with no git on PATH (the git step and the steps that need a project fail with their
+  fix, and the command exits 1). Not run on Windows with real CLIs yet.
+
