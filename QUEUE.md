@@ -121,7 +121,7 @@ BASE: main
 MERGE: when green
 
 ## 8. `relay --plan`: what a relay would do, before it does anything
-STATUS: OPEN
+STATUS: TAKEN by cloud
 FOR: cloud
 WHY: beta readiness. A tester hands their repo to agents running unattended in auto mode; they need to see
 first what will happen. Today the only way to learn the inferred test command, the setup step, the agent
@@ -140,7 +140,7 @@ BASE: main
 MERGE: when green
 
 ## 9. Every error a new user can hit says how to fix it
-STATUS: OPEN
+STATUS: TAKEN by cloud
 FOR: cloud
 WHY: beta readiness. A tester who hits an error with no next step leaves. Errors with a hint exist, but
 nothing checks that the common first-hour ones have one.
