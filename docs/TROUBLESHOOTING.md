@@ -20,7 +20,7 @@ copy of `%LOCALAPPDATA%`, where cli-baton used to keep its machine-wide state, s
 terminal kept separate relay lists and usage readings. cli-baton now keeps it in
 `%USERPROFILE%\.cli-baton\state`, which isn't redirected, and copies the old state there on first run
 from each kind of terminal (D-192). Relays started before that keep their worktrees where they were.
-A watcher still running the old version writes to the old place: restart it (`cli-baton watch`).
+A watcher still running the old version writes to the old place: restart it (`cli-baton watch`). `cli-baton doctor` shows where state is, whether the old state was copied, and any watcher still running from the old folder.
 
 **"the setup command `npm ci` left a broken link in node_modules, twice"** (relay, before any agent).
 A link npm made in the relay's worktree points to a folder that doesn't exist, so the tests would

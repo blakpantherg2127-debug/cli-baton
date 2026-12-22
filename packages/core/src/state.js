@@ -62,6 +62,35 @@ export function moveLegacyStateOnce(from, to, now = Date.now()) {
   } catch { return null; } // never in the way: the old state stays where it was
 }
 
+/**
+ * Where state lives, for `cli-baton doctor` (D-195): the folder and why it is that one, and on
+ * Windows the old folder (before D-192), whether its state was copied, and a watcher an older
+ * cli-baton started there that is still running (it keeps writing to the old folder).
+ */
+export function stateLocation({ env = process.env, platform = process.platform, alive = pidAlive } = {}) {
+  const dir = defaultSharedDir(env, platform);
+  const out = { dir, fromEnv: Boolean(env.CLI_BATON_STATE_DIR), legacy: null };
+  const legacy = platform === "win32" ? legacySharedDir(env) : null;
+  if (!legacy || legacy === dir || !existsSync(legacy)) return out;
+  const marker = readJson(join(legacy, LEGACY_MARKER));
+  let pid = null;
+  try { pid = Number(readFileSync(join(legacy, "watch.pid"), "utf8").trim()) || null; } catch { /* none */ }
+  out.legacy = { dir: legacy, copiedAt: marker?.at ?? null, watcher: pid && pid !== process.pid && alive(pid) ? pid : null };
+  return out;
+}
+
+/** Lines for `doctor`: "✓ …" when all is well, "! …" for what to do. */
+export function stateLocationLines(loc) {
+  const lines = [`✓ cli-baton's state (cooldowns, quota history, relay list, token) is in ${loc.dir}${loc.fromEnv ? " (set by CLI_BATON_STATE_DIR)" : ""}; each project's sessions and relays are in its own .clibaton/ folder`];
+  const L = loc.legacy;
+  if (!L) return lines;
+  lines.push(L.copiedAt ? `✓ the old state in ${L.dir} was copied here on ${new Date(L.copiedAt).toLocaleString()}; relays started before that keep their worktrees there` : `! the old state in ${L.dir} hasn't been copied here yet; any cli-baton command copies it`);
+  if (L.watcher) lines.push(`! a watcher started by an older cli-baton is still running (PID ${L.watcher}) and still uses ${L.dir}: stop it and run \`cli-baton watch\` again, so it uses ${loc.dir}`);
+  return lines;
+}
+
+function pidAlive(pid) { try { process.kill(pid, 0); return true; } catch (e) { return e.code === "EPERM"; } }
+
 function readJson(f) { try { return JSON.parse(readFileSync(f, "utf8")); } catch { return null; } }
 function writeAtomic(f, text) { const tmp = `${f}.${process.pid}.tmp`; writeFileSync(tmp, text); renameSync(tmp, f); }
 
