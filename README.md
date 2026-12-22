@@ -3,12 +3,25 @@
 **When your coding agent hits its usage limit, the task keeps going on your other agents, and it
 finishes even if you've walked away.**
 
-Works with Claude Code, Codex and Antigravity (and Gemini CLI with an API key), on your own
-subscriptions and logins. It runs on your machine; nothing is hosted.
+- **Carry on at a limit.** `cli-baton continue` opens your next agent already reading a handoff of
+  what the last one was doing.
+- **Finish unattended, and checked.** `cli-baton relay` works on a branch of its own, moves to the
+  next agent at each limit, and counts the task done only when your tests pass.
+- **See it from your phone.** `cli-baton dashboard` shows every relay and what needs you, on your
+  computer or, once you pair it, on your phone.
+
+**Start:** [docs/QUICKSTART.md](docs/QUICKSTART.md), from install to a first finished relay in six steps.
+
+A recorded real run ([D-64](docs/DECISIONS.md)): Claude Code did steps 1 and 2 of a task, then hit
+its limit (simulated, since a real one can't be triggered on demand), and `relay --pickup` gave the
+rest to Codex, which finished steps 3 to 5 with 8 of 8 tests passing in 30 seconds.
+
+**Status:** beta, and not on npm yet. It works with Claude Code, Codex and Antigravity (and Gemini
+CLI with an API key), on your own subscriptions and logins; it runs on your machine and nothing is
+hosted. CI runs every test on Windows, macOS and Linux with stand-in agents; the runs with the real
+CLIs are recorded in [docs/DECISIONS.md](docs/DECISIONS.md).
 
 ## Start here
-
-New here? [docs/QUICKSTART.md](docs/QUICKSTART.md) goes from install to a first finished relay in six steps.
 
 macOS or Linux:
 
