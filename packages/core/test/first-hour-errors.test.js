@@ -14,9 +14,16 @@ const CLI = fileURLToPath(new URL("../bin/cli-baton.js", import.meta.url));
 const tmp = (p) => mkdtempSync(join(tmpdir(), p));
 const posix = process.platform === "win32" && "a sealed PATH (node and git only) is set up with POSIX symlinks";
 
+// Only the fake Claude Code may answer: a real codex, gemini, agy or opencode on the developer's PATH, or
+// an API key in their environment, would otherwise be called (found on a Windows machine with the real
+// CLIs: "every agent at its usage limit" ran real Codex and Gemini turns). A *_BIN that names no file
+// reads as not installed.
+const NOWHERE = join(tmpdir(), "cli-baton-no-such-agent");
+const OTHER_AGENTS = { CODEX_BIN: NOWHERE, GEMINI_CLI_BIN: NOWHERE, AGY_BIN: NOWHERE, OPENCODE_BIN: NOWHERE, PI_BIN: NOWHERE };
+const withoutKeys = (env) => Object.fromEntries(Object.entries(env).filter(([k]) => !/_API_KEY$|^ANTHROPIC_|^OPENAI_|^DEEPSEEK_|^GEMINI_API/.test(k)));
 function envFor(extra = {}) {
   const home = tmp("errors-home-");
-  return { ...process.env, HOME: home, USERPROFILE: home, XDG_STATE_HOME: join(home, "s"), LOCALAPPDATA: join(home, "l"), CLI_BATON_STATE_DIR: join(home, "state"), CLAUDE_BIN: FAKE_CLI_PATH, FAKE_CLI_KIND: "claude", FAKE_CLI_STATE: join(home, "fake"), CLI_BATON_NO_TIP: "1", ...extra };
+  return { ...withoutKeys(process.env), ...OTHER_AGENTS, HOME: home, USERPROFILE: home, XDG_STATE_HOME: join(home, "s"), LOCALAPPDATA: join(home, "l"), CLI_BATON_STATE_DIR: join(home, "state"), CLAUDE_BIN: FAKE_CLI_PATH, FAKE_CLI_KIND: "claude", FAKE_CLI_STATE: join(home, "fake"), CLI_BATON_NO_TIP: "1", ...extra };
 }
 function repo({ commit = true, files = { "package.json": JSON.stringify({ name: "p", scripts: { test: "node t.js" } }), "t.js": "process.exit(1)\n" } } = {}) {
   const dir = tmp("errors-repo-");
