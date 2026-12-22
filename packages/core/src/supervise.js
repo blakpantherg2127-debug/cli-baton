@@ -126,7 +126,14 @@ export function interruptedRelays(dir, readStateAt, alive = pidAlive, { now = Da
   let changed = false;
   for (const [key, r] of Object.entries(reg.relays)) {
     const st = existsSync(r.cwd) ? readStateAt(r.cwd, r) : null;
-    if (!st || FINAL.has(st.status) || !st.status) { if (!st || st.status === "done") { delete reg.relays[key]; changed = true; } continue; }
+    // A finished relay stays registered: the registry is how the dashboard and `report` find its
+    // project, and done work waits there to be merged (D-216, found for real: once a relay was done,
+    // `status` dropped it, and its project vanished from the report). Only an entry whose folder or
+    // state is gone is dropped.
+    if (!st) { delete reg.relays[key]; changed = true; continue; }
+    // A relay that finished a month ago has had its time on the dashboard: dropped, so the registry stays small.
+    if ((FINAL.has(st.status) || !st.status) && Number(st.endedAt) && now - Number(st.endedAt) > 30 * 86400000) { delete reg.relays[key]; changed = true; continue; }
+    if (FINAL.has(st.status) || !st.status) continue;
     // A queue task waiting for a reset is part of its queue, which resumes it.
     // One the user dismissed, or cut off days ago (found for real: a test relay from three days before in
     // a temp folder would have been resumed, spending real agent turns), stays where it is.

@@ -281,3 +281,16 @@ test("D-216: Antigravity's limit message is recognized as the limit, not handed 
   assert.doesNotMatch(h, /In progress when the session stopped/);
   assert.match(h, /stopped here because it hit its usage limit/);
 });
+
+test("D-216: a finished relay stays registered (its project stays on the dashboard and in report) until a month after it ended", async () => {
+  const { interruptedRelays } = await import("../src/supervise.js");
+  const dir = mkdtempSync(join(tmpdir(), "registry-"));
+  const now = Date.parse("2026-12-22T12:00:00Z");
+  const recent = join(dir, "recent"), old = join(dir, "old");
+  mkdirSync(recent); mkdirSync(old);
+  writeFileSync(join(dir, "relays.json"), JSON.stringify({ relays: { [`${recent}#a`]: { cwd: recent, id: "a", at: now }, [`${old}#b`]: { cwd: old, id: "b", at: now - 40 * 86400000 } } }));
+  const states = { recent: { status: "done", endedAt: now - 3600000, turns: [] }, old: { status: "done", endedAt: now - 40 * 86400000, turns: [] } };
+  interruptedRelays(dir, (cwd) => states[cwd.split(/[\\/]/).pop()], () => false, { now });
+  const left = Object.keys(JSON.parse(readFileSync(join(dir, "relays.json"), "utf8")).relays);
+  assert.deepEqual(left, [`${recent}#a`]);
+});
