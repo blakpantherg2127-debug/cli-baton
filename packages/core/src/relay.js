@@ -707,6 +707,8 @@ async function runRelay(gw, o) {
   if (st.worktree) o = { ...o, cwd: st.worktree, repo: st.repo ?? o.repo };
   // Also on --resume: a relay stuck on tests that failed before it started can go on without them (D-193).
   if (o.ignoreFailingBefore && !st.ignoreFailingBefore) { st.ignoreFailingBefore = true; writeRelay(gw, st); }
+  // Also on --resume (D-213): a relay stuck because the goal changes what an existing test checks goes on with it.
+  if (o.allowTestChanges && !st.allowTestChanges) { st.allowTestChanges = true; delete st.verifyFailures; delete st.lastFailedTree; writeRelay(gw, st); }
   // What was asked, kept apart from what the agents say they did: the original ask, the user's
   // corrections and what they superseded, and review findings still open (D-142).
   if (!("verifyRequirements" in st)) st.verifyRequirements = o.verifyRequirements !== false;
@@ -846,6 +848,9 @@ async function runRelay(gw, o) {
     if (stopped.length) summary += ` Note: stopped ${stopped.length === 1 ? "a process" : `${stopped.length} processes`} left running after a turn (${describeStrays(stopped)}).`;
     if (left.length) summary += ` Note: ${left.length === 1 ? "a process" : `${left.length} processes`} left running after a turn ${left.length === 1 ? "is" : "are"} still running (${describeStrays(left)}).`;
     // Stuck on tests that failed before the relay started, and nothing else (D-193): say so, and how to go on if they aren't the task.
+    // Stuck because existing tests were changed and their originals fail (D-213): often the goal itself
+    // changes what they check (found on RelayBench: "balance() must return integer cents").
+    if ((status === "stuck" || status === "limit") && !st.allowTestChanges && (st.pendingVerification ?? []).some((x) => String(x).startsWith(OLD_TESTS_FAIL))) summary += " If the goal itself changes what those tests check, `cli-baton relay --resume --allow-test-changes` accepts the work as it is.";
     if ((status === "stuck" || status === "limit") && onlyFailingBefore(st, lastTests) && !excusedTests(st).length) summary += ` Every test still failing already failed before the relay started (${listTests(failNames(lastTests), 5)}). If they aren't part of the task, \`cli-baton relay --resume --ignore-failing-before\` finishes without them.`;
     if (status === "stuck" || status === "limit") summary += outsideCodeWords(st);
     if (status === "done" && !passes(lastTests) && excusedTests(st).length) st.leftFailing = [...new Set(failNames(lastTests))].slice(0, 200);
@@ -1879,7 +1884,7 @@ export async function verifyCompletion(gw, st, o, info, tests) {
     if (old) {
       result.oldTests = { files: old.files, ok: old.ok, ...(old.failures?.length ? { failures: old.failures } : {}) };
       if (old.ok) notes.push(`the original ${old.files.length === 1 ? "version of the changed test file passes" : `versions of ${old.files.length} changed test files pass`}`);
-      else problems.push(`${OLD_TESTS_FAIL} (${old.files.slice(0, 5).join(", ")})${old.failures?.length ? `; failing: ${old.failures.slice(0, 5).join("; ").slice(0, 400)}` : ""}. Fix the code so the original tests pass, and keep any tests you added`);
+      else problems.push(`${OLD_TESTS_FAIL} (${old.files.slice(0, 5).join(", ")})${old.failures?.length ? `; failing: ${old.failures.slice(0, 5).join("; ").slice(0, 400)}` : ""}. Fix the code so the original tests pass, and keep any tests you added. If the goal itself changes what those tests check, don't undo that work: say so in your final message (the user can accept it with --allow-test-changes)`);
     }
   }
   // 4c. A merge of the branch it goes into: no conflict markers left in the files that conflicted.

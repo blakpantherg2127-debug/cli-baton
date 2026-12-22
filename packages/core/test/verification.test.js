@@ -227,6 +227,21 @@ test("--allow-test-changes accepts work that changes what the old tests expect",
   assert.equal(st.verification.oldTests, undefined);
 });
 
+test("stuck on changed tests: agents and the summary are told about --allow-test-changes, and --resume with it accepts the work (D-213)", async () => {
+  // Found on RelayBench (ledger-chat): the goal changed what a test checks, the relay refused the work four
+  // times and said only "fix the code so the original tests pass"; --allow-test-changes went unmentioned.
+  const dir = repo();
+  const fit = both(write("lib.js", BROKEN_LIB), write("tests/a.js", FIT_A), write("tests/b.js", FIT_B));
+  const { r, prompts, st } = await run(dir, [fit, fit, fit], { check: ["node accept.js"], maxTurns: 3 });
+  assert.notEqual(r.status, "done");
+  assert.match(prompts[1], /If the goal itself changes what those tests check, don't undo that work: say so in your final message \(the user can accept it with --allow-test-changes\)/);
+  assert.match(st.summary, /If the goal itself changes what those tests check, `cli-baton relay --resume --allow-test-changes` accepts the work as it is\./);
+  // The resumed relay gives an agent one more turn (here it changes nothing), then the work is accepted.
+  const again = await run(dir, [() => {}], { resume: true, goal: undefined, allowTestChanges: true, check: undefined });
+  assert.equal(again.r.status, "done", again.st.summary);
+  assert.equal(again.st.allowTestChanges, true);
+});
+
 test("TEST_FILE knows test files in the languages the relay reads, and TEST_DATA what they compare against", () => {
   for (const f of ["test/denque.js", "tests/a.js", "src/__tests__/x.ts", "lib/set.test.mjs", "a.spec.tsx", "list/list_test.go", "pkg/test_util.py", "x_test.py", "spec/models/user_spec.rb", "test/foo_test.rb", "spec/a.js"])
     assert.ok(TEST_FILE.test(f), f);
