@@ -16,7 +16,8 @@ const PKG_DIR = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 /** Where the install scripts put the app by default. */
 export function defaultAppDir(env = process.env, platform = process.platform) {
   if (env.CLI_BATON_HOME) return resolve(env.CLI_BATON_HOME);
-  if (platform === "win32") return join(env.LOCALAPPDATA ?? join(env.USERPROFILE ?? homedir(), "AppData", "Local"), "cli-baton", "app");
+  // Not %LOCALAPPDATA%, which Store apps redirect (D-196); the same place as state (D-192).
+  if (platform === "win32") return join(env.USERPROFILE ?? homedir(), ".cli-baton", "app");
   return join(env.HOME ?? homedir(), ".cli-baton", "app");
 }
 

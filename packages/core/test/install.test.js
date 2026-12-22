@@ -118,5 +118,5 @@ test("first-run tip state and the default app folder", () => {
   assert.equal(setupDone(shared), true);
   assert.equal(defaultAppDir({ CLI_BATON_HOME: "/x/app" }), resolve("/x/app"));
   assert.equal(defaultAppDir({ HOME: "/home/r" }, "linux"), join("/home/r", ".cli-baton", "app"));
-  assert.equal(defaultAppDir({ LOCALAPPDATA: "C:\\L" }, "win32"), join("C:\\L", "cli-baton", "app"));
+  assert.equal(defaultAppDir({ LOCALAPPDATA: "C:\\L", USERPROFILE: "C:\\U" }, "win32"), join("C:\\U", ".cli-baton", "app"), "not %LOCALAPPDATA%, which Store apps redirect (D-196)");
 });
