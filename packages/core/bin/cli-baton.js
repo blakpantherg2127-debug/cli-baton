@@ -430,7 +430,12 @@ async function main() {
       const info = ins.installInfo();
       const plan = auto.loginItem({});
       const hookFile = w.settingsPath({ user: true });
-      const p = ins.uninstallPlan(info, { purge: flags.has("--purge"), loginItemFile: plan.file, hookFile: w.hookStatus({ file: hookFile }) ? hookFile : null });
+      const sk = await import("../src/skill-install.js");
+      const { defaultSharedDir } = await import("../src/state.js");
+      const sharedDir = defaultSharedDir();
+      const { rmSync } = await import("node:fs");
+      const { dirname } = await import("node:path");
+      const p = ins.uninstallPlan(info, { purge: flags.has("--purge"), sharedDir, loginItemFile: plan.file, hookFile: w.hookStatus({ file: hookFile }) ? hookFile : null, skillFiles: sk.installedSkillFiles(sharedDir) });
       if (info.method === "npx") { console.log("This is a temporary npx copy: there is nothing installed to remove."); }
       console.log(p.steps.length ? "This removes:" : "Nothing to remove.");
       for (const s of p.steps) console.log(`  - ${s.why}${s.path ? `: ${s.path}` : s.cmd ? `: ${s.cmd.join(" ")}` : ""}`);
@@ -446,7 +451,14 @@ async function main() {
         let r;
         if (s === deferred) r = { ok: true, later: true };
         else if (s.afterExit && deferred) r = ins.runStep(s, { thenRemove: [deferred.path] });
-        else if (s.kind === "login-item") { auto.uninstallLoginItem(plan); r = { ok: !auto.loginItemStatus(plan).installed, detail: "" }; }
+        else if (s.kind === "login-item") {
+          auto.uninstallLoginItem(plan);
+          // The watcher's log, and its folder when that's cli-baton's own and now empty (D-212).
+          try { rmSync(plan.log, { force: true }); } catch { /* in use or gone */ }
+          if (/[\\/]cli-baton$/.test(dirname(plan.log))) ins.removeIfEmpty(dirname(plan.log));
+          r = { ok: !auto.loginItemStatus(plan).installed, detail: "" };
+        }
+        else if (s.kind === "skills") { const res = sk.uninstallSkill({ stateDir: sharedDir }); r = { ok: true, detail: "" }; for (const f of res.kept) console.log(`  kept ${f}: it was edited since cli-baton installed it`); }
         else if (s.kind === "hook") { w.uninstallHook({ file: s.path }); r = { ok: true }; }
         else r = ins.runStep(s);
         console.log(`${r.ok ? "✓" : "✗"} ${s.why}${r.later ? " (a moment after this command exits)" : ""}${r.ok || !r.detail ? "" : `: ${r.detail}`}`);

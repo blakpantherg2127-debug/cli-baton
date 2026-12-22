@@ -67,17 +67,21 @@ function hasSystemdUser(env) {
   return existsSync("/run/systemd/system") && spawnSync("systemctl", ["--user", "--version"], { stdio: "ignore", timeout: 5000 }).status === 0;
 }
 
+// CLIBATON_NO_SERVICE_START=1 (tests only): write and remove the login item's file, but never ask
+// launchctl or systemctl to start or stop it (D-212).
+const noServiceStart = () => process.env.CLIBATON_NO_SERVICE_START === "1";
+
 export function installLoginItem(plan, { run = (c) => spawnSync(c[0], c.slice(1), { encoding: "utf8", timeout: 20000 }) } = {}) {
   mkdirSync(dirname(plan.file), { recursive: true });
   mkdirSync(dirname(plan.log), { recursive: true });
   writeFileSync(plan.file, plan.content);
-  const failed = plan.enable.map(run).find((r) => r.status !== 0);
+  const failed = noServiceStart() ? null : plan.enable.map(run).find((r) => r.status !== 0);
   return { file: plan.file, log: plan.log, warning: failed ? `${String(failed.stderr || failed.stdout || "").trim().slice(0, 300)}` : null };
 }
 
 export function uninstallLoginItem(plan, { run = (c) => spawnSync(c[0], c.slice(1), { encoding: "utf8", timeout: 20000 }) } = {}) {
   if (!existsSync(plan.file)) return { removed: false, file: plan.file };
-  for (const c of plan.disable) run(c);
+  if (!noServiceStart()) for (const c of plan.disable) run(c);
   rmSync(plan.file, { force: true });
   return { removed: true, file: plan.file };
 }
