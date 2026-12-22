@@ -113,7 +113,9 @@ export function shellForScript(name, env = process.env) {
 
 // Resolve a CLI: explicit env override, extra well-known locations, then PATH.
 export function findCli(name, { env = process.env, envVar, candidates = [] } = {}) {
-  if (envVar && env[envVar]) return env[envVar];
+  // An override counts only when it names something that exists (D-216, found for real: an OPENCODE_BIN
+  // naming no file showed as installed in doctor). A bare name is looked up on PATH.
+  if (envVar && env[envVar]) { const v = env[envVar]; return /[\\/]/.test(v) ? (existsSync(v) ? v : null) : findExecutable(v, env); }
   for (const c of candidates.filter(Boolean)) if (existsSync(c)) return c;
   return findExecutable(name, env);
 }

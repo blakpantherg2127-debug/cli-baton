@@ -319,3 +319,16 @@ test("D-216: an interrupted relay's card says which agent it was on when it stop
   const src = readFileSync(new URL("../src/dashboard.js", import.meta.url), "utf8");
   assert.match(src, /r\.phase==="interrupted"\?'was on <b>'\+esc\(r\.agent\)\+'<\/b> when it stopped'/);
 });
+
+test("D-216: doctor says OpenCode Desktop was found when its database is there, not 'not installed'", async () => {
+  const { spawnSync } = await import("node:child_process");
+  const { fileURLToPath } = await import("node:url");
+  const CLI = fileURLToPath(new URL("../bin/cli-baton.js", import.meta.url));
+  const h = mkdtempSync(join(tmpdir(), "oc-desktop-"));
+  mkdirSync(join(h, ".local", "share", "opencode"), { recursive: true });
+  writeFileSync(join(h, ".local", "share", "opencode", "opencode.db"), "");
+  const env = { ...process.env, HOME: h, USERPROFILE: h, XDG_DATA_HOME: join(h, ".local", "share"), CLI_BATON_STATE_DIR: join(h, "state"), OPENCODE_BIN: join(h, "no-such-opencode"), CLI_BATON_NO_TIP: "1" };
+  // (An OPENCODE_BIN naming no file used to count as installed; it no longer does.)
+  const r = spawnSync(process.execPath, [CLI, "doctor"], { cwd: h, env, encoding: "utf8", timeout: 120000 });
+  assert.match(r.stdout, /opencode\s+OpenCode Desktop found: its sessions can be continued/);
+});

@@ -794,7 +794,12 @@ Then run \`${SELF} detect\` again. \`${SELF} doctor\` explains anything that loo
       line(major >= 22, `Node ${process.versions.node} (needs 22+)`);
       for (const v of ["ANTHROPIC_API_KEY", "CODEX_API_KEY"]) if (process.env[v]) line(false, `${v} is set: the ${v.startsWith("ANTHROPIC") ? "claude" : "codex"} CLI would bill the API instead of your subscription`);
       const gw = await createGateway({ ...gwOpts(), stateDir: false });
-      for (const d of gw.detected) console.log(`${d.found ? "✓" : "·"} ${d.adapter.padEnd(18)} ${d.found ? d.targets.join(", ") : d.reason}`);
+      // OpenCode Desktop keeps its sessions in its own database (D-183): found, it isn't "not installed"
+      // (D-216, found for real: doctor said so on a machine with OpenCode Desktop).
+      const { openCodeDbPath } = await import("../src/opencode-db.js");
+      const ocDesktop = existsSyncSafe(openCodeDbPath(process.env));
+      const ocNote = "OpenCode Desktop found: its sessions can be continued (continue, relay --pickup); the opencode command isn't on PATH, so it takes no relay turns (set OPENCODE_BIN to use it)";
+      for (const d of gw.detected) console.log(`${d.found ? "✓" : "·"} ${d.adapter.padEnd(18)} ${d.found ? d.targets.join(", ") : d.adapter === "opencode" && ocDesktop ? ocNote : d.reason}`);
       // No agent, or one: the next step, not a failure (D-200). Nothing can run yet, but nothing is broken.
       {
         const fr = await import("../src/first-run.js");
@@ -806,7 +811,7 @@ Then run \`${SELF} detect\` again. \`${SELF} doctor\` explains anything that loo
       const { effectivePermissions } = await import("../src/permissions.js");
       const asked = gw.permissionMode();
       for (const p of await gw.doctor()) {
-        if (!p.installed) { console.log(`· ${p.adapter.padEnd(10)} ${p.reason ?? "not installed"}`); continue; }
+        if (!p.installed) { console.log(`· ${p.adapter.padEnd(10)} ${p.adapter === "opencode" && ocDesktop ? "OpenCode Desktop found (its sessions can be continued); no opencode command on PATH" : p.reason ?? "not installed"}`); continue; }
         console.log(`✓ ${p.adapter.padEnd(10)} ${p.version ?? "?"}  driver: ${p.selected ?? "none"}`);
         // OpenCode and Pi (D-181): built from their docs, not yet run against the real CLIs.
         if (p.experimental) console.log(`     ! ${p.experimental}; use it as @${p.targets?.[0] ?? p.adapter} or --on ${p.adapter} (it joins no alias)`);
