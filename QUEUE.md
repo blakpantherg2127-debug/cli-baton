@@ -156,7 +156,7 @@ BASE: main
 MERGE: when green
 
 ## 10. The dashboard's first visit shows how to start
-STATUS: PR #202 (local reviewed, 17 tests pass on Windows; merges when green)
+STATUS: DONE (#202 merged)
 FOR: cloud
 WHY: beta readiness. A tester who opens the dashboard before running anything sees empty tables.
 BUILD: when there are no relays, no stopped sessions and no events, the page shows three steps instead of
@@ -200,7 +200,7 @@ BASE: main
 MERGE: when green
 
 ## 13. An unexpected crash tells the tester what to send
-STATUS: OPEN
+STATUS: TAKEN by cloud
 FOR: cloud
 WHY: beta readiness. When cli-baton itself throws something it didn't expect, a tester sees a Node stack
 trace and nothing else, and the report they send lacks what we need.
@@ -216,7 +216,7 @@ BASE: main
 MERGE: when green
 
 ## 14. The README's first screen sells and starts the beta
-STATUS: OPEN
+STATUS: TAKEN by cloud
 FOR: cloud
 WHY: beta readiness. A tester decides from the first screen of the README. It should say in five lines what
 cli-baton does, show one real relay's done line, link QUICKSTART.md, and say what's been tested for real.
