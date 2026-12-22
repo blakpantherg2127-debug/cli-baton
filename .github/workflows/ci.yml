@@ -18,19 +18,10 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest, windows-latest]
-        node: [22, 24]
-        # A pull request runs 4 of the 6 (both Linux, and node 24 on macOS and Windows); main runs all
-        # 6 after the merge. The two left out were the slowest and the ones GitHub cancelled most for
-        # runner capacity, each costing a 20-minute re-run (D-201).
-        pr: ["${{ github.event_name == 'pull_request' }}"]
-        exclude:
-          - pr: "true"
-            os: macos-latest
-            node: 22
-          - pr: "true"
-            os: windows-latest
-            node: 22
+        # A pull request runs 4 jobs (both Linux, and node 24 on macOS and Windows); main runs all 6
+        # after the merge (D-201). Written out as two lists: an `exclude` keyed on an expression
+        # didn't match, so pull requests kept running all 6 (D-208).
+        include: ${{ fromJSON(github.event_name == 'pull_request' && '[{"os":"ubuntu-latest","node":22},{"os":"ubuntu-latest","node":24},{"os":"macos-latest","node":24},{"os":"windows-latest","node":24}]' || '[{"os":"ubuntu-latest","node":22},{"os":"ubuntu-latest","node":24},{"os":"macos-latest","node":22},{"os":"macos-latest","node":24},{"os":"windows-latest","node":22},{"os":"windows-latest","node":24}]') }}
     steps:
       - uses: actions/checkout@v5
         with:
