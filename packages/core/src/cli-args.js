@@ -81,3 +81,16 @@ export function commandOptions(source, help, cmd) {
   }
   return known;
 }
+
+/** One command's lines from the help text (its own line and the indented lines under it), or "". */
+export function commandHelp(help, cmd) {
+  const out = [];
+  let current = null;
+  for (const line of String(help).split(/\r?\n/)) {
+    const m = /^  ([a-z][\w-]*)\b/.exec(line);
+    if (m) current = m[1];
+    else if (!/^\s{3,}/.test(line)) current = null;
+    if (current === cmd) out.push(line);
+  }
+  return out.join("\n");
+}

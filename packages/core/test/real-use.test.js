@@ -727,3 +727,20 @@ test("D-222: a very long session's earlier turns are capped: first request, real
   const short = ["User: a b c", "Assistant: done"];
   assert.deepEqual(capEarlier(short), short, "under the limit, unchanged");
 });
+
+test("D-222: `<command> --help` shows that command's help and does nothing else, for every command", async () => {
+  const { spawnSync } = await import("node:child_process");
+  const cli = join(process.cwd(), "bin", "cli-baton.js");
+  const env = { ...process.env, CLI_BATON_NO_TIP: "1" };
+  const dir = repo();
+  const all = spawnSync(process.execPath, [cli, "help", "all"], { encoding: "utf8", env }).stdout;
+  const cmds = [...new Set([...all.matchAll(/^  ([a-z][\w-]*)\b/gm)].map((m) => m[1]))];
+  assert.ok(cmds.length > 20, cmds.join(" "));
+  for (const c of cmds) {
+    const r = spawnSync(process.execPath, [cli, c, "--help"], { cwd: dir, encoding: "utf8", env, input: "", timeout: 20000 });
+    assert.equal(r.status, 0, `${c} --help: ${r.stderr || r.stdout}`.slice(0, 300));
+    assert.match(r.stdout, new RegExp(`\\b${c}\\b`), `${c} --help shows its own help`);
+    assert.doesNotMatch(r.stdout, /Continuing on|Imported your|started in its own worktree/, `${c} --help did something`);
+  }
+  assert.equal(execFileSync("git", ["-C", dir, "status", "--porcelain"], { encoding: "utf8" }).trim(), "", "nothing changed in the folder");
+});
