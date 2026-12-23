@@ -5,7 +5,7 @@ import { describeError } from "../src/errors.js";
 import { serve, resolveToken } from "../src/server.js";
 import { readFileSync, writeFileSync, existsSync as existsSyncSafe } from "node:fs";
 import { SELF } from "../src/self.js";
-import { splitArgumentProblem, unknownOptions, optionsIn, commandOptions } from "../src/cli-args.js";
+import { splitArgumentProblem, unknownOptions, optionsIn, commandOptions, commandHelp } from "../src/cli-args.js";
 const SELF_SOURCE = readFileSync(new URL(import.meta.url), "utf8");
 
 const [cmd = "help", ...rest] = process.argv.slice(2);
@@ -354,6 +354,13 @@ async function main() {
   // First run: one line pointing at `setup`, on a terminal only, until setup has run once.
   if (process.stdout.isTTY && !["setup", "help", "--help", "-h", "version", "--version", "-v", "wall", "mcp", "uninstall", "upgrade"].includes(cmd) && !process.env.CLI_BATON_NO_TIP) {
     try { const ins = await import("../src/install.js"); if (!ins.setupDone()) console.error("Tip: run `cli-baton setup` once to check your agents and start the watcher.\n"); } catch { /* never block a command on the tip */ }
+  }
+  // `<command> --help` shows that command's help and does nothing else (found for real, D-222:
+  // `continue --help` ran a real agent turn, and `relay --help` failed with "usage").
+  if ((flags.has("--help") || rest.includes("-h")) && !["help", "--help", "-h"].includes(cmd)) {
+    const text = cmd === "relay" ? HELP_RELAY : commandHelp(HELP_ALL, cmd);
+    console.log(text || `No help for "${cmd}". \`cli-baton help all\` lists every command.`);
+    return text ? 0 : 2;
   }
   // A misspelled option is an error, not ignored (D-218): `continue --shwo` ran a real agent turn.
   // relay and dashboard check their own lists below.

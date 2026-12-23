@@ -712,3 +712,35 @@ test("D-221: `cooldowns` alone lists them, an empty `queue` says so, and a picku
   const src = readFileSync(join(process.cwd(), "src", "relay.js"), "utf8");
   assert.match(src, /emit\("relay-started", \{ goal: st\.goal \?\? st\.pickedUp\?\.task/);
 });
+
+test("D-222: a very long session's earlier turns are capped: first request, real requests, most recent work", async () => {
+  const { capEarlier, EARLIER_MAX_CHARS } = await import("../src/handoff.js");
+  const list = ["User: rewrite the project in rust and finish the job"];
+  for (let i = 0; i < 1500; i++) list.push(i % 50 === 0 ? (i % 100 === 0 ? "User: continue" : `User: turn on gmail sync number ${i} in the settings`) : `Assistant: ported module ${i} and its tests pass with the new fixtures`);
+  const out = capEarlier(list);
+  assert.ok(out.join("\n").length <= EARLIER_MAX_CHARS + 300, `${out.join("\n").length}`);
+  assert.match(out[0], /^\(\d+ of 1501 earlier turns left out/);
+  assert.equal(out[1], list[0], "the first request is kept");
+  assert.ok(out.includes("User: turn on gmail sync number 1450 in the settings"));
+  assert.ok(!out.includes("User: continue"), "bare one-word messages are dropped when cutting");
+  assert.equal(out.at(-1), list.at(-1), "the most recent work is kept");
+  const short = ["User: a b c", "Assistant: done"];
+  assert.deepEqual(capEarlier(short), short, "under the limit, unchanged");
+});
+
+test("D-222: `<command> --help` shows that command's help and does nothing else, for every command", async () => {
+  const { spawnSync } = await import("node:child_process");
+  const cli = join(process.cwd(), "bin", "cli-baton.js");
+  const env = { ...process.env, CLI_BATON_NO_TIP: "1" };
+  const dir = repo();
+  const all = spawnSync(process.execPath, [cli, "help", "all"], { encoding: "utf8", env }).stdout;
+  const cmds = [...new Set([...all.matchAll(/^  ([a-z][\w-]*)\b/gm)].map((m) => m[1]))];
+  assert.ok(cmds.length > 20, cmds.join(" "));
+  for (const c of cmds) {
+    const r = spawnSync(process.execPath, [cli, c, "--help"], { cwd: dir, encoding: "utf8", env, input: "", timeout: 20000 });
+    assert.equal(r.status, 0, `${c} --help: ${r.stderr || r.stdout}`.slice(0, 300));
+    assert.match(r.stdout, new RegExp(`\\b${c}\\b`), `${c} --help shows its own help`);
+    assert.doesNotMatch(r.stdout, /Continuing on|Imported your|started in its own worktree/, `${c} --help did something`);
+  }
+  assert.equal(execFileSync("git", ["-C", dir, "status", "--porcelain"], { encoding: "utf8" }).trim(), "", "nothing changed in the folder");
+});
