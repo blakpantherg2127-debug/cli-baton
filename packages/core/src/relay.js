@@ -703,6 +703,11 @@ async function runRelay(gw, o) {
     // uncommitted work is that session's, so it becomes the relay's first checkpoint, in place.
     const picked = o.pickup ? await pickUp(gw, { cwd: o.cwd, from: o.from, file: o.file, env: o.env }) : null;
     if (picked) info(picked.message);
+    // A session with no request in it gives a relay nothing to finish: found for real (D-217), a log
+    // read as 0 turns, the agent asked "what should I continue?", and the relay still said Done.
+    if (picked && !o.goal && !String(firstUserText(gw, picked.id) ?? "").trim()) {
+      throw new GatewayError(`the ${({ claude: "Claude Code", codex: "Codex", agy: "Antigravity" })[picked.source.tool] ?? picked.source.tool} session has no request in it, so there is nothing to finish`, { code: "INVALID_REQUEST", hint: 'Say what to do: `cli-baton relay --pickup "<what the session was doing>"` adds it as the goal, or `cli-baton relay "<goal>"` starts fresh.' });
+    }
     if (!o.verify) ({ command: o.verify, from: o.verifyFrom } = chosenVerify(inferVerify({ cwd: o.cwd, records: picked ? gw.sessionStore.records(picked.id) : null, tool: picked?.source?.tool }), info, o.cwd));
     // Build output the project's .gitignore misses (target/, node_modules/ …) isn't the user's work.
     const dirty = await git(o.cwd, ["status", "--porcelain", "--", ".", ":(exclude).clibaton", ...(await untrackedExclusions(o.cwd, info, o.signal))], o.signal);
@@ -711,7 +716,10 @@ async function runRelay(gw, o) {
     // probably the user's own (D-216, found for real: a user's README edit became the first checkpoint,
     // "work in progress from the claude session", of a session that had edited nothing).
     if (dirty.out && picked) {
-      const mine = notTheSessions(o.cwd, porcelainPaths(dirty.out), gw.sessionStore.records(picked.id), picked.source.tool);
+      // Every file, as git names it (D-217, found for real: a new folder came back as "newdir/" and a name
+      // with spaces or accents in quotes and escapes, so the session's own new files were refused).
+      const listed = await git(o.cwd, ["-c", "core.quotepath=false", "status", "--porcelain", "-z", "--untracked-files=all", "--", ".", ":(exclude).clibaton", ...(await untrackedExclusions(o.cwd, info, o.signal))], o.signal);
+      const mine = notTheSessions(o.cwd, zPaths(listed.out), gw.sessionStore.records(picked.id), picked.source.tool);
       if (mine.length) throw new GatewayError(`${mine.length === 1 ? "this file has" : "these files have"} uncommitted changes the ${picked.source.tool === "codex" ? "Codex" : "Claude Code"} session didn't make: ${mine.slice(0, 8).join(", ")}${mine.length > 8 ? ` and ${mine.length - 8} more` : ""}. The relay would commit them as the session's work.`, { code: "INVALID_REQUEST", hint: `If they're yours, set them aside first (\`git stash push -- ${mine.slice(0, 3).map((f) => (/\s/.test(f) ? `"${f}"` : f)).join(" ")}${mine.length > 3 ? " …" : ""}\`) or commit them, then run \`cli-baton relay --pickup\` again.` });
     }
     if (dirty.out && !picked) throw new GatewayError("the working tree has uncommitted changes", { code: "INVALID_REQUEST", hint: "Commit or stash them first: the relay commits a checkpoint after every turn on a branch of its own, and must not sweep your own edits into it. (With --pickup, uncommitted work is taken to be the agent session's, and becomes the first checkpoint.)" });
@@ -806,9 +814,25 @@ async function runRelay(gw, o) {
       // the task, so it isn't counted among the failures the task starts with.
       const once = () => runVerify(st.verify, o.cwd, { signal: o.signal, env: gw.env, timeoutMs: baseLimit }).catch(() => null);
       const v = await rerunIfFlaky(st, await once(), once, info, { always: true });
+      // The tests can't even start: every one fails to import a package that isn't installed (found for
+      // real, D-217: a fresh clone without its Python packages, "9 failed, 0 passed"; two agent turns
+      // each reported the missing packages and the relay ended with nothing shown). No turn fixes that,
+      // unless the task is the dependencies or the test setup themselves.
+      const missing = v && !v.passed && v.exitCode !== 0 ? missingModules(v.output) : null;
+      if (missing && !/\b(?:install|dependenc|requirement|import|package|module|venv|virtualenv|pip|poetry|uv\b|npm|setup|environment|ci\b|test(?:s|ing)? (?:setup|config))/i.test(`${st.goal ?? ""} ${st.pickedUp?.task ?? ""}`)) {
+        st.status = "unavailable"; st.endedAt = now();
+        const names = missing.names.length ? `: ${missing.names.slice(0, 4).map((n) => `\`${n}\``).join(", ")}${missing.names.length > 4 ? ` and ${missing.names.length - 4} more` : ""}` : "";
+        st.summary = `\`${st.verify}\` can't run here before any change: the tests fail to load ${missing.kind}${missing.names.length ? "s that aren't installed, such as" : ""}${names.replace(/^: /, " ")}. No agent turn would fix that, so none was started.${st.worktree ? "" : ` Your work is on ${st.branch}.`}`;
+        st.summary += await dropUnstarted(st, o);
+        writeRelay(gw, st);
+        throw new GatewayError(st.summary, { code: "INVALID_REQUEST", hint: missing.kind === "Python package"
+          ? "Install the project's dependencies in the Python that runs the tests (for example `pip install -e .[dev]` or `pip install -r requirements.txt`), or point --verify at the project's own environment (`.venv\\Scripts\\python -m pytest`). For a relay in its own worktree, --setup runs an install there first."
+          : "Install the project's dependencies (for example `npm ci`), or for a relay in its own worktree pass --setup with the install command." });
+      }
       if (v?.incomplete === "TIMEOUT") {
         st.status = "unavailable"; st.endedAt = now();
         st.summary = `\`${st.verify}\` did not finish within ${minutes(baseLimit)} before any change, so the relay can't tell when the task is done. Nothing was changed.`;
+        st.summary += await dropUnstarted(st, o);
         writeRelay(gw, st);
         throw new GatewayError(st.summary, { code: "INVALID_REQUEST", hint: "If the command watches for changes, give one that runs once and exits (for example `npx jest`, `npx vitest run`). If the suite is just slow, pass --verify-timeout <minutes>." });
       }
@@ -1050,14 +1074,17 @@ async function runRelay(gw, o) {
     }
     // A relay that couldn't start and did nothing leaves no worktree or empty branch behind (D-216, found
     // for real: two Gemini relays that never ran a turn left both, and said "Work so far is on …").
-    if (st.worktree && status !== "done" && !st.turns.length && !st.partials?.length && !st.recoveries?.length && st.base
+    // Never when you stopped it (a stop pauses the relay and doesn't come here today; this keeps it so):
+    // `--resume` is what you were told carries on.
+    if (st.worktree && status !== "done" && !o.signal?.aborted && !st.turns.length && !st.partials?.length && !st.recoveries?.length && st.base
       && !(await git(o.cwd, ["status", "--porcelain"], o.signal)).out && (await git(o.repo, ["rev-list", "--count", `${st.base}..${st.branch}`], o.signal)).out === "0") {
       unlinkOutsideLinks(st.worktree);
       const rm = await git(o.repo, ["worktree", "remove", "--force", st.worktree], o.signal);
       if (rm.ok) {
         st.worktreeRemoved = true;
         if ((await git(o.repo, ["branch", "-D", st.branch], o.signal)).ok) st.branchRemoved = true;
-        summary = summary.replace(/ Work so far is on [^ ]+\.$/, "").replace(/ Work so far is on [^ ]+\./, "") + " Nothing was done, so its worktree and branch were removed.";
+        summary = summary.replace(/ Work so far is on [^ ]+\.$/, "").replace(/ Work so far is on [^ ]+\./, "")
+          + (st.branchRemoved ? " Nothing was done, so its worktree and branch were removed." : ` Nothing was done, so its worktree was removed (its empty branch ${st.branch} is still there).`);
       }
     }
     if (st.worktree && status === "done" && !(await git(o.cwd, ["status", "--porcelain"], o.signal)).out) {
@@ -2437,6 +2464,39 @@ async function checkpoint(cwd, info, message, signal) {
 }
 
 /** Paths from `git status --porcelain` output; the output is trimmed, so the first line may have lost its leading space. */
+/** A worktree relay stopped before any turn: its worktree and empty branch go (D-217). Returns a note. */
+async function dropUnstarted(st, o) {
+  if (!st.worktree || st.turns?.length || !o.repo) return "";
+  unlinkOutsideLinks(st.worktree);
+  if (!(await git(o.repo, ["worktree", "remove", "--force", st.worktree])).ok) return "";
+  st.worktreeRemoved = true;
+  if ((await git(o.repo, ["branch", "-D", st.branch])).ok) st.branchRemoved = true;
+  return st.branchRemoved ? " Its worktree and branch were removed." : " Its worktree was removed.";
+}
+
+/** What a test run couldn't load ({ kind, names }), from its output, or null when nothing is missing. */
+export function missingModules(output) {
+  const t = String(output ?? "");
+  const py = [...t.matchAll(/No module named '([\w.]+)'/g)].map((m) => m[1].split(".")[0]);
+  if (py.length || /errors? during collection/.test(t) && /ModuleNotFoundError|ImportError/.test(t)) return { kind: "Python package", names: [...new Set(py)] };
+  const js = [...t.matchAll(/Cannot find (?:module|package) '([^']+)'/g)].map((m) => m[1]).filter((n) => !/^[.\/]|^[A-Za-z]:/.test(n));
+  if (js.length) return { kind: "package", names: [...new Set(js)] };
+  return null;
+}
+
+/** Paths from `git status --porcelain -z`: "XY path\0", with a rename's original path as the next entry. */
+export function zPaths(out) {
+  const parts = String(out ?? "").split("\0");
+  const paths = [];
+  for (let i = 0; i < parts.length; i++) {
+    // The status is two characters, but the output may arrive trimmed, losing a leading space.
+    const m = /^([ MADRCUT?!]{1,2}) (.+)$/s.exec(parts[i]);
+    if (!m) continue;
+    paths.push(m[2]);
+    if (/[RC]/.test(m[1])) i++; // the original path of a rename or copy
+  }
+  return paths;
+}
 function porcelainPaths(out) { return String(out ?? "").split(/\r?\n/).filter(Boolean).map((l) => l.replace(/^\s*\S{1,2}\s+/, "")); }
 
 function firstLine(s) { return String(s ?? "").split(/\r?\n/).map((l) => l.trim()).find(Boolean)?.slice(0, 300) ?? ""; }

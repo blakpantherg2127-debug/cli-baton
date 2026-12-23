@@ -368,7 +368,7 @@ says which folder is in use.
 - [Coding handoff demo](examples/coding-handoff): a real refactor started on Claude and finished on Codex
 - [How cli-baton decides a task is done](docs/DONE.md): the checks, what the relay puts right on its own, and what it can't know
 - [What "done" means, at a glance](docs/DONE-AT-A-GLANCE.md): the same, one line each
-- [Beta testers](docs/BETA.md) · [Troubleshooting](docs/TROUBLESHOOTING.md) · [Agent versions tested](docs/AGENT-VERSIONS.md)
+- [Beta testers](docs/BETA.md) · [Beta checkpoint](docs/BETA-CHECKPOINT.md) · [Troubleshooting](docs/TROUBLESHOOTING.md) · [Agent versions tested](docs/AGENT-VERSIONS.md)
 - [Design](docs/DESIGN.md) · [Decisions](docs/DECISIONS.md)
 - [Examples](packages/core/examples)
 

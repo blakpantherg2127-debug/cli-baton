@@ -465,3 +465,80 @@ test("D-216: installing the hook keeps your Claude settings as they were once, a
   assert.throws(() => installHook({ file, command: "node cli-baton.js wall --hook" }), /isn't valid JSON .*left it alone/);
   assert.equal(readFileSync(file, "utf8"), broken);
 });
+
+test("D-217: relay --pickup from a subfolder works from the repository root; a session with no request is refused; an empty import is read again", async () => {
+  const { spawnSync } = await import("node:child_process");
+  const { pickUp } = await import("../src/continue.js");
+  const dir = repo();
+  mkdirSync(join(dir, "core", "deep"), { recursive: true });
+  const scratch = mkdtempSync(join(tmpdir(), "d217-"));
+  const log = join(scratch, "s.jsonl");
+  writeFileSync(log, "");
+  const cli = join(process.cwd(), "bin", "cli-baton.js");
+  const r = spawnSync(process.execPath, [cli, "relay", "--pickup", "--file", log, "--from", "claude", "--verify", "exit 0"], { cwd: join(dir, "core", "deep"), encoding: "utf8", env: { ...process.env, CLI_BATON_NO_TIP: "1" } });
+  assert.match(r.stderr, /working from the repository's root/);
+  assert.match(r.stderr + r.stdout, /session has no request in it, so there is nothing to finish/);
+  assert.equal(existsSync(join(dir, "core", "deep", ".clibaton")), false, "no state in the subfolder");
+  assert.equal(execFileSync("git", ["-C", dir, "branch", "--show-current"], { encoding: "utf8" }).trim(), "main", "nothing was started");
+  // A log written with spaces around the colons (another tool, a hand edit) is still read.
+  const rec = (o) => JSON.stringify(o, null, 0).replace(/":/g, '": ');
+  writeFileSync(log, [
+    rec({ type: "user", sessionId: "x1", cwd: dir, timestamp: "2026-12-20T10:00:00Z", message: { role: "user", content: "Write three steps." } }),
+    rec({ type: "assistant", sessionId: "x1", cwd: dir, timestamp: "2026-12-20T10:00:05Z", message: { role: "assistant", content: [{ type: "text", text: "Working on it." }] } })
+  ].join("\n") + "\n");
+  assert.equal(fromClaudeCode(readFileSync(log, "utf8")).filter((x) => x.type === "turn").length, 2);
+  // The empty import made by the refused run above doesn't hide what the log holds now.
+  const gw = await createGateway({ adapters: [], detect: false, stateDir: join(dir, ".clibaton"), sharedStateDir: false });
+  try {
+    const p = await pickUp(gw, { cwd: dir, from: "claude", file: log });
+    assert.match(p.message, /Imported your Claude Code session .*\(2 turns\)/);
+  } finally { await gw.close(); }
+});
+
+test("D-217: the pickup guard knows the session's new folders and files with spaces or accents in their names", async () => {
+  const { notTheSessions, zPaths } = await import("../src/relay.js");
+  assert.deepEqual(zPaths("M CONTRIBUTING.md\0?? docs/my notes.md\0R  new.js\0old.js\0?? café.md\0"), ["CONTRIBUTING.md", "docs/my notes.md", "new.js", "café.md"]);
+  const dir = repo();
+  mkdirSync(join(dir, "newdir")); mkdirSync(join(dir, "docs"));
+  writeFileSync(join(dir, "newdir", "feature.js"), "x"); writeFileSync(join(dir, "docs", "my notes.md"), "y"); writeFileSync(join(dir, "café.md"), "z");
+  const out = execFileSync("git", ["-C", dir, "-c", "core.quotepath=false", "status", "--porcelain", "-z", "--untracked-files=all"], { encoding: "utf8" }).trim();
+  const recs = [{ type: "turn", role: "user", content: "make it" }, ...["newdir/feature.js", "docs/my notes.md", "café.md"].map((f) => ({ type: "file", path: join(dir, f) }))];
+  assert.deepEqual(notTheSessions(dir, zPaths(out), recs, "claude"), []);
+  assert.deepEqual(notTheSessions(dir, zPaths(out), recs.slice(0, 3), "claude"), ["café.md"], "a file it didn't make is still named");
+});
+
+test("D-217: Codex's patched files are known by full path, so a session run in a subfolder is still recognised from the root", async () => {
+  const { notTheSessions } = await import("../src/relay.js");
+  const dir = repo();
+  const sub = join(dir, "core");
+  mkdirSync(sub);
+  writeFileSync(join(sub, "x.js"), "1");
+  const lines = [
+    { timestamp: "2026-12-20T10:00:00Z", type: "session_meta", payload: { id: "t1", cwd: sub, timestamp: "2026-12-20T10:00:00Z" } },
+    { timestamp: "2026-12-20T10:00:01Z", type: "response_item", payload: { type: "message", role: "user", content: [{ type: "input_text", text: "Add x.js." }] } },
+    { timestamp: "2026-12-20T10:00:02Z", type: "response_item", payload: { type: "custom_tool_call", name: "apply_patch", input: "*** Begin Patch\n*** Add File: x.js\n+1\n*** End Patch" } }
+  ].map((x) => JSON.stringify(x)).join("\n");
+  const recs = fromCodexRollout(lines);
+  assert.deepEqual(notTheSessions(dir, ["core/x.js"], recs, "codex"), []);
+});
+
+test("D-217: tests that can't load their packages stop the relay before any turn, and leave no worktree; a task about the dependencies goes on", async () => {
+  const { missingModules } = await import("../src/relay.js");
+  assert.deepEqual(missingModules("E   ModuleNotFoundError: No module named 'usaddress'\n!!! Interrupted: 9 errors during collection !!!"), { kind: "Python package", names: ["usaddress"] });
+  assert.deepEqual(missingModules("Error [ERR_MODULE_NOT_FOUND]: Cannot find package 'zod' imported from x"), { kind: "package", names: ["zod"] });
+  assert.equal(missingModules("Error: Cannot find module './util.js'"), null, "a missing file of the project is the agent's to fix");
+  const dir = repo();
+  writeFileSync(join(dir, "t.js"), "console.log(\"E   ModuleNotFoundError: No module named 'rapidfuzz'\"); console.log('1 error during collection'); process.exit(1);");
+  git(dir, "add", "-A"); git(dir, "commit", "-qm", "t");
+  let turns = 0;
+  const gw = await gatewayWith(dir, () => { turns++; });
+  try {
+    await assert.rejects(relay(gw, { ...quiet, cwd: dir, repo: dir, goal: "Write three steps.", verify: "node t.js", worktree: true, id: "m1", worktreeDir: mkdtempSync(join(tmpdir(), "mm-wt-")), setup: "none" }),
+      /can't run here before any change: the tests fail to load Python packages that aren't installed, such as `rapidfuzz`\. No agent turn would fix that, so none was started\. Its worktree and branch were removed\./);
+    assert.equal(turns, 0);
+    assert.equal(execFileSync("git", ["-C", dir, "branch", "--list", "baton/relay-m1"], { encoding: "utf8" }).trim(), "");
+    // The task is the dependencies: the agent gets its turn.
+    await relay(gw, { ...quiet, cwd: dir, repo: dir, goal: "Add rapidfuzz to the project's dependencies.", verify: "node t.js", worktree: true, id: "m2", worktreeDir: mkdtempSync(join(tmpdir(), "mm-wt-")), setup: "none", maxTurns: 1 }).catch(() => {});
+    assert.equal(turns, 1);
+  } finally { await gw.close(); }
+});

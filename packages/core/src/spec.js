@@ -241,7 +241,10 @@ export function unknownNote(u) {
 // snapshots, tool output). Only user and assistant records are parsed; tool results (user records
 // carrying toolUseResult) are skipped before parsing too. Claude writes compact JSON, so a
 // record's own type always appears as "type":"user" / "type":"assistant".
-const claudeTurnLine = (l) => (l.includes('"type":"assistant"') || (l.includes('"type":"user"') && !l.includes('"toolUseResult"')));
+// Claude Code writes compact JSON; a log written by another tool may put spaces around the colon, and
+// was then read as 0 turns (found on a hand-made log, D-217).
+const claudeTurnLine = (l) => (l.includes('"type":"assistant"') || (l.includes('"type":"user"') && !l.includes('"toolUseResult"'))
+  || (/"type"\s*:\s*"(?:assistant|user)"/.test(l) && !/"toolUseResult"\s*:/.test(l)));
 
 /** The records, with the line numbers an import read past (a damaged stretch of the vendor's log). */
 function withDamage(records, damaged) {
@@ -423,6 +426,10 @@ export function codexCompaction(p, convo, ts) {
   return { type: "turn", ts, role: "system", text: parts.join("\n\n"), compaction: "codex-encrypted" };
 }
 
+// Codex names patched files relative to the folder it ran in. Kept as a full path, so a relay working
+// from the repository's root still knows them when the session ran in a subfolder (D-217).
+const inSession = (cwd, p) => (!cwd || /^(?:[A-Za-z]:[\\/]|[\\/])/.test(p) ? p : `${String(cwd).replace(/[\\/]+$/, "")}/${p}`);
+
 export function fromCodexRollout(text, { id } = {}) {
   const out = [];
   let goal = null, goalTs = null;
@@ -466,7 +473,7 @@ export function fromCodexRollout(text, { id } = {}) {
       // Newer Codex wraps the patch in an `exec` call's code, as a string with escaped newlines (found
       // for real), so the markers are matched anywhere in the input.
       const patchText = String(p.input ?? p.arguments ?? "");
-      if (/\*\*\* Begin Patch/.test(patchText)) for (const f of patchText.matchAll(/\*\*\* (?:Add|Update|Delete) File: ([^\n\r"\\]+?)(?:\\[nr]|[\n\r"]|$)/g)) out.push({ type: "file", ts, path: f[1].trim() });
+      if (/\*\*\* Begin Patch/.test(patchText)) for (const f of patchText.matchAll(/\*\*\* (?:Add|Update|Delete) File: ([^\n\r"\\]+?)(?:\\[nr]|[\n\r"]|$)/g)) out.push({ type: "file", ts, path: inSession(cwd, f[1].trim()) });
     } else if (m.type === "event_msg" && p.type === "thread_goal_updated" && p.goal) {
       // Codex's own /goal (D-165): the latest active objective is the session's goal.
       const o = decodeEntities(String(p.goal.objective ?? "")).trim();

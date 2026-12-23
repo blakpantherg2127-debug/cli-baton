@@ -574,6 +574,22 @@ async function main() {
       const { defaultSharedDir } = await import("../src/state.js");
       const { resolve } = await import("node:path");
       const num = (n) => (flag(n) != null ? Number(flag(n)) : undefined);
+      // Run from a subfolder (found for real, D-217): the relay checkpointed only that subfolder's
+      // changes and kept its state there, so `--resume` from the root couldn't find it. A relay
+      // always works from the repository's root; paths you gave stay what you meant.
+      {
+        const { spawnSync } = await import("node:child_process");
+        const t = spawnSync("git", ["rev-parse", "--show-toplevel"], { encoding: "utf8", windowsHide: true });
+        const root = t.status === 0 ? resolve(String(t.stdout).trim()) : null;
+        if (root && root.toLowerCase() !== resolve(process.cwd()).toLowerCase()) {
+          for (const n of ["--file", "--queue", "--brief"]) {
+            const i = rest.indexOf(n);
+            if (i >= 0 && rest[i + 1] && !rest[i + 1].startsWith("--") && existsSyncSafe(resolve(rest[i + 1]))) rest[i + 1] = resolve(rest[i + 1]);
+          }
+          if (!flags.has("--json")) console.error(`(working from the repository's root, ${root})`);
+          process.chdir(root);
+        }
+      }
       const stateGw = { stateDir: resolve(process.cwd(), ".clibaton") };
       // An option nothing reads would be ignored, and the relay would start without it (D-204).
       { const bad = unknownOptions(rest, optionsIn(readFileSync(new URL(import.meta.url), "utf8")), "relay"); if (bad) { console.error(bad); return 2; } }
