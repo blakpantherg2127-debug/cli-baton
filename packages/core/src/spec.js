@@ -217,7 +217,7 @@ export const KNOWN_RECORDS = {
     // OpenAI's server-side compaction (D-176): an encrypted summary only OpenAI can read. Codex writes both to its rollout.
     "compaction", "context_compaction", "compaction_trigger"]),
   codexEvents: new Set(["token_count", "agent_message", "user_message", "agent_reasoning", "agent_reasoning_raw_content", "agent_reasoning_section_break", "task_started", "task_complete", "turn_aborted", "exec_command_begin", "exec_command_end", "patch_apply_begin", "patch_apply_end", "web_search_begin", "web_search_end", "mcp_tool_call_begin", "mcp_tool_call_end", "entered_review_mode", "exited_review_mode", "context_compacted", "turn_diff", "plan_update", "view_image_tool_call", "stream_error", "error", "background_event", "session_configured", "shutdown_complete", "item_completed", "thread_settings_applied", "thread_goal_updated"]),
-  acp: new Set(["user_message_chunk", "agent_message_chunk", "agent_thought_chunk", "tool_call", "tool_call_update", "plan", "available_commands_update", "current_mode_update", "session_info_update"])
+  acp: new Set(["user_message_chunk", "agent_message_chunk", "agent_thought_chunk", "tool_call", "tool_call_update", "plan", "available_commands_update", "current_mode_update", "session_info_update", "usage_update", "config_option_update"])
 };
 
 /** Counts records of kinds an import doesn't know. */

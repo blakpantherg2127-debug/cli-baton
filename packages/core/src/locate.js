@@ -52,6 +52,11 @@ export function claudeSessions(cwd, env = process.env) {
 }
 
 /** Codex sessions whose recorded cwd is this folder, newest first. Looks back `days` days. */
+/** A Codex session started by Codex itself (a guardian review, a sub-agent), from its session_meta. */
+export function codexSubSession(p) {
+  return Boolean(p && (p.source?.subagent || p.parent_thread_id || /review|subagent|guardian/i.test(String(p.thread_source ?? ""))));
+}
+
 export function codexSessions(cwd, env = process.env, { days = 30, now = Date.now() } = {}) {
   const root = codexSessionsDir(env);
   if (!existsSync(root)) return [];
@@ -66,6 +71,10 @@ export function codexSessions(cwd, env = process.env, { days = 30, now = Date.no
     try {
       const meta = JSON.parse(firstLine(x.file));
       const p = meta.payload ?? meta;
+      // A sub-session Codex starts for itself (found for real, D-218: its automatic review of a command,
+      // "The following is the Codex agent history whose request action you are assessing…", was picked up
+      // as the user's latest session and its prompt became the relay's goal) is never what you mean.
+      if (codexSubSession(p)) continue;
       if (p?.cwd && samePath(p.cwd, cwd)) out.push({ tool: "codex", ...x, id: p.id ?? x.file.replace(/^.*[\\/]/, "").replace(/\.jsonl$/, "") });
     } catch { /* not a rollout we understand; skip */ }
   }

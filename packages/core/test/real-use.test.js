@@ -542,3 +542,100 @@ test("D-217: tests that can't load their packages stop the relay before any turn
     assert.equal(turns, 1);
   } finally { await gw.close(); }
 });
+
+test("D-218: --resume --correct reopens the latest finished worktree relay without its id; plain --resume says it finished", async () => {
+  const dir = repo();
+  let calls = 0;
+  const gw = await gatewayWith(dir, (cwd) => { calls++; writeFileSync(join(cwd, "steps.txt"), "a\nb\nc\n" + "d\n".repeat(calls - 1)); });
+  try {
+    const wt = () => mkdtempSync(join(tmpdir(), "corr-wt-"));
+    const first = await relay(gw, { ...quiet, cwd: dir, repo: dir, goal: "Write three steps.", verify: "node check.js", worktree: true, id: "c1", worktreeDir: wt(), setup: "none" });
+    assert.equal(first.status, "done");
+    const again = await relay(gw, { ...quiet, cwd: dir, repo: dir, resume: true, setup: "none" });
+    assert.equal(again.status, "done", "without a correction, done stays done");
+    assert.equal(calls, 1);
+    const fixed = await relay(gw, { ...quiet, cwd: dir, repo: dir, resume: true, correct: "Also write a fourth step.", setup: "none" });
+    assert.equal(calls, 2, "the correction reopened it");
+    assert.equal(fixed.branch, "baton/relay-c1");
+  } finally { await gw.close(); }
+});
+
+test("D-218: dashboard rejects an option it doesn't have, takes --text for --once, and a busy port is explained, not a crash", async () => {
+  const { spawnSync, spawn } = await import("node:child_process");
+  const net = await import("node:net");
+  const cli = join(process.cwd(), "bin", "cli-baton.js");
+  const env = { ...process.env, CLI_BATON_NO_TIP: "1" };
+  const bad = spawnSync(process.execPath, [cli, "dashboard", "--txt"], { encoding: "utf8", env });
+  assert.equal(bad.status, 2);
+  assert.match(bad.stderr, /unknown option --txt for dashboard \(did you mean --text\?\)/);
+  const text = spawnSync(process.execPath, [cli, "dashboard", "--text"], { encoding: "utf8", env });
+  assert.equal(text.status, 0, text.stderr);
+  const srv = net.createServer().listen(0, "127.0.0.1");
+  await new Promise((r) => srv.once("listening", r));
+  const port = srv.address().port;
+  try {
+    const child = spawn(process.execPath, [cli, "dashboard", "--port", String(port)], { env });
+    let err = "";
+    child.stderr.on("data", (d) => { err += d; });
+    const code = await new Promise((r) => child.on("exit", r));
+    assert.equal(code, 1);
+    assert.match(err, new RegExp(`Port ${port} is already in use, most likely by a cli-baton dashboard you started earlier`));
+    assert.doesNotMatch(err, /bug it didn't expect/);
+    // Any command that opens a port says the same, not "a bug it didn't expect".
+    const served = spawnSync(process.execPath, [cli, "serve", "--port", String(port)], { encoding: "utf8", env, timeout: 60000 });
+    assert.equal(served.status, 1);
+    assert.match(served.stderr, new RegExp(`Port ${port} on 127\\.0\\.0\\.1 is already in use`));
+  } finally { srv.close(); }
+});
+
+test("D-218: a misspelled option stops every command before it does anything; documented options all pass", async () => {
+  const { spawnSync } = await import("node:child_process");
+  const { commandOptions } = await import("../src/cli-args.js");
+  const cli = join(process.cwd(), "bin", "cli-baton.js");
+  const env = { ...process.env, CLI_BATON_NO_TIP: "1" };
+  const dir = repo();
+  const r = spawnSync(process.execPath, [cli, "continue", "--shwo"], { cwd: dir, encoding: "utf8", env, input: "" });
+  assert.equal(r.status, 2);
+  assert.match(r.stderr, /unknown option --shwo for continue \(did you mean --show\?\)[\s\S]*Nothing was started/);
+  assert.doesNotMatch(r.stdout, /Continuing on/);
+  const src = readFileSync(cli, "utf8");
+  const help = spawnSync(process.execPath, [cli, "help", "all"], { encoding: "utf8", env }).stdout;
+  for (const [cmd, opts] of [["continue", ["--show", "--print", "--from", "--file", "--on"]], ["watch", ["--install"]], ["status", []], ["doctor", []]]) {
+    const known = commandOptions(src, help, cmd);
+    for (const o of [...opts, "--config", "--permissions"]) assert.ok(known.has(o), `${cmd} ${o}`);
+  }
+});
+
+test("D-218: `cli-baton usage` and `limits` show the quota, with the no-signal note once", async () => {
+  const { spawnSync } = await import("node:child_process");
+  const cli = join(process.cwd(), "bin", "cli-baton.js");
+  for (const c of ["usage", "limits"]) {
+    const r = spawnSync(process.execPath, [cli, c, "--cached"], { encoding: "utf8", env: { ...process.env, CLI_BATON_NO_TIP: "1" } });
+    assert.equal(r.status, 0, r.stderr);
+    assert.doesNotMatch(r.stdout, /The main path/, "not the general help");
+    assert.ok((r.stdout.match(/no signal yet: Claude reports its usage/g) ?? []).length <= 1);
+  }
+});
+
+test("D-218: Codex's own review sub-sessions are never taken for your latest session", async () => {
+  const { latestSession, codexSubSession } = await import("../src/locate.js");
+  const home = mkdtempSync(join(tmpdir(), "cx-home-"));
+  const proj = mkdtempSync(join(tmpdir(), "cx-proj-"));
+  const now = new Date();
+  const day = join(home, ".codex", "sessions", String(now.getFullYear()), String(now.getMonth() + 1).padStart(2, "0"), String(now.getDate()).padStart(2, "0"));
+  mkdirSync(day, { recursive: true });
+  const meta = (id, extra) => JSON.stringify({ timestamp: now.toISOString(), type: "session_meta", payload: { id, cwd: proj, timestamp: now.toISOString(), ...extra } }) + "\n";
+  writeFileSync(join(day, "rollout-a-mine.jsonl"), meta("mine", {}));
+  await new Promise((r) => setTimeout(r, 30));
+  writeFileSync(join(day, "rollout-b-review.jsonl"), meta("review", { source: { subagent: { other: "guardian" } }, thread_source: "guardian_review", parent_thread_id: "mine" }));
+  const env = { HOME: home, USERPROFILE: home, CODEX_HOME: join(home, ".codex") };
+  assert.equal(latestSession(proj, { from: "codex", env }).id, "mine");
+  assert.equal(codexSubSession({ thread_source: "user" }), false);
+});
+
+test("D-218: agy sessions a program opened (a repeated 'You are …' opening, health pings) aren't taken for yours", async () => {
+  const { peopleSessions } = await import("../src/acp-sessions.js");
+  const worker = (i) => ({ sessionId: `w${i}`, title: "You are the transliteration engine for nunci8, a karaoke pronunciation PWA." });
+  const kept = peopleSessions([worker(1), worker(2), worker(3), { sessionId: "p1", title: "Reply with just: ok" }, { sessionId: "p2", title: "Reply with exactly the JSON {\"ok\":true} and nothing else." }, { sessionId: "me", title: "Karaoke Lyrics Transliteration Engine" }, { sessionId: "me2", title: "You are right, fix the parser then" }]);
+  assert.deepEqual(kept.map((s) => s.sessionId), ["me", "me2"]);
+});

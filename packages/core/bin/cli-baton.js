@@ -5,7 +5,8 @@ import { describeError } from "../src/errors.js";
 import { serve, resolveToken } from "../src/server.js";
 import { readFileSync, writeFileSync, existsSync as existsSyncSafe } from "node:fs";
 import { SELF } from "../src/self.js";
-import { splitArgumentProblem, unknownOptions, optionsIn } from "../src/cli-args.js";
+import { splitArgumentProblem, unknownOptions, optionsIn, commandOptions } from "../src/cli-args.js";
+const SELF_SOURCE = readFileSync(new URL(import.meta.url), "utf8");
 
 const [cmd = "help", ...rest] = process.argv.slice(2);
 const flags = new Set(rest.filter((a) => a.startsWith("--")));
@@ -260,7 +261,7 @@ Setting up and checking
                          any kind of record cli-baton doesn't know yet, with the CLI version
   status                 target states (ready / cooling until … / unavailable) and aliases
   detect                 list the CLIs and API keys found on this machine, and the aliases built from them
-  quota [--cached] [--refresh-claude]   usage, resets and blocking windows per provider (Codex read live;
+  quota (or usage) [--cached] [--refresh-claude]   usage, resets and blocking windows per provider (Codex read live;
                          no model calls; --refresh-claude makes one tiny Claude call to read Claude's usage)
   upgrade [--check]      brings this install up to date (git pull for a script install or a
                          checkout, npm for a registry install); --check shows the steps only
@@ -301,7 +302,7 @@ Experimental: these work, but may change or go away before 1.0
   lessons [--add "<note>"] [--forget note|fix|command <n>] [--clear] [--json]
                          what this project has taught earlier agents (commands that work, conventions,
                          failures and their fixes, refused shortcuts); every later agent here gets it
-  dashboard [--port 4120] [--once] [--json]
+  dashboard [--port 4120] [--once|--text] [--json]
                          one local page for everything on this machine: running, waiting and
                          queued relays, each agent's state, limit and reset, spending, and every
                          task's verification result (--once prints it instead of serving it)
@@ -353,6 +354,15 @@ async function main() {
   // First run: one line pointing at `setup`, on a terminal only, until setup has run once.
   if (process.stdout.isTTY && !["setup", "help", "--help", "-h", "version", "--version", "-v", "wall", "mcp", "uninstall", "upgrade"].includes(cmd) && !process.env.CLI_BATON_NO_TIP) {
     try { const ins = await import("../src/install.js"); if (!ins.setupDone()) console.error("Tip: run `cli-baton setup` once to check your agents and start the watcher.\n"); } catch { /* never block a command on the tip */ }
+  }
+  // A misspelled option is an error, not ignored (D-218): `continue --shwo` ran a real agent turn.
+  // relay and dashboard check their own lists below.
+  if (!["relay", "dashboard", "help", "--help", "-h", "version", "--version", "-v", "__crash"].includes(cmd) && /^[a-z][\w-]*$/.test(cmd) && SELF_SOURCE.includes(`case "${cmd}":`)) {
+    // Options read outside the command's own block: hist's are parsed in history.js; `report --save`
+    // goes on as `bug-report`.
+    const extra = { hist: ["--grep", "--json"], report: [...commandOptions(SELF_SOURCE, HELP, "bug-report")] }[cmd] ?? [];
+    const bad = unknownOptions(rest, new Set([...commandOptions(SELF_SOURCE, HELP, cmd), ...extra]), cmd);
+    if (bad) { console.error(bad); return 2; }
   }
   switch (cmd) {
     case "setup": {
@@ -889,11 +899,13 @@ Then run \`${SELF} detect\` again. \`${SELF} doctor\` explains anything that loo
       return 0;
     }
     case "dashboard": {
+      // An option it doesn't have (found for real, D-218: `dashboard --text` started a server instead).
+      { const bad = unknownOptions(rest, new Set(["--port", "--once", "--text", "--json", "--cached", "--lan", "--tailscale", "--config", "--no-code-map", "--help"]), "dashboard"); if (bad) { console.error(bad); return 2; } }
       const gw = await createGateway({ ...gwOpts(), stateDir: false });
       const { defaultSharedDir } = await import("../src/state.js");
       const dash = await import("../src/dashboard.js");
       const cwds = () => dash.projectFolders({ registryDir: defaultSharedDir(), cwd: process.cwd() });
-      if (flags.has("--once") || flags.has("--json")) {
+      if (flags.has("--once") || flags.has("--text") || flags.has("--json")) {
         const d = await dash.dashboardReport(gw, { cwds: cwds(), refresh: !flags.has("--cached") });
         console.log(flags.has("--json") ? JSON.stringify(d, null, 2) : dash.renderDashboardText(d));
         await gw.close();
@@ -910,7 +922,16 @@ Then run \`${SELF} detect\` again. \`${SELF} doctor\` explains anything that loo
         const showCode = (c) => console.log(`pairing code: ${c.code} (one device, until ${new Date(c.expiresAt).toLocaleTimeString()})`);
         remote = { lanHosts, httpsOrigins: [], urls: [], pairing: new DevicePairing({ dir: defaultSharedDir() }), onCode: showCode };
       }
-      const s = await dash.serveDashboard({ gateway: gw, token, port: Number(flag("--port", 4120)), cwds, remote });
+      let s;
+      try { s = await dash.serveDashboard({ gateway: gw, token, port: Number(flag("--port", 4120)), cwds, remote }); }
+      catch (e) {
+        // Started twice (found for real, D-218): it was reported as "a bug it didn't expect".
+        if (e?.code !== "EADDRINUSE") throw e;
+        const port = Number(flag("--port", 4120));
+        console.error(`Port ${port} is already in use, most likely by a cli-baton dashboard you started earlier: open http://127.0.0.1:${port} (\`cli-baton dashboard --once\` prints it here). To run another one, pass --port ${port + 1}.`);
+        await gw.close();
+        return 1;
+      }
       console.log(`dashboard: ${s.url}/#token=${token}`);
       console.log("(the link carries your local token; it never leaves this machine)");
       let ts = null;
@@ -934,6 +955,9 @@ Then run \`${SELF} detect\` again. \`${SELF} doctor\` explains anything that loo
       process.once("SIGTERM", stop);
       return new Promise(() => {});
     }
+    // What people call it (found for real, D-218: `cli-baton usage` printed the general help).
+    case "usage":
+    case "limits":
     case "quota": {
       if (flags.has("--serve")) {
         const gw = await createGateway({ ...gwOpts(), stateDir: false });
@@ -956,6 +980,7 @@ Then run \`${SELF} detect\` again. \`${SELF} doctor\` explains anything that loo
       }
       const rows = await gw.quota({ refresh: !flags.has("--cached") });
       const { blockingWindow } = await import("../src/quota.js");
+      let quiet = false;
       for (const r of rows) {
         const s = r.snapshot;
         const head = s ? (s.allowed === false ? "✗ refused" : s.allowed ? "✓ allowed" : "? unknown") : "· no signal yet";
@@ -966,8 +991,10 @@ Then run \`${SELF} detect\` again. \`${SELF} doctor\` explains anything that loo
           console.log(`    ${String(w.name).padEnd(10)} ${String(w.usedPercent ?? "?").padStart(3)}% used${w.resetsAt ? `, resets ${when(w.resetsAt)}` : ""}${blockingWindow(s) === w && s.allowed === false ? "  ← blocking" : ""}`);
         }
         for (const c of r.cooldowns) console.log(`    cooldown ${c.target} until ${when(c.until)} [${c.code ?? c.cls}]`);
-        if (!s && !r.cooldowns.length) console.log("    (Claude reports quota during calls; Codex is read live; others report only walls)");
+        if (!s && !r.cooldowns.length) quiet = true;
       }
+      // Said once, not under every provider with no signal (found for real, D-218: three times in a row).
+      if (quiet) console.log("\n· no signal yet: Claude reports its usage during calls and Codex is read live; the others say nothing until they hit a limit.");
       await gw.close();
       return 0;
     }
@@ -1212,6 +1239,13 @@ main().then((code) => { if (code !== undefined) process.exitCode = code; }, asyn
   // A GatewayError says what happened and what to do; anything else is a bug in cli-baton (D-210).
   const crash = await import("../src/crash.js");
   if (!crash.isUnexpected(e)) { console.error(describeError(e)); process.exitCode = 1; return; }
+  // A port something else holds isn't a bug in cli-baton (found for real, D-218: \`serve\` and
+  // \`dashboard\` started twice were reported as crashes).
+  if (e?.code === "EADDRINUSE") {
+    console.error(`Port ${e.port ?? "(the one asked for)"} on ${e.address ?? "127.0.0.1"} is already in use: by another copy of this command you started earlier, or another program. Use that one, or pass --port with a free port.`);
+    process.exitCode = 1;
+    return;
+  }
   let saved = null, file = null;
   try {
     const { defaultSharedDir } = await import("../src/state.js");

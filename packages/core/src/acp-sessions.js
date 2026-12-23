@@ -39,11 +39,25 @@ async function withAcp({ bin, args = ["acp"], env, timeoutMs = 30000 }, fn) {
   } finally { await rpc.close(); }
 }
 
+/**
+ * Sessions a person started, without those a program opened by calling agy (found for real, D-218: a
+ * project's worker opened one every 30 minutes, each titled "You are the transliteration engine for
+ * …", and the newest was picked up as the user's). agy marks neither, so a "You are …" opening that
+ * repeats on three or more sessions is taken for a program's.
+ */
+export function peopleSessions(sessions) {
+  const count = new Map();
+  for (const s of sessions) { const t = String(s.title ?? "").trim(); count.set(t, (count.get(t) ?? 0) + 1); }
+  // A health ping ("Reply with just: ok", "Reply with exactly the JSON {"ok":true}…") isn't work either.
+  const ping = (t) => t.length < 100 && /^(?:reply|respond|answer|say|return|print)\b/i.test(t) && /\b(?:ok|json|pong|hello)\b/i.test(t);
+  return sessions.filter((s) => { const t = String(s.title ?? "").trim(); return !(/^you are\b/i.test(t) && count.get(t) >= 3) && !ping(t); });
+}
+
 /** The newest agy session whose folder is `cwd`, or null: { tool, id, mtime, title }. */
 export async function latestAgySession({ bin, args, env, cwd }) {
   return withAcp({ bin, args, env }, async (rpc, { timeoutMs }) => {
     const r = await rpc.request("session/list", { cwd }, { timeoutMs });
-    const mine = (r?.sessions ?? []).filter((s) => s.sessionId && samePath(s.cwd, cwd));
+    const mine = peopleSessions((r?.sessions ?? []).filter((s) => s.sessionId && samePath(s.cwd, cwd)));
     if (!mine.length) return null;
     const best = mine.reduce((a, b) => ((Date.parse(b.updatedAt) || 0) > (Date.parse(a.updatedAt) || 0) ? b : a));
     return { tool: "agy", id: best.sessionId, mtime: Date.parse(best.updatedAt) || 0, title: best.title ?? null };
@@ -58,7 +72,7 @@ export async function latestAgySession({ bin, args, env, cwd }) {
 export async function pickAgySession({ bin, args, env, cwd, since = 0, wantRecords = () => true }) {
   return withAcp({ bin, args, env }, async (rpc, ctx) => {
     const r = await rpc.request("session/list", { cwd }, { timeoutMs: ctx.timeoutMs });
-    const mine = (r?.sessions ?? []).filter((s) => s.sessionId && samePath(s.cwd, cwd));
+    const mine = peopleSessions((r?.sessions ?? []).filter((s) => s.sessionId && samePath(s.cwd, cwd)));
     if (!mine.length) return null;
     const best = mine.reduce((a, b) => ((Date.parse(b.updatedAt) || 0) > (Date.parse(a.updatedAt) || 0) ? b : a));
     const source = { tool: "agy", id: best.sessionId, mtime: Date.parse(best.updatedAt) || 0, title: best.title ?? null };

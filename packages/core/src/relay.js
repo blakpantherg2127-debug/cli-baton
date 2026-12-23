@@ -518,7 +518,10 @@ function pickResumable(gw, o) {
   const all = listRelays(gw).filter((r) => !r.queue);
   const open = all.filter((r) => r.status !== "done");
   if (open.length > 1) throw new GatewayError(`${open.length} relays in this folder can be resumed`, { code: "INVALID_REQUEST", hint: `Name one with --id: ${open.map((r) => `${r.id ?? "(in place)"} on ${r.branch} (${r.status})`).join("; ")}.` });
-  return open[0] ?? readRelay(gw);
+  // None open: the most recent one, so a correction can reopen a finished relay without its id (found
+  // for real, D-218: `relay --resume --correct "…"` after a done worktree relay said "no relay to resume").
+  const newest = [...all].sort((x, y) => (y.endedAt ?? y.startedAt ?? 0) - (x.endedAt ?? x.startedAt ?? 0))[0];
+  return open[0] ?? newest ?? null;
 }
 
 /** The install step a fresh worktree needs before tests can run, judged from the lock file. */

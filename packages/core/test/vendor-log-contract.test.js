@@ -114,8 +114,8 @@ test("records of a kind cli-baton doesn't know are counted and named once, and t
   const x = fromCodexRollout(changedCodex());
   assert.equal(turns(x).at(-1).text, "Renamed the export button.");
   assert.deepEqual(x.unknownRecords, { count: 3, types: ["event_msg voice_transcript", "response_item image_generation_call", "thread_renamed"] });
-  const a = fromAcpHistory([{ sessionUpdate: "user_message_chunk", content: { type: "text", text: "hi" } }, { sessionUpdate: "usage_update", used: 3 }], { tool: "agy" });
-  assert.deepEqual(a.unknownRecords, { count: 1, types: ["usage_update"] });
+  const a = fromAcpHistory([{ sessionUpdate: "user_message_chunk", content: { type: "text", text: "hi" } }, { sessionUpdate: "usage_update", used: 3 }, { sessionUpdate: "hologram_update", x: 1 }], { tool: "agy" });
+  assert.deepEqual(a.unknownRecords, { count: 1, types: ["hologram_update"] });
   assert.equal(unknownNote({ count: 0, types: [] }), null);
   assert.equal(unknownNote({ count: 1, types: ["x"] }), "1 record of a kind cli-baton doesn't know yet was skipped: x");
 });
