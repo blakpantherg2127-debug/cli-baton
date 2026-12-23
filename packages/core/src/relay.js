@@ -800,7 +800,7 @@ async function runRelay(gw, o) {
     st.hiddenChecks = [...new Set([...(st.hiddenChecks ?? []), ...[].concat(o.hiddenCheck ?? []).filter(Boolean)])];
     if (!st.hiddenChecks.length) delete st.hiddenChecks;
     for (const f of filesNamedIn(st.hiddenChecks ?? [], o.cwd)) info(`  note: the hidden check names ${f}, which is in the repository, so agents can read it. Keep a hidden check's files outside the repository.`);
-    st.protect = [...new Set([...(st.protect ?? []), ...[].concat(o.protect ?? []).filter(Boolean), ...filesNamedIn(st.checks, o.cwd), ...filesNamedIn(st.hiddenChecks ?? [], o.cwd)])];
+    st.protect = [...new Set([...(st.protect ?? []), ...[].concat(o.protect ?? []).filter(Boolean), ...(await checkFilesAtStart(st, o))])];
     if (o.cleanVerify) st.cleanVerify = true;
     if (o.allowTestChanges) st.allowTestChanges = true;
     if (o.projectChecks === false) st.projectChecks = false;
@@ -1929,6 +1929,19 @@ export function filesNamedIn(commands, cwd) {
     if (!f.startsWith("/") && !f.includes("..") && existsSync(join(cwd, f))) out.push(f);
   }
   return out;
+}
+
+/**
+ * The checks' own files, as they were when the relay started: only those in its base commit. Found for
+ * real (D-224): a relay stopped mid-turn and resumed locked the new test file its agent had just written
+ * (the check named it, and it was on disk by then) and told the next turn to delete it.
+ */
+async function checkFilesAtStart(st, o) {
+  const named = [...new Set(filesNamedIn([...(st.checks ?? []), ...(st.hiddenChecks ?? [])], o.cwd))];
+  if (!st.base) return named;
+  const kept = [];
+  for (const f of named) if ((await git(o.cwd, ["cat-file", "-e", `${st.base}:./${f}`], o.signal)).ok) kept.push(f);
+  return kept;
 }
 
 /** A small glob: `**` any path, `*` within one folder, `?` one character. A pattern without a slash matches at any depth. */
