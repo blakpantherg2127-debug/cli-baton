@@ -741,7 +741,7 @@ async function runRelay(gw, o) {
       // What the picked-up session was asked, for the dashboard and the report only (D-216): they showed "(picked up)".
       ...(picked ? { pickedUp: { tool: picked.source.tool, nativeId: String(picked.source.id), ...(firstUserText(gw, picked.id) ? { task: String(firstUserText(gw, picked.id)).slice(0, 300) } : {}) }, avoidFirst: picked.switchFrom } : {}) };
     writeRelay(gw, st);
-    await emit("relay-started", { goal: st.goal, branch });
+    await emit("relay-started", { goal: st.goal ?? st.pickedUp?.task ?? null, branch }); // a pickup's task (D-221)
     info(`Relay started on branch ${branch} (session ${st.sessionId}). Stop any time with Ctrl-C; \`cli-baton relay --resume\` carries on.`);
   } else if (st.worktree) {
     lockRelay(gw, o, st);

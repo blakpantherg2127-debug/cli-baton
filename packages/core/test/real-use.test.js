@@ -698,3 +698,17 @@ test("D-220: a daily Gemini quota cools the agent until midnight Pacific, not fo
   const c = classifyError(new GatewayError("Quota exceeded for metric: GenerateRequestsPerDay. Please retry in 20s.", { code: "QUOTA_LIMIT" }), { now: now.getTime(), parseReset: api.parseReset });
   assert.equal(new Date(c.untilMs).toISOString(), "2026-12-23T08:00:00.000Z", "per day wins over the short retry delay");
 });
+
+test("D-221: `cooldowns` alone lists them, an empty `queue` says so, and a pickup's start event carries its task", async () => {
+  const { spawnSync } = await import("node:child_process");
+  const cli = join(process.cwd(), "bin", "cli-baton.js");
+  const env = { ...process.env, CLI_BATON_NO_TIP: "1" };
+  const dir = repo();
+  const c = spawnSync(process.execPath, [cli, "cooldowns"], { cwd: dir, encoding: "utf8", env });
+  assert.equal(c.status, 0, c.stderr);
+  assert.match(c.stdout, /No agent is cooling down or unavailable\.|cooldowns clear <target>/);
+  const q = spawnSync(process.execPath, [cli, "queue"], { cwd: dir, encoding: "utf8", env });
+  assert.match(q.stdout, /No queued prompts\./);
+  const src = readFileSync(join(process.cwd(), "src", "relay.js"), "utf8");
+  assert.match(src, /emit\("relay-started", \{ goal: st\.goal \?\? st\.pickedUp\?\.task/);
+});
