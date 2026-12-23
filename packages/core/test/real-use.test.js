@@ -744,3 +744,14 @@ test("D-222: `<command> --help` shows that command's help and does nothing else,
   }
   assert.equal(execFileSync("git", ["-C", dir, "status", "--porcelain"], { encoding: "utf8" }).trim(), "", "nothing changed in the folder");
 });
+
+test("D-223: a session compacted twice hands over only the latest summary's pending list", async () => {
+  const summary = (pending) => ({ role: "system", text: `This session is being continued from a previous conversation that ran out of context.\n\n1. Primary Request and Intent:\n   Rebuild the app in Rust.\n\n7. Pending Tasks:\n${pending.map((p) => `   - ${p}`).join("\n")}\n\n8. Current Work:\n   Working through the list.\n` });
+  const turns = (last) => [{ role: "user", text: "Rebuild the app in Rust and record a demo." }, summary(["Recreate the demo script rust/scripts/demo-video.mjs"]), { role: "assistant", text: "Recorded the demo." }, last, { role: "assistant", text: "Reading the config next." }];
+  const open = (t) => buildSkeleton({ turns: t, notes: [], meta: {} }).open.join("\n");
+  const both = open(turns(summary(["Raise the 500-row cap in src/ingest.rs"])));
+  assert.match(both, /500-row cap/);
+  assert.doesNotMatch(both, /demo-video/, "done since: the later list no longer has it");
+  assert.doesNotMatch(open(turns(summary(["None"]))), /demo-video/, "a later empty list clears it too");
+  assert.match(open(turns({ role: "assistant", text: "No summary here." })), /demo-video/, "with one summary, its list is kept");
+});
