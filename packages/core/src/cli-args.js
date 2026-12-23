@@ -54,3 +54,30 @@ export function splitArgumentProblem(rest, valueFlags) {
   return `The arguments look split by your shell: ${what}.
 Windows PowerShell 5.1 drops the double quotes inside a single-quoted argument. Use PowerShell 7 (pwsh), write inner quotes as \\", or put the command in a script (for example an npm script) and pass that. Nothing was started.`;
 }
+
+/** Options every command takes. */
+export const COMMON_OPTIONS = ["--config", "--no-code-map", "--permissions", "--full-access", "--safe-permissions", "--help", "-h"];
+
+/**
+ * The options one command knows (D-218): those its own case block reads, those its lines of the help
+ * text list, and the common ones. Found for real: `continue --shwo` (meant --show) ran a real agent
+ * turn instead of previewing, because only relay rejected options it didn't have.
+ */
+export function commandOptions(source, help, cmd) {
+  const src = String(source);
+  const known = new Set(COMMON_OPTIONS);
+  const at = src.indexOf(`case "${cmd}":`);
+  if (at >= 0) {
+    const open = src.indexOf("{", at);
+    const next = src.slice(open).search(/\n    case "/);
+    for (const o of optionsIn(src.slice(at, next < 0 ? undefined : open + next))) known.add(o);
+  }
+  let current = null;
+  for (const line of String(help).split(/\r?\n/)) {
+    const m = /^  ([a-z][\w-]*)\b/.exec(line);
+    if (m) current = m[1];
+    else if (!/^\s{3,}/.test(line)) current = null;
+    if (current === cmd) for (const o of line.matchAll(/--[a-z][a-z0-9-]*/g)) known.add(o[0]);
+  }
+  return known;
+}

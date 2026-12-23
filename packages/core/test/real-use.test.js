@@ -587,3 +587,21 @@ test("D-218: dashboard rejects an option it doesn't have, takes --text for --onc
     assert.match(served.stderr, new RegExp(`Port ${port} on 127\\.0\\.0\\.1 is already in use`));
   } finally { srv.close(); }
 });
+
+test("D-218: a misspelled option stops every command before it does anything; documented options all pass", async () => {
+  const { spawnSync } = await import("node:child_process");
+  const { commandOptions } = await import("../src/cli-args.js");
+  const cli = join(process.cwd(), "bin", "cli-baton.js");
+  const env = { ...process.env, CLI_BATON_NO_TIP: "1" };
+  const dir = repo();
+  const r = spawnSync(process.execPath, [cli, "continue", "--shwo"], { cwd: dir, encoding: "utf8", env, input: "" });
+  assert.equal(r.status, 2);
+  assert.match(r.stderr, /unknown option --shwo for continue \(did you mean --show\?\)[\s\S]*Nothing was started/);
+  assert.doesNotMatch(r.stdout, /Continuing on/);
+  const src = readFileSync(cli, "utf8");
+  const help = spawnSync(process.execPath, [cli, "help", "all"], { encoding: "utf8", env }).stdout;
+  for (const [cmd, opts] of [["continue", ["--show", "--print", "--from", "--file", "--on"]], ["watch", ["--install"]], ["status", []], ["doctor", []]]) {
+    const known = commandOptions(src, help, cmd);
+    for (const o of [...opts, "--config", "--permissions"]) assert.ok(known.has(o), `${cmd} ${o}`);
+  }
+});

@@ -5,7 +5,8 @@ import { describeError } from "../src/errors.js";
 import { serve, resolveToken } from "../src/server.js";
 import { readFileSync, writeFileSync, existsSync as existsSyncSafe } from "node:fs";
 import { SELF } from "../src/self.js";
-import { splitArgumentProblem, unknownOptions, optionsIn } from "../src/cli-args.js";
+import { splitArgumentProblem, unknownOptions, optionsIn, commandOptions } from "../src/cli-args.js";
+const SELF_SOURCE = readFileSync(new URL(import.meta.url), "utf8");
 
 const [cmd = "help", ...rest] = process.argv.slice(2);
 const flags = new Set(rest.filter((a) => a.startsWith("--")));
@@ -353,6 +354,15 @@ async function main() {
   // First run: one line pointing at `setup`, on a terminal only, until setup has run once.
   if (process.stdout.isTTY && !["setup", "help", "--help", "-h", "version", "--version", "-v", "wall", "mcp", "uninstall", "upgrade"].includes(cmd) && !process.env.CLI_BATON_NO_TIP) {
     try { const ins = await import("../src/install.js"); if (!ins.setupDone()) console.error("Tip: run `cli-baton setup` once to check your agents and start the watcher.\n"); } catch { /* never block a command on the tip */ }
+  }
+  // A misspelled option is an error, not ignored (D-218): `continue --shwo` ran a real agent turn.
+  // relay and dashboard check their own lists below.
+  if (!["relay", "dashboard", "help", "--help", "-h", "version", "--version", "-v", "__crash"].includes(cmd) && /^[a-z][\w-]*$/.test(cmd) && SELF_SOURCE.includes(`case "${cmd}":`)) {
+    // Options read outside the command's own block: hist's are parsed in history.js; `report --save`
+    // goes on as `bug-report`.
+    const extra = { hist: ["--grep", "--json"], report: [...commandOptions(SELF_SOURCE, HELP, "bug-report")] }[cmd] ?? [];
+    const bad = unknownOptions(rest, new Set([...commandOptions(SELF_SOURCE, HELP, cmd), ...extra]), cmd);
+    if (bad) { console.error(bad); return 2; }
   }
   switch (cmd) {
     case "setup": {
