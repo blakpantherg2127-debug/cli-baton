@@ -632,3 +632,10 @@ test("D-218: Codex's own review sub-sessions are never taken for your latest ses
   assert.equal(latestSession(proj, { from: "codex", env }).id, "mine");
   assert.equal(codexSubSession({ thread_source: "user" }), false);
 });
+
+test("D-218: agy sessions a program opened (a repeated 'You are …' opening, health pings) aren't taken for yours", async () => {
+  const { peopleSessions } = await import("../src/acp-sessions.js");
+  const worker = (i) => ({ sessionId: `w${i}`, title: "You are the transliteration engine for nunci8, a karaoke pronunciation PWA." });
+  const kept = peopleSessions([worker(1), worker(2), worker(3), { sessionId: "p1", title: "Reply with just: ok" }, { sessionId: "p2", title: "Reply with exactly the JSON {\"ok\":true} and nothing else." }, { sessionId: "me", title: "Karaoke Lyrics Transliteration Engine" }, { sessionId: "me2", title: "You are right, fix the parser then" }]);
+  assert.deepEqual(kept.map((s) => s.sessionId), ["me", "me2"]);
+});
