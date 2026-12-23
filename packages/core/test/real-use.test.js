@@ -639,3 +639,10 @@ test("D-218: agy sessions a program opened (a repeated 'You are …' opening, he
   const kept = peopleSessions([worker(1), worker(2), worker(3), { sessionId: "p1", title: "Reply with just: ok" }, { sessionId: "p2", title: "Reply with exactly the JSON {\"ok\":true} and nothing else." }, { sessionId: "me", title: "Karaoke Lyrics Transliteration Engine" }, { sessionId: "me2", title: "You are right, fix the parser then" }]);
   assert.deepEqual(kept.map((s) => s.sessionId), ["me", "me2"]);
 });
+
+test("D-218: Gemini's error JSON between warnings and a stack trace is read as one line, not printed raw", async () => {
+  const { geminiError } = await import("../src/adapters/gemini-cli.js");
+  const stderr = "Warning: True color (24-bit) support not detected.\nRipgrep is not available. Falling back to GrepTool.\n{\n  \"session_id\": \"x\",\n  \"error\": {\n    \"type\": \"Error\",\n    \"message\": \"exception TypeError: fetch failed sending request\",\n    \"code\": 1\n  }\n}\nAn unexpected critical error occurred:\n    at x (y.js:1:1)";
+  const e = geminiError({ code: 1, stdout: "", stderr });
+  assert.equal(e.message, "gemini: exception TypeError: fetch failed sending request");
+});
