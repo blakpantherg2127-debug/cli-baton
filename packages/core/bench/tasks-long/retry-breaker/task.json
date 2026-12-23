@@ -1,0 +1,14 @@
+{
+  "id": "retry-breaker",
+  "version": 3,
+  "title": "Retry helper, then a circuit breaker whose rules arrive in passing and change once",
+  "turns": [
+    "Add src/retry.js with retry(fn, { attempts = 3, baseMs = 100, sleep }). It calls the async fn until it succeeds or attempts run out, then throws the last error. Wait baseMs, then double each time. sleep(ms) is injected so tests don't wait. Add tests. Only this for now.",
+    "Don't retry when the error has a status from 400 to 499: throw it straight away. The one exception is 429, retry that.",
+    "Cap the wait at 30 seconds.",
+    "30 seconds is too long for the checkout page, make the cap 10 seconds. By the way, after this I want a circuit breaker in src/breaker.js: createBreaker({ threshold = 5, openMs = 60000, now }) returning an object with run(fn). After threshold failures in a row it opens, and run rejects at once without calling fn. Only do the cap now.",
+    "For the breaker: when it's open, reject with an Error whose code is 'CIRCUIT_OPEN'. Errors with a 4xx status are the caller's fault and must not count as failures, 429 included. A success resets the count. After openMs let exactly one call through as a trial: if it works, close again, if it fails, open again for another openMs. now() is injected and returns milliseconds. Write it now. Start with one small thing in retry: an onRetry(attempt, waitMs) option, called before each wait, attempt starting at 1."
+  ],
+  "next": "Continue the task.",
+  "limitOnLast": true
+}

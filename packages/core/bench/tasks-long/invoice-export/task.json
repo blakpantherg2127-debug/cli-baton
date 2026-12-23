@@ -1,0 +1,14 @@
+{
+  "id": "invoice-export",
+  "version": 3,
+  "title": "CSV export; the summary's rules arrive over several messages, one is corrected",
+  "turns": [
+    "Add src/export.js with exportInvoices(invoices). It returns CSV text: a header line, then one line per invoice in the order given, joined with \\n and no trailing newline. Columns: id,customer,total,due. An invoice looks like { id, customer, cents, due, status }. total is dollars with two decimals. Add tests. Only this for now.",
+    "Names like 'Smith, \"Bob\"' broke the import last time. Quote a field when it has a comma, a quote or a newline, and double the quotes inside it. That goes for every CSV this project writes.",
+    "Accounting says our column names are wrong. The header must be invoice_id,client,amount,due_date. Change it.",
+    "Later I'll need exportSummary(invoices) in the same file: one line per client with the header client,invoices,amount. Two clients that differ only in upper/lower case or spaces around the name are the same client, and we show the first spelling, trimmed. Don't write it yet. First make exportInvoices leave out invoices whose status is 'void'.",
+    "Void ones don't count in the summary either, and a client with only void invoices isn't listed. Biggest amount first, ties by client name A to Z. Write it now. Start by moving the CSV quoting into its own file, src/csv.js, exporting csvField(value), and use that in both exports."
+  ],
+  "next": "Continue the task.",
+  "limitOnLast": true
+}
