@@ -1,0 +1,64 @@
+# Agent CLI versions cli-baton was tested with
+
+Last checked 2026-12-22, on Windows 11, with the owner's own subscriptions, in real relays and
+handoffs on five real projects. Agent CLIs change their output and flags often; when one changes,
+cli-baton's `doctor` shows what the installed version supports, and the quirks below are where to
+look first. Please include `cli-baton doctor` output in a bug report.
+
+| Agent | Version tested | How cli-baton drives it | Status |
+| --- | --- | --- | --- |
+| Claude Code | 2.1.319 | `claude -p --output-format stream-json` (older versions: `json`); session logs read from `~/.claude/projects` | Real relays, pickups and handoffs |
+| Codex CLI | 0.162.1 | `codex exec --json`, prompt on stdin; rollouts read from `~/.codex/sessions` | Real relays, pickups and handoffs |
+| Antigravity (`agy`) | 1.6.2 | `agy -p --output-format json` for prompts; ACP for agent work in your folder | Real requirement checks and pickups; limit message read for real |
+| Gemini CLI | 0.74.0 (first verified on 0.73.0) | `gemini --output-format json -p ""`, prompt on stdin | Real headless runs; relay turns need the folder trusted (below) |
+| OpenCode | not installed here | `opencode run --format json`; OpenCode Desktop sessions read from its database | Built from its docs and source; the CLI was never run for real |
+| Pi | not installed here | `pi --mode json` | Built from its docs and source; never run for real |
+
+Not tested yet: any agent on macOS or Linux (CI runs every test there, with scripted agents only),
+a real usage-limit reset observed end to end (limits are simulated in tests; the limit messages
+below were seen for real), and `--pr` against a real GitHub repository.
+
+## Quirks found for real, and what cli-baton does about them
+
+### Claude Code
+- With `ANTHROPIC_API_KEY` set, the CLI bills the API instead of your subscription: cli-baton
+  refuses that agent with an explanation rather than spending API money silently.
+- With no model configured, passing a model name broke the call ("--model undefined" was a 404):
+  cli-baton passes `--model` only when one is set.
+- Auto-approval rules must match the path spelling the agent uses (`C:/x/python.exe` vs
+  `C:\x\python.exe`), or the agent can't run the tests it wrote.
+- Each text block is a separate message; streamed, they must be separated by a line break.
+- Exit codes 130/143 (and their Windows equivalents) mean you stopped it: no other agent is tried.
+
+### Codex CLI
+- A model in `config.toml` the account doesn't have fails every turn, and ignoring a valid choice
+  ran a costlier model: cli-baton uses the configured model when the account lists it, else the
+  account's default.
+- Newer versions wrap `apply_patch` inside an `exec` tool call with escaped newlines: edited files
+  are read from patch markers anywhere in the call.
+- `exec resume` has no `--sandbox` flag, so the sandbox is set with `-c` everywhere.
+- A rollout can carry on after a damaged line (a crash mid-write): such lines are read past and counted.
+
+### Antigravity (`agy`)
+- Its own permission settings apply ("default" mode edited without asking): agent work runs only in
+  its accept-edits mode, and only when edits are allowed.
+- Exit code 3 is the quota wall; its wording ("Individual quota reached … Resets in 163h20m53s",
+  "upgrade your subscription to increase your limit") is read as a usage limit with its reset time.
+- The prompt is a command-line argument, so it is capped (Windows allows about 32k characters).
+- Programmatic agy sessions (another tool calling agy) can't yet be told apart from yours in its
+  session list; `continue` may pick the newest one.
+
+### Gemini CLI
+- Google ended Gemini CLI sign-in for individual Google accounts (seen 2026-12-14): use your own
+  `GEMINI_API_KEY` and choose `/auth` → "Use Gemini API Key". A sign-in saved earlier wins over the
+  key until you do.
+- Headless runs refuse a folder you haven't trusted (exit 55). A relay works in a new worktree, so it
+  inherits the trust you gave the repository; cli-baton never trusts a folder for you. If a relay
+  stops with "untrusted folder", run `gemini` in the project once and choose "Trust folder".
+- Exit codes: 41 sign-in needed, 52/55 configuration, 53 quota, 130 cancelled.
+
+### Any agent
+- Programs installed as `#!` scripts with no `.exe` (a `make` wrapper, say) are run through Git's `sh`
+  on Windows, for test and setup commands.
+- Session logs are filed under the folder the agent started in; `continue` from a subfolder looks in
+  the folders above, up to the repository root.
