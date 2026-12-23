@@ -559,3 +559,31 @@ test("D-218: --resume --correct reopens the latest finished worktree relay witho
     assert.equal(fixed.branch, "baton/relay-c1");
   } finally { await gw.close(); }
 });
+
+test("D-218: dashboard rejects an option it doesn't have, takes --text for --once, and a busy port is explained, not a crash", async () => {
+  const { spawnSync, spawn } = await import("node:child_process");
+  const net = await import("node:net");
+  const cli = join(process.cwd(), "bin", "cli-baton.js");
+  const env = { ...process.env, CLI_BATON_NO_TIP: "1" };
+  const bad = spawnSync(process.execPath, [cli, "dashboard", "--txt"], { encoding: "utf8", env });
+  assert.equal(bad.status, 2);
+  assert.match(bad.stderr, /unknown option --txt for dashboard \(did you mean --text\?\)/);
+  const text = spawnSync(process.execPath, [cli, "dashboard", "--text"], { encoding: "utf8", env });
+  assert.equal(text.status, 0, text.stderr);
+  const srv = net.createServer().listen(0, "127.0.0.1");
+  await new Promise((r) => srv.once("listening", r));
+  const port = srv.address().port;
+  try {
+    const child = spawn(process.execPath, [cli, "dashboard", "--port", String(port)], { env });
+    let err = "";
+    child.stderr.on("data", (d) => { err += d; });
+    const code = await new Promise((r) => child.on("exit", r));
+    assert.equal(code, 1);
+    assert.match(err, new RegExp(`Port ${port} is already in use, most likely by a cli-baton dashboard you started earlier`));
+    assert.doesNotMatch(err, /bug it didn't expect/);
+    // Any command that opens a port says the same, not "a bug it didn't expect".
+    const served = spawnSync(process.execPath, [cli, "serve", "--port", String(port)], { encoding: "utf8", env, timeout: 60000 });
+    assert.equal(served.status, 1);
+    assert.match(served.stderr, new RegExp(`Port ${port} on 127\\.0\\.0\\.1 is already in use`));
+  } finally { srv.close(); }
+});

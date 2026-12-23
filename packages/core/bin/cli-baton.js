@@ -301,7 +301,7 @@ Experimental: these work, but may change or go away before 1.0
   lessons [--add "<note>"] [--forget note|fix|command <n>] [--clear] [--json]
                          what this project has taught earlier agents (commands that work, conventions,
                          failures and their fixes, refused shortcuts); every later agent here gets it
-  dashboard [--port 4120] [--once] [--json]
+  dashboard [--port 4120] [--once|--text] [--json]
                          one local page for everything on this machine: running, waiting and
                          queued relays, each agent's state, limit and reset, spending, and every
                          task's verification result (--once prints it instead of serving it)
@@ -889,11 +889,13 @@ Then run \`${SELF} detect\` again. \`${SELF} doctor\` explains anything that loo
       return 0;
     }
     case "dashboard": {
+      // An option it doesn't have (found for real, D-218: `dashboard --text` started a server instead).
+      { const bad = unknownOptions(rest, new Set(["--port", "--once", "--text", "--json", "--cached", "--lan", "--tailscale", "--config", "--no-code-map", "--help"]), "dashboard"); if (bad) { console.error(bad); return 2; } }
       const gw = await createGateway({ ...gwOpts(), stateDir: false });
       const { defaultSharedDir } = await import("../src/state.js");
       const dash = await import("../src/dashboard.js");
       const cwds = () => dash.projectFolders({ registryDir: defaultSharedDir(), cwd: process.cwd() });
-      if (flags.has("--once") || flags.has("--json")) {
+      if (flags.has("--once") || flags.has("--text") || flags.has("--json")) {
         const d = await dash.dashboardReport(gw, { cwds: cwds(), refresh: !flags.has("--cached") });
         console.log(flags.has("--json") ? JSON.stringify(d, null, 2) : dash.renderDashboardText(d));
         await gw.close();
@@ -910,7 +912,16 @@ Then run \`${SELF} detect\` again. \`${SELF} doctor\` explains anything that loo
         const showCode = (c) => console.log(`pairing code: ${c.code} (one device, until ${new Date(c.expiresAt).toLocaleTimeString()})`);
         remote = { lanHosts, httpsOrigins: [], urls: [], pairing: new DevicePairing({ dir: defaultSharedDir() }), onCode: showCode };
       }
-      const s = await dash.serveDashboard({ gateway: gw, token, port: Number(flag("--port", 4120)), cwds, remote });
+      let s;
+      try { s = await dash.serveDashboard({ gateway: gw, token, port: Number(flag("--port", 4120)), cwds, remote }); }
+      catch (e) {
+        // Started twice (found for real, D-218): it was reported as "a bug it didn't expect".
+        if (e?.code !== "EADDRINUSE") throw e;
+        const port = Number(flag("--port", 4120));
+        console.error(`Port ${port} is already in use, most likely by a cli-baton dashboard you started earlier: open http://127.0.0.1:${port} (\`cli-baton dashboard --once\` prints it here). To run another one, pass --port ${port + 1}.`);
+        await gw.close();
+        return 1;
+      }
       console.log(`dashboard: ${s.url}/#token=${token}`);
       console.log("(the link carries your local token; it never leaves this machine)");
       let ts = null;
@@ -1212,6 +1223,13 @@ main().then((code) => { if (code !== undefined) process.exitCode = code; }, asyn
   // A GatewayError says what happened and what to do; anything else is a bug in cli-baton (D-210).
   const crash = await import("../src/crash.js");
   if (!crash.isUnexpected(e)) { console.error(describeError(e)); process.exitCode = 1; return; }
+  // A port something else holds isn't a bug in cli-baton (found for real, D-218: \`serve\` and
+  // \`dashboard\` started twice were reported as crashes).
+  if (e?.code === "EADDRINUSE") {
+    console.error(`Port ${e.port ?? "(the one asked for)"} on ${e.address ?? "127.0.0.1"} is already in use: by another copy of this command you started earlier, or another program. Use that one, or pass --port with a free port.`);
+    process.exitCode = 1;
+    return;
+  }
   let saved = null, file = null;
   try {
     const { defaultSharedDir } = await import("../src/state.js");
