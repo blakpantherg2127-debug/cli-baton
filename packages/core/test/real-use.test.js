@@ -687,3 +687,14 @@ test("D-219: --max-cost and --max-tokens stay with the relay on --resume", async
     assert.ok(lines.some((l) => /--max-tokens 900000, as the relay was started/.test(l)));
   } finally { await gw.close(); }
 });
+
+test("D-220: a daily Gemini quota cools the agent until midnight Pacific, not for a guessed half hour", async () => {
+  const { dailyQuotaReset } = await import("../src/adapters/gemini-cli.js");
+  const { default: api } = await import("../src/adapters/gemini-api.js");
+  const { classifyError, GatewayError } = await import("../src/errors.js");
+  const now = new Date("2026-12-23T05:26:00Z"); // 9:26 PM Pacific
+  assert.equal(new Date(dailyQuotaReset("gemini: You have exhausted your daily quota on this model.", now)).toISOString(), "2026-12-23T08:00:00.000Z");
+  assert.equal(dailyQuotaReset("rate limit: too many requests per minute", now), null, "a per-minute limit keeps its own reset");
+  const c = classifyError(new GatewayError("Quota exceeded for metric: GenerateRequestsPerDay. Please retry in 20s.", { code: "QUOTA_LIMIT" }), { now: now.getTime(), parseReset: api.parseReset });
+  assert.equal(new Date(c.untilMs).toISOString(), "2026-12-23T08:00:00.000Z", "per day wins over the short retry delay");
+});

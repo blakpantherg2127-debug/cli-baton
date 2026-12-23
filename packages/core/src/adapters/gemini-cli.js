@@ -55,6 +55,19 @@ export async function probeGemini(bin, env) {
   };
 }
 
+/**
+ * When a daily Google quota frees up: the next midnight Pacific time, which is when Google resets
+ * per-day limits. Found for real (D-220): "You have exhausted your daily quota on this model" gave a
+ * guessed cooldown of about half an hour, so the relay woke up only to hit the same wall again.
+ */
+export function dailyQuotaReset(message, now = new Date()) {
+  if (!/daily quota|quota (?:for|of) (?:the |this )?day|per ?day|requests per day/i.test(String(message ?? ""))) return null;
+  const parts = Object.fromEntries(new Intl.DateTimeFormat("en-US", { timeZone: "America/Los_Angeles", hourCycle: "h23", hour: "2-digit", minute: "2-digit", second: "2-digit" })
+    .formatToParts(now).filter((p) => p.type !== "literal").map((p) => [p.type, Number(p.value)]));
+  const left = ((24 - parts.hour) * 3600 - parts.minute * 60 - parts.second) * 1000;
+  return now.getTime() + Math.max(60000, left);
+}
+
 export function geminiBin(env) {
   const found = findCli("gemini", { env, envVar: "GEMINI_CLI_BIN" });
   if (found && /\.cmd$/i.test(found)) return npmShimTarget(found) ?? found;
@@ -114,6 +127,7 @@ export function geminiError(r, { hasApiKey = false, origin = null } = {}) {
 export default defineAdapter({
   id: "gemini-cli",
   kind: "cli",
+  parseReset: dailyQuotaReset,
   capabilities() {
     return { contextWindow: 1000000, maxOutput: 65536, structuredOutput: "prompt", nativeResume: false, streaming: false, agentMode: true, tokenFamily: "gemini", cost: { billing: "subscription" }, quotaScope: "provider" };
   },
