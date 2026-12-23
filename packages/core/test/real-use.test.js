@@ -674,3 +674,16 @@ test("D-219: the permission mode a relay started with is kept on --resume", asyn
     assert.deepEqual([...new Set(seen)], ["safe"]);
   } finally { await gw.close(); }
 });
+
+test("D-219: --max-cost and --max-tokens stay with the relay on --resume", async () => {
+  const dir = repo();
+  const gw = await gatewayWith(dir, (cwd) => writeFileSync(join(cwd, "steps.txt"), "a\n"));
+  const lines = [];
+  try {
+    await relay(gw, { ...quiet, cwd: dir, goal: "Write three steps.", verify: "node check.js", maxCost: 3, maxTokens: 900000, maxTurns: 1 }).catch(() => {});
+    assert.deepEqual(readRelay(gw).caps, { maxCost: 3, maxTokens: 900000 });
+    await relay(gw, { ...quiet, info: (l) => lines.push(l), cwd: dir, resume: true, maxTurns: 2 }).catch(() => {});
+    assert.ok(lines.some((l) => /--max-cost 3, as the relay was started/.test(l)));
+    assert.ok(lines.some((l) => /--max-tokens 900000, as the relay was started/.test(l)));
+  } finally { await gw.close(); }
+});
