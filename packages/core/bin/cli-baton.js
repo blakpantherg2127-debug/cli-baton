@@ -894,6 +894,8 @@ Then run \`${SELF} detect\` again. \`${SELF} doctor\` explains anything that loo
           const r = j.status === "queued" ? readiness(gw, j) : null;
           console.log(`${j.id}  ${j.status.padEnd(8)} ${j.model.padEnd(14)} ${JSON.stringify(j.prompt.slice(0, 50))}${r ? (r.ready ? `  ready on ${r.target}` : `  waiting: ${r.reason}${r.until ? ` (until ${when(r.until)})` : ""}`) : j.target ? `  on ${j.target}` : ""}${j.error ? `  ${j.error}` : ""}`);
         }
+        // An empty list said so (D-221: it printed nothing).
+        if (!q.read().length) console.log('No queued prompts. `cli-baton queue add "<prompt>"` queues one to run when an agent is ready; for coding tasks, `cli-baton relay --queue <file>` runs several relays.');
       }
       await gw.close();
       return 0;
@@ -1207,7 +1209,15 @@ Then run \`${SELF} detect\` again. \`${SELF} doctor\` explains anything that loo
     }
     case "cooldowns": {
       const gw = await createGateway({ ...gwOpts(), stateDir: false });
-      if (positional[0] !== "clear") { console.error("usage: cooldowns clear [<target>]"); return 2; }
+      // With nothing after it, the list (found for real, D-221: it printed only a usage line).
+      if (!positional.length) {
+        const cooling = gw.status().targets.filter((t) => t.state === "cooling" || t.state === "unavailable");
+        for (const t of cooling) console.log(`${t.target.padEnd(18)} ${t.state === "cooling" ? `until ${when(t.until)}` : "unavailable"}${t.code ? `  [${t.code}]` : ""}${t.reason ? `  ${String(t.reason).slice(0, 120)}` : ""}`);
+        console.log(cooling.length ? "\n`cli-baton cooldowns clear <target>` lets one go now (it will hit the same limit if it hasn't reset)." : "No agent is cooling down or unavailable.");
+        await gw.close();
+        return 0;
+      }
+      if (positional[0] !== "clear") { console.error("usage: cooldowns [clear [<target>]]"); return 2; }
       gw.clearCooldown(positional[1]);
       console.log(`cleared ${positional[1] ?? "all cooldowns"}`);
       return 0;
