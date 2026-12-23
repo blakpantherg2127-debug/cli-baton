@@ -7,6 +7,7 @@ import { contentText } from "../prompt.js";
 import { toGeminiSchema } from "../schema.js";
 import { estimateTokens } from "../tokens.js";
 import { requestJson, openStream, readSse } from "./http.js";
+import { dailyQuotaReset } from "./gemini-cli.js";
 
 export function buildGeminiBody(req) {
   const contents = req.messages.map((m) => ({ role: m.role === "assistant" ? "model" : "user", parts: [{ text: contentText(m.content) }] }));
@@ -44,6 +45,8 @@ function endpoint(req, ctx, method) {
 export default defineAdapter({
   id: "gemini-api",
   kind: "http",
+  // A per-day quota frees up at midnight Pacific, whatever short retry delay comes with it (D-220).
+  parseReset: dailyQuotaReset,
   capabilities() {
     return { contextWindow: 1000000, maxOutput: 65536, structuredOutput: "native", nativeResume: false, streaming: true, tokenFamily: "gemini", cost: { billing: "metered" }, quotaScope: "target", usageIsPromptOnly: true };
   },
