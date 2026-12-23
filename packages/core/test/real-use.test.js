@@ -639,3 +639,51 @@ test("D-218: agy sessions a program opened (a repeated 'You are …' opening, he
   const kept = peopleSessions([worker(1), worker(2), worker(3), { sessionId: "p1", title: "Reply with just: ok" }, { sessionId: "p2", title: "Reply with exactly the JSON {\"ok\":true} and nothing else." }, { sessionId: "me", title: "Karaoke Lyrics Transliteration Engine" }, { sessionId: "me2", title: "You are right, fix the parser then" }]);
   assert.deepEqual(kept.map((s) => s.sessionId), ["me", "me2"]);
 });
+
+test("D-218: Gemini's error JSON between warnings and a stack trace is read as one line, not printed raw", async () => {
+  const { geminiError } = await import("../src/adapters/gemini-cli.js");
+  const stderr = "Warning: True color (24-bit) support not detected.\nRipgrep is not available. Falling back to GrepTool.\n{\n  \"session_id\": \"x\",\n  \"error\": {\n    \"type\": \"Error\",\n    \"message\": \"exception TypeError: fetch failed sending request\",\n    \"code\": 1\n  }\n}\nAn unexpected critical error occurred:\n    at x (y.js:1:1)";
+  const e = geminiError({ code: 1, stdout: "", stderr });
+  assert.equal(e.message, "gemini: exception TypeError: fetch failed sending request");
+});
+
+test("D-219: the agents picked with --on stay picked when the relay is resumed", async () => {
+  const dir = repo();
+  const used = [];
+  const mk = (id) => ({ id, kind: "cli", capabilities: () => ({ agentMode: true }), invoke: async (req) => { used.push(id); writeFileSync(join(req.cwd, "steps.txt"), "a\n"); return { text: "one step", usage: { input: 1, output: 1 } }; } });
+  const gw = await createGateway({ adapters: [mk("aa"), mk("bb")], detect: false, stateDir: join(dir, ".clibaton"), sharedStateDir: false, config: { targets: { aa: { adapter: "aa", provider: "pa" }, bb: { adapter: "bb", provider: "pb" } }, aliases: { best: ["bb", "aa"] } } });
+  const lines = [];
+  try {
+    await relay(gw, { ...quiet, cwd: dir, goal: "Write three steps.", verify: "node check.js", on: ["aa"], maxTurns: 1 }).catch(() => {});
+    await relay(gw, { ...quiet, info: (l) => lines.push(l), cwd: dir, resume: true, maxTurns: 2 }).catch(() => {});
+    assert.ok(used.length >= 2, `turns: ${used}`);
+    assert.deepEqual([...new Set(used)], ["aa"], "bb was never asked");
+    assert.ok(lines.some((l) => /agents: aa, as the relay was started with --on/.test(l)));
+  } finally { await gw.close(); }
+});
+
+test("D-219: the permission mode a relay started with is kept on --resume", async () => {
+  const dir = repo();
+  const seen = [];
+  const a = { id: "aa", kind: "cli", capabilities: () => ({ agentMode: true }), invoke: async (req) => { seen.push(req.permissions ?? null); writeFileSync(join(req.cwd, "steps.txt"), "a\n"); return { text: "one step", usage: { input: 1, output: 1 } }; } };
+  const gw = await createGateway({ adapters: [a], detect: false, stateDir: join(dir, ".clibaton"), sharedStateDir: false, env: { ...process.env, CLI_BATON_PERMISSIONS: "" }, config: { targets: { aa: { adapter: "aa", provider: "pa" } } } });
+  try {
+    await relay(gw, { ...quiet, cwd: dir, goal: "Write three steps.", verify: "node check.js", permissions: "safe", maxTurns: 1 }).catch(() => {});
+    await relay(gw, { ...quiet, cwd: dir, resume: true, maxTurns: 2 }).catch(() => {});
+    assert.ok(seen.length >= 2, String(seen));
+    assert.deepEqual([...new Set(seen)], ["safe"]);
+  } finally { await gw.close(); }
+});
+
+test("D-219: --max-cost and --max-tokens stay with the relay on --resume", async () => {
+  const dir = repo();
+  const gw = await gatewayWith(dir, (cwd) => writeFileSync(join(cwd, "steps.txt"), "a\n"));
+  const lines = [];
+  try {
+    await relay(gw, { ...quiet, cwd: dir, goal: "Write three steps.", verify: "node check.js", maxCost: 3, maxTokens: 900000, maxTurns: 1 }).catch(() => {});
+    assert.deepEqual(readRelay(gw).caps, { maxCost: 3, maxTokens: 900000 });
+    await relay(gw, { ...quiet, info: (l) => lines.push(l), cwd: dir, resume: true, maxTurns: 2 }).catch(() => {});
+    assert.ok(lines.some((l) => /--max-cost 3, as the relay was started/.test(l)));
+    assert.ok(lines.some((l) => /--max-tokens 900000, as the relay was started/.test(l)));
+  } finally { await gw.close(); }
+});

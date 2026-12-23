@@ -65,7 +65,18 @@ export function parseGeminiJson(stdout) {
   const s = String(stdout ?? "").trim();
   const start = s.indexOf("{");
   if (start < 0) return null;
-  try { return JSON.parse(s.slice(start)); } catch { return null; }
+  try { return JSON.parse(s.slice(start)); } catch { /* text around the object: below */ }
+  // Warnings before it and a stack trace after it (found for real, D-218: the error JSON was printed
+  // raw, seven lines, as "gemini exited with code 1: {…"): the object that starts a line and ends one.
+  const lines = s.split(/\r?\n/);
+  for (let i = 0; i < lines.length; i++) {
+    if (!lines[i].startsWith("{")) continue;
+    for (let j = i; j < lines.length; j++) {
+      if (!lines[j].startsWith("}")) continue;
+      try { return JSON.parse(lines.slice(i, j + 1).join("\n")); } catch { /* not the end yet */ }
+    }
+  }
+  return null;
 }
 
 // Gemini CLI exit codes (its FatalError classes). Verified for real on 0.73.0: an unauthenticated
