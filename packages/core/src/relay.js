@@ -903,6 +903,11 @@ async function runRelay(gw, o) {
   // --on gemini-cli went to claude-sonnet on --resume). A new --on replaces them.
   if (o.on?.length) { if (JSON.stringify(st.on ?? null) !== JSON.stringify(o.on)) { st.on = [...o.on]; writeRelay(gw, st); } }
   else if (st.on?.length) { o = { ...o, on: st.on }; info(`  agents: ${st.on.join(", ")}, as the relay was started with --on (pass --on to change them)`); }
+  // So are the permissions you chose (D-219): a relay started with --permissions safe resumed in the
+  // default auto mode, which lets agents do more than you allowed.
+  const chosen = o.permissions ?? (o.fullAccess != null ? (o.fullAccess ? "full" : "safe") : null) ?? gw.env?.CLI_BATON_PERMISSIONS ?? null;
+  if (chosen) { if (st.permissions !== chosen) { st.permissions = chosen; writeRelay(gw, st); } }
+  else if (st.permissions) { o = { ...o, permissions: st.permissions }; info(`  permissions: ${st.permissions}, as the relay was started (pass --permissions to change them)`); }
   const onTargets = o.on?.length ? o.on.flatMap((n) => resolveOn(gw, n)) : null;
   // Automatic switching and learning: what kind of task this is, and each agent's track record on it.
   const adapterOf = (t) => gw.config.targets[t]?.adapter ?? t;

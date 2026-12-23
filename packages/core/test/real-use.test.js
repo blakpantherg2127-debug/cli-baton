@@ -661,3 +661,16 @@ test("D-219: the agents picked with --on stay picked when the relay is resumed",
     assert.ok(lines.some((l) => /agents: aa, as the relay was started with --on/.test(l)));
   } finally { await gw.close(); }
 });
+
+test("D-219: the permission mode a relay started with is kept on --resume", async () => {
+  const dir = repo();
+  const seen = [];
+  const a = { id: "aa", kind: "cli", capabilities: () => ({ agentMode: true }), invoke: async (req) => { seen.push(req.permissions ?? null); writeFileSync(join(req.cwd, "steps.txt"), "a\n"); return { text: "one step", usage: { input: 1, output: 1 } }; } };
+  const gw = await createGateway({ adapters: [a], detect: false, stateDir: join(dir, ".clibaton"), sharedStateDir: false, env: { ...process.env, CLI_BATON_PERMISSIONS: "" }, config: { targets: { aa: { adapter: "aa", provider: "pa" } } } });
+  try {
+    await relay(gw, { ...quiet, cwd: dir, goal: "Write three steps.", verify: "node check.js", permissions: "safe", maxTurns: 1 }).catch(() => {});
+    await relay(gw, { ...quiet, cwd: dir, resume: true, maxTurns: 2 }).catch(() => {});
+    assert.ok(seen.length >= 2, String(seen));
+    assert.deepEqual([...new Set(seen)], ["safe"]);
+  } finally { await gw.close(); }
+});
