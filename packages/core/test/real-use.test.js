@@ -712,3 +712,18 @@ test("D-221: `cooldowns` alone lists them, an empty `queue` says so, and a picku
   const src = readFileSync(join(process.cwd(), "src", "relay.js"), "utf8");
   assert.match(src, /emit\("relay-started", \{ goal: st\.goal \?\? st\.pickedUp\?\.task/);
 });
+
+test("D-222: a very long session's earlier turns are capped: first request, real requests, most recent work", async () => {
+  const { capEarlier, EARLIER_MAX_CHARS } = await import("../src/handoff.js");
+  const list = ["User: rewrite the project in rust and finish the job"];
+  for (let i = 0; i < 1500; i++) list.push(i % 50 === 0 ? (i % 100 === 0 ? "User: continue" : `User: turn on gmail sync number ${i} in the settings`) : `Assistant: ported module ${i} and its tests pass with the new fixtures`);
+  const out = capEarlier(list);
+  assert.ok(out.join("\n").length <= EARLIER_MAX_CHARS + 300, `${out.join("\n").length}`);
+  assert.match(out[0], /^\(\d+ of 1501 earlier turns left out/);
+  assert.equal(out[1], list[0], "the first request is kept");
+  assert.ok(out.includes("User: turn on gmail sync number 1450 in the settings"));
+  assert.ok(!out.includes("User: continue"), "bare one-word messages are dropped when cutting");
+  assert.equal(out.at(-1), list.at(-1), "the most recent work is kept");
+  const short = ["User: a b c", "Assistant: done"];
+  assert.deepEqual(capEarlier(short), short, "under the limit, unchanged");
+});

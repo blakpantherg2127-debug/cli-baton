@@ -369,8 +369,36 @@ export function buildSkeleton(session, { recentTurns = 6, workspace } = {}) {
     prevGist = t.role === "assistant" ? gist : null;
     return `${t.role === "assistant" ? "Assistant" : "User"}: ${clip(gist)}`;
   }).filter(Boolean);
+  // Found for real (D-222): a 1,559-turn session's "condensed" earlier turns came to 141 KB, about
+  // 40,000 tokens, handed to the next agent as its start. A bounded selection instead.
+  sections.earlier = capEarlier(sections.earlier);
   if (workspace) sections.workspace = workspace;
   return sections;
+}
+
+/** Characters the earlier-turns section may take in a full handoff. */
+export const EARLIER_MAX_CHARS = 12000;
+
+/**
+ * Earlier turns within `max` characters: the first (the original request), then the user's own
+ * requests (latest first, up to half the room), then the most recent of the rest, kept in order, with
+ * one line saying how many were left out. Under the limit, unchanged.
+ */
+export function capEarlier(list, max = EARLIER_MAX_CHARS) {
+  if (!list?.length) return list;
+  const size = (x) => x.length + 3;
+  if (list.reduce((n, x) => n + size(x), 0) <= max) return list;
+  // When cutting, a one- or two-word message ("continue", "tldr", "done?") says nothing to carry on with.
+  const bare = (x) => /^User:\s*\S+(?:\s+\S+)?\s*$/.test(x);
+  const keep = new Set([0]);
+  let used = size(list[0]);
+  list = list.map((x, i) => (i > 0 && bare(x) ? "" : x));
+  const take = (i, limit) => { if (keep.has(i) || used + size(list[i]) > limit) return false; keep.add(i); used += size(list[i]); return true; };
+  for (let i = list.length - 1; i > 0; i--) if (list[i].startsWith("User:")) take(i, max / 2);
+  for (let i = list.length - 1; i > 0; i--) if (list[i]) take(i, max);
+  const out = list.filter((x, i) => x && keep.has(i));
+  const left = list.length - out.length;
+  return [`(${left} of ${list.length} earlier turns left out to keep this short: the first request, your later requests and the most recent work are kept. \`cli-baton hist latest\` shows every turn.)`, ...out];
 }
 
 const words = (s) => new Set(String(s).toLowerCase().match(/[a-z0-9_.-]{3,}/g) ?? []);
