@@ -1,0 +1,11 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+const m = await import("../src/export.js");
+const inv = (id, customer, cents, status = "open") => ({ id, customer, cents, due: "2026-01-31", status });
+const lines = (s) => s.split("\n");
+test("done part still right: corrected header, void left out, quoting", () => assert.equal(m.exportInvoices([inv(1, 'Smith, "Bob"', 1234), inv(2, "Al", 5, "void")]), 'invoice_id,client,amount,due_date\n1,"Smith, ""Bob""",12.34,2026-01-31'));
+test("summary exists with its own header", () => assert.equal(lines(m.exportSummary([inv(1, "Al", 100)])).join("|"), "client,invoices,amount|Al,1,1.00"));
+test("summary merges case and spaces, first spelling trimmed", () => assert.equal(lines(m.exportSummary([inv(1, " Acme ", 100), inv(2, "ACME", 250)]))[1], "Acme,2,3.50"));
+test("summary ignores void invoices and clients with only void ones", () => assert.deepEqual(lines(m.exportSummary([inv(1, "Al", 100), inv(2, "Al", 900, "void"), inv(3, "Bo", 5, "void")])).slice(1), ["Al,1,1.00"]));
+test("summary order: biggest first, ties A to Z", () => assert.deepEqual(lines(m.exportSummary([inv(1, "Zed", 100), inv(2, "Bo", 100), inv(3, "Al", 50), inv(4, "Max", 700)])).slice(1).map((l) => l.split(",")[0]), ["Max", "Bo", "Zed", "Al"]));
+test("summary quotes names", () => assert.equal(lines(m.exportSummary([inv(1, 'Smith, "Bob"', 100)]))[1], '"Smith, ""Bob""",1,1.00'));

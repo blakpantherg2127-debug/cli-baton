@@ -76,7 +76,7 @@ export async function makeGateway(stateDir, pair, { now, shared = false } = {}) 
   const codexModel = process.env.BENCH_CODEX_MODEL ?? (!pair.includes("codex") ? undefined : (await listCodexModels({ bin: codexBin(process.env), env: process.env }).catch(() => []))[0]?.id);
   const targets = {
     claude: { adapter: "claude", model: process.env.BENCH_CLAUDE_MODEL ?? "haiku", provider: "anthropic" },
-    codex: { adapter: "codex", model: codexModel, provider: "openai" },
+    codex: { adapter: "codex", model: codexModel, provider: "openai", ...(process.env.BENCH_CODEX_ARGS ? { extraArgs: JSON.parse(process.env.BENCH_CODEX_ARGS) } : {}) },
     // The task repo is a throwaway copy the runner just made, so trusting it for the run is safe.
     gemini: { adapter: "gemini-cli", model: process.env.BENCH_GEMINI_MODEL ?? "gemini-3.5-flash", provider: "google", allowApiKey: true, extraArgs: ["--skip-trust"] },
     // Antigravity over ACP: the account's default model unless BENCH_AGY_MODEL is set.
