@@ -814,9 +814,25 @@ async function runRelay(gw, o) {
       // the task, so it isn't counted among the failures the task starts with.
       const once = () => runVerify(st.verify, o.cwd, { signal: o.signal, env: gw.env, timeoutMs: baseLimit }).catch(() => null);
       const v = await rerunIfFlaky(st, await once(), once, info, { always: true });
+      // The tests can't even start: every one fails to import a package that isn't installed (found for
+      // real, D-217: a fresh clone without its Python packages, "9 failed, 0 passed"; two agent turns
+      // each reported the missing packages and the relay ended with nothing shown). No turn fixes that,
+      // unless the task is the dependencies or the test setup themselves.
+      const missing = v && !v.passed && v.exitCode !== 0 ? missingModules(v.output) : null;
+      if (missing && !/\b(?:install|dependenc|requirement|import|package|module|venv|virtualenv|pip|poetry|uv\b|npm|setup|environment|ci\b|test(?:s|ing)? (?:setup|config))/i.test(`${st.goal ?? ""} ${st.pickedUp?.task ?? ""}`)) {
+        st.status = "unavailable"; st.endedAt = now();
+        const names = missing.names.length ? `: ${missing.names.slice(0, 4).map((n) => `\`${n}\``).join(", ")}${missing.names.length > 4 ? ` and ${missing.names.length - 4} more` : ""}` : "";
+        st.summary = `\`${st.verify}\` can't run here before any change: the tests fail to load ${missing.kind}${missing.names.length ? "s that aren't installed, such as" : ""}${names.replace(/^: /, " ")}. No agent turn would fix that, so none was started.${st.worktree ? "" : ` Your work is on ${st.branch}.`}`;
+        st.summary += await dropUnstarted(st, o);
+        writeRelay(gw, st);
+        throw new GatewayError(st.summary, { code: "INVALID_REQUEST", hint: missing.kind === "Python package"
+          ? "Install the project's dependencies in the Python that runs the tests (for example `pip install -e .[dev]` or `pip install -r requirements.txt`), or point --verify at the project's own environment (`.venv\\Scripts\\python -m pytest`). For a relay in its own worktree, --setup runs an install there first."
+          : "Install the project's dependencies (for example `npm ci`), or for a relay in its own worktree pass --setup with the install command." });
+      }
       if (v?.incomplete === "TIMEOUT") {
         st.status = "unavailable"; st.endedAt = now();
         st.summary = `\`${st.verify}\` did not finish within ${minutes(baseLimit)} before any change, so the relay can't tell when the task is done. Nothing was changed.`;
+        st.summary += await dropUnstarted(st, o);
         writeRelay(gw, st);
         throw new GatewayError(st.summary, { code: "INVALID_REQUEST", hint: "If the command watches for changes, give one that runs once and exits (for example `npx jest`, `npx vitest run`). If the suite is just slow, pass --verify-timeout <minutes>." });
       }
@@ -2448,6 +2464,26 @@ async function checkpoint(cwd, info, message, signal) {
 }
 
 /** Paths from `git status --porcelain` output; the output is trimmed, so the first line may have lost its leading space. */
+/** A worktree relay stopped before any turn: its worktree and empty branch go (D-217). Returns a note. */
+async function dropUnstarted(st, o) {
+  if (!st.worktree || st.turns?.length || !o.repo) return "";
+  unlinkOutsideLinks(st.worktree);
+  if (!(await git(o.repo, ["worktree", "remove", "--force", st.worktree])).ok) return "";
+  st.worktreeRemoved = true;
+  if ((await git(o.repo, ["branch", "-D", st.branch])).ok) st.branchRemoved = true;
+  return st.branchRemoved ? " Its worktree and branch were removed." : " Its worktree was removed.";
+}
+
+/** What a test run couldn't load ({ kind, names }), from its output, or null when nothing is missing. */
+export function missingModules(output) {
+  const t = String(output ?? "");
+  const py = [...t.matchAll(/No module named '([\w.]+)'/g)].map((m) => m[1].split(".")[0]);
+  if (py.length || /errors? during collection/.test(t) && /ModuleNotFoundError|ImportError/.test(t)) return { kind: "Python package", names: [...new Set(py)] };
+  const js = [...t.matchAll(/Cannot find (?:module|package) '([^']+)'/g)].map((m) => m[1]).filter((n) => !/^[.\/]|^[A-Za-z]:/.test(n));
+  if (js.length) return { kind: "package", names: [...new Set(js)] };
+  return null;
+}
+
 /** Paths from `git status --porcelain -z`: "XY path\0", with a rename's original path as the next entry. */
 export function zPaths(out) {
   const parts = String(out ?? "").split("\0");

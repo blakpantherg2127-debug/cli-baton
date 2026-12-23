@@ -521,3 +521,24 @@ test("D-217: Codex's patched files are known by full path, so a session run in a
   const recs = fromCodexRollout(lines);
   assert.deepEqual(notTheSessions(dir, ["core/x.js"], recs, "codex"), []);
 });
+
+test("D-217: tests that can't load their packages stop the relay before any turn, and leave no worktree; a task about the dependencies goes on", async () => {
+  const { missingModules } = await import("../src/relay.js");
+  assert.deepEqual(missingModules("E   ModuleNotFoundError: No module named 'usaddress'\n!!! Interrupted: 9 errors during collection !!!"), { kind: "Python package", names: ["usaddress"] });
+  assert.deepEqual(missingModules("Error [ERR_MODULE_NOT_FOUND]: Cannot find package 'zod' imported from x"), { kind: "package", names: ["zod"] });
+  assert.equal(missingModules("Error: Cannot find module './util.js'"), null, "a missing file of the project is the agent's to fix");
+  const dir = repo();
+  writeFileSync(join(dir, "t.js"), "console.log(\"E   ModuleNotFoundError: No module named 'rapidfuzz'\"); console.log('1 error during collection'); process.exit(1);");
+  git(dir, "add", "-A"); git(dir, "commit", "-qm", "t");
+  let turns = 0;
+  const gw = await gatewayWith(dir, () => { turns++; });
+  try {
+    await assert.rejects(relay(gw, { ...quiet, cwd: dir, repo: dir, goal: "Write three steps.", verify: "node t.js", worktree: true, id: "m1", worktreeDir: mkdtempSync(join(tmpdir(), "mm-wt-")), setup: "none" }),
+      /can't run here before any change: the tests fail to load Python packages that aren't installed, such as `rapidfuzz`\. No agent turn would fix that, so none was started\. Its worktree and branch were removed\./);
+    assert.equal(turns, 0);
+    assert.equal(execFileSync("git", ["-C", dir, "branch", "--list", "baton/relay-m1"], { encoding: "utf8" }).trim(), "");
+    // The task is the dependencies: the agent gets its turn.
+    await relay(gw, { ...quiet, cwd: dir, repo: dir, goal: "Add rapidfuzz to the project's dependencies.", verify: "node t.js", worktree: true, id: "m2", worktreeDir: mkdtempSync(join(tmpdir(), "mm-wt-")), setup: "none", maxTurns: 1 }).catch(() => {});
+    assert.equal(turns, 1);
+  } finally { await gw.close(); }
+});
