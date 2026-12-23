@@ -115,15 +115,18 @@ test("worktree relay: a failing setup stops it before any agent runs, with the r
 test("crash drill in a worktree: SIGKILL mid-edit, resume by id, the edit is recovered there", async () => {
   const dir = repo(), wtDir = mkdtempSync(join(tmpdir(), "wts-")), marker = mkdtempSync(join(tmpdir(), "marker-"));
   const run = (extra) => new Promise((res) => {
-    const p = spawn(process.execPath, [CHILD, dir, marker, ...extra], { cwd: dir, env: { ...process.env, RELAY_ID: "c1", WORKTREE_DIR: wtDir }, stdio: "ignore" });
-    p.on("exit", (code, signal) => res({ code, signal }));
+    const p = spawn(process.execPath, [CHILD, dir, marker, ...extra], { cwd: dir, env: { ...process.env, RELAY_ID: "c1", WORKTREE_DIR: wtDir }, stdio: ["ignore", "ignore", "pipe"] });
+    let err = "";
+    p.stderr.on("data", (d) => { err += d; });
+    p.on("close", (code, signal) => res({ code, signal, err }));
   });
   const first = await run([]);
   assert.ok(first.signal === "SIGKILL" || first.code !== 0);
   assert.match(git(join(wtDir, "c1"), "status", "--porcelain"), /steps\.txt/, "the half-done edit is in the worktree");
   assert.equal(git(dir, "status", "--porcelain"), "", "and not in your checkout");
   const second = await run(["--resume"]);
-  assert.equal(second.code, 0);
+  // It failed once on Windows under load (2026-12-23) with its output thrown away: say why next time.
+  assert.equal(second.code, 0, `the resumed relay failed: ${second.err.slice(-1500)}`);
   const st = readRelay({ stateDir: join(dir, ".clibaton") }, "c1");
   assert.equal(st.status, "done");
   assert.equal(st.recoveries.length, 1);

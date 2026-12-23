@@ -252,12 +252,16 @@ export function buildSkeleton(session, { recentTurns = 6, workspace } = {}) {
   // errors, dense with names, so only its outright decisions count (as decisions it was noise:
   // seen for real on a compacted session).
   let summaryGoal = null;
+  const pendingOf = (secs) => section(secs, "pending task", "pending");
+  // A session compacted twice has two pending lists, and the later one replaces the earlier (found for
+  // real, D-223: a script rebuilt after the first summary was handed over as still to do).
+  const lastPending = session.turns.findLastIndex((t) => isCompactSummary(t) && pendingOf(summarySections(t.text)));
   session.turns.forEach((turn, idx) => {
     if (!isCompactSummary(turn)) return;
     const secs = summarySections(turn.text);
     const ask = section(secs, "primary request", "user's request", "request");
     if (ask && !session.turns.slice(0, idx).some((t) => t.role === "user")) summaryGoal ??= clip(summaryAsk(ask), MAX_USER_ITEM);
-    for (const l of sectionLines(section(secs, "pending task", "pending"))) if (!/^none\b/i.test(l)) add("open", l, { turn: idx, summary: true });
+    if (idx === lastPending) for (const l of sectionLines(pendingOf(secs))) if (!/^none\b/i.test(l)) add("open", l, { turn: idx, summary: true });
     const nxt = sectionLines(section(secs, "optional next step", "next step")).join(" ");
     if (nxt && !/^none\b/i.test(nxt)) next = { text: clip(nxt), turn: idx };
     for (const sec of [section(secs, "key decision", "decision"), section(secs, "problem solving")]) {
