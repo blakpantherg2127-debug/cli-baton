@@ -899,6 +899,10 @@ async function runRelay(gw, o) {
   if (!st.turns.length && !st.startHead) { st.startHead = (await git(o.cwd, ["rev-parse", "HEAD"], o.signal)).out || null; writeRelay(gw, st); }
   let failedRounds = 0;
   let lastFail = null; // the last agent failure this round, for the summary (D-216)
+  // The agents you picked with --on are for the whole relay (found for real, D-219: a relay started with
+  // --on gemini-cli went to claude-sonnet on --resume). A new --on replaces them.
+  if (o.on?.length) { if (JSON.stringify(st.on ?? null) !== JSON.stringify(o.on)) { st.on = [...o.on]; writeRelay(gw, st); } }
+  else if (st.on?.length) { o = { ...o, on: st.on }; info(`  agents: ${st.on.join(", ")}, as the relay was started with --on (pass --on to change them)`); }
   const onTargets = o.on?.length ? o.on.flatMap((n) => resolveOn(gw, n)) : null;
   // Automatic switching and learning: what kind of task this is, and each agent's track record on it.
   const adapterOf = (t) => gw.config.targets[t]?.adapter ?? t;

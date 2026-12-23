@@ -646,3 +646,18 @@ test("D-218: Gemini's error JSON between warnings and a stack trace is read as o
   const e = geminiError({ code: 1, stdout: "", stderr });
   assert.equal(e.message, "gemini: exception TypeError: fetch failed sending request");
 });
+
+test("D-219: the agents picked with --on stay picked when the relay is resumed", async () => {
+  const dir = repo();
+  const used = [];
+  const mk = (id) => ({ id, kind: "cli", capabilities: () => ({ agentMode: true }), invoke: async (req) => { used.push(id); writeFileSync(join(req.cwd, "steps.txt"), "a\n"); return { text: "one step", usage: { input: 1, output: 1 } }; } });
+  const gw = await createGateway({ adapters: [mk("aa"), mk("bb")], detect: false, stateDir: join(dir, ".clibaton"), sharedStateDir: false, config: { targets: { aa: { adapter: "aa", provider: "pa" }, bb: { adapter: "bb", provider: "pb" } }, aliases: { best: ["bb", "aa"] } } });
+  const lines = [];
+  try {
+    await relay(gw, { ...quiet, cwd: dir, goal: "Write three steps.", verify: "node check.js", on: ["aa"], maxTurns: 1 }).catch(() => {});
+    await relay(gw, { ...quiet, info: (l) => lines.push(l), cwd: dir, resume: true, maxTurns: 2 }).catch(() => {});
+    assert.ok(used.length >= 2, `turns: ${used}`);
+    assert.deepEqual([...new Set(used)], ["aa"], "bb was never asked");
+    assert.ok(lines.some((l) => /agents: aa, as the relay was started with --on/.test(l)));
+  } finally { await gw.close(); }
+});
