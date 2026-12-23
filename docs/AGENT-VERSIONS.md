@@ -38,6 +38,8 @@ below were seen for real), and `--pr` against a real GitHub repository.
   are read from patch markers anywhere in the call.
 - `exec resume` has no `--sandbox` flag, so the sandbox is set with `-c` everywhere.
 - A rollout can carry on after a damaged line (a crash mid-write): such lines are read past and counted.
+- Codex starts sessions for itself (its automatic review of a command in auto mode, sub-agents); they
+  are marked in the session header and never taken for yours.
 
 ### Antigravity (`agy`)
 - Its own permission settings apply ("default" mode edited without asking): agent work runs only in
@@ -57,9 +59,6 @@ below were seen for real), and `--pr` against a real GitHub repository.
   inherits the trust you gave the repository; cli-baton never trusts a folder for you. If a relay
   stops with "untrusted folder", run `gemini` in the project once and choose "Trust folder".
 - Exit codes: 41 sign-in needed, 52/55 configuration, 53 quota, 130 cancelled.
-
-- Codex starts sessions for itself (its automatic review of a command in auto mode, sub-agents); they
-  are marked in the session header and never taken for yours.
 
 ### Any agent
 - Programs installed as `#!` scripts with no `.exe` (a `make` wrapper, say) are run through Git's `sh`
