@@ -542,3 +542,20 @@ test("D-217: tests that can't load their packages stop the relay before any turn
     assert.equal(turns, 1);
   } finally { await gw.close(); }
 });
+
+test("D-218: --resume --correct reopens the latest finished worktree relay without its id; plain --resume says it finished", async () => {
+  const dir = repo();
+  let calls = 0;
+  const gw = await gatewayWith(dir, (cwd) => { calls++; writeFileSync(join(cwd, "steps.txt"), "a\nb\nc\n" + "d\n".repeat(calls - 1)); });
+  try {
+    const wt = () => mkdtempSync(join(tmpdir(), "corr-wt-"));
+    const first = await relay(gw, { ...quiet, cwd: dir, repo: dir, goal: "Write three steps.", verify: "node check.js", worktree: true, id: "c1", worktreeDir: wt(), setup: "none" });
+    assert.equal(first.status, "done");
+    const again = await relay(gw, { ...quiet, cwd: dir, repo: dir, resume: true, setup: "none" });
+    assert.equal(again.status, "done", "without a correction, done stays done");
+    assert.equal(calls, 1);
+    const fixed = await relay(gw, { ...quiet, cwd: dir, repo: dir, resume: true, correct: "Also write a fourth step.", setup: "none" });
+    assert.equal(calls, 2, "the correction reopened it");
+    assert.equal(fixed.branch, "baton/relay-c1");
+  } finally { await gw.close(); }
+});
