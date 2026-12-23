@@ -616,3 +616,19 @@ test("D-218: `cli-baton usage` and `limits` show the quota, with the no-signal n
     assert.ok((r.stdout.match(/no signal yet: Claude reports its usage/g) ?? []).length <= 1);
   }
 });
+
+test("D-218: Codex's own review sub-sessions are never taken for your latest session", async () => {
+  const { latestSession, codexSubSession } = await import("../src/locate.js");
+  const home = mkdtempSync(join(tmpdir(), "cx-home-"));
+  const proj = mkdtempSync(join(tmpdir(), "cx-proj-"));
+  const now = new Date();
+  const day = join(home, ".codex", "sessions", String(now.getFullYear()), String(now.getMonth() + 1).padStart(2, "0"), String(now.getDate()).padStart(2, "0"));
+  mkdirSync(day, { recursive: true });
+  const meta = (id, extra) => JSON.stringify({ timestamp: now.toISOString(), type: "session_meta", payload: { id, cwd: proj, timestamp: now.toISOString(), ...extra } }) + "\n";
+  writeFileSync(join(day, "rollout-a-mine.jsonl"), meta("mine", {}));
+  await new Promise((r) => setTimeout(r, 30));
+  writeFileSync(join(day, "rollout-b-review.jsonl"), meta("review", { source: { subagent: { other: "guardian" } }, thread_source: "guardian_review", parent_thread_id: "mine" }));
+  const env = { HOME: home, USERPROFILE: home, CODEX_HOME: join(home, ".codex") };
+  assert.equal(latestSession(proj, { from: "codex", env }).id, "mine");
+  assert.equal(codexSubSession({ thread_source: "user" }), false);
+});
