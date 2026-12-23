@@ -755,3 +755,29 @@ test("D-223: a session compacted twice hands over only the latest summary's pend
   assert.doesNotMatch(open(turns(summary(["None"]))), /demo-video/, "a later empty list clears it too");
   assert.match(open(turns({ role: "assistant", text: "No summary here." })), /demo-video/, "with one summary, its list is kept");
 });
+
+test("D-224: a relay stopped mid-turn keeps the new file its --check names; the check's existing files stay protected", async () => {
+  const dir = repo();
+  writeFileSync(join(dir, "accept.js"), "require('./new.js');");
+  git(dir, "add", "-A"); git(dir, "commit", "-qm", "accept");
+  const ac = new AbortController(), prompts = [];
+  let calls = 0;
+  const a = { id: "aa", kind: "cli", capabilities: () => ({ agentMode: true }), invoke: async (req) => {
+    prompts.push(req.prompt);
+    if (++calls === 1) { writeFileSync(join(req.cwd, "new.js"), "// half done\n"); ac.abort(); throw new Error("stopped"); }
+    writeFileSync(join(req.cwd, "steps.txt"), "a\nb\nc\n");
+    return { text: "Finished the rest.", usage: { input: 1, output: 1 } };
+  } };
+  const gw = await createGateway({ adapters: [a], detect: false, stateDir: join(dir, ".clibaton"), sharedStateDir: false, config: { targets: { aa: { adapter: "aa", provider: "pa" } } } });
+  const o = { ...quiet, cwd: dir, repo: dir, setup: "none", worktreeDir: mkdtempSync(join(tmpdir(), "d224-wt-")) };
+  try {
+    await relay(gw, { ...o, goal: "Write three steps and new.js.", verify: "node check.js", check: ["node accept.js", "node new.js"], worktree: true, id: "p1", signal: ac.signal });
+    assert.equal(readRelay(gw, "p1").partials.length, 1, "stopped with the new file saved");
+    const r = await relay(gw, { ...o, resume: true, id: "p1", maxTurns: 3 });
+    const st = readRelay(gw, "p1");
+    assert.deepEqual(st.protect, ["accept.js"], "the file that was there at the start, not the agent's new one");
+    assert.ok(!prompts.some((p) => /must not be changed/.test(p)), prompts.at(-1));
+    assert.equal(r.status, "done", st.summary);
+    assert.equal(git(dir, "show", "baton/relay-p1:new.js"), "// half done");
+  } finally { await gw.close(); }
+});
