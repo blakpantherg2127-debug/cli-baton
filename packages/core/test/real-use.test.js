@@ -605,3 +605,14 @@ test("D-218: a misspelled option stops every command before it does anything; do
     for (const o of [...opts, "--config", "--permissions"]) assert.ok(known.has(o), `${cmd} ${o}`);
   }
 });
+
+test("D-218: `cli-baton usage` and `limits` show the quota, with the no-signal note once", async () => {
+  const { spawnSync } = await import("node:child_process");
+  const cli = join(process.cwd(), "bin", "cli-baton.js");
+  for (const c of ["usage", "limits"]) {
+    const r = spawnSync(process.execPath, [cli, c, "--cached"], { encoding: "utf8", env: { ...process.env, CLI_BATON_NO_TIP: "1" } });
+    assert.equal(r.status, 0, r.stderr);
+    assert.doesNotMatch(r.stdout, /The main path/, "not the general help");
+    assert.ok((r.stdout.match(/no signal yet: Claude reports its usage/g) ?? []).length <= 1);
+  }
+});

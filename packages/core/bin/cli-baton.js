@@ -261,7 +261,7 @@ Setting up and checking
                          any kind of record cli-baton doesn't know yet, with the CLI version
   status                 target states (ready / cooling until … / unavailable) and aliases
   detect                 list the CLIs and API keys found on this machine, and the aliases built from them
-  quota [--cached] [--refresh-claude]   usage, resets and blocking windows per provider (Codex read live;
+  quota (or usage) [--cached] [--refresh-claude]   usage, resets and blocking windows per provider (Codex read live;
                          no model calls; --refresh-claude makes one tiny Claude call to read Claude's usage)
   upgrade [--check]      brings this install up to date (git pull for a script install or a
                          checkout, npm for a registry install); --check shows the steps only
@@ -955,6 +955,9 @@ Then run \`${SELF} detect\` again. \`${SELF} doctor\` explains anything that loo
       process.once("SIGTERM", stop);
       return new Promise(() => {});
     }
+    // What people call it (found for real, D-218: `cli-baton usage` printed the general help).
+    case "usage":
+    case "limits":
     case "quota": {
       if (flags.has("--serve")) {
         const gw = await createGateway({ ...gwOpts(), stateDir: false });
@@ -977,6 +980,7 @@ Then run \`${SELF} detect\` again. \`${SELF} doctor\` explains anything that loo
       }
       const rows = await gw.quota({ refresh: !flags.has("--cached") });
       const { blockingWindow } = await import("../src/quota.js");
+      let quiet = false;
       for (const r of rows) {
         const s = r.snapshot;
         const head = s ? (s.allowed === false ? "✗ refused" : s.allowed ? "✓ allowed" : "? unknown") : "· no signal yet";
@@ -987,8 +991,10 @@ Then run \`${SELF} detect\` again. \`${SELF} doctor\` explains anything that loo
           console.log(`    ${String(w.name).padEnd(10)} ${String(w.usedPercent ?? "?").padStart(3)}% used${w.resetsAt ? `, resets ${when(w.resetsAt)}` : ""}${blockingWindow(s) === w && s.allowed === false ? "  ← blocking" : ""}`);
         }
         for (const c of r.cooldowns) console.log(`    cooldown ${c.target} until ${when(c.until)} [${c.code ?? c.cls}]`);
-        if (!s && !r.cooldowns.length) console.log("    (Claude reports quota during calls; Codex is read live; others report only walls)");
+        if (!s && !r.cooldowns.length) quiet = true;
       }
+      // Said once, not under every provider with no signal (found for real, D-218: three times in a row).
+      if (quiet) console.log("\n· no signal yet: Claude reports its usage during calls and Codex is read live; the others say nothing until they hit a limit.");
       await gw.close();
       return 0;
     }
