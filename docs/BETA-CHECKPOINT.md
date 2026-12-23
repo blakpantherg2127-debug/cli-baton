@@ -30,7 +30,8 @@ afterwards; finished relay branches were left for review.
   and fixed on 2026-12-22 alone (#215 and the D-217 follow-up). Expect testers to find more.
 - Handoffs are built from rules about what sessions contain, refined case by case; an unusual
   session can still produce an odd line.
-- Programmatic Antigravity sessions (another tool calling agy) can't be told apart from yours yet.
+- Antigravity marks no session as a program's; cli-baton recognises a tool calling agy on a schedule
+  by its repeated opening, which is a rule of thumb.
 - `doctor` and the help text show more than a first-time user needs.
 
 ## Never tried for real

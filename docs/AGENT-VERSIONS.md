@@ -45,8 +45,9 @@ below were seen for real), and `--pr` against a real GitHub repository.
 - Exit code 3 is the quota wall; its wording ("Individual quota reached … Resets in 163h20m53s",
   "upgrade your subscription to increase your limit") is read as a usage limit with its reset time.
 - The prompt is a command-line argument, so it is capped (Windows allows about 32k characters).
-- Programmatic agy sessions (another tool calling agy) can't yet be told apart from yours in its
-  session list; `continue` may pick the newest one.
+- agy marks no session as a program's: sessions whose "You are …" opening repeats on three or more
+  sessions (another tool calling agy on a schedule) and short health pings are skipped when looking
+  for yours.
 
 ### Gemini CLI
 - Google ended Gemini CLI sign-in for individual Google accounts (seen 2026-12-14): use your own
@@ -56,6 +57,9 @@ below were seen for real), and `--pr` against a real GitHub repository.
   inherits the trust you gave the repository; cli-baton never trusts a folder for you. If a relay
   stops with "untrusted folder", run `gemini` in the project once and choose "Trust folder".
 - Exit codes: 41 sign-in needed, 52/55 configuration, 53 quota, 130 cancelled.
+
+- Codex starts sessions for itself (its automatic review of a command in auto mode, sub-agents); they
+  are marked in the session header and never taken for yours.
 
 ### Any agent
 - Programs installed as `#!` scripts with no `.exe` (a `make` wrapper, say) are run through Git's `sh`
