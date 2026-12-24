@@ -71,7 +71,7 @@ export async function writeHandoffFiles(gw, id, { fromName, cwd, tool, brief }) 
  */
 export function scopeText(keepGoing) {
   return keepGoing
-    ? "First finish what was interrupted. Then work through everything else the user asked for in this session that isn't done yet, oldest first, checking the repo to see what is really done. Do only what they asked for: don't invent work. Leave out anything that deletes data, publishes or sends something, spends money, or that the user wanted to decide or approve first. End by listing what you did and what you left out, and why."
+    ? "First finish what was interrupted. Then work through everything else the user asked for in this session that isn't done yet, oldest first, checking the repo to see what is really done. Work they put off ('later', 'not yet') is part of it. Do only what they asked for: don't invent work. Leave out anything that deletes data, publishes or sends something, spends money, or that the user wanted to decide or approve first. End by listing what you did and what you left out, and why."
     : "Finish only the task that was interrupted, then stop. Don't start other work from the session, even if the handoff lists it as open: end by saying what is still open.";
 }
 

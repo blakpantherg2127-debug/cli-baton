@@ -52,7 +52,7 @@ import { inferVerify } from "./infer-verify.js";
 import { projectChecks, runProjectCheck, describeProjectFailure, notInstalled, loosenedConfig, checksWithOriginalConfig } from "./project-checks.js";
 export { TEST_FILE, TEST_DATA };
 import { takeRelayLock } from "./supervise.js";
-import { newLedger, correct, addFindings, live, unmet, describeLedger, carryOver, settleByRelay, ledgerRows } from "./requirements.js";
+import { askSentences, newLedger, correct, addFindings, live, unmet, describeLedger, carryOver, settleByRelay, ledgerRows } from "./requirements.js";
 import { openDraftPr, prBody } from "./pr.js";
 import { NOTIFY_STATUSES } from "./notify.js";
 import { appendEvent, makeEvent } from "./events.js";
@@ -1720,6 +1720,14 @@ function reopen(st) {
 const FOLLOW_UP = /^\W*(?:also|and|but|or|actually|no\b|now|then|next|after|before|plus|make|it|its|that|this|these|those|they|them|don'?t|do not|never|always|keep|only|instead|sorry|wait|oh|yes|ok(?:ay)?|the (?:same|other|rest))\b/i;
 const QUESTION = /\?\s*$/, REQUEST_QUESTION = /^\W*(?:can|could|would|will) (?:you|we)\b/i;
 
+// "Leave that for later.", "Don't write it yet.", "Only this for now.", "Stop after that.": about when, not what.
+const IT = "(?:that|it|this|these|those|them|the rest)";
+const POSTPONED = new RegExp([
+  `^\\W*(?:(?:but|and|so|please|we can|we'll|let'?s|you can|i'll)\\s+)*(?:leave|save|keep|do|get to|come back to)\\s+${IT}(?:\\s+one)?\\s+(?:for later|later(?: on)?|for now|afterwards)\\W*$`,
+  `^\\W*(?:(?:but|and|so|please)\\s+)*(?:don['’]?t|do not)\\s+(?:write|do|start|build|touch|make|add|implement|begin)(?:\\s+(?:on\\s+)?${IT})?\\s+(?:yet|for now|now)\\W*$`,
+  `^\\W*(?:not yet|only ${IT} for now|stop (?:after (?:that|this|it)|there|here)|hold off(?: on ${IT})?)(?: for now)?\\W*$`
+].join("|"), "i");
+
 /**
  * The user's messages a picked-up relay has to show done (D-226). The task that was interrupted: the
  * last message that starts a task, and everything said after it; a message that only adds to the one
@@ -1744,7 +1752,10 @@ export function ledgerFrom(gw, st) {
   if (st.goal) return newLedger(st.goal);
   let turns = [];
   try { turns = (gw.sessionStore.load(st.sessionId).turns ?? []).filter((t) => t.role === "user" && t.text); } catch { /* no session */ }
-  const [first, ...rest] = askedFor(turns.map((t) => t.text), { all: st.keepGoing });
+  // "Leave that for later" holds until the user moves on to it, and with --keep-going later is now (seen
+  // live, D-226: the agent did the postponed work and the check had it taken out again).
+  const texts = askedFor(turns.map((t) => t.text), { all: st.keepGoing });
+  const [first, ...rest] = texts.map((t, i) => (st.keepGoing || i < texts.length - 1 ? askSentences(t).filter((s) => !POSTPONED.test(s)).join(" ") : t)).filter(Boolean);
   const L = newLedger(first ?? "");
   for (const t of rest) correct(L, t);
   return L;

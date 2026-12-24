@@ -795,6 +795,14 @@ test("D-226: a picked-up relay checks the task that was interrupted, not the ses
   assert.deepEqual(askedFor([A, "How does the export work?"]), [A], "a question isn't work");
   assert.deepEqual(askedFor([A, "Can you build a login form too?"]), ["Can you build a login form too?"]);
   assert.deepEqual(askedFor(["fix it"]), ["fix it"], "all there is");
+  // Postponed work: with --keep-going it is due, so "leave that for later" isn't a rule to check against it.
+  const later = ["Add multiply(a, b) to calc.py with a test.", "Leave that for later. Add subtract(a, b) to calc.py with a test first."];
+  assert.deepEqual(items(later, { keepGoing: true }), ["Add multiply(a, b) to calc.py with a test.", "Add subtract(a, b) to calc.py with a test first."]);
+  assert.ok(items(later).includes("Leave that for later."), "without it, multiply stays put off");
+  assert.deepEqual(items(["Later I'll need a summary function in src/export.js. Don't write it yet.", "Now write the summary function."]), ["Later I'll need a summary function in src/export.js.", "Now write the summary function."], "the user moved on to it");
+  for (const put of ["Leave that for later.", "Don't write it yet.", "Do it later.", "Only this for now.", "Stop after that.", "But don't start on it yet.", "Not yet."]) assert.deepEqual(items([`Add a login form. ${put}`], { keepGoing: true }), ["Add a login form."], put);
+  // A rule or a feature that sounds like a delay is kept: dropping it could call the work done without it.
+  for (const keep of ["Let users save articles for later.", "Stop after 3 failed tries.", "Don't show items that haven't shipped yet.", "Show a note when the order has not shipped yet.", "Retry it five minutes later.", "Only admins can see the page for now."]) assert.deepEqual(items([keep], { keepGoing: true }), [keep], "kept");
 });
 
 test("D-226: by default the next agent finishes the interrupted task and stops; --keep-going does the rest you asked for", async () => {
