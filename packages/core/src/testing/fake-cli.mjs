@@ -205,9 +205,6 @@ async function main() {
     return 0;  // Pi's JSON mode exits 0 even when the model call failed.
   }
   // gemini
-  if (mode === "quota-loop") { // asks again and again, as the real one does when its quota is used up
-    for (let n = 1; ; n++) { process.stderr.write(`Attempt ${n} failed: ${step.resetText ?? QUOTA.gemini}. Retrying after 30ms...\n`); await new Promise((r) => setTimeout(r, 30)); }
-  }
   if (fail) { process.stdout.write(JSON.stringify({ error: { type: "ApiError", message: fail, code: mode === "quota" ? 429 : 1 } })); return 1; }
   process.stdout.write(JSON.stringify({ response: answer, stats: { models: { [argVal("-m") ?? "gemini-default"]: { tokens: { prompt: Math.ceil(prompt.length / 4), candidates: Math.ceil(answer.length / 4) } } } } }));
   return 0;

@@ -125,17 +125,12 @@ export function geminiError(r, { hasApiKey = false, origin = null } = {}) {
 }
 
 /**
- * Out of quota, Gemini CLI asks again up to ten times with growing pauses, and says so on stderr: a
- * check sat there until its 5 minutes were up (found for real, D-231). A prompt is stopped at the third
- * refusal in a row, about 15 seconds in. An agent turn may have work under way and a per-minute limit
- * clears by itself, so it gets until the sixth, past a minute. Overload (5xx) is left to Gemini.
+ * The model that answered. Choosing a model by itself, Gemini CLI first asks a small one which to use and
+ * lists that one first, so its name was reported as the one that did the work (found for real, D-233).
  */
-export function geminiQuotaLoop(stderr, { attempts = 3 } = {}) {
-  const tries = [...String(stderr).matchAll(/^Attempt (\d+) failed(?: with (?:status )?429\b|: [^\n]*(?:quota|rate.?limit|exhausted))[^\n]*/gim)];
-  const last = tries.at(-1);
-  if (!last || Number(last[1]) < attempts) return null;
-  const said = [...stderr.matchAll(/"message"\s*:\s*"([^"\\]{1,300})/g)].at(-1)?.[1] ?? last[0];
-  return new GatewayError(`gemini: out of quota, still refused on attempt ${last[1]}: ${said.slice(0, 300)}`, { code: "QUOTA_LIMIT" });
+export function geminiModel(models) {
+  const all = Object.entries(models ?? {});
+  return (all.findLast(([, m]) => m?.roles?.main && !(m.roles.main.totalErrors >= m.roles.main.totalRequests)) ?? all.find(([, m]) => m?.roles?.main) ?? all[0])?.[0];
 }
 
 export default defineAdapter({
@@ -177,7 +172,7 @@ export default defineAdapter({
     for (const a of req.target.extraArgs ?? []) args.push(a);
     let prompt = req.prompt;
     if (req.schema) prompt += `\n\n${schemaInstructions(req.schema)}`;
-    const r = await ctx.spawn({ bin, args, stdin: prompt, cwd: req.mode === "agent" ? req.cwd : ctx.workDir, stopOn: (stderr) => geminiQuotaLoop(stderr, { attempts: req.mode === "agent" ? 6 : 3 }) });
+    const r = await ctx.spawn({ bin, args, stdin: prompt, cwd: req.mode === "agent" ? req.cwd : ctx.workDir });
     const j = parseGeminiJson(r.stdout);
     const failure = geminiError(r, { hasApiKey: Boolean(envOf(ctx, "GEMINI_API_KEY")), origin });
     if (failure) throw failure;
@@ -186,6 +181,6 @@ export default defineAdapter({
     if (!text) throw new GatewayError("gemini returned an empty response", { code: "EMPTY_OUTPUT" });
     const models = j.stats?.models ? Object.values(j.stats.models) : [];
     const tok = models.reduce((a, m) => ({ input: a.input + Number(m?.tokens?.prompt ?? 0), output: a.output + Number(m?.tokens?.candidates ?? 0) }), { input: 0, output: 0 });
-    return { text, usage: { input: tok.input || estimateTokens(prompt, "gemini"), output: tok.output || estimateTokens(text, "gemini") }, model: Object.keys(j.stats?.models ?? {})[0] ?? req.target.model };
+    return { text, usage: { input: tok.input || estimateTokens(prompt, "gemini"), output: tok.output || estimateTokens(text, "gemini") }, model: geminiModel(j.stats?.models) ?? req.target.model };
   }
 });
