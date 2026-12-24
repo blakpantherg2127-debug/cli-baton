@@ -460,7 +460,7 @@ async function main() {
       const sharedDir = defaultSharedDir();
       const { rmSync } = await import("node:fs");
       const { dirname } = await import("node:path");
-      const p = ins.uninstallPlan(info, { purge: flags.has("--purge"), sharedDir, loginItemFile: plan.file, hookFile: w.hookStatus({ file: hookFile }) ? hookFile : null, skillFiles: sk.installedSkillFiles(sharedDir) });
+      const p = ins.uninstallPlan(info, { purge: flags.has("--purge"), sharedDir, loginItemFile: plan.file, hookFile: w.hookStatus({ file: hookFile }) || w.hookStatus({ file: hookFile, restart: true }) ? hookFile : null, skillFiles: sk.installedSkillFiles(sharedDir) });
       if (info.method === "npx") { console.log("This is a temporary npx copy: there is nothing installed to remove."); }
       console.log(p.steps.length ? "This removes:" : "Nothing to remove.");
       for (const s of p.steps) console.log(`  - ${s.why}${s.path ? `: ${s.path}` : s.cmd ? `: ${s.cmd.join(" ")}` : ""}`);
@@ -484,7 +484,7 @@ async function main() {
           r = { ok: !auto.loginItemStatus(plan).installed, detail: "" };
         }
         else if (s.kind === "skills") { const res = sk.uninstallSkill({ stateDir: sharedDir }); r = { ok: true, detail: "" }; for (const f of res.kept) console.log(`  kept ${f}: it was edited since cli-baton installed it`); }
-        else if (s.kind === "hook") { w.uninstallHook({ file: s.path }); r = { ok: true }; }
+        else if (s.kind === "hook") { w.uninstallHook({ file: s.path }); w.uninstallHook({ file: s.path, restart: true }); r = { ok: true }; }
         else r = ins.runStep(s);
         console.log(`${r.ok ? "✓" : "✗"} ${s.why}${r.later ? " (a moment after this command exits)" : ""}${r.ok || !r.detail ? "" : `: ${r.detail}`}`);
         if (!r.ok) bad++;
@@ -537,8 +537,17 @@ async function main() {
         if (flags.has("--install")) {
           const r = auto.installLoginItem(plan);
           console.log(`watch will start at login: ${r.file}\nlog: ${r.log}${r.warning ? `\nnote: ${r.warning}` : ""}\nRemove with: ${SELF} watch --uninstall`);
+          // Claude Code goes on by itself at the reset, also with work a relay already took over (D-230).
+          if (verify) {
+            const w = await import("../src/wall.js"), command = w.restartHookCommand();
+            if (command) {
+              const h = w.installHook({ file: w.settingsPath({ user: true }), command, restart: true });
+              console.log(`Claude Code restarts a task by itself when its limit resets. ${h.added ? "Added a hook" : "A hook"} in ${h.file} ${h.added ? "that " : ""}stops that for work a relay took over.`);
+            }
+          }
         } else if (flags.has("--uninstall")) {
           const r = auto.uninstallLoginItem(plan);
+          { const w = await import("../src/wall.js"), file = w.settingsPath({ user: true }); if (w.uninstallHook({ file, restart: true }).removed) console.log(`Removed the restart hook from ${file}.`); }
           console.log(r.removed ? `Removed ${r.file}. (A watch that is running now stops at logout, or end it yourself.)` : `Not installed (${r.file}).`);
         } else {
           const st = auto.loginItemStatus(plan);
@@ -546,7 +555,8 @@ async function main() {
         }
         return 0;
       }
-      const { watchWalls, actOnWall, relayRefusal } = await import("../src/watch.js");
+      const { watchWalls, actOnWall, relayRefusal, startWhenQuiet } = await import("../src/watch.js");
+      const { readRelay, relayActive } = await import("../src/relay.js");
       const { desktopNotify } = await import("../src/wall.js");
       const { defaultSharedDir } = await import("../src/state.js");
       const { spawn } = await import("node:child_process");
@@ -591,7 +601,16 @@ async function main() {
       } : null;
       const w = watchWalls({
         onWall: (wall) => {
-          const r = actOnWall(gw, wall, { notify: (n) => desktopNotify(n), startRelay });
+          const say = (message) => { desktopNotify({ title: "cli-baton", message }); console.log(`  ${message}`); };
+          const later = startRelay ? (x) => startWhenQuiet(x, {
+            busy: w.busy, lastStopped: w.lastStopped, start: (y) => !relayActive(readRelay({ stateDir: join(y.cwd, ".clibaton") })) && startRelay(y),
+            onEnd: (why) => {
+              if (why === "started") say(`The other session stopped, so the relay is finishing the task in ${x.cwd}.`);
+              else if (why === "busy") say(`No relay in ${x.cwd}: another session is still working there. Start it yourself with: cli-baton relay --pickup`);
+              else if (why === "reset") console.log(`  no relay in ${x.cwd}: the limit reset while another session was working there`);
+            }
+          }) : null;
+          const r = actOnWall(gw, wall, { notify: (n) => desktopNotify(n), startRelay: later });
           console.log(`${new Date().toLocaleTimeString()}  ${r.message}`);
         },
         onError: (e) => console.error(`watch: ${e.message}`)
@@ -893,6 +912,12 @@ Then run \`${SELF} detect\` again. \`${SELF} doctor\` explains anything that loo
       for (const p of await gw.doctor()) {
         if (!p.installed) { console.log(`· ${p.adapter.padEnd(10)} ${p.adapter === "opencode" && ocDesktop ? "OpenCode Desktop found (its sessions can be continued); no opencode command on PATH" : p.reason ?? "not installed"}`); continue; }
         console.log(`✓ ${p.adapter.padEnd(10)} ${p.version ?? "?"}  driver: ${p.selected ?? "none"}`);
+        if (p.adapter === "claude") {
+          const auto = await import("../src/autostart.js"), w = await import("../src/wall.js"), item = auto.loginItem({}).file;
+          let relays = false;
+          try { relays = readFileSync(item, "utf8").includes("--relay") && !w.hookStatus({ file: w.settingsPath({ user: true }), restart: true }); } catch { /* no login item, or settings it can't read */ }
+          if (relays) console.log(`     ! Claude Code restarts a task by itself when its limit resets, also one a relay finished. Stop that with: ${SELF} watch --install --relay auto`);
+        }
         // OpenCode and Pi (D-181) run whatever model you set up in them, often a paid one: used only when named.
         if (p.experimental) console.log(`     ! ${p.experimental}; used only when you name it (--on ${p.adapter}) or add it with \`cli-baton models\``);
         for (const d of p.drivers ?? []) console.log(`     ${d.available ? (d.id === p.selected ? "▶" : "·") : "✗"} ${d.id.padEnd(11)} ${d.reason}`);

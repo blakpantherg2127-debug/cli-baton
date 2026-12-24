@@ -19,7 +19,7 @@
 // modification time changed (that is where new logs appear). A missed event costs a delay of one
 // sweep, never a missed wall.
 import { watch as fsWatch, openSync, readSync, closeSync, fstatSync, existsSync, readdirSync, statSync } from "node:fs";
-import { join } from "node:path";
+import { join, resolve, sep } from "node:path";
 import { claudeProjectsDir, codexSessionsDir } from "./locate.js";
 import { parseResetTime } from "./errors.js";
 import { readRelay, relayActive } from "./relay.js";
@@ -33,6 +33,8 @@ const IDLE_MS = 30 * 60000;          // forget files idle this long
 const SKEW_MS = 5000;
 const SAME_WALL_MS = 2 * 60000;      // two records of one wall name its reset within this
 const POLL_MS = 2000;                // the sweep that backs up native file events
+const BUSY_MS = 2 * 60000;           // a session that wrote its log this recently is still at work
+const HOLD_MS = 30 * 60000;          // how long a relay waits for one (D-230)
 const MAX_DIRS = 5000;               // a folder tree larger than this is not swept (events only)
 const FULL_EVERY = 15;               // every 15th sweep lists every folder, whatever its mtime says
 
@@ -79,7 +81,7 @@ export function codexLine(line) {
  * Native file events do most of the work; a sweep every `pollMs` (default 2 s; 0 turns it off)
  * catches what the events miss. `events: false` turns native events off (tests, network drives).
  * @param {{env?: object, onWall: (w: object) => void, onError?: (e: Error) => void, now?: () => number, dirs?: {claude?: string, codex?: string}, pollMs?: number, events?: boolean}} o
- * @returns {{watching: number, close(): void, scan(file: string, tool: "claude"|"codex"): void, sweep(): void}}
+ * @returns {{watching: number, busy(wall: object): boolean, lastStopped(wall: object): object, close(): void, scan(file: string, tool: "claude"|"codex"): void, sweep(): void}}
  */
 export function watchWalls(o) {
   const env = o.env ?? process.env;
@@ -93,6 +95,7 @@ export function watchWalls(o) {
   const emit = (w, st, file) => {
     if (w.ts && w.ts < startedAt - SKEW_MS) return;     // history, not news
     const cwd = w.cwd ?? st.cwd ?? null;
+    if (w.stopped !== false) { st.wall = { ...w, cwd, sessionId: w.sessionId ?? st.sessionId ?? null, file }; st.wallAt = now(); }
     // Codex tells of one wall twice, 100% used and then the turn it cut off, with reset times that
     // differ by seconds. The second is news only because the work stopped (D-227).
     const place = `${w.tool}|${cwd ?? ""}`, prev = last.get(place);
@@ -137,6 +140,8 @@ export function watchWalls(o) {
       if (st.carry === null) lines = lines.slice(1); else lines[0] = st.carry + lines[0];
       st.carry = lines.pop() ?? "";
       if (st.carry.length > 1024 * 1024) st.carry = null; // a runaway line: resync at the next newline
+      // A Claude Code session's folder can change as it works: its newest line has it.
+      if (tool === "claude") { const i = text.lastIndexOf('"cwd":"'), m = i >= 0 && /^"cwd":("(?:[^"\\]|\\.)*")/.exec(text.slice(i, i + 2000)); if (m) try { st.cwd = JSON.parse(m[1]); } catch { /* cut off */ } }
       for (const line of lines) {
         if (tool === "claude") { const w = claudeWall(line); if (w) emit(w, st, file); }
         else {
@@ -207,12 +212,44 @@ export function watchWalls(o) {
   const evict = setInterval(() => { const cut = now() - IDLE_MS; for (const [f, st] of files) if (st.seen < cut) files.delete(f); if (seen.size > 1000) { seen.clear(); last.clear(); } }, IDLE_MS);
   evict.unref();
 
+  // Two sessions in one folder (seen for real, D-230): a relay for the first to stop would work beside
+  // the other. `busy` is one still writing its log, apart from the stopped session's own helpers';
+  // `lastStopped` is the wall of the session that stopped last, which has the folder's newest work.
+  const here = (wall) => [...files].filter(([f, st]) => st.cwd && samePath(st.cwd, wall.cwd) && !(wall.file && f.startsWith(wall.file.replace(/\.jsonl$/, "") + sep)));
+  const stoppedNow = (st) => st.wallAt != null && st.seen - st.wallAt < SKEW_MS;
+
   return {
+    busy: (wall) => { sweep(); return here(wall).some(([f, st]) => f !== wall.file && !stoppedNow(st) && now() - st.seen < BUSY_MS); },
+    lastStopped: (wall) => here(wall).filter(([, st]) => stoppedNow(st)).map(([, st]) => st).sort((a, b) => b.wallAt - a.wallAt)[0]?.wall ?? wall,
     watching: o.events === false ? live.length : watchers.length,
     scan,
     sweep,
     close() { clearInterval(evict); if (poll) clearInterval(poll); for (const w of watchers) w.close(); files.clear(); dirs.clear(); }
   };
+}
+
+const samePath = (a, b) => { const n = (p) => { const r = resolve(String(p)); return process.platform === "win32" ? r.toLowerCase() : r; }; return Boolean(a && b) && n(a) === n(b); };
+
+const holding = new Set(); // folders where a relay is waiting
+/**
+ * Starts the relay for a wall now, or once no other session is at work in that folder: "started",
+ * "skipped" or "waiting". While it waits, `onEnd(why)` says how that ended: "started", "skipped",
+ * "busy" (the other session never stopped) or "reset" (the limit reset first, so the agent goes on itself).
+ */
+export function startWhenQuiet(wall, { busy, lastStopped = (w) => w, start, onEnd = () => {}, now = Date.now, everyMs = 15000, holdMs = HOLD_MS }) {
+  const place = `${resolve(String(wall.cwd))}`;
+  if (holding.has(place)) return "waiting";
+  if (!busy(wall)) return start(wall) ? "started" : "skipped";
+  holding.add(place);
+  const since = now();
+  const timer = setInterval(() => {
+    const end = (why) => { clearInterval(timer); holding.delete(place); onEnd(why); };
+    if (wall.until && now() >= wall.until) return end("reset");
+    if (busy(wall)) return now() - since >= holdMs ? end("busy") : undefined;
+    end(start(lastStopped(wall)) ? "started" : "skipped");
+  }, everyMs);
+  timer.unref?.();
+  return "waiting";
 }
 
 function mtimeOf(p) {
@@ -253,7 +290,8 @@ const TOOL_NAMES = { claude: "Claude Code", codex: "Codex" };
 /**
  * What `cli-baton watch` does with a wall: cool that agent's targets until the reset (so every
  * cli-baton command routes around it), notify, and optionally start a relay in that folder.
- * @returns {{cooled: string[], relay: "started"|"running"|"skipped"|null}}
+ * `startRelay` returns true, false, or "waiting" when it starts later (startWhenQuiet).
+ * @returns {{cooled: string[], relay: "started"|"waiting"|"running"|"skipped"|null}}
  */
 export function actOnWall(gw, wall, { notify = () => {}, startRelay = null, now = Date.now, fallbackMs = 3600000 } = {}) {
   const ids = Object.values(gw.config.targets).filter((t) => t.adapter === wall.tool).map((t) => t.id);
@@ -265,11 +303,12 @@ export function actOnWall(gw, wall, { notify = () => {}, startRelay = null, now 
   // Used up but not cut off: the work may be finished, so nothing is started for it (D-227).
   if (startRelay && wall.cwd && wall.stopped !== false) {
     if (relayActive(readRelay({ stateDir: join(wall.cwd, ".clibaton") }))) relay = "running";
-    else relay = startRelay(wall) ? "started" : "skipped";
+    else { const r = startRelay(wall); relay = r === "waiting" ? r : r && r !== "skipped" ? "started" : "skipped"; }
   }
   const where = wall.cwd ? ` in ${wall.cwd}` : "";
   const message = relay === "started"
     ? `${name} hit its limit (resets ${when}). Starting a relay to finish the task on your other agents${where}.`
+    : relay === "waiting" ? `${name} hit its limit (resets ${when}). Another session is still working${where}, so the relay starts when that one stops.`
     : relay === "running" ? `${name} hit its limit (resets ${when}). The relay${where} carries on with your other agents.`
     : `${name} hit its limit (resets ${when}). Continue elsewhere: cli-baton continue, or cli-baton relay --pickup --verify "<tests>"${where}.`;
   if (!wall.followUp || relay) notify({ title: `cli-baton: ${name} hit its limit`, message });

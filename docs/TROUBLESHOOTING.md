@@ -71,6 +71,11 @@ files unattended, set that in its config or in the target's `extraArgs`, and do 
 folder you're willing to let it change. Pass `verify` to have cli-baton run your test command
 itself after each agent turn and record the result.
 
+**Claude Code started on a task the relay already finished.** It goes on by itself when its limit
+resets. Run `cli-baton watch --install --relay auto` once: it adds the hook that stops that restart
+(`cli-baton doctor` says if it's missing). Or turn it off for every session with
+`"autoContinueAtUsageLimit": false` in `~/.claude/settings.json`.
+
 **No notification when Claude hit its limit.** The hook is opt-in: run `npx cli-baton hooks status`
 in the project (or `--user`), then `hooks install`. It uses Claude Code's `StopFailure` event
 (`rate_limit`). Its last event is in `.clibaton/last-wall.json`. Notifications use a Windows
