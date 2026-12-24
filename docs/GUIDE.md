@@ -225,7 +225,7 @@ relay already took over. So `watch --install --relay auto` adds a small hook to 
 settings (`~/.claude/settings.json`) that stops that one restart and tells you which branch the work is
 on. It never touches what you type, and `watch --uninstall` takes it out again.
 
-`watch --install` starts it at every login (no admin rights) and `watch --uninstall` removes it. It reads only newly
+`watch --install` starts it now and at every login (no admin rights) and `watch --uninstall` removes it. It reads only newly
 written bytes, so it costs nothing while you work.
 
 Headless (`--print`, `run --agent`) there's no one to approve, so the agent can only read unless

@@ -70,6 +70,16 @@ export function upgradePlan(info, { ref = null, npm = "npm" } = {}) {
   return { steps, note: info.method === "git" ? `This copy is the git checkout in ${cwd}. Upgrading fast-forwards it; uncommitted edits or local commits stop the upgrade instead of being overwritten.` : null };
 }
 
+/** The commit an app folder is on, or null. */
+export const commitOf = (dir) => { const r = dir ? spawnSync("git", ["-C", dir, "rev-parse", "HEAD"], { encoding: "utf8", timeout: 10000, windowsHide: true }) : null; return r?.status === 0 ? r.stdout.trim() : null; };
+
+/** What an upgrade brought, newest first, in the words of each change (without its numbers). */
+export function whatsNew(dir, from, to) {
+  if (!dir || !from || !to || from === to) return [];
+  const r = spawnSync("git", ["-C", dir, "log", "--no-merges", "--format=%s", `${from}..${to}`], { encoding: "utf8", timeout: 10000, windowsHide: true });
+  return r.status === 0 ? r.stdout.split(/\r?\n/).map((l) => l.replace(/(?:\s*\((?:#\d+|D-\d+(?:, D-\d+)*)\))+\s*$/, "").trim()).filter(Boolean) : [];
+}
+
 /** What `uninstall` removes. Nothing outside this list is touched. */
 export function uninstallPlan(info, { purge = false, env = process.env, npm = "npm", sharedDir = defaultSharedDir(env), loginItemFile = null, hookFile = null, skillFiles = [] } = {}) {
   const steps = [];

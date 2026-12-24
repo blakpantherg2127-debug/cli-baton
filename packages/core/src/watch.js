@@ -231,6 +231,8 @@ export function watchWalls(o) {
 const samePath = (a, b) => { const n = (p) => { const r = resolve(String(p)); return process.platform === "win32" ? r.toLowerCase() : r; }; return Boolean(a && b) && n(a) === n(b); };
 
 const holding = new Set(); // folders where a relay is waiting
+/** How many relays are waiting for another session to stop. */
+export const waitingToStart = () => holding.size;
 /**
  * Starts the relay for a wall now, or once no other session is at work in that folder: "started",
  * "skipped" or "waiting". While it waits, `onEnd(why)` says how that ended: "started", "skipped",
