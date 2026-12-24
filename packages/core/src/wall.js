@@ -99,25 +99,40 @@ function writeSettings(file, s) {
   renameSync(tmp, file);
 }
 
-/** Adds the StopFailure hook (idempotent). Returns { file, added }. */
-export function installHook({ file, command, matcher = "rate_limit" }) {
+/** The hook that answers Claude Code's own restart at the reset (D-230), or null for a temporary npx copy. */
+export function restartHookCommand({ entry = process.argv[1], node = process.execPath } = {}) {
+  if (!entry || /[\\/]_npx[\\/]/.test(entry)) return null;
+  const fwd = (p) => p.replace(/\\/g, "/");
+  return `"${fwd(node)}" "${fwd(join(dirname(entry), "cli-baton-restart.js"))}"`;
+}
+const RESTART_HOOK = { event: "UserPromptSubmit", mark: /cli-baton-restart\.js"?\s*$/ };
+
+/**
+ * Adds a hook (idempotent): the StopFailure one, or with `restart` the UserPromptSubmit one. The
+ * restart hook's command is brought up to date when cli-baton moved. Returns { file, added }.
+ */
+export function installHook({ file, command, matcher = "rate_limit", restart = false }) {
   const s = readJson(file);
+  const { event, mark } = restart ? RESTART_HOOK : { event: "StopFailure", mark: MARK };
   s.hooks ??= {};
-  s.hooks.StopFailure ??= [];
-  const exists = s.hooks.StopFailure.some((g) => (g.hooks ?? []).some((h) => MARK.test(h.command ?? "")));
-  if (!exists) s.hooks.StopFailure.push({ matcher, hooks: [{ type: "command", command, timeout: 30 }] });
-  if (!exists) writeSettings(file, s);
-  return { file, added: !exists };
+  s.hooks[event] ??= [];
+  const ours = s.hooks[event].flatMap((g) => g.hooks ?? []).find((h) => mark.test(h.command ?? ""));
+  if (!ours) s.hooks[event].push({ ...(restart ? {} : { matcher }), hooks: [{ type: "command", command, timeout: restart ? 10 : 30 }] });
+  const moved = restart && ours && ours.command !== command;
+  if (moved) ours.command = command;
+  if (!ours || moved) writeSettings(file, s);
+  return { file, added: !ours };
 }
 
-/** Removes cli-baton's StopFailure hook, leaving everything else as it was. Returns { file, removed }. */
-export function uninstallHook({ file }) {
+/** Removes cli-baton's StopFailure hook (with `restart`, the other one), leaving everything else as it was. Returns { file, removed }. */
+export function uninstallHook({ file, restart = false }) {
   if (!existsSync(file)) return { file, removed: 0 };
   const s = readJson(file);
-  const groups = s.hooks?.StopFailure ?? [];
+  const { event, mark } = restart ? RESTART_HOOK : { event: "StopFailure", mark: MARK };
+  const groups = s.hooks?.[event] ?? [];
   let removed = 0;
-  const kept = groups.map((g) => ({ ...g, hooks: (g.hooks ?? []).filter((h) => { const ours = MARK.test(h.command ?? ""); if (ours) removed++; return !ours; }) })).filter((g) => g.hooks.length);
-  if (s.hooks) { if (kept.length) s.hooks.StopFailure = kept; else delete s.hooks.StopFailure; if (!Object.keys(s.hooks).length) delete s.hooks; }
+  const kept = groups.map((g) => ({ ...g, hooks: (g.hooks ?? []).filter((h) => { const ours = mark.test(h.command ?? ""); if (ours) removed++; return !ours; }) })).filter((g) => g.hooks.length);
+  if (s.hooks) { if (kept.length) s.hooks[event] = kept; else delete s.hooks[event]; if (!Object.keys(s.hooks).length) delete s.hooks; }
   if (removed) {
     // Nothing else changed since cli-baton added its hook: the original goes back byte for byte (its
     // formatting too) and the backup with it. Otherwise your later edits are kept, and so is the backup.
@@ -129,7 +144,8 @@ export function uninstallHook({ file }) {
   return { file, removed };
 }
 
-export function hookStatus({ file }) {
+export function hookStatus({ file, restart = false }) {
   const s = existsSync(file) ? readJson(file) : {};
-  return (s.hooks?.StopFailure ?? []).some((g) => (g.hooks ?? []).some((h) => MARK.test(h.command ?? "")));
+  const { event, mark } = restart ? RESTART_HOOK : { event: "StopFailure", mark: MARK };
+  return (s.hooks?.[event] ?? []).some((g) => (g.hooks ?? []).some((h) => mark.test(h.command ?? "")));
 }

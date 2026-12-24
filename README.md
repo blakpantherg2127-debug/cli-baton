@@ -18,7 +18,8 @@ cli-baton relay "add CSV export to the reports page"   # or start a task and lea
   every turn, and never merges or pushes to your branches. Don't carry on in the old session meanwhile.
 
 In our tests, eight tasks were cut off by simulated limits at random points. With `relay` **8 of 8**
-finished; with nobody there to carry on, **1 of 8** did ([RelayBench](docs/bench/RELAY.md)).
+finished; with nobody there to carry on, **1 of 8** did ([RelayBench](docs/bench/RELAY.md)). Claude Code
+can now go on by itself once its limit resets; `relay` does the work during the wait.
 
 **Still at your desk?** `cli-baton continue` opens your next agent with a handoff. In
 [our comparison](docs/bench/FREE-PROMPT.md) it finished 6 of 6 jobs; typing "read the last agent's
@@ -266,7 +267,14 @@ limit, even when you use them directly, from their own log records, with the exa
 cli-baton routes around that agent until the reset and notifies you. `watch --relay auto` also starts
 `relay --pickup` in that folder, so the task carries on without you. It checks the work with the test
 command the session or the project shows (`--relay "npm test"` names one); with none, it checks the
-work against what you asked. A session that used up its limit but was not cut off is left alone.
+work against what you asked. A session that used up its limit but was not cut off is left alone, and
+if another session is still working in that folder, the relay waits until it stops.
+
+**Claude Code's own restart:** Claude Code goes on by itself when its limit resets, also with work a
+relay already took over. So `watch --install --relay auto` adds a small hook to Claude Code's user
+settings (`~/.claude/settings.json`) that stops that one restart and tells you which branch the work is
+on. It never touches what you type, and `watch --uninstall` takes it out again.
+
 `watch --install` starts it at every login (no admin rights) and `watch --uninstall` removes it. It reads only newly
 written bytes, so it costs nothing while you work.
 
