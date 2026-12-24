@@ -135,7 +135,7 @@ export async function dashboardReport(gw, { cwds = [], projects = null, now = Da
     const byId = new Map();
     for (const st of listRelays(view)) {
       states.push(st);
-      const row = relayRow(st, project, now, st.pid ? alive(st.pid) : false);
+      const row = relayRow(st, project, now, st.pid ? alive(st.pid, st.writtenAt) : false);
       row.path = path ?? null;
       row.repo = st.repo ?? path ?? null;
       relays.push(row);
@@ -143,7 +143,7 @@ export async function dashboardReport(gw, { cwds = [], projects = null, now = Da
     }
     const q = readQueue(view);
     if (q?.tasks) {
-      const running = q.status === "running" && q.pid && alive(q.pid);
+      const running = q.status === "running" && q.pid && alive(q.pid, q.writtenAt);
       for (const t of q.tasks) {
         if (byId.has(t.id)) { byId.get(t.id).queue = true; continue; } // started: shown as a relay
         if (FINISHED.has(t.status)) continue;

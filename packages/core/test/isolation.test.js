@@ -9,7 +9,8 @@ import { execFileSync, spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { createGateway } from "../src/index.js";
 import { GatewayError } from "../src/errors.js";
-import { relay, readRelay, listRelays, detectSetup } from "../src/relay.js";
+import { relay, readRelay, listRelays, detectSetup, relayActive } from "../src/relay.js";
+import { dashboardReport } from "../src/dashboard.js";
 import { runQueue, loadTasks, readQueue } from "../src/relay-queue.js";
 
 const CHILD = fileURLToPath(new URL("./fakes/relay-child.mjs", import.meta.url));
@@ -332,6 +333,18 @@ test("D-225: a killed relay resumes even when an unrelated program now has its p
     const refused = await run(["--resume"]);
     assert.notEqual(refused.code, 0);
     assert.match(refused.err, /already running/);
+    // status, the dashboard and the report see the same: a state written since the program started may be its own.
+    const gw = await createGateway({ detect: false, stateDir: false, sharedStateDir: false, config: { targets: {}, aliases: {} } });
+    const stateFile = join(dir, ".clibaton", "relays", "c2.json"), shown = async () => (await dashboardReport(gw, { projects: [{ name: "p", path: dir, stateDir: join(dir, ".clibaton") }], quota: false, sessions: false, events: false })).relays[0].phase;
+    const st = JSON.parse(readFileSync(stateFile, "utf8"));
+    writeFileSync(stateFile, JSON.stringify({ ...st, status: "running", pid: other.pid }));
+    assert.equal(await shown(), "running");
+    assert.equal(relayActive(readRelay({ stateDir: join(dir, ".clibaton") }, "c2")), true);
+    const long = new Date(Date.now() - 60000);
+    utimesSync(stateFile, long, long);
+    assert.equal(await shown(), "interrupted", "D-231: after a restart of the computer another program has the number");
+    assert.equal(relayActive(readRelay({ stateDir: join(dir, ".clibaton") }, "c2")), false);
+    await gw.close();
     // The lock is older than the program: the number was reused.
     const before = new Date(Date.now() - 60000);
     utimesSync(lock, before, before);

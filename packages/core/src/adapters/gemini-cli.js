@@ -124,6 +124,20 @@ export function geminiError(r, { hasApiKey = false, origin = null } = {}) {
   return new GatewayError(message, code ? { code } : {});
 }
 
+/**
+ * Out of quota, Gemini CLI asks again up to ten times with growing pauses, and says so on stderr: a
+ * check sat there until its 5 minutes were up (found for real, D-231). A prompt is stopped at the third
+ * refusal in a row, about 15 seconds in. An agent turn may have work under way and a per-minute limit
+ * clears by itself, so it gets until the sixth, past a minute. Overload (5xx) is left to Gemini.
+ */
+export function geminiQuotaLoop(stderr, { attempts = 3 } = {}) {
+  const tries = [...String(stderr).matchAll(/^Attempt (\d+) failed(?: with (?:status )?429\b|: [^\n]*(?:quota|rate.?limit|exhausted))[^\n]*/gim)];
+  const last = tries.at(-1);
+  if (!last || Number(last[1]) < attempts) return null;
+  const said = [...stderr.matchAll(/"message"\s*:\s*"([^"\\]{1,300})/g)].at(-1)?.[1] ?? last[0];
+  return new GatewayError(`gemini: out of quota, still refused on attempt ${last[1]}: ${said.slice(0, 300)}`, { code: "QUOTA_LIMIT" });
+}
+
 export default defineAdapter({
   id: "gemini-cli",
   kind: "cli",
@@ -163,7 +177,7 @@ export default defineAdapter({
     for (const a of req.target.extraArgs ?? []) args.push(a);
     let prompt = req.prompt;
     if (req.schema) prompt += `\n\n${schemaInstructions(req.schema)}`;
-    const r = await ctx.spawn({ bin, args, stdin: prompt, cwd: req.mode === "agent" ? req.cwd : ctx.workDir });
+    const r = await ctx.spawn({ bin, args, stdin: prompt, cwd: req.mode === "agent" ? req.cwd : ctx.workDir, stopOn: (stderr) => geminiQuotaLoop(stderr, { attempts: req.mode === "agent" ? 6 : 3 }) });
     const j = parseGeminiJson(r.stdout);
     const failure = geminiError(r, { hasApiKey: Boolean(envOf(ctx, "GEMINI_API_KEY")), origin });
     if (failure) throw failure;

@@ -1087,8 +1087,8 @@ Then run \`${SELF} detect\` again. \`${SELF} doctor\` explains anything that loo
         try { since = parseSince(flag("--since", "12h")); } catch (e) { console.error(e.message); return 2; }
         const shared = defaultSharedDir();
         const projects = projectFolders({ registryDir: shared, cwd: process.cwd() }).map((p) => ({ name: projectName(p), path: p, stateDir: join(p, ".clibaton") }));
-        const alive = (pid) => { try { process.kill(pid, 0); return true; } catch (e) { return e.code === "EPERM"; } };
-        const r = await overnightReport({ projects, eventsDir: shared, since, alive });
+        const { pidAlive } = await import("../src/supervise.js");
+        const r = await overnightReport({ projects, eventsDir: shared, since, alive: pidAlive });
         console.log(flags.has("--json") ? JSON.stringify(r, null, 2) : renderOvernight(r));
         return 0;
       }
@@ -1349,11 +1349,11 @@ main().then((code) => { if (code !== undefined) process.exitCode = code; }, asyn
 async function cutOffRelays() {
   const { join } = await import("node:path");
   const { readRelay } = await import("../src/relay.js");
-  const { interruptedRelays } = await import("../src/supervise.js");
+  const { interruptedRelays, readStateFile } = await import("../src/supervise.js");
   const { defaultSharedDir } = await import("../src/state.js");
   return interruptedRelays(defaultSharedDir(), (cwd, entry) => {
     const stateDir = join(cwd, ".clibaton");
-    if (entry.queue) { try { return JSON.parse(readFileSync(join(stateDir, "queue.json"), "utf8")); } catch { return null; } }
+    if (entry.queue) { try { return readStateFile(join(stateDir, "queue.json")); } catch { return null; } }
     return readRelay({ stateDir }, entry.id);
   });
 }
@@ -1363,11 +1363,11 @@ async function resumeCutOffRelays() {
   const { join } = await import("node:path");
   const { spawn } = await import("node:child_process");
   const { readRelay } = await import("../src/relay.js");
-  const { interruptedRelays } = await import("../src/supervise.js");
+  const { interruptedRelays, readStateFile } = await import("../src/supervise.js");
   const { defaultSharedDir } = await import("../src/state.js");
   const found = interruptedRelays(defaultSharedDir(), (cwd, entry) => {
     const stateDir = join(cwd, ".clibaton");
-    if (entry.queue) { try { return JSON.parse(readFileSync(join(stateDir, "queue.json"), "utf8")); } catch { return null; } }
+    if (entry.queue) { try { return readStateFile(join(stateDir, "queue.json")); } catch { return null; } }
     return readRelay({ stateDir }, entry.id);
   });
   for (const r of found) {

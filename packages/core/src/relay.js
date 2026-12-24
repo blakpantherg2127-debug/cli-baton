@@ -51,7 +51,7 @@ import { explainedByGoal } from "./goal-notes.js";
 import { inferVerify } from "./infer-verify.js";
 import { projectChecks, runProjectCheck, describeProjectFailure, notInstalled, loosenedConfig, checksWithOriginalConfig } from "./project-checks.js";
 export { TEST_FILE, TEST_DATA };
-import { takeRelayLock } from "./supervise.js";
+import { takeRelayLock, pidAlive, readStateFile } from "./supervise.js";
 import { askSentences, newLedger, correct, addFindings, live, unmet, describeLedger, carryOver, settleByRelay, ledgerRows } from "./requirements.js";
 import { openDraftPr, prBody } from "./pr.js";
 import { NOTIFY_STATUSES } from "./notify.js";
@@ -161,8 +161,7 @@ function statePath(gw, id) { return id ? join(gw.stateDir, "relays", `${id}.json
 const fileOf = (gw, st) => statePath(gw, st?.worktree ? st.id : null);
 /** True while the relay recorded in this state is running in a live process. */
 export function relayActive(st) {
-  if (st?.status !== "running" || !st.pid) return false;
-  try { process.kill(st.pid, 0); return true; } catch (e) { return e.code === "EPERM"; }
+  return st?.status === "running" && Boolean(st.pid) && pidAlive(st.pid, st.writtenAt);
 }
 
 export function readRelay(gw, id) {
@@ -171,7 +170,7 @@ export function readRelay(gw, id) {
   // crash, a full disk or another program left unreadable.
   for (const f of [statePath(gw, id), `${statePath(gw, id)}.bak`]) {
     if (!existsSync(f)) continue;
-    try { return JSON.parse(readFileSync(f, "utf8")); } catch { /* try the backup */ }
+    try { return readStateFile(f); } catch { /* try the backup */ }
   }
   return null;
 }

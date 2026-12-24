@@ -139,7 +139,7 @@ export function interruptedRelays(dir, readStateAt, alive = pidAlive, { now = Da
     // a temp folder would have been resumed, spending real agent turns), stays where it is.
     const last = Math.max(Number(st.turns?.at?.(-1)?.at) || 0, Number(st.startedAt) || 0, Number(r.at) || 0);
     if (st.dismissedAt || (last && now - last > staleAfterMs)) continue;
-    if (["running", "waiting"].includes(st.status) && !(st.pid && alive(st.pid)) && (r.queue || st.status === "running")) {
+    if (["running", "waiting"].includes(st.status) && !(st.pid && alive(st.pid, st.writtenAt)) && (r.queue || st.status === "running")) {
       out.push({ cwd: r.cwd, branch: r.queue ? "queue" : st.branch, goal: r.queue ? null : (st.goal ?? st.pickedUp?.task ?? null), args: r.queue ? ["--queue", r.queue] : r.id ? ["--resume", "--id", r.id] : ["--resume"] });
     }
   }
@@ -147,8 +147,35 @@ export function interruptedRelays(dir, readStateAt, alive = pidAlive, { now = Da
   return out;
 }
 
-export function pidAlive(pid) {
-  try { process.kill(pid, 0); return true; } catch (e) { return e.code === "EPERM"; }
+/**
+ * Whether a process is running. With `writtenAt` (when it last wrote its state): whether it is still the
+ * same one. A number is reused once its process ends, so a live process that started after that is
+ * another program (found for real, D-225 and D-231: after a restart of the computer a killed relay
+ * couldn't be resumed, and `status` called it running, while an unrelated program had its number).
+ * When the start time can't be read the answer is yes: refusing is safer than two relays at once.
+ */
+export function pidAlive(pid, writtenAt = null) {
+  try { process.kill(pid, 0); } catch (e) { if (e.code !== "EPERM") return false; }
+  if (!writtenAt) return true;
+  const started = startedAt(pid);
+  return started == null || started <= writtenAt + 2000;
+}
+
+// Reading it takes up to a second on Windows, and the dashboard asks every few seconds.
+const starts = new Map();
+function startedAt(pid) {
+  const known = starts.get(pid);
+  if (known && Date.now() - known.at < 60000) return known.started;
+  const started = processStartedAt(pid);
+  starts.set(pid, { started, at: Date.now() });
+  return started;
+}
+
+/** Reads a state file, remembering when it was written (not enumerable, so it is never saved back). */
+export function readStateFile(file) {
+  const st = JSON.parse(readFileSync(file, "utf8"));
+  if (st && typeof st === "object") Object.defineProperty(st, "writtenAt", { value: statSync(file).mtimeMs, enumerable: false, configurable: true });
+  return st;
 }
 
 /** When a live process started (ms since 1970), or null when that can't be read. */
@@ -172,18 +199,9 @@ export function processStartedAt(pid) {
   } catch { return null; }
 }
 
-/**
- * Whether the process that wrote `file` is still running. A number is reused once its process ends, so
- * a live process that started after the file was written is another program (found for real, D-225:
- * a killed relay couldn't be resumed, "already running", while an unrelated program had its number).
- * When the start time can't be read the answer is yes: refusing is safer than two relays at once.
- */
+/** Whether the process that wrote `file` is still running. */
 function writerAlive(pid, file) {
-  if (!pidAlive(pid)) return false;
-  let written;
-  try { written = statSync(file).mtimeMs; } catch { return false; }
-  const started = processStartedAt(pid);
-  return started == null || started <= written + 2000;
+  try { return pidAlive(pid, statSync(file).mtimeMs); } catch { return false; }
 }
 
 /**
