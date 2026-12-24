@@ -73,7 +73,7 @@ jobs:
         run: npm publish --dry-run --tag next -w cli-baton
 
   clean-room:
-    # The README quickstart, followed literally in a fresh container from the packed tarball, then
+    # The library quickstart in docs/GUIDE.md, followed literally in a fresh container from the packed tarball, then
     # every command docs/BETA.md asks a tester to try (scripts/beta-check.mjs).
     name: clean-room quickstart / node ${{ matrix.node }}
     runs-on: ubuntu-latest
@@ -89,7 +89,7 @@ jobs:
       - name: Follow the quickstart as a stranger
         run: |
           mkdir /tmp/stranger
-          cp README.md scripts/clean-room.mjs /tmp/
+          cp docs/GUIDE.md scripts/clean-room.mjs /tmp/
           node scripts/clean-room.mjs /tmp/pkgs/cli-baton-*.tgz /tmp/stranger
       - name: Git, which the beta guide asks testers to have
         run: apt-get update -qq && apt-get install -y -qq --no-install-recommends git ca-certificates > /dev/null
