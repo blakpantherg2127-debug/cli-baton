@@ -8,8 +8,8 @@
 // Every relay started on this machine is also listed in a small registry in cli-baton's shared
 // state folder, so after a reboot `relay --resume-all` (which `watch` runs when it starts at login)
 // finds the relays that were cut off and resumes each one, supervised.
-import { spawn } from "node:child_process";
-import { existsSync, readFileSync, writeFileSync, mkdirSync, renameSync, openSync, closeSync, rmSync } from "node:fs";
+import { spawn, spawnSync } from "node:child_process";
+import { existsSync, readFileSync, writeFileSync, mkdirSync, renameSync, openSync, closeSync, rmSync, statSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { FINAL_STATUSES, exitCodeFor } from "./relay-status.js";
 
@@ -151,6 +151,41 @@ export function pidAlive(pid) {
   try { process.kill(pid, 0); return true; } catch (e) { return e.code === "EPERM"; }
 }
 
+/** When a live process started (ms since 1970), or null when that can't be read. */
+export function processStartedAt(pid) {
+  try {
+    if (process.platform === "win32") {
+      // CIM, not Get-Process: it also answers for system services, which often get a freed number after a reboot.
+      const r = spawnSync("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", `(Get-CimInstance Win32_Process -Filter 'ProcessId=${Number(pid)}').CreationDate.ToUniversalTime().ToString('o')`], { encoding: "utf8", windowsHide: true, timeout: 15000 });
+      return Date.parse(String(r.stdout).trim()) || null;
+    }
+    if (process.platform === "linux") {
+      // The clock may have been corrected since (a laptop or WSL waking up), which moves this time: a
+      // process that looks like a relay is never judged by it.
+      if (/cli-baton|relay/.test(readFileSync(`/proc/${pid}/cmdline`, "utf8"))) return null;
+      const st = readFileSync(`/proc/${pid}/stat`, "utf8"), ticks = Number(st.slice(st.lastIndexOf(")") + 2).split(" ")[19]);
+      const boot = Number(/^btime (\d+)/m.exec(readFileSync("/proc/stat", "utf8"))?.[1]);
+      return boot && Number.isFinite(ticks) ? boot * 1000 + ticks * 10 : null;
+    }
+    const r = spawnSync("ps", ["-o", "lstart=", "-p", String(pid)], { encoding: "utf8", timeout: 10000, env: { ...process.env, LC_ALL: "C" } });
+    return Date.parse(String(r.stdout).trim()) || null;
+  } catch { return null; }
+}
+
+/**
+ * Whether the process that wrote `file` is still running. A number is reused once its process ends, so
+ * a live process that started after the file was written is another program (found for real, D-225:
+ * a killed relay couldn't be resumed, "already running", while an unrelated program had its number).
+ * When the start time can't be read the answer is yes: refusing is safer than two relays at once.
+ */
+function writerAlive(pid, file) {
+  if (!pidAlive(pid)) return false;
+  let written;
+  try { written = statSync(file).mtimeMs; } catch { return false; }
+  const started = processStartedAt(pid);
+  return started == null || started <= written + 2000;
+}
+
 /**
  * An exclusive lock held while a relay runs in a folder, so two relays never commit over each other.
  * A lock whose process is gone is taken over.
@@ -169,7 +204,7 @@ export function takeRelayLock(stateDir, pid = process.pid, name = "relay.lock") 
       if (e.code !== "EEXIST") throw e;
       let other = 0;
       try { other = Number(readFileSync(file, "utf8").trim()); } catch { /* removed meanwhile */ }
-      if (other && other !== pid && pidAlive(other)) return { ok: false, pid: other };
+      if (other && other !== pid && writerAlive(other, file)) return { ok: false, pid: other };
       rmSync(file, { force: true }); // stale: its process is gone
     }
   }

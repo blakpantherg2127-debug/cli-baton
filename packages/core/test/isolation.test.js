@@ -2,7 +2,7 @@
 // side, survive crashes, free their worker while waiting for a reset, and report merge conflicts.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, writeFileSync, readFileSync, existsSync } from "node:fs";
+import { mkdtempSync, writeFileSync, readFileSync, existsSync, utimesSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { execFileSync, spawn } from "node:child_process";
@@ -313,4 +313,30 @@ test("relay: a log the agent leaves at the top of the repo is not committed; a .
     assert.ok(!files.includes("test-results.log") && !files.includes("run.OUT"), "the agent's scratch output is not committed");
     assert.ok(lines.some((l) => /test-results\.log looks like a command's output; commit it yourself if it belongs/.test(l)));
   } finally { await gw.close(); }
+});
+
+test("D-225: a killed relay resumes even when an unrelated program now has its process number", async () => {
+  const dir = repo(), wtDir = mkdtempSync(join(tmpdir(), "wts-")), marker = mkdtempSync(join(tmpdir(), "marker-"));
+  const run = (extra) => new Promise((res) => {
+    const p = spawn(process.execPath, [CHILD, dir, marker, ...extra], { cwd: dir, env: { ...process.env, RELAY_ID: "c2", WORKTREE_DIR: wtDir }, stdio: ["ignore", "ignore", "pipe"] });
+    let err = "";
+    p.stderr.on("data", (d) => { err += d; });
+    p.on("close", (code) => res({ code, err }));
+  });
+  await run([]);
+  const lock = join(dir, ".clibaton", "relay-c2.lock"), other = spawn(process.execPath, ["-e", "setTimeout(() => {}, 120000)"], { stdio: "ignore" });
+  try {
+    await new Promise((r) => other.once("spawn", r));
+    // A program that was already running when the lock was written may be the relay: still refused.
+    writeFileSync(lock, String(other.pid));
+    const refused = await run(["--resume"]);
+    assert.notEqual(refused.code, 0);
+    assert.match(refused.err, /already running/);
+    // The lock is older than the program: the number was reused.
+    const before = new Date(Date.now() - 60000);
+    utimesSync(lock, before, before);
+    const resumed = await run(["--resume"]);
+    assert.equal(resumed.code, 0, resumed.err.slice(-1500));
+    assert.equal(readRelay({ stateDir: join(dir, ".clibaton") }, "c2").recoveries.length, 1, "the half-done edit was recovered");
+  } finally { other.kill(); }
 });
