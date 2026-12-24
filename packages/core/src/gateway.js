@@ -11,6 +11,7 @@ import { runProcess } from "./process.js";
 import { compileContext } from "./context.js";
 import { estimateTokens, Calibration } from "./tokens.js";
 import { capabilitiesOf } from "./adapter.js";
+import { readModelOrder } from "./model-order.js";
 import { normalizeConfig, readConfigFile, findConfigFile, defaultAliases, DEFAULTS } from "./config.js";
 import { StateStore, defaultSharedDir, nextPeriodStart } from "./state.js";
 import { blockingWindow } from "./quota.js";
@@ -87,6 +88,8 @@ export class Gateway {
     if (typeof o.config === "string") raw = await readConfigFile(resolve(cwd, o.config));
     else if (o.config && typeof o.config === "object") raw = o.config;
     else { const f = findConfigFile(cwd); if (f) raw = await readConfigFile(f); }
+    const shared = o.sharedStateDir === false ? null : (o.sharedStateDir ?? defaultSharedDir(this.env));
+    this.sharedDir = shared; // the user's model order lives here too (D-182), read by OpenCode's detection (D-229)
     const hasTargets = raw.targets && Object.keys(raw.targets).length > 0;
     const detect = o.detect ?? !hasTargets;
     if (detect) {
@@ -99,9 +102,7 @@ export class Gateway {
     this.config = cfg;
     this.settings = cfg.settings;
     // State: machine-wide (cooldowns) and project (sessions, memory, ledger).
-    const shared = o.sharedStateDir === false ? null : (o.sharedStateDir ?? defaultSharedDir(this.env));
     this.state = new StateStore({ dir: shared, now: this.now });
-    this.sharedDir = shared; // the user's model order lives here too (D-182)
     this.stateDir = o.stateDir === false ? null : resolve(cwd, o.stateDir ?? ".clibaton");
     this.sessionStore = new SessionStore({ dir: this.stateDir, redact: this.redact, now: this.now });
     this.memoryStore = new MemoryStore({ cwd, stateDir: this.stateDir });
@@ -114,7 +115,7 @@ export class Gateway {
 
   async detectTargets(dopts = {}) {
     const only = dopts.adapters ? new Set(dopts.adapters) : null;
-    const ctx = this.baseCtx(this.closer.signal, 5000);
+    const ctx = { ...this.baseCtx(this.closer.signal, 5000), pickedModels: readModelOrder(this)?.opencode ?? {} };
     const out = [];
     this.detected = [];
     for (const a of this.adapters.values()) {
