@@ -11,8 +11,8 @@ look first. Please include `cli-baton doctor` output in a bug report.
 | Codex CLI | 0.162.1 | `codex exec --json`, prompt on stdin; rollouts read from `~/.codex/sessions` | Real relays, pickups and handoffs |
 | Antigravity (`agy`) | 1.6.2 | `agy -p --output-format json` for prompts; ACP for agent work in your folder | Real requirement checks and pickups; limit message read for real |
 | Gemini CLI | 0.74.0 (first verified on 0.73.0) | `gemini --output-format json -p ""`, prompt on stdin | Real headless runs; relay turns need the folder trusted (below) |
-| OpenCode | not installed here | `opencode run --format json`; OpenCode Desktop sessions read from its database | Built from its docs and source; the CLI was never run for real |
-| Pi | not installed here | `pi --mode json` | Built from its docs and source; never run for real |
+| OpenCode | 1.18.18 | `opencode run --format json`, prompt on stdin; sessions (desktop app and CLI) read from its database | Real edits and a takeover, on small tasks (DeepSeek V4 Pro) |
+| Pi | 1.11.0 | `pi --mode json`, prompt on stdin; sessions read from `~/.pi/agent/sessions` | Real edits and a takeover, on small tasks (Gemini 3.5 Flash-Lite) |
 
 Not tested yet: any agent on macOS or Linux (CI runs every test there, with scripted agents only),
 a real usage-limit reset observed end to end (limits are simulated in tests; the limit messages

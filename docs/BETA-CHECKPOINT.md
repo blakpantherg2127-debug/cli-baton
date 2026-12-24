@@ -39,7 +39,7 @@ afterwards; finished relay branches were left for review.
 - Any agent on macOS or Linux (only scripted agents run there, in CI).
 - A real usage limit reset observed end to end (limits are simulated; the limit messages were real).
 - `--pr` against a real GitHub repository.
-- OpenCode and Pi as agents (built from their docs; not installed on the test machine).
+- OpenCode and Pi on anything but small tasks (D-228).
 - Anyone other than the owner. This is what the beta is for.
 
 Tested agent versions and their quirks: [AGENT-VERSIONS.md](AGENT-VERSIONS.md).

@@ -4,7 +4,7 @@
 //
 // Env:
 //   FAKE_CLI_KIND      claude | codex | agy | gemini | opencode | pi   (or inferred from argv)
-// opencode and pi follow those tools' documented JSON output (D-181), not a recording of a real run.
+// opencode and pi follow what OpenCode 1.18.18 and Pi 1.11.0 printed in real runs (D-228).
 //   FAKE_CLI_SCENARIO  path to JSON: { "<kind>": { "sequence": [step...], "default": step } }
 //   FAKE_CLI_STATE     directory for the call counter and calls.jsonl (prompt, args, mode)
 // Step: "ok" | "quota" | "transient" | "auth" | "garbage" | "empty" | "crash" | "hang" | "slow"
@@ -86,13 +86,19 @@ const HELP = {
   codexExec: LEGACY ? "Usage: codex exec [OPTIONS] [PROMPT]\n  --output-schema <FILE>\n  -o, --output-last-message <FILE>\n" : "Usage: codex exec [OPTIONS] [PROMPT]\nCommands:\n  resume  Resume a previous session\n  --json  Print events to stdout as JSONL\n  --output-schema <FILE>\n  --approve-for-me  Let the automatic reviewer approve commands that need more than the sandbox\n",
   agy: LEGACY ? "Usage: agy [options]\n  -p  prompt\n" : "Usage: agy [options]\n  --output-format  Output format for print mode (text, json, stream-json)\n  --json-schema  schema\n  --conversation  Resume a previous conversation by ID\n  acp             Start the Agent Client Protocol (ACP) stdio server\n",
   gemini: "Usage: gemini [options]\n  --output-format  text, json\n",
-  opencode: "opencode run [message..]\n  --format  Output format [default, json]\n  --model  provider/model#variant\n  --archived\n  --auto\n",
+  opencode: "opencode run [message..]\n  --format  Output format [default, json]\n  --model  provider/model\n  --agent  agent to use\n  --auto\n",
   pi: "pi [options] [messages...]\n  --mode <mode>  text, json, rpc\n  --model <pattern>\n  -nt, --no-tools\n  --tools <list>\n  --no-session\n"
 };
-const VERSION = { claude: LEGACY ? "1.0.0 (Claude Code)" : "2.1.319 (Claude Code)", codex: LEGACY ? "codex-cli 0.40.0" : "codex-cli 0.162.1", agy: LEGACY ? "1.0.0" : "1.5.29", gemini: "0.73.0", opencode: "2.6.6", pi: "0.80.0" };
+const VERSION = { claude: LEGACY ? "1.0.0 (Claude Code)" : "2.1.319 (Claude Code)", codex: LEGACY ? "codex-cli 0.40.0" : "codex-cli 0.162.1", agy: LEGACY ? "1.0.0" : "1.5.29", gemini: "0.73.0", opencode: "1.18.18", pi: "1.11.0" };
 
 async function main() {
   if (args.includes("--version")) { process.stdout.write(VERSION[kind] + "\n"); return 0; }
+  // OpenCode's commands that ask no model: kept apart from the calls (side.jsonl), so they use up no scenario step.
+  if (kind === "opencode" && (args[0] === "session" || args[0] === "models")) {
+    if (process.env.FAKE_CLI_STATE) { mkdirSync(process.env.FAKE_CLI_STATE, { recursive: true }); appendFileSync(join(process.env.FAKE_CLI_STATE, "side.jsonl"), JSON.stringify(args) + "\n"); }
+    process.stdout.write(args[0] === "models" ? "deepseek/deepseek-v4-pro\nopencode/big-pickle\n" : `Session ${args[2]} deleted\n`);
+    return 0;
+  }
   if (args.includes("--help")) { process.stdout.write(kind === "codex" ? (args[0] === "exec" ? HELP.codexExec : HELP.codexTop) : HELP[kind]); return 0; }
   let stdin = "";
   if (kind !== "agy") { for await (const c of process.stdin) stdin += c; }
@@ -176,7 +182,8 @@ async function main() {
   if (kind === "opencode") {
     const sessionID = `ses_${randomUUID().replace(/-/g, "").slice(0, 24)}`;
     const out = (o) => process.stdout.write(JSON.stringify({ timestamp: Date.now(), sessionID, ...o }) + "\n");
-    if (fail) { out({ type: "error", error: { type: "unknown", message: fail } }); return 1; }
+    if (argVal("--model")?.includes("no-such-model")) { out({ type: "error", error: { name: "UnknownError", data: { message: "Unexpected server error. Check server logs for details.", ref: "err_1" } } }); return 1; }
+    if (fail) { out({ type: "error", error: { name: "APIError", data: { message: fail, isRetryable: false } } }); return 1; }
     const messageID = `msg_${randomUUID().replace(/-/g, "").slice(0, 20)}`;
     out({ type: "step_start", part: { id: "p1", sessionID, messageID, type: "step-start" } });
     for (const piece of answer.match(/[\s\S]{1,40}/g) ?? []) out({ type: "text", part: { id: "p2", sessionID, messageID, type: "text", text: piece, time: { start: Date.now(), end: Date.now() } } });

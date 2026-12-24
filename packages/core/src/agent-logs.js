@@ -1,10 +1,10 @@
 // Converters from Pi's and OpenCode's own session records to cli-baton/session/1 (experimental,
-// D-181). Built from each tool's documentation and source; the fixtures in test/fixtures/vendor-logs
-// follow those documented formats. Neither has been checked against a real log yet.
+// D-181). Checked against real sessions of OpenCode 1.18.18 and Pi 1.11.0 (D-228).
 //   Pi:       one JSONL file per session. A header { type: "session", id, cwd, timestamp }, then
 //             entries with id and parentId. The entries form a tree: the conversation is the path
 //             from the newest entry back to the root.
-//   OpenCode: `opencode session export <id>` prints { info, messages } (2.x). Messages are typed:
+//   OpenCode: `opencode export <id>` prints { info, messages }, each message { info, parts } with a
+//             role in info (1.x, what is released). The 2.x source types its messages instead:
 //             user { text }, assistant { content: [text | reasoning | tool], model }, compaction
 //             { status, summary }, shell { command }, and others that carry no conversation.
 import { SPEC_ID, PRODUCER, KNOWN_RECORDS, jsonLines } from "./spec.js";
@@ -46,7 +46,7 @@ export function fromPiSession(text, { id } = {}) {
   if (!head) throw new GatewayError("not a Pi session: its first record should be { \"type\": \"session\" }", { code: "INVALID_REQUEST" });
   for (const e of all) if (typeof e?.type === "string" && !KNOWN_RECORDS.pi.has(e.type)) unknown.add(e.type);
   const out = [];
-  let model = null;
+  let model = null, ended = null;
   for (const e of piBranch(all.filter((x) => x !== head))) {
     const ts = iso(e.timestamp) ?? iso(e.message?.timestamp);
     if (!ts) continue;
@@ -65,35 +65,52 @@ export function fromPiSession(text, { id } = {}) {
     if (m.role === "user") {
       const t = blockText(m.content).trim();
       if (t) out.push({ type: "turn", ts, role: "user", text: t });
+      ended = "asked";
     } else if (m.role === "assistant") {
       if (m.model) model = m.provider ? `${m.provider}/${m.model}` : m.model;
+      ended = m.stopReason === "stop" && blockText(m.content).trim() ? "answer" : "work";
       const t = blockText(m.content).trim();
       if (t) out.push({ type: "turn", ts, role: "assistant", text: t, actor: { tool: "pi", model } });
       for (const c of Array.isArray(m.content) ? m.content : []) {
         if (c?.type === "toolCall" && c.name === "bash" && c.arguments?.command) out.push({ type: "command", ts, command: String(c.arguments.command) });
+        if (c?.type === "toolCall" && (c.name === "edit" || c.name === "write") && c.arguments?.path) out.push({ type: "file", ts, path: String(c.arguments.path) });
       }
     } else if (m.role === "bashExecution" && m.command) {
       out.push({ type: "command", ts, command: String(m.command), ...(Number.isInteger(m.exitCode) ? { exitCode: m.exitCode } : {}) });
     }
   }
-  const header = { type: "session", spec: SPEC_ID, id: id ?? `pi-${String(head.id ?? "session").replace(/[^A-Za-z0-9_-]/g, "").slice(0, 8) || "session"}`, created: iso(head.timestamp) ?? out[0]?.ts ?? new Date().toISOString(), producer: { ...PRODUCER, importedFrom: "pi" }, ...(head.cwd ? { cwd: head.cwd } : {}) };
+  const header = { type: "session", spec: SPEC_ID, id: id ?? `pi-${String(head.id ?? "session").replace(/[^A-Za-z0-9_-]/g, "").slice(0, 8) || "session"}`, created: iso(head.timestamp) ?? out[0]?.ts ?? new Date().toISOString(), producer: { ...PRODUCER, importedFrom: "pi" }, ...(head.cwd ? { cwd: head.cwd } : {}), ...(ended ? { ended } : {}) };
   const tail = head.id ? [{ type: "native", ts: out.at(-1)?.ts ?? header.created, actor: { tool: "pi" }, id: String(head.id), kind: "session" }] : [];
   return finish([header, ...out, ...tail], unknown, damaged.lines);
 }
 
-/** An OpenCode 2.x session export (`opencode session export <id>`) as cli-baton records. */
+/** OpenCode 1.x messages ({ info: { role }, parts }) in the typed shape the importer reads. */
+function typedMessages(messages) {
+  return messages.map((m) => {
+    if (!m?.info?.role || m.type) return m;
+    const { role, time, modelID, providerID, summary, finish, error } = m.info;
+    const parts = Array.isArray(m.parts) ? m.parts : [];
+    const base = { id: m.info.id, time };
+    if (role === "user") return { ...base, type: "user", text: parts.filter((p) => p?.type === "text" && !p.synthetic).map((p) => p.text ?? "").join("\n") };
+    if (role !== "assistant") return { ...base, type: String(role) };
+    const content = parts.filter((p) => p?.type === "text" || p?.type === "tool").map((p) => (p.type === "text" ? p : { type: "tool", name: p.tool, state: p.state ?? {} }));
+    if (summary === true) return { ...base, type: "compaction", status: "completed", summary: content.filter((c) => c.type === "text").map((c) => c.text ?? "").join("\n") };
+    return { ...base, type: "assistant", finish: error ? "error" : finish ?? null, ...(modelID ? { model: { id: modelID, providerID: providerID ?? null } } : {}), content };
+  });
+}
+
+/** An OpenCode session export (`opencode export <id>`) as cli-baton records. */
 export function fromOpenCodeExport(text, { id } = {}) {
   let j;
   try { j = JSON.parse(String(text ?? "")); } catch { throw new GatewayError("not an OpenCode export: the file is not JSON", { code: "INVALID_REQUEST" }); }
   const data = j?.data?.info ? j.data : j;
-  if (!data?.info || !Array.isArray(data.messages)) throw new GatewayError("not an OpenCode export: expected { info, messages } from `opencode session export <id>`", { code: "INVALID_REQUEST" });
-  // OpenCode 1.x exported { info, parts } per message, with roles instead of types: not read (yet).
-  if (data.messages.some((m) => m?.info?.role && !m.type)) throw new GatewayError("this looks like an OpenCode 1.x export, which cli-baton doesn't read; export it again with OpenCode 2", { code: "INVALID_REQUEST" });
+  if (!data?.info || !Array.isArray(data.messages)) throw new GatewayError("not an OpenCode export: expected { info, messages } from `opencode export <id>`", { code: "INVALID_REQUEST" });
   const unknown = census();
+  let ended = null;
   const info = data.info;
   const out = [];
   let model = info.model?.id ? `${info.model.providerID ? `${info.model.providerID}/` : ""}${info.model.id}` : null;
-  for (const m of data.messages) {
+  for (const m of typedMessages(data.messages)) {
     if (!m || typeof m.type !== "string") continue;
     if (!KNOWN_RECORDS.opencode.has(m.type)) { unknown.add(m.type); continue; }
     const ts = iso(m.time?.created);
@@ -101,15 +118,21 @@ export function fromOpenCodeExport(text, { id } = {}) {
     if (m.type === "model-switched" && m.model?.id) { model = `${m.model.providerID ? `${m.model.providerID}/` : ""}${m.model.id}`; continue; }
     if (m.type === "user") {
       const t = String(m.text ?? "").trim();
-      if (t) out.push({ type: "turn", ts, role: "user", text: t });
+      if (t) { out.push({ type: "turn", ts, role: "user", text: t }); ended = "asked"; }
     } else if (m.type === "assistant") {
       if (m.model?.id) model = `${m.model.providerID ? `${m.model.providerID}/` : ""}${m.model.id}`;
       const parts = Array.isArray(m.content) ? m.content : [];
       const t = parts.filter((c) => c?.type === "text").map((c) => c.text ?? "").join("\n").trim();
+      // How it ended (D-215), as for the other agents. Only 1.x says why a message stopped.
+      if ("finish" in m) ended = m.finish === "stop" && t ? "answer" : "work";
       if (t) out.push({ type: "turn", ts, role: "assistant", text: t, actor: { tool: "opencode", model } });
       for (const c of parts) {
-        if (c?.type !== "tool" || c.name !== "bash" || !c.state?.input?.command) continue;
-        out.push({ type: "command", ts, command: String(c.state.input.command) });
+        if (c?.type !== "tool") continue;
+        const input = c.state?.input ?? {}, exit = c.state?.metadata?.exit;
+        if (c.name === "bash" && input.command) out.push({ type: "command", ts, command: String(input.command), ...(Number.isInteger(exit) ? { exitCode: exit } : {}) });
+        // A refused or failed edit changed nothing.
+        if ((c.name === "edit" || c.name === "write") && input.filePath && c.state?.status !== "error") out.push({ type: "file", ts, path: String(input.filePath) });
+        if (c.name === "todowrite" && Array.isArray(input.todos)) out.push({ type: "workspace", ts, todos: input.todos.map((x) => ({ text: x.content ?? "", status: x.status ?? "pending" })) });
       }
     } else if (m.type === "compaction" && m.status === "completed" && String(m.summary ?? "").trim()) {
       out.push({ type: "turn", ts, role: "system", text: `Summary of the earlier conversation (OpenCode's own):\n${String(m.summary).trim()}`, compaction: "opencode" });
@@ -119,7 +142,7 @@ export function fromOpenCodeExport(text, { id } = {}) {
   }
   const created = iso(info.time?.created) ?? out[0]?.ts ?? new Date().toISOString();
   const cwd = info.location?.directory ?? info.directory ?? null;
-  const header = { type: "session", spec: SPEC_ID, id: id ?? `opencode-${String(info.id ?? "session").replace(/[^A-Za-z0-9_-]/g, "").slice(-12) || "session"}`, created, producer: { ...PRODUCER, importedFrom: "opencode" }, ...(cwd ? { cwd } : {}), ...(info.title ? { title: String(info.title) } : {}) };
+  const header = { type: "session", spec: SPEC_ID, id: id ?? `opencode-${String(info.id ?? "session").replace(/[^A-Za-z0-9_-]/g, "").slice(-12) || "session"}`, created, producer: { ...PRODUCER, importedFrom: "opencode" }, ...(cwd ? { cwd } : {}), ...(info.title ? { title: String(info.title) } : {}), ...(ended ? { ended } : {}) };
   const tail = info.id ? [{ type: "native", ts: out.at(-1)?.ts ?? created, actor: { tool: "opencode" }, id: String(info.id), kind: "session" }] : [];
   return finish([header, ...out, ...tail], unknown);
 }

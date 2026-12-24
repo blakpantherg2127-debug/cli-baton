@@ -65,10 +65,11 @@ Each shipped CLI adapter has several **drivers**, and it picks one by probing th
 | opencode (experimental) | `json` (`run --format json`: text, tool_use, step_finish with tokens and cost, error) | none |
 | pi (experimental) | `json` (`--mode json`: a session header, then events; `message_end` holds the final message and its usage) | none |
 
-OpenCode and Pi (D-181) were written from each tool's own docs and source, not from a recorded run.
-Their probes report `experimental`, `doctor` prints it, and their targets carry the tag
+OpenCode and Pi (D-181) were written from each tool's own docs and source, then corrected against real
+runs of OpenCode 1.18.18 and Pi 1.11.0 (D-228). Their probes report `experimental`, `doctor` prints it, and their targets carry the tag
 `experimental`, which keeps them out of the default aliases and out of `continue`'s automatic
-choice. They are used when named: `@opencode`, `--on pi`.
+choice, since they run whatever model the user set up, often a paid one. They are used when named:
+`@opencode`, `--on pi`, or in `cli-baton models --order`.
 
 When a structured driver gets output it doesn't recognize (for example a stream with no result
 event), it throws `FORMAT_CHANGED` and the adapter retries once on its fallback driver.

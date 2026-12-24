@@ -1,5 +1,4 @@
-// Pi coding agent (experimental, D-181). Built from Pi's own documentation and source, not yet run
-// against the real CLI. `pi --mode json` takes the prompt from piped stdin, runs it once and prints
+// Pi coding agent (D-181), run for real on 1.11.0 (D-228). `pi --mode json` takes the prompt from piped stdin, runs it once and prints
 // JSONL: a session header, then events. `message_end` carries the authoritative message; an
 // assistant message has content blocks (text, thinking, toolCall), usage { input, output,
 // cacheRead, cacheWrite }, and stopReason. JSON mode exits 0 even when the model call failed: the
@@ -12,7 +11,7 @@ import { schemaInstructions, lastLines } from "../prompt.js";
 import { estimateTokens } from "../tokens.js";
 import { probeCli, helpHas } from "../probe.js";
 
-export const PI_EXPERIMENTAL = "experimental: built from Pi's docs and source, not yet run against the real CLI";
+export const PI_EXPERIMENTAL = "experimental: real edits, takeovers and errors checked on 1.11.0, on small tasks";
 
 /** What this pi version supports, from `--version` and `--help` (no model calls). */
 export async function probePi(bin, env) {
@@ -35,6 +34,20 @@ export function piBin(env) {
 
 const textOf = (content) => (Array.isArray(content) ? content : []).filter((c) => c?.type === "text" && typeof c.text === "string").map((c) => c.text).join("");
 
+/** The provider's own sentence: Pi passes on its error as JSON inside JSON. */
+export function piError(text) {
+  let said = String(text ?? "").trim(), code = null;
+  for (let i = 0; i < 4 && said.startsWith("{"); i++) {
+    let j;
+    try { j = JSON.parse(said); } catch { break; }
+    const e = j?.error ?? j;
+    if (typeof e?.message !== "string") break;
+    code = e.code ?? code;
+    said = e.message.trim();
+  }
+  return code != null && !said.includes(String(code)) ? `${said} (${code})` : said;
+}
+
 /** Reads the JSONL of one `pi --mode json` run: the answer, usage, model, session id and any error. */
 export function parsePiEvents(stdout) {
   let sessionId = null, last = null, model = null, error = null, settled = false;
@@ -54,7 +67,7 @@ export function parsePiEvents(stdout) {
     usage.cacheRead += Number(u.cacheRead ?? 0);
     usage.output += Number(u.output ?? 0);
     model = m.model ? (m.provider ? `${m.provider}/${m.model}` : m.model) : model;
-    if (m.stopReason === "error" || m.stopReason === "aborted") error = m.errorMessage || `request ${m.stopReason}`;
+    if (m.stopReason === "error" || m.stopReason === "aborted") error = piError(m.errorMessage) || `request ${m.stopReason}`;
     else { error = null; if (textOf(m.content).trim()) last = textOf(m.content); }
   }
   return { text: (last ?? "").trim(), usage, model, sessionId, error, settled };

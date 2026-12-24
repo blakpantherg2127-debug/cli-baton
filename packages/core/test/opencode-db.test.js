@@ -13,12 +13,14 @@ async function desktopDb(project) {
   mkdirSync(join(data, "opencode"), { recursive: true });
   const { DatabaseSync } = await import("node:sqlite");
   const db = new DatabaseSync(openCodeDbPath(env));
-  db.exec(`CREATE TABLE session (id TEXT PRIMARY KEY, directory TEXT, title TEXT, time_created INTEGER, time_updated INTEGER, time_archived INTEGER);
+  db.exec(`CREATE TABLE session (id TEXT PRIMARY KEY, directory TEXT, title TEXT, time_created INTEGER, time_updated INTEGER, time_archived INTEGER, parent_id TEXT);
     CREATE TABLE message (id TEXT PRIMARY KEY, session_id TEXT, time_created INTEGER, time_updated INTEGER, data TEXT);
     CREATE TABLE part (id TEXT PRIMARY KEY, message_id TEXT, session_id TEXT, time_created INTEGER, time_updated INTEGER, data TEXT);`);
   const t = 1797760800000;
-  db.prepare("INSERT INTO session VALUES (?,?,?,?,?,NULL)").run("ses_one", project.replace(/\\/g, "/"), "Retry on 429", t, t + 60000);
-  db.prepare("INSERT INTO session VALUES (?,?,?,?,?,NULL)").run("ses_elsewhere", "/somewhere/else", "Other", t, t + 90000);
+  db.prepare("INSERT INTO session VALUES (?,?,?,?,?,NULL,NULL)").run("ses_one", project.replace(/\\/g, "/"), "Retry on 429", t, t + 60000);
+  db.prepare("INSERT INTO session VALUES (?,?,?,?,?,NULL,NULL)").run("ses_elsewhere", "/somewhere/else", "Other", t, t + 90000);
+  // A helper agent's session is newer than the one it works for, and is not the one to continue.
+  db.prepare("INSERT INTO session VALUES (?,?,?,?,?,NULL,?)").run("ses_helper", project.replace(/\\/g, "/"), "Digest docs (@explore subagent)", t, t + 95000, "ses_one");
   const msg = (id, n, d) => db.prepare("INSERT INTO message VALUES (?,?,?,?,?)").run(id, "ses_one", t + n, t + n, JSON.stringify(d));
   const part = (id, m, n, d) => db.prepare("INSERT INTO part VALUES (?,?,?,?,?,?)").run(id, m, "ses_one", t + n, t + n, JSON.stringify(d));
   msg("m1", 1, { role: "user", time: { created: t + 1 } });

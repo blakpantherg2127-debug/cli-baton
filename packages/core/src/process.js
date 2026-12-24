@@ -28,7 +28,7 @@ export function startProcess({ bin, args = [], cwd, env }) {
   const r = resolveCommand(bin, args);
   let child;
   try {
-    child = spawn(r.command, r.args, { stdio: ["pipe", "pipe", "pipe"], windowsHide: true, cwd, env: env ?? process.env, detached: !isWin });
+    child = spawn(r.command, r.args, { stdio: ["pipe", "pipe", "pipe"], windowsHide: true, cwd, env: envIn(cwd, env), detached: !isWin });
   } catch (e) {
     throw new GatewayError(`${shortName(bin)} could not start: ${e.message}`, { code: "CLI_NOT_FOUND" });
   }
@@ -125,6 +125,15 @@ export function findCli(name, { env = process.env, envVar, candidates = [] } = {
  * settles only after the tree is gone.
  * @returns {Promise<{code:number|null, signal:string|null, stdout:string, stderr:string}>}
  */
+/**
+ * The environment for a program started in `cwd`. A shell exports PWD, and it still names the folder
+ * the shell is in: OpenCode works in PWD when it is set, so it would read and edit that folder instead (D-228).
+ */
+export function envIn(cwd, env = process.env) {
+  const e = env ?? process.env;
+  return cwd && e.PWD != null ? { ...e, PWD: resolve(cwd) } : e;
+}
+
 export function runProcess({ bin, args = [], stdin = "", timeoutMs, cwd, env, signal, maxOutputBytes = 8 * 1024 * 1024, onStdout, graceMs = 1500, verbatim = false }) {
   return new Promise((resolvePromise, reject) => {
     if (signal?.aborted) { reject(abortReason(signal)); return; }
@@ -133,7 +142,7 @@ export function runProcess({ bin, args = [], stdin = "", timeoutMs, cwd, env, si
       r = resolveCommand(bin, args);
       // verbatim (Windows): arguments go to the program exactly as given, unquoted by Node. Used to
       // hand cmd.exe a whole command line the user wrote.
-      child = spawn(r.command, r.args, { stdio: ["pipe", "pipe", "pipe"], windowsHide: true, cwd, env: env ?? process.env, detached: !isWin, windowsVerbatimArguments: verbatim });
+      child = spawn(r.command, r.args, { stdio: ["pipe", "pipe", "pipe"], windowsHide: true, cwd, env: envIn(cwd, env), detached: !isWin, windowsVerbatimArguments: verbatim });
     } catch (e) {
       reject(e instanceof GatewayError ? e : new GatewayError(`${shortName(bin)} could not start: ${e.message}`, { code: "CLI_NOT_FOUND" }));
       return;

@@ -1,9 +1,9 @@
-// OpenCode and Pi (D-181), experimental: adapters and session imports built from each tool's docs
-// and source. The fixtures follow those documented formats; nothing here runs the real CLIs, and
+// OpenCode and Pi (D-181), experimental: adapters and session imports, matched to what OpenCode
+// 1.18.18 and Pi 1.11.0 really print (D-228). Nothing here runs the real CLIs, and
 // nothing reads the real home folder or the network.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, mkdirSync, readFileSync, writeFileSync, copyFileSync, realpathSync } from "node:fs";
+import { existsSync, mkdtempSync, mkdirSync, readFileSync, writeFileSync, copyFileSync, realpathSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -17,7 +17,8 @@ import { defaultAliases } from "../src/config.js";
 import { continuationTargets, pickUp } from "../src/continue.js";
 import { latestSession, piSessions, piSlug } from "../src/locate.js";
 import opencode, { parseOpencodeEvents } from "../src/adapters/opencode.js";
-import pi, { parsePiEvents } from "../src/adapters/pi.js";
+import pi, { parsePiEvents, piError } from "../src/adapters/pi.js";
+import { classifyText } from "../src/errors.js";
 
 const FIX = (f) => fileURLToPath(new URL(`./fixtures/vendor-logs/${f}`, import.meta.url));
 const read = (f) => readFileSync(FIX(f), "utf8");
@@ -61,8 +62,34 @@ test("an OpenCode export: turns, model switches, its compaction summary, shell c
   assert.deepEqual(turns(fromOpenCodeExport(JSON.stringify({ data: JSON.parse(read("opencode-export.json")) }))), t);
 });
 
-test("an OpenCode 1.x export and a file that isn't an export are refused with a plain reason", () => {
-  assert.throws(() => fromOpenCodeExport(JSON.stringify({ info: { id: "ses_x" }, messages: [{ info: { role: "user" }, parts: [] }] })), /OpenCode 1\.x export/);
+test("an OpenCode 1.x export (`opencode export`, as 1.18.18 prints it): turns, commands with exit codes, edits, the to-do list", () => {
+  const at = (n) => ({ created: 1798096024458 + n });
+  const tool = (name, input, extra = {}) => ({ type: "tool", tool: name, callID: "c", state: { status: "completed", input, ...extra } });
+  const exported = (finish) => fromOpenCodeExport(JSON.stringify({
+    info: { id: "ses_d59200cd0ffe", directory: "C:\\work\\app", title: "Add sub", version: "1.18.18", model: { id: "deepseek-v4-pro", providerID: "deepseek", variant: "default" } },
+    messages: [
+      { info: { role: "user", id: "m1", time: at(0), agent: "build" }, parts: [{ type: "text", text: "Add sub(a, b)." }, { type: "text", text: "<file contents>", synthetic: true }] },
+      { info: { role: "assistant", id: "m2", time: at(1), modelID: "deepseek-v4-pro", providerID: "deepseek" }, parts: [
+        { type: "step-start" }, { type: "reasoning", text: "hidden" },
+        tool("todowrite", { todos: [{ content: "Add sub", status: "completed", priority: "high" }, { content: "Test it", status: "in_progress", priority: "high" }] }),
+        tool("edit", { filePath: "C:\\work\\app\\math.js", oldString: "a", newString: "b" }),
+        tool("write", { filePath: "C:\\elsewhere\\x.js" }, { status: "error" }),
+        tool("bash", { command: "npm test" }, { metadata: { exit: 1 } }), { type: "patch" }] },
+      { info: { role: "assistant", id: "m3", time: at(2), modelID: "deepseek-v4-pro", providerID: "deepseek", finish }, parts: [{ type: "text", text: "Added sub." }] }
+    ]
+  }));
+  const r = exported("stop");
+  assert.equal(r[0].ended, "answer", "a finished reply isn't handed over as cut off");
+  assert.equal(exported(undefined)[0].ended, "work", "no finish: it was cut off");
+  assert.deepEqual(turns(r).map((t) => [t.role, t.text]), [["user", "Add sub(a, b)."], ["assistant", "Added sub."]]);
+  assert.equal(turns(r)[1].actor.model, "deepseek/deepseek-v4-pro");
+  assert.deepEqual(r.filter((x) => x.type === "command").map((x) => [x.command, x.exitCode]), [["npm test", 1]]);
+  assert.deepEqual(r.filter((x) => x.type === "file").map((x) => x.path), ["C:\\work\\app\\math.js"], "a refused edit changed nothing");
+  assert.deepEqual(r.find((x) => x.type === "workspace").todos.map((t) => t.status), ["completed", "in_progress"]);
+  assert.equal(r.unknownRecords.count, 0);
+});
+
+test("a file that isn't an export is refused with a plain reason", () => {
   assert.throws(() => fromOpenCodeExport("{\"hello\": 1}"), /expected \{ info, messages \}/);
   assert.throws(() => fromPiSession("{\"type\":\"message\"}\n"), /not a Pi session/);
 });
@@ -135,12 +162,18 @@ async function argsOf(adapter, kind, req) {
   const work = mkdtempSync(join(tmpdir(), "more-agents-work-"));
   const ctx = { env, workDir: work, signal: new AbortController().signal, spawn: (s) => runProcess({ ...s, env, timeoutMs: 30000 }) };
   const r = await adapter.invoke({ prompt: "hello there", cwd: work, ...req, target: { bin: fake.bin, ...req.target } }, ctx);
-  return { args: fake.calls().at(-1).args, r };
+  const side = join(fake.env.FAKE_CLI_STATE, "side.jsonl");
+  return { args: fake.calls().at(-1).args, r, deleted: existsSync(side) ? readFileSync(side, "utf8").trim().split("\n").map((l) => JSON.parse(l)) : [] };
 }
 
 test("the arguments each agent gets: plain prompts are closed in, agent mode opens only as far as asked", async () => {
   const oPlain = await argsOf(opencode, "opencode", { mode: "prompt" });
-  assert.deepEqual(oPlain.args, ["run", "--format", "json", "--archived"]);
+  assert.deepEqual(oPlain.args, ["run", "--format", "json"]);
+  assert.deepEqual(oPlain.deleted, [["session", "delete", oPlain.r.nativeId]], "a plain prompt leaves nothing in your session list");
+  const oRead = await argsOf(opencode, "opencode", { mode: "agent" });
+  assert.deepEqual(oRead.args, ["run", "--format", "json", "--agent", "plan"], "no edits allowed: OpenCode's own read-only agent");
+  assert.deepEqual(oRead.deleted, [], "agent work stays in your session list");
+  await assert.rejects(argsOf(opencode, "opencode", { mode: "agent", allowEdits: true, target: { model: "deepseek/no-such-model" } }), (e) => e.code === "MODEL_NOT_FOUND" && /has no model "deepseek\/no-such-model"/.test(e.message));
   assert.match(oPlain.r.nativeId, /^ses_/);
   assert.deepEqual((await argsOf(opencode, "opencode", { mode: "agent", allowEdits: true })).args, ["run", "--format", "json"]);
   assert.deepEqual((await argsOf(opencode, "opencode", { mode: "agent", allowEdits: true, fullAccess: true })).args, ["run", "--format", "json", "--auto"]);
@@ -166,7 +199,24 @@ test("OpenCode's events: the answer is the last message that wrote text, usage a
   assert.equal(j.text, "Done: both files updated.");
   assert.deepEqual(j.usage, { input: 170, output: 23, cacheRead: 1000 });
   assert.equal(j.sessionID, "ses_1");
-  assert.equal(parseOpencodeEvents(ev({ type: "error", error: { type: "unknown", message: "boom" } })).error, "boom");
+  // Errors as OpenCode 1.18.18 printed them.
+  const failed = (error) => parseOpencodeEvents(ev({ type: "error", error })).error;
+  const badKey = failed({ name: "APIError", data: { message: "Authentication Fails, Your api key: ****-key is invalid", statusCode: 401, isRetryable: false } });
+  assert.match(badKey, /^Authentication Fails.*\(401\)$/);
+  assert.equal(classifyText(badKey).code, "AUTH_REQUIRED");
+  assert.equal(classifyText(failed({ name: "ProviderAuthError", data: { providerID: "google", message: "Google Generative AI API key is missing." } })).code, "AUTH_REQUIRED");
+  assert.equal(failed({ type: "unknown", message: "boom" }), "boom");
+});
+
+test("Pi passes a provider's error on as JSON inside JSON: the sentence and code are read out of it", () => {
+  const nested = (code, message, status) => JSON.stringify({ error: { message: JSON.stringify({ error: { code, message, status } }, null, 2) + "\n", code, status } });
+  const busy = piError(nested(503, "This model is currently experiencing high demand. Please try again later.", "UNAVAILABLE"));
+  assert.equal(busy, "This model is currently experiencing high demand. Please try again later. (503)");
+  assert.equal(classifyText(busy).code, "BACKEND_UNAVAILABLE");
+  assert.equal(classifyText(piError(nested(404, "models/no-such-model is not found for API version v1beta", "NOT_FOUND"))).code, "MODEL_NOT_FOUND");
+  assert.equal(classifyText(piError(nested(404, "This model models/gemini-4-argon is no longer available to new users.", "NOT_FOUND"))).code, "MODEL_NOT_FOUND");
+  assert.equal(piError("429 rate limited"), "429 rate limited");
+  assert.equal(piError("{not json"), "{not json");
 });
 
 test("Pi's events: a failed model call is an error even though JSON mode exits 0; a retry that succeeds clears it", () => {
@@ -188,6 +238,6 @@ test("doctor marks both adapters experimental", async () => {
     const p = await a.probe({ env: { ...process.env, ...fake.env, FAKE_CLI_KIND: kind } }, { bin: fake.bin });
     assert.equal(p.installed, true);
     assert.equal(p.selected, "json");
-    assert.match(p.experimental, /not yet run against the real CLI/);
+    assert.match(p.experimental, /^experimental: .*checked on/);
   }
 });

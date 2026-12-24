@@ -241,8 +241,11 @@ unattended" right there; `--uninstall` takes it out again.
 
 **OpenCode and Pi (experimental):** cli-baton can also run [OpenCode](https://github.com/anomalyco/opencode)
 and [Pi](https://github.com/earendil-works/pi), so a relay can use a cheap or local model through
-them. Name them to use them (`--on pi`, `@opencode`); `continue --from pi` picks up a Pi session.
-They were built from each tool's docs and have not been tried with the real CLIs yet.
+them. They run the model you set up in them, often one you pay for by use, so cli-baton uses them only
+when you name them: `--on opencode` for one run, or `cli-baton models --order codex,claude-opus,opencode`
+to let automatic takeovers use them too. Set a default model in the tool first. Tried for real on small
+tasks (OpenCode 1.18.18, Pi 1.11.0). Pi never asks before it runs a command, so nothing holds it back
+when you're away; OpenCode refuses to leave the project folder.
 
 `cli-baton help relay` lists every relay option. Among them:
 - `--switch-at <percent>` (default 85; 100 turns it off) starts the next turn on another agent once

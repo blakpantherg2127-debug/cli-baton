@@ -335,7 +335,7 @@ Experimental: these work, but may change or go away before 1.0
   sessions export <id> [--out file] [--strip-paths]   write a cli-baton/session/1 file
   sessions import <file> [--from claude|codex|pi|opencode] [--id name]
                          import a session file, or convert a Claude Code / Codex session log
-                         (Pi's session file and \`opencode session export <id>\` are experimental)
+                         (Pi's session file and \`opencode export <id>\` are experimental)
   sessions validate <file>                            check a file against the session format
 
 Common: --config <file>   (default: ./clibaton.config.{json,yaml} or auto-detect)   --version   --help
@@ -871,8 +871,8 @@ Then run \`${SELF} detect\` again. \`${SELF} doctor\` explains anything that loo
       for (const p of await gw.doctor()) {
         if (!p.installed) { console.log(`· ${p.adapter.padEnd(10)} ${p.adapter === "opencode" && ocDesktop ? "OpenCode Desktop found (its sessions can be continued); no opencode command on PATH" : p.reason ?? "not installed"}`); continue; }
         console.log(`✓ ${p.adapter.padEnd(10)} ${p.version ?? "?"}  driver: ${p.selected ?? "none"}`);
-        // OpenCode and Pi (D-181): built from their docs, not yet run against the real CLIs.
-        if (p.experimental) console.log(`     ! ${p.experimental}; use it as @${p.targets?.[0] ?? p.adapter} or --on ${p.adapter} (it joins no alias)`);
+        // OpenCode and Pi (D-181) run whatever model you set up in them, often a paid one: used only when named.
+        if (p.experimental) console.log(`     ! ${p.experimental}; used only when you name it: --on ${p.adapter}, or in \`cli-baton models --order\``);
         for (const d of p.drivers ?? []) console.log(`     ${d.available ? (d.id === p.selected ? "▶" : "·") : "✗"} ${d.id.padEnd(11)} ${d.reason}`);
         const f = p.features ?? {};
         console.log(`     native resume: ${f.nativeResume ? "yes" : "no"} · structured output: ${f.structuredOutput ? "native" : "prompt"} · streaming: ${f.streaming ? "yes" : "no"} · quota signal: ${f.quotaSignal ?? "none"} · ACP: ${f.acp ? "yes" : "no"}`);

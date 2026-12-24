@@ -1,10 +1,11 @@
-// OpenCode (experimental, D-181). Built from OpenCode 2.x's own documentation and source, not yet
-// run against the real CLI. `opencode run --format json` reads the prompt from piped stdin when no
+// OpenCode (D-181), run for real on 1.18.18 (D-228). `opencode run --format json` reads the prompt from piped stdin when no
 // message argument is given, and prints one JSON event per line:
 //   { type, timestamp, sessionID, part | error }
 // where type is text | reasoning | tool_use | step_start | step_finish | error. Text events carry
 // only the new text of a part, so a message's text is the concatenation of its events.
 // step_finish carries { reason, cost, tokens: { input, output, reasoning, cache: { read, write } } }.
+// An error is { name, data: { message, statusCode } }.
+// Permissions: without --auto it edits and runs commands inside the project and refuses the rest by itself.
 import { defineAdapter, envOf } from "../adapter.js";
 import { GatewayError } from "../errors.js";
 import { findCli, npmShimTarget } from "../process.js";
@@ -12,7 +13,7 @@ import { schemaInstructions, lastLines } from "../prompt.js";
 import { estimateTokens } from "../tokens.js";
 import { probeCli, helpHas } from "../probe.js";
 
-export const OPENCODE_EXPERIMENTAL = "experimental: built from OpenCode's docs and source, not yet run against the real CLI";
+export const OPENCODE_EXPERIMENTAL = "experimental: real edits, takeovers and errors checked on 1.18.18, on small tasks";
 
 /** What this opencode version supports, from `--version` and `run --help` (no model calls). */
 export async function probeOpencode(bin, env) {
@@ -24,6 +25,7 @@ export async function probeOpencode(bin, env) {
     selected: json ? "json" : null,
     auto: helpHas(p.help, "--auto"),
     archived: helpHas(p.help, "--archived"),
+    agents: helpHas(p.help, "--agent"),
     features: { nativeResume: false, structuredOutput: false, streaming: json, quotaSignal: null, agentMode: true, acp: false }
   };
 }
@@ -32,6 +34,14 @@ export function opencodeBin(env) {
   const found = findCli("opencode", { env, envVar: "OPENCODE_BIN" });
   if (found && /\.cmd$/i.test(found)) return npmShimTarget(found) ?? found;
   return found;
+}
+
+/** OpenCode's error as one line: its message, with the status code and the error's name when they add something. */
+function errorText(e) {
+  const d = e?.data ?? {};
+  const said = d.message ?? e?.message ?? e?.name ?? e?.type ?? "unknown error";
+  const extra = [d.statusCode, /auth/i.test(e?.name ?? "") ? "not signed in" : null].filter(Boolean);
+  return extra.length ? `${said} (${extra.join(", ")})` : String(said);
 }
 
 /** Reads the event lines of one `run --format json`: the answer, usage, cost, session id and any error. */
@@ -58,7 +68,7 @@ export function parseOpencodeEvents(stdout) {
       usage.output += Number(t.output ?? 0) + Number(t.reasoning ?? 0);
       cost += Number(e.part?.cost ?? 0);
     } else if (e.type === "error") {
-      error = e.error?.message ?? e.error?.type ?? "unknown error";
+      error = errorText(e.error);
     }
   }
   // The answer is the last assistant message that wrote text; earlier ones were steps before tool calls.
@@ -88,8 +98,11 @@ export default defineAdapter({
     const probe = await probeOpencode(bin, ctx.env).catch(() => ({}));
     const args = ["run", "--format", "json"];
     if (req.target.model) args.push("--model", req.target.model);
-    // Plain prompts run in cli-baton's empty work folder and stay out of your session list.
+    // Plain prompts run in cli-baton's empty work folder and stay out of your session list: archived
+    // where OpenCode can do that, else deleted once answered (below).
     if (req.mode !== "agent" && probe.archived) args.push("--archived");
+    // Its own read-only agent: it reads and answers, and makes no edits.
+    if (req.mode === "agent" && !req.allowEdits && probe.agents) args.push("--agent", "plan");
     // Agent mode with full access approves what OpenCode would ask about, except what your config denies.
     if (req.mode === "agent" && req.allowEdits && req.fullAccess && probe.auto !== false) args.push("--auto");
     for (const a of req.target.extraArgs ?? []) args.push(a);
@@ -97,11 +110,22 @@ export default defineAdapter({
     if (req.schema) prompt += `\n\n${schemaInstructions(req.schema)}`;
     const r = await ctx.spawn({ bin, args, stdin: prompt, cwd: req.mode === "agent" ? req.cwd : ctx.workDir });
     const j = parseOpencodeEvents(r.stdout);
-    if (j.error) throw new GatewayError(`opencode: ${j.error}`);
+    const side = (args) => ctx.spawn({ bin, args, stdin: "", cwd: ctx.workDir }).catch(() => null);
+    // Only the session this very call made; one that can't be deleted is only clutter.
+    if (req.mode !== "agent" && !probe.archived && /^ses_\w+$/.test(j.sessionID ?? "")) await side(["session", "delete", j.sessionID]);
+    if (j.error) {
+      // A model OpenCode doesn't have is reported only as "Unexpected server error": ask it what it has.
+      if (req.target.model && /unexpected server error/i.test(j.error)) {
+        const known = (await side(["models"]))?.stdout.split(/\r?\n/).map((l) => l.trim()).filter((l) => /^[\w.-]+\/\S+$/.test(l)) ?? [];
+        if (known.length && !known.includes(req.target.model)) throw new GatewayError(`opencode has no model "${req.target.model}" (\`opencode models\` lists them)`, { code: "MODEL_NOT_FOUND" });
+      }
+      throw new GatewayError(`opencode: ${j.error}`);
+    }
     if (r.code !== 0) throw new GatewayError(`opencode exited with code ${r.code}: ${lastLines(`${r.stderr}\n${r.stdout}`)}`);
     if (!j.text) {
       if (!j.steps) throw new GatewayError(`opencode printed no JSON events: ${lastLines(r.stdout, 3, 300)}`, { code: "BAD_JSON" });
-      throw new GatewayError("opencode returned an empty response", { code: "EMPTY_OUTPUT" });
+      const refused = /permission requested: [^\n]*/.exec(r.stderr ?? "")?.[0];
+      throw new GatewayError(`opencode returned an empty response${refused ? ` (${refused})` : ""}`, { code: "EMPTY_OUTPUT" });
     }
     return {
       text: j.text,

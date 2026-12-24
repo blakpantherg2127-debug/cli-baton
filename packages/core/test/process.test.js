@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { mkdtempSync, readFileSync, existsSync, writeFileSync, mkdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { runProcess, pidAlive, liveProcessCount, findExecutable, resolveCommand, npmShimTarget } from "../src/process.js";
+import { runProcess, envIn, pidAlive, liveProcessCount, findExecutable, resolveCommand, npmShimTarget } from "../src/process.js";
 import { GatewayError } from "../src/errors.js";
 
 const fake = (n) => new URL(`./fakes/${n}`, import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, "$1");
@@ -12,6 +12,16 @@ const waitFor = async (fn, ms = 5000) => { const t = Date.now(); while (Date.now
 test("stdin in, stdout/stderr/code out", async () => {
   const r = await runProcess({ bin: fake("noisy.mjs"), args: ["echo", "3"], stdin: "hello" });
   assert.deepEqual([r.code, r.stdout, r.stderr], [3, "echo:hello", "warn"]);
+});
+
+test("a program started in a folder is told that folder: a shell's stale PWD doesn't come along (D-228)", async () => {
+  // OpenCode works in PWD when it is set. Launched for a project from a shell elsewhere, it read the shell's folder.
+  const dir = mkdtempSync(join(tmpdir(), "clig-pwd-"));
+  const say = ["-e", "process.stdout.write(String(process.env.PWD))"];
+  assert.equal((await runProcess({ bin: process.execPath, args: say, cwd: dir, env: { ...process.env, PWD: tmpdir() } })).stdout, dir);
+  const env = { ...process.env }; delete env.PWD;
+  assert.equal(envIn(dir, env), env, "no PWD: nothing to correct");
+  assert.equal(envIn(undefined, { PWD: "/x" }).PWD, "/x");
 });
 
 for (const how of ["timeout", "abort"]) {
