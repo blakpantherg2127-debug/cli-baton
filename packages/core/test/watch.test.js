@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { mkdtempSync, mkdirSync, writeFileSync, appendFileSync, utimesSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { claudeWall, codexLine, watchWalls, actOnWall } from "../src/watch.js";
+import { claudeWall, codexLine, watchWalls, wallInLog, actOnWall, relayRefusal } from "../src/watch.js";
 import { createGateway } from "../src/index.js";
 
 const NOW = Date.now();
@@ -146,7 +146,7 @@ test("actOnWall: cools that agent until the reset, notifies, and starts a relay 
     assert.equal(gw.status().targets.find((t) => t.target === "cx").state, "ready");
     assert.equal(r.relay, "started");
     assert.deepEqual(started, [cwd]);
-    assert.match(notes[0].message, /relay is finishing the task/);
+    assert.match(notes[0].message, /Starting a relay to finish the task/);
     // A live relay in that folder: don't start another one.
     mkdirSync(join(cwd, ".clibaton"), { recursive: true });
     writeFileSync(join(cwd, ".clibaton", "relay.json"), JSON.stringify({ status: "running", pid: process.pid, turns: [] }));
@@ -157,4 +157,63 @@ test("actOnWall: cools that agent until the reset, notifies, and starts a relay 
     // Without --relay: just the hint.
     assert.match(actOnWall(gw, { tool: "codex", until, cwd: null, reason: "limit" }, { notify: (n) => notes.push(n) }).message, /relay --pickup/);
   } finally { await gw.close(); }
+});
+
+// D-227: the shapes below are from real Codex logs. Four of eight real cut-offs never logged 100%.
+const codexStop = (text = "You\u2019ve hit your usage limit. Upgrade to Pro (https://chatgpt.com/explore/pro) or try again at 6:45 AM.", over = {}) => JSON.stringify({ timestamp: new Date(NOW).toISOString(), type: "event_msg", payload: { type: "task_complete", turn_id: "t", last_agent_message: null, error: { message: text, codex_error_info: "usage_limit_exceeded" }, ...over } });
+
+test("a Codex turn cut off by the limit is a wall even when 100% was never logged", () => {
+  const w = codexLine(codexStop());
+  assert.equal(w.tool, "codex");
+  assert.equal(w.stopped, true);
+  assert.ok(w.until > NOW && w.until <= NOW + 24 * 3600000);
+  assert.equal(new Date(w.until).getMinutes(), 45);
+  assert.equal(codexLine(codexStop("x", { error: null, last_agent_message: 'about "usage_limit_exceeded"' })), null);
+  assert.equal(codexLine(codexStop("x", { error: { message: "x", codex_error_info: "other" }, note: "usage_limit_exceeded" })), null);
+  const file = join(mkdtempSync(join(tmpdir(), "wall-log-")), "r.jsonl");
+  writeFileSync(file, `${codexMeta("/w")}\n${codexTok(100)}\n${codexStop("You've hit your usage limit.")}\n`);
+  const f = wallInLog(file, "codex");
+  assert.equal(f.cwd, "/w");
+  assert.equal(f.until, (Math.floor(NOW / 1000) + 7200) * 1000, "no time in the error: the window's own reset is kept");
+});
+
+test("Codex at 100% only warns; the cut-off starts the relay, once, with the session's own log", () => {
+  const root = mkdtempSync(join(tmpdir(), "watch-cut-")), codex = join(root, "codex");
+  mkdirSync(codex, { recursive: true });
+  const walls = [];
+  const w = watchWalls({ dirs: { claude: join(root, "none"), codex }, onWall: (x) => walls.push(x), now: () => NOW, events: false, pollMs: 0 });
+  try {
+    const file = join(codex, "rollout-1.jsonl");
+    writeFileSync(file, `${codexMeta("/work/a")}\n${codexTok(100)}\n`);
+    w.scan(file, "codex");
+    assert.deepEqual(walls.map((x) => [x.stopped, x.followUp ?? false]), [[false, false]]);
+    appendFileSync(file, `${codexStop("You've hit your usage limit.")}\n${codexStop("You've hit your usage limit.")}\n${codexTok(100)}\n`);
+    w.scan(file, "codex");
+    assert.deepEqual(walls.map((x) => [x.stopped, x.followUp ?? false]), [[false, false], [true, true]]);
+    assert.equal(walls[1].file, file);
+    assert.equal(walls[1].cwd, "/work/a");
+  } finally { w.close(); }
+});
+
+test("actOnWall: nothing is started for work that was not cut off, and one wall notifies once", async () => {
+  const stand = (id) => ({ id, kind: "cli", capabilities: () => ({ agentMode: true }), invoke: async () => ({ text: "ok" }) });
+  const gw = await createGateway({ adapters: [stand("codex")], detect: false, stateDir: false, sharedStateDir: false, config: { targets: { cx: { adapter: "codex", provider: "openai" } } } });
+  try {
+    const cwd = mkdtempSync(join(tmpdir(), "watch-full-")), until = Date.now() + 3600000, notes = [];
+    const notify = (n) => notes.push(n);
+    assert.equal(actOnWall(gw, { tool: "codex", until, cwd, reason: "x", stopped: false }, { notify, startRelay: () => assert.fail("the session may have finished") }).relay, null);
+    assert.equal(notes.length, 1);
+    actOnWall(gw, { tool: "codex", until, cwd, reason: "x", stopped: true, followUp: true }, { notify });
+    assert.equal(notes.length, 1, "the same wall again, and nothing started: no second notification");
+    assert.equal(actOnWall(gw, { tool: "codex", until, cwd, reason: "x", stopped: true, followUp: true }, { notify, startRelay: () => true }).relay, "started");
+    assert.equal(notes.length, 2);
+  } finally { await gw.close(); }
+});
+
+test("a relay that refuses to start gives its reason; one that started doesn't", () => {
+  const no = relayRefusal("Imported your session\n[INVALID_REQUEST] C:\\x is not a git repository\nhint: Run `git init` first.\n");
+  assert.equal(no.why, "C:\\x is not a git repository");
+  assert.match(no.hint, /git init/);
+  assert.equal(relayRefusal("Relay started on branch baton/relay-1 (session s)\n[QUOTA_LIMIT] later trouble\n"), null);
+  assert.equal(relayRefusal(""), null);
 });

@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, writeFileSync, mkdirSync } from "node:fs";
+import { rmSync, mkdtempSync, writeFileSync, mkdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { execFileSync } from "node:child_process";
@@ -67,6 +67,12 @@ test("relay without --verify: it uses the project's test command and says so; wi
   const gw = await createGateway({ stateDir: join(repo, ".clibaton-state"), config: { targets: {} } });
   try {
     await assert.rejects(relay(gw, { cwd: repo, goal: "Do it.", worktree: false, info: () => {} }), (e) => /needs --verify/.test(e.message) && /found no test command/.test(e.hint));
+    // --verify auto (what `watch --relay auto` passes): nobody is there to name one, so it goes on and says what done rests on (D-227).
+    const auto = [];
+    await relay(gw, { cwd: repo, goal: "Do it.", verify: "auto", worktree: false, maxTurns: 0, info: (s) => auto.push(s) }).catch((e) => auto.push(e.message));
+    assert.ok(auto.some((s) => /no test command found.*checking the work against what you asked/.test(s)), auto.join("\n"));
+    assert.ok(!auto.some((s) => /needs --verify/.test(s)), auto.join("\n"));
+    git("checkout", "-q", "main"); rmSync(join(repo, ".clibaton"), { recursive: true, force: true }); rmSync(join(repo, ".clibaton-state"), { recursive: true, force: true });
     writeFileSync(join(repo, "package.json"), JSON.stringify({ scripts: { test: "node -e \"process.exit(0)\"" } }));
     git("add", "."); git("commit", "-qm", "tests");
     const said = [];

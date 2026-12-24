@@ -1,36 +1,32 @@
 # cli-baton
 
-**Walk away. A usage limit won't stop the work.**
+**Keep using Claude Code or Codex as you do now. When one hits its usage limit, cli-baton takes over.**
 
-A coding agent that hits its usage limit just stops, and the job waits until you come back.
-cli-baton runs the agents you already have (Claude Code, Codex, Antigravity) one after another
-until the job is finished and checked, or tells you what is still missing:
+Turn it on once, then work in your usual app or terminal:
 
 ```bash
-cli-baton relay "add CSV export to the reports page"   # start a task and leave
+cli-baton watch --install --relay auto                 # take over by itself at a limit
 cli-baton relay --pickup                               # or finish the session that just hit its limit
+cli-baton relay "add CSV export to the reports page"   # or start a task and leave
 ```
 
-- **It keeps going without you.** When an agent hits its limit, the next one takes over. When they
-  are all at their limits, it waits for the first reset and carries on.
+- **It keeps going without you.** Your other agents (Claude Code, Codex, Antigravity) finish the task.
+  When all are at their limits, it waits for the first reset. If it can't take over, it tells you why.
 - **"Done" is checked.** Your tests have to pass, and a separate check has to find everything you
   asked for. Otherwise it says what is missing.
-- **Your code stays yours.** It works on a branch of its own (a new task also gets its own folder),
-  commits after every turn, and never merges or pushes to your branches. You review one branch at
-  the end.
+- **Your code stays yours.** It needs a git repository, works on a branch of its own, commits after
+  every turn, and never merges or pushes to your branches. Don't carry on in the old session meanwhile.
 
 In our tests, eight tasks were cut off by simulated limits at random points. With `relay` **8 of 8**
 finished; with nobody there to carry on, **1 of 8** did ([RelayBench](docs/bench/RELAY.md)).
 
-**Still at your desk?** `cli-baton continue` opens your next agent with a handoff of what the last
-one was doing. It is a convenience: [we compared it](docs/bench/FREE-PROMPT.md) with prompts you can
-type yourself. "Read the git diff and carry on" finished 2 of 6 jobs, "read the last agent's log" 5
-of 6, `continue` 6 of 6.
+**Still at your desk?** `cli-baton continue` opens your next agent with a handoff. In
+[our comparison](docs/bench/FREE-PROMPT.md) it finished 6 of 6 jobs; typing "read the last agent's
+log" finished 5 of 6, and "read the git diff and carry on" 2 of 6.
 
-**When you don't need it:** a task that fits inside your usage limit. On
-[eight such tasks, run twice](docs/bench/PLAIN-RELAY.md), one agent with a careful prompt got every one
-right. So did `relay`, but it took about twice as long and used about 50% more tokens. You also don't need it for
-a plan already written down in your repo that you'll carry on yourself: a plain prompt does that.
+**When you don't need it:** a task that fits inside your usage limit. On [eight of those, run
+twice](docs/bench/PLAIN-RELAY.md), one agent with a careful prompt got every one right. So did `relay`,
+but it took about twice as long and about 50% more tokens.
 
 **Start:** [docs/QUICKSTART.md](docs/QUICKSTART.md), from install to a first finished relay in six steps.
 
@@ -263,9 +259,11 @@ They were built from each tool's docs and have not been tried with the real CLIs
 
 **Never miss a wall:** `npx cli-baton watch` notices when Claude Code **or Codex** hits its usage
 limit, even when you use them directly, from their own log records, with the exact reset time.
-cli-baton routes around that agent until the reset and notifies you. `watch --relay "npm test"`
-also starts `relay --pickup` in that folder, so the task carries on without you. `watch --install`
-starts it at every login (no admin rights) and `watch --uninstall` removes it. It reads only newly
+cli-baton routes around that agent until the reset and notifies you. `watch --relay auto` also starts
+`relay --pickup` in that folder, so the task carries on without you. It checks the work with the test
+command the session or the project shows (`--relay "npm test"` names one); with none, it checks the
+work against what you asked. A session that used up its limit but was not cut off is left alone.
+`watch --install` starts it at every login (no admin rights) and `watch --uninstall` removes it. It reads only newly
 written bytes, so it costs nothing while you work.
 
 Headless (`--print`, `run --agent`) there's no one to approve, so the agent can only read unless

@@ -243,7 +243,8 @@ export function unknownNote(u) {
 // record's own type always appears as "type":"user" / "type":"assistant".
 // Claude Code writes compact JSON; a log written by another tool may put spaces around the colon, and
 // was then read as 0 turns (found on a hand-made log, D-217).
-const claudeTurnLine = (l) => (l.includes('"type":"assistant"') || (l.includes('"type":"user"') && !l.includes('"toolUseResult"'))
+const CLAUDE_KEPT_RESULT = /"toolUseResult"\s*:\s*\{\s*"(?:questions"|task"\s*:\s*\{)/; // the user's answers, a new task's number (D-227)
+const claudeTurnLine = (l) => (CLAUDE_KEPT_RESULT.test(l) || l.includes('"type":"assistant"') || (l.includes('"type":"user"') && !l.includes('"toolUseResult"'))
   || (/"type"\s*:\s*"(?:assistant|user)"/.test(l) && !/"toolUseResult"\s*:/.test(l)));
 
 /** The records, with the line numbers an import read past (a damaged stretch of the vendor's log). */
@@ -252,7 +253,11 @@ function withDamage(records, damaged) {
   return records;
 }
 
+const clipTo = (s, n) => { const t = String(s ?? "").replace(/\s+/g, " ").trim(); return t.length > n ? `${t.slice(0, n - 1)}…` : t; };
+
 export function fromClaudeCode(text, { id } = {}) {
+  const tasks = new Map(), newTasks = new Map(); // Claude's task list: number → task; call id → subject
+  let tasksTs = null;
   const out = [];
   let sessionId = null, created = null, cwd = null, branch = null, lastModel = null;
   // How it ended (D-215): "answer" (the agent's final reply), "work" (a tool call or its result: cut
@@ -279,8 +284,22 @@ export function fromClaudeCode(text, { id } = {}) {
     if (m.gitBranch) branch = m.gitBranch;
     if (!ts || m.isSidechain) continue;
     const blocks = Array.isArray(m.message?.content) ? m.message.content : [];
-    if (m.type === "assistant") ended = blocks.some((c) => c?.type === "tool_use" || c?.type === "server_tool_use" || c?.type === "mcp_tool_use") ? "work" : textOfBlocks(m.message?.content).trim() ? "answer" : ended;
+    // The notice that a limit was hit is written as an answer; the session was cut off, not finished (D-227).
+    if (m.type === "assistant" && m.isApiErrorMessage) ended = ended === "answer" ? "work" : ended;
+    else if (m.type === "assistant") ended = blocks.some((c) => c?.type === "tool_use" || c?.type === "server_tool_use" || c?.type === "mcp_tool_use") ? "work" : textOfBlocks(m.message?.content).trim() ? "answer" : ended;
     else if (m.type === "user") ended = blocks.some((c) => c?.type === "tool_result") ? "work" : (typeof m.message?.content === "string" || blocks.some((c) => c?.type === "text")) && !m.isMeta ? "asked" : ended;
+    if (m.type === "user" && m.toolUseResult?.task?.id != null) {
+      const call = blocks.find((c) => c?.type === "tool_result")?.tool_use_id;
+      tasks.set(String(m.toolUseResult.task.id), { text: String(newTasks.get(call) ?? m.toolUseResult.task.subject ?? ""), status: "pending" });
+      tasksTs = ts;
+    }
+    // What the user answered when Claude asked is their decision (D-227, found for real: none reached the next agent).
+    if (m.type === "user" && m.toolUseResult?.questions && m.toolUseResult.answers && typeof m.toolUseResult.answers === "object") {
+      for (const [q, a] of Object.entries(m.toolUseResult.answers)) {
+        const said = (Array.isArray(a) ? a.join(", ") : String(a ?? "")).trim();
+        if (said) out.push({ type: "note", ts, kind: "decision", text: `Asked "${clipTo(q, 240)}", the user answered: ${clipTo(said, 400)}` });
+      }
+    }
     if (m.type === "user" && m.message) {
       const u = claudeUserTurn(m, textOfBlocks(m.message.content));
       if (u) out.push({ type: "turn", ts, ...u });
@@ -290,15 +309,25 @@ export function fromClaudeCode(text, { id } = {}) {
       if (t.trim()) out.push({ type: "turn", ts, role: "assistant", text: t, actor: { tool: "claude", model: lastModel } });
       for (const c of Array.isArray(m.message.content) ? m.message.content : []) {
         if (c.type !== "tool_use") continue;
-        if (c.name === "Bash" && c.input?.command) out.push({ type: "command", ts, command: String(c.input.command) });
+        // Claude Code on Windows runs most commands with its PowerShell tool (D-227).
+        if ((c.name === "Bash" || c.name === "PowerShell") && c.input?.command) out.push({ type: "command", ts, command: String(c.input.command) });
         // The files it edited (D-216): a pickup tells them from the user's own uncommitted edits.
         // Any tool that names a file and doesn't only read it (Edit, Write, MultiEdit, NotebookEdit, and later ones).
         const edited = !["Read", "Glob", "Grep", "LS", "NotebookRead", "WebFetch", "WebSearch"].includes(c.name) ? (c.input?.file_path ?? c.input?.notebook_path ?? null) : null;
         if (edited) out.push({ type: "file", ts, path: String(edited) });
         if (c.name === "TodoWrite" && Array.isArray(c.input?.todos)) out.push({ type: "workspace", ts, todos: c.input.todos.map((x) => ({ text: x.content ?? "", status: x.status ?? "pending" })) });
+        // Newer Claude Code keeps its list with TaskCreate and TaskUpdate instead (D-227).
+        if (c.name === "TaskCreate" && c.input?.subject) newTasks.set(c.id, String(c.input.subject));
+        if (c.name === "TaskUpdate" && tasks.has(String(c.input?.taskId))) {
+          const id = String(c.input.taskId), t = tasks.get(id);
+          if (c.input.status === "deleted") tasks.delete(id);
+          else tasks.set(id, { text: c.input.subject ? String(c.input.subject) : t.text, status: c.input.status ?? t.status });
+          tasksTs = ts;
+        }
       }
     }
   }
+  if (tasksTs) out.push({ type: "workspace", ts: tasksTs, todos: [...tasks.values()] });
   const header = { type: "session", spec: SPEC_ID, id: id ?? sessionId ?? "imported-claude", created: created ?? new Date().toISOString(), producer: { ...PRODUCER, importedFrom: "claude" }, ...(cwd ? { cwd } : {}), ...(ended ? { ended } : {}) };
   const tail = [];
   if (sessionId) tail.push({ type: "native", ts: out.at(-1)?.ts ?? header.created, actor: { tool: "claude" }, id: sessionId, kind: "session" });
@@ -352,7 +381,7 @@ function codexTurnLine(l, unknown) {
   if (unknown) codexKind(t, pt, unknown);
   if (t === "session_meta" || t === "compacted") return true;
   if (t === "response_item") return pt === undefined || CODEX_ITEMS.has(pt);
-  if (t === "event_msg") return pt === undefined || pt === "token_count" || pt === "thread_goal_updated";
+  if (t === "event_msg") return pt === undefined || pt === "token_count" || pt === "thread_goal_updated" || (pt === "task_complete" && l.includes('"usage_limit_exceeded"'));
   return false;
 }
 
@@ -479,6 +508,8 @@ export function fromCodexRollout(text, { id } = {}) {
       const o = decodeEntities(String(p.goal.objective ?? "")).trim();
       goal = p.goal.status && p.goal.status !== "active" ? null : (o || null);
       goalTs = ts;
+    } else if (m.type === "event_msg" && p.type === "task_complete" && p.error?.codex_error_info === "usage_limit_exceeded") {
+      if (ended === "answer") ended = "work"; // the limit cut the turn off after a message (D-227)
     } else if (m.type === "event_msg" && p.type === "token_count" && p.rate_limits) {
       const r = p.rate_limits;
       const windows = [["primary", r.primary], ["secondary", r.secondary]].filter(([, w]) => w).map(([name, w]) => ({ name, usedPercent: w.used_percent ?? w.usedPercent ?? null, resetsAt: w.resets_at ? new Date(Number(w.resets_at) * 1000).toISOString() : null }));
