@@ -1,0 +1,88 @@
+// D-234: `upgrade` does the whole job. The watcher that is running restarts itself on the new version
+// (never in the middle of a relay), the hook an older install lacks is added, and it says what's new.
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { execFileSync, spawnSync } from "node:child_process";
+import { freshWatcher, answerRestarts, runningWatcher, takeWatchLock, startCommand, loginItem, describeWatcher } from "../src/autostart.js";
+import { commitOf, whatsNew } from "../src/install.js";
+
+const CLI = fileURLToPath(new URL("../bin/cli-baton.js", import.meta.url));
+const until = async (f, ms = 20000) => { for (const end = Date.now() + ms; Date.now() < end;) { const v = f(); if (v) return v; await new Promise((r) => setTimeout(r, 100)); } return f(); };
+const item = () => { const d = mkdtempSync(join(tmpdir(), "fresh-")), file = join(d, "item.desktop"); writeFileSync(file, "Exec=node x watch\n"); return { d, plan: { platform: "linux", file, enable: [], disable: [] } }; };
+
+test("a watcher that is asked restarts once its relay is done, and says so meanwhile", async () => {
+  const { d, plan } = item(), lock = takeWatchLock(d);
+  let busy = true, restarted = 0;
+  const a = answerRestarts(d, { idle: () => !busy, restart: () => { restarted++; }, everyMs: 20 });
+  assert.deepEqual(await freshWatcher(plan, d, { waitMs: 3000, everyMs: 20 }), { state: "later", pid: process.pid });
+  assert.equal(restarted, 0, "not while a relay runs");
+  busy = false;
+  assert.ok(await until(() => restarted === 1), "it restarts by itself afterwards");
+  a.close(); lock.release();
+});
+
+test("an older watcher can't answer: the user is told to restart once; a request from before it started is not for it", async () => {
+  const { d, plan } = item(), lock = takeWatchLock(d);
+  const r = await freshWatcher(plan, d, { waitMs: 200, everyMs: 20 });
+  assert.equal(r.state, "old");
+  assert.match(describeWatcher(r), /Restart your computer once/);
+  let restarted = 0;
+  const a = answerRestarts(d, { idle: () => true, restart: () => { restarted++; }, since: Date.now() + 1, everyMs: 20 });
+  await new Promise((res) => setTimeout(res, 150));
+  assert.equal(restarted, 0);
+  a.close(); lock.release();
+});
+
+test("with none running it is started from its login item; without a login item nothing is", async () => {
+  const { d, plan } = item(), ran = [];
+  let lock;
+  const r = await freshWatcher(plan, d, { waitMs: 3000, everyMs: 20, launch: (c) => { ran.push(c); lock = takeWatchLock(d); } });
+  assert.equal(r.state, "started");
+  assert.deepEqual(ran, [["sh", "-c", "exec node x watch"]]);
+  lock.release();
+  assert.equal((await freshWatcher({ ...plan, file: join(d, "none") }, d)).state, "off");
+  const win = loginItem({ platform: "win32", env: { APPDATA: "C:\\A", LOCALAPPDATA: "C:\\L" }, home: "C:\\U" });
+  assert.deepEqual(startCommand(win), ["wscript.exe", "//B", win.file]);
+  assert.equal(startCommand(loginItem({ platform: "darwin", home: "/U" })), null, "launchd starts it");
+});
+
+test("what's new is the changes since the old commit, without their numbers", () => {
+  const d = mkdtempSync(join(tmpdir(), "news-")), git = (...a) => execFileSync("git", ["-C", d, "-c", "user.name=t", "-c", "user.email=t@example.com", ...a], { stdio: "pipe" });
+  git("init", "-q");
+  const commit = (m) => { git("commit", "-q", "--allow-empty", "-m", m); return commitOf(d); };
+  const a = commit("One"), b = (commit("A numbered list (D-229) (#233)"), commit("Two fixes (D-231, D-232) (#235)"));
+  assert.deepEqual(whatsNew(d, a, b), ["Two fixes", "A numbered list"]);
+  assert.deepEqual(whatsNew(d, b, b), []);
+  assert.equal(commitOf(mkdtempSync(join(tmpdir(), "norepo-"))), null);
+});
+
+test("for real: watch --install starts a watcher, --refresh replaces it and adds the missing hook", { skip: process.platform === "darwin" ? "launchd would load a real agent" : false, timeout: 110000 }, async () => {
+  const h = mkdtempSync(join(tmpdir(), "refresh-")), dir = join(h, "state"), claude = join(h, ".claude");
+  mkdirSync(join(claude, "projects"), { recursive: true });
+  const env = { ...process.env, HOME: h, USERPROFILE: h, APPDATA: join(h, "roaming"), LOCALAPPDATA: join(h, "local"), XDG_CONFIG_HOME: join(h, "config"), XDG_STATE_HOME: join(h, "xstate"),
+    CLAUDE_CONFIG_DIR: claude, CODEX_HOME: join(h, ".codex"), CLI_BATON_STATE_DIR: dir, CLIBATON_NO_SYSTEMD: "1", CLI_BATON_NO_TIP: "1" };
+  delete env.CLIBATON_NO_SERVICE_START;
+  const cli = (...a) => spawnSync(process.execPath, [CLI, ...a], { cwd: h, env, encoding: "utf8", timeout: 50000 });
+  let last = null;
+  try {
+    const one = cli("watch", "--install", "--relay", "auto");
+    assert.match(one.stdout, /✓ the watcher is running/, one.stdout + one.stderr);
+    const first = last = runningWatcher(dir);
+    const settings = join(claude, "settings.json");
+    assert.match(readFileSync(settings, "utf8"), /cli-baton-restart\.js/);
+    writeFileSync(settings, "{}"); // an install from before the hook
+    const two = cli("watch", "--refresh");
+    assert.match(two.stdout, /added a hook[\s\S]*✓ the watcher restarted on this version/, two.stdout + two.stderr);
+    last = runningWatcher(dir);
+    assert.ok(last && last !== first, `${first} → ${last}`);
+    assert.match(readFileSync(settings, "utf8"), /cli-baton-restart\.js/);
+    assert.ok(await until(() => { try { process.kill(first, 0); return false; } catch { return true; } }), "the old one is gone");
+  } finally {
+    if (last) { try { process.kill(last); } catch { /* gone */ } }
+  }
+  assert.ok(existsSync(dir));
+});

@@ -270,7 +270,8 @@ Setting up and checking
   quota (or usage) [--cached] [--refresh-claude]   usage, resets and blocking windows per provider (Codex read live;
                          no model calls; --refresh-claude makes one tiny Claude call to read Claude's usage)
   upgrade [--check]      brings this install up to date (git pull for a script install or a
-                         checkout, npm for a registry install); --check shows the steps only
+                         checkout, npm for a registry install), says what's new and restarts the watcher;
+                         --check shows the steps only
   uninstall [--purge] [--yes] [--dry-run]
                          removes the watcher, the Claude Code hook, the command and the install
                          script's app folder; --purge also deletes the shared state. Projects'
@@ -396,7 +397,10 @@ async function main() {
         if (yes) {
           const res = auto.installLoginItem(plan);
           watcher = true;
-          console.log(`✓ watcher installed (${res.file}); it starts at your next login${res.warning ? `\n! starting it now failed: ${res.warning}` : ""}`);
+          console.log(`✓ watcher installed (${res.file}); it starts at every login${res.warning ? `\n! starting it now failed: ${res.warning}` : ""}`);
+          const { defaultSharedDir } = await import("../src/state.js");
+          const said = auto.describeWatcher(await auto.freshWatcher(plan, defaultSharedDir()));
+          if (said) console.log(said);
         }
       }
       // A skill in Claude Code and Codex, so "continue my last session" works inside them (D-180).
@@ -433,7 +437,7 @@ async function main() {
     case "upgrade": {
       const ins = await import("../src/install.js");
       const info = ins.installInfo();
-      const plan = ins.upgradePlan(info, { ref: flag("--ref", null) });
+      const plan = ins.upgradePlan(info, { ref: flag("--ref", null) }), from = ins.commitOf(info.appDir);
       console.log(`cli-baton ${info.version} (${info.method === "script" ? `installed by the install script in ${info.appDir}` : info.method === "git" ? `git checkout in ${info.appDir}` : info.method})`);
       if (plan.note) console.log(plan.note);
       if (!plan.steps.length) return 0;
@@ -444,8 +448,14 @@ async function main() {
         if (!r.ok) { console.error(`✗ failed${r.detail ? `:\n${r.detail}` : ""}\nNothing after this step ran. Your installed version still works.`); return 1; }
       }
       if (info.appDir) ins.writeMarker(info.appDir, {}, Date.now());
-      const now = ins.installInfo();
-      console.log(`✓ cli-baton ${info.version} → ${now.version}`);
+      const now = ins.installInfo(), to = ins.commitOf(info.appDir), news = ins.whatsNew(info.appDir, from, to);
+      // The version number stays the same between releases, so it can't say whether anything changed (D-234).
+      if (from && from === to) console.log(`✓ already on the newest cli-baton (${now.version}, ${to.slice(0, 7)})`);
+      else console.log(`✓ cli-baton ${info.version === now.version ? now.version : `${info.version} → ${now.version}`}${to ? ` (${to.slice(0, 7)})` : ""}${news.length ? `. New since yours:\n${news.slice(0, 8).map((n) => `  - ${n}`).join("\n")}${news.length > 8 ? `\n  … and ${news.length - 8} more` : ""}` : ""}`);
+      // The rest is up to the new code: this process still runs the old one.
+      const { spawnSync } = await import("node:child_process");
+      const r = spawnSync(process.execPath, [process.argv[1], "watch", "--refresh"], { encoding: "utf8", timeout: 60000, windowsHide: true });
+      if (r.status === 0 && r.stdout.trim()) console.log(r.stdout.trimEnd());
       return 0;
     }
     case "uninstall": {
@@ -532,6 +542,19 @@ async function main() {
     case "watch": {
       const auto = await import("../src/autostart.js");
       const verify = flag("--relay");
+      // `upgrade` runs this with the new code: the hook an older install lacks, and the watcher on this version (D-234).
+      if (flags.has("--refresh")) {
+        const { defaultSharedDir } = await import("../src/state.js");
+        const plan = auto.loginItem({});
+        if (!auto.loginItemStatus(plan).installed) return 0;
+        const w = await import("../src/wall.js"), command = w.restartHookCommand();
+        if (command && readFileSync(plan.file, "utf8").includes("--relay")) {
+          try { const h = w.installHook({ file: w.settingsPath({ user: true }), command, restart: true }); if (h.added) console.log(`✓ added a hook in ${h.file}: Claude Code no longer restarts work a relay took over`); } catch (e) { console.log(`! could not add the hook to Claude Code's settings: ${e.message}`); }
+        }
+        const said = auto.describeWatcher(await auto.freshWatcher(plan, defaultSharedDir()));
+        if (said) console.log(said);
+        return 0;
+      }
       if (flags.has("--install") || flags.has("--uninstall") || flags.has("--status")) {
         const plan = auto.loginItem({ args: verify ? ["--relay", verify] : [] });
         if (flags.has("--install")) {
@@ -545,6 +568,9 @@ async function main() {
               console.log(`Claude Code restarts a task by itself when its limit resets. ${h.added ? "Added a hook" : "A hook"} in ${h.file} ${h.added ? "that " : ""}stops that for work a relay took over.`);
             }
           }
+          const { defaultSharedDir } = await import("../src/state.js");
+          const said = auto.describeWatcher(await auto.freshWatcher(plan, defaultSharedDir()));
+          if (said) console.log(said);
         } else if (flags.has("--uninstall")) {
           const r = auto.uninstallLoginItem(plan);
           { const w = await import("../src/wall.js"), file = w.settingsPath({ user: true }); if (w.uninstallHook({ file, restart: true }).removed) console.log(`Removed the restart hook from ${file}.`); }
@@ -555,7 +581,7 @@ async function main() {
         }
         return 0;
       }
-      const { watchWalls, actOnWall, relayRefusal, startWhenQuiet } = await import("../src/watch.js");
+      const { watchWalls, actOnWall, relayRefusal, startWhenQuiet, waitingToStart } = await import("../src/watch.js");
       const { readRelay, relayActive } = await import("../src/relay.js");
       const { desktopNotify } = await import("../src/wall.js");
       const { defaultSharedDir } = await import("../src/state.js");
@@ -569,13 +595,15 @@ async function main() {
         console.log = (...a) => out(a.join(" "));
         console.error = (...a) => out(a.join(" "));
       }
+      const upSince = Date.now(), relays = new Set(); // the relays this watcher started that still run
+      const mine = (child) => { relays.add(child); child.on("exit", () => relays.delete(child)); child.on("error", () => relays.delete(child)); };
       const lock = auto.takeWatchLock(defaultSharedDir());
       if (!lock.ok) { console.log(`watch is already running (pid ${lock.pid}); nothing to do.`); return 0; }
       const gw = await createGateway(gwOpts());
       // Whether finished relays' branches were merged since (D-178): what cli-baton learns from.
       try { const { checkMerges } = await import("../src/learn.js"); await checkMerges(gw); } catch { /* learning never stops the watch */ }
       // Started at login, maybe after a reboot that cut relays off: resume them before watching.
-      try { await resumeCutOffRelays(); } catch (e) { console.error(`watch: could not resume cut-off relays: ${e.message}`); }
+      try { await resumeCutOffRelays(mine); } catch (e) { console.error(`watch: could not resume cut-off relays: ${e.message}`); }
       const startRelay = verify ? (wall) => {
         mkdirSync(join(wall.cwd, ".clibaton"), { recursive: true });
         const logPath = join(wall.cwd, ".clibaton", "relay.log");
@@ -584,6 +612,7 @@ async function main() {
         // The very session that hit the limit, not the folder's newest one (D-227).
         const child = spawn(process.execPath, [process.argv[1], "relay", "--pickup", "--supervise", "--from", wall.tool, ...(wall.file ? ["--file", wall.file] : []), "--verify", verify], { cwd: wall.cwd, stdio: ["ignore", log, log], detached: true, windowsHide: true });
         closeSync(log);
+        mine(child);
         // A relay that can't start says why only in its log, which nobody is reading.
         child.on("error", (e) => console.error(`watch: could not start a relay: ${e.message}`));
         child.on("exit", (code) => {
@@ -618,11 +647,19 @@ async function main() {
       if (!w.watching) { lock.release(); await gw.close(); throw Object.assign(new Error("no Claude Code or Codex log folder found to watch"), { code: "CLI_NOT_FOUND" }); }
       const how = verify ? `; a wall starts "relay --pickup${verify === "auto" ? "" : ` --verify ${JSON.stringify(verify)}`}" in that folder` : "";
       console.log(`Watching Claude Code and Codex for usage limits${how}. Ctrl-C to stop.`);
-      await new Promise((res) => { process.once("SIGINT", res); process.once("SIGTERM", res); });
+      const restart = await new Promise((res) => {
+        process.once("SIGINT", () => res(false)); process.once("SIGTERM", () => res(false));
+        // Only the one started at login (it has a log file) can be started again the same way.
+        if (logFile) auto.answerRestarts(defaultSharedDir(), { since: upSince, idle: () => !relays.size && !waitingToStart(), restart: () => res(true) });
+      });
       w.close();
       lock.release();
       await gw.close();
-      return 0;
+      if (!restart) return 0;
+      console.log("cli-baton was upgraded: restarting on the new version.");
+      const item = auto.loginItem({});
+      // launchd and systemd start a service again when it ends with an error; elsewhere the login item is run.
+      return auto.loginItemStatus(item).installed && auto.startNow(item) ? 0 : 75;
     }
     case "relay": {
       const { relay, readRelay, writeRelay, exitCodeFor, queueExitCode } = await import("../src/relay.js");
@@ -1358,7 +1395,7 @@ async function cutOffRelays() {
   });
 }
 
-async function resumeCutOffRelays() {
+async function resumeCutOffRelays(onStart = () => {}) {
   const { mkdirSync, openSync } = await import("node:fs");
   const { join } = await import("node:path");
   const { spawn } = await import("node:child_process");
@@ -1374,6 +1411,7 @@ async function resumeCutOffRelays() {
     mkdirSync(join(r.cwd, ".clibaton"), { recursive: true });
     const log = openSync(join(r.cwd, ".clibaton", "relay.log"), "a");
     const child = spawn(process.execPath, [process.argv[1], "relay", ...r.args, "--supervise"], { cwd: r.cwd, stdio: ["ignore", log, log], detached: true, windowsHide: true });
+    onStart(child);
     child.unref();
     console.log(`resumed the ${r.branch === "queue" ? "queue" : `relay on ${r.branch}`} in ${r.cwd} that was cut off (pid ${child.pid}); log: .clibaton/relay.log`);
   }

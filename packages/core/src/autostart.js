@@ -4,10 +4,11 @@
 //   Linux    a systemd user service, or an XDG autostart entry when systemd isn't there
 // The plan is pure data (path, file content, commands), so it is testable on any platform; install
 // writes one file and runs at most two commands. A PID lock keeps one watcher per user.
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync, openSync, closeSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync, openSync, closeSync, statSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { homedir } from "node:os";
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
+import { pidAlive } from "./supervise.js";
 
 export const LABEL = "dev.clibaton.watch";
 
@@ -87,6 +88,93 @@ export function uninstallLoginItem(plan, { run = (c) => spawnSync(c[0], c.slice(
 }
 
 export const loginItemStatus = (plan) => ({ installed: existsSync(plan.file), file: plan.file, log: plan.log });
+
+// ---- one watcher, always on the installed version (D-234): after an upgrade the watcher that was running
+// kept the old code until the next login, and on Windows a new one wasn't started before it either.
+
+/** Whether this system's service manager runs the watcher (launchd, systemd), and restarts it when it fails. */
+const isService = (plan) => plan.enable.length > 0;
+
+/** The command that runs an installed login item now, as the login does; null where a service manager does. */
+export function startCommand(plan) {
+  if (isService(plan)) return null;
+  if (plan.platform === "win32") return ["wscript.exe", "//B", plan.file];
+  const exec = /^Exec=(.*)$/m.exec(readFileSync(plan.file, "utf8"))?.[1];
+  return exec ? ["sh", "-c", `exec ${exec}`] : null;
+}
+
+/** Starts the installed login item now, apart from this process. */
+export function startNow(plan, { launch = (c) => spawn(c[0], c.slice(1), { detached: true, stdio: "ignore", windowsHide: true, cwd: homedir() }).on("error", () => {}).unref() } = {}) {
+  const c = startCommand(plan);
+  if (c) launch(c);
+  return Boolean(c);
+}
+
+const requestFile = (dir) => join(dir, "watch-restart.json");
+const readRequest = (dir) => { try { return JSON.parse(readFileSync(requestFile(dir), "utf8")); } catch { return null; } };
+
+/** The pid of the watcher that is running now, or null. */
+export function runningWatcher(dir) {
+  try {
+    const file = join(dir, "watch.pid"), pid = Number(readFileSync(file, "utf8").trim());
+    return pid && pidAlive(pid, statSync(file).mtimeMs) ? pid : null;
+  } catch { return null; }
+}
+
+/**
+ * Has the installed watcher run the code that is installed now. A running one is never ended from
+ * outside: it is asked, and restarts itself once no relay of its own is running or about to start.
+ * @returns {Promise<{ state: "started"|"restarted"|"later"|"old"|"failed"|"off", pid?: number }>}
+ *   "later": it will when its relay is done; "old": it is from a version that can't restart itself.
+ */
+export async function freshWatcher(plan, dir, { waitMs = 15000, everyMs = 250, launch } = {}) {
+  if (noServiceStart() || !existsSync(plan.file)) return { state: "off" };
+  const before = runningWatcher(dir), at = Date.now();
+  if (before) {
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(requestFile(dir), JSON.stringify({ at }));
+  } else if (!startNow(plan, launch ? { launch } : {})) {
+    // A service that ended is started again; one that install just enabled is already on its way.
+    for (const c of plan.enable) spawnSync(c[0], c.slice(1), { stdio: "ignore", timeout: 20000 });
+  }
+  for (const until = at + waitMs; Date.now() < until;) {
+    await new Promise((r) => setTimeout(r, everyMs));
+    const pid = runningWatcher(dir);
+    if (pid && pid !== before) return { state: before ? "restarted" : "started", pid };
+    if (before && readRequest(dir)?.busy === before) return { state: "later", pid: before };
+  }
+  if (!before) return { state: "failed" };
+  // It answered and is on its way out: a service manager starts the next one after up to 30 seconds.
+  return readRequest(dir)?.leaving === before ? { state: "restarted" } : { state: "old", pid: before };
+}
+
+/**
+ * The watcher's side: looks for a request made after it started. Calls `restart` once `idle()`.
+ * @returns {{ close(): void }}
+ */
+export function answerRestarts(dir, { idle, restart, since = Date.now(), pid = process.pid, everyMs = 1000 }) {
+  const timer = setInterval(() => {
+    const r = readRequest(dir);
+    if (!r || !(r.at >= since)) return;
+    const say = (o) => { try { writeFileSync(requestFile(dir), JSON.stringify({ at: r.at, ...o })); } catch { /* it still restarts */ } };
+    if (!idle()) { if (r.busy !== pid) say({ busy: pid }); return; }
+    clearInterval(timer);
+    say({ leaving: pid });
+    restart();
+  }, everyMs);
+  return { close: () => clearInterval(timer) };
+}
+
+/** What to tell the user about it. */
+export function describeWatcher(r) {
+  return {
+    started: "✓ the watcher is running",
+    restarted: "✓ the watcher restarted on this version",
+    later: "✓ the watcher will restart on this version as soon as the relay it started is done",
+    old: "! The watcher that is running is from an older version, which can't restart itself. Restart your computer once; after that, upgrades do it for you.",
+    failed: "! The watcher did not start. Its log says why: `cli-baton watch --status` names it."
+  }[r.state] ?? null;
+}
 
 /**
  * One watcher per user: takes <dir>/watch.pid unless a live process holds it.

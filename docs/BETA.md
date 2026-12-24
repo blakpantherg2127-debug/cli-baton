@@ -29,7 +29,8 @@ found and asks whether to start the watcher at login; say yes, so a usage limit 
 you. The script is short and changes no npm, shell or PATH settings; if your global npm folder
 isn't writable, it prints the one line to add to your shell profile.
 
-**Update:** `cli-baton upgrade` (or run the install command again). **Remove:**
+**Update:** `cli-baton upgrade` (or run the install command again). It says what's new, and the watcher
+restarts itself on the new version once no relay of its own is running. **Remove:**
 `cli-baton uninstall` lists what it will remove and asks first: the watcher, the Claude Code hook,
 the command and the app folder. `--purge` also deletes cli-baton's shared state (cooldowns, quota
 history, track record). It never touches your projects' `.clibaton/` folders.
