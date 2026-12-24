@@ -27,9 +27,9 @@ one was doing. It is a convenience: [we compared it](docs/bench/FREE-PROMPT.md) 
 type yourself. "Read the git diff and carry on" finished 2 of 6 jobs, "read the last agent's log" 5
 of 6, `continue` 6 of 6.
 
-**When you don't need it:** a task that fits inside your usage limit. In
-[16 of them](docs/bench/PLAIN-RELAY.md), one agent with a careful prompt got every one right, and so
-did `relay`, which took about twice as long and used about 50% more tokens. You also don't need it for
+**When you don't need it:** a task that fits inside your usage limit. On
+[eight such tasks, run twice](docs/bench/PLAIN-RELAY.md), one agent with a careful prompt got every one
+right. So did `relay`, but it took about twice as long and used about 50% more tokens. You also don't need it for
 a plan already written down in your repo that you'll carry on yourself: a plain prompt does that.
 
 **Start:** [docs/QUICKSTART.md](docs/QUICKSTART.md), from install to a first finished relay in six steps.

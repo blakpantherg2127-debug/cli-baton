@@ -39,3 +39,6 @@ nothing to catch, and it isn't free. What relay adds is carrying on past a usage
 - **Eight runs a row** can't show a rare failure: 0 of 16 still allows a rate of up to about 20%.
 - Earlier results with scripted agents ([REAL-REPOS.md](REAL-REPOS.md)) show what the check catches when an
   agent does go wrong. They don't show how often real ones do.
+
+Run it: `BENCH_CLAUDE_MODEL=opus BENCH_CODEX_MODEL=gpt-6.1-sol node packages/core/bench/plain-relay.mjs --first claude`. Raw runs, with
+each final diff, are in `packages/core/bench/plain-relay-results/`.
