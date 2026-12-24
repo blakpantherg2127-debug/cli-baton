@@ -57,6 +57,7 @@ const HELP_RELAY = `cli-baton relay: start a long task once, or finish a walled 
   relay "<goal>" [--verify "npm test"] [--on codex,claude] [--max-turns 30] [--max-hours 24]
   relay --pickup [--verify "npm test"] [--from claude|codex|agy|opencode]
                          finish your latest Claude Code / Codex session for this folder unattended
+                         (the task that was interrupted; --keep-going: then the rest you asked for)
                          start a long task once and let it finish across your agents: each turn goes
                          to the best ready agent (edits allowed) on a new branch, with a checkpoint
                          commit and your tests after every turn. At a usage limit the next agent
@@ -157,6 +158,9 @@ The main path: watch, continue, relay
                          pick up your latest Claude Code or Codex session for this folder: opens the
                          next agent in this terminal with the handoff loaded; run it again later to
                          carry on elsewhere (the history follows). --show: print the handoff only.
+           --keep-going          don't stop after the interrupted task: go on with the rest of what
+                         you asked for in that session (also with relay --pickup). Without it, the
+                         agent finishes that one task and tells you what is still open.
            --print [--allow-edits] [--verify "npm test"]   one headless agent turn instead
            When the agent you're in stops at its usage limit, the next one opens with the
                          handoff by itself (--no-switch: just tell me).
@@ -166,6 +170,7 @@ The main path: watch, continue, relay
   relay "<goal>" [--verify "npm test"] [--on codex,claude] [--max-turns 30] [--max-hours 24]
   relay --pickup [--verify "npm test"] [--from claude|codex|agy|opencode]
                          finish your latest Claude Code / Codex session for this folder unattended
+                         (the task that was interrupted; --keep-going: then the rest you asked for)
                          start a long task once and let it finish across your agents: each turn goes
                          to the best ready agent (edits allowed) on a new branch, with a checkpoint
                          commit and your tests after every turn. At a usage limit the next agent
@@ -518,7 +523,7 @@ async function main() {
         const interactive = !flags.has("--print") && Boolean(process.stdin.isTTY && process.stdout.isTTY);
         // Said when there's no terminal, so it isn't a surprise that an agent works here on its own (D-216).
         if (!interactive && !flags.has("--print") && !flags.has("--show")) console.error("No terminal here, so `continue` runs the next agent headless: one turn, working in this folder. (In a terminal it opens the agent for you; --show only previews the handoff.)");
-        await continueSession(gw, { cwd: process.cwd(), from: flag("--from"), file: flag("--file"), on: flag("--on"), prompt: flag("--prompt"), show: flags.has("--show"), brief: flags.has("--no-brief") ? "off" : flag("--brief"), fresh: flags.has("--fresh"), verify: flag("--verify"), allowEdits: flags.has("--allow-edits"), interactive,
+        await continueSession(gw, { cwd: process.cwd(), from: flag("--from"), file: flag("--file"), on: flag("--on"), prompt: flag("--prompt"), show: flags.has("--show"), keepGoing: flags.has("--keep-going"), brief: flags.has("--no-brief") ? "off" : flag("--brief"), fresh: flags.has("--fresh"), verify: flag("--verify"), allowEdits: flags.has("--allow-edits"), interactive,
           autoSwitch: !flags.has("--no-switch"), notify: async (n) => (await import("../src/wall.js")).desktopNotify(n) });
       } finally { await gw.close(); }
       return 0;
@@ -659,7 +664,7 @@ async function main() {
       // of a usage window (D-158); 100 turns it off.
       const switchAt = flag("--switch-at") != null ? Number(String(flag("--switch-at")).replace(/%$/, "")) : undefined;
       if (switchAt !== undefined && !(switchAt >= 1 && switchAt <= 100)) { console.error("--switch-at takes a percent from 1 to 100 (100 turns the early switch off), like --switch-at 85"); return 2; }
-      const common = { on: flag("--on")?.split(",").map((x) => x.trim()).filter(Boolean), maxTurns: num("--max-turns"), maxHours: num("--max-hours"),
+      const common = { keepGoing: flags.has("--keep-going"), on: flag("--on")?.split(",").map((x) => x.trim()).filter(Boolean), maxTurns: num("--max-turns"), maxHours: num("--max-hours"),
         review: flags.has("--review") || flags.has("--review-by"), reviewBy: flag("--review-by"), reviewRounds: num("--review-rounds"),
         verifyRequirements: !flags.has("--no-verify-requirements"), verifyRounds: num("--verify-rounds"), correct: all("--correct"),
         maxCost: num("--max-cost"), maxTokens: num("--max-tokens"), maxCrashes: num("--max-crashes"), setup: flag("--setup"), verifyTimeoutMs: flag("--verify-timeout") != null ? Math.round(Number(flag("--verify-timeout")) * 60000) || undefined : undefined,

@@ -51,6 +51,10 @@ cli-baton relay --pickup                        # or let it finish unattended; r
   writes a handoff (what you asked for, decisions and corrections, files changed, test state) and
   opens the next ready agent in your terminal, already reading it. `--show` previews the handoff
   for free.
+- **How far it goes is up to you.** Both finish the task that was interrupted, then stop and say what is
+  still open. Add `--keep-going` and the agent then does the rest of what you asked for in that
+  session. It doesn't invent work, and it lists instead of doing anything that deletes, publishes,
+  spends money or needs your decision.
 - **`relay`** works on a branch of its own. Each turn goes to the best ready agent, with your
   tests and a checkpoint commit after every turn. When an agent hits its limit, the next one
   continues. When every agent is at its limit, it waits for the earliest official reset. It stops

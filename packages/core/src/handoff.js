@@ -434,7 +434,7 @@ function dedupeSimilar(list) {
 const BARE = /^(?:yes|yep|yeah|ok(?:ay)?|sure|go|go on|carry on|resume|retry|try again|again|continue|proceed)[.!]*$/i;
 const isStep = (t) => BARE.test(t.trim()) || (RE.step.test(t) && t.split(/\s+/).length <= 6);
 /** A message that asks for something: at least three words, and not a bare step order. */
-const isAsk = (text) => { const t = String(text ?? "").trim(); return t.split(/\s+/).filter((w) => /\w/.test(w)).length >= 3 && !isStep(t); };
+export const isAsk = (text) => { const t = String(text ?? "").trim(); return t.split(/\s+/).filter((w) => /\w/.test(w)).length >= 3 && !isStep(t); };
 
 const STARTERS = new Set("the this that these those we it its let's lets use our a an in on at before after each please actually correction update scratch got noted understood make if when then so and but also yes no ok okay sure thanks thank i you they there here what which who how why where all any some every most more many keep monitoring communication documentation edge automating rollback".split(" "));
 

@@ -65,8 +65,23 @@ export async function writeHandoffFiles(gw, id, { fromName, cwd, tool, brief }) 
   return { handoffPath: join(gw.stateDir, "handoff.md"), transcriptPath: join(gw.stateDir, "transcript.md"), turns: session.turns.length };
 }
 
-export function firstMessage(next) {
-  return `Read .clibaton/handoff.md first: it's the handoff from the previous agent on this task. Then check the current state of the repo and continue the task.${next ? ` Next step from me: ${next}` : ""}`;
+/**
+ * How far the next agent goes (D-226). By default it finishes the task that was interrupted and stops;
+ * with --keep-going it then does the rest of what the user asked for in the session, and nothing else.
+ */
+export function scopeText(keepGoing) {
+  return keepGoing
+    ? "First finish what was interrupted. Then work through everything else the user asked for in this session that isn't done yet, oldest first, checking the repo to see what is really done. Do only what they asked for: don't invent work. Leave out anything that deletes data, publishes or sends something, spends money, or that the user wanted to decide or approve first. End by listing what you did and what you left out, and why."
+    : "Finish only the task that was interrupted, then stop. Don't start other work from the session, even if the handoff lists it as open: end by saying what is still open.";
+}
+
+/** What it is about to do, for the user. */
+export const scopeLine = (keepGoing) => (keepGoing ? "It finishes the interrupted task, then goes on with the rest of what you asked for in that session." : "It finishes the interrupted task and stops (--keep-going: then the rest of what you asked for in that session too).");
+
+export function firstMessage(next, { keepGoing = false } = {}) {
+  // What the user says to do next is the scope; --keep-going still adds the rest after it.
+  const scope = keepGoing || !next ? ` ${scopeText(keepGoing)}` : "";
+  return `Read .clibaton/handoff.md first: it's the handoff from the previous agent on this task. Then check the current state of the repo and continue the task.${scope}${next ? ` Next step from me: ${next}` : ""}`;
 }
 
 /** The command that opens this target interactively, or null if it has no interactive UI. */

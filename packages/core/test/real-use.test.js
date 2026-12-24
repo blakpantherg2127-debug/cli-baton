@@ -781,3 +781,40 @@ test("D-224: a relay stopped mid-turn keeps the new file its --check names; the 
     assert.equal(git(dir, "show", "baton/relay-p1:new.js"), "// half done");
   } finally { await gw.close(); }
 });
+
+test("D-226: a picked-up relay checks the task that was interrupted, not the session's first one", async () => {
+  const { askedFor, ledgerFrom } = await import("../src/relay.js");
+  const A = "Add a CSV export to the reports page.", B = "Build a login form with email and password fields.";
+  const items = (texts, st = {}) => ledgerFrom({ sessionStore: { load: () => ({ turns: texts.flatMap((text) => [{ role: "user", text }, { role: "assistant", text: "Done." }]) }) } }, { sessionId: "s", ...st }).items.map((i) => i.text);
+  assert.deepEqual(items([A, B]), [B], "B was cut off, so B is what has to be shown");
+  assert.deepEqual(items([A, B], { keepGoing: true }), [A, B], "--keep-going: everything asked for");
+  // A message that only adds to the one before keeps that one: leaving it out could call it done unchecked.
+  assert.deepEqual(items([A, B, "Also show an error when the password is wrong."]), [B, "Also show an error when the password is wrong."]);
+  assert.deepEqual(items([B, "The email must be trimmed."]), [B, "The email must be trimmed."]);
+  assert.deepEqual(items([A, B, "continue", "done?"]), [B], "neither a new task");
+  assert.deepEqual(askedFor([A, "How does the export work?"]), [A], "a question isn't work");
+  assert.deepEqual(askedFor([A, "Can you build a login form too?"]), ["Can you build a login form too?"]);
+  assert.deepEqual(askedFor(["fix it"]), ["fix it"], "all there is");
+});
+
+test("D-226: by default the next agent finishes the interrupted task and stops; --keep-going does the rest you asked for", async () => {
+  const { firstMessage } = await import("../src/interactive.js");
+  assert.match(firstMessage(), /Finish only the task that was interrupted, then stop/);
+  assert.match(firstMessage(undefined, { keepGoing: true }), /everything else the user asked for[^]*don't invent work[^]*deletes data/);
+  assert.doesNotMatch(firstMessage("do step 4"), /then stop/, "what the user says to do is the scope");
+  const dir = repo(), logDir = mkdtempSync(join(tmpdir(), "d226-")), log = join(logDir, "s.jsonl");
+  const line = (type, content, i) => JSON.stringify({ type, sessionId: "d226", cwd: dir, timestamp: new Date(1766480000000 + i * 1000).toISOString(), message: { role: type, content: type === "user" ? content : [{ type: "text", text: content }] } });
+  writeFileSync(log, `${[line("user", "Create the notes file for the release.", 0), line("assistant", "Created it.", 1), line("user", "Write three steps into steps.txt, one per line.", 2)].join("\n")}\n`);
+  for (const keepGoing of [false, true]) {
+    const prompts = [], a = { id: "aa", kind: "cli", capabilities: () => ({ agentMode: true }), invoke: async (req) => { prompts.push(req.prompt); writeFileSync(join(req.cwd, "steps.txt"), "a\nb\nc\n"); return { text: "ok", usage: { input: 1, output: 1 } }; } };
+    const gw = await createGateway({ adapters: [a], detect: false, stateDir: mkdtempSync(join(tmpdir(), "d226-st-")), sharedStateDir: false, config: { targets: { aa: { adapter: "aa", provider: "pa" } } } });
+    try {
+      git(dir, "switch", "-q", "main");
+      await relay(gw, { ...quiet, cwd: dir, pickup: true, from: "claude", file: log, verify: "node check.js", setup: "none", keepGoing, maxTurns: 1 });
+      const st = readRelay(gw);
+      assert.equal(Boolean(st.keepGoing), keepGoing, "kept with the relay for --resume");
+      assert.match(prompts[0], keepGoing ? /work through everything else/ : /then stop/);
+      await assert.rejects(relay(gw, { ...quiet, cwd: dir, resume: true, keepGoing: true }), /--keep-going goes with --pickup/);
+    } finally { await gw.close(); }
+  }
+});
