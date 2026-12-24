@@ -767,32 +767,54 @@ async function main() {
     }
     case "models": {
       const { readModelOrder, writeModelOrder } = await import("../src/model-order.js");
-      const { continuationTargets } = await import("../src/continue.js");
-      const { preferredTier } = await import("../src/tiers.js");
+      const pm = await import("../src/pick-models.js");
       const gw = await createGateway(gwOpts());
       try {
-        const known = Object.keys(gw.config.targets);
         const ids = (v) => String(v ?? "").split(",").map((x) => x.trim()).filter(Boolean);
-        const unknown = (list) => list.filter((x) => !known.includes(x));
-        if (flags.has("--reset")) { writeModelOrder(gw, {}); console.log("Your order is cleared: the default order applies again."); }
-        else if (flag("--order") != null || flag("--skip") != null) {
+        const saidOrder = flag("--order") != null, saidSkip = flag("--skip") != null;
+        let picked = null;
+        if (flags.has("--reset")) { writeModelOrder(gw, {}); console.log("Your order is cleared: the default order applies again."); return 0; }
+        if (saidOrder || saidSkip) {
+          const c = await pm.choices(gw);
+          const known = Object.keys(gw.config.targets).map((id) => ({ id, adapter: gw.config.targets[id].adapter, model: gw.config.targets[id].model ?? null }));
+          // A full name can be any agent; part of one only means those that can do the work.
+          const resolve = async (names, only) => {
+            const out = [];
+            for (const n of names) {
+              const hits = known.some((e) => e.id === n) ? known.filter((e) => e.id === n) : await pm.find(gw, n, only ?? [...c.order, ...c.more], only ? async () => [] : undefined);
+              if (hits.length !== 1) { console.error(hits.length ? `"${n}" can be: ${hits.slice(0, 12).map((h) => h.id ?? h.model).join(", ")}. Type more of the name.` : `Not an agent here: ${n}. The agents: ${known.map((e) => e.id).join(", ")}.`); return null; }
+              out.push(hits[0]);
+            }
+            return out;
+          };
           const prev = readModelOrder(gw) ?? { order: [], skip: [] };
-          const order = flag("--order") != null ? ids(flag("--order")) : prev.order;
-          const skip = flag("--skip") != null ? ids(flag("--skip")) : prev.skip;
-          const bad = unknown([...order, ...skip]);
-          if (bad.length) { console.error(`Not an agent here: ${bad.join(", ")}. The agents: ${known.join(", ")}.`); return 2; }
-          writeModelOrder(gw, { order, skip });
-          console.log("Saved.");
-        }
-        const saved = readModelOrder(gw);
-        const ready = continuationTargets(gw, null);
-        const all = [...ready, ...known.filter((id) => !ready.includes(id) && !(saved?.skip ?? []).includes(id))];
-        console.log("\nThe order for work (relay, continue, pickup):");
-        all.forEach((id, i) => { const t = gw.config.targets[id]; const st = gw.status().targets.find((x) => x.target === id); console.log(`  ${String(i + 1).padStart(2)}. ${id.padEnd(16)} ${t.model ?? ""}${st && st.state !== "ready" ? `  (${st.state === "cooling" ? "at its limit" : st.state})` : ""}`); });
-        if (saved?.skip.length) console.log(`  never: ${saved.skip.join(", ")}`);
-        const why = saved?.order.length ? "your order (cli-baton models --order); the rest follow" : `${preferredTier(gw.env ?? process.env, { adapter: "claude" }).why} (Claude); Codex uses the model in its config.toml`;
-        console.log(`\nWhy: ${why}. Checks go to the balanced model first (CLI_BATON_PREFER=best for the best). --on picks agents for one relay.`);
-        if (!saved) console.log("Set yours: cli-baton models --order codex,claude-opus,claude-sonnet   (--skip agy-fast to leave one out)");
+          const skip = saidSkip ? await resolve(ids(flag("--skip")), known) : null;
+          picked = saidOrder ? await resolve(ids(flag("--order"))) : known.filter((e) => prev.order.includes(e.id)).sort((x, y) => prev.order.indexOf(x.id) - prev.order.indexOf(y.id));
+          if (!picked || (saidSkip && !skip)) return 2;
+          pm.save(gw, picked, skip ? { skip: skip.map((e) => e.id) } : {});
+        } else if (process.stdin.isTTY && process.stdout.isTTY) {
+          const { createInterface } = await import("node:readline/promises");
+          const rl = createInterface({ input: process.stdin, output: process.stdout });
+          try { picked = await pm.pick(gw, { ask: (q) => rl.question(q), say: (t) => console.log(t) }); } finally { rl.close(); }
+          if (!picked) { console.log("Kept as it is."); return 0; }
+          // A model you never used in OpenCode may have no key, or be no use for coding: one short question tells.
+          picked = await pm.keepAnswering(gw, picked, { say: (t) => console.log(t) });
+          if (!picked.length) { console.log("Nothing left to use, so it's kept as it was."); return 0; }
+          pm.save(gw, picked);
+        } else { console.log(pm.listText(await pm.choices(gw))); return 0; }
+        // Read back as a relay will: the saved OpenCode models are agents now.
+        const after = await createGateway(gwOpts());
+        try {
+          const { order } = await pm.choices(after);
+          const chosen = new Set(readModelOrder(after)?.order ?? []);
+          console.log(`Saved. Work goes to: ${order.filter((e) => chosen.has(e.id)).map(pm.describe).join(" → ") || "the default order"}`);
+          const rest = order.filter((e) => !chosen.has(e.id));
+          if (chosen.size && rest.length) console.log(`Then, if those are all out: ${rest.map(pm.describe).join(" → ")}`);
+          const idle = [...chosen].filter((id) => !order.some((e) => e.id === id));
+          if (idle.length) console.log(`! ${idle.join(", ")} can't edit code from here, so ${idle.length === 1 ? "it only checks" : "they only check"} work.`);
+          for (const w of pm.warnings(picked)) console.log(`! ${w}`);
+          console.log("Change it any time with `cli-baton models`; `cli-baton models --reset` goes back to the default.");
+        } finally { await after.close(); }
         return 0;
       } finally { await gw.close(); }
     }
@@ -872,7 +894,7 @@ Then run \`${SELF} detect\` again. \`${SELF} doctor\` explains anything that loo
         if (!p.installed) { console.log(`· ${p.adapter.padEnd(10)} ${p.adapter === "opencode" && ocDesktop ? "OpenCode Desktop found (its sessions can be continued); no opencode command on PATH" : p.reason ?? "not installed"}`); continue; }
         console.log(`✓ ${p.adapter.padEnd(10)} ${p.version ?? "?"}  driver: ${p.selected ?? "none"}`);
         // OpenCode and Pi (D-181) run whatever model you set up in them, often a paid one: used only when named.
-        if (p.experimental) console.log(`     ! ${p.experimental}; used only when you name it: --on ${p.adapter}, or in \`cli-baton models --order\``);
+        if (p.experimental) console.log(`     ! ${p.experimental}; used only when you name it (--on ${p.adapter}) or add it with \`cli-baton models\``);
         for (const d of p.drivers ?? []) console.log(`     ${d.available ? (d.id === p.selected ? "▶" : "·") : "✗"} ${d.id.padEnd(11)} ${d.reason}`);
         const f = p.features ?? {};
         console.log(`     native resume: ${f.nativeResume ? "yes" : "no"} · structured output: ${f.structuredOutput ? "native" : "prompt"} · streaming: ${f.streaming ? "yes" : "no"} · quota signal: ${f.quotaSignal ?? "none"} · ACP: ${f.acp ? "yes" : "no"}`);

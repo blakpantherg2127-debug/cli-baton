@@ -69,7 +69,8 @@ OpenCode and Pi (D-181) were written from each tool's own docs and source, then 
 runs of OpenCode 1.18.18 and Pi 1.11.0 (D-228). Their probes report `experimental`, `doctor` prints it, and their targets carry the tag
 `experimental`, which keeps them out of the default aliases and out of `continue`'s automatic
 choice, since they run whatever model the user set up, often a paid one. They are used when named:
-`@opencode`, `--on pi`, or in `cli-baton models --order`.
+`@opencode`, `--on pi`, or added with `cli-baton models`. `opencode` is the model last used there; each
+OpenCode model added to the order is a target of its own, called by the model's name (D-229).
 
 When a structured driver gets output it doesn't recognize (for example a stream with no result
 event), it throws `FORMAT_CHANGED` and the adapter retries once on its fallback driver.

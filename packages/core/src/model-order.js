@@ -8,26 +8,32 @@ import { join } from "node:path";
 const FILE = "model-order.json";
 const fileOf = (gw) => (gw?.sharedDir ? join(gw.sharedDir, FILE) : null);
 
-/** { order: [ids], skip: [ids] } as saved, or null when the user set none. */
+/**
+ * { order: [ids], skip: [ids], opencode: { id: "provider/model" } } as saved, or null when the user
+ * set none. `opencode` holds the OpenCode models in the order: each is an agent of its own (D-229).
+ */
 export function readModelOrder(gw) {
   const f = fileOf(gw);
   if (!f || !existsSync(f)) return null;
   try {
     const j = JSON.parse(readFileSync(f, "utf8"));
     const list = (x) => (Array.isArray(x) ? x.filter((s) => typeof s === "string" && s) : []);
-    const o = { order: list(j.order), skip: list(j.skip) };
+    const models = Object.entries(j.opencode ?? {}).filter(([id, m]) => /^[A-Za-z0-9._-]+$/.test(id) && typeof m === "string" && m);
+    const o = { order: list(j.order), skip: list(j.skip), opencode: Object.fromEntries(models) };
     return o.order.length || o.skip.length ? o : null;
   } catch { return null; }
 }
 
 /** Saves the order (null or empty lists remove it). */
-export function writeModelOrder(gw, { order = [], skip = [] } = {}) {
+export function writeModelOrder(gw, { order = [], skip = [], opencode = {} } = {}) {
   const f = fileOf(gw);
   if (!f) throw new Error("no shared state folder to keep the order in");
   if (!order.length && !skip.length) { rmSync(f, { force: true }); return null; }
   mkdirSync(gw.sharedDir, { recursive: true });
-  writeFileSync(f, JSON.stringify({ order, skip }, null, 2) + "\n");
-  return { order, skip };
+  const models = Object.fromEntries(Object.entries(opencode).filter(([id]) => order.includes(id)));
+  const saved = { order, skip, ...(Object.keys(models).length ? { opencode: models } : {}) };
+  writeFileSync(f, JSON.stringify(saved, null, 2) + "\n");
+  return saved;
 }
 
 /** Whether the user set an order (then the track record doesn't reorder agents). */

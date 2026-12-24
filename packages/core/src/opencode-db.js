@@ -44,6 +44,29 @@ export async function openCodeDbSessions(cwd, env = process.env) {
   } catch { return []; } finally { db.close(); }
 }
 
+/** The title of the sessions cli-baton starts itself. */
+export const OWN_TITLE = "cli-baton";
+
+/**
+ * The models you used in OpenCode, last used first: [{ model: "provider/model", at }]. Only those that
+ * answered, and not in a session cli-baton started: there it chose the model, not you (D-229).
+ */
+export async function openCodeModelsUsed(env = process.env) {
+  const db = await open(env);
+  if (!db) return [];
+  try {
+    const rows = db.prepare("SELECT m.time_created AS at, m.data AS data FROM (SELECT * FROM message ORDER BY time_created DESC LIMIT 2000) m JOIN session s ON s.id = m.session_id WHERE COALESCE(s.title, '') <> ? ORDER BY m.time_created DESC").all(OWN_TITLE);
+    const seen = new Map();
+    for (const r of rows) {
+      const d = json(r.data);
+      if (d?.role !== "assistant" || !d.modelID || !d.providerID || d.error || !d.finish) continue;
+      const model = `${d.providerID}/${d.modelID}`;
+      if (!seen.has(model)) seen.set(model, { model, at: Number(r.at) || 0 });
+    }
+    return [...seen.values()];
+  } catch { return []; } finally { db.close(); }
+}
+
 /** One session as an `opencode export` ({ info, messages }), or null. */
 export async function exportFromDb(id, env = process.env) {
   const db = await open(env);

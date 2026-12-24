@@ -80,9 +80,9 @@ cli-baton continue                              # or carry on yourself in the ne
   keeps a track record of which agent finishes which kind of task (`cli-baton track-record`) and
   tries the one that finishes first. `--no-switch` and `--no-learn` turn either off.
 - **You choose the models.** By default the model you set in each CLI goes first (Claude Code's
-  `model` setting, Codex's `config.toml`). `cli-baton models` shows the order and why;
-  `cli-baton models --order codex,claude-opus,claude-sonnet` sets your own, and `--skip` leaves
-  some out.
+  `model` setting, Codex's `config.toml`). To change it, run `cli-baton models` and type the numbers in
+  the order you want. In a script, `cli-baton models --order codex,opus,sonnet` does the same, and
+  `--skip` leaves some out.
 - **Each project remembers what it taught.** The commands that worked, the project's conventions,
   failures earlier agents fixed (and in which files), and shortcuts the relay refused are kept in
   `.clibaton/lessons.json` and given to every later agent in that project, whichever tool it is.
@@ -242,8 +242,9 @@ unattended" right there; `--uninstall` takes it out again.
 **OpenCode and Pi (experimental):** cli-baton can also run [OpenCode](https://github.com/anomalyco/opencode)
 and [Pi](https://github.com/earendil-works/pi), so a relay can use a cheap or local model through
 them. They run the model you set up in them, often one you pay for by use, so cli-baton uses them only
-when you name them: `--on opencode` for one run, or `cli-baton models --order codex,claude-opus,opencode`
-to let automatic takeovers use them too. Set a default model in the tool first. Tried for real on small
+when you say so: `--on opencode` for one run, or add them with `cli-baton models` so automatic takeovers
+use them too. `--on opencode` runs the model you last used in OpenCode. You can also add several OpenCode
+models, each in its own place in the order: a free one after a paid one, say. Tried for real on small
 tasks (OpenCode 1.18.18, Pi 1.11.0). Pi never asks before it runs a command, so nothing holds it back
 when you're away; OpenCode refuses to leave the project folder.
 

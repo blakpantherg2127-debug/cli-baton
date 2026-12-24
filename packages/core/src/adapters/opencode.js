@@ -12,6 +12,10 @@ import { findCli, npmShimTarget } from "../process.js";
 import { schemaInstructions, lastLines } from "../prompt.js";
 import { estimateTokens } from "../tokens.js";
 import { probeCli, helpHas } from "../probe.js";
+import { openCodeModelsUsed, OWN_TITLE } from "../opencode-db.js";
+
+/** "provider/model", as `opencode models` lists them and `--model` takes them. */
+export const OPENCODE_MODEL_ID = /^[\w.-]+\/\S+$/;
 
 export const OPENCODE_EXPERIMENTAL = "experimental: real edits, takeovers and errors checked on 1.18.18, on small tasks";
 
@@ -26,6 +30,7 @@ export async function probeOpencode(bin, env) {
     auto: helpHas(p.help, "--auto"),
     archived: helpHas(p.help, "--archived"),
     agents: helpHas(p.help, "--agent"),
+    title: helpHas(p.help, "--title"),
     features: { nativeResume: false, structuredOutput: false, streaming: json, quotaSignal: null, agentMode: true, acp: false }
   };
 }
@@ -90,7 +95,10 @@ export default defineAdapter({
     const bin = opencodeBin(ctx.env);
     if (!bin) return [];
     // OpenCode runs whichever provider and model you set up in it; cli-baton can't tell how strong that is.
-    return [{ id: "opencode", model: envOf(ctx, "OPENCODE_MODEL") ?? null, tier: "balanced", adapter: "opencode", provider: "opencode", bin, tags: ["experimental", "any-provider"] }];
+    // `opencode` is the model you last used there; each one picked with `cli-baton models` is its own (D-229).
+    const one = (id, model) => ({ id, model, tier: "balanced", adapter: "opencode", provider: "opencode", bin, tags: ["experimental", "any-provider"] });
+    const last = envOf(ctx, "OPENCODE_MODEL") ?? (await openCodeModelsUsed(ctx.env))[0]?.model ?? null;
+    return [one("opencode", last), ...Object.entries(ctx.pickedModels ?? {}).filter(([id]) => id !== "opencode").map(([id, model]) => one(id, model))];
   },
   async invoke(req, ctx) {
     const bin = req.target.bin ?? opencodeBin(ctx.env);
@@ -105,6 +113,8 @@ export default defineAdapter({
     if (req.mode === "agent" && !req.allowEdits && probe.agents) args.push("--agent", "plan");
     // Agent mode with full access approves what OpenCode would ask about, except what your config denies.
     if (req.mode === "agent" && req.allowEdits && req.fullAccess && probe.auto !== false) args.push("--auto");
+    // Named, so its sessions aren't taken for ones where you chose the model.
+    if (probe.title) args.push("--title", OWN_TITLE);
     for (const a of req.target.extraArgs ?? []) args.push(a);
     let prompt = req.prompt;
     if (req.schema) prompt += `\n\n${schemaInstructions(req.schema)}`;
@@ -116,7 +126,7 @@ export default defineAdapter({
     if (j.error) {
       // A model OpenCode doesn't have is reported only as "Unexpected server error": ask it what it has.
       if (req.target.model && /unexpected server error/i.test(j.error)) {
-        const known = (await side(["models"]))?.stdout.split(/\r?\n/).map((l) => l.trim()).filter((l) => /^[\w.-]+\/\S+$/.test(l)) ?? [];
+        const known = (await side(["models"]))?.stdout.split(/\r?\n/).map((l) => l.trim()).filter((l) => OPENCODE_MODEL_ID.test(l)) ?? [];
         if (known.length && !known.includes(req.target.model)) throw new GatewayError(`opencode has no model "${req.target.model}" (\`opencode models\` lists them)`, { code: "MODEL_NOT_FOUND" });
       }
       throw new GatewayError(`opencode: ${j.error}`);
