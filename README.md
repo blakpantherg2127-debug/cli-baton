@@ -1,10 +1,10 @@
 # cli-baton
 
-**Walk away. Come back to finished, checked work.**
+**Walk away. A usage limit won't stop the work.**
 
-Coding agents stop when they hit a usage limit, and they say "done" when they aren't. cli-baton
-runs the ones you already have (Claude Code, Codex, Antigravity) one after another until the job is
-finished and checked, or tells you what is still missing:
+A coding agent that hits its usage limit just stops, and the job waits until you come back.
+cli-baton runs the agents you already have (Claude Code, Codex, Antigravity) one after another
+until the job is finished and checked, or tells you what is still missing:
 
 ```bash
 cli-baton relay "add CSV export to the reports page"   # start a task and leave
@@ -13,8 +13,8 @@ cli-baton relay --pickup                               # or finish the session t
 
 - **It keeps going without you.** When an agent hits its limit, the next one takes over. When they
   are all at their limits, it waits for the first reset and carries on.
-- **"Done" is checked, not claimed.** Your tests have to pass, and a separate check has to find
-  everything you asked for. Otherwise it says what is missing.
+- **"Done" is checked.** Your tests have to pass, and a separate check has to find everything you
+  asked for. Otherwise it says what is missing.
 - **Your code stays yours.** It works on a branch of its own (a new task also gets its own folder),
   commits after every turn, and never merges or pushes to your branches. You review one branch at
   the end.
@@ -27,8 +27,10 @@ one was doing. It is a convenience: [we compared it](docs/bench/FREE-PROMPT.md) 
 type yourself. "Read the git diff and carry on" finished 2 of 6 jobs, "read the last agent's log" 5
 of 6, `continue` 6 of 6.
 
-**When you don't need it:** a short task you'll sit through, or a plan already written down in your
-repo. A plain prompt does those.
+**When you don't need it:** a task that fits inside your usage limit. In
+[16 of them](docs/bench/PLAIN-RELAY.md), one agent with a careful prompt got every one right, and so
+did `relay`, which took about twice as long and used about 50% more tokens. You also don't need it for
+a plan already written down in your repo that you'll carry on yourself: a plain prompt does that.
 
 **Start:** [docs/QUICKSTART.md](docs/QUICKSTART.md), from install to a first finished relay in six steps.
 
