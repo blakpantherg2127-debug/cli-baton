@@ -182,7 +182,7 @@ export function ledgerRows(L, tree) {
 }
 
 const EVIDENCE = { type: "object", required: ["file", "line", "quote"], properties: { file: { type: "string" }, line: { type: "integer" }, quote: { type: "string" } } };
-const VERDICT = { type: "object", required: ["id", "met"], properties: { id: { type: "string" }, met: { type: "boolean" }, evidence: { type: "array", maxItems: 25, items: EVIDENCE }, check: { type: "string", description: "A shell command, run as is in the repository, that exits 0 only when the requirement holds; empty when the quotes show it. Never a description." }, missing: { type: "string" } } };
+const VERDICT = { type: "object", required: ["id", "met"], properties: { id: { type: "string" }, met: { type: "boolean" }, evidence: { type: "array", maxItems: 25, items: EVIDENCE }, check: { type: "string", description: "A shell command, run as is in the repository, that exits 0 only when the requirement holds; empty when the quotes show it. Never a description." }, missing: { type: "string" }, unclear: { type: "boolean", description: "True only when the requirement itself names nothing the result could contain, so no change could ever show it." } } };
 /** What the verifier answers: a verdict for every requirement. */
 export const VERIFY_SCHEMA = { type: "object", required: ["requirements"], properties: { requirements: { type: "array", maxItems: 40, items: VERDICT } } };
 /** What a mandatory reviewer answers: the same verdicts, and whether it approves this exact revision. */
@@ -206,6 +206,7 @@ export function verificationPrompt({ items, review = false, verdicts = true, noC
     "Some sentences say how to work rather than what the result must contain: the order of the steps, running the tests or a command as you go, committing often. The order of work can't be shown from the result and never counts against it (found for real: finished work was sent back over \"first run the tests, then write them, then the code\", D-174). Judge only what such a sentence asks the result to contain (for example, tests in a named file), quoting it; a sentence that asks for nothing in the result is met: quote the code it is about.",
     "Passing tests alone are not evidence: the existing tests may not cover the requirement.",
     "If a requirement isn't met, say in `missing` what is missing, as one concrete sentence a developer can act on.",
+    "Some requirements name nothing the result could contain, so that no change to the project could ever show them (\"do the thing we talked about\", \"start the test you wanted\"). Mark such a one not met with `unclear` true. Never do that because work is missing, partly done, poor or hard to check: those are not met, with what is missing. A short or sloppy request that asks for a kind of change (\"fix the bug\", \"make it look nicer\", \"clean this up\") is not unclear either: judge whether the change does something of that kind, and if it does not, say so in `missing`.",
     noChange ? "The work changed no file at all, so a requirement is met only if the code already did it before: show that with a quote and a command." : null,
     review ? "Then decide whether you approve this exact revision for merging: approve only if every requirement is met and the change has no real bug. List each problem in `issues` as one concrete sentence." : null
   ].filter(Boolean).join("\n");
@@ -295,7 +296,7 @@ export async function judgeVerdicts(L, verdicts, { tree, by, noChange, deps, at 
     if (!v.met) {
       const why = clip(String(v.missing ?? "not met").trim() || "not met", 300);
       record(L, item.id, { tree, rev: L.rev, kind: "verifier", by, ok: false, detail: why, at });
-      missing.push({ id: item.id, text: item.text, why });
+      missing.push({ id: item.id, text: item.text, why, ...(v.unclear === true ? { unclear: true } : {}) });
       continue;
     }
     const quotes = (v.evidence ?? []).filter((e) => e && typeof e.file === "string");

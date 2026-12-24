@@ -718,7 +718,7 @@ async function runRelay(gw, o) {
     if (picked && !o.goal) info(scopeLine(o.keepGoing));
     // A session with no request in it gives a relay nothing to finish: found for real (D-217), a log
     // read as 0 turns, the agent asked "what should I continue?", and the relay still said Done.
-    if (picked && !o.goal && !String(firstUserText(gw, picked.id) ?? "").trim()) {
+    if (picked && !o.goal && !String(requestText(gw, picked.id) ?? "").trim()) {
       throw new GatewayError(`the ${({ claude: "Claude Code", codex: "Codex", agy: "Antigravity" })[picked.source.tool] ?? picked.source.tool} session has no request in it, so there is nothing to finish`, { code: "INVALID_REQUEST", hint: 'Say what to do: `cli-baton relay --pickup "<what the session was doing>"` adds it as the goal, or `cli-baton relay "<goal>"` starts fresh.' });
     }
     if (!o.verify) ({ command: o.verify, from: o.verifyFrom } = chosenVerify(inferVerify({ cwd: o.cwd, records: picked ? gw.sessionStore.records(picked.id) : null, tool: picked?.source?.tool }), info, o.cwd, o.verifyAuto));
@@ -751,7 +751,7 @@ async function runRelay(gw, o) {
       // Kept with the relay, so --resume goes as far as you said (D-226).
       ...(picked && o.keepGoing ? { keepGoing: true } : {}), review: o.review ? { by: o.reviewBy ?? null } : null, reviews: [], sessionId: picked ? picked.id : `relay-${stamp}`, startedAt: now(), status: "running", turns: [],
       // What the picked-up session was asked, for the dashboard and the report only (D-216): they showed "(picked up)".
-      ...(picked ? { pickedUp: { tool: picked.source.tool, nativeId: String(picked.source.id), ...(firstUserText(gw, picked.id) ? { task: String(firstUserText(gw, picked.id)).slice(0, 300) } : {}) }, avoidFirst: picked.switchFrom } : {}) };
+      ...(picked ? { pickedUp: { tool: picked.source.tool, nativeId: String(picked.source.id), ...(requestText(gw, picked.id) ? { task: String(requestText(gw, picked.id)).slice(0, 300) } : {}) }, avoidFirst: picked.switchFrom } : {}) };
     writeRelay(gw, st);
     await emit("relay-started", { goal: st.goal ?? st.pickedUp?.task ?? null, branch }); // a pickup's task (D-221)
     info(`Relay started on branch ${branch} (session ${st.sessionId}). Stop any time with Ctrl-C; \`cli-baton relay --resume\` carries on.`);
@@ -929,7 +929,7 @@ async function runRelay(gw, o) {
   const onTargets = o.on?.length ? o.on.flatMap((n) => resolveOn(gw, n)) : null;
   // Automatic switching and learning: what kind of task this is, and each agent's track record on it.
   const adapterOf = (t) => gw.config.targets[t]?.adapter ?? t;
-  if (!st.kind) { st.kind = taskKind(st.goal ?? firstUserText(gw, st.sessionId), o.cwd); writeRelay(gw, st); }
+  if (!st.kind) { st.kind = taskKind(st.goal ?? requestText(gw, st.sessionId), o.cwd); writeRelay(gw, st); }
   const record = o.learn === false ? null : (o.trackRecord ?? trackRecordFor(gw));
   // What earlier relays taught (D-178): before a new relay decides anything, whether this repo's
   // finished relays were merged since, the strongest signal there is.
@@ -1141,7 +1141,7 @@ async function runRelay(gw, o) {
       const tree = (await git(o.repo ?? o.cwd, ["rev-parse", `${st.branch}^{tree}`], o.signal)).out;
       const relayId = String(st.id ?? st.branch.replace(/^baton\/relay-/, ""));
       const body = prBody({ goal: st.goal, requirements: st.ledger ? ledgerRows(st.ledger, tree) : [], testsBefore: st.baseline?.tests, testsAfter: lastTests, turns: st.turns, earlySwitches: st.earlySwitches?.length ?? 0, rollbacks: st.rollbacks?.length ?? 0, review, relayId, branch: st.branch });
-      const p = await (o.openPr ?? openDraftPr)({ repo: o.repo ?? o.cwd, branch: st.branch, into: st.into, base: st.base, relayId, goal: st.goal ?? firstUserText(gw, st.sessionId), summary: doneLine, kind: st.kind, body, env: gw.env });
+      const p = await (o.openPr ?? openDraftPr)({ repo: o.repo ?? o.cwd, branch: st.branch, into: st.into, base: st.base, relayId, goal: st.goal ?? requestText(gw, st.sessionId), summary: doneLine, kind: st.kind, body, env: gw.env });
       st.pr = { branch: p.branch, ...(p.url ? { url: p.url } : {}), ...(p.pushed ? { pushed: true } : {}), ...(p.problem ? { problem: p.problem } : {}) };
       summary += p.url ? `\n\nDraft pull request: ${p.url} (one squashed commit on ${p.branch}).` : `\n\nNo pull request: ${String(p.problem).replace(/[.\s]*$/, ".")} The relay is still done.`;
     }
@@ -1295,6 +1295,9 @@ async function runRelay(gw, o) {
           st.pendingRequirements = answer.missing;
           writeRelay(gw, st);
           const list = answer.missing.map((m) => `${m.id} "${m.text}" (${m.why})`).join("; ");
+          // Nothing an agent could add would show it: another turn only makes something up (found for real,
+          // D-235: a document written to satisfy "start the test you always wanted"). The user decides.
+          if (answer.missing.every((m) => m.unclear)) return await finish("unverified", `\`${st.verify}\` passes on commit ${head}, but the request doesn't say what the result should be, so nothing can show it was done: ${answer.missing.map((m) => `"${m.text}"`).join("; ")}. Look at branch ${st.branch} yourself and merge it if it is what you wanted, or say it more exactly: \`cli-baton relay --resume --correct "<what you want>"\`.`, { missing: answer.missing });
           if (st.requirementRounds > cfg.verifyRounds) return await finish("unverified", `\`${st.verify}\` passes on commit ${head}, but after ${st.requirementRounds} check(s) the work still isn't shown to do what was asked: ${list}. Not done. Work so far is on ${st.branch}; add a hint with \`cli-baton relay --resume --correct "<what you want>"\`, or finish it yourself.`, { missing: answer.missing });
           info(`  ✗ not done yet: what was asked isn't shown to hold: ${list}`);
           return null;
@@ -1421,7 +1424,7 @@ async function runRelay(gw, o) {
     // The first turn's agent and model tier, from what earlier relays of this kind earned (D-178).
     // With no evidence the default order stands; the user's own order (cli-baton models, D-182) and an explicit --on list always win.
     if (learner && !onTargets && !hasModelOrder(gw) && !st.turns.length && !st.route && ready.length > 1) {
-      st.small ??= isSmallTask(st.goal ?? firstUserText(gw, st.sessionId), st.kind);
+      st.small ??= isSmallTask(st.goal ?? requestText(gw, st.sessionId), st.kind);
       const r = learner.route(st.kind, ready.map((t) => ({ target: t, arm: armOf(adapterOf(t), tierOf(t)), tier: tierOf(t) })), { small: st.small, preferBest: (gw.env ?? process.env).CLI_BATON_PREFER === "best" });
       st.route = { first: r.order[0], explored: r.explored };
       learner.noteRoute(r.explored);
@@ -1758,11 +1761,9 @@ export function askedFor(texts, { all = false } = {}) {
  */
 export function ledgerFrom(gw, st) {
   if (st.goal) return newLedger(st.goal);
-  let turns = [];
-  try { turns = (gw.sessionStore.load(st.sessionId).turns ?? []).filter((t) => t.role === "user" && t.text); } catch { /* no session */ }
   // "Leave that for later" holds until the user moves on to it, and with --keep-going later is now (seen
   // live, D-226: the agent did the postponed work and the check had it taken out again).
-  const texts = askedFor(turns.map((t) => t.text), { all: st.keepGoing });
+  const texts = askedFor(userTexts(gw, st.sessionId), { all: st.keepGoing });
   const [first, ...rest] = texts.map((t, i) => (st.keepGoing || i < texts.length - 1 ? askSentences(t).filter((s) => !POSTPONED.test(s)).join(" ") : t)).filter(Boolean);
   const L = newLedger(first ?? "");
   for (const t of rest) correct(L, t);
@@ -1776,7 +1777,7 @@ export function ledgerFrom(gw, st) {
 async function prepareBrief(gw, st, o, info) { return prepareBriefWith(gw, st, o, info, (x) => writeRelay(gw, x)); }
 async function prepareBriefWith(gw, st, o, info, save) {
   const mode = briefMode(o, gw.settings, gw.env);
-  const goal = st.goal ?? firstUserText(gw, st.sessionId);
+  const goal = st.goal ?? requestText(gw, st.sessionId);
   // Which brief: today's default first (a reading of the goal when it is vague), unless earlier
   // relays of this kind showed another does better for the tokens (D-178).
   const options = mode === "off" ? ["off"] : [...(mode === "full" && isVague(goal) ? ["standard+sharpen"] : []), "standard", "lean"];
@@ -1832,7 +1833,7 @@ export async function relayPlan(gw, o) {
   if (!o.goal && !o.pickup) throw new GatewayError('usage: cli-baton relay "<goal>" --plan   (or --pickup --plan)', { code: "INVALID_REQUEST" });
   const cfg = { ...RELAY_DEFAULTS, ...Object.fromEntries(Object.entries(o).filter(([k, v]) => k in RELAY_DEFAULTS && v != null)) };
   const picked = o.pickup ? await pickUp(gw, { cwd: o.cwd, from: o.from, file: o.file, env: o.env }) : null;
-  const goal = o.goal ?? (picked ? firstUserText(gw, picked.id) : null);
+  const goal = o.goal ?? (picked ? requestText(gw, picked.id) : null);
   let verify = o.verify ? { command: o.verify, from: "--verify", why: "you passed --verify" } : null;
   if (!verify) {
     const f = inferVerify({ cwd: o.cwd, records: picked ? gw.sessionStore.records(picked.id) : null, tool: picked?.source?.tool });
@@ -1910,8 +1911,21 @@ export async function turnBrief(gw, st, o, target) {
     verifyFrom: st.verifyFrom ? VERIFY_FROM[st.verifyFrom] ?? null : null, tool, handoff, handoffText, variant: st.brief?.variant === "lean" ? "lean" : "standard" }, st.brief?.criteria ?? null);
 }
 
-function firstUserText(gw, id) {
-  try { return gw.sessionStore.load(id).turns?.find((t) => t.role === "user")?.text ?? ""; } catch { return ""; }
+/** The request a session is on: the task that was interrupted, not the session's first message (D-235). */
+function requestText(gw, id) {
+  return askedFor(userTexts(gw, id))[0] ?? "";
+}
+
+// What cli-baton itself sent an agent. It is in the session as a user message, and became the title of a
+// picked-up relay ("### System …", found for real, D-235).
+const OWN_PROMPT = /^(?:#{1,3} (?:System|Brief from cli-baton|Project memory|Handoff)\b|Continue the task\.(?:\s|$))/;
+
+/** What the user said in a session, without cli-baton's own prompts (kept when there is nothing else). */
+function userTexts(gw, id) {
+  let all = [];
+  try { all = (gw.sessionStore.load(id).turns ?? []).filter((t) => t.role === "user" && t.text).map((t) => t.text); } catch { /* no session */ }
+  const own = all.filter((t) => !OWN_PROMPT.test(t));
+  return own.length ? own : all;
 }
 
 /**

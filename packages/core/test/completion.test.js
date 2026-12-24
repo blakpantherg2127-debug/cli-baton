@@ -326,3 +326,32 @@ test("completion: a correction can't reopen a finished relay whose branch is gon
     await assert.rejects(run(gw, dir, clock, { on: ["aa"], resume: true, correct: ["Actually, multiply should return a string."] }), /branch is gone/);
   } finally { await gw.close(); }
 });
+
+// D-235, found for real: the last thing the user typed was "start the test you always wanted". The checker
+// said it named nothing to deliver, so another turn wrote a document that said the test had been started.
+test("D-235: a request that names no result ends as unverified at once, never as done", async () => {
+  const clock = start(), dir = mathRepo(), log = [];
+  const vague = { requirements: [{ id: "R1", met: false, unclear: true, missing: "names nothing the result could contain" }] };
+  const gw = await gateway(dir, [worker("aa", log), judge("chk", [vague])], clock);
+  try {
+    const r = await run(gw, dir, clock, { on: ["aa"], goal: "Start the thing you always wanted to do.", verifyRounds: 3 });
+    const st = readRelay(gw);
+    assert.equal(r.status, "unverified", st.summary);
+    assert.equal(st.turns.length, 1, "no second turn to make something up");
+    assert.match(st.summary, /doesn't say what the result should be.*"Start the thing you always wanted to do\."/);
+    assert.match(st.summary, /relay --resume --correct/);
+  } finally { await gw.close(); }
+});
+
+test("D-235: one unclear sentence doesn't end a relay that still has real work missing, and `unclear` never counts as met", async () => {
+  const clock = start(), dir = mathRepo(), log = [];
+  const mixed = { requirements: [{ id: "R1", met: false, missing: "multiply is not defined" }, { id: "R2", met: true, unclear: true }] };
+  const gw = await gateway(dir, [lazy("aa", log), judge("chk", [mixed])], clock);
+  try {
+    const r = await run(gw, dir, clock, { on: ["aa"], goal: `${GOAL} Start the thing you always wanted to do.`, verifyRounds: 1, stallTurns: 9 });
+    const st = readRelay(gw);
+    assert.equal(r.status, "unverified", st.summary);
+    assert.equal(st.turns.length, 2, "the real requirement got its repair turn");
+    assert.match(st.summary, /isn't shown to do what was asked: R1 .*R2 /);
+  } finally { await gw.close(); }
+});

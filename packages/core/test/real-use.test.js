@@ -795,6 +795,10 @@ test("D-226: a picked-up relay checks the task that was interrupted, not the ses
   assert.deepEqual(askedFor([A, "How does the export work?"]), [A], "a question isn't work");
   assert.deepEqual(askedFor([A, "Can you build a login form too?"]), ["Can you build a login form too?"]);
   assert.deepEqual(askedFor(["fix it"]), ["fix it"], "all there is");
+  // cli-baton's own prompts are in the session too, and are not the user's request (D-235).
+  const own = ["### System\n## Project memory\n- Add the tests to src/.", B, "## Brief from cli-baton\n### This project\n- Add tests next to the code.", "Continue the task. `npm test` passes, but fix this: add a header."];
+  assert.deepEqual(items(own), [B]);
+  assert.deepEqual(items(own, { keepGoing: true }), [B]);
   // Postponed work: with --keep-going it is due, so "leave that for later" isn't a rule to check against it.
   const later = ["Add multiply(a, b) to calc.py with a test.", "Leave that for later. Add subtract(a, b) to calc.py with a test first."];
   assert.deepEqual(items(later, { keepGoing: true }), ["Add multiply(a, b) to calc.py with a test.", "Add subtract(a, b) to calc.py with a test first."]);
