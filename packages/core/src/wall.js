@@ -8,6 +8,7 @@ import { spawn } from "node:child_process";
 import { existsSync, readFileSync, writeFileSync, mkdirSync, copyFileSync, renameSync } from "node:fs";
 import { homedir } from "node:os";
 import { join, dirname } from "node:path";
+import { fileURLToPath } from "node:url";
 import { parseResetTime, classifyText } from "./errors.js";
 import { SELF } from "./self.js";
 import { GatewayError } from "./errors.js";
@@ -99,11 +100,14 @@ function writeSettings(file, s) {
   renameSync(tmp, file);
 }
 
+// From this file, not from the command that ran: on macOS and Linux that is a link in another folder.
+const RESTART_SCRIPT = fileURLToPath(new URL("../bin/cli-baton-restart.js", import.meta.url));
+
 /** The hook that answers Claude Code's own restart at the reset (D-230), or null for a temporary npx copy. */
-export function restartHookCommand({ entry = process.argv[1], node = process.execPath } = {}) {
-  if (!entry || /[\\/]_npx[\\/]/.test(entry)) return null;
+export function restartHookCommand({ script = RESTART_SCRIPT, node = process.execPath } = {}) {
+  if (/[\\/]_npx[\\/]/.test(script)) return null;
   const fwd = (p) => p.replace(/\\/g, "/");
-  return `"${fwd(node)}" "${fwd(join(dirname(entry), "cli-baton-restart.js"))}"`;
+  return `"${fwd(node)}" "${fwd(script)}"`;
 }
 const RESTART_HOOK = { event: "UserPromptSubmit", mark: /cli-baton-restart\.js"?\s*$/ };
 

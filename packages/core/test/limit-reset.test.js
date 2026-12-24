@@ -71,9 +71,9 @@ test("the hook as Claude Code runs it: an answer on stdout, silence and exit 0 f
 test("the restart hook goes in once, follows cli-baton when it moves, and comes out without a trace", () => {
   const file = join(mkdtempSync(join(tmpdir(), "restart-")), "settings.json"), before = '{"model":"opus","hooks":{"UserPromptSubmit":[{"hooks":[{"type":"command","command":"mine.sh"}]}]}}';
   writeFileSync(file, before);
-  const at = (d) => restartHookCommand({ entry: `C:\\${d}\\cli-baton\\bin\\cli-baton.js`, node: "C:\\Program Files\\nodejs\\node.exe" });
+  const at = (d) => restartHookCommand({ script: `C:\\${d}\\cli-baton\\bin\\cli-baton-restart.js`, node: "C:\\Program Files\\nodejs\\node.exe" });
   assert.equal(at("a"), '"C:/Program Files/nodejs/node.exe" "C:/a/cli-baton/bin/cli-baton-restart.js"');
-  assert.equal(restartHookCommand({ entry: "/home/u/.npm/_npx/abc/node_modules/cli-baton/bin/cli-baton.js" }), null);
+  assert.equal(restartHookCommand({ script: "/home/u/.npm/_npx/abc/node_modules/cli-baton/bin/cli-baton-restart.js" }), null);
   assert.equal(installHook({ file, command: at("a"), restart: true }).added, true);
   assert.equal(installHook({ file, command: at("b"), restart: true }).added, false);
   const groups = JSON.parse(readFileSync(file, "utf8")).hooks.UserPromptSubmit;
@@ -83,7 +83,8 @@ test("the restart hook goes in once, follows cli-baton when it moves, and comes 
   assert.equal(uninstallHook({ file }).removed, 0);
   assert.equal(uninstallHook({ file, restart: true }).removed, 1);
   assert.equal(readFileSync(file, "utf8"), before);
-  assert.ok(existsSync(HOOK), "the script the command names is there");
+  // Whatever path cli-baton was started by (a link, on macOS and Linux), the command names a real script.
+  assert.ok(existsSync(/"([^"]+)"$/.exec(restartHookCommand())[1]));
 });
 
 // The night's real order: this folder's first session stopped at 10:29:11, the second worked on until 10:30:06.
