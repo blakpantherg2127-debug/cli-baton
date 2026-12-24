@@ -79,4 +79,4 @@ cli-baton report --since 12h
 stuck; what needs you; tokens and the cost at API prices per agent; and the pull requests opened.
 
 Next: [docs/BETA.md](BETA.md) has more to try and how to report a problem, and the
-[README](../README.md) has the details.
+[full guide](GUIDE.md) has the details.

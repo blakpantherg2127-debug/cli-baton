@@ -15,12 +15,13 @@ import { createHash } from "node:crypto";
 import { GatewayError } from "./errors.js";
 import { relay as runOneRelay, readRelay, mergeCheck } from "./relay.js";
 import { ignoreStateDir } from "./interactive.js";
+import { readStateFile } from "./supervise.js";
 
 const FINAL = FINAL_STATUSES;
 
 export function queuePath(gw) { return join(gw.stateDir, "queue.json"); }
 export function readQueue(gw) {
-  try { return JSON.parse(readFileSync(queuePath(gw), "utf8")); } catch { return null; }
+  try { return readStateFile(queuePath(gw)); } catch { return null; }
 }
 function writeQueue(gw, q) {
   ignoreStateDir(gw);

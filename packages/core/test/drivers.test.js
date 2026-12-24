@@ -283,6 +283,29 @@ test("gemini 0.73.0 (real fixture): an unauthenticated headless run is AUTH_REQU
   assert.equal(geminiError({ code: 53, stdout: "", stderr: "" }).code, "QUOTA_LIMIT");
 });
 
+test("gemini: out of quota, its own retry loop is stopped instead of running out the clock (D-231)", async () => {
+  const { geminiQuotaLoop } = await import("../src/adapters/gemini-cli.js");
+  const refused = (n) => `Attempt ${n} failed with status 429. Retrying with backoff... _ApiError: {"error":{"code":429,"message":"You exceeded your current quota.","status":"RESOURCE_EXHAUSTED"}}\n`;
+  assert.equal(geminiQuotaLoop(refused(1) + refused(2)), null, "a short per-minute limit gets its chance");
+  assert.equal(geminiQuotaLoop(refused(1) + refused(2) + refused(3)).code, "QUOTA_LIMIT");
+  assert.match(geminiQuotaLoop(refused(3)).message, /You exceeded your current quota/);
+  assert.equal(geminiQuotaLoop(refused(3), { attempts: 6 }), null, "an agent turn gets longer");
+  assert.equal(geminiQuotaLoop("Attempt 5 failed with status 503. Retrying with backoff... overloaded\n"), null, "overload isn't a quota");
+  assert.equal(geminiQuotaLoop("Attempt 4 failed: You have exhausted your capacity on this model. Your quota will reset after 9s.. Retrying after 9000ms...\n").code, "QUOTA_LIMIT");
+});
+
+test("gemini: a run whose quota is out fails over in moments, with the process gone (D-231)", async () => {
+  const fake = createFakeCli();
+  fake.setScenario({ gemini: { default: "quota-loop" } });
+  const gw = await createGateway({ detect: false, stateDir: false, sharedStateDir: false, env: { PATH: process.env.PATH, SystemRoot: process.env.SystemRoot, ...fake.env, FAKE_CLI_KIND: "gemini" }, config: { targets: { t: { adapter: "gemini-cli", bin: fake.bin, timeoutMs: 60000 } }, aliases: { a: ["t"] } } });
+  try {
+    const from = Date.now();
+    await assert.rejects(gw.run("a", "hi"), (e) => /quota/i.test(JSON.stringify([e.message, e.attempts, e.cause?.message])));
+    assert.ok(Date.now() - from < 20000, "well before the time limit");
+    assert.equal(liveProcessCount(), 0);
+  } finally { await gw.close(); }
+});
+
 test("gemini: Google's 'no longer supported for individuals' sign-in refusal is AUTH_REQUIRED with a migration hint", async () => {
   const { geminiError } = await import("../src/adapters/gemini-cli.js");
   const msg = "Failed to sign in. Message: This client is no longer supported for Gemini Code Assist for individuals. To continue using Gemini, please migrate to the Antigravity suite of products: https://antigravity.google";

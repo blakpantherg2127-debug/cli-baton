@@ -45,7 +45,7 @@ writeFileSync(join(logDir, "11111111-aaaa-bbbb-cccc-000000000000.jsonl"), [
 ].map((r) => JSON.stringify(r)).join("\n") + "\n");
 
 const guide = readFileSync(join(ROOT, "docs", "BETA.md"), "utf8");
-const readme = readFileSync(join(ROOT, "README.md"), "utf8");
+const readme = ["README.md", "docs/GUIDE.md"].map((f) => readFileSync(join(ROOT, f), "utf8")).join("\n");
 
 // Every command the guide and the README name exists.
 const help = baton("help", "all").out;

@@ -1,10 +1,10 @@
 #!/usr/bin/env node
-// Follows the README quickstart literally in an empty folder, the way a stranger would.
+// Follows the library quickstart in docs/GUIDE.md literally in an empty folder, the way a stranger would.
 //   node scripts/clean-room.mjs <cli-baton-x.y.z.tgz> [workdir]
-// The quickstart code is extracted verbatim from README.md, so docs and test can't drift apart.
+// The quickstart code is extracted verbatim from docs/GUIDE.md, so docs and test can't drift apart.
 // The quickstart runs sealed: PATH holds only Node, HOME is an empty folder and no API keys are
 // set, so no real CLI or login on this machine can answer. The only backend is a local
-// OpenAI-compatible fake (OPENAI_API_KEY + OPENAI_BASE_URL + OPENAI_MODEL, as the README documents),
+// OpenAI-compatible fake (OPENAI_API_KEY + OPENAI_BASE_URL + OPENAI_MODEL, as the guide documents),
 // and the script checks that the fake really served the calls.
 import { createServer } from "node:http";
 import { mkdtempSync, writeFileSync, readFileSync, existsSync, mkdirSync } from "node:fs";
@@ -43,10 +43,10 @@ function sealedEnv(extra = {}) {
   return env;
 }
 
-// 1. The quickstart code, verbatim from the README.
-const readme = readFileSync(join(ROOT, "README.md"), "utf8");
-const block = [...readme.matchAll(/```js\r?\n([\s\S]*?)```/g)].map((m) => m[1]).find((c) => c.startsWith("// quickstart.mjs"));
-check(!!block, "README has a quickstart.mjs block");
+// 1. The quickstart code, verbatim from the guide.
+const guide = readFileSync(join(ROOT, "docs", "GUIDE.md"), "utf8");
+const block = [...guide.matchAll(/```js\r?\n([\s\S]*?)```/g)].map((m) => m[1]).find((c) => c.startsWith("// quickstart.mjs"));
+check(!!block, "docs/GUIDE.md has a quickstart.mjs block");
 if (!block) process.exit(1);
 
 // 2. A local OpenAI-compatible fake that answers like a model would.
@@ -71,7 +71,7 @@ const fake = { OPENAI_API_KEY: "sk-clean-room-fake", OPENAI_BASE_URL: `http://12
 const cliJs = join(app, "node_modules", "cli-baton", "bin", "cli-baton.js");
 
 try {
-  // 3. The README's steps, in order. npm install uses the real environment (it needs the network);
+  // 3. The guide's steps, in order. npm install uses the real environment (it needs the network);
   // everything after it runs sealed.
   writeFileSync(join(app, "package.json"), JSON.stringify({ name: "clean-room-app", private: true, type: "module" }, null, 2));
   const inst = await run(isWin ? "npm.cmd" : "npm", ["install", "--no-audit", "--no-fund", tgz], process.env);
