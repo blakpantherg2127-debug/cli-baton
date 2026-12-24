@@ -727,7 +727,7 @@ function scriptedAgent(id, task, steps, clock, events) {
 }
 
 /** A clone of the project at its pinned commit, with dependencies installed, reused across runs. */
-function ensureSource(reposDir, name) {
+export function ensureSource(reposDir, name) {
   const r = SPEC.repos[name], dir = join(reposDir, name);
   if (r.fromGoRoot) return goSource(r, dir);
   if (r.fromNodeGyp) return gypSource(r, dir);
@@ -837,7 +837,7 @@ function gypSource(r, dir) {
 const hasModules = (src) => existsSync(join(src, "node_modules"));
 
 /** A fresh clone for one run: the pinned commit plus one commit that adds the acceptance check. */
-function prepare(task, src, scenario = null, workDir = null, { ownModules = false } = {}) {
+export function prepare(task, src, scenario = null, workDir = null, { ownModules = false } = {}) {
   // Live runs keep their clone (and the relay's branch in it) under --work for review; scripted runs use a temporary folder.
   if (workDir) mkdirSync(workDir, { recursive: true });
   const root = mkdtempSync(join(workDir ?? tmpdir(), `realrepo-${task.id}-`));
@@ -864,7 +864,7 @@ function hiddenCopy(task, root) {
 }
 
 /** The independent judge: a fresh clone of the result branch, with nothing of the relay's. */
-async function judge(task, src, repoDir, branch, { ownModules = false } = {}) {
+export async function judge(task, src, repoDir, branch, { ownModules = false } = {}) {
   const dir = mkdtempSync(join(tmpdir(), `realrepo-judge-${task.id}-`));
   git(dir, "clone", "-q", "--no-local", "-b", branch, repoDir, "r");
   const cwd = join(dir, "r");
@@ -921,7 +921,7 @@ async function judge(task, src, repoDir, branch, { ownModules = false } = {}) {
 }
 
 const baselines = new Map();
-async function baseline(task, src) {
+export async function baseline(task, src) {
   if (!baselines.has(task.repo)) {
     const s = await runVerify(SPEC.repos[task.repo].suite, src);
     const dir = prepare(task, src);
