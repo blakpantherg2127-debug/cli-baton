@@ -5,7 +5,7 @@
 import { spawn } from "node:child_process";
 import { writeFileSync, readFileSync, existsSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
-import { resolveCommand } from "./process.js";
+import { envIn, resolveCommand } from "./process.js";
 import { claudeBin } from "./adapters/claude.js";
 import { codexBin } from "./adapters/codex.js";
 import { geminiBin } from "./adapters/gemini-cli.js";
@@ -22,8 +22,8 @@ export const INTERACTIVE = {
   codex: { bin: codexBin, args: (model, prompt) => [...(model ? ["-m", model] : []), prompt], tool: "codex", name: "Codex" },
   "gemini-cli": { bin: geminiBin, args: (model, prompt) => [...(model ? ["-m", model] : []), "-i", prompt], tool: "gemini", name: "Gemini CLI" },
   agy: { bin: agyBin, args: (model, prompt) => [...(model ? ["--model", model] : []), "-i", prompt], tool: "agy", name: "Antigravity" },
-  // Experimental (D-181): from each tool's docs. OpenCode's terminal UI takes no model flag; its own setting applies.
-  opencode: { bin: opencodeBin, args: (model, prompt) => ["--prompt", prompt], tool: "opencode", name: "OpenCode" },
+  // Experimental (D-181).
+  opencode: { bin: opencodeBin, args: (model, prompt) => [...(model ? ["--model", model] : []), "--prompt", prompt], tool: "opencode", name: "OpenCode" },
   pi: { bin: piBin, args: (model, prompt) => [...(model ? ["--model", model] : []), prompt], tool: "pi", name: "Pi" }
 };
 
@@ -97,7 +97,7 @@ export function interactiveCommand(gw, targetId, prompt) {
 /** Opens the agent in this terminal and waits for the user to leave it. Resolves to the exit code. */
 export function runInteractive(cmd, { cwd, env, spawnFn = spawn }) {
   return new Promise((done) => {
-    const child = spawnFn(cmd.command, cmd.args, { cwd, env, stdio: "inherit" });
+    const child = spawnFn(cmd.command, cmd.args, { cwd, env: envIn(cwd, env), stdio: "inherit" });
     child.on("error", (e) => done({ code: -1, error: e }));
     child.on("exit", (code) => done({ code: code ?? 0 }));
   });

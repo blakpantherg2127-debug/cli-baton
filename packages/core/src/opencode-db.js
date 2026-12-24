@@ -1,8 +1,8 @@
-// OpenCode Desktop's sessions, read from its own database (D-183). The desktop app has no
-// `opencode` command, so `opencode session export` (D-181) isn't there to ask: its sessions live in
+// OpenCode's sessions, read from its own database (D-183): the desktop app and the `opencode`
+// command share it. The desktop app alone has no command to export a session with; its sessions live in
 // <data>/opencode/opencode.db (SQLite: `session`, `message`, `part`). They are read only, with
 // Node's built-in SQLite (Node 22.13+, no dependency), and turned into the shape of an
-// `opencode session export`, so one importer reads both.
+// `opencode export`, so one importer reads both.
 import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -33,18 +33,18 @@ async function open(env) {
 
 const json = (s) => { try { return JSON.parse(s); } catch { return null; } };
 
-/** OpenCode Desktop sessions for a folder, newest first: [{ tool, id, mtime, title }]. */
+/** OpenCode's sessions for a folder, without those of its helper agents, newest first: [{ tool, id, mtime, title }]. */
 export async function openCodeDbSessions(cwd, env = process.env) {
   const db = await open(env);
   if (!db) return [];
   try {
-    return db.prepare("SELECT id, directory, title, time_updated FROM session WHERE time_archived IS NULL ORDER BY time_updated DESC").all()
-      .filter((s) => s.directory && samePath(s.directory, cwd))
+    return db.prepare("SELECT * FROM session WHERE time_archived IS NULL ORDER BY time_updated DESC").all()
+      .filter((s) => s.directory && !s.parent_id && samePath(s.directory, cwd))
       .map((s) => ({ tool: "opencode", id: s.id, mtime: Number(s.time_updated) || 0, title: s.title ?? null }));
   } catch { return []; } finally { db.close(); }
 }
 
-/** One session as an `opencode session export` ({ info, messages }), or null. */
+/** One session as an `opencode export` ({ info, messages }), or null. */
 export async function exportFromDb(id, env = process.env) {
   const db = await open(env);
   if (!db) return null;
@@ -59,20 +59,8 @@ export async function exportFromDb(id, env = process.env) {
     const out = [];
     for (const m of messages) {
       const d = json(m.data) ?? {};
-      const time = { created: Number(d.time?.created ?? m.time_created) || 0 };
-      const ps = byMessage.get(m.id) ?? [];
-      if (d.role === "user") {
-        const text = ps.filter((p) => p.type === "text" && !p.synthetic).map((p) => p.text ?? "").join("\n").trim();
-        if (text) out.push({ id: m.id, type: "user", text, time });
-      } else if (d.role === "assistant") {
-        if (d.modelID) model = { id: d.modelID, providerID: d.providerID ?? null };
-        const content = [];
-        for (const p of ps) {
-          if (p.type === "text" && p.text) content.push({ type: "text", text: p.text });
-          else if (p.type === "tool") content.push({ type: "tool", name: p.tool, state: { status: p.state?.status ?? null, input: p.state?.input ?? {} } });
-        }
-        out.push({ id: m.id, type: "assistant", ...(model ? { model } : {}), content, time });
-      }
+      if (d.role === "assistant" && d.modelID) model = { id: d.modelID, providerID: d.providerID ?? null };
+      out.push({ info: { ...d, id: m.id, time: { created: Number(d.time?.created ?? m.time_created) || 0 } }, parts: byMessage.get(m.id) ?? [] });
     }
     return {
       info: { id: s.id, title: s.title ?? null, time: { created: Number(s.time_created) || 0, updated: Number(s.time_updated) || 0 }, location: { directory: s.directory }, ...(model ? { model } : {}) },

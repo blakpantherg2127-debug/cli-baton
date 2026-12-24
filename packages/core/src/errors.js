@@ -97,9 +97,9 @@ export function describeError(e) {
 export const gatewayError = (code, message, extra = {}) => new GatewayError(message, { code, ...extra });
 
 const BALANCE_RE = /insufficient balance|\b402\b|payment required|credit balance/i;
-const MODEL_RE = /model .{0,60}(?:does not exist|not found|not supported|is not available)|unknown model|invalid model/i;
+const MODEL_RE = /models?[ /].{0,60}(?:does not exist|not found|not supported|is not available|is no longer available)|unknown model|invalid model/i;
 const MISSING_RE = /ENOENT|is not recognized as an internal|command not found|could not start/i;
-const AUTH_RE = /\b401\b|\b403\b|unauthori[sz]ed|permission denied|invalid api key|api key not valid|not logged in|not signed in|please (?:run|log ?in|sign in)|login required|failed to authenticate|authentication (?:failed|required|error)|needs login|invalid x-api-key|requires a newer version|not eligible|eligibility check failed|verify your account|login (?:has )?(?:expired|reached its time limit)|(?:do not|don't) have a valid license|try (?:using the latest version and )?logging in again|set an auth method|client is no longer supported|migrate to the antigravity/i;
+const AUTH_RE = /\b401\b|\b403\b|unauthori[sz]ed|permission denied|invalid api key|api key not valid|not logged in|not signed in|please (?:run|log ?in|sign in)|login required|failed to authenticate|authentication (?:fail(?:s|ed)|required|error)|needs login|invalid x-api-key|requires a newer version|not eligible|eligibility check failed|verify your account|login (?:has )?(?:expired|reached its time limit)|(?:do not|don't) have a valid license|try (?:using the latest version and )?logging in again|set an auth method|client is no longer supported|migrate to the antigravity/i;
 const RATE_RE = /\b429\b|rate.?limit|too many requests/i;
 const QUOTA_RE = /session limit|usage limit|quota (?:exceeded|reached)|exhausted (?:your|the) (?:daily |monthly )?quota|resource has been exhausted|individual quota|resource_exhausted|limit reached|out of (?:credits|usage)|resets? in|try again at|resets? at/i;
 const TIMEOUT_RE = /timed? ?out|timeout|deadline exceeded/i;
