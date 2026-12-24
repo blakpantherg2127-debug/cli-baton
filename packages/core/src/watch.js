@@ -2,6 +2,9 @@
 // directly, from the vendors' own structured log records:
 //   Claude Code  assistant record { error: "rate_limit", quotaLimits: { status: "rejected", resetsAt } }
 //   Codex        token_count event { rate_limits: { primary|secondary: { used_percent, resets_at } } }
+//                task_complete event { error: { codex_error_info: "usage_limit_exceeded", message } }
+// Codex's 100% says the next turn won't run; only the task_complete error says this one was cut off.
+// Four of eight real cut-offs never logged 100%, and one session reached it and finished (D-227).
 // On a wall it records the cooldown (so relay, continue and the gateway route around that agent
 // until the reset), sends a desktop notification, and with `relay` set starts
 // `cli-baton relay --pickup` in that folder.
@@ -18,14 +21,17 @@
 import { watch as fsWatch, openSync, readSync, closeSync, fstatSync, existsSync, readdirSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { claudeProjectsDir, codexSessionsDir } from "./locate.js";
+import { parseResetTime } from "./errors.js";
 import { readRelay, relayActive } from "./relay.js";
 
 const CLAUDE_HINT = '"rate_limit"';
 const CODEX_HINT = '"rate_limits"';
+const CODEX_STOP_HINT = '"usage_limit_exceeded"';
 const META_HINT = '"session_meta"';
 const MAX_READ = 4 * 1024 * 1024;   // a burst larger than this is skipped to its tail
 const IDLE_MS = 30 * 60000;          // forget files idle this long
 const SKEW_MS = 5000;
+const SAME_WALL_MS = 2 * 60000;      // two records of one wall name its reset within this
 const POLL_MS = 2000;                // the sweep that backs up native file events
 const MAX_DIRS = 5000;               // a folder tree larger than this is not swept (events only)
 const FULL_EVERY = 15;               // every 15th sweep lists every folder, whatever its mtime says
@@ -47,6 +53,14 @@ export function codexLine(line) {
     try { const r = JSON.parse(line); if (r.type === "session_meta") return { meta: { cwd: r.payload?.cwd ?? null, sessionId: r.payload?.id ?? null } }; } catch { /* ignore */ }
     return null;
   }
+  if (line.includes(CODEX_STOP_HINT)) {
+    let r;
+    try { r = JSON.parse(line); } catch { return null; }
+    const e = r.type === "event_msg" && ["task_complete", "error"].includes(r.payload?.type) ? r.payload.error ?? r.payload : null;
+    if (e?.codex_error_info !== "usage_limit_exceeded") return null;
+    const ts = Date.parse(r.timestamp) || null;
+    return { tool: "codex", until: parseResetTime(e.message, new Date(ts ?? Date.now())) ?? null, ts, window: null, reason: "Codex usage limit reached", stopped: true };
+  }
   if (!line.includes(CODEX_HINT)) return null;
   let r;
   try { r = JSON.parse(line); } catch { return null; }
@@ -57,7 +71,7 @@ export function codexLine(line) {
   // Blocked until the latest of the exhausted windows resets.
   const until = Math.max(...full.map(({ w }) => Number(w.resets_at) * 1000).filter(Number.isFinite));
   const name = (w) => (w.window_minutes >= 1440 ? "weekly" : w.window_minutes ? `${Math.round(w.window_minutes / 60)}-hour` : "usage");
-  return { tool: "codex", until: Number.isFinite(until) && until > 0 ? until : null, ts: Date.parse(r.timestamp) || null, window: full.map(({ w }) => name(w)).join(" + "), reason: `Codex ${full.map(({ w }) => name(w)).join(" and ")} limit reached` };
+  return { tool: "codex", until: Number.isFinite(until) && until > 0 ? until : null, stopped: false, ts: Date.parse(r.timestamp) || null, window: full.map(({ w }) => name(w)).join(" + "), reason: `Codex ${full.map(({ w }) => name(w)).join(" and ")} limit reached` };
 }
 
 /**
@@ -73,15 +87,23 @@ export function watchWalls(o) {
   const startedAt = now();
   const files = new Map();   // path → { offset, carry, cwd, sessionId, seen }
   const seen = new Set();    // tool|until|cwd: one notification per wall
+  const last = new Map();    // tool|cwd → the wall in force there
   const watchers = [];
 
-  const emit = (w, st) => {
+  const emit = (w, st, file) => {
     if (w.ts && w.ts < startedAt - SKEW_MS) return;     // history, not news
     const cwd = w.cwd ?? st.cwd ?? null;
-    const key = `${w.tool}|${w.until ?? ""}|${cwd ?? ""}`;
+    // Codex tells of one wall twice, 100% used and then the turn it cut off, with reset times that
+    // differ by seconds. The second is news only because the work stopped (D-227).
+    const place = `${w.tool}|${cwd ?? ""}`, prev = last.get(place);
+    const same = prev && (w.until == null || prev.until == null ? (w.ts ?? now()) < (prev.until ?? (prev.ts ?? 0) + 3600000) : Math.abs(w.until - prev.until) < SAME_WALL_MS);
+    if (same && (prev.stopped !== false || w.stopped === false)) return;
+    const until = same ? prev.until ?? w.until : w.until;
+    const key = `${place}|${until ?? ""}|${w.stopped === false ? "full" : "stopped"}`;
     if (seen.has(key)) return;
     seen.add(key);
-    o.onWall({ ...w, cwd, sessionId: w.sessionId ?? st.sessionId ?? null });
+    last.set(place, { ...w, until });
+    o.onWall({ ...w, until, cwd, sessionId: w.sessionId ?? st.sessionId ?? null, file, ...(same ? { followUp: true } : {}) });
   };
 
   function scan(file, tool) {
@@ -116,10 +138,10 @@ export function watchWalls(o) {
       st.carry = lines.pop() ?? "";
       if (st.carry.length > 1024 * 1024) st.carry = null; // a runaway line: resync at the next newline
       for (const line of lines) {
-        if (tool === "claude") { const w = claudeWall(line); if (w) emit(w, st); }
+        if (tool === "claude") { const w = claudeWall(line); if (w) emit(w, st, file); }
         else {
           const r = codexLine(line);
-          if (r?.meta) { st.cwd = r.meta.cwd; st.sessionId = r.meta.sessionId; } else if (r) emit(r, st);
+          if (r?.meta) { st.cwd = r.meta.cwd; st.sessionId = r.meta.sessionId; } else if (r) emit(r, st, file);
         }
       }
     } catch (e) { o.onError?.(e); } finally { closeSync(fd); }
@@ -182,7 +204,7 @@ export function watchWalls(o) {
     poll = setInterval(() => { try { sweep(); } catch (e) { o.onError?.(e); } }, pollMs);
     poll.unref();
   }
-  const evict = setInterval(() => { const cut = now() - IDLE_MS; for (const [f, st] of files) if (st.seen < cut) files.delete(f); if (seen.size > 1000) seen.clear(); }, IDLE_MS);
+  const evict = setInterval(() => { const cut = now() - IDLE_MS; for (const [f, st] of files) if (st.seen < cut) files.delete(f); if (seen.size > 1000) { seen.clear(); last.clear(); } }, IDLE_MS);
   evict.unref();
 
   return {
@@ -220,7 +242,7 @@ export function wallInLog(file, tool, since = 0) {
     for (const line of lines) {
       const r = tool === "claude" ? claudeWall(line) : codexLine(line);
       if (r?.meta) { meta = r.meta; continue; }
-      if (r && (r.ts ?? 0) >= since - SKEW_MS) found = r;
+      if (r && (r.ts ?? 0) >= since - SKEW_MS) found = r.until == null && found?.until > (r.ts ?? 0) ? { ...r, until: found.until } : r;
     }
     return found ? { ...found, cwd: found.cwd ?? meta?.cwd ?? null } : null;
   } finally { closeSync(fd); }
@@ -240,15 +262,29 @@ export function actOnWall(gw, wall, { notify = () => {}, startRelay = null, now 
   const name = TOOL_NAMES[wall.tool] ?? wall.tool;
   const when = new Date(until).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
   let relay = null;
-  if (startRelay && wall.cwd) {
+  // Used up but not cut off: the work may be finished, so nothing is started for it (D-227).
+  if (startRelay && wall.cwd && wall.stopped !== false) {
     if (relayActive(readRelay({ stateDir: join(wall.cwd, ".clibaton") }))) relay = "running";
     else relay = startRelay(wall) ? "started" : "skipped";
   }
   const where = wall.cwd ? ` in ${wall.cwd}` : "";
   const message = relay === "started"
-    ? `${name} hit its limit (resets ${when}). A relay is finishing the task on your other agents${where}.`
+    ? `${name} hit its limit (resets ${when}). Starting a relay to finish the task on your other agents${where}.`
     : relay === "running" ? `${name} hit its limit (resets ${when}). The relay${where} carries on with your other agents.`
     : `${name} hit its limit (resets ${when}). Continue elsewhere: cli-baton continue, or cli-baton relay --pickup --verify "<tests>"${where}.`;
-  notify({ title: `cli-baton: ${name} hit its limit`, message });
+  if (!wall.followUp || relay) notify({ title: `cli-baton: ${name} hit its limit`, message });
   return { cooled: ids, relay, until, message };
+}
+
+/**
+ * Why a relay the watcher started never got going, from what it wrote to its log, or null when it
+ * did start (a relay that started tells the user how it ended itself). Nobody is at the terminal to
+ * see the error, so the watcher passes it on (D-227).
+ */
+export function relayRefusal(log) {
+  const text = String(log ?? "");
+  if (/^Relay started on branch /m.test(text)) return null;
+  const why = /^\[[A-Z_]+\] (.+)$/m.exec(text)?.[1];
+  const hint = /^hint: (.+)$/m.exec(text)?.[1];
+  return why ? { why: why.trim(), hint: hint?.trim() ?? null } : null;
 }

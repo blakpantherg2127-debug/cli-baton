@@ -182,7 +182,7 @@ export function ledgerRows(L, tree) {
 }
 
 const EVIDENCE = { type: "object", required: ["file", "line", "quote"], properties: { file: { type: "string" }, line: { type: "integer" }, quote: { type: "string" } } };
-const VERDICT = { type: "object", required: ["id", "met"], properties: { id: { type: "string" }, met: { type: "boolean" }, evidence: { type: "array", maxItems: 5, items: EVIDENCE }, check: { type: "string", description: "A shell command, run as is in the repository, that exits 0 only when the requirement holds; empty when the quotes show it. Never a description." }, missing: { type: "string" } } };
+const VERDICT = { type: "object", required: ["id", "met"], properties: { id: { type: "string" }, met: { type: "boolean" }, evidence: { type: "array", maxItems: 25, items: EVIDENCE }, check: { type: "string", description: "A shell command, run as is in the repository, that exits 0 only when the requirement holds; empty when the quotes show it. Never a description." }, missing: { type: "string" } } };
 /** What the verifier answers: a verdict for every requirement. */
 export const VERIFY_SCHEMA = { type: "object", required: ["requirements"], properties: { requirements: { type: "array", maxItems: 40, items: VERDICT } } };
 /** What a mandatory reviewer answers: the same verdicts, and whether it approves this exact revision. */

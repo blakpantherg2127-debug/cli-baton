@@ -151,7 +151,8 @@ The main path: watch, continue, relay
   watch [--relay auto|"npm test"] [--log file]
                          notice when Claude Code or Codex hits its usage limit, even used directly
                          (from their own log records): cli-baton routes around it until the reset
-                         and notifies you. --relay also starts \`relay --pickup\` in that folder (auto: the check the session or project shows).
+                         and notifies you. --relay also starts \`relay --pickup\` in that folder (auto: the check the session
+                         or project shows; with none, the work is checked against what you asked).
   watch --install [--relay auto|"npm test"] | --uninstall | --status
                          start watch at login (per user: Startup folder, LaunchAgent or systemd user unit)
   continue [--on codex|claude|gemini] [--from claude|codex|agy|opencode] [--prompt "next step"]
@@ -545,11 +546,11 @@ async function main() {
         }
         return 0;
       }
-      const { watchWalls, actOnWall } = await import("../src/watch.js");
+      const { watchWalls, actOnWall, relayRefusal } = await import("../src/watch.js");
       const { desktopNotify } = await import("../src/wall.js");
       const { defaultSharedDir } = await import("../src/state.js");
       const { spawn } = await import("node:child_process");
-      const { openSync, mkdirSync, appendFileSync } = await import("node:fs");
+      const { openSync, closeSync, existsSync, statSync, mkdirSync, appendFileSync } = await import("node:fs");
       const { join, dirname } = await import("node:path");
       const logFile = flag("--log");
       if (logFile) {
@@ -567,8 +568,23 @@ async function main() {
       try { await resumeCutOffRelays(); } catch (e) { console.error(`watch: could not resume cut-off relays: ${e.message}`); }
       const startRelay = verify ? (wall) => {
         mkdirSync(join(wall.cwd, ".clibaton"), { recursive: true });
-        const log = openSync(join(wall.cwd, ".clibaton", "relay.log"), "a");
-        const child = spawn(process.execPath, [process.argv[1], "relay", "--pickup", "--supervise", "--from", wall.tool, ...(verify === "auto" ? [] : ["--verify", verify])], { cwd: wall.cwd, stdio: ["ignore", log, log], detached: true, windowsHide: true });
+        const logPath = join(wall.cwd, ".clibaton", "relay.log");
+        const from = existsSync(logPath) ? statSync(logPath).size : 0;
+        const log = openSync(logPath, "a");
+        // The very session that hit the limit, not the folder's newest one (D-227).
+        const child = spawn(process.execPath, [process.argv[1], "relay", "--pickup", "--supervise", "--from", wall.tool, ...(wall.file ? ["--file", wall.file] : []), "--verify", verify], { cwd: wall.cwd, stdio: ["ignore", log, log], detached: true, windowsHide: true });
+        closeSync(log);
+        // A relay that can't start says why only in its log, which nobody is reading.
+        child.on("error", (e) => console.error(`watch: could not start a relay: ${e.message}`));
+        child.on("exit", (code) => {
+          if (!code) return;
+          let refused = null;
+          try { refused = relayRefusal(readFileSync(logPath).subarray(from).toString("utf8")); } catch { /* the log is gone */ }
+          if (!refused) return;
+          const message = `${refused.why}. Nothing was changed. Carry on yourself with: cli-baton continue (in ${wall.cwd})`;
+          desktopNotify({ title: "cli-baton could not take over", message });
+          console.log(`  no relay: ${message}${refused.hint ? `\n  hint: ${refused.hint}` : ""}`);
+        });
         child.unref();
         console.log(`  started relay (pid ${child.pid}) in ${wall.cwd}; log: .clibaton/relay.log`);
         return true;

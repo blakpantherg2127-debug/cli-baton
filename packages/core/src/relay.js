@@ -486,7 +486,13 @@ export function suggestVerify(cwd) {
   if (has("pyproject.toml") || has("setup.py")) return "python -m pytest";
   return null;
 }
-function chosenVerify(found, info, cwd) {
+function chosenVerify(found, info, cwd, optional = false) {
+  // --verify auto (what the watcher passes, D-227): nobody is there to name a check, so a project
+  // that shows none is finished on the check of what was asked alone, and the summary says so.
+  if (!found && optional) {
+    info("  no test command found in the session or the project: done is decided by checking the work against what you asked");
+    return { command: "exit 0", from: "none" };
+  }
   if (!found) {
     const s = cwd ? suggestVerify(cwd) : null;
     throw new GatewayError("relay needs --verify: the command that proves the task is done", { code: "INVALID_REQUEST", hint: `cli-baton found no test command in the session or the project. Pass the command that shows the task is done${s ? `; for this project, --verify "${s}" checks that it still builds` : ', for example --verify "npm test"'}. With no check at all, --verify "exit 0" leaves done to the check of what was asked (a reading of your goal against the work).` });
@@ -495,13 +501,16 @@ function chosenVerify(found, info, cwd) {
   return found;
 }
 
+/** `--verify auto`: find the check as with none given, and never stop for want of one. */
+const autoVerify = (o) => (o.verify === "auto" ? { ...o, verify: undefined, verifyAuto: true } : o);
+
 export async function relay(gw, o) {
   const locks = [];
   // On Windows, let git (cli-baton's and the agents') check out paths past 260 characters: the
   // worktree's folder is deeper than the user's checkout (D-147).
   enableGitLongPaths(process.env);
   enableGitLongPaths(gw.env);
-  try { return await runRelay(gw, { ...o, repo: o.cwd, locks }); } finally { for (const l of locks) l.release(); }
+  try { return await runRelay(gw, { ...autoVerify(o), repo: o.cwd, locks }); } finally { for (const l of locks) l.release(); }
 }
 
 /** One relay per checkout at a time (two would commit over each other); worktree relays each have their own. */
@@ -670,7 +679,7 @@ async function runRelay(gw, o) {
   if (!st) {
     if (!o.goal && !o.pickup) throw new GatewayError('usage: cli-baton relay "<goal>" --verify "<test command>"   (or --pickup to finish your latest Claude Code, Codex or Antigravity session)', { code: "INVALID_REQUEST" });
     // No --verify: the project's own test command (D-170). A pickup looks at its session first, below.
-    if (!o.verify && !o.pickup) ({ command: o.verify, from: o.verifyFrom } = chosenVerify(inferVerify({ cwd: o.cwd }), info, o.cwd));
+    if (!o.verify && !o.pickup) ({ command: o.verify, from: o.verifyFrom } = chosenVerify(inferVerify({ cwd: o.cwd }), info, o.cwd, o.verifyAuto));
     const stamp = new Date(now()).toISOString().replace(/[-:]/g, "").replace(/\..*$/, "").replace("T", "-");
     const base = (await git(o.cwd, ["rev-parse", "HEAD"], o.signal)).out || null;
     if (o.worktree && !o.pickup) {
@@ -713,7 +722,7 @@ async function runRelay(gw, o) {
     if (picked && !o.goal && !String(firstUserText(gw, picked.id) ?? "").trim()) {
       throw new GatewayError(`the ${({ claude: "Claude Code", codex: "Codex", agy: "Antigravity" })[picked.source.tool] ?? picked.source.tool} session has no request in it, so there is nothing to finish`, { code: "INVALID_REQUEST", hint: 'Say what to do: `cli-baton relay --pickup "<what the session was doing>"` adds it as the goal, or `cli-baton relay "<goal>"` starts fresh.' });
     }
-    if (!o.verify) ({ command: o.verify, from: o.verifyFrom } = chosenVerify(inferVerify({ cwd: o.cwd, records: picked ? gw.sessionStore.records(picked.id) : null, tool: picked?.source?.tool }), info, o.cwd));
+    if (!o.verify) ({ command: o.verify, from: o.verifyFrom } = chosenVerify(inferVerify({ cwd: o.cwd, records: picked ? gw.sessionStore.records(picked.id) : null, tool: picked?.source?.tool }), info, o.cwd, o.verifyAuto));
     // Build output the project's .gitignore misses (target/, node_modules/ …) isn't the user's work.
     const dirty = await git(o.cwd, ["status", "--porcelain", "--", ".", ":(exclude).clibaton", ...(await untrackedExclusions(o.cwd, info, o.signal))], o.signal);
     if (dirty.out && !picked && existing?.status === "running") throw new GatewayError("a relay in this folder was cut off before it finished, and left uncommitted work", { code: "INVALID_REQUEST", hint: `Run \`cli-baton relay --resume\`: it commits that work as a checkpoint on ${existing.branch} and carries on.` });
@@ -1797,6 +1806,7 @@ async function prepareBriefWith(gw, st, o, info, save) {
  * goal's reading is made (one cheap call) and cached, so the relay itself reuses it.
  */
 export async function showBrief(gw, o) {
+  o = autoVerify(o);
   const info = o.info ?? (() => {});
   const picked = o.pickup ? await pickUp(gw, { cwd: o.cwd, from: o.from, file: o.file, env: o.env }) : null;
   let verify = o.verify, verifyFrom = o.verify ? null : undefined;
@@ -1817,6 +1827,7 @@ export async function showBrief(gw, o) {
  * @returns {Promise<object>}
  */
 export async function relayPlan(gw, o) {
+  o = autoVerify(o);
   const top = await git(o.cwd, ["rev-parse", "--show-toplevel"], o.signal);
   if (!top.ok) throw new GatewayError(`${o.cwd} is not a git repository`, { code: "INVALID_REQUEST", hint: "relay works on a branch of its own and commits a checkpoint after every turn, so it needs git. Run `git init` and commit first." });
   if (!o.goal && !o.pickup) throw new GatewayError('usage: cli-baton relay "<goal>" --plan   (or --pickup --plan)', { code: "INVALID_REQUEST" });
@@ -1826,7 +1837,7 @@ export async function relayPlan(gw, o) {
   let verify = o.verify ? { command: o.verify, from: "--verify", why: "you passed --verify" } : null;
   if (!verify) {
     const f = inferVerify({ cwd: o.cwd, records: picked ? gw.sessionStore.records(picked.id) : null, tool: picked?.source?.tool });
-    verify = f ? { command: f.command, from: f.from, why: f.why } : null;
+    verify = f ? { command: f.command, from: f.from, why: f.why } : o.verifyAuto ? { command: "exit 0", from: "none", why: "no test command found: the work is checked against what you asked" } : null;
   }
   const worktreeMode = Boolean(o.worktree && !o.pickup);
   const topDir = top.out;

@@ -474,7 +474,7 @@ export class Gateway {
       let problem = null;
       if (opts.schema || opts.validate?.rules?.length) {
         try {
-          data = parseJsonPayload(text);
+          data = parseJsonPayload(text, opts.schema ? (d) => !validateSchema(d, opts.schema).length : null);
           text = JSON.stringify(data);
           if (opts.schema) { const errs = validateSchema(data, opts.schema); if (errs.length) problem = { code: "SCHEMA_MISMATCH", msg: errs.slice(0, 5).join("; ") }; }
           if (!problem && opts.validate) { const errs = applyRules(data, opts.validate); if (errs.length) problem = { code: "VALIDATION_FAILED", msg: errs.slice(0, 5).join("; ") }; }

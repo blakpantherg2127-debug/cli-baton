@@ -8,6 +8,8 @@ import { fileURLToPath } from "node:url";
 import { createGateway } from "../src/index.js";
 import { fakeAdapter } from "../src/testing/index.js";
 import { SPEC_ID, SCHEMA, EXAMPLES_DIR, validateSession, parseSessionText, upgradeRecord, exportSession, fromClaudeCode, fromCodexRollout } from "../src/spec-kit.js";
+import { parseJsonPayload, validateSchema } from "../src/schema.js";
+import { VERIFY_SCHEMA } from "../src/requirements.js";
 
 const read = (p) => readFileSync(p, "utf8");
 const gwWith = async (stateDir, respond) => {
@@ -268,4 +270,48 @@ test("Claude import drops context the apps inject into a user message (an artifa
     { type: "user", timestamp: ts, sessionId: "s", message: { role: "user", content: '<desktop-app-activity while="x">\n- The user ran commands.\n</desktop-app-activity>\nfix the login page' } }
   ].map((r) => JSON.stringify(r)).join("\n"));
   assert.deepEqual(recs.filter((r) => r.type === "turn").map((r) => r.text), ["how about for a home car business", "fix the login page"]);
+});
+
+test("Claude Code's PowerShell commands, task list and the user's answers reach the next agent (D-227)", () => {
+  const ts = (n) => new Date(Date.UTC(2026, 11, 1, 0, 0, n)).toISOString();
+  const use = (n, id, name, input) => ({ type: "assistant", timestamp: ts(n), sessionId: "s", message: { role: "assistant", content: [{ type: "tool_use", id, name, input }] } });
+  const res = (n, id, toolUseResult) => ({ type: "user", timestamp: ts(n), sessionId: "s", message: { role: "user", content: [{ type: "tool_result", tool_use_id: id, content: "ok" }] }, toolUseResult });
+  const rows = [
+    { type: "user", timestamp: ts(1), sessionId: "s", message: { role: "user", content: "build the export" } },
+    use(2, "p", "PowerShell", { command: "npm test" }), res(3, "p", { stdout: "secret output", stderr: "" }),
+    use(4, "a", "TaskCreate", { subject: "Write the CSV" }), res(5, "a", { task: { id: "1", subject: "Write the CSV" } }),
+    use(6, "b", "TaskCreate", { subject: "Add the button" }), res(7, "b", { task: { id: "2", subject: "Add the button" } }),
+    use(8, "c", "TaskCreate", { subject: "Dropped" }), res(9, "c", { task: { id: "3", subject: "Dropped" } }),
+    use(10, "d", "TaskUpdate", { taskId: "1", status: "completed" }), use(11, "e", "TaskUpdate", { taskId: "3", status: "deleted" }),
+    use(12, "q", "AskUserQuestion", { questions: [{ question: "Commas or semicolons?" }] }), res(13, "q", { questions: [{ question: "Commas or semicolons?" }], answers: { "Commas or semicolons?": "Semicolons" } }),
+    { type: "assistant", timestamp: ts(14), sessionId: "s", message: { role: "assistant", content: [{ type: "text", text: "Writing it now." }] } },
+    { type: "assistant", timestamp: ts(15), sessionId: "s", error: "rate_limit", isApiErrorMessage: true, message: { role: "assistant", content: [{ type: "text", text: "You've hit your 5-hour limit" }] } }
+  ];
+  const recs = fromClaudeCode(rows.map((r) => JSON.stringify(r)).join("\n"));
+  assert.deepEqual(recs.filter((r) => r.type === "command").map((r) => r.command), ["npm test"]);
+  assert.deepEqual(recs.find((r) => r.todos).todos, [{ text: "Write the CSV", status: "completed" }, { text: "Add the button", status: "pending" }]);
+  assert.match(recs.find((r) => r.type === "note").text, /Commas or semicolons\?.*Semicolons/);
+  assert.equal(recs[0].ended, "work", "the limit notice is not the session's answer");
+  assert.deepEqual(recs.filter((r) => r.type === "turn" && r.role === "user").map((r) => r.text), ["build the export"]);
+});
+
+test("a Codex turn the limit cut off after a message did not finish (D-227)", () => {
+  const row = (type, payload) => JSON.stringify({ timestamp: "2026-12-01T00:00:01.000Z", type, payload });
+  const said = [row("session_meta", { id: "t", cwd: "/w" }), row("response_item", { type: "message", role: "assistant", content: [{ type: "output_text", text: "Next I'll add the test." }] })];
+  assert.equal(fromCodexRollout(said.join("\n"))[0].ended, "answer");
+  assert.equal(fromCodexRollout([...said, row("event_msg", { type: "task_complete", error: { message: "limit", codex_error_info: "usage_limit_exceeded" } })].join("\n"))[0].ended, "work");
+});
+
+test("the JSON in an answer: past code blocks and drafts, the last value that fits the schema (D-227)", () => {
+  const fits = (d) => !validateSchema(d, VERIFY_SCHEMA).length;
+  const verdict = (met, n) => JSON.stringify({ requirements: [{ id: "R1", met, evidence: Array.from({ length: n }, (_, i) => ({ file: "calc.py", line: i + 1, quote: "def f(a): return {a}" })) }] });
+  // As Antigravity answered for real: prose, code blocks, then the JSON twice.
+  const real = `**R1: met**\n\n  \`\`\`python\n  def subtract(a, b): return {a: [b]}\n  \`\`\`\n${verdict(false, 1)}\n${verdict(true, 9)}`;
+  assert.equal(parseJsonPayload(real, fits).requirements[0].met, true);
+  assert.equal(parseJsonPayload(real, fits).requirements[0].evidence.length, 9);
+  assert.deepEqual(parseJsonPayload('```json\n{"a":1}\n```'), { a: 1 });
+  assert.deepEqual(parseJsonPayload('Here: {"a":1} and more'), { a: 1 });
+  assert.deepEqual(parseJsonPayload('{"other":1}', fits), { other: 1 }, "nothing fits: the value itself, so the error names what is wrong");
+  assert.throws(() => parseJsonPayload("no json here", fits));
+  assert.throws(() => parseJsonPayload("", fits), /empty output/);
 });

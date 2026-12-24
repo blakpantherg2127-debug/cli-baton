@@ -102,7 +102,38 @@ export function exampleFor(schema, { lengths = {}, path = "", seed = "x" } = {})
   }
 }
 
-export function parseJsonPayload(text) {
+/**
+ * The JSON in a model's answer. With `fits`, an answer that holds several values (an explanation with
+ * code blocks, then the JSON, sometimes twice: found for real with Antigravity, D-227) gives the last
+ * one that fits; when none fits, or without it, the first value as before.
+ */
+export function parseJsonPayload(text, fits = null) {
+  if (fits) {
+    let first;
+    try { first = parseFirst(text); if (fits(first)) return first; } catch { /* look at every value */ }
+    const good = jsonValues(String(text ?? "")).filter(fits);
+    if (good.length) return good.at(-1);
+    if (first !== undefined) return first;
+  }
+  return parseFirst(text);
+}
+
+/** Every object or array in a text that parses on its own, outermost only, in order. */
+function jsonValues(text) {
+  const out = [];
+  for (let at = 0, tries = 0; tries < 500; tries++) {
+    const next = text.slice(at).search(/[{[]/);
+    if (next < 0) break;
+    at += next;
+    const s = extractFirstJson(text.slice(at));
+    let ok = false;
+    if (s) try { out.push(JSON.parse(s)); ok = true; } catch { /* code or prose, not JSON */ }
+    at += ok ? s.length : 1;
+  }
+  return out;
+}
+
+function parseFirst(text) {
   const trimmed = String(text ?? "").trim();
   if (!trimmed) throw new Error("empty output");
   const fenced = trimmed.match(/```(?:json)?\s*([\s\S]*?)\s*```/i);
