@@ -1,20 +1,36 @@
 # cli-baton
 
-**When your coding agent hits its usage limit, the task keeps going on your other agents, and it
-finishes even if you've walked away.**
+**Walk away. Come back to finished, checked work.**
 
-- **Carry on at a limit.** `cli-baton continue` opens your next agent already reading a handoff of
-  what the last one was doing.
-- **Finish unattended, and checked.** `cli-baton relay` works on a branch of its own, moves to the
-  next agent at each limit, and counts the task done only when your tests pass.
-- **See it from your phone.** `cli-baton dashboard` shows every relay and what needs you, on your
-  computer or, once you pair it, on your phone.
+Coding agents stop when they hit a usage limit, and they say "done" when they aren't. cli-baton
+runs the ones you already have (Claude Code, Codex, Antigravity) one after another until the job is
+finished and checked, or tells you what is still missing:
+
+```bash
+cli-baton relay "add CSV export to the reports page"   # start a task and leave
+cli-baton relay --pickup                               # or finish the session that just hit its limit
+```
+
+- **It keeps going without you.** When an agent hits its limit, the next one takes over. When they
+  are all at their limits, it waits for the first reset and carries on.
+- **"Done" is checked, not claimed.** Your tests have to pass, and a separate check has to find
+  everything you asked for. Otherwise it says what is missing.
+- **Your code stays yours.** It works on a branch of its own (a new task also gets its own folder),
+  commits after every turn, and never merges or pushes to your branches. You review one branch at
+  the end.
+
+In our tests, eight tasks were cut off by simulated limits at random points. With `relay` **8 of 8**
+finished; with nobody there to carry on, **1 of 8** did ([RelayBench](docs/bench/RELAY.md)).
+
+**Still at your desk?** `cli-baton continue` opens your next agent with a handoff of what the last
+one was doing. It is a convenience: [we compared it](docs/bench/FREE-PROMPT.md) with prompts you can
+type yourself. "Read the git diff and carry on" finished 2 of 6 jobs, "read the last agent's log" 5
+of 6, `continue` 6 of 6.
+
+**When you don't need it:** a short task you'll sit through, or a plan already written down in your
+repo. A plain prompt does those.
 
 **Start:** [docs/QUICKSTART.md](docs/QUICKSTART.md), from install to a first finished relay in six steps.
-
-A recorded real run ([D-64](docs/DECISIONS.md)): Claude Code did steps 1 and 2 of a task, then hit
-its limit (simulated, since a real one can't be triggered on demand), and `relay --pickup` gave the
-rest to Codex, which finished steps 3 to 5 with 8 of 8 tests passing in 30 seconds.
 
 **Status:** beta, and not on npm yet. It works with Claude Code, Codex and Antigravity (and Gemini
 CLI with an API key), on your own subscriptions and logins; it runs on your machine and nothing is
@@ -43,19 +59,19 @@ to see each step? [docs/BETA.md](docs/BETA.md) does the same by hand. [Where it 
 Then work as usual. When an agent hits its limit, you get a notification. Then either:
 
 ```bash
-cli-baton continue                              # carry on yourself in the next agent, handoff loaded
-cli-baton relay --pickup                        # or let it finish unattended; review the branch later
+cli-baton relay --pickup                        # let it finish without you; review the branch later
+cli-baton continue                              # or carry on yourself in the next agent
 ```
 
-- **`continue`** finds your latest Claude Code, Codex or Antigravity session for this folder,
-  writes a handoff (what you asked for, decisions and corrections, files changed, test state) and
-  opens the next ready agent in your terminal, already reading it. `--show` previews the handoff
-  for free.
 - **`relay`** works on a branch of its own. Each turn goes to the best ready agent, with your
   tests and a checkpoint commit after every turn. When an agent hits its limit, the next one
   continues. When every agent is at its limit, it waits for the earliest official reset. It stops
   when your tests pass. Add `--review` and a *different* agent reviews the whole diff before it
   counts as done.
+- **`continue`** finds your latest Claude Code, Codex or Antigravity session for this folder,
+  writes a handoff (what you asked for, decisions and corrections, files changed, test state) and
+  opens the next ready agent in your terminal, already reading it. `--show` previews the handoff
+  for free.
 - **Agents switch on their own.** In `relay`, an agent that makes no progress for 2 turns in a row
   hands the work to the next one. In `run` and `continue`, an agent that hits its limit mid-answer
   or mid-session is replaced by the next ready one, which is told what was already done. cli-baton
