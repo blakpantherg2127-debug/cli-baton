@@ -74,6 +74,10 @@ cli-baton continue                              # or carry on yourself in the ne
   writes a handoff (what you asked for, decisions and corrections, files changed, test state) and
   opens the next ready agent in your terminal, already reading it. `--show` previews the handoff
   for free.
+- **How far it goes is up to you.** Both finish the task that was interrupted, then stop and say what is
+  still open. Add `--keep-going` and the agent then does the rest of what you asked for in that
+  session. It doesn't invent work, and it lists instead of doing anything that deletes, publishes,
+  spends money or needs your decision.
 - **Agents switch on their own.** In `relay`, an agent that makes no progress for 2 turns in a row
   hands the work to the next one. In `run` and `continue`, an agent that hits its limit mid-answer
   or mid-session is replaced by the next ready one, which is told what was already done. cli-baton

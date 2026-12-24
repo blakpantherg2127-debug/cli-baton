@@ -15,7 +15,7 @@ import { createHash, randomBytes } from "node:crypto";
 import { GatewayError } from "./errors.js";
 import { runProcess } from "./process.js";
 import { continuationTargets, resolveOn, pickUp } from "./continue.js";
-import { ignoreStateDir } from "./interactive.js";
+import { ignoreStateDir, scopeText, scopeLine } from "./interactive.js";
 import { unlinkOutsideLinks, brokenLinks } from "./links.js";
 import { runVerify, minutes } from "./workspace.js";
 import { dependencyChanges, describeDependencies } from "./deps.js";
@@ -52,13 +52,13 @@ import { inferVerify } from "./infer-verify.js";
 import { projectChecks, runProjectCheck, describeProjectFailure, notInstalled, loosenedConfig, checksWithOriginalConfig } from "./project-checks.js";
 export { TEST_FILE, TEST_DATA };
 import { takeRelayLock } from "./supervise.js";
-import { newLedger, correct, addFindings, live, unmet, describeLedger, carryOver, settleByRelay, ledgerRows } from "./requirements.js";
+import { askSentences, newLedger, correct, addFindings, live, unmet, describeLedger, carryOver, settleByRelay, ledgerRows } from "./requirements.js";
 import { openDraftPr, prBody } from "./pr.js";
 import { NOTIFY_STATUSES } from "./notify.js";
 import { appendEvent, makeEvent } from "./events.js";
 import { createWebhookSender } from "./webhooks.js";
 import { relayTitle } from "./relay-status.js";
-import { RE as HANDOFF_RE } from "./handoff.js";
+import { RE as HANDOFF_RE, isAsk } from "./handoff.js";
 import { checkers, material, evidenceDeps, ask, implementerAdapters } from "./certify.js";
 export { FINAL_STATUSES, RELAY_EXIT, exitCodeFor, queueExitCode } from "./relay-status.js";
 import { mkdtempSync } from "node:fs";
@@ -248,7 +248,7 @@ function promptBody(st, tests) {
   // Corrections the user made since the last turn: said first, whatever else the turn is about.
   if (st.pendingCorrections?.length) return `The user corrected the task. Where this differs from what was asked before, this holds now:\n${st.pendingCorrections.map((c) => `- ${c}`).join("\n")}\n\n${promptBody({ ...st, pendingCorrections: null }, tests)}`;
   if (!st.turns.length && st.pickedUp) {
-    return `Continue the task where we left off. Check the current state of the repo first. If the handoff says something was in progress when the session stopped, finish that first; then continue with the latest request. When the task is complete, \`${st.verify}\` must pass. cli-baton runs it after every turn and commits a checkpoint.${testsAdvice(st) ? ` ${testsAdvice(st)}` : ""}`;
+    return `Continue the task where we left off. Check the current state of the repo first. If the handoff says something was in progress when the session stopped, finish that first. ${scopeText(st.keepGoing)} When that is complete, \`${st.verify}\` must pass. cli-baton runs it after every turn and commits a checkpoint.${testsAdvice(st) ? ` ${testsAdvice(st)}` : ""}`;
   }
   if (!st.turns.length) {
     return `${st.goal}\n\nWork in this repository until the task is complete. When you are done, \`${st.verify}\` must pass. cli-baton runs it after every turn and commits a checkpoint. ${testsAdvice(st) ? `${testsAdvice(st)} ` : ""}${UNATTENDED}`;
@@ -657,6 +657,7 @@ async function runRelay(gw, o) {
   // you" once more (D-174). Kept, it ran and finished out of sight.
   if (st?.dismissedAt) delete st.dismissedAt;
   if (o.resume && !st) throw new GatewayError("no relay to resume in this folder", { code: "INVALID_REQUEST", hint: 'Start one with `cli-baton relay "<goal>" --verify "npm test"`.' });
+  if (o.keepGoing && !o.pickup) throw new GatewayError("--keep-going goes with --pickup: it carries on with the rest of what you asked for in that session", { code: "INVALID_REQUEST", hint: o.resume ? "A resumed relay goes as far as it was started to. To add something, use --resume --correct \"…\"." : "For a new task, put everything you want in the goal, or run several with --queue <file>." });
   const corrections = [].concat(o.correct ?? []).filter(Boolean);
   if (st?.status === "done" && o.resume) {
     // A correction after done reopens the relay on its branch: what was asked has changed, so the
@@ -706,6 +707,7 @@ async function runRelay(gw, o) {
     // uncommitted work is that session's, so it becomes the relay's first checkpoint, in place.
     const picked = o.pickup ? await pickUp(gw, { cwd: o.cwd, from: o.from, file: o.file, env: o.env }) : null;
     if (picked) info(picked.message);
+    if (picked && !o.goal) info(scopeLine(o.keepGoing));
     // A session with no request in it gives a relay nothing to finish: found for real (D-217), a log
     // read as 0 turns, the agent asked "what should I continue?", and the relay still said Done.
     if (picked && !o.goal && !String(firstUserText(gw, picked.id) ?? "").trim()) {
@@ -737,7 +739,9 @@ async function runRelay(gw, o) {
     const sw = await git(o.cwd, ["switch", "-c", branch], o.signal);
     if (!sw.ok) throw new GatewayError(`could not create branch ${branch}: ${gitError(sw.err)}`, { code: "INVALID_REQUEST", hint: "Check that git can write to this repository (no rebase or merge in progress, no lock left in .git), then run it again." });
     if (picked && dirty.out) await checkpoint(o.cwd, info, `relay: work in progress from the ${picked.source.tool} session`, o.signal);
-    st = { version: 1, pid: process.pid, goal: o.goal ?? null, verify: o.verify, ...(o.verifyFrom ? { verifyFrom: o.verifyFrom } : {}), branch, base, ...(startBranch ? { startBranch } : {}), review: o.review ? { by: o.reviewBy ?? null } : null, reviews: [], sessionId: picked ? picked.id : `relay-${stamp}`, startedAt: now(), status: "running", turns: [],
+    st = { version: 1, pid: process.pid, goal: o.goal ?? null, verify: o.verify, ...(o.verifyFrom ? { verifyFrom: o.verifyFrom } : {}), branch, base, ...(startBranch ? { startBranch } : {}),
+      // Kept with the relay, so --resume goes as far as you said (D-226).
+      ...(picked && o.keepGoing ? { keepGoing: true } : {}), review: o.review ? { by: o.reviewBy ?? null } : null, reviews: [], sessionId: picked ? picked.id : `relay-${stamp}`, startedAt: now(), status: "running", turns: [],
       // What the picked-up session was asked, for the dashboard and the report only (D-216): they showed "(picked up)".
       ...(picked ? { pickedUp: { tool: picked.source.tool, nativeId: String(picked.source.id), ...(firstUserText(gw, picked.id) ? { task: String(firstUserText(gw, picked.id)).slice(0, 300) } : {}) }, avoidFirst: picked.switchFrom } : {}) };
     writeRelay(gw, st);
@@ -1712,16 +1716,48 @@ function reopen(st) {
   if (["changes-requested", "unverified", "needs-review"].includes(st.status)) { st.reviewFrom = st.reviews?.length ?? 0; st.requirementRounds = 0; }
 }
 
+// A message that adds to the request before it, instead of starting a task of its own.
+const FOLLOW_UP = /^\W*(?:also|and|but|or|actually|no\b|now|then|next|after|before|plus|make|it|its|that|this|these|those|they|them|don'?t|do not|never|always|keep|only|instead|sorry|wait|oh|yes|ok(?:ay)?|the (?:same|other|rest))\b/i;
+const QUESTION = /\?\s*$/, REQUEST_QUESTION = /^\W*(?:can|could|would|will) (?:you|we)\b/i;
+
+// "Leave that for later.", "Don't write it yet.", "Only this for now.", "Stop after that.": about when, not what.
+const IT = "(?:that|it|this|these|those|them|the rest)";
+const POSTPONED = new RegExp([
+  `^\\W*(?:(?:but|and|so|please|we can|we'll|let'?s|you can|i'll)\\s+)*(?:leave|save|keep|do|get to|come back to)\\s+${IT}(?:\\s+one)?\\s+(?:for later|later(?: on)?|for now|afterwards)\\W*$`,
+  `^\\W*(?:(?:but|and|so|please)\\s+)*(?:don['’]?t|do not)\\s+(?:write|do|start|build|touch|make|add|implement|begin)(?:\\s+(?:on\\s+)?${IT})?\\s+(?:yet|for now|now)\\W*$`,
+  `^\\W*(?:not yet|only ${IT} for now|stop (?:after (?:that|this|it)|there|here)|hold off(?: on ${IT})?)(?: for now)?\\W*$`
+].join("|"), "i");
+
 /**
- * The requirements ledger at the start: the goal, or for work picked up from another tool the
- * session's first request, with its later requests that change or constrain it as corrections.
+ * The user's messages a picked-up relay has to show done (D-226). The task that was interrupted: the
+ * last message that starts a task, and everything said after it; a message that only adds to the one
+ * before takes that one with it. With `all` (--keep-going), every request in the session.
  */
-function ledgerFrom(gw, st) {
+export function askedFor(texts, { all = false } = {}) {
+  const adds = (t) => FOLLOW_UP.test(t) || HANDOFF_RE.supersede.test(t) || (HANDOFF_RE.constraint.test(t) && t.split(/\s+/).length < 25);
+  const kept = texts.filter((t) => (isAsk(t) || adds(t)) && (!QUESTION.test(t) || REQUEST_QUESTION.test(t)));
+  if (!kept.length) return texts.slice(0, 1);
+  let from = kept.length - 1;
+  if (all) from = 0;
+  else while (from > 0 && adds(kept[from])) from--;
+  return kept.slice(from);
+}
+
+/**
+ * The requirements ledger at the start: the goal, or for work picked up from another tool what the
+ * user asked for in the part of the session being finished. It used to be the session's first request
+ * (found in review, D-226: a second task cut off by the limit could be called done unchecked).
+ */
+export function ledgerFrom(gw, st) {
   if (st.goal) return newLedger(st.goal);
   let turns = [];
   try { turns = (gw.sessionStore.load(st.sessionId).turns ?? []).filter((t) => t.role === "user" && t.text); } catch { /* no session */ }
-  const L = newLedger(turns[0]?.text ?? "");
-  for (const t of turns.slice(1)) if (HANDOFF_RE.supersede.test(t.text) || HANDOFF_RE.constraint.test(t.text)) correct(L, t.text);
+  // "Leave that for later" holds until the user moves on to it, and with --keep-going later is now (seen
+  // live, D-226: the agent did the postponed work and the check had it taken out again).
+  const texts = askedFor(turns.map((t) => t.text), { all: st.keepGoing });
+  const [first, ...rest] = texts.map((t, i) => (st.keepGoing || i < texts.length - 1 ? askSentences(t).filter((s) => !POSTPONED.test(s)).join(" ") : t)).filter(Boolean);
+  const L = newLedger(first ?? "");
+  for (const t of rest) correct(L, t);
   return L;
 }
 
