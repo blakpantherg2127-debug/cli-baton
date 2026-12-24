@@ -12,7 +12,7 @@ import { fromPiSession, fromOpenCodeExport } from "./agent-logs.js";
 import { openCodeDbSessions, exportFileFromDb } from "./opencode-db.js";
 import { agyActivityMs, pickAgySession } from "./acp-sessions.js";
 import { agyBin } from "./adapters/agy.js";
-import { readLineage, writeLineage, writeHandoffFiles, firstMessage, interactiveCommand, runInteractive, INTERACTIVE } from "./interactive.js";
+import { readLineage, writeLineage, writeHandoffFiles, firstMessage, scopeText, scopeLine, interactiveCommand, runInteractive, INTERACTIVE } from "./interactive.js";
 import { SELF } from "./self.js";
 import { wallInLog } from "./watch.js";
 import { trackRecordFor, taskKind } from "./track-record.js";
@@ -270,6 +270,7 @@ export async function continueSession(gw, o) {
     out.write(`${h.text}\n`);
     return { id, shown: true, turns: session.turns.length };
   }
+  if (!o.prompt || o.keepGoing) info(scopeLine(o.keepGoing));
   const last = owner && !switchFrom ? session.lastTarget : null;
   const goal = session.turns.find((t) => t.role === "user")?.text ?? "";
   const learned = (list) => (o.on ? list : learnedOrder(gw, list, { goal, cwd: o.cwd, info }));
@@ -282,7 +283,7 @@ export async function continueSession(gw, o) {
     // leave it), the next agent opens with the handoff, with no command from you.
     let order = ordered, fromName = TOOL_NAMES[source.tool], next = o.prompt, switches = 0;
     for (;;) {
-      const pick = order.map((t) => interactiveCommand(gw, t, firstMessage(next))).find(Boolean);
+      const pick = order.map((t) => interactiveCommand(gw, t, firstMessage(next, { keepGoing: o.keepGoing }))).find(Boolean);
       if (!pick) {
         throw new GatewayError(`none of the ready agents (${order.join(", ")}) has an interactive UI cli-baton can open`, { code: "ALL_TARGETS_UNAVAILABLE", hint: `Use --print to continue headless, or install one of: ${Object.values(INTERACTIVE).map((x) => x.name).join(", ")}.` });
       }
@@ -315,7 +316,7 @@ export async function continueSession(gw, o) {
     }
   }
 
-  const prompt = o.prompt ?? "Continue the task where we left off. Check the current state of the repo first.";
+  const prompt = o.prompt ? `${o.prompt}${o.keepGoing ? `\n\n${scopeText(true)}` : ""}` : `Continue the task where we left off. Check the current state of the repo first. ${scopeText(o.keepGoing)}`;
   let lastError;
   for (const target of ordered) {
     const model = `@${target}`;
