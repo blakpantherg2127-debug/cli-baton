@@ -31,6 +31,23 @@ the repository, so the handoff has little to add.
 - **Pasting messages** lost the rule that was in a message nobody pasted; the agents said so and guessed.
 - **Reading the log** is the real rival. It missed once in six and used about 30% more tokens.
 
+## On a long session (2026-12-23, 4 runs each)
+
+The same two conversation tasks, with their messages buried in a 49 MB log: 60 finished side jobs in
+between, 20 before the user's fourth message and 40 after it (`--long`).
+
+| told | finished the job | hidden tests | seconds (average) | tokens (average) |
+| --- | --- | --- | --- | --- |
+| log | 4 of 4 | 24/24 | 184 | 56,089 |
+| **cli-baton** | 4 of 4 | 24/24 | 145 | 43,220 |
+
+**No difference in what got finished.** We expected the log prompt to fail here, and it didn't: the agent
+wrote a short script that pulled the messages out of the file. `continue` was about 20% faster and used 23%
+fewer tokens, and nobody had to find the log. That is a convenience, not a reason the job gets done.
+
+What a prompt can't do is run while nobody is there to type it. That is `relay`, and this benchmark
+doesn't measure it.
+
 ## Limits (read before citing)
 
 - **Small:** three tasks, two runs each, one pair of agents, one direction, one machine.
@@ -39,8 +56,8 @@ the repository, so the handoff has little to add.
 - **Hidden tests are strict:** one missing name or header fails several at once, so read "finished the
   job", not the test count. The pasted-prompt agents got most of the other rules right.
 - **The limit is simulated** (Claude Code's limit reply added to a copy of its log).
-- **Sessions are short** (five messages). How the log prompt does on a session of many megabytes, where
-  cli-baton should matter most, isn't measured.
+- **The long session's filler is made up:** separate, finished side jobs, easier to skip than a real
+  session's tangled ones. One strong model read the logs; a weaker one may not cope as well.
 - **Two earlier rounds were thrown out** as invalid, not for their scores (cli-baton tied in both): in the
   first the last message said to stop there, and one free agent had used an installed cli-baton; in the
   second the first agent finished the whole task before it was cut off.

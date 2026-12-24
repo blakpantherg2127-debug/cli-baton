@@ -6,7 +6,7 @@
 //   paste      the same, with the user's first and latest messages pasted in
 //   log        "here is the previous agent's log, read it and carry on"
 //   cli-baton  what `cli-baton continue` gives the next agent (its real code, on A's real log)
-//   node bench/free-prompt.mjs [--tasks a,b] [--reps 1] [--arms diff,paste,log,cli-baton] [--out file]
+//   node bench/free-prompt.mjs [--tasks a,b] [--reps 1] [--arms diff,paste,log,cli-baton] [--long] [--out file]
 import { copyFileSync, appendFileSync, cpSync, mkdtempSync, readFileSync, readdirSync, writeFileSync, existsSync, rmSync, statSync } from "node:fs";
 import { tmpdir, homedir } from "node:os";
 import { join, dirname, basename } from "node:path";
@@ -45,8 +45,51 @@ async function firstAgent(task) {
       const u = randomUUID();
       appendFileSync(copy, `${JSON.stringify({ ...base, parentUuid: last.uuid, type: "user", uuid: u, timestamp: at(60), message: { role: "user", content: task.first.at(-1) } })}\n${JSON.stringify({ ...base, parentUuid: u, type: "assistant", uuid: randomUUID(), timestamp: at(62), isApiErrorMessage: true, error: "rate_limit", message: { role: "assistant", model: "<synthetic>", content: [{ type: "text", text: "You've hit your session limit · resets 7:30pm (America/Chicago)" }] } })}\n`);
     }
-    return { repo, log: copy };
+    if (args.includes("--long")) bury(copy, task);
+    return { repo, log: copy, logMB: +(statSync(copy).size / 1e6).toFixed(1) };
   } finally { await gw.close(); }
+}
+
+/**
+ * --long: the task's own turns end up far apart in a session of about 50 MB, as in a real one that ran
+ * for days: 20 finished side jobs before the user's fourth message and 40 after it, each a request, a
+ * few tool calls with large output, and an answer. Made up, and about other repositories.
+ */
+function bury(file, task) {
+  const lines = readFileSync(file, "utf8").trim().split("\n"), recs = lines.map((l) => JSON.parse(l));
+  const text = (r) => (r.type === "user" && !r.toolUseResult ? (typeof r.message?.content === "string" ? r.message.content : (r.message?.content ?? []).filter((c) => c.type === "text").map((c) => c.text).join("")) : "");
+  const at = (t) => recs.findIndex((r) => text(r).includes(t));
+  const fourth = at(task.first[3]), last = at(task.first.at(-1));
+  if (fourth < 0 || last < 0) throw new Error(`${task.id}: its messages aren't in the log`);
+  const src = readdirSync(join(HERE, "..", "src")).filter((f) => f.endsWith(".js")).map((f) => readFileSync(join(HERE, "..", "src", f), "utf8")).join("\n");
+  const jobs = [
+    (n) => [`In the deploy repo, why did run ${n} fail?`, `Run ${n} failed because the cache step timed out after ${n % 7 + 3} minutes. The re-run passed, nothing to change.`],
+    (n) => [`Check the search service logs from this morning for error ${n}.`, `Error ${n} came from one client sending an empty query. The service answered 400 as it should.`],
+    (n) => [`Is ticket ${n} still valid?`, `Ticket ${n} is fixed: release ${n % 9}.${n % 5} shipped the change. I closed it.`],
+    (n) => [`Compare the staging and production config for service ${n % 40}.`, `They differ in the log level and the instance count only. Both are intended.`],
+    (n) => [`Summarise what changed in the mobile app since build ${n}.`, `Three crash fixes and a new icon since build ${n}. No API changes.`],
+    (n) => [`Our nightly report took ${n % 50 + 10} minutes, find out why.`, `The report waited on a locked table while the backup ran. I moved the backup an hour earlier.`]
+  ];
+  const model = recs.find((r) => r.type === "assistant").message.model, base = (r) => ({ sessionId: r.sessionId, cwd: r.cwd, version: r.version, isSidechain: false, userType: "external" });
+  const side = (from, count, r) => {
+    const out = [], b = base(r), t0 = Date.parse(r.timestamp) - 50000;
+    for (let i = 0; i < count; i++) {
+      const n = 1000 + (from + i) * 37, [ask, answer] = jobs[(from + i) % jobs.length](n), ts = (k) => new Date(t0 + i * 700 + k * 40).toISOString();
+      out.push({ ...b, type: "user", uuid: randomUUID(), timestamp: ts(0), message: { role: "user", content: ask } });
+      for (let k = 1; k <= 6; k++) {
+        const id = `toolu_side${from + i}_${k}`, start = ((from + i) * 6 + k) * 7919 % Math.max(1, src.length - 130000);
+        out.push({ ...b, type: "assistant", uuid: randomUUID(), timestamp: ts(2 * k - 1), message: { role: "assistant", model, content: [{ type: "tool_use", id, name: "Bash", input: { command: `cat /work/other-${n}/part-${k}.log` } }] } });
+        out.push({ ...b, type: "user", uuid: randomUUID(), timestamp: ts(2 * k), toolUseResult: { stdout: "" }, message: { role: "user", content: [{ type: "tool_result", tool_use_id: id, content: src.slice(start, start + 130000) }] } });
+      }
+      out.push({ ...b, type: "assistant", uuid: randomUUID(), timestamp: ts(14), message: { role: "assistant", model, content: [{ type: "text", text: answer }] } });
+    }
+    return out.map((x) => JSON.stringify(x));
+  };
+  // Times must rise through the file: each stretch of side jobs gets its own room before the message after it.
+  const shift = (from, ms) => { for (let i = from; i < recs.length; i++) if (recs[i].timestamp) recs[i].timestamp = new Date(Date.parse(recs[i].timestamp) + ms).toISOString(); };
+  shift(fourth, 120000); shift(last, 120000);
+  const j = (a, z) => recs.slice(a, z).map((r) => JSON.stringify(r));
+  writeFileSync(file, [...j(0, fourth), ...side(0, 20, recs[fourth]), ...j(fourth, last), ...side(20, 40, recs[last]), ...j(last)].join("\n") + "\n");
 }
 
 async function promptFor(arm, task, repo, log) {
@@ -90,7 +133,7 @@ await Promise.all(jobs.map(async ({ task, rep }) => {
   const a = await firstAgent(task);
   a.start = tmp("start"); cpSync(a.repo, a.start, { recursive: true }); rmSync(a.repo, { recursive: true, force: true });
   const before = scoreHidden(task, a.start);
-  console.log(`${task.id} #${rep} first agent stopped at ${before.pass}/${before.pass + before.fail}`);
+  console.log(`${task.id} #${rep} first agent stopped at ${before.pass}/${before.pass + before.fail}, log ${a.logMB} MB`);
   runs.push(...await Promise.all(arms.map((arm) => nextAgent(arm, task, a, rep))));
   rmSync(a.start, { recursive: true, force: true });
 }));
