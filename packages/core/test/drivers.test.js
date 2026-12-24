@@ -283,27 +283,30 @@ test("gemini 0.73.0 (real fixture): an unauthenticated headless run is AUTH_REQU
   assert.equal(geminiError({ code: 53, stdout: "", stderr: "" }).code, "QUOTA_LIMIT");
 });
 
-test("gemini: out of quota, its own retry loop is stopped instead of running out the clock (D-231)", async () => {
-  const { geminiQuotaLoop } = await import("../src/adapters/gemini-cli.js");
-  const refused = (n) => `Attempt ${n} failed with status 429. Retrying with backoff... _ApiError: {"error":{"code":429,"message":"You exceeded your current quota.","status":"RESOURCE_EXHAUSTED"}}\n`;
-  assert.equal(geminiQuotaLoop(refused(1) + refused(2)), null, "a short per-minute limit gets its chance");
-  assert.equal(geminiQuotaLoop(refused(1) + refused(2) + refused(3)).code, "QUOTA_LIMIT");
-  assert.match(geminiQuotaLoop(refused(3)).message, /You exceeded your current quota/);
-  assert.equal(geminiQuotaLoop(refused(3), { attempts: 6 }), null, "an agent turn gets longer");
-  assert.equal(geminiQuotaLoop("Attempt 5 failed with status 503. Retrying with backoff... overloaded\n"), null, "overload isn't a quota");
-  assert.equal(geminiQuotaLoop("Attempt 4 failed: You have exhausted your capacity on this model. Your quota will reset after 9s.. Retrying after 9000ms...\n").code, "QUOTA_LIMIT");
+test("gemini: a used-up quota, in Google's own words, waits exactly as long as Google says (D-233)", async () => {
+  // Recorded from Gemini CLI 0.74.0 on 2026-12-24, by using up a free key's quota for real.
+  const said = (what, wait) => `You exceeded your current quota, please check your plan and billing details. For more information on this error, head to: https://aistudio.google.com/docs/rate-limits. \n* Quota exceeded for metric: generativelanguage.googleapis.com/generate_content_free_tier_requests, limit: 5, model: gemini-3-flash, description: Generate content requests per ${what} limit exceeded on Free Tier. See https://aistudio.google.com/docs/rate-limits.\nPlease retry in ${wait}.`;
+  const { dailyQuotaReset } = await import("../src/adapters/gemini-cli.js");
+  const daily = dailyQuotaReset(said("day", "12h3m51.919260084s"));
+  for (const [text, wait, slack] of [[said("minute", "46.486665527s"), 46.5e3, 15e3], [said("day", "12h3m51.919260084s"), daily - Date.now(), 60e3]]) {
+    const fake = createFakeCli();
+    fake.setScenario({ gemini: { default: { mode: "quota", resetText: text } } });
+    const gw = await createGateway({ detect: false, stateDir: false, sharedStateDir: false, env: { PATH: process.env.PATH, SystemRoot: process.env.SystemRoot, ...fake.env, FAKE_CLI_KIND: "gemini" }, config: { targets: { t: { adapter: "gemini-cli", bin: fake.bin } }, aliases: { a: ["t"] } } });
+    try {
+      await assert.rejects(gw.run("a", "hi"), /QUOTA_LIMIT/);
+      const until = (await gw.status()).aliases[0].nextReadyAt;
+      assert.ok(Math.abs(until - Date.now() - wait) < slack, `ready in ${until - Date.now()} ms, Google said ${wait}`);
+    } finally { await gw.close(); }
+  }
 });
 
-test("gemini: a run whose quota is out fails over in moments, with the process gone (D-231)", async () => {
-  const fake = createFakeCli();
-  fake.setScenario({ gemini: { default: "quota-loop" } });
-  const gw = await createGateway({ detect: false, stateDir: false, sharedStateDir: false, env: { PATH: process.env.PATH, SystemRoot: process.env.SystemRoot, ...fake.env, FAKE_CLI_KIND: "gemini" }, config: { targets: { t: { adapter: "gemini-cli", bin: fake.bin, timeoutMs: 60000 } }, aliases: { a: ["t"] } } });
-  try {
-    const from = Date.now();
-    await assert.rejects(gw.run("a", "hi"), (e) => /quota/i.test(JSON.stringify([e.message, e.attempts, e.cause?.message])));
-    assert.ok(Date.now() - from < 20000, "well before the time limit");
-    assert.equal(liveProcessCount(), 0);
-  } finally { await gw.close(); }
+test("gemini: the model that answered is named, not the small one that chose it (D-233)", async () => {
+  const { geminiModel } = await import("../src/adapters/gemini-cli.js");
+  const used = (role, totalErrors = 0) => ({ roles: { [role]: { totalRequests: 1, totalErrors } } });
+  assert.equal(geminiModel({ "gemini-3.5-flash-lite": used("utility_router"), "gemini-3.8-flash": used("main") }), "gemini-3.8-flash");
+  assert.equal(geminiModel({ a: used("main", 1), b: used("main") }), "b", "the first one refused and another took over");
+  assert.equal(geminiModel({ only: { tokens: {} } }), "only");
+  assert.equal(geminiModel(undefined), undefined);
 });
 
 test("gemini: Google's 'no longer supported for individuals' sign-in refusal is AUTH_REQUIRED with a migration hint", async () => {

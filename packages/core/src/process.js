@@ -134,7 +134,7 @@ export function envIn(cwd, env = process.env) {
   return cwd && e.PWD != null ? { ...e, PWD: resolve(cwd) } : e;
 }
 
-export function runProcess({ bin, args = [], stdin = "", timeoutMs, cwd, env, signal, maxOutputBytes = 8 * 1024 * 1024, onStdout, stopOn, graceMs = 1500, verbatim = false }) {
+export function runProcess({ bin, args = [], stdin = "", timeoutMs, cwd, env, signal, maxOutputBytes = 8 * 1024 * 1024, onStdout, graceMs = 1500, verbatim = false }) {
   return new Promise((resolvePromise, reject) => {
     if (signal?.aborted) { reject(abortReason(signal)); return; }
     let r, child;
@@ -175,12 +175,7 @@ export function runProcess({ bin, args = [], stdin = "", timeoutMs, cwd, env, si
         if (stopReason) return;
         bytes += Buffer.byteLength(c);
         if (bytes > maxOutputBytes) { stop(new GatewayError(`${shortName(bin)} printed more than ${maxOutputBytes} bytes`, { code: "OUTPUT_TOO_LARGE" })); return; }
-        if (name === "stdout") { stdout += c; onStdout?.(c); } else {
-          stderr += c;
-          // stopOn: an adapter's look at what the CLI reports while it runs; an error it returns ends the run.
-          const e = stopOn?.(stderr);
-          if (e) stop(e);
-        }
+        if (name === "stdout") { stdout += c; onStdout?.(c); } else stderr += c;
       });
     }
     child.stdin.on("error", () => {});
