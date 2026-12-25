@@ -292,7 +292,7 @@ function promptBody(st, tests) {
   // Corrections the user made since the last turn: said first, whatever else the turn is about.
   if (st.pendingCorrections?.length) return `The user corrected the task. Where this differs from what was asked before, this holds now:\n${st.pendingCorrections.map((c) => `- ${String(c).trim().replace(/\s*\n\s*/g, "\n  ")}`).join("\n")}\n\n${promptBody({ ...st, pendingCorrections: null }, tests)}`;
   if (!st.turns.length && st.pickedUp) {
-    return `Continue the task where we left off. Check the current state of the repo first. If the handoff says something was in progress when the session stopped, finish that first. ${scopeText(st.keepGoing)} When that is complete, \`${st.verify}\` must pass. cli-baton runs it after every turn and commits a checkpoint.${testsAdvice(st) ? ` ${testsAdvice(st)}` : ""}`;
+    return `Continue the task where we left off. Check the current state of the repo first. If the handoff says something was in progress when the session stopped, finish that first. ${scopeText(st.keepGoing)} When that is complete, \`${st.verify}\` must pass. cli-baton runs it after every turn and commits a checkpoint.${testsAdvice(st) ? ` ${testsAdvice(st)}` : ""}${st.pickedUp.left ? `\n\nWhat was uncommitted when that session stopped is now committed as ${st.pickedUp.left.commit.slice(0, 8)} (\`git show ${st.pickedUp.left.commit.slice(0, 8)}\`), not finished or checked:\n${st.pickedUp.left.files}` : ""}`;
   }
   if (!st.turns.length) {
     return `${st.goal}\n\nWork in this repository until the task is complete. When you are done, \`${st.verify}\` must pass. cli-baton runs it after every turn and commits a checkpoint. ${testsAdvice(st) ? `${testsAdvice(st)} ` : ""}${UNATTENDED}`;
@@ -793,12 +793,15 @@ async function runRelay(gw, o) {
     lockRelay(gw, o, { worktree: null });
     const sw = await git(o.cwd, ["switch", "-c", branch], o.signal);
     if (!sw.ok) throw new GatewayError(`could not create branch ${branch}: ${gitError(sw.err)}`, { code: "INVALID_REQUEST", hint: "Check that git can write to this repository (no rebase or merge in progress, no lock left in .git), then run it again." });
-    if (picked && dirty.out) await checkpoint(o.cwd, info, `relay: work in progress from the ${picked.source.tool} session`, o.signal);
+    // The next agent is told what that commit holds: it heard of the files the session edited, not of the
+    // ones it added, renamed or deleted (found in a rehearsal, D-252).
+    const kept = picked && dirty.out ? (await checkpoint(o.cwd, info, `relay: work in progress from the ${picked.source.tool} session`, o.signal)).sha : null;
+    const left = kept ? { commit: kept, files: (await git(o.cwd, ["show", "-M", "--stat=100", "--summary", "--format=", kept], o.signal)).out.slice(0, 2000) } : null;
     st = { version: 1, pid: process.pid, goal: o.goal ?? null, verify: o.verify, ...(o.verifyFrom ? { verifyFrom: o.verifyFrom } : {}), branch, base, ...(startBranch ? { startBranch } : {}),
       // Kept with the relay, so --resume goes as far as you said (D-226).
       ...(picked && o.keepGoing ? { keepGoing: true } : {}), review: o.review ? { by: o.reviewBy ?? null } : null, reviews: [], sessionId: picked ? picked.id : `relay-${stamp}`, startedAt: now(), status: "running", turns: [],
       // What the picked-up session was asked, for the dashboard and the report only (D-216): they showed "(picked up)".
-      ...(picked ? { pickedUp: { tool: picked.source.tool, nativeId: String(picked.source.id), ...(requestText(gw, picked.id) ? { task: String(requestText(gw, picked.id)).slice(0, 300) } : {}) }, avoidFirst: picked.switchFrom } : {}) };
+      ...(picked ? { pickedUp: { tool: picked.source.tool, nativeId: String(picked.source.id), ...(left ? { left } : {}), ...(requestText(gw, picked.id) ? { task: String(requestText(gw, picked.id)).slice(0, 300) } : {}) }, avoidFirst: picked.switchFrom } : {}) };
     writeRelay(gw, st);
     await emit("relay-started", { goal: st.goal ?? st.pickedUp?.task ?? null, branch }); // a pickup's task (D-221)
     info(`Relay started on branch ${branch} (session ${st.sessionId}). Stop any time with Ctrl-C; \`cli-baton relay --resume\` carries on.`);
@@ -1001,6 +1004,8 @@ async function runRelay(gw, o) {
       if (st.demoted?.includes(target)) st.demoted = st.demoted.filter((x) => x !== target);
     }
   };
+  // Where the work is: the relay's branch, or the commit an unfinished rebase left it on.
+  const workAt = () => (st.offBranch ? `commit ${st.offBranch}, not on ${st.branch}` : st.branch);
   const finish = async (status, summary, extra = {}) => {
     // The checks run after the last turn can leave processes too, and the worktree may go next.
     await sweepStrays(o, st, info, st.turns.length);
@@ -1280,6 +1285,14 @@ async function runRelay(gw, o) {
   // shows it does what was asked (checked by a separate read-only context, D-142), and, with
   // --review, an agent other than the ones that did the work approves this exact commit with the
   // requirements as they stand now. Returns the relay's result, or null to keep going.
+  // Passing tests, but the commit isn't the work: told once a turn, and stuck after as many turns as
+  // any other stall. It went on for every turn the relay had (found in a rehearsal, D-253).
+  const notReady = async () => {
+    st.notReady = (st.notReady ?? 0) + 1;
+    writeRelay(gw, st);
+    info(`  ✗ not done yet: ${st.pendingVerification[0]}`);
+    return st.notReady >= stallWindow ? await finish("stuck", `\`${st.verify}\` passes, but after ${st.notReady} tries ${st.pendingVerification[0]}. Work so far is on ${workAt()}.`) : null;
+  };
   const gate = async (implementer, ver) => {
     for (;;) {
       // What is committed is what gets checked: a change left in the checkout (a hook that rewrote
@@ -1291,18 +1304,17 @@ async function runRelay(gw, o) {
       if (st.branch && on !== st.branch) {
         const gd = (await git(o.cwd, ["rev-parse", "--absolute-git-dir"], o.signal)).out || join(o.cwd, ".git");
         const busy = ["rebase-merge", "rebase-apply", "MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD"].find((f) => existsSync(join(gd, f)));
+        st.offBranch = (await git(o.cwd, ["rev-parse", "HEAD"], o.signal)).out.slice(0, 8);
         st.pendingVerification = [`the work isn't on the relay's branch ${st.branch}: git is ${on ? `on ${on}` : "on a detached HEAD"}${busy ? ` with a ${busy.startsWith("rebase") ? "rebase" : busy === "MERGE_HEAD" ? "merge" : busy === "CHERRY_PICK_HEAD" ? "cherry-pick" : "revert"} in progress` : ""} (\`git status\` says more). Finish it so that ${st.branch} holds all of the work, without losing any of it, and keep \`${st.verify}\` passing`];
-        writeRelay(gw, st);
-        info(`  ✗ not done yet: ${st.pendingVerification[0]}`);
-        return null;
+        return await notReady();
       }
+      delete st.offBranch;
       const left = (await git(o.cwd, ["status", "--porcelain", "--untracked-files=no", "--", ".", ":(exclude).clibaton"], o.signal)).out;
       if (left) {
         st.pendingVerification = [`files changed after the last commit (${porcelainPaths(left).slice(0, 3).join(", ")}), so the commit isn't what was tested: commit them and keep \`${st.verify}\` passing`];
-        writeRelay(gw, st);
-        info(`  ✗ not done yet: ${st.pendingVerification[0]}`);
-        return null;
+        return await notReady();
       }
+      delete st.notReady;
       const full = (await git(o.cwd, ["rev-parse", "HEAD"], o.signal)).out;
       const head = full.slice(0, 7);
       const tree = (await git(o.cwd, ["rev-parse", "HEAD^{tree}"], o.signal)).out;
@@ -1435,11 +1447,11 @@ async function runRelay(gw, o) {
     }
     // What stopping now leaves open: the tests, or (they pass) what else kept it from being done (D-251).
     const lacking = () => (passesTask(st, lastTests) ? ` with \`${st.verify}\` passing, but the task isn't done${st.pendingVerification?.length ? `: ${st.pendingVerification[0]}` : ""}` : ` without \`${st.verify}\` passing`);
-    if (st.turns.length >= cfg.maxTurns) return await finish("limit", `Stopped after ${st.turns.length} turns (--max-turns ${cfg.maxTurns})${lacking()}. Work so far is on ${st.branch}.`);
-    if (now() >= deadline) return await finish("limit", `Stopped after ${cfg.maxHours} h (--max-hours)${lacking()}. Work so far is on ${st.branch}.`);
+    if (st.turns.length >= cfg.maxTurns) return await finish("limit", `Stopped after ${st.turns.length} turns (--max-turns ${cfg.maxTurns})${lacking()}. Work so far is on ${workAt()}.`);
+    if (now() >= deadline) return await finish("limit", `Stopped after ${cfg.maxHours} h (--max-hours)${lacking()}. Work so far is on ${workAt()}.`);
     if ((st.crashes ?? 0) >= cfg.maxCrashes) return await finish("stuck", `The relay's process ended unexpectedly ${st.crashes} times in a row during turn ${st.turns.length + 1}, so it stopped instead of trying again. The work from each try is committed on ${st.branch}. Check the relay's log for what ended it, then run \`cli-baton relay --resume\`.`);
     const over = overBudget(st, cfg);
-    if (over) return await finish("limit", `Stopped at the spending limit: ${over},${lacking()}. Work so far is on ${st.branch}; raise the limit and run \`cli-baton relay --resume\` to continue.`);
+    if (over) return await finish("limit", `Stopped at the spending limit: ${over},${lacking()}. Work so far is on ${workAt()}; raise the limit and run \`cli-baton relay --resume\` to continue.`);
 
     // The last turn's work isn't committed (a hook rejected it, a lock file …): try the commit again
     // before anyone works on top of it. A turn only counts once it is a committed, verified revision.
@@ -1819,6 +1831,7 @@ export function improved(prev, cur) {
 
 /** Resuming a relay that ended without an approval or a verified result gives it fresh rounds. */
 function reopen(st) {
+  delete st.notReady; // a resume gets its tries again
   if (["changes-requested", "unverified", "needs-review"].includes(st.status)) { st.reviewFrom = st.reviews?.length ?? 0; st.requirementRounds = 0; }
 }
 
