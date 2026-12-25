@@ -57,6 +57,11 @@ or Codex hits its limit). `cli-baton upgrade` updates it, says what's new
 and restarts the watcher; `cli-baton uninstall` removes it. Prefer
 to see each step? [docs/BETA.md](docs/BETA.md) does the same by hand. [Where it keeps things](#where-cli-baton-keeps-things) lists its folders.
 
+`cli-baton doctor` then shows each agent it found, and says which are installed but not signed in
+(sign in to them as you normally would). A relay runs in a git repository with at least one commit,
+and needs a test command: the project's own (`npm test`, `pytest`, `go test ./...` …) is found by
+itself, or name one with `--verify "<command>"`. "Done" means that command passes.
+
 Then work as usual. When an agent hits its limit, you get a notification, and with `--relay auto` the
 relay is already running.
 

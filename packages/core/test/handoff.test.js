@@ -307,3 +307,47 @@ test("sentences are never split inside inline code (found for real)", async () =
   const { newLedger } = await import("../src/requirements.js");
   assert.ok(newLedger(goal).items.some((i) => /CAN YOU TEST IT\. THEN STOP".`, the goal picks up/.test(i.text)));
 });
+
+test("a relay's own \"continue\" prompts are not the user's request; a correction is (D-243)", () => {
+  const brief = "## Brief from cli-baton\n### This project\n- The test command is `node check.js`.\n\n## The task\nAdd add, sub and mul to lib.js\n\nWork in this repository until the task is complete. When you are done, `node check.js` must pass.";
+  const s = session([
+    ["user", brief], ["assistant", "Added add() to lib.js."],
+    ["user", "Continue the task. `node check.js` does not pass yet (2 failed, 1 passed). Failing: sub; mul."], ["assistant", "Added sub() to lib.js."],
+    ["user", "The user corrected the task. Where this differs from what was asked before, this holds now:\n- no, use plain function declarations instead of arrow functions\n\nContinue the task. `node check.js` does not pass yet (1 failed, 2 passed)."], ["assistant", "Switched to function declarations."],
+    ["user", "Continue the task. `node check.js` does not pass yet (1 failed, 2 passed)."], ["assistant", "Working on mul."]
+  ]);
+  const h = renderHandoff(buildSkeleton(s));
+  assert.match(h, /Latest request from the user: no, use plain function declarations instead of arrow functions/, h);
+  assert.doesNotMatch(h, /Latest request from the user: Continue the task/, h);
+  assert.doesNotMatch(h, /does not pass yet/, "a test count from an old prompt is no fact for the next agent");
+  // Without a correction there is no "latest request" beyond the goal.
+  const plain = renderHandoff(buildSkeleton(session([["user", brief], ["assistant", "Added add()."], ["user", "Continue the task. `node check.js` does not pass yet (2 failed, 1 passed)."], ["assistant", "Added sub()."]])));
+  assert.doesNotMatch(plain, /Latest request/, plain);
+  assert.match(plain, /Goal: Add add, sub and mul to lib\.js/);
+});
+
+test("a relay's finished turn isn't handed on as work in progress, or as still to do (D-247)", async () => {
+  const { freeBrief } = await import("../src/brief.js");
+  // Turns cli-baton ran itself: each one ended on the agent's answer, recorded with the target that gave it.
+  const s = new Session("r");
+  for (const [role, text] of [["user", "Add add, sub and mul to lib.js"], ["assistant", "Added add() to lib.js."], ["user", "Continue the task."], ["assistant", "Added sub() to lib.js; mul is the last one."]])
+    s.apply({ type: "turn", role, text, ...(role === "assistant" ? { actor: { tool: "claude", target: "claude-opus" } } : {}) });
+  const sk = buildSkeleton(s);
+  assert.equal(sk.inProgress, undefined, "a turn that returned its answer wasn't stopped mid-work");
+  const h = renderHandoff(sk, { from: "claude-opus", turns: s.turns.length });
+  assert.doesNotMatch(h, /In progress when the session stopped/, h);
+  assert.match(h, /Added sub\(\) to lib\.js; mul is the last one\./, "what it said last is still there");
+  assert.doesNotMatch(h, /ended on a finished answer, not mid-work/, "a later turn may have been cut off: don't claim the session ended cleanly");
+  const b = freeBrief({ cwd: process.cwd(), goal: "Add add, sub and mul to lib.js", verify: "npm test", tool: "codex", handoff: sk });
+  assert.doesNotMatch(b.text ?? JSON.stringify(b), /Still to do: Added/, "work an agent finished is not still to do");
+});
+
+test("a correction before the first turn ended keeps the request, and all of itself (D-250)", async () => {
+  const { usersWords } = await import("../src/handoff.js"), { turnPrompt } = await import("../src/relay.js");
+  const st = { goal: "Add an export button.\n\nIt saves a CSV.", verify: "npm test", turns: [], pendingCorrections: ["Use JSON instead.\n\nKeep the old CSV code."] };
+  const first = usersWords(turnPrompt(st, null));
+  for (const x of ["Add an export button.", "It saves a CSV.", "Use JSON instead.", "Keep the old CSV code."]) assert.ok(first.includes(x), `${x} is missing: ${first}`);
+  assert.ok(first.startsWith("Add an export button."), "the request comes first, as the goal"); assert.doesNotMatch(first, /Where this differs|must pass/);
+  const later = usersWords(turnPrompt({ ...st, turns: [{ target: "a" }] }, { passed: 1, failed: 1, total: 2, summary: "1 failed" }));
+  assert.match(later, /Use JSON instead\.\s+Keep the old CSV code\./); assert.doesNotMatch(later, /does not pass|Continue the task/);
+});

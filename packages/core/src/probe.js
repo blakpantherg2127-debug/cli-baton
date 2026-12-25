@@ -32,3 +32,26 @@ export function versionAtLeast(version, min) {
 }
 
 export const helpHas = (help, ...needles) => needles.every((n) => help.includes(n));
+
+/**
+ * Whether a CLI is signed in, from its own status command (`claude auth status`, `codex login status`):
+ * local, no model call. { signedIn: true | false | null, fix } ; null when the CLI can't say (an older
+ * version, another agent). An agent never signed in was shown as ready (found by a new user).
+ */
+export async function signInStatus(adapter, bin, env, { timeoutMs = 15000 } = {}) {
+  const ask = { claude: ["auth", "status"], codex: ["login", "status"] }[adapter];
+  if (!ask || !bin) return { signedIn: null };
+  // `codex exec` takes CODEX_API_KEY from the environment while `codex login status` still says "Not
+  // logged in" (Codex 0.180.0): with one set, it can't tell.
+  if (adapter === "codex" && env?.CODEX_API_KEY) return { signedIn: null };
+  const r = await runProcess({ bin, args: ask, env, timeoutMs }).catch(() => null);
+  if (!r) return { signedIn: null };
+  const fix = adapter === "claude" ? "claude auth login" : "codex login";
+  if (adapter === "claude") {
+    try { const j = JSON.parse(String(r.stdout).trim()); if (typeof j.loggedIn === "boolean") return { signedIn: j.loggedIn, fix }; } catch { /* not the JSON status: an older version */ }
+    return { signedIn: null };
+  }
+  if (r.code === 0 && /logged in/i.test(`${r.stdout}${r.stderr}`)) return { signedIn: true, fix };
+  if (/\bnot logged in\b/i.test(`${r.stdout}${r.stderr}`)) return { signedIn: false, fix };
+  return { signedIn: null };
+}

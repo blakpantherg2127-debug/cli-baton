@@ -919,7 +919,9 @@ Then run \`${SELF} detect\` again. \`${SELF} doctor\` explains anything that loo
     }
     case "status": {
       const gw = await createGateway({ ...gwOpts(), stateDir: false });
-      for (const t of gw.status().targets) console.log(`${t.state === "ready" ? "✓" : "✗"} ${t.target.padEnd(18)} ${String(t.model ?? "(default)").padEnd(26)} ${t.state}${t.until ? ` until ${when(t.until)}` : ""}${t.code ? ` [${t.code}]` : ""}`);
+      // An agent that was never signed in isn't ready, whatever its limits say (found by a new user).
+      const out = await signedOut(gw);
+      for (const t of gw.status().targets) { const no = out.has(t.target); console.log(`${t.state === "ready" && !no ? "✓" : "✗"} ${t.target.padEnd(18)} ${String(t.model ?? "(default)").padEnd(26)} ${no ? "not signed in" : t.state}${t.until ? ` until ${when(t.until)}` : ""}${t.code ? ` [${t.code}]` : ""}`); }
       console.log("");
       for (const a of gw.status().aliases) console.log(`  ${a.alias.padEnd(13)} ${a.available ? `ready: ${a.ready.join(", ")}` : `none ready; next at ${when(a.nextReadyAt)}`}`);
       // Relays whose process stopped before they finished (D-216, found for real: a user who came back
@@ -944,7 +946,12 @@ Then run \`${SELF} detect\` again. \`${SELF} doctor\` explains anything that loo
       const { openCodeDbPath } = await import("../src/opencode-db.js");
       const ocDesktop = existsSyncSafe(openCodeDbPath(process.env));
       const ocNote = "OpenCode Desktop found: its sessions can be continued (continue, relay --pickup); the opencode command isn't on PATH, so it takes no relay turns (set OPENCODE_BIN to use it)";
-      for (const d of gw.detected) console.log(`${d.found ? "✓" : "·"} ${d.adapter.padEnd(18)} ${d.found ? d.targets.join(", ") : d.adapter === "opencode" && ocDesktop ? ocNote : d.reason}`);
+      const { signInStatus } = await import("../src/probe.js");
+      for (const d of gw.detected) {
+        const s = d.found ? await signInStatus(d.adapter, gw.config.targets[d.targets[0]]?.bin, process.env) : { signedIn: null };
+        if (s.signedIn === false) { console.log(`! ${d.adapter.padEnd(18)} installed, but not signed in: run \`${s.fix}\`, then \`cli-baton doctor\` again (${d.targets.join(", ")})`); continue; }
+        console.log(`${d.found ? "✓" : "·"} ${d.adapter.padEnd(18)} ${d.found ? d.targets.join(", ") : d.adapter === "opencode" && ocDesktop ? ocNote : d.reason}`);
+      }
       // No agent, or one: the next step, not a failure (D-200). Nothing can run yet, but nothing is broken.
       {
         const fr = await import("../src/first-run.js");
@@ -1425,4 +1432,16 @@ async function resumeCutOffRelays(onStart = () => {}) {
     console.log(`resumed the ${r.branch === "queue" ? "queue" : `relay on ${r.branch}`} in ${r.cwd} that was cut off (pid ${child.pid}); log: .clibaton/relay.log`);
   }
   return found;
+}
+
+/** The targets whose CLI says it isn't signed in (`claude auth status`, `codex login status`): one ask per CLI. */
+async function signedOut(gw) {
+  const { signInStatus } = await import("../src/probe.js");
+  const out = new Set(), asked = new Map();
+  for (const t of Object.values(gw.config.targets)) {
+    const key = `${t.adapter}|${t.bin ?? ""}`;
+    if (!asked.has(key)) asked.set(key, signInStatus(t.adapter, t.bin, process.env));
+    if ((await asked.get(key)).signedIn === false) out.add(t.id);
+  }
+  return out;
 }

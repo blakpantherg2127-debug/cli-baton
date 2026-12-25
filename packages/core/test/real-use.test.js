@@ -28,7 +28,7 @@ function repo() {
   return dir;
 }
 async function gatewayWith(dir, write) {
-  const a = { id: "aa", kind: "cli", capabilities: () => ({ agentMode: true }), invoke: async (req) => { write(req.cwd); return { text: "done", usage: { input: 1, output: 1 } }; } };
+  const a = { id: "aa", kind: "cli", capabilities: () => ({ agentMode: true }), invoke: async (req) => { write(req.cwd, req); return { text: "done", usage: { input: 1, output: 1 } }; } };
   return createGateway({ adapters: [a], detect: false, stateDir: join(dir, ".clibaton"), sharedStateDir: false, config: { targets: { aa: { adapter: "aa", provider: "aa" } } } });
 }
 
@@ -829,4 +829,43 @@ test("D-226: by default the next agent finishes the interrupted task and stops; 
       await assert.rejects(relay(gw, { ...quiet, cwd: dir, resume: true, keepGoing: true }), /--keep-going goes with --pickup/);
     } finally { await gw.close(); }
   }
+});
+
+test("D-242: files the session renamed or deleted with a shell command are its own, not the user's", async () => {
+  const { notTheSessions } = await import("../src/relay.js");
+  const dir = repo();
+  const recs = [{ type: "turn", role: "user", content: "add the functions, rename the notes and drop obsolete.js" }, { type: "file", path: join(dir, "lib.js") },
+    { type: "command", command: 'mv "old name.txt" "new name.txt" && rm obsolete.js' }, { type: "command", command: "git mv docs/a.md docs/b.md" }];
+  assert.deepEqual(notTheSessions(dir, ["lib.js", "new name.txt", "old name.txt", "obsolete.js", "docs/a.md", "docs/b.md"], recs, "claude"), []);
+  // A file no command names is still the user's, and a read-only command names nothing it changed.
+  assert.deepEqual(notTheSessions(dir, ["lib.js", "README.md", "obsolete.js"], [...recs.slice(0, 2), { type: "command", command: "cat obsolete.js" }], "claude"), ["README.md", "obsolete.js"]);
+});
+
+test("D-250: a file the session only ran, tested or named isn't its own; one it moved or removed is", async () => {
+  const { notTheSessions } = await import("../src/relay.js");
+  const mine = (command, dirty) => !notTheSessions("/p", [dirty], [{ type: "file", path: "/p/lib.js" }, { type: "command", command }], "claude").length;
+  assert.equal(mine("node check.js", "check.js"), false, "running a file doesn't change it");
+  assert.equal(mine("npx vitest run tests/a.test.ts", "tests/a.test.ts"), false);
+  assert.equal(mine("rm src/index.js", "other/index.js"), false, "another file of the same name");
+  assert.equal(mine("npm test && node build.js; git commit -m 'fix check.js'", "check.js"), false);
+  for (const c of ["rm obsolete.js", "npm test && git mv obsolete.js b.js", ...(process.platform === "win32" ? ["Remove-Item .\\obsolete.js"] : []), "sed -i 's/a/b/' obsolete.js", "echo x > obsolete.js", "rm '/p/obsolete.js'"]) assert.equal(mine(c, "obsolete.js"), true, c);
+  assert.equal(mine("mv old\\ name.js new.js", "old name.js"), true, "a space escaped as bash does");
+  assert.equal(mine('cd pkg && rm "old name.js"', "pkg/old name.js"), true); assert.equal(mine("rm -rf old", "old/deep/a.js"), true);
+});
+
+test("D-252: the agent that picks a session up is told what it left: new, renamed and deleted files, and the commit", async () => {
+  const dir = repo(); writeFileSync(join(dir, "notes.txt"), "keep these notes\n"); git(dir, "add", "-A"); git(dir, "commit", "-q", "-m", "notes");
+  const home = mkdtempSync(join(tmpdir(), "pickup-home-")), logs = join(home, ".claude", "projects", dir.replace(/[^a-zA-Z0-9]/g, "-")), at = new Date().toISOString();
+  git(dir, "mv", "notes.txt", "shop notes.txt"); writeFileSync(join(dir, "steps.txt"), "one\n"); writeFileSync(join(dir, "tax table.txt"), "20%\n");
+  const rec = (role, content) => JSON.stringify({ type: role, timestamp: at, sessionId: "s1", cwd: dir, message: { role, content } });
+  mkdirSync(logs, { recursive: true });
+  writeFileSync(join(logs, "s1.jsonl"), [rec("user", "write three steps into steps.txt"), rec("assistant", [{ type: "tool_use", name: "Write", input: { file_path: join(dir, "steps.txt") } }, { type: "tool_use", name: "Write", input: { file_path: join(dir, "tax table.txt") } }, { type: "tool_use", name: "Bash", input: { command: 'mv notes.txt "shop notes.txt"' } }])].join("\n") + "\n");
+  let prompt = "";
+  const gw = await gatewayWith(dir, (cwd, req) => { prompt ||= req.prompt; writeFileSync(join(cwd, "steps.txt"), "a\nb\nc\n"); });
+  gw.env = { ...gw.env, HOME: home, USERPROFILE: home, CLAUDE_CONFIG_DIR: join(home, ".claude") };
+  try {
+    await relay(gw, { ...quiet, cwd: dir, pickup: true, from: "claude", verify: "node check.js", setup: "none", env: gw.env });
+    const sha = git(dir, "log", "--all", "--format=%h", "--abbrev=8", "--grep=work in progress from the claude session");
+    for (const x of ["shop notes.txt", "tax table.txt", "steps.txt", `git show ${sha}`]) assert.ok(prompt.includes(x), `${x} is missing: ${prompt.slice(-1500)}`);
+  } finally { await gw.close(); }
 });
