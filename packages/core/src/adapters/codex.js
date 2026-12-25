@@ -1,6 +1,7 @@
 // Codex CLI: `codex exec --json [-m M] ... -` with the prompt on stdin; JSONL events on stdout.
 // Native sessions: the `thread.started` event carries the thread id; `codex exec resume <id> -`
 // continues it. `exec resume` has no --sandbox flag, so the sandbox is set via `-c` everywhere.
+import { codexSessionTotal, codexTurnUsage } from "./codex-usage.js";
 import { mkdirSync, writeFileSync, readFileSync, existsSync } from "node:fs";
 import { join } from "node:path";
 import { homedir } from "node:os";
@@ -166,6 +167,7 @@ export default defineAdapter({
     args.push("-");
     const cwd = req.mode === "agent" ? req.cwd : ctx.workDir;
     mkdirSync(cwd, { recursive: true });
+    const before = resume ? codexSessionTotal(resume, ctx.env) : null;
     const r = await ctx.spawn({ bin, args, stdin: req.prompt, cwd });
     const ev = parseCodexEvents(r.stdout);
     const combined = `${r.stderr}\n${ev.error ?? ""}`;
@@ -174,7 +176,7 @@ export default defineAdapter({
     let text = (ev.text ?? (existsSync(outPath) ? readFileSync(outPath, "utf8") : "")).trim();
     if (req.schema && !isStrictSchema(req.schema)) { try { text = JSON.stringify(stripStrictNulls(JSON.parse(text), req.schema)); } catch { /* the gateway reports invalid JSON */ } }
     if (!text) throw new GatewayError(`codex produced no answer: ${lastLines(combined)}`, { code: "EMPTY_OUTPUT" });
-    const u = ev.usage;
+    const u = codexTurnUsage(ev.usage, before);
     const input = u ? Math.round(Number(u.input_tokens ?? 0) - 0.9 * Number(u.cached_input_tokens ?? 0)) : estimateTokens(req.prompt, "openai");
     return {
       text,
@@ -193,7 +195,7 @@ export default defineAdapter({
 });
 
 async function invokeAppServer(req, ctx, bin) {
-  const agent = req.mode === "agent";
+  const agent = req.mode === "agent", before = req.native?.resumeId ? codexSessionTotal(req.native.resumeId, ctx.env) : null;
   const r = await runAppServerTurn({
     bin, env: ctx.env, cwd: agent ? req.cwd : ctx.workDir, model: req.target.model ?? null, prompt: req.prompt,
     threadId: req.native?.resumeId ?? null,
@@ -204,10 +206,11 @@ async function invokeAppServer(req, ctx, bin) {
   let text = String(r.text ?? "").trim();
   if (req.schema && !isStrictSchema(req.schema)) { try { text = JSON.stringify(stripStrictNulls(JSON.parse(text), req.schema)); } catch { /* reported as invalid JSON */ } }
   if (!text) throw new GatewayError("codex app-server turn produced no agent message", { code: "EMPTY_OUTPUT" });
-  const t = r.usage?.total ?? r.usage?.last ?? r.usage ?? {};
+  const raw = r.usage?.total ?? r.usage?.last ?? r.usage ?? {}, n = (a, b) => Number(raw[a] ?? raw[b] ?? 0);
+  const t = codexTurnUsage({ input_tokens: n("inputTokens", "input_tokens"), cached_input_tokens: n("cachedInputTokens", "cached_input_tokens"), output_tokens: n("outputTokens", "output_tokens") }, before);
   return {
     text,
-    usage: { input: Number(t.inputTokens ?? t.input_tokens ?? 0) || estimateTokens(req.prompt, "openai"), output: Number(t.outputTokens ?? t.output_tokens ?? 0) || estimateTokens(text, "openai") },
+    usage: { input: Math.round(t.input_tokens - 0.9 * t.cached_input_tokens) || estimateTokens(req.prompt, "openai"), output: t.output_tokens || estimateTokens(text, "openai") },
     nativeId: r.threadId,
     model: req.target.model ?? "codex-default",
     quotaSnapshot: r.quota,
