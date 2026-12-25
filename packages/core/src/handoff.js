@@ -220,11 +220,24 @@ const REAL_NOISE = [
 const isRequest = (t) => RE.request.test(t) && !RE.constraint.test(t) && !RE.strongDecision.test(t) && !/\b(?:instead|rather than|because|so that|only)\b/i.test(t) && t.split(/\s+/).length <= 14;
 
 /**
+ * A relay's prompt without what cli-baton put around the request: its brief, how to work, and what a
+ * stopped agent left. Read as the user's words, they became the handoff's goal ("The test command is
+ * …") and its facts (found for real, D-239).
+ */
+export function usersWords(text) {
+  let t = String(text ?? "");
+  if (/^## Brief from cli-baton\b/.test(t)) { const i = t.indexOf("\n\n## The task\n"); if (i >= 0) t = t.slice(i + 14); }
+  for (const own of ["\n\nWork in this repository until the task is complete. When you are done, ", "\n\n## Already begun\n"]) { const i = t.indexOf(own); if (i > 0) t = t.slice(0, i); }
+  return t;
+}
+
+/**
  * Deterministic skeleton from a session.
  * @param {import("./sessions.js").Session} session
  * @param {{recentTurns?: number, workspace?: string}} [opts]
  */
 export function buildSkeleton(session, { recentTurns = 6, workspace } = {}) {
+  session = { ...session, turns: session.turns.map((t) => (t.role === "user" ? { ...t, text: usersWords(t.text) } : t)) };
   const items = { decisions: [], facts: [], done: [], open: [], files: [] };
   let next = null, wall = null;
   const seen = new Set();

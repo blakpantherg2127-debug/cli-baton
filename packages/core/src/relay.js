@@ -9,6 +9,8 @@
 //
 // State lives in <stateDir>/relay.json, so `cli-baton relay --resume` picks up after an
 // interruption (Ctrl-C, a closed terminal, a reboot).
+import { claudeSessions, codexSessions } from "./locate.js";
+import { fromClaudeCode, fromCodexRollout } from "./spec.js";
 import { existsSync, readFileSync, writeFileSync, statSync, renameSync, copyFileSync, rmSync, mkdirSync, readdirSync } from "node:fs";
 import { join, dirname, basename, relative, resolve } from "node:path";
 import { createHash, randomBytes } from "node:crypto";
@@ -234,6 +236,30 @@ export function notTheSessions(cwd, dirtyFiles, records, tool) {
   if (!edited.size && (ran || !commands.length)) return [];
   const LOCK = /(^|\/)(package-lock\.json|npm-shrinkwrap\.json|yarn\.lock|pnpm-lock\.yaml|bun\.lockb?|Cargo\.lock|poetry\.lock|uv\.lock|Pipfile\.lock|composer\.lock|Gemfile\.lock|go\.sum)$/i;
   return dirtyFiles.filter((f) => !LOCK.test(f) && !edited.has(norm(f)) && !f.replace(/\\/g, "/").startsWith(".clibaton/"));
+}
+
+/**
+ * What an agent stopped partway through this turn left: its files, and what it last said and planned,
+ * from its own log. The next agent used to get the task as if nobody had begun it, with half of it
+ * already in the folder (found in a rehearsal, D-239).
+ */
+export async function leftBehind(gw, st, o) {
+  const cut = [...(st.partials ?? []), ...(st.recoveries ?? [])].filter((p) => p.turn === st.turns.length + 1 && p.commit).sort((a, b) => a.at - b.at);
+  if (!cut.length) return "";
+  const p = cut.at(-1), env = gw.env ?? process.env, kind = gw.config.targets[p.target]?.adapter ?? p.target;
+  const files = [];
+  for (const c of cut) files.push(`${c.commit.slice(0, 8)}\n${(await git(o.cwd, ["show", "--stat=100", "--format=", c.commit], o.signal)).out.slice(0, 2000)}`);
+  let said = "", open = [];
+  try {
+    const log = (kind === "claude" ? claudeSessions(o.cwd, env) : kind === "codex" ? codexSessions(o.cwd, env) : []).find((x) => !p.startedAt || x.mtime >= p.startedAt - 2000);
+    const records = log ? (kind === "claude" ? fromClaudeCode : fromCodexRollout)(readFileSync(log.file, "utf8"), { id: "left" }) : [];
+    said = String(records.filter((x) => x.type === "turn" && x.role === "assistant" && x.text?.trim()).at(-1)?.text ?? "").trim();
+    open = (records.filter((x) => x.type === "workspace" && x.todos?.length).at(-1)?.todos ?? []).filter((t) => t.status !== "completed").map((t) => String(t.text).slice(0, 200)).slice(0, 12);
+  } catch { /* no log to read: the files say enough */ }
+  return `## Already begun
+${p.target} started this and was stopped partway, before it could finish or check its work. What it had done is in this folder, committed as:
+${files.join("\n")}
+Read it first (\`git show ${p.commit.slice(0, 8)}\`). Keep what is right, fix what isn't, and do everything that is still missing. Don't start over, and don't take any of it as finished.${said ? `\nThe last thing it said: ${JSON.stringify(said.length > 1200 ? `… ${said.slice(-1200)}` : said)}` : ""}${open.length ? `\nStill open on its list:\n${open.map((t) => `- ${t}`).join("\n")}` : ""}`;
 }
 
 /** The prompt for a turn: the goal first, then short "continue" prompts that carry the test state. */
@@ -1489,10 +1515,11 @@ async function runRelay(gw, o) {
       snap = await checkoutSnapshot(o, st);
       writeRelay(gw, st);
       // The first turn, a pickup and every switch to another agent get the brief (D-177).
-      let turnText = prompt;
+      const left = await leftBehind(gw, st, o).catch(() => "");
+      let turnText = left ? `${prompt}\n\n${left}` : prompt;
       if (st.brief?.mode && st.brief.mode !== "off" && (!st.turns.length || (last && target !== last))) {
         const b = await turnBrief(gw, st, o, target).catch(() => null);
-        if (b?.text) { turnText = withBrief(prompt, b); info(`  ${briefLine(b)}`); }
+        if (b?.text) { turnText = withBrief(turnText, b); info(`  ${briefLine(b)}`); }
       }
       try {
         result = await streamAgentTurn(gw, `@${target}`, turnText, { sessionId: st.sessionId, mode: "agent", allowEdits: true, ...(o.fullAccess != null ? { fullAccess: o.fullAccess } : {}), ...(o.permissions ? { permissions: o.permissions } : {}), cwd: o.cwd, verify: st.verify, verifyRunId: runId, verifyTimeoutMs: st.verifyTimeoutMs ?? VERIFY_LIMIT_MS, ...turnLimit(gw, st), signal: o.signal }, out);
@@ -1504,7 +1531,7 @@ async function runRelay(gw, o) {
         // branch" is true, and a crash while waiting for a reset loses nothing.
         await afterTurn(o, st, info, snap);
         const partial = await checkpoint(o.cwd, info, `relay: partial work from interrupted turn ${st.turns.length + 1} (${target})`); // even after Ctrl-C
-        if (partial.sha) { (st.partials ??= []).push({ at: now(), target, commit: partial.sha }); info(`  partial work from ${target} saved · checkpoint ${partial.sha.slice(0, 8)}`); }
+        if (partial.sha) { (st.partials ??= []).push({ at: now(), turn: st.turns.length + 1, target, startedAt: st.inFlight?.startedAt ?? null, commit: partial.sha }); info(`  partial work from ${target} saved · checkpoint ${partial.sha.slice(0, 8)}`); }
         if (partial.ok) delete st.inFlight; // otherwise the next start retries the commit
         writeRelay(gw, st);
         if (o.signal?.aborted) break;
@@ -1700,7 +1727,7 @@ export async function recoverInFlight(gw, st, o, info, now = Date.now) {
   if (f.pid && f.pid !== process.pid) { try { process.kill(f.pid, 0); return null; } catch (e) { if (e.code === "EPERM") return null; } }
   const c = await checkpoint(o.cwd, info, `relay: recovered work from turn ${f.n} (${f.target}), cut off when the relay's process ended`, o.signal);
   st.crashes = (st.crashes ?? 0) + 1;
-  (st.recoveries ??= []).push({ at: now(), turn: f.n, target: f.target, commit: c.sha ?? null, ok: c.ok });
+  (st.recoveries ??= []).push({ at: now(), turn: f.n, target: f.target, startedAt: f.startedAt ?? null, commit: c.sha ?? null, ok: c.ok });
   if (c.ok) delete st.inFlight;
   else st.uncommitted = { error: c.error, failures: (st.uncommitted?.failures ?? 0) + 1 };
   writeRelay(gw, st);
