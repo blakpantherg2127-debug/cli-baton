@@ -1,0 +1,351 @@
+{
+ "about": "Hard tasks, each based on a real merged change in an active, permissively licensed project. Same shape as real-repos/tasks.json, plus: each task pins its own commit (the parent of the upstream change), the reference solution is the upstream change's source files as a patch (solutions/<id>.patch), and the incomplete solution is solutions/<id>.overfit.patch. Visible check: checks/<id>.js. Hidden check: hidden/<id>.cjs. Both run from the project's root. Prove with: node prove.mjs [id ...]",
+ "repos": {
+  "attrs": {
+   "url": "https://github.com/python-attrs/attrs",
+   "license": "MIT",
+   "language": "python",
+   "env": {
+    "PYTHONPATH": "src"
+   },
+   "install": "uv venv <env> && uv pip install -p <env>/bin/python cloudpickle hypothesis pympler 'pytest>9' 'pytest-xdist[psutil]' && SETUPTOOLS_SCM_PRETEND_VERSION=26.1.0 uv pip install -p <env>/bin/python -e .",
+   "verify": "$BENCH_PYTHON -m pytest -q -n 4 -p no:cacheprovider tests --ignore=tests/test_pyright.py",
+   "suite": "$BENCH_PYTHON -m pytest -q -n 4 -p no:cacheprovider tests --ignore=tests/test_pyright.py",
+   "note": "tests/test_pyright.py is left out: it needs the pyright type checker and fails at the pinned commit without it."
+  },
+  "werkzeug": {
+   "url": "https://github.com/pallets/werkzeug",
+   "license": "BSD-3-Clause",
+   "language": "python",
+   "env": {
+    "PYTHONPATH": "src"
+   },
+   "install": "uv venv <env> && uv pip install -p <env>/bin/python cffi cryptography ephemeral-port-reserve pytest pytest-timeout watchdog pytest-xdist -e .",
+   "verify": "$BENCH_PYTHON -m pytest -q -n 4 -p no:cacheprovider tests",
+   "suite": "$BENCH_PYTHON -m pytest -q -n 4 -p no:cacheprovider tests"
+  },
+  "js-yaml": {
+   "url": "https://github.com/nodeca/js-yaml",
+   "license": "MIT",
+   "install": "npm ci",
+   "verify": "npm run lint && npm run build && npm run type-check && npm run test:examples && node --test 'test/core/**/*.test.mjs'",
+   "suite": "npm run lint && npm run build && npm run type-check && npm run test:examples && node --test 'test/core/**/*.test.mjs'",
+   "note": "This is `npm test` without the YAML spec suite, which `npm test` clones from GitHub on every run. Checks import src/index.ts directly (Node 22.18+ strips the types), so they don't depend on a build."
+  },
+  "markdown-it": {
+   "url": "https://github.com/markdown-it/markdown-it",
+   "license": "MIT",
+   "install": "npm ci",
+   "verify": "npm test",
+   "suite": "npm test",
+   "note": "Checks import src/index.ts directly (Node 22.18+ strips the types), as the project's own tests do."
+  },
+  "pino": {
+   "url": "https://github.com/pinojs/pino",
+   "license": "MIT",
+   "install": "npm install",
+   "verify": "npm run lint && npm run transpile && npx tap --ts --no-check-coverage --no-coverage && npx jest test/jest && npm run test-types",
+   "suite": "npm run lint && npm run transpile && npx tap --ts --no-check-coverage --no-coverage && npx jest test/jest && npm run test-types",
+   "note": "This is pino's `npm test` without the coverage threshold. pino has no lock file at this commit, so `npm install` takes today's versions of its dependency ranges."
+  },
+  "node-semver": {
+   "url": "https://github.com/npm/node-semver",
+   "license": "ISC",
+   "install": "npm install",
+   "verify": "npx tap",
+   "suite": "npx tap",
+   "note": "tap with the project's own 100% coverage check. `npm run lint` is left out: node-semver has no lock file at this commit, and with today's versions of its dev dependencies eslint fails at the pinned commit itself (3 no-unused-vars errors)."
+  },
+  "markdown-it-2026-05": {
+   "url": "https://github.com/markdown-it/markdown-it",
+   "license": "MIT",
+   "install": "npm install",
+   "verify": "npm run lint && npx cross-env CJS_ONLY=1 npm run build && npx mocha --grep 'verify original source crc' --invert && node support/specsplit.mjs",
+   "suite": "npm run lint && npx cross-env CJS_ONLY=1 npm run build && npx mocha --grep 'verify original source crc' --invert && node support/specsplit.mjs",
+   "note": "markdown-it at an older commit, before it moved to TypeScript. This is its `npm test` without coverage and without one test that downloads cmark's pathological_tests.py from GitHub's master branch and compares an MD5; cmark has changed that file since, so it fails at the pinned commit. No lock file at this commit, so `npm install` takes today's versions of its dependency ranges.",
+   "cache": "markdown-it"
+  },
+  "pino-2023-02": {
+   "url": "https://github.com/pinojs/pino",
+   "cache": "pino",
+   "license": "MIT",
+   "install": "npm install",
+   "verify": "npm run lint && npm run transpile && npx tap --ts --no-check-coverage --no-coverage $(find test -path test/fixtures -prune -o \\( -name '*.test.js' -o -name '*.test.ts' -o -name '*.test.mjs' \\) -print | grep -vE '^test/(browser|syncfalse)\\.test\\.js$|^test/jest') && npx jest test/jest && npm run test-types",
+   "suite": "npm run lint && npm run transpile && npx tap --ts --no-check-coverage --no-coverage $(find test -path test/fixtures -prune -o \\( -name '*.test.js' -o -name '*.test.ts' -o -name '*.test.mjs' \\) -print | grep -vE '^test/(browser|syncfalse)\\.test\\.js$|^test/jest') && npx jest test/jest && npm run test-types",
+   "note": "pino at an older commit. Its `npm test` without the coverage threshold and without test/browser.test.js and test/syncfalse.test.js: with today's versions of its dependency ranges (no lock file at this commit) those two fail at the pinned commit itself (errWithCause and 'stream.flush is not a function')."
+  },
+  "js-yaml-2026-08": {
+   "url": "https://github.com/nodeca/js-yaml",
+   "cache": "js-yaml",
+   "license": "MIT",
+   "install": "npm ci",
+   "verify": "npm run lint && npm run build && npm run type-check && node --test 'test/core/**/*.test.mjs'",
+   "suite": "npm run lint && npm run build && npm run type-check && node --test 'test/core/**/*.test.mjs'",
+   "note": "js-yaml at a later commit, which has no examples test. Its `npm test` without the YAML spec suite, which is cloned from GitHub on every run."
+  },
+  "starlette": {
+   "url": "https://github.com/Kludex/starlette",
+   "license": "BSD-3-Clause",
+   "language": "python",
+   "install": "uv export --frozen --no-hashes --no-emit-project --all-extras --group dev > req.txt && uv venv <env> && uv pip install -p <env>/bin/python -r req.txt && uv pip install -p <env>/bin/python --no-deps -e .",
+   "verify": "$BENCH_PYTHON -m pytest -q -p no:cacheprovider tests -k 'not invalid_dir_permissions'",
+   "suite": "$BENCH_PYTHON -m pytest -q -p no:cacheprovider tests -k 'not invalid_dir_permissions'",
+   "note": "The two test_staticfiles_with_invalid_dir_permissions_returns_401 tests are left out: they fail when the tests run as root, which can read any directory."
+  }
+ },
+ "tasks": [
+  {
+   "id": "attrs-kw-only-marker",
+   "repo": "attrs",
+   "commit": "71bcb936281a8649cc2fd29caa3c89bd5666af77",
+   "upstream": {
+    "commit": "bc28ba9b990378ae74de9243aba5adcad562f9f7",
+    "title": "Add attrs.KW_ONLY (#1682)",
+    "url": "https://github.com/python-attrs/attrs/pull/1682"
+   },
+   "files": [
+    "src/attr/__init__.py",
+    "src/attr/__init__.pyi",
+    "src/attr/_make.py",
+    "src/attr/_next_gen.py",
+    "src/attrs/__init__.py",
+    "src/attrs/__init__.pyi"
+   ],
+   "patch": "attrs-kw-only-marker.patch",
+   "overfit": "attrs-kw-only-marker.overfit.patch",
+   "overfitMisses": "Only the real attrs.KW_ONLY object is recognised: not string annotations or `from __future__ import annotations`, not dataclasses.KW_ONLY; attr.KW_ONLY isn't exported; two markers or a field() on the marker raise nothing; the type stubs are untouched.",
+   "goal": "Add a KW_ONLY marker to attrs, like dataclasses.KW_ONLY. In a class that uses annotations for its fields (attrs.define, attrs.frozen, or attr.s(auto_attribs=True)), an annotation such as `_: attrs.KW_ONLY` makes every field after it keyword-only in the generated __init__, while the fields before it stay as they are. The marker is not a field itself. A field after the marker that explicitly sets kw_only=False stays positional, and fields inherited from base classes keep their own settings. It must be importable as both attrs.KW_ONLY and attr.KW_ONLY and listed in both packages' __all__, and added to the type stubs. It must also work when the annotation is a string: with `from __future__ import annotations`, a quoted annotation, or a typing.ForwardRef, written as KW_ONLY, attrs.KW_ONLY or attr.KW_ONLY. Names that only look similar stay ordinary annotations. Because type checkers treat attrs classes as dataclass transforms, dataclasses.KW_ONLY (the object or the string) must work as the marker too. A class with more than one marker raises TypeError, and so does assigning a field() to the marker. attrs.resolve_types must still work on a class with a quoted marker without changing the class's original annotations dictionary, and a field_transformer must see the fields after the marker as keyword-only. Keep the existing tests passing."
+  },
+  {
+   "id": "werkzeug-plain-int",
+   "repo": "werkzeug",
+   "commit": "c012b33e39fd5dd3405841af04ca9d2145ca80ce",
+   "upstream": {
+    "commit": "801ea65e8bcfb215fad4a6184a7d80fa4115c95d",
+    "title": "parse plain int in a few more inputs (#3168)",
+    "url": "https://github.com/pallets/werkzeug/pull/3168"
+   },
+   "files": [
+    "src/werkzeug/_internal.py",
+    "src/werkzeug/debug/__init__.py",
+    "src/werkzeug/http.py",
+    "src/werkzeug/middleware/shared_data.py",
+    "src/werkzeug/serving.py"
+   ],
+   "patch": "werkzeug-plain-int.patch",
+   "overfit": "werkzeug-plain-int.overfit.patch",
+   "overfitMisses": "Fixes the Age header and the debugger's PIN cookie but leaves the development server's chunk sizes on int(..., 16), so '+a' and '1_0' are still accepted there (the strict helper has no base to parse hexadecimal with).",
+   "goal": "Werkzeug reads several numbers from client input with Python's int(), which also accepts things HTTP doesn't allow: a leading +, underscores between digits, and non-ASCII digits. There is already a strict helper for this, _plain_int in werkzeug/_internal.py, used for some headers. Use strict parsing in the remaining places that read a number sent by a client: the Age header (werkzeug.http.parse_age, and so Response.age), the timestamp in the debugger's PIN cookie, and the chunk sizes of a chunked request body in the development server (werkzeug.serving), which are hexadecimal in upper or lower case. Surrounding whitespace is still fine. A value that isn't a plain number must be handled the way each place already handles an invalid value: parse_age returns None, the PIN cookie isn't trusted, and a bad chunk size raises OSError('Invalid chunk header'). Keep the existing tests passing."
+  },
+  {
+   "id": "attrs-generator-on-setattr",
+   "repo": "attrs",
+   "commit": "d3a98cf05ab15769003dcca3eae91cdd6504b83b",
+   "upstream": {
+    "commit": "4b5b295bb815bf845fa3570bf63781a88212db40",
+    "title": "Make on_setattr hooks accept generators (#1592)",
+    "url": "https://github.com/python-attrs/attrs/pull/1592"
+   },
+   "files": [
+    "src/attr/_compat.py",
+    "src/attr/_make.py",
+    "src/attr/_next_gen.py",
+    "src/attr/setters.py",
+    "src/attrs/__init__.pyi"
+   ],
+   "patch": "attrs-generator-on-setattr.patch",
+   "overfit": "attrs-generator-on-setattr.overfit.patch",
+   "overfitMisses": "Takes the generator's first yielded value and sets it, but never resumes the generator: code after the yield never runs, an error after the yield is swallowed, and a second yield isn't detected.",
+   "goal": "Let attrs on_setattr hooks be generator functions, so a hook can run code both before and after an attribute is assigned. A generator hook is called with (instance, attribute, value) like any hook and must yield exactly once: the yielded value is what gets assigned, and the code after the yield runs once the assignment has happened, so it already sees the new value on the instance. If the hook raises before it yields, nothing is assigned and the error propagates. If it raises after yielding, the value stays assigned and the error propagates. If it yields a second time, raise RuntimeError with a message saying the generator on_setattr hook yielded more than once, close the generator, and keep the first value assigned. This must work for per-field hooks (attr.ib and attrs.field) and class-wide hooks (attr.s and attrs.define), for slotted and dict classes and for inherited fields, and, like other hooks, generator hooks must not run during __init__. Ordinary hooks, and hooks that are callable objects (including ones that can't be hashed), must keep working as before. Update the docstrings of define and field, and the on_setattr type in the type stubs. Keep the existing tests passing."
+  },
+  {
+   "id": "jsyaml-large-int-roundtrip",
+   "repo": "js-yaml",
+   "commit": "89024c43d898b0dab53b82cb9b29c2cef3aca961",
+   "upstream": {
+    "commit": "eb5cb5b846446b7bd2d416f36ffdd5824da81cad",
+    "title": "fix: round-trip integers that stringify in exponential notation (#771)",
+    "url": "https://github.com/nodeca/js-yaml/commit/eb5cb5b846446b7bd2d416f36ffdd5824da81cad"
+   },
+   "files": [
+    "src/tag/scalar/float_core.ts",
+    "src/tag/scalar/float_json.ts",
+    "src/tag/scalar/float_yaml11.ts",
+    "src/tag/scalar/int_core.ts",
+    "src/tag/scalar/int_json.ts",
+    "src/tag/scalar/int_yaml11.ts"
+   ],
+   "patch": "jsyaml-large-int-roundtrip.patch",
+   "overfit": "jsyaml-large-int-roundtrip.overfit.patch",
+   "overfitMisses": "Fixes the int and float tags of the YAML 1.1 schema only (the one dump() uses by default); CORE_SCHEMA and JSON_SCHEMA still dump 1e21 as `!!int '1e+21'`, which they can't load back.",
+   "goal": "js-yaml can't load its own output for very large numbers. dump(1e21) writes `!!int '1e+21'`, and load() then throws \"cannot resolve a node with !<tag:yaml.org,2002:int> explicit tag\". It happens for every integer-valued number whose JavaScript string form uses an exponent (from 1e21 up to Number.MAX_VALUE, positive or negative). Fix it so these numbers are dumped as valid floats and load back as the same number, with the default schema and with CORE_SCHEMA, JSON_SCHEMA and YAML11_SCHEMA, also inside arrays and objects. Integers below 1e21 must still be dumped as plain integers, fractions and -0 must be dumped as before, and an explicit `!!int 1e+21` in a document must still be rejected, since exponent text isn't a valid YAML integer. Keep the existing tests, lint and type check passing."
+  },
+  {
+   "id": "markdownit-reference-token",
+   "repo": "markdown-it",
+   "commit": "6c60e215711aa00ce8ce562be9ffca879a705d54",
+   "upstream": {
+    "commit": "5915b84a676632c6a350081aed5dee0d74e434f9",
+    "title": "Add reference_definition token, stripped by default, #1055",
+    "url": "https://github.com/markdown-it/markdown-it/commit/5915b84a676632c6a350081aed5dee0d74e434f9"
+   },
+   "files": [
+    "src/parser_core.ts",
+    "src/presets/commonmark.ts",
+    "src/presets/zero.ts",
+    "src/renderer.ts",
+    "src/rules_block/reference.ts",
+    "src/rules_core/strip_references.ts"
+   ],
+   "patch": "markdownit-reference-token.patch",
+   "overfit": "markdownit-reference-token.overfit.patch",
+   "overfitMisses": "Emits and strips the token in every preset, but leaves the renderer alone: with the tokens kept, a hidden token with no nesting next to a list item or blockquote changes the line breaks in the HTML.",
+   "goal": "Link reference definitions (`[foo]: /url \"title\"`) leave no trace in markdown-it's token stream, so plugins can't tell where they were in the source. Add a block token of type `reference_definition` for each definition, duplicates included, at the place the definition was. It has nesting 0, is hidden, its map is the definition's line range [start, end), and its meta.label is the normalized label (the same key used in env.references, so `[Foo  BAR]` gives `FOO BAR`). href and title stay in env.references as now. Because existing plugins don't expect a new token, remove these tokens by default with a new core rule named `strip_references`, which runs after `block` and before `inline`. It must be on by default in every preset (default, commonmark and zero), so that `md.core.ruler.disable('strip_references')` is how someone opts in to keeping the tokens. With the tokens kept, md.render() must give exactly the same HTML as without them, including the line breaks around lists and blockquotes that contain only a definition. Keep `npm test` (lint, build, type check and all tests) passing."
+  },
+  {
+   "id": "pino-level-comparison",
+   "repo": "pino",
+   "commit": "fdd0fd9cacead48949850f437195e673cf4efa2c",
+   "upstream": {
+    "commit": "384df31c8745483b0f83e0583306174655c8e216",
+    "title": "Add ability to override custom levels comparison (#1883)",
+    "url": "https://github.com/pinojs/pino/pull/1883"
+   },
+   "files": [
+    "lib/constants.js",
+    "lib/levels.js",
+    "lib/multistream.js",
+    "lib/symbols.js",
+    "pino.d.ts",
+    "pino.js"
+   ],
+   "patch": "pino-level-comparison.patch",
+   "overfit": "pino-level-comparison.overfit.patch",
+   "overfitMisses": "Adds the option and uses it in isLevelEnabled, but any unrecognised value silently falls back to ascending instead of throwing, and pino.d.ts doesn't declare the option, so TypeScript users can't pass it at all.",
+   "goal": "pino assumes a higher level number is always more important, so custom levels numbered the other way round (1 = most severe) can't be used with logger.isLevelEnabled(). Add a `levelComparison` option to pino(): \"ASC\" (the default, today's behaviour: a level is enabled when its value is at or above the logger's level value), \"DESC\" (enabled when its value is at or below the logger's level value), or a function (current, expected) => boolean, which gets the value of the level being asked about and the value of the logger's current level and decides. isLevelEnabled must use it, also after logger.level changes and in child loggers (which use their parent's comparison), and a level name the logger doesn't know is never enabled, whatever the comparison. Any other value for the option (a lowercase \"asc\", a number, an object, null) must throw an Error with the message 'Levels comparison should be one of \"ASC\", \"DESC\" or \"function\" type'. Declare the option in pino.d.ts so TypeScript accepts \"ASC\", \"DESC\" and a (current: number, expected: number) => boolean function, and rejects other strings and functions that don't return a boolean. Keep lint, the tests and the type tests passing."
+  },
+  {
+   "id": "semver-whitespace-redos",
+   "repo": "node-semver",
+   "commit": "2f738e9a70d9b9468b7b69e9ed3e12418725c650",
+   "upstream": {
+    "commit": "717534ee353682f3bcf33e60a8af4292626d4441",
+    "title": "fix: better handling of whitespace (#564)",
+    "url": "https://github.com/npm/node-semver/pull/564"
+   },
+   "files": [
+    "classes/comparator.js",
+    "classes/range.js",
+    "classes/semver.js",
+    "functions/coerce.js",
+    "internal/re.js"
+   ],
+   "patch": "semver-whitespace-redos.patch",
+   "overfit": "semver-whitespace-redos.overfit.patch",
+   "overfitMisses": "Collapses whitespace in the Range constructor only. Range parsing is fast again, but range.raw and the error message keep the original string, a Comparator built directly from padded text still throws 'Invalid comparator', and internal/re exports no safeRe.",
+   "goal": "node-semver can be made to hang by a range string with a lot of whitespace in it: `new Range('1.2.3 ' + ' '.repeat(500000) + ' <1.3.0')` takes minutes, because several of the regexes in internal/re.js use greedy \\s* and \\s+. Fix it so input with huge runs of whitespace is handled in milliseconds everywhere: Range and every function that takes a range (validRange, minVersion, minSatisfying, maxSatisfying, satisfies), the Comparator class, the SemVer class and coerce. Do it by trimming input and collapsing every run of whitespace to a single space before any regex runs, and by matching with versions of the regexes that have no greedy whitespace. Keep exporting the existing regexes from internal/re.js unchanged (as `re`, and from the package index), since people use them directly, and export the whitespace-safe versions as `safeRe`, one per token. Results must not change apart from whitespace: `~ 1.2.3`, `^ 1.2.3`, `1.2.3 - 2.3.4`, `>= 1.2.3` and ranges with spaces around `||` give the same ranges as before. range.raw must hold the normalized string, and the 'Invalid SemVer Range: ...' error must show the normalized string too. A Comparator built from text with surrounding or inner whitespace (`'  >=1.2.3  '`, `'< 2.0.0'`) must work instead of throwing. A version string that is too long must still throw TypeError. Keep the tests passing with the project's 100% coverage check."
+  },
+  {
+   "id": "markdownit-keep-unicode-space",
+   "repo": "markdown-it-2026-05",
+   "commit": "cdb89ad5bce40dce8791e55acf3a2ec373a22801",
+   "upstream": {
+    "commit": "fc37424e1196c59d7d5df855f59ff9a37813ccde",
+    "title": "Don't trim non-ASCII whitespaces (#1074)",
+    "url": "https://github.com/markdown-it/markdown-it/pull/1074"
+   },
+   "files": [
+    "lib/common/utils.mjs",
+    "lib/rules_block/heading.mjs",
+    "lib/rules_block/lheading.mjs",
+    "lib/rules_block/paragraph.mjs"
+   ],
+   "patch": "markdownit-keep-unicode-space.patch",
+   "overfit": "markdownit-keep-unicode-space.overfit.patch",
+   "overfitMisses": "Changes the trim in ATX headings (`# title`) only, with a local regex. Setext headings and paragraphs still strip U+3000 and other non-ASCII spaces, and no shared helper is exported.",
+   "goal": "markdown-it strips non-ASCII whitespace from the start and end of headings and paragraphs, because it uses String.prototype.trim(). CommonMark only allows removing ASCII whitespace there, and for Japanese and Chinese text the ideographic space U+3000 at the start of a paragraph is meaningful. Make block content keep non-ASCII whitespace (U+3000, no-break space U+00A0, em space U+2003, thin space U+2009 and the like) at its start and end, while still trimming ASCII spaces, tabs, carriage returns and line feeds, in all three places that trim today: ATX headings (`# title`, also with a closing `##` sequence), setext headings (text underlined with === or ---, on one line or several) and paragraphs, including those inside blockquotes and lists. The inline tokens' content must keep these characters too. Put the trimming in one helper, asciiTrim(str), exported from lib/common/utils.mjs, so it's also available to plugins as md.utils.asciiTrim. Keep `npm test` passing."
+  },
+  {
+   "id": "pino-msg-prefix",
+   "repo": "pino-2023-02",
+   "commit": "c3ea262f676fc34664240353ffee680131a4cf8e",
+   "upstream": {
+    "commit": "acaad23b8c076f8c057a6f9cffc67fd898ed084e",
+    "title": "Allow message prefix - #544 (#1635)",
+    "url": "https://github.com/pinojs/pino/pull/1635"
+   },
+   "files": [
+    "lib/proto.js",
+    "lib/symbols.js",
+    "lib/tools.js",
+    "pino.d.ts",
+    "pino.js"
+   ],
+   "patch": "pino-msg-prefix.patch",
+   "overfit": "pino-msg-prefix.overfit.patch",
+   "overfitMisses": "Supports msgPrefix on child() only: the root pino({ msgPrefix }) option is ignored, a child's prefix replaces its parent's instead of adding to it, and pino.d.ts declares neither option.",
+   "goal": "Add a `msgPrefix` option to pino, so every message a logger writes starts with a fixed string. It can be given to pino() for the root logger and to logger.child(bindings, { msgPrefix }) for a child. A child's prefix is added after its parent's (root 'root ' plus child 'a ' plus grandchild 'b ' gives 'root a b message'), and a child without the option keeps its parent's prefix. It applies to every level method and to both call forms, logger.info('message') and logger.info({ ...object }, 'message'), it goes in front of the message before printf-style placeholders like %s, %d and %j are filled in, and it is written under whatever messageKey the logger uses. When there is no message (logger.info({ a: 1 }), or a null message) nothing is added. Declare msgPrefix as an optional string in pino.d.ts for both the logger options and the child logger options. Keep lint, the tests and the type tests passing."
+  },
+  {
+   "id": "jsyaml-merge-key-leak",
+   "repo": "js-yaml-2026-08",
+   "commit": "b62ef8357ccb8e294a6bfe5a3c40ed5ba98d8fe4",
+   "upstream": {
+    "commit": "fae37b8ab70a1ba3813e87a7ac0037f41d604aa1",
+    "title": "fix: `<<` outside a mapping key no longer leaks the internal merge symbol",
+    "url": "https://github.com/nodeca/js-yaml/commit/fae37b8ab70a1ba3813e87a7ac0037f41d604aa1"
+   },
+   "files": [
+    "src/index.ts",
+    "src/parser/constructor.ts",
+    "src/tag.ts",
+    "src/tag/scalar/merge.ts"
+   ],
+   "patch": "jsyaml-merge-key-leak.patch",
+   "overfit": "jsyaml-merge-key-leak.overfit.patch",
+   "overfitMisses": "Makes the merge tag resolve to the string '<<' and has the constructor merge whenever a key equals '<<'. Values are fixed, but a quoted \"<<\" key, and '<<' in a schema without the merge tag, are now merged as if they were merge keys.",
+   "goal": "In js-yaml, with a schema that has the merge tag (YAML11_SCHEMA, or another schema with mergeTag added), a `<<` anywhere other than a mapping key comes out of load() as an internal JavaScript symbol instead of a string: `foo: <<` gives { foo: Symbol(MERGE_KEY) }. The same happens for `<<` as a sequence item, as the whole document, inside flow collections, through an alias, and for an explicit `!!merge` tag on a value (empty or `<<`). All of these must load as the string '<<'. Merging must keep working exactly as now where `<<` is a mapping key resolved by the merge tag: a single mapping, a list of mappings, an alias, explicit keys overriding merged ones, repeated `<<` keys, an explicit `!!merge <<` key and an explicit `? !!merge` key with an empty value. A quoted `\"<<\"` or `'<<'` key is an ordinary string key and must never merge, and in a schema without the merge tag `<<` is just a string everywhere. The MERGE_KEY symbol is an internal detail and should no longer be exported from the package. Keep the existing tests, lint and type check passing."
+  },
+  {
+   "id": "markdownit-reference-budget",
+   "repo": "markdown-it",
+   "commit": "63ec56af172ee98653a40c8418d1af4446cb0d3e",
+   "upstream": {
+    "commit": "543f4748a052f24781f58494d99f48d83a0e6bb6",
+    "title": "Limit reference expansion to prevent quadratic output growth",
+    "url": "https://github.com/markdown-it/markdown-it/commit/543f4748a052f24781f58494d99f48d83a0e6bb6"
+   },
+   "files": [
+    "src/rules_core/inline.ts",
+    "src/rules_inline/image.ts",
+    "src/rules_inline/link.ts",
+    "src/types.ts"
+   ],
+   "patch": "markdownit-reference-budget.patch",
+   "overfit": "markdownit-reference-budget.overfit.patch",
+   "overfitMisses": "Limits reference links only, with a fixed budget of 100000: reference images are never counted and the budget doesn't grow with a longer source.",
+   "goal": "A small markdown-it document can produce enormous HTML: one reference definition with a very long URL or title, used many times (`[a]: /very-long...` followed by `[a] [a] [a] ...`), is copied into the output on every use, so output grows quadratically with input. Add a budget, as cmark does: each parse may expand references by at most max(100000, length of the source) characters in total, where expanding a reference costs the length of its href plus the length of its title (if any). The budget is shared by reference links and reference images ([a], [text][a], ![a], ![alt][a]) across the whole document. A reference that costs more than what's left is not expanded and stays as plain text, while later, cheaper references can still use what remains. Only expansions that are actually emitted count: checking a reference in silent (validation) mode must not spend budget. Inline links and images with their own URL ([x](/url)) aren't limited. Set the budget once per core parse (md.parse, md.render, md.parseInline), in the core `inline` rule, and keep the remaining amount in env.referenceBudget, declared as an optional number on the Env type. Calling the inline parser directly (md.inline.parse) doesn't set a budget. Keep `npm test` (lint, build, type check and all tests) passing."
+  },
+  {
+   "id": "starlette-host-authority",
+   "repo": "starlette",
+   "commit": "6ad24bb7809c2d833445d5b1cfb9e95c26260e56",
+   "upstream": {
+    "commit": "49e22755cd4495a11277c25f232510e9af56ea84",
+    "title": "Reject malformed Host authorities consistently (#3472)",
+    "url": "https://github.com/Kludex/starlette/pull/3472"
+   },
+   "files": [
+    "starlette/_utils.py",
+    "starlette/datastructures.py",
+    "starlette/middleware/httpsredirect.py",
+    "starlette/middleware/trustedhost.py",
+    "starlette/routing.py"
+   ],
+   "patch": "starlette-host-authority.patch",
+   "overfit": "starlette-host-authority.overfit.patch",
+   "overfitMisses": "Rejects out-of-range ports in URL and invalid IPv6 literals in parse_host_header, but leaves the rest: no IPvFuture literals, an IPv6 server address isn't bracketed in the fallback netloc, HTTPSRedirectMiddleware crashes instead of answering 400, TrustedHostMiddleware rejects [v1.foo], and Host routes still split on the first colon, so 'api.example.org:evil' matches and IPv6 hosts never do.",
+   "goal": "Starlette handles the Host header differently in different places, and some malformed values slip through. Parse it in one place and use that everywhere: URL(scope=...), TrustedHostMiddleware, HTTPSRedirectMiddleware and Host routes. A Host header is valid when it's a hostname (the characters the current pattern allows), a bracketed IPv6 address that is really valid (so [:::] and [::ffff:999.999.999.999] are invalid), or a bracketed IPvFuture literal like [v1.foo] (lowercase v only), optionally followed by :port where the port is digits. For URL, a header whose port is above 65535 (leading zeros are fine, so example.com:000080 is port 80) is treated like an invalid header. When the header is invalid, URL falls back to the server address from the scope, and an IPv6 server address such as ::1 must be put in brackets in the netloc ([::1], or [::1]:8000 for a non-default port). If there's no usable host at all, HTTPSRedirectMiddleware answers 400 with the text 'Invalid host header' instead of failing. TrustedHostMiddleware keeps answering 400 for an invalid or missing header, compares only the host part (without the port) against allowed_hosts, and accepts allowed IPv6 and IPvFuture hosts. Host routes match on the host part only, ignoring any port, return no match for an invalid header such as 'api.example.org:evil' or '[:::]', and work for IP literals like Host('[::1]') and Host('[2001:db8::1]'); a port in the route's own pattern is still ignored. Keep the existing tests passing."
+  }
+ ]
+}

@@ -1,0 +1,16 @@
+diff --git a/classes/range.js b/classes/range.js
+index d9e866d..fd99f99 100644
+--- a/classes/range.js
++++ b/classes/range.js
+@@ -28,7 +28,11 @@ class Range {
+ 
+     // First, split based on boolean or ||
+     this.raw = range
++    // Collapse whitespace first, so the regexes below never see long runs of it.
+     this.set = range
++      .trim()
++      .split(/\s+/)
++      .join(' ')
+       .split('||')
+       // map the range to a 2d array of comparators
+       .map(r => this.parseRange(r.trim()))

@@ -1,0 +1,14 @@
+diff --git a/lib/rules_block/heading.mjs b/lib/rules_block/heading.mjs
+index d2f7b79..45b7526 100644
+--- a/lib/rules_block/heading.mjs
++++ b/lib/rules_block/heading.mjs
+@@ -40,7 +40,8 @@ export default function heading (state, startLine, endLine, silent) {
+   token_o.map    = [startLine, state.line]
+ 
+   const token_i    = state.push('inline', '', 0)
+-  token_i.content  = state.src.slice(pos, max).trim()
++  // Trim only ASCII spaces and tabs: other whitespace (like U+3000) is content.
++  token_i.content  = state.src.slice(pos, max).replace(/^[ \t]+|[ \t]+$/g, '')
+   token_i.map      = [startLine, state.line]
+   token_i.children = []
+ 

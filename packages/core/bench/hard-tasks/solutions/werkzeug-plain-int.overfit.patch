@@ -1,0 +1,42 @@
+diff --git a/src/werkzeug/debug/__init__.py b/src/werkzeug/debug/__init__.py
+index aa1b1407..2c23ceda 100644
+--- a/src/werkzeug/debug/__init__.py
++++ b/src/werkzeug/debug/__init__.py
+@@ -21,6 +21,7 @@ from os.path import join
+ from zlib import adler32
+ 
+ from .._internal import _log
++from .._internal import _plain_int
+ from ..exceptions import NotFound
+ from ..exceptions import SecurityError
+ from ..http import parse_cookie
+@@ -450,7 +451,7 @@ class DebuggedApplication:
+         ts_str, pin_hash = val.split("|", 1)
+ 
+         try:
+-            ts = int(ts_str)
++            ts = _plain_int(ts_str)
+         except ValueError:
+             return False
+ 
+diff --git a/src/werkzeug/http.py b/src/werkzeug/http.py
+index 411573c3..09e4dacd 100644
+--- a/src/werkzeug/http.py
++++ b/src/werkzeug/http.py
+@@ -18,6 +18,7 @@ from urllib.parse import quote
+ from urllib.parse import unquote
+ 
+ from ._internal import _dt_as_utc
++from ._internal import _plain_int
+ 
+ if t.TYPE_CHECKING:
+     from _typeshed.wsgi import WSGIEnvironment
+@@ -1147,7 +1148,7 @@ def parse_age(value: str | None = None) -> timedelta | None:
+     if not value:
+         return None
+     try:
+-        seconds = int(value)
++        seconds = _plain_int(value)
+     except ValueError:
+         return None
+     if seconds < 0:

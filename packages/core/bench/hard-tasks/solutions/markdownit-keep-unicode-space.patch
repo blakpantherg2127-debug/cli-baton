@@ -1,0 +1,104 @@
+diff --git a/lib/common/utils.mjs b/lib/common/utils.mjs
+index 9ee8a90..1df92c3 100644
+--- a/lib/common/utils.mjs
++++ b/lib/common/utils.mjs
+@@ -279,6 +279,28 @@ function normalizeReference (str) {
+   return str.toLowerCase().toUpperCase()
+ }
+ 
++// Light trim for blocks like paragraph/header, where simple whitespaces should be trimmed, but unicode ones should stay intact.
++function isAsciiTrimmable (c) {
++  return c === 0x20 || c === 0x09 || c === 0x0a || c === 0x0d
++}
++
++// Removes space-like characters that are allowed to be removed in CommonMark spec.
++function asciiTrim (str) {
++  let start = 0
++  for (; start < str.length; start++) {
++    if (!isAsciiTrimmable(str.charCodeAt(start))) {
++      break
++    }
++  }
++  let end = str.length - 1
++  for (; end >= start; end--) {
++    if (!isAsciiTrimmable(str.charCodeAt(end))) {
++      break
++    }
++  }
++  return str.slice(start, end + 1)
++}
++
+ // Re-export libraries commonly used in both markdown-it and its plugins,
+ // so plugins won't have to depend on them explicitly, which reduces their
+ // bundled size (e.g. a browser build).
+@@ -301,5 +323,6 @@ export {
+   isMdAsciiPunct,
+   isPunctChar,
+   escapeRE,
+-  normalizeReference
++  normalizeReference,
++  asciiTrim
+ }
+diff --git a/lib/rules_block/heading.mjs b/lib/rules_block/heading.mjs
+index d2f7b79..dc4c4d2 100644
+--- a/lib/rules_block/heading.mjs
++++ b/lib/rules_block/heading.mjs
+@@ -1,6 +1,6 @@
+ // heading (#, ##, ...)
+ 
+-import { isSpace } from '../common/utils.mjs'
++import { isSpace, asciiTrim } from '../common/utils.mjs'
+ 
+ export default function heading (state, startLine, endLine, silent) {
+   let pos = state.bMarks[startLine] + state.tShift[startLine]
+@@ -40,7 +40,7 @@ export default function heading (state, startLine, endLine, silent) {
+   token_o.map    = [startLine, state.line]
+ 
+   const token_i    = state.push('inline', '', 0)
+-  token_i.content  = state.src.slice(pos, max).trim()
++  token_i.content  = asciiTrim(state.src.slice(pos, max))
+   token_i.map      = [startLine, state.line]
+   token_i.children = []
+ 
+diff --git a/lib/rules_block/lheading.mjs b/lib/rules_block/lheading.mjs
+index ee3b9a3..ccdc652 100644
+--- a/lib/rules_block/lheading.mjs
++++ b/lib/rules_block/lheading.mjs
+@@ -1,5 +1,7 @@
+ // lheading (---, ===)
+ 
++import { asciiTrim } from '../common/utils.mjs'
++
+ export default function lheading (state, startLine, endLine/*, silent */) {
+   const terminatorRules = state.md.block.ruler.getRules('paragraph')
+ 
+@@ -60,7 +62,7 @@ export default function lheading (state, startLine, endLine/*, silent */) {
+     return false
+   }
+ 
+-  const content = state.getLines(startLine, nextLine, state.blkIndent, false).trim()
++  const content = asciiTrim(state.getLines(startLine, nextLine, state.blkIndent, false))
+ 
+   state.line = nextLine + 1
+ 
+diff --git a/lib/rules_block/paragraph.mjs b/lib/rules_block/paragraph.mjs
+index 6ecdcef..cdb197b 100644
+--- a/lib/rules_block/paragraph.mjs
++++ b/lib/rules_block/paragraph.mjs
+@@ -1,5 +1,7 @@
+ // Paragraph
+ 
++import { asciiTrim } from '../common/utils.mjs'
++
+ export default function paragraph (state, startLine, endLine) {
+   const terminatorRules = state.md.block.ruler.getRules('paragraph')
+   const oldParentType = state.parentType
+@@ -26,7 +28,7 @@ export default function paragraph (state, startLine, endLine) {
+     if (terminate) { break }
+   }
+ 
+-  const content = state.getLines(startLine, nextLine, state.blkIndent, false).trim()
++  const content = asciiTrim(state.getLines(startLine, nextLine, state.blkIndent, false))
+ 
+   state.line = nextLine
+ 

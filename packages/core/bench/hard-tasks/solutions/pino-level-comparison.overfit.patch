@@ -1,0 +1,104 @@
+diff --git a/lib/levels.js b/lib/levels.js
+index 3f1acda..829a576 100644
+--- a/lib/levels.js
++++ b/lib/levels.js
+@@ -6,7 +6,8 @@ const {
+   useOnlyCustomLevelsSym,
+   streamSym,
+   formattersSym,
+-  hooksSym
++  hooksSym,
++  levelCompSym
+ } = require('./symbols')
+ const { noop, genLog } = require('./tools')
+ 
+@@ -119,7 +120,15 @@ function getLevel (level) {
+ function isLevelEnabled (logLevel) {
+   const { values } = this.levels
+   const logLevelVal = values[logLevel]
+-  return logLevelVal !== undefined && (logLevelVal >= this[levelValSym])
++  return logLevelVal !== undefined && this[levelCompSym](logLevelVal, this[levelValSym])
++}
++
++// 'ASC' (the default) enables levels at or above the threshold, 'DESC' at or below it;
++// a function gets (current, expected) and decides.
++function genLevelComparison (levelComparison) {
++  if (typeof levelComparison === 'function') return levelComparison
++  if (levelComparison === 'DESC') return (current, expected) => current <= expected
++  return (current, expected) => current >= expected
+ }
+ 
+ function mappings (customLevels = null, useOnlyCustomLevels = false) {
+@@ -190,5 +199,6 @@ module.exports = {
+   mappings,
+   levels,
+   assertNoLevelCollisions,
+-  assertDefaultLevelFound
++  assertDefaultLevelFound,
++  genLevelComparison
+ }
+diff --git a/lib/symbols.js b/lib/symbols.js
+index 08c0e88..69f1a9d 100644
+--- a/lib/symbols.js
++++ b/lib/symbols.js
+@@ -3,6 +3,7 @@
+ const setLevelSym = Symbol('pino.setLevel')
+ const getLevelSym = Symbol('pino.getLevel')
+ const levelValSym = Symbol('pino.levelVal')
++const levelCompSym = Symbol('pino.levelComp')
+ const useLevelLabelsSym = Symbol('pino.useLevelLabels')
+ const useOnlyCustomLevelsSym = Symbol('pino.useOnlyCustomLevels')
+ const mixinSym = Symbol('pino.mixin')
+@@ -42,6 +43,7 @@ module.exports = {
+   setLevelSym,
+   getLevelSym,
+   levelValSym,
++  levelCompSym,
+   useLevelLabelsSym,
+   mixinSym,
+   lsCacheSym,
+diff --git a/pino.js b/pino.js
+index 63500e4..0af450b 100644
+--- a/pino.js
++++ b/pino.js
+@@ -8,7 +8,7 @@ const time = require('./lib/time')
+ const proto = require('./lib/proto')
+ const symbols = require('./lib/symbols')
+ const { configure } = require('safe-stable-stringify')
+-const { assertDefaultLevelFound, mappings, genLsCache, levels } = require('./lib/levels')
++const { assertDefaultLevelFound, mappings, genLsCache, levels, genLevelComparison } = require('./lib/levels')
+ const {
+   createArgsNormalizer,
+   asChindings,
+@@ -36,6 +36,7 @@ const {
+   errorKeySym,
+   nestedKeySym,
+   mixinSym,
++  levelCompSym,
+   useOnlyCustomLevelsSym,
+   formattersSym,
+   hooksSym,
+@@ -49,6 +50,7 @@ const hostname = os.hostname()
+ const defaultErrorSerializer = stdSerializers.err
+ const defaultOptions = {
+   level: 'info',
++  levelComparison: 'ASC',
+   levels,
+   messageKey: 'msg',
+   errorKey: 'err',
+@@ -97,6 +99,7 @@ function pino (...args) {
+     name,
+     level,
+     customLevels,
++    levelComparison,
+     mixin,
+     mixinMergeStrategy,
+     useOnlyCustomLevels,
+@@ -159,6 +162,7 @@ function pino (...args) {
+ 
+   Object.assign(instance, {
+     levels,
++    [levelCompSym]: genLevelComparison(levelComparison),
+     [useOnlyCustomLevelsSym]: useOnlyCustomLevels,
+     [streamSym]: stream,
+     [timeSym]: time,

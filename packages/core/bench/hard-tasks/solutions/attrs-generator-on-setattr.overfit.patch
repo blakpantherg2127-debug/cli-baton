@@ -1,0 +1,14 @@
+diff --git a/src/attr/_make.py b/src/attr/_make.py
+index 9580834..c2a801c 100644
+--- a/src/attr/_make.py
++++ b/src/attr/_make.py
+@@ -1189,6 +1189,9 @@ class _ClassBuilder:
+                 nval = val
+             else:
+                 nval = hook(self, a, val)
++                # A generator hook yields the value to set.
++                if isinstance(nval, types.GeneratorType):
++                    nval = next(nval)
+ 
+             _OBJ_SETATTR(self, name, nval)
+ 

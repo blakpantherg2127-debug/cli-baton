@@ -1,0 +1,155 @@
+diff --git a/lib/proto.js b/lib/proto.js
+index 4009452..026d644 100644
+--- a/lib/proto.js
++++ b/lib/proto.js
+@@ -25,7 +25,8 @@ const {
+   redactFmtSym,
+   stringifySym,
+   formatOptsSym,
+-  stringifiersSym
++  stringifiersSym,
++  msgPrefixSym
+ } = require('./symbols')
+ const {
+   getLevel,
+@@ -138,6 +139,10 @@ function child (bindings, options) {
+     instance[formatOptsSym] = formatOpts
+   }
+ 
++  if (typeof options.msgPrefix === 'string') {
++    instance[msgPrefixSym] = (this[msgPrefixSym] || '') + options.msgPrefix
++  }
++
+   instance[chindingsSym] = asChindings(instance, bindings)
+   const childLevel = options.level || this.level
+   instance[setLevelSym](childLevel)
+diff --git a/lib/symbols.js b/lib/symbols.js
+index 2a0228e..08c0e88 100644
+--- a/lib/symbols.js
++++ b/lib/symbols.js
+@@ -27,6 +27,7 @@ const errorKeySym = Symbol('pino.errorKey')
+ const nestedKeySym = Symbol('pino.nestedKey')
+ const nestedKeyStrSym = Symbol('pino.nestedKeyStr')
+ const mixinMergeStrategySym = Symbol('pino.mixinMergeStrategy')
++const msgPrefixSym = Symbol('pino.msgPrefix')
+ 
+ const wildcardFirstSym = Symbol('pino.wildcardFirst')
+ 
+@@ -66,5 +67,6 @@ module.exports = {
+   formattersSym,
+   hooksSym,
+   nestedKeyStrSym,
+-  mixinMergeStrategySym
++  mixinMergeStrategySym,
++  msgPrefixSym
+ }
+diff --git a/lib/tools.js b/lib/tools.js
+index e16c0c7..92bd23b 100644
+--- a/lib/tools.js
++++ b/lib/tools.js
+@@ -21,12 +21,14 @@ const {
+   formattersSym,
+   messageKeySym,
+   errorKeySym,
+-  nestedKeyStrSym
++  nestedKeyStrSym,
++  msgPrefixSym
+ } = require('./symbols')
+ const { isMainThread } = require('worker_threads')
+ const transport = require('./transport')
+ 
+-function noop () {}
++function noop () {
++}
+ 
+ function genLog (level, hook) {
+   if (!hook) return LOG
+@@ -52,9 +54,21 @@ function genLog (level, hook) {
+         msg = n.shift()
+         formatParams = n
+       }
++      // We do not use a coercive check for `msg` as it is
++      // measurably slower than the explicit checks.
++      if (typeof this[msgPrefixSym] === 'string' && msg !== undefined && msg !== null) {
++        msg = this[msgPrefixSym] + msg
++      }
+       this[writeSym](o, format(msg, formatParams, this[formatOptsSym]), level)
+     } else {
+-      this[writeSym](null, format(o === undefined ? n.shift() : o, n, this[formatOptsSym]), level)
++      let msg = o === undefined ? n.shift() : o
++
++      // We do not use a coercive check for `msg` as it is
++      // measurably slower than the explicit checks.
++      if (typeof this[msgPrefixSym] === 'string' && msg !== undefined && msg !== null) {
++        msg = this[msgPrefixSym] + msg
++      }
++      this[writeSym](null, format(msg, n, this[formatOptsSym]), level)
+     }
+   }
+ }
+diff --git a/pino.d.ts b/pino.d.ts
+index 8ac3ec4..7382ae9 100644
+--- a/pino.d.ts
++++ b/pino.d.ts
+@@ -588,6 +588,11 @@ declare namespace pino {
+             log?: (object: Record<string, unknown>) => Record<string, unknown>;
+         };
+ 
++        /**
++         * A string that would be prefixed to every message (and child message)
++         */
++        msgPrefix?: string
++
+         /**
+          * An object mapping to hook functions. Hook functions allow for customizing internal logger operations.
+          * Hook functions must be synchronous functions.
+@@ -628,6 +633,7 @@ declare namespace pino {
+             log?: (object: object) => object;
+         };
+         redact?: string[] | redactOptions;
++        msgPrefix?: string
+     }
+ 
+     /**
+diff --git a/pino.js b/pino.js
+index c16a745..63500e4 100644
+--- a/pino.js
++++ b/pino.js
+@@ -40,7 +40,8 @@ const {
+   formattersSym,
+   hooksSym,
+   nestedKeyStrSym,
+-  mixinMergeStrategySym
++  mixinMergeStrategySym,
++  msgPrefixSym
+ } = symbols
+ const { epochTime, nullTime } = time
+ const { pid } = process
+@@ -103,7 +104,8 @@ function pino (...args) {
+     hooks,
+     depthLimit,
+     edgeLimit,
+-    onChild
++    onChild,
++    msgPrefix
+   } = opts
+ 
+   const stringifySafe = configure({
+@@ -150,6 +152,7 @@ function pino (...args) {
+ 
+   if (useOnlyCustomLevels && !customLevels) throw Error('customLevels is required if useOnlyCustomLevels is set true')
+   if (mixin && typeof mixin !== 'function') throw Error(`Unknown mixin type "${typeof mixin}" - expected "function"`)
++  if (msgPrefix && typeof msgPrefix !== 'string') throw Error(`Unknown msgPrefix type "${typeof msgPrefix}" - expected "string"`)
+ 
+   assertDefaultLevelFound(level, customLevels, useOnlyCustomLevels)
+   const levels = mappings(customLevels, useOnlyCustomLevels)
+@@ -177,7 +180,8 @@ function pino (...args) {
+     [formattersSym]: allFormatters,
+     [hooksSym]: hooks,
+     silent: noop,
+-    onChild
++    onChild,
++    [msgPrefixSym]: msgPrefix
+   })
+ 
+   Object.setPrototypeOf(instance, proto())

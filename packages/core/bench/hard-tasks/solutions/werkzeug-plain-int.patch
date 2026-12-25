@@ -1,0 +1,120 @@
+diff --git a/src/werkzeug/_internal.py b/src/werkzeug/_internal.py
+index 75e43358..1f02d15a 100644
+--- a/src/werkzeug/_internal.py
++++ b/src/werkzeug/_internal.py
+@@ -193,19 +193,20 @@ class _DictAccessorProperty(t.Generic[_TAccessorValue]):
+         return f"<{type(self).__name__} {self.name}>"
+ 
+ 
+-_plain_int_re = re.compile(r"-?\d+", re.ASCII)
++_plain_int_re = re.compile(r"-?[a-z0-9]+", re.ASCII | re.IGNORECASE)
+ 
+ 
+-def _plain_int(value: str) -> int:
+-    """Parse an int only if it is only ASCII digits and ``-``.
++def _plain_int(value: str, base: int = 10) -> int:
++    """Parse an int only if it is ASCII digits and ``-``.
+ 
+-    This disallows ``+``, ``_``, and non-ASCII digits, which are accepted by ``int`` but
+-    are not allowed in HTTP header values.
++    This disallows ``+``, ``_``, and non-ASCII digits, which are accepted by
++    ``int`` but are not allowed in HTTP header values.
+ 
+-    Any leading or trailing whitespace is stripped
++    Any surrounding whitespace is stripped.
+     """
+     value = value.strip()
++
+     if _plain_int_re.fullmatch(value) is None:
+         raise ValueError
+ 
+-    return int(value)
++    return int(value, base)
+diff --git a/src/werkzeug/debug/__init__.py b/src/werkzeug/debug/__init__.py
+index aa1b1407..2c23ceda 100644
+--- a/src/werkzeug/debug/__init__.py
++++ b/src/werkzeug/debug/__init__.py
+@@ -21,6 +21,7 @@ from os.path import join
+ from zlib import adler32
+ 
+ from .._internal import _log
++from .._internal import _plain_int
+ from ..exceptions import NotFound
+ from ..exceptions import SecurityError
+ from ..http import parse_cookie
+@@ -450,7 +451,7 @@ class DebuggedApplication:
+         ts_str, pin_hash = val.split("|", 1)
+ 
+         try:
+-            ts = int(ts_str)
++            ts = _plain_int(ts_str)
+         except ValueError:
+             return False
+ 
+diff --git a/src/werkzeug/http.py b/src/werkzeug/http.py
+index 411573c3..d082218f 100644
+--- a/src/werkzeug/http.py
++++ b/src/werkzeug/http.py
+@@ -18,6 +18,7 @@ from urllib.parse import quote
+ from urllib.parse import unquote
+ 
+ from ._internal import _dt_as_utc
++from ._internal import _plain_int
+ 
+ if t.TYPE_CHECKING:
+     from _typeshed.wsgi import WSGIEnvironment
+@@ -1147,7 +1148,7 @@ def parse_age(value: str | None = None) -> timedelta | None:
+     if not value:
+         return None
+     try:
+-        seconds = int(value)
++        seconds = _plain_int(value)
+     except ValueError:
+         return None
+     if seconds < 0:
+@@ -1167,10 +1168,9 @@ def dump_age(age: timedelta | int | None = None) -> str | None:
+     """
+     if age is None:
+         return None
++
+     if isinstance(age, timedelta):
+         age = int(age.total_seconds())
+-    else:
+-        age = int(age)
+ 
+     if age < 0:
+         raise ValueError("age cannot be negative")
+diff --git a/src/werkzeug/middleware/shared_data.py b/src/werkzeug/middleware/shared_data.py
+index bc1427c9..1c37f0b1 100644
+--- a/src/werkzeug/middleware/shared_data.py
++++ b/src/werkzeug/middleware/shared_data.py
+@@ -151,7 +151,7 @@ class SharedDataMiddleware:
+         return lambda: (
+             open(filename, "rb"),
+             datetime.fromtimestamp(os.path.getmtime(filename), tz=timezone.utc),
+-            int(os.path.getsize(filename)),
++            os.path.getsize(filename),
+         )
+ 
+     def get_file_loader(self, filename: str) -> _TLoader:
+diff --git a/src/werkzeug/serving.py b/src/werkzeug/serving.py
+index daf28292..f7dcc5ea 100644
+--- a/src/werkzeug/serving.py
++++ b/src/werkzeug/serving.py
+@@ -31,6 +31,7 @@ from urllib.parse import unquote
+ from urllib.parse import urlsplit
+ 
+ from ._internal import _log
++from ._internal import _plain_int
+ from ._internal import _wsgi_encoding_dance
+ from .datastructures import HeaderSet
+ from .exceptions import InternalServerError
+@@ -108,7 +109,7 @@ class DechunkedInput(io.RawIOBase):
+     def read_chunk_len(self) -> int:
+         try:
+             line = self._rfile.readline().decode("latin1")
+-            _len = int(line.strip(), 16)
++            _len = _plain_int(line, 16)
+         except ValueError as e:
+             raise OSError("Invalid chunk header") from e
+         if _len < 0:

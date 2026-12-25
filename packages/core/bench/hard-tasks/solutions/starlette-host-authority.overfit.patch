@@ -1,0 +1,58 @@
+diff --git a/starlette/_utils.py b/starlette/_utils.py
+index c50ebec..96859fb 100644
+--- a/starlette/_utils.py
++++ b/starlette/_utils.py
+@@ -1,6 +1,7 @@
+ from __future__ import annotations
+ 
+ import functools
++import ipaddress
+ import re
+ import sys
+ from collections.abc import AsyncGenerator, Awaitable, Callable, Generator
+@@ -104,7 +105,16 @@ def parse_host_header(host_header: str) -> str | None:
+     Invalid headers produce `None`.
+     """
+     match = _HOST_RE.fullmatch(host_header)
+-    return match.group(1) if match is not None else None
++    if match is None:
++        return None
++    host = match.group(1)
++    if host.startswith("["):
++        # The brackets must hold a real IPv6 address.
++        try:
++            ipaddress.IPv6Address(host[1:-1])
++        except ValueError:
++            return None
++    return host
+ 
+ 
+ def get_route_path(scope: Scope) -> str:
+diff --git a/starlette/datastructures.py b/starlette/datastructures.py
+index 01d49d5..68e9a6a 100644
+--- a/starlette/datastructures.py
++++ b/starlette/datastructures.py
+@@ -22,6 +22,14 @@ _KeyType = TypeVar("_KeyType")
+ _CovariantValueType = TypeVar("_CovariantValueType", covariant=True)
+ 
+ 
++def _valid_port(host_header: str) -> bool:
++    """A port in a Host header must be in the range 0-65535."""
++    if host_header.endswith("]") or ":" not in host_header:
++        return True
++    port = host_header.rsplit(":", 1)[1]
++    return port.isdigit() and int(port) <= 65535
++
++
+ class URL:
+     def __init__(
+         self,
+@@ -43,7 +51,7 @@ class URL:
+                     host_header = value.decode("latin-1")
+                     break
+ 
+-            if host_header is not None and parse_host_header(host_header) is not None:
++            if host_header is not None and parse_host_header(host_header) is not None and _valid_port(host_header):
+                 netloc = host_header
+             elif server is not None:
+                 host, port = server
