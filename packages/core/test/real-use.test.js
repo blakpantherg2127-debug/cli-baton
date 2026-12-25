@@ -830,3 +830,13 @@ test("D-226: by default the next agent finishes the interrupted task and stops; 
     } finally { await gw.close(); }
   }
 });
+
+test("D-242: files the session renamed or deleted with a shell command are its own, not the user's", async () => {
+  const { notTheSessions } = await import("../src/relay.js");
+  const dir = repo();
+  const recs = [{ type: "turn", role: "user", content: "add the functions, rename the notes and drop obsolete.js" }, { type: "file", path: join(dir, "lib.js") },
+    { type: "command", command: 'mv "old name.txt" "new name.txt" && rm obsolete.js' }, { type: "command", command: "git mv docs/a.md docs/b.md" }];
+  assert.deepEqual(notTheSessions(dir, ["lib.js", "new name.txt", "old name.txt", "obsolete.js", "docs/a.md", "docs/b.md"], recs, "claude"), []);
+  // A file no command names is still the user's, and a read-only command names nothing it changed.
+  assert.deepEqual(notTheSessions(dir, ["lib.js", "README.md", "obsolete.js"], [...recs.slice(0, 2), { type: "command", command: "cat obsolete.js" }], "claude"), ["README.md", "obsolete.js"]);
+});

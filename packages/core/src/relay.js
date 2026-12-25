@@ -234,8 +234,12 @@ export function notTheSessions(cwd, dirtyFiles, records, tool) {
   // No edit recorded: a command that writes may have made the changes, and a log with no tool activity
   // at all can't say who did; only a session that just read things (found for real) clearly didn't.
   if (!edited.size && (ran || !commands.length)) return [];
+  // A file a command that changes files names (`mv "old name.txt" new.txt`, `rm old.js`) is the session's
+  // too: agents rename and delete with the shell (found in a rehearsal, D-242: a pickup refused them).
+  const writes = commands.filter((r) => !readOnlyCommand(r.command)).map((r) => String(r.command));
+  const named = (f) => { const p = f.replace(/\\/g, "/"); const esc = (x) => x.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"); const re = new RegExp(`(?:^|[\\s'"=/])(?:${esc(p)}|${esc(p.split("/").pop())})(?=$|[\\s'";&|)])`); return writes.some((c) => re.test(c.replace(/\\/g, "/"))); };
   const LOCK = /(^|\/)(package-lock\.json|npm-shrinkwrap\.json|yarn\.lock|pnpm-lock\.yaml|bun\.lockb?|Cargo\.lock|poetry\.lock|uv\.lock|Pipfile\.lock|composer\.lock|Gemfile\.lock|go\.sum)$/i;
-  return dirtyFiles.filter((f) => !LOCK.test(f) && !edited.has(norm(f)) && !f.replace(/\\/g, "/").startsWith(".clibaton/"));
+  return dirtyFiles.filter((f) => !LOCK.test(f) && !edited.has(norm(f)) && !named(f) && !f.replace(/\\/g, "/").startsWith(".clibaton/"));
 }
 
 /**
