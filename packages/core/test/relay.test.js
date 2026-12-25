@@ -1054,3 +1054,20 @@ test("a slow suite: turns are told cli-baton runs it and to run only what they c
   assert.equal(turnLimit({}, slow).timeoutMs, 1800000 + 26 * 60000);
   assert.ok(SLOW_TESTS_MS === 120000 && testsAdvice({ verify: "x", testMs: 60000 }) === "");
 });
+
+test("a relay killed while its passing work was being checked checks it again on --resume, with no agent turn (D-248)", async () => {
+  const clock = { t: Date.now() }, log = [], dir = repo();
+  const gw = await createGateway({ adapters: [oneShot(log)], detect: false, now: () => clock.t, stateDir: join(dir, ".clibaton"), sharedStateDir: false, config: { targets: { aa: { adapter: "aa", provider: "a" } } } });
+  try {
+    assert.equal((await relay(gw, { ...quiet, cwd: dir, goal: "Write three steps.", verify: "node check.js", now: () => clock.t })).status, "done");
+    // The state as the process left it when it was killed after the passing turn, during the check of the work.
+    const { writeRelay } = await import("../src/relay.js");
+    const st = readRelay(gw);
+    st.status = "running"; st.pid = 999999999; delete st.summary; delete st.endedAt; delete st.merge;
+    writeRelay(gw, st);
+    const r = await relay(gw, { ...quiet, cwd: dir, resume: true, now: () => clock.t });
+    assert.equal(r.status, "done");
+    assert.equal(log.length, 1, `no agent turn on work that already passes; prompts: ${log.slice(1).join(" | ")}`);
+    assert.ok(!log.some((p) => /does not pass yet \(0 failed/.test(p)), "never told the tests fail when they pass");
+  } finally { await gw.close(); }
+});

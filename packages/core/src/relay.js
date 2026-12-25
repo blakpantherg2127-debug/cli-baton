@@ -687,6 +687,8 @@ async function runRelay(gw, o) {
   if (!o.resume && !(await git(o.cwd, ["rev-parse", "--verify", "--quiet", "HEAD"], o.signal)).ok) throw new GatewayError("the repository has no commits yet, so a relay has nothing to branch from", { code: "INVALID_REQUEST", hint: "Commit what's there first (`git add -A` then `git commit -m start`), then run the relay again." });
   const existing = o.resume ? pickResumable(gw, o) : readRelay(gw);
   let st = o.resume ? existing : null, fresh = false;
+  // Its process ended while it ran (a crash or a kill): known before the resume marks it running again.
+  const crashedRun = Boolean(o.resume && st?.status === "running");
   // Resuming a relay you dismissed makes it yours again: it shows on the dashboard and in "Needs
   // you" once more (D-174). Kept, it ran and finished out of sight.
   if (st?.dismissedAt) delete st.dismissedAt;
@@ -1366,7 +1368,9 @@ async function runRelay(gw, o) {
     }
   };
   // A relay resumed while it waited for a check or an approval asks for it again before any agent works.
-  let regate = Boolean(st.pendingApproval);
+  // So does a relay whose process ended after a passing turn, while the work was being checked (found
+  // in a rehearsal, D-248): it gave an agent another turn, told that the tests "do not pass yet (0 failed)".
+  let regate = Boolean(st.pendingApproval) || (crashedRun && st.turns.length > 0 && !st.inFlight && !st.uncommitted && !st.pendingVerification && !st.pendingRequirements && !st.pendingReview && passesTask(st, lastTests));
   // A picked-up session that had already finished (it ended on its answer) and whose work passes the
   // tests before any change: check what was asked before any agent turn (D-216). Found for real: a
   // Codex session finished but couldn't run the tests in its sandbox; the relay's baseline passed 440
@@ -1390,8 +1394,8 @@ async function runRelay(gw, o) {
     if (regate) {
       regate = false;
       const at = (await git(o.cwd, ["rev-parse", "HEAD"], o.signal)).out;
-      if (at === st.pendingApproval.commit && passesTask(st, lastTests)) {
-        info(`  the work on ${at.slice(0, 7)} passed before and waits for ${st.pendingApproval.kind === "review" ? "a review" : "a check of what was asked"}; asking again`);
+      if (at === (st.pendingApproval?.commit ?? st.turns.at(-1)?.head) && passesTask(st, lastTests)) {
+        info(`  the work on ${at.slice(0, 7)} passed before and waits for ${st.pendingApproval?.kind === "review" ? "a review" : "a check of what was asked"}; asking again`);
         const r = await onPass(st.turns.at(-1)?.target);
         if (r) return r;
         continue;
