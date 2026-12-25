@@ -3,7 +3,7 @@
 // status (`claude auth status`, `codex login status`: local, no model call) and say so.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync } from "node:fs";
+import { mkdirSync, mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { spawnSync } from "node:child_process";
@@ -39,4 +39,17 @@ test("what each CLI says about its sign-in, and an older one that can't say", as
   assert.equal((await signInStatus("claude", FAKE_CLI_PATH, env({ FAKE_CLI_KIND: "claude", FAKE_CLI_LEGACY: "1" }))).signedIn, null, "no auth command: unknown, not signed out");
   assert.equal((await signInStatus("codex", FAKE_CLI_PATH, env({ FAKE_CLI_KIND: "codex", FAKE_CLI_SIGNED_OUT: "1", CODEX_API_KEY: "k" }))).signedIn, null, "a key in the environment signs codex exec in");
   assert.equal((await signInStatus("gemini-cli", FAKE_CLI_PATH, env())).signedIn, null);
+});
+
+test("doctor names the model behind each agent, and the others you used in OpenCode (D-254)", async () => {
+  const data = mkdtempSync(join(tmpdir(), "oc-models-")); mkdirSync(join(data, "opencode"), { recursive: true });
+  const { DatabaseSync } = await import("node:sqlite"), { openCodeDbPath } = await import("../src/opencode-db.js");
+  const db = new DatabaseSync(openCodeDbPath({ XDG_DATA_HOME: data }));
+  db.exec("CREATE TABLE session (id TEXT PRIMARY KEY, title TEXT); CREATE TABLE message (id TEXT PRIMARY KEY, session_id TEXT, time_created INTEGER, data TEXT); INSERT INTO session VALUES ('s', 'mine')");
+  for (const [i, providerID, modelID] of [[1, "opencode", "big-pickle"], [2, "deepseek", "deepseek-v4-pro"]]) db.prepare("INSERT INTO message VALUES (?,?,?,?)").run(`m${i}`, "s", i, JSON.stringify({ role: "assistant", providerID, modelID, finish: "stop" }));
+  db.close();
+  const out = run({ XDG_DATA_HOME: data, OPENCODE_BIN: FAKE_CLI_PATH }, "doctor");
+  assert.match(out, /✓ opencode +opencode \(deepseek\/deepseek-v4-pro\)/, out);
+  assert.match(out, /also used there: opencode\/big-pickle/, out);
+  assert.match(out, /✓ codex +codex \(its default model\)/, out);
 });
