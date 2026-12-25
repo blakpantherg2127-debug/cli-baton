@@ -735,8 +735,7 @@ test("relay in a worktree: a process the setup command starts is the project's, 
 
 /** Resolves every conflict block in `file` by keeping both sides, ours first. */
 function keepBoth(file) {
-  writeFileSync(file, readFileSync(file, "utf8").replace(/^<<<<<<< [^\n]*\n([\s\S]*?)^=======\r?\n([\s\S]*?)^>>>>>>> [^\n]*\n/gm, "$1$2"));
-}
+  writeFileSync(file, readFileSync(file, "utf8").replace(/^}
 
 test("relay in a worktree: when the branch it goes into moves and conflicts, the next agent resolves the merge, and the work handed back merges cleanly", async () => {
   const clock = { t: Date.parse("2026-12-17T10:00:00Z") };
@@ -1054,6 +1053,7 @@ test("a slow suite: turns are told cli-baton runs it and to run only what they c
   assert.equal(turnLimit({}, slow).timeoutMs, 1800000 + 26 * 60000);
   assert.ok(SLOW_TESTS_MS === 120000 && testsAdvice({ verify: "x", testMs: 60000 }) === "");
 });
+<<<<<<< HEAD
 
 test("work an agent committed itself before its limit is still handed on, and counted as cut off (D-240)", async () => {
   const clock = { t: Date.now() }, prompts = [], dir = repo();
@@ -1101,4 +1101,25 @@ test("after two agents are cut off in a row, the next one is told who did which 
   assert.match(text, /aa and bb started this/, text);
   assert.ok(text.includes(`git show ${a.slice(0, 8)}`) && text.includes(`git show ${b.slice(0, 8)}`), text);
   assert.match(text, new RegExp(`${a.slice(0, 8)} \\(aa\\)`)); assert.match(text, new RegExp(`${b.slice(0, 8)} \\(bb\\)`));
+});
+
+test("the next agent's handoff shows the branch as it is now, not as it was before cli-baton's last commit (D-246)", async () => {
+  const clock = { t: Date.now() }, prompts = [], dir = repo();
+  let n = 0;
+  const aa = { id: "aa", kind: "cli", capabilities: () => ({ agentMode: true }), invoke: async (req) => {
+    const f = join(req.cwd, "steps.txt");
+    writeFileSync(f, `${readFileSync(f, "utf8")}aa step ${++n}\n`);
+    if (n === 2) throw new GatewayError("limit", { code: "QUOTA_LIMIT", untilMs: clock.t + 3600000 });
+    return { text: "Wrote a step.", usage: { input: 1, output: 1 } };
+  } };
+  const other = agent("bb", { clock, log: [] }), bb = { ...other, invoke: async (req, ctx) => { prompts.push(req.prompt); return other.invoke(req, ctx); } };
+  const gw = await createGateway({ adapters: [aa, bb], detect: false, now: () => clock.t, stateDir: join(dir, ".clibaton"), sharedStateDir: false, config: { targets: { aa: { adapter: "aa", provider: "a" }, bb: { adapter: "bb", provider: "b" } } } });
+  try {
+    assert.equal((await relay(gw, { ...quiet, cwd: dir, goal: "Write three steps.", verify: "node check.js", on: ["aa", "bb"], now: () => clock.t })).status, "done");
+    const st = readRelay(gw);
+    const atHandoff = st.partials[0].commit.slice(0, 7);
+    assert.match(prompts[0], /### Workspace/, prompts[0]);
+    assert.match(prompts[0], new RegExp(`Branch \\S+ at ${atHandoff}`), "the branch as the next agent finds it");
+    assert.doesNotMatch(prompts[0], /current diff \(git diff HEAD\)/, "everything is committed: no stale diff of the first turn's work");
+  } finally { await gw.close(); }
 });
