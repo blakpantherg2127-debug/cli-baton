@@ -217,3 +217,15 @@ test("a relay that refuses to start gives its reason; one that started doesn't",
   assert.equal(relayRefusal("Relay started on branch baton/relay-1 (session s)\n[QUOTA_LIMIT] later trouble\n"), null);
   assert.equal(relayRefusal(""), null);
 });
+
+test("D-236: an agent used for the first time while the watcher runs is watched too", async () => {
+  const root = mkdtempSync(join(tmpdir(), "watch-first-")), claude = join(root, "claude"), codex = join(root, "codex"), walls = [];
+  const w = watchWalls({ dirs: { claude, codex }, onWall: (x) => walls.push(x), now: () => NOW, pollMs: 50 });
+  try {
+    assert.equal(w.watching, 0);
+    mkdirSync(join(claude, "proj"), { recursive: true });
+    writeFileSync(join(claude, "proj", "first.jsonl"), claudeRec() + "\n");
+    assert.ok(await waitFor(() => walls.length === 1), "its first session's limit is seen");
+    assert.equal(w.watching, 1);
+  } finally { w.close(); }
+});

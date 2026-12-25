@@ -60,9 +60,9 @@ test("what's new is the changes since the old commit, without their numbers", ()
   assert.equal(commitOf(mkdtempSync(join(tmpdir(), "norepo-"))), null);
 });
 
-test("for real: watch --install starts a watcher, --refresh replaces it and adds the missing hook", { skip: process.platform === "darwin" ? "launchd would load a real agent" : false, timeout: 110000 }, async () => {
+test("for real, where no agent was used yet: watch --install starts a watcher, --refresh replaces it and adds the missing hook, and it ends when told to", { skip: process.platform === "darwin" ? "launchd would load a real agent" : false, timeout: 110000 }, async () => {
   const h = mkdtempSync(join(tmpdir(), "refresh-")), dir = join(h, "state"), claude = join(h, ".claude");
-  mkdirSync(join(claude, "projects"), { recursive: true });
+  mkdirSync(claude, { recursive: true }); // no projects/ in it: Claude Code was never run (D-236)
   const env = { ...process.env, HOME: h, USERPROFILE: h, APPDATA: join(h, "roaming"), LOCALAPPDATA: join(h, "local"), XDG_CONFIG_HOME: join(h, "config"), XDG_STATE_HOME: join(h, "xstate"),
     CLAUDE_CONFIG_DIR: claude, CODEX_HOME: join(h, ".codex"), CLI_BATON_STATE_DIR: dir, CLIBATON_NO_SYSTEMD: "1", CLI_BATON_NO_TIP: "1" };
   delete env.CLIBATON_NO_SERVICE_START;
@@ -79,8 +79,13 @@ test("for real: watch --install starts a watcher, --refresh replaces it and adds
     assert.match(two.stdout, /added a hook[\s\S]*✓ the watcher restarted on this version/, two.stdout + two.stderr);
     last = runningWatcher(dir);
     assert.ok(last && last !== first, `${first} → ${last}`);
+    assert.match(cli("watch", "--status").stdout, new RegExp(`running now \\(pid ${last}\\)`));
     assert.match(readFileSync(settings, "utf8"), /cli-baton-restart\.js/);
     assert.ok(await until(() => { try { process.kill(first, 0); return false; } catch { return true; } }), "the old one is gone");
+    process.kill(last);
+    assert.ok(await until(() => { try { process.kill(last, 0); return false; } catch { return true; } }), "a stopped watcher ends, instead of staying behind without watching (D-236)");
+    assert.match(cli("watch", "--status").stdout, /not running now; the end of its log:[\s\S]*Neither has been used on this computer yet/);
+    last = null;
   } finally {
     if (last) { try { process.kill(last); } catch { /* gone */ } }
   }
