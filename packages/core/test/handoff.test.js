@@ -307,3 +307,21 @@ test("sentences are never split inside inline code (found for real)", async () =
   const { newLedger } = await import("../src/requirements.js");
   assert.ok(newLedger(goal).items.some((i) => /CAN YOU TEST IT\. THEN STOP".`, the goal picks up/.test(i.text)));
 });
+
+test("a relay's own \"continue\" prompts are not the user's request; a correction is (D-243)", () => {
+  const brief = "## Brief from cli-baton\n### This project\n- The test command is `node check.js`.\n\n## The task\nAdd add, sub and mul to lib.js\n\nWork in this repository until the task is complete. When you are done, `node check.js` must pass.";
+  const s = session([
+    ["user", brief], ["assistant", "Added add() to lib.js."],
+    ["user", "Continue the task. `node check.js` does not pass yet (2 failed, 1 passed). Failing: sub; mul."], ["assistant", "Added sub() to lib.js."],
+    ["user", "The user corrected the task. Where this differs from what was asked before, this holds now:\n- no, use plain function declarations instead of arrow functions\n\nContinue the task. `node check.js` does not pass yet (1 failed, 2 passed)."], ["assistant", "Switched to function declarations."],
+    ["user", "Continue the task. `node check.js` does not pass yet (1 failed, 2 passed)."], ["assistant", "Working on mul."]
+  ]);
+  const h = renderHandoff(buildSkeleton(s));
+  assert.match(h, /Latest request from the user: no, use plain function declarations instead of arrow functions/, h);
+  assert.doesNotMatch(h, /Latest request from the user: Continue the task/, h);
+  assert.doesNotMatch(h, /does not pass yet/, "a test count from an old prompt is no fact for the next agent");
+  // Without a correction there is no "latest request" beyond the goal.
+  const plain = renderHandoff(buildSkeleton(session([["user", brief], ["assistant", "Added add()."], ["user", "Continue the task. `node check.js` does not pass yet (2 failed, 1 passed)."], ["assistant", "Added sub()."]])));
+  assert.doesNotMatch(plain, /Latest request/, plain);
+  assert.match(plain, /Goal: Add add, sub and mul to lib\.js/);
+});
