@@ -735,7 +735,8 @@ test("relay in a worktree: a process the setup command starts is the project's, 
 
 /** Resolves every conflict block in `file` by keeping both sides, ours first. */
 function keepBoth(file) {
-  writeFileSync(file, readFileSync(file, "utf8").replace(/^}
+  writeFileSync(file, readFileSync(file, "utf8").replace(/^<<<<<<< [^\n]*\n([\s\S]*?)^=======\r?\n([\s\S]*?)^>>>>>>> [^\n]*\n/gm, "$1$2"));
+}
 
 test("relay in a worktree: when the branch it goes into moves and conflicts, the next agent resolves the merge, and the work handed back merges cleanly", async () => {
   const clock = { t: Date.parse("2026-12-17T10:00:00Z") };
@@ -1053,7 +1054,6 @@ test("a slow suite: turns are told cli-baton runs it and to run only what they c
   assert.equal(turnLimit({}, slow).timeoutMs, 1800000 + 26 * 60000);
   assert.ok(SLOW_TESTS_MS === 120000 && testsAdvice({ verify: "x", testMs: 60000 }) === "");
 });
-<<<<<<< HEAD
 
 test("work an agent committed itself before its limit is still handed on, and counted as cut off (D-240)", async () => {
   const clock = { t: Date.now() }, prompts = [], dir = repo();
