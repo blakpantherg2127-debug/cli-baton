@@ -26,7 +26,8 @@ the work during the wait.
 log" finished 5 of 6, and "read the git diff and carry on" 2 of 6.
 
 **When you don't need it:** a task that fits inside your usage limit. On [eight of those, run
-twice](docs/bench/PLAIN-RELAY.md), one agent with a careful prompt got every one right. So did `relay`,
+twice](docs/bench/PLAIN-RELAY.md), one agent with a careful prompt got every one right, and so did it on
+[nine harder ones](docs/bench/HARD-TASKS.md). So did `relay`,
 but it took about twice as long and about 50% more tokens.
 
 **Start:** [docs/QUICKSTART.md](docs/QUICKSTART.md), from install to a first finished relay in six steps.

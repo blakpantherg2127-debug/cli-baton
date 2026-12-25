@@ -1,0 +1,31 @@
+diff --git a/src/tag/scalar/float_yaml11.ts b/src/tag/scalar/float_yaml11.ts
+index ec4b616..7ce7bbd 100644
+--- a/src/tag/scalar/float_yaml11.ts
++++ b/src/tag/scalar/float_yaml11.ts
+@@ -58,7 +58,10 @@ const floatYaml11Tag = defineScalarTag('tag:yaml.org,2002:float', {
+   implicitFirstChars: ['-', '+', '.', ...'0123456789'],
+   resolve: resolveYamlFloat,
+   identify: (object) => Object.prototype.toString.call(object) === '[object Number]' &&
+-    (object % 1 !== 0 || Object.is(object, -0)),
++    // Also claim integer-valued numbers that stringify in exponential notation
++    // (>= 1e21), since their `!!int` text would be invalid; `represent` emits a
++    // valid float form for them.
++    (object % 1 !== 0 || Object.is(object, -0) || /e/i.test(object.toString(10))),
+   represent: representYamlFloat
+ })
+ 
+diff --git a/src/tag/scalar/int_yaml11.ts b/src/tag/scalar/int_yaml11.ts
+index 8426333..3448824 100644
+--- a/src/tag/scalar/int_yaml11.ts
++++ b/src/tag/scalar/int_yaml11.ts
+@@ -48,7 +48,9 @@ const intYaml11Tag = defineScalarTag('tag:yaml.org,2002:int', {
+   implicitFirstChars: ['-', '+', ...'0123456789'],
+   resolve: resolveYamlInteger,
+   identify: (object) => Object.prototype.toString.call(object) === '[object Number]' &&
+-    (object % 1 === 0 && !Object.is(object, -0)),
++    // Large integers (>= 1e21) stringify in exponential notation, which is not
++    // valid `!!int` text. Reject them here so they fall through to the float tag.
++    (object % 1 === 0 && !Object.is(object, -0) && !/e/i.test(object.toString(10))),
+   represent: (object: number) => object.toString(10)
+ })
+ 

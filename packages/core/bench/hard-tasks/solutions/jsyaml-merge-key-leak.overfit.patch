@@ -1,0 +1,79 @@
+diff --git a/src/index.ts b/src/index.ts
+index c6b7007..ca2fd7c 100644
+--- a/src/index.ts
++++ b/src/index.ts
+@@ -9,7 +9,6 @@ export {
+ 
+ export {
+   NOT_RESOLVED,
+-  MERGE_KEY,
+   defineScalarTag,
+   defineSequenceTag,
+   defineMappingTag,
+diff --git a/src/parser/constructor.ts b/src/parser/constructor.ts
+index e91af10..e2b2784 100644
+--- a/src/parser/constructor.ts
++++ b/src/parser/constructor.ts
+@@ -10,7 +10,6 @@ import {
+ import { getScalarValue } from './parser_scalar.ts'
+ import { CORE_SCHEMA, type Schema } from '../schema.ts'
+ import {
+-  MERGE_KEY,
+   NOT_RESOLVED,
+   type MappingTagDefinition,
+   type ScalarTagDefinition,
+@@ -276,7 +275,7 @@ function addMappingValue (state: ConstructorState, frame: MappingFrame, key: unk
+   state.position = frame.keyPosition
+ 
+   // `<<` is intercepted before dedup, so a repeated merge key is allowed.
+-  if (key === MERGE_KEY) {
++  if (key === '<<') {
+     mergeSource(state, frame, value, tag)
+     return
+   }
+diff --git a/src/tag.ts b/src/tag.ts
+index 2457373..cc22201 100644
+--- a/src/tag.ts
++++ b/src/tag.ts
+@@ -5,13 +5,6 @@
+  */
+ const NOT_RESOLVED: unique symbol = Symbol('NOT_RESOLVED')
+ 
+-/**
+- * Constructed value of the YAML merge key (`<<`).
+- *
+- * @category Tags
+- */
+-const MERGE_KEY: unique symbol = Symbol('MERGE_KEY')
+-
+ /**
+  * Options for {@link defineScalarTag}.
+  *
+@@ -273,7 +266,6 @@ function defineMappingTag<Carrier, Result = Carrier> (tagName: string, options:
+ 
+ export {
+   NOT_RESOLVED,
+-  MERGE_KEY,
+   defineScalarTag,
+   defineSequenceTag,
+   defineMappingTag,
+diff --git a/src/tag/scalar/merge.ts b/src/tag/scalar/merge.ts
+index 590a035..5183f2f 100644
+--- a/src/tag/scalar/merge.ts
++++ b/src/tag/scalar/merge.ts
+@@ -1,4 +1,4 @@
+-import { defineScalarTag, MERGE_KEY, NOT_RESOLVED } from '../../tag.ts'
++import { defineScalarTag, NOT_RESOLVED } from '../../tag.ts'
+ 
+ /**
+  * Enables merge keys in {@link CORE_SCHEMA} when added with
+@@ -11,7 +11,8 @@ const mergeTag = defineScalarTag('tag:yaml.org,2002:merge', {
+   // source.charAt(0) over matched implicit inputs: '<' ('<<').
+   implicitFirstChars: ['<'],
+   resolve: (source, isExplicit) => {
+-    if (source === '<<' || (isExplicit && source === '')) return MERGE_KEY
++    // Resolve to the plain string, so `<<` used as a value stays a string.
++    if (source === '<<' || (isExplicit && source === '')) return '<<'
+     return NOT_RESOLVED
+   },
+   identify: () => false

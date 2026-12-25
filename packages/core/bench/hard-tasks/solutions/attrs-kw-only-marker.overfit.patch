@@ -1,0 +1,89 @@
+diff --git a/src/attr/_make.py b/src/attr/_make.py
+index 56e3d1f..93c66c1 100644
+--- a/src/attr/_make.py
++++ b/src/attr/_make.py
+@@ -57,6 +57,9 @@ _EMPTY_METADATA_SINGLETON = types.MappingProxyType({})
+ # Unique object for unequivocal getattr() defaults.
+ _SENTINEL = sentinel("_SENTINEL")
+ 
++# Marks the point after which fields are keyword-only.
++KW_ONLY = sentinel("KW_ONLY")
++
+ _DEFAULT_ON_SETATTR = setters.pipe(setters.convert, setters.validate)
+ 
+ 
+@@ -429,8 +432,10 @@ def _transform_attrs(
+     cd = cls.__dict__
+     anns = _get_annotations(cls)
+ 
++    default_kw_only = kw_only is not ClassProps.KeywordOnly.NO
++
+     if these is not None:
+-        ca_list = list(these.items())
++        ca_list = [(name, ca, default_kw_only) for name, ca in these.items()]
+     elif auto_attribs is True:
+         ca_names = {
+             name
+@@ -443,11 +448,15 @@ def _transform_attrs(
+             if _is_class_var(type):
+                 continue
+             annot_names.add(attr_name)
++            if type is KW_ONLY:
++                default_kw_only = True
++                continue
++
+             a = cd.get(attr_name, NOTHING)
+ 
+             if a.__class__ is not _CountingAttr:
+                 a = attrib(a)
+-            ca_list.append((attr_name, a))
++            ca_list.append((attr_name, a, default_kw_only))
+ 
+         unannotated = ca_names - annot_names
+         if unannotated:
+@@ -461,7 +470,7 @@ def _transform_attrs(
+     else:
+         ca_list = sorted(
+             (
+-                (name, attr)
++                (name, attr, default_kw_only)
+                 for name, attr in cd.items()
+                 if attr.__class__ is _CountingAttr
+             ),
+@@ -469,15 +478,9 @@ def _transform_attrs(
+         )
+ 
+     fca = Attribute.from_counting_attr
+-    no = ClassProps.KeywordOnly.NO
+     own_attrs = [
+-        fca(
+-            attr_name,
+-            ca,
+-            kw_only is not no,
+-            anns.get(attr_name),
+-        )
+-        for attr_name, ca in ca_list
++        fca(name, ca, is_kw_only, anns.get(name))
++        for name, ca, is_kw_only in ca_list
+     ]
+ 
+     if collect_by_mro:
+diff --git a/src/attrs/__init__.py b/src/attrs/__init__.py
+index 5a1f8cd..2ff7526 100644
+--- a/src/attrs/__init__.py
++++ b/src/attrs/__init__.py
+@@ -1,5 +1,6 @@
+ # SPDX-License-Identifier: MIT
+ 
++from attr._make import KW_ONLY
+ from attr import (
+     NOTHING,
+     Attribute,
+@@ -29,6 +30,7 @@ from . import exceptions, filters, setters
+ 
+ 
+ __all__ = [
++    "KW_ONLY",
+     "NOTHING",
+     "Attribute",
+     "AttrsInstance",

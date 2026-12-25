@@ -1,0 +1,73 @@
+diff --git a/lib/proto.js b/lib/proto.js
+index 4009452..43028b6 100644
+--- a/lib/proto.js
++++ b/lib/proto.js
+@@ -25,7 +25,8 @@ const {
+   redactFmtSym,
+   stringifySym,
+   formatOptsSym,
+-  stringifiersSym
++  stringifiersSym,
++  msgPrefixSym
+ } = require('./symbols')
+ const {
+   getLevel,
+@@ -138,6 +139,10 @@ function child (bindings, options) {
+     instance[formatOptsSym] = formatOpts
+   }
+ 
++  if (typeof options.msgPrefix === 'string') {
++    instance[msgPrefixSym] = options.msgPrefix
++  }
++
+   instance[chindingsSym] = asChindings(instance, bindings)
+   const childLevel = options.level || this.level
+   instance[setLevelSym](childLevel)
+diff --git a/lib/symbols.js b/lib/symbols.js
+index 2a0228e..08c0e88 100644
+--- a/lib/symbols.js
++++ b/lib/symbols.js
+@@ -27,6 +27,7 @@ const errorKeySym = Symbol('pino.errorKey')
+ const nestedKeySym = Symbol('pino.nestedKey')
+ const nestedKeyStrSym = Symbol('pino.nestedKeyStr')
+ const mixinMergeStrategySym = Symbol('pino.mixinMergeStrategy')
++const msgPrefixSym = Symbol('pino.msgPrefix')
+ 
+ const wildcardFirstSym = Symbol('pino.wildcardFirst')
+ 
+@@ -66,5 +67,6 @@ module.exports = {
+   formattersSym,
+   hooksSym,
+   nestedKeyStrSym,
+-  mixinMergeStrategySym
++  mixinMergeStrategySym,
++  msgPrefixSym
+ }
+diff --git a/lib/tools.js b/lib/tools.js
+index e16c0c7..16e3da2 100644
+--- a/lib/tools.js
++++ b/lib/tools.js
+@@ -21,7 +21,8 @@ const {
+   formattersSym,
+   messageKeySym,
+   errorKeySym,
+-  nestedKeyStrSym
++  nestedKeyStrSym,
++  msgPrefixSym
+ } = require('./symbols')
+ const { isMainThread } = require('worker_threads')
+ const transport = require('./transport')
+@@ -52,9 +53,12 @@ function genLog (level, hook) {
+         msg = n.shift()
+         formatParams = n
+       }
++      if (this[msgPrefixSym] && msg) msg = this[msgPrefixSym] + msg
+       this[writeSym](o, format(msg, formatParams, this[formatOptsSym]), level)
+     } else {
+-      this[writeSym](null, format(o === undefined ? n.shift() : o, n, this[formatOptsSym]), level)
++      let msg = o === undefined ? n.shift() : o
++      if (this[msgPrefixSym] && msg) msg = this[msgPrefixSym] + msg
++      this[writeSym](null, format(msg, n, this[formatOptsSym]), level)
+     }
+   }
+ }

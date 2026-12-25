@@ -1,0 +1,70 @@
+diff --git a/src/rules_core/inline.ts b/src/rules_core/inline.ts
+index 98ea579..6567ce6 100644
+--- a/src/rules_core/inline.ts
++++ b/src/rules_core/inline.ts
+@@ -3,6 +3,12 @@ import type StateCore from './state_core.ts'
+ export default function inline (state: StateCore): void {
+   const tokens = state.tokens
+ 
++  // Repeated references to a long URL or title can produce quadratic output.
++  // Like cmark, allow at least 100000 characters across the whole document.
++  if (state.env?.references) {
++    state.env.referenceBudget = Math.max(100000, state.src.length)
++  }
++
+   // Parse inlines
+   for (let i = 0, l = tokens.length; i < l; i++) {
+     const tok = tokens[i]
+diff --git a/src/rules_inline/image.ts b/src/rules_inline/image.ts
+index 3a11059..45b8754 100644
+--- a/src/rules_inline/image.ts
++++ b/src/rules_inline/image.ts
+@@ -107,6 +107,15 @@ export default function image (state: StateInline, silent: boolean): boolean {
+     }
+     href = ref.href
+     title = ref.title
++
++    if (state.env.referenceBudget !== undefined) {
++      const cost = href.length + (title?.length ?? 0)
++      if (cost > state.env.referenceBudget) {
++        state.pos = oldPos
++        return false
++      }
++      if (!silent) { state.env.referenceBudget -= cost }
++    }
+   }
+ 
+   //
+diff --git a/src/rules_inline/link.ts b/src/rules_inline/link.ts
+index c60c5c6..b35f732 100644
+--- a/src/rules_inline/link.ts
++++ b/src/rules_inline/link.ts
+@@ -111,6 +111,15 @@ export default function link (state: StateInline, silent: boolean): boolean {
+     }
+     href = ref.href
+     title = ref.title
++
++    if (state.env.referenceBudget !== undefined) {
++      const cost = href.length + (title?.length ?? 0)
++      if (cost > state.env.referenceBudget) {
++        state.pos = oldPos
++        return false
++      }
++      if (!silent) { state.env.referenceBudget -= cost }
++    }
+   }
+ 
+   //
+diff --git a/src/types.ts b/src/types.ts
+index c29d082..7f6a8ed 100644
+--- a/src/types.ts
++++ b/src/types.ts
+@@ -12,6 +12,8 @@ export interface Reference {
+ export interface Env {
+   [key: string | symbol]: unknown
+   references?: Record<string, Reference>
++  /** Remaining combined length of URLs and titles available for reference expansion. */
++  referenceBudget?: number
+ }
+ 
+ /** Delimiter entry used by emphasis-like inline rules. */

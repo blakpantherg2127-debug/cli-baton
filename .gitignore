@@ -18,3 +18,4 @@ packages/core/eval/results/
 
 # Left by scripts/install.sh and install.ps1 in the app folder they clone
 .cli-baton-install.json
+packages/core/bench/hard-tasks/proofs/

@@ -1,0 +1,115 @@
+diff --git a/src/index.ts b/src/index.ts
+index c6b7007..ca2fd7c 100644
+--- a/src/index.ts
++++ b/src/index.ts
+@@ -9,7 +9,6 @@ export {
+ 
+ export {
+   NOT_RESOLVED,
+-  MERGE_KEY,
+   defineScalarTag,
+   defineSequenceTag,
+   defineMappingTag,
+diff --git a/src/parser/constructor.ts b/src/parser/constructor.ts
+index e91af10..f821c29 100644
+--- a/src/parser/constructor.ts
++++ b/src/parser/constructor.ts
+@@ -10,7 +10,6 @@ import {
+ import { getScalarValue } from './parser_scalar.ts'
+ import { CORE_SCHEMA, type Schema } from '../schema.ts'
+ import {
+-  MERGE_KEY,
+   NOT_RESOLVED,
+   type MappingTagDefinition,
+   type ScalarTagDefinition,
+@@ -21,6 +20,8 @@ import { tagNameFull } from '../common/tagname.ts'
+ 
+ const NO_RANGE = -1
+ 
++const MERGE_TAG_NAME = 'tag:yaml.org,2002:merge'
++
+ interface DocumentFrame {
+   kind: 'document'
+   position: number
+@@ -46,6 +47,8 @@ interface MappingFrame {
+   key: unknown
+   keyPosition: number
+   hasKey: boolean
++  // The key slot drops its tag, but `<<` is recognized by tag, not by value.
++  keyIsMerge: boolean
+   // Keys brought in by a merge that an explicit pair is still allowed to
+   // override. Lazily allocated: stays null for mappings without `<<`.
+   overridable: Set<unknown> | null
+@@ -276,7 +279,7 @@ function addMappingValue (state: ConstructorState, frame: MappingFrame, key: unk
+   state.position = frame.keyPosition
+ 
+   // `<<` is intercepted before dedup, so a repeated merge key is allowed.
+-  if (key === MERGE_KEY) {
++  if (frame.keyIsMerge) {
+     mergeSource(state, frame, value, tag)
+     return
+   }
+@@ -311,6 +314,7 @@ function addValue (state: ConstructorState, value: unknown, tag: AnyTag) {
+     frame.key = value
+     frame.keyPosition = state.position
+     frame.hasKey = true
++    frame.keyIsMerge = tag.tagName === MERGE_TAG_NAME
+   }
+ }
+ 
+@@ -409,6 +413,7 @@ function constructFromEvents (events: Event[], options: ConstructorOptions): unk
+           key: undefined,
+           keyPosition: state.position,
+           hasKey: false,
++          keyIsMerge: false,
+           overridable: null
+         })
+         break
+diff --git a/src/tag.ts b/src/tag.ts
+index 2457373..cc22201 100644
+--- a/src/tag.ts
++++ b/src/tag.ts
+@@ -5,13 +5,6 @@
+  */
+ const NOT_RESOLVED: unique symbol = Symbol('NOT_RESOLVED')
+ 
+-/**
+- * Constructed value of the YAML merge key (`<<`).
+- *
+- * @category Tags
+- */
+-const MERGE_KEY: unique symbol = Symbol('MERGE_KEY')
+-
+ /**
+  * Options for {@link defineScalarTag}.
+  *
+@@ -273,7 +266,6 @@ function defineMappingTag<Carrier, Result = Carrier> (tagName: string, options:
+ 
+ export {
+   NOT_RESOLVED,
+-  MERGE_KEY,
+   defineScalarTag,
+   defineSequenceTag,
+   defineMappingTag,
+diff --git a/src/tag/scalar/merge.ts b/src/tag/scalar/merge.ts
+index 590a035..35c1fee 100644
+--- a/src/tag/scalar/merge.ts
++++ b/src/tag/scalar/merge.ts
+@@ -1,4 +1,4 @@
+-import { defineScalarTag, MERGE_KEY, NOT_RESOLVED } from '../../tag.ts'
++import { defineScalarTag, NOT_RESOLVED } from '../../tag.ts'
+ 
+ /**
+  * Enables merge keys in {@link CORE_SCHEMA} when added with
+@@ -10,8 +10,10 @@ const mergeTag = defineScalarTag('tag:yaml.org,2002:merge', {
+   implicit: true,
+   // source.charAt(0) over matched implicit inputs: '<' ('<<').
+   implicitFirstChars: ['<'],
++  // Merge semantics live in the tag, not in the value: the constructor acts on
++  // a key tagged `!!merge`, so `<<` anywhere else is just this string.
+   resolve: (source, isExplicit) => {
+-    if (source === '<<' || (isExplicit && source === '')) return MERGE_KEY
++    if (source === '<<' || (isExplicit && source === '')) return '<<'
+     return NOT_RESOLVED
+   },
+   identify: () => false
