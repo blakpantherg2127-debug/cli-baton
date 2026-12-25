@@ -947,10 +947,17 @@ Then run \`${SELF} detect\` again. \`${SELF} doctor\` explains anything that loo
       const ocDesktop = existsSyncSafe(openCodeDbPath(process.env));
       const ocNote = "OpenCode Desktop found: its sessions can be continued (continue, relay --pickup); the opencode command isn't on PATH, so it takes no relay turns (set OPENCODE_BIN to use it)";
       const { signInStatus } = await import("../src/probe.js");
+      const { openCodeModelsUsed } = await import("../src/opencode-db.js");
+      // The model behind each name, unless the name says it: "opencode" alone told nothing (D-254).
+      const named = (id) => { const m = gw.config.targets[id]?.model; return m && (id.includes(m) || m.startsWith(id)) ? id : `${id} (${m ?? "its default model"})`; };
       for (const d of gw.detected) {
         const s = d.found ? await signInStatus(d.adapter, gw.config.targets[d.targets[0]]?.bin, process.env) : { signedIn: null };
         if (s.signedIn === false) { console.log(`! ${d.adapter.padEnd(18)} installed, but not signed in: run \`${s.fix}\`, then \`cli-baton doctor\` again (${d.targets.join(", ")})`); continue; }
-        console.log(`${d.found ? "✓" : "·"} ${d.adapter.padEnd(18)} ${d.found ? d.targets.join(", ") : d.adapter === "opencode" && ocDesktop ? ocNote : d.reason}`);
+        console.log(`${d.found ? "✓" : "·"} ${d.adapter.padEnd(18)} ${d.found ? d.targets.map(named).join(", ") : d.adapter === "opencode" && ocDesktop ? ocNote : d.reason}`);
+        if (d.found && d.adapter === "opencode") {
+          const have = new Set(d.targets.map((id) => gw.config.targets[id]?.model)), more = (await openCodeModelsUsed(process.env)).map((u) => u.model).filter((m) => !have.has(m));
+          if (more.length) console.log(`  ${"".padEnd(18)} also used there: ${more.slice(0, 5).join(", ")} (\`cli-baton models\` adds one)`);
+        }
       }
       // No agent, or one: the next step, not a failure (D-200). Nothing can run yet, but nothing is broken.
       {
