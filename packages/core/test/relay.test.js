@@ -1140,3 +1140,29 @@ test("a relay killed while its passing work was being checked checks it again on
     assert.ok(!log.some((p) => /does not pass yet \(0 failed/.test(p)), "never told the tests fail when they pass");
   } finally { await gw.close(); }
 });
+
+test("work left in the middle of a rebase isn't done: the relay's branch must hold it (D-249)", async () => {
+  const clock = { t: Date.now() }, prompts = [], dir = repo();
+  const g = (cwd, ...a) => execFileSync("git", ["-c", "user.name=a", "-c", "user.email=a@example.invalid", ...a], { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
+  const aa = { id: "aa", kind: "cli", capabilities: () => ({ agentMode: true }), invoke: async (req) => {
+    writeFileSync(join(req.cwd, "steps.txt"), "aa step\n"); g(req.cwd, "commit", "-qam", "a step");
+    // A rebase it started and was stopped in: git is left on a detached HEAD, mid-rebase.
+    g(req.cwd, "checkout", "-q", "-b", "side", "HEAD~1"); writeFileSync(join(req.cwd, "other.txt"), "x\n"); g(req.cwd, "add", "-A"); g(req.cwd, "commit", "-qm", "side"); g(req.cwd, "checkout", "-q", "-");
+    try { g(req.cwd, "rebase", "-q", "side", "-x", "exit 1"); } catch { /* stops at the exec, as planned */ }
+    throw new GatewayError("limit", { code: "QUOTA_LIMIT", untilMs: clock.t + 3600000 });
+  } };
+  const bb = { id: "bb", kind: "cli", capabilities: () => ({ agentMode: true }), invoke: async (req) => {
+    prompts.push(req.prompt);
+    if (/rebase/.test(req.prompt)) g(req.cwd, "rebase", "--continue");
+    else writeFileSync(join(req.cwd, "steps.txt"), "aa step\nbb step\nbb step\n");
+    return { text: "done", usage: { input: 1, output: 1 } };
+  } };
+  const gw = await createGateway({ adapters: [aa, bb], detect: false, now: () => clock.t, stateDir: join(dir, ".clibaton"), sharedStateDir: false, config: { targets: { aa: { adapter: "aa", provider: "a" }, bb: { adapter: "bb", provider: "b" } } } });
+  try {
+    const r = await relay(gw, { ...quiet, cwd: dir, goal: "Write three steps.", verify: "node check.js", on: ["aa", "bb"], now: () => clock.t });
+    if (r.status === "done") assert.equal(git(dir, "show", `${r.branch}:steps.txt`).split("\n").filter(Boolean).length, 3, "done, but the branch it says to merge doesn't hold the work");
+    assert.equal(r.status, "done");
+    assert.match(prompts[1] ?? "", /rebase/, "the next turn is told the work isn't on the branch");
+    assert.equal(git(dir, "branch", "--show-current"), r.branch);
+  } finally { await gw.close(); }
+});

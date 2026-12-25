@@ -1273,6 +1273,18 @@ async function runRelay(gw, o) {
     for (;;) {
       // What is committed is what gets checked: a change left in the checkout (a hook that rewrote
       // a file without staging it) means the commit isn't what was tested.
+      // The work must be on the relay's branch: an agent stopped mid-rebase leaves git on a detached HEAD
+      // that cli-baton can't switch away from, and "merge branch X" pointed at a branch without the work
+      // (found in a rehearsal, D-249).
+      const on = st.branch ? (await git(o.cwd, ["symbolic-ref", "--quiet", "--short", "HEAD"], o.signal)).out : null;
+      if (st.branch && on !== st.branch) {
+        const gd = (await git(o.cwd, ["rev-parse", "--absolute-git-dir"], o.signal)).out || join(o.cwd, ".git");
+        const busy = ["rebase-merge", "rebase-apply", "MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD"].find((f) => existsSync(join(gd, f)));
+        st.pendingVerification = [`the work isn't on the relay's branch ${st.branch}: git is ${on ? `on ${on}` : "on a detached HEAD"}${busy ? ` with a ${busy.startsWith("rebase") ? "rebase" : busy === "MERGE_HEAD" ? "merge" : busy === "CHERRY_PICK_HEAD" ? "cherry-pick" : "revert"} in progress` : ""} (\`git status\` says more). Finish it so that ${st.branch} holds all of the work, without losing any of it, and keep \`${st.verify}\` passing`];
+        writeRelay(gw, st);
+        info(`  ✗ not done yet: ${st.pendingVerification[0]}`);
+        return null;
+      }
       const left = (await git(o.cwd, ["status", "--porcelain", "--untracked-files=no", "--", ".", ":(exclude).clibaton"], o.signal)).out;
       if (left) {
         st.pendingVerification = [`files changed after the last commit (${porcelainPaths(left).slice(0, 3).join(", ")}), so the commit isn't what was tested: commit them and keep \`${st.verify}\` passing`];
