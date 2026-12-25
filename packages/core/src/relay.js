@@ -19,7 +19,7 @@ import { runProcess } from "./process.js";
 import { continuationTargets, resolveOn, pickUp } from "./continue.js";
 import { ignoreStateDir, scopeText, scopeLine } from "./interactive.js";
 import { unlinkOutsideLinks, brokenLinks } from "./links.js";
-import { runVerify, minutes } from "./workspace.js";
+import { runVerify, minutes, captureGit, workspaceRecord } from "./workspace.js";
 import { dependencyChanges, describeDependencies } from "./deps.js";
 import { TEST_FILE, TEST_DATA, removedNames, describeRemoved } from "./names.js";
 import { addedSuppressions, describeSuppressions, addedLines } from "./suppressions.js";
@@ -1521,6 +1521,10 @@ async function runRelay(gw, o) {
         const b = await turnBrief(gw, st, o, target).catch(() => null);
         if (b?.text) { turnText = withBrief(turnText, b); info(`  ${briefLine(b)}`); }
       }
+      // The session's git state was recorded at the end of the last turn, before cli-baton committed it,
+      // and a turn cut off since recorded none: the next agent's handoff showed the branch at an old
+      // commit with a "current diff" that was already committed (found in a rehearsal, D-246).
+      await freshWorkspace(gw, st, o);
       try {
         result = await streamAgentTurn(gw, `@${target}`, turnText, { sessionId: st.sessionId, mode: "agent", allowEdits: true, ...(o.fullAccess != null ? { fullAccess: o.fullAccess } : {}), ...(o.permissions ? { permissions: o.permissions } : {}), cwd: o.cwd, verify: st.verify, verifyRunId: runId, verifyTimeoutMs: st.verifyTimeoutMs ?? VERIFY_LIMIT_MS, ...turnLimit(gw, st), signal: o.signal }, out);
         break;
@@ -1733,6 +1737,15 @@ export async function recoverInFlight(gw, st, o, info, now = Date.now) {
   writeRelay(gw, st);
   info(c.sha ? `  recovered the unfinished edits of turn ${f.n} (${f.target}) · checkpoint ${c.sha.slice(0, 8)}` : c.ok ? `  turn ${f.n} (${f.target}) was cut off before it changed anything` : `  turn ${f.n} (${f.target}) left edits that could not be committed yet: ${String(c.error).slice(0, 200)}`);
   return c;
+}
+
+/** Records the branch as it is now in the relay's session, for the handoff the next turn may get (D-246). */
+async function freshWorkspace(gw, st, o) {
+  try {
+    if (!gw.sessionStore.load(st.sessionId)?.workspace) return;
+    const g = await captureGit(o.cwd, { signal: o.signal });
+    if (g) gw.sessionStore.append(st.sessionId, { ...workspaceRecord({ git: g }), diff: g.diff ?? "", diffStat: g.diffStat ?? "", changedFiles: g.changedFiles ?? [] });
+  } catch { /* no session yet: nothing to correct */ }
 }
 
 /**
