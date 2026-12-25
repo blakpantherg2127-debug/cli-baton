@@ -738,3 +738,13 @@ test("review notes come as one list at the end of the summary, and a summary wit
   const { st: clean } = await run(plain, [write("lib.js", GOOD_LIB)], { check: ["node accept.js"] });
   assert.doesNotMatch(clean.summary, /Review before you merge/);
 });
+
+test("the checker's diff carries line numbers, and other code is shown only around what the request names (D-238)", async () => {
+  const { numberedDiff, excerpts } = await import("../src/certify.js");
+  const d = numberedDiff("diff --git a/a.js b/a.js\nindex 1..2 100644\n--- a/a.js\n+++ b/a.js\n@@ -4,3 +4,3 @@ x\n one\n--- old\n+++ two\n three\ndiff --git a/b.js b/b.js\n--- a/b.js\n+++ b/b.js\n@@ -1 +1 @@\n-p\n+q");
+  assert.equal(d, "diff --git a/a.js b/a.js\n+++ b/a.js\n@@ -4,3 +4,3 @@ x\n   4 | one\n    -| -- old\n   5+| ++ two\n   6 | three\ndiff --git a/b.js b/b.js\n+++ b/b.js\n@@ -1 +1 @@\n    -| p\n   1+| q");
+  const body = Array.from({ length: 60 }, (_, i) => (i === 29 ? "  return parse$x(1);" : i === 49 ? "parse$xy()" : `line ${i + 1}`)).join("\n");
+  const e = excerpts(body, ["parse$x"], new Set([24, 25]));
+  assert.match(e, /^ {2}26\| line 26\n/); assert.match(e, /30\| {3}return parse\$x\(1\);/); assert.match(e, /36\| line 36\n$/); assert.doesNotMatch(e, /parse\$xy/);
+  assert.equal(excerpts(body, []), "");
+});

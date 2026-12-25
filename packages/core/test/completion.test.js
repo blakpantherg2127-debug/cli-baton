@@ -95,7 +95,7 @@ test("completion: a separate read-only check backs each requirement with evidenc
     const st = readRelay(gw);
     assert.match(st.summary, /What was asked:\n {2}✓ R1 .*`node -e .*` passes; shown at math\.js:5/);
     assert.match(log[0].prompt, /R1 \(requirement\): Add a multiply/);
-    assert.match(log[0].prompt, / {3}5\| function multiply\(a, b\) \{/, "the checker sees the code with line numbers");
+    assert.match(log[0].prompt, / {3}5[+ ]\| function multiply\(a, b\) \{/, "the checker sees the code with line numbers");
     assert.equal(st.ledger.items[0].evidence.at(-1).kind, "check");
   } finally { await gw.close(); }
 });

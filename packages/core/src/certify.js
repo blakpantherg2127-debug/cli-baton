@@ -23,7 +23,9 @@ import { readModelOrder } from "./model-order.js";
 
 const COOLING = new Set(["quota", "transient", "timeout"]);
 const DIFF_CHARS = 60000;
-const CONTEXT_CHARS = 24000;
+const CONTEXT_CHARS = 8000, WHOLE_CHARS = 24000, NAMED_CHARS = 4000;
+const AROUND = 6; // lines shown on each side of a named identifier
+const COMMON = 12; // an identifier in more files than this is a common word
 const CHECK_TIMEOUT_MS = 120000;
 
 async function git(cwd, args, signal) {
@@ -99,34 +101,81 @@ export async function calibrate(gw, st, o, { id, tree, items, missing, verdicts 
   st.checkLog = log.slice(-200);
 }
 
-/** What the checker is shown: the change, the code the requirements name (with line numbers), and the file list. */
+/**
+ * A diff with each line's number in the new file in front of it, so a quote can cite it without the
+ * whole file being sent as well (D-238). Removed lines have no number.
+ */
+export function numberedDiff(diff) {
+  let n = 0, inHunk = false;
+  return diff.split("\n").map((l) => {
+    const h = /^@@ -\d+(?:,\d+)? \+(\d+)/.exec(l);
+    if (h) { n = Number(h[1]); inHunk = true; return l; }
+    if (l.startsWith("diff --git ")) inHunk = false;
+    if (!inHunk) return /^(?:index |--- |new file mode)/.test(l) ? null : l;
+    if (l[0] === "+" || l[0] === " " || l === "") return `${String(n++).padStart(4)}${l[0] === "+" ? "+" : " "}| ${l.slice(1)}`;
+    return l[0] === "-" ? `    -| ${l.slice(1)}` : l;
+  }).filter((l) => l !== null).join("\n");
+}
+
+/** The lines of `body` around those that name one of `ids`, numbered, leaving out lines already `shown`. */
+export function excerpts(body, ids, shown = new Set()) {
+  const lines = body.split("\n"), keep = new Set();
+  const names = new RegExp(`(?<![\\w$])(?:${ids.map((i) => i.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|")})(?![\\w$])`);
+  if (ids.length) lines.forEach((l, i) => { if (!shown.has(i + 1) && names.test(l)) for (let k = Math.max(0, i - AROUND); k <= Math.min(lines.length - 1, i + AROUND); k++) if (!shown.has(k + 1)) keep.add(k); });
+  let out = "", last = -2;
+  for (const k of [...keep].sort((x, y) => x - y)) { if (k !== last + 1 && out) out += "  …\n"; out += `${String(k + 1).padStart(4)}| ${lines[k].slice(0, 400)}\n`; last = k; }
+  return out;
+}
+
+/**
+ * What the checker is shown: the change with the code around it, the places in the rest of the code
+ * that the requirements name, and the files near the change. Whole files used to be sent as well,
+ * which was most of what a check cost (D-238); only work that changed nothing still gets them.
+ */
 export async function material(st, o, items) {
   const range = st.base ? [`${st.base}..HEAD`] : ["HEAD~1..HEAD"];
   const ex = ["--", ".", ":(exclude).clibaton"];
-  const diff = (await git(o.cwd, ["diff", ...range, ...ex], o.signal)).out;
+  const diffOf = async (around) => numberedDiff((await git(o.cwd, ["diff", `-U${around}`, ...range, ...ex], o.signal)).out);
+  let diff = await diffOf(10);
+  if (diff.length > DIFF_CHARS / 2) diff = await diffOf(3);
   const stat = (await git(o.cwd, ["diff", "--stat", ...range, ...ex], o.signal)).out;
   const files = (await git(o.cwd, ["ls-files"], o.signal)).out.split("\n").filter((f) => f && !f.startsWith(".clibaton/"));
-  // The files the requirements name, by identifier or by path, shown whole with line numbers so a
-  // quote can cite them; changed files first.
-  const changed = new Set((await git(o.cwd, ["diff", "--name-only", ...range, ...ex], o.signal)).out.split("\n").filter(Boolean));
-  const texts = [...items.map((i) => i.text), st.goal ?? ""];
-  const wanted = new Set([...changed].filter((f) => files.includes(f)));
-  for (const f of files) if (texts.some((t) => t.includes(f) || t.includes(f.split("/").pop()))) wanted.add(f);
-  for (const id of namedIdentifiers(texts)) {
-    const g = await git(o.cwd, ["grep", "-l", "-w", "-F", id, "HEAD", "--", "."], o.signal);
-    for (const l of g.out.split("\n").filter(Boolean).slice(0, 4)) wanted.add(l.replace(/^HEAD:/, ""));
+  const changed = (await git(o.cwd, ["diff", "--name-only", ...range, ...ex], o.signal)).out.split("\n").filter((f) => files.includes(f));
+  // The lines of each changed file that the diff already shows.
+  const shown = new Map();
+  let at = null;
+  for (const l of diff.split("\n")) {
+    if (l.startsWith("+++ b/")) shown.set(l.slice(6), at = new Set());
+    else { const m = /^ *(\d+)[+ ]\| /.exec(l); if (m) at?.add(Number(m[1])); }
   }
-  let context = "", budget = CONTEXT_CHARS;
+  const texts = [...items.map((i) => i.text), st.goal ?? ""];
+  const ids = [], named = new Set(files.filter((f) => texts.some((t) => t.includes(f) || t.includes(f.split("/").pop()))));
+  const wanted = new Set([...changed, ...named]);
+  for (const id of namedIdentifiers(texts)) {
+    const hits = (await git(o.cwd, ["grep", "-l", "-w", "-F", id, "HEAD", "--", "."], o.signal)).out.split("\n").filter(Boolean).map((l) => l.replace(/^HEAD:/, ""));
+    // A word half the project uses (`config`, `value`) points nowhere; the change itself still shows it.
+    if (changed.length && hits.length > COMMON) continue;
+    ids.push(id);
+    for (const f of hits.slice(0, 4)) wanted.add(f);
+  }
+  let context = "", budget = changed.length ? CONTEXT_CHARS : WHOLE_CHARS;
   for (const f of [...wanted].slice(0, 12)) {
     const body = await git(o.cwd, ["show", `HEAD:${f}`], o.signal);
     if (!body.ok || !body.out || body.out.includes("\u0000")) continue;
-    const numbered = body.out.split("\n").map((l, i) => `${String(i + 1).padStart(4)}| ${l}`).join("\n");
-    if (numbered.length > budget) continue;
-    context += `\n### ${f}\n${numbered}\n`;
-    budget -= numbered.length;
+    const whole = () => body.out.split("\n").map((l, i) => `${String(i + 1).padStart(4)}| ${l}`).join("\n");
+    // A file the request names is shown whole when it is short; so is everything when nothing changed.
+    let text = !shown.has(f) && (!changed.length || (named.has(f) && body.out.length < NAMED_CHARS)) ? whole() : "";
+    if (!text || text.length > budget) text = excerpts(body.out, ids, shown.get(f));
+    if (!text || text.length > budget) continue;
+    context += `\n### ${f}\n${text}\n`;
+    budget -= text.length;
   }
-  const shown = diff.length > DIFF_CHARS ? `${diff.slice(0, DIFF_CHARS)}\n… (diff cut at ${DIFF_CHARS} characters; the stat above lists every file)` : diff;
-  return { stat, diff: shown, context: context.trim(), files: files.slice(0, 200).join("\n") + (files.length > 200 ? `\n… and ${files.length - 200} more` : "") };
+  if (diff.length > DIFF_CHARS) diff = `${diff.slice(0, DIFF_CHARS)}\n… (diff cut at ${DIFF_CHARS} characters; the stat above lists every file)`;
+  // The files beside the change and at the top, for paths in a command; all of them when nothing changed.
+  const dirs = new Set(changed.map((f) => f.split("/").slice(0, -1).join("/")));
+  const near = changed.length ? files.filter((f) => !f.includes("/") || dirs.has(f.split("/").slice(0, -1).join("/"))) : files;
+  const max = changed.length ? 60 : 200, list = near.slice(0, max);
+  return { stat, diff, context: context.trim(), files: list.join("\n") + (files.length > list.length ? `\n… and ${files.length - list.length} more` : "") };
 }
 
 /**
