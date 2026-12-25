@@ -247,8 +247,12 @@ export async function leftBehind(gw, st, o) {
   const cut = [...(st.partials ?? []), ...(st.recoveries ?? [])].filter((p) => p.turn === st.turns.length + 1 && p.commit).sort((a, b) => a.at - b.at);
   if (!cut.length) return "";
   const p = cut.at(-1), env = gw.env ?? process.env, kind = gw.config.targets[p.target]?.adapter ?? p.target;
+  // Commits an agent made itself before it was stopped are a range (D-240); each part is named with who
+  // did it, so after two cut-offs the next agent isn't told one of them did everything (D-241).
+  const who = [...new Set(cut.map((c) => c.target))];
+  const ref = (c) => (c.from ? `${c.from.slice(0, 8)}..${c.commit.slice(0, 8)}` : c.commit.slice(0, 8));
   const files = [];
-  for (const c of cut) files.push(`${c.commit.slice(0, 8)}\n${(await git(o.cwd, ["show", "--stat=100", "--format=", c.commit], o.signal)).out.slice(0, 2000)}`);
+  for (const c of cut) files.push(`${ref(c)}${who.length > 1 ? ` (${c.target})` : ""}\n${(await git(o.cwd, c.from ? ["diff", "--stat=100", c.from, c.commit] : ["show", "--stat=100", "--format=", c.commit], o.signal)).out.slice(0, 2000)}`);
   let said = "", open = [];
   try {
     const log = (kind === "claude" ? claudeSessions(o.cwd, env) : kind === "codex" ? codexSessions(o.cwd, env) : []).find((x) => !p.startedAt || x.mtime >= p.startedAt - 2000);
@@ -257,9 +261,9 @@ export async function leftBehind(gw, st, o) {
     open = (records.filter((x) => x.type === "workspace" && x.todos?.length).at(-1)?.todos ?? []).filter((t) => t.status !== "completed").map((t) => String(t.text).slice(0, 200)).slice(0, 12);
   } catch { /* no log to read: the files say enough */ }
   return `## Already begun
-${p.target} started this and was stopped partway, before it could finish or check its work. What it had done is in this folder, committed as:
+${who.join(" and ")} started this and ${who.length > 1 ? "were" : "was"} stopped partway, before ${who.length > 1 ? "they" : "it"} could finish or check the work. What ${who.length > 1 ? "they" : "it"} had done is in this folder, committed as:
 ${files.join("\n")}
-Read it first (\`git show ${p.commit.slice(0, 8)}\`). Keep what is right, fix what isn't, and do everything that is still missing. Don't start over, and don't take any of it as finished.${said ? `\nThe last thing it said: ${JSON.stringify(said.length > 1200 ? `… ${said.slice(-1200)}` : said)}` : ""}${open.length ? `\nStill open on its list:\n${open.map((t) => `- ${t}`).join("\n")}` : ""}`;
+Read it first (${cut.map((c) => `\`git ${c.from ? "diff" : "show"} ${ref(c)}\``).join(", ")}). Keep what is right, fix what isn't, and do everything that is still missing. Don't start over, and don't take any of it as finished.${said ? `\nThe last thing ${who.length > 1 ? p.target : "it"} said: ${JSON.stringify(said.length > 1200 ? `… ${said.slice(-1200)}` : said)}` : ""}${open.length ? `\nStill open on its list:\n${open.map((t) => `- ${t}`).join("\n")}` : ""}`;
 }
 
 /** The prompt for a turn: the goal first, then short "continue" prompts that carry the test state. */
@@ -1508,7 +1512,7 @@ async function runRelay(gw, o) {
       info(`\n── turn ${st.turns.length + 1} on ${target}${last && target !== last ? ` (handoff from ${last})` : ""}`);
       // Written before the agent may edit anything: if this process dies mid-turn, the next start
       // knows a turn was in flight, on which agent, and commits what it left (recoverInFlight).
-      st.inFlight = { n: st.turns.length + 1, target, pid: process.pid, startedAt: now() };
+      st.inFlight = { n: st.turns.length + 1, target, pid: process.pid, startedAt: now(), head: headBefore };
       // What an agent must not change behind the relay's back: git's hooks path (as it is now) and
       // the user's own checkout (a worktree relay's agent should never write there).
       if (!("hooksPath" in st)) st.hooksPath = (await git(o.cwd, ["config", "--get", "core.hooksPath"], o.signal)).out || null;
@@ -1531,7 +1535,12 @@ async function runRelay(gw, o) {
         // branch" is true, and a crash while waiting for a reset loses nothing.
         await afterTurn(o, st, info, snap);
         const partial = await checkpoint(o.cwd, info, `relay: partial work from interrupted turn ${st.turns.length + 1} (${target})`); // even after Ctrl-C
-        if (partial.sha) { (st.partials ??= []).push({ at: now(), turn: st.turns.length + 1, target, startedAt: st.inFlight?.startedAt ?? null, commit: partial.sha }); info(`  partial work from ${target} saved · checkpoint ${partial.sha.slice(0, 8)}`); }
+        if (partial.sha) { (st.partials ??= []).push({ at: now(), turn: st.turns.length + 1, target, startedAt: st.inFlight?.startedAt ?? null, commit: partial.sha, ...(await ownCommits(o.cwd, st.inFlight?.head, partial.sha)) }); info(`  partial work from ${target} saved · checkpoint ${partial.sha.slice(0, 8)}`); }
+        else if (partial.ok) {
+              // Everything it did, it had committed itself (D-240): the turn was cut off all the same (even after Ctrl-C).
+          const own = await ownCommits(o.cwd, st.inFlight?.head, null);
+          if (own.from) { (st.partials ??= []).push({ at: now(), turn: st.turns.length + 1, target, startedAt: st.inFlight?.startedAt ?? null, ...own }); info(`  ${target} committed work of its own before it stopped · ${own.commit.slice(0, 8)}`); }
+        }
         if (partial.ok) delete st.inFlight; // otherwise the next start retries the commit
         writeRelay(gw, st);
         if (o.signal?.aborted) break;
@@ -1727,12 +1736,25 @@ export async function recoverInFlight(gw, st, o, info, now = Date.now) {
   if (f.pid && f.pid !== process.pid) { try { process.kill(f.pid, 0); return null; } catch (e) { if (e.code === "EPERM") return null; } }
   const c = await checkpoint(o.cwd, info, `relay: recovered work from turn ${f.n} (${f.target}), cut off when the relay's process ended`, o.signal);
   st.crashes = (st.crashes ?? 0) + 1;
-  (st.recoveries ??= []).push({ at: now(), turn: f.n, target: f.target, startedAt: f.startedAt ?? null, commit: c.sha ?? null, ok: c.ok });
+  // Commits the agent made itself before the process ended are its work too (D-240).
+  const own = c.ok ? await ownCommits(o.cwd, f.head, c.sha ?? null, o.signal) : {};
+  (st.recoveries ??= []).push({ at: now(), turn: f.n, target: f.target, startedAt: f.startedAt ?? null, commit: c.sha ?? own.commit ?? null, ...(own.from ? { from: own.from } : {}), ok: c.ok });
   if (c.ok) delete st.inFlight;
   else st.uncommitted = { error: c.error, failures: (st.uncommitted?.failures ?? 0) + 1 };
   writeRelay(gw, st);
-  info(c.sha ? `  recovered the unfinished edits of turn ${f.n} (${f.target}) · checkpoint ${c.sha.slice(0, 8)}` : c.ok ? `  turn ${f.n} (${f.target}) was cut off before it changed anything` : `  turn ${f.n} (${f.target}) left edits that could not be committed yet: ${String(c.error).slice(0, 200)}`);
+  info(c.sha ? `  recovered the unfinished edits of turn ${f.n} (${f.target}) · checkpoint ${c.sha.slice(0, 8)}` : own.from ? `  turn ${f.n} (${f.target}) was cut off after committing work of its own · ${own.commit.slice(0, 8)}` : c.ok ? `  turn ${f.n} (${f.target}) was cut off before it changed anything` : `  turn ${f.n} (${f.target}) left edits that could not be committed yet: ${String(c.error).slice(0, 200)}`);
   return c;
+}
+
+/**
+ * The commits an agent made itself during a turn that started at `head` (D-240): { from, commit } when
+ * the branch moved past `head` before cli-baton's own checkpoint `sha` (or HEAD), else {}.
+ */
+async function ownCommits(cwd, head, sha, signal) {
+  if (!head) return {};
+  const tip = sha ? (await git(cwd, ["rev-parse", `${sha}^`], signal)).out : (await git(cwd, ["rev-parse", "HEAD"], signal)).out;
+  if (!tip || tip === head) return {};
+  return { from: head, commit: sha ?? tip };
 }
 
 /**
