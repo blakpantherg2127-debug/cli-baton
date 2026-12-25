@@ -325,3 +325,19 @@ test("a relay's own \"continue\" prompts are not the user's request; a correctio
   assert.doesNotMatch(plain, /Latest request/, plain);
   assert.match(plain, /Goal: Add add, sub and mul to lib\.js/);
 });
+
+test("a relay's finished turn isn't handed on as work in progress, or as still to do (D-247)", async () => {
+  const { freeBrief } = await import("../src/brief.js");
+  // Turns cli-baton ran itself: each one ended on the agent's answer, recorded with the target that gave it.
+  const s = new Session("r");
+  for (const [role, text] of [["user", "Add add, sub and mul to lib.js"], ["assistant", "Added add() to lib.js."], ["user", "Continue the task."], ["assistant", "Added sub() to lib.js; mul is the last one."]])
+    s.apply({ type: "turn", role, text, ...(role === "assistant" ? { actor: { tool: "claude", target: "claude-opus" } } : {}) });
+  const sk = buildSkeleton(s);
+  assert.equal(sk.inProgress, undefined, "a turn that returned its answer wasn't stopped mid-work");
+  const h = renderHandoff(sk, { from: "claude-opus", turns: s.turns.length });
+  assert.doesNotMatch(h, /In progress when the session stopped/, h);
+  assert.match(h, /Added sub\(\) to lib\.js; mul is the last one\./, "what it said last is still there");
+  assert.doesNotMatch(h, /ended on a finished answer, not mid-work/, "a later turn may have been cut off: don't claim the session ended cleanly");
+  const b = freeBrief({ cwd: process.cwd(), goal: "Add add, sub and mul to lib.js", verify: "npm test", tool: "codex", handoff: sk });
+  assert.doesNotMatch(b.text ?? JSON.stringify(b), /Still to do: Added/, "work an agent finished is not still to do");
+});
