@@ -230,8 +230,8 @@ export function usersWords(text) {
   for (const own of ["\n\nWork in this repository until the task is complete. When you are done, ", "\n\n## Already begun\n"]) { const i = t.indexOf(own); if (i > 0) t = t.slice(0, i); }
   // A relay's later prompts are its own words ("Continue the task. `npm test` does not pass yet …"), and
   // the next agent was told they were the user's latest request (found in a rehearsal, D-243). Of a
-  // correction, only what the user said counts.
-  if (t.startsWith(CORRECTED)) { const body = t.slice(CORRECTED.length); const end = body.indexOf("\n\n"); return (end >= 0 ? body.slice(0, end) : body).split("\n").map((l) => l.replace(/^- /, "")).join("\n"); }
+  // correction, only what the user said counts: it, after the request when the first turn never ended (D-250).
+  if (t.startsWith(CORRECTED)) { const body = t.slice(CORRECTED.length), end = body.indexOf("\n\n"), said = (end >= 0 ? body.slice(0, end) : body).split("\n").map((l) => l.replace(/^(?:- | {2})/, "")).join("\n"), rest = end >= 0 ? usersWords(body.slice(end + 2)) : ""; return rest ? `${rest}\n\n${said}` : said; }
   if (RELAY_OWN.test(t)) return "";
   return t;
 }

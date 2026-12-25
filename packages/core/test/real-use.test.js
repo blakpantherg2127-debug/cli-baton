@@ -840,3 +840,14 @@ test("D-242: files the session renamed or deleted with a shell command are its o
   // A file no command names is still the user's, and a read-only command names nothing it changed.
   assert.deepEqual(notTheSessions(dir, ["lib.js", "README.md", "obsolete.js"], [...recs.slice(0, 2), { type: "command", command: "cat obsolete.js" }], "claude"), ["README.md", "obsolete.js"]);
 });
+
+test("D-250: a file the session only ran, tested or named isn't its own; one it moved or removed is", async () => {
+  const { notTheSessions } = await import("../src/relay.js");
+  const mine = (command, dirty) => !notTheSessions("/p", [dirty], [{ type: "file", path: "/p/lib.js" }, { type: "command", command }], "claude").length;
+  assert.equal(mine("node check.js", "check.js"), false, "running a file doesn't change it");
+  assert.equal(mine("npx vitest run tests/a.test.ts", "tests/a.test.ts"), false);
+  assert.equal(mine("rm src/index.js", "other/index.js"), false, "another file of the same name");
+  assert.equal(mine("npm test && node build.js; git commit -m 'fix check.js'", "check.js"), false);
+  for (const c of ["rm obsolete.js", "npm test && git mv obsolete.js b.js", "Remove-Item .\\obsolete.js", "sed -i 's/a/b/' obsolete.js", "echo x > obsolete.js", "rm '/p/obsolete.js'"]) assert.equal(mine(c, "obsolete.js"), true, c);
+  assert.equal(mine('cd pkg && rm "old name.js"', "pkg/old name.js"), true); assert.equal(mine("rm -rf old", "old/deep/a.js"), true);
+});

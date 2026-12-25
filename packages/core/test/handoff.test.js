@@ -341,3 +341,13 @@ test("a relay's finished turn isn't handed on as work in progress, or as still t
   const b = freeBrief({ cwd: process.cwd(), goal: "Add add, sub and mul to lib.js", verify: "npm test", tool: "codex", handoff: sk });
   assert.doesNotMatch(b.text ?? JSON.stringify(b), /Still to do: Added/, "work an agent finished is not still to do");
 });
+
+test("a correction before the first turn ended keeps the request, and all of itself (D-250)", async () => {
+  const { usersWords } = await import("../src/handoff.js"), { turnPrompt } = await import("../src/relay.js");
+  const st = { goal: "Add an export button.\n\nIt saves a CSV.", verify: "npm test", turns: [], pendingCorrections: ["Use JSON instead.\n\nKeep the old CSV code."] };
+  const first = usersWords(turnPrompt(st, null));
+  for (const x of ["Add an export button.", "It saves a CSV.", "Use JSON instead.", "Keep the old CSV code."]) assert.ok(first.includes(x), `${x} is missing: ${first}`);
+  assert.ok(first.startsWith("Add an export button."), "the request comes first, as the goal"); assert.doesNotMatch(first, /Where this differs|must pass/);
+  const later = usersWords(turnPrompt({ ...st, turns: [{ target: "a" }] }, { passed: 1, failed: 1, total: 2, summary: "1 failed" }));
+  assert.match(later, /Use JSON instead\.\s+Keep the old CSV code\./); assert.doesNotMatch(later, /does not pass|Continue the task/);
+});

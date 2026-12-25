@@ -224,6 +224,17 @@ export function readOnlyCommand(cmd) {
   return c.split(/&&|\|\||;|\|/).map((x) => x.trim()).filter(Boolean).every((x) => READ_ONLY.test(x));
 }
 
+/** The paths a shell command moves, removes or writes: what it names after `mv`, `rm`, `sed -i` … or after a `>`. */
+export function shellChanges(cmd) {
+  const out = [];
+  for (const part of String(cmd ?? "").match(/(?:"[^"]*"|'[^']*'|[^;&|"'])+/g) ?? []) {
+    const words = [...part.matchAll(/>{1,2}|"([^"]*)"|'([^']*)'|[^\s>"']+/g)].map((m) => m[1] ?? m[2] ?? m[0]);
+    const changes = /^\s*(?:sudo\s+)?(?:git\s+(?:mv|rm)|mv|rm|cp|touch|unlink|rmdir|truncate|tee|sed\s+-i\S*|move|copy|ren|rename|del|erase|(?:Move|Remove|Rename|Copy|New)-Item|(?:Set|Add)-Content|Out-File)\s/i.test(part);
+    words.forEach((w, i) => { if (/^>/.test(w) || w.startsWith("-") || !(words[i - 1]?.startsWith(">") || (changes && i > 0))) return; out.push(w); });
+  }
+  return out;
+}
+
 export function notTheSessions(cwd, dirtyFiles, records, tool) {
   if (!["claude", "codex"].includes(tool) || !dirtyFiles.length) return [];
   const norm = (p) => { const r = relative(cwd, resolve(cwd, String(p))).replace(/\\/g, "/"); return process.platform === "win32" ? r.toLowerCase() : r; };
@@ -234,10 +245,10 @@ export function notTheSessions(cwd, dirtyFiles, records, tool) {
   // No edit recorded: a command that writes may have made the changes, and a log with no tool activity
   // at all can't say who did; only a session that just read things (found for real) clearly didn't.
   if (!edited.size && (ran || !commands.length)) return [];
-  // A file a command that changes files names (`mv "old name.txt" new.txt`, `rm old.js`) is the session's
-  // too: agents rename and delete with the shell (found in a rehearsal, D-242: a pickup refused them).
-  const writes = commands.filter((r) => !readOnlyCommand(r.command)).map((r) => String(r.command));
-  const named = (f) => { const p = f.replace(/\\/g, "/"); const esc = (x) => x.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"); const re = new RegExp(`(?:^|[\\s'"=/])(?:${esc(p)}|${esc(p.split("/").pop())})(?=$|[\\s'";&|)])`); return writes.some((c) => re.test(c.replace(/\\/g, "/"))); };
+  // A file the session moved, removed or wrote with the shell is its own too (found in a rehearsal, D-242:
+  // a pickup refused renames). Only one named that way: one it just ran or tested may be the user's edit (D-250).
+  const touched = commands.flatMap((r) => shellChanges(String(r.command)));
+  const named = (f) => { const p = norm(f), exact = touched.filter((t) => dirtyFiles.some((d) => norm(d) === norm(t))); return touched.some((t) => { const q = norm(t); return q && (p === q || p.startsWith(`${q}/`) || (!exact.includes(t) && !/^(?:\.\.|[a-z]:|\/)/i.test(q) && p.endsWith(`/${q}`))); }); };
   const LOCK = /(^|\/)(package-lock\.json|npm-shrinkwrap\.json|yarn\.lock|pnpm-lock\.yaml|bun\.lockb?|Cargo\.lock|poetry\.lock|uv\.lock|Pipfile\.lock|composer\.lock|Gemfile\.lock|go\.sum)$/i;
   return dirtyFiles.filter((f) => !LOCK.test(f) && !edited.has(norm(f)) && !named(f) && !f.replace(/\\/g, "/").startsWith(".clibaton/"));
 }
@@ -279,7 +290,7 @@ export function turnPrompt(st, tests) {
 
 function promptBody(st, tests) {
   // Corrections the user made since the last turn: said first, whatever else the turn is about.
-  if (st.pendingCorrections?.length) return `The user corrected the task. Where this differs from what was asked before, this holds now:\n${st.pendingCorrections.map((c) => `- ${c}`).join("\n")}\n\n${promptBody({ ...st, pendingCorrections: null }, tests)}`;
+  if (st.pendingCorrections?.length) return `The user corrected the task. Where this differs from what was asked before, this holds now:\n${st.pendingCorrections.map((c) => `- ${String(c).trim().replace(/\s*\n\s*/g, "\n  ")}`).join("\n")}\n\n${promptBody({ ...st, pendingCorrections: null }, tests)}`;
   if (!st.turns.length && st.pickedUp) {
     return `Continue the task where we left off. Check the current state of the repo first. If the handoff says something was in progress when the session stopped, finish that first. ${scopeText(st.keepGoing)} When that is complete, \`${st.verify}\` must pass. cli-baton runs it after every turn and commits a checkpoint.${testsAdvice(st) ? ` ${testsAdvice(st)}` : ""}`;
   }
@@ -1422,11 +1433,13 @@ async function runRelay(gw, o) {
       }
       delete st.pendingApproval;
     }
-    if (st.turns.length >= cfg.maxTurns) return await finish("limit", `Stopped after ${st.turns.length} turns (--max-turns ${cfg.maxTurns}) without \`${st.verify}\` passing. Work so far is on ${st.branch}.`);
-    if (now() >= deadline) return await finish("limit", `Stopped after ${cfg.maxHours} h (--max-hours) without \`${st.verify}\` passing. Work so far is on ${st.branch}.`);
+    // What stopping now leaves open: the tests, or (they pass) what else kept it from being done (D-251).
+    const lacking = () => (passesTask(st, lastTests) ? ` with \`${st.verify}\` passing, but the task isn't done${st.pendingVerification?.length ? `: ${st.pendingVerification[0]}` : ""}` : ` without \`${st.verify}\` passing`);
+    if (st.turns.length >= cfg.maxTurns) return await finish("limit", `Stopped after ${st.turns.length} turns (--max-turns ${cfg.maxTurns})${lacking()}. Work so far is on ${st.branch}.`);
+    if (now() >= deadline) return await finish("limit", `Stopped after ${cfg.maxHours} h (--max-hours)${lacking()}. Work so far is on ${st.branch}.`);
     if ((st.crashes ?? 0) >= cfg.maxCrashes) return await finish("stuck", `The relay's process ended unexpectedly ${st.crashes} times in a row during turn ${st.turns.length + 1}, so it stopped instead of trying again. The work from each try is committed on ${st.branch}. Check the relay's log for what ended it, then run \`cli-baton relay --resume\`.`);
     const over = overBudget(st, cfg);
-    if (over) return await finish("limit", `Stopped at the spending limit: ${over}, without \`${st.verify}\` passing. Work so far is on ${st.branch}; raise the limit and run \`cli-baton relay --resume\` to continue.`);
+    if (over) return await finish("limit", `Stopped at the spending limit: ${over},${lacking()}. Work so far is on ${st.branch}; raise the limit and run \`cli-baton relay --resume\` to continue.`);
 
     // The last turn's work isn't committed (a hook rejected it, a lock file …): try the commit again
     // before anyone works on top of it. A turn only counts once it is a committed, verified revision.
@@ -1532,7 +1545,7 @@ async function runRelay(gw, o) {
       info(`\n── turn ${st.turns.length + 1} on ${target}${last && target !== last ? ` (handoff from ${last})` : ""}`);
       // Written before the agent may edit anything: if this process dies mid-turn, the next start
       // knows a turn was in flight, on which agent, and commits what it left (recoverInFlight).
-      st.inFlight = { n: st.turns.length + 1, target, pid: process.pid, startedAt: now(), head: headBefore };
+      st.inFlight = { n: st.turns.length + 1, target, pid: process.pid, startedAt: now(), head: (await git(o.cwd, ["rev-parse", "HEAD"], o.signal)).out || null }; // another agent may just have been cut off here
       // What an agent must not change behind the relay's back: git's hooks path (as it is now) and
       // the user's own checkout (a worktree relay's agent should never write there).
       if (!("hooksPath" in st)) st.hooksPath = (await git(o.cwd, ["config", "--get", "core.hooksPath"], o.signal)).out || null;
