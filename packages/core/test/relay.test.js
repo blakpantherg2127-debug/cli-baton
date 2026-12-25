@@ -240,6 +240,36 @@ for (const code of ["QUOTA_LIMIT", "TIMEOUT"]) test(`relay: edits from a turn cu
   } finally { await gw.close(); }
 });
 
+test("the next agent is told what the stopped one left, with its last words and open plan (D-239)", async () => {
+  const { leftBehind } = await import("../src/relay.js"), { claudeSlug } = await import("../src/locate.js"), { mkdirSync } = await import("node:fs");
+  const clock = { t: Date.now() }, prompts = [], dir = repo(), home = mkdtempSync(join(tmpdir(), "left-"));
+  const claude = { id: "claude", kind: "cli", capabilities: () => ({ agentMode: true }), invoke: async (req) => {
+    writeFileSync(join(req.cwd, "steps.txt"), "first step\n");
+    const d = join(home, "projects", claudeSlug(req.cwd)); mkdirSync(d, { recursive: true });
+    const say = (content) => JSON.stringify({ type: "assistant", timestamp: new Date().toISOString(), sessionId: "s", message: { role: "assistant", content } });
+    writeFileSync(join(d, "11111111-1111-4111-8111-111111111111.jsonl"), [JSON.stringify({ type: "user", timestamp: new Date().toISOString(), sessionId: "s", cwd: req.cwd, message: { role: "user", content: "Write three steps." } }),
+      say([{ type: "tool_use", id: "t", name: "TodoWrite", input: { todos: [{ content: "write step one", status: "completed" }, { content: "write steps two and three", status: "pending" }] } }]), say([{ type: "text", text: "Step one is in; the other two are next." }])].join("\n") + "\n");
+    throw new GatewayError("limit", { code: "QUOTA_LIMIT", untilMs: clock.t + 3600000 });
+  } };
+  const other = agent("bb", { clock, log: [] }), bb = { ...other, invoke: async (req, ctx) => { prompts.push(req.prompt); return other.invoke(req, ctx); } };
+  const gw = await createGateway({ adapters: [claude, bb], detect: false, now: () => clock.t, stateDir: join(dir, ".clibaton"), sharedStateDir: false, env: { ...process.env, CLAUDE_CONFIG_DIR: home },
+    config: { targets: { aa: { adapter: "claude", provider: "a" }, bb: { adapter: "bb", provider: "b" } } } });
+  try {
+    assert.equal((await relay(gw, { ...quiet, cwd: dir, goal: "Write three steps.", verify: "node check.js", on: ["aa", "bb"], now: () => clock.t })).status, "done");
+    const sha = readRelay(gw).partials[0].commit.slice(0, 8);
+    assert.match(prompts[0], /Write three steps\.[\s\S]*## Already begun\naa started this and was stopped partway/);
+    assert.ok(prompts[0].includes(`git show ${sha}`)); assert.match(prompts[0], /steps\.txt/);
+    assert.match(prompts[0], /The last thing it said: "Step one is in; the other two are next\."/);
+    assert.match(prompts[0], /Still open on its list:\n- write steps two and three/); assert.doesNotMatch(prompts[0], /- write step one/);
+    // What a later handoff takes from that prompt is the user's request, not cli-baton's own words.
+    const { usersWords, buildSkeleton } = await import("../src/handoff.js"), sent = prompts[0].slice(prompts[0].indexOf("## Brief from cli-baton"));
+    assert.equal(usersWords(sent), "Write three steps."); assert.equal(usersWords("Fix the bug.\n\nThanks"), "Fix the bug.\n\nThanks");
+    const h = JSON.stringify(buildSkeleton({ turns: [{ role: "user", text: sent }, { role: "assistant", text: "Wrote a step." }], notes: [] }));
+    assert.match(h, /Write three steps/); assert.doesNotMatch(h, /test command is|Already begun|Never weaken/);
+    assert.equal(await leftBehind(gw, { turns: [], partials: [] }, { cwd: dir }), "");
+  } finally { await gw.close(); }
+});
+
 test("checkpoints leave out build output the project's .gitignore misses, and huge new files", async () => {
   const { untrackedExclusions } = await import("../src/relay.js");
   const { mkdirSync } = await import("node:fs");
