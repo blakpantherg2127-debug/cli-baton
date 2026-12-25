@@ -366,6 +366,11 @@ export function buildSkeleton(session, { recentTurns = 6, workspace } = {}) {
   // real: a session that ended on a full reply was handed over as "in progress, finish this first").
   // The importers record how it ended; with no record, it's taken as cut off, as before.
   if (sections.inProgress && session.meta?.ended === "answer" && !wall) { sections.lastSaid = sections.inProgress; delete sections.inProgress; }
+  // A turn cli-baton ran itself (it records the target that answered) ended on that answer: in a relay
+  // it was handed on as "in progress, finish this first" and as "still to do" (found in a rehearsal,
+  // D-247). A turn cut off after it records nothing, so this says only what that turn ended with. An
+  // answer that says part of it is still to do stays in progress.
+  else if (sections.inProgress && session.turns[lastAgent]?.actor?.target && !RE.unfinished.test(sections.inProgress) && !wall) { sections.lastTurnSaid = sections.inProgress; delete sections.inProgress; }
   // An unfinished step the agent was on when it stopped is said once, under "In progress", not
   // again under Open items.
   if (sections.inProgress) sections.open = sections.open.filter((t) => !sections.inProgress.includes(t));
@@ -502,6 +507,7 @@ export function renderHandoff(sections, { from, turns, earlier = true, history }
   // this at the bottom, the next agent took up the latest request and left a half-done fix unfinished).
   if (sections.inProgress) lines.push(`In progress when the session stopped (finish this first): ${sections.inProgress}`);
   if (sections.lastSaid) lines.push(`The session ended on a finished answer, not mid-work. Its last words: ${sections.lastSaid}`);
+  if (sections.lastTurnSaid) lines.push(`The last finished turn ended with: ${sections.lastTurnSaid}`);
   if (sections.stopped) lines.push(`The previous agent stopped here because it hit its usage limit ("${sections.stopped}"). Pick up the work in progress; don't start over.`);
   const titles = { decisions: "Decisions", facts: "Facts and constraints", done: "Done", open: "Open items", files: "Key files" };
   for (const sec of SECTION_ORDER) {
