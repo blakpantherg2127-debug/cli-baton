@@ -848,6 +848,7 @@ test("D-250: a file the session only ran, tested or named isn't its own; one it 
   assert.equal(mine("npx vitest run tests/a.test.ts", "tests/a.test.ts"), false);
   assert.equal(mine("rm src/index.js", "other/index.js"), false, "another file of the same name");
   assert.equal(mine("npm test && node build.js; git commit -m 'fix check.js'", "check.js"), false);
-  for (const c of ["rm obsolete.js", "npm test && git mv obsolete.js b.js", "Remove-Item .\\obsolete.js", "sed -i 's/a/b/' obsolete.js", "echo x > obsolete.js", "rm '/p/obsolete.js'"]) assert.equal(mine(c, "obsolete.js"), true, c);
+  for (const c of ["rm obsolete.js", "npm test && git mv obsolete.js b.js", ...(process.platform === "win32" ? ["Remove-Item .\\obsolete.js"] : []), "sed -i 's/a/b/' obsolete.js", "echo x > obsolete.js", "rm '/p/obsolete.js'"]) assert.equal(mine(c, "obsolete.js"), true, c);
+  assert.equal(mine("mv old\\ name.js new.js", "old name.js"), true, "a space escaped as bash does");
   assert.equal(mine('cd pkg && rm "old name.js"', "pkg/old name.js"), true); assert.equal(mine("rm -rf old", "old/deep/a.js"), true);
 });

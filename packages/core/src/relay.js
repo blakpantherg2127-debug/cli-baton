@@ -228,7 +228,7 @@ export function readOnlyCommand(cmd) {
 export function shellChanges(cmd) {
   const out = [];
   for (const part of String(cmd ?? "").match(/(?:"[^"]*"|'[^']*'|[^;&|"'])+/g) ?? []) {
-    const words = [...part.matchAll(/>{1,2}|"([^"]*)"|'([^']*)'|[^\s>"']+/g)].map((m) => m[1] ?? m[2] ?? m[0]);
+    const words = [...part.matchAll(/>{1,2}|"([^"]*)"|'([^']*)'|(?:\\ |[^\s>"'])+/g)].map((m) => m[1] ?? m[2] ?? m[0].replace(/\\ /g, " "));
     const changes = /^\s*(?:sudo\s+)?(?:git\s+(?:mv|rm)|mv|rm|cp|touch|unlink|rmdir|truncate|tee|sed\s+-i\S*|move|copy|ren|rename|del|erase|(?:Move|Remove|Rename|Copy|New)-Item|(?:Set|Add)-Content|Out-File)\s/i.test(part);
     words.forEach((w, i) => { if (/^>/.test(w) || w.startsWith("-") || !(words[i - 1]?.startsWith(">") || (changes && i > 0))) return; out.push(w); });
   }
@@ -1545,7 +1545,7 @@ async function runRelay(gw, o) {
       info(`\n── turn ${st.turns.length + 1} on ${target}${last && target !== last ? ` (handoff from ${last})` : ""}`);
       // Written before the agent may edit anything: if this process dies mid-turn, the next start
       // knows a turn was in flight, on which agent, and commits what it left (recoverInFlight).
-      st.inFlight = { n: st.turns.length + 1, target, pid: process.pid, startedAt: now(), head: (await git(o.cwd, ["rev-parse", "HEAD"], o.signal)).out || null }; // another agent may just have been cut off here
+      st.inFlight = { n: st.turns.length + 1, target, pid: process.pid, startedAt: now(), head: (await git(o.cwd, ["rev-parse", "HEAD"])).out || null }; // another agent may just have been cut off here; no signal: a stop now is the turn's to handle
       // What an agent must not change behind the relay's back: git's hooks path (as it is now) and
       // the user's own checkout (a worktree relay's agent should never write there).
       if (!("hooksPath" in st)) st.hooksPath = (await git(o.cwd, ["config", "--get", "core.hooksPath"], o.signal)).out || null;
