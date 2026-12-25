@@ -66,3 +66,12 @@ test("a command or an option the CLI doesn't have is caught", () => {
     'no command "teleport" in help all (README: cli-baton teleport)'
   ]);
 });
+
+test("a new user reads, before the first command, that they need a git repository with a test command", async () => {
+  const { readFileSync } = await import("node:fs");
+  const md = readFileSync(new URL("../../../README.md", import.meta.url), "utf8");
+  const start = md.slice(md.indexOf("## Start here"), md.indexOf("## The commands you'll use"));
+  assert.match(start, /git repository with at least one commit/, "what a relay needs, said where installing starts");
+  assert.match(start, /test command/); assert.match(start, /--verify/);
+  assert.match(md, /not signed in/, "README says doctor and status show an agent that isn't signed in");
+});
