@@ -478,7 +478,7 @@ async function main() {
       for (const k of p.kept) console.log(`  - ${k}`);
       if (!p.steps.length) return 0;
       if (flags.has("--dry-run")) return 0;
-      if (!flags.has("--yes") && !await ask("\nGo ahead?")) { console.log("Nothing removed. (Pass --yes to skip this question.)"); return 0; }
+      if (!flags.has("--yes") && !await ask("\nGo ahead?")) { const asked = process.stdin.isTTY && process.stdout.isTTY; console.log(asked ? "Nothing removed." : "Nothing removed: there is no terminal here to ask in. To remove it, run: cli-baton uninstall --yes"); return asked ? 0 : 1; }
       let bad = 0;
       // On Windows the command is removed after cli-baton exits, and the app folder it links to after that.
       const deferred = process.platform === "win32" && p.steps.some((s) => s.afterExit) ? p.steps.find((s) => s.kind === "dir" && s.path === info.appDir) : null;
@@ -578,6 +578,9 @@ async function main() {
         } else {
           const st = auto.loginItemStatus(plan);
           console.log(`${st.installed ? "starts at login" : "not installed"}: ${st.file}${st.installed ? `\nlog: ${st.log}` : ""}`);
+          const { defaultSharedDir } = await import("../src/state.js");
+          const now = auto.watcherStatus(plan, defaultSharedDir());
+          if (st.installed || now.running) console.log(now.line);
         }
         return 0;
       }
@@ -644,14 +647,20 @@ async function main() {
         },
         onError: (e) => console.error(`watch: ${e.message}`)
       });
-      if (!w.watching) { lock.release(); await gw.close(); throw Object.assign(new Error("no Claude Code or Codex log folder found to watch"), { code: "CLI_NOT_FOUND" }); }
       const how = verify ? `; a wall starts "relay --pickup${verify === "auto" ? "" : ` --verify ${JSON.stringify(verify)}`}" in that folder` : "";
       console.log(`Watching Claude Code and Codex for usage limits${how}. Ctrl-C to stop.`);
+      // A computer where neither was used yet (found by a new user's first command, D-236): not an error.
+      if (!w.watching) console.log("Neither has been used on this computer yet; watching starts with the first session.");
+      const alive = setInterval(() => {}, 3600000); // with no folder to watch, nothing else keeps this running
+      let answers = null;
       const restart = await new Promise((res) => {
         process.once("SIGINT", () => res(false)); process.once("SIGTERM", () => res(false));
         // Only the one started at login (it has a log file) can be started again the same way.
-        if (logFile) auto.answerRestarts(defaultSharedDir(), { since: upSince, idle: () => !relays.size && !waitingToStart(), restart: () => res(true) });
+        if (logFile) answers = auto.answerRestarts(defaultSharedDir(), { since: upSince, idle: () => !relays.size && !waitingToStart(), restart: () => res(true) });
       });
+      // Left running, its timer kept a stopped watcher alive on macOS and Linux (D-236).
+      answers?.close();
+      clearInterval(alive);
       w.close();
       lock.release();
       await gw.close();

@@ -72,11 +72,14 @@ function hasSystemdUser(env) {
 // launchctl or systemctl to start or stop it (D-212).
 const noServiceStart = () => process.env.CLIBATON_NO_SERVICE_START === "1";
 
-export function installLoginItem(plan, { run = (c) => spawnSync(c[0], c.slice(1), { encoding: "utf8", timeout: 20000 }) } = {}) {
+export function installLoginItem(plan, { env = process.env, run = (c) => spawnSync(c[0], c.slice(1), { encoding: "utf8", timeout: 20000 }) } = {}) {
   mkdirSync(dirname(plan.file), { recursive: true });
   mkdirSync(dirname(plan.log), { recursive: true });
   writeFileSync(plan.file, plan.content);
   const failed = noServiceStart() ? null : plan.enable.map(run).find((r) => r.status !== 0);
+  // An autostart entry runs when a desktop session starts: a server or a container has none (D-236).
+  const noDesktop = plan.platform === "linux" && !plan.enable.length && !env.DISPLAY && !env.WAYLAND_DISPLAY && !env.XDG_CURRENT_DESKTOP;
+  if (!failed && noDesktop) return { file: plan.file, log: plan.log, warning: "this computer has no systemd and no desktop session, so nothing will start the watcher after a reboot. Run `cli-baton watch --install` again then, or add `cli-baton watch --relay auto` to what starts your machine." };
   return { file: plan.file, log: plan.log, warning: failed ? `${String(failed.stderr || failed.stdout || "").trim().slice(0, 300)}` : null };
 }
 
@@ -165,6 +168,18 @@ export function answerRestarts(dir, { idle, restart, since = Date.now(), pid = p
   return { close: () => clearInterval(timer) };
 }
 
+/**
+ * Whether the watcher runs, for `watch --status`, and when it doesn't, the last thing its log says (D-236:
+ * "its log says why" sent a new user to a file, and from there to another command).
+ */
+export function watcherStatus(plan, dir) {
+  const pid = runningWatcher(dir);
+  if (pid) return { running: true, line: `running now (pid ${pid})` };
+  let last = [];
+  try { last = readFileSync(plan.log, "utf8").trim().split(/\r?\n/).filter(Boolean).slice(-3); } catch { /* it never ran */ }
+  return { running: false, line: `not running now${last.length ? `; the end of its log:\n${last.map((l) => `  ${l}`).join("\n")}` : ""}` };
+}
+
 /** What to tell the user about it. */
 export function describeWatcher(r) {
   return {
@@ -172,7 +187,7 @@ export function describeWatcher(r) {
     restarted: "✓ the watcher restarted on this version",
     later: "✓ the watcher will restart on this version as soon as the relay it started is done",
     old: "! The watcher that is running is from an older version, which can't restart itself. Restart your computer once; after that, upgrades do it for you.",
-    failed: "! The watcher did not start. Its log says why: `cli-baton watch --status` names it."
+    failed: "! The watcher did not start. `cli-baton watch --status` shows why."
   }[r.state] ?? null;
 }
 

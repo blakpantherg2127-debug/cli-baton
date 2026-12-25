@@ -154,17 +154,19 @@ export function watchWalls(o) {
 
   const roots = [["claude", o.dirs?.claude ?? claudeProjectsDir(env)], ["codex", o.dirs?.codex ?? codexSessionsDir(env)]];
   const live = roots.filter(([, root]) => existsSync(root));
-  if (o.events !== false) {
-    for (const [tool, root] of live) {
-      try {
-        const w = fsWatch(root, { recursive: true }, (_event, name) => {
-          if (name && String(name).endsWith(".jsonl")) scan(join(root, String(name)), tool);
-        });
-        w.on("error", (e) => o.onError?.(e));
-        watchers.push(w);
-      } catch (e) { o.onError?.(e); }
-    }
+  // An agent that hasn't been used yet has no log folder: it is watched from its first session on (D-236).
+  let missing = roots.filter((r) => !live.includes(r));
+  function follow(tool, root) {
+    if (o.events === false) return;
+    try {
+      const w = fsWatch(root, { recursive: true }, (_event, name) => {
+        if (name && String(name).endsWith(".jsonl")) scan(join(root, String(name)), tool);
+      });
+      w.on("error", (e) => o.onError?.(e));
+      watchers.push(w);
+    } catch (e) { o.onError?.(e); }
   }
+  for (const [tool, root] of live) follow(tool, root);
 
   // The sweep. Folder mtimes change when an entry is added or removed, never when a file inside
   // is appended to, so: list a folder again only when its mtime moved; stat only tailed files.
@@ -190,6 +192,13 @@ export function watchWalls(o) {
   let ticks = 0;
   function sweep() {
     const full = ++ticks % FULL_EVERY === 0;
+    for (const [tool, root] of missing.filter(([, r]) => existsSync(r))) {
+      missing = missing.filter(([, r]) => r !== root);
+      live.push([tool, root]);
+      follow(tool, root);
+      dirs.set(root, { mtime: mtimeOf(root), tool });
+      listDir(root, tool, false);
+    }
     for (const [f, st] of files) {
       let size;
       try { size = statSync(f).size; } catch { files.delete(f); continue; }
@@ -221,7 +230,7 @@ export function watchWalls(o) {
   return {
     busy: (wall) => { sweep(); return here(wall).some(([f, st]) => f !== wall.file && !stoppedNow(st) && now() - st.seen < BUSY_MS); },
     lastStopped: (wall) => here(wall).filter(([, st]) => stoppedNow(st)).map(([, st]) => st).sort((a, b) => b.wallAt - a.wallAt)[0]?.wall ?? wall,
-    watching: o.events === false ? live.length : watchers.length,
+    get watching() { return o.events === false ? live.length : watchers.length; },
     scan,
     sweep,
     close() { clearInterval(evict); if (poll) clearInterval(poll); for (const w of watchers) w.close(); files.clear(); dirs.clear(); }
