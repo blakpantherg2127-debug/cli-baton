@@ -40,12 +40,13 @@ export async function prepareUndo(cwd, { replace = false } = {}) {
   return { root, undone: p.undone, kept, edited: p.edited, files: p.changes.filter((c) => !kept.includes(c.path)) };
 }
 
-export function renderUndoPlan(p) {
+/** `hint: false`: for the dashboard, which has buttons instead of commands. */
+export function renderUndoPlan(p, { hint = true } = {}) {
   const name = basename(p.root), of = (s) => p.files.filter((f) => f.status === s).map((f) => f.path), out = [];
   if (!p.files.length && !p.kept.length) return `Nothing to ${p.undone ? "bring back" : "undo"} in ${name}: every file is already as it was.`;
   if (p.files.length) out.push(p.undone ? `This brings back the relay's work in ${name}:` : `This puts ${name} back as it was when the relay started:`);
   for (const [s, words] of [["M", "changed back"], ["A", p.undone ? "added again" : "brought back"], ["D", "removed"]]) { const f = of(s); if (f.length) out.push(`${count(f.length)} ${words}:`, ...listed(f)); }
-  if (p.kept.length) out.push("", `You changed ${p.kept.length === 1 ? "this one" : "these"} since, so ${p.kept.length === 1 ? "it stays" : "they stay"} as ${p.kept.length === 1 ? "it is" : "they are"} (--replace puts ${p.kept.length === 1 ? "it" : "them"} back too):`, ...listed(p.kept));
+  if (p.kept.length) out.push("", `You changed ${p.kept.length === 1 ? "this one" : "these"} since, so ${p.kept.length === 1 ? "it stays" : "they stay"} as ${p.kept.length === 1 ? "it is" : "they are"}${hint ? ` (--replace puts ${p.kept.length === 1 ? "it" : "them"} back too)` : ""}:`, ...listed(p.kept));
   return out.join("\n");
 }
 
@@ -57,10 +58,10 @@ export async function runUndo(root, { replace = false } = {}) {
   return r;
 }
 
-export function renderUndone(r, root) {
+export function renderUndone(r, root, { hint = true } = {}) {
   const name = basename(root), n = r.restored.length + r.removed.length, out = [];
-  out.push(r.undone ? `✓ ${name} is back as it was before the relay (${count(n)}). Changed your mind? \`cli-baton undo\` brings the work back.` : `✓ The relay's work in ${name} is back (${count(n)}).`);
-  if (r.kept.length) out[0] = `✓ ${count(n)} in ${name} put back; ${count(r.kept.length)} you changed since kept: ${r.kept.slice(0, 10).join(", ")}${r.kept.length > 10 ? ", …" : ""}. \`cli-baton undo\` again takes this back.`;
+  out.push(r.undone ? `✓ ${name} is back as it was before the relay (${count(n)}).${hint ? " Changed your mind? `cli-baton undo` brings the work back." : ""}` : `✓ The relay's work in ${name} is back (${count(n)}).`);
+  if (r.kept.length) out[0] = `✓ ${count(n)} in ${name} put back; ${count(r.kept.length)} you changed since kept: ${r.kept.slice(0, 10).join(", ")}${r.kept.length > 10 ? ", …" : ""}.${hint ? " `cli-baton undo` again takes this back." : ""}`;
   if (r.failed.length) out.push(`! ${count(r.failed.length)} could not be put back (open in a program?): ${r.failed.slice(0, 10).join(", ")}`);
   if (r.notCovered.length) out.push("Not covered by undo, and changed while the relay worked:", ...listed(r.notCovered.map((x) => `${x.path} (${x.why})`)));
   return out.join("\n");

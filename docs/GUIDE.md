@@ -69,7 +69,7 @@ worktree), with no model call and no change to anything.
   `--pickup`, where they are the walled agent's work and become the first checkpoint.
 - **No git? It works in the folder itself.** cli-baton saves the folder first, in its own state folder, and
   adds nothing to yours. With no tests there, "done" rests on the check of what you asked. `cli-baton changes` lists what the relay did (`--diff`: every line), and
-  `cli-baton undo` puts every file back as it was when the relay started; `undo` again brings the work back.
+  `cli-baton undo` puts every file back as it was when the relay started; `undo` again brings the work back. The dashboard has buttons for both.
   Files you changed since are kept and named (`--replace` puts those back too). Not saved, so undo can't
   restore them: keys and password files (`.env`, `*.pem` …), installed packages, build output, files over
   50 MB, and git projects inside the folder. When the relay changes a key, a large file or an inner project,
