@@ -83,7 +83,9 @@ if (-not (Run npm.cmd @('install', '-g', '.\packages\core', '--no-audit', '--no-
 # a script file and refuse it: without that one it takes cli-baton.cmd, and no Windows setting changes (D-261).
 $globalBin = (& npm.cmd prefix -g)
 $shim = Join-Path $globalBin 'cli-baton.ps1'
-$policies = Get-ExecutionPolicy -List
+# Windows PowerShell started from PowerShell 7 can't load this command. Then it counts as "runs none": the
+# other form works with any setting.
+$policies = try { Get-ExecutionPolicy -List } catch { @() }
 $now = ($policies | Where-Object { $_.Scope -eq 'Process' }).ExecutionPolicy
 $usual = $policies | Where-Object { $_.Scope -ne 'Process' -and $_.ExecutionPolicy -ne 'Undefined' } | Select-Object -First 1
 if (($now -in 'Restricted', 'AllSigned') -or -not $usual -or ($usual.ExecutionPolicy -in 'Restricted', 'AllSigned')) { if (Test-Path $shim) { Remove-Item -Force $shim } }

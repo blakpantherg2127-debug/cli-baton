@@ -78,9 +78,14 @@ check(baton("version").status === 0, "the command still works after the upgrade"
 // 3. Running the install again updates in place.
 writeFileSync(join(src, "UPGRADE-CHECK.txt"), "newer\n");
 git(src, "commit", "--quiet", "-am", "another commit");
-r = install();
+// On Windows this time from a terminal opened inside PowerShell 7, whose modules Windows PowerShell finds
+// first and can't load (found on CI, D-261).
+const seven = join(tmp, "ps7", "Microsoft.PowerShell.Security");
+if (isWin) { mkdirSync(seven, { recursive: true }); writeFileSync(join(seven, "Microsoft.PowerShell.Security.psd1"), "@{ ModuleVersion='7.0.0.0'; CompatiblePSEditions=@('Core'); PowerShellVersion='7.0'; CmdletsToExport=@('Get-ExecutionPolicy'); NestedModules='Microsoft.PowerShell.Security.dll' }"); }
+r = install(isWin ? { env: { ...Object.fromEntries(Object.entries(env).filter(([k]) => k.toUpperCase() !== "PSMODULEPATH")), PSModulePath: [dirname(seven), join(process.env.SystemRoot ?? "C:\\Windows", "System32", "WindowsPowerShell", "v1.0", "Modules")].join(delimiter) } } : {});
 check(r.status === 0 && /Updating cli-baton/.test(r.out), "running the installer again updates the install", r.out);
 check(git(app, "rev-parse", "HEAD").out.trim() === git(src, "rev-parse", "HEAD").out.trim(), "and moves it to the newest commit");
+if (isWin) check(run(PS, [...FRESH, "cli-baton version"]).status === 0, "and the command still works in PowerShell with its settings as they come");
 
 // 4. A folder the installer didn't make is never overwritten.
 const other = join(tmp, "not-ours"); mkdirSync(other); writeFileSync(join(other, "keep.txt"), "mine\n");
