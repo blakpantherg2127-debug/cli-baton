@@ -559,7 +559,7 @@ export async function relay(gw, o) {
   enableGitLongPaths(process.env);
   enableGitLongPaths(gw.env);
   const aside = stepAside(o, locks);
-  o = { ...o, signal: aside.signal };
+  o = { ...o, signal: aside.signal, watchSession: aside.watch };
   try { return await runRelay(gw, { ...autoVerify(o), repo: o.cwd, locks }); } catch (e) {
     // Interrupted while it was saving a turn or running git (D-256): paused like anywhere else, not a crash.
     // A resume brings back what that turn left uncommitted.
@@ -587,17 +587,20 @@ export async function relay(gw, o) {
 function stepAside(o, locks) {
   const ac = new AbortController(), stop = () => ac.abort(o.signal?.reason);
   if (o.signal?.aborted) stop(); else o.signal?.addEventListener("abort", stop, { once: true });
+  // From the moment the session is picked up, not from the first look: helpers that went on in between
+  // would seem to have been at work all along, and the relay would never step aside (found on CI).
   let back = null;
+  const watch = (file) => { back ??= sessionBack(file); };
   const timer = setInterval(() => {
     const st = locks.at(-1)?.st;
     if (!st?.pickedUp?.file || st.worktree || ac.signal.aborted) return;
-    back ??= sessionBack(st.pickedUp.file);
+    watch(st.pickedUp.file); // a resumed relay's
     if (!["running", "waiting"].includes(st.status) || !back()) return;
     st.steppedAside = { at: Date.now() };
     ac.abort();
   }, o.sessionBackMs ?? 3000);
   timer.unref?.();
-  return { signal: ac.signal, close: () => { clearInterval(timer); o.signal?.removeEventListener("abort", stop); } };
+  return { signal: ac.signal, watch, close: () => { clearInterval(timer); o.signal?.removeEventListener("abort", stop); } };
 }
 
 /** One relay per checkout at a time (two would commit over each other); worktree relays each have their own. */
@@ -808,6 +811,7 @@ async function runRelay(gw, o) {
     // --pickup: finish the session an agent was working on (it usually just hit its limit). Its
     // uncommitted work is that session's, so it becomes the relay's first checkpoint, in place.
     const picked = o.pickup ? await pickUp(gw, { cwd: o.cwd, from: o.from, file: o.file, env: o.env }) : null;
+    if (picked?.source.tool === "claude" && picked.source.file) o.watchSession?.(resolve(picked.source.file));
     if (picked) info(picked.message);
     if (picked && !o.goal) info(scopeLine(o.keepGoing));
     // A session with no request in it gives a relay nothing to finish: found for real (D-217), a log

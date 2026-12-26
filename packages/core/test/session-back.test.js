@@ -91,7 +91,7 @@ test("the relay steps aside when the session goes on: its work is committed, not
       return await new Promise((_, no) => { const t = setTimeout(() => no(new Error("nobody stopped the turn")), 20000); ctx.signal.addEventListener("abort", () => { clearTimeout(t); no(Object.assign(new Error("cancelled"), { code: "CANCELLED" })); }); });
     } };
   const gw = await createGateway({ adapters: [bb], detect: false, stateDir: join(dir, ".clibaton"), sharedStateDir: false, config: { targets: { bb: { adapter: "bb", provider: "bb" } } } });
-  const said = [], notes = [], o = { verifyRequirements: false, learn: false, baseline: false, info: (m) => said.push(m), verify: "node check.js", on: ["bb"], cwd: dir, sessionBackMs: 50 };
+  const said = [], notes = [], o = { verifyRequirements: false, learn: false, baseline: false, info: (m) => said.push(m), verify: "node check.js", on: ["bb"], cwd: dir, sessionBackMs: 2500 }; // longer than the turn takes to begin: what happens before the first look counts too (found on CI)
   try {
     const r = await relay(gw, { ...o, pickup: true, from: "claude", file: s.main, notify: (n) => notes.push(n) });
     assert.equal(r.status, "paused", said.join("\n"));
