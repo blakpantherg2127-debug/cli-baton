@@ -607,7 +607,9 @@ async function main() {
       try { const { checkMerges } = await import("../src/learn.js"); await checkMerges(gw); } catch { /* learning never stops the watch */ }
       // Started at login, maybe after a reboot that cut relays off: resume them before watching.
       try { await resumeCutOffRelays(mine); } catch (e) { console.error(`watch: could not resume cut-off relays: ${e.message}`); }
+      const { toldToStop } = await import("../src/stopped-sessions.js");
       const startRelay = verify ? (wall) => {
+        if (wall.file && toldToStop(wall.file, wall.tool)) { console.log(`  no relay in ${wall.cwd}: the last thing you typed in that session was to stop. To finish it anyway: cli-baton relay --pickup`); return false; }
         mkdirSync(join(wall.cwd, ".clibaton"), { recursive: true });
         const logPath = join(wall.cwd, ".clibaton", "relay.log");
         const from = existsSync(logPath) ? statSync(logPath).size : 0;

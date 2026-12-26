@@ -4,6 +4,7 @@
 import { existsSync, readdirSync, statSync, openSync, readSync, closeSync } from "node:fs";
 import { join } from "node:path";
 import { claudeProjectsDir, codexSessionsDir } from "./locate.js";
+import { claudeUserTurn } from "./spec.js";
 import { wallInLog } from "./watch.js";
 
 /** A session that went on after its wall (the limit reset and the user carried on) isn't stopped. */
@@ -55,6 +56,10 @@ export function lastAsk(file, tool) {
   } catch { return null; } finally { closeSync(fd); }
 }
 
+const STOP = /^(?:(?:ok(?:ay)?|no|pls|please|just|now)[\s,.!]+)*(?:stop|cancel|abort)(?:[\s,.!]+(?:it|this|that|now|everything|all|pls|please))*[\s.!]*$/i;
+/** Whether the last thing the user typed in a session was to stop: nothing goes on with it by itself (D-255). */
+export const toldToStop = (file, tool) => STOP.test(lastAsk(file, tool) ?? "");
+
 function askIn(text, tool) {
   {
     let ask = null;
@@ -65,6 +70,7 @@ function askIn(text, tool) {
       if (tool === "claude" && r.type === "user" && !r.isMeta && !r.isSidechain) {
         const c = r.message?.content;
         t = typeof c === "string" ? c : Array.isArray(c) ? c.filter((b) => b?.type === "text").map((b) => b.text).join(" ") : null;
+        t = claudeUserTurn(r, t)?.text; // a /goal is its own words, not nothing (D-255)
       } else if (tool === "codex" && r.payload?.type === "user_message") t = r.payload.message;
       t = String(t ?? "").replace(/<[^>]+>[\s\S]*?<\/[^>]+>/g, " ").replace(/\s+/g, " ").trim();
       if (t && !t.startsWith("<")) ask = t;
