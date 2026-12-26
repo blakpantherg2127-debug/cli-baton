@@ -68,6 +68,8 @@ import { trackRecordFor, taskKind, langOf } from "./track-record.js";
 import { briefMode, isVague, sharpen, composeBrief, withBrief, briefLine } from "./brief.js";
 import { learnerFor, outcomeOf, armOf, claimsDone, isSmallTask, checkMerges } from "./learn.js";
 import { lessonsFor, detectConventions, fixedFailures, pitfallOf } from "./lessons.js";
+import { sessionBack } from "./session-back.js";
+import { stillOpen } from "./still-open.js";
 import { MARKER_VAR, findStrays, stopStrays, describeStrays } from "./strays.js";
 import { enableGitLongPaths } from "./longpaths.js";
 import { hasModelOrder } from "./model-order.js";
@@ -548,7 +550,7 @@ function chosenVerify(found, info, cwd, optional = false) {
 /** `--verify auto`: find the check as with none given, and never stop for want of one. */
 const autoVerify = (o) => (o.verify === "auto" ? { ...o, verify: undefined, verifyAuto: true } : o);
 
-const pausedWords = (st) => (st.pausedAll ? "cli-baton was paused. `cli-baton resume` carries on." : "Relay paused. `cli-baton relay --resume` carries on.");
+const pausedWords = (st) => (st.steppedAside ? `Claude Code is working on this again, so the relay stepped aside: two agents never work in one folder. What it did is saved on ${st.branch}, which is checked out here. If you'd rather have the relay finish it, stop Claude Code and run \`cli-baton relay --resume\`.` : st.pausedAll ? "cli-baton was paused. `cli-baton resume` carries on." : "Relay paused. `cli-baton relay --resume` carries on.");
 
 export async function relay(gw, o) {
   const locks = [];
@@ -556,6 +558,8 @@ export async function relay(gw, o) {
   // worktree's folder is deeper than the user's checkout (D-147).
   enableGitLongPaths(process.env);
   enableGitLongPaths(gw.env);
+  const aside = stepAside(o, locks);
+  o = { ...o, signal: aside.signal, watchSession: aside.watch };
   try { return await runRelay(gw, { ...autoVerify(o), repo: o.cwd, locks }); } catch (e) {
     // Interrupted while it was saving a turn or running git (D-256): paused like anywhere else, not a crash.
     // A resume brings back what that turn left uncommitted.
@@ -567,7 +571,36 @@ export async function relay(gw, o) {
     writeRelay(gw, st);
     (o.info ?? ((s) => process.stderr.write(`${s}\n`)))(pausedWords(st));
     return { status: "paused", turns: st.turns.length, branch: st.branch, sessionId: st.sessionId };
-  } finally { for (const l of locks) l.release(); }
+  } finally {
+    aside.close();
+    const st = locks.at(-1)?.st;
+    for (const l of locks) l.release();
+    if (st?.steppedAside && st.status === "paused") { try { await o.notify?.({ title: "cli-baton stepped aside", message: pausedWords(st) }); } catch { /* the relay's log says it too */ } }
+  }
+}
+
+/**
+ * Stops the relay, as Ctrl-C would, once the Claude Code session it picked up goes on with the work
+ * itself (D-257): at the reset Claude Code wakes that session's helper agents, which nothing can stop,
+ * and they work in this folder. Returns the signal the relay runs under.
+ */
+function stepAside(o, locks) {
+  const ac = new AbortController(), stop = () => ac.abort(o.signal?.reason);
+  if (o.signal?.aborted) stop(); else o.signal?.addEventListener("abort", stop, { once: true });
+  // From the moment the session is picked up, not from the first look: helpers that went on in between
+  // would seem to have been at work all along, and the relay would never step aside (found on CI).
+  let back = null;
+  const watch = (file) => { back ??= sessionBack(file); };
+  const timer = setInterval(() => {
+    const st = locks.at(-1)?.st;
+    if (!st?.pickedUp?.file || st.worktree || ac.signal.aborted) return;
+    watch(st.pickedUp.file); // a resumed relay's
+    if (!["running", "waiting"].includes(st.status) || !back()) return;
+    st.steppedAside = { at: Date.now() };
+    ac.abort();
+  }, o.sessionBackMs ?? 3000);
+  timer.unref?.();
+  return { signal: ac.signal, watch, close: () => { clearInterval(timer); o.signal?.removeEventListener("abort", stop); } };
 }
 
 /** One relay per checkout at a time (two would commit over each other); worktree relays each have their own. */
@@ -725,6 +758,7 @@ async function runRelay(gw, o) {
   // you" once more (D-174). Kept, it ran and finished out of sight.
   if (st?.dismissedAt) delete st.dismissedAt;
   if (st?.pausedAll) delete st.pausedAll;
+  delete st?.steppedAside;
   const byUser = Boolean(st?.midTurn); // stopped on purpose, mid-turn: brought back like a crash, not counted as one
   delete st?.midTurn;
   if (o.resume && !st) throw new GatewayError("no relay to resume in this folder", { code: "INVALID_REQUEST", hint: 'Start one with `cli-baton relay "<goal>" --verify "npm test"`.' });
@@ -777,6 +811,7 @@ async function runRelay(gw, o) {
     // --pickup: finish the session an agent was working on (it usually just hit its limit). Its
     // uncommitted work is that session's, so it becomes the relay's first checkpoint, in place.
     const picked = o.pickup ? await pickUp(gw, { cwd: o.cwd, from: o.from, file: o.file, env: o.env }) : null;
+    if (picked?.source.tool === "claude" && picked.source.file) o.watchSession?.(resolve(picked.source.file));
     if (picked) info(picked.message);
     if (picked && !o.goal) info(scopeLine(o.keepGoing));
     // A session with no request in it gives a relay nothing to finish: found for real (D-217), a log
@@ -817,7 +852,7 @@ async function runRelay(gw, o) {
       // Kept with the relay, so --resume goes as far as you said (D-226).
       ...(picked && o.keepGoing ? { keepGoing: true } : {}), review: o.review ? { by: o.reviewBy ?? null } : null, reviews: [], sessionId: picked ? picked.id : `relay-${stamp}`, startedAt: now(), status: "running", turns: [],
       // What the picked-up session was asked, for the dashboard and the report only (D-216): they showed "(picked up)".
-      ...(picked ? { pickedUp: { tool: picked.source.tool, nativeId: String(picked.source.id), ...(left ? { left } : {}), ...(requestText(gw, picked.id) ? { task: String(requestText(gw, picked.id)).slice(0, 300) } : {}) }, avoidFirst: picked.switchFrom } : {}) };
+      ...(picked ? { pickedUp: { tool: picked.source.tool, nativeId: String(picked.source.id), ...(picked.source.tool === "claude" && picked.source.file ? { file: resolve(picked.source.file) } : {}), ...(left ? { left } : {}), ...(requestText(gw, picked.id) ? { task: String(requestText(gw, picked.id)).slice(0, 300) } : {}) }, avoidFirst: picked.switchFrom } : {}) };
     o.locks.at(-1).st = st;
     writeRelay(gw, st);
     await emit("relay-started", { goal: st.goal ?? st.pickedUp?.task ?? null, branch }); // a pickup's task (D-221)
@@ -1192,7 +1227,12 @@ async function runRelay(gw, o) {
       const rm = await git(o.repo, ["worktree", "remove", "--force", st.worktree], o.signal);
       if (rm.ok) st.worktreeRemoved = true;
     }
-    const doneLine = summary;
+    // Said right after the done line, not at the end: "Done" for work the agent itself calls unfinished
+    // read as if nothing was left (found for real, D-258).
+    const open = status === "done" ? (st.stillOpen ?? []) : [];
+    const things = open.length === 1 ? "1 thing" : `${open.length} things`;
+    const doneLine = open.length ? `${summary} The agent that finished says ${things} still open: ${open.join("; ")}.` : summary;
+    if (open.length) summary += `\n\nStill open, says the agent that finished (passing tests don't show these):\n${open.map((x) => `- ${x}`).join("\n")}`;
     // An in-place relay works on its own branch in the user's checkout (D-215). Found for real on a
     // user's project: the done line said "review and merge branch X", and the checkout was left on X
     // without a word, so the user would have carried on working on the relay's branch. The checkout
@@ -1218,7 +1258,7 @@ async function runRelay(gw, o) {
     writeRelay(gw, st);
     // One small outcome record per relay (D-178), local only.
     try { learner?.addOutcome(outcomeOf(st, { adapterOf, tierOf, now: now(), repo: repoDir })); } catch (e) { info(`  note: couldn't record what this relay taught: ${e.message}`); }
-    notify({ title: relayTitle(status), message: summary });
+    notify({ title: `${relayTitle(status)}${open.length ? `, with ${things} still open` : ""}`, message: summary });
     if (status === "done") {
       await emit("done", { verified: Boolean(st.verification?.ok), turns: st.turns.length, apiUsd: st.spent?.apiUsd, branch: st.branch, pr: st.pr?.url }, { phone: status, text: doneLine, pr: st.pr?.url });
       // Done work waits for someone to merge it (D-174); a draft pull request is how --pr hands it over.
@@ -1278,7 +1318,7 @@ async function runRelay(gw, o) {
     if (st.catchUp) st.catchUp.pending = false;
     return await gate(implementer, ver);
   };
-  const pausedResult = async () => { st.status = "paused"; if (o.pausedAll?.()) st.pausedAll = true; writeRelay(gw, st); if (!st.pausedAll) await emit("needs-you", { reason: "interrupted", branch: st.branch }); info(pausedWords(st)); return { status: "paused", turns: st.turns.length, branch: st.branch, sessionId: st.sessionId }; };
+  const pausedResult = async () => { st.status = "paused"; if (o.pausedAll?.()) st.pausedAll = true; writeRelay(gw, st); if (!st.pausedAll && !st.steppedAside) await emit("needs-you", { reason: "interrupted", branch: st.branch }); info(pausedWords(st)); return { status: "paused", turns: st.turns.length, branch: st.branch, sessionId: st.sessionId }; };
   // Wait for a checker that is at a limit, until its real reset. In a queue the task gives up its
   // worker and the queue resumes it then. Returns "retry", a result to return, or null (no wait).
   const waitForChecker = async (cooling, who) => {
@@ -1667,6 +1707,9 @@ async function runRelay(gw, o) {
     // An agent that says it's finished while the tests fail made a false done claim (D-178).
     const claimed = claimsDone(result.text);
     st.turns.push({ n: st.turns.length + 1, target: result.target, ...(claimed ? { claimedDone: true, ...(passesTask(st, lastTests) ? {} : { falseDone: true }) } : {}), handoffFrom: result.handoff?.from ?? null, at: now(), tests: lastTests, commit: commit.sha, diffHash: commit.treeHash, head: (await git(o.cwd, ["rev-parse", "HEAD"], o.signal)).out || null, headBefore, ...(result.usage ? { usage: { input: result.usage.input ?? 0, output: result.usage.output ?? 0, usd: result.cost?.usd ?? 0, ...(Number.isFinite(result.cost?.apiUsd) ? { apiUsd: result.cost.apiUsd } : {}) } } : {}), ...(commit.ok ? {} : { uncommitted: true }) });
+    // What it says it left open: tests and the check of what was asked can't show that (D-258).
+    st.stillOpen = stillOpen(result.text);
+    if (!st.stillOpen.length) delete st.stillOpen;
     // A turn that changed nothing and ended on a question waited for an answer no one will give.
     const question = !commit.sha && commit.ok ? questionIn(result.text) : null;
     if (question) {
@@ -1802,7 +1845,8 @@ const cfgRollbackNotes = 3;
 export async function recoverInFlight(gw, st, o, info, now = Date.now) {
   if (!st.inFlight) return null;
   const f = st.inFlight;
-  if (f.pid && f.pid !== process.pid) { try { process.kill(f.pid, 0); return null; } catch (e) { if (e.code === "EPERM") return null; } }
+  // Still being worked on? Another program may have that number by now (D-259): it started after the turn did.
+  if (f.pid && f.pid !== process.pid && pidAlive(f.pid, f.startedAt)) return null;
   const c = await checkpoint(o.cwd, info, `relay: recovered work from turn ${f.n} (${f.target}), cut off when the relay${o.byUser ? " was paused" : "'s process ended"}`, o.signal);
   if (!o.byUser) st.crashes = (st.crashes ?? 0) + 1;
   // Commits the agent made itself before the process ended are its work too (D-240).
