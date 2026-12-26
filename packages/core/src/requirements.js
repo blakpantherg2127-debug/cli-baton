@@ -308,7 +308,10 @@ export async function judgeVerdicts(L, verdicts, { tree, by, noChange, deps, at 
       // A sentence where a command belongs ("weekday returns Mon..Sun by UTC") isn't a failed
       // check: the shell can't find a program by that name (127; cmd: 9009). Found for real with
       // Sonnet checking: two good turns were sent back over it (D-172). The quotes decide then.
-      if (!r.notACommand && r.exitCode !== 127 && r.exitCode !== 9009) check = { command: v.check, ok: r.exitCode === 0 && !r.changed, exitCode: r.exitCode, changed: Boolean(r.changed) };
+      // Nor is one node itself refuses, an option it doesn't have (its exit code 9): it checked
+      // nothing, and finished work was sent back for another turn over it (D-258).
+      const refused = r.exitCode === 9 && /^\s*"?(?:[^\s"]*[\\/])?node(?:\.exe)?"?\s/i.test(v.check);
+      if (!r.notACommand && !refused && r.exitCode !== 127 && r.exitCode !== 9009) check = { command: v.check, ok: r.exitCode === 0 && !r.changed, exitCode: r.exitCode, changed: Boolean(r.changed) };
     }
     const bad = quotes.length - good.length;
     let ok, detail;

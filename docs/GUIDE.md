@@ -225,6 +225,11 @@ relay already took over. So `watch --install --relay auto` adds a small hook to 
 settings (`~/.claude/settings.json`) that stops that one restart and tells you which branch the work is
 on. It never touches what you type, and `watch --uninstall` takes it out again.
 
+That hook can't see everything: Claude Code wakes a stopped session's helper agents without a prompt. When they,
+or the session itself, go back to changing files, the relay commits what it did on its branch, which stays
+checked out, and steps aside, so two agents never work in one folder. Asking a question in that chat doesn't
+stop it. To have the relay finish instead, stop Claude Code and run `cli-baton relay --resume`.
+
 `cli-baton pause` stops every relay with its work saved and starts none until `cli-baton resume`, also after a
 restart of the computer: use it to play a game, or to keep your limits for something else. Ending cli-baton in
 Task Manager looks like a crash, so the relay would start again at the next login.
