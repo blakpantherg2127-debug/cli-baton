@@ -4,7 +4,8 @@
 #
 # It clones cli-baton into %USERPROFILE%\.cli-baton\app, installs what it needs to run, links the
 # `cli-baton` command into npm's global folder, and runs `cli-baton setup`. Running it again
-# updates that install. It changes no npm, PATH or other settings.
+# updates that install. It changes no npm, PATH or other settings. Without Node.js or git it asks
+# whether to install them with winget, Windows' own installer, and does so only on a yes.
 #
 # Settings (environment variables): CLI_BATON_HOME (the app folder), CLI_BATON_REPO (the git
 # repository), CLI_BATON_REF (branch or tag, default main), CLI_BATON_YES=1 (answer yes to setup's
@@ -31,9 +32,31 @@ $OldApp = if ($env:CLI_BATON_HOME -or -not $env:LOCALAPPDATA) { $null } else { J
 $Marker = Join-Path $App '.cli-baton-install.json'
 
 # 1. What it needs: Node 22.13+, npm and git.
+$missing = @()
+if (-not (Get-Command node -ErrorAction SilentlyContinue)) { $missing += , @('Node.js', 'OpenJS.NodeJS.LTS') }
+if (-not (Get-Command git -ErrorAction SilentlyContinue)) { $missing += , @('git', 'Git.Git') }
+$winget = Get-Command winget -ErrorAction SilentlyContinue | Select-Object -First 1
+if ($missing.Count -and $winget) {
+  $names = ($missing | ForEach-Object { $_[0] }) -join ' and '
+  Write-Host "cli-baton needs $names, which this computer doesn't have."
+  Write-Host 'winget, the installer that comes with Windows, can install that now. Windows may ask for your permission.'
+  # Nobody there to answer (a script, a scheduled task) counts as a no.
+  $answer = try { Read-Host 'Install now? (y/N)' } catch { '' }
+  if ($answer -match '^\s*y(es)?\s*$') {
+    foreach ($m in $missing) {
+      Write-Host "Installing $($m[0]) ..."
+      # A process of its own on this window, so that winget can show its progress and ask its own questions.
+      $p = Start-Process -FilePath $winget.Source -ArgumentList 'install', '--id', $m[1], '-e', '--source', 'winget' -NoNewWindow -PassThru
+      $p.WaitForExit()
+    }
+    # A terminal keeps the PATH it was opened with: read the new one, for this window only.
+    $env:Path = @($env:Path, [Environment]::GetEnvironmentVariable('Path', 'Machine'), [Environment]::GetEnvironmentVariable('Path', 'User')) -join ';'
+  }
+}
 if (-not (Get-Command node -ErrorAction SilentlyContinue)) { Fail 'Node.js is not installed. Install Node 22.13 or newer from https://nodejs.org (or: winget install OpenJS.NodeJS.LTS), then open a new terminal and run this again.' }
-if (-not (Get-Command npm -ErrorAction SilentlyContinue)) { Fail 'npm is not on your PATH. It comes with Node.js: reinstall Node from https://nodejs.org.' }
-if (-not (Get-Command git -ErrorAction SilentlyContinue)) { Fail 'git is not installed. Install it (winget install Git.Git), then open a new terminal and run this again.' }
+# npm.cmd, never plain npm: PowerShell would take npm.ps1, and Windows as it comes runs no script files (D-261).
+if (-not (Get-Command npm.cmd -ErrorAction SilentlyContinue)) { Fail 'npm is not on your PATH. It comes with Node.js: reinstall Node from https://nodejs.org.' }
+if (-not (Get-Command git -ErrorAction SilentlyContinue)) { Fail 'git is not installed. Install it from https://git-scm.com (or: winget install Git.Git), then open a new terminal and run this again.' }
 $nodeVersion = [version]((& node -v).TrimStart('v'))
 if ($nodeVersion -lt [version]'22.13.0') { Fail "cli-baton needs Node 22.13 or newer; this is $(& node -v). Update Node from https://nodejs.org, then run this again." }
 
@@ -53,8 +76,19 @@ if ((Test-Path $App) -and (Test-Path $Marker)) {
 }
 
 # 3. What it needs to run (no dev tools), then the command.
-if (-not (Run npm @('ci', '--omit=dev', '--no-audit', '--no-fund', '--loglevel=error') $App)) { Fail "npm ci failed in $App (see above)." }
-if (-not (Run npm @('install', '-g', '.\packages\core', '--no-audit', '--no-fund', '--loglevel=error') $App)) { Fail 'could not link the cli-baton command (see above).' }
+if (-not (Run npm.cmd @('ci', '--omit=dev', '--no-audit', '--no-fund', '--loglevel=error') $App)) { Fail "npm ci failed in $App (see above)." }
+if (-not (Run npm.cmd @('install', '-g', '.\packages\core', '--no-audit', '--no-fund', '--loglevel=error') $App)) { Fail 'could not link the cli-baton command (see above).' }
+
+# npm makes the command in two forms. Where PowerShell runs no script files, it would pick the one that is
+# a script file and refuse it: without that one it takes cli-baton.cmd, and no Windows setting changes (D-261).
+$globalBin = (& npm.cmd prefix -g)
+$shim = Join-Path $globalBin 'cli-baton.ps1'
+# Windows PowerShell started from PowerShell 7 can't load this command. Then it counts as "runs none": the
+# other form works with any setting.
+$policies = try { Get-ExecutionPolicy -List } catch { @() }
+$now = ($policies | Where-Object { $_.Scope -eq 'Process' }).ExecutionPolicy
+$usual = $policies | Where-Object { $_.Scope -ne 'Process' -and $_.ExecutionPolicy -ne 'Undefined' } | Select-Object -First 1
+if (($now -in 'Restricted', 'AllSigned') -or -not $usual -or ($usual.ExecutionPolicy -in 'Restricted', 'AllSigned')) { if (Test-Path $shim) { Remove-Item -Force $shim } }
 
 # 4. Record how it was installed (upgrade and uninstall go by this), then the first-run setup.
 $Bin = Join-Path $App 'packages\core\bin\cli-baton.js'
@@ -65,7 +99,6 @@ if ($OldApp -and (Test-Path (Join-Path $OldApp '.cli-baton-install.json'))) {
   Write-Host "An earlier install is in $OldApp. The cli-baton command now runs this one, in $App; delete the old folder when nothing runs from it."
 }
 if (-not (Get-Command cli-baton -ErrorAction SilentlyContinue)) {
-  $globalBin = (& npm prefix -g)
   Write-Host ''
   Write-Host "The command was linked into $globalBin, which isn't on your PATH in this terminal. Open a new terminal; if it's still missing, add that folder to your PATH."
 }

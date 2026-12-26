@@ -52,7 +52,7 @@ Windows (PowerShell):
 irm https://raw.githubusercontent.com/blakpantherg2127-debug/cli-baton/main/scripts/install.ps1 | iex
 ```
 
-It needs Node 22.13+ and git, installs the `cli-baton` command, and runs `cli-baton setup`, which
+It needs Node 22.13+ and git (on Windows it offers to install them if they're missing), installs the `cli-baton` command, and runs `cli-baton setup`, which
 checks your agents and offers to start the watcher at login (so cli-baton notices when Claude Code
 or Codex hits its limit). `cli-baton upgrade` updates it, says what's new
 and restarts the watcher; `cli-baton uninstall` removes it. Prefer

@@ -39,16 +39,16 @@ is missing, and offers the same undo.
    put in the snapshot. If the next agent changes one, cli-baton says so, and says undo doesn't cover it.
 7. **Too big** (over 50,000 files or 2 GB to save): it doesn't start and says why.
 8. **Private.** The snapshot stays on the computer and is deleted 30 days after the job ends.
-9. **No git installed:** cli-baton offers to download the slim git GitHub Desktop uses (`dugite-native`, 25 to
-   67 MB), checks the file's checksum, and keeps it in its own folder. It never downloads without a yes. If the
-   limit hits while nobody is there, it says what is missing and doesn't start.
+9. **No git installed:** the installer offers to install git (and Node.js) with winget on Windows, only on a yes.
+   *Changed 2026-12-26:* the plan was a slim git downloaded by cli-baton itself. But the installer needs git, so
+   nobody without it could have reached that offer, and winget already checks what it downloads (D-261).
 
 ## Approaches
 
 - **A. Write our own small git.** Small, but cli-baton uses about 34 git commands in about 175 places,
   including comparing and merging. A mistake there loses someone's work. Not chosen.
 - **B. The git already installed, with a hidden history.** Nearly everything stays as it is. Needs git.
-- **C. B, plus a slim git when there is none.** Chosen: B first, then C.
+- **C. B, plus a slim git when there is none.** Chosen at first; replaced by the installer's offer (point 9).
 - **Work in a copy of the folder.** Leaves the folder alone until "keep", but copies everything, and tests fail
   without the keys and packages. Not chosen: finished work should already be there.
 
@@ -91,6 +91,6 @@ undo after the person edited a file, undo twice, a folder with inner projects, a
 1. Hidden history, and a relay that runs on it.
 2. `changes` and `undo`, and the plain words people see.
 3. The dashboard buttons.
-4. The slim git download.
+4. The installer's offer to install git and Node.js (was: a slim git download).
 
 Calls made while writing this, easy to change: 50 MB, 50,000 files, 2 GB, 30 days, and the names `changes` and `undo`.

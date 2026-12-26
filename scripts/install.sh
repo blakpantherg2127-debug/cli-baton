@@ -28,6 +28,8 @@ fail() { printf 'cli-baton install: %s\n' "$*" >&2; exit 1; }
 command -v node >/dev/null 2>&1 || fail "Node.js is not installed. Install Node 22.13 or newer from https://nodejs.org (or with nvm), then run this again."
 command -v npm >/dev/null 2>&1 || fail "npm is not on your PATH. It comes with Node.js: reinstall Node from https://nodejs.org."
 command -v git >/dev/null 2>&1 || fail "git is not installed. Install it (macOS: xcode-select --install; Linux: your package manager), then run this again."
+# A Mac has a stand-in for git until Apple's command line tools are there: it only opens the window that offers them.
+git --version >/dev/null 2>&1 || fail "git is not ready to use yet. On a Mac, a window offers to install the command line developer tools: choose Install, and run this again when it's done. (No window? Run: xcode-select --install)"
 NODE_OK=$(node -e 'const [a,b]=process.versions.node.split(".").map(Number);console.log(a>22||(a===22&&b>=13)?1:0)')
 [ "$NODE_OK" = 1 ] || fail "cli-baton needs Node 22.13 or newer; this is $(node -v). Update Node from https://nodejs.org, then run this again."
 
