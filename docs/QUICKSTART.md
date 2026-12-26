@@ -1,7 +1,7 @@
 # Quickstart
 
-From install to a first finished relay, in six steps. You need Node 22.13 or newer, git, and at
-least one coding agent signed in: Claude Code (`claude`), Codex (`codex`), Antigravity (`agy`) or
+From install to a first finished relay, in six steps. You need Node 22.13 or newer and git (on
+Windows the installer offers to install them if they're missing), and at least one coding agent signed in: Claude Code (`claude`), Codex (`codex`), Antigravity (`agy`) or
 the Gemini CLI (`gemini`). Two agents let cli-baton switch when one hits its limit.
 
 ## 1. Install
