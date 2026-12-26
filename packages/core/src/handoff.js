@@ -265,7 +265,7 @@ export function buildSkeleton(session, { recentTurns = 6, workspace } = {}) {
 
   // The goal is the first real ask: an opening "tldr", "hi" or "continue" says nothing about the
   // task (found for real: a 779-turn session's goal came out as "tldr").
-  const firstUser = session.turns.find((t) => t.role === "user" && isAsk(t.text)) ?? session.turns.find((t) => t.role === "user");
+  const firstUser = session.turns.find((t) => t.role === "user" && isAsk(t.text) && !isOwnPrompt(t.text)) ?? session.turns.find((t) => t.role === "user");
   let goalText = splitSentences(firstUser?.text ?? "")[0] ?? null;
   // A compacted session's earlier work survives only in its summary (D-154). Its sections say what
   // was asked, what is pending and what comes next; the rest is the summarizer's notes on code and
@@ -337,7 +337,7 @@ export function buildSkeleton(session, { recentTurns = 6, workspace } = {}) {
   // ("Continue.") say nothing new and are skipped.
   // In a compacted session the goal came from the summary, so the first message after it is a request like any other.
   // A one-word "hello" or "?" asks nothing either (found for real); "merge it" does.
-  const lastAsk = [...userTurns].reverse().find((t) => !isStep(String(t.text ?? "").trim()) && String(t.text ?? "").trim().split(/\s+/).filter((w) => /\w/.test(w)).length >= 2 && (summaryGoal || t !== firstUser));
+  const lastAsk = [...userTurns].reverse().find((t) => !isOwnPrompt(t.text) && !isStep(String(t.text ?? "").trim()) && String(t.text ?? "").trim().split(/\s+/).filter((w) => /\w/.test(w)).length >= 2 && (summaryGoal || t !== firstUser));
   const lastAskIdx = lastAsk ? session.turns.indexOf(lastAsk) : -1;
   // The agent's open items from before the user's latest real instruction were answered by it
   // (seen for real: "still blocked on you" after the user had granted what was needed).
@@ -458,6 +458,13 @@ function dedupeSimilar(list) {
 // for real: "Try again" shown as the user's latest request). "yes, use Postgres 17" is not.
 const BARE = /^(?:yes|yep|yeah|ok(?:ay)?|sure|go|go on|carry on|resume|retry|try again|again|continue|proceed)[.!]*$/i;
 const isStep = (t) => BARE.test(t.trim()) || (RE.step.test(t) && t.split(/\s+/).length <= 6);
+/**
+ * What cli-baton itself sent an agent. It is in the session as a user message, and became the title of a
+ * picked-up relay ("### System …", found for real, D-235) and the goal in a handoff (D-256).
+ */
+const OWN_PROMPT = /^(?:#{1,3} (?:System|Brief from cli-baton|Project memory|Handoff)\b|Continue the task\.(?:\s|$))/;
+export const isOwnPrompt = (text) => OWN_PROMPT.test(String(text ?? "").trimStart());
+
 /** A message that asks for something: at least three words, and not a bare step order. */
 export const isAsk = (text) => { const t = String(text ?? "").trim(); return t.split(/\s+/).filter((w) => /\w/.test(w)).length >= 3 && !isStep(t); };
 

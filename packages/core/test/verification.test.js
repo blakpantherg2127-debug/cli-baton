@@ -242,6 +242,17 @@ test("stuck on changed tests: agents and the summary are told about --allow-test
   assert.equal(again.st.allowTestChanges, true);
 });
 
+test("only the original tests fail and the agent, told so, changed nothing: the user is asked at once (D-256)", async () => {
+  // Found for real: a goal to correct lessons changed their snapshots. Four turns on three agents each said
+  // so, before the relay stopped and told the user which option accepts it.
+  const dir = repo();
+  const fit = both(write("lib.js", BROKEN_LIB), write("tests/a.js", FIT_A), write("tests/b.js", FIT_B));
+  const { r, st } = await run(dir, [fit, () => {}, () => {}, () => {}, () => {}], { check: ["node accept.js"], maxTurns: 6, stallTurns: 4 });
+  assert.equal(r.status, "stuck");
+  assert.equal(r.turns, 2);
+  assert.match(st.summary, /relay --resume --allow-test-changes` accepts the work as it is/);
+});
+
 test("TEST_FILE knows test files in the languages the relay reads, and TEST_DATA what they compare against", () => {
   for (const f of ["test/denque.js", "tests/a.js", "src/__tests__/x.ts", "lib/set.test.mjs", "a.spec.tsx", "list/list_test.go", "pkg/test_util.py", "x_test.py", "spec/models/user_spec.rb", "test/foo_test.rb", "spec/a.js"])
     assert.ok(TEST_FILE.test(f), f);

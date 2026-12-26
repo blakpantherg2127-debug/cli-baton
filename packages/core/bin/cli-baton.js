@@ -41,6 +41,7 @@ Setting up
   setup                  first run: checks Node and your agents, offers the watcher and the in-agent skill
   doctor                 what is installed and signed in, and what each CLI version supports
   status                 which agents are ready, and which are waiting for a reset
+  pause / resume         stop everything with its work saved (to play a game, say), and carry on later
 
 More: cli-baton help relay   every relay option
       cli-baton help all     every command, including the experimental ones`;
@@ -155,6 +156,9 @@ The main path: watch, continue, relay
                          or project shows; with none, the work is checked against what you asked).
   watch --install [--relay auto|"npm test"] | --uninstall | --status
                          start watch at login (per user: Startup folder, LaunchAgent or systemd user unit)
+  pause                  stop every relay and queue, with its work saved, and start none until \`resume\`,
+                         also after a restart of the computer
+  resume                 lift the pause and carry on with what it stopped
   continue [--on codex|claude|gemini] [--from claude|codex|agy|opencode] [--prompt "next step"]
                          pick up your latest Claude Code or Codex session for this folder: opens the
                          next agent in this terminal with the handoff loaded; run it again later to
@@ -581,6 +585,8 @@ async function main() {
           const { defaultSharedDir } = await import("../src/state.js");
           const now = auto.watcherStatus(plan, defaultSharedDir());
           if (st.installed || now.running) console.log(now.line);
+          const { pausedSince } = await import("../src/pause.js"), since = pausedSince(defaultSharedDir());
+          if (since) console.log(`paused since ${when(since)}: it starts nothing until \`cli-baton resume\``);
         }
         return 0;
       }
@@ -606,9 +612,13 @@ async function main() {
       // Whether finished relays' branches were merged since (D-178): what cli-baton learns from.
       try { const { checkMerges } = await import("../src/learn.js"); await checkMerges(gw); } catch { /* learning never stops the watch */ }
       // Started at login, maybe after a reboot that cut relays off: resume them before watching.
-      try { await resumeCutOffRelays(mine); } catch (e) { console.error(`watch: could not resume cut-off relays: ${e.message}`); }
+      const { pausedSince } = await import("../src/pause.js");
+      const paused = () => pausedSince(defaultSharedDir());
+      if (paused()) console.log("cli-baton is paused: watching, but starting nothing until `cli-baton resume`.");
+      else try { await resumeCutOffRelays(mine); } catch (e) { console.error(`watch: could not resume cut-off relays: ${e.message}`); }
       const { toldToStop } = await import("../src/stopped-sessions.js");
       const startRelay = verify ? (wall) => {
+        if (paused()) { console.log(`  no relay in ${wall.cwd}: cli-baton is paused. When you want it finished: cli-baton resume, then cli-baton relay --pickup there`); return false; }
         if (wall.file && toldToStop(wall.file, wall.tool)) { console.log(`  no relay in ${wall.cwd}: the last thing you typed in that session was to stop. To finish it anyway: cli-baton relay --pickup`); return false; }
         mkdirSync(join(wall.cwd, ".clibaton"), { recursive: true });
         const logPath = join(wall.cwd, ".clibaton", "relay.log");
@@ -700,6 +710,8 @@ async function main() {
       { const bad = unknownOptions(rest, optionsIn(readFileSync(new URL(import.meta.url), "utf8")), "relay"); if (bad) { console.error(bad); return 2; } }
       if (flags.has("--resume-all")) {
         // After a reboot: resume every relay on this machine that was cut off, each supervised and detached.
+        const { pausedSince } = await import("../src/pause.js");
+        if (pausedSince(defaultSharedDir())) { console.log("cli-baton is paused. `cli-baton resume` lifts that and carries on with them."); return 0; }
         const found = await resumeCutOffRelays();
         if (!found.length) console.log("No relay was cut off; nothing to resume.");
         return 0;
@@ -714,6 +726,12 @@ async function main() {
         console.error(`No pull request: ${r.reason}`);
         console.error(`When that's fixed, run this again in ${process.cwd()}: cli-baton relay --open-pr --id ${id}`);
         return 1;
+      }
+      const { pausedSince, onPause } = await import("../src/pause.js");
+      // Paused (D-256): what only shows a plan still works.
+      if (!flags.has("--plan") && !flags.has("--show-brief") && pausedSince(defaultSharedDir())) {
+        console.error(`cli-baton is paused since ${when(pausedSince(defaultSharedDir()))}, so nothing was started. Lift it with: cli-baton resume`);
+        return exitCodeFor("paused");
       }
       const queueFile = flag("--queue");
       // A new goal relay works in a worktree of its own unless --in-place; --pickup finishes the
@@ -733,7 +751,7 @@ async function main() {
           args, resumeArgs: queueFile ? args : sup.resumeArgsFor(args),
           readState, writeState: queueFile ? undefined : (st) => writeRelay(stateGw, st),
           start: sup.startRelayProcess(process.argv[1], process.cwd()), maxRestarts: num("--max-restarts"),
-          notify: (n) => desktopNotify(n)
+          paused: () => pausedSince(defaultSharedDir()) != null, notify: (n) => desktopNotify(n)
         });
         return r.code;
       }
@@ -743,11 +761,13 @@ async function main() {
       const stop = () => { if (!ac.signal.aborted) { process.stderr.write("\nStopping after cleanup… (the relay can be resumed)\n"); ac.abort(); } };
       process.once("SIGINT", stop);
       process.once("SIGTERM", stop);
+      let pausedAll = false;
+      const pauseWatch = onPause(defaultSharedDir(), () => { pausedAll = true; stop(); });
       // --switch-at <percent>: start a turn on the next agent once the current one has used this much
       // of a usage window (D-158); 100 turns it off.
       const switchAt = flag("--switch-at") != null ? Number(String(flag("--switch-at")).replace(/%$/, "")) : undefined;
       if (switchAt !== undefined && !(switchAt >= 1 && switchAt <= 100)) { console.error("--switch-at takes a percent from 1 to 100 (100 turns the early switch off), like --switch-at 85"); return 2; }
-      const common = { keepGoing: flags.has("--keep-going"), on: flag("--on")?.split(",").map((x) => x.trim()).filter(Boolean), maxTurns: num("--max-turns"), maxHours: num("--max-hours"),
+      const common = { pausedAll: () => pausedAll, keepGoing: flags.has("--keep-going"), on: flag("--on")?.split(",").map((x) => x.trim()).filter(Boolean), maxTurns: num("--max-turns"), maxHours: num("--max-hours"),
         review: flags.has("--review") || flags.has("--review-by"), reviewBy: flag("--review-by"), reviewRounds: num("--review-rounds"),
         verifyRequirements: !flags.has("--no-verify-requirements"), verifyRounds: num("--verify-rounds"), correct: all("--correct"),
         maxCost: num("--max-cost"), maxTokens: num("--max-tokens"), maxCrashes: num("--max-crashes"), setup: flag("--setup"), verifyTimeoutMs: flag("--verify-timeout") != null ? Math.round(Number(flag("--verify-timeout")) * 60000) || undefined : undefined,
@@ -783,7 +803,7 @@ async function main() {
         // Webhook deliveries of the last events (D-187) get a few seconds before the process ends.
         await (await import("../src/webhooks.js")).drainWebhooks(5000);
         return exitCodeFor(r.status);
-      } finally { process.off("SIGINT", stop); process.off("SIGTERM", stop); await gw.close(); }
+      } finally { pauseWatch.close(); process.off("SIGINT", stop); process.off("SIGTERM", stop); await gw.close(); }
     }
     case "run": {
       const { runPrompt } = await import("../src/continue.js");
@@ -917,6 +937,28 @@ Then run \`${SELF} detect\` again. \`${SELF} doctor\` explains anything that loo
       }
       console.log("\naliases:");
       for (const a of aliases) console.log(`  ${a.alias.padEnd(13)} ${a.targets.join(" → ")}`);
+      return 0;
+    }
+    case "pause": {
+      const { pause } = await import("../src/pause.js");
+      const { defaultSharedDir } = await import("../src/state.js");
+      pause(defaultSharedDir());
+      // Each stops its agent and saves its state by itself; wait until they have.
+      let left = await runningRelays();
+      const were = left.length;
+      if (were) console.log(`Stopping ${were === 1 ? "a relay" : `${were} relays`} (${left.map((r) => r.cwd).join(", ")})…`);
+      for (const until = Date.now() + 45000; left.length && Date.now() < until;) { await new Promise((r) => setTimeout(r, 500)); left = await runningRelays(); }
+      if (left.length) { console.error(`! Still stopping in ${left.map((r) => r.cwd).join(", ")}. It ends by itself; \`cli-baton dashboard --text\` shows when.`); }
+      console.log(`✓ cli-baton is paused${were && !left.length ? ". What it was doing is saved" : ""}. It starts nothing, also after a restart of the computer.\n  Carry on with: cli-baton resume`);
+      return 0;
+    }
+    case "resume": {
+      const { unpause } = await import("../src/pause.js");
+      const { defaultSharedDir } = await import("../src/state.js");
+      const was = unpause(defaultSharedDir());
+      console.log(was ? "✓ cli-baton is no longer paused." : "cli-baton wasn't paused.");
+      // Only what the pause stopped, and what was cut off before it: without a pause, --resume-all does that.
+      if (was) await resumeCutOffRelays(undefined, { paused: true });
       return 0;
     }
     case "status": {
@@ -1408,37 +1450,44 @@ main().then((code) => { if (code !== undefined) process.exitCode = code; }, asyn
 
 /** Resumes, supervised and detached, every relay on this machine that a crash or reboot cut off. */
 /** Relays on this machine that a crash or reboot cut off: [{ cwd, goal, args }]. */
-async function cutOffRelays() {
+async function cutOffRelays(o = {}) {
+  const { interruptedRelays } = await import("../src/supervise.js");
+  const { defaultSharedDir } = await import("../src/state.js");
+  return interruptedRelays(defaultSharedDir(), await relayStates(), undefined, o);
+}
+
+/** Reads the state of a relay or queue in the registry. */
+async function relayStates() {
   const { join } = await import("node:path");
   const { readRelay } = await import("../src/relay.js");
-  const { interruptedRelays, readStateFile } = await import("../src/supervise.js");
-  const { defaultSharedDir } = await import("../src/state.js");
-  return interruptedRelays(defaultSharedDir(), (cwd, entry) => {
+  const { readStateFile } = await import("../src/supervise.js");
+  return (cwd, entry) => {
     const stateDir = join(cwd, ".clibaton");
     if (entry.queue) { try { return readStateFile(join(stateDir, "queue.json")); } catch { return null; } }
     return readRelay({ stateDir }, entry.id);
-  });
+  };
 }
 
-async function resumeCutOffRelays(onStart = () => {}) {
+/** Relays and queues on this machine that a live process is running. */
+async function runningRelays() {
+  const { readRegistry, pidAlive } = await import("../src/supervise.js");
+  const { defaultSharedDir } = await import("../src/state.js");
+  const read = await relayStates();
+  return Object.values(readRegistry(defaultSharedDir()).relays).filter((r) => { const st = existsSyncSafe(r.cwd) ? read(r.cwd, r) : null; return st && ["running", "waiting"].includes(st.status) && st.pid && pidAlive(st.pid, st.writtenAt); });
+}
+
+async function resumeCutOffRelays(onStart = () => {}, { paused = false } = {}) {
   const { mkdirSync, openSync } = await import("node:fs");
   const { join } = await import("node:path");
   const { spawn } = await import("node:child_process");
-  const { readRelay } = await import("../src/relay.js");
-  const { interruptedRelays, readStateFile } = await import("../src/supervise.js");
-  const { defaultSharedDir } = await import("../src/state.js");
-  const found = interruptedRelays(defaultSharedDir(), (cwd, entry) => {
-    const stateDir = join(cwd, ".clibaton");
-    if (entry.queue) { try { return readStateFile(join(stateDir, "queue.json")); } catch { return null; } }
-    return readRelay({ stateDir }, entry.id);
-  });
+  const found = await cutOffRelays({ paused });
   for (const r of found) {
     mkdirSync(join(r.cwd, ".clibaton"), { recursive: true });
     const log = openSync(join(r.cwd, ".clibaton", "relay.log"), "a");
     const child = spawn(process.execPath, [process.argv[1], "relay", ...r.args, "--supervise"], { cwd: r.cwd, stdio: ["ignore", log, log], detached: true, windowsHide: true });
     onStart(child);
     child.unref();
-    console.log(`resumed the ${r.branch === "queue" ? "queue" : `relay on ${r.branch}`} in ${r.cwd} that was cut off (pid ${child.pid}); log: .clibaton/relay.log`);
+    console.log(`resumed the ${r.branch === "queue" ? "queue" : `relay on ${r.branch}`} in ${r.cwd} that was ${paused ? "stopped" : "cut off"} (pid ${child.pid}); log: .clibaton/relay.log`);
   }
   return found;
 }

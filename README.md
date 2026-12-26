@@ -82,6 +82,8 @@ cli-baton dashboard                       # all of it on one local page
 - **Claude Code's own restart:** Claude Code goes on by itself when its limit resets, also with work a relay
   took over. `watch --install --relay auto` adds a small hook to Claude Code's user settings that stops that
   one restart and tells you which branch the work is on. `watch --uninstall` takes it out again.
+- **Need your computer for something else?** `cli-baton pause` stops everything with its work saved, also after
+  a restart; `cli-baton resume` carries on.
 - **OpenCode and Pi** work too (experimental), so a relay can use a cheap or local model. They are used only
   when you add them with `cli-baton models` or name one with `--on opencode`.
 
