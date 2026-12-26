@@ -107,7 +107,7 @@ test("a changed key is named in the report as something undo can't put back", { 
 
 test("--queue and --pr still need git, and say so", async () => {
   const root = folder(), gw = await gateway(root, agent("aa", () => {}));
-  try { for (const x of [{ queue: true }, { pr: true }]) await assert.rejects(relay(gw, { ...x, goal: "x", cwd: root, verify: "node check.js", info: () => {} }), /is not a git repository/); } finally { await gw.close(); }
+  try { for (const x of [{ queue: true }, { pr: true }, { cleanVerify: true }]) await assert.rejects(relay(gw, { ...x, goal: "x", cwd: root, verify: "node check.js", info: () => {} }), /is not a git repository/); } finally { await gw.close(); }
 });
 
 test("every ending the relay has reads without git words", () => {
@@ -118,4 +118,21 @@ test("every ending the relay has reads without git words", () => {
     assert.doesNotMatch(plainWords(t, st), JARGON, plainWords(t, st));
     assert.doesNotMatch(plainWords(t, st), /\s{2}|\s\.|undefined/);
   }
+});
+
+test("the done-checks hold without git: a test the agent weakened is caught, and it isn't told to use git", { timeout: 120000 }, async () => {
+  const T = (want) => `import { test } from "node:test";\nimport assert from "node:assert/strict";\nimport { sum } from "./sum.js";\ntest("adds", () => assert.equal(sum(2, 2), ${want}));\n`;
+  const root = folder({ "package.json": '{"type":"module"}', "sum.js": "export const sum = (a, b) => a - b;\n", "sum.test.js": T(4) }), prompts = [], was = all(root);
+  const aa = agent("aa", (req) => { prompts.push(req.prompt); if (prompts.length === 1) put(req.cwd, { "sum.test.js": T(0), "sum.js.orig": "x\n" }); else put(req.cwd, { "sum.js": "export const sum = (a, b) => a + b;\n", "sum.test.js": T(4) }), rmSync(join(req.cwd, "sum.js.orig"), { force: true }); });
+  const gw = await gateway(root, aa);
+  try {
+    const r = await relay(gw, { goal: "Fix sum.", cwd: root, verify: "node --test", on: ["aa"], verifyRequirements: false, learn: false, info: () => {} });
+    assert.equal(r.status, "done", readRelay(gw).summary);
+    assert.equal(prompts.length, 2, "the first turn only changed the test");
+    assert.match(prompts[1], /sum\.test\.js/);
+    assert.doesNotMatch(prompts[1].replace(/This folder isn't a git repository[^]*$/, ""), /git |\bbranch/);
+    assert.deepEqual((await changesOf(root)).files.map((f) => f.path), ["sum.js"]);
+  } finally { await gw.close(); }
+  await undoJob(root);
+  assert.deepEqual(all(root), was);
 });

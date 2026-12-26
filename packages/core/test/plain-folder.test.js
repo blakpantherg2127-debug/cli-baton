@@ -2,11 +2,11 @@
 // nothing to the folder, and can put it back exactly as it was when the limit hit.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, writeFileSync, readFileSync, mkdirSync, existsSync, readdirSync, rmSync, appendFileSync, utimesSync } from "node:fs";
+import { mkdtempSync, writeFileSync, readFileSync, mkdirSync, existsSync, readdirSync, rmSync, appendFileSync } from "node:fs";
 import { tmpdir, homedir } from "node:os";
 import { join, dirname, parse } from "node:path";
 import { execFileSync } from "node:child_process";
-import { inGit, folderEntry, hiddenHistory, gitArgs, projectStateDir, refusal, scan, startJob, endJob, changesOf, undoPlan, undoJob, dropOld } from "../src/plain-folder.js";
+import { inGit, folderEntry, hiddenHistory, gitArgs, projectStateDir, refusal, scan, startJob, endJob, changesOf, undoPlan, undoJob, dropOld, reopenJob } from "../src/plain-folder.js";
 import { runProcess } from "../src/process.js";
 
 const shared = mkdtempSync(join(tmpdir(), "plain-shared-"));
@@ -195,4 +195,18 @@ test("the history goes 30 days after the job ended, not before, and only what is
   assert.equal(existsSync(folderEntry(root).dir), false);
   assert.equal(existsSync(other), true);
   await assert.rejects(changesOf(root), /nothing to show/);
+});
+
+test("a killed job doesn't keep a folder that became the person's own git project", async () => {
+  const root = folder(START), e = folderEntry(root);
+  await startJob(root);
+  execFileSync("git", ["init", "-q"], { cwd: root });
+  assert.ok(hiddenHistory(root));
+  const meta = JSON.parse(readFileSync(e.file, "utf8"));
+  meta.job.at -= 4 * 86400000;
+  writeFileSync(e.file, JSON.stringify(meta));
+  assert.equal(hiddenHistory(root), null);
+  assert.equal(projectStateDir(root), join(root, ".clibaton"));
+  reopenJob(root);
+  assert.ok(hiddenHistory(root), "resumed by hand, it goes on");
 });

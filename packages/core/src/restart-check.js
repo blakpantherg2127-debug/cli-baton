@@ -26,11 +26,19 @@ function lastWall(file) {
   } catch { return null; } finally { closeSync(fd); }
 }
 
+/** The same place as foldersDir in plain-folder.js, which a test holds it to: this file imports nothing. */
+export function foldersAt(env = process.env, platform = process.platform, home = homedir()) {
+  if (env.CLI_BATON_STATE_DIR) return join(env.CLI_BATON_STATE_DIR, "folders");
+  if (platform === "win32") return join(env.USERPROFILE || home, ".cli-baton", "state", "folders");
+  if (platform === "darwin") return join(home, "Library", "Application Support", "cli-baton", "folders");
+  return join(env.XDG_STATE_HOME ?? join(home, ".local", "state"), "cli-baton", "folders");
+}
+
 /** Where a folder's relays are recorded: .clibaton, or cli-baton's own place for a folder without git (projectStateDir). */
 function stateDirOf(folder) {
   const same = (a, b) => (process.platform === "win32" ? a.toLowerCase() === b.toLowerCase() : a === b);
   let at = folder; try { at = realpathSync.native(folder); } catch { /* gone */ }
-  const folders = join(process.env.CLI_BATON_STATE_DIR || join(process.env.USERPROFILE || process.env.HOME || homedir(), ".cli-baton", "state"), "folders");
+  const folders = foldersAt();
   let names = []; try { names = readdirSync(folders); } catch { /* none */ }
   for (const n of names) {
     try { const m = JSON.parse(readFileSync(join(folders, n, "folder.json"), "utf8")); if (m.job && same(m.root, at) && (m.running || !existsSync(join(folder, ".git")))) return m.state ?? join(folders, n, "state"); } catch { /* not a folder of ours */ }

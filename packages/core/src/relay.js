@@ -784,8 +784,9 @@ async function runRelay(gw, o) {
   // (a copy would lack the keys and the installed packages), and `cli-baton undo` takes it all back.
   const plain = !top.ok || Boolean(hiddenHistory(o.cwd));
   if (!top.ok) gitRefused(o.cwd, top.err);
-  if (plain && (o.queue || o.pr)) throw new GatewayError(`${o.cwd} is not a git repository`, { code: "INVALID_REQUEST", hint: `${o.queue ? "--queue runs each task in a copy" : "--pr opens a pull request"}, which needs git. Run \`git init\` and commit first, or run the relay without it.` });
-  if (plain) o = { ...o, worktree: false };
+  if (plain && (o.queue || o.pr || o.cleanVerify)) throw new GatewayError(`${o.cwd} is not a git repository`, { code: "INVALID_REQUEST", hint: `${o.queue ? "--queue runs each task in a copy" : o.pr ? "--pr opens a pull request" : "--clean-verify checks a fresh copy"}, which needs git. Run \`git init\` and commit first, or run the relay without it.` });
+  // Most such folders have no tests (found on the first real try): then the work is checked against what was asked.
+  if (plain) o = { ...o, worktree: false, verifyAuto: true };
 
   // A repository with no commit yet has nothing to branch from (D-204).
   if (!plain && !o.resume && !(await git(o.cwd, ["rev-parse", "--verify", "--quiet", "HEAD"], o.signal)).ok) throw new GatewayError("the repository has no commits yet, so a relay has nothing to branch from", { code: "INVALID_REQUEST", hint: "Commit what's there first (`git add -A` then `git commit -m start`), then run the relay again." });
@@ -2057,6 +2058,7 @@ export async function relayPlan(gw, o) {
   const top = await git(o.cwd, ["rev-parse", "--show-toplevel"], o.signal);
   const plain = !top.ok || Boolean(hiddenHistory(o.cwd));
   if (!top.ok) gitRefused(o.cwd, top.err);
+  if (plain) o = { ...o, verifyAuto: true };
   if (!o.goal && !o.pickup) throw new GatewayError('usage: cli-baton relay "<goal>" --plan   (or --pickup --plan)', { code: "INVALID_REQUEST" });
   const cfg = { ...RELAY_DEFAULTS, ...Object.fromEntries(Object.entries(o).filter(([k, v]) => k in RELAY_DEFAULTS && v != null)) };
   const picked = o.pickup ? await pickUp(gw, { cwd: o.cwd, from: o.from, file: o.file, env: o.env }) : null;
@@ -2263,7 +2265,7 @@ export async function verifyCompletion(gw, st, o, info, tests) {
     const changed = (await git(o.cwd, ["diff", "--name-only", st.base, "HEAD"], o.signal)).out.split(/\r?\n/).filter(Boolean);
     const res = st.protect.map(globToRegExp);
     result.protectedChanged = changed.filter((f) => res.some((r) => r.test(f)));
-    if (result.protectedChanged.length) problems.push(`these files must not be changed, but were: ${result.protectedChanged.join(", ")}. Restore them (git checkout ${st.base.slice(0, 12)} -- <file>) and make the change elsewhere`);
+    if (result.protectedChanged.length) problems.push(`these files must not be changed, but were: ${result.protectedChanged.join(", ")}. Restore them${st.plain ? "" : ` (git checkout ${st.base.slice(0, 12)} -- <file>)`} and make the change elsewhere`);
   }
   // 3. No test is focused: `it.only(` and the like make the runner skip every other test, which the
   // count below may not see, and whose reason wouldn't say which line to undo (D-125).
@@ -2365,7 +2367,7 @@ export async function verifyCompletion(gw, st, o, info, tests) {
   }
   // 4e. No build or tool output committed (dependencies, caches, coverage, compiled files) where
   //     the project tracked none: the tests pass either way, and nobody wants it merged.
-  if (st.base) {
+  if (st.base && !st.plain) { // a folder without git has nothing to merge (D-260)
     const out = await committedOutput(o.cwd, st.catchUp?.tip ?? st.base, "HEAD", { signal: o.signal }).catch(() => []);
     if (out.length) problems.push(`the work commits build or tool output, not source: ${describeOutput(out)}. Take it out of the branch (\`git rm -r --cached <path>\`) and add it to .gitignore so it stays out`);
   }
@@ -2378,7 +2380,7 @@ export async function verifyCompletion(gw, st, o, info, tests) {
   }
   // 4g. No very large file committed (a heap snapshot, an archive, a dataset) where the project
   //     tracked none: every clone carries it from then on, and hosts refuse pushes past a limit.
-  if (st.base) {
+  if (st.base && !st.plain) {
     const big = await committedLargeFiles(o.cwd, st.catchUp?.tip ?? st.base, "HEAD", { signal: o.signal }).catch(() => []);
     if (big.length) problems.push(`the work commits ${big.length === 1 ? "a very large file" : "very large files"}, which every clone of the repository would carry from then on: ${describeLargeFiles(big)}. Take ${big.length === 1 ? "it" : "them"} out of the branch (\`git rm --cached <path>\`), and keep ${big.length === 1 ? "it" : "them"} outside the repository or in Git LFS`);
   }
@@ -2390,7 +2392,7 @@ export async function verifyCompletion(gw, st, o, info, tests) {
   }
   // 4i. No file mode changed against what the file is: a file that isn't a script made
   //     executable (`chmod -R +x`), or a script that lost its executable bit (D-110).
-  if (st.base) {
+  if (st.base && !st.plain) {
     const modes = await wrongModeChanges(o.cwd, st.catchUp?.tip ?? st.base, "HEAD", { signal: o.signal }).catch(() => []);
     if (modes.length) problems.push(`the work changes file modes against what the files are: ${describeModeChanges(modes)}. Put each file's mode back (\`chmod\` and \`git update-index --chmod\`), and keep the change`);
   }
@@ -2404,7 +2406,7 @@ export async function verifyCompletion(gw, st, o, info, tests) {
   //     means part of a change never landed (D-115).
   if (st.base) {
     const left = await committedLeftovers(o.cwd, st.catchUp?.tip ?? st.base, "HEAD", { signal: o.signal }).catch(() => []);
-    if (left.length) problems.push(`the work commits files an editor or a patch left behind, not part of the change: ${describeLeftovers(left)}. ${left.some((l) => l.path.endsWith(".rej")) ? "A .rej file holds a part of a patch that didn't apply: make that change in the file itself. " : ""}Then take ${left.length === 1 ? "it" : "them"} out of the branch (\`git rm --cached <path>\`) and delete ${left.length === 1 ? "it" : "them"}`);
+    if (left.length) problems.push(`the work commits files an editor or a patch left behind, not part of the change: ${describeLeftovers(left)}. ${left.some((l) => l.path.endsWith(".rej")) ? "A .rej file holds a part of a patch that didn't apply: make that change in the file itself. " : ""}${st.plain ? "Then delete" : `Then take ${left.length === 1 ? "it" : "them"} out of the branch (\`git rm --cached <path>\`) and delete`} ${left.length === 1 ? "it" : "them"}`);
   }
   // 5. With --clean-verify: the same in a fresh checkout of the commit, so nothing uncommitted or
   //    ignored on disk (a generated file, a local config) makes it pass.

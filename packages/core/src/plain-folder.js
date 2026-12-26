@@ -36,15 +36,25 @@ const fold = (p) => (process.platform === "win32" ? p.toLowerCase() : p);
 const real = (p) => { try { return realpathSync.native(resolve(p)); } catch { return resolve(p); } };
 const readJson = (f) => { try { return JSON.parse(readFileSync(f, "utf8")); } catch { return null; } };
 
+// A job whose process was killed counts as going on for as long as a cut-off relay is resumed by itself. After
+// that, a .git in the folder is the person's own.
+const CUT_OFF_MS = 3 * 86400000;
+const goingOn = (meta) => Boolean(meta?.running && Date.now() - (meta.job?.wentOnAt ?? meta.job?.at ?? 0) < CUT_OFF_MS);
+
 /** Whether a folder is inside a git repository (a .git here or above). */
 export function inGit(cwd) {
   for (let d = real(cwd); ; d = dirname(d)) { if (existsSync(join(d, ".git"))) return true; if (dirname(d) === d) return false; }
 }
 
+/** Holds the histories. On a Mac the shared state is in Caches, which the system may empty: no place for what undo needs. */
+export function foldersDir(shared = defaultSharedDir(), { platform = process.platform, home = homedir() } = {}) {
+  return platform === "darwin" && shared === join(home, "Library", "Caches", "cli-baton") ? join(home, "Library", "Application Support", "cli-baton", "folders") : join(shared, "folders");
+}
+
 /** Where cli-baton keeps what belongs to a folder without git, whether or not anything is there yet. */
 export function folderEntry(root, shared = defaultSharedDir()) {
   const r = real(root), name = basename(r).normalize("NFKD").replace(/[^A-Za-z0-9._-]+/g, "-").replace(/^[-.]+|[-.]+$/g, "").slice(0, 40) || "folder";
-  const dir = join(shared, "folders", `${name}-${createHash("sha256").update(fold(r)).digest("hex").slice(0, 12)}`);
+  const dir = join(foldersDir(shared), `${name}-${createHash("sha256").update(fold(r)).digest("hex").slice(0, 12)}`);
   return { root: r, dir, git: join(dir, "git"), state: join(dir, "state"), file: join(dir, "folder.json") };
 }
 
@@ -53,10 +63,10 @@ export function folderEntry(root, shared = defaultSharedDir()) {
  * with a .git is that repository's, except while a job runs: an agent may run `git init` halfway.
  */
 export function hiddenHistory(cwd, shared = defaultSharedDir()) {
-  if (!cwd || !existsSync(join(shared, "folders"))) return null;
+  if (!cwd || !existsSync(foldersDir(shared))) return null;
   for (let d = real(cwd); ; d = dirname(d)) {
     const e = folderEntry(d, shared), git = existsSync(join(d, ".git"));
-    if (existsSync(join(e.git, "HEAD")) && (!git || readJson(e.file)?.running)) return e;
+    if (existsSync(join(e.git, "HEAD")) && (!git || goingOn(readJson(e.file)))) return e;
     if (git || dirname(d) === d) return null;
   }
 }
@@ -71,7 +81,7 @@ export function gitArgs(cwd, args) {
 export function projectStateDir(cwd, shared = defaultSharedDir()) {
   const own = join(cwd, ".clibaton"), e = folderEntry(cwd, shared), meta = readJson(e.file), git = inGit(cwd);
   // Where the last job kept it: `cli-baton continue` may have made a .clibaton there since.
-  if (meta?.job && (!git || meta.running)) return meta.state ?? e.state;
+  if (meta?.job && (!git || goingOn(meta))) return meta.state ?? e.state;
   return git || existsSync(own) ? own : e.state;
 }
 
@@ -255,7 +265,7 @@ export const jobRunning = (root) => Boolean(readJson(folderEntry(root).file)?.ru
 /** Marks a job as going on again (a resumed relay). */
 export function reopenJob(root) {
   const e = folderEntry(root), meta = readJson(e.file);
-  if (meta?.job && !meta.running) saveMeta(e, { ...meta, running: true });
+  if (meta?.job) saveMeta(e, { ...meta, running: true, job: { ...meta.job, wentOnAt: Date.now() } });
 }
 
 /** Saves the folder as the relay leaves it. Returns whether there was a job. */
@@ -343,9 +353,9 @@ export async function undoJob(root, { replace = false, signal } = {}) {
 /** Deletes histories whose job ended over 30 days ago (or was cut off and never touched again). Returns what went. */
 export function dropOld(shared = defaultSharedDir(), now = Date.now(), except = null) {
   const gone = [];
-  let names; try { names = readdirSync(join(shared, "folders")); } catch { return gone; }
+  let names; try { names = readdirSync(foldersDir(shared)); } catch { return gone; }
   for (const n of names) {
-    const dir = join(shared, "folders", n), meta = readJson(join(dir, "folder.json"));
+    const dir = join(foldersDir(shared), n), meta = readJson(join(dir, "folder.json"));
     if (!meta?.root || !meta.job || dir === except) continue;
     if (now - (meta.job.endedAt ?? meta.job.at) <= KEEP_MS) continue;
     try { rmSync(dir, { recursive: true, force: true }); gone.push(meta.root); } catch { /* next time */ }

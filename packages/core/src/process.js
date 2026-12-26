@@ -183,7 +183,7 @@ export function runProcess({ bin, args = [], stdin = "", timeoutMs, cwd, env, si
     child.stdin.on("error", () => {});
     child.on("error", (e) => {
       const missing = e.code === "ENOENT";
-      finish(new GatewayError(`${shortName(bin)} could not start (${e.code ?? e.message})${missing ? "; is it installed?" : ""}`, { code: missing ? "CLI_NOT_FOUND" : "BACKEND_UNAVAILABLE" }));
+      finish(new GatewayError(`${shortName(bin)} could not start (${e.code ?? e.message})${missing ? "; is it installed?" : ""}`, { code: missing ? "CLI_NOT_FOUND" : "BACKEND_UNAVAILABLE", ...(missing && bin === "git" ? { hint: "cli-baton saves every step with git, also in a folder that has none. Install it from https://git-scm.com, open a new terminal and try again." } : {}) }));
     });
     child.on("close", async (code, sig) => {
       // POSIX: the direct child may exit while its group lives on; make sure the group is gone.
