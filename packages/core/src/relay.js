@@ -60,7 +60,7 @@ import { NOTIFY_STATUSES } from "./notify.js";
 import { appendEvent, makeEvent } from "./events.js";
 import { createWebhookSender } from "./webhooks.js";
 import { relayTitle } from "./relay-status.js";
-import { RE as HANDOFF_RE, isAsk } from "./handoff.js";
+import { RE as HANDOFF_RE, isAsk, isOwnPrompt } from "./handoff.js";
 import { checkers, material, evidenceDeps, ask, implementerAdapters } from "./certify.js";
 export { FINAL_STATUSES, RELAY_EXIT, exitCodeFor, queueExitCode } from "./relay-status.js";
 import { mkdtempSync } from "node:fs";
@@ -548,13 +548,26 @@ function chosenVerify(found, info, cwd, optional = false) {
 /** `--verify auto`: find the check as with none given, and never stop for want of one. */
 const autoVerify = (o) => (o.verify === "auto" ? { ...o, verify: undefined, verifyAuto: true } : o);
 
+const pausedWords = (st) => (st.pausedAll ? "cli-baton was paused. `cli-baton resume` carries on." : "Relay paused. `cli-baton relay --resume` carries on.");
+
 export async function relay(gw, o) {
   const locks = [];
   // On Windows, let git (cli-baton's and the agents') check out paths past 260 characters: the
   // worktree's folder is deeper than the user's checkout (D-147).
   enableGitLongPaths(process.env);
   enableGitLongPaths(gw.env);
-  try { return await runRelay(gw, { ...autoVerify(o), repo: o.cwd, locks }); } finally { for (const l of locks) l.release(); }
+  try { return await runRelay(gw, { ...autoVerify(o), repo: o.cwd, locks }); } catch (e) {
+    // Interrupted while it was saving a turn or running git (D-256): paused like anywhere else, not a crash.
+    // A resume brings back what that turn left uncommitted.
+    const st = locks.at(-1)?.st;
+    if (!o.signal?.aborted || e?.code !== "CANCELLED" || st?.status !== "running") throw e;
+    if (o.pausedAll?.()) st.pausedAll = true;
+    st.status = "paused";
+    st.midTurn = true;
+    writeRelay(gw, st);
+    (o.info ?? ((s) => process.stderr.write(`${s}\n`)))(pausedWords(st));
+    return { status: "paused", turns: st.turns.length, branch: st.branch, sessionId: st.sessionId };
+  } finally { for (const l of locks) l.release(); }
 }
 
 /** One relay per checkout at a time (two would commit over each other); worktree relays each have their own. */
@@ -562,7 +575,7 @@ function lockRelay(gw, o, st) {
   const name = st.worktree ? `relay-${st.id}.lock` : "relay.lock";
   const lock = takeRelayLock(gw.stateDir, process.pid, name);
   if (!lock.ok) throw new GatewayError(`${st.worktree ? `the relay ${st.id}` : "a relay in this folder"} is already running (pid ${lock.pid})`, { code: "INVALID_REQUEST", hint: "Wait for it to finish, or stop it with Ctrl-C in its terminal; `cli-baton relay --resume` carries on later." });
-  o.locks.push(lock);
+  o.locks.push(Object.assign(lock, { st })); // `relay` marks it paused when it is interrupted
 }
 
 /** The relay that `--resume` means: the one named by id, else the only one that isn't done. */
@@ -707,10 +720,13 @@ async function runRelay(gw, o) {
   const existing = o.resume ? pickResumable(gw, o) : readRelay(gw);
   let st = o.resume ? existing : null, fresh = false;
   // Its process ended while it ran (a crash or a kill): known before the resume marks it running again.
-  const crashedRun = Boolean(o.resume && st?.status === "running");
+  const crashedRun = Boolean(o.resume && (st?.status === "running" || st?.midTurn));
   // Resuming a relay you dismissed makes it yours again: it shows on the dashboard and in "Needs
   // you" once more (D-174). Kept, it ran and finished out of sight.
   if (st?.dismissedAt) delete st.dismissedAt;
+  if (st?.pausedAll) delete st.pausedAll;
+  const byUser = Boolean(st?.midTurn); // stopped on purpose, mid-turn: brought back like a crash, not counted as one
+  delete st?.midTurn;
   if (o.resume && !st) throw new GatewayError("no relay to resume in this folder", { code: "INVALID_REQUEST", hint: 'Start one with `cli-baton relay "<goal>" --verify "npm test"`.' });
   if (o.keepGoing && !o.pickup) throw new GatewayError("--keep-going goes with --pickup: it carries on with the rest of what you asked for in that session", { code: "INVALID_REQUEST", hint: o.resume ? "A resumed relay goes as far as it was started to. To add something, use --resume --correct \"…\"." : "For a new task, put everything you want in the goal, or run several with --queue <file>." });
   const corrections = [].concat(o.correct ?? []).filter(Boolean);
@@ -802,6 +818,7 @@ async function runRelay(gw, o) {
       ...(picked && o.keepGoing ? { keepGoing: true } : {}), review: o.review ? { by: o.reviewBy ?? null } : null, reviews: [], sessionId: picked ? picked.id : `relay-${stamp}`, startedAt: now(), status: "running", turns: [],
       // What the picked-up session was asked, for the dashboard and the report only (D-216): they showed "(picked up)".
       ...(picked ? { pickedUp: { tool: picked.source.tool, nativeId: String(picked.source.id), ...(left ? { left } : {}), ...(requestText(gw, picked.id) ? { task: String(requestText(gw, picked.id)).slice(0, 300) } : {}) }, avoidFirst: picked.switchFrom } : {}) };
+    o.locks.at(-1).st = st;
     writeRelay(gw, st);
     await emit("relay-started", { goal: st.goal ?? st.pickedUp?.task ?? null, branch }); // a pickup's task (D-221)
     info(`Relay started on branch ${branch} (session ${st.sessionId}). Stop any time with Ctrl-C; \`cli-baton relay --resume\` carries on.`);
@@ -817,7 +834,7 @@ async function runRelay(gw, o) {
     if (why) throw new GatewayError(why, { code: "INVALID_REQUEST", hint: why.startsWith("the setup command") ? "Pass --setup \"<command>\" to change the install step, or --setup none to skip it." : "Check that git can write to the worktree's folder, then run `cli-baton relay --resume` again." });
     info(`Resuming relay ${st.id} on ${st.branch} after ${st.turns.length} turn(s)${crashed ? ", after its process ended unexpectedly" : ""}.`);
     writeRelay(gw, st);
-    await recoverInFlight(gw, st, { ...o, cwd: st.worktree }, info, now);
+    await recoverInFlight(gw, st, { ...o, cwd: st.worktree, byUser }, info, now);
   } else {
     lockRelay(gw, o, st);
     const cur = await git(o.cwd, ["branch", "--show-current"], o.signal);
@@ -833,7 +850,7 @@ async function runRelay(gw, o) {
     if (st.uncommitted) st.uncommitted.failures = 0; // the user may have fixed what blocked the commit
     info(`Resuming the relay on ${st.branch} after ${st.turns.length} turn(s)${crashed ? ", after its process ended unexpectedly" : ""}.`);
     writeRelay(gw, st);
-    await recoverInFlight(gw, st, o, info, now);
+    await recoverInFlight(gw, st, { ...o, byUser }, info, now);
   }
 
   if (st.worktree) o = { ...o, cwd: st.worktree, repo: st.repo ?? o.repo };
@@ -1232,7 +1249,10 @@ async function runRelay(gw, o) {
       writeRelay(gw, st);
       for (const p of ver.problems) { const k = pitfallOf(p); if (k) lessons?.pitfall(k[0], k[1]); }
       info(`  ✗ not done yet: ${ver.problems.join("; ")}`);
-      if (st.verifyFailures >= stallWindow) return await finish("stuck", `\`${st.verify}\` passes, but the task isn't verified after ${st.verifyFailures} tries on the same code: ${ver.problems.join("; ")}. Work so far is on ${st.branch}.`);
+      // Only the original tests fail, and an agent told so changed nothing: whether the goal changes what they
+      // check is the user's call, so ask now (D-256, found for real: three more agents repeated that answer).
+      const usersCall = st.verifyFailures >= 2 && ver.problems.every((p) => p.startsWith(OLD_TESTS_FAIL));
+      if (usersCall || st.verifyFailures >= stallWindow) return await finish("stuck", `\`${st.verify}\` passes, but the task isn't verified after ${st.verifyFailures} tries on the same code: ${ver.problems.join("; ")}. Work so far is on ${st.branch}.`);
       return null;
     }
     // The branch it will be merged into may have moved while the agents worked. Bring its changes
@@ -1258,7 +1278,7 @@ async function runRelay(gw, o) {
     if (st.catchUp) st.catchUp.pending = false;
     return await gate(implementer, ver);
   };
-  const pausedResult = async () => { st.status = "paused"; writeRelay(gw, st); await emit("needs-you", { reason: "interrupted", branch: st.branch }); info("Relay paused. `cli-baton relay --resume` carries on."); return { status: "paused", turns: st.turns.length, branch: st.branch, sessionId: st.sessionId }; };
+  const pausedResult = async () => { st.status = "paused"; if (o.pausedAll?.()) st.pausedAll = true; writeRelay(gw, st); if (!st.pausedAll) await emit("needs-you", { reason: "interrupted", branch: st.branch }); info(pausedWords(st)); return { status: "paused", turns: st.turns.length, branch: st.branch, sessionId: st.sessionId }; };
   // Wait for a checker that is at a limit, until its real reset. In a queue the task gives up its
   // worker and the queue resumes it then. Returns "retry", a result to return, or null (no wait).
   const waitForChecker = async (cooling, who) => {
@@ -1783,8 +1803,8 @@ export async function recoverInFlight(gw, st, o, info, now = Date.now) {
   if (!st.inFlight) return null;
   const f = st.inFlight;
   if (f.pid && f.pid !== process.pid) { try { process.kill(f.pid, 0); return null; } catch (e) { if (e.code === "EPERM") return null; } }
-  const c = await checkpoint(o.cwd, info, `relay: recovered work from turn ${f.n} (${f.target}), cut off when the relay's process ended`, o.signal);
-  st.crashes = (st.crashes ?? 0) + 1;
+  const c = await checkpoint(o.cwd, info, `relay: recovered work from turn ${f.n} (${f.target}), cut off when the relay${o.byUser ? " was paused" : "'s process ended"}`, o.signal);
+  if (!o.byUser) st.crashes = (st.crashes ?? 0) + 1;
   // Commits the agent made itself before the process ended are its work too (D-240).
   const own = c.ok ? await ownCommits(o.cwd, f.head, c.sha ?? null, o.signal) : {};
   (st.recoveries ??= []).push({ at: now(), turn: f.n, target: f.target, startedAt: f.startedAt ?? null, commit: c.sha ?? own.commit ?? null, ...(own.from ? { from: own.from } : {}), ok: c.ok });
@@ -2024,15 +2044,11 @@ function requestText(gw, id) {
   return askedFor(userTexts(gw, id))[0] ?? "";
 }
 
-// What cli-baton itself sent an agent. It is in the session as a user message, and became the title of a
-// picked-up relay ("### System …", found for real, D-235).
-const OWN_PROMPT = /^(?:#{1,3} (?:System|Brief from cli-baton|Project memory|Handoff)\b|Continue the task\.(?:\s|$))/;
-
 /** What the user said in a session, without cli-baton's own prompts (kept when there is nothing else). */
 function userTexts(gw, id) {
   let all = [];
   try { all = (gw.sessionStore.load(id).turns ?? []).filter((t) => t.role === "user" && t.text).map((t) => t.text); } catch { /* no session */ }
-  const own = all.filter((t) => !OWN_PROMPT.test(t));
+  const own = all.filter((t) => !isOwnPrompt(t));
   return own.length ? own : all;
 }
 

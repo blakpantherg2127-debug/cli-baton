@@ -30,6 +30,7 @@ export async function supervise(o) {
   const info = o.info ?? ((s) => process.stderr.write(`${s}\n`));
   const sleep = o.sleep ?? ((ms) => new Promise((r) => setTimeout(r, ms)));
   const notify = o.notify ?? (() => {});
+  const paused = o.paused ?? (() => false);
   let args = o.args, restarts = 0, inARow = 0;
   for (;;) {
     const before = o.readState();
@@ -38,6 +39,8 @@ export async function supervise(o) {
     const st = o.readState();
     if (!st) return { status: "not-started", restarts, code: exit.code ?? 1 }; // it refused to start (bad arguments …): nothing to resume
     if (FINAL.has(st.status)) return { status: st.status, restarts, code: exit.code ?? exitCodeFor(st.status) };
+    // cli-baton was paused meanwhile (D-256): `cli-baton resume` starts it again.
+    if (paused()) { if (o.writeState) o.writeState({ ...st, status: "paused", pausedAll: true, pid: null }); return { status: "paused", restarts, code: exitCodeFor("paused") }; }
     // Still "running" but its process is gone: it crashed. Progress since the last start resets the count.
     restarts++;
     inARow = (st.turns?.length ?? 0) > turnsBefore ? 1 : inARow + 1;
@@ -120,7 +123,8 @@ export function registerRelay(dir, cwd, extra = {}) {
 /** A relay cut off longer ago than this isn't resumed by --resume-all or listed (D-216): `--resume --id` still works. */
 export const STALE_CUT_OFF_MS = 3 * 86400000;
 
-export function interruptedRelays(dir, readStateAt, alive = pidAlive, { now = Date.now(), staleAfterMs = STALE_CUT_OFF_MS } = {}) {
+/** `paused`: also those that `cli-baton pause` stopped (D-256), however long ago; one paused with Ctrl-C stays put. */
+export function interruptedRelays(dir, readStateAt, alive = pidAlive, { now = Date.now(), staleAfterMs = STALE_CUT_OFF_MS, paused = false } = {}) {
   const reg = readRegistry(dir);
   const out = [];
   let changed = false;
@@ -133,13 +137,14 @@ export function interruptedRelays(dir, readStateAt, alive = pidAlive, { now = Da
     if (!st) { delete reg.relays[key]; changed = true; continue; }
     // A relay that finished a month ago has had its time on the dashboard: dropped, so the registry stays small.
     if ((FINAL.has(st.status) || !st.status) && Number(st.endedAt) && now - Number(st.endedAt) > 30 * 86400000) { delete reg.relays[key]; changed = true; continue; }
-    if (FINAL.has(st.status) || !st.status) continue;
+    const byPause = paused && st.status === "paused" && st.pausedAll && !st.dismissedAt;
+    if ((FINAL.has(st.status) && !byPause) || !st.status) continue;
     // A queue task waiting for a reset is part of its queue, which resumes it.
     // One the user dismissed, or cut off days ago (found for real: a test relay from three days before in
     // a temp folder would have been resumed, spending real agent turns), stays where it is.
     const last = Math.max(Number(st.turns?.at?.(-1)?.at) || 0, Number(st.startedAt) || 0, Number(r.at) || 0);
-    if (st.dismissedAt || (last && now - last > staleAfterMs)) continue;
-    if (["running", "waiting"].includes(st.status) && !(st.pid && alive(st.pid, st.writtenAt)) && (r.queue || st.status === "running")) {
+    if (!byPause && (st.dismissedAt || (last && now - last > staleAfterMs))) continue;
+    if (byPause || ["running", "waiting"].includes(st.status) && !(st.pid && alive(st.pid, st.writtenAt)) && (r.queue || st.status === "running")) {
       out.push({ cwd: r.cwd, branch: r.queue ? "queue" : st.branch, goal: r.queue ? null : (st.goal ?? st.pickedUp?.task ?? null), args: r.queue ? ["--queue", r.queue] : r.id ? ["--resume", "--id", r.id] : ["--resume"] });
     }
   }

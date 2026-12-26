@@ -225,6 +225,10 @@ relay already took over. So `watch --install --relay auto` adds a small hook to 
 settings (`~/.claude/settings.json`) that stops that one restart and tells you which branch the work is
 on. It never touches what you type, and `watch --uninstall` takes it out again.
 
+`cli-baton pause` stops every relay with its work saved and starts none until `cli-baton resume`, also after a
+restart of the computer: use it to play a game, or to keep your limits for something else. Ending cli-baton in
+Task Manager looks like a crash, so the relay would start again at the next login.
+
 `watch --install` starts it now and at every login (no admin rights) and `watch --uninstall` removes it. It reads only newly
 written bytes, so it costs nothing while you work.
 

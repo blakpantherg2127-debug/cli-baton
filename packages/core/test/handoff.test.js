@@ -351,3 +351,13 @@ test("a correction before the first turn ended keeps the request, and all of its
   const later = usersWords(turnPrompt({ ...st, turns: [{ target: "a" }] }, { passed: 1, failed: 1, total: 2, summary: "1 failed" }));
   assert.match(later, /Use JSON instead\.\s+Keep the old CSV code\./); assert.doesNotMatch(later, /does not pass|Continue the task/);
 });
+
+test("the goal and the latest request are the user's words, never a prompt cli-baton wrote itself (D-256)", () => {
+  // Found for real: a session whose first message was cli-baton's own prompt was handed on with
+  // "Goal: What this project has taught earlier agents (recorded by cli-baton …)".
+  const own = "### System\n## Project memory\nWhat this project has taught earlier agents (recorded by cli-baton from what actually happened here):\n\nCommands that work here:\n- `npm test` runs the tests";
+  const turns = [["user", own], ["assistant", "Fixed the rounding."], ["user", "Make the class page ready for thirty students."], ["assistant", "Started."], ["user", "Also check it on a phone screen."], ["assistant", "Looking."], ["user", "Continue the task. `npm test` passes, but fix this: add a header."]];
+  const sk = buildSkeleton({ id: "s", turns: turns.map(([role, text]) => ({ role, text })), notes: [], native: {}, meta: {} });
+  assert.match(sk.goal, /^Make the class page ready/);
+  assert.match(sk.latest, /phone screen/);
+});
