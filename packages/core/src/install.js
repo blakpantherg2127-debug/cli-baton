@@ -9,6 +9,7 @@ import { fileURLToPath } from "node:url";
 import { spawnSync, spawn } from "node:child_process";
 import { firstRunLines } from "./first-run.js";
 import { defaultSharedDir, legacySharedDir, LEGACY_MARKER } from "./state.js";
+import { foldersDir } from "./plain-folder.js";
 
 /** The marker the install scripts leave in the app folder: only a folder with it is ever deleted. */
 export const MARKER = ".cli-baton-install.json";
@@ -92,7 +93,10 @@ export function uninstallPlan(info, { purge = false, env = process.env, npm = "n
   if (info.method === "script" || info.method === "npm") steps.push({ kind: "command", cmd: [npm, "uninstall", "-g", ...(prefix ? ["--prefix", prefix] : []), "cli-baton"], why: "remove the cli-baton command", afterExit: true });
   // Only a folder the install script made (it has the marker) is deleted; a contributor's checkout never is.
   if (info.method === "script" && info.appDir && existsSync(join(info.appDir, MARKER))) steps.push({ kind: "dir", path: info.appDir, why: "delete the app folder the install script made" });
-  if (purge && sharedDir && existsSync(sharedDir)) steps.push({ kind: "dir", path: sharedDir, why: "delete cli-baton's shared state: cooldowns, quota history, track record, relay registry, token", thenEmptyParent: /[\\/]\.cli-baton[\\/]state$/.test(sharedDir) });
+  if (purge && sharedDir && existsSync(sharedDir)) steps.push({ kind: "dir", path: sharedDir, why: "delete cli-baton's shared state: cooldowns, quota history, track record, relay registry, token, and the saved copies `undo` uses in folders without git", thenEmptyParent: /[\\/]\.cli-baton[\\/]state$/.test(sharedDir) });
+  // On a Mac those copies are elsewhere (D-260).
+  const folders = foldersDir(sharedDir ?? defaultSharedDir(env));
+  if (purge && sharedDir && !folders.startsWith(sharedDir) && existsSync(folders)) steps.push({ kind: "dir", path: folders, why: "delete the saved copies `undo` uses in folders without git" });
   // Windows state from before D-192: the old folder, once its contents were copied to the new one.
   const legacy = process.platform === "win32" || env.CLIBATON_TEST_LEGACY ? legacySharedDir(env) : null;
   const legacyOld = legacy && legacy !== sharedDir && existsSync(join(legacy, LEGACY_MARKER));

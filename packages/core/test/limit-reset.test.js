@@ -4,8 +4,8 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { homedir, tmpdir } from "node:os";
+import { basename, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { restartAnswer } from "../src/restart-check.js";
 import { hookStatus, installHook, restartHookCommand, uninstallHook } from "../src/wall.js";
@@ -186,4 +186,37 @@ test("D-255: no relay for a session the user told to stop", () => {
   assert.equal(told("stop", job), false, "a new request after it");
   assert.equal(told("stop", "<command-name>/goal</command-name>\n<command-args>Finish the class screen</command-args>"), false, "a goal typed after it");
   assert.equal(told(job, "stop", "<task-notification><task-id>x</task-id></task-notification>"), true, "a helper's notice is not the user");
+});
+
+test("in a folder without git the hook finds the relay too, and names the folder (D-260)", async () => {
+  const { folderEntry } = await import("../src/plain-folder.js");
+  const shared = mkdtempSync(join(tmpdir(), "restart-plain-")), cwd = mkdtempSync(join(tmpdir(), "restart-folder-")), old = process.env.CLI_BATON_STATE_DIR;
+  const log = join(shared, "s1.jsonl"), at = Date.now() - 60000;
+  writeFileSync(log, `${JSON.stringify({ type: "assistant", timestamp: new Date(at).toISOString(), error: "rate_limit", message: { content: [] } })}\n`);
+  const e = folderEntry(cwd, shared);
+  mkdirSync(e.state, { recursive: true });
+  writeFileSync(e.file, JSON.stringify({ root: e.root, running: false, job: { id: "a" } }));
+  const relay = (status) => writeFileSync(join(e.state, "relay.json"), JSON.stringify({ status, startedAt: at + 1000, branch: "baton/relay-1", plain: cwd, pickedUp: { tool: "claude", nativeId: "s1" } }));
+  process.env.CLI_BATON_STATE_DIR = shared;
+  try {
+    const input = { prompt: "Your claude.ai usage limit has reset. Continue.", session_id: "s1", cwd, transcript_path: log };
+    relay("done");
+    const r = restartAnswer(input);
+    assert.equal(r.decision, "block");
+    assert.match(r.reason, new RegExp(`it is in ${basename(cwd)}`));
+    relay("stuck");
+    const more = restartAnswer(input).hookSpecificOutput.additionalContext;
+    assert.match(more, /cli-baton changes/);
+    assert.doesNotMatch(more, /git|branch/);
+  } finally { if (old == null) delete process.env.CLI_BATON_STATE_DIR; else process.env.CLI_BATON_STATE_DIR = old; }
+});
+
+test("the hook looks where cli-baton keeps those folders, on every system (D-260)", async () => {
+  const { foldersAt } = await import("../src/restart-check.js"), { foldersDir } = await import("../src/plain-folder.js"), { defaultSharedDir } = await import("../src/state.js");
+  const home = homedir();
+  for (const platform of ["win32", "darwin", "linux"]) for (const env of [{}, { XDG_STATE_HOME: join(home, "x") }, { CLI_BATON_STATE_DIR: join(home, "own") }]) {
+    const e = { USERPROFILE: home, ...env };
+    assert.equal(foldersAt(e, platform, home), foldersDir(defaultSharedDir(e, platform), { platform, home }), `${platform} ${JSON.stringify(env)}`);
+  }
+  assert.match(foldersAt({}, "darwin", "/Users/x"), /Application Support/);
 });

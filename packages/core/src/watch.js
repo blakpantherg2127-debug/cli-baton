@@ -23,6 +23,7 @@ import { join, resolve, sep } from "node:path";
 import { claudeProjectsDir, codexSessionsDir, sessionLog } from "./locate.js";
 import { parseResetTime } from "./errors.js";
 import { readRelay, relayActive } from "./relay.js";
+import { projectStateDir } from "./plain-folder.js";
 
 const CLAUDE_HINT = '"rate_limit"';
 const CODEX_HINT = '"rate_limits"';
@@ -316,7 +317,7 @@ export function actOnWall(gw, wall, { notify = () => {}, startRelay = null, now 
   let relay = null;
   // Used up but not cut off: the work may be finished, so nothing is started for it (D-227).
   if (startRelay && wall.cwd && wall.stopped !== false) {
-    if (relayActive(readRelay({ stateDir: join(wall.cwd, ".clibaton") }))) relay = "running";
+    if (relayActive(readRelay({ stateDir: projectStateDir(wall.cwd) }))) relay = "running";
     else { const r = startRelay(wall); relay = r === "waiting" ? r : r && r !== "skipped" ? "started" : "skipped"; }
   }
   const where = wall.cwd ? ` in ${wall.cwd}` : "";
@@ -336,7 +337,7 @@ export function actOnWall(gw, wall, { notify = () => {}, startRelay = null, now 
  */
 export function relayRefusal(log) {
   const text = String(log ?? "");
-  if (/^Relay started on branch /m.test(text)) return null;
+  if (/^Relay started (?:on branch|in) /m.test(text)) return null;
   const why = /^\[[A-Z_]+\] (.+)$/m.exec(text)?.[1];
   const hint = /^hint: (.+)$/m.exec(text)?.[1];
   return why ? { why: why.trim(), hint: hint?.trim() ?? null } : null;

@@ -4,6 +4,7 @@ import { spawn, spawnSync } from "node:child_process";
 import { existsSync, readFileSync, statSync, openSync, readSync, closeSync } from "node:fs";
 import { delimiter, dirname, isAbsolute, join, resolve } from "node:path";
 import { GatewayError } from "./errors.js";
+import { gitArgs } from "./plain-folder.js";
 
 const isWin = process.platform === "win32";
 const live = new Set(); // children whose tree must die if this process exits
@@ -134,12 +135,13 @@ export function envIn(cwd, env = process.env) {
   return cwd && e.PWD != null ? { ...e, PWD: resolve(cwd) } : e;
 }
 
-export function runProcess({ bin, args = [], stdin = "", timeoutMs, cwd, env, signal, maxOutputBytes = 8 * 1024 * 1024, onStdout, graceMs = 1500, verbatim = false }) {
+export function runProcess({ bin, args = [], stdin = "", timeoutMs, cwd, env, signal, maxOutputBytes = 8 * 1024 * 1024, onStdout, graceMs = 1500, verbatim = false, raw = false }) {
   return new Promise((resolvePromise, reject) => {
     if (signal?.aborted) { reject(abortReason(signal)); return; }
     let r, child;
     try {
-      r = resolveCommand(bin, args);
+      // In a folder without git, git means the history cli-baton keeps for it (D-260); `raw`: as given.
+      r = resolveCommand(bin, bin === "git" && !raw ? gitArgs(cwd, args) : args);
       // verbatim (Windows): arguments go to the program exactly as given, unquoted by Node. Used to
       // hand cmd.exe a whole command line the user wrote.
       child = spawn(r.command, r.args, { stdio: ["pipe", "pipe", "pipe"], windowsHide: true, cwd, env: envIn(cwd, env), detached: !isWin, windowsVerbatimArguments: verbatim });
@@ -181,7 +183,7 @@ export function runProcess({ bin, args = [], stdin = "", timeoutMs, cwd, env, si
     child.stdin.on("error", () => {});
     child.on("error", (e) => {
       const missing = e.code === "ENOENT";
-      finish(new GatewayError(`${shortName(bin)} could not start (${e.code ?? e.message})${missing ? "; is it installed?" : ""}`, { code: missing ? "CLI_NOT_FOUND" : "BACKEND_UNAVAILABLE" }));
+      finish(new GatewayError(`${shortName(bin)} could not start (${e.code ?? e.message})${missing ? "; is it installed?" : ""}`, { code: missing ? "CLI_NOT_FOUND" : "BACKEND_UNAVAILABLE", ...(missing && bin === "git" ? { hint: "cli-baton saves every step with git, also in a folder that has none. Install it from https://git-scm.com, open a new terminal and try again." } : {}) }));
     });
     child.on("close", async (code, sig) => {
       // POSIX: the direct child may exit while its group lives on; make sure the group is gone.

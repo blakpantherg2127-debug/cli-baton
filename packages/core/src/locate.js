@@ -7,7 +7,7 @@
 //                (experimental, D-181: from Pi's docs and source; looked at only with --from pi)
 import { existsSync, readdirSync, statSync, openSync, readSync, closeSync, realpathSync } from "node:fs";
 import { homedir } from "node:os";
-import { join, resolve } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 
 const home = (env) => env.HOME || env.USERPROFILE || homedir();
 export const claudeProjectsDir = (env = process.env) => join(env.CLAUDE_CONFIG_DIR || join(home(env), ".claude"), "projects");
@@ -25,6 +25,13 @@ export const claudeSlug = (cwd) => resolve(cwd).replace(/[^a-zA-Z0-9]/g, "-");
 // (C:\Users\RUNNER~1\… for C:\Users\runneradmin\…, found on CI, D-205). An agent records the spelling
 // its own process had, and `continue` may run from the other, so both are tried.
 const real = (p) => { try { return realpathSync.native(resolve(String(p))); } catch { return resolve(String(p)); } };
+/** The filesystem's own name of a path, also when it, or the folder it is in, is gone. */
+export function realPath(p) {
+  const at = resolve(String(p));
+  try { return realpathSync.native(at); } catch { return dirname(at) === at ? at : join(realPath(dirname(at)), basename(at)); }
+}
+/** The same for a file: its folder's own name, and the file's as it is (it may be a link itself). */
+export const realFile = (p) => join(realPath(dirname(resolve(String(p)))), basename(String(p)));
 /** The spellings of a folder to look for: as given, and the filesystem's own (long names, links resolved). */
 export const pathSpellings = (cwd) => [...new Set([resolve(String(cwd)), real(cwd)])];
 const samePath = (a, b) => {

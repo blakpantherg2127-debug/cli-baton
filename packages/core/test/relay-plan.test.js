@@ -82,7 +82,12 @@ test("the plan says what would stop a relay, and what --pr would do", async () =
     const text = renderPlan(p);
     assert.match(text, /^Plan \(nothing has run: no model call, no branch, no worktree\):/);
     assert.match(text, /It wouldn't start as it is:\n {2}- no test command found/);
-    await assert.rejects(relayPlan(gw, { ...quiet, cwd: tmpdir(), goal: "x" }), /is not a git repository/);
+    // Without git it says where, and what it won't take on (D-260).
+    const plain = mkdtempSync(join(tmpdir(), "relay-plan-plain-")), q = await relayPlan(gw, { ...quiet, cwd: plain, goal: "x", worktree: true });
+    assert.deepEqual([q.branch, q.inPlace, q.folder], [null, true, plain]);
+    assert.equal(q.verify.command, "exit 0", "no tests there: checked against what was asked, not refused");
+    assert.match(renderPlan(q), /has no git: it is saved first, and `cli-baton undo` takes everything back/);
+    assert.doesNotMatch(renderPlan(q), /branch:|pull request/);
   } finally { await gw.close(); }
 });
 

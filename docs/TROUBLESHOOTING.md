@@ -380,7 +380,9 @@ triggers every one through the real CLI.
 
 | you see | what to do |
 | --- | --- |
-| `… is not a git repository` | Run `git init` and commit first. A relay works on a branch of a git repository. |
+| `… is not a git repository` | Only with `--queue` or `--pr`, which need git. Run `git init` and commit first, or leave the option out: a relay works in a folder without git too. |
+| `git can't open the repository in …` | Run `git status` there: it says what is wrong, for example that the folder belongs to another user, and how to fix it. |
+| `cli-baton can't take over in …: it is your home folder` | It won't take on a folder that holds everything. Open the project's own folder in Claude Code or Codex. |
 | `the repository has no commits yet, so a relay has nothing to branch from` | Commit what's there (`git add -A` then `git commit -m start`), then run the relay again. |
 | `relay needs --verify: the command that proves the task is done` | No test command was found in the project. Pass one, for example `--verify "npm test"`. |
 | `the working tree has uncommitted changes` | Only with `--in-place`. Commit or stash them first, or drop `--in-place` so the relay works in its own worktree. |

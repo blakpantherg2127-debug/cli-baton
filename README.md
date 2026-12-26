@@ -14,8 +14,9 @@ cli-baton relay "add CSV export to the reports page"   # or start a task and lea
   When all are at their limits, it waits for the first reset. If it can't take over, it tells you why.
 - **"Done" is checked.** Your tests have to pass, and a separate check has to find everything you
   asked for. Otherwise it says what is missing.
-- **Your code stays yours.** It needs a git repository, works on a branch of its own, commits after
-  every turn, and never merges or pushes to your branches. Don't carry on in the old session meanwhile.
+- **Your code stays yours.** In a git repository it works on a branch of its own, commits after every
+  turn, and never merges or pushes to your branches. No git? It works in your folder, and
+  `cli-baton undo` puts every file back. Don't carry on in the old session meanwhile.
 
 In our tests, eight tasks were cut off by simulated limits. With `relay` **8 of 8** finished; with nobody
 there to carry on, **1 of 8** did. Claude Code can now go on by itself once its limit resets; `relay` does
@@ -58,8 +59,8 @@ and restarts the watcher; `cli-baton uninstall` removes it. Prefer
 to see each step? [docs/BETA.md](docs/BETA.md) does the same by hand. [Where it keeps things](#where-cli-baton-keeps-things) lists its folders.
 
 `cli-baton doctor` then shows each agent it found, and says which are installed but not signed in
-(sign in to them as you normally would). A relay runs in a git repository with at least one commit,
-and needs a test command: the project's own (`npm test`, `pytest`, `go test ./...` …) is found by
+(sign in to them as you normally would). A relay works in a git repository with at least one commit,
+or in a folder without git, and needs a test command: the project's own (`npm test`, `pytest`, `go test ./...` …) is found by
 itself, or name one with `--verify "<command>"`. "Done" means that command passes.
 
 Then work as usual. When an agent hits its limit, you get a notification, and with `--relay auto` the
@@ -73,6 +74,8 @@ cli-baton relay --pickup                  # finish the session that just hit its
 cli-baton continue                        # carry on yourself in the next agent
 cli-baton status                          # which agents are ready, and which wait for a reset
 cli-baton report                          # what happened while you were away
+cli-baton changes                         # in a folder without git: what the relay did there
+cli-baton undo                            # in a folder without git: take all of it back
 cli-baton models                          # choose who does the work, from a numbered list
 cli-baton dashboard                       # all of it on one local page
 ```
@@ -87,6 +90,8 @@ cli-baton dashboard                       # all of it on one local page
   a restart; `cli-baton resume` carries on.
 - **OpenCode and Pi** work too (experimental), so a relay can use a cheap or local model. They are used only
   when you add them with `cli-baton models` or name one with `--on opencode`.
+- **App or terminal:** it works with Claude Code and Codex in their desktop apps and in a terminal, on your own
+  computer. It can't take over sessions that run in the cloud.
 
 ## Before you leave it alone
 
@@ -128,6 +133,7 @@ with what went wrong.
 | The app (install scripts) | `%USERPROFILE%\.cli-baton\app` | `~/.cli-baton/app` | `~/.cli-baton/app` |
 | Shared state (usage limits, the relay list, events, the watcher) | `%USERPROFILE%\.cli-baton\state` | `~/Library/Caches/cli-baton` | `$XDG_STATE_HOME/cli-baton` (else `~/.local/state/cli-baton`) |
 | Each project's sessions, relays and lessons | `.clibaton\` in the project | `.clibaton/` in the project | `.clibaton/` in the project |
+| The same for a folder without git, with its saved copy for `undo` (kept 30 days) | `folders\` in the shared state | `~/Library/Application Support/cli-baton/folders` | `folders/` in the shared state |
 
 `CLI_BATON_HOME` sets the app folder and `CLI_BATON_STATE_DIR` the shared state folder, on any
 system. On Windows, cli-baton before 0.2.0 kept its state in `%LOCALAPPDATA%\cli-baton`; the first
