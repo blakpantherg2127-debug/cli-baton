@@ -11,6 +11,8 @@ import { join, delimiter } from "node:path";
 
 const root = mkdtempSync(join(tmpdir(), "cli-baton-test-state-"));
 const env = { ...process.env, XDG_STATE_HOME: join(root, "state"), LOCALAPPDATA: join(root, "local") };
+// The Claude and Codex desktop apps carry real agents of their own (D-262).
+env.CLI_BATON_NO_APP_COPIES = "1";
 delete env.NODE_TEST_CONTEXT;
 // No real agent can be reached from a test (D-209): a test that spawned the CLI with the developer's
 // environment ran real Codex and Gemini turns on a machine that has them, and CI never shows it, having
