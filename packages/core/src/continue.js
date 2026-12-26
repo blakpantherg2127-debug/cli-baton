@@ -5,7 +5,7 @@
 import { join, dirname } from "node:path";
 import { tmpdir } from "node:os";
 import { readFileSync, statSync, existsSync } from "node:fs";
-import { latestSession, claudeProjectsDir, codexSessionsDir, claudeSlug } from "./locate.js";
+import { sessionLog, latestSession, claudeProjectsDir, codexSessionsDir, claudeSlug } from "./locate.js";
 import { GatewayError } from "./errors.js";
 import { fromClaudeCode, fromCodexRollout, unknownNote } from "./spec.js";
 import { fromPiSession, fromOpenCodeExport } from "./agent-logs.js";
@@ -144,7 +144,8 @@ export async function pickUp(gw, o) {
   let source;
   if (o.file) {
     if (!["claude", "codex", "pi", "opencode"].includes(o.from)) throw new GatewayError("--file needs --from claude|codex|pi|opencode", { code: "INVALID_REQUEST" });
-    source = { tool: o.from, file: o.file, id: sessionIdOfLog(o.file, o.from), mtime: statSync(o.file).mtimeMs };
+    const file = o.from === "claude" ? sessionLog(o.file) : o.file;
+    source = { tool: o.from, file, id: sessionIdOfLog(file, o.from), mtime: statSync(file).mtimeMs };
   } else {
     source = o.from === "agy" ? null : latestSession(o.cwd, { from: o.from, env });
     // OpenCode Desktop keeps its sessions in its own database, not in files (D-183).

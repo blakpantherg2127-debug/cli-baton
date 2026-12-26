@@ -45,6 +45,16 @@ function firstLine(file, max = 64 * 1024) {
 const listFiles = (dir, re) => (existsSync(dir) ? readdirSync(dir).filter((f) => re.test(f)).map((f) => join(dir, f)) : []);
 const newestFirst = (files) => files.map((f) => ({ file: f, mtime: statSync(f).mtimeMs })).sort((a, b) => b.mtime - a.mtime);
 
+/**
+ * The log of the session a Claude Code helper agent belongs to, for that helper's own log
+ * (<session>/subagents/…/agent-*.jsonl, which carries the session's id but none of the user's words);
+ * any other log, or a helper's whose session has none, is returned as it is (D-255).
+ */
+export function sessionLog(file) {
+  const m = /^(.+)[\\/]subagents[\\/].+\.jsonl$/.exec(String(file));
+  return m && existsSync(`${m[1]}.jsonl`) ? `${m[1]}.jsonl` : file;
+}
+
 /** Claude Code sessions for a folder, newest first: [{ tool, file, mtime, id }] */
 export function claudeSessions(cwd, env = process.env) {
   const files = [...new Set(pathSpellings(cwd).flatMap((p) => listFiles(join(claudeProjectsDir(env), claudeSlug(p)), /\.jsonl$/)))];
