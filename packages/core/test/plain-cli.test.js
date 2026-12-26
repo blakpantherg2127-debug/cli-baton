@@ -1,7 +1,7 @@
 // D-260, for real: the command itself in folders without git, with stand-in agents in processes of their own.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, writeFileSync, readFileSync, mkdirSync, existsSync, readdirSync, appendFileSync } from "node:fs";
+import { mkdtempSync, writeFileSync, readFileSync, mkdirSync, existsSync, readdirSync, appendFileSync, realpathSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -16,7 +16,8 @@ const CHECK = "const n = require('fs').readFileSync('steps.txt','utf8').split('\
 
 /** A computer of its own: a home, a Codex that does `script`'s turns, and a Claude Code session stopped at its limit in `cwd`. */
 function machine(script = "") {
-  const h = mkdtempSync(join(tmpdir(), "plain-cli-")), none = join(h, "no-such-agent"), pids = join(h, "agents.txt"), shared = join(h, "shared");
+  // The name a program started in it sees: agents record that one.
+  const h = realpathSync.native(mkdtempSync(join(tmpdir(), "plain-cli-"))), none = join(h, "no-such-agent"), pids = join(h, "agents.txt"), shared = join(h, "shared");
   put(h, { ".codex/auth.json": JSON.stringify({ tokens: { access_token: "not-real" } }), "codex.mjs": `import { appendFileSync, writeFileSync, existsSync, rmSync, readFileSync } from "node:fs";
 const a = process.argv.slice(2), log = ${JSON.stringify(pids)};
 if (a[0] !== "exec" || a.includes("--help")) { console.log(a.includes("--version") ? "codex-cli 0.150.0" : "Usage: codex exec [--json] [-m model] [--sandbox mode] [--skip-git-repo-check] [-o file] resume login"); process.exit(0); }
@@ -29,7 +30,7 @@ else for (const e of [{ type: "thread.started", thread_id: "t1" }, { type: "item
 ` });
   const env = { ...Object.fromEntries(Object.entries(process.env).filter(([k]) => !/_API_KEY$|^OPENAI_|^ANTHROPIC_/.test(k))), HOME: h, USERPROFILE: h, APPDATA: join(h, "a"), LOCALAPPDATA: join(h, "l"), XDG_CONFIG_HOME: join(h, "c"), XDG_STATE_HOME: join(h, "s"), CLI_BATON_STATE_DIR: shared, CODEX_HOME: join(h, ".codex"), CLAUDE_CONFIG_DIR: join(h, ".claude"),
     CLAUDE_BIN: none, GEMINI_CLI_BIN: none, AGY_BIN: none, OPENCODE_BIN: none, PI_BIN: none, CODEX_BIN: join(h, "codex.mjs"), CLI_BATON_NO_TIP: "1", CLIBATON_NO_SERVICE_START: "1" };
-  const start = (cwd, ...a) => { const c = spawn(process.execPath, [CLI, ...a], { cwd, env, stdio: ["ignore", "pipe", "pipe"] }); c.out = ""; for (const s of [c.stdout, c.stderr]) s.on("data", (d) => { c.out += d; }); c.ended = new Promise((r) => c.on("exit", r)); return c; };
+  const start = (cwd, ...a) => { const c = spawn(process.execPath, [CLI, ...a], { cwd, env, stdio: ["ignore", "pipe", "pipe"] }); c.out = ""; for (const s of [c.stdout, c.stderr]) s.on("data", (d) => { c.out += d; }); c.ended = new Promise((r) => c.on("close", r)); return c; };
   const cli = async (cwd, ...a) => { const c = start(cwd, ...a), code = await c.ended; return { code, out: c.out }; };
   /** A Claude Code session in `cwd` that edited `edits` and then hit its limit; returns its log. */
   const session = (cwd, edits) => {

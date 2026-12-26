@@ -12,11 +12,12 @@
 // limit), `end` (when the relay stopped), and one more before every undo, so an undo can be taken back.
 // Files are listed by cli-baton's own walk, not by git's ignore rules: a file a .gitignore names is still
 // somebody's file.
-import { closeSync, copyFileSync, existsSync, lstatSync, mkdirSync, openSync, readFileSync, readSync, readdirSync, realpathSync, renameSync, rmSync, rmdirSync, writeFileSync } from "node:fs";
+import { closeSync, copyFileSync, existsSync, lstatSync, mkdirSync, openSync, readFileSync, readSync, readdirSync, renameSync, rmSync, rmdirSync, writeFileSync } from "node:fs";
 import { basename, dirname, join, parse, relative, resolve, sep } from "node:path";
 import { homedir } from "node:os";
 import { createHash } from "node:crypto";
 import { defaultSharedDir } from "./state.js";
+import { realPath as real, realFile } from "./locate.js";
 import { runProcess } from "./process.js";
 import { GatewayError } from "./errors.js";
 
@@ -33,7 +34,6 @@ const PROJECT = /^(?:package\.json|pyproject\.toml|setup\.py|build\.gradle(?:\.k
 const BUILT = { dist: PROJECT, build: PROJECT, out: PROJECT, coverage: PROJECT, htmlcov: PROJECT, target: /^(?:Cargo\.toml|pom\.xml)$/, bin: /\.(?:cs|fs|vb)proj$/, obj: /\.(?:cs|fs|vb)proj$/ };
 
 const fold = (p) => (process.platform === "win32" ? p.toLowerCase() : p);
-const real = (p) => { try { return realpathSync.native(resolve(p)); } catch { return resolve(p); } };
 const readJson = (f) => { try { return JSON.parse(readFileSync(f, "utf8")); } catch { return null; } };
 
 // A job whose process was killed counts as going on for as long as a cut-off relay is resumed by itself. After
@@ -230,7 +230,12 @@ const keepTree = async (e, name, tree, signal) => {
   await hidden(e, ["update-ref", `refs/cli-baton/${name}`, c], { signal });
 };
 
-const saveMeta = (e, meta) => { const tmp = `${e.file}.${process.pid}.tmp`; writeFileSync(tmp, JSON.stringify(meta, null, 2)); renameSync(tmp, e.file); };
+const saveMeta = (e, meta) => {
+  const tmp = `${e.file}.${process.pid}.tmp`;
+  writeFileSync(tmp, JSON.stringify(meta, null, 2));
+  // Windows refuses to replace a file another process has open for a moment (the dashboard reading it).
+  for (let left = 20; ; left--) { try { renameSync(tmp, e.file); return; } catch (err) { if (!left || !["EPERM", "EBUSY", "EACCES"].includes(err.code)) throw err; Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 50); } }
+};
 const escapeIgnore = (p) => `/${p.replace(/([\\*?[\]!#])/g, "\\$1").replace(/ $/, "\\ ")}`;
 
 /**
@@ -247,7 +252,7 @@ export async function startJob(root, { edited = [], state = null, limits, signal
   writeFileSync(join(e.git, "info", "exclude"), [".clibaton/", ...KEY_IGNORES, ...[...PACKAGES].map((d) => `${d}/`), ...s.skipped.map((p) => `${escapeIgnore(p)}/`), ...s.notSaved.map((n) => escapeIgnore(n.path))].join("\n") + "\n");
   copyFileSync(join(e.git, "snapshot.index"), join(e.git, "index"));
   const saved = new Map(s.files.map((f) => [fold(f), f]));
-  const theirs = [...new Set(edited.map((f) => saved.get(fold(relative(e.root, resolve(e.root, f)).replace(/\\/g, "/")))).filter(Boolean))];
+  const theirs = [...new Set(edited.map((f) => saved.get(fold(relative(e.root, realFile(resolve(e.root, f))).replace(/\\/g, "/")))).filter(Boolean))];
   if (theirs.length) await hidden(e, ["update-index", "--force-remove", "-z", "--stdin"], { stdin: nul(theirs), signal });
   const first = (await hidden(e, ["commit-tree", (await hidden(e, ["write-tree"], { signal })).out.trim(), "-m", "The folder before the job"], { signal })).out.trim();
   await hidden(e, ["symbolic-ref", "HEAD", "refs/heads/main"], { signal });

@@ -2,12 +2,13 @@
 // nothing to the folder, and can put it back exactly as it was when the limit hit.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, writeFileSync, readFileSync, mkdirSync, existsSync, readdirSync, rmSync, appendFileSync } from "node:fs";
+import { mkdtempSync, writeFileSync, readFileSync, mkdirSync, existsSync, readdirSync, rmSync, appendFileSync, symlinkSync } from "node:fs";
 import { tmpdir, homedir } from "node:os";
 import { join, dirname, parse } from "node:path";
 import { execFileSync } from "node:child_process";
 import { inGit, folderEntry, hiddenHistory, gitArgs, projectStateDir, refusal, scan, startJob, endJob, changesOf, undoPlan, undoJob, dropOld, reopenJob } from "../src/plain-folder.js";
 import { runProcess } from "../src/process.js";
+import { notTheSessions } from "../src/relay.js";
 
 const shared = mkdtempSync(join(tmpdir(), "plain-shared-"));
 process.env.CLI_BATON_STATE_DIR = shared;
@@ -136,6 +137,20 @@ test("the relay's git calls reach the hidden history, with the session's own edi
   assert.equal(await git(root, "log", "--format=%an"), "cli-baton");
   assert.equal(projectStateDir(root), folderEntry(root).state);
   assert.equal(projectStateDir(process.cwd()), join(process.cwd(), ".clibaton"));
+});
+
+test("a folder reached through a link: what the session edited is still told apart, under either name, and so is a deleted file's folder", async () => {
+  const root = folder(START), link = join(mkdtempSync(join(tmpdir(), "plain-link-")), "linked");
+  symlinkSync(root, link, "junction");
+  const status = async (cwd) => (await runProcess({ bin: "git", args: ["status", "--porcelain"], cwd, timeoutMs: 30000 })).stdout.trim();
+  for (const [cwd, named] of [[root, link], [link, root], [link, link]]) {
+    await startJob(cwd, { edited: [join(named, "index.html"), join(named, "gone", "away.txt")] });
+    assert.equal(await status(cwd), "?? index.html", `opened as ${cwd}, recorded as ${named}`);
+    await endJob(cwd);
+  }
+  // In a git project too: its own files were taken for the user's, and the pickup refused.
+  const records = [{ type: "file", path: join(link, "index.html") }, { type: "file", path: join(link, "gone", "away.txt") }];
+  assert.deepEqual(notTheSessions(root, ["index.html", "gone/away.txt", "mine.txt"], records, "claude"), ["mine.txt"]);
 });
 
 test("the person's own git settings don't change what is saved or stop it", async () => {

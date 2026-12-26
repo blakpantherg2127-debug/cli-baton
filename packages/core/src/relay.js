@@ -9,7 +9,7 @@
 //
 // State lives in <stateDir>/relay.json, so `cli-baton relay --resume` picks up after an
 // interruption (Ctrl-C, a closed terminal, a reboot).
-import { claudeSessions, codexSessions } from "./locate.js";
+import { claudeSessions, codexSessions, realPath, realFile } from "./locate.js";
 import { fromClaudeCode, fromCodexRollout } from "./spec.js";
 import { existsSync, readFileSync, writeFileSync, statSync, renameSync, copyFileSync, rmSync, mkdirSync, readdirSync } from "node:fs";
 import { join, dirname, basename, relative, resolve } from "node:path";
@@ -241,7 +241,8 @@ export function shellChanges(cmd) {
 export function notTheSessions(cwd, dirtyFiles, records, tool) {
   if (!["claude", "codex"].includes(tool) || !dirtyFiles.length) return [];
   const norm = (p) => { const r = relative(cwd, resolve(cwd, String(p))).replace(/\\/g, "/"); return process.platform === "win32" ? r.toLowerCase() : r; };
-  const edited = new Set((records ?? []).filter((r) => r.type === "file" && r.path).map((r) => norm(r.path)));
+  // Under both of its names: the session may have reached the folder through a link (D-260).
+  const root = realPath(cwd), edited = new Set((records ?? []).filter((r) => r.type === "file" && r.path).flatMap((r) => [norm(r.path), norm(join(cwd, relative(root, realFile(resolve(cwd, String(r.path))))))]));
   // Only a command that may change files counts: `git log && find …` (found for real) changed nothing.
   const commands = (records ?? []).filter((r) => r.type === "command");
   const ran = commands.some((r) => !readOnlyCommand(r.command));
