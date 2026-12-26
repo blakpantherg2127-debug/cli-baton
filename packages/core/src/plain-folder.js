@@ -67,10 +67,53 @@ export function gitArgs(cwd, args) {
   return h ? [`--git-dir=${h.git}`, `--work-tree=${h.root}`, ...args] : args;
 }
 
-/** The state folder of a project: .clibaton in it, or cli-baton's own place for a folder without git that had a job. */
+/** The state folder of a project: .clibaton in it, or cli-baton's own place for a folder without git. */
 export function projectStateDir(cwd, shared = defaultSharedDir()) {
-  const e = existsSync(join(shared, "folders")) ? folderEntry(cwd, shared) : null;
-  return e && existsSync(e.file) && (!inGit(cwd) || readJson(e.file)?.running) ? e.state : join(cwd, ".clibaton");
+  const own = join(cwd, ".clibaton"), e = folderEntry(cwd, shared), meta = readJson(e.file), git = inGit(cwd);
+  // Where the last job kept it: `cli-baton continue` may have made a .clibaton there since.
+  if (meta?.job && (!git || meta.running)) return meta.state ?? e.state;
+  return git || existsSync(own) ? own : e.state;
+}
+
+/** Opens a relay's log for appending, in the project's state folder: { fd, path, shown }. */
+export function openRelayLog(cwd) {
+  const dir = projectStateDir(cwd), path = join(dir, "relay.log");
+  mkdirSync(dir, { recursive: true });
+  return { fd: openSync(path, "a"), path, shown: dir === join(cwd, ".clibaton") ? ".clibaton/relay.log" : path };
+}
+
+/**
+ * The folder a stopped session's work belongs in: { folder, several }. A session opened in a folder without
+ * git that edited files of one git project inside it was working on that project. One opened in the home
+ * folder (or another that can't be taken as one project) was working on the folder in it that its edits
+ * share. `several`: the git projects it worked on, when there is more than one.
+ */
+export function workFolder(cwd, edited = []) {
+  if (inGit(cwd)) return { folder: cwd, several: [] };
+  const root = real(cwd), inside = (d) => fold(d + sep).startsWith(fold(root + (root.endsWith(sep) ? "" : sep)));
+  // Files outside the folder (its notes, a temp file) say nothing about the project.
+  const dirs = edited.map((f) => real(dirname(resolve(root, f)))).filter(inside);
+  if (!dirs.length) return { folder: cwd, several: [] };
+  const projects = new Set(), rest = [];
+  for (const dir of dirs) {
+    let d = dir;
+    while (!existsSync(join(d, ".git")) && fold(d) !== fold(root) && dirname(d) !== d) d = dirname(d);
+    if (existsSync(join(d, ".git"))) projects.add(d); else rest.push(dir);
+  }
+  if (projects.size > 1) return { folder: cwd, several: [...projects] };
+  if (projects.size && !rest.length) return { folder: [...projects][0], several: [] };
+  let at = root;
+  while (refusal(at)) {
+    const next = new Set(dirs.map((d) => (fold(d) === fold(at) ? null : fold(relative(at, d).split(sep)[0]))));
+    if (next.size !== 1 || next.has(null)) return { folder: cwd, several: [] };
+    at = join(at, relative(at, dirs[0]).split(sep)[0]);
+  }
+  return { folder: fold(at) === fold(root) ? cwd : at, several: [] };
+}
+
+/** The folder, here or above, whose last job `changes` and `undo` mean, or null. */
+export function jobRoot(cwd) {
+  for (let d = real(cwd); ; d = dirname(d)) { if (readJson(folderEntry(d).file)?.job) return d; if (existsSync(join(d, ".git")) || dirname(d) === d) return null; }
 }
 
 /** Why a relay must not work on this folder as one project, or null. */
@@ -184,7 +227,7 @@ const escapeIgnore = (p) => `/${p.replace(/([\\*?[\]!#])/g, "\\$1").replace(/ $/
  * Starts a job on a folder without git: saves it as it is, and gives the relay a history whose one commit
  * is the folder without what the session edited (`edited`), so that those files show as the session's work.
  */
-export async function startJob(root, { edited = [], limits, signal, now = Date.now } = {}) {
+export async function startJob(root, { edited = [], state = null, limits, signal, now = Date.now } = {}) {
   const e = folderEntry(root), why = refusal(root);
   if (why) throw new GatewayError(`cli-baton can't take over in ${e.root}: ${why}`, { code: "INVALID_REQUEST", hint: "Open the project's own folder in Claude Code or Codex next time, and a relay can finish the work there." });
   const s = await scan(root, { limits: { ...LIMITS, ...limits }, signal });
@@ -200,10 +243,14 @@ export async function startJob(root, { edited = [], limits, signal, now = Date.n
   await hidden(e, ["symbolic-ref", "HEAD", "refs/heads/main"], { signal });
   await hidden(e, ["update-ref", "refs/heads/main", first], { signal });
   mkdirSync(e.state, { recursive: true, mode: 0o700 });
+  dropOld(undefined, now(), e.dir);
   const job = { id, at: now(), start, notSaved: s.notSaved, empty: s.empty };
-  saveMeta(e, { root: e.root, running: true, job });
+  saveMeta(e, { root: e.root, ...(state ? { state } : {}), running: true, job });
   return job;
 }
+
+/** Whether a job on this folder hasn't been closed yet. */
+export const jobRunning = (root) => Boolean(readJson(folderEntry(root).file)?.running);
 
 /** Marks a job as going on again (a resumed relay). */
 export function reopenJob(root) {
@@ -294,12 +341,12 @@ export async function undoJob(root, { replace = false, signal } = {}) {
 }
 
 /** Deletes histories whose job ended over 30 days ago (or was cut off and never touched again). Returns what went. */
-export function dropOld(shared = defaultSharedDir(), now = Date.now()) {
+export function dropOld(shared = defaultSharedDir(), now = Date.now(), except = null) {
   const gone = [];
   let names; try { names = readdirSync(join(shared, "folders")); } catch { return gone; }
   for (const n of names) {
     const dir = join(shared, "folders", n), meta = readJson(join(dir, "folder.json"));
-    if (!meta?.root || !meta.job) continue;
+    if (!meta?.root || !meta.job || dir === except) continue;
     if (now - (meta.job.endedAt ?? meta.job.at) <= KEEP_MS) continue;
     try { rmSync(dir, { recursive: true, force: true }); gone.push(meta.root); } catch { /* next time */ }
   }

@@ -6,6 +6,7 @@ import { basename, join } from "node:path";
 import { listRelays } from "./relay.js";
 import { readEvents } from "./events.js";
 import { mergedInto, firstLine } from "./dashboard.js";
+import { projectStateDir } from "./plain-folder.js";
 
 const ENDED_NOT_DONE = new Set(["stuck", "unverified", "needs-review", "changes-requested", "unavailable"]);
 const UNITS = { m: 60000, h: 3600000, d: 86400000, w: 604800000 };
@@ -40,7 +41,7 @@ export async function overnightReport({ projects = [], eventsDir = null, since, 
   };
   for (const p of projects) {
     let states = [];
-    try { states = listRelays({ stateDir: p.stateDir ?? join(p.path, ".clibaton") }); } catch { states = []; }
+    try { states = listRelays({ stateDir: p.stateDir ?? projectStateDir(p.path) }); } catch { states = []; }
     for (const st of states) {
       const turns = (st.turns ?? []).filter((t) => (t.at ?? 0) >= from);
       const touched = (st.startedAt ?? 0) >= from || (st.endedAt ?? 0) >= from || turns.length > 0;

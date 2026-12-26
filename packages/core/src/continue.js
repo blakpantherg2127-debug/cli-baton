@@ -2,7 +2,7 @@
 // agent, in the same repo. In a terminal it opens that agent's own interactive UI with the handoff
 // loaded; with --print it runs one headless agent turn and streams it. `cli-baton run`: one prompt
 // with failover.
-import { join, dirname } from "node:path";
+import { join, dirname, basename } from "node:path";
 import { tmpdir } from "node:os";
 import { readFileSync, statSync, existsSync } from "node:fs";
 import { sessionLog, latestSession, claudeProjectsDir, codexSessionsDir, claudeSlug } from "./locate.js";
@@ -14,6 +14,7 @@ import { agyActivityMs, pickAgySession } from "./acp-sessions.js";
 import { agyBin } from "./adapters/agy.js";
 import { readLineage, writeLineage, writeHandoffFiles, firstMessage, scopeText, scopeLine, interactiveCommand, runInteractive, INTERACTIVE } from "./interactive.js";
 import { SELF } from "./self.js";
+import { inGit, workFolder } from "./plain-folder.js";
 import { wallInLog } from "./watch.js";
 import { trackRecordFor, taskKind } from "./track-record.js";
 import { tierRank } from "./tiers.js";
@@ -131,6 +132,21 @@ export function importedId(tool, sourceId) {
 }
 
 function convert(tool, text) { return tool === "claude" ? fromClaudeCode(text) : tool === "pi" ? fromPiSession(text) : tool === "opencode" ? fromOpenCodeExport(text) : fromCodexRollout(text); }
+
+/**
+ * Where the work of a session stopped in a folder without git belongs, when that isn't the folder itself
+ * (D-260): { cwd, tool, file }, or null.
+ */
+export function pickupFolder(cwd, { from = null, file = null, env = process.env } = {}) {
+  if (inGit(cwd)) return null;
+  const s = file ? { tool: from, file } : latestSession(cwd, { from: from ?? undefined, env });
+  if (!s || !["claude", "codex"].includes(s.tool)) return null;
+  let edited;
+  try { edited = convert(s.tool, readFileSync(s.tool === "claude" ? sessionLog(s.file) : s.file, "utf8")).filter((r) => r.type === "file" && r.path).map((r) => String(r.path)); } catch { return null; }
+  const { folder, several } = workFolder(cwd, edited);
+  if (several.length) throw new GatewayError(`that session worked on ${several.length} git projects in ${cwd} (${several.map((d) => basename(d)).join(", ")})`, { code: "INVALID_REQUEST", hint: "A relay finishes work in one project. Carry on yourself with `cli-baton continue`, or run a relay in each project's own folder." });
+  return folder === cwd ? null : { cwd: folder, tool: s.tool, file: s.file };
+}
 
 /**
  * Imports the latest Claude Code / Codex session for a folder, or finds the cli-baton session it

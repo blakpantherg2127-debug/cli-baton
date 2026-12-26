@@ -24,6 +24,7 @@ import { learnerFor, checkMerges } from "./learn.js";
 import { GatewayError } from "./errors.js";
 import { readCookie, deviceCookie, allowedOrigins, allowedHosts, isPrivateAddress } from "./remote-access.js";
 import { readEvents as readEventLog } from "./events.js";
+import { projectStateDir, openRelayLog } from "./plain-folder.js";
 
 const LOOPBACK = new Set(["127.0.0.1", "::1", "localhost"]);
 // Finished includes the relays that stopped short of done: waiting for an approval that nobody
@@ -39,7 +40,7 @@ export function projectFolders({ registryDir = null, cwd = null } = {}) {
   const add = (p) => { const d = resolve(p); const k = folderKey(d); if (!seen.has(k)) seen.set(k, d); };
   if (cwd) add(cwd);
   if (registryDir) for (const r of Object.values(readRegistry(registryDir).relays ?? {})) if (r?.cwd) add(r.cwd);
-  return [...seen.values()].filter((d) => existsSync(join(d, ".clibaton")));
+  return [...seen.values()].filter((d) => existsSync(projectStateDir(d)));
 }
 /** A project's name as relays and their events record it: the folder's own name, not a link's or an 8.3 short name like AREPOW~1. */
 export function projectName(p) {
@@ -128,7 +129,7 @@ function relayRow(st, project, now, alive) {
  */
 export async function dashboardReport(gw, { cwds = [], projects = null, now = Date.now(), quota = true, refresh = false, alive = pidAlive, sessions = true, learnMerges = true, events = true, readEvents = readEventLog } = {}) {
   // A project is a folder with its state in .clibaton, or (for the bench and embedders) any state folder.
-  const list = projects ?? cwds.map((cwd) => ({ name: projectName(cwd), path: cwd, stateDir: join(cwd, ".clibaton") }));
+  const list = projects ?? cwds.map((cwd) => ({ name: projectName(cwd), path: cwd, stateDir: projectStateDir(cwd) }));
   const relays = [], queued = [], states = [];
   for (const { name: project, path, stateDir } of list) {
     const view = { stateDir };
@@ -382,18 +383,18 @@ function needs(d){const out=[];
  return out.length?out.join(""):'<p class="empty">Nothing needs you.</p>'}
 async function openPr(b){const k="pr|"+b.dataset.path+"|"+b.dataset.id,s=b.parentNode.querySelector(".rs");b.disabled=true;said[k]="starting…";if(s)s.textContent=said[k];
  try{const r=await fetch("/pr",{method:"POST",headers:{...auth(),"content-type":"application/json"},body:JSON.stringify({project:b.dataset.path,id:b.dataset.id})});const j=await r.json().catch(()=>({}));
-  said[k]=j.ok?"opening the pull request (pid "+j.pid+"); log: .clibaton/relay.log in that folder":"not started: "+(j.reason||j.error||r.status)}
+  said[k]=j.ok?"opening the pull request (pid "+j.pid+"); log: "+(j.log||".clibaton/relay.log in that folder"):"not started: "+(j.reason||j.error||r.status)}
  catch(e){said[k]="not started: "+e.message}
  if(s)s.textContent=said[k];load().then(null,()=>{})}
 async function post(path,body){try{await fetch(path,{method:"POST",headers:{...auth(),"content-type":"application/json"},body:JSON.stringify(body)})}catch{}load().then(null,()=>{})}
 async function pickup(b){const k="p|"+b.dataset.tool+"|"+b.dataset.session,s=b.parentNode.querySelector(".rs");b.disabled=true;said[k]="starting…";if(s)s.textContent=said[k];
  try{const r=await fetch("/pickup",{method:"POST",headers:{...auth(),"content-type":"application/json"},body:JSON.stringify({cwd:b.dataset.cwd,tool:b.dataset.tool,session:b.dataset.session})});const j=await r.json().catch(()=>({}));
-  said[k]=j.ok?"started (pid "+j.pid+"); log: .clibaton/relay.log in that folder":"not started: "+(j.reason||j.error||r.status)}
+  said[k]=j.ok?"started (pid "+j.pid+"); log: "+(j.log||".clibaton/relay.log in that folder"):"not started: "+(j.reason||j.error||r.status)}
  catch(e){said[k]="not started: "+e.message}
  if(s)s.textContent=said[k];load().then(null,()=>{})}
 async function resume(b){const k=b.dataset.path+"|"+b.dataset.id,s=b.parentNode.querySelector(".rs");b.disabled=true;said[k]="starting…";if(s)s.textContent=said[k];
  try{const r=await fetch("/resume",{method:"POST",headers:{...auth(),"content-type":"application/json"},body:JSON.stringify({project:b.dataset.path,id:b.dataset.id})});const j=await r.json().catch(()=>({}));
-  said[k]=j.ok?"resumed (pid "+j.pid+"); log: .clibaton/relay.log":"not resumed: "+(j.reason||j.error||r.status)}
+  said[k]=j.ok?"resumed (pid "+j.pid+"); log: "+(j.log||".clibaton/relay.log"):"not resumed: "+(j.reason||j.error||r.status)}
  catch(e){said[k]="not resumed: "+e.message}
  if(s)s.textContent=said[k];b.disabled=false;load().then(null,()=>{})}
 if(document.addEventListener)document.addEventListener("click",(e)=>{const t=e.target&&e.target.closest?e.target:null;if(!t)return;const b=t.closest("button.resume");if(b)return resume(b);const p=t.closest("button.pickup");if(p)return pickup(p);const op=t.closest("button.openpr");if(op)return openPr(op);const x=t.closest("button.dismiss");if(x)return post("/dismiss",{project:x.dataset.path,id:x.dataset.id});const xs=t.closest("button.dismiss-session");if(xs)return post("/dismiss",{session:xs.dataset.key});const rv=t.closest("button.revoke");if(rv)return post("/devices/revoke",{id:rv.dataset.id});if(t.id==="newcode")return newCode();const c=t.closest("button.copy");if(c&&navigator.clipboard){navigator.clipboard.writeText(c.dataset.copy).then(()=>{c.textContent="copied"},()=>{c.textContent="copy failed"})}});
@@ -408,13 +409,12 @@ load().catch((e)=>{$("sub").textContent="Could not load: "+e.message});setInterv
  * node and the cli-baton this dashboard runs on; its output goes to .clibaton/relay.log. Returns { pid }.
  */
 export function launchResume({ cwd, id, node = process.execPath, entry = process.argv[1] }) {
-  mkdirSync(join(cwd, ".clibaton"), { recursive: true });
-  const log = openSync(join(cwd, ".clibaton", "relay.log"), "a");
+  const { fd: log, shown } = openRelayLog(cwd);
   try {
     const child = spawn(node, [entry, "relay", "--resume", "--id", String(id)], { cwd, stdio: ["ignore", log, log], detached: true, windowsHide: true });
     child.on("error", () => {});
     child.unref();
-    return { pid: child.pid };
+    return { pid: child.pid, log: shown };
   } finally { closeSync(log); }
 }
 
@@ -423,13 +423,12 @@ export function launchResume({ cwd, id, node = process.execPath, entry = process
  * this dashboard runs on; output to .clibaton/relay.log. Returns { pid } (D-185).
  */
 export function launchOpenPr({ cwd, id, node = process.execPath, entry = process.argv[1] }) {
-  mkdirSync(join(cwd, ".clibaton"), { recursive: true });
-  const log = openSync(join(cwd, ".clibaton", "relay.log"), "a");
+  const { fd: log, shown } = openRelayLog(cwd);
   try {
     const child = spawn(node, [entry, "relay", "--open-pr", "--id", String(id)], { cwd, stdio: ["ignore", log, log], detached: true, windowsHide: true });
     child.on("error", () => {});
     child.unref();
-    return { pid: child.pid };
+    return { pid: child.pid, log: shown };
   } finally { closeSync(log); }
 }
 
@@ -438,13 +437,12 @@ export function launchOpenPr({ cwd, id, node = process.execPath, entry = process
  * the node and the cli-baton this dashboard runs on; output to .clibaton/relay.log. Returns { pid }.
  */
 export function launchPickupRelay({ cwd, tool, file, node = process.execPath, entry = process.argv[1] }) {
-  mkdirSync(join(cwd, ".clibaton"), { recursive: true });
-  const log = openSync(join(cwd, ".clibaton", "relay.log"), "a");
+  const { fd: log, shown } = openRelayLog(cwd);
   try {
     const child = spawn(node, [entry, "relay", "--pickup", "--supervise", "--from", String(tool), "--file", String(file)], { cwd, stdio: ["ignore", log, log], detached: true, windowsHide: true });
     child.on("error", () => {});
     child.unref();
-    return { pid: child.pid };
+    return { pid: child.pid, log: shown };
   } finally { closeSync(log); }
 }
 
@@ -571,7 +569,7 @@ export async function serveDashboard({ gateway, token, host = "127.0.0.1", port 
         try { started = await launch({ cwd: path, id }); } catch (e) { resumed.delete(key); throw e; }
         if (!started?.pid) { resumed.delete(key); return send(500, { ok: false, reason: "the relay process did not start" }); }
         resumed.set(key, started.pid);
-        return send(200, { ok: true, pid: started.pid });
+        return send(200, { ok: true, pid: started.pid, ...(started.log ? { log: started.log } : {}) });
       }
       // Create PR (D-185): open the draft pull request for done work that isn't merged, only for a
       // relay this dashboard's own report lists as done, not merged, with turns. One at a time per relay.
@@ -597,7 +595,7 @@ export async function serveDashboard({ gateway, token, host = "127.0.0.1", port 
         try { started = await launchPr({ cwd: path, id }); } catch (e) { prOpening.delete(key); throw e; }
         if (!started?.pid) { prOpening.delete(key); return send(500, { ok: false, reason: "the pull request process did not start" }); }
         prOpening.set(key, started.pid);
-        return send(200, { ok: true, pid: started.pid });
+        return send(200, { ok: true, pid: started.pid, ...(started.log ? { log: started.log } : {}) });
       }
       // Leave a relay or a stopped session out of "Needs you". Nothing is deleted; a relay still
       // running can't be dismissed, so this never writes a state a live relay is writing (D-174).
@@ -615,7 +613,7 @@ export async function serveDashboard({ gateway, token, host = "127.0.0.1", port 
         const row = [...d.relays, ...d.finished].find((r) => String(r.id) === id);
         if (!row) return send(404, { ok: false, reason: `no relay ${id} in ${path}` });
         if (row.phase !== "finished" && row.phase !== "interrupted") return send(409, { ok: false, reason: `relay ${id} is ${row.phase}; stop it first` });
-        const view = { stateDir: join(path, ".clibaton") };
+        const view = { stateDir: projectStateDir(path) };
         const st = listRelays(view).find((x) => String(x.id) === id);
         if (!st) return send(404, { ok: false, reason: `no relay ${id} in ${path}` });
         writeRelay(view, { ...st, dismissedAt: Date.now() });
@@ -640,7 +638,7 @@ export async function serveDashboard({ gateway, token, host = "127.0.0.1", port 
         try { started = await launchPickup({ cwd: s.cwd, tool: s.tool, file: s.file }); } catch (e) { resumed.delete(key); throw e; }
         if (!started?.pid) { resumed.delete(key); return send(500, { ok: false, reason: "the relay process did not start" }); }
         resumed.set(key, started.pid);
-        return send(200, { ok: true, pid: started.pid });
+        return send(200, { ok: true, pid: started.pid, ...(started.log ? { log: started.log } : {}) });
       }
       res.writeHead(404, sec); res.end();
     } catch (e) { res.writeHead(500, { ...sec, "content-type": "application/json" }); res.end(JSON.stringify({ error: gateway.redact(String(e?.message ?? e)) })); }

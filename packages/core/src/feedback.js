@@ -2,17 +2,17 @@
 // words, versions, the agents found and the mode each runs in, the last relay in this folder (no code
 // or diffs) and the last unexpected crash (D-210), all redacted the way bug-report redacts. It is only
 // printed (or saved with --save); nothing is sent anywhere.
-import { join } from "node:path";
 import { platform, release, arch } from "node:os";
 import { listRelays } from "./relay.js";
 import { lastCrash, crashScrubber } from "./crash.js";
+import { projectStateDir } from "./plain-folder.js";
 
 const failNames = (t) => (t?.failedNames ?? (t?.failures ?? []).map((f) => (typeof f === "string" ? f : f?.name))).filter(Boolean);
 const firstLine = (s) => String(s ?? "").split("\n").map((l) => l.trim()).find(Boolean) ?? "";
 
 /** The newest relay recorded in this folder (in place or in a worktree), or null. */
 export function lastRelayIn(cwd) {
-  const all = listRelays({ stateDir: join(cwd, ".clibaton") });
+  const all = listRelays({ stateDir: projectStateDir(cwd) });
   return all.sort((a, b) => (a.endedAt ?? a.startedAt ?? 0) - (b.endedAt ?? b.startedAt ?? 0)).at(-1) ?? null;
 }
 
