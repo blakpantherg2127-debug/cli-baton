@@ -1841,7 +1841,8 @@ const cfgRollbackNotes = 3;
 export async function recoverInFlight(gw, st, o, info, now = Date.now) {
   if (!st.inFlight) return null;
   const f = st.inFlight;
-  if (f.pid && f.pid !== process.pid) { try { process.kill(f.pid, 0); return null; } catch (e) { if (e.code === "EPERM") return null; } }
+  // Still being worked on? Another program may have that number by now (D-259): it started after the turn did.
+  if (f.pid && f.pid !== process.pid && pidAlive(f.pid, f.startedAt)) return null;
   const c = await checkpoint(o.cwd, info, `relay: recovered work from turn ${f.n} (${f.target}), cut off when the relay${o.byUser ? " was paused" : "'s process ended"}`, o.signal);
   if (!o.byUser) st.crashes = (st.crashes ?? 0) + 1;
   // Commits the agent made itself before the process ended are its work too (D-240).

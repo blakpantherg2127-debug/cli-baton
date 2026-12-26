@@ -82,13 +82,13 @@ test("the relay steps aside when the session goes on: its work is committed, not
   writeFileSync(s.main, line({ type: "user", timestamp: new Date().toISOString(), sessionId: "s1", cwd: dir, message: { role: "user", content: "Write two steps in steps.txt." } }) + text("Starting the helpers.") + wall());
   let turns = 0;
   const bb = { id: "bb", kind: "cli", capabilities: () => ({ agentMode: true, cost: { billing: "subscription" } }),
-    async invoke(req) {
+    async invoke(req, ctx) {
       turns++;
       writeFileSync(join(req.cwd, "steps.txt"), `${readFileSync(join(req.cwd, "steps.txt"), "utf8")}step\n`);
       if (turns > 1) return { text: "Did the second step." };
       appendFileSync(s.helper, woken() + text("I was paused, so first I'll check what changed."));
       // A long turn, until someone stops it.
-      return await new Promise((_, no) => { const t = setTimeout(() => no(new Error("nobody stopped the turn")), 30000); req.signal.addEventListener("abort", () => { clearTimeout(t); no(Object.assign(new Error("cancelled"), { code: "CANCELLED" })); }); });
+      return await new Promise((_, no) => { const t = setTimeout(() => no(new Error("nobody stopped the turn")), 20000); ctx.signal.addEventListener("abort", () => { clearTimeout(t); no(Object.assign(new Error("cancelled"), { code: "CANCELLED" })); }); });
     } };
   const gw = await createGateway({ adapters: [bb], detect: false, stateDir: join(dir, ".clibaton"), sharedStateDir: false, config: { targets: { bb: { adapter: "bb", provider: "bb" } } } });
   const said = [], notes = [], o = { verifyRequirements: false, learn: false, baseline: false, info: (m) => said.push(m), verify: "node check.js", on: ["bb"], cwd: dir, sessionBackMs: 50 };
