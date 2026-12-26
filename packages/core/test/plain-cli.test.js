@@ -117,6 +117,22 @@ test("for real: a session opened in the home folder is finished in the folder it
   assert.equal(m.agents().every((a) => a.cwd.endsWith("my site")), true);
 });
 
+test("for real: no command leaves a .clibaton in a folder without git, and `hist` finds the relay's session there (D-262)", { timeout: 110000 }, async () => {
+  const m = machine(), root = project(m), sub = join(root, "css"); mkdirSync(sub);
+  // Found with a real agent: the handoff says `cli-baton hist` has the earlier turns, and running it made the folder.
+  m.session(root, [join(root, "steps.txt")]);
+  assert.equal((await m.cli(root, "relay", "--pickup", ...OPTS)).code, 0);
+  const h = await m.cli(root, "hist", "claude-s1");
+  assert.match(h.out, /write two steps in steps\.txt/, h.out);
+  assert.match((await m.cli(sub, "hist", "claude-s1")).out, /write two steps in steps\.txt/, "from a folder in it too");
+  for (const c of [["sessions"], ["continue", "--show"], ["lessons"]]) await m.cli(root, ...c);
+  assert.deepEqual(readdirSync(root).filter((f) => f.startsWith(".")), []);
+  assert.deepEqual(readdirSync(sub), []);
+  const other = join(m.h, "never relayed"); mkdirSync(other);
+  await m.cli(other, "hist", "latest");
+  assert.deepEqual(readdirSync(other), []);
+});
+
 test("for real: two agents in a row, a file edited afterwards stays, and the state is where the dashboard looks", { timeout: 110000 }, async () => {
   const m = machine(), root = project(m);
   assert.equal((await m.cli(root, "relay", "write two steps", ...OPTS)).code, 0);

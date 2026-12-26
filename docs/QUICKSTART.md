@@ -4,6 +4,9 @@ From install to a first finished relay, in six steps. You need Node 22.13 or new
 Windows the installer offers to install them if they're missing), and at least one coding agent signed in: Claude Code (`claude`), Codex (`codex`), Antigravity (`agy`) or
 the Gemini CLI (`gemini`). Two agents let cli-baton switch when one hits its limit.
 
+Only use the Claude or Codex **app**? That's enough: cli-baton uses the program inside the app. Codex
+works right away; Claude's has to be signed in once, and `cli-baton setup` gives you the line to paste.
+
 ## 1. Install
 
 macOS or Linux:
