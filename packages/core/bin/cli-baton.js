@@ -25,7 +25,9 @@ const VALUE_FLAGS = ["--port", "--config", "--tools", "--host", "--out", "--from
 const positional = rest.filter((a, i) => !a.startsWith("--") && !(i > 0 && rest[i - 1].startsWith("--") && VALUE_FLAGS.includes(rest[i - 1])));
 /** Every value of a flag that may be given more than once (--check a --check b). */
 const all = (name) => rest.flatMap((a, i) => (a === name && rest[i + 1] && !rest[i + 1].startsWith("--") ? [rest[i + 1]] : []));
-const gwOpts = () => ({ ...(flag("--config") ? { config: flag("--config") } : {}), ...(flags.has("--no-code-map") ? { codeMap: false } : {}) });
+/** Where this folder's sessions and relays are kept: not in the folder when it has no git, or is inside one that was relayed (D-260, D-262). */
+const stateHere = () => projectStateDir(jobRoot(process.cwd()) ?? process.cwd());
+const gwOpts = () => ({ stateDir: stateHere(), ...(flag("--config") ? { config: flag("--config") } : {}), ...(flags.has("--no-code-map") ? { codeMap: false } : {}) });
 const when = (ms) => (ms ? new Date(ms).toLocaleString() : "");
 
 const HELP = `cli-baton: when your coding agent hits its usage limit, the task keeps going on your other agents.
@@ -398,7 +400,9 @@ async function main() {
       const gw = await createGateway({ ...gwOpts(), stateDir: false });
       const plan = auto.loginItem({});
       const before = auto.loginItemStatus(plan).installed;
-      const r = ins.setupReport({ detected: gw.detected, watcherInstalled: before });
+      const { signInStatus } = await import("../src/probe.js");
+      const detected = await Promise.all(gw.detected.map(async (d) => (d.found ? { ...d, ...(await signInStatus(d.adapter, gw.config.targets[d.targets[0]]?.bin, process.env)) } : d)));
+      const r = ins.setupReport({ detected, watcherInstalled: before });
       await gw.close();
       console.log(`cli-baton ${ins.installInfo().version}\n`);
       for (const l of r.lines) console.log(l);
@@ -530,7 +534,7 @@ async function main() {
       const w = await import("../src/wall.js");
       let input = {};
       try { input = JSON.parse(readFileSync(0, "utf8") || "{}"); } catch { /* no or bad input: nothing to do */ }
-      const gw = await createGateway({ ...gwOpts(), cwd: input.cwd ?? process.cwd(), stateDir: input.cwd ? projectStateDir(input.cwd) : undefined });
+      const gw = await createGateway({ ...gwOpts(), cwd: input.cwd ?? process.cwd(), stateDir: input.cwd ? projectStateDir(input.cwd) : stateHere() });
       try {
         const r = await w.handleWall(gw, input);
         if (r.output) process.stdout.write(r.output);
@@ -839,7 +843,7 @@ async function main() {
     case "lessons": {
       const { ProjectLessons } = await import("../src/lessons.js");
       const { join } = await import("node:path");
-      const L = new ProjectLessons({ file: join(process.cwd(), ".clibaton", "lessons.json") });
+      const L = new ProjectLessons({ file: join(stateHere(), "lessons.json") });
       if (flags.has("--clear")) { L.clear(); console.log("Lessons for this project cleared."); return 0; }
       if (flag("--add")) { L.note(flag("--add")); console.log("Noted. Every later agent in this project gets it."); return 0; }
       if (flag("--forget")) {

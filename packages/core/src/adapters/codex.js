@@ -12,6 +12,7 @@ import { lastLines } from "../prompt.js";
 import { estimateTokens } from "../tokens.js";
 import { toStrictSchema, stripStrictNulls, isStrictSchema } from "../schema.js";
 import { probeCli, helpHas } from "../probe.js";
+import { appCopy } from "../app-copies.js";
 import { codexHasAuto } from "../permissions.js";
 import { openaiApiUsd } from "../api-prices.js";
 import { readCodexQuota, runAppServerTurn, listCodexModels } from "./codex-app-server.js";
@@ -32,7 +33,7 @@ export function configuredCodexModel(env = process.env) {
 
 export function codexBin(env) {
   if (env.CODEX_JS) return env.CODEX_JS;
-  const found = findCli("codex", { env, envVar: "CODEX_BIN" });
+  const found = findCli("codex", { env, envVar: "CODEX_BIN", fallback: () => appCopy("codex", { env }) });
   if (found && /\.cmd$/i.test(found)) return npmShimTarget(found) ?? found;
   return found;
 }

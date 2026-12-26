@@ -1,5 +1,6 @@
 // Capability probes: what does the installed version of a CLI support? Results are cached per
 // executable (path + mtime) for the life of the process, so a CLI update is picked up on restart.
+import { howToRun } from "./app-copies.js";
 import { statSync } from "node:fs";
 import { runProcess } from "./process.js";
 
@@ -46,7 +47,7 @@ export async function signInStatus(adapter, bin, env, { timeoutMs = 15000 } = {}
   if (adapter === "codex" && env?.CODEX_API_KEY) return { signedIn: null };
   const r = await runProcess({ bin, args: ask, env, timeoutMs }).catch(() => null);
   if (!r) return { signedIn: null };
-  const fix = adapter === "claude" ? "claude auth login" : "codex login";
+  const fix = `${howToRun(bin, adapter)} ${adapter === "claude" ? "auth login" : "login"}`;
   if (adapter === "claude") {
     try { const j = JSON.parse(String(r.stdout).trim()); if (typeof j.loggedIn === "boolean") return { signedIn: j.loggedIn, fix }; } catch { /* not the JSON status: an older version */ }
     return { signedIn: null };

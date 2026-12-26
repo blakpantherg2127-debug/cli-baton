@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
 import { spawn } from "node:child_process";
 import { createGateway } from "../src/index.js";
-import { relay, readRelay, plainWords } from "../src/relay.js";
+import { relay, readRelay, plainWords, turnPrompt } from "../src/relay.js";
 import { folderEntry, hiddenHistory, startJob, changesOf, undoJob } from "../src/plain-folder.js";
 
 process.env.CLI_BATON_STATE_DIR = mkdtempSync(join(tmpdir(), "plain-relay-shared-"));
@@ -49,6 +49,16 @@ test("a stopped session is finished in the folder itself, the report is in plain
   } finally { await gw.close(); }
   await undoJob(root);
   assert.deepEqual(all(root), was, "the stopped session's own work is kept");
+});
+
+test("without a test command, neither the person nor the agent is told about `exit 0` (D-262)", () => {
+  const st = { goal: "Fix the typo.", verify: "exit 0", verifyFrom: "none", plain: "/x/recipes", turns: [] };
+  for (const p of [turnPrompt(st, null), turnPrompt({ ...st, pickedUp: {} }, null)]) {
+    assert.doesNotMatch(p, /exit 0/);
+    assert.match(p, /no test command[\s\S]*checks the work against what was asked/);
+  }
+  // Someone who gave it as the check is told about it as before.
+  assert.match(turnPrompt({ ...st, verifyFrom: undefined }, null), /`exit 0` must pass/);
 });
 
 test("a new task in a folder without git: it says so when it isn't finished", { timeout: 120000 }, async () => {

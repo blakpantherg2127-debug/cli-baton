@@ -7,7 +7,7 @@ import { join, dirname, resolve, sep, parse } from "node:path";
 import { homedir, tmpdir } from "node:os";
 import { fileURLToPath } from "node:url";
 import { spawnSync, spawn } from "node:child_process";
-import { firstRunLines } from "./first-run.js";
+import { firstRunLines, AGENT_CLIS } from "./first-run.js";
 import { defaultSharedDir, legacySharedDir, LEGACY_MARKER } from "./state.js";
 import { foldersDir } from "./plain-folder.js";
 
@@ -164,16 +164,20 @@ export function setupReport({ detected = [], nodeVersion = process.versions.node
   const [major, minor] = nodeVersion.split(".").map(Number);
   const nodeOk = major > 22 || (major === 22 && minor >= 13);
   const found = detected.filter((d) => d.found);
+  // Found but never signed in isn't ready: "✓ claude … Ready" was said to someone whose first relay would
+  // have failed (D-262). The command to sign in comes with it.
+  const signedOut = found.filter((d) => d.signedIn === false);
   // "gemini-cli" is the Gemini CLI's adapter name; "gemini" is kept for configs that name it so.
-  const agents = found.filter((d) => ["claude", "codex", "gemini-cli", "gemini", "agy"].includes(d.adapter));
+  const agents = found.filter((d) => !signedOut.includes(d) && ["claude", "codex", "gemini-cli", "gemini", "agy"].includes(d.adapter));
   const lines = [];
   lines.push(`${nodeOk ? "✓" : "✗"} Node ${nodeVersion}${nodeOk ? "" : " (cli-baton needs 22.13 or newer: https://nodejs.org)"}`);
-  for (const d of detected) lines.push(`${d.found ? "✓" : "·"} ${d.adapter.padEnd(18)} ${d.found ? d.targets.join(", ") : d.reason ?? "not found"}`);
+  for (const d of detected) lines.push(signedOut.includes(d) ? `! ${d.adapter.padEnd(18)} installed, but not signed in` : `${d.found ? "✓" : "·"} ${d.adapter.padEnd(18)} ${d.found ? d.targets.join(", ") : d.reason ?? "not found"}`);
   const next = [];
   // None or one agent: the same next step `doctor` and `cli-baton` give (D-200).
   const first = firstRunLines(agents.map((a) => (a.adapter === "gemini" ? "gemini-cli" : a.adapter)));
-  if (first.length) lines.push("", ...first);
-  if (!agents.length) next.push("Install a coding agent and sign in to it: the commands are above.");
+  if (first.length && !signedOut.length) lines.push("", ...first);
+  for (const d of signedOut) next.push(`Sign in to ${AGENT_CLIS[d.adapter]?.name ?? d.adapter}${agents.length ? ", so a relay can use it too" : ""}. Paste this here: ${d.fix}`);
+  if (!agents.length && !signedOut.length) next.push("Install a coding agent and sign in to it: the commands are above.");
   if (!watcherInstalled) next.push("Start the watcher at login, so a usage limit in Claude Code or Codex is noticed without you: `cli-baton watch --install`.");
   next.push("In a project where an agent stopped at its limit: `cli-baton continue` (or `cli-baton relay --pickup` to let it finish unattended; it uses the test command the session or the project shows).");
   next.push("See everything at once: `cli-baton dashboard`.");

@@ -40,7 +40,7 @@ function machine({ claude = false } = {}) {
     chmodSync(join(bin, "claude"), 0o755);
   }
   return (...args) => {
-    const r = spawnSync(process.execPath, [CLI, ...args], { cwd: root, encoding: "utf8", timeout: 60000, env: { PATH: bin, HOME: home, TMPDIR: tmpdir(), TERM: "dumb", FAKE_CLI_KIND: "claude", FAKE_CLI_STATE: join(root, "fake") } });
+    const r = spawnSync(process.execPath, [CLI, ...args], { cwd: root, encoding: "utf8", timeout: 60000, env: { PATH: bin, HOME: home, TMPDIR: tmpdir(), TERM: "dumb", CLI_BATON_NO_APP_COPIES: "1", FAKE_CLI_KIND: "claude", FAKE_CLI_STATE: join(root, "fake") } });
     return { status: r.status, out: `${r.stdout}${r.stderr}` };
   };
 }

@@ -12,6 +12,7 @@ import { findCli } from "../process.js";
 import { lastLines } from "../prompt.js";
 import { estimateTokens } from "../tokens.js";
 import { probeCli, helpHas } from "../probe.js";
+import { appCopy } from "../app-copies.js";
 import { claudeHasAuto } from "../permissions.js";
 import { fromClaudeRateLimit, quotaLevel } from "../quota.js";
 import { join } from "node:path";
@@ -19,7 +20,7 @@ import { join } from "node:path";
 const WINDOWS = { opus: 200000, sonnet: 200000, haiku: 200000 };
 
 export function claudeBin(env) {
-  return findCli("claude", { env, envVar: "CLAUDE_BIN", candidates: [env.USERPROFILE && join(env.USERPROFILE, ".local", "bin", "claude.exe"), env.HOME && join(env.HOME, ".local", "bin", "claude")] });
+  return findCli("claude", { env, envVar: "CLAUDE_BIN", candidates: [env.USERPROFILE && join(env.USERPROFILE, ".local", "bin", "claude.exe"), env.HOME && join(env.HOME, ".local", "bin", "claude")], fallback: () => appCopy("claude", { env }) });
 }
 
 /** Capability record for the installed claude. */

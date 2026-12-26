@@ -299,14 +299,18 @@ export function turnPrompt(st, tests) {
   return note ? `${body}\n\n${note}` : body;
 }
 
+/** Whether cli-baton found no test command itself: "exit 0" then only stands in for one, and nobody should read about it (D-262). */
+const noTests = (st) => st.verifyFrom === "none" && NO_CHECK.test(String(st.verify ?? "").trim());
+const mustPass = (st, when) => (noTests(st) ? `There is no test command here: ${when.toLowerCase()}, cli-baton checks the work against what was asked. It saves a checkpoint after every turn.` : `${when}, \`${st.verify}\` must pass. cli-baton runs it after every turn and commits a checkpoint.`);
+
 function promptBody(st, tests) {
   // Corrections the user made since the last turn: said first, whatever else the turn is about.
   if (st.pendingCorrections?.length) return `The user corrected the task. Where this differs from what was asked before, this holds now:\n${st.pendingCorrections.map((c) => `- ${String(c).trim().replace(/\s*\n\s*/g, "\n  ")}`).join("\n")}\n\n${promptBody({ ...st, pendingCorrections: null }, tests)}`;
   if (!st.turns.length && st.pickedUp) {
-    return `Continue the task where we left off. Check the current state of the repo first. If the handoff says something was in progress when the session stopped, finish that first. ${scopeText(st.keepGoing)} When that is complete, \`${st.verify}\` must pass. cli-baton runs it after every turn and commits a checkpoint.${testsAdvice(st) ? ` ${testsAdvice(st)}` : ""}${st.pickedUp.left ? `\n\n${st.plain ? "What that session changed before it stopped, not finished or checked" : `What was uncommitted when that session stopped is now committed as ${st.pickedUp.left.commit.slice(0, 8)} (\`git show ${st.pickedUp.left.commit.slice(0, 8)}\`), not finished or checked`}:\n${st.pickedUp.left.files}${st.pickedUp.left.diff ? `\n\n${st.pickedUp.left.diff}` : ""}` : ""}`;
+    return `Continue the task where we left off. Check the current state of the repo first. If the handoff says something was in progress when the session stopped, finish that first. ${scopeText(st.keepGoing)} ${mustPass(st, "When that is complete")}${testsAdvice(st) ? ` ${testsAdvice(st)}` : ""}${st.pickedUp.left ? `\n\n${st.plain ? "What that session changed before it stopped, not finished or checked" : `What was uncommitted when that session stopped is now committed as ${st.pickedUp.left.commit.slice(0, 8)} (\`git show ${st.pickedUp.left.commit.slice(0, 8)}\`), not finished or checked`}:\n${st.pickedUp.left.files}${st.pickedUp.left.diff ? `\n\n${st.pickedUp.left.diff}` : ""}` : ""}`;
   }
   if (!st.turns.length) {
-    return `${st.goal}\n\nWork in this repository until the task is complete. When you are done, \`${st.verify}\` must pass. cli-baton runs it after every turn and commits a checkpoint. ${testsAdvice(st) ? `${testsAdvice(st)} ` : ""}${UNATTENDED}`;
+    return `${st.goal}\n\nWork in this repository until the task is complete. ${mustPass(st, "When you are done")} ${testsAdvice(st) ? `${testsAdvice(st)} ` : ""}${UNATTENDED}`;
   }
   // The last turn ended on a question and changed nothing: say plainly that no one will answer.
   if (st.asked) {
@@ -1044,7 +1048,7 @@ async function runRelay(gw, o) {
         st.verifyTimeoutMs = Math.max(floor, Math.ceil(3 * longest / 1000) * 1000);
         if (st.verifyTimeoutMs > floor) info(`  note: the tests took ${minutes(longest)} before any change; each run now gets up to ${minutes(st.verifyTimeoutMs)}`);
       }
-      if (v) info(`  baseline before any change: \`${st.verify}\` ${v.summary ?? `exit ${v.exitCode}`}`);
+      if (v && !noTests(st)) info(`  baseline before any change: \`${st.verify}\` ${v.summary ?? `exit ${v.exitCode}`}`);
       // Persistent intelligence: the test command and how it ran, and the project's conventions.
       if (lessons && v) {
         const counted = Number.isInteger(v.passed) && Number.isInteger(v.failed);
@@ -1442,7 +1446,7 @@ async function runRelay(gw, o) {
       const agents = new Set([...st.turns, ...cutOff].map((t) => t.target));
       const interrupted = cutOff.length ? `, with ${cutOff.length} turn(s) cut off` : "";
       const before = failingBeforeWords(st, lastTests);
-      const done = `${st.turns.length || cutOff.length ? `Done in ${st.turns.length} turn(s) across ${agents.size} agent(s)` : "Done with no agent turn: the picked-up session had already finished the work"}${interrupted}${sw}${rolled}: ${NO_CHECK.test(String(st.verify ?? "").trim()) ? `no test command (--verify "${st.verify}"), so done rests on the check of what was asked` : `\`${st.verify}\` passes`}${before ? ` but for the tests that failed before` : ""}${head ? ` on commit ${head}` : ""}${ver?.note ? ` (${ver.note})` : ""}.${before ? ` ${before[0].toUpperCase()}${before.slice(1)}.` : ""}`;
+      const done = `${st.turns.length || cutOff.length ? `Done in ${st.turns.length} turn(s) across ${agents.size} agent(s)` : "Done with no agent turn: the picked-up session had already finished the work"}${interrupted}${sw}${rolled}: ${NO_CHECK.test(String(st.verify ?? "").trim()) ? `no test command${noTests(st) ? " here" : ` (--verify "${st.verify}")`}, so done rests on the check of what was asked` : `\`${st.verify}\` passes`}${before ? ` but for the tests that failed before` : ""}${head ? ` on commit ${head}` : ""}${ver?.note ? ` (${ver.note})` : ""}.${before ? ` ${before[0].toUpperCase()}${before.slice(1)}.` : ""}`;
       const L = st.ledger;
       const rev = L?.rev ?? 0;
       const strict = st.verifyRequirements !== false && Boolean(L?.items?.length);
@@ -1541,7 +1545,7 @@ async function runRelay(gw, o) {
       st.checkedAsFound = true;
       lastTests = st.baseline.tests;
       writeRelay(gw, st);
-      info(`  the picked-up session had finished, and \`${st.verify}\` passes on its work: checking what was asked before any agent turn`);
+      info(`  the picked-up session had finished${noTests(st) ? "" : `, and \`${st.verify}\` passes on its work`}: checking what was asked before any agent turn`);
       const r = await onPass(null);
       if (r) return r;
       info("  not done yet as found: the agents carry on");
@@ -1791,7 +1795,7 @@ async function runRelay(gw, o) {
     await emit("turn-finished", { turn: turnRow.n, agent: result.target, tests: lastTests?.summary, tokens: turnRow.usage ? { input: turnRow.usage.input, output: turnRow.usage.output } : undefined, apiUsd: turnRow.usage?.apiUsd });
     const sw = st.switches?.at(-1);
     if (sw && sw.turn === st.turns.length) await emit("agent-switched", { from: sw.from, to: sw.to, reason: sw.reason });
-    info(`  ${passed ? "✓" : "✗"} ${st.verify}: ${lastTests.summary}${commit.sha ? ` · checkpoint ${commit.sha.slice(0, 8)}` : ""}`);
+    if (!noTests(st) || !passed) info(`  ${passed ? "✓" : "✗"} ${st.verify}: ${lastTests.summary}${commit.sha ? ` · checkpoint ${commit.sha.slice(0, 8)}` : ""}`);
 
     // Done means a committed, verified revision: work that isn't committed isn't saved, whatever the tests say.
     if (!commit.ok) {

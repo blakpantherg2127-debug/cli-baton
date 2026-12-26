@@ -105,6 +105,10 @@ without asking, so cli-baton can't keep it read-only. It uses agy in your folder
 allow edits, and then switches the session to agy's `accept-edits` mode. Commands still need agy's
 approval, and cli-baton refuses them. Plain prompts are unaffected: they run in an empty folder.
 
+**"No coding agent found", but you have the Claude or Codex app.** cli-baton uses the program inside the
+app when there is no `claude` or `codex` command. If it still isn't found, open a coding session
+in the app once, update the app, and run `cli-baton doctor` again.
+
 **Windows: an agent CLI isn't found even though it works in your terminal.** Set the
 `*_BIN` variable to the full path (for example `CLAUDE_BIN`), or make sure the folder is on
 the PATH that your Node process inherits.
