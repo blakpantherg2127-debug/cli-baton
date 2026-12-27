@@ -157,14 +157,17 @@ export function interruptedRelays(dir, readStateAt, alive = pidAlive, { now = Da
  * same one. A number is reused once its process ends, so a live process that started after that is
  * another program (found for real, D-225 and D-231: after a restart of the computer a killed relay
  * couldn't be resumed, and `status` called it running, while an unrelated program had its number).
- * When the start time can't be read the answer is yes: refusing is safer than two relays at once.
+ * When the start time can't be read the answer is yes: refusing is safer than two relays at once. Unless
+ * the process has ended meanwhile: looking takes up to a second on Windows, and a short-lived program that
+ * had the number then blocked `relay --resume` as "already running" (D-280).
  */
-export function pidAlive(pid, writtenAt = null) {
-  try { process.kill(pid, 0); } catch (e) { if (e.code !== "EPERM") return false; }
+export function pidAlive(pid, writtenAt = null, startOf = startedAt) {
+  if (!pidInUse(pid)) return false;
   if (!writtenAt) return true;
-  const started = startedAt(pid);
-  return started == null || started <= writtenAt + 2000;
+  const started = startOf(pid);
+  return started == null ? pidInUse(pid) : started <= writtenAt + 2000;
 }
+function pidInUse(pid) { try { process.kill(pid, 0); return true; } catch (e) { return e.code === "EPERM"; } }
 
 // Reading it takes up to a second on Windows, and the dashboard asks every few seconds.
 const starts = new Map();
