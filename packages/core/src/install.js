@@ -10,6 +10,7 @@ import { spawnSync, spawn } from "node:child_process";
 import { firstRunLines, worthListing, AGENT_CLIS } from "./first-run.js";
 import { defaultSharedDir, legacySharedDir, LEGACY_MARKER, holdsOldState, onlyWatcherLog } from "./state.js";
 import { foldersDir } from "./plain-folder.js";
+import { configDir } from "./settings.js";
 
 /** The marker the install scripts leave in the app folder: only a folder with it is ever deleted. */
 export const MARKER = ".cli-baton-install.json";
@@ -93,6 +94,9 @@ export function uninstallPlan(info, { purge = false, env = process.env, npm = "n
   if (info.method === "script" || info.method === "npm") steps.push({ kind: "command", cmd: [npm, "uninstall", "-g", ...(prefix ? ["--prefix", prefix] : []), "cli-baton"], why: "remove the cli-baton command", afterExit: true });
   // Only a folder the install script made (it has the marker) is deleted; a contributor's checkout never is.
   if (info.method === "script" && info.appDir && existsSync(join(info.appDir, MARKER))) steps.push({ kind: "dir", path: info.appDir, why: "delete the app folder the install script made" });
+  // Your settings and the keys of `notify setup` live apart from the state: --purge left them there (D-291).
+  const config = configDir(env), own = ["settings.json", "notify.json"].map((n) => join(config, n)).filter((f) => existsSync(f));
+  if (purge && own.length) steps.push({ kind: "files", files: own, path: config, why: "delete your cli-baton settings and saved phone-message keys" });
   if (purge && sharedDir && existsSync(sharedDir)) steps.push({ kind: "dir", path: sharedDir, why: "delete cli-baton's shared state: cooldowns, quota history, track record, relay registry, token, and the saved copies `undo` uses in folders without git", thenEmptyParent: /[\\/]\.cli-baton[\\/]state$/.test(sharedDir) });
   // On a Mac those copies are elsewhere (D-260).
   const folders = foldersDir(sharedDir ?? defaultSharedDir(env));
@@ -105,6 +109,7 @@ export function uninstallPlan(info, { purge = false, env = process.env, npm = "n
   if (purge && legacyOld && !holdsApp) steps.push({ kind: "dir", path: legacy, why: "delete the old state from before cli-baton moved it (D-192), already copied to the new folder" });
   const kept = [];
   if (info.method === "git") kept.push(`the git checkout in ${info.appDir} (yours; unlink it with \`npm uninstall -g cli-baton\` and delete it yourself if you want)`);
+  if (!purge && own.length) kept.push(`your settings and saved phone-message keys in ${config} (add --purge to delete them)`);
   if (!purge && sharedDir && existsSync(sharedDir)) kept.push(`the shared state in ${sharedDir} (add --purge to delete it)`);
   // Windows state from before D-192 stays where it was when it was copied to the new folder.
   if (legacyOld && (!purge || holdsApp)) kept.push(`the old state in ${legacy}, copied to ${sharedDir} when cli-baton moved it (${holdsApp ? "it holds the app folder; delete it yourself after uninstalling" : "add --purge to delete it"})`);
@@ -126,6 +131,11 @@ export function runStep(step, { platform = process.platform, run = (cmd, cwd) =>
     const r = run(step.cmd, step.cwd);
     const out = `${r.stderr ?? ""}${r.stdout ?? ""}`.trim().split(/\r?\n/).slice(-6).join("\n");
     return { ok: r.status === 0, detail: r.error ? r.error.message : out };
+  }
+  if (step.kind === "files") {
+    for (const f of step.files) rmSync(f, { force: true });
+    removeIfEmpty(step.path);
+    return { ok: !step.files.some((f) => existsSync(f)), detail: "" };
   }
   if (step.kind === "dir") {
     // Never delete a home folder, a drive root or anything shallower than two levels.

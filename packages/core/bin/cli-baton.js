@@ -553,6 +553,8 @@ async function main() {
         else if (s.afterExit && deferred) r = ins.runStep(s, { thenRemove: [deferred.path] });
         else if (s.kind === "login-item") {
           auto.uninstallLoginItem(plan);
+          const said = auto.describeStop(await auto.stopWatcher(sharedDir));
+          if (said) console.log(`  ${said}`);
           // The watcher's log, and its folder when that's cli-baton's own and now empty (D-212).
           try { rmSync(plan.log, { force: true }); } catch { /* in use or gone */ }
           if (/[\\/]cli-baton$/.test(dirname(plan.log))) ins.removeIfEmpty(dirname(plan.log));
@@ -646,7 +648,10 @@ async function main() {
         } else if (flags.has("--uninstall")) {
           const r = auto.uninstallLoginItem(plan);
           { const w = await import("../src/wall.js"), file = w.settingsPath({ user: true }); if (w.uninstallHook({ file, restart: true }).removed) console.log(`Removed the restart hook from ${file}.`); }
-          console.log(r.removed ? `Removed ${r.file}. (A watch that is running now stops at logout, or end it yourself.)` : `Not installed (${r.file}).`);
+          console.log(r.removed ? `Removed ${r.file}.` : `Not installed (${r.file}).`);
+          const { defaultSharedDir } = await import("../src/state.js");
+          const said = auto.describeStop(await auto.stopWatcher(defaultSharedDir()));
+          if (said) console.log(said);
         } else {
           const st = auto.loginItemStatus(plan);
           console.log(`${st.installed ? "starts at login" : "not installed"}: ${st.file}${st.installed ? `\nlog: ${st.log}` : ""}`);
@@ -798,10 +803,11 @@ async function main() {
       lock.release();
       await gw.close();
       if (!restart) return 0;
-      console.log("cli-baton was upgraded: restarting on the new version.");
       const item = auto.loginItem({});
+      if (!auto.loginItemStatus(item).installed) { console.log("The watcher was uninstalled: stopping."); return 0; }
+      console.log("cli-baton was upgraded: restarting on the new version.");
       // launchd and systemd start a service again when it ends with an error; elsewhere the login item is run.
-      return auto.loginItemStatus(item).installed && auto.startNow(item) ? 0 : 75;
+      return auto.startNow(item) ? 0 : 75;
     }
     case "relay": {
       const { relay, readRelay, writeRelay, exitCodeFor, queueExitCode } = await import("../src/relay.js");
