@@ -64,11 +64,13 @@ export function opWords(op) {
  * Puts aside what the relay's own agent left mid-way, losing nothing: first every file as it is now,
  * committed or not, tracked or new, goes into a commit kept at refs/cli-baton/rescued/<n> (on top of where git
  * stopped, so the commits made during the operation are kept too); then the operation is cancelled, which
- * puts the branch back where it was before it started. `exclude`: pathspecs of build output to leave out.
+ * puts the branch back where it was before it started. `exclude(folder)`: pathspecs of build output to leave out.
  * Then what the agent changed while git was stopped goes back on the branch where it can't undo anything else.
  * Returns { ok, rescued, ref, restored, notRestored, error }. When saving fails, nothing is cancelled.
  */
-export async function rescueAndAbort(cwd, op, { exclude = [], signal, now = Date.now } = {}) {
+export async function rescueAndAbort(from, op, { exclude = async () => [], signal, now = Date.now } = {}) {
+  // The operation is the whole project's, so the whole project is saved, also when the relay works in a subfolder.
+  const cwd = (await git(from, ["rev-parse", "--show-toplevel"], { signal })).out || from;
   const index = (await git(cwd, ["rev-parse", "--path-format=absolute", "--git-path", "cli-baton-rescue.index"], { signal })).out;
   if (!index) return { ok: false, error: "git didn't say where its folder is" };
   const env = { ...process.env, GIT_INDEX_FILE: index };
@@ -80,8 +82,10 @@ export async function rescueAndAbort(cwd, op, { exclude = [], signal, now = Date
     // are not the agent's edits, and never go back on the branch.
     const z = (out) => out.split("\0").filter(Boolean);
     const edited = new Set([...z((await git(cwd, ["diff", "--name-only", "-z"], { signal })).out), ...z((await git(cwd, ["ls-files", "-o", "--exclude-standard", "-z"], { signal })).out)].filter((f) => !(op.conflicts ?? []).includes(f)));
+    // Excluding a folder the project ignores makes `git add` fail, though it staged everything.
+    const stateIgnored = (await git(cwd, ["check-ignore", "-q", ".clibaton"], { signal })).ok;
     let s = await git(cwd, ["read-tree", head], { signal, env });
-    if (s.ok) s = await git(cwd, ["add", "-A", "--", ".", ":(exclude).clibaton", ...exclude], { signal, env });
+    if (s.ok) s = await git(cwd, ["add", "-A", "--", ".", ...(stateIgnored ? [] : [":(exclude).clibaton", ":(exclude)**/.clibaton"]), ...(await exclude(cwd))], { signal, env });
     const tree = s.ok ? (await git(cwd, ["write-tree"], { signal, env })).out : "";
     if (!tree) return { ok: false, error: `the files couldn't be saved first (${s.err.split("\n")[0] || "git said nothing"})` };
     const id = ["-c", "user.name=cli-baton relay", "-c", "user.email=cli-baton-relay@users.noreply.github.com"];

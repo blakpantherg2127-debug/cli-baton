@@ -2718,7 +2718,7 @@ async function putAsideAgentsOp(o, st, info, signal, turn) {
   const op = await unfinishedOp(o.cwd, signal);
   if (!op || (op.kind === "merge" && st.catchUp?.pending && op.other === st.catchUp.tip)) return;
   const name = OP_NAMES[op.kind], files = op.conflicts?.length ? ` with conflicts in ${op.conflicts.slice(0, 5).join(", ")}` : "";
-  const r = await rescueAndAbort(o.cwd, op, { exclude: await untrackedExclusions(o.cwd, () => {}, signal), signal });
+  const r = await rescueAndAbort(o.cwd, op, { exclude: (top) => untrackedExclusions(top, () => {}, signal), signal });
   if (!r.ok) { info(`  note: turn ${turn} left ${name} unfinished${files}, and cli-baton couldn't put it aside: ${r.error}`); return; }
   const short = r.rescued.slice(0, 8);
   (st.gitOps ??= []).push({ turn, kind: op.kind, conflicts: (op.conflicts ?? []).slice(0, 20), rescued: r.rescued, ref: r.ref, at: Date.now() });

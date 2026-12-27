@@ -22,6 +22,7 @@ function repo() {
   git(dir, "init", "-q", "-b", "main");
   git(dir, "config", "user.name", "Test");
   git(dir, "config", "user.email", "test@example.invalid");
+  git(dir, "config", "core.autocrlf", "false"); // Git for Windows turns it on: the bytes compared here would differ
   writeFileSync(join(dir, "math.js"), "function add(a, b) {\n  return a + b;\n}\n\nmodule.exports = { add };\n");
   writeFileSync(join(dir, "notes.txt"), "base\n");
   writeFileSync(join(dir, "test.js"), "const { add } = require('./math');\nif (add(2, 3) !== 5) { console.log('not ok 1 - add\\n# pass 0\\n# fail 1'); process.exit(1); }\nconsole.log('ok 1 - add\\n# pass 1\\n# fail 0');\n");
@@ -201,4 +202,29 @@ test("unfinished: a relay resumed after its process ended in the middle of its a
     assert.equal(git(dir, "show", "HEAD:draft.md"), "mid-rebase", "the new file is the recovered checkpoint");
     for (const [f, sum] of Object.entries(left)) assert.equal(createHash("sha1").update(execFileSync("git", ["show", `${st.gitOps[0].rescued}:${f}`], { cwd: dir })).digest("hex"), sum, f);
   } finally { await gw.close(); }
+});
+
+// Found in review: excluding .clibaton makes `git add` fail where the project ignores it, so nothing was ever
+// put aside there; and from a subfolder only that folder was saved before the whole operation was cancelled.
+test("unfinished: everything is saved first in a project that ignores .clibaton, and from a subfolder (D-274)", async () => {
+  const { rescueAndAbort } = await import("../src/unfinished-git.js"), { mkdirSync } = await import("node:fs");
+  for (const [ignore, sub] of [[".clibaton/\n", "."], [".clibaton\n", "."], ["", "app"]]) {
+    const dir = repo();
+    mkdirSync(join(dir, "app")); mkdirSync(join(dir, ".clibaton"));
+    writeFileSync(join(dir, "app", "a.txt"), "a\n"); writeFileSync(join(dir, ".clibaton", "x.json"), "{}");
+    if (ignore) writeFileSync(join(dir, ".gitignore"), ignore);
+    git(dir, "add", "app", ...(ignore ? [".gitignore"] : [])); git(dir, "commit", "-qm", "app");
+    conflicting(dir);
+    tryGit(dir, "rebase", "theirs");
+    writeFileSync(join(dir, "math.js"), MULTIPLY); // the agent's own edit, outside app/
+    writeFileSync(join(dir, "app", "new.txt"), "new\n");
+    const cwd = join(dir, sub), r = await rescueAndAbort(cwd, await unfinishedOp(cwd)), name = JSON.stringify([ignore, sub]);
+    assert.equal(r.ok, true, `${name}: ${r.error}`);
+    assert.equal(git(dir, "show", `${r.rescued}:math.js`), MULTIPLY.trim(), name);
+    assert.equal(git(dir, "show", `${r.rescued}:app/new.txt`), "new", name);
+    assert.doesNotMatch(git(dir, "ls-tree", "-r", "--name-only", r.rescued), /\.clibaton\//, name);
+    assert.equal(readFileSync(join(dir, "math.js"), "utf8").replaceAll("\r\n", "\n"), MULTIPLY, `${name}: the edit is back in the folder`);
+    assert.equal(readFileSync(join(dir, "app", "new.txt"), "utf8").trim(), "new", name);
+    assert.equal(await unfinishedOp(dir), null, name);
+  }
 });
