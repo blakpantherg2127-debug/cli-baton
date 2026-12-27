@@ -21,7 +21,12 @@ const TG_TOKEN = /^\d+:[\w-]{20,}$/;
 /** Telegram's answer to one Bot API call, or throws with a message that holds no token. */
 async function telegram(env, fetchFn, token, method, query = "") {
   let res;
-  try { res = await fetchFn(`${telegramApi(env)}/bot${token}/${method}${query}`, { signal: AbortSignal.timeout(15000) }); } catch (e) { throw new Error(e?.name === "TimeoutError" ? "Telegram didn't answer" : "Telegram couldn't be reached"); }
+  for (let tries = 1; !res; tries++) {
+    try { res = await fetchFn(`${telegramApi(env)}/bot${token}/${method}${query}`, { signal: AbortSignal.timeout(15000) }); } catch (e) {
+      // One dropped connection isn't the end of a setup you are in the middle of (D-283).
+      if (tries < 3 && e?.name !== "TimeoutError") { await new Promise((r) => setTimeout(r, 1000)); continue; }
+      throw new Error(e?.name === "TimeoutError" ? "Telegram didn't answer" : "Telegram couldn't be reached"); }
+  }
   let j = null; try { j = await res.json(); } catch { /* not JSON */ }
   if (res.status === 401 || res.status === 404) throw new Error("Telegram doesn't know that token: copy it again from @BotFather");
   if (res.status === 409) throw new Error("something else is reading this bot's messages (a webhook, or a cli-baton watcher with a button waiting: stop it for a minute), so cli-baton can't");
@@ -55,7 +60,7 @@ export async function terminalAsker({ input = process.stdin, output = process.st
   const rl = createInterface({ input, output: through, terminal: true });
   return {
     ask: (q) => rl.question(q),
-    askSecret: async (q) => { output.write(q); hidden = true; try { return await rl.question(""); } finally { hidden = false; output.write("\n"); } },
+    askSecret: async (q) => { output.write(`(what you paste won't show) ${q}`); hidden = true; try { return await rl.question(""); } finally { hidden = false; output.write("\n"); } },
     close: () => rl.close()
   };
 }

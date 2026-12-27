@@ -155,7 +155,7 @@ test("what you paste never shows on the terminal, also when it is longer than th
   const secret = `https://hooks.slack.com/services/${"SECRET".repeat(30)}`;
   setTimeout(() => { input.write(secret); input.write("\r"); }, 20);
   assert.equal(await t.askSecret("Paste it: "), secret);
-  assert.match(screen, /Paste it: /);
+  assert.match(screen, /^\(what you paste won.t show\) Paste it: /, "said, or it looks as if the paste failed (D-283)");
   assert.doesNotMatch(screen, /SECRET|hooks/);
   setTimeout(() => input.write("2\r"), 20);
   assert.equal(await t.ask("Number: "), "2");

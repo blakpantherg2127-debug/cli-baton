@@ -15,6 +15,20 @@ import { configDir, readJsonFile, whyUnreadable, writePrivateFile } from "./sett
 const TIMEOUT_MS = 10000;
 const APPRISE_MS = 30000;
 const PHOTO_MS = 30000;
+// Waits before the second and third try (D-283): seen for real, one connection in four cut off to ntfy.sh.
+const RETRY_MS = [1500, 5000];
+const NET = {
+  ECONNRESET: "the connection was cut off", UND_ERR_SOCKET: "the connection was cut off", EPIPE: "the connection was cut off",
+  ENOTFOUND: "no internet connection, or no such address", EAI_AGAIN: "no internet connection, or no such address", ENETUNREACH: "no internet connection", EHOSTUNREACH: "no internet connection",
+  ECONNREFUSED: "nothing answers at that address", ETIMEDOUT: "no answer", UND_ERR_CONNECT_TIMEOUT: "no answer"
+};
+/** What went wrong with a request, in words, and whether trying again can help. */
+function failure(e) {
+  if (e?.name === "TimeoutError") return { text: `no answer in ${TIMEOUT_MS / 1000} s`, again: true };
+  const code = e?.cause?.code ?? e?.cause?.errors?.[0]?.code;
+  if (NET[code]) return { text: `${NET[code]} (${code})`, again: true };
+  return { text: `${e?.message ?? e}${code ? ` (${code})` : ""}`, again: /^HTTP 50[234]$/.test(e?.message ?? "") };
+}
 const REPEAT_MS = 30 * 60000;   // the same message again within this is left out (D-267)
 
 /**
@@ -172,14 +186,20 @@ function repeated(dir, msg, now) {
  * messages already sent are remembered, so a repeat is left out (the test message always goes).
  * @returns {Promise<Array<{channel: string, ok: boolean, error?: string}>>}
  */
-export async function sendNotification(message, { env = process.env, config = {}, saved = {}, dedupeDir = null, only = null, now = Date.now(), fetch: fetchFn = globalThis.fetch, run = defaultRun, telegramKeyboard = null, telegramPhoto = null } = {}) {
+export async function sendNotification(message, { env = process.env, config = {}, saved = {}, dedupeDir = null, only = null, now = Date.now(), fetch: fetchFn = globalThis.fetch, run = defaultRun, telegramKeyboard = null, telegramPhoto = null, retryMs = RETRY_MS } = {}) {
   const { channels } = notifyChannels(env, config, saved);
   const msg = notifyMessage(message);
   const rep = message?.status === "test" ? { seen: false, keep: () => {} } : repeated(dedupeDir, msg, now);
   if (rep.seen) return [];
   const results = await Promise.all(channels.filter((ch) => !only || ch.kind === only).map(async (ch) => {
-    try { await sendOne(ch, msg, fetchFn, { run, env, keyboard: ch.kind === "telegram" ? telegramKeyboard : null, photo: ch.kind === "telegram" ? telegramPhoto : null }); return { channel: channelName(ch), ok: true }; }
-    catch (e) { return { channel: channelName(ch), ok: false, error: scrub(e?.name === "TimeoutError" ? `no answer in ${TIMEOUT_MS / 1000} s` : e?.message ?? e, ch) }; }
+    for (let tries = 1; ; tries++) {
+      try { await sendOne(ch, msg, fetchFn, { run, env, keyboard: ch.kind === "telegram" ? telegramKeyboard : null, photo: ch.kind === "telegram" ? telegramPhoto : null }); return { channel: channelName(ch), ok: true }; }
+      catch (e) {
+        const f = failure(e);
+        if (!f.again || tries > retryMs.length) return { channel: channelName(ch), ok: false, error: scrub(f.text + (tries > 1 ? `, ${tries} tries` : ""), ch) };
+        await new Promise((r) => setTimeout(r, retryMs[tries - 1]));
+      }
+    }
   }));
   if (results.some((r) => r.ok)) rep.keep();
   return results;

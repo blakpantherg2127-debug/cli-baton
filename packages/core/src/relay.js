@@ -15,6 +15,7 @@ import { existsSync, readFileSync, writeFileSync, statSync, renameSync, copyFile
 import { join, dirname, basename, relative, resolve } from "node:path";
 import { createHash, randomBytes } from "node:crypto";
 import { GatewayError } from "./errors.js";
+import { firstRunLines } from "./first-run.js";
 import { runProcess } from "./process.js";
 import { continuationTargets, resolveOn, pickUp } from "./continue.js";
 import { ignoreStateDir, scopeText, scopeLine } from "./interactive.js";
@@ -54,7 +55,7 @@ import { inferVerify } from "./infer-verify.js";
 import { projectChecks, runProjectCheck, describeProjectFailure, notInstalled, loosenedConfig, checksWithOriginalConfig } from "./project-checks.js";
 export { TEST_FILE, TEST_DATA };
 import { takeRelayLock, pidAlive, readStateFile } from "./supervise.js";
-import { askSentences, newLedger, correct, addFindings, live, unmet, describeLedger, carryOver, settleByRelay, ledgerRows } from "./requirements.js";
+import { askSentences, newLedger, correct, addFindings, live, unmet, describeLedger, carryOver, settleByRelay, settleNamedCommands, ledgerRows } from "./requirements.js";
 import { openDraftPr, prBody } from "./pr.js";
 import { NOTIFY_STATUSES } from "./notify.js";
 import { appendEvent, makeEvent } from "./events.js";
@@ -554,7 +555,7 @@ function chosenVerify(found, info, cwd, optional = false) {
   }
   if (!found) {
     const s = cwd ? suggestVerify(cwd) : null;
-    throw new GatewayError("relay needs --verify: the command that proves the task is done", { code: "INVALID_REQUEST", hint: `cli-baton found no test command in the session or the project. Pass the command that shows the task is done${s ? `; for this project, --verify "${s}" checks that it still builds` : ', for example --verify "npm test"'}. With no check at all, --verify "exit 0" leaves done to the check of what was asked (a reading of your goal against the work).` });
+    throw new GatewayError("relay needs --verify: the command that proves the task is done", { code: "INVALID_REQUEST", hint: `cli-baton found no test command in the session or the project. Pass the command that shows the task is done${s ? `; for this project, --verify "${s}" checks that it still builds` : ', for example --verify "npm test"'}. No tests at all? --verify auto: done is then decided by checking the work against what you asked.` });
   }
   info(`  checking the work with \`${found.command}\` (${found.why}; --verify "<command>" picks another)`);
   return found;
@@ -820,10 +821,14 @@ async function runRelay(gw, o) {
     info(`The relay on ${st.branch} had finished; reopening it for the correction.`);
     st.status = "stuck";
   }
+  // With nobody to do the work, say so before anything is saved: it started and ended "stuck" (D-281).
+  // Last of the checks: what you typed, or an empty session, is said first.
+  const someoneToWork = () => { if (gw.config?.targets && !Object.keys(gw.config.targets).length) throw new GatewayError(`nothing was started. ${firstRunLines([]).join("\n")}`, { code: "NO_TARGETS", hint: "`cli-baton doctor` shows what cli-baton looked for." }); };
   if (!st) {
-    if (!o.goal && !o.pickup) throw new GatewayError('usage: cli-baton relay "<goal>" --verify "<test command>"   (or --pickup to finish your latest Claude Code, Codex or Antigravity session)', { code: "INVALID_REQUEST" });
+    if (!o.goal && !o.pickup) throw new GatewayError('usage: cli-baton relay "<goal>" --verify "<test command>"   (or --pickup to finish your latest Claude Code, Codex or Antigravity session)', { code: "INVALID_REQUEST", hint: 'Say what you want done, like: cli-baton relay "add a search box to the page". Your tests are found by themselves; without any, add --verify auto.' });
     // No --verify: the project's own test command (D-170). A pickup looks at its session first, below.
     if (!o.verify && !o.pickup) ({ command: o.verify, from: o.verifyFrom } = chosenVerify(inferVerify({ cwd: o.cwd }), info, o.cwd, o.verifyAuto));
+    if (!o.pickup) someoneToWork();
     const stamp = new Date(now()).toISOString().replace(/[-:]/g, "").replace(/\..*$/, "").replace("T", "-");
     const base = (await git(o.cwd, ["rev-parse", "HEAD"], o.signal)).out || null;
     if (o.worktree && !o.pickup) {
@@ -868,6 +873,7 @@ async function runRelay(gw, o) {
       throw new GatewayError(`the ${({ claude: "Claude Code", codex: "Codex", agy: "Antigravity" })[picked.source.tool] ?? picked.source.tool} session has no request in it, so there is nothing to finish`, { code: "INVALID_REQUEST", hint: 'Say what to do: `cli-baton relay --pickup "<what the session was doing>"` adds it as the goal, or `cli-baton relay "<goal>"` starts fresh.' });
     }
     if (!o.verify) ({ command: o.verify, from: o.verifyFrom } = chosenVerify(inferVerify({ cwd: o.cwd, records: picked ? gw.sessionStore.records(picked.id) : null, tool: picked?.source?.tool }), info, o.cwd, o.verifyAuto));
+    someoneToWork();
     if (plain) {
       lockRelay(gw, o, { worktree: null }); // before anything is saved: another relay's saved folder must not be replaced
       const edited = picked ? gw.sessionStore.records(picked.id).filter((r) => r.type === "file" && r.path).map((r) => String(r.path)) : [];
@@ -1462,6 +1468,8 @@ async function runRelay(gw, o) {
       // still holds while those lines are there. Neither needs a model call (D-172).
       if (strict && !st.review && unmet(L, tree).length) {
         const settled = settleByRelay(L, tree, { verify: st.verify, verifyIsWhole: st.verifyFrom !== "session", at: now() });
+        // "Keep `npm test` passing": the relay runs `npm test` itself rather than ask a checker to prove it (D-273).
+        settled.push(...await settleNamedCommands(L, tree, deps, { verify: st.verify, at: now() }));
         if (settled.length) info(`  ${settled.join(", ")} shown by the relay's own run (no model call)`);
         const carried = await carryOver(L, tree, deps, { at: now() });
         if (carried.length) info(`  ${carried.join(", ")} still shown on this commit, as on the last one (no model call)`);
@@ -2100,7 +2108,7 @@ export async function relayPlan(gw, o) {
   const modes = gw.permissionModes ? await gw.permissionModes({ fullAccess: o.fullAccess, permissions: o.permissions }).catch(() => []) : [];
   const mode = gw.permissionMode?.({ fullAccess: o.fullAccess, permissions: o.permissions }) ?? "safe";
   const problems = [];
-  if (!verify) problems.push('no test command found: pass --verify "<command>"');
+  if (!verify) problems.push('no test command found: pass --verify "<command>", or --verify auto to have the work checked against what you asked');
   const no = plain ? refusal(o.cwd) : null;
   if (no) problems.push(`it can't work in ${o.cwd}: ${no}`);
   if (plain && o.pr) problems.push("--pr needs a git repository");
@@ -2123,7 +2131,7 @@ export function renderPlan(p) {
   const out = [];
   out.push("Plan (nothing has run: no model call, no branch, no worktree):");
   out.push(`  goal: ${p.goal ?? "(none)"}${p.pickup ? ` (from your ${p.pickup.tool ?? "agent"} session ${p.pickup.id})` : ""}`);
-  out.push(`  tests: ${p.verify ? `\`${p.verify.command}\` (${p.verify.why})` : "none found"}`);
+  out.push(`  tests: ${p.verify?.from === "none" ? "none found, so the work is checked against what you asked" : p.verify ? `\`${p.verify.command}\` (${p.verify.why})` : "none found"}`);
   out.push(`  setup: ${p.inPlace ? p.folder ? "none" : "none (it works in your checkout)" : p.setup ? `\`${p.setup}\` (${p.setupFrom})` : `none (${p.setupFrom ?? "no lock file"})`}`);
   out.push(`  permissions: ${p.permissions.mode}${p.permissions.agents.length ? ` · ${p.permissions.agents.map((a) => `${a.adapter ?? a.target}: ${a.label}`).join(", ")}` : ""}`);
   out.push(`  agents, in order: ${p.agents.length ? p.agents.join(", ") : "none ready"} (${p.agentsWhy.join("; ")})`);
@@ -2469,9 +2477,11 @@ async function oldTestsStillPass(gw, st, o, info) {
  * checkout of where the relay started. A failure that can't be compared (the setup failed, the command
  * didn't finish, another exit code, a test that fails only now) counts against the work, as before (D-263).
  */
-function failedBefore(gw, st, o, info) {
+export function failedBefore(gw, st, o, info) {
   const seen = new Map();
-  return async (command, now) => {
+  // `exact`: a command of the checker's own must also end its output the same way, so a script that
+  // fails for one reason before and another now isn't taken for the same failure (D-273).
+  return async (command, now, { exact = false } = {}) => {
     if (!st.base || !Number.isInteger(now?.exitCode)) return false;
     if (!seen.has(command)) seen.set(command, await inCheckout(gw, st, o, st.base, async (dir, problem) => {
       // In your own checkout with no setup known, a fresh one may lack what the command needs.
@@ -2482,8 +2492,15 @@ function failedBefore(gw, st, o, info) {
     const was = seen.get(command);
     if (!was || was.incomplete || was.exitCode !== now.exitCode) return false;
     const names = new Set(failNames(was));
-    return (now.failures ?? []).every((f) => names.has(f));
+    if (!(now.failures ?? []).every((f) => names.has(f))) return false;
+    return !exact || sameEnding(was.output, now.output);
   };
+}
+
+/** Whether two runs' output ends the same, with times, durations and other numbers set aside. */
+export function sameEnding(a, b) {
+  const last = (s) => String(s ?? "").split(/\r?\n/).map((l) => l.replace(/\\/g, "/").replace(/\d+(?:\.\d+)?/g, "#").trim()).filter(Boolean).slice(-5).join("\n");
+  return last(a) === last(b);
 }
 
 /** Runs `fn(dir, problem)` in a fresh, detached worktree of `sha` with the setup done, then removes it. */
