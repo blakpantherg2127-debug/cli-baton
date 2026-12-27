@@ -67,7 +67,9 @@ that nobody asked for. Those three averaged 839 s and 201,568 tokens; the other 
   that failed the same way before any change doesn't count against work asked to keep it passing. That was
   built after these runs and has not been tried with real agents.
 - The checker's own command was wrong (an option the test runner doesn't have; a script of its own that failed
-  where the project's full `npm test` passes). This can still happen.
+  where the project's full `npm test` passes). Since D-273, for a sentence that only asks to keep the project's
+  suite passing, such a command counts only if it didn't fail exactly the same way before any change, and a
+  check whose own script never parsed checks nothing. Not yet tried with real agents.
 
 ### The check alone
 
@@ -79,9 +81,13 @@ places the request names instead of whole files (D-238). One task was run twice.
 | whole files | 10 of 10 | 5 of 10 | 15,484 |
 | smaller | 10 of 10 | 6 of 10 | 15,324 |
 
-So it does notice missing work, and it refuses about half of the real solutions. Some of those refusals are
-a strict reading of the request (the real Werkzeug change still accepts `0x10` as a chunk size). Sending less
-saved almost nothing in total.
+So it does notice missing work, and it refuses about half of the real solutions. Sending less saved almost
+nothing in total. Every wrong refusal, sorted (D-273): on werkzeug-plain-int, semver-whitespace-redos and
+markdownit-reference-budget the checker read the request right and the real change does less than it said
+(it still accepts `0x10` as a chunk size; it doesn't collapse whitespace in SemVer and coerce; it sets the
+budget only when there are reference definitions). Those three requests now say what the real changes do, so
+check runs from before 2026-12-27 aren't comparable on them. The rest were "keep `npm test` passing" refused
+for want of proof (twice), and one script of the checker's own that failed; D-273 deals with both.
 
 ## Limits (read before citing)
 
