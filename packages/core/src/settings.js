@@ -44,6 +44,8 @@ export const SETTINGS = [
     label: "Notify me about", help: "Which events send a phone message: done, stuck, waiting (for a usage reset), needs-review, limit-soon (a session you use is close to its limit)." },
   { name: "quiet-hours", type: "hours", default: null, env: "CLI_BATON_QUIET_HOURS", project: "never",
     label: "Quiet hours", help: "No phone messages between these times, like 22:00-07:00 (your computer's clock). none: any time." },
+  { name: "screenshot", type: "bool", default: false, env: "CLI_BATON_SCREENSHOT", project: "never",
+    label: "Picture when done", help: "On Telegram, a done message for a web project that has Playwright comes with a screenshot of the app's first page. Off by default: the picture shows whatever is on that page." },
   { name: "never-touch", type: "paths", default: [], env: "CLI_BATON_NEVER_TOUCH", project: "add",
     label: "Never touch", help: "Folders cli-baton never takes over or works in. A path inside a project (like secrets/ or infra/prod) is a folder the agents may not change there." }
 ];

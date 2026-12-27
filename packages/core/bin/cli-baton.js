@@ -278,7 +278,7 @@ Setting up and checking
   setup [--yes] [--no-watch] [--no-skill]   first run: checks Node and your agents, offers the watcher and the in-agent skill
   settings [get <name> | set <name> <value> | reset [<name>] | guide] [--json]
                          takeover, agents, permissions, switch-at, token-limit, notify-on, quiet-hours,
-                         never-touch: each from a flag, the environment, the project's
+                         screenshot, never-touch: each from a flag, the environment, the project's
                          clibaton.config.json, your own settings or the default, and which one it was.
                          A project file can make them stricter, never looser
   beta-check [--keep]    is this machine ready for the beta? git, doctor, then continue --show, a relay,
@@ -893,7 +893,13 @@ async function main() {
           // Buttons only when the watcher is running: it is the one that answers them (D-268).
           let telegramKeyboard = null;
           if (tg) { const { runningWatcher } = await import("../src/autostart.js"); if (runningWatcher(defaultSharedDir())) { const pb = await import("../src/phone-buttons.js"); telegramKeyboard = pb.makeButtons(defaultSharedDir(), pb.actionsFor(m.status, m.relay), { relay: m.relay, chat: tg.chat }); } }
-          return n.sendNotification(m, { config: gw.notifyConfig, saved, dedupeDir: defaultSharedDir(), telegramKeyboard }); } };
+          // A picture of the result in the done message (D-272): a web project with Playwright, in git, on Telegram.
+          let telegramPhoto = null;
+          if (setting("screenshot") && tg && m.status === "done" && m.relay?.work && !m.relay.plain) {
+            const { playwrightIn, screenshotOf } = await import("../src/screenshot.js");
+            if (playwrightIn(m.relay.work)) { const shot = await screenshotOf(m.relay.work); if (shot.png) telegramPhoto = shot.png; else console.error(`  (no screenshot for the done message: ${shot.why})`); }
+          }
+          return n.sendNotification(m, { config: gw.notifyConfig, saved, dedupeDir: defaultSharedDir(), telegramKeyboard, telegramPhoto }); } };
       try {
         if (queueFile) {
           const { runQueue, loadTasks } = await import("../src/relay-queue.js");
