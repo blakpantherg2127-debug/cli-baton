@@ -871,8 +871,15 @@ async function main() {
         });
         return r.code;
       }
-      sup.registerRelay(defaultSharedDir(), process.cwd(), queueFile ? { queue: resolve(queueFile) } : id ? { id } : {});
       const gw = await createGateway({ ...gwOpts(), stateDir: stateGw.stateDir });
+      // With nobody to do the work, say so now: it saved the folder, started, and ended "stuck" (D-281).
+      if (!Object.keys(gw.config.targets).length && !flags.has("--plan") && !flags.has("--show-brief") && (positional.length || flags.has("--pickup") || flags.has("--resume") || queueFile)) {
+        for (const l of (await import("../src/first-run.js")).firstRunLines([])) console.error(l);
+        console.error("Nothing was started.");
+        await gw.close();
+        return 1;
+      }
+      sup.registerRelay(defaultSharedDir(), process.cwd(), queueFile ? { queue: resolve(queueFile) } : id ? { id } : {});
       for (const n of gw.settingNotes) console.error(`  ! ${n}`); // what the project's file asked for and didn't get
       const ac = new AbortController();
       const stop = () => { if (!ac.signal.aborted) { process.stderr.write("\nStopping after cleanup… (the relay can be resumed)\n"); ac.abort(); } };
@@ -1140,6 +1147,8 @@ Then run \`${SELF} detect\` again. \`${SELF} doctor\` explains anything that loo
       const gw = await createGateway({ ...gwOpts(), stateDir: false });
       // An agent that was never signed in isn't ready, whatever its limits say (found by a new user).
       const out = await signedOut(gw);
+      // Nothing to list was printed as an empty line (D-281).
+      if (!gw.status().targets.length) for (const l of (await import("../src/first-run.js")).firstRunLines([])) console.log(l);
       for (const t of gw.status().targets) { const no = out.has(t.target); console.log(`${t.state === "ready" && !no ? "✓" : "✗"} ${t.target.padEnd(18)} ${String(t.model ?? "(default)").padEnd(26)} ${no ? "not signed in" : t.state}${t.until ? ` until ${when(t.until)}` : ""}${t.code ? ` [${t.code}]` : ""}`); }
       console.log("");
       for (const a of gw.status().aliases) console.log(`  ${a.alias.padEnd(13)} ${a.available ? `ready: ${a.ready.join(", ")}` : `none ready; next at ${when(a.nextReadyAt)}`}`);
@@ -1169,7 +1178,8 @@ Then run \`${SELF} detect\` again. \`${SELF} doctor\` explains anything that loo
       const { openCodeModelsUsed } = await import("../src/opencode-db.js");
       // The model behind each name, unless the name says it: "opencode" alone told nothing (D-254).
       const named = (id) => { const m = gw.config.targets[id]?.model; return m && (id.includes(m) || m.startsWith(id)) ? id : `${id} (${m ?? "its default model"})`; };
-      for (const d of gw.detected) {
+      const listed = (await import("../src/first-run.js")).worthListing(gw.detected, (d) => d.adapter === "opencode" && ocDesktop);
+      for (const d of listed.rows) {
         const s = d.found ? await signInStatus(d.adapter, gw.config.targets[d.targets[0]]?.bin, process.env) : { signedIn: null };
         if (s.signedIn === false) { console.log(`! ${d.adapter.padEnd(18)} installed, but not signed in: run \`${s.fix}\`, then \`cli-baton doctor\` again (${d.targets.join(", ")})`); continue; }
         console.log(`${d.found ? "✓" : "·"} ${d.adapter.padEnd(18)} ${d.found ? d.targets.map(named).join(", ") : d.adapter === "opencode" && ocDesktop ? ocNote : d.reason}`);
@@ -1178,6 +1188,7 @@ Then run \`${SELF} detect\` again. \`${SELF} doctor\` explains anything that loo
           if (more.length) console.log(`  ${"".padEnd(18)} also used there: ${more.slice(0, 5).join(", ")} (\`cli-baton models\` adds one)`);
         }
       }
+      for (const l of listed.rest) console.log(l);
       // No agent, or one: the next step, not a failure (D-200). Nothing can run yet, but nothing is broken.
       {
         const fr = await import("../src/first-run.js");

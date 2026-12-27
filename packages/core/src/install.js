@@ -7,7 +7,7 @@ import { join, dirname, resolve, sep, parse } from "node:path";
 import { homedir, tmpdir } from "node:os";
 import { fileURLToPath } from "node:url";
 import { spawnSync, spawn } from "node:child_process";
-import { firstRunLines, AGENT_CLIS } from "./first-run.js";
+import { firstRunLines, worthListing, AGENT_CLIS } from "./first-run.js";
 import { defaultSharedDir, legacySharedDir, LEGACY_MARKER } from "./state.js";
 import { foldersDir } from "./plain-folder.js";
 
@@ -171,7 +171,9 @@ export function setupReport({ detected = [], nodeVersion = process.versions.node
   const agents = found.filter((d) => !signedOut.includes(d) && ["claude", "codex", "gemini-cli", "gemini", "agy"].includes(d.adapter));
   const lines = [];
   lines.push(`${nodeOk ? "✓" : "✗"} Node ${nodeVersion}${nodeOk ? "" : " (cli-baton needs 22.13 or newer: https://nodejs.org)"}`);
-  for (const d of detected) lines.push(signedOut.includes(d) ? `! ${d.adapter.padEnd(18)} installed, but not signed in` : `${d.found ? "✓" : "·"} ${d.adapter.padEnd(18)} ${d.found ? d.targets.join(", ") : d.reason ?? "not found"}`);
+  const list = worthListing(detected);
+  for (const d of list.rows) lines.push(signedOut.includes(d) ? `! ${d.adapter.padEnd(18)} installed, but not signed in` : `${d.found ? "✓" : "·"} ${d.adapter.padEnd(18)} ${d.found ? d.targets.join(", ") : d.reason ?? "not found"}`);
+  lines.push(...list.rest);
   const next = [];
   // None or one agent: the same next step `doctor` and `cli-baton` give (D-200).
   const first = firstRunLines(agents.map((a) => (a.adapter === "gemini" ? "gemini-cli" : a.adapter)));

@@ -821,7 +821,7 @@ async function runRelay(gw, o) {
     st.status = "stuck";
   }
   if (!st) {
-    if (!o.goal && !o.pickup) throw new GatewayError('usage: cli-baton relay "<goal>" --verify "<test command>"   (or --pickup to finish your latest Claude Code, Codex or Antigravity session)', { code: "INVALID_REQUEST" });
+    if (!o.goal && !o.pickup) throw new GatewayError('usage: cli-baton relay "<goal>" --verify "<test command>"   (or --pickup to finish your latest Claude Code, Codex or Antigravity session)', { code: "INVALID_REQUEST", hint: 'Say what you want done, like: cli-baton relay "add a search box to the page". The test command is optional.' });
     // No --verify: the project's own test command (D-170). A pickup looks at its session first, below.
     if (!o.verify && !o.pickup) ({ command: o.verify, from: o.verifyFrom } = chosenVerify(inferVerify({ cwd: o.cwd }), info, o.cwd, o.verifyAuto));
     const stamp = new Date(now()).toISOString().replace(/[-:]/g, "").replace(/\..*$/, "").replace("T", "-");
