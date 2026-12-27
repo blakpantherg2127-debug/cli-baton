@@ -22,7 +22,7 @@ function project(scripts = {}) {
   git(dir, "config", "user.email", "test@example.invalid");
   writeFileSync(join(dir, "math.js"), "function add(a, b) {\n  return a + b;\n}\n\nmodule.exports = { add };\n");
   writeFileSync(join(dir, "note.js"), `require('fs').appendFileSync(${JSON.stringify(log)}, process.argv[2] + ' ' + process.cwd() + '\\n');\n`);
-  writeFileSync(join(dir, "test.js"), "require('./note');\nrequire('fs').appendFileSync(process.env.X ?? '/dev/null', '');\nconsole.log('ok 1 - add\\n# pass 1\\n# fail 0');\n".replace("require('./note');", `require('fs').appendFileSync(${JSON.stringify(log)}, 'tests ' + process.cwd() + '\\n');`));
+  writeFileSync(join(dir, "test.js"), `require('fs').appendFileSync(${JSON.stringify(log)}, 'tests ' + process.cwd() + '\\n');\nconsole.log('ok 1 - add\\n# pass 1\\n# fail 0');\n`);
   writeFileSync(join(dir, "package.json"), JSON.stringify({ name: "m", version: "1.0.0", private: true, scripts }));
   git(dir, "add", "-A");
   git(dir, "commit", "-q", "-m", "init");
