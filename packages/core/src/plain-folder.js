@@ -223,7 +223,7 @@ async function snapshot(e, s, signal) {
   for (let left = 200; ; left--) {
     // core.bigFileThreshold=1, for this command only: git puts what it saves into one pack instead of writing
     // an object file per file. On a Windows PC the first save of 1,200 files went from 8.2 to 0.6 seconds (a
-    // prototype of Rowan's); 3,000 had taken 17 (D-265). Never in the history's settings: there it would make
+    // prototype); 3,000 had taken 17 (D-265). Never in the history's settings: there it would make
     // `changes --diff` call every file binary. A later save writes only what changed, so one small pack.
     // Only from git 2.37, whose update-index keeps the files of one call in one pack; an older git would write
     // a pack per file, slower to read than what it saves.
