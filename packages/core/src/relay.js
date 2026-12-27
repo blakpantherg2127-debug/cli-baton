@@ -554,7 +554,7 @@ function chosenVerify(found, info, cwd, optional = false) {
   }
   if (!found) {
     const s = cwd ? suggestVerify(cwd) : null;
-    throw new GatewayError("relay needs --verify: the command that proves the task is done", { code: "INVALID_REQUEST", hint: `cli-baton found no test command in the session or the project. Pass the command that shows the task is done${s ? `; for this project, --verify "${s}" checks that it still builds` : ', for example --verify "npm test"'}. With no check at all, --verify "exit 0" leaves done to the check of what was asked (a reading of your goal against the work).` });
+    throw new GatewayError("relay needs --verify: the command that proves the task is done", { code: "INVALID_REQUEST", hint: `cli-baton found no test command in the session or the project. Pass the command that shows the task is done${s ? `; for this project, --verify "${s}" checks that it still builds` : ', for example --verify "npm test"'}. No tests at all? --verify auto: done is then decided by checking the work against what you asked.` });
   }
   info(`  checking the work with \`${found.command}\` (${found.why}; --verify "<command>" picks another)`);
   return found;
@@ -821,7 +821,7 @@ async function runRelay(gw, o) {
     st.status = "stuck";
   }
   if (!st) {
-    if (!o.goal && !o.pickup) throw new GatewayError('usage: cli-baton relay "<goal>" --verify "<test command>"   (or --pickup to finish your latest Claude Code, Codex or Antigravity session)', { code: "INVALID_REQUEST", hint: 'Say what you want done, like: cli-baton relay "add a search box to the page". The test command is optional.' });
+    if (!o.goal && !o.pickup) throw new GatewayError('usage: cli-baton relay "<goal>" --verify "<test command>"   (or --pickup to finish your latest Claude Code, Codex or Antigravity session)', { code: "INVALID_REQUEST", hint: 'Say what you want done, like: cli-baton relay "add a search box to the page". Your tests are found by themselves; without any, add --verify auto.' });
     // No --verify: the project's own test command (D-170). A pickup looks at its session first, below.
     if (!o.verify && !o.pickup) ({ command: o.verify, from: o.verifyFrom } = chosenVerify(inferVerify({ cwd: o.cwd }), info, o.cwd, o.verifyAuto));
     const stamp = new Date(now()).toISOString().replace(/[-:]/g, "").replace(/\..*$/, "").replace("T", "-");
@@ -2100,7 +2100,7 @@ export async function relayPlan(gw, o) {
   const modes = gw.permissionModes ? await gw.permissionModes({ fullAccess: o.fullAccess, permissions: o.permissions }).catch(() => []) : [];
   const mode = gw.permissionMode?.({ fullAccess: o.fullAccess, permissions: o.permissions }) ?? "safe";
   const problems = [];
-  if (!verify) problems.push('no test command found: pass --verify "<command>"');
+  if (!verify) problems.push('no test command found: pass --verify "<command>", or --verify auto to have the work checked against what you asked');
   const no = plain ? refusal(o.cwd) : null;
   if (no) problems.push(`it can't work in ${o.cwd}: ${no}`);
   if (plain && o.pr) problems.push("--pr needs a git repository");
@@ -2123,7 +2123,7 @@ export function renderPlan(p) {
   const out = [];
   out.push("Plan (nothing has run: no model call, no branch, no worktree):");
   out.push(`  goal: ${p.goal ?? "(none)"}${p.pickup ? ` (from your ${p.pickup.tool ?? "agent"} session ${p.pickup.id})` : ""}`);
-  out.push(`  tests: ${p.verify ? `\`${p.verify.command}\` (${p.verify.why})` : "none found"}`);
+  out.push(`  tests: ${p.verify?.from === "none" ? "none found, so the work is checked against what you asked" : p.verify ? `\`${p.verify.command}\` (${p.verify.why})` : "none found"}`);
   out.push(`  setup: ${p.inPlace ? p.folder ? "none" : "none (it works in your checkout)" : p.setup ? `\`${p.setup}\` (${p.setupFrom})` : `none (${p.setupFrom ?? "no lock file"})`}`);
   out.push(`  permissions: ${p.permissions.mode}${p.permissions.agents.length ? ` · ${p.permissions.agents.map((a) => `${a.adapter ?? a.target}: ${a.label}`).join(", ")}` : ""}`);
   out.push(`  agents, in order: ${p.agents.length ? p.agents.join(", ") : "none ready"} (${p.agentsWhy.join("; ")})`);
