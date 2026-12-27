@@ -200,8 +200,27 @@ export function isRunnable(cmd, cwd, env = process.env) {
   return Boolean(findExecutable(first, env));
 }
 
-export function evidenceDeps(st, o, gw) {
+/**
+ * Adds `ms` to one part of where a relay's time went (D-275): agent (turns, without the test run after them),
+ * tests (the relay's own test runs), check (the model's answer), checkCommands (the commands checkers gave) and
+ * before (copies of the code from before any change). Each has its count in `counts`.
+ */
+export function addTime(st, key, ms) {
+  if (!st || !Number.isFinite(ms)) return;
+  const t = (st.timing ??= { counts: {} });
+  t[key] = (t[key] ?? 0) + Math.max(0, Math.round(ms));
+  t.counts[key] = (t.counts[key] ?? 0) + 1;
+}
+
+/**
+ * `known`: results already in hand for this commit, [command, result] pairs: the relay's own test command,
+ * which just passed here, needn't run again for a checker (D-275).
+ */
+export function evidenceDeps(st, o, gw, { known = [] } = {}) {
   const cache = new Map();
+  // A command that changed no file gives the same result on the same commit: two requirements that name the
+  // same command run it once (D-275). One that changed files was undone, and runs again if asked.
+  const ran = new Map(known.filter(([c]) => c).map(([c, r]) => [String(c).trim(), r]));
   return {
     async read(file) {
       const f = String(file).replace(/^\.?\/+/, "");
@@ -211,13 +230,19 @@ export function evidenceDeps(st, o, gw) {
     async run(cmd) {
       // A sentence where a command belongs isn't run (D-172): its first word is no program.
       if (!isRunnable(cmd, o.cwd, gw.env ?? process.env)) return { exitCode: null, changed: false, notACommand: true };
+      const key = String(cmd).trim();
+      if (ran.has(key)) return ran.get(key);
+      const t0 = Date.now();
       const before = await snapshot(o);
       let r = null;
       try { r = await runVerify(cmd, o.cwd, { signal: o.signal, env: gw.env, timeoutMs: CHECK_TIMEOUT_MS }); } catch { r = null; }
       const after = await snapshot(o);
       const changed = after.status !== before.status;
       if (changed) await restore(o, before);
-      return { exitCode: r?.incomplete ? null : (r?.exitCode ?? null), changed, failures: (r?.failures ?? []).map((f) => f?.name ?? f), output: r?.output ?? "" };
+      const result = { exitCode: r?.incomplete ? null : (r?.exitCode ?? null), changed, failures: (r?.failures ?? []).map((f) => f?.name ?? f), output: r?.output ?? "" };
+      if (!changed && !r?.incomplete) ran.set(key, result);
+      addTime(st, "checkCommands", Date.now() - t0);
+      return result;
     }
   };
 }
@@ -250,9 +275,10 @@ export async function ask(gw, st, o, info, id, { review, strict, noChange, tree,
   // In the worktree, so anything it reads is the work; it is read-only, and whatever it changes
   // anyway is undone before its answer is used.
   const before = await snapshot(o);
+  const t0 = Date.now();
   try { r = await gw.run(`@${id}`, prompt, { schema: !verdicts ? REVIEW_ONLY_SCHEMA : review ? REVIEW_VERIFY_SCHEMA : VERIFY_SCHEMA, cwd: o.cwd, signal: o.signal }); }
   catch (e) { const code = e.attempts?.find((a) => a.outcome === "error")?.code ?? e.code; info(`  ${id} could not ${review ? "review" : "check"}: ${code}`); st.checkerFailed = { ...st.checkerFailed, [id]: code ?? "error" }; return { error: code ?? "error", by: id }; }
-  finally { if ((await snapshot(o)).status !== before.status) { info(`  ${id} changed files while checking; they were put back`); await restore(o, before); } }
+  finally { addTime(st, "check", Date.now() - t0); if ((await snapshot(o)).status !== before.status) { info(`  ${id} changed files while checking; they were put back`); await restore(o, before); } }
   addSpend?.(st, r, "checks");
   const data = r.data ?? {};
   const missing = !verdicts ? [] : await judgeVerdicts(L, data.requirements, { tree, by: id, noChange, deps, at, items });

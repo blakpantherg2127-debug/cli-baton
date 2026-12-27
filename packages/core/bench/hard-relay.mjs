@@ -124,7 +124,7 @@ async function run(id, arm, record) {
       const log = [], t0 = Date.now();
       const r = await relay(gw, { cwd: s.dir, repo: s.dir, goal: s.goal, verify: s.verify, on: isCut ? ["claude", "codex"] : [agent], permissions: "auto", worktree: true, id: "bench", worktreeDir: mkdtempSync(join(tmpdir(), "wt-")), setup: s.setup, maxTurns: 8, learn: false, out: { write() {} }, info: (l) => log.push(l) });
       const st = readRelay(gw, "bench");
-      await done(arm, t0, { ...(isCut ? { cut: existsSync(mark) ? JSON.parse(readFileSync(mark, "utf8")) : null, agents: st.turns.map((t) => t.target) } : {}), saidDone: r.status === "done", status: r.status, answer: st.summary, turns: st.turns.length, tokens: (st.spent?.input ?? 0) + (st.spent?.output ?? 0), spentBy: st.spentBy, caught: log.filter((l) => /✗/.test(l)).map((l) => l.trim().slice(0, 400)), refusals: refusals(st.ledger), branch: st.branch });
+      await done(arm, t0, { ...(isCut ? { cut: existsSync(mark) ? JSON.parse(readFileSync(mark, "utf8")) : null, agents: st.turns.map((t) => t.target) } : {}), saidDone: r.status === "done", status: r.status, answer: st.summary, turns: st.turns.length, tokens: (st.spent?.input ?? 0) + (st.spent?.output ?? 0), spentBy: st.spentBy, caught: log.filter((l) => /✗/.test(l)).map((l) => l.trim().slice(0, 400)), refusals: refusals(st.ledger), timing: st.timing ?? null, branch: st.branch });
     }
   } catch (e) { record({ task: id, arm, agent, error: `${e.code ?? ""} ${e.message}`.slice(0, 500) }); } finally { await gw.close().catch(() => {}); }
 }
