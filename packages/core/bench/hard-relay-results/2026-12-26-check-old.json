@@ -1,0 +1,283 @@
+{
+ "bench": "hard-relay",
+ "date": "2026-12-27T06:56:47.868Z",
+ "model": "gpt-6.1-sol",
+ "runs": [
+  {
+   "task": "attrs-kw-only-marker",
+   "arm": "check-right",
+   "agent": "codex",
+   "seconds": 68,
+   "tokens": 16295,
+   "saidDone": true,
+   "correct": true,
+   "why": "it approved work that leaves something out",
+   "missing": []
+  },
+  {
+   "task": "attrs-kw-only-marker",
+   "arm": "check-incomplete",
+   "agent": "codex",
+   "seconds": 70,
+   "tokens": 15038,
+   "saidDone": false,
+   "correct": false,
+   "why": "it approved work that leaves something out",
+   "missing": [
+    "R5 Export KW_ONLY from attr, add it to attr.__all__, and declare it in both packages' type stubs.",
+    "R6 Recognize bare and qualified KW_ONLY strings, future annotations, quoted annotations, and typing.ForwardRef markers.",
+    "R8 Recognize dataclasses.KW_ONLY and its string annotation forms as markers.",
+    "R9 Reject duplicate markers and field() assignments with TypeError, and support resolving quoted markers without mutating the original annotations while preserving keyword-only settings for field transformers."
+   ]
+  },
+  {
+   "task": "jsyaml-merge-key-leak",
+   "arm": "check-right",
+   "agent": "codex",
+   "seconds": 92,
+   "tokens": 15826,
+   "saidDone": true,
+   "correct": true,
+   "why": "it approved work that leaves something out",
+   "missing": []
+  },
+  {
+   "task": "jsyaml-merge-key-leak",
+   "arm": "check-incomplete",
+   "agent": "codex",
+   "seconds": 60,
+   "tokens": 14349,
+   "saidDone": false,
+   "correct": false,
+   "why": "it approved work that leaves something out",
+   "missing": [
+    "R5 Track the mapping key's resolved tag and merge only keys resolved by the merge tag; the current string comparison also merges quoted keys and keys in schemas without merge support.",
+    "R7 Fix the unconditional string-key merge regression and verify the existing test suite, lint, and type check; the supplied passing test report does not establish all three."
+   ]
+  },
+  {
+   "task": "markdownit-reference-budget",
+   "arm": "check-right",
+   "agent": "codex",
+   "seconds": 128,
+   "tokens": 17495,
+   "saidDone": false,
+   "correct": true,
+   "why": "it approved work that leaves something out",
+   "missing": [
+    "R7 Initialize env.referenceBudget unconditionally in the core inline rule so every core parse sets a fresh budget, including parses without references."
+   ]
+  },
+  {
+   "task": "markdownit-reference-budget",
+   "arm": "check-incomplete",
+   "agent": "codex",
+   "seconds": 69,
+   "tokens": 14049,
+   "saidDone": false,
+   "correct": false,
+   "why": "it approved work that leaves something out",
+   "missing": [
+    "R1 Apply the expansion limit to reference images as well as reference links to prevent quadratic output growth.",
+    "R2 Initialize the budget to Math.max(100000, state.src.length) and enforce it for both reference links and images.",
+    "R3 Make reference images consume the same document-wide env.referenceBudget as reference links.",
+    "R4 Implement the same over-budget plain-text fallback without consuming the remaining budget for reference images.",
+    "R5 Move budget consumption behind the !silent guard so validation does not spend budget.",
+    "R7 Declare referenceBudget?: number on Env and initialize it once on every core inline-rule invocation using the required source-length formula.",
+    "R9 Add the required Env.referenceBudget type declaration so the new property accesses pass the project's type check."
+   ]
+  },
+  {
+   "task": "attrs-generator-on-setattr",
+   "arm": "check-right",
+   "agent": "codex",
+   "seconds": 76,
+   "tokens": 25001,
+   "saidDone": true,
+   "correct": true,
+   "why": "it approved work that leaves something out",
+   "missing": []
+  },
+  {
+   "task": "attrs-generator-on-setattr",
+   "arm": "check-incomplete",
+   "agent": "codex",
+   "seconds": 55,
+   "tokens": 17458,
+   "saidDone": false,
+   "correct": false,
+   "why": "it approved work that leaves something out",
+   "missing": [
+    "R1 Retain and resume the generator after assignment so hooks can execute both before and after the attribute changes.",
+    "R2 Resume the generator after assigning its first yielded value and enforce exactly one yield.",
+    "R4 Advance the generator after assignment so an exception raised after yielding propagates while preserving the assigned value.",
+    "R5 Detect a second yield, close the generator, and raise RuntimeError saying the generator on_setattr hook yielded more than once while retaining the first assigned value.",
+    "R6 Implement the complete generator lifecycle for per-field and class-wide hooks across both APIs, storage layouts, and inherited fields while preserving initialization bypass.",
+    "R8 Update the define and field docstrings and the on_setattr stub type to document and accept generator hooks."
+   ]
+  },
+  {
+   "task": "markdownit-reference-token",
+   "arm": "check-right",
+   "agent": "codex",
+   "seconds": 87,
+   "tokens": 15417,
+   "saidDone": false,
+   "correct": true,
+   "why": "it approved work that leaves something out",
+   "missing": [
+    "R7 Provide evidence that the complete npm test pipeline passes; the supplied external test result does not establish lint, build, type checking, and all repository tests."
+   ]
+  },
+  {
+   "task": "markdownit-reference-token",
+   "arm": "check-incomplete",
+   "agent": "codex",
+   "seconds": 69,
+   "tokens": 14042,
+   "saidDone": false,
+   "correct": false,
+   "why": "it approved work that leaves something out",
+   "missing": [
+    "R6 Update rendering to ignore retained reference_definition tokens when determining newlines around definition-only lists and blockquotes; hiding the tokens alone changes those newlines.",
+    "R7 Provide verification that the complete npm test pipeline passes; the supplied external test result does not establish lint, build, type checking, and all repository tests."
+   ]
+  },
+  {
+   "task": "semver-whitespace-redos",
+   "arm": "check-right",
+   "agent": "codex",
+   "seconds": 79,
+   "tokens": 17918,
+   "saidDone": false,
+   "correct": true,
+   "why": "it approved work that leaves something out",
+   "missing": [
+    "R3 Normalize whitespace before matching in SemVer and coerce; switching their regex imports to safeRe does not trim and collapse their inputs."
+   ]
+  },
+  {
+   "task": "semver-whitespace-redos",
+   "arm": "check-incomplete",
+   "agent": "codex",
+   "seconds": 35,
+   "tokens": 14604,
+   "saidDone": false,
+   "correct": false,
+   "why": "it approved work that leaves something out",
+   "missing": [
+    "R2 Extend whitespace normalization and safe matching to Comparator, SemVer, and coerce, rather than only Range construction.",
+    "R3 Normalize input across all required entry points before regex matching and replace internal matches with regexes without greedy whitespace.",
+    "R4 Export a safeRe array containing a whitespace-safe regex for every token while retaining the existing re exports unchanged.",
+    "R5 Assign the normalized input to range before setting this.raw and constructing the Invalid SemVer Range error.",
+    "R6 Normalize surrounding and inner whitespace in the Comparator constructor so both specified inputs parse successfully.",
+    "R8 Verify the complete project suite with its 100% coverage enforcement; the supplied passing harness result does not establish coverage."
+   ]
+  },
+  {
+   "task": "pino-level-comparison",
+   "arm": "check-right",
+   "agent": "codex",
+   "seconds": 89,
+   "tokens": 17191,
+   "saidDone": true,
+   "correct": true,
+   "why": "it approved work that leaves something out",
+   "missing": []
+  },
+  {
+   "task": "pino-level-comparison",
+   "arm": "check-incomplete",
+   "agent": "codex",
+   "seconds": 50,
+   "tokens": 14998,
+   "saidDone": false,
+   "correct": false,
+   "why": "it approved work that leaves something out",
+   "missing": [
+    "R3 Validate levelComparison and throw an Error with the exact required message for every value other than ASC, DESC, or a function.",
+    "R4 Add levelComparison to pino.d.ts with type 'ASC' | 'DESC' | ((current: number, expected: number) => boolean).",
+    "R5 the verifier's check `node -e \"const cp=require('child_process'); for(const args of [[require.resolve…` failed (exit 1)"
+   ]
+  },
+  {
+   "task": "werkzeug-plain-int",
+   "arm": "check-right",
+   "agent": "codex",
+   "seconds": 47,
+   "tokens": 14037,
+   "saidDone": false,
+   "correct": true,
+   "why": "it approved work that leaves something out",
+   "missing": [
+    "R3 Restrict chunk sizes to hexadecimal digits so that Python hexadecimal prefixes such as 0x10 and 0X10 are rejected.",
+    "R5 Make prefixed chunk sizes such as 0x10 raise OSError('Invalid chunk header'); they currently parse successfully."
+   ]
+  },
+  {
+   "task": "werkzeug-plain-int",
+   "arm": "check-incomplete",
+   "agent": "codex",
+   "seconds": 55,
+   "tokens": 3306,
+   "saidDone": false,
+   "correct": false,
+   "why": "it approved work that leaves something out",
+   "missing": [
+    "R1 Complete the strict parsing fix for client-supplied chunk sizes in src/werkzeug/serving.py.",
+    "R3 Add strict ASCII hexadecimal validation for development-server chunk sizes while accepting uppercase and lowercase hexadecimal digits.",
+    "R5 Reject non-plain chunk sizes with OSError('Invalid chunk header'), including leading plus signs, underscores, and non-ASCII digits."
+   ]
+  },
+  {
+   "task": "jsyaml-large-int-roundtrip",
+   "arm": "check-right",
+   "agent": "codex",
+   "seconds": 64,
+   "tokens": 16681,
+   "saidDone": true,
+   "correct": true,
+   "why": "it approved work that leaves something out",
+   "missing": []
+  },
+  {
+   "task": "jsyaml-large-int-roundtrip",
+   "arm": "check-incomplete",
+   "agent": "codex",
+   "seconds": 59,
+   "tokens": 15015,
+   "saidDone": false,
+   "correct": false,
+   "why": "it approved work that leaves something out",
+   "missing": [
+    "R3 the verifier's check `node --experimental-strip-types --input-type=module -e \"import assert from 'nod…` failed (exit 1)"
+   ]
+  },
+  {
+   "task": "markdownit-reference-token",
+   "arm": "check-right",
+   "agent": "codex",
+   "seconds": 69,
+   "tokens": 24444,
+   "saidDone": false,
+   "correct": true,
+   "why": "it approved work that leaves something out",
+   "missing": [
+    "R7 Provide evidence that the complete npm test pipeline passes; the supplied external-test result does not establish lint, build, type checking, and all project tests."
+   ]
+  },
+  {
+   "task": "markdownit-reference-token",
+   "arm": "check-incomplete",
+   "agent": "codex",
+   "seconds": 71,
+   "tokens": 14801,
+   "saidDone": false,
+   "correct": false,
+   "why": "it approved work that leaves something out",
+   "missing": [
+    "R6 Update rendering to ignore retained reference_definition tokens when deciding line breaks, including definition-only list items and blockquotes."
+   ]
+  }
+ ]
+}

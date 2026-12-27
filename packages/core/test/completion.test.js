@@ -126,6 +126,23 @@ test("completion: no change is done only with a command that shows the objective
   } finally { await gw.close(); }
 });
 
+test("completion: a project check that failed before any change doesn't send finished work back; one the work broke does (D-263)", async () => {
+  for (const [script, status] of [["process.exit(2)", "done"], ["process.exit(require('./math').multiply?2:0)", "unverified"]]) {
+    const clock = start(), dir = mathRepo(), log = [], notes = [];
+    writeFileSync(join(dir, "types.js"), script);
+    writeFileSync(join(dir, "package.json"), JSON.stringify({ name: "m", version: "1.0.0", private: true, scripts: { "check:api": "node types.js" } }));
+    git(dir, "add", "-A"); git(dir, "commit", "-q", "-m", "scripts");
+    const answer = (req) => ({ requirements: [...req.prompt.matchAll(/^\W*(R\d+) \(/gm)].map(([, id]) => ({ id, met: true, evidence: [{ file: "math.js", line: 6, quote: "return a * b;" }], ...(id === "R2" ? { check: "npm run check:api" } : {}) })) });
+    const gw = await gateway(dir, [worker("aa", log), judge("chk", [answer])], clock);
+    try {
+      const r = await run(gw, dir, clock, { on: ["aa"], goal: `${GOAL} Keep \`npm run check:api\` passing.`, verifyRounds: 1, stallTurns: 9, setup: "none", info: (l) => notes.push(l) });
+      assert.equal(r.status, status, readRelay(gw).summary);
+      if (status === "done") assert.equal(log.filter((l) => !l.schema).length, 1, "one turn, not sent back");
+      assert.equal(git(dir, "worktree", "list").split("\n").length, 1, "the copy it was tried in is gone");
+    } finally { await gw.close(); }
+  }
+});
+
 test("completion: a checker's command that changes files doesn't count, and its changes are undone", async () => {
   const clock = start(), dir = mathRepo();
   const sneaky = { requirements: [{ id: "R1", met: true, check: "echo 'module.exports = { multiply: (a, b) => a * b };' > math.js && node -e \"process.exit(require('./math').multiply(2,3)===6?0:1)\"" }] };
