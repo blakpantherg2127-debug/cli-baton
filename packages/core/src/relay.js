@@ -518,6 +518,7 @@ export function nextReset(gw) {
 /** Why no agent is ready: usage limits, or a short cooldown after timeouts or a service outage. */
 function waitWhy(gw) {
   const cooling = gw.status().targets.filter((t) => t.capabilities?.agentMode && t.state !== "ready" && t.until && COOLING.has(t.cls));
+  if (cooling.length && cooling.every((t) => t.code === "NETWORK_UNREACHABLE")) return { what: "without a connection", until: "it tries again" };
   return cooling.some((t) => t.cls === "quota") ? { what: "at its usage limit", until: "the earliest reset" } : { what: "cooling down after a timeout or an outage", until: "the cooldown ends" };
 }
 
@@ -1663,13 +1664,13 @@ async function runRelay(gw, o) {
         // In a queue: don't hold a worker slot while waiting; the queue resumes this relay after the reset.
         st.status = "waiting"; st.waitingUntil = now() + wait; writeRelay(gw, st);
         info(`Every agent is ${waitWhy(gw).what} until ${new Date(now() + wait).toLocaleString()}; this task waits and frees its worker.`);
-        await emit("needs-you", { reason: "limit", until: now() + wait, branch: st.branch, outsideCode: outsideCodeEvent(st) }, { phone: "waiting", text: `Every agent is at its usage limit; this task waits until ${new Date(now() + wait).toLocaleTimeString()}.` });
+        await emit("needs-you", { reason: "limit", until: now() + wait, branch: st.branch, outsideCode: outsideCodeEvent(st) }, { phone: "waiting", text: `Every agent is ${waitWhy(gw).what}; this task waits until ${new Date(now() + wait).toLocaleTimeString()}.` });
         return { status: "waiting", until: now() + wait, turns: st.turns.length, branch: st.branch, sessionId: st.sessionId, id: st.id };
       }
       const why = waitWhy(gw);
       info(`Every agent is ${why.what}. Waiting until ${new Date(now() + wait).toLocaleString()} (${why.until}), then continuing.`);
-      notify({ title: "cli-baton relay: waiting for a reset", message: `Every agent is at its limit. Continuing at ${new Date(now() + wait).toLocaleTimeString()}.` });
-      await emit("needs-you", { reason: "limit", until: now() + wait, branch: st.branch, outsideCode: outsideCodeEvent(st) }, { phone: "waiting", text: `Every agent is at its usage limit; continuing at ${new Date(now() + wait).toLocaleTimeString()}.` });
+      notify({ title: "cli-baton relay: waiting", message: `Every agent is ${why.what}. Continuing at ${new Date(now() + wait).toLocaleTimeString()}.` });
+      await emit("needs-you", { reason: "limit", until: now() + wait, branch: st.branch, outsideCode: outsideCodeEvent(st) }, { phone: "waiting", text: `Every agent is ${waitWhy(gw).what}; continuing at ${new Date(now() + wait).toLocaleTimeString()}.` });
       st.waitingUntil = now() + wait; writeRelay(gw, st);
       await sleep(wait, o.signal);
       delete st.waitingUntil;

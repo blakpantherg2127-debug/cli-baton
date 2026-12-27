@@ -178,7 +178,7 @@ export function runProcess({ bin, args = [], stdin = "", timeoutMs, cwd, env, si
         if (stopReason) return;
         bytes += Buffer.byteLength(c);
         if (bytes > maxOutputBytes) { stop(new GatewayError(`${shortName(bin)} printed more than ${maxOutputBytes} bytes`, { code: "OUTPUT_TOO_LARGE" })); return; }
-        if (name === "stdout") { stdout += c; onStdout?.(c); } else stderr += c;
+        if (name === "stdout") { stdout += c; const why = onStdout?.(c); if (why instanceof Error) stop(why); } else stderr += c;
       });
     }
     child.stdin.on("error", () => {});
