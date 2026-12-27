@@ -105,3 +105,17 @@ test("cli: report prints the summary, --json the data; report --save still makes
   assert.match(help.stdout, /report \[--since 12h\] \[--json\]/);
   assert.match(help.stdout, /bug-report \[--session id\] \[--last-crash\] \[--save\]/);
 });
+
+test("a relay that stopped at its own turn, time or cost limit isn't \"waiting for a usage reset\": it carries on only when you say so (D-294)", async () => {
+  const shared = mkdtempSync(join(tmpdir(), "overnight-own-limit-"));
+  const ev = (relay, data, at) => appendEvent(shared, makeEvent("needs-you", { project: "p", relay, ...data }, at));
+  ev("own", { reason: "limit" }, NOW - H);
+  ev("usage", { reason: "limit", until: NOW + H }, NOW - H);
+  // It waited for a reset, went on, and then ran out of turns: the last word counts.
+  ev("both", { reason: "limit", until: NOW - 2 * H }, NOW - 3 * H);
+  ev("both", { reason: "limit" }, NOW - H);
+  const r = await overnightReport({ projects: [], eventsDir: shared, since: NOW - 12 * H, now: NOW });
+  const why = Object.fromEntries(r.needing.map((w) => [w.id, w.why]));
+  assert.match(why.usage, /^waiting for a usage reset until /);
+  for (const id of ["own", "both"]) assert.equal(why[id], "stopped at its own limit (turns, hours or cost): `cli-baton relay --resume` carries on");
+});
