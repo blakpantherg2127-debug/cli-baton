@@ -8,9 +8,9 @@
 // A notification that fails is a warning, never a failure of the relay.
 
 import { createHash } from "node:crypto";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync, renameSync } from "node:fs";
 import { delimiter, join } from "node:path";
-import { configDir, readJsonFile, writePrivateFile } from "./settings.js";
+import { configDir, readJsonFile, whyUnreadable, writePrivateFile } from "./settings.js";
 
 const TIMEOUT_MS = 10000;
 const APPRISE_MS = 30000;
@@ -22,7 +22,13 @@ const REPEAT_MS = 30 * 60000;   // the same message again within this is left ou
  */
 export const notifyFile = (env = process.env) => join(configDir(env), "notify.json");
 export const readSavedChannels = (env = process.env) => readJsonFile(notifyFile(env));
+/** What to say when that file is there but can't be read (no message goes out by it), or null. */
+export function savedProblem(env = process.env) {
+  const why = whyUnreadable(notifyFile(env));
+  return why && `${notifyFile(env)} can't be read (${why}), so the services saved there get no messages. Set them up again: cli-baton notify setup (the old file is kept next to it)`;
+}
 export function saveChannel(kind, value, env = process.env) {
+  if (savedProblem(env)) renameSync(notifyFile(env), `${notifyFile(env)}.unreadable`);
   const all = readSavedChannels(env);
   if (value == null) delete all[kind]; else all[kind] = value;
   writePrivateFile(notifyFile(env), JSON.stringify(all, null, 2) + "\n");
@@ -89,7 +95,7 @@ export function summaryLine(text) {
   return first.length > 160 ? `${first.slice(0, 157).trimEnd()}…` : first;
 }
 
-const STATUS_TEXT = { done: "done", stuck: "stuck", waiting: "waiting for a usage reset", "needs-review": "needs review", test: "test message" };
+const STATUS_TEXT = { done: "done", stuck: "stuck", waiting: "waiting for a usage reset", "needs-review": "needs review", "limit-soon": "close to a usage limit", test: "test message" };
 
 /** The text of a message: project, status, one line, and the pull request's link. Nothing else. */
 export function notifyMessage({ project, status, summary, pr } = {}) {
@@ -107,14 +113,15 @@ function scrub(text, ch) {
   return s.replace(/bot\d+:[\w-]+/g, "bot<token>").slice(0, 200);
 }
 
-async function sendOne(ch, msg, fetchFn, { run, env }) {
+async function sendOne(ch, msg, fetchFn, { run, env, keyboard = null }) {
   const signal = AbortSignal.timeout(TIMEOUT_MS);
   let res;
   if (ch.kind === "ntfy") {
     // ntfy takes the body as the message; the title goes in a header, which must be plain ASCII.
     res = await fetchFn(ch.url, { method: "POST", body: msg.body, headers: { Title: msg.title.replace(/[^\x20-\x7e]/g, "-"), Tags: "baton" }, signal });
   } else if (ch.kind === "telegram") {
-    res = await fetchFn(`${telegramApi(env)}/bot${ch.token}/sendMessage`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ chat_id: ch.chat, text: `${msg.title}\n${msg.body}`, disable_web_page_preview: true }), signal });
+    // Buttons (D-268) only here: only Telegram can tell cli-baton who pressed them.
+    res = await fetchFn(`${telegramApi(env)}/bot${ch.token}/sendMessage`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ chat_id: ch.chat, text: `${msg.title}\n${msg.body}`, disable_web_page_preview: true, ...(keyboard ? { reply_markup: { inline_keyboard: keyboard } } : {}) }), signal });
   } else if (ch.kind === "discord") {
     res = await fetchFn(ch.url, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ content: `**${msg.title}**\n${msg.body}`.slice(0, 1900), allowed_mentions: { parse: [] } }), signal });
   } else if (ch.kind === "slack") {
@@ -153,13 +160,13 @@ function repeated(dir, msg, now) {
  * messages already sent are remembered, so a repeat is left out (the test message always goes).
  * @returns {Promise<Array<{channel: string, ok: boolean, error?: string}>>}
  */
-export async function sendNotification(message, { env = process.env, config = {}, saved = {}, dedupeDir = null, only = null, now = Date.now(), fetch: fetchFn = globalThis.fetch, run = defaultRun } = {}) {
+export async function sendNotification(message, { env = process.env, config = {}, saved = {}, dedupeDir = null, only = null, now = Date.now(), fetch: fetchFn = globalThis.fetch, run = defaultRun, telegramKeyboard = null } = {}) {
   const { channels } = notifyChannels(env, config, saved);
   const msg = notifyMessage(message);
   const rep = message?.status === "test" ? { seen: false, keep: () => {} } : repeated(dedupeDir, msg, now);
   if (rep.seen) return [];
   const results = await Promise.all(channels.filter((ch) => !only || ch.kind === only).map(async (ch) => {
-    try { await sendOne(ch, msg, fetchFn, { run, env }); return { channel: channelName(ch), ok: true }; }
+    try { await sendOne(ch, msg, fetchFn, { run, env, keyboard: ch.kind === "telegram" ? telegramKeyboard : null }); return { channel: channelName(ch), ok: true }; }
     catch (e) { return { channel: channelName(ch), ok: false, error: scrub(e?.name === "TimeoutError" ? `no answer in ${TIMEOUT_MS / 1000} s` : e?.message ?? e, ch) }; }
   }));
   if (results.some((r) => r.ok)) rep.keep();

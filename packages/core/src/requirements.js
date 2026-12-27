@@ -201,7 +201,8 @@ export function verificationPrompt({ items, review = false, verdicts = true, noC
     "Mark it met only with evidence: quote the exact line(s) that show it (file, line number, and the line's text as it appears), and for anything about behaviour give one shell command, run from the repository root, that exits 0 only when the behaviour holds (for example a one-line node, python or go test invocation that calls the code and checks its result). The command must not change any file.",
     shell,
     "You don't run the commands and need no shell: cli-baton runs each one afterwards, on this revision, and counts it only if it exits 0. Never mark a requirement unmet because you can't run something yourself (found for real: a checker without a shell failed correct work for that reason, D-148).",
-    "Evidence is checked: a quote that isn't on that line, or a command that fails, counts as not met.",
+    "Evidence is checked: a quote that isn't on that line, or a command that fails, counts as not met. Each line below has its number in the file, and + if it is new, before the |; quote only what comes after the |.",
+    "You see the change and the places the requirements name, not every whole file. Never mark a requirement unmet only because code you would need isn't shown: give a command that shows whether it holds.",
     "Some sentences of the ask describe the problem, that is how the code behaved before the change (\"the next run starts over from the first state\"). Such a sentence is met when the change fixes that problem: show the fix. Never require the old behaviour.",
     "Some sentences say how to work rather than what the result must contain: the order of the steps, running the tests or a command as you go, committing often. The order of work can't be shown from the result and never counts against it (found for real: finished work was sent back over \"first run the tests, then write them, then the code\", D-174). Judge only what such a sentence asks the result to contain (for example, tests in a named file), quoting it; a sentence that asks for nothing in the result is met: quote the code it is about.",
     "Passing tests alone are not evidence: the existing tests may not cover the requirement.",
@@ -287,6 +288,12 @@ export async function carryOver(L, tree, deps, { at = Date.now() } = {}) {
   return carried;
 }
 
+// The project's own command and nothing else: a package script, a make target, go vet. A checker's own
+// one-line test of behaviour is never one: failing before the work is what it is for.
+const PROJECT_COMMAND = /^\s*(?:(?:npm|pnpm|yarn|bun)\s+(?:t|test|lint|run(?:-script)?\s+(?:-s\s+|--silent\s+)?[\w:.-]+)|make\s+[\w.-]+|go\s+vet\s+\.\/\.\.\.)\s*$/;
+// Asked to keep something as it is, not to get it working.
+const ASKS_TO_KEEP = /\b(?:keep|keeps|still|continue|continues|remain|remains|stay|stays|don'?t\s+break|do\s+not\s+break)\b/i;
+
 export async function judgeVerdicts(L, verdicts, { tree, by, noChange, deps, at = Date.now(), items }) {
   const missing = [];
   const byId = new Map((verdicts ?? []).map((v) => [String(v.id).trim(), v]));
@@ -302,7 +309,7 @@ export async function judgeVerdicts(L, verdicts, { tree, by, noChange, deps, at 
     const quotes = (v.evidence ?? []).filter((e) => e && typeof e.file === "string");
     const good = [];
     for (const e of quotes.slice(0, 5)) if (quoteHolds(await deps.read(e.file), e.line, e.quote)) good.push(`${e.file}:${e.line}`);
-    let check = null;
+    let check = null, broken = null;
     if (!emptyCheck(v.check)) {
       const r = await deps.run(v.check);
       // A sentence where a command belongs ("weekday returns Mon..Sun by UTC") isn't a failed
@@ -312,13 +319,17 @@ export async function judgeVerdicts(L, verdicts, { tree, by, noChange, deps, at 
       // nothing, and finished work was sent back for another turn over it (D-258).
       const refused = r.exitCode === 9 && /^\s*"?(?:[^\s"]*[\\/])?node(?:\.exe)?"?\s/i.test(v.check);
       if (!r.notACommand && !refused && r.exitCode !== 127 && r.exitCode !== 9009) check = { command: v.check, ok: r.exitCode === 0 && !r.changed, exitCode: r.exitCode, changed: Boolean(r.changed) };
+      // A project command that failed the same way before any change can't count against work asked to
+      // keep it passing. Found for real: `npm test` of a project whose type check doesn't run on
+      // Windows sent finished work back, and the agent rewrote the project's settings (D-263).
+      if (check && !check.ok && !check.changed && PROJECT_COMMAND.test(v.check) && ASKS_TO_KEEP.test(item.text) && await deps.failedBefore?.(v.check, r)) { broken = v.check; check = null; }
     }
     const bad = quotes.length - good.length;
     let ok, detail;
     if (check && !check.ok) { ok = false; detail = check.changed ? `the verifier's check \`${clip(check.command, 80)}\` changed files, so it doesn't count` : `the verifier's check \`${clip(check.command, 80)}\` failed (exit ${check.exitCode ?? "?"})`; }
     else if (noChange && !check) { ok = false; detail = "no file changed, and the verifier gave no command that shows it already held"; }
-    else if (!check && !good.length) { ok = false; detail = quotes.length ? `the lines the verifier quoted aren't in the code (${quotes.slice(0, 2).map((e) => `${e.file}:${e.line}`).join(", ")})` : "the verifier gave no evidence"; }
-    else { ok = true; detail = [check ? `\`${clip(check.command, 80)}\` passes` : null, good.length ? `shown at ${good.slice(0, 3).join(", ")}` : null, bad ? `${bad} quote(s) didn't match` : null].filter(Boolean).join("; "); }
+    else if (!check && !good.length && !(broken && !quotes.length)) { ok = false; detail = quotes.length ? `the lines the verifier quoted aren't in the code (${quotes.slice(0, 2).map((e) => `${e.file}:${e.line}`).join(", ")})` : "the verifier gave no evidence"; }
+    else { ok = true; detail = [check ? `\`${clip(check.command, 80)}\` passes` : null, broken ? `\`${clip(broken, 80)}\` fails here, as it did before any change` : null, good.length ? `shown at ${good.slice(0, 3).join(", ")}` : null, bad ? `${bad} quote(s) didn't match` : null].filter(Boolean).join("; "); }
     const kept = ok && !check ? quotes.filter((e) => good.includes(`${e.file}:${e.line}`)).slice(0, 5).map((e) => ({ file: e.file, line: e.line, quote: clip(String(e.quote ?? ""), 400) })) : null;
     record(L, item.id, { tree, rev: L.rev, kind: check ? "check" : "quote", by, ok, detail, ...(check ? { command: check.command } : {}), ...(kept?.length ? { quotes: kept } : {}), at });
     if (!ok) missing.push({ id: item.id, text: item.text, why: detail });

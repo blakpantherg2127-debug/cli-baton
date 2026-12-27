@@ -430,7 +430,7 @@ function setInput(x,can){const dis=can?"":" disabled";const v=Array.isArray(x.va
  if(x.type==="choice")return '<select data-set="'+esc(x.name)+'"'+dis+'>'+x.choices.map((c)=>'<option'+(c===x.value?" selected":"")+'>'+esc(c)+'</option>').join("")+'</select>';
  return '<input data-set="'+esc(x.name)+'" value="'+esc(v)+'" placeholder="'+esc(x.default)+'" aria-label="'+esc(x.label)+'"'+dis+'>'}
 async function loadSettings(){const r=await fetch("/settings.json",{headers:auth()});if(!r.ok)return;const j=await r.json();$("setwrap").hidden=false;
- $("setnote").textContent=(j.canChange?"Each takes effect for the next relay and the next limit. A project's clibaton.config.json can make them stricter for its folder (cli-baton settings there shows it).":"Settings are changed on the computer running cli-baton; this device can only read them.")+(setMsg?" "+setMsg:"");
+ $("setnote").textContent=(j.broken?j.broken+" ":"")+(j.canChange?"Each takes effect for the next relay and the next limit. A project's clibaton.config.json can make them stricter for its folder (cli-baton settings there shows it).":"Settings are changed on the computer running cli-baton; this device can only read them.")+(setMsg?" "+setMsg:"");
  const ph=j.phone||[];$("setphone").innerHTML=ph.length?'Phone messages go to '+ph.map(esc).join(", ")+'.':'Phone messages are not set up. On this computer, open a terminal and run <code>cli-baton notify setup</code> '+copy("cli-baton notify setup","copy")+': it asks which app and sends a test message.';
  $("settings").innerHTML='<table><tr><th>setting</th><th>value</th><th>from</th><th></th></tr>'+j.settings.map((x)=>'<tr><td><b>'+esc(x.label)+'</b><div class="muted">'+esc(x.help)+'</div></td><td>'+setInput(x,j.canChange)+'</td><td class="muted">'+esc(x.from==="user"?"your settings":x.from)+'</td><td>'+(j.canChange?'<button type="button" class="setsave" data-name="'+esc(x.name)+'">Save</button>'+(x.from==="user"?' <button type="button" class="setreset" data-name="'+esc(x.name)+'">Default</button>':''):'')+'</td></tr>').join("")+'</table>'}
 async function saveSetting(name,reset){const el=document.querySelector('[data-set="'+name+'"]');const body=reset?{name,reset:true}:{name,value:el?el.value:""};
@@ -682,7 +682,7 @@ export async function serveDashboard({ gateway, token, host = "127.0.0.1", port 
         // Phone messages too (D-271): whether any are set up, and the one command that does it. Names only, never a key.
         const n = await import("./notify.js"), env = gateway.env ?? process.env;
         const phone = n.notifyChannels(env, gateway.notifyConfig, n.readSavedChannels(env)).channels.map((c) => n.channelName(c).replace(/ \(.*\)$/, ""));
-        return send(200, { settings: st.settingsData(st.resolveSettings({ env })), canChange: a.via === "token", phone });
+        return send(200, { settings: st.settingsData(st.resolveSettings({ env })), canChange: a.via === "token", broken: st.settingsBroken(env), phone });
       }
       if (req.method === "POST" && url.pathname === "/settings") {
         const a = allow(req, { post: true });

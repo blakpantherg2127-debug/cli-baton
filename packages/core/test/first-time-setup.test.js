@@ -3,13 +3,13 @@
 // without showing a key. Temp folders and stand-ins only.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync } from "node:fs";
+import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { setupReport } from "../src/install.js";
-import { settingValue } from "../src/settings.js";
+import { setUserSetting, settingValue, settingsFile } from "../src/settings.js";
 import { saveChannel } from "../src/notify.js";
 import { createGateway } from "../src/index.js";
 import { serveDashboard } from "../src/dashboard.js";
@@ -48,5 +48,10 @@ test("the dashboard's Settings say whether phone messages are set up, and the on
     const j = await get();
     assert.deepEqual(j.phone, ["Slack"]);
     assert.doesNotMatch(JSON.stringify(j), /first-time-secret/);
+    // A damaged settings file is said on the page too, not shown as defaults you chose.
+    assert.equal(j.broken, null);
+    setUserSetting("switch-at", "70", env);
+    writeFileSync(settingsFile(env), "{ nope");
+    assert.match((await get()).broken, /can't be read/);
   } finally { await s.close(); await gw.close(); }
 });

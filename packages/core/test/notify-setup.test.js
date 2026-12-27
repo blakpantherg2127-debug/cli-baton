@@ -8,9 +8,10 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { spawn } from "node:child_process";
 import { createServer } from "node:http";
+import { PassThrough, Writable } from "node:stream";
 import { fileURLToPath } from "node:url";
-import { notifyChannels, sendNotification, readSavedChannels, saveChannel, notifyFile, findApprise } from "../src/notify.js";
-import { setupService, newestChat, servicesHere } from "../src/notify-setup.js";
+import { notifyChannels, sendNotification, readSavedChannels, saveChannel, savedProblem, notifyFile, findApprise } from "../src/notify.js";
+import { setupService, chatThatSent, servicesHere, terminalAsker } from "../src/notify-setup.js";
 
 const CLI = fileURLToPath(new URL("../bin/cli-baton.js", import.meta.url));
 const tmp = (p) => mkdtempSync(join(tmpdir(), p));
@@ -103,19 +104,26 @@ test("setup, ntfy: Enter makes a topic of your own, shown once so you can subscr
   assert.equal(f.calls[0].url, topic);
 });
 
-test("setup, Telegram: the chat is found from your own message to the bot, so no id is typed", async () => {
-  const env = envHere(), said = [];
-  const answers = { getMe: { status: 200, json: { ok: true, result: { username: "my_relay_bot" } } }, getUpdates: { status: 200, json: { ok: true, result: [
-    { update_id: 1, message: { chat: { id: -1001, type: "group", title: "a group" } } },
-    { update_id: 2, message: { chat: { id: 4242, type: "private", first_name: "Rowan" } } }
-  ] } }, sendMessage: { status: 200, json: { ok: true } } };
+test("setup, Telegram: your chat is the one that sent the bot the number shown here, so no id is typed and nobody else's chat is taken", async () => {
+  const env = envHere(), said = [], asked = [];
+  const code = () => /\b\d{6}\b/.exec(asked.join("\n"))?.[0];
+  const answers = { getMe: { status: 200, json: { ok: true, result: { username: "my_relay_bot" } } }, get getUpdates() { return { status: 200, json: { ok: true, result: [
+    { update_id: 1, message: { text: code(), chat: { id: -1001, type: "group", title: "a group" } } },
+    { update_id: 2, message: { text: code(), chat: { id: 4242, type: "private", first_name: "Row\u001b[2Jan" } } },
+    { update_id: 3, message: { text: "hello bot", chat: { id: 666, type: "private", first_name: "Somebody else" } } }
+  ] } }; }, sendMessage: { status: 200, json: { ok: true } } };
   const f = fakeFetch((url) => answers[url.split("/").pop().split("?")[0]]);
-  const asked = [];
   const r = await setupService("telegram", { ask: async (q) => { asked.push(q); return ""; }, askSecret: async () => TOKEN, say: (t) => said.push(t), env, fetch: f });
   assert.equal(r.saved, true);
   assert.deepEqual(readSavedChannels(env).telegram, { token: TOKEN, chat: "4242" });
-  assert.match(asked.join("\n"), /send any message to @my_relay_bot/);
+  assert.match(asked.join("\n"), /send this number to @my_relay_bot/i);
   assert.match(said.join("\n"), /Only this chat will get messages/);
+  assert.doesNotMatch(said.join("\n"), /\u001b/, "a name can't send codes to the terminal");
+  // Telegram remembers the last filter asked for, and the watcher asks for button presses only (D-268):
+  // messages are asked for by name, and once before you are told to send one.
+  const polls = f.calls.filter((c) => c.url.includes("getUpdates"));
+  assert.ok(polls.length >= 2);
+  for (const p of polls) assert.match(decodeURIComponent(p.url), /allowed_updates=\["message"\]/);
   assert.doesNotMatch(said.join("\n"), /telegram-secret-part/);
   assert.equal(JSON.parse(f.calls.at(-1).init.body).chat_id, "4242");
   // A token Telegram doesn't know: said plainly, nothing saved, no token in the words.
@@ -124,7 +132,7 @@ test("setup, Telegram: the chat is found from your own message to the bot, so no
   assert.equal(r2.saved, false);
   assert.match(said2.join("\n"), /doesn't know that token/);
   assert.doesNotMatch(said2.join("\n"), /telegram-secret-part/);
-  assert.equal(await newestChat({}, fakeFetch(() => ({ status: 200, json: { ok: true, result: [] } })), TOKEN), null);
+  assert.equal(await chatThatSent("123456", {}, fakeFetch(() => ({ status: 200, json: { ok: true, result: [{ message: { text: "1234567", chat: { id: 5, type: "private" } } }] } })), TOKEN), null);
 });
 
 test("setup, Apprise: offered only when the apprise command is installed; keeps no address or key", async () => {
@@ -139,13 +147,43 @@ test("setup, Apprise: offered only when the apprise command is installed; keeps 
   assert.deepEqual(readSavedChannels(env), {});
 });
 
+test("what you paste never shows on the terminal, also when it is longer than the line", async () => {
+  let screen = "";
+  const input = new PassThrough(), output = new Writable({ write(c, e, cb) { screen += c; cb(); } });
+  Object.assign(output, { columns: 40, isTTY: true });
+  const t = await terminalAsker({ input, output });
+  const secret = `https://hooks.slack.com/services/${"SECRET".repeat(30)}`;
+  setTimeout(() => { input.write(secret); input.write("\r"); }, 20);
+  assert.equal(await t.askSecret("Paste it: "), secret);
+  assert.match(screen, /Paste it: /);
+  assert.doesNotMatch(screen, /SECRET|hooks/);
+  setTimeout(() => input.write("2\r"), 20);
+  assert.equal(await t.ask("Number: "), "2");
+  assert.match(screen, /Number: .*2/s, "an ordinary answer shows as you type it");
+  t.close();
+});
+
+test("a damaged notify.json is said and kept, not overwritten", async () => {
+  const env = envHere();
+  saveChannel("slack", SLACK, env);
+  const broken = readFileSync(notifyFile(env), "utf8").slice(0, -4);
+  writeFileSync(notifyFile(env), broken);
+  assert.match(savedProblem(env), /notify\.json can't be read/);
+  assert.doesNotMatch(savedProblem(env), /slack-secret-part/);
+  saveChannel("ntfy", "https://ntfy.sh/new", env);
+  assert.equal(savedProblem(env), null);
+  assert.equal(readFileSync(`${notifyFile(env)}.unreadable`, "utf8"), broken);
+});
+
 test("cli: notify setup telegram, piped, against a stand-in Telegram; the token never shows; notify lists it", { timeout: 60000 }, async () => {
   const got = [];
+  let seen = "";
+  const code = async () => { for (let i = 0; i < 250; i++) { const m = /\b\d{6}\b/.exec(seen); if (m) return m[0]; await new Promise((r) => setTimeout(r, 20)); } return "none"; };
   const server = createServer((req, res) => {
-    let b = ""; req.on("data", (c) => (b += c)); req.on("end", () => {
+    let b = ""; req.on("data", (c) => (b += c)); req.on("end", async () => {
       got.push({ url: req.url, body: b });
       const m = req.url.split("/").pop().split("?")[0];
-      const result = m === "getMe" ? { username: "stand_in_bot" } : m === "getUpdates" ? [{ update_id: 9, message: { chat: { id: 77, type: "private", first_name: "Me" } } }] : true;
+      const result = m === "getMe" ? { username: "stand_in_bot" } : m === "getUpdates" ? got.filter((g) => g.url.includes("getUpdates")).length === 1 ? [] : [{ update_id: 9, message: { text: await code(), chat: { id: 77, type: "private", first_name: "Me" } } }] : true;
       res.setHeader("content-type", "application/json"); res.end(JSON.stringify({ ok: true, result }));
     });
   });
@@ -156,7 +194,7 @@ test("cli: notify setup telegram, piped, against a stand-in Telegram; the token 
     for (const k of ["CLI_BATON_NTFY", "CLI_BATON_TELEGRAM_TOKEN", "CLI_BATON_TELEGRAM_CHAT", "CLI_BATON_DISCORD_WEBHOOK", "CLI_BATON_SLACK_WEBHOOK"]) delete env[k];
     const run = (args, input) => new Promise((resolve) => {
       const c = spawn(process.execPath, [CLI, ...args], { cwd: home, env });
-      let out = ""; c.stdout.on("data", (d) => (out += d)); c.stderr.on("data", (d) => (out += d));
+      let out = ""; c.stdout.on("data", (d) => { out += d; seen += d; }); c.stderr.on("data", (d) => (out += d));
       c.on("close", (code) => resolve({ code, out }));
       c.stdin.end(input);
     });

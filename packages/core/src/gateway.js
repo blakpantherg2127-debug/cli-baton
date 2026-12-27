@@ -12,7 +12,7 @@ import { compileContext } from "./context.js";
 import { estimateTokens, Calibration } from "./tokens.js";
 import { capabilitiesOf } from "./adapter.js";
 import { readModelOrder } from "./model-order.js";
-import { normalizeConfig, readConfigFile, findConfigFile, defaultAliases, DEFAULTS } from "./config.js";
+import { normalizeConfig, readConfigFile, holdBackTargets, findConfigFile, defaultAliases, DEFAULTS } from "./config.js";
 import { StateStore, defaultSharedDir, nextPeriodStart } from "./state.js";
 import { blockingWindow } from "./quota.js";
 import { SessionStore, checkSessionId, NOTE_KINDS } from "./sessions.js";
@@ -88,6 +88,8 @@ export class Gateway {
     if (typeof o.config === "string") raw = await readConfigFile(resolve(cwd, o.config));
     else if (o.config && typeof o.config === "object") raw = o.config;
     else { const f = findConfigFile(cwd); if (f) { raw = await readConfigFile(f); projectFile = f; } }
+    let targetNotes = [];
+    if (projectFile) ({ raw, notes: targetNotes } = holdBackTargets(raw, projectFile));
     const shared = o.sharedStateDir === false ? null : (o.sharedStateDir ?? defaultSharedDir(this.env));
     this.sharedDir = shared; // the user's model order lives here too (D-182), read by OpenCode's detection (D-229)
     const hasTargets = raw.targets && Object.keys(raw.targets).length > 0;
@@ -106,10 +108,11 @@ export class Gateway {
     // (--config) or pass in code is your own choice, as before.
     this.projectConfigFile = projectFile;
     {
-      const { settingValue, readUserSettings } = await import("./settings.js");
-      const r = settingValue("permissions", { env: {}, project: projectFile ? raw : null, projectFile, user: !projectFile && raw.permissions != null ? { permissions: raw.permissions } : readUserSettings(this.env) });
+      const { settingValue, readUserSettings, settingsBroken } = await import("./settings.js");
+      const own = !projectFile && raw.permissions != null;
+      const r = settingValue("permissions", { env: {}, project: projectFile ? raw : null, projectFile, user: own ? { permissions: raw.permissions } : readUserSettings(this.env), broken: own ? null : settingsBroken(this.env) });
       this.permissionSetting = r.value;
-      this.settingNotes = r.ignored ? [r.ignored] : [];
+      this.settingNotes = [...(r.ignored ? [r.ignored] : []), ...targetNotes];
     }
     this.notifyConfig = projectFile ? null : cfg.settings?.notify ?? null;
     // State: machine-wide (cooldowns) and project (sessions, memory, ledger).

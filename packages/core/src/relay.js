@@ -762,7 +762,8 @@ async function runRelay(gw, o) {
   const phone = async (status, text, pr) => {
     if (!o.notifyPhone || !NOTIFY_STATUSES.has(status)) return;
     try {
-      const results = await o.notifyPhone({ project: basename(st?.repo ?? o.repo ?? o.cwd ?? "."), status, summary: text, pr });
+      // Which relay, for the phone's buttons (D-268); never in the message's text.
+      const results = await o.notifyPhone({ project: basename(st?.repo ?? o.repo ?? o.cwd ?? "."), status, summary: text, pr, relay: { id: st?.id ?? null, path: st?.plain ?? st?.repo ?? o.repo ?? o.cwd ?? null, plain: Boolean(st?.plain) } });
       for (const r of results ?? []) if (!r.ok) info(`  warning: the ${r.channel} notification failed (${r.error}); the relay goes on`);
     } catch (e) { info(`  warning: a phone notification failed (${String(e?.message ?? e).slice(0, 200)}); the relay goes on`); }
   };
@@ -1450,7 +1451,7 @@ async function runRelay(gw, o) {
       const L = st.ledger;
       const rev = L?.rev ?? 0;
       const strict = st.verifyRequirements !== false && Boolean(L?.items?.length);
-      const deps = evidenceDeps(st, o, gw);
+      const deps = { ...evidenceDeps(st, o, gw), failedBefore: failedBefore(gw, st, o, info) };
       let mat = null;
       const opts = async (review) => ({ review, strict, noChange, tree, mat: (mat ??= await material(st, o, live(L))), deps, addSpend, at: now() });
       // 1. What was asked, checked by a separate read-only context (a mandatory reviewer checks it below instead).
@@ -2463,21 +2464,55 @@ async function oldTestsStillPass(gw, st, o, info) {
   }
 }
 
-/** Runs setup, verify and the checks in a fresh, detached worktree of `sha`, then removes it. */
-async function cleanCheckout(gw, st, o, info, sha) {
+/**
+ * Whether one of the project's own commands failed the same way before any change: run once in a fresh
+ * checkout of where the relay started. A failure that can't be compared (the setup failed, the command
+ * didn't finish, another exit code, a test that fails only now) counts against the work, as before (D-263).
+ */
+function failedBefore(gw, st, o, info) {
+  const seen = new Map();
+  return async (command, now) => {
+    if (!st.base || !Number.isInteger(now?.exitCode)) return false;
+    if (!seen.has(command)) seen.set(command, await inCheckout(gw, st, o, st.base, async (dir, problem) => {
+      // In your own checkout with no setup known, a fresh one may lack what the command needs.
+      if (problem || !(st.setup || st.worktree || detectSetup(dir))) return null;
+      info(`  \`${command}\` fails; running it on the code from before any change`);
+      return runVerify(command, dir, { signal: o.signal, env: gw.env, timeoutMs: 120000 }).catch(() => null);
+    }));
+    const was = seen.get(command);
+    if (!was || was.incomplete || was.exitCode !== now.exitCode) return false;
+    const names = new Set(failNames(was));
+    return (now.failures ?? []).every((f) => names.has(f));
+  };
+}
+
+/** Runs `fn(dir, problem)` in a fresh, detached worktree of `sha` with the setup done, then removes it. */
+async function inCheckout(gw, st, o, sha, fn, info = () => {}) {
   const root = gw.workDir ?? join(o.repo, ".clibaton");
   mkdirSync(root, { recursive: true });
   const dir = mkdtempSync(join(root, "clean-verify-"));
   const repo = st.repo ?? o.repo ?? o.cwd;
   try {
     const add = await git(repo, ["worktree", "add", "--detach", dir, sha], o.signal);
-    if (!add.ok) return { ok: false, problem: `the fresh checkout could not be made (${add.err})` };
+    if (!add.ok) return await fn(dir, `the fresh checkout could not be made (${add.err})`);
     info(`  verifying commit ${sha.slice(0, 8)} in a fresh checkout`);
     const setup = st.setup ?? (st.worktree ? null : detectSetup(dir));
     if (setup) {
       const s = await runVerify(setup, dir, { signal: o.signal, env: gw.env, timeoutMs: 20 * 60000 }).catch((e) => ({ exitCode: null, summary: e.message }));
-      if (s.exitCode !== 0) return { ok: false, problem: `the setup \`${setup}\` failed (${s.summary ?? `exit ${s.exitCode}`})` };
+      if (s.exitCode !== 0) return await fn(dir, `the setup \`${setup}\` failed (${s.summary ?? `exit ${s.exitCode}`})`);
     }
+    return await fn(dir, null);
+  } finally {
+    unlinkOutsideLinks(dir); // never through a link (a setup's shared node_modules): see links.js
+    await git(repo, ["worktree", "remove", "--force", dir]);
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+/** Runs setup, verify and the checks in a fresh, detached worktree of `sha`, then removes it. */
+function cleanCheckout(gw, st, o, info, sha) {
+  return inCheckout(gw, st, o, sha, async (dir, problem) => {
+    if (problem) return { ok: false, problem };
     for (const c of [st.verify, ...(st.checks ?? []), ...(st.hiddenChecks ?? [])]) {
       const hidden = (st.hiddenChecks ?? []).includes(c) && c !== st.verify && !(st.checks ?? []).includes(c);
       const once = () => runVerify(c, dir, vopts(st, o, gw)).catch((e) => ({ exitCode: null, summary: e.message }));
@@ -2489,11 +2524,7 @@ async function cleanCheckout(gw, st, o, info, sha) {
       if (c === st.verify && r.counted && Number.isInteger(base) && base > 0 && r.passed < base) return { ok: false, problem: `only ${r.passed} tests pass, but ${base} passed before any change: a test file isn't committed (untracked or ignored?). Commit it` };
     }
     return { ok: true };
-  } finally {
-    unlinkOutsideLinks(dir); // never through a link (a setup's shared node_modules): see links.js
-    await git(repo, ["worktree", "remove", "--force", dir]);
-    rmSync(dir, { recursive: true, force: true });
-  }
+  }, info);
 }
 
 /** A verify result as the relay keeps it. */
