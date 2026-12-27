@@ -72,3 +72,8 @@ test("no agent: the page says how to get one, without a button that needs Claude
   assert.match(p.els.agents.innerHTML, /No coding agent found\. Install Claude Code or Codex[\s\S]*cli-baton doctor/);
   assert.equal(p.els.rcwrap.hidden, true);
 });
+
+test("the message that the dashboard stopped stays in view when you have scrolled down (D-288)", async () => {
+  const { readFileSync } = await import("node:fs");
+  assert.match(readFileSync(new URL("../src/dashboard.js", import.meta.url), "utf8"), /p\.sub\.bad\{[^}]*position:sticky;top:0[^}]*background:var\(--bg\)/);
+});

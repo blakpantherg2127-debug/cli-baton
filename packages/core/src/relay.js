@@ -72,6 +72,7 @@ import { lessonsFor, detectConventions, fixedFailures, pitfallOf } from "./lesso
 import { sessionBack } from "./session-back.js";
 import { hiddenHistory, inGit, refusal, startJob, reopenJob, endJob, jobRunning, changesOf } from "./plain-folder.js";
 import { stillOpen } from "./still-open.js";
+import { unfinishedOp, opWords, rescueAndAbort, NAMES as OP_NAMES } from "./unfinished-git.js";
 import { MARKER_VAR, findStrays, stopStrays, describeStrays } from "./strays.js";
 import { enableGitLongPaths } from "./longpaths.js";
 import { hasModelOrder } from "./model-order.js";
@@ -306,6 +307,8 @@ const mustPass = (st, when) => (noTests(st) ? `There is no test command here: ${
 
 function promptBody(st, tests) {
   // Corrections the user made since the last turn: said first, whatever else the turn is about.
+  // What cli-baton did about a rebase or merge the last turn left unfinished (D-274): said first too.
+  if (st.pendingGitOp) return `${st.pendingGitOp}\n\n${promptBody({ ...st, pendingGitOp: null }, tests)}`;
   if (st.pendingCorrections?.length) return `The user corrected the task. Where this differs from what was asked before, this holds now:\n${st.pendingCorrections.map((c) => `- ${String(c).trim().replace(/\s*\n\s*/g, "\n  ")}`).join("\n")}\n\n${promptBody({ ...st, pendingCorrections: null }, tests)}`;
   if (!st.turns.length && st.pickedUp) {
     return `Continue the task where we left off. Check the current state of the repo first. If the handoff says something was in progress when the session stopped, finish that first. ${scopeText(st.keepGoing)} ${mustPass(st, "When that is complete")}${testsAdvice(st) ? ` ${testsAdvice(st)}` : ""}${st.pickedUp.left ? `\n\n${st.plain ? "What that session changed before it stopped, not finished or checked" : `What was uncommitted when that session stopped is now committed as ${st.pickedUp.left.commit.slice(0, 8)} (\`git show ${st.pickedUp.left.commit.slice(0, 8)}\`), not finished or checked`}:\n${st.pickedUp.left.files}${st.pickedUp.left.diff ? `\n\n${st.pickedUp.left.diff}` : ""}` : ""}`;
@@ -507,6 +510,19 @@ export function questionIn(text) {
   return null;
 }
 
+/**
+ * How to leave a relay's branch in your own checkout. What the session that was taken over had not saved in
+ * git is a commit on that branch and nowhere else, so "git branch -D" alone deleted your own work (D-293).
+ */
+export function goBackWords(st) {
+  const mine = st.pickedUp?.left?.commit;
+  return `To go back to how it was: \`git switch ${st.startBranch}\`${mine ? `, then \`git cherry-pick --no-commit ${mine.slice(0, 12)}\`. Your own changes that weren't in git yet are only in that commit: the second line puts them back` : ""}.`;
+}
+function dropWords(st) {
+  if (!st.pickedUp?.left?.commit) return `To drop it: \`git switch ${st.startBranch}\` then \`git branch -D ${st.branch}\`.`;
+  return `To drop it: ${goBackWords(st).replace("To go back to how it was: ", "")} After that: \`git branch -D ${st.branch}\`.`;
+}
+
 /** Earliest time any agent-capable target becomes ready again, or null if none will by waiting. */
 export function nextReset(gw) {
   const waits = gw.status().targets
@@ -518,6 +534,7 @@ export function nextReset(gw) {
 /** Why no agent is ready: usage limits, or a short cooldown after timeouts or a service outage. */
 function waitWhy(gw) {
   const cooling = gw.status().targets.filter((t) => t.capabilities?.agentMode && t.state !== "ready" && t.until && COOLING.has(t.cls));
+  if (cooling.length && cooling.every((t) => t.code === "NETWORK_UNREACHABLE")) return { what: "without a connection", until: "it tries again" };
   return cooling.some((t) => t.cls === "quota") ? { what: "at its usage limit", until: "the earliest reset" } : { what: "cooling down after a timeout or an outage", until: "the cooldown ends" };
 }
 
@@ -811,6 +828,13 @@ async function runRelay(gw, o) {
   if (plain && o.resume && st && (await changesOf(o.cwd, { signal: o.signal })).undone) throw new GatewayError("you undid this relay's work, so there is nothing to go on with", { code: "INVALID_REQUEST", hint: "`cli-baton undo` brings the work back; then `cli-baton relay --resume` goes on with it." });
   if (plain && st) reopenJob(o.cwd);
   if (o.resume && !st) throw new GatewayError("no relay to resume in this folder", { code: "INVALID_REQUEST", hint: 'Start one with `cli-baton relay "<goal>" --verify "npm test"`.' });
+  // A rebase, merge or cherry-pick git stopped, before the first turn (D-274): explained, with the one command
+  // that finishes it, and left as it is. Only one the relay's own agent was in the middle of when the relay's
+  // process ended is put aside, after the resume, without losing anything.
+  if (!plain) {
+    const op = await unfinishedOp(st?.worktree && existsSync(st.worktree) ? st.worktree : o.cwd, o.signal);
+    if (op && !relaysOwnOp(st, op)) { const w = opWords(op); throw new GatewayError(w.what, { code: "INVALID_REQUEST", hint: w.fix }); }
+  }
   if (o.keepGoing && !o.pickup) throw new GatewayError("--keep-going goes with --pickup: it carries on with the rest of what you asked for in that session", { code: "INVALID_REQUEST", hint: o.resume ? "A resumed relay goes as far as it was started to. To add something, use --resume --correct \"…\"." : "For a new task, put everything you want in the goal, or run several with --queue <file>." });
   const corrections = [].concat(o.correct ?? []).filter(Boolean);
   if (st?.status === "done" && o.resume) {
@@ -1256,6 +1280,7 @@ async function runRelay(gw, o) {
     const qs = (st.questions ?? []).filter((q) => !(status === "done" && q.turn === st.turns.length));
     if (qs.length) summary += ` Note: ${qs.length === 1 ? "an agent" : "agents"} stopped to ask ${qs.length === 1 ? "a question" : `${qs.length} questions`} nobody could answer (${qs.slice(0, 3).map((q) => `"${q.question.slice(0, 120)}"`).join("; ")}); told so, ${qs.length === 1 ? "it chose for itself" : "they chose for themselves"}: check what was chosen.`;
     if (st.flaky?.length) summary += ` Note: ${st.flaky.length === 1 ? "a test" : `${st.flaky.length} tests`} failed and then passed when run again on the same code (flaky): ${st.flaky.slice(0, 5).map((n) => `\`${n}\``).join(", ")}${st.flaky.length > 5 ? ", …" : ""}. The relay didn't count ${st.flaky.length === 1 ? "it" : "them"} as failures; worth fixing separately.`;
+    if (st.gitOps?.length) summary += ` Note: ${st.gitOps.map((g) => `turn ${g.turn} left ${OP_NAMES[g.kind]} unfinished; every file as it was is kept in commit ${g.rescued.slice(0, 8)} (${g.ref})`).join("; ")}, and cli-baton cancelled it, so nothing was lost.`;
     if (st.outside?.length) {
       const files = [...new Set(st.outside.flatMap((x) => x.files))];
       summary += ` Note: files in your own checkout changed while it ran (${files.slice(0, 5).join(", ")}${files.length > 5 ? ", …" : ""}, during turn ${st.outside.map((x) => x.turn).join(", ")}). If you didn't change them, an agent wrote outside its worktree; check them before you merge.`;
@@ -1307,8 +1332,8 @@ async function runRelay(gw, o) {
     // to keep or drop it.
     if (!st.worktree && st.startBranch && st.branch && st.startBranch !== st.branch && (await git(o.cwd, ["branch", "--show-current"], o.signal)).out === st.branch) {
       summary += status === "done"
-        ? `\n\nYour checkout is on ${st.branch}, the relay's branch, with the finished work (it was on ${st.startBranch}). To keep the work: \`git switch ${st.startBranch}\` then \`git merge ${st.branch}\`. To drop it: \`git switch ${st.startBranch}\` then \`git branch -D ${st.branch}\`.`
-        : `\n\nYour checkout is on ${st.branch}, the relay's branch (it was on ${st.startBranch}), so you can look at the work. \`git switch ${st.startBranch}\` goes back; \`cli-baton relay --resume\` carries on.`;
+        ? `\n\nYour checkout is on ${st.branch}, the relay's branch, with the finished work (it was on ${st.startBranch}). To keep the work: \`git switch ${st.startBranch}\` then \`git merge ${st.branch}\`. ${dropWords(st)}`
+        : `\n\nYour checkout is on ${st.branch}, the relay's branch (it was on ${st.startBranch}), so you can look at the work. ${st.pickedUp?.left?.commit ? `${goBackWords(st)} \`cli-baton relay --resume\` carries on instead.` : `\`git switch ${st.startBranch}\` goes back; \`cli-baton relay --resume\` carries on.`}`;
     }
     if (review.length) summary += `\n\n${st.plain ? "Look at these:" : "Review before you merge:"}\n${review.map((r) => `- ${r}`).join("\n")}`;
     summary += asked;
@@ -1664,13 +1689,13 @@ async function runRelay(gw, o) {
         // In a queue: don't hold a worker slot while waiting; the queue resumes this relay after the reset.
         st.status = "waiting"; st.waitingUntil = now() + wait; writeRelay(gw, st);
         info(`Every agent is ${waitWhy(gw).what} until ${new Date(now() + wait).toLocaleString()}; this task waits and frees its worker.`);
-        await emit("needs-you", { reason: "limit", until: now() + wait, branch: st.branch, outsideCode: outsideCodeEvent(st) }, { phone: "waiting", text: `Every agent is at its usage limit; this task waits until ${new Date(now() + wait).toLocaleTimeString()}.` });
+        await emit("needs-you", { reason: "limit", until: now() + wait, branch: st.branch, outsideCode: outsideCodeEvent(st) }, { phone: "waiting", text: `Every agent is ${waitWhy(gw).what}; this task waits until ${new Date(now() + wait).toLocaleTimeString()}.` });
         return { status: "waiting", until: now() + wait, turns: st.turns.length, branch: st.branch, sessionId: st.sessionId, id: st.id };
       }
       const why = waitWhy(gw);
       info(`Every agent is ${why.what}. Waiting until ${new Date(now() + wait).toLocaleString()} (${why.until}), then continuing.`);
-      notify({ title: "cli-baton relay: waiting for a reset", message: `Every agent is at its limit. Continuing at ${new Date(now() + wait).toLocaleTimeString()}.` });
-      await emit("needs-you", { reason: "limit", until: now() + wait, branch: st.branch, outsideCode: outsideCodeEvent(st) }, { phone: "waiting", text: `Every agent is at its usage limit; continuing at ${new Date(now() + wait).toLocaleTimeString()}.` });
+      notify({ title: "cli-baton relay: waiting", message: `Every agent is ${why.what}. Continuing at ${new Date(now() + wait).toLocaleTimeString()}.` });
+      await emit("needs-you", { reason: "limit", until: now() + wait, branch: st.branch, outsideCode: outsideCodeEvent(st) }, { phone: "waiting", text: `Every agent is ${waitWhy(gw).what}; continuing at ${new Date(now() + wait).toLocaleTimeString()}.` });
       st.waitingUntil = now() + wait; writeRelay(gw, st);
       await sleep(wait, o.signal);
       delete st.waitingUntil;
@@ -1696,6 +1721,8 @@ async function runRelay(gw, o) {
       // The first turn, a pickup and every switch to another agent get the brief (D-177).
       const left = await leftBehind(gw, st, o).catch(() => "");
       let turnText = left ? `${prompt}\n\n${left}` : prompt;
+      // An agent cut off earlier in this round left a rebase or merge that cli-baton put aside (D-274).
+      if (st.pendingGitOp && !turnText.includes(st.pendingGitOp)) turnText = `${turnText}\n\n${st.pendingGitOp}`;
       if (st.brief?.mode && st.brief.mode !== "off" && (!st.turns.length || (last && target !== last))) {
         const b = await turnBrief(gw, st, o, target).catch(() => null);
         if (b?.text) { turnText = withBrief(turnText, b); info(`  ${briefLine(b)}`); }
@@ -1752,6 +1779,7 @@ async function runRelay(gw, o) {
 
     failedRounds = 0;
     delete st.pendingCorrections; // the turn that just ran was told
+    delete st.pendingGitOp;
     const session = gw.sessionStore.load(st.sessionId);
     const ws = session.workspace?.tests ?? null;
     // Only this turn's own result counts. The workspace state is merged across turns, so when the
@@ -1921,6 +1949,10 @@ export async function recoverInFlight(gw, st, o, info, now = Date.now) {
   const f = st.inFlight;
   // Still being worked on? Another program may have that number by now (D-259): it started after the turn did.
   if (f.pid && f.pid !== process.pid && pidAlive(f.pid, f.startedAt)) return null;
+  // Cut off in the middle of a rebase or merge on the relay's branch: put aside first, or the checkpoint would
+  // land on the rebase's detached HEAD (D-274).
+  await putAsideAgentsOp(o, st, info, o.signal, f.n);
+  await backOnBranch(o.cwd, st, info, o.signal);
   const c = await checkpoint(o.cwd, info, `relay: recovered work from turn ${f.n} (${f.target}), cut off when the relay${o.byUser ? " was paused" : "'s process ended"}`, o.signal);
   if (!o.byUser) st.crashes = (st.crashes ?? 0) + 1;
   // Commits the agent made itself before the process ended are its work too (D-240).
@@ -2719,6 +2751,39 @@ export async function untrackedExclusions(cwd, info = () => {}, signal) {
 }
 
 /**
+ * Whether git's unfinished operation is the relay's own (D-274): the merge cli-baton started to bring in the
+ * latest of the branch the work goes into, left for an agent to resolve, or one on the relay's branch that
+ * an agent was in the middle of when the relay's process ended. Anything else is the user's.
+ */
+function relaysOwnOp(st, op) {
+  if (!st) return false;
+  if (op.kind === "merge" && st.catchUp?.pending && st.catchUp.tip && op.other === st.catchUp.tip) return true;
+  return Boolean(st.inFlight && st.branch && op.branch === st.branch);
+}
+
+/**
+ * A rebase, merge, cherry-pick, revert or `git am` the relay's agent left unfinished (D-274). Found in a
+ * rehearsal: an agent stopped mid-rebase left git on a detached HEAD, the next checkpoints landed there,
+ * and the relay ended stuck. Every file as the agent left it, committed or not, is saved in a commit under
+ * refs/cli-baton/rescued/ first; then the operation is cancelled, which puts the branch back where it was
+ * before it started. Nothing is cancelled when saving fails. The next agent is told where everything is.
+ */
+async function putAsideAgentsOp(o, st, info, signal, turn) {
+  if (st.plain) return;
+  const op = await unfinishedOp(o.cwd, signal);
+  if (!op || (op.kind === "merge" && st.catchUp?.pending && op.other === st.catchUp.tip)) return;
+  const name = OP_NAMES[op.kind], files = op.conflicts?.length ? ` with conflicts in ${op.conflicts.slice(0, 5).join(", ")}` : "";
+  const r = await rescueAndAbort(o.cwd, op, { exclude: (top) => untrackedExclusions(top, () => {}, signal), signal });
+  if (!r.ok) { info(`  note: turn ${turn} left ${name} unfinished${files}, and cli-baton couldn't put it aside: ${r.error}`); return; }
+  const short = r.rescued.slice(0, 8);
+  (st.gitOps ??= []).push({ turn, kind: op.kind, conflicts: (op.conflicts ?? []).slice(0, 20), rescued: r.rescued, ref: r.ref, at: Date.now() });
+  const back = r.restored?.length ? ` Your uncommitted edits made while it was stopped are back in the folder (${r.restored.slice(0, 5).join(", ")}${r.restored.length > 5 ? ", …" : ""}).` : "";
+  const only = r.notRestored?.length ? ` These files are on the branch differently, so your version of them is only in that commit: ${r.notRestored.slice(0, 8).join(", ")}${r.notRestored.length > 8 ? ", …" : ""}.` : "";
+  st.pendingGitOp = `Your last turn left ${name} unfinished${files}. cli-baton cancelled it, which put the branch back where it was before it started.${back} Nothing is lost: every file as you left it, committed or not, is in commit ${short} (\`git diff HEAD ${short}\` shows what differs, \`git checkout ${short} -- <file>\` takes a file back).${only} Don't start ${name} again unless the task needs it, and finish it in the same turn if you do.`;
+  info(`  note: turn ${turn} left ${name} unfinished${files}; cli-baton saved every file as it was (commit ${short}) and cancelled it, so the branch is back where it was before`);
+}
+
+/**
  * Puts right what an agent can leave behind that would stop the relay or mislead it: a stale git
  * lock, a changed hooks path, another branch checked out; and notes edits in the user's own
  * checkout, which the relay can't tell from the user's (it never touches them).
@@ -2736,6 +2801,7 @@ async function afterTurn(o, st, info, snap, signal) {
       info(`  note: the agent changed git's hooks path to ${now_ ?? "the default"}; it is back to ${st.hooksPath ?? "the default"}`);
     }
   }
+  await putAsideAgentsOp(o, st, info, signal, n);
   await backOnBranch(o.cwd, st, info, signal);
   await sweepStrays(o, st, info, n);
   if (snap) {

@@ -5,7 +5,7 @@
 // manager is touched (CLIBATON_NO_SERVICE_START), and no real agent runs.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, mkdirSync, readdirSync, statSync, writeFileSync, readFileSync, realpathSync } from "node:fs";
+import { existsSync, mkdtempSync, mkdirSync, readdirSync, statSync, writeFileSync, readFileSync, realpathSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, relative } from "node:path";
 import { spawnSync } from "node:child_process";
@@ -85,6 +85,8 @@ test("the old Windows state from before D-192: deleted with --purge once its mar
   const info = { method: "npm" };
   // No marker: it wasn't moved by cli-baton, so it isn't touched.
   assert.ok(!uninstallPlan(info, { purge: true, env, sharedDir: shared }).steps.some((s) => s.path === legacy));
+  writeFileSync(join(legacy, "state.json"), "{}");
+  assert.ok(!uninstallPlan(info, { purge: true, env, sharedDir: shared }).steps.some((s) => s.path === legacy), "nor with state in it");
   writeFileSync(join(legacy, "moved.json"), "{}");
   const purge = uninstallPlan(info, { purge: true, env, sharedDir: shared });
   assert.ok(purge.steps.some((s) => s.kind === "dir" && s.path === legacy), "deleted with --purge");
@@ -96,4 +98,23 @@ test("the old Windows state from before D-192: deleted with --purge once its mar
   const app = uninstallPlan({ method: "script", appDir: join(legacy, "app") }, { purge: true, env, sharedDir: shared });
   assert.ok(!app.steps.some((s) => s.path === legacy));
   assert.ok(app.kept.some((k) => /holds the app folder/.test(k)));
+});
+
+test("--purge deletes your settings and the saved phone-message keys, which it left behind without a word; without it they are named (D-291)", async () => {
+  const { uninstallPlan, runStep } = await import("../src/install.js");
+  const h = realpathSync.native(mkdtempSync(join(tmpdir(), "uninstall-keys-"))), base = join(h, ".cli-baton"), config = join(base, "config"), shared = join(base, "state");
+  mkdirSync(config, { recursive: true }); mkdirSync(shared);
+  writeFileSync(join(config, "settings.json"), "{}"); writeFileSync(join(config, "notify.json"), '{"telegram":"x"}');
+  const env = { CLI_BATON_CONFIG_DIR: config, HOME: h, USERPROFILE: h }, plan = (purge) => uninstallPlan({ method: "npm" }, { purge, env, sharedDir: shared });
+  assert.ok(plan(false).kept.some((k) => k.includes(config) && /phone-message keys/.test(k) && /--purge/.test(k)), plan(false).kept.join("\n"));
+  const steps = plan(true).steps.filter((s) => !s.cmd);
+  assert.ok(steps.some((s) => /phone-message keys/.test(s.why)));
+  for (const s of steps) assert.equal(runStep(s).ok, true, s.why);
+  assert.equal(existsSync(base), false, "nothing of cli-baton is left");
+  // A folder you chose that holds other things keeps them.
+  mkdirSync(config, { recursive: true }); mkdirSync(shared);
+  writeFileSync(join(config, "notify.json"), "{}"); writeFileSync(join(config, "mine.txt"), "x");
+  for (const s of plan(true).steps.filter((s) => !s.cmd)) runStep(s);
+  assert.equal(existsSync(join(config, "notify.json")), false);
+  assert.equal(existsSync(join(config, "mine.txt")), true);
 });

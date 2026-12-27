@@ -24,12 +24,15 @@ export function worthListing(detected = [], keep = () => false) {
 }
 
 /** The next steps for none or one agent, as lines; [] with two or more. */
-export function firstRunLines(agents) {
+export function firstRunLines(agents, { platform = process.platform } = {}) {
   if (!agents.length) {
     return [
       "No coding agent found. Install one and sign in to it, then run `cli-baton doctor` again:",
+      // The programs inside the apps are enough (D-262), and a person who isn't a programmer can get those.
+      ...(platform === "win32" ? ["  Easiest: the Claude app (https://claude.com/download, sign in and open Code once) or the Codex app (https://developers.openai.com/codex/app). Or in a terminal:"] : []),
       `  Claude Code: ${AGENT_CLIS.claude.install}    Codex: ${AGENT_CLIS.codex.install}`,
-      `  Gemini CLI: ${AGENT_CLIS["gemini-cli"].install}    Antigravity: ${AGENT_CLIS.agy.install}`
+      `  Gemini CLI: ${AGENT_CLIS["gemini-cli"].install}    Antigravity: ${AGENT_CLIS.agy.install}`,
+      "  (npm comes with Node: paste one line. The agent uses your own account with its company; cli-baton is free.)"
     ];
   }
   if (agents.length === 1) {

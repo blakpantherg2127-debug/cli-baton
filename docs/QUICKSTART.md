@@ -52,7 +52,17 @@ ready agent in your terminal, already reading that handoff.
 
 ## 4. A first relay
 
-In a small git project with tests, give cli-baton a task to finish on its own:
+Go to a folder with a small project and give cli-baton a task to finish on its own. An ordinary folder is
+fine, like one with a web page in it:
+
+```bash
+cli-baton relay "Add our opening hours to the page" --verify auto
+```
+
+It saves the folder first, then prints one line per turn, and at the end what was done.
+`cli-baton changes` lists the files, `cli-baton undo` takes all of it back.
+
+In a git project with tests, name the test command:
 
 ```bash
 cli-baton relay "Add a --json flag to the report command" --verify "npm test"
