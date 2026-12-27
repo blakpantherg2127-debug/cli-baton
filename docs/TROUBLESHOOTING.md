@@ -310,6 +310,13 @@ command. ntfy, Discord and Slack get the same messages without buttons (anyone w
 name can read it, and webhooks only send). No watcher running means no buttons, since nothing would
 answer them.
 
+**A picture of the result.** On Telegram, a **done** message for a web project that already has Playwright
+(a `playwright.config.*` and Playwright installed in the project) comes with a screenshot of the app's
+first page. cli-baton runs the project's own Playwright with the project's own config, so its `webServer`
+starts the app and its `baseURL` says where; it adds a throwaway test in `.clibaton/screenshot/` and removes
+it again, and installs nothing. Only for a relay in a git repository, and only to your own Telegram chat;
+the other channels get the text. If Playwright can't open the app, the message goes without a picture.
+
 **"No pull request: …" after `relay --pr`.** The relay is done; only the draft pull request
 wasn't made. The message says why and what to run. The usual causes:
 - the repository has no GitHub remote,

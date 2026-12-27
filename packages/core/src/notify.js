@@ -107,13 +107,23 @@ function scrub(text, ch) {
   return s.replace(/bot\d+:[\w-]+/g, "bot<token>").slice(0, 200);
 }
 
-async function sendOne(ch, msg, fetchFn, { run, env, keyboard = null }) {
+async function sendOne(ch, msg, fetchFn, { run, env, keyboard = null, photo = null }) {
   const signal = AbortSignal.timeout(TIMEOUT_MS);
   let res;
   if (ch.kind === "ntfy") {
     // ntfy takes the body as the message; the title goes in a header, which must be plain ASCII.
     res = await fetchFn(ch.url, { method: "POST", body: msg.body, headers: { Title: msg.title.replace(/[^\x20-\x7e]/g, "-"), Tags: "baton" }, signal });
   } else if (ch.kind === "telegram") {
+    // A picture of the result (D-272) goes only to your own Telegram chat, with the text as its caption.
+    if (photo) {
+      const form = new FormData();
+      form.append("chat_id", String(ch.chat));
+      form.append("caption", `${msg.title}\n${msg.body}`.slice(0, 1000));
+      if (keyboard) form.append("reply_markup", JSON.stringify({ inline_keyboard: keyboard }));
+      form.append("photo", new Blob([photo], { type: "image/png" }), "result.png");
+      const p = await fetchFn(`${telegramApi(env)}/bot${ch.token}/sendPhoto`, { method: "POST", body: form, signal });
+      if (p?.ok) return;
+    }
     // Buttons (D-268) only here: only Telegram can tell cli-baton who pressed them.
     res = await fetchFn(`${telegramApi(env)}/bot${ch.token}/sendMessage`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ chat_id: ch.chat, text: `${msg.title}\n${msg.body}`, disable_web_page_preview: true, ...(keyboard ? { reply_markup: { inline_keyboard: keyboard } } : {}) }), signal });
   } else if (ch.kind === "discord") {
@@ -154,13 +164,13 @@ function repeated(dir, msg, now) {
  * messages already sent are remembered, so a repeat is left out (the test message always goes).
  * @returns {Promise<Array<{channel: string, ok: boolean, error?: string}>>}
  */
-export async function sendNotification(message, { env = process.env, config = {}, saved = {}, dedupeDir = null, only = null, now = Date.now(), fetch: fetchFn = globalThis.fetch, run = defaultRun, telegramKeyboard = null } = {}) {
+export async function sendNotification(message, { env = process.env, config = {}, saved = {}, dedupeDir = null, only = null, now = Date.now(), fetch: fetchFn = globalThis.fetch, run = defaultRun, telegramKeyboard = null, telegramPhoto = null } = {}) {
   const { channels } = notifyChannels(env, config, saved);
   const msg = notifyMessage(message);
   const rep = message?.status === "test" ? { seen: false, keep: () => {} } : repeated(dedupeDir, msg, now);
   if (rep.seen) return [];
   const results = await Promise.all(channels.filter((ch) => !only || ch.kind === only).map(async (ch) => {
-    try { await sendOne(ch, msg, fetchFn, { run, env, keyboard: ch.kind === "telegram" ? telegramKeyboard : null }); return { channel: channelName(ch), ok: true }; }
+    try { await sendOne(ch, msg, fetchFn, { run, env, keyboard: ch.kind === "telegram" ? telegramKeyboard : null, photo: ch.kind === "telegram" ? telegramPhoto : null }); return { channel: channelName(ch), ok: true }; }
     catch (e) { return { channel: channelName(ch), ok: false, error: scrub(e?.name === "TimeoutError" ? `no answer in ${TIMEOUT_MS / 1000} s` : e?.message ?? e, ch) }; }
   }));
   if (results.some((r) => r.ok)) rep.keep();
