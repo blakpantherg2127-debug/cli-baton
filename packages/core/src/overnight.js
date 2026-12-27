@@ -84,7 +84,8 @@ export async function overnightReport({ projects = [], eventsDir = null, since, 
       if (e.type === "done") { row.done = true; row.verified = Boolean(e.verified); row.status = "done"; }
       if (e.pr && /^https:\/\//.test(e.pr)) row.pr = e.pr;
     }
-    if (e.type === "needs-you" && e.reason === "limit" && !row.done) row.needs = `waiting for a usage reset${e.until ? ` until ${new Date(e.until).toLocaleTimeString()}` : ""}`;
+    // Only a wait has an end: without one, the relay stopped at a limit of its own and won't go on by itself (D-294).
+    if (e.type === "needs-you" && e.reason === "limit" && !row.done) row.needs = e.until ? `waiting for a usage reset until ${new Date(e.until).toLocaleTimeString()}` : "stopped at its own limit (turns, hours or cost): `cli-baton relay --resume` carries on";
     if (e.type === "needs-you" && ENDED_NOT_DONE.has(e.reason) && row.fromEvents) { row.stuck = true; row.status = e.reason; }
   }
   const all = [...rows.values()];

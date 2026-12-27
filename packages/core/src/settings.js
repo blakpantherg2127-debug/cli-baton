@@ -159,17 +159,20 @@ const LOOSER = { takeover: "turn automatic takeover on", permissions: "give agen
  *   flags: { name: raw value } from the command line; project: the project file's top-level keys.
  * @returns {Array<{name, value, from: "flag"|"environment"|"project"|"user"|"default", shown, ignored?: string, setting}>}
  */
-export function resolveSettings({ flags = {}, env = process.env, project = null, projectFile = null, user, broken = user ? null : settingsBroken(env) } = {}) {
+export function resolveSettings({ startup = false, flags = {}, env = process.env, project = null, projectFile = null, user, broken = user ? null : settingsBroken(env) } = {}) {
   const own = user ?? readUserSettings(env);
-  return SETTINGS.map((s) => resolveOne(s, { flags, env, project, projectFile, user: own, broken }));
+  return SETTINGS.map((s) => resolveOne(s, { startup, flags, env, project, projectFile, user: own, broken }));
 }
 
 function tryParse(s, raw) { try { return { ok: true, value: parseValue(s, raw) }; } catch (e) { return { ok: false, error: e.message }; } }
 
-function resolveOne(s, { flags, env, project, projectFile, user, broken = null }) {
+// `startup`: the watcher's startup entry has --relay (watch --install --relay). It turns takeover on where
+// nothing else says; as a flag it beat your own "off" and a project's (D-289).
+function resolveOne(s, { startup = false, flags, env, project, projectFile, user, broken = null }) {
   const problems = [];
   // Your own value, or the default: what a project is compared with.
   let value = broken ? s.unknown ?? s.default : s.default, from = "default";
+  if (startup && !broken && s.name === "takeover") { value = true; from = "startup entry"; }
   if (user && Object.hasOwn(user, s.name)) { const p = tryParse(s, user[s.name]); if (p.ok) { value = p.value; from = "user"; } else { value = s.unknown ?? s.default; problems.push(`your settings file: ${p.error}`); } }
   let ignored;
   const raw = project && Object.hasOwn(project, s.name) ? project[s.name] : undefined;
@@ -192,10 +195,10 @@ function resolveOne(s, { flags, env, project, projectFile, user, broken = null }
 }
 
 /** One setting's resolved value: the same as its row in resolveSettings. */
-export function settingValue(name, { flags = {}, env = process.env, project = null, projectFile = null, user, broken = user ? null : settingsBroken(env) } = {}) {
+export function settingValue(name, { startup = false, flags = {}, env = process.env, project = null, projectFile = null, user, broken = user ? null : settingsBroken(env) } = {}) {
   const s = settingNamed(name);
   if (!s) throw new Error(`no setting named ${name}`);
-  return resolveOne(s, { flags, env, project, projectFile, user: user ?? readUserSettings(env), broken });
+  return resolveOne(s, { startup, flags, env, project, projectFile, user: user ?? readUserSettings(env), broken });
 }
 
 /** The project file's keys, read the way the gateway reads it (JSON or YAML), or null. */

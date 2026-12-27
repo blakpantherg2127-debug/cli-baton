@@ -696,7 +696,7 @@ export async function serveDashboard({ gateway, token, host = "127.0.0.1", port 
         // Phone messages too (D-271): whether any are set up, and the one command that does it. Names only, never a key.
         const n = await import("./notify.js"), env = gateway.env ?? process.env;
         const phone = n.notifyChannels(env, gateway.notifyConfig, n.readSavedChannels(env)).channels.map((c) => n.channelName(c).replace(/ \(.*\)$/, ""));
-        return send(200, { settings: st.settingsData(st.resolveSettings({ env })), canChange: a.via === "token", broken: st.settingsBroken(env), phone });
+        return send(200, { settings: st.settingsData(st.resolveSettings({ env, startup: (await import("./autostart.js")).startsRelays(env) })), canChange: a.via === "token", broken: st.settingsBroken(env), phone });
       }
       if (req.method === "POST" && url.pathname === "/settings") {
         const a = allow(req, { post: true });

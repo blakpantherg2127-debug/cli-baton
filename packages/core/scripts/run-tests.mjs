@@ -34,6 +34,8 @@ delete env.CLI_BATON_CONFIG_DIR;
 env.XDG_CONFIG_HOME = join(root, "config");
 if (process.platform === "darwin") env.HOME = join(root, "home");
 if (process.platform === "win32") env.USERPROFILE = join(root, "home");
+// Windows keeps the login folder there: a test read whether this computer's own watcher starts relays (D-289).
+if (process.platform === "win32") { env.APPDATA = join(root, "roaming"); mkdirSync(join(env.APPDATA, "npm"), { recursive: true }); }
 for (const d of [env.XDG_STATE_HOME, env.LOCALAPPDATA, ...(process.platform === "darwin" ? [env.HOME] : []), ...(process.platform === "win32" ? [env.USERPROFILE] : [])]) mkdirSync(d, { recursive: true });
 const child = spawn(process.execPath, ["--test", ...process.argv.slice(2)], { stdio: "inherit", env });
 const done = (code) => { try { rmSync(root, { recursive: true, force: true }); } catch { /* best effort */ } process.exit(code ?? 1); };
