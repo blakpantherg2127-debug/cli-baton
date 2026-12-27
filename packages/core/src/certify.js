@@ -217,7 +217,7 @@ export function evidenceDeps(st, o, gw) {
       const after = await snapshot(o);
       const changed = after.status !== before.status;
       if (changed) await restore(o, before);
-      return { exitCode: r?.incomplete ? null : (r?.exitCode ?? null), changed, failures: (r?.failures ?? []).map((f) => f?.name ?? f) };
+      return { exitCode: r?.incomplete ? null : (r?.exitCode ?? null), changed, failures: (r?.failures ?? []).map((f) => f?.name ?? f), output: r?.output ?? "" };
     }
   };
 }
