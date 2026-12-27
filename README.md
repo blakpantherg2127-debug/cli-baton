@@ -67,7 +67,7 @@ itself, or name one with `--verify "<command>"`: "done" means it passes. When a 
 session and there are no tests, it checks the work against what you asked.
 
 Then work as usual. When an agent hits its limit, you get a notification, and with `--relay auto` the
-relay is already running.
+relay is already running. Want it on your phone too? `cli-baton notify setup`.
 
 ## The commands you'll use
 
@@ -82,6 +82,7 @@ cli-baton undo                            # in a folder without git: take all of
 cli-baton back                            # back from your limit: what the other agent did and what is left
 cli-baton models                          # choose who does the work, from a numbered list
 cli-baton dashboard                       # all of it on one local page
+cli-baton settings                        # what it does on its own, and where each choice comes from
 ```
 
 - **It finishes what was interrupted, then stops** and says what is still open. `--keep-going` also does
@@ -90,6 +91,9 @@ cli-baton dashboard                       # all of it on one local page
   took over. `watch --install --relay auto` adds a small hook to Claude Code's user settings that stops that
   one restart and tells you which branch the work is on. `watch --uninstall` takes it out again. If Claude
   Code's helper agents go back to work anyway, the relay saves its work and steps aside.
+- **Set it once:** `cli-baton settings guide` asks four questions (take over by itself, permissions, quiet
+  hours, folders to leave alone); `cli-baton settings` lists every choice and where it comes from, and the
+  dashboard has the same page. Change nothing and it works as it always did.
 - **Need your computer for something else?** `cli-baton pause` stops everything with its work saved, also after
   a restart; `cli-baton resume` carries on.
 - **OpenCode and Pi** work too (experimental), so a relay can use a cheap or local model. They are used only
@@ -136,10 +140,11 @@ with what went wrong.
 | --- | --- | --- | --- |
 | The app (install scripts) | `%USERPROFILE%\.cli-baton\app` | `~/.cli-baton/app` | `~/.cli-baton/app` |
 | Shared state (usage limits, the relay list, events, the watcher) | `%USERPROFILE%\.cli-baton\state` | `~/Library/Caches/cli-baton` | `$XDG_STATE_HOME/cli-baton` (else `~/.local/state/cli-baton`) |
+| Your own settings (`cli-baton settings`) | `%USERPROFILE%\.cli-baton\config` | `~/Library/Application Support/cli-baton` | `$XDG_CONFIG_HOME/cli-baton` (else `~/.config/cli-baton`) |
 | Each project's sessions, relays and lessons | `.clibaton\` in the project | `.clibaton/` in the project | `.clibaton/` in the project |
 | The same for a folder without git, with its saved copy for `undo` (kept 30 days) | `folders\` in the shared state | `~/Library/Application Support/cli-baton/folders` | `folders/` in the shared state |
 
-`CLI_BATON_HOME` sets the app folder and `CLI_BATON_STATE_DIR` the shared state folder, on any
+`CLI_BATON_HOME` sets the app folder and `CLI_BATON_STATE_DIR` the shared state folder (`CLI_BATON_CONFIG_DIR` your settings), on any
 system. On Windows, cli-baton before 0.2.0 kept its state in `%LOCALAPPDATA%\cli-baton`; the first
 run of 0.2.0 copies it to the new folder once and changes nothing in the old one. `cli-baton doctor`
 says which folder is in use.

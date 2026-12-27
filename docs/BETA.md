@@ -41,9 +41,10 @@ history, track record). It never touches your projects' `.clibaton/` folders.
 | --- | --- | --- | --- |
 | The app (install scripts) | `%USERPROFILE%\.cli-baton\app` | `~/.cli-baton/app` | `~/.cli-baton/app` |
 | Shared state (usage limits, the relay list, events, the watcher) | `%USERPROFILE%\.cli-baton\state` | `~/Library/Caches/cli-baton` | `$XDG_STATE_HOME/cli-baton` (else `~/.local/state/cli-baton`) |
+| Your own settings (`cli-baton settings`) | `%USERPROFILE%\.cli-baton\config` | `~/Library/Application Support/cli-baton` | `$XDG_CONFIG_HOME/cli-baton` (else `~/.config/cli-baton`) |
 | Each project's sessions, relays and lessons | `.clibaton\` in the project | `.clibaton/` in the project | `.clibaton/` in the project |
 
-`CLI_BATON_HOME` sets the app folder and `CLI_BATON_STATE_DIR` the shared state folder, on any
+`CLI_BATON_HOME` sets the app folder and `CLI_BATON_STATE_DIR` the shared state folder (`CLI_BATON_CONFIG_DIR` your settings), on any
 system. On Windows, cli-baton before 0.2.0 kept its state in `%LOCALAPPDATA%\cli-baton`; the first
 run of 0.2.0 copies it to the new folder once and changes nothing in the old one. `cli-baton doctor`
 says which folder is in use.

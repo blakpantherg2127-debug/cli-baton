@@ -188,7 +188,7 @@ const tooBig = (root, why) => new GatewayError(`cli-baton can't take over in ${r
 async function hidden(e, args, { index, stdin, signal, ok = false } = {}) {
   const env = index ? { ...process.env, GIT_INDEX_FILE: join(e.git, index) } : process.env;
   const r = await runProcess({ bin: "git", args: [`--git-dir=${e.git}`, `--work-tree=${e.root}`, ...args], cwd: e.root, env, stdin: stdin ?? "", signal, timeoutMs: 20 * 60000, maxOutputBytes: 256 * 1024 * 1024, raw: true });
-  if (r.code !== 0 && !ok) throw Object.assign(new GatewayError(`cli-baton could not save ${e.root}: ${String(r.stderr).trim().split("\n")[0]}`, { code: "BACKEND_ERROR", hint: "Nothing in the folder was changed." }), { stderr: String(r.stderr) });
+  if (r.code !== 0 && !ok) throw Object.assign(new GatewayError(`cli-baton could not save ${e.root}: ${String(r.stderr).trim().split("\n")[0] || `git ${args.find((a) => !a.startsWith("-"))} ended with ${r.code ?? r.signal} and said nothing`}`, { code: "BACKEND_ERROR", hint: "Nothing in the folder was changed." }), { stderr: String(r.stderr) });
   return { ok: r.code === 0, out: r.stdout };
 }
 
