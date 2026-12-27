@@ -61,7 +61,7 @@ import { appendEvent, makeEvent } from "./events.js";
 import { createWebhookSender } from "./webhooks.js";
 import { relayTitle } from "./relay-status.js";
 import { RE as HANDOFF_RE, isAsk, isOwnPrompt } from "./handoff.js";
-import { checkers, material, evidenceDeps, ask, implementerAdapters } from "./certify.js";
+import { checkers, material, evidenceDeps, ask, implementerAdapters, addTime } from "./certify.js";
 export { FINAL_STATUSES, RELAY_EXIT, exitCodeFor, queueExitCode } from "./relay-status.js";
 import { mkdtempSync } from "node:fs";
 import { trackRecordFor, taskKind, langOf } from "./track-record.js";
@@ -985,7 +985,7 @@ async function runRelay(gw, o) {
       // and whether each acceptance check really fails without the change (or it proves nothing).
       // A failing baseline runs once more: a test that fails and then passes is flaky, not part of
       // the task, so it isn't counted among the failures the task starts with.
-      const once = () => runVerify(st.verify, o.cwd, { signal: o.signal, env: gw.env, timeoutMs: baseLimit }).catch(() => null);
+      const once = () => timedVerify(st, st.verify, o.cwd, { signal: o.signal, env: gw.env, timeoutMs: baseLimit }).catch(() => null);
       const v = await rerunIfFlaky(st, await once(), once, info, { always: true });
       // The tests can't even start: every one fails to import a package that isn't installed (found for
       // real, D-217: a fresh clone without its Python packages, "9 failed, 0 passed"; two agent turns
@@ -1368,7 +1368,7 @@ async function runRelay(gw, o) {
       return null;
     }
     if (!u?.merged) break;
-    lastTests = summarize(await rerunIfFlaky(st, await runVerify(st.verify, o.cwd, vopts(st, o, gw)).catch(() => null), () => runVerify(st.verify, o.cwd, vopts(st, o, gw)).catch(() => null), info));
+    lastTests = summarize(await rerunIfFlaky(st, await timedVerify(st, st.verify, o.cwd, vopts(st, o, gw)).catch(() => null), () => timedVerify(st, st.verify, o.cwd, vopts(st, o, gw)).catch(() => null), info));
     if (!passesTask(st, lastTests)) {
       writeRelay(gw, st);
       info(`  ✗ not done yet: after merging the latest ${st.into}, \`${st.verify}\` ${lastTests?.summary ?? "fails"}`);
@@ -1451,7 +1451,8 @@ async function runRelay(gw, o) {
       const L = st.ledger;
       const rev = L?.rev ?? 0;
       const strict = st.verifyRequirements !== false && Boolean(L?.items?.length);
-      const deps = { ...evidenceDeps(st, o, gw), failedBefore: failedBefore(gw, st, o, info) };
+      // The relay's own test command just passed on this commit: a checker that gives it isn't run again (D-275).
+      const deps = { ...evidenceDeps(st, o, gw, { known: passes(lastTests) ? [[st.verify, { exitCode: 0, changed: false, failures: [], output: "" }]] : [] }), failedBefore: failedBefore(gw, st, o, info) };
       let mat = null;
       const opts = async (review) => ({ review, strict, noChange, tree, mat: (mat ??= await material(st, o, live(L))), deps, addSpend, at: now() });
       // 1. What was asked, checked by a separate read-only context (a mandatory reviewer checks it below instead).
@@ -1595,8 +1596,8 @@ async function runRelay(gw, o) {
           // The passing check ran before the commit: run it again on the committed revision.
           let v;
           try {
-            v = await runVerify(st.verify, o.cwd, vopts(st, o, gw));
-            v = await rerunIfFlaky(st, v, () => runVerify(st.verify, o.cwd, vopts(st, o, gw)), info, { always: true, twice: true });
+            v = await timedVerify(st, st.verify, o.cwd, vopts(st, o, gw));
+            v = await rerunIfFlaky(st, v, () => timedVerify(st, st.verify, o.cwd, vopts(st, o, gw)), info, { always: true, twice: true });
           } catch (e) { if (o.signal?.aborted) continue; throw e; }
           lastTests = summarize(v);
           if (t) t.tests = lastTests;
@@ -1674,7 +1675,7 @@ async function runRelay(gw, o) {
     const headBefore = (await git(o.cwd, ["rev-parse", "HEAD"], o.signal)).out || null;
     // Each turn's verify run gets an id of its own, so its result can't be confused with an earlier one.
     const runId = `${st.sessionId}#${st.turns.length + 1}@${now()}-${Math.random().toString(36).slice(2, 8)}`;
-    let result = null, failure = null, snap = null;
+    let result = null, failure = null, snap = null, turnStart = 0;
     const stops = {};
     for (const target of ordered) {
       info(`\n── turn ${st.turns.length + 1} on ${target}${last && target !== last ? ` (handoff from ${last})` : ""}`);
@@ -1698,9 +1699,13 @@ async function runRelay(gw, o) {
       // commit with a "current diff" that was already committed (found in a rehearsal, D-246).
       await freshWorkspace(gw, st, o);
       try {
+        turnStart = Date.now();
         result = await streamAgentTurn(gw, `@${target}`, turnText, { sessionId: st.sessionId, mode: "agent", allowEdits: true, ...(o.fullAccess != null ? { fullAccess: o.fullAccess } : {}), ...(o.permissions ? { permissions: o.permissions } : {}), cwd: o.cwd, verify: st.verify, verifyRunId: runId, verifyTimeoutMs: st.verifyTimeoutMs ?? VERIFY_LIMIT_MS, ...turnLimit(gw, st), signal: o.signal }, out);
+        addTime(st, "agent", Date.now() - turnStart - turnTestsMs(gw, st, runId));
+        addTime(st, "tests", turnTestsMs(gw, st, runId));
         break;
       } catch (e) {
+        addTime(st, "agent", Date.now() - turnStart);
         failure = e;
         // A turn cut off by a limit, a timeout or Ctrl-C may have left real edits: commit them before
         // anyone else works, so the next agent starts from a saved state, "work so far is on the
@@ -1748,20 +1753,20 @@ async function runRelay(gw, o) {
     // would pass a regression (reproduced: verify output over its limit reused the last pass).
     lastTests = summarize(ws && ws.runId === runId ? ws : null) ?? { command: st.verify, exitCode: null, incomplete: "NO_RESULT", passed: 0, failed: 0, summary: "no result for this turn", failures: [] };
     await afterTurn(o, st, info, snap, o.signal);
-    if (!passesTask(st, lastTests)) lastTests = summarize(await rerunIfFlaky(st, lastTests, () => runVerify(st.verify, o.cwd, vopts(st, o, gw)).catch(() => null), info));
+    if (!passesTask(st, lastTests)) lastTests = summarize(await rerunIfFlaky(st, lastTests, () => timedVerify(st, st.verify, o.cwd, vopts(st, o, gw)).catch(() => null), info));
     let passed = passesTask(st, lastTests);
     const commit = await checkpoint(o.cwd, info, `relay turn ${st.turns.length + 1} (${result.target}): ${passed ? "tests pass" : lastTests.summary ?? `${lastTests.failed} failing`}`, o.signal);
     // The agent changed nothing and the tests still fail. Before that counts as no progress, run
     // them once more on the same code: a test the task started with may be one that flakes.
     const unchanged = commit.ok && Boolean(kept(st.turns.at(-1))?.diffHash) && kept(st.turns.at(-1)).diffHash === commit.treeHash;
     if (!passed && unchanged) {
-      lastTests = summarize(await rerunIfFlaky(st, lastTests, () => runVerify(st.verify, o.cwd, vopts(st, o, gw)).catch(() => null), info, { always: true }));
+      lastTests = summarize(await rerunIfFlaky(st, lastTests, () => timedVerify(st, st.verify, o.cwd, vopts(st, o, gw)).catch(() => null), info, { always: true }));
       passed = passesTask(st, lastTests);
     }
     // A commit hook changed what was committed: the passing run was on other code. Run it on the commit.
     if (passed && commit.ok && commit.hookChanged) {
       info(`  a commit hook changed what was committed; running \`${st.verify}\` again on the commit`);
-      lastTests = summarize(await rerunIfFlaky(st, await runVerify(st.verify, o.cwd, vopts(st, o, gw)).catch(() => null), () => runVerify(st.verify, o.cwd, vopts(st, o, gw)).catch(() => null), info));
+      lastTests = summarize(await rerunIfFlaky(st, await timedVerify(st, st.verify, o.cwd, vopts(st, o, gw)).catch(() => null), () => timedVerify(st, st.verify, o.cwd, vopts(st, o, gw)).catch(() => null), info));
       passed = passesTask(st, lastTests);
     }
     addSpend(st, result);
@@ -2458,7 +2463,7 @@ async function oldTestsStillPass(gw, st, o, info) {
   const put = await git(o.cwd, ["checkout", ref, "--", ...files], o.signal);
   if (!put.ok) return null;
   try {
-    const once = () => runVerify(st.verify, o.cwd, vopts(st, o, gw)).catch((e) => ({ exitCode: null, summary: e.message }));
+    const once = () => timedVerify(st, st.verify, o.cwd, vopts(st, o, gw)).catch((e) => ({ exitCode: null, summary: e.message }));
     const r = await rerunIfFlaky(st, await once(), once, info, { always: true, twice: true });
     return { files, ok: passes(r), failures: failNames(r) };
   } finally {
@@ -2472,23 +2477,42 @@ async function oldTestsStillPass(gw, st, o, info) {
  * didn't finish, another exit code, a test that fails only now) counts against the work, as before (D-263).
  */
 export function failedBefore(gw, st, o, info) {
-  const seen = new Map();
+  // The code from before never changes, so each command's result there is kept with the relay: a later check,
+  // or a resume, doesn't make another copy, set it up and run the command again (D-275).
+  const seen = new Map(Object.entries(st.beforeRuns ?? {}).filter(([, r]) => r?.base === st.base));
   // `exact`: a command of the checker's own must also end its output the same way, so a script that
   // fails for one reason before and another now isn't taken for the same failure (D-273).
   return async (command, now, { exact = false } = {}) => {
     if (!st.base || !Number.isInteger(now?.exitCode)) return false;
-    if (!seen.has(command)) seen.set(command, await inCheckout(gw, st, o, st.base, async (dir, problem) => {
-      // In your own checkout with no setup known, a fresh one may lack what the command needs.
-      if (problem || !(st.setup || st.worktree || detectSetup(dir))) return null;
-      info(`  \`${command}\` fails; running it on the code from before any change`);
-      return runVerify(command, dir, { signal: o.signal, env: gw.env, timeoutMs: 120000 }).catch(() => null);
-    }));
+    if (!seen.has(command)) {
+      const t0 = Date.now();
+      const r = await inCheckout(gw, st, o, st.base, async (dir, problem) => {
+        // In your own checkout with no setup known, a fresh one may lack what the command needs.
+        if (problem || !(st.setup || st.worktree || detectSetup(dir))) return null;
+        info(`  \`${command}\` fails; running it on the code from before any change`);
+        return runVerify(command, dir, { signal: o.signal, env: gw.env, timeoutMs: 120000 }).catch(() => null);
+      });
+      addTime(st, "before", Date.now() - t0);
+      seen.set(command, r);
+      if (r && !r.incomplete) st.beforeRuns = { ...st.beforeRuns, [command]: { base: st.base, exitCode: r.exitCode, failedNames: failNames(r).slice(0, 200), output: String(r.output ?? "").slice(-2000) } };
+    }
     const was = seen.get(command);
     if (!was || was.incomplete || was.exitCode !== now.exitCode) return false;
     const names = new Set(failNames(was));
     if (!(now.failures ?? []).every((f) => names.has(f))) return false;
     return !exact || sameEnding(was.output, now.output);
   };
+}
+
+/** The relay's own run of the test command, its time added to where the relay's time went (D-275). */
+async function timedVerify(st, command, cwd, opts) {
+  const t0 = Date.now();
+  try { return await runVerify(command, cwd, opts); } finally { addTime(st, "tests", Date.now() - t0); }
+}
+
+/** How long the test run after this turn took, from the session's record of it (0 when there was none). */
+function turnTestsMs(gw, st, runId) {
+  try { const t = gw.sessionStore.load(st.sessionId)?.workspace?.tests; return t?.runId === runId && Number.isFinite(t.durationMs) ? t.durationMs : 0; } catch { return 0; }
 }
 
 /** Whether two runs' output ends the same, with times, durations and other numbers set aside. */
