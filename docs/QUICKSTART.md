@@ -1,7 +1,7 @@
 # Quickstart
 
 From install to a first finished relay, in six steps. You need Node 22.13 or newer and git (on
-Windows the installer offers to install them if they're missing), and at least one coding agent signed in: Claude Code (`claude`), Codex (`codex`), Antigravity (`agy`) or
+Windows the installer offers to add what's missing; you never have to use git yourself), and at least one coding agent signed in: Claude Code (`claude`), Codex (`codex`), Antigravity (`agy`) or
 the Gemini CLI (`gemini`). Two agents let cli-baton switch when one hits its limit.
 
 Only use the Claude or Codex **app**? On Windows that's enough: cli-baton uses the program inside the app.
