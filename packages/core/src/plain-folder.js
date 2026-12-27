@@ -321,8 +321,10 @@ export async function diffOf(root, { signal, max = 200000 } = {}) {
 /** What an undo would do now: { changes, edited }, where `edited` are files changed since the job ended. */
 export async function undoPlan(root, { signal } = {}) {
   const { e, job } = await open(root, signal), s = await scan(root, { signal }), now = await snapshot(e, s, signal);
-  const back = await diff(e, job.end, job.start, signal);
-  const since = new Set((await diff(e, job.end, now, signal)).map((x) => x.path)), open_ = new Set((await diff(e, now, job.start, signal)).map((x) => x.path));
+  // After going back to a checkpoint (D-270), what is there now is cli-baton's too: from now to the start.
+  const back = job.left ? await diff(e, now, job.start, signal) : await diff(e, job.end, job.start, signal);
+  // What you changed since: since cli-baton last left the folder (the job's end, or a checkpoint it went back to).
+  const since = new Set((await diff(e, job.left ?? job.end, now, signal)).map((x) => x.path)), open_ = new Set((await diff(e, now, job.start, signal)).map((x) => x.path));
   const todo = back.filter((c) => open_.has(c.path)); // one already as it was needs nothing
   return { changes: todo, edited: todo.filter((c) => since.has(c.path)).map((c) => c.path), undone: Boolean(job.undone), now };
 }
@@ -350,9 +352,58 @@ export async function undoJob(root, { replace = false, signal } = {}) {
   const wrong = new Set((await diff(e, after, job.start, signal)).map((x) => x.path));
   for (const f of [...removed, ...restored]) if (wrong.has(f) && !failed.includes(f)) failed.push(f);
   await keepTree(e, `${job.id}/after-undo-${n}`, after, signal);
-  saveMeta(e, { ...meta, job: { ...job, start: plan.now, end: after, undone: !job.undone, undos: n, empty: s.empty } });
+  saveMeta(e, { ...meta, job: { ...job, start: plan.now, end: after, undone: !job.undone, undos: n, empty: s.empty, left: undefined } });
   const good = (list) => list.filter((f) => !failed.includes(f));
   return { restored: good(restored), removed: good(removed), kept, failed, notCovered: job.notCovered ?? [], undone: !job.undone };
+}
+
+/**
+ * What going back to a checkpoint would do (D-270): the folder as it was after one of the relay's turns
+ * (`commit`, from the relay's own record), or before it started (no commit). Returns { changes, edited, now,
+ * target }: `changes` as from now to there; `edited` are files changed since the relay ended.
+ */
+export async function checkpointPlan(root, { commit = null, signal } = {}) {
+  const { e, job } = await open(root, signal);
+  if (job.undone) throw new GatewayError(`you undid the relay's work in ${basename(e.root)}, so there is no checkpoint to go to`, { code: "INVALID_REQUEST", hint: "`cli-baton undo` brings the work back; then a checkpoint can be chosen." });
+  let target = job.start;
+  if (commit) {
+    const t = await hidden(e, ["rev-parse", "-q", "--verify", `${String(commit).replace(/[^0-9a-f]/gi, "")}^{tree}`], { signal, ok: true });
+    if (!t.ok || !t.out.trim()) throw new GatewayError("that checkpoint isn't in the folder's saved history any more", { code: "INVALID_REQUEST", hint: "`cli-baton undo --list` shows the ones there are." });
+    target = t.out.trim();
+  }
+  const s = await scan(root, { signal }), now = await snapshot(e, s, signal);
+  const changes = await diff(e, now, target, signal);
+  const since = new Set((await diff(e, job.left ?? job.end, now, signal)).map((x) => x.path));
+  return { changes, edited: changes.filter((c) => since.has(c.path)).map((c) => c.path), now, target, empty: s.empty };
+}
+
+/**
+ * Puts the folder back as it was at a checkpoint (D-270). A file you changed since the relay ended is kept,
+ * unless `replace`. The job's start and end stay as they are, so `undo` still goes all the way back and the
+ * relay's last checkpoint brings its work back. Returns { restored, removed, kept, failed }.
+ */
+export async function undoToCheckpoint(root, { commit = null, replace = false, signal } = {}) {
+  const { e, meta, job } = await open(root, signal), plan = await checkpointPlan(root, { commit, signal });
+  const kept = replace ? [] : plan.edited, todo = plan.changes.filter((c) => !kept.includes(c.path));
+  const n = (job.undos ?? 0) + 1;
+  await keepTree(e, `${job.id}/before-undo-${n}`, plan.now, signal);
+  // From now to the checkpoint: D is a file the checkpoint didn't have.
+  const removed = todo.filter((c) => c.status === "D").map((c) => c.path), restored = todo.filter((c) => c.status !== "D").map((c) => c.path), failed = [];
+  for (const f of removed) { try { rmSync(join(e.root, f), { force: true }); } catch { failed.push(f); } }
+  const wasEmpty = new Set(job.empty ?? []);
+  for (const d of new Set(removed.map((f) => dirname(f)))) for (let p = d; p !== "." && !wasEmpty.has(p); p = dirname(p)) { try { rmdirSync(join(e.root, p)); } catch { break; } }
+  if (restored.length) {
+    await hidden(e, ["read-tree", plan.target], { index: "undo.index", signal });
+    await hidden(e, ["checkout-index", "-f", "-q", "-z", "--stdin"], { index: "undo.index", stdin: nul(restored), signal, ok: true });
+  }
+  const s = await scan(root, { signal }), after = await snapshot(e, s, signal);
+  const wrong = new Set((await diff(e, after, plan.target, signal)).map((x) => x.path));
+  for (const f of [...removed, ...restored]) if (wrong.has(f) && !failed.includes(f) && !kept.includes(f)) failed.push(f);
+  await keepTree(e, `${job.id}/after-undo-${n}`, after, signal);
+  // Where cli-baton left the folder: a change after this is yours.
+  saveMeta(e, { ...meta, job: { ...job, undos: n, left: after } });
+  const good = (list) => list.filter((f) => !failed.includes(f));
+  return { restored: good(restored), removed: good(removed), kept, failed };
 }
 
 /** Deletes histories whose job ended over 30 days ago (or was cut off and never touched again). Returns what went. */

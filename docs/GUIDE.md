@@ -69,7 +69,9 @@ worktree), with no model call and no change to anything.
   `--pickup`, where they are the walled agent's work and become the first checkpoint.
 - **No git? It works in the folder itself.** cli-baton saves the folder first, in its own state folder, and
   adds nothing to yours. With no tests there, "done" rests on the check of what you asked. `cli-baton changes` lists what the relay did (`--diff`: every line), and
-  `cli-baton undo` puts every file back as it was when the relay started; `undo` again brings the work back. The dashboard has buttons for both.
+  `cli-baton undo` puts every file back as it was when the relay started; `undo` again brings the work back.
+  `cli-baton undo --list` shows its checkpoints (before it started, and after each turn, with the agent and the
+  tests), and `cli-baton undo --to <n>` puts the folder back as it was at one; the last one brings the work back. The dashboard has buttons for both.
   Files you changed since are kept and named (`--replace` puts those back too). Not saved, so undo can't
   restore them: keys and password files (`.env`, `*.pem` …), installed packages, build output, files over
   50 MB, and git projects inside the folder. When the relay changes a key, a large file or an inner project,
@@ -233,6 +235,11 @@ if another session is still working in that folder, the relay waits until it sto
 relay already took over. So `watch --install --relay auto` adds a small hook to Claude Code's user
 settings (`~/.claude/settings.json`) that stops that one restart and tells you which branch the work is
 on. It never touches what you type, and `watch --uninstall` takes it out again.
+
+**Coming back:** when you go back to the session a relay took over, your first prompt there goes through as it
+is, and Claude Code also gets a few lines on what the other agent did and what is left: who worked on it, how
+many turns, the tests, how it ended, its open items and where the work is. Once per relay. Back in Codex or
+anywhere else, `cli-baton back` in that folder prints the same.
 
 That hook can't see everything: Claude Code wakes a stopped session's helper agents without a prompt. When they,
 or the session itself, go back to changing files, the relay commits what it did on its branch, which stays

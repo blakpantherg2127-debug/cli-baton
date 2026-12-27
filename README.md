@@ -78,7 +78,8 @@ cli-baton continue                        # carry on yourself in the next agent
 cli-baton status                          # which agents are ready, and which wait for a reset
 cli-baton report                          # what happened while you were away
 cli-baton changes                         # in a folder without git: what the relay did there
-cli-baton undo                            # in a folder without git: take all of it back
+cli-baton undo                            # in a folder without git: take all of it back (--to <n>: to a checkpoint)
+cli-baton back                            # back from your limit: what the other agent did and what is left
 cli-baton models                          # choose who does the work, from a numbered list
 cli-baton dashboard                       # all of it on one local page
 ```

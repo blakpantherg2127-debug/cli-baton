@@ -46,7 +46,11 @@ test("Claude Code's own restart is stopped when a relay finished the task, or is
 
 test("nothing else is stopped: your own prompts, other sessions, a later limit, no relay", () => {
   const p = project();
-  assert.equal(restartAnswer({ ...p.input, prompt: "continue" }), null);
+  // Your own first prompt after the relay goes through, with a few lines of what it did (D-270); never stopped.
+  const first = restartAnswer({ ...p.input, prompt: "continue" });
+  assert.equal(first.decision, undefined);
+  assert.match(first.hookSpecificOutput.additionalContext, /on branch baton\/relay-1/);
+  assert.equal(restartAnswer({ ...p.input, prompt: "continue" }), null, "the note comes once");
   assert.equal(restartAnswer({ ...p.input, prompt: "why did it say: Your claude.ai usage limit has reset?" }), null);
   assert.equal(restartAnswer({ ...p.input, session_id: "s2" }), null);
   // You carried on in the session after that relay, and hit the next limit with no relay for it.
@@ -66,6 +70,10 @@ test("a relay that stopped early: Claude goes on, told what is already there", (
 test("the hook as Claude Code runs it: an answer on stdout, silence and exit 0 for anything else", () => {
   const p = project(), run = (input) => spawnSync(process.execPath, [HOOK], { input, encoding: "utf8" });
   assert.equal(JSON.parse(run(JSON.stringify(p.input)).stdout).decision, "block");
+  // Your own prompt: let through; the first one after the relay carries the note (D-270), never a decision.
+  const own = JSON.parse(run(JSON.stringify({ ...p.input, prompt: "fix the tests" })).stdout);
+  assert.equal(own.decision, undefined);
+  assert.match(own.hookSpecificOutput.additionalContext, /worked on this task/);
   for (const input of [JSON.stringify({ ...p.input, prompt: "fix the tests" }), "not json", ""]) {
     const r = run(input);
     assert.deepEqual([r.status, r.stdout, r.stderr], [0, "", ""]);

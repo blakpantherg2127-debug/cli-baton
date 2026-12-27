@@ -21,7 +21,7 @@ const flags = new Set(rest.filter((a) => a.startsWith("--")));
 }
 const flag = (name, dflt) => { const i = rest.indexOf(name); return i >= 0 && rest[i + 1] && !rest[i + 1].startsWith("--") ? rest[i + 1] : dflt; };
 /** Options that take a value. */
-const VALUE_FLAGS = ["--port", "--config", "--tools", "--host", "--out", "--from", "--id", "--model", "--session", "--below", "--on", "--file", "--prompt", "--verify", "--matcher", "--max-turns", "--max-hours", "--relay", "--review-by", "--review-rounds", "--verify-rounds", "--correct", "--log", "--max-cost", "--max-tokens", "--max-crashes", "--max-restarts", "--queue", "--workers", "--setup", "--check", "--hidden-check", "--protect", "--switch-after", "--switch-at", "--brief", "--for", "--verify-timeout", "--add", "--forget", "--record-install", "--ref", "--repo", "--prefix", "--order", "--skip", "--webhook", "--test-webhook", "--since", "--limit", "--permissions"];
+const VALUE_FLAGS = ["--to", "--port", "--config", "--tools", "--host", "--out", "--from", "--id", "--model", "--session", "--below", "--on", "--file", "--prompt", "--verify", "--matcher", "--max-turns", "--max-hours", "--relay", "--review-by", "--review-rounds", "--verify-rounds", "--correct", "--log", "--max-cost", "--max-tokens", "--max-crashes", "--max-restarts", "--queue", "--workers", "--setup", "--check", "--hidden-check", "--protect", "--switch-after", "--switch-at", "--brief", "--for", "--verify-timeout", "--add", "--forget", "--record-install", "--ref", "--repo", "--prefix", "--order", "--skip", "--webhook", "--test-webhook", "--since", "--limit", "--permissions"];
 const positional = rest.filter((a, i) => !a.startsWith("--") && !(i > 0 && rest[i - 1].startsWith("--") && VALUE_FLAGS.includes(rest[i - 1])));
 /** Every value of a flag that may be given more than once (--check a --check b). */
 const all = (name) => rest.flatMap((a, i) => (a === name && rest[i + 1] && !rest[i + 1].startsWith("--") ? [rest[i + 1]] : []));
@@ -44,7 +44,8 @@ Setting up
   setup                  first run: checks Node and your agents, offers the watcher and the in-agent skill
   doctor                 what is installed and signed in, and what each CLI version supports
   status                 which agents are ready, and which are waiting for a reset
-  changes / undo         in a folder without git: what a relay did, and taking all of it back
+  back                   back from your limit: what the other agent did here and what is left, in a few lines
+  changes / undo         in a folder without git: what a relay did, and taking it back (all, or to a checkpoint)
   pause / resume         stop everything with its work saved (to play a game, say), and carry on later
 
 More: cli-baton help relay   every relay option
@@ -160,11 +161,14 @@ The main path: watch, continue, relay
                          or project shows; with none, the work is checked against what you asked).
   watch --install [--relay auto|"npm test"] | --uninstall | --status
                          start watch at login (per user: Startup folder, LaunchAgent or systemd user unit)
+  back [--json]          what the other agent did in this folder while you were at your limit, and what is
+                         left (Claude Code is told the same on your first prompt in that session)
   changes [--diff] [--json]
                          what the last relay did in this folder, when the folder has no git
-  undo [--yes] [--replace]
+  undo [--yes] [--replace] [--list | --to <checkpoint>]
                          take all of it back: every file is as it was when the relay started. Files you
-                         changed since are kept (--replace: put back too). \`undo\` again brings the work back
+                         changed since are kept (--replace: put back too). \`undo\` again brings the work back.
+                         --list: the checkpoints (before it started, after each turn); --to <n>: back to one
   pause                  stop every relay and queue, with its work saved, and start none until \`resume\`,
                          also after a restart of the computer
   resume                 lift the pause and carry on with what it stopped
@@ -965,9 +969,33 @@ Then run \`${SELF} detect\` again. \`${SELF} doctor\` explains anything that loo
       console.log(flags.has("--json") ? JSON.stringify(c, null, 2) : renderChanges(c));
       return 0;
     }
+    case "back": {
+      // Coming back (D-270): what the other agent did here and what is left, in a few lines. Claude Code gets
+      // the same on your first prompt in the session a relay took over; for Codex and the rest, this.
+      const { listRelays } = await import("../src/relay.js"), { backNote } = await import("../src/restart-check.js");
+      const st = listRelays({ stateDir: stateHere() }).filter((r) => r.turns?.length).sort((a, b) => (b.startedAt ?? 0) - (a.startedAt ?? 0))[0];
+      if (!st) { console.log("No relay has worked in this folder yet, so there is nothing to catch up on."); return 0; }
+      console.log(flags.has("--json") ? JSON.stringify({ note: backNote(st), status: st.status, branch: st.plain ? null : st.branch, folder: st.plain ?? null, turns: st.turns.length, stillOpen: st.stillOpen ?? [] }, null, 2) : backNote(st));
+      return 0;
+    }
     case "undo": {
-      const { prepareUndo, renderUndoPlan, runUndo, renderUndone } = await import("../src/changes.js");
+      const { prepareUndo, renderUndoPlan, runUndo, renderUndone, checkpointsOf, renderCheckpoints, prepareUndoTo, renderUndoToPlan, runUndoTo, renderUndoneTo } = await import("../src/changes.js");
       const replace = flags.has("--replace");
+      // A chosen checkpoint, not only the start (D-270).
+      if (flags.has("--list")) { console.log(renderCheckpoints(checkpointsOf(process.cwd()))); return 0; }
+      if (flag("--to") != null) {
+        const p = await prepareUndoTo(process.cwd(), flag("--to"), { replace });
+        console.log(renderUndoToPlan(p));
+        if (!p.files.length) return 0;
+        if (!flags.has("--yes") && !await ask("\nGo ahead?")) {
+          const asked = process.stdin.isTTY && process.stdout.isTTY;
+          console.log(asked ? "Nothing was changed." : `\nNothing was changed: add --yes to go ahead (cli-baton undo --to ${flag("--to")} --yes${replace ? " --replace" : ""}).`);
+          return asked ? 0 : 1;
+        }
+        const r = await runUndoTo(p, { replace });
+        console.log(`\n${renderUndoneTo(r, p)}`);
+        return r.failed.length ? 1 : 0;
+      }
       const p = await prepareUndo(process.cwd(), { replace });
       console.log(renderUndoPlan(p));
       if (!p.files.length) return 0;
