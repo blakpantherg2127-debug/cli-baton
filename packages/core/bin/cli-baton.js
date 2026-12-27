@@ -444,6 +444,16 @@ async function main() {
           if (said) console.log(said);
         }
       }
+      // The one choice people make once (D-271): asked on a terminal only, never with --yes, so a scripted
+      // setup does what it always did. No is the default.
+      if (watcher && !flags.has("--yes") && process.stdin.isTTY && process.stdout.isTTY) {
+        const st = await import("../src/settings.js");
+        if (!st.settingValue("takeover").value && await ask("\nWhen Claude Code or Codex stops at its usage limit, should cli-baton finish the task by itself on your other agents? (you can change it later: cli-baton settings)")) {
+          st.setUserSetting("takeover", "on");
+          console.log("✓ takeover is on: at a limit, the watcher starts a relay to finish the task.");
+          await takeoverTurnedOn();
+        }
+      }
       // A skill in Claude Code and Codex, so "continue my last session" works inside them (D-180).
       if (!flags.has("--no-skill")) {
         const sk = await import("../src/skill-install.js");
