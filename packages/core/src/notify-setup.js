@@ -1,7 +1,8 @@
 // `cli-baton notify setup` (D-267): pick a service, paste one thing, get a test message. No environment
 // variables. What you paste goes to a file in your own config folder that only you can read (notify.js,
 // notifyFile), never into a project, and is never printed or logged.
-import { randomBytes } from "node:crypto";
+import { randomBytes, randomInt } from "node:crypto";
+import { Writable } from "node:stream";
 import { channelName, findApprise, isDiscordWebhook, isHttpUrl, isSlackWebhook, saveChannel, sendNotification, telegramApi } from "./notify.js";
 
 export const SERVICES = [
@@ -23,19 +24,40 @@ async function telegram(env, fetchFn, token, method, query = "") {
   try { res = await fetchFn(`${telegramApi(env)}/bot${token}/${method}${query}`, { signal: AbortSignal.timeout(15000) }); } catch (e) { throw new Error(e?.name === "TimeoutError" ? "Telegram didn't answer" : "Telegram couldn't be reached"); }
   let j = null; try { j = await res.json(); } catch { /* not JSON */ }
   if (res.status === 401 || res.status === 404) throw new Error("Telegram doesn't know that token: copy it again from @BotFather");
-  if (res.status === 409) throw new Error("this bot has a webhook set elsewhere, so cli-baton can't read its messages");
+  if (res.status === 409) throw new Error("something else is reading this bot's messages (a webhook, or a cli-baton watcher with a button waiting: stop it for a minute), so cli-baton can't");
   if (!res.ok || !j?.ok) throw new Error(`Telegram answered HTTP ${res.status}`);
   return j.result;
 }
 
-/** The private chat that wrote to the bot last: { id, name }, or null. */
-export async function newestChat(env, fetchFn, token) {
-  const updates = await telegram(env, fetchFn, token, "getUpdates", "?limit=100&timeout=0");
+// Telegram keeps the last filter it was given, and the watcher asks for button presses only (D-268), so
+// messages are always asked for by name.
+const messages = (waitS) => `?limit=100&timeout=${waitS}&allowed_updates=${encodeURIComponent('["message"]')}`;
+
+/** The private chat that sent the bot `code`: { id, name }, or null. Anyone may write to a bot; only you know the code. */
+export async function chatThatSent(code, env, fetchFn, token) {
+  const updates = await telegram(env, fetchFn, token, "getUpdates", messages(10));
   for (const u of [...(updates ?? [])].reverse()) {
-    const m = u.message ?? u.edited_message;
-    if (m?.chat?.type === "private" && m.chat.id != null) return { id: String(m.chat.id), name: m.chat.first_name ?? m.chat.username ?? "you" };
+    const m = u.message;
+    if (m?.chat?.type === "private" && m.chat.id != null && String(m.text ?? "").trim() === code) return { id: String(m.chat.id), name: String(m.chat.first_name ?? m.chat.username ?? "you").replace(/[\x00-\x1f\x7f-\x9f]/g, "").slice(0, 60) };
   }
   return null;
+}
+
+/**
+ * Questions on a terminal: { ask, askSecret, close }. What is typed after askSecret isn't shown, however
+ * long it is: readline's own echo goes nowhere until the answer is in.
+ */
+export async function terminalAsker({ input = process.stdin, output = process.stdout } = {}) {
+  const { createInterface } = await import("node:readline/promises");
+  let hidden = false;
+  const through = new Writable({ write(chunk, enc, done) { if (!hidden) output.write(chunk); done(); } });
+  Object.defineProperty(through, "columns", { get: () => output.columns });
+  const rl = createInterface({ input, output: through, terminal: true });
+  return {
+    ask: (q) => rl.question(q),
+    askSecret: async (q) => { output.write(q); hidden = true; try { return await rl.question(""); } finally { hidden = false; output.write("\n"); } },
+    close: () => rl.close()
+  };
 }
 
 /**
@@ -59,14 +81,17 @@ export async function setupService(kind, { ask, askSecret = ask, say = () => {},
     let me;
     try { me = await telegram(env, fetchFn, token, "getMe"); } catch (e) { return fail(say, `${e.message}.`); }
     // The chat comes from your own message to the bot, so no id has to be looked up or typed (an idea from
-    // OpenClaw's pairing: never open a bot up just to find who you are).
+    // OpenClaw's pairing: never open a bot up just to find who you are). It must hold the number shown here:
+    // this chat may press Stop and Undo later, and anyone can write to a bot.
+    const code = String(randomInt(100000, 1000000));
     let chat = null;
+    try { await telegram(env, fetchFn, token, "getUpdates", messages(0)); } catch (e) { return fail(say, `${e.message}.`); }
     for (let tries = 0; tries < 5 && !chat; tries++) {
-      await ask(`Now send any message to @${me?.username ?? "your bot"} in Telegram, then press Enter here.`);
-      try { chat = await newestChat(env, fetchFn, token); } catch (e) { return fail(say, `${e.message}.`); }
-      if (!chat) say("No message has reached the bot yet.");
+      await ask(`Now send this number to @${me?.username ?? "your bot"} in Telegram: ${code}\nThen press Enter here. `);
+      try { chat = await chatThatSent(code, env, fetchFn, token); } catch (e) { return fail(say, `${e.message}.`); }
+      if (!chat) say("That number hasn't reached the bot yet.");
     }
-    if (!chat) return fail(say, "No message reached the bot, so nothing was saved.");
+    if (!chat) return fail(say, "The number didn't reach the bot, so nothing was saved.");
     say(`Found your chat with the bot (${chat.name}). Only this chat will get messages, and only it can press buttons.`);
     value = { token, chat: chat.id };
   } else if (kind === "discord" || kind === "slack") {

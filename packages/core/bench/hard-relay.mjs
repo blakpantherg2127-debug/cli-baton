@@ -3,6 +3,10 @@
 //   plain  one careful prompt, one turn
 //   again  the same session, then told once to check its work against the request and go on
 //   relay  `cli-baton relay` with the goal and the project's test command
+//   cut    the same relay with Claude Code first, stopped partway through its work with its usage-limit
+//          message (cut-claude.mjs); Codex has to finish it. `cut` in the result says how far Claude got
+//   check  no work: relay's check alone, on the real solution and on one that leaves something out
+//          (--core <packages/core of another checkout> uses that version's check, to compare two)
 // `again` is what relay has to beat: a second look costs a sentence. The agent gets a repository with one
 // commit, so the real change isn't in its history, and is never told where the tasks or checks are.
 //   node bench/hard-relay.mjs --agent codex --arms plain,relay --tasks a,b [--jobs 2] [--out file]
@@ -10,11 +14,12 @@
 import { readFileSync, writeFileSync, mkdtempSync, existsSync, mkdirSync, symlinkSync, rmSync } from "node:fs";
 import { tmpdir, homedir } from "node:os";
 import { join, dirname } from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { createHash } from "node:crypto";
 import { execFileSync, spawn } from "node:child_process";
 import { createGateway } from "../src/index.js";
 import { relay, readRelay } from "../src/relay.js";
+import { claudeBin } from "../src/adapters/claude.js";
 import { pathScrubber } from "../src/spec.js";
 
 const HERE = dirname(fileURLToPath(import.meta.url)), TASKS = join(HERE, "hard-tasks"), args = process.argv.slice(2);
@@ -70,10 +75,14 @@ async function judge(s, branch) {
 }
 
 // Only the agent under test, so relay's checker is the same model and no other plan is used.
-const gateway = (stateDir) => createGateway({ detect: false, stateDir, sharedStateDir: false, config: { targets: { [agent]: { adapter: agent, model: process.env[`BENCH_${agent.toUpperCase()}_MODEL`], provider: agent } }, aliases: { A: [agent] } } });
+const target = (a, more) => ({ adapter: a, model: process.env[`BENCH_${a.toUpperCase()}_MODEL`], provider: a, ...more });
+const gateway = (stateDir, targets = { [agent]: target(agent) }, env = process.env) => createGateway({ detect: false, stateDir, sharedStateDir: false, env, config: { targets, aliases: { A: Object.keys(targets) } } });
+const hash = (t) => createHash("sha1").update(t).digest().readUInt32BE(0) / 2 ** 32;
 
 async function run(id, arm, record) {
-  const s = start(id), state = mkdtempSync(join(tmpdir(), "state-")), gw = await gateway(state);
+  const s = start(id), state = mkdtempSync(join(tmpdir(), "state-")), mark = join(state, "cut.json"), isCut = arm === "cut";
+  // Cut 5 to 35 seconds after the first change, a point fixed per task.
+  const gw = await (isCut ? gateway(state, { claude: target("claude", { bin: join(HERE, "cut-claude.mjs") }), codex: target("codex") }, { ...process.env, BENCH_REAL_CLAUDE: claudeBin(process.env), BENCH_CUT_MARK: mark, BENCH_CUT_AFTER_MS: process.env.BENCH_CUT_AFTER_MS ?? String(Math.round(5000 + 30000 * hash(id))) }) : gateway(state));
   const used = (r) => ({ tokens: (r.usage?.input ?? 0) + (r.usage?.output ?? 0) });
   const done = async (name, t0, extra) => {
     const out = { task: id, arm: name, agent, seconds: Math.round((Date.now() - t0) / 1000), ...extra };
@@ -82,7 +91,19 @@ async function run(id, arm, record) {
     record(JSON.parse(pathScrubber([[s.root, "<work>"], [state, "<state>"], [tmpdir(), "<tmp>"], [homedir(), "~"]])(JSON.stringify(out))));
   };
   try {
-    if (arm === "plain") {
+    if (arm === "check") {
+      const core = opt("--core", join(HERE, "..")), im = (f) => import(pathToFileURL(join(core, "src", `${f}.js`)).href), c = await im("certify"), q = await im("requirements");
+      const base = git(s.dir, "rev-parse", "HEAD");
+      await sh("node", [join(s.root, "setup.mjs")], { cwd: s.dir });
+      for (const work of ["right", "incomplete"]) {
+        git(s.dir, "checkout", "-q", "-B", work, base);
+        git(s.dir, "apply", "--whitespace=nowarn", join(TASKS, "solutions", `${id}${work === "right" ? "" : ".overfit"}.patch`)); git(s.dir, "add", "-A"); git(s.dir, "commit", "-qm", "work");
+        const L = q.newLedger(s.goal), items = q.live(L), tree = git(s.dir, "rev-parse", "HEAD^{tree}"), st = { base, goal: s.goal, ledger: L, verify: s.verify, learn: false }, o = { cwd: s.dir }, t0 = Date.now();
+        let spent = null;
+        const a = await c.ask(gw, st, o, () => {}, agent, { tree, mat: await c.material(st, o, items), deps: c.evidenceDeps(st, o, gw), at: Date.now(), addSpend: (_, x) => { spent = used(x).tokens; } });
+        record({ task: id, arm: `check-${work}`, agent, seconds: Math.round((Date.now() - t0) / 1000), tokens: spent, saidDone: a.approve === true, correct: work === "right", why: "it approved work that leaves something out", error: a.error, missing: a.missing?.map((m) => `${m.id} ${m.why}`) });
+      }
+    } else if (arm === "plain") {
       git(s.dir, "checkout", "-q", "-b", "work");
       await sh("node", [join(s.root, "setup.mjs")], { cwd: s.dir });
       const o = { sessionId: "p", mode: "agent", allowEdits: true, permissions: "auto", cwd: s.dir, timeoutMs: 1800000 }, commit = (m) => { git(s.dir, "add", "-A"); try { git(s.dir, "commit", "-qm", m); } catch { /* nothing changed */ } };
@@ -93,9 +114,9 @@ async function run(id, arm, record) {
       git(s.dir, "checkout", "-q", "-B", "again"); commit("again"); await done("again", t0 - first, { saidDone: true, answer: r.text, tokens: one + used(r).tokens, branch: "again" });
     } else {
       const log = [], t0 = Date.now();
-      const r = await relay(gw, { cwd: s.dir, repo: s.dir, goal: s.goal, verify: s.verify, on: [agent], permissions: "auto", worktree: true, id: "bench", worktreeDir: mkdtempSync(join(tmpdir(), "wt-")), setup: s.setup, maxTurns: 8, learn: false, out: { write() {} }, info: (l) => log.push(l) });
+      const r = await relay(gw, { cwd: s.dir, repo: s.dir, goal: s.goal, verify: s.verify, on: isCut ? ["claude", "codex"] : [agent], permissions: "auto", worktree: true, id: "bench", worktreeDir: mkdtempSync(join(tmpdir(), "wt-")), setup: s.setup, maxTurns: 8, learn: false, out: { write() {} }, info: (l) => log.push(l) });
       const st = readRelay(gw, "bench");
-      await done("relay", t0, { saidDone: r.status === "done", status: r.status, answer: st.summary, turns: st.turns.length, tokens: (st.spent?.input ?? 0) + (st.spent?.output ?? 0), spentBy: st.spentBy, caught: log.filter((l) => /✗/.test(l)).map((l) => l.trim().slice(0, 400)), branch: st.branch });
+      await done(arm, t0, { ...(isCut ? { cut: existsSync(mark) ? JSON.parse(readFileSync(mark, "utf8")) : null, agents: st.turns.map((t) => t.target) } : {}), saidDone: r.status === "done", status: r.status, answer: st.summary, turns: st.turns.length, tokens: (st.spent?.input ?? 0) + (st.spent?.output ?? 0), spentBy: st.spentBy, caught: log.filter((l) => /✗/.test(l)).map((l) => l.trim().slice(0, 400)), branch: st.branch });
     }
   } catch (e) { record({ task: id, arm, agent, error: `${e.code ?? ""} ${e.message}`.slice(0, 500) }); } finally { await gw.close().catch(() => {}); }
 }

@@ -267,8 +267,8 @@ A relay can tell your phone when it ends **done**, **stuck**, **waiting for a us
 **The easy way:** `cli-baton notify setup`. Pick ntfy, Telegram, Discord, Slack, or Apprise (offered when
 the `apprise` command is installed: then every service Apprise knows works too, with your own Apprise
 setup). Paste the one thing it asks for and you get a test message at once. For ntfy, press Enter and it
-makes a topic of your own; for Telegram you paste the bot's token and send the bot any message, and it
-finds your chat by itself. What you paste goes to `notify.json` in your settings folder (only you can
+makes a topic of your own; for Telegram you paste the bot's token and send the bot the number it shows,
+which is how it knows the chat is yours. What you paste isn't shown on the screen; it goes to `notify.json` in your settings folder (only you can
 read it), never into a project, and is never printed. `cli-baton notify` lists what is set up and
 `cli-baton notify remove <service>` stops one. The same message is not sent twice within half an hour.
 
@@ -298,6 +298,19 @@ Each message holds the project folder's name, the status, one line of summary an
 request's link if there is one. It never holds code, diffs, file contents, tokens or the goal's
 text. A notification that fails is only a warning (`warning: the Telegram notification failed
 (HTTP 401); the relay goes on`). The relay's result doesn't change.
+
+**Buttons on your phone (Telegram).** When Telegram is set up and the watcher is running, a message
+comes with buttons: **Stop** while a relay waits for a usage reset (it pauses everything with its work
+saved, like `cli-baton pause`), **Keep going** when a relay is stuck or stopped (it lifts the pause and
+resumes that relay), and **Undo** for work in a folder without git (it says how many files it would put
+back and asks again; nothing changes until you press **Yes, undo**). The watcher asks Telegram for button
+presses only while a button waits, and opens no port. Only the chat you set up may press; each button
+works once and is gone a day later. Typing to the bot does nothing: it never takes a typed message as a
+command. ntfy, Discord and Slack get the same messages without buttons (anyone who knows an ntfy topic's
+name can read it, and webhooks only send). No watcher running means no buttons, since nothing would
+answer them, and neither does a group or a channel, where anyone could press. Two computers with cli-baton
+need a bot each: Telegram gives a press to whichever asks first, and the other one's button then says it
+expired.
 
 **"No pull request: …" after `relay --pr`.** The relay is done; only the draft pull request
 wasn't made. The message says why and what to run. The usual causes:
