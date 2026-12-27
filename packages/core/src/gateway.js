@@ -821,12 +821,13 @@ export class Gateway {
        * Imports a session: a cli-baton/session/1 file, or a tool's own log with from: "claude" |
        * "codex" | "pi" | "opencode" (converted; the last two are experimental, D-181). Validated before anything is written. Returns { id, records, warnings }.
        */
-      import: (text, { id, from } = {}) => {
+      import: (text, { id, from, needsTurns = false } = {}) => {
         const records = from === "claude" ? fromClaudeCode(text, { id }) : from === "codex" ? fromCodexRollout(text, { id })
           : from === "pi" ? fromPiSession(text, { id }) : from === "opencode" ? fromOpenCodeExport(text, { id })
             : parseSessionText(text).map((r) => upgradeRecord(r));
-        // Any text file became an "imported" session with nothing in it (D-286).
-        if (!records.some((r) => r?.type && r.type !== "session")) throw new GatewayError("there is no conversation in that file", { code: "INVALID_REQUEST", hint: from == null ? "For an agent's own log, say whose it is: --from claude, codex, pi or opencode." : `It doesn't look like a log of ${from}.` });
+        // Any text file became an "imported" session with nothing in it (D-286). `sessions import` asks for
+        // this; a pickup says itself, in its own words, that a session holds no request.
+        if (needsTurns && !records.some((r) => r?.type && r.type !== "session")) throw new GatewayError("there is no conversation in that file", { code: "INVALID_REQUEST", hint: from == null ? "For an agent's own log, say whose it is: --from claude, codex, pi or opencode." : `It doesn't look like a log of ${from}.` });
         if (from == null && records[0]?.type !== "session") records.unshift({ type: "session", spec: SPEC_ID, id: id ?? "imported", created: records.find((r) => r.ts)?.ts ?? new Date(this.now()).toISOString() });
         const v = validateSession(records);
         if (!v.ok) throw new GatewayError(`not a valid ${SPEC_ID} session: ${v.errors.slice(0, 3).map((e) => `line ${e.line}: ${e.message}`).join("; ")}`, { code: "INVALID_REQUEST", details: v.errors });

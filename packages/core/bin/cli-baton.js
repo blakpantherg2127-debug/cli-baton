@@ -1480,7 +1480,7 @@ Then run \`${SELF} detect\` again. \`${SELF} doctor\` explains anything that loo
         return 0;
       }
       if (sub === "import") {
-        const r = gw.sessions.import(readNamedFile(id), { from: flag("--from"), id: flag("--id") });
+        const r = gw.sessions.import(readNamedFile(id), { from: flag("--from"), id: flag("--id"), needsTurns: true });
         console.log(`imported session ${r.id} (${r.records} records${r.warnings.length ? `, ${r.warnings.length} preserved unknown record(s)` : ""})`);
         return 0;
       }
