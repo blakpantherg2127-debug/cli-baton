@@ -263,8 +263,10 @@ address. A script using the token can leave the Origin header out.
 
 A relay can tell your phone when it ends **done**, **stuck**, **waiting for a usage reset** or
 **needs review**, besides the desktop notification. Set one or more channels as environment
-variables, or in the `notify` section of `clibaton.config.json`. Never put them on the command
-line: they'd end up in your shell history.
+variables, or in the `notify` section of a config file you name with `--config`. Never put them on
+the command line: they'd end up in your shell history. A project's own `clibaton.config.json` is not
+read for this: it comes with the repository, so somebody else may have written it (`cli-baton notify`
+says so when one has a `notify` section).
 
 | Channel | Set | How to get it |
 | --- | --- | --- |
@@ -272,8 +274,11 @@ line: they'd end up in your shell history.
 | Telegram | `CLI_BATON_TELEGRAM_TOKEN=<bot token>` and `CLI_BATON_TELEGRAM_CHAT=<chat id>` | Create a bot with @BotFather, send it a message, then open `https://api.telegram.org/bot<token>/getUpdates` to read your chat id. |
 | Discord | `CLI_BATON_DISCORD_WEBHOOK=https://discord.com/api/webhooks/<id>/<token>` | In a channel's settings: Integrations, Webhooks, New Webhook, Copy Webhook URL. |
 
-In the config file, the same as `"notify": { "ntfy": "…", "telegram": { "token": "…", "chat": "…" },
+In that file, the same as `"notify": { "ntfy": "…", "telegram": { "token": "…", "chat": "…" },
 "discord": "…" }`. An environment variable wins over the file. Keep a file with a token out of git.
+
+Which events send a message, and hours with none: `cli-baton settings set notify-on done,stuck` and
+`cli-baton settings set quiet-hours 22:00-07:00` (the test message always goes).
 
 Run `cli-baton notify --test` to send one test message to each channel. It prints ✓ or ✗ for each
 one. `cli-baton notify` alone lists the channels that are set, and any value that looks wrong.

@@ -294,6 +294,7 @@ ul{margin:6px 0 0 18px;padding:0}button.copy{font-size:12px;margin-left:6px}deta
 <h2>Queued</h2><div id="queued"></div>
 <h2>Recent</h2><div id="recent"></div></div>
 <h2>Agents</h2><p class="muted" id="order"></p><div id="agents"></div><p class="muted"><button id="rc" type="button">Refresh Claude usage</button> <span id="rcs">makes one tiny Claude call (Haiku, one word), which uses a sliver of the usage it reads</span></p>
+<div id="setwrap" hidden><h2>Settings</h2><p class="muted" id="setnote"></p><div id="settings"></div></div>
 <div id="devwrap" hidden><h2>Devices</h2><div id="devices"></div></div>
 <div id="act2"><h2>Spending</h2><div id="spend"></div>
 <h2>Verification</h2><div id="finished"></div>
@@ -417,12 +418,23 @@ async function resume(b){const k=b.dataset.path+"|"+b.dataset.id,s=b.parentNode.
   said[k]=j.ok?"resumed (pid "+j.pid+"); log: "+(j.log||".clibaton/relay.log"):"not resumed: "+(j.reason||j.error||r.status)}
  catch(e){said[k]="not resumed: "+e.message}
  if(s)s.textContent=said[k];b.disabled=false;load().then(null,()=>{})}
-if(document.addEventListener)document.addEventListener("click",(e)=>{const t=e.target&&e.target.closest?e.target:null;if(!t)return;const b=t.closest("button.resume");if(b)return resume(b);const p=t.closest("button.pickup");if(p)return pickup(p);const op=t.closest("button.openpr");if(op)return openPr(op);const un=t.closest("button.undo");if(un)return undo(un,false);const uy=t.closest("button.undo-yes");if(uy)return undo(uy,true);const uc=t.closest("button.undo-no");if(uc){delete undos["u|"+uc.dataset.path];return load().then(null,()=>{})}const kp=t.closest("button.keep");if(kp)return post("/dismiss",{project:kp.dataset.path,folder:true});const x=t.closest("button.dismiss");if(x)return post("/dismiss",{project:x.dataset.path,id:x.dataset.id});const xs=t.closest("button.dismiss-session");if(xs)return post("/dismiss",{session:xs.dataset.key});const rv=t.closest("button.revoke");if(rv)return post("/devices/revoke",{id:rv.dataset.id});if(t.id==="newcode")return newCode();const c=t.closest("button.copy");if(c&&navigator.clipboard){navigator.clipboard.writeText(c.dataset.copy).then(()=>{c.textContent="copied"},()=>{c.textContent="copy failed"})}});
+if(document.addEventListener)document.addEventListener("click",(e)=>{const t=e.target&&e.target.closest?e.target:null;if(!t)return;const sv=t.closest("button.setsave");if(sv&&sv.dataset&&sv.dataset.name)return saveSetting(sv.dataset.name,false);const rs=t.closest("button.setreset");if(rs&&rs.dataset&&rs.dataset.name)return saveSetting(rs.dataset.name,true);const b=t.closest("button.resume");if(b)return resume(b);const p=t.closest("button.pickup");if(p)return pickup(p);const op=t.closest("button.openpr");if(op)return openPr(op);const un=t.closest("button.undo");if(un)return undo(un,false);const uy=t.closest("button.undo-yes");if(uy)return undo(uy,true);const uc=t.closest("button.undo-no");if(uc){delete undos["u|"+uc.dataset.path];return load().then(null,()=>{})}const kp=t.closest("button.keep");if(kp)return post("/dismiss",{project:kp.dataset.path,folder:true});const x=t.closest("button.dismiss");if(x)return post("/dismiss",{project:x.dataset.path,id:x.dataset.id});const xs=t.closest("button.dismiss-session");if(xs)return post("/dismiss",{session:xs.dataset.key});const rv=t.closest("button.revoke");if(rv)return post("/devices/revoke",{id:rv.dataset.id});if(t.id==="newcode")return newCode();const c=t.closest("button.copy");if(c&&navigator.clipboard){navigator.clipboard.writeText(c.dataset.copy).then(()=>{c.textContent="copied"},()=>{c.textContent="copy failed"})}});
 $("rc").onclick=async()=>{const b=$("rc");b.disabled=true;$("rcs").textContent="asking Claude…";
  try{const r=await fetch("/refresh-claude",{method:"POST",headers:auth()});const j=await r.json();
   $("rcs").textContent=j.ok?(j.throttled?"refreshed under a minute ago; showing that reading":"refreshed just now on "+j.target):("not refreshed: "+(j.reason||j.error||r.status));await load();}
  catch(e){$("rcs").textContent="not refreshed: "+e.message}finally{setTimeout(()=>{b.disabled=false},60000)}};
-load().catch((e)=>{$("sub").textContent="Could not load: "+e.message});setInterval(()=>load().catch(()=>{}),10000);</script></body></html>`;
+// Settings (D-266): the same list as \`cli-baton settings\`; changed only from this computer's own page.
+let setMsg="";
+function setInput(x,can){const dis=can?"":" disabled";const v=Array.isArray(x.value)?x.value.join(", "):x.value==null?"":String(x.value);
+ if(x.type==="bool")return '<select data-set="'+esc(x.name)+'"'+dis+'><option value="on"'+(x.value?" selected":"")+'>on</option><option value="off"'+(x.value?"":" selected")+'>off</option></select>';
+ if(x.type==="choice")return '<select data-set="'+esc(x.name)+'"'+dis+'>'+x.choices.map((c)=>'<option'+(c===x.value?" selected":"")+'>'+esc(c)+'</option>').join("")+'</select>';
+ return '<input data-set="'+esc(x.name)+'" value="'+esc(v)+'" placeholder="'+esc(x.default)+'" aria-label="'+esc(x.label)+'"'+dis+'>'}
+async function loadSettings(){const r=await fetch("/settings.json",{headers:auth()});if(!r.ok)return;const j=await r.json();$("setwrap").hidden=false;
+ $("setnote").textContent=(j.broken?j.broken+" ":"")+(j.canChange?"Each takes effect for the next relay and the next limit. A project's clibaton.config.json can make them stricter for its folder (cli-baton settings there shows it).":"Settings are changed on the computer running cli-baton; this device can only read them.")+(setMsg?" "+setMsg:"");
+ $("settings").innerHTML='<table><tr><th>setting</th><th>value</th><th>from</th><th></th></tr>'+j.settings.map((x)=>'<tr><td><b>'+esc(x.label)+'</b><div class="muted">'+esc(x.help)+'</div></td><td>'+setInput(x,j.canChange)+'</td><td class="muted">'+esc(x.from==="user"?"your settings":x.from)+'</td><td>'+(j.canChange?'<button type="button" class="setsave" data-name="'+esc(x.name)+'">Save</button>'+(x.from==="user"?' <button type="button" class="setreset" data-name="'+esc(x.name)+'">Default</button>':''):'')+'</td></tr>').join("")+'</table>'}
+async function saveSetting(name,reset){const el=document.querySelector('[data-set="'+name+'"]');const body=reset?{name,reset:true}:{name,value:el?el.value:""};
+ const r=await fetch("/settings",{method:"POST",headers:{...auth(),"content-type":"application/json"},body:JSON.stringify(body)});const j=await r.json().catch(()=>({}));setMsg=j.ok?(j.text||"Saved."):"Not saved: "+(j.reason||j.error||r.status);loadSettings().catch(()=>{})}
+load().catch((e)=>{$("sub").textContent="Could not load: "+e.message});loadSettings().catch(()=>{});setInterval(()=>load().catch(()=>{}),10000);</script></body></html>`;
 
 /**
  * Starts `cli-baton relay --resume --id <id>` in `cwd` as a detached background process, with the
@@ -660,6 +672,26 @@ export async function serveDashboard({ gateway, token, host = "127.0.0.1", port 
           const r = await runUndo(p.root);
           return send(200, { ok: true, text: renderUndone(r, p.root, { hint: false }) });
         } catch (e) { return send(409, { ok: false, reason: gateway.redact(String(e?.message ?? e)) }); } finally { undoing.delete(path); }
+      }
+      // Settings (D-266): anyone who may read the page sees them; only this computer's own page (the token) changes them.
+      if (req.method === "GET" && url.pathname === "/settings.json") {
+        const a = allow(req);
+        if (!a.ok) return refuse(a);
+        const st = await import("./settings.js");
+        return send(200, { settings: st.settingsData(st.resolveSettings({ env: gateway.env ?? process.env })), canChange: a.via === "token", broken: st.settingsBroken(gateway.env ?? process.env) });
+      }
+      if (req.method === "POST" && url.pathname === "/settings") {
+        const a = allow(req, { post: true });
+        if (!a.ok) return refuse(a);
+        if (a.via !== "token") return send(403, { ok: false, reason: "settings are changed on the computer running cli-baton" });
+        let ask;
+        try { ask = JSON.parse(await readBody(req)); } catch (e) { return send(e.status ?? 400, { ok: false, reason: e.status ? e.message : "the request is not JSON" }); }
+        const st = await import("./settings.js"), env = gateway.env ?? process.env, s = st.settingNamed(ask?.name);
+        if (!s) return send(400, { ok: false, reason: "no such setting" });
+        try { if (ask.reset === true) st.resetUserSetting(s.name, env); else st.setUserSetting(s.name, ask.value, env); } catch (e) { return send(400, { ok: false, reason: e.message }); }
+        const r = st.settingValue(s.name, { env });
+        const extra = s.name === "takeover" && r.value ? await st.takeoverReady(env) : "";
+        return send(200, { ok: true, value: r.value, shown: r.shown, from: r.from, text: `${s.label}: ${r.shown}.${extra ? ` ${extra}` : ""}` });
       }
       // Finish a session that stopped at a usage limit: only one this dashboard's own report lists (D-174).
       if (req.method === "POST" && url.pathname === "/pickup") {
