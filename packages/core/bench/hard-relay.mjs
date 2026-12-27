@@ -79,6 +79,9 @@ const target = (a, more) => ({ adapter: a, model: process.env[`BENCH_${a.toUpper
 const gateway = (stateDir, targets = { [agent]: target(agent) }, env = process.env) => createGateway({ detect: false, stateDir, sharedStateDir: false, env, config: { targets, aliases: { A: Object.keys(targets) } } });
 const hash = (t) => createHash("sha1").update(t).digest().readUInt32BE(0) / 2 ** 32;
 
+/** Every refusal in a ledger, whole: the requirement, who refused, why, and a failed command with the end of its output (D-273). */
+const refusals = (L) => (L?.items ?? []).flatMap((i) => (i.evidence ?? []).filter((e) => !e.ok).map((e) => ({ id: i.id, text: i.text, by: e.by, why: e.detail, ...(e.command ? { command: e.command } : {}), ...(e.output ? { output: e.output } : {}) })));
+
 async function run(id, arm, record) {
   const s = start(id), state = mkdtempSync(join(tmpdir(), "state-")), mark = join(state, "cut.json"), isCut = arm === "cut";
   // Cut 5 to 35 seconds after the first change, a point fixed per task.
@@ -92,16 +95,21 @@ async function run(id, arm, record) {
   };
   try {
     if (arm === "check") {
-      const core = opt("--core", join(HERE, "..")), im = (f) => import(pathToFileURL(join(core, "src", `${f}.js`)).href), c = await im("certify"), q = await im("requirements");
+      const core = opt("--core", join(HERE, "..")), im = (f) => import(pathToFileURL(join(core, "src", `${f}.js`)).href), c = await im("certify"), q = await im("requirements"), rl = await im("relay");
       const base = git(s.dir, "rev-parse", "HEAD");
       await sh("node", [join(s.root, "setup.mjs")], { cwd: s.dir });
       for (const work of ["right", "incomplete"]) {
         git(s.dir, "checkout", "-q", "-B", work, base);
         git(s.dir, "apply", "--whitespace=nowarn", join(TASKS, "solutions", `${id}${work === "right" ? "" : ".overfit"}.patch`)); git(s.dir, "add", "-A"); git(s.dir, "commit", "-qm", "work");
-        const L = q.newLedger(s.goal), items = q.live(L), tree = git(s.dir, "rev-parse", "HEAD^{tree}"), st = { base, goal: s.goal, ledger: L, verify: s.verify, learn: false }, o = { cwd: s.dir }, t0 = Date.now();
-        let spent = null;
-        const a = await c.ask(gw, st, o, () => {}, agent, { tree, mat: await c.material(st, o, items), deps: c.evidenceDeps(st, o, gw), at: Date.now(), addSpend: (_, x) => { spent = used(x).tokens; } });
-        record({ task: id, arm: `check-${work}`, agent, seconds: Math.round((Date.now() - t0) / 1000), tokens: spent, saidDone: a.approve === true, correct: work === "right", why: "it approved work that leaves something out", error: a.error, missing: a.missing?.map((m) => `${m.id} ${m.why}`) });
+        const L = q.newLedger(s.goal), tree = git(s.dir, "rev-parse", "HEAD^{tree}"), st = { base, goal: s.goal, ledger: L, verify: s.verify, setup: s.setup, learn: false }, o = { cwd: s.dir, repo: s.dir }, t0 = Date.now();
+        // What the relay does before it asks (when this version of the core has it): the project command a
+        // "keep it passing" sentence names, run by the relay, and the same failure before any change (D-273).
+        const deps = { ...c.evidenceDeps(st, o, gw), ...(rl.failedBefore ? { failedBefore: rl.failedBefore(gw, st, o, () => {}) } : {}) };
+        const settled = q.settleNamedCommands ? await q.settleNamedCommands(L, tree, deps, { verify: s.verify }) : [];
+        const items = q.unmet(L, tree);
+        let spent = 0, a = { approve: true, missing: [] };
+        if (items.length) a = await c.ask(gw, st, o, () => {}, agent, { tree, mat: await c.material(st, o, items), deps, at: Date.now(), only: items, addSpend: (_, x) => { spent = used(x).tokens; } });
+        record({ task: id, arm: `check-${work}`, agent, seconds: Math.round((Date.now() - t0) / 1000), tokens: spent, saidDone: a.approve === true, correct: work === "right", why: "it approved work that leaves something out", error: a.error, settled, missing: a.missing?.map((m) => `${m.id} ${m.why}`), refusals: refusals(L) });
       }
     } else if (arm === "plain") {
       git(s.dir, "checkout", "-q", "-b", "work");
@@ -116,7 +124,7 @@ async function run(id, arm, record) {
       const log = [], t0 = Date.now();
       const r = await relay(gw, { cwd: s.dir, repo: s.dir, goal: s.goal, verify: s.verify, on: isCut ? ["claude", "codex"] : [agent], permissions: "auto", worktree: true, id: "bench", worktreeDir: mkdtempSync(join(tmpdir(), "wt-")), setup: s.setup, maxTurns: 8, learn: false, out: { write() {} }, info: (l) => log.push(l) });
       const st = readRelay(gw, "bench");
-      await done(arm, t0, { ...(isCut ? { cut: existsSync(mark) ? JSON.parse(readFileSync(mark, "utf8")) : null, agents: st.turns.map((t) => t.target) } : {}), saidDone: r.status === "done", status: r.status, answer: st.summary, turns: st.turns.length, tokens: (st.spent?.input ?? 0) + (st.spent?.output ?? 0), spentBy: st.spentBy, caught: log.filter((l) => /✗/.test(l)).map((l) => l.trim().slice(0, 400)), branch: st.branch });
+      await done(arm, t0, { ...(isCut ? { cut: existsSync(mark) ? JSON.parse(readFileSync(mark, "utf8")) : null, agents: st.turns.map((t) => t.target) } : {}), saidDone: r.status === "done", status: r.status, answer: st.summary, turns: st.turns.length, tokens: (st.spent?.input ?? 0) + (st.spent?.output ?? 0), spentBy: st.spentBy, caught: log.filter((l) => /✗/.test(l)).map((l) => l.trim().slice(0, 400)), refusals: refusals(st.ledger), branch: st.branch });
     }
   } catch (e) { record({ task: id, arm, agent, error: `${e.code ?? ""} ${e.message}`.slice(0, 500) }); } finally { await gw.close().catch(() => {}); }
 }

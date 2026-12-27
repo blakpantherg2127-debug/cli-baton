@@ -206,6 +206,7 @@ export function verificationPrompt({ items, review = false, verdicts = true, noC
     "Some sentences of the ask describe the problem, that is how the code behaved before the change (\"the next run starts over from the first state\"). Such a sentence is met when the change fixes that problem: show the fix. Never require the old behaviour.",
     "Some sentences say how to work rather than what the result must contain: the order of the steps, running the tests or a command as you go, committing often. The order of work can't be shown from the result and never counts against it (found for real: finished work was sent back over \"first run the tests, then write them, then the code\", D-174). Judge only what such a sentence asks the result to contain (for example, tests in a named file), quoting it; a sentence that asks for nothing in the result is met: quote the code it is about.",
     "Passing tests alone are not evidence: the existing tests may not cover the requirement.",
+    "A sentence that only asks to keep the project's tests, lint, type check or build passing is shown by the project's own command (for example `npm test`): give that command as `check`, not a script of your own, and never mark such a sentence unmet only because you haven't seen it pass (found for real: finished work was sent back for \"evidence that the complete npm test pipeline passes\", and over a checker's own script that failed where `npm test` passed, D-273).",
     "If a requirement isn't met, say in `missing` what is missing, as one concrete sentence a developer can act on.",
     "Some requirements name nothing the result could contain, so that no change to the project could ever show them (\"do the thing we talked about\", \"start the test you wanted\"). Mark such a one not met with `unclear` true. Never do that because work is missing, partly done, poor or hard to check: those are not met, with what is missing. A short or sloppy request that asks for a kind of change (\"fix the bug\", \"make it look nicer\", \"clean this up\") is not unclear either: judge whether the change does something of that kind, and if it does not, say so in `missing`.",
     noChange ? "The work changed no file at all, so a requirement is met only if the code already did it before: show that with a quote and a command." : null,
@@ -294,6 +295,81 @@ const PROJECT_COMMAND = /^\s*(?:(?:npm|pnpm|yarn|bun)\s+(?:t|test|lint|run(?:-sc
 // Asked to keep something as it is, not to get it working.
 const ASKS_TO_KEEP = /\b(?:keep|keeps|still|continue|continues|remain|remains|stay|stays|don'?t\s+break|do\s+not\s+break)\b/i;
 
+const ENDS_PASSING = /\b(?:pass|passes|passing|green)(?:\s+(?:afterwards|after\s+(?:the|this|your)\s+changes?|at\s+the\s+end|as\s+(?:before|now|they\s+do(?:\s+now)?|it\s+does(?:\s+now)?)|with\s+the\s+(?:project'?s|existing|current)\s+[\w%\s-]*?(?:coverage|checks?|config)))?\s*[.!]?$/i;
+
+/**
+ * A sentence whose only ask is that the project's own suite keeps passing: its tests, lint, type check,
+ * build or coverage, or a project command it names ("Keep lint, the tests and the type tests passing.",
+ * "Keep `npm test` passing."). Never one that also asks for work ("Add X and keep the tests passing"), a
+ * behaviour to keep ("Keep add(2, 3) returning 5") or something to get working ("Make `npm test` pass").
+ * Such a sentence holds when that suite passes or, when it says "keep" or "still", fails exactly as it did
+ * before any change (D-273). "Make sure `npm test` passes" is not met by a suite that still fails.
+ */
+export function keepsSuitePassing(text) {
+  const t = String(text ?? "").trim();
+  if (clauses(t).length > 1) return false;
+  if (!/^(?:please\s+)?(?:keep|leave|make\s+sure|ensure|check\s+that)\b/i.test(t) && !TESTS_PASS.test(t)) return false;
+  // Nothing after "passing" but when: "passes with the new date format" or "passes again" asks for more than
+  // the old tests can show.
+  if (!ENDS_PASSING.test(t.replace(/\([^)]*\)/g, " "))) return false;
+  // What has to pass: the suite or a project command, and nothing that names code to build or keep.
+  const rest = t.replace(/`[^`]*`/g, " CMD ").replace(/\([^)]*\)/g, " ");
+  if (/[\w$]\(|\b(?:add|adds|implement|write|create|fix|return|returning|throw|export)\b/i.test(rest)) return false;
+  return /\b(?:tests?|lint|linter|linting|type[\s-]?(?:check|checks|tests?)|typecheck|build|coverage|suite|checks?|CMD)\b/i.test(rest);
+}
+
+/** The project command a "keep it passing" sentence names in backquotes (`npm test`), if any. */
+export function namedProjectCommand(text) {
+  for (const m of String(text ?? "").matchAll(/`([^`]+)`/g)) if (PROJECT_COMMAND.test(m[1])) return m[1].trim();
+  return null;
+}
+
+/**
+ * Whether a failed check never ran: its own script didn't parse, so it never got to the project's code
+ * (D-273). Node prints the eval's own line ("[eval]:1") and a SyntaxError with no frame of the eval in its
+ * stack; Python a SyntaxError with no traceback. A script that ran and threw (a function the work didn't
+ * add, a file the work broke, bad output) has a frame "at [eval]:1:6" or a traceback, and counts.
+ */
+export function ranNothing(r) {
+  if (!r || r.exitCode === 0) return false;
+  const out = String(r.output ?? "");
+  if (!/^SyntaxError\b/m.test(out)) return false;
+  if (/^\[eval\d*\]:\d+\s*$/m.test(out) && !/^\s+at\b.*\[eval\d*\]:\d+:\d+/m.test(out)) return true;
+  return /^\s*File "<string>", line \d+\s*$/m.test(out) && !/^Traceback \(most recent call last\):/m.test(out);
+}
+
+const tail = (s, n = 1200) => { const t = String(s ?? "").trim(); return t.length > n ? t.slice(-n) : t; };
+
+/**
+ * Settles, with no model call, each "keep it passing" sentence that names a project command (D-273):
+ * the relay runs that command on this commit. It holds when the command passes without changing a file,
+ * or fails exactly as it did before any change. A command that is the relay's own test command has just
+ * passed, so it isn't run again. Found for real: a checker refused finished markdown-it work twice for
+ * want of "evidence that the complete npm test pipeline passes", and gave no command to show it.
+ * Returns the ids settled.
+ */
+export async function settleNamedCommands(L, tree, deps, { verify, at = Date.now() } = {}) {
+  const settled = [];
+  for (const item of live(L)) {
+    if (holds(item, tree, L.rev) || !keepsSuitePassing(item.text)) continue;
+    const cmd = namedProjectCommand(item.text);
+    if (!cmd) continue;
+    if (verify && cmd === String(verify).trim()) {
+      record(L, item.id, { tree, rev: L.rev, kind: "relay", by: "relay", ok: true, detail: `\`${clip(cmd, 80)}\` passes on this commit`, at });
+      settled.push(item.id);
+      continue;
+    }
+    const r = await deps.run(cmd);
+    if (r?.notACommand) continue;
+    if (r?.exitCode === 0 && !r.changed) record(L, item.id, { tree, rev: L.rev, kind: "check", by: "relay", ok: true, command: cmd, detail: `\`${clip(cmd, 80)}\` passes (run by the relay)`, at });
+    // "Make sure it passes" isn't met by failing as before; only "keep it passing" is.
+    else if (ASKS_TO_KEEP.test(item.text) && Number.isInteger(r?.exitCode) && !r.changed && await deps.failedBefore?.(cmd, r)) record(L, item.id, { tree, rev: L.rev, kind: "relay", by: "relay", ok: true, detail: `\`${clip(cmd, 80)}\` fails here, as it did before any change`, at });
+    else continue;
+    settled.push(item.id);
+  }
+  return settled;
+}
+
 export async function judgeVerdicts(L, verdicts, { tree, by, noChange, deps, at = Date.now(), items }) {
   const missing = [];
   const byId = new Map((verdicts ?? []).map((v) => [String(v.id).trim(), v]));
@@ -318,11 +394,19 @@ export async function judgeVerdicts(L, verdicts, { tree, by, noChange, deps, at 
       // Nor is one node itself refuses, an option it doesn't have (its exit code 9): it checked
       // nothing, and finished work was sent back for another turn over it (D-258).
       const refused = r.exitCode === 9 && /^\s*"?(?:[^\s"]*[\\/])?node(?:\.exe)?"?\s/i.test(v.check);
-      if (!r.notACommand && !refused && r.exitCode !== 127 && r.exitCode !== 9009) check = { command: v.check, ok: r.exitCode === 0 && !r.changed, exitCode: r.exitCode, changed: Boolean(r.changed) };
+      // Nor is a script that never parsed: it never reached the project's code (D-273).
+      if (!r.notACommand && !refused && r.exitCode !== 127 && r.exitCode !== 9009 && !ranNothing(r)) check = { command: v.check, ok: r.exitCode === 0 && !r.changed, exitCode: r.exitCode, changed: Boolean(r.changed), output: r.output };
       // A project command that failed the same way before any change can't count against work asked to
       // keep it passing. Found for real: `npm test` of a project whose type check doesn't run on
       // Windows sent finished work back, and the agent rewrote the project's settings (D-263).
-      if (check && !check.ok && !check.changed && PROJECT_COMMAND.test(v.check) && ASKS_TO_KEEP.test(item.text) && await deps.failedBefore?.(v.check, r)) { broken = v.check; check = null; }
+      // For a sentence that only asks to keep the suite passing, a command of the checker's own counts
+      // the same way, but it must fail exactly as before, output and all (D-273). Found for real: a
+      // checker's own script for "keep lint, the tests and the type tests passing" failed where the
+      // project's `npm test` passed, and a tap command with a glob Windows doesn't expand.
+      if (check && !check.ok && !check.changed) {
+        const project = PROJECT_COMMAND.test(v.check);
+        if (ASKS_TO_KEEP.test(item.text) && (project || keepsSuitePassing(item.text)) && await deps.failedBefore?.(v.check, r, project ? undefined : { exact: true })) { broken = v.check; check = null; }
+      }
     }
     const bad = quotes.length - good.length;
     let ok, detail;
@@ -331,7 +415,8 @@ export async function judgeVerdicts(L, verdicts, { tree, by, noChange, deps, at 
     else if (!check && !good.length && !(broken && !quotes.length)) { ok = false; detail = quotes.length ? `the lines the verifier quoted aren't in the code (${quotes.slice(0, 2).map((e) => `${e.file}:${e.line}`).join(", ")})` : "the verifier gave no evidence"; }
     else { ok = true; detail = [check ? `\`${clip(check.command, 80)}\` passes` : null, broken ? `\`${clip(broken, 80)}\` fails here, as it did before any change` : null, good.length ? `shown at ${good.slice(0, 3).join(", ")}` : null, bad ? `${bad} quote(s) didn't match` : null].filter(Boolean).join("; "); }
     const kept = ok && !check ? quotes.filter((e) => good.includes(`${e.file}:${e.line}`)).slice(0, 5).map((e) => ({ file: e.file, line: e.line, quote: clip(String(e.quote ?? ""), 400) })) : null;
-    record(L, item.id, { tree, rev: L.rev, kind: check ? "check" : "quote", by, ok, detail, ...(check ? { command: check.command } : {}), ...(kept?.length ? { quotes: kept } : {}), at });
+    // A failed check keeps its whole command and the end of its output, so the refusal can be judged later.
+    record(L, item.id, { tree, rev: L.rev, kind: check ? "check" : "quote", by, ok, detail, ...(check ? { command: check.command } : {}), ...(check && !check.ok && check.output ? { output: tail(check.output) } : {}), ...(kept?.length ? { quotes: kept } : {}), at });
     if (!ok) missing.push({ id: item.id, text: item.text, why: detail });
   }
   return missing;

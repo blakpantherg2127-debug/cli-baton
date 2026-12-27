@@ -55,7 +55,7 @@ import { inferVerify } from "./infer-verify.js";
 import { projectChecks, runProjectCheck, describeProjectFailure, notInstalled, loosenedConfig, checksWithOriginalConfig } from "./project-checks.js";
 export { TEST_FILE, TEST_DATA };
 import { takeRelayLock, pidAlive, readStateFile } from "./supervise.js";
-import { askSentences, newLedger, correct, addFindings, live, unmet, describeLedger, carryOver, settleByRelay, ledgerRows } from "./requirements.js";
+import { askSentences, newLedger, correct, addFindings, live, unmet, describeLedger, carryOver, settleByRelay, settleNamedCommands, ledgerRows } from "./requirements.js";
 import { openDraftPr, prBody } from "./pr.js";
 import { NOTIFY_STATUSES } from "./notify.js";
 import { appendEvent, makeEvent } from "./events.js";
@@ -1468,6 +1468,8 @@ async function runRelay(gw, o) {
       // still holds while those lines are there. Neither needs a model call (D-172).
       if (strict && !st.review && unmet(L, tree).length) {
         const settled = settleByRelay(L, tree, { verify: st.verify, verifyIsWhole: st.verifyFrom !== "session", at: now() });
+        // "Keep `npm test` passing": the relay runs `npm test` itself rather than ask a checker to prove it (D-273).
+        settled.push(...await settleNamedCommands(L, tree, deps, { verify: st.verify, at: now() }));
         if (settled.length) info(`  ${settled.join(", ")} shown by the relay's own run (no model call)`);
         const carried = await carryOver(L, tree, deps, { at: now() });
         if (carried.length) info(`  ${carried.join(", ")} still shown on this commit, as on the last one (no model call)`);
@@ -2475,9 +2477,11 @@ async function oldTestsStillPass(gw, st, o, info) {
  * checkout of where the relay started. A failure that can't be compared (the setup failed, the command
  * didn't finish, another exit code, a test that fails only now) counts against the work, as before (D-263).
  */
-function failedBefore(gw, st, o, info) {
+export function failedBefore(gw, st, o, info) {
   const seen = new Map();
-  return async (command, now) => {
+  // `exact`: a command of the checker's own must also end its output the same way, so a script that
+  // fails for one reason before and another now isn't taken for the same failure (D-273).
+  return async (command, now, { exact = false } = {}) => {
     if (!st.base || !Number.isInteger(now?.exitCode)) return false;
     if (!seen.has(command)) seen.set(command, await inCheckout(gw, st, o, st.base, async (dir, problem) => {
       // In your own checkout with no setup known, a fresh one may lack what the command needs.
@@ -2488,8 +2492,15 @@ function failedBefore(gw, st, o, info) {
     const was = seen.get(command);
     if (!was || was.incomplete || was.exitCode !== now.exitCode) return false;
     const names = new Set(failNames(was));
-    return (now.failures ?? []).every((f) => names.has(f));
+    if (!(now.failures ?? []).every((f) => names.has(f))) return false;
+    return !exact || sameEnding(was.output, now.output);
   };
+}
+
+/** Whether two runs' output ends the same, with times, durations and other numbers set aside. */
+export function sameEnding(a, b) {
+  const last = (s) => String(s ?? "").split(/\r?\n/).map((l) => l.replace(/\\/g, "/").replace(/\d+(?:\.\d+)?/g, "#").trim()).filter(Boolean).slice(-5).join("\n");
+  return last(a) === last(b);
 }
 
 /** Runs `fn(dir, problem)` in a fresh, detached worktree of `sha` with the setup done, then removes it. */
