@@ -91,3 +91,38 @@ test("for real, where no agent was used yet: watch --install starts a watcher, -
   }
   assert.ok(existsSync(dir));
 });
+
+test("uninstalled, the running watcher stops too: it went on until the next logout, and could still start work (D-291)", { skip: process.platform === "darwin" ? "launchd would load a real agent" : false, timeout: 110000 }, async () => {
+  const h = mkdtempSync(join(tmpdir(), "unwatch-")), dir = join(h, "state"), claude = join(h, ".claude");
+  mkdirSync(claude, { recursive: true });
+  const env = { ...process.env, HOME: h, USERPROFILE: h, APPDATA: join(h, "roaming"), LOCALAPPDATA: join(h, "local"), XDG_CONFIG_HOME: join(h, "config"), XDG_STATE_HOME: join(h, "xstate"),
+    CLAUDE_CONFIG_DIR: claude, CODEX_HOME: join(h, ".codex"), CLI_BATON_STATE_DIR: dir, CLIBATON_NO_SYSTEMD: "1", CLI_BATON_NO_TIP: "1" };
+  delete env.CLIBATON_NO_SERVICE_START;
+  const cli = (...a) => spawnSync(process.execPath, [CLI, ...a], { cwd: h, env, encoding: "utf8", timeout: 50000 });
+  const gone = (pid) => { try { process.kill(pid, 0); return false; } catch { return true; } };
+  let pid = null;
+  try {
+    cli("watch", "--install");
+    pid = await until(() => runningWatcher(dir));
+    assert.ok(pid, "it runs");
+    const r = cli("watch", "--uninstall");
+    assert.match(r.stdout, /The watcher has stopped\./, r.stdout + r.stderr);
+    assert.ok(await until(() => gone(pid), 5000), "and it has");
+    assert.equal(runningWatcher(dir), null, "and no new one took its place");
+    pid = null;
+  } finally { if (pid) { try { process.kill(pid); } catch { /* gone */ } } }
+});
+
+test("a watcher in the middle of a relay stops after it, also when the state folder is gone by then", async () => {
+  const { stopWatcher } = await import("../src/autostart.js");
+  const { d } = item(), lock = takeWatchLock(d);
+  let busy = true, left = 0;
+  const a = answerRestarts(d, { idle: () => !busy, restart: () => { left++; }, everyMs: 20 });
+  assert.deepEqual(await stopWatcher(d, { waitMs: 3000, everyMs: 20 }), { state: "later", pid: process.pid });
+  const { rmSync } = await import("node:fs");
+  rmSync(join(d, "watch-restart.json"), { force: true });
+  busy = false;
+  assert.ok(await until(() => left === 1, 3000));
+  a.close(); lock.release();
+  assert.deepEqual(await stopWatcher(d, { waitMs: 100 }), { state: "none" });
+});

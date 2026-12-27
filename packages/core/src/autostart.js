@@ -157,13 +157,41 @@ export async function freshWatcher(plan, dir, { waitMs = 15000, everyMs = 250, l
 }
 
 /**
+ * Has the running watcher stop, after its login item is gone (D-291): asked the same way, it leaves, and
+ * with no login item nothing starts it again. Never in the middle of a relay.
+ * @returns {Promise<{ state: "none"|"stopped"|"later"|"running", pid?: number }>}
+ */
+export async function stopWatcher(dir, { waitMs = 8000, everyMs = 200 } = {}) {
+  const pid = runningWatcher(dir), at = Date.now();
+  if (!pid) return { state: "none" };
+  try { writeFileSync(requestFile(dir), JSON.stringify({ at })); } catch { return { state: "running", pid }; }
+  while (Date.now() < at + waitMs) {
+    await new Promise((r) => setTimeout(r, everyMs));
+    if (runningWatcher(dir) !== pid) return { state: "stopped" };
+    if (readRequest(dir)?.busy === pid) return { state: "later", pid };
+  }
+  return { state: "running", pid };
+}
+
+/** What `watch --uninstall` and `uninstall` say about it. */
+export function describeStop({ state, pid }) {
+  if (state === "stopped") return "The watcher has stopped.";
+  if (state === "later") return "The watcher stops when the relay it started is done.";
+  if (state === "running") return `A watcher is still running (pid ${pid}): press Ctrl-C in the window it runs in, or restart the computer.`;
+  return "";
+}
+
+/**
  * The watcher's side: looks for a request made after it started. Calls `restart` once `idle()`.
  * @returns {{ close(): void }}
  */
 export function answerRestarts(dir, { idle, restart, since = Date.now(), pid = process.pid, everyMs = 1000 }) {
+  let asked = null; // remembered: `uninstall --purge` deletes the request with the state
   const timer = setInterval(() => {
-    const r = readRequest(dir);
-    if (!r || !(r.at >= since)) return;
+    const now = readRequest(dir);
+    if (now?.at >= since) asked = now;
+    const r = asked;
+    if (!r) return;
     const say = (o) => { try { writeFileSync(requestFile(dir), JSON.stringify({ at: r.at, ...o })); } catch { /* it still restarts */ } };
     if (!idle()) { if (r.busy !== pid) say({ busy: pid }); return; }
     clearInterval(timer);
