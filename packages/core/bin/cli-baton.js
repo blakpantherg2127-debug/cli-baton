@@ -692,7 +692,34 @@ async function main() {
         console.log(`  started relay (pid ${child.pid}) in ${wall.cwd}; log: ${shown}`);
         return true;
       };
+      // A warning before the limit (D-269): at your switch-at percent, once per window, with the time left
+      // when the pace tells. It never stops or changes your session.
+      const soonLib = await import("../src/limit-soon.js"), notifyLib = await import("../src/notify.js");
+      const soon = soonLib.soonWatcher({
+        threshold: () => settingsLib.settingValue("switch-at").value,
+        // A relay's own agents switch by themselves: in its worktree, or in a folder a relay is working in.
+        skip: (u) => Boolean(u.cwd) && (Boolean(settingsLib.insideNeverTouch(u.cwd, [join(defaultSharedDir(), "worktrees")])) || relayActive(readRelay({ stateDir: projectStateDir(u.cwd) }))),
+        warn: (x) => {
+          const rows = settingsLib.resolveSettings(x.cwd ? settingsLib.readProjectSettingsSync(x.cwd, { yaml: YAML, findConfigFile }) : {}), value = (n) => rows.find((r) => r.name === n).value;
+          const m = soonLib.soonMessage(x, { takeover: Boolean(verify) || value("takeover") });
+          desktopNotify(m);
+          console.log(`${new Date().toLocaleTimeString()}  ${m.message}`);
+          if (notifyLib.allowedNow("limit-soon", { notifyOn: new Set(value("notify-on")), quiet: value("quiet-hours") })) {
+            notifyLib.sendNotification({ project: x.cwd ? String(x.cwd).split(/[\\/]/).filter(Boolean).at(-1) : "your session", status: "limit-soon", summary: m.message }, { config: gw.notifyConfig, saved: notifyLib.readSavedChannels(), dedupeDir: defaultSharedDir() })
+              .then((rs) => { for (const r of rs) if (!r.ok) console.error(`watch: the ${r.channel} message failed (${r.error})`); }, () => {});
+          }
+        }
+      });
+      const claudeSeen = new Map(); // file → when its session was last checked against cli-baton's reading of Claude
       const w = watchWalls({
+        onUsage: (u) => { soon.sweep(); soon.feed(u); },
+        onActivity: (a) => {
+          const at = Date.now();
+          if (at - (claudeSeen.get(a.file) ?? 0) < 60000) return;
+          claudeSeen.set(a.file, at);
+          const r = soonLib.claudeReading(gw.state.quota("anthropic"), at);
+          if (r) { soon.sweep(); soon.feed({ ...r, cwd: a.cwd, sessionId: a.sessionId }); }
+        },
         onWall: (wall) => {
           const say = (message) => { desktopNotify({ title: "cli-baton", message }); console.log(`  ${message}`); };
           const cmd = wall.cwd && wall.stopped !== false ? relayFor(wall) : null, startRelay = cmd ? startRelayWith(cmd) : null;

@@ -65,7 +65,7 @@ your machine, the measurements in full, the other commands, and the library.
 | `takeover` | off | When Claude Code or Codex stops at its limit, the watcher starts a relay to finish the task (like `watch --relay auto`). Turning it on adds the hook that stops Claude Code's own restart of that work. |
 | `agents` | cli-baton chooses | Which agents do the work, in order: the same list as `cli-baton models`. |
 | `permissions` | auto | `auto`, `safe` or `full` (see below). |
-| `switch-at` | 85 | Start the next turn on another agent at this percent of a usage window; 100 turns it off. |
+| `switch-at` | 85 | Start the next turn on another agent at this percent of a usage window, and warn you at this point in a session you use; 100 turns both off. |
 | `token-limit` | none | A relay stops after this many tokens. |
 | `notify-on` | done, stuck, waiting, needs-review | Which events send a phone message (also `limit-soon`). |
 | `quiet-hours` | none | No phone messages between these times, like `22:00-07:00`. |
@@ -275,6 +275,13 @@ That hook can't see everything: Claude Code wakes a stopped session's helper age
 or the session itself, go back to changing files, the relay commits what it did on its branch, which stays
 checked out, and steps aside, so two agents never work in one folder. Asking a question in that chat doesn't
 stop it. To have the relay finish instead, stop Claude Code and run `cli-baton relay --resume`.
+
+**A warning before the limit:** the watcher also says when a session you are using is close to its limit:
+at your `switch-at` percent (85 by default), once per window, with the time left when the pace tells ("about
+25 minutes left at this pace") and how to hand over cleanly (let it finish its step, then `cli-baton continue`).
+It never stops or changes your session. Codex writes its usage in its own log, so every Codex session is
+covered; Claude Code doesn't (D-168), so for Claude it goes by cli-baton's own reading when one is fresh. It
+shows on the desktop and in the watcher's log; on your phone too if you add `limit-soon` to `notify-on`.
 
 `cli-baton pause` stops every relay with its work saved and starts none until `cli-baton resume`, also after a
 restart of the computer: use it to play a game, or to keep your limits for something else. Ending cli-baton in

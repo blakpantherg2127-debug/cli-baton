@@ -37,7 +37,7 @@ export const SETTINGS = [
   { name: "permissions", type: "choice", choices: ["safe", "auto", "full"], default: "auto", unknown: "safe", env: "CLI_BATON_PERMISSIONS", project: "tighten", flag: "--permissions",
     label: "Permission mode", help: "auto: Claude Code and Codex review risky commands themselves (a check, not a sandbox). safe: edits, your tests and read-only git. full: no checks at all." },
   { name: "switch-at", type: "percent", default: 85, env: "CLI_BATON_SWITCH_AT", project: "any", flag: "--switch-at",
-    label: "Switch at", help: "Start the next turn on another agent once the current one has used this much of a usage window. 100 turns it off." },
+    label: "Switch at", help: "Start the next turn on another agent once the current one has used this much of a usage window, and the watcher warns you at this point in a session you use. 100 turns both off." },
   { name: "token-limit", type: "count", default: null, env: "CLI_BATON_MAX_TOKENS", project: "tighten", flag: "--max-tokens",
     label: "Token limit", help: "A relay stops once it has used this many tokens. none: no limit." },
   { name: "notify-on", type: "list", choices: NOTIFY_EVENTS, default: ["done", "stuck", "waiting", "needs-review"], env: "CLI_BATON_NOTIFY_ON", project: "never",
