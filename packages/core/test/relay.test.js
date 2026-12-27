@@ -1141,6 +1141,10 @@ test("a relay killed while its passing work was being checked checks it again on
   } finally { await gw.close(); }
 });
 
+// D-274: a rebase the relay's own agent leaves is put aside (every file kept in a commit, the rebase cancelled)
+// instead of handed to the next turn. These three tests now hold that, and still what they were for: done only
+// when the relay's branch holds the work, never "the tests fail" when they pass, and never a relay that turns
+// over and over on the same rebase.
 test("work left in the middle of a rebase isn't done: the relay's branch must hold it (D-249)", async () => {
   const clock = { t: Date.now() }, prompts = [], dir = repo();
   const g = (cwd, ...a) => execFileSync("git", ["-c", "user.name=a", "-c", "user.email=a@example.invalid", ...a], { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
@@ -1153,8 +1157,7 @@ test("work left in the middle of a rebase isn't done: the relay's branch must ho
   } };
   const bb = { id: "bb", kind: "cli", capabilities: () => ({ agentMode: true }), invoke: async (req) => {
     prompts.push(req.prompt);
-    if (/rebase/.test(req.prompt)) g(req.cwd, "rebase", "--continue");
-    else writeFileSync(join(req.cwd, "steps.txt"), "aa step\nbb step\nbb step\n");
+    writeFileSync(join(req.cwd, "steps.txt"), "aa step\nbb step\nbb step\n");
     return { text: "done", usage: { input: 1, output: 1 } };
   } };
   const gw = await createGateway({ adapters: [aa, bb], detect: false, now: () => clock.t, stateDir: join(dir, ".clibaton"), sharedStateDir: false, config: { targets: { aa: { adapter: "aa", provider: "a" }, bb: { adapter: "bb", provider: "b" } } } });
@@ -1162,7 +1165,9 @@ test("work left in the middle of a rebase isn't done: the relay's branch must ho
     const r = await relay(gw, { ...quiet, cwd: dir, goal: "Write three steps.", verify: "node check.js", on: ["aa", "bb"], now: () => clock.t });
     if (r.status === "done") assert.equal(git(dir, "show", `${r.branch}:steps.txt`).split("\n").filter(Boolean).length, 3, "done, but the branch it says to merge doesn't hold the work");
     assert.equal(r.status, "done");
-    assert.match(prompts[1] ?? "", /rebase/, "the next turn is told the work isn't on the branch");
+    const saved = readRelay(gw).gitOps?.[0]?.rescued;
+    assert.ok(saved, "the rebase was put aside, every file kept in a commit");
+    assert.match(prompts[0] ?? "", new RegExp(`left a rebase unfinished[\\s\\S]*${saved.slice(0, 8)}`), "the next turn is told, and where everything is");
     assert.equal(git(dir, "branch", "--show-current"), r.branch);
   } finally { await gw.close(); }
 });
@@ -1196,8 +1201,11 @@ test("a relay stopped at its turn limit with passing tests doesn't say they fail
   const gw = await createGateway({ adapters: [aa], detect: false, now: () => clock.t, stateDir: join(dir, ".clibaton"), sharedStateDir: false, config: { targets: { aa: { adapter: "aa", provider: "a" } } } });
   try {
     const r = await relay(gw, { ...quiet, cwd: dir, goal: "Write three steps.", verify: "node check.js", on: ["aa"], maxTurns: 1, now: () => clock.t });
-    assert.equal(r.status, "limit"); const said = readRelay(gw).summary;
-    assert.match(said, /with `node check\.js` passing, but the task isn't done: the work isn't on the relay's branch/); assert.doesNotMatch(said, /without `node check/);
+    // The steps it wrote while the rebase was stopped go back on the branch, so its one turn is enough (D-274).
+    assert.equal(r.status, "done"); const said = readRelay(gw).summary;
+    assert.equal(git(dir, "show", `${r.branch}:steps.txt`), "one\ntwo\nthree");
+    assert.match(said, /`node check\.js` passes/); assert.doesNotMatch(said, /without `node check/);
+    assert.match(said, /turn 1 left a rebase unfinished; every file as it was is kept in commit [0-9a-f]{8}/);
   } finally { await gw.close(); }
 });
 
@@ -1212,8 +1220,10 @@ test("an agent that never finishes a rebase stops the relay as stuck, not after 
   const gw = await createGateway({ adapters: [aa], detect: false, now: () => clock.t, stateDir: join(dir, ".clibaton"), sharedStateDir: false, config: { targets: { aa: { adapter: "aa", provider: "a" } } } });
   try {
     const r = await relay(gw, { ...quiet, cwd: dir, goal: "Write three steps.", verify: "node check.js", on: ["aa"], maxTurns: 12, now: () => clock.t });
-    const said = readRelay(gw).summary, at = git(dir, "rev-parse", "HEAD").slice(0, 8);
-    assert.equal(r.status, "stuck", said); assert.ok(turns <= 4, `${turns} turns`);
-    assert.ok(said.includes(at), `it says where the work is: ${said}`); assert.doesNotMatch(said, /Work so far is on baton/);
+    const st = readRelay(gw), said = st.summary;
+    // Put aside after the first turn, so it never turns on the same rebase again (D-274).
+    assert.equal(r.status, "done", said); assert.equal(turns, 1, `${turns} turns`);
+    assert.equal(git(dir, "branch", "--show-current"), r.branch);
+    assert.ok(said.includes(st.gitOps[0].rescued.slice(0, 8)), `it says where everything the agent left is: ${said}`);
   } finally { await gw.close(); }
 });
