@@ -8,7 +8,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
-import { backNote, restartAnswer } from "../src/restart-check.js";
+import { backNote, restartAnswer, undoneHere } from "../src/restart-check.js";
 import { startJob, endJob, projectStateDir } from "../src/plain-folder.js";
 import { runProcess } from "../src/process.js";
 import { writeRelay } from "../src/relay.js";
@@ -125,6 +125,23 @@ test("an edit of yours kept at one checkpoint is still yours at the next one, an
   assert.deepEqual(plain.kept, ["notes.txt"]);
   await runUndo(root);
   assert.equal(read("notes.txt"), "my own words\n");
+});
+
+test("after undo the note says the work isn't there, not to build on it", async () => {
+  const st = { plain: "/x/recipes", status: "done", turns: [{ target: "codex" }], summary: "Added two recipes." };
+  const n = backNote(st, { undone: true });
+  assert.match(n, /worked on this task in recipes: 1 turn\. You undid its work with `cli-baton undo`, so none of it is in the folder now\./);
+  assert.match(n, /`cli-baton undo` again brings it back/);
+  assert.doesNotMatch(n, /Build on what it did|It finished/);
+  // The same from the folder's own record, for `back` and for Claude's first prompt.
+  const root = await relayedFolder();
+  assert.equal(undoneHere(root), false);
+  await runUndo(root);
+  assert.equal(undoneHere(root), true);
+  const r = spawnSync(process.execPath, [CLI, "back"], { cwd: root, encoding: "utf8", timeout: 60000 });
+  assert.match(r.stdout, /You undid its work/, r.stdout + r.stderr);
+  await runUndo(root);
+  assert.equal(undoneHere(root), false);
 });
 
 test("the note doesn't claim a relay is still working when it was cut off, nor a limit nobody hit", () => {
