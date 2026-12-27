@@ -554,7 +554,8 @@ export class Gateway {
   }
 
   coolDown(target, caps, c, message) {
-    const scope = (c.cls === "quota" || c.cls === "auth") && caps.quotaScope === "provider"
+    // Without a connection its other models are no better: each cost another three minutes of retries (D-292).
+    const scope = (c.cls === "quota" || c.cls === "auth" || c.code === "NETWORK_UNREACHABLE") && caps.quotaScope === "provider"
       ? Object.values(this.config.targets).filter((t) => t.provider === target.provider).map((t) => t.id)
       : [target.id];
     this.state.setCooldown(scope, { until: c.untilMs, cls: c.cls, code: c.code, reason: message, hint: c.hint, provider: target.provider });

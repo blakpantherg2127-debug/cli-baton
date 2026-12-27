@@ -451,6 +451,7 @@ code is missing.
 | `CLI_NOT_FOUND` | auth | Install the CLI and make sure it is on PATH, or set its *_BIN environment variable (for example CLAUDE_BIN) to the executable. |
 | `API_KEY_CONFLICT` | auth | An API-key variable is set that would make the CLI bill the API instead of your subscription. Unset it, or use the API adapter on purpose. |
 | `BACKEND_UNAVAILABLE` | transient | The backend is overloaded or unreachable. The gateway retries it after a short cooldown; nothing to do unless it persists. |
+| `NETWORK_UNREACHABLE` | transient | This agent can't reach its company's servers. Check the internet connection, VPN, proxy or firewall; it is tried again after a short wait. |
 | `TIMEOUT` | timeout | The backend took longer than timeoutMs. Raise `timeoutMs`, shorten the input, or prefer a faster target. |
 | `OUTPUT_TOO_LARGE` | bad-output | The CLI printed more than the output cap. Ask for a shorter answer or raise `maxOutputBytes` on the target. |
 | `BAD_JSON` | bad-output | The backend did not return valid JSON. Simplify the schema or move targets with native structured output earlier in the alias. |

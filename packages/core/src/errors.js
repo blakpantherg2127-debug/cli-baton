@@ -22,6 +22,7 @@ export const ERROR_CODES = {
   CLI_NOT_FOUND: { cls: "auth", hint: "Install the CLI and make sure it is on PATH, or set its *_BIN environment variable (for example CLAUDE_BIN) to the executable." },
   API_KEY_CONFLICT: { cls: "auth", hint: "An API-key variable is set that would make the CLI bill the API instead of your subscription. Unset it, or use the API adapter on purpose." },
   BACKEND_UNAVAILABLE: { cls: "transient", hint: "The backend is overloaded or unreachable. The gateway retries it after a short cooldown; nothing to do unless it persists." },
+  NETWORK_UNREACHABLE: { cls: "transient", hint: "This agent can't reach its company's servers. Check the internet connection, VPN, proxy or firewall; it is tried again after a short wait." },
   TIMEOUT: { cls: "timeout", hint: "The backend took longer than timeoutMs. Raise `timeoutMs`, shorten the input, or prefer a faster target." },
   OUTPUT_TOO_LARGE: { cls: "bad-output", hint: "The CLI printed more than the output cap. Ask for a shorter answer or raise `maxOutputBytes` on the target." },
   BAD_JSON: { cls: "bad-output", hint: "The backend did not return valid JSON. Simplify the schema or move targets with native structured output earlier in the alias." },
@@ -103,6 +104,8 @@ const AUTH_RE = /\b401\b|\b403\b|unauthori[sz]ed|permission denied|invalid api k
 const RATE_RE = /\b429\b|rate.?limit|too many requests/i;
 const QUOTA_RE = /session limit|usage limit|quota (?:exceeded|reached)|exhausted (?:your|the) (?:daily |monthly )?quota|resource has been exhausted|individual quota|resource_exhausted|limit reached|out of (?:credits|usage)|resets? in|try again at|resets? at/i;
 const TIMEOUT_RE = /timed? ?out|timeout|deadline exceeded/i;
+// What Claude Code and Codex print without a connection (D-292).
+const NETWORK_RE = /\b(?:ENOTFOUND|EAI_AGAIN|ECONNREFUSED|ENETUNREACH|EHOSTUNREACH|ENETDOWN)\b|waiting for network|can'?t reach the api server|error sending request|network is unreachable/i;
 const TRANSIENT_RE = /\b(?:500|502|503|504|529)\b|unavailable|high demand|overloaded|ECONNRESET|ECONNREFUSED|EAI_AGAIN|ETIMEDOUT|socket hang up|fetch failed|internal (?:server )?error|bad gateway/i;
 
 export const DEFAULT_COOLDOWNS = { transient_ms: 300000, timeout_ms: 120000, quota_fallback_ms: 1800000, auth_ms: 600000 };
@@ -116,6 +119,7 @@ export function classifyText(message) {
   if (MODEL_RE.test(m)) return { cls: "auth", code: "MODEL_NOT_FOUND" };
   if (MISSING_RE.test(m)) return { cls: "auth", code: "CLI_NOT_FOUND" };
   if (AUTH_RE.test(m)) return { cls: "auth", code: "AUTH_REQUIRED" };
+  if (NETWORK_RE.test(m)) return { cls: "transient", code: "NETWORK_UNREACHABLE" };
   if (TIMEOUT_RE.test(m)) return { cls: "timeout", code: "TIMEOUT" };
   if (TRANSIENT_RE.test(m)) return { cls: "transient", code: "BACKEND_UNAVAILABLE" };
   return { cls: "other", code: "BACKEND_ERROR" };

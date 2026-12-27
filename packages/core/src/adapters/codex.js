@@ -38,6 +38,24 @@ export function codexBin(env) {
   return found;
 }
 
+/**
+ * Codex waits for a lost connection without end ("Reconnecting... waiting for network"), and a relay with
+ * it (D-292). Reads its output as it comes: an error once that is all it has said for `waitMs`.
+ */
+export function networkWatch({ waitMs = 120000, now = Date.now } = {}) {
+  let since = null, rest = "";
+  return (chunk) => {
+    const lines = (rest + chunk).split(/\r?\n/);
+    rest = lines.pop();
+    for (const l of lines) {
+      if (!l.startsWith("{")) continue;
+      if (/^\{"type":"error"/.test(l) && /waiting for network|Reconnecting/i.test(l)) since ??= now();
+      else since = null;
+    }
+    if (since != null && now() - since >= waitMs) return new GatewayError(`codex has had no connection for ${Math.round(waitMs / 1000)} seconds`, { code: "NETWORK_UNREACHABLE" });
+  };
+}
+
 // Parses `codex exec --json` output. Unknown event types are ignored. Besides the answer it keeps
 // the items a coding handoff needs: the todo list, commands run and file changes.
 export function parseCodexEvents(stdout) {
@@ -55,7 +73,7 @@ export function parseCodexEvents(stdout) {
       else if (it.type === "todo_list" && Array.isArray(it.items)) todos = it.items.map((t) => ({ text: t.text ?? "", status: t.completed ? "completed" : "pending" }));
       else if (it.type === "command_execution" && e.type === "item.completed") commands.push({ command: it.command, exitCode: it.exit_code ?? null, status: it.status ?? null });
       else if (it.type === "file_change" && e.type === "item.completed") for (const c of it.changes ?? []) fileChanges.push({ path: c.path, kind: c.kind });
-    } else if (e.type === "turn.completed" && e.usage) usage = e.usage;
+    } else if (e.type === "turn.completed") { usage = e.usage ?? usage; error = null; } // it got over what it reported before (D-292)
     else if (e.type === "turn.failed") error = e.error?.message ?? "turn failed";
     else if (e.type === "error") error = e.message ?? error;
   }
@@ -169,7 +187,7 @@ export default defineAdapter({
     const cwd = req.mode === "agent" ? req.cwd : ctx.workDir;
     mkdirSync(cwd, { recursive: true });
     const before = resume ? codexSessionTotal(resume, ctx.env) : null;
-    const r = await ctx.spawn({ bin, args, stdin: req.prompt, cwd });
+    const r = await ctx.spawn({ bin, args, stdin: req.prompt, cwd, onStdout: networkWatch({ waitMs: Number(ctx.env?.CLI_BATON_NETWORK_WAIT_MS) || undefined }) });
     const ev = parseCodexEvents(r.stdout);
     const combined = `${r.stderr}\n${ev.error ?? ""}`;
     if (r.code === 0 && !ev.error && ev.events > 0 && !ev.threadId && !ev.text) throw new GatewayError(`codex printed ${ev.events} JSON events but none this version of cli-baton recognizes: the exec --json format may have changed`, { code: "FORMAT_CHANGED" });
