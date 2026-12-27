@@ -762,7 +762,8 @@ async function runRelay(gw, o) {
   const phone = async (status, text, pr) => {
     if (!o.notifyPhone || !NOTIFY_STATUSES.has(status)) return;
     try {
-      const results = await o.notifyPhone({ project: basename(st?.repo ?? o.repo ?? o.cwd ?? "."), status, summary: text, pr });
+      // Which relay, for the phone's buttons (D-268); never in the message's text.
+      const results = await o.notifyPhone({ project: basename(st?.repo ?? o.repo ?? o.cwd ?? "."), status, summary: text, pr, relay: { id: st?.id ?? null, path: st?.plain ?? st?.repo ?? o.repo ?? o.cwd ?? null, plain: Boolean(st?.plain) } });
       for (const r of results ?? []) if (!r.ok) info(`  warning: the ${r.channel} notification failed (${r.error}); the relay goes on`);
     } catch (e) { info(`  warning: a phone notification failed (${String(e?.message ?? e).slice(0, 200)}); the relay goes on`); }
   };

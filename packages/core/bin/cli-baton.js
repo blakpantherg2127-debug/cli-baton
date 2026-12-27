@@ -709,6 +709,12 @@ async function main() {
         },
         onError: (e) => console.error(`watch: ${e.message}`)
       });
+      // Buttons on the phone (D-268): the watcher answers Telegram button presses, by polling, only while one waits.
+      const buttons = await (async () => {
+        const n = await import("../src/notify.js"), pb = await import("../src/phone-buttons.js"), { launchResume } = await import("../src/dashboard.js");
+        const channel = () => n.notifyChannels(process.env, gw.notifyConfig, n.readSavedChannels()).channels.find((c) => c.kind === "telegram") ?? null;
+        return pb.startPolling({ dir: defaultSharedDir(), channel, act: pb.buttonActions({ sharedDir: defaultSharedDir(), resume: async ({ cwd, id }) => { const r = launchResume({ cwd, id: id ?? "" }); if (r?.pid) console.log(`  a phone button resumed the relay in ${cwd} (pid ${r.pid})`); return r; } }), onError: (e) => console.error(`watch: Telegram buttons: ${String(e?.message ?? e).replace(/bot\d+:[\w-]+/g, "bot<token>")}`) });
+      })();
       const how = verify ? `; a wall starts "relay --pickup${verify === "auto" ? "" : ` --verify ${JSON.stringify(verify)}`}" in that folder` : settingsLib.settingValue("takeover").value ? "; a wall starts a relay in that folder (your takeover setting)" : "";
       console.log(`Watching Claude Code and Codex for usage limits${how}. Ctrl-C to stop.`);
       // A computer where neither was used yet (found by a new user's first command, D-236): not an error.
@@ -722,6 +728,7 @@ async function main() {
       });
       // Left running, its timer kept a stopped watcher alive on macOS and Linux (D-236).
       answers?.close();
+      buttons.close();
       clearInterval(alive);
       w.close();
       lock.release();
@@ -843,7 +850,12 @@ async function main() {
         check: all("--check"), hiddenCheck: all("--hidden-check"), protect: [...all("--protect"), ...untouchable.protect], cleanVerify: flags.has("--clean-verify"), allowTestChanges: flags.has("--allow-test-changes"), ignoreFailingBefore: flags.has("--ignore-failing-before"), projectChecks: !flags.has("--no-project-checks"), keepProcesses: flags.has("--keep-processes"), updateBranch: !flags.has("--no-update-branch"), baseline: !flags.has("--no-baseline"),
         switchAfter: flags.has("--no-switch") ? 0 : num("--switch-after"), switchAt: flags.has("--no-switch") ? 100 : switchAt, maxRollbacks: flags.has("--no-rollback") ? 0 : undefined, learn: !flags.has("--no-learn"),
         notify: (n) => desktopNotify(n), pr: flags.has("--pr"), brief: flags.has("--no-brief") ? "off" : flag("--brief"),
-        notifyPhone: async (m) => { const n = await import("../src/notify.js"); return n.allowedNow(m.status, { notifyOn, quiet }) ? n.sendNotification(m, { config: gw.notifyConfig, saved: n.readSavedChannels(), dedupeDir: defaultSharedDir() }) : []; } };
+        notifyPhone: async (m) => { const n = await import("../src/notify.js"); if (!n.allowedNow(m.status, { notifyOn, quiet })) return [];
+          const saved = n.readSavedChannels(), tg = n.notifyChannels(process.env, gw.notifyConfig, saved).channels.find((c) => c.kind === "telegram");
+          // Buttons only when the watcher is running: it is the one that answers them (D-268).
+          let telegramKeyboard = null;
+          if (tg) { const { runningWatcher } = await import("../src/autostart.js"); if (runningWatcher(defaultSharedDir())) { const pb = await import("../src/phone-buttons.js"); telegramKeyboard = pb.makeButtons(defaultSharedDir(), pb.actionsFor(m.status, m.relay), { relay: m.relay, chat: tg.chat }); } }
+          return n.sendNotification(m, { config: gw.notifyConfig, saved, dedupeDir: defaultSharedDir(), telegramKeyboard }); } };
       try {
         if (queueFile) {
           const { runQueue, loadTasks } = await import("../src/relay-queue.js");

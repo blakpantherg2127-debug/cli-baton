@@ -299,6 +299,19 @@ request's link if there is one. It never holds code, diffs, file contents, token
 text. A notification that fails is only a warning (`warning: the Telegram notification failed
 (HTTP 401); the relay goes on`). The relay's result doesn't change.
 
+**Buttons on your phone (Telegram).** When Telegram is set up and the watcher is running, a message
+comes with buttons: **Stop** while a relay waits for a usage reset (it pauses everything with its work
+saved, like `cli-baton pause`), **Keep going** when a relay is stuck or stopped (it lifts the pause and
+resumes that relay), and **Undo** for work in a folder without git (it says how many files it would put
+back and asks again; nothing changes until you press **Yes, undo**). The watcher asks Telegram for button
+presses only while a button waits, and opens no port. Only the chat you set up may press; each button
+works once and is gone a day later. Typing to the bot does nothing: it never takes a typed message as a
+command. ntfy, Discord and Slack get the same messages without buttons (anyone who knows an ntfy topic's
+name can read it, and webhooks only send). No watcher running means no buttons, since nothing would
+answer them, and neither does a group or a channel, where anyone could press. Two computers with cli-baton
+need a bot each: Telegram gives a press to whichever asks first, and the other one's button then says it
+expired.
+
 **"No pull request: …" after `relay --pr`.** The relay is done; only the draft pull request
 wasn't made. The message says why and what to run. The usual causes:
 - the repository has no GitHub remote,
