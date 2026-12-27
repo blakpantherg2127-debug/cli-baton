@@ -6,6 +6,7 @@
 // is never a command, whatever it says. ntfy topics can be read by anyone who knows the name, Discord and
 // Slack webhooks only send: none of them get buttons.
 import { randomBytes } from "node:crypto";
+import { closeSync, mkdirSync, openSync, rmSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { readJsonFile, writePrivateFile } from "./settings.js";
 import { telegramApi } from "./notify.js";
@@ -32,6 +33,25 @@ function load(dir, now) {
 }
 const save = (dir, s) => writePrivateFile(fileOf(dir), JSON.stringify(s));
 
+/**
+ * Changes the file, one process at a time: a relay adds buttons while the watcher takes them, and a write
+ * from an older reading would bring a pressed button back. Held for a few milliseconds; a lock left by a
+ * crash is taken over after five seconds.
+ */
+function change(dir, now, fn) {
+  const lock = `${fileOf(dir)}.lock`, end = Date.now() + 10000;
+  mkdirSync(dir, { recursive: true });
+  for (;;) {
+    try { closeSync(openSync(lock, "wx")); break; } catch (e) {
+      // Windows says EPERM or EBUSY while another process is just removing it.
+      if (!["EEXIST", "EPERM", "EBUSY"].includes(e.code) || Date.now() > end) throw e;
+      try { if (Date.now() - statSync(lock).mtimeMs > 5000) rmSync(lock, { force: true }); } catch { /* gone, or going */ }
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 5);
+    }
+  }
+  try { const s = load(dir, now), r = fn(s); save(dir, s); return r; } finally { rmSync(lock, { force: true, maxRetries: 5, retryDelay: 10 }); }
+}
+
 /** Whether any button still waits for a press (the watcher polls only then). */
 export const buttonsWaiting = (dir, now = Date.now()) => Object.keys(load(dir, now).buttons).length > 0;
 
@@ -40,24 +60,22 @@ export const buttonsWaiting = (dir, now = Date.now()) => Object.keys(load(dir, n
  * inline_keyboard, or null for none. Each button has a token of its own (callback data is at most 64 bytes).
  */
 export function makeButtons(dir, actions, { relay, chat, group = randomBytes(6).toString("base64url"), now = Date.now() } = {}) {
-  if (!dir || !actions?.length) return null;
-  const s = load(dir, now), row = [];
-  for (const action of actions) {
+  // Only a private chat (its id is the person's own, a plain number) can press: a group or channel can't.
+  if (!dir || !actions?.length || !/^\d+$/.test(String(chat ?? ""))) return null;
+  return change(dir, now, (s) => [actions.map((action) => {
     const token = randomBytes(16).toString("base64url");
     s.buttons[token] = { action, relay: relay ?? null, chat: String(chat), group, expires: now + BUTTON_MS };
-    row.push({ text: LABEL[action] ?? action, callback_data: `b:${token}` });
-  }
-  save(dir, s);
-  return [row];
+    return { text: LABEL[action] ?? action, callback_data: `b:${token}` };
+  })]);
 }
 
 /** Takes a pressed button out (once only), with the others of its message. Returns it, or null. */
 export function takeButton(dir, token, now = Date.now()) {
-  const s = load(dir, now), b = s.buttons[token];
-  if (!b) return null;
-  for (const [t, x] of Object.entries(s.buttons)) if (x.group === b.group) delete s.buttons[t];
-  save(dir, s);
-  return b;
+  return change(dir, now, (s) => {
+    const b = Object.hasOwn(s.buttons, token) ? s.buttons[token] : null;
+    if (b) for (const [t, x] of Object.entries(s.buttons)) if (x.group === b.group) delete s.buttons[t];
+    return b;
+  });
 }
 
 async function api(env, fetchFn, token, method, body, timeoutMs = 15000) {
@@ -101,10 +119,9 @@ export async function pollOnce({ dir, channel, env = process.env, fetch: fetchFn
   for (const u of updates ?? []) {
     offset = Math.max(offset, Number(u.update_id) + 1);
     // Kept before answering, so a crash halfway never answers the same press twice.
-    const cur = load(dir, now()); save(dir, { ...cur, offset });
+    change(dir, now(), (cur) => { cur.offset = offset; });
     await answerUpdate(u, { dir, chat: channel.chat, token: channel.token, env, fetch: fetchFn, act, now: now() });
   }
-  if (offset !== s.offset) { const cur = load(dir, now()); save(dir, { ...cur, offset }); }
   return (updates ?? []).length;
 }
 
@@ -136,7 +153,7 @@ export function buttonActions({ sharedDir, resume, now = Date.now }) {
     if (action === "stop") {
       const { pause } = await import("./pause.js");
       pause(sharedDir);
-      return { text: "Stopped: every relay saves its work and waits. Nothing starts until you press Keep going or run cli-baton resume.", short: "Stopped", actions: ["keep"] };
+      return { text: "Stopped: every relay saves its work and waits. Nothing starts until then: Keep going carries on with this one, cli-baton resume on your computer with all of them.", short: "Stopped", actions: ["keep"] };
     }
     if (action === "keep") {
       const { unpause } = await import("./pause.js"), { listRelays, relayActive } = await import("./relay.js"), { projectStateDir } = await import("./plain-folder.js");
@@ -157,10 +174,12 @@ export function buttonActions({ sharedDir, resume, now = Date.now }) {
       return { text: `Undo puts ${n} file${n === 1 ? "" : "s"} back as ${n === 1 ? "it was" : "they were"} before the relay${p.kept.length ? `, and keeps the ${p.kept.length} you changed since` : ""}. Sure?`, short: "Sure?", actions: ["undo-yes", "undo-no"] };
     }
     if (action === "undo-yes") {
-      const { prepareUndo, runUndo, renderUndone } = await import("./changes.js");
+      const { prepareUndo, runUndo } = await import("./changes.js");
       const p = await prepareUndo(r.path);
       const done = await runUndo(p.root);
-      return { text: renderUndone(done, p.root, { hint: false }), short: "Undone" };
+      // How many, never which: a file's name is not for a message (D-160).
+      const n = done.restored.length + done.removed.length, k = done.kept.length, f = done.failed.length;
+      return { text: `${n} file${n === 1 ? " is back as it was" : "s are back as they were"} before the relay${k ? `; ${k} you changed since ${k === 1 ? "is" : "are"} kept` : ""}${f ? `; ${f} could not be put back (open in a program?)` : ""}. On your computer, cli-baton changes lists them, and cli-baton undo brings the work back.`, short: "Undone" };
     }
     if (action === "undo-no") return { text: "Left as it is.", short: "Left as it is" };
     void now;

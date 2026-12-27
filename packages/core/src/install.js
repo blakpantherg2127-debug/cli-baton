@@ -181,6 +181,9 @@ export function setupReport({ detected = [], nodeVersion = process.versions.node
   if (!watcherInstalled) next.push("Start the watcher at login, so a usage limit in Claude Code or Codex is noticed without you: `cli-baton watch --install`.");
   next.push("In a project where an agent stopped at its limit: `cli-baton continue` (or `cli-baton relay --pickup` to let it finish unattended; it uses the test command the session or the project shows).");
   next.push("See everything at once: `cli-baton dashboard`.");
+  // Set once (D-271): someone new doesn't know these exist until they're told.
+  next.push("Get a message on your phone when a task is done or stuck: `cli-baton notify setup` (it asks which app, you paste one thing).");
+  next.push("Choose what it may do on its own: `cli-baton settings guide` (four questions), or the Settings part of the dashboard.");
   return { nodeOk, agents: agents.map((a) => a.adapter), lines, next, ready: nodeOk && agents.length > 0 };
 }
 

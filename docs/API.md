@@ -49,6 +49,10 @@ walls and budgets), `bin`, `baseUrl`, `apiKeyEnv`, `effort`, `timeoutMs`, `concu
 `contextWindow`, `maxOutput`, `maxPromptChars`, `tokenFamily`, `quotaScope`, `cost`,
 `allowApiKey`, `extraArgs`, `driver` (pin a driver instead of the probed one: `stream-json`/`json` for claude, `exec-json`/`app-server`/`text` for codex, `json`/`text` for agy).
 
+A config file that cli-baton finds in the project by itself may not set `bin`, `args`, `extraArgs`,
+`baseUrl`, `apiKeyEnv` or `allowApiKey` (it may come from somebody else's repository): they are left out,
+and `gw.settingNotes` says so. Pass the file by name (`config: "./clibaton.config.yaml"`, or `--config`) to use them.
+
 **Subscription safety:** the `claude` and `codex` adapters refuse to run while `ANTHROPIC_API_KEY`
 or `CODEX_API_KEY` is set (`API_KEY_CONFLICT`). With those set, the CLI would bill the API instead
 of your subscription. Set `allowApiKey: true` on the target if that's what you want.

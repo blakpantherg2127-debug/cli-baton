@@ -113,10 +113,48 @@ test("Undo asks again, and changes nothing until Yes", async () => {
     assert.equal((await act("undo-no", { relay: { path: root, plain: true } })).text, "Left as it is.");
     assert.equal(existsSync(join(root, "added.txt")), true);
     const yes = await act("undo-yes", { relay: { path: root, plain: true } });
-    assert.match(yes.text, /back as it was before the relay/);
+    assert.match(yes.text, /2 files are back as they were before the relay/);
     assert.equal(readFileSync(join(root, "notes.txt"), "utf8"), "mine\n");
     assert.equal(existsSync(join(root, "added.txt")), false);
   } finally { if (prev == null) delete process.env.CLI_BATON_STATE_DIR; else process.env.CLI_BATON_STATE_DIR = prev; }
+});
+
+test("what an undo says on the phone holds no file names, only how many", async () => {
+  const shared = tmp("buttons-names-shared-"), root = tmp("buttons-names-folder-");
+  const prev = process.env.CLI_BATON_STATE_DIR;
+  process.env.CLI_BATON_STATE_DIR = join(shared, "state");
+  try {
+    writeFileSync(join(root, "notes.txt"), "mine\n");
+    writeFileSync(join(root, "salary-2026.txt"), "one\n");
+    await startJob(root);
+    writeFileSync(join(root, "notes.txt"), "the relay's\n");
+    writeFileSync(join(root, "salary-2026.txt"), "two\n");
+    await endJob(root);
+    writeFileSync(join(root, "salary-2026.txt"), "mine again\n");
+    const act = buttonActions({ sharedDir: shared, resume: async () => ({}) });
+    const yes = await act("undo-yes", { relay: { path: root, plain: true } });
+    assert.match(yes.text, /1 file is back as it was before the relay; 1 you changed since is kept/);
+    assert.doesNotMatch(yes.text, /salary|notes/);
+    assert.equal(readFileSync(join(root, "salary-2026.txt"), "utf8"), "mine again\n");
+  } finally { if (prev == null) delete process.env.CLI_BATON_STATE_DIR; else process.env.CLI_BATON_STATE_DIR = prev; }
+});
+
+test("a relay adding buttons while the watcher takes one: none is lost, and a pressed one doesn't come back", { timeout: 60000 }, async () => {
+  const dir = tmp("buttons-race-"), lib = new URL("../src/phone-buttons.js", import.meta.url).href;
+  const code = `const { makeButtons } = await import(${JSON.stringify(lib)}); for (let i = 0; i < 25; i++) makeButtons(${JSON.stringify(dir)}, ["stop"], { chat: "1" });`;
+  const first = Array.from({ length: 25 }, () => tokenOf(makeButtons(dir, ["keep"], { chat: "1" })).slice(2));
+  const kids = [1, 2, 3].map(() => new Promise((res) => spawn(process.execPath, ["--input-type=module", "-e", code], { stdio: "ignore" }).on("close", res)));
+  for (const t of first) { assert.ok(takeButton(dir, t)); await new Promise((r) => setTimeout(r, 8)); }
+  assert.deepEqual(await Promise.all(kids), [0, 0, 0]);
+  const left = Object.values(JSON.parse(readFileSync(join(dir, "telegram-buttons.json"), "utf8")).buttons).map((b) => b.action);
+  assert.equal(left.filter((a) => a === "stop").length, 75, "every new one is there");
+  assert.equal(left.filter((a) => a === "keep").length, 0, "every pressed one is gone");
+});
+
+test("a chat that isn't yours alone gets no buttons: nobody could press them", () => {
+  const dir = tmp("buttons-group-");
+  for (const chat of ["-1001234", "@a_channel", ""]) assert.equal(makeButtons(dir, ["stop"], { chat }), null, chat);
+  assert.equal(buttonsWaiting(dir), false);
 });
 
 test("Undo's follow-up buttons are new ones; the first Undo can't be pressed twice", async () => {
