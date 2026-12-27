@@ -4,6 +4,7 @@ Everything beyond the [README](../README.md): how `relay` and `continue` behave,
 your machine, the measurements in full, the other commands, and the library.
 
 - [Relay and continue](#relay-and-continue)
+- [Settings](#settings)
 - [What `relay` can and can't do](#what-relay-can-and-cant-do)
 - [Does it actually work?](#does-it-actually-work)
 - [More about the main path](#more-about-the-main-path)
@@ -53,6 +54,40 @@ your machine, the measurements in full, the other commands, and the library.
   or got stuck, which ones need you and why, the tokens and the cost at API prices per agent, and
   the pull requests opened. `--json` gives the same as data.
 
+## Settings
+
+`cli-baton settings` lists what cli-baton does on its own, and where each value comes from. The dashboard's
+**Settings** page shows the same list and changes it from your own computer (a paired phone can only read it).
+`cli-baton settings guide` asks the four questions people answer once.
+
+| Setting | Default | What it does |
+| --- | --- | --- |
+| `takeover` | off | When Claude Code or Codex stops at its limit, the watcher starts a relay to finish the task (like `watch --relay auto`). Turning it on adds the hook that stops Claude Code's own restart of that work. |
+| `agents` | cli-baton chooses | Which agents do the work, in order: the same list as `cli-baton models`. |
+| `permissions` | auto | `auto`, `safe` or `full` (see below). |
+| `switch-at` | 85 | Start the next turn on another agent at this percent of a usage window, and warn you at this point in a session you use; 100 turns both off. |
+| `token-limit` | none | A relay stops after this many tokens. |
+| `notify-on` | done, stuck, waiting, needs-review | Which events send a phone message (also `limit-soon`). |
+| `quiet-hours` | none | No phone messages between these times, like `22:00-07:00`. |
+| `screenshot` | off | On Telegram, a done message for a web project with Playwright comes with a picture of the app's first page. |
+| `never-touch` | none | Folders cli-baton never takes over or works in. A path inside a project (`secrets/`) is a folder the agents may not change there. |
+
+```bash
+cli-baton settings set takeover on
+cli-baton settings get permissions     # its value, where it came from, what it takes
+cli-baton settings reset switch-at
+```
+
+Each value comes from the first of: a flag (`--permissions`, `--switch-at`, `--max-tokens`, `--on`), an
+environment variable (`settings get` names it), the project's `clibaton.config.json`, your own settings, the
+default. **A project file can only make things stricter**: it comes with a cloned repository, so somebody else
+may have written it. It can choose `safe` permissions, turn takeover off for its folder, lower the token limit
+and add folders to leave alone. A looser value there (full permissions, takeover on, a higher limit) is left
+out, and `cli-baton settings` says so. It can't add a notification target, and the settings that are about you
+(agents, notifications, quiet hours) aren't read from it at all. Its `targets` may choose agents, models and
+effort, but not a program, extra arguments, a server or a key (`bin`, `extraArgs`, `baseUrl`, `apiKeyEnv`):
+for those, name the file yourself with `--config clibaton.config.json`.
+
 ## What `relay` can and can't do
 
 It edits code without you watching, so here is exactly what it does. `cli-baton relay "<goal>" --plan`
@@ -69,7 +104,9 @@ worktree), with no model call and no change to anything.
   `--pickup`, where they are the walled agent's work and become the first checkpoint.
 - **No git? It works in the folder itself.** cli-baton saves the folder first, in its own state folder, and
   adds nothing to yours. With no tests there, "done" rests on the check of what you asked. `cli-baton changes` lists what the relay did (`--diff`: every line), and
-  `cli-baton undo` puts every file back as it was when the relay started; `undo` again brings the work back. The dashboard has buttons for both.
+  `cli-baton undo` puts every file back as it was when the relay started; `undo` again brings the work back.
+  `cli-baton undo --list` shows its checkpoints (before it started, and after each turn, with the agent and the
+  tests), and `cli-baton undo --to <n>` puts the folder back as it was at one; the last one brings the work back. The dashboard has buttons for both.
   Files you changed since are kept and named (`--replace` puts those back too). Not saved, so undo can't
   restore them: keys and password files (`.env`, `*.pem` …), installed packages, build output, files over
   50 MB, and git projects inside the folder. When the relay changes a key, a large file or an inner project,
@@ -88,7 +125,8 @@ worktree), with no model call and no change to anything.
   and OpenCode have no such mode, so they get edits and your tests. The checker and reviewers stay
   read-only. Auto needs a recent Claude Code and Codex; an older one gets safe instead, and the
   relay's first lines and `cli-baton doctor` say so. Choose with **`--permissions auto|full|safe`** (or `CLI_BATON_PERMISSIONS`, or
-  `"permissions"` in the config):
+  `cli-baton settings set permissions <mode>`; a project's config file can choose a stricter mode, never a
+  looser one):
   - **`full`** (`--full-access`): each CLI's bypass mode (Claude `--dangerously-skip-permissions`,
     Codex `--dangerously-bypass-approvals-and-sandbox`, Gemini `yolo`). No prompts, no sandbox,
     any command as you.
@@ -215,8 +253,10 @@ when you're away; OpenCode refuses to leave the project folder.
   to its best checkpoint and tells the next agent what not to repeat. The discarded commits are kept,
   and `--no-rollback` turns it off.
 - `--pr` turns a finished relay into a draft pull request: one squashed commit, opened with `gh`.
-- Phone notifications on ntfy, Telegram or Discord tell you when a relay is done, stuck or waiting
-  ([setup](TROUBLESHOOTING.md#phone-notifications); `cli-baton notify --test` tries them).
+- Phone notifications on ntfy, Telegram, Discord or Slack (or anything Apprise knows) tell you when a relay
+  is done, stuck or waiting: `cli-baton notify setup` asks which, takes what you paste and sends a test
+  message ([details](TROUBLESHOOTING.md#phone-notifications)). On Telegram, with the watcher running, a message
+  comes with **Stop**, **Keep going** and **Undo** buttons (Undo asks again).
 - Other tools can follow relays: `cli-baton events [--follow] [--json]`, the MCP tool `baton_events`,
   or a signed webhook (`cli-baton events --webhook <https url>`;
   [details](TROUBLESHOOTING.md#relay-events-and-webhooks)).
@@ -234,10 +274,22 @@ relay already took over. So `watch --install --relay auto` adds a small hook to 
 settings (`~/.claude/settings.json`) that stops that one restart and tells you which branch the work is
 on. It never touches what you type, and `watch --uninstall` takes it out again.
 
+**Coming back:** when you go back to the session a relay took over, your first prompt there goes through as it
+is, and Claude Code also gets a few lines on what the other agent did and what is left: who worked on it, how
+many turns, the tests, how it ended, its open items and where the work is. Once per relay. Back in Codex or
+anywhere else, `cli-baton back` in that folder prints the same.
+
 That hook can't see everything: Claude Code wakes a stopped session's helper agents without a prompt. When they,
 or the session itself, go back to changing files, the relay commits what it did on its branch, which stays
 checked out, and steps aside, so two agents never work in one folder. Asking a question in that chat doesn't
 stop it. To have the relay finish instead, stop Claude Code and run `cli-baton relay --resume`.
+
+**A warning before the limit:** the watcher also says when a session you are using is close to its limit:
+at your `switch-at` percent (85 by default), once per window, with the time left when the pace tells ("about
+25 minutes left at this pace") and how to hand over cleanly (let it finish its step, then `cli-baton continue`).
+It never stops or changes your session. Codex writes its usage in its own log, so every Codex session is
+covered; Claude Code doesn't (D-168), so for Claude it goes by cli-baton's own reading when one is fresh. It
+shows on the desktop and in the watcher's log; on your phone too if you add `limit-soon` to `notify-on`.
 
 `cli-baton pause` stops every relay with its work saved and starts none until `cli-baton resume`, also after a
 restart of the computer: use it to play a game, or to keep your limits for something else. Ending cli-baton in

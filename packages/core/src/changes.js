@@ -1,7 +1,7 @@
 // `cli-baton changes` and `cli-baton undo` (D-260): what a relay did in a folder without git, and taking it
 // back, in words that need no git.
 import { basename } from "node:path";
-import { changesOf, diffOf, undoPlan, undoJob, jobRoot, projectStateDir } from "./plain-folder.js";
+import { changesOf, diffOf, undoPlan, undoJob, jobRoot, projectStateDir, checkpointPlan, undoToCheckpoint } from "./plain-folder.js";
 import { listRelays, writeRelay, relayActive } from "./relay.js";
 import { pidAlive } from "./supervise.js";
 import { GatewayError } from "./errors.js";
@@ -64,5 +64,51 @@ export function renderUndone(r, root, { hint = true } = {}) {
   if (r.kept.length) out[0] = `✓ ${count(n)} in ${name} put back; ${count(r.kept.length)} you changed since kept: ${r.kept.slice(0, 10).join(", ")}${r.kept.length > 10 ? ", …" : ""}.${hint ? " `cli-baton undo` again takes this back." : ""}`;
   if (r.failed.length) out.push(`! ${count(r.failed.length)} could not be put back (open in a program?): ${r.failed.slice(0, 10).join(", ")}`);
   if (r.notCovered.length) out.push("Not covered by undo, and changed while the relay worked:", ...listed(r.notCovered.map((x) => `${x.path} (${x.why})`)));
+  return out.join("\n");
+}
+
+// Going back to a chosen checkpoint (D-270), not only to the start: every turn of the relay was saved.
+const AGENT = { claude: "Claude Code", codex: "Codex", agy: "Antigravity", "gemini-cli": "Gemini CLI", opencode: "OpenCode", pi: "Pi" };
+const agentName = (target) => { const t = String(target ?? ""); const k = Object.keys(AGENT).find((a) => t === a || t.startsWith(`${a}-`)); return k ? AGENT[k] : t || "an agent"; };
+
+/** The checkpoints of the last relay here: 0 is before it started, then one after each turn that saved work. */
+export function checkpointsOf(cwd) {
+  const root = requireJob(cwd);
+  const st = listRelays({ stateDir: projectStateDir(root) }).filter((r) => r.plain).sort((a, b) => (b.startedAt ?? 0) - (a.startedAt ?? 0))[0];
+  const turns = (st?.turns ?? []).filter((t) => t.commit);
+  const list = [{ n: 0, label: "before the relay started", commit: null }];
+  turns.forEach((t, i) => list.push({ n: i + 1, label: `after turn ${t.n ?? i + 1} by ${agentName(t.target)}${t.at ? `, ${new Date(t.at).toLocaleString([], { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })}` : ""}${t.tests ? `, tests ${t.tests.failed === 0 && t.tests.passed ? "passing" : t.tests.passed != null ? `${t.tests.passed} passing, ${t.tests.failed} failing` : "not run"}` : ""}${i === turns.length - 1 ? " (where it stopped)" : ""}`, commit: t.commit }));
+  return { root, list };
+}
+
+export function renderCheckpoints(c) {
+  return [`Checkpoints of the last relay in ${basename(c.root)}:`, ...c.list.map((x) => `  ${String(x.n).padStart(2)}  ${x.label}`), "", "Go back to one: cli-baton undo --to <number>    (the last one brings the relay's work back)"].join("\n");
+}
+
+/** What going back to checkpoint `n` would do, or an error. */
+export async function prepareUndoTo(cwd, n, { replace = false } = {}) {
+  const c = checkpointsOf(cwd), cp = c.list.find((x) => String(x.n) === String(n));
+  if (!cp) throw new GatewayError(`there is no checkpoint ${n} in ${basename(c.root)}`, { code: "INVALID_REQUEST", hint: "`cli-baton undo --list` shows the ones there are." });
+  if (listRelays({ stateDir: projectStateDir(c.root) }).some((r) => relayActive(r) || (r.status === "waiting" && r.pid && pidAlive(r.pid, r.writtenAt)))) throw new GatewayError(`a relay is still working in ${basename(c.root)}`, { code: "INVALID_REQUEST", hint: "Stop it first with `cli-baton pause` (or Ctrl-C in its terminal), or wait until it's done." });
+  const p = await checkpointPlan(c.root, { commit: cp.commit }), kept = replace ? [] : p.edited;
+  return { root: c.root, checkpoint: cp, kept, files: p.changes.filter((x) => !kept.includes(x.path)) };
+}
+
+export function renderUndoToPlan(p, { hint = true } = {}) {
+  const name = basename(p.root), of = (s) => p.files.filter((f) => f.status === s).map((f) => f.path), out = [];
+  if (!p.files.length && !p.kept.length) return `${name} is already as it was ${p.checkpoint.label}.`;
+  if (p.files.length) out.push(`This puts ${name} back as it was ${p.checkpoint.label}:`);
+  for (const [s, words] of [["M", "changed back"], ["A", "brought back"], ["D", "removed"]]) { const f = of(s); if (f.length) out.push(`${count(f.length)} ${words}:`, ...listed(f)); }
+  if (p.kept.length) out.push("", `You changed ${p.kept.length === 1 ? "this one" : "these"} since, so ${p.kept.length === 1 ? "it stays" : "they stay"} as ${p.kept.length === 1 ? "it is" : "they are"}${hint ? ` (--replace puts ${p.kept.length === 1 ? "it" : "them"} back too)` : ""}:`, ...listed(p.kept));
+  return out.join("\n");
+}
+
+export async function runUndoTo(p, { replace = false } = {}) {
+  return undoToCheckpoint(p.root, { commit: p.checkpoint.commit, replace });
+}
+
+export function renderUndoneTo(r, p) {
+  const n = r.restored.length + r.removed.length, out = [`✓ ${basename(p.root)} is back as it was ${p.checkpoint.label} (${count(n)}).${r.kept.length ? ` Kept as you changed them: ${r.kept.slice(0, 10).join(", ")}${r.kept.length > 10 ? ", …" : ""}.` : ""} \`cli-baton undo --list\` shows every checkpoint; the last one brings the relay's work back.`];
+  if (r.failed.length) out.push(`! ${count(r.failed.length)} could not be put back (open in a program?): ${r.failed.slice(0, 10).join(", ")}`);
   return out.join("\n");
 }

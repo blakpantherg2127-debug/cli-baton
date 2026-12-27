@@ -81,3 +81,28 @@ test("checks: the checker is told the order of work never counts against a resul
   const p = verificationPrompt({ items: [{ id: "R1", kind: "requirement", source: "ask", text: "First run the tests, then write them, then the code." }], verify: "npm test", stat: "", diff: "" });
   assert.match(p, /order of work can't be shown from the result and never counts against it/);
 });
+
+test("checks: a project command that already failed before any change can't count against work asked to keep it passing (found for real, D-263)", async () => {
+  const quote = [{ file: "src/cal.js", line: 1, quote: "export const x = 1;" }];
+  const judged = async (ask, verdict, before) => {
+    const L = newLedger(ask), asked = [];
+    const deps = { read: async () => ["export const x = 1;"], run: async () => ({ exitCode: 2 }), failedBefore: async (c) => { asked.push(c); return before; } };
+    const missing = await judgeVerdicts(L, [{ id: live(L)[0].id, met: true, ...verdict }], { tree: "t", by: "x", deps });
+    return { missing, asked, detail: live(L)[0].evidence.at(-1).detail };
+  };
+  const keep = "Keep `npm test` (lint, build, type check and all tests) passing.";
+  const same = await judged(keep, { check: "npm test" }, true);
+  assert.deepEqual(same.missing, []);
+  assert.match(same.detail, /`npm test` fails here, as it did before any change/);
+  assert.equal((await judged(keep, { check: "npm test" }, false)).missing.length, 1, "it passed before: the work broke it");
+  assert.equal((await judged(keep, { check: "npm test", evidence: [{ file: "src/cal.js", line: 1, quote: "not there" }] }, true)).missing.length, 1, "quotes that aren't there still count");
+  assert.deepEqual((await judged(keep, { check: "npm test", evidence: quote }, true)).missing, []);
+  // Asked to make it pass, failing as before is the work not done.
+  const fix = await judged("Make `npm test` pass on Windows.", { check: "npm test", evidence: quote }, true);
+  assert.equal(fix.missing.length, 1);
+  assert.deepEqual(fix.asked, [], "not even looked at");
+  // The checker's own test of behaviour fails before the work by design.
+  const own = await judged("Keep add(2, 3) returning 5.", { check: "node -e \"process.exit(1)\"", evidence: quote }, true);
+  assert.equal(own.missing.length, 1);
+  assert.deepEqual(own.asked, []);
+});

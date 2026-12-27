@@ -13,15 +13,16 @@ const [cmd = "help", ...rest] = process.argv.slice(2);
 const flags = new Set(rest.filter((a) => a.startsWith("--")));
 // How much editing agents may do without asking, for this command and any relay it starts:
 // auto by default (D-184); --permissions full|auto|safe, --full-access, --safe-permissions.
+let FLAG_PERMISSIONS = null; // for `settings`, which says where each value came from (D-266)
 {
   const i = rest.indexOf("--permissions");
   const mode = i >= 0 ? String(rest[i + 1] ?? "").toLowerCase() : flags.has("--full-access") ? "full" : flags.has("--safe-permissions") ? "safe" : null;
   if (mode != null && !["auto", "full", "safe"].includes(mode)) { console.error("--permissions takes auto, full or safe"); process.exit(2); }
-  if (mode) process.env.CLI_BATON_PERMISSIONS = mode;
+  if (mode) { process.env.CLI_BATON_PERMISSIONS = mode; FLAG_PERMISSIONS = mode; }
 }
 const flag = (name, dflt) => { const i = rest.indexOf(name); return i >= 0 && rest[i + 1] && !rest[i + 1].startsWith("--") ? rest[i + 1] : dflt; };
 /** Options that take a value. */
-const VALUE_FLAGS = ["--port", "--config", "--tools", "--host", "--out", "--from", "--id", "--model", "--session", "--below", "--on", "--file", "--prompt", "--verify", "--matcher", "--max-turns", "--max-hours", "--relay", "--review-by", "--review-rounds", "--verify-rounds", "--correct", "--log", "--max-cost", "--max-tokens", "--max-crashes", "--max-restarts", "--queue", "--workers", "--setup", "--check", "--hidden-check", "--protect", "--switch-after", "--switch-at", "--brief", "--for", "--verify-timeout", "--add", "--forget", "--record-install", "--ref", "--repo", "--prefix", "--order", "--skip", "--webhook", "--test-webhook", "--since", "--limit", "--permissions"];
+const VALUE_FLAGS = ["--to", "--port", "--config", "--tools", "--host", "--out", "--from", "--id", "--model", "--session", "--below", "--on", "--file", "--prompt", "--verify", "--matcher", "--max-turns", "--max-hours", "--relay", "--review-by", "--review-rounds", "--verify-rounds", "--correct", "--log", "--max-cost", "--max-tokens", "--max-crashes", "--max-restarts", "--queue", "--workers", "--setup", "--check", "--hidden-check", "--protect", "--switch-after", "--switch-at", "--brief", "--for", "--verify-timeout", "--add", "--forget", "--record-install", "--ref", "--repo", "--prefix", "--order", "--skip", "--webhook", "--test-webhook", "--since", "--limit", "--permissions"];
 const positional = rest.filter((a, i) => !a.startsWith("--") && !(i > 0 && rest[i - 1].startsWith("--") && VALUE_FLAGS.includes(rest[i - 1])));
 /** Every value of a flag that may be given more than once (--check a --check b). */
 const all = (name) => rest.flatMap((a, i) => (a === name && rest[i + 1] && !rest[i + 1].startsWith("--") ? [rest[i + 1]] : []));
@@ -44,17 +45,21 @@ Setting up
   setup                  first run: checks Node and your agents, offers the watcher and the in-agent skill
   doctor                 what is installed and signed in, and what each CLI version supports
   status                 which agents are ready, and which are waiting for a reset
-  changes / undo         in a folder without git: what a relay did, and taking all of it back
+  back                   back from your limit: what the other agent did here and what is left, in a few lines
+  changes / undo         in a folder without git: what a relay did, and taking it back (all, or to a checkpoint)
   pause / resume         stop everything with its work saved (to play a game, say), and carry on later
+  settings               what cli-baton does on its own, and where each choice comes from (guide: a few questions)
 
 More: cli-baton help relay   every relay option
       cli-baton help all     every command, including the experimental ones`;
 
-const NOTIFY_SETUP = `No phone notifications are set up. Set any of these environment variables (or the
-"notify" section of clibaton.config.json), then run \`cli-baton notify --test\`:
+const NOTIFY_SETUP = `No phone notifications are set up. The easy way: \`cli-baton notify setup\` (pick a service,
+paste one thing, get a test message). Or set any of these environment variables (or the "notify"
+section of a config file you name with --config), then run \`cli-baton notify --test\`:
   CLI_BATON_NTFY=https://ntfy.sh/<your-topic>
   CLI_BATON_TELEGRAM_TOKEN=<bot token>  and  CLI_BATON_TELEGRAM_CHAT=<chat id>
   CLI_BATON_DISCORD_WEBHOOK=https://discord.com/api/webhooks/<id>/<token>
+  CLI_BATON_SLACK_WEBHOOK=https://hooks.slack.com/services/<…>
 docs/TROUBLESHOOTING.md has the steps.`;
 
 const HELP_RELAY = `cli-baton relay: start a long task once, or finish a walled session, across your agents
@@ -160,11 +165,14 @@ The main path: watch, continue, relay
                          or project shows; with none, the work is checked against what you asked).
   watch --install [--relay auto|"npm test"] | --uninstall | --status
                          start watch at login (per user: Startup folder, LaunchAgent or systemd user unit)
+  back [--json]          what the other agent did in this folder while you were at your limit, and what is
+                         left (Claude Code is told the same on your first prompt in that session)
   changes [--diff] [--json]
                          what the last relay did in this folder, when the folder has no git
-  undo [--yes] [--replace]
+  undo [--yes] [--replace] [--list | --to <checkpoint>]
                          take all of it back: every file is as it was when the relay started. Files you
-                         changed since are kept (--replace: put back too). \`undo\` again brings the work back
+                         changed since are kept (--replace: put back too). \`undo\` again brings the work back.
+                         --list: the checkpoints (before it started, after each turn); --to <n>: back to one
   pause                  stop every relay and queue, with its work saved, and start none until \`resume\`,
                          also after a restart of the computer
   resume                 lift the pause and carry on with what it stopped
@@ -272,6 +280,11 @@ The main path: watch, continue, relay
 
 Setting up and checking
   setup [--yes] [--no-watch] [--no-skill]   first run: checks Node and your agents, offers the watcher and the in-agent skill
+  settings [get <name> | set <name> <value> | reset [<name>] | guide] [--json]
+                         takeover, agents, permissions, switch-at, token-limit, notify-on, quiet-hours,
+                         screenshot, never-touch: each from a flag, the environment, the project's
+                         clibaton.config.json, your own settings or the default, and which one it was.
+                         A project file can make them stricter, never looser
   beta-check [--keep]    is this machine ready for the beta? git, doctor, then continue --show, a relay,
                          the dashboard and report in a temp folder with a fake agent; no model call
   doctor [--live]        environment checks and what each installed CLI version supports;
@@ -301,8 +314,11 @@ Setting up and checking
   events [--follow] [--json] [--since <id>]   what relays did: started, turns, switches, needs you, done
   events --webhook <https url> [--remove] | --webhooks   signed POSTs of every event to a URL
   events --test-webhook <url>   send one signed test event to a saved webhook, to check the receiver
-  notify [--test]        which phone notification channels are set up (ntfy, Telegram, Discord);
-                         --test sends one test message to each
+  notify [setup [<service>] | remove <service> | --test]
+                         phone messages when a relay is done, stuck, waiting or needs a review: setup
+                         picks a service (ntfy, Telegram, Discord, Slack, or Apprise if you have it),
+                         takes what you paste and sends a test message, kept in a file only you can
+                         read; without setup, which channels are set up; --test sends one to each
 
 Experimental: these work, but may change or go away before 1.0
   hooks install|uninstall|status [--user]
@@ -358,7 +374,8 @@ Common: --config <file>   (default: ./clibaton.config.{json,yaml} or auto-detect
                            commands and refuse risky ones (a check, not a sandbox); other CLIs as safe
                          full: no permission prompts, any command, no sandbox (also --full-access)
                          safe: edits, the project's tests and read-only git (also --safe-permissions)
-                         (also: CLI_BATON_PERMISSIONS, or "permissions" in the config)`;
+                         (also: CLI_BATON_PERMISSIONS, or \`cli-baton settings set permissions <mode>\`;
+                         a project's config file can choose a stricter mode, never a looser one)`;
 
 /** Asks a yes/no question on a terminal; anything but y/yes is no. Without a terminal, the default. */
 async function ask(question, dflt = false) {
@@ -366,6 +383,19 @@ async function ask(question, dflt = false) {
   const { createInterface } = await import("node:readline/promises");
   const rl = createInterface({ input: process.stdin, output: process.stdout });
   try { return /^y(es)?$/i.test((await rl.question(`${question} [y/N] `)).trim()); } finally { rl.close(); }
+}
+
+/** Every setting here (D-266): this command's flags, the environment, this folder's project file, yours. */
+async function settingsHere(extra = {}) {
+  const st = await import("../src/settings.js");
+  const proj = await st.readProjectSettings(process.cwd());
+  return { st, proj, broken: st.settingsBroken(), rows: st.resolveSettings({ flags: { ...(FLAG_PERMISSIONS ? { permissions: FLAG_PERMISSIONS } : {}), ...extra }, ...proj }) };
+}
+
+/** After takeover was turned on in settings: the hook that stops Claude Code's own restart, and the watcher. */
+async function takeoverTurnedOn() {
+  const said = await (await import("../src/settings.js")).takeoverReady(process.env, SELF);
+  if (said) console.log(said);
 }
 
 async function main() {
@@ -416,6 +446,17 @@ async function main() {
           const { defaultSharedDir } = await import("../src/state.js");
           const said = auto.describeWatcher(await auto.freshWatcher(plan, defaultSharedDir()));
           if (said) console.log(said);
+        }
+      }
+      // The one choice people make once (D-271): asked on a terminal only, never with --yes, so a scripted
+      // setup does what it always did. No is the default.
+      if (watcher && !flags.has("--yes") && process.stdin.isTTY && process.stdout.isTTY) {
+        const st = await import("../src/settings.js");
+        if (st.settingsBroken()) console.log(`\n! ${st.settingsBroken()}`);
+        else if (!st.settingValue("takeover").value && await ask("\nWhen Claude Code or Codex stops at its usage limit, should cli-baton finish the task by itself on your other agents? (you can change it later: cli-baton settings)")) {
+          st.setUserSetting("takeover", "on");
+          console.log("✓ takeover is on: at a limit, the watcher starts a relay to finish the task.");
+          await takeoverTurnedOn();
         }
       }
       // A skill in Claude Code and Codex, so "continue my last session" works inside them (D-180).
@@ -628,7 +669,21 @@ async function main() {
       if (paused()) console.log("cli-baton is paused: watching, but starting nothing until `cli-baton resume`.");
       else try { await resumeCutOffRelays(mine); } catch (e) { console.error(`watch: could not resume cut-off relays: ${e.message}`); }
       const { toldToStop } = await import("../src/stopped-sessions.js");
-      const startRelay = verify ? (wall) => {
+      // Whether a wall starts a relay (D-266): --relay when the watcher was started with it, else your
+      // takeover setting, read at every wall so that a change applies at once. A project's file can turn it
+      // off for its folder, never on; never-touch folders get none.
+      const settingsLib = await import("../src/settings.js"), { findConfigFile } = await import("../src/config.js"), YAML = (await import("yaml")).default;
+      const relayFor = (wall) => {
+        const proj = wall.cwd ? settingsLib.readProjectSettingsSync(wall.cwd, { yaml: YAML, findConfigFile }) : {};
+        const broken = settingsLib.settingsBroken();
+        if (broken) { console.log(`  no relay in ${wall.cwd}: ${broken}`); return null; }
+        const rows = settingsLib.resolveSettings({ flags: verify ? { takeover: "on" } : {}, ...proj });
+        const value = (n) => rows.find((r) => r.name === n).value;
+        const nt = wall.cwd && settingsLib.insideNeverTouch(wall.cwd, settingsLib.neverTouch(value("never-touch")).folders);
+        if (nt) { console.log(`  no relay in ${wall.cwd}: it is in ${nt}, which your never-touch setting keeps cli-baton out of`); return null; }
+        return verify ?? (value("takeover") ? "auto" : null);
+      };
+      const startRelayWith = (verify) => (wall) => {
         if (paused()) { console.log(`  no relay in ${wall.cwd}: cli-baton is paused. When you want it finished: cli-baton resume, then cli-baton relay --pickup there`); return false; }
         if (wall.file && toldToStop(wall.file, wall.tool)) { console.log(`  no relay in ${wall.cwd}: the last thing you typed in that session was to stop. To finish it anyway: cli-baton relay --pickup`); return false; }
         const { fd: log, path: logPath, shown } = openRelayLog(wall.cwd);
@@ -651,10 +706,38 @@ async function main() {
         child.unref();
         console.log(`  started relay (pid ${child.pid}) in ${wall.cwd}; log: ${shown}`);
         return true;
-      } : null;
+      };
+      // A warning before the limit (D-269): at your switch-at percent, once per window, with the time left
+      // when the pace tells. It never stops or changes your session.
+      const soonLib = await import("../src/limit-soon.js"), notifyLib = await import("../src/notify.js");
+      const soon = soonLib.soonWatcher({
+        threshold: () => settingsLib.settingValue("switch-at").value,
+        // A relay's own agents switch by themselves: in its worktree, or in a folder a relay is working in.
+        skip: (u) => Boolean(u.cwd) && (Boolean(settingsLib.insideNeverTouch(u.cwd, [join(defaultSharedDir(), "worktrees")])) || relayActive(readRelay({ stateDir: projectStateDir(u.cwd) }))),
+        warn: (x) => {
+          const rows = settingsLib.resolveSettings(x.cwd ? settingsLib.readProjectSettingsSync(x.cwd, { yaml: YAML, findConfigFile }) : {}), value = (n) => rows.find((r) => r.name === n).value;
+          const m = soonLib.soonMessage(x, { takeover: Boolean(verify) || value("takeover") });
+          desktopNotify(m);
+          console.log(`${new Date().toLocaleTimeString()}  ${m.message}`);
+          if (notifyLib.allowedNow("limit-soon", { notifyOn: new Set(value("notify-on")), quiet: value("quiet-hours") })) {
+            notifyLib.sendNotification({ project: x.cwd ? String(x.cwd).split(/[\\/]/).filter(Boolean).at(-1) : "your session", status: "limit-soon", summary: m.message }, { config: gw.notifyConfig, saved: notifyLib.readSavedChannels(), dedupeDir: defaultSharedDir() })
+              .then((rs) => { for (const r of rs) if (!r.ok) console.error(`watch: the ${r.channel} message failed (${r.error})`); }, () => {});
+          }
+        }
+      });
+      const claudeSeen = new Map(); // file → when its session was last checked against cli-baton's reading of Claude
       const w = watchWalls({
+        onUsage: (u) => { soon.sweep(); soon.feed(u); },
+        onActivity: (a) => {
+          const at = Date.now();
+          if (at - (claudeSeen.get(a.file) ?? 0) < 60000) return;
+          claudeSeen.set(a.file, at);
+          const r = soonLib.claudeReading(gw.state.quota("anthropic"), at);
+          if (r) { soon.sweep(); soon.feed({ ...r, cwd: a.cwd, sessionId: a.sessionId }); }
+        },
         onWall: (wall) => {
           const say = (message) => { desktopNotify({ title: "cli-baton", message }); console.log(`  ${message}`); };
+          const cmd = wall.cwd && wall.stopped !== false ? relayFor(wall) : null, startRelay = cmd ? startRelayWith(cmd) : null;
           const later = startRelay ? (x) => startWhenQuiet(x, {
             busy: w.busy, lastStopped: w.lastStopped, start: (y) => !relayActive(readRelay({ stateDir: projectStateDir(y.cwd) })) && startRelay(y),
             onEnd: (why) => {
@@ -668,7 +751,13 @@ async function main() {
         },
         onError: (e) => console.error(`watch: ${e.message}`)
       });
-      const how = verify ? `; a wall starts "relay --pickup${verify === "auto" ? "" : ` --verify ${JSON.stringify(verify)}`}" in that folder` : "";
+      // Buttons on the phone (D-268): the watcher answers Telegram button presses, by polling, only while one waits.
+      const buttons = await (async () => {
+        const n = await import("../src/notify.js"), pb = await import("../src/phone-buttons.js"), { launchResume } = await import("../src/dashboard.js");
+        const channel = () => n.notifyChannels(process.env, gw.notifyConfig, n.readSavedChannels()).channels.find((c) => c.kind === "telegram") ?? null;
+        return pb.startPolling({ dir: defaultSharedDir(), channel, act: pb.buttonActions({ sharedDir: defaultSharedDir(), resume: async ({ cwd, id }) => { const r = launchResume({ cwd, id: id ?? "" }); if (r?.pid) console.log(`  a phone button resumed the relay in ${cwd} (pid ${r.pid})`); return r; } }), onError: (e) => console.error(`watch: Telegram buttons: ${String(e?.message ?? e).replace(/bot\d+:[\w-]+/g, "bot<token>")}`) });
+      })();
+      const how = verify ? `; a wall starts "relay --pickup${verify === "auto" ? "" : ` --verify ${JSON.stringify(verify)}`}" in that folder` : settingsLib.settingValue("takeover").value ? "; a wall starts a relay in that folder (your takeover setting)" : "";
       console.log(`Watching Claude Code and Codex for usage limits${how}. Ctrl-C to stop.`);
       // A computer where neither was used yet (found by a new user's first command, D-236): not an error.
       if (!w.watching) console.log("Neither has been used on this computer yet; watching starts with the first session.");
@@ -681,6 +770,7 @@ async function main() {
       });
       // Left running, its timer kept a stopped watcher alive on macOS and Linux (D-236).
       answers?.close();
+      buttons.close();
       clearInterval(alive);
       w.close();
       lock.release();
@@ -728,6 +818,12 @@ async function main() {
       const stateGw = { stateDir: projectStateDir(process.cwd()) };
       // An option nothing reads would be ignored, and the relay would start without it (D-204).
       { const bad = unknownOptions(rest, optionsIn(readFileSync(new URL(import.meta.url), "utf8")), "relay"); if (bad) { console.error(bad); return 2; } }
+      // Your settings (D-266): a flag wins, then the environment, this project's file (stricter only), yours, the default.
+      const { st: settingsLib, rows: settingRows, broken: settingsAreBroken } = await settingsHere({ "switch-at": flag("--switch-at"), "token-limit": flag("--max-tokens") });
+      const setting = (n) => settingRows.find((r) => r.name === n).value;
+      if (settingsAreBroken) { console.error(settingsAreBroken); return 2; }
+      const untouchable = settingsLib.neverTouch(setting("never-touch"), undefined, process.cwd());
+      { const nt = settingsLib.insideNeverTouch(process.cwd(), untouchable.folders); if (nt) { console.error(`cli-baton never works in ${nt} (your never-touch setting), so nothing was started. \`cli-baton settings get never-touch\` shows where it comes from.`); return 2; } }
       if (flags.has("--resume-all")) {
         // After a reboot: resume every relay on this machine that was cut off, each supervised and detached.
         const { pausedSince } = await import("../src/pause.js");
@@ -777,6 +873,7 @@ async function main() {
       }
       sup.registerRelay(defaultSharedDir(), process.cwd(), queueFile ? { queue: resolve(queueFile) } : id ? { id } : {});
       const gw = await createGateway({ ...gwOpts(), stateDir: stateGw.stateDir });
+      for (const n of gw.settingNotes) console.error(`  ! ${n}`); // what the project's file asked for and didn't get
       const ac = new AbortController();
       const stop = () => { if (!ac.signal.aborted) { process.stderr.write("\nStopping after cleanup… (the relay can be resumed)\n"); ac.abort(); } };
       process.once("SIGINT", stop);
@@ -785,16 +882,28 @@ async function main() {
       const pauseWatch = onPause(defaultSharedDir(), () => { pausedAll = true; stop(); });
       // --switch-at <percent>: start a turn on the next agent once the current one has used this much
       // of a usage window (D-158); 100 turns it off.
-      const switchAt = flag("--switch-at") != null ? Number(String(flag("--switch-at")).replace(/%$/, "")) : undefined;
+      const switchAt = flag("--switch-at") != null ? Number(String(flag("--switch-at")).replace(/%$/, "")) : setting("switch-at");
       if (switchAt !== undefined && !(switchAt >= 1 && switchAt <= 100)) { console.error("--switch-at takes a percent from 1 to 100 (100 turns the early switch off), like --switch-at 85"); return 2; }
+      const notifyOn = new Set(setting("notify-on")), quiet = setting("quiet-hours");
       const common = { pausedAll: () => pausedAll, keepGoing: flags.has("--keep-going"), on: flag("--on")?.split(",").map((x) => x.trim()).filter(Boolean), maxTurns: num("--max-turns"), maxHours: num("--max-hours"),
         review: flags.has("--review") || flags.has("--review-by"), reviewBy: flag("--review-by"), reviewRounds: num("--review-rounds"),
         verifyRequirements: !flags.has("--no-verify-requirements"), verifyRounds: num("--verify-rounds"), correct: all("--correct"),
-        maxCost: num("--max-cost"), maxTokens: num("--max-tokens"), maxCrashes: num("--max-crashes"), setup: flag("--setup"), verifyTimeoutMs: flag("--verify-timeout") != null ? Math.round(Number(flag("--verify-timeout")) * 60000) || undefined : undefined,
-        check: all("--check"), hiddenCheck: all("--hidden-check"), protect: all("--protect"), cleanVerify: flags.has("--clean-verify"), allowTestChanges: flags.has("--allow-test-changes"), ignoreFailingBefore: flags.has("--ignore-failing-before"), projectChecks: !flags.has("--no-project-checks"), keepProcesses: flags.has("--keep-processes"), updateBranch: !flags.has("--no-update-branch"), baseline: !flags.has("--no-baseline"),
+        maxCost: num("--max-cost"), maxTokens: num("--max-tokens") ?? setting("token-limit") ?? undefined, maxCrashes: num("--max-crashes"), setup: flag("--setup"), verifyTimeoutMs: flag("--verify-timeout") != null ? Math.round(Number(flag("--verify-timeout")) * 60000) || undefined : undefined,
+        check: all("--check"), hiddenCheck: all("--hidden-check"), protect: [...all("--protect"), ...untouchable.protect], cleanVerify: flags.has("--clean-verify"), allowTestChanges: flags.has("--allow-test-changes"), ignoreFailingBefore: flags.has("--ignore-failing-before"), projectChecks: !flags.has("--no-project-checks"), keepProcesses: flags.has("--keep-processes"), updateBranch: !flags.has("--no-update-branch"), baseline: !flags.has("--no-baseline"),
         switchAfter: flags.has("--no-switch") ? 0 : num("--switch-after"), switchAt: flags.has("--no-switch") ? 100 : switchAt, maxRollbacks: flags.has("--no-rollback") ? 0 : undefined, learn: !flags.has("--no-learn"),
         notify: (n) => desktopNotify(n), pr: flags.has("--pr"), brief: flags.has("--no-brief") ? "off" : flag("--brief"),
-        notifyPhone: async (m) => (await import("../src/notify.js")).sendNotification(m, { config: gw.settings?.notify }) };
+        notifyPhone: async (m) => { const n = await import("../src/notify.js"); if (!n.allowedNow(m.status, { notifyOn, quiet })) return [];
+          const saved = n.readSavedChannels(), tg = n.notifyChannels(process.env, gw.notifyConfig, saved).channels.find((c) => c.kind === "telegram");
+          // Buttons only when the watcher is running: it is the one that answers them (D-268).
+          let telegramKeyboard = null;
+          if (tg) { const { runningWatcher } = await import("../src/autostart.js"); if (runningWatcher(defaultSharedDir())) { const pb = await import("../src/phone-buttons.js"); telegramKeyboard = pb.makeButtons(defaultSharedDir(), pb.actionsFor(m.status, m.relay), { relay: m.relay, chat: tg.chat }); } }
+          // A picture of the result in the done message (D-272): a web project with Playwright, in git, on Telegram.
+          let telegramPhoto = null;
+          if (setting("screenshot") && tg && m.status === "done" && m.relay?.work && !m.relay.plain) {
+            const { playwrightIn, screenshotOf } = await import("../src/screenshot.js");
+            if (playwrightIn(m.relay.work)) { const shot = await screenshotOf(m.relay.work); if (shot.png) telegramPhoto = shot.png; else console.error(`  (no screenshot for the done message: ${shot.why})`); }
+          }
+          return n.sendNotification(m, { config: gw.notifyConfig, saved, dedupeDir: defaultSharedDir(), telegramKeyboard, telegramPhoto }); } };
       try {
         if (queueFile) {
           const { runQueue, loadTasks } = await import("../src/relay-queue.js");
@@ -965,9 +1074,34 @@ Then run \`${SELF} detect\` again. \`${SELF} doctor\` explains anything that loo
       console.log(flags.has("--json") ? JSON.stringify(c, null, 2) : renderChanges(c));
       return 0;
     }
+    case "back": {
+      // Coming back (D-270): what the other agent did here and what is left, in a few lines. Claude Code gets
+      // the same on your first prompt in the session a relay took over; for Codex and the rest, this.
+      const { listRelays, relayActive } = await import("../src/relay.js"), { backNote } = await import("../src/restart-check.js"), { pidAlive } = await import("../src/supervise.js");
+      const st = listRelays({ stateDir: stateHere() }).filter((r) => r.turns?.length).sort((a, b) => (b.startedAt ?? 0) - (a.startedAt ?? 0))[0];
+      if (!st) { console.log("No relay has worked in this folder yet, so there is nothing to catch up on."); return 0; }
+      const note = backNote(st, { busy: relayActive(st) || (st.status === "waiting" && Boolean(st.pid) && pidAlive(st.pid, st.writtenAt)) });
+      console.log(flags.has("--json") ? JSON.stringify({ note, status: st.status, branch: st.plain ? null : st.branch, folder: st.plain ?? null, turns: st.turns.length, stillOpen: st.stillOpen ?? [] }, null, 2) : note);
+      return 0;
+    }
     case "undo": {
-      const { prepareUndo, renderUndoPlan, runUndo, renderUndone } = await import("../src/changes.js");
+      const { prepareUndo, renderUndoPlan, runUndo, renderUndone, checkpointsOf, renderCheckpoints, prepareUndoTo, renderUndoToPlan, runUndoTo, renderUndoneTo } = await import("../src/changes.js");
       const replace = flags.has("--replace");
+      // A chosen checkpoint, not only the start (D-270).
+      if (flags.has("--list")) { console.log(renderCheckpoints(checkpointsOf(process.cwd()))); return 0; }
+      if (flag("--to") != null) {
+        const p = await prepareUndoTo(process.cwd(), flag("--to"), { replace });
+        console.log(renderUndoToPlan(p));
+        if (!p.files.length) return 0;
+        if (!flags.has("--yes") && !await ask("\nGo ahead?")) {
+          const asked = process.stdin.isTTY && process.stdout.isTTY;
+          console.log(asked ? "Nothing was changed." : `\nNothing was changed: add --yes to go ahead (cli-baton undo --to ${flag("--to")} --yes${replace ? " --replace" : ""}).`);
+          return asked ? 0 : 1;
+        }
+        const r = await runUndoTo(p, { replace });
+        console.log(`\n${renderUndoneTo(r, p)}`);
+        return r.failed.length ? 1 : 0;
+      }
       const p = await prepareUndo(process.cwd(), { replace });
       console.log(renderUndoPlan(p));
       if (!p.files.length) return 0;
@@ -1409,21 +1543,115 @@ Then run \`${SELF} detect\` again. \`${SELF} doctor\` explains anything that loo
       await ev.followEvents(dir, cursor, { onEvents: show });
       return 0;
     }
+    case "settings": {
+      // One list behind this command and the dashboard's Settings page (D-266).
+      const [sub = "list", name, ...more] = positional;
+      const { st, rows, broken } = await settingsHere();
+      const said = (r) => `${r.name} is now ${r.shown}${r.from !== "user" ? ` (but ${r.from === "flag" ? "a flag" : r.from === "environment" ? `${r.setting.env} in your environment` : "this project's file"} decides here)` : ""}`;
+      if (sub === "list") {
+        if (flags.has("--json")) { console.log(JSON.stringify(st.settingsData(rows), null, 2)); return 0; }
+        console.log(st.renderSettings(rows, { file: st.settingsFile(), broken }));
+        return 0;
+      }
+      if (sub === "get") {
+        const r = rows.find((x) => x.name === String(name ?? "").toLowerCase());
+        if (!r) { console.error(`${name ? `No setting named ${name}.` : "Which one?"} The settings: ${rows.map((x) => x.name).join(", ")}`); return 2; }
+        console.log(flags.has("--json") ? JSON.stringify(st.settingsData([r])[0], null, 2) : st.renderSetting(r));
+        return 0;
+      }
+      if (sub === "set") {
+        if (!name || !more.length) { console.error("usage: cli-baton settings set <name> <value>   (cli-baton settings lists them)"); return 2; }
+        try { st.setUserSetting(name, more.join(" ")); } catch (e) { console.error(e.message); return 2; }
+        const r = (await settingsHere()).rows.find((x) => x.name === st.settingNamed(name).name);
+        console.log(said(r));
+        if (r.name === "takeover" && r.value) await takeoverTurnedOn();
+        return 0;
+      }
+      if (sub === "reset") {
+        if (!name && !flags.has("--all")) { console.error("usage: cli-baton settings reset <name>, or --all for every one"); return 2; }
+        try { const n = st.resetUserSetting(name ?? null); console.log(n.length ? `Back to the default: ${n.join(", ")}.` : "Nothing to reset: all of them are at their defaults."); } catch (e) { console.error(e.message); return 2; }
+        return 0;
+      }
+      if (sub === "guide") {
+        // A short guided mode: the four choices people make once. Enter keeps what is there.
+        if (!process.stdin.isTTY) { console.error("`settings guide` asks questions, so it needs a terminal. Use `cli-baton settings set <name> <value>` instead."); return 2; }
+        const { createInterface } = await import("node:readline/promises");
+        const rl = createInterface({ input: process.stdin, output: process.stdout });
+        const now = (n) => rows.find((x) => x.name === n);
+        const askFor = async (n, question) => {
+          for (;;) {
+            const a = (await rl.question(`${question} [${now(n).shown}] `)).trim();
+            if (!a) return;
+            try { st.setUserSetting(n, a); return; } catch (e) { console.log(`  ${e.message}`); }
+          }
+        };
+        try {
+          console.log("A few questions; press Enter to keep what is in brackets.\n");
+          await askFor("takeover", "When Claude Code or Codex stops at its usage limit, should cli-baton finish the task by itself? (on/off)");
+          await askFor("permissions", "What may agents do without asking? auto (they check risky commands themselves), safe (edits and tests only) or full (anything)");
+          await askFor("quiet-hours", "Hours with no phone messages, like 22:00-07:00 (none for any time)");
+          await askFor("never-touch", "Folders cli-baton must never work in, separated by commas (none for no such folder)");
+        } finally { rl.close(); }
+        const after = (await settingsHere()).rows;
+        console.log(`\n${st.renderSettings(after)}\n\nThe agents and their order: ${SELF} models    Phone messages: ${SELF} notify`);
+        if (after.find((x) => x.name === "takeover").value && !now("takeover").value) await takeoverTurnedOn();
+        return 0;
+      }
+      console.error(`unknown: settings ${sub}. Try: cli-baton settings, settings get <name>, settings set <name> <value>, settings reset <name>, settings guide`);
+      return 2;
+    }
     case "notify": {
       // Phone notifications (D-160): `notify --test` sends one test message to each channel set up.
-      const { notifyChannels, sendNotification, channelName } = await import("../src/notify.js");
+      const { notifyChannels, sendNotification, channelName, readSavedChannels, saveChannel, savedProblem } = await import("../src/notify.js");
+      const sub = positional[0];
+      if (sub === "setup") {
+        // D-267: pick a service, paste, get a test message. Saved in a file only you can read.
+        const ns = await import("../src/notify-setup.js");
+        const here = ns.servicesHere();
+        const piped = !process.stdin.isTTY;
+        // Piped in (a script): one line per answer, in order; nothing is asked.
+        const lines = piped ? readFileSync(0, "utf8").split(/\r?\n/) : null;
+        const asker = piped ? null : await ns.terminalAsker();
+        const ask = async (q) => (piped ? (process.stdout.write(`${q}\n`), lines.shift() ?? "") : asker.ask(q));
+        // What you paste isn't shown.
+        const askSecret = async (q) => (piped ? ask(q) : asker.askSecret(q));
+        try {
+          let kind = positional[1]?.toLowerCase();
+          if (!kind) {
+            console.log("Which service should cli-baton message?");
+            here.forEach((s, i) => console.log(`  ${i + 1}  ${s.name.padEnd(9)} ${s.note}`));
+            const a = (await ask("Number: ")).trim();
+            kind = here[Number(a) - 1]?.kind ?? here.find((s) => s.kind === a.toLowerCase())?.kind;
+            if (!kind) { console.error("No such choice; nothing was saved."); return 2; }
+          }
+          const r = await ns.setupService(kind, { ask, askSecret, say: (t) => console.log(t), confirm: async (q) => !piped && /^y(es)?$/i.test((await ask(`${q} [y/N] `)).trim()), project: process.cwd().split(/[\\/]/).filter(Boolean).at(-1) ?? "project" });
+          return r.saved ? 0 : 1;
+        } finally { asker?.close(); }
+      }
+      if (sub === "remove") {
+        const kind = positional[1]?.toLowerCase(), saved = readSavedChannels();
+        if (!kind || !(kind in saved)) { console.error(`${kind ? `${kind} isn't set up with notify setup.` : "Which one?"} Saved: ${Object.keys(saved).join(", ") || "none"}`); return 2; }
+        saveChannel(kind, null);
+        console.log(`Removed ${kind}: it gets no more relay messages.`);
+        return 0;
+      }
       const gw = await createGateway({ ...gwOpts(), stateDir: false });
-      const config = gw.settings?.notify;
+      const config = gw.notifyConfig;
+      // D-266: a project's config file came with the repository, so its notify section isn't read.
+      const fromProject = gw.projectConfigFile && gw.settings?.notify ? gw.projectConfigFile : null;
       await gw.close();
-      const { channels, problems } = notifyChannels(process.env, config);
+      if (fromProject) console.error(`  ! ${fromProject} has a "notify" section, which cli-baton no longer reads: a project's file comes with the repository, so somebody else may have written it. Set yours with \`cli-baton notify setup\`.`);
+      const saved = readSavedChannels();
+      const { channels, problems } = notifyChannels(process.env, config, saved);
+      if (savedProblem()) problems.unshift(savedProblem());
       for (const p of problems) console.error(`  ✗ ${p}`);
       if (!flags.has("--test")) {
-        console.log(channels.length ? `Phone notifications go to: ${channels.map(channelName).join(", ")}. \`cli-baton notify --test\` sends a test message.` : NOTIFY_SETUP);
+        console.log(channels.length ? `Phone notifications go to: ${channels.map((c) => `${channelName(c)} (${c.from})`).join(", ")}. \`cli-baton notify --test\` sends a test message; \`cli-baton notify setup\` adds another.` : NOTIFY_SETUP);
         return problems.length ? 1 : 0;
       }
       if (!channels.length) { console.log(NOTIFY_SETUP); return 1; }
       const project = process.cwd().split(/[\\/]/).filter(Boolean).at(-1) ?? "project";
-      const results = await sendNotification({ project, status: "test", summary: "A test message from cli-baton notify --test. Relays will tell you here when they are done, stuck, waiting for a usage reset or need a review." }, { config });
+      const results = await sendNotification({ project, status: "test", summary: "A test message from cli-baton notify --test. Relays will tell you here when they are done, stuck, waiting for a usage reset or need a review." }, { config, saved });
       for (const r of results) console.log(r.ok ? `  ✓ ${r.channel}: sent` : `  ✗ ${r.channel}: ${r.error}`);
       return results.every((r) => r.ok) && !problems.length ? 0 : 1;
     }

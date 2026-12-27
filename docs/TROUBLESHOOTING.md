@@ -262,18 +262,34 @@ address. A script using the token can leave the Origin header out.
 ## Phone notifications
 
 A relay can tell your phone when it ends **done**, **stuck**, **waiting for a usage reset** or
-**needs review**, besides the desktop notification. Set one or more channels as environment
-variables, or in the `notify` section of `clibaton.config.json`. Never put them on the command
-line: they'd end up in your shell history.
+**needs review**, besides the desktop notification.
+
+**The easy way:** `cli-baton notify setup`. Pick ntfy, Telegram, Discord, Slack, or Apprise (offered when
+the `apprise` command is installed: then every service Apprise knows works too, with your own Apprise
+setup). Paste the one thing it asks for and you get a test message at once. For ntfy, press Enter and it
+makes a topic of your own; for Telegram you paste the bot's token and send the bot the number it shows,
+which is how it knows the chat is yours. What you paste isn't shown on the screen; it goes to `notify.json` in your settings folder (only you can
+read it), never into a project, and is never printed. `cli-baton notify` lists what is set up and
+`cli-baton notify remove <service>` stops one. The same message is not sent twice within half an hour.
+
+Or set one or more channels as environment variables (they win over what setup saved), or in the
+`notify` section of a config file you name with `--config`. Never put them on
+the command line: they'd end up in your shell history. A project's own `clibaton.config.json` is not
+read for this: it comes with the repository, so somebody else may have written it (`cli-baton notify`
+says so when one has a `notify` section).
 
 | Channel | Set | How to get it |
 | --- | --- | --- |
 | ntfy | `CLI_BATON_NTFY=https://ntfy.sh/<topic>` | Install the ntfy app and subscribe to a topic name nobody would guess. Anyone who knows the name can read it. |
 | Telegram | `CLI_BATON_TELEGRAM_TOKEN=<bot token>` and `CLI_BATON_TELEGRAM_CHAT=<chat id>` | Create a bot with @BotFather, send it a message, then open `https://api.telegram.org/bot<token>/getUpdates` to read your chat id. |
 | Discord | `CLI_BATON_DISCORD_WEBHOOK=https://discord.com/api/webhooks/<id>/<token>` | In a channel's settings: Integrations, Webhooks, New Webhook, Copy Webhook URL. |
+| Slack | `CLI_BATON_SLACK_WEBHOOK=https://hooks.slack.com/services/<…>` | Create a Slack app with Incoming Webhooks turned on, add one to a channel and copy its URL. |
 
-In the config file, the same as `"notify": { "ntfy": "…", "telegram": { "token": "…", "chat": "…" },
+In that file, the same as `"notify": { "ntfy": "…", "telegram": { "token": "…", "chat": "…" },
 "discord": "…" }`. An environment variable wins over the file. Keep a file with a token out of git.
+
+Which events send a message, and hours with none: `cli-baton settings set notify-on done,stuck` and
+`cli-baton settings set quiet-hours 22:00-07:00` (the test message always goes).
 
 Run `cli-baton notify --test` to send one test message to each channel. It prints ✓ or ✗ for each
 one. `cli-baton notify` alone lists the channels that are set, and any value that looks wrong.
@@ -282,6 +298,27 @@ Each message holds the project folder's name, the status, one line of summary an
 request's link if there is one. It never holds code, diffs, file contents, tokens or the goal's
 text. A notification that fails is only a warning (`warning: the Telegram notification failed
 (HTTP 401); the relay goes on`). The relay's result doesn't change.
+
+**Buttons on your phone (Telegram).** When Telegram is set up and the watcher is running, a message
+comes with buttons: **Stop** while a relay waits for a usage reset (it pauses everything with its work
+saved, like `cli-baton pause`), **Keep going** when a relay is stuck or stopped (it lifts the pause and
+resumes that relay), and **Undo** for work in a folder without git (it says how many files it would put
+back and asks again; nothing changes until you press **Yes, undo**). The watcher asks Telegram for button
+presses only while a button waits, and opens no port. Only the chat you set up may press; each button
+works once and is gone a day later. Typing to the bot does nothing: it never takes a typed message as a
+command. ntfy, Discord and Slack get the same messages without buttons (anyone who knows an ntfy topic's
+name can read it, and webhooks only send). No watcher running means no buttons, since nothing would
+answer them, and neither does a group or a channel, where anyone could press. Two computers with cli-baton
+need a bot each: Telegram gives a press to whichever asks first, and the other one's button then says it
+expired.
+
+**A picture of the result.** Off until you turn it on (`cli-baton settings set screenshot on`), because it
+shows whatever is on that page. On Telegram, a **done** message for a web project that already has Playwright
+(a `playwright.config.*` and Playwright installed in the project) comes with a screenshot of the app's
+first page. cli-baton runs the project's own Playwright with the project's own config, so its `webServer`
+starts the app and its `baseURL` says where; it adds a throwaway test in `.clibaton/screenshot/` and removes
+it again, and installs nothing. Only for a relay in a git repository, and only to your own Telegram chat;
+the other channels get the text. If Playwright can't open the app, the message goes without a picture.
 
 **"No pull request: …" after `relay --pr`.** The relay is done; only the draft pull request
 wasn't made. The message says why and what to run. The usual causes:
