@@ -385,7 +385,7 @@ async function ask(question, dflt = false) {
 async function settingsHere(extra = {}) {
   const st = await import("../src/settings.js");
   const proj = await st.readProjectSettings(process.cwd());
-  return { st, proj, rows: st.resolveSettings({ flags: { ...(FLAG_PERMISSIONS ? { permissions: FLAG_PERMISSIONS } : {}), ...extra }, ...proj }) };
+  return { st, proj, broken: st.settingsBroken(), rows: st.resolveSettings({ flags: { ...(FLAG_PERMISSIONS ? { permissions: FLAG_PERMISSIONS } : {}), ...extra }, ...proj }) };
 }
 
 /** After takeover was turned on in settings: the hook that stops Claude Code's own restart, and the watcher. */
@@ -660,6 +660,8 @@ async function main() {
       const settingsLib = await import("../src/settings.js"), { findConfigFile } = await import("../src/config.js"), YAML = (await import("yaml")).default;
       const relayFor = (wall) => {
         const proj = wall.cwd ? settingsLib.readProjectSettingsSync(wall.cwd, { yaml: YAML, findConfigFile }) : {};
+        const broken = settingsLib.settingsBroken();
+        if (broken) { console.log(`  no relay in ${wall.cwd}: ${broken}`); return null; }
         const rows = settingsLib.resolveSettings({ flags: verify ? { takeover: "on" } : {}, ...proj });
         const value = (n) => rows.find((r) => r.name === n).value;
         const nt = wall.cwd && settingsLib.insideNeverTouch(wall.cwd, settingsLib.neverTouch(value("never-touch")).folders);
@@ -768,9 +770,10 @@ async function main() {
       // An option nothing reads would be ignored, and the relay would start without it (D-204).
       { const bad = unknownOptions(rest, optionsIn(readFileSync(new URL(import.meta.url), "utf8")), "relay"); if (bad) { console.error(bad); return 2; } }
       // Your settings (D-266): a flag wins, then the environment, this project's file (stricter only), yours, the default.
-      const { st: settingsLib, rows: settingRows } = await settingsHere({ "switch-at": flag("--switch-at"), "token-limit": flag("--max-tokens") });
+      const { st: settingsLib, rows: settingRows, broken: settingsAreBroken } = await settingsHere({ "switch-at": flag("--switch-at"), "token-limit": flag("--max-tokens") });
       const setting = (n) => settingRows.find((r) => r.name === n).value;
-      const untouchable = settingsLib.neverTouch(setting("never-touch"));
+      if (settingsAreBroken) { console.error(settingsAreBroken); return 2; }
+      const untouchable = settingsLib.neverTouch(setting("never-touch"), undefined, process.cwd());
       { const nt = settingsLib.insideNeverTouch(process.cwd(), untouchable.folders); if (nt) { console.error(`cli-baton never works in ${nt} (your never-touch setting), so nothing was started. \`cli-baton settings get never-touch\` shows where it comes from.`); return 2; } }
       if (flags.has("--resume-all")) {
         // After a reboot: resume every relay on this machine that was cut off, each supervised and detached.
@@ -821,6 +824,7 @@ async function main() {
       }
       sup.registerRelay(defaultSharedDir(), process.cwd(), queueFile ? { queue: resolve(queueFile) } : id ? { id } : {});
       const gw = await createGateway({ ...gwOpts(), stateDir: stateGw.stateDir });
+      for (const n of gw.settingNotes) console.error(`  ! ${n}`); // what the project's file asked for and didn't get
       const ac = new AbortController();
       const stop = () => { if (!ac.signal.aborted) { process.stderr.write("\nStopping after cleanup… (the relay can be resumed)\n"); ac.abort(); } };
       process.once("SIGINT", stop);
@@ -1457,11 +1461,11 @@ Then run \`${SELF} detect\` again. \`${SELF} doctor\` explains anything that loo
     case "settings": {
       // One list behind this command and the dashboard's Settings page (D-266).
       const [sub = "list", name, ...more] = positional;
-      const { st, proj, rows } = await settingsHere();
+      const { st, rows, broken } = await settingsHere();
       const said = (r) => `${r.name} is now ${r.shown}${r.from !== "user" ? ` (but ${r.from === "flag" ? "a flag" : r.from === "environment" ? `${r.setting.env} in your environment` : "this project's file"} decides here)` : ""}`;
       if (sub === "list") {
         if (flags.has("--json")) { console.log(JSON.stringify(st.settingsData(rows), null, 2)); return 0; }
-        console.log(st.renderSettings(rows, { file: st.settingsFile() }));
+        console.log(st.renderSettings(rows, { file: st.settingsFile(), broken }));
         return 0;
       }
       if (sub === "get") {

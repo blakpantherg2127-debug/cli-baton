@@ -95,7 +95,7 @@ test("completion: a separate read-only check backs each requirement with evidenc
     const st = readRelay(gw);
     assert.match(st.summary, /What was asked:\n {2}✓ R1 .*`node -e .*` passes; shown at math\.js:5/);
     assert.match(log[0].prompt, /R1 \(requirement\): Add a multiply/);
-    assert.match(log[0].prompt, / {3}5\| function multiply\(a, b\) \{/, "the checker sees the code with line numbers");
+    assert.match(log[0].prompt, / {3}5[+ ]\| function multiply\(a, b\) \{/, "the checker sees the code with line numbers");
     assert.equal(st.ledger.items[0].evidence.at(-1).kind, "check");
   } finally { await gw.close(); }
 });
@@ -124,6 +124,23 @@ test("completion: no change is done only with a command that shows the objective
     const r = await run(gw, dir, clock, { on: ["aa"], goal: "Make sure math.js exports add(a, b), which returns the sum." });
     assert.equal(r.status, "done", readRelay(gw).summary);
   } finally { await gw.close(); }
+});
+
+test("completion: a project check that failed before any change doesn't send finished work back; one the work broke does (D-263)", async () => {
+  for (const [script, status] of [["process.exit(2)", "done"], ["process.exit(require('./math').multiply?2:0)", "unverified"]]) {
+    const clock = start(), dir = mathRepo(), log = [], notes = [];
+    writeFileSync(join(dir, "types.js"), script);
+    writeFileSync(join(dir, "package.json"), JSON.stringify({ name: "m", version: "1.0.0", private: true, scripts: { "check:api": "node types.js" } }));
+    git(dir, "add", "-A"); git(dir, "commit", "-q", "-m", "scripts");
+    const answer = (req) => ({ requirements: [...req.prompt.matchAll(/^\W*(R\d+) \(/gm)].map(([, id]) => ({ id, met: true, evidence: [{ file: "math.js", line: 6, quote: "return a * b;" }], ...(id === "R2" ? { check: "npm run check:api" } : {}) })) });
+    const gw = await gateway(dir, [worker("aa", log), judge("chk", [answer])], clock);
+    try {
+      const r = await run(gw, dir, clock, { on: ["aa"], goal: `${GOAL} Keep \`npm run check:api\` passing.`, verifyRounds: 1, stallTurns: 9, setup: "none", info: (l) => notes.push(l) });
+      assert.equal(r.status, status, readRelay(gw).summary);
+      if (status === "done") assert.equal(log.filter((l) => !l.schema).length, 1, "one turn, not sent back");
+      assert.equal(git(dir, "worktree", "list").split("\n").length, 1, "the copy it was tried in is gone");
+    } finally { await gw.close(); }
+  }
 });
 
 test("completion: a checker's command that changes files doesn't count, and its changes are undone", async () => {

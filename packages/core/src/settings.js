@@ -13,7 +13,7 @@
 // which are what cli-baton did before there were settings.
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { join, resolve, sep, isAbsolute, delimiter } from "node:path";
+import { join, resolve, relative, sep, isAbsolute, delimiter } from "node:path";
 import { defaultSharedDir } from "./state.js";
 import { realPath } from "./locate.js";
 import { readModelOrder, writeModelOrder } from "./model-order.js";
@@ -27,13 +27,14 @@ export const NOTIFY_EVENTS = ["done", "stuck", "waiting", "needs-review", "limit
  *   "any"     used as it is
  *   "tighten" used only when it is no looser than your own value (or the default)
  *   "add"     a list: the project's entries are added to yours
+ * `unknown`: the value while yours can't be read (a damaged file, a typo in it): the strictest one.
  */
 export const SETTINGS = [
-  { name: "takeover", type: "bool", default: false, env: "CLI_BATON_TAKEOVER", project: "tighten",
+  { name: "takeover", type: "bool", default: false, unknown: false, env: "CLI_BATON_TAKEOVER", project: "tighten",
     label: "Automatic takeover", help: "When Claude Code or Codex stops at its usage limit, the watcher starts a relay to finish the task (on: like watch --relay auto)." },
   { name: "agents", type: "list", default: [], project: "never", flag: "--on",
     label: "Agents, in order", help: "Which agents do the work, first one first. Empty: cli-baton chooses (the model you set in each CLI goes first). The same list as cli-baton models." },
-  { name: "permissions", type: "choice", choices: ["safe", "auto", "full"], default: "auto", env: "CLI_BATON_PERMISSIONS", project: "tighten", flag: "--permissions",
+  { name: "permissions", type: "choice", choices: ["safe", "auto", "full"], default: "auto", unknown: "safe", env: "CLI_BATON_PERMISSIONS", project: "tighten", flag: "--permissions",
     label: "Permission mode", help: "auto: Claude Code and Codex review risky commands themselves (a check, not a sandbox). safe: edits, your tests and read-only git. full: no checks at all." },
   { name: "switch-at", type: "percent", default: 85, env: "CLI_BATON_SWITCH_AT", project: "any", flag: "--switch-at",
     label: "Switch at", help: "Start the next turn on another agent once the current one has used this much of a usage window. 100 turns it off." },
@@ -61,9 +62,24 @@ export function configDir(env = process.env, platform = process.platform) {
 
 export const settingsFile = (env = process.env) => join(configDir(env), "settings.json");
 
+/**
+ * What to say when your settings file is there but can't be read, or null. What you chose is unknown then
+ * (which folders to stay out of, for one), so nothing starts by itself and nothing overwrites the file.
+ */
+export function settingsBroken(env = process.env) {
+  const file = settingsFile(env);
+  let why;
+  try {
+    const j = JSON.parse(readFileSync(file, "utf8").replace(/^\ufeff/, ""));
+    if (j && typeof j === "object" && !Array.isArray(j)) return null;
+    why = "it holds no settings";
+  } catch (e) { if (e.code === "ENOENT" || e.code === "ENOTDIR") return null; why = e.code ?? "it isn't valid JSON"; }
+  return `Your settings file ${file} can't be read (${why}), so cli-baton doesn't know which folders to stay out of. Until that is fixed it starts no work, and agents get safe permissions. Fix the file, or start over with \`cli-baton settings reset --all\` (the old one is kept next to it).`;
+}
+
 /** Reads a JSON file of the config folder: {} when it isn't there or can't be read. */
 export function readJsonFile(file) {
-  try { const j = JSON.parse(readFileSync(file, "utf8")); return j && typeof j === "object" && !Array.isArray(j) ? j : {}; } catch { return {}; }
+  try { const j = JSON.parse(readFileSync(file, "utf8").replace(/^\ufeff/, "")); return j && typeof j === "object" && !Array.isArray(j) ? j : {}; } catch { return {}; }
 }
 
 /** Writes a file only you can read (on Windows, the folder is in your own profile). */
@@ -135,21 +151,22 @@ const LOOSER = { takeover: "turn automatic takeover on", permissions: "give agen
 
 /**
  * Every setting's value and where it came from.
- * @param {{flags?: object, env?: object, project?: object|null, projectFile?: string|null, user?: object}} o
+ * @param {{flags?: object, env?: object, project?: object|null, projectFile?: string|null, user?: object, broken?: string|null}} o
  *   flags: { name: raw value } from the command line; project: the project file's top-level keys.
  * @returns {Array<{name, value, from: "flag"|"environment"|"project"|"user"|"default", shown, ignored?: string, setting}>}
  */
-export function resolveSettings({ flags = {}, env = process.env, project = null, projectFile = null, user = readUserSettings(env) } = {}) {
-  return SETTINGS.map((s) => resolveOne(s, { flags, env, project, projectFile, user }));
+export function resolveSettings({ flags = {}, env = process.env, project = null, projectFile = null, user, broken = user ? null : settingsBroken(env) } = {}) {
+  const own = user ?? readUserSettings(env);
+  return SETTINGS.map((s) => resolveOne(s, { flags, env, project, projectFile, user: own, broken }));
 }
 
 function tryParse(s, raw) { try { return { ok: true, value: parseValue(s, raw) }; } catch (e) { return { ok: false, error: e.message }; } }
 
-function resolveOne(s, { flags, env, project, projectFile, user }) {
+function resolveOne(s, { flags, env, project, projectFile, user, broken = null }) {
   const problems = [];
   // Your own value, or the default: what a project is compared with.
-  let value = s.default, from = "default";
-  if (user && Object.hasOwn(user, s.name)) { const p = tryParse(s, user[s.name]); if (p.ok) { value = p.value; from = "user"; } else problems.push(`your settings file: ${p.error}`); }
+  let value = broken ? s.unknown ?? s.default : s.default, from = "default";
+  if (user && Object.hasOwn(user, s.name)) { const p = tryParse(s, user[s.name]); if (p.ok) { value = p.value; from = "user"; } else { value = s.unknown ?? s.default; problems.push(`your settings file: ${p.error}`); } }
   let ignored;
   const raw = project && Object.hasOwn(project, s.name) ? project[s.name] : undefined;
   if (raw !== undefined && s.project !== "never") {
@@ -171,10 +188,10 @@ function resolveOne(s, { flags, env, project, projectFile, user }) {
 }
 
 /** One setting's resolved value: the same as its row in resolveSettings. */
-export function settingValue(name, { flags = {}, env = process.env, project = null, projectFile = null, user } = {}) {
+export function settingValue(name, { flags = {}, env = process.env, project = null, projectFile = null, user, broken = user ? null : settingsBroken(env) } = {}) {
   const s = settingNamed(name);
   if (!s) throw new Error(`no setting named ${name}`);
-  return resolveOne(s, { flags, env, project, projectFile, user: user ?? readUserSettings(env) });
+  return resolveOne(s, { flags, env, project, projectFile, user: user ?? readUserSettings(env), broken });
 }
 
 /** The project file's keys, read the way the gateway reads it (JSON or YAML), or null. */
@@ -209,6 +226,7 @@ export function setUserSetting(name, raw, env = process.env) {
     writeModelOrder(gw, { order: value, skip: (saved?.skip ?? []).filter((x) => !value.includes(x)), opencode: saved?.opencode ?? {} });
     return value;
   }
+  { const broken = settingsBroken(env); if (broken) throw new Error(broken); } // it would be overwritten
   const all = readJsonFile(settingsFile(env));
   all[s.name] = value;
   writePrivateFile(settingsFile(env), JSON.stringify(all, null, 2) + "\n");
@@ -217,6 +235,7 @@ export function setUserSetting(name, raw, env = process.env) {
 
 /** Takes one of your settings (or all of them) back to the default. Returns the names reset. */
 export function resetUserSetting(name, env = process.env) {
+  { const broken = settingsBroken(env); if (broken && name) throw new Error(broken); if (broken) renameSync(settingsFile(env), `${settingsFile(env)}.unreadable`); }
   const all = readJsonFile(settingsFile(env));
   const names = name ? [settingNamed(name)?.name ?? (() => { throw new Error(`no setting named ${name}; \`cli-baton settings\` lists them`); })()] : [...Object.keys(all), ...(readUserSettings(env).agents ? ["agents"] : [])];
   if (names.includes("agents")) { const gw = { sharedDir: defaultSharedDir(env) }, saved = readModelOrder(gw); if (saved) writeModelOrder(gw, { order: [], skip: saved.skip, opencode: saved.opencode }); }
@@ -240,10 +259,10 @@ export async function takeoverReady(env = process.env, self = "cli-baton") {
 }
 
 /** The lines of `cli-baton settings`. */
-export function renderSettings(rows, { file } = {}) {
+export function renderSettings(rows, { file, broken = null } = {}) {
   const w = Math.max(...rows.map((r) => r.name.length));
   const out = rows.map((r) => `  ${r.name.padEnd(w)}  ${r.shown}${r.from === "default" ? "" : `   (from ${r.from === "user" ? "your settings" : r.from})`}`);
-  const notes = rows.flatMap((r) => [...(r.ignored ? [r.ignored] : []), ...(r.problems ?? [])]);
+  const notes = [...(broken ? [broken] : []), ...rows.flatMap((r) => [...(r.ignored ? [r.ignored] : []), ...(r.problems ?? [])])];
   return [
     "Settings (each from a flag, the environment, this project, your settings or the default):",
     ...out,
@@ -272,14 +291,19 @@ const expand = (p, home = homedir()) => (p === "~" ? home : p.startsWith("~/") |
 
 /**
  * `never-touch` split in two: whole folders cli-baton stays out of (absolute, or ~), and folders inside a
- * project that the agents may not change (as --protect globs).
+ * project that the agents may not change (as --protect globs). `cwd`: where they work, so that a folder in
+ * it given by its whole path is one of those too.
  */
-export function neverTouch(list, home = homedir()) {
-  const folders = [], inside = [];
+export function neverTouch(list, home = homedir(), cwd = null) {
+  const folders = [], inside = [], here = cwd ? realPath(cwd) : null;
   for (const raw of list ?? []) {
     const p = expand(String(raw).trim(), home);
     if (!p) continue;
-    if (isAbsolute(p)) folders.push(realPath(p)); // one spelling: a link, macOS's /var → /private/var, a short Windows name
+    if (isAbsolute(p)) {
+      const f = realPath(p);
+      folders.push(f);
+      if (here && folded(f) !== folded(here) && insideNeverTouch(f, [here])) inside.push(`${relative(here, f).replace(/\\/g, "/")}/**`);
+    } // one spelling: a link, macOS's /var → /private/var, a short Windows name
     else inside.push(`${p.replace(/\\/g, "/").replace(/^\.\//, "").replace(/\/+$/, "")}/**`);
   }
   return { folders, protect: inside };
