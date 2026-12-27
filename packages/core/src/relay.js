@@ -821,12 +821,14 @@ async function runRelay(gw, o) {
     info(`The relay on ${st.branch} had finished; reopening it for the correction.`);
     st.status = "stuck";
   }
+  // With nobody to do the work, say so before anything is saved: it started and ended "stuck" (D-281).
+  // Last of the checks: what you typed, or an empty session, is said first.
+  const someoneToWork = () => { if (gw.config?.targets && !Object.keys(gw.config.targets).length) throw new GatewayError(`nothing was started. ${firstRunLines([]).join("\n")}`, { code: "NO_TARGETS", hint: "`cli-baton doctor` shows what cli-baton looked for." }); };
   if (!st) {
     if (!o.goal && !o.pickup) throw new GatewayError('usage: cli-baton relay "<goal>" --verify "<test command>"   (or --pickup to finish your latest Claude Code, Codex or Antigravity session)', { code: "INVALID_REQUEST", hint: 'Say what you want done, like: cli-baton relay "add a search box to the page". Your tests are found by themselves; without any, add --verify auto.' });
-    // With nobody to do the work, say so now: it saved the folder, started, and ended "stuck" (D-281).
-    if (gw.config?.targets && !Object.keys(gw.config.targets).length) throw new GatewayError(`nothing was started. ${firstRunLines([]).join("\n")}`, { code: "NO_TARGETS", hint: "`cli-baton doctor` shows what cli-baton looked for." });
     // No --verify: the project's own test command (D-170). A pickup looks at its session first, below.
     if (!o.verify && !o.pickup) ({ command: o.verify, from: o.verifyFrom } = chosenVerify(inferVerify({ cwd: o.cwd }), info, o.cwd, o.verifyAuto));
+    if (!o.pickup) someoneToWork();
     const stamp = new Date(now()).toISOString().replace(/[-:]/g, "").replace(/\..*$/, "").replace("T", "-");
     const base = (await git(o.cwd, ["rev-parse", "HEAD"], o.signal)).out || null;
     if (o.worktree && !o.pickup) {
@@ -871,6 +873,7 @@ async function runRelay(gw, o) {
       throw new GatewayError(`the ${({ claude: "Claude Code", codex: "Codex", agy: "Antigravity" })[picked.source.tool] ?? picked.source.tool} session has no request in it, so there is nothing to finish`, { code: "INVALID_REQUEST", hint: 'Say what to do: `cli-baton relay --pickup "<what the session was doing>"` adds it as the goal, or `cli-baton relay "<goal>"` starts fresh.' });
     }
     if (!o.verify) ({ command: o.verify, from: o.verifyFrom } = chosenVerify(inferVerify({ cwd: o.cwd, records: picked ? gw.sessionStore.records(picked.id) : null, tool: picked?.source?.tool }), info, o.cwd, o.verifyAuto));
+    someoneToWork();
     if (plain) {
       lockRelay(gw, o, { worktree: null }); // before anything is saved: another relay's saved folder must not be replaced
       const edited = picked ? gw.sessionStore.records(picked.id).filter((r) => r.type === "file" && r.path).map((r) => String(r.path)) : [];
