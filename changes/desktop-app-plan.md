@@ -1,0 +1,1 @@
+- **A plan for a double-click app** (docs/plans/DESKTOP-APP.md): how cli-baton could be installed and used with an icon by the clock on Windows and Mac, with no terminal. A plan only, no code.
