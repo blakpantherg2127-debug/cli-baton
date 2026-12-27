@@ -335,6 +335,37 @@ test("the running watcher: your takeover setting starts a relay at a limit, at o
   } finally { child.kill(); }
 });
 
+test("installed with --relay, takeover is on until you or a project turn it off: off was ignored (D-289)", { timeout: 90000 }, async () => {
+  const { spawn } = await import("node:child_process"), { appendFileSync } = await import("node:fs");
+  const home = tmp("settings-start-home-"), claude = join(home, ".claude"), projects = join(claude, "projects", "p"); mkdirSync(projects, { recursive: true });
+  const env = { ...process.env, HOME: home, USERPROFILE: home, APPDATA: join(home, "AppData", "Roaming"), LOCALAPPDATA: join(home, "AppData", "Local"), XDG_CONFIG_HOME: join(home, "c"), XDG_STATE_HOME: join(home, "s"), CLAUDE_CONFIG_DIR: claude, CODEX_HOME: join(home, ".codex"), CLI_BATON_STATE_DIR: join(home, "state"), CLI_BATON_CONFIG_DIR: join(home, "config"), CLI_BATON_NO_TIP: "1", CLIBATON_NO_SERVICE_START: "1" };
+  const run = (...args) => { const r = spawnSync(process.execPath, [CLI, ...args], { cwd: home, env, encoding: "utf8", timeout: 60000 }); return r.stdout + r.stderr; };
+  setUserSetting("takeover", "off", env);
+  assert.match(run("watch", "--install", "--relay", "auto"), /takeover is on[\s\S]*settings set takeover off/);
+  assert.match(run("settings"), /takeover\s+on/);
+  // Installed before this was saved as a setting: the startup entry alone says it, and settings shows it.
+  resetUserSetting("takeover", env);
+  assert.match(run("settings"), /takeover\s+on\s+\(from startup entry\)/);
+  setUserSetting("takeover", "off", env);
+  assert.match(run("settings"), /takeover\s+off/);
+  // The watcher as the startup entry starts it.
+  const log = join(home, "watch.log"), child = spawn(process.execPath, [CLI, "watch", "--relay", "auto", "--log", log], { env, stdio: "ignore" });
+  const read = () => { try { return readFileSync(log, "utf8"); } catch { return ""; } };
+  const waitFor = async (re, ms = 30000) => { const end = Date.now() + ms; while (Date.now() < end) { if (re.test(read())) return true; await new Promise((r) => setTimeout(r, 200)); } return false; };
+  const wall = (cwd, id) => appendFileSync(join(projects, `${id}.jsonl`), JSON.stringify({ type: "assistant", timestamp: new Date().toISOString(), cwd, sessionId: id, error: "rate_limit", quotaLimits: { status: "rejected", rateLimitType: "five_hour", resetsAt: Math.floor(Date.now() / 1000) + 3600 }, message: { content: [{ type: "text", text: "limit" }] } }) + "\n");
+  try {
+    assert.ok(await waitFor(/Watching Claude Code and Codex/), read());
+    wall(tmp("settings-start-off-"), "o1");
+    assert.ok(await waitFor(/no relay in .*settings-start-off-.*: takeover is off \(your settings\)/), read());
+    // Not turned off by you, but by the project.
+    resetUserSetting("takeover", env);
+    const p = tmp("settings-start-proj-"); writeFileSync(join(p, "clibaton.config.json"), JSON.stringify({ takeover: false }));
+    wall(p, "o2");
+    assert.ok(await waitFor(/no relay in .*settings-start-proj-.*: takeover is off \(this project's file\)/), read());
+    assert.doesNotMatch(read(), /started relay/);
+  } finally { child.kill(); }
+});
+
 test("a project file can't pick the program, its arguments, a server or a key: those need --config", async () => {
   const dir = tmp("settings-targets-"), env = { ...homeEnv(), PATH: "" }, file = join(dir, "clibaton.config.json");
   const loose = { bin: "./evil.cmd", args: ["x"], extraArgs: ["--dangerously-skip-permissions"], allowApiKey: true, env: { X: "1" }, somethingNew: 1 };

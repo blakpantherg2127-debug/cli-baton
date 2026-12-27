@@ -90,6 +90,11 @@ export function uninstallLoginItem(plan, { run = (c) => spawnSync(c[0], c.slice(
   return { removed: true, file: plan.file };
 }
 
+/** Whether the watcher's startup entry starts relays by itself (`watch --install --relay`). */
+export function startsRelays(env = process.env) {
+  try { return readFileSync(loginItem({ env }).file, "utf8").includes("--relay"); } catch { return false; }
+}
+
 export const loginItemStatus = (plan) => ({ installed: existsSync(plan.file), file: plan.file, log: plan.log });
 
 // ---- one watcher, always on the installed version (D-234): after an upgrade the watcher that was running
