@@ -14,8 +14,8 @@ import { FAKE_CLI_PATH } from "../src/testing/index.js";
 const CLI = fileURLToPath(new URL("../bin/cli-baton.js", import.meta.url));
 
 test("the lines: none, one (the others suggested, not the one found), two or more say nothing", () => {
-  const none = firstRunLines([]);
-  assert.equal(none.length, 3);
+  const none = firstRunLines([], { platform: "linux" });
+  assert.equal(none.length, 4);
   assert.match(none[0], /^No coding agent found\. Install one and sign in to it, then run `cli-baton doctor` again:$/);
   for (const p of ["npm i -g @anthropic-ai/claude-code", "npm i -g @openai/codex", "npm i -g @google/gemini-cli", "AGY_BIN"]) assert.ok(none.join("\n").includes(p), p);
   const one = firstRunLines(["codex"]);

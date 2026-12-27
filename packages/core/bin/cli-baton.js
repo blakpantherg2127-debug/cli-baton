@@ -441,7 +441,7 @@ async function main() {
       const before = auto.loginItemStatus(plan).installed;
       const { signInStatus } = await import("../src/probe.js");
       const detected = await Promise.all(gw.detected.map(async (d) => (d.found ? { ...d, ...(await signInStatus(d.adapter, gw.config.targets[d.targets[0]]?.bin, process.env)) } : d)));
-      const r = ins.setupReport({ detected, watcherInstalled: before });
+      const r = ins.setupReport({ detected, watcherInstalled: before, git: ins.hasGit() });
       await gw.close();
       console.log(`cli-baton ${ins.installInfo().version}\n`);
       for (const l of r.lines) console.log(l);
@@ -1183,7 +1183,8 @@ Then run \`${SELF} detect\` again. \`${SELF} doctor\` explains anything that loo
       const [major, minor] = process.versions.node.split(".").map(Number);
       let bad = 0;
       const line = (ok, msg) => { if (!ok) bad++; console.log(`${ok ? "✓" : "✗"} ${msg}`); };
-      line(major >= 22, `Node ${process.versions.node} (needs 22+)`);
+      line(major > 22 || (major === 22 && minor >= 13), `Node ${process.versions.node} (needs 22.13 or newer)`);
+      { const ins = await import("../src/install.js"); if (!ins.hasGit()) line(false, ins.GIT_MISSING); }
       for (const v of ["ANTHROPIC_API_KEY", "CODEX_API_KEY"]) if (process.env[v]) line(false, `${v} is set: the ${v.startsWith("ANTHROPIC") ? "claude" : "codex"} CLI would bill the API instead of your subscription`);
       const gw = await createGateway({ ...gwOpts(), stateDir: false });
       // OpenCode Desktop keeps its sessions in its own database (D-183): found, it isn't "not installed"
@@ -1707,7 +1708,7 @@ Then run \`${SELF} detect\` again. \`${SELF} doctor\` explains anything that loo
     }
     default: {
       const topic = ["help", "--help", "-h"].includes(cmd) ? positional[0] : null;
-      console.log(topic === "all" ? HELP_ALL : topic === "relay" ? HELP_RELAY : HELP);
+      console.log(topic === "all" ? HELP_ALL : topic === "relay" ? HELP_RELAY : (topic && commandHelp(HELP_ALL, topic)) || HELP);
       // No arguments: the first thing a new user runs. With no agent, or one, it says what to do next (D-200).
       if (process.argv.length <= 2) {
         const fr = await import("../src/first-run.js");

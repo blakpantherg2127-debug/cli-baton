@@ -31,8 +31,16 @@ export function legacySharedDir(env = process.env) {
 
 // Left where they are: the install scripts' app folder, scratch work folders, and relay worktrees
 // (git records their absolute paths, and the relays that own them keep working from there).
-const LEGACY_KEEP = new Set(["app", "work", "worktrees", "moved.json"]);
+const LEGACY_KEEP = new Set(["watch.log", "app", "work", "worktrees", "moved.json"]);
 export const LEGACY_MARKER = "moved.json";
+/** The watcher's log is written there to this day: a folder with only that is no old state (D-290). */
+export function holdsOldState(dir) {
+  try { return readdirSync(dir).some((n) => n !== "watch.log" && n !== LEGACY_MARKER); } catch { return false; }
+}
+/** True when the watcher's log (and cli-baton's own marker) is all there is in it. */
+export function onlyWatcherLog(dir) {
+  try { return readdirSync(dir).includes("watch.log") && !holdsOldState(dir); } catch { return false; }
+}
 const moved = new Set();
 
 /**
@@ -47,7 +55,7 @@ export function moveLegacyStateOnce(from, to, now = Date.now()) {
   if (moved.has(key)) return null;
   moved.add(key);
   try {
-    if (from === to || !existsSync(from) || existsSync(join(from, LEGACY_MARKER))) return null;
+    if (from === to || !existsSync(from) || existsSync(join(from, LEGACY_MARKER)) || !holdsOldState(from)) return null;
     mkdirSync(to, { recursive: true });
     const copied = [];
     for (const name of readdirSync(from)) {
@@ -71,7 +79,7 @@ export function stateLocation({ env = process.env, platform = process.platform, 
   const dir = defaultSharedDir(env, platform);
   const out = { dir, fromEnv: Boolean(env.CLI_BATON_STATE_DIR), legacy: null };
   const legacy = platform === "win32" ? legacySharedDir(env) : null;
-  if (!legacy || legacy === dir || !existsSync(legacy)) return out;
+  if (!legacy || legacy === dir || !holdsOldState(legacy)) return out;
   const marker = readJson(join(legacy, LEGACY_MARKER));
   let pid = null;
   try { pid = Number(readFileSync(join(legacy, "watch.pid"), "utf8").trim()) || null; } catch { /* none */ }

@@ -8,7 +8,7 @@ import { homedir, tmpdir } from "node:os";
 import { fileURLToPath } from "node:url";
 import { spawnSync, spawn } from "node:child_process";
 import { firstRunLines, worthListing, AGENT_CLIS } from "./first-run.js";
-import { defaultSharedDir, legacySharedDir, LEGACY_MARKER } from "./state.js";
+import { defaultSharedDir, legacySharedDir, LEGACY_MARKER, holdsOldState, onlyWatcherLog } from "./state.js";
 import { foldersDir } from "./plain-folder.js";
 
 /** The marker the install scripts leave in the app folder: only a folder with it is ever deleted. */
@@ -99,7 +99,8 @@ export function uninstallPlan(info, { purge = false, env = process.env, npm = "n
   if (purge && sharedDir && !folders.startsWith(sharedDir) && existsSync(folders)) steps.push({ kind: "dir", path: folders, why: "delete the saved copies `undo` uses in folders without git" });
   // Windows state from before D-192: the old folder, once its contents were copied to the new one.
   const legacy = process.platform === "win32" || env.CLIBATON_TEST_LEGACY ? legacySharedDir(env) : null;
-  const legacyOld = legacy && legacy !== sharedDir && existsSync(join(legacy, LEGACY_MARKER));
+  const legacyOld = legacy && legacy !== sharedDir && existsSync(join(legacy, LEGACY_MARKER)) && holdsOldState(legacy);
+  if (purge && legacy && legacy !== sharedDir && onlyWatcherLog(legacy)) steps.push({ kind: "dir", path: legacy, why: "delete the watcher's log" });
   const holdsApp = legacyOld && info.appDir && resolve(info.appDir).toLowerCase().startsWith(resolve(legacy).toLowerCase() + sep);
   if (purge && legacyOld && !holdsApp) steps.push({ kind: "dir", path: legacy, why: "delete the old state from before cli-baton moved it (D-192), already copied to the new folder" });
   const kept = [];
@@ -159,8 +160,12 @@ function laterOnWindows(cmd, dirs = []) {
   spawn("cmd.exe", ["/d", "/s", "/c", `"${line}"`], { detached: true, stdio: "ignore", windowsHide: true, windowsVerbatimArguments: true }).unref();
 }
 
+/** cli-baton saves every step with git, so without it no relay starts: said by setup and doctor too (D-290). */
+export const GIT_MISSING = `git isn't installed: cli-baton needs it to save each step and to undo (you never use it yourself). ${process.platform === "win32" ? "Paste: winget install --id Git.Git -e   or get it at" : "Get it at"} https://git-scm.com/downloads, then open a new terminal`;
+export const hasGit = () => spawnSync("git", ["--version"], { timeout: 10000, windowsHide: true }).status === 0;
+
 /** First-run setup: what's installed, what's signed in, and the one optional step (the watcher). */
-export function setupReport({ detected = [], nodeVersion = process.versions.node, watcherInstalled = false } = {}) {
+export function setupReport({ detected = [], nodeVersion = process.versions.node, watcherInstalled = false, git = true } = {}) {
   const [major, minor] = nodeVersion.split(".").map(Number);
   const nodeOk = major > 22 || (major === 22 && minor >= 13);
   const found = detected.filter((d) => d.found);
@@ -171,6 +176,7 @@ export function setupReport({ detected = [], nodeVersion = process.versions.node
   const agents = found.filter((d) => !signedOut.includes(d) && ["claude", "codex", "gemini-cli", "gemini", "agy"].includes(d.adapter));
   const lines = [];
   lines.push(`${nodeOk ? "✓" : "✗"} Node ${nodeVersion}${nodeOk ? "" : " (cli-baton needs 22.13 or newer: https://nodejs.org)"}`);
+  if (!git) lines.push(`✗ ${GIT_MISSING}`);
   const list = worthListing(detected);
   for (const d of list.rows) lines.push(signedOut.includes(d) ? `! ${d.adapter.padEnd(18)} installed, but not signed in` : `${d.found ? "✓" : "·"} ${d.adapter.padEnd(18)} ${d.found ? d.targets.join(", ") : d.reason ?? "not found"}`);
   lines.push(...list.rest);
@@ -180,13 +186,14 @@ export function setupReport({ detected = [], nodeVersion = process.versions.node
   if (first.length && !signedOut.length) lines.push("", ...first);
   for (const d of signedOut) next.push(`Sign in to ${AGENT_CLIS[d.adapter]?.name ?? d.adapter}${agents.length ? ", so a relay can use it too" : ""}. Paste this here: ${d.fix}`);
   if (!agents.length && !signedOut.length) next.push("Install a coding agent and sign in to it: the commands are above.");
+  if (!git) next.push("Install git (above), then open a new terminal.");
   if (!watcherInstalled) next.push("Start the watcher at login, so a usage limit in Claude Code or Codex is noticed without you: `cli-baton watch --install`.");
   next.push("In a project where an agent stopped at its limit: `cli-baton continue` (or `cli-baton relay --pickup` to let it finish unattended; it uses the test command the session or the project shows).");
   next.push("See everything at once: `cli-baton dashboard`.");
   // Set once (D-271): someone new doesn't know these exist until they're told.
   next.push("Get a message on your phone when a task is done or stuck: `cli-baton notify setup` (it asks which app, you paste one thing).");
   next.push("Choose what it may do on its own: `cli-baton settings guide` (four questions), or the Settings part of the dashboard.");
-  return { nodeOk, agents: agents.map((a) => a.adapter), lines, next, ready: nodeOk && agents.length > 0 };
+  return { nodeOk, agents: agents.map((a) => a.adapter), lines, next, ready: nodeOk && git && agents.length > 0 };
 }
 
 /** Remembers that setup ran, so the first-run tip stops showing. */

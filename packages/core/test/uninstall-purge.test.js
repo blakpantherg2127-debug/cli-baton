@@ -85,6 +85,8 @@ test("the old Windows state from before D-192: deleted with --purge once its mar
   const info = { method: "npm" };
   // No marker: it wasn't moved by cli-baton, so it isn't touched.
   assert.ok(!uninstallPlan(info, { purge: true, env, sharedDir: shared }).steps.some((s) => s.path === legacy));
+  writeFileSync(join(legacy, "state.json"), "{}");
+  assert.ok(!uninstallPlan(info, { purge: true, env, sharedDir: shared }).steps.some((s) => s.path === legacy), "nor with state in it");
   writeFileSync(join(legacy, "moved.json"), "{}");
   const purge = uninstallPlan(info, { purge: true, env, sharedDir: shared });
   assert.ok(purge.steps.some((s) => s.kind === "dir" && s.path === legacy), "deleted with --purge");
