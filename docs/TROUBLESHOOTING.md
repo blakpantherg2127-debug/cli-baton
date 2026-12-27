@@ -262,8 +262,18 @@ address. A script using the token can leave the Origin header out.
 ## Phone notifications
 
 A relay can tell your phone when it ends **done**, **stuck**, **waiting for a usage reset** or
-**needs review**, besides the desktop notification. Set one or more channels as environment
-variables, or in the `notify` section of a config file you name with `--config`. Never put them on
+**needs review**, besides the desktop notification.
+
+**The easy way:** `cli-baton notify setup`. Pick ntfy, Telegram, Discord, Slack, or Apprise (offered when
+the `apprise` command is installed: then every service Apprise knows works too, with your own Apprise
+setup). Paste the one thing it asks for and you get a test message at once. For ntfy, press Enter and it
+makes a topic of your own; for Telegram you paste the bot's token and send the bot any message, and it
+finds your chat by itself. What you paste goes to `notify.json` in your settings folder (only you can
+read it), never into a project, and is never printed. `cli-baton notify` lists what is set up and
+`cli-baton notify remove <service>` stops one. The same message is not sent twice within half an hour.
+
+Or set one or more channels as environment variables (they win over what setup saved), or in the
+`notify` section of a config file you name with `--config`. Never put them on
 the command line: they'd end up in your shell history. A project's own `clibaton.config.json` is not
 read for this: it comes with the repository, so somebody else may have written it (`cli-baton notify`
 says so when one has a `notify` section).
@@ -273,6 +283,7 @@ says so when one has a `notify` section).
 | ntfy | `CLI_BATON_NTFY=https://ntfy.sh/<topic>` | Install the ntfy app and subscribe to a topic name nobody would guess. Anyone who knows the name can read it. |
 | Telegram | `CLI_BATON_TELEGRAM_TOKEN=<bot token>` and `CLI_BATON_TELEGRAM_CHAT=<chat id>` | Create a bot with @BotFather, send it a message, then open `https://api.telegram.org/bot<token>/getUpdates` to read your chat id. |
 | Discord | `CLI_BATON_DISCORD_WEBHOOK=https://discord.com/api/webhooks/<id>/<token>` | In a channel's settings: Integrations, Webhooks, New Webhook, Copy Webhook URL. |
+| Slack | `CLI_BATON_SLACK_WEBHOOK=https://hooks.slack.com/services/<…>` | Create a Slack app with Incoming Webhooks turned on, add one to a channel and copy its URL. |
 
 In that file, the same as `"notify": { "ntfy": "…", "telegram": { "token": "…", "chat": "…" },
 "discord": "…" }`. An environment variable wins over the file. Keep a file with a token out of git.

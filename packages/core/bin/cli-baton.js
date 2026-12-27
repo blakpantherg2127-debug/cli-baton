@@ -52,11 +52,13 @@ Setting up
 More: cli-baton help relay   every relay option
       cli-baton help all     every command, including the experimental ones`;
 
-const NOTIFY_SETUP = `No phone notifications are set up. Set any of these environment variables (or the
-"notify" section of a config file you name with --config), then run \`cli-baton notify --test\`:
+const NOTIFY_SETUP = `No phone notifications are set up. The easy way: \`cli-baton notify setup\` (pick a service,
+paste one thing, get a test message). Or set any of these environment variables (or the "notify"
+section of a config file you name with --config), then run \`cli-baton notify --test\`:
   CLI_BATON_NTFY=https://ntfy.sh/<your-topic>
   CLI_BATON_TELEGRAM_TOKEN=<bot token>  and  CLI_BATON_TELEGRAM_CHAT=<chat id>
   CLI_BATON_DISCORD_WEBHOOK=https://discord.com/api/webhooks/<id>/<token>
+  CLI_BATON_SLACK_WEBHOOK=https://hooks.slack.com/services/<…>
 docs/TROUBLESHOOTING.md has the steps.`;
 
 const HELP_RELAY = `cli-baton relay: start a long task once, or finish a walled session, across your agents
@@ -308,8 +310,11 @@ Setting up and checking
   events [--follow] [--json] [--since <id>]   what relays did: started, turns, switches, needs you, done
   events --webhook <https url> [--remove] | --webhooks   signed POSTs of every event to a URL
   events --test-webhook <url>   send one signed test event to a saved webhook, to check the receiver
-  notify [--test]        which phone notification channels are set up (ntfy, Telegram, Discord);
-                         --test sends one test message to each
+  notify [setup [<service>] | remove <service> | --test]
+                         phone messages when a relay is done, stuck, waiting or needs a review: setup
+                         picks a service (ntfy, Telegram, Discord, Slack, or Apprise if you have it),
+                         takes what you paste and sends a test message, kept in a file only you can
+                         read; without setup, which channels are set up; --test sends one to each
 
 Experimental: these work, but may change or go away before 1.0
   hooks install|uninstall|status [--user]
@@ -834,7 +839,7 @@ async function main() {
         check: all("--check"), hiddenCheck: all("--hidden-check"), protect: [...all("--protect"), ...untouchable.protect], cleanVerify: flags.has("--clean-verify"), allowTestChanges: flags.has("--allow-test-changes"), ignoreFailingBefore: flags.has("--ignore-failing-before"), projectChecks: !flags.has("--no-project-checks"), keepProcesses: flags.has("--keep-processes"), updateBranch: !flags.has("--no-update-branch"), baseline: !flags.has("--no-baseline"),
         switchAfter: flags.has("--no-switch") ? 0 : num("--switch-after"), switchAt: flags.has("--no-switch") ? 100 : switchAt, maxRollbacks: flags.has("--no-rollback") ? 0 : undefined, learn: !flags.has("--no-learn"),
         notify: (n) => desktopNotify(n), pr: flags.has("--pr"), brief: flags.has("--no-brief") ? "off" : flag("--brief"),
-        notifyPhone: async (m) => { const n = await import("../src/notify.js"); return n.allowedNow(m.status, { notifyOn, quiet }) ? n.sendNotification(m, { config: gw.notifyConfig }) : []; } };
+        notifyPhone: async (m) => { const n = await import("../src/notify.js"); return n.allowedNow(m.status, { notifyOn, quiet }) ? n.sendNotification(m, { config: gw.notifyConfig, saved: n.readSavedChannels(), dedupeDir: defaultSharedDir() }) : []; } };
       try {
         if (queueFile) {
           const { runQueue, loadTasks } = await import("../src/relay-queue.js");
@@ -1508,22 +1513,61 @@ Then run \`${SELF} detect\` again. \`${SELF} doctor\` explains anything that loo
     }
     case "notify": {
       // Phone notifications (D-160): `notify --test` sends one test message to each channel set up.
-      const { notifyChannels, sendNotification, channelName } = await import("../src/notify.js");
+      const { notifyChannels, sendNotification, channelName, readSavedChannels, saveChannel } = await import("../src/notify.js");
+      const sub = positional[0];
+      if (sub === "setup") {
+        // D-267: pick a service, paste, get a test message. Saved in a file only you can read.
+        const ns = await import("../src/notify-setup.js");
+        const here = ns.servicesHere();
+        const piped = !process.stdin.isTTY;
+        // Piped in (a script): one line per answer, in order; nothing is asked.
+        const lines = piped ? readFileSync(0, "utf8").split(/\r?\n/) : null;
+        const { createInterface } = await import("node:readline/promises");
+        const rl = piped ? null : createInterface({ input: process.stdin, output: process.stdout, terminal: true });
+        const ask = async (q) => (piped ? (process.stdout.write(`${q}\n`), lines.shift() ?? "") : rl.question(q));
+        // What you paste isn't shown as you type it.
+        const askSecret = async (q) => {
+          if (piped) { process.stdout.write(`${q}\n`); return lines.shift() ?? ""; }
+          const out = rl.output, write = rl._writeToOutput;
+          rl._writeToOutput = (t) => { if (t.includes(q)) write.call(rl, t); else out.write(t.includes("\n") ? "\n" : ""); };
+          try { return await rl.question(q); } finally { rl._writeToOutput = write; }
+        };
+        try {
+          let kind = positional[1]?.toLowerCase();
+          if (!kind) {
+            console.log("Which service should cli-baton message?");
+            here.forEach((s, i) => console.log(`  ${i + 1}  ${s.name.padEnd(9)} ${s.note}`));
+            const a = (await ask("Number: ")).trim();
+            kind = here[Number(a) - 1]?.kind ?? here.find((s) => s.kind === a.toLowerCase())?.kind;
+            if (!kind) { console.error("No such choice; nothing was saved."); return 2; }
+          }
+          const r = await ns.setupService(kind, { ask, askSecret, say: (t) => console.log(t), confirm: async (q) => !piped && /^y(es)?$/i.test((await ask(`${q} [y/N] `)).trim()), project: process.cwd().split(/[\\/]/).filter(Boolean).at(-1) ?? "project" });
+          return r.saved ? 0 : 1;
+        } finally { rl?.close(); }
+      }
+      if (sub === "remove") {
+        const kind = positional[1]?.toLowerCase(), saved = readSavedChannels();
+        if (!kind || !(kind in saved)) { console.error(`${kind ? `${kind} isn't set up with notify setup.` : "Which one?"} Saved: ${Object.keys(saved).join(", ") || "none"}`); return 2; }
+        saveChannel(kind, null);
+        console.log(`Removed ${kind}: it gets no more relay messages.`);
+        return 0;
+      }
       const gw = await createGateway({ ...gwOpts(), stateDir: false });
       const config = gw.notifyConfig;
       // D-266: a project's config file came with the repository, so its notify section isn't read.
       const fromProject = gw.projectConfigFile && gw.settings?.notify ? gw.projectConfigFile : null;
       await gw.close();
       if (fromProject) console.error(`  ! ${fromProject} has a "notify" section, which cli-baton no longer reads: a project's file comes with the repository, so somebody else may have written it. Set yours with the environment variables below.`);
-      const { channels, problems } = notifyChannels(process.env, config);
+      const saved = readSavedChannels();
+      const { channels, problems } = notifyChannels(process.env, config, saved);
       for (const p of problems) console.error(`  ✗ ${p}`);
       if (!flags.has("--test")) {
-        console.log(channels.length ? `Phone notifications go to: ${channels.map(channelName).join(", ")}. \`cli-baton notify --test\` sends a test message.` : NOTIFY_SETUP);
+        console.log(channels.length ? `Phone notifications go to: ${channels.map((c) => `${channelName(c)} (${c.from})`).join(", ")}. \`cli-baton notify --test\` sends a test message; \`cli-baton notify setup\` adds another.` : NOTIFY_SETUP);
         return problems.length ? 1 : 0;
       }
       if (!channels.length) { console.log(NOTIFY_SETUP); return 1; }
       const project = process.cwd().split(/[\\/]/).filter(Boolean).at(-1) ?? "project";
-      const results = await sendNotification({ project, status: "test", summary: "A test message from cli-baton notify --test. Relays will tell you here when they are done, stuck, waiting for a usage reset or need a review." }, { config });
+      const results = await sendNotification({ project, status: "test", summary: "A test message from cli-baton notify --test. Relays will tell you here when they are done, stuck, waiting for a usage reset or need a review." }, { config, saved });
       for (const r of results) console.log(r.ok ? `  ✓ ${r.channel}: sent` : `  ✗ ${r.channel}: ${r.error}`);
       return results.every((r) => r.ok) && !problems.length ? 0 : 1;
     }

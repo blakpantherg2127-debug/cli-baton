@@ -248,8 +248,9 @@ when you're away; OpenCode refuses to leave the project folder.
   to its best checkpoint and tells the next agent what not to repeat. The discarded commits are kept,
   and `--no-rollback` turns it off.
 - `--pr` turns a finished relay into a draft pull request: one squashed commit, opened with `gh`.
-- Phone notifications on ntfy, Telegram or Discord tell you when a relay is done, stuck or waiting
-  ([setup](TROUBLESHOOTING.md#phone-notifications); `cli-baton notify --test` tries them).
+- Phone notifications on ntfy, Telegram, Discord or Slack (or anything Apprise knows) tell you when a relay
+  is done, stuck or waiting: `cli-baton notify setup` asks which, takes what you paste and sends a test
+  message ([details](TROUBLESHOOTING.md#phone-notifications)).
 - Other tools can follow relays: `cli-baton events [--follow] [--json]`, the MCP tool `baton_events`,
   or a signed webhook (`cli-baton events --webhook <https url>`;
   [details](TROUBLESHOOTING.md#relay-events-and-webhooks)).
