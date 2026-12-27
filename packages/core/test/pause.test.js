@@ -142,3 +142,11 @@ else for (const e of [{ type: "thread.started", thread_id: "t1" }, { type: "item
     assert.equal(st().crashes ?? 0, 0, "a pause isn't counted as a crash");
   } finally { cli("pause"); if (child.exitCode == null) child.kill(); for (const p of existsSync(pids) ? readFileSync(pids, "utf8").trim().split("\n") : []) if (alive(Number(p))) process.kill(Number(p)); }
 });
+
+test("status and doctor say it is paused, and since when: 'ready' alone looked like it would work (D-287)", async () => {
+  const state = tmp("pause-said-"), dir = tmp("pause-said-dir-");
+  const say = (...a) => { const r = spawnSync(process.execPath, [CLI, ...a], { cwd: dir, encoding: "utf8", timeout: 60000, windowsHide: true, env: { ...process.env, CLI_BATON_STATE_DIR: state, CLI_BATON_NO_TIP: "1" } }); return r.stdout + r.stderr; };
+  for (const cmd of ["status", "doctor"]) assert.doesNotMatch(say(cmd), /is paused/, cmd);
+  pause(state);
+  for (const cmd of ["status", "doctor"]) assert.match(say(cmd), /cli-baton is paused since .+: it starts nothing until `cli-baton resume`/, cmd);
+});

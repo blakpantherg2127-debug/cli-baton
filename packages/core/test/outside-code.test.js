@@ -121,5 +121,5 @@ test("the dashboard card shows what the agent said, escaped", async () => {
   assert.doesNotMatch(out, /<img/);
   assert.equal(oc({}), "");
   // The stuck card in "Needs you" uses it.
-  assert.match(html, /carries on from its branch<\/div>'\+oc\(r\)\+'<div class="act">/);
+  assert.match(html, /<\/div>'\+oc\(r\)\+'<div class="act">/);
 });

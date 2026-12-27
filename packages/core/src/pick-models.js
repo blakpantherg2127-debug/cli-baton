@@ -8,6 +8,7 @@ import { continuationTargets } from "./continue.js";
 import { openCodeModelsUsed } from "./opencode-db.js";
 import { runProcess } from "./process.js";
 import { classifyText } from "./errors.js";
+import { firstRunLines } from "./first-run.js";
 
 const AGENTS = { claude: "Claude Code", codex: "Codex", "gemini-cli": "Gemini CLI", agy: "Antigravity", opencode: "OpenCode", pi: "Pi" };
 const agentName = (adapter) => AGENTS[adapter] ?? adapter;
@@ -122,7 +123,7 @@ export function warnings(entries) {
 export function listText({ order, more, checkOnly }) {
   const wide = Math.max(...[...order, ...more].map((e) => agentName(e.adapter).length), 6) + 2;
   const row = (e, i) => `  ${String(i + 1).padStart(2)}  ${agentName(e.adapter).padEnd(wide)}${e.model ?? "its own default model"}${e.note ? `  (${e.note})` : ""}`;
-  const out = ["Who does the work, first to last:", ...(order.length ? order.map(row) : ["  nobody yet"])];
+  const out = ["Who does the work, first to last:", ...(order.length ? order.map(row) : ["  nobody yet", ...firstRunLines([])])];
   if (more.length) out.push("", "Not used unless you add them:", ...more.map((e, i) => row(e, order.length + i)));
   if (checkOnly.length) out.push("", `Only used to check work: ${checkOnly.map((e) => e.id).join(", ")}`);
   return out.join("\n");
