@@ -24,6 +24,7 @@ import { claudeProjectsDir, codexSessionsDir, sessionLog } from "./locate.js";
 import { parseResetTime } from "./errors.js";
 import { readRelay, relayActive } from "./relay.js";
 import { projectStateDir } from "./plain-folder.js";
+import { codexUsage } from "./limit-soon.js";
 
 const CLAUDE_HINT = '"rate_limit"';
 const CODEX_HINT = '"rate_limits"';
@@ -150,8 +151,12 @@ export function watchWalls(o) {
         else {
           const r = codexLine(line);
           if (r?.meta) { st.cwd = r.meta.cwd; st.sessionId = r.meta.sessionId; } else if (r) emit(r, st, file);
+          // How full each window is, for the warning before the limit (D-269). History isn't news.
+          else if (o.onUsage) { const u = codexUsage(line); if (u && !(u.at && u.at < startedAt - SKEW_MS)) o.onUsage({ ...u, cwd: st.cwd, sessionId: st.sessionId, file }); }
         }
       }
+      // A Claude Code session at work: its usage is in cli-baton's own readings only (D-168, D-269).
+      if (tool === "claude" && lines.length && o.onActivity) o.onActivity({ tool, cwd: st.cwd, sessionId: st.sessionId, file });
     } catch (e) { o.onError?.(e); } finally { closeSync(fd); }
   }
 
