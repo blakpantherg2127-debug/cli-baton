@@ -871,15 +871,8 @@ async function main() {
         });
         return r.code;
       }
-      const gw = await createGateway({ ...gwOpts(), stateDir: stateGw.stateDir });
-      // With nobody to do the work, say so now: it saved the folder, started, and ended "stuck" (D-281).
-      if (!Object.keys(gw.config.targets).length && !flags.has("--plan") && !flags.has("--show-brief") && (positional.length || flags.has("--pickup") || flags.has("--resume") || queueFile)) {
-        for (const l of (await import("../src/first-run.js")).firstRunLines([])) console.error(l);
-        console.error("Nothing was started.");
-        await gw.close();
-        return 1;
-      }
       sup.registerRelay(defaultSharedDir(), process.cwd(), queueFile ? { queue: resolve(queueFile) } : id ? { id } : {});
+      const gw = await createGateway({ ...gwOpts(), stateDir: stateGw.stateDir });
       for (const n of gw.settingNotes) console.error(`  ! ${n}`); // what the project's file asked for and didn't get
       const ac = new AbortController();
       const stop = () => { if (!ac.signal.aborted) { process.stderr.write("\nStopping after cleanup… (the relay can be resumed)\n"); ac.abort(); } };
