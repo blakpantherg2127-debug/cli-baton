@@ -58,10 +58,18 @@ function sealedPath(root) {
   return bin;
 }
 
-test("not a git repository", () => {
-  const r = baton(tmp("errors-plain-"), envFor(), "relay", "do x", "--verify", "node t.js");
+test("not a git repository: a relay works there (D-260); only what needs git says so", () => {
+  const r = baton(tmp("errors-plain-"), envFor(), "relay", "do x", "--verify", "node t.js", "--pr");
   assert.equal(r.status, 1);
-  assert.match(r.out, /is not a git repository\nhint: .*Run `git init` and commit first\./);
+  assert.match(r.out, /is not a git repository\nhint: .*Run `git init` and commit first/);
+});
+
+test("a repository git won't open isn't taken for a folder without git (D-260)", () => {
+  const dir = tmp("errors-broken-");
+  mkdirSync(join(dir, ".git"));
+  const r = baton(dir, envFor(), "relay", "do x", "--verify", "node t.js");
+  assert.equal(r.status, 1);
+  assert.match(r.out, /git can't open the repository in .*\nhint: Run `git status` there/);
 });
 
 test("a repository with no commits yet", () => {

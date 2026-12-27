@@ -5,6 +5,7 @@ import { describeError } from "../src/errors.js";
 import { serve, resolveToken } from "../src/server.js";
 import { readFileSync, writeFileSync, existsSync as existsSyncSafe } from "node:fs";
 import { SELF } from "../src/self.js";
+import { projectStateDir, openRelayLog, jobRoot } from "../src/plain-folder.js";
 import { splitArgumentProblem, unknownOptions, optionsIn, commandOptions, commandHelp } from "../src/cli-args.js";
 const SELF_SOURCE = readFileSync(new URL(import.meta.url), "utf8");
 
@@ -24,7 +25,9 @@ const VALUE_FLAGS = ["--port", "--config", "--tools", "--host", "--out", "--from
 const positional = rest.filter((a, i) => !a.startsWith("--") && !(i > 0 && rest[i - 1].startsWith("--") && VALUE_FLAGS.includes(rest[i - 1])));
 /** Every value of a flag that may be given more than once (--check a --check b). */
 const all = (name) => rest.flatMap((a, i) => (a === name && rest[i + 1] && !rest[i + 1].startsWith("--") ? [rest[i + 1]] : []));
-const gwOpts = () => ({ ...(flag("--config") ? { config: flag("--config") } : {}), ...(flags.has("--no-code-map") ? { codeMap: false } : {}) });
+/** Where this folder's sessions and relays are kept: not in the folder when it has no git, or is inside one that was relayed (D-260, D-262). */
+const stateHere = () => projectStateDir(jobRoot(process.cwd()) ?? process.cwd());
+const gwOpts = () => ({ stateDir: stateHere(), ...(flag("--config") ? { config: flag("--config") } : {}), ...(flags.has("--no-code-map") ? { codeMap: false } : {}) });
 const when = (ms) => (ms ? new Date(ms).toLocaleString() : "");
 
 const HELP = `cli-baton: when your coding agent hits its usage limit, the task keeps going on your other agents.
@@ -41,6 +44,8 @@ Setting up
   setup                  first run: checks Node and your agents, offers the watcher and the in-agent skill
   doctor                 what is installed and signed in, and what each CLI version supports
   status                 which agents are ready, and which are waiting for a reset
+  changes / undo         in a folder without git: what a relay did, and taking all of it back
+  pause / resume         stop everything with its work saved (to play a game, say), and carry on later
 
 More: cli-baton help relay   every relay option
       cli-baton help all     every command, including the experimental ones`;
@@ -155,6 +160,14 @@ The main path: watch, continue, relay
                          or project shows; with none, the work is checked against what you asked).
   watch --install [--relay auto|"npm test"] | --uninstall | --status
                          start watch at login (per user: Startup folder, LaunchAgent or systemd user unit)
+  changes [--diff] [--json]
+                         what the last relay did in this folder, when the folder has no git
+  undo [--yes] [--replace]
+                         take all of it back: every file is as it was when the relay started. Files you
+                         changed since are kept (--replace: put back too). \`undo\` again brings the work back
+  pause                  stop every relay and queue, with its work saved, and start none until \`resume\`,
+                         also after a restart of the computer
+  resume                 lift the pause and carry on with what it stopped
   continue [--on codex|claude|gemini] [--from claude|codex|agy|opencode] [--prompt "next step"]
                          pick up your latest Claude Code or Codex session for this folder: opens the
                          next agent in this terminal with the handoff loaded; run it again later to
@@ -387,7 +400,9 @@ async function main() {
       const gw = await createGateway({ ...gwOpts(), stateDir: false });
       const plan = auto.loginItem({});
       const before = auto.loginItemStatus(plan).installed;
-      const r = ins.setupReport({ detected: gw.detected, watcherInstalled: before });
+      const { signInStatus } = await import("../src/probe.js");
+      const detected = await Promise.all(gw.detected.map(async (d) => (d.found ? { ...d, ...(await signInStatus(d.adapter, gw.config.targets[d.targets[0]]?.bin, process.env)) } : d)));
+      const r = ins.setupReport({ detected, watcherInstalled: before });
       await gw.close();
       console.log(`cli-baton ${ins.installInfo().version}\n`);
       for (const l of r.lines) console.log(l);
@@ -519,7 +534,7 @@ async function main() {
       const w = await import("../src/wall.js");
       let input = {};
       try { input = JSON.parse(readFileSync(0, "utf8") || "{}"); } catch { /* no or bad input: nothing to do */ }
-      const gw = await createGateway({ ...gwOpts(), cwd: input.cwd ?? process.cwd(), stateDir: input.cwd ? `${input.cwd}/.clibaton` : undefined });
+      const gw = await createGateway({ ...gwOpts(), cwd: input.cwd ?? process.cwd(), stateDir: input.cwd ? projectStateDir(input.cwd) : stateHere() });
       try {
         const r = await w.handleWall(gw, input);
         if (r.output) process.stdout.write(r.output);
@@ -581,6 +596,8 @@ async function main() {
           const { defaultSharedDir } = await import("../src/state.js");
           const now = auto.watcherStatus(plan, defaultSharedDir());
           if (st.installed || now.running) console.log(now.line);
+          const { pausedSince } = await import("../src/pause.js"), since = pausedSince(defaultSharedDir());
+          if (since) console.log(`paused since ${when(since)}: it starts nothing until \`cli-baton resume\``);
         }
         return 0;
       }
@@ -606,12 +623,16 @@ async function main() {
       // Whether finished relays' branches were merged since (D-178): what cli-baton learns from.
       try { const { checkMerges } = await import("../src/learn.js"); await checkMerges(gw); } catch { /* learning never stops the watch */ }
       // Started at login, maybe after a reboot that cut relays off: resume them before watching.
-      try { await resumeCutOffRelays(mine); } catch (e) { console.error(`watch: could not resume cut-off relays: ${e.message}`); }
+      const { pausedSince } = await import("../src/pause.js");
+      const paused = () => pausedSince(defaultSharedDir());
+      if (paused()) console.log("cli-baton is paused: watching, but starting nothing until `cli-baton resume`.");
+      else try { await resumeCutOffRelays(mine); } catch (e) { console.error(`watch: could not resume cut-off relays: ${e.message}`); }
+      const { toldToStop } = await import("../src/stopped-sessions.js");
       const startRelay = verify ? (wall) => {
-        mkdirSync(join(wall.cwd, ".clibaton"), { recursive: true });
-        const logPath = join(wall.cwd, ".clibaton", "relay.log");
-        const from = existsSync(logPath) ? statSync(logPath).size : 0;
-        const log = openSync(logPath, "a");
+        if (paused()) { console.log(`  no relay in ${wall.cwd}: cli-baton is paused. When you want it finished: cli-baton resume, then cli-baton relay --pickup there`); return false; }
+        if (wall.file && toldToStop(wall.file, wall.tool)) { console.log(`  no relay in ${wall.cwd}: the last thing you typed in that session was to stop. To finish it anyway: cli-baton relay --pickup`); return false; }
+        const { fd: log, path: logPath, shown } = openRelayLog(wall.cwd);
+        const from = statSync(logPath).size;
         // The very session that hit the limit, not the folder's newest one (D-227).
         const child = spawn(process.execPath, [process.argv[1], "relay", "--pickup", "--supervise", "--from", wall.tool, ...(wall.file ? ["--file", wall.file] : []), "--verify", verify], { cwd: wall.cwd, stdio: ["ignore", log, log], detached: true, windowsHide: true });
         closeSync(log);
@@ -628,14 +649,14 @@ async function main() {
           console.log(`  no relay: ${message}${refused.hint ? `\n  hint: ${refused.hint}` : ""}`);
         });
         child.unref();
-        console.log(`  started relay (pid ${child.pid}) in ${wall.cwd}; log: .clibaton/relay.log`);
+        console.log(`  started relay (pid ${child.pid}) in ${wall.cwd}; log: ${shown}`);
         return true;
       } : null;
       const w = watchWalls({
         onWall: (wall) => {
           const say = (message) => { desktopNotify({ title: "cli-baton", message }); console.log(`  ${message}`); };
           const later = startRelay ? (x) => startWhenQuiet(x, {
-            busy: w.busy, lastStopped: w.lastStopped, start: (y) => !relayActive(readRelay({ stateDir: join(y.cwd, ".clibaton") })) && startRelay(y),
+            busy: w.busy, lastStopped: w.lastStopped, start: (y) => !relayActive(readRelay({ stateDir: projectStateDir(y.cwd) })) && startRelay(y),
             onEnd: (why) => {
               if (why === "started") say(`The other session stopped, so the relay is finishing the task in ${x.cwd}.`);
               else if (why === "busy") say(`No relay in ${x.cwd}: another session is still working there. Start it yourself with: cli-baton relay --pickup`);
@@ -692,12 +713,25 @@ async function main() {
           if (!flags.has("--json")) console.error(`(working from the repository's root, ${root})`);
           process.chdir(root);
         }
+        // Without git (D-260): a stopped session's work may belong to a project inside the folder it was
+        // opened in, and a relay to resume may have been started in a folder above.
+        if (!root && flags.has("--pickup")) {
+          const { pickupFolder } = await import("../src/continue.js");
+          const to = pickupFolder(process.cwd(), { from: flag("--from"), file: flag("--file") });
+          if (to) {
+            for (const [n, v] of [["--from", to.tool], ["--file", resolve(to.file)]]) { const i = rest.indexOf(n); if (i >= 0) rest[i + 1] = v; else { rest.push(n, v); flags.add(n); } }
+            if (!flags.has("--json")) console.error(`(that session's work is in ${to.cwd}, so the relay works there)`);
+            process.chdir(to.cwd);
+          }
+        } else if (!root && flags.has("--resume")) { const up = jobRoot(process.cwd()); if (up) process.chdir(up); }
       }
-      const stateGw = { stateDir: resolve(process.cwd(), ".clibaton") };
+      const stateGw = { stateDir: projectStateDir(process.cwd()) };
       // An option nothing reads would be ignored, and the relay would start without it (D-204).
       { const bad = unknownOptions(rest, optionsIn(readFileSync(new URL(import.meta.url), "utf8")), "relay"); if (bad) { console.error(bad); return 2; } }
       if (flags.has("--resume-all")) {
         // After a reboot: resume every relay on this machine that was cut off, each supervised and detached.
+        const { pausedSince } = await import("../src/pause.js");
+        if (pausedSince(defaultSharedDir())) { console.log("cli-baton is paused. `cli-baton resume` lifts that and carries on with them."); return 0; }
         const found = await resumeCutOffRelays();
         if (!found.length) console.log("No relay was cut off; nothing to resume.");
         return 0;
@@ -712,6 +746,12 @@ async function main() {
         console.error(`No pull request: ${r.reason}`);
         console.error(`When that's fixed, run this again in ${process.cwd()}: cli-baton relay --open-pr --id ${id}`);
         return 1;
+      }
+      const { pausedSince, onPause } = await import("../src/pause.js");
+      // Paused (D-256): what only shows a plan still works.
+      if (!flags.has("--plan") && !flags.has("--show-brief") && pausedSince(defaultSharedDir())) {
+        console.error(`cli-baton is paused since ${when(pausedSince(defaultSharedDir()))}, so nothing was started. Lift it with: cli-baton resume`);
+        return exitCodeFor("paused");
       }
       const queueFile = flag("--queue");
       // A new goal relay works in a worktree of its own unless --in-place; --pickup finishes the
@@ -731,21 +771,23 @@ async function main() {
           args, resumeArgs: queueFile ? args : sup.resumeArgsFor(args),
           readState, writeState: queueFile ? undefined : (st) => writeRelay(stateGw, st),
           start: sup.startRelayProcess(process.argv[1], process.cwd()), maxRestarts: num("--max-restarts"),
-          notify: (n) => desktopNotify(n)
+          paused: () => pausedSince(defaultSharedDir()) != null, notify: (n) => desktopNotify(n)
         });
         return r.code;
       }
       sup.registerRelay(defaultSharedDir(), process.cwd(), queueFile ? { queue: resolve(queueFile) } : id ? { id } : {});
-      const gw = await createGateway(gwOpts());
+      const gw = await createGateway({ ...gwOpts(), stateDir: stateGw.stateDir });
       const ac = new AbortController();
       const stop = () => { if (!ac.signal.aborted) { process.stderr.write("\nStopping after cleanup… (the relay can be resumed)\n"); ac.abort(); } };
       process.once("SIGINT", stop);
       process.once("SIGTERM", stop);
+      let pausedAll = false;
+      const pauseWatch = onPause(defaultSharedDir(), () => { pausedAll = true; stop(); });
       // --switch-at <percent>: start a turn on the next agent once the current one has used this much
       // of a usage window (D-158); 100 turns it off.
       const switchAt = flag("--switch-at") != null ? Number(String(flag("--switch-at")).replace(/%$/, "")) : undefined;
       if (switchAt !== undefined && !(switchAt >= 1 && switchAt <= 100)) { console.error("--switch-at takes a percent from 1 to 100 (100 turns the early switch off), like --switch-at 85"); return 2; }
-      const common = { keepGoing: flags.has("--keep-going"), on: flag("--on")?.split(",").map((x) => x.trim()).filter(Boolean), maxTurns: num("--max-turns"), maxHours: num("--max-hours"),
+      const common = { pausedAll: () => pausedAll, keepGoing: flags.has("--keep-going"), on: flag("--on")?.split(",").map((x) => x.trim()).filter(Boolean), maxTurns: num("--max-turns"), maxHours: num("--max-hours"),
         review: flags.has("--review") || flags.has("--review-by"), reviewBy: flag("--review-by"), reviewRounds: num("--review-rounds"),
         verifyRequirements: !flags.has("--no-verify-requirements"), verifyRounds: num("--verify-rounds"), correct: all("--correct"),
         maxCost: num("--max-cost"), maxTokens: num("--max-tokens"), maxCrashes: num("--max-crashes"), setup: flag("--setup"), verifyTimeoutMs: flag("--verify-timeout") != null ? Math.round(Number(flag("--verify-timeout")) * 60000) || undefined : undefined,
@@ -781,7 +823,7 @@ async function main() {
         // Webhook deliveries of the last events (D-187) get a few seconds before the process ends.
         await (await import("../src/webhooks.js")).drainWebhooks(5000);
         return exitCodeFor(r.status);
-      } finally { process.off("SIGINT", stop); process.off("SIGTERM", stop); await gw.close(); }
+      } finally { pauseWatch.close(); process.off("SIGINT", stop); process.off("SIGTERM", stop); await gw.close(); }
     }
     case "run": {
       const { runPrompt } = await import("../src/continue.js");
@@ -801,7 +843,7 @@ async function main() {
     case "lessons": {
       const { ProjectLessons } = await import("../src/lessons.js");
       const { join } = await import("node:path");
-      const L = new ProjectLessons({ file: join(process.cwd(), ".clibaton", "lessons.json") });
+      const L = new ProjectLessons({ file: join(stateHere(), "lessons.json") });
       if (flags.has("--clear")) { L.clear(); console.log("Lessons for this project cleared."); return 0; }
       if (flag("--add")) { L.note(flag("--add")); console.log("Noted. Every later agent in this project gets it."); return 0; }
       if (flag("--forget")) {
@@ -917,9 +959,54 @@ Then run \`${SELF} detect\` again. \`${SELF} doctor\` explains anything that loo
       for (const a of aliases) console.log(`  ${a.alias.padEnd(13)} ${a.targets.join(" → ")}`);
       return 0;
     }
+    case "changes": {
+      const { showChanges, renderChanges } = await import("../src/changes.js");
+      const c = await showChanges(process.cwd(), { diff: flags.has("--diff") });
+      console.log(flags.has("--json") ? JSON.stringify(c, null, 2) : renderChanges(c));
+      return 0;
+    }
+    case "undo": {
+      const { prepareUndo, renderUndoPlan, runUndo, renderUndone } = await import("../src/changes.js");
+      const replace = flags.has("--replace");
+      const p = await prepareUndo(process.cwd(), { replace });
+      console.log(renderUndoPlan(p));
+      if (!p.files.length) return 0;
+      if (!flags.has("--yes") && !await ask("\nGo ahead?")) {
+        const asked = process.stdin.isTTY && process.stdout.isTTY;
+        console.log(asked ? "Nothing was changed." : `\nNothing was changed: add --yes to go ahead (cli-baton undo --yes${replace ? " --replace" : ""}).`);
+        return asked ? 0 : 1;
+      }
+      const r = await runUndo(p.root, { replace });
+      console.log(`\n${renderUndone(r, p.root)}`);
+      return r.failed.length ? 1 : 0;
+    }
+    case "pause": {
+      const { pause } = await import("../src/pause.js");
+      const { defaultSharedDir } = await import("../src/state.js");
+      pause(defaultSharedDir());
+      // Each stops its agent and saves its state by itself; wait until they have.
+      let left = await runningRelays();
+      const were = left.length;
+      if (were) console.log(`Stopping ${were === 1 ? "a relay" : `${were} relays`} (${left.map((r) => r.cwd).join(", ")})…`);
+      for (const until = Date.now() + 45000; left.length && Date.now() < until;) { await new Promise((r) => setTimeout(r, 500)); left = await runningRelays(); }
+      if (left.length) { console.error(`! Still stopping in ${left.map((r) => r.cwd).join(", ")}. It ends by itself; \`cli-baton dashboard --text\` shows when.`); }
+      console.log(`✓ cli-baton is paused${were && !left.length ? ". What it was doing is saved" : ""}. It starts nothing, also after a restart of the computer.\n  Carry on with: cli-baton resume`);
+      return 0;
+    }
+    case "resume": {
+      const { unpause } = await import("../src/pause.js");
+      const { defaultSharedDir } = await import("../src/state.js");
+      const was = unpause(defaultSharedDir());
+      console.log(was ? "✓ cli-baton is no longer paused." : "cli-baton wasn't paused.");
+      // Only what the pause stopped, and what was cut off before it: without a pause, --resume-all does that.
+      if (was) await resumeCutOffRelays(undefined, { paused: true });
+      return 0;
+    }
     case "status": {
       const gw = await createGateway({ ...gwOpts(), stateDir: false });
-      for (const t of gw.status().targets) console.log(`${t.state === "ready" ? "✓" : "✗"} ${t.target.padEnd(18)} ${String(t.model ?? "(default)").padEnd(26)} ${t.state}${t.until ? ` until ${when(t.until)}` : ""}${t.code ? ` [${t.code}]` : ""}`);
+      // An agent that was never signed in isn't ready, whatever its limits say (found by a new user).
+      const out = await signedOut(gw);
+      for (const t of gw.status().targets) { const no = out.has(t.target); console.log(`${t.state === "ready" && !no ? "✓" : "✗"} ${t.target.padEnd(18)} ${String(t.model ?? "(default)").padEnd(26)} ${no ? "not signed in" : t.state}${t.until ? ` until ${when(t.until)}` : ""}${t.code ? ` [${t.code}]` : ""}`); }
       console.log("");
       for (const a of gw.status().aliases) console.log(`  ${a.alias.padEnd(13)} ${a.available ? `ready: ${a.ready.join(", ")}` : `none ready; next at ${when(a.nextReadyAt)}`}`);
       // Relays whose process stopped before they finished (D-216, found for real: a user who came back
@@ -944,7 +1031,19 @@ Then run \`${SELF} detect\` again. \`${SELF} doctor\` explains anything that loo
       const { openCodeDbPath } = await import("../src/opencode-db.js");
       const ocDesktop = existsSyncSafe(openCodeDbPath(process.env));
       const ocNote = "OpenCode Desktop found: its sessions can be continued (continue, relay --pickup); the opencode command isn't on PATH, so it takes no relay turns (set OPENCODE_BIN to use it)";
-      for (const d of gw.detected) console.log(`${d.found ? "✓" : "·"} ${d.adapter.padEnd(18)} ${d.found ? d.targets.join(", ") : d.adapter === "opencode" && ocDesktop ? ocNote : d.reason}`);
+      const { signInStatus } = await import("../src/probe.js");
+      const { openCodeModelsUsed } = await import("../src/opencode-db.js");
+      // The model behind each name, unless the name says it: "opencode" alone told nothing (D-254).
+      const named = (id) => { const m = gw.config.targets[id]?.model; return m && (id.includes(m) || m.startsWith(id)) ? id : `${id} (${m ?? "its default model"})`; };
+      for (const d of gw.detected) {
+        const s = d.found ? await signInStatus(d.adapter, gw.config.targets[d.targets[0]]?.bin, process.env) : { signedIn: null };
+        if (s.signedIn === false) { console.log(`! ${d.adapter.padEnd(18)} installed, but not signed in: run \`${s.fix}\`, then \`cli-baton doctor\` again (${d.targets.join(", ")})`); continue; }
+        console.log(`${d.found ? "✓" : "·"} ${d.adapter.padEnd(18)} ${d.found ? d.targets.map(named).join(", ") : d.adapter === "opencode" && ocDesktop ? ocNote : d.reason}`);
+        if (d.found && d.adapter === "opencode") {
+          const have = new Set(d.targets.map((id) => gw.config.targets[id]?.model)), more = (await openCodeModelsUsed(process.env)).map((u) => u.model).filter((m) => !have.has(m));
+          if (more.length) console.log(`  ${"".padEnd(18)} also used there: ${more.slice(0, 5).join(", ")} (\`cli-baton models\` adds one)`);
+        }
+      }
       // No agent, or one: the next step, not a failure (D-200). Nothing can run yet, but nothing is broken.
       {
         const fr = await import("../src/first-run.js");
@@ -1132,7 +1231,7 @@ Then run \`${SELF} detect\` again. \`${SELF} doctor\` explains anything that loo
         let since;
         try { since = parseSince(flag("--since", "12h")); } catch (e) { console.error(e.message); return 2; }
         const shared = defaultSharedDir();
-        const projects = projectFolders({ registryDir: shared, cwd: process.cwd() }).map((p) => ({ name: projectName(p), path: p, stateDir: join(p, ".clibaton") }));
+        const projects = projectFolders({ registryDir: shared, cwd: process.cwd() }).map((p) => ({ name: projectName(p), path: p, stateDir: projectStateDir(p) }));
         const { pidAlive } = await import("../src/supervise.js");
         const r = await overnightReport({ projects, eventsDir: shared, since, alive: pidAlive });
         console.log(flags.has("--json") ? JSON.stringify(r, null, 2) : renderOvernight(r));
@@ -1392,37 +1491,55 @@ main().then((code) => { if (code !== undefined) process.exitCode = code; }, asyn
 
 /** Resumes, supervised and detached, every relay on this machine that a crash or reboot cut off. */
 /** Relays on this machine that a crash or reboot cut off: [{ cwd, goal, args }]. */
-async function cutOffRelays() {
-  const { join } = await import("node:path");
-  const { readRelay } = await import("../src/relay.js");
-  const { interruptedRelays, readStateFile } = await import("../src/supervise.js");
+async function cutOffRelays(o = {}) {
+  const { interruptedRelays } = await import("../src/supervise.js");
   const { defaultSharedDir } = await import("../src/state.js");
-  return interruptedRelays(defaultSharedDir(), (cwd, entry) => {
-    const stateDir = join(cwd, ".clibaton");
-    if (entry.queue) { try { return readStateFile(join(stateDir, "queue.json")); } catch { return null; } }
-    return readRelay({ stateDir }, entry.id);
-  });
+  return interruptedRelays(defaultSharedDir(), await relayStates(), undefined, o);
 }
 
-async function resumeCutOffRelays(onStart = () => {}) {
+/** Reads the state of a relay or queue in the registry. */
+async function relayStates() {
+  const { join } = await import("node:path");
+  const { readRelay } = await import("../src/relay.js");
+  const { readStateFile } = await import("../src/supervise.js");
+  return (cwd, entry) => {
+    const stateDir = projectStateDir(cwd);
+    if (entry.queue) { try { return readStateFile(join(stateDir, "queue.json")); } catch { return null; } }
+    return readRelay({ stateDir }, entry.id);
+  };
+}
+
+/** Relays and queues on this machine that a live process is running. */
+async function runningRelays() {
+  const { readRegistry, pidAlive } = await import("../src/supervise.js");
+  const { defaultSharedDir } = await import("../src/state.js");
+  const read = await relayStates();
+  return Object.values(readRegistry(defaultSharedDir()).relays).filter((r) => { const st = existsSyncSafe(r.cwd) ? read(r.cwd, r) : null; return st && ["running", "waiting"].includes(st.status) && st.pid && pidAlive(st.pid, st.writtenAt); });
+}
+
+async function resumeCutOffRelays(onStart = () => {}, { paused = false } = {}) {
   const { mkdirSync, openSync } = await import("node:fs");
   const { join } = await import("node:path");
   const { spawn } = await import("node:child_process");
-  const { readRelay } = await import("../src/relay.js");
-  const { interruptedRelays, readStateFile } = await import("../src/supervise.js");
-  const { defaultSharedDir } = await import("../src/state.js");
-  const found = interruptedRelays(defaultSharedDir(), (cwd, entry) => {
-    const stateDir = join(cwd, ".clibaton");
-    if (entry.queue) { try { return readStateFile(join(stateDir, "queue.json")); } catch { return null; } }
-    return readRelay({ stateDir }, entry.id);
-  });
+  const found = await cutOffRelays({ paused });
   for (const r of found) {
-    mkdirSync(join(r.cwd, ".clibaton"), { recursive: true });
-    const log = openSync(join(r.cwd, ".clibaton", "relay.log"), "a");
+    const { fd: log, shown } = openRelayLog(r.cwd);
     const child = spawn(process.execPath, [process.argv[1], "relay", ...r.args, "--supervise"], { cwd: r.cwd, stdio: ["ignore", log, log], detached: true, windowsHide: true });
     onStart(child);
     child.unref();
-    console.log(`resumed the ${r.branch === "queue" ? "queue" : `relay on ${r.branch}`} in ${r.cwd} that was cut off (pid ${child.pid}); log: .clibaton/relay.log`);
+    console.log(`resumed the ${r.branch === "queue" ? "queue" : `relay on ${r.branch}`} in ${r.cwd} that was ${paused ? "stopped" : "cut off"} (pid ${child.pid}); log: ${shown}`);
   }
   return found;
+}
+
+/** The targets whose CLI says it isn't signed in (`claude auth status`, `codex login status`): one ask per CLI. */
+async function signedOut(gw) {
+  const { signInStatus } = await import("../src/probe.js");
+  const out = new Set(), asked = new Map();
+  for (const t of Object.values(gw.config.targets)) {
+    const key = `${t.adapter}|${t.bin ?? ""}`;
+    if (!asked.has(key)) asked.set(key, signInStatus(t.adapter, t.bin, process.env));
+    if ((await asked.get(key)).signedIn === false) out.add(t.id);
+  }
+  return out;
 }

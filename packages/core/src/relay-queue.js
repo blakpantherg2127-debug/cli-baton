@@ -84,7 +84,7 @@ export async function runQueue(gw, o) {
     t.status = "running";
     writeQueue(gw, q);
     const p = relayFn(gw, {
-      ...o.common, cwd: o.cwd, goal: t.goal, verify: t.verify, id: t.id, resume, worktree: true, queue: true, yieldOnWait: true,
+      ...o.common, pausedAll: o.pausedAll, cwd: o.cwd, goal: t.goal, verify: t.verify, id: t.id, resume, worktree: true, queue: true, yieldOnWait: true,
       ...(t.setup ? { setup: t.setup } : {}), ...(t.on ? { on: t.on } : {}), ...(t.check ? { check: t.check } : {}), ...(t.hiddenCheck ? { hiddenCheck: t.hiddenCheck } : {}), ...(t.protect ? { protect: t.protect } : {}),
       out: { write() {} }, info: (s) => say(t, s), signal: o.signal, now, sleep
     }).then((r) => ({ t, r }), (e) => ({ t, e }));
@@ -92,7 +92,7 @@ export async function runQueue(gw, o) {
   };
 
   while (true) {
-    if (o.signal?.aborted && !active.size) { q.status = "paused"; writeQueue(gw, q); info("Queue paused. Run the same command again to carry on."); return summary(q); }
+    if (o.signal?.aborted && !active.size) { q.status = "paused"; if (o.pausedAll?.()) q.pausedAll = true; writeQueue(gw, q); info("Queue paused. Run the same command again to carry on."); return summary(q); }
     const ready = o.signal?.aborted ? [] : q.tasks.filter((t) => !done(t) && !active.has(t.id) && !(t.notBefore > now()));
     while (active.size < workers && ready.length) start(ready.shift());
     if (!active.size) {

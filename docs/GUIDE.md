@@ -67,6 +67,15 @@ worktree), with no model call and no change to anything.
   merges cleanly.
 - **Your changes stay yours.** It refuses to start on uncommitted changes. The exception is
   `--pickup`, where they are the walled agent's work and become the first checkpoint.
+- **No git? It works in the folder itself.** cli-baton saves the folder first, in its own state folder, and
+  adds nothing to yours. With no tests there, "done" rests on the check of what you asked. `cli-baton changes` lists what the relay did (`--diff`: every line), and
+  `cli-baton undo` puts every file back as it was when the relay started; `undo` again brings the work back. The dashboard has buttons for both.
+  Files you changed since are kept and named (`--replace` puts those back too). Not saved, so undo can't
+  restore them: keys and password files (`.env`, `*.pem` …), installed packages, build output, files over
+  50 MB, and git projects inside the folder. When the relay changes a key, a large file or an inner project,
+  its report says so. The saved copy goes 30 days after the relay ended. It won't take on a whole drive, your
+  home folder, Desktop, Documents or Downloads, or over 50,000 files or 2 GB. `--queue` and `--pr` need git.
+  A session opened in a folder above the project it worked on is finished in that project.
 - **Every turn is a commit**, including a turn cut off by a limit or Ctrl-C. Review it with
   `git log` and `git diff main...baton/relay-…`, and keep it or delete the branch.
 - **Auto permissions by default: each CLI reviews risky commands itself.** An editing turn uses
@@ -224,6 +233,15 @@ if another session is still working in that folder, the relay waits until it sto
 relay already took over. So `watch --install --relay auto` adds a small hook to Claude Code's user
 settings (`~/.claude/settings.json`) that stops that one restart and tells you which branch the work is
 on. It never touches what you type, and `watch --uninstall` takes it out again.
+
+That hook can't see everything: Claude Code wakes a stopped session's helper agents without a prompt. When they,
+or the session itself, go back to changing files, the relay commits what it did on its branch, which stays
+checked out, and steps aside, so two agents never work in one folder. Asking a question in that chat doesn't
+stop it. To have the relay finish instead, stop Claude Code and run `cli-baton relay --resume`.
+
+`cli-baton pause` stops every relay with its work saved and starts none until `cli-baton resume`, also after a
+restart of the computer: use it to play a game, or to keep your limits for something else. Ending cli-baton in
+Task Manager looks like a crash, so the relay would start again at the next login.
 
 `watch --install` starts it now and at every login (no admin rights) and `watch --uninstall` removes it. It reads only newly
 written bytes, so it costs nothing while you work.

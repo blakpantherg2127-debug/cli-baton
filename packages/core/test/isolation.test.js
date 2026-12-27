@@ -353,3 +353,19 @@ test("D-225: a killed relay resumes even when an unrelated program now has its p
     assert.equal(readRelay({ stateDir: join(dir, ".clibaton") }, "c2").recoveries.length, 1, "the half-done edit was recovered");
   } finally { other.kill(); }
 });
+
+test("D-259: half-done work is recovered even when an unrelated program has the number of the process that was doing it", async () => {
+  const { recoverInFlight } = await import("../src/relay.js");
+  const dir = repo(), other = spawn(process.execPath, ["-e", "setTimeout(() => {}, 60000)"], { stdio: "ignore" });
+  const gw = { stateDir: join(dir, ".clibaton") }, turn = (startedAt) => ({ branch: "main", turns: [], inFlight: { n: 1, target: "aa", pid: other.pid, startedAt } });
+  try {
+    await new Promise((r) => other.once("spawn", r));
+    writeFileSync(join(dir, "half.txt"), "half\n");
+    const same = turn(Date.now() + 1000);
+    assert.equal(await recoverInFlight(gw, same, { cwd: dir }, () => {}), null, "a program that ran before the turn began may be the relay itself");
+    const reused = turn(Date.now() - 60000), said = [];
+    assert.ok((await recoverInFlight(gw, reused, { cwd: dir }, (m) => said.push(m)))?.sha, "the program started after the turn did, so it isn't the relay");
+    assert.match(said.join(), /recovered the unfinished edits/);
+    assert.equal(reused.recoveries.length, 1);
+  } finally { other.kill(); }
+});

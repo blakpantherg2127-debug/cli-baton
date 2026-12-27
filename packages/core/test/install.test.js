@@ -114,6 +114,19 @@ test("setupReport: Node, the agents found, and what to do next", () => {
   assert.ok(none.lines.some((l) => l.startsWith("No coding agent found.")));
 });
 
+test("setup doesn't call an agent that isn't signed in ready, and gives the command that signs in (D-262)", () => {
+  const claude = { adapter: "claude", found: true, targets: ["claude-opus"], signedIn: false, fix: '& "C:\\x\\claude.exe" auth login' }, codex = { adapter: "codex", found: true, targets: ["codex"], signedIn: true };
+  const both = setupReport({ nodeVersion: "24.1.0", detected: [claude, codex] });
+  assert.equal(both.ready, true); assert.deepEqual(both.agents, ["codex"]);
+  assert.match(both.lines.join("\n"), /! claude +installed, but not signed in\n✓ codex/);
+  assert.doesNotMatch(both.lines.join("\n"), /npm i -g/, "nothing to install: it is there");
+  assert.match(both.next[0], /Sign in to Claude Code, so a relay can use it too\. Paste this here: & "C:/);
+  const one = setupReport({ nodeVersion: "24.1.0", detected: [claude] });
+  assert.equal(one.ready, false);
+  assert.match(one.next[0], /^Sign in to Claude Code\. Paste/);
+  assert.doesNotMatch(one.next.join("\n"), /Install a coding agent/);
+});
+
 test("first-run tip state and the default app folder", () => {
   const shared = join(mkdtempSync(join(tmpdir(), "install-tip-")), "state");
   assert.equal(setupDone(shared), false);

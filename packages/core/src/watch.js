@@ -20,9 +20,10 @@
 // sweep, never a missed wall.
 import { watch as fsWatch, openSync, readSync, closeSync, fstatSync, existsSync, readdirSync, statSync } from "node:fs";
 import { join, resolve, sep } from "node:path";
-import { claudeProjectsDir, codexSessionsDir } from "./locate.js";
+import { claudeProjectsDir, codexSessionsDir, sessionLog } from "./locate.js";
 import { parseResetTime } from "./errors.js";
 import { readRelay, relayActive } from "./relay.js";
+import { projectStateDir } from "./plain-folder.js";
 
 const CLAUDE_HINT = '"rate_limit"';
 const CODEX_HINT = '"rate_limits"';
@@ -92,10 +93,12 @@ export function watchWalls(o) {
   const last = new Map();    // tool|cwd → the wall in force there
   const watchers = [];
 
-  const emit = (w, st, file) => {
+  const emit = (w, st, log) => {
     if (w.ts && w.ts < startedAt - SKEW_MS) return;     // history, not news
+    // A helper agent's limit is its session's: what the user asked is in the session's own log (D-255).
+    const file = w.tool === "claude" ? sessionLog(log) : log, helper = file !== log;
     const cwd = w.cwd ?? st.cwd ?? null;
-    if (w.stopped !== false) { st.wall = { ...w, cwd, sessionId: w.sessionId ?? st.sessionId ?? null, file }; st.wallAt = now(); }
+    if (w.stopped !== false) { st.wall = { ...w, cwd, sessionId: w.sessionId ?? st.sessionId ?? null, file, ...(helper ? { helper } : {}) }; st.wallAt = now(); }
     // Codex tells of one wall twice, 100% used and then the turn it cut off, with reset times that
     // differ by seconds. The second is news only because the work stopped (D-227).
     const place = `${w.tool}|${cwd ?? ""}`, prev = last.get(place);
@@ -106,7 +109,7 @@ export function watchWalls(o) {
     if (seen.has(key)) return;
     seen.add(key);
     last.set(place, { ...w, until });
-    o.onWall({ ...w, until, cwd, sessionId: w.sessionId ?? st.sessionId ?? null, file, ...(same ? { followUp: true } : {}) });
+    o.onWall({ ...w, until, cwd, sessionId: w.sessionId ?? st.sessionId ?? null, file, ...(helper ? { helper } : {}), ...(same ? { followUp: true } : {}) });
   };
 
   function scan(file, tool) {
@@ -224,11 +227,12 @@ export function watchWalls(o) {
   // Two sessions in one folder (seen for real, D-230): a relay for the first to stop would work beside
   // the other. `busy` is one still writing its log, apart from the stopped session's own helpers';
   // `lastStopped` is the wall of the session that stopped last, which has the folder's newest work.
-  const here = (wall) => [...files].filter(([f, st]) => st.cwd && samePath(st.cwd, wall.cwd) && !(wall.file && f.startsWith(wall.file.replace(/\.jsonl$/, "") + sep)));
+  // When a helper hit the limit first, its session and the other helpers are still at work (D-255).
+  const here = (wall) => [...files].filter(([f, st]) => st.cwd && samePath(st.cwd, wall.cwd) && !(wall.file && !wall.helper && f.startsWith(wall.file.replace(/\.jsonl$/, "") + sep)));
   const stoppedNow = (st) => st.wallAt != null && st.seen - st.wallAt < SKEW_MS;
 
   return {
-    busy: (wall) => { sweep(); return here(wall).some(([f, st]) => f !== wall.file && !stoppedNow(st) && now() - st.seen < BUSY_MS); },
+    busy: (wall) => { sweep(); return here(wall).some(([f, st]) => (wall.helper || f !== wall.file) && !stoppedNow(st) && now() - st.seen < BUSY_MS); },
     lastStopped: (wall) => here(wall).filter(([, st]) => stoppedNow(st)).map(([, st]) => st).sort((a, b) => b.wallAt - a.wallAt)[0]?.wall ?? wall,
     get watching() { return o.events === false ? live.length : watchers.length; },
     scan,
@@ -313,7 +317,7 @@ export function actOnWall(gw, wall, { notify = () => {}, startRelay = null, now 
   let relay = null;
   // Used up but not cut off: the work may be finished, so nothing is started for it (D-227).
   if (startRelay && wall.cwd && wall.stopped !== false) {
-    if (relayActive(readRelay({ stateDir: join(wall.cwd, ".clibaton") }))) relay = "running";
+    if (relayActive(readRelay({ stateDir: projectStateDir(wall.cwd) }))) relay = "running";
     else { const r = startRelay(wall); relay = r === "waiting" ? r : r && r !== "skipped" ? "started" : "skipped"; }
   }
   const where = wall.cwd ? ` in ${wall.cwd}` : "";
@@ -333,7 +337,7 @@ export function actOnWall(gw, wall, { notify = () => {}, startRelay = null, now 
  */
 export function relayRefusal(log) {
   const text = String(log ?? "");
-  if (/^Relay started on branch /m.test(text)) return null;
+  if (/^Relay started (?:on branch|in) /m.test(text)) return null;
   const why = /^\[[A-Z_]+\] (.+)$/m.exec(text)?.[1];
   const hint = /^hint: (.+)$/m.exec(text)?.[1];
   return why ? { why: why.trim(), hint: hint?.trim() ?? null } : null;

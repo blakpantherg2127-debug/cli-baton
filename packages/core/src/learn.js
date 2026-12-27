@@ -76,7 +76,7 @@ export function outcomeOf(st, { adapterOf = (t) => t, tierOf = () => null, now =
   const verified = st.status === "done" && st.verification?.ok !== false;
   return {
     id: String(st.id ?? st.branch ?? st.sessionId ?? now), at: st.endedAt ?? now, kind: st.kind ?? "other/any", small: Boolean(st.small),
-    repo: repo ?? st.repo ?? null, branch: st.branch ?? null, into: st.into ?? null, base: st.base ?? null, head: turns.at(-1)?.head ?? null, pr: st.pr?.url ?? null,
+    repo: repo ?? st.repo ?? null, branch: st.plain ? null : st.branch ?? null, into: st.into ?? null, base: st.base ?? null, head: turns.at(-1)?.head ?? null, pr: st.pr?.url ?? null,
     arms, first: arms[0] ?? null, brief: st.brief?.variant ?? null, explored: Boolean(st.route?.explored),
     turns: turns.length, status: st.status, verified, firstTurnDone: verified && turns.length === 1,
     rollbacks: (st.rollbacks ?? []).length, falseDone: turns.map((t, i) => (t.falseDone ? arms[i] : null)).filter(Boolean),

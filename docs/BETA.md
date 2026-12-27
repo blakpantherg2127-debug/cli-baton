@@ -8,7 +8,7 @@ maintainers unless you post it.
 
 ## Install (about 2 minutes)
 
-You need Node 22.13 or newer, git, and at least two of these signed in: `claude`, `codex`, or
+You need Node 22.13 or newer and git (on Windows the script offers to install them), and at least two of these signed in: `claude`, `codex`, or
 `gemini` with your own `GEMINI_API_KEY`. (With only one, `continue` still writes the handoff, but
 there's nowhere to switch to.)
 

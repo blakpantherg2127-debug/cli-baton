@@ -11,6 +11,7 @@ import { spawnSync } from "node:child_process";
 import { estimateTokens } from "./tokens.js";
 import { projectChecks } from "./project-checks.js";
 import { RE } from "./handoff.js";
+import { gitArgs } from "./plain-folder.js";
 
 /** About how many tokens a brief may take. */
 export const BRIEF_TOKENS = 600;
@@ -27,7 +28,7 @@ const isTest = (f) => TEST_FILE.test(f) && CODE.test(f);
 
 /** The repository's files (git's list; a short walk without git), forward slashes, at most `max`. */
 export function repoFiles(cwd, max = 20000) {
-  const r = spawnSync("git", ["ls-files", "-z"], { cwd, encoding: "utf8", maxBuffer: 64 * 1024 * 1024, windowsHide: true });
+  const r = spawnSync("git", gitArgs(cwd, ["ls-files", "-z"]), { cwd, encoding: "utf8", maxBuffer: 64 * 1024 * 1024, windowsHide: true });
   if (r.status === 0 && r.stdout) return r.stdout.split("\0").filter(Boolean).slice(0, max);
   const out = [];
   const walk = (dir, depth) => {

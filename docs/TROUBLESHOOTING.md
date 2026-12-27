@@ -105,6 +105,10 @@ without asking, so cli-baton can't keep it read-only. It uses agy in your folder
 allow edits, and then switches the session to agy's `accept-edits` mode. Commands still need agy's
 approval, and cli-baton refuses them. Plain prompts are unaffected: they run in an empty folder.
 
+**"No coding agent found", but you have the Claude or Codex app.** cli-baton uses the program inside the
+app when there is no `claude` or `codex` command. If it still isn't found, open a coding session
+in the app once, update the app, and run `cli-baton doctor` again.
+
 **Windows: an agent CLI isn't found even though it works in your terminal.** Set the
 `*_BIN` variable to the full path (for example `CLAUDE_BIN`), or make sure the folder is on
 the PATH that your Node process inherits.
@@ -380,7 +384,9 @@ triggers every one through the real CLI.
 
 | you see | what to do |
 | --- | --- |
-| `… is not a git repository` | Run `git init` and commit first. A relay works on a branch of a git repository. |
+| `… is not a git repository` | Only with `--queue` or `--pr`, which need git. Run `git init` and commit first, or leave the option out: a relay works in a folder without git too. |
+| `git can't open the repository in …` | Run `git status` there: it says what is wrong, for example that the folder belongs to another user, and how to fix it. |
+| `cli-baton can't take over in …: it is your home folder` | It won't take on a folder that holds everything. Open the project's own folder in Claude Code or Codex. |
 | `the repository has no commits yet, so a relay has nothing to branch from` | Commit what's there (`git add -A` then `git commit -m start`), then run the relay again. |
 | `relay needs --verify: the command that proves the task is done` | No test command was found in the project. Pass one, for example `--verify "npm test"`. |
 | `the working tree has uncommitted changes` | Only with `--in-place`. Commit or stash them first, or drop `--in-place` so the relay works in its own worktree. |

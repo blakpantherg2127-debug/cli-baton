@@ -7,8 +7,9 @@ import { join, dirname, resolve, sep, parse } from "node:path";
 import { homedir, tmpdir } from "node:os";
 import { fileURLToPath } from "node:url";
 import { spawnSync, spawn } from "node:child_process";
-import { firstRunLines } from "./first-run.js";
+import { firstRunLines, AGENT_CLIS } from "./first-run.js";
 import { defaultSharedDir, legacySharedDir, LEGACY_MARKER } from "./state.js";
+import { foldersDir } from "./plain-folder.js";
 
 /** The marker the install scripts leave in the app folder: only a folder with it is ever deleted. */
 export const MARKER = ".cli-baton-install.json";
@@ -92,7 +93,10 @@ export function uninstallPlan(info, { purge = false, env = process.env, npm = "n
   if (info.method === "script" || info.method === "npm") steps.push({ kind: "command", cmd: [npm, "uninstall", "-g", ...(prefix ? ["--prefix", prefix] : []), "cli-baton"], why: "remove the cli-baton command", afterExit: true });
   // Only a folder the install script made (it has the marker) is deleted; a contributor's checkout never is.
   if (info.method === "script" && info.appDir && existsSync(join(info.appDir, MARKER))) steps.push({ kind: "dir", path: info.appDir, why: "delete the app folder the install script made" });
-  if (purge && sharedDir && existsSync(sharedDir)) steps.push({ kind: "dir", path: sharedDir, why: "delete cli-baton's shared state: cooldowns, quota history, track record, relay registry, token", thenEmptyParent: /[\\/]\.cli-baton[\\/]state$/.test(sharedDir) });
+  if (purge && sharedDir && existsSync(sharedDir)) steps.push({ kind: "dir", path: sharedDir, why: "delete cli-baton's shared state: cooldowns, quota history, track record, relay registry, token, and the saved copies `undo` uses in folders without git", thenEmptyParent: /[\\/]\.cli-baton[\\/]state$/.test(sharedDir) });
+  // On a Mac those copies are elsewhere (D-260).
+  const folders = foldersDir(sharedDir ?? defaultSharedDir(env));
+  if (purge && sharedDir && !folders.startsWith(sharedDir) && existsSync(folders)) steps.push({ kind: "dir", path: folders, why: "delete the saved copies `undo` uses in folders without git" });
   // Windows state from before D-192: the old folder, once its contents were copied to the new one.
   const legacy = process.platform === "win32" || env.CLIBATON_TEST_LEGACY ? legacySharedDir(env) : null;
   const legacyOld = legacy && legacy !== sharedDir && existsSync(join(legacy, LEGACY_MARKER));
@@ -160,16 +164,20 @@ export function setupReport({ detected = [], nodeVersion = process.versions.node
   const [major, minor] = nodeVersion.split(".").map(Number);
   const nodeOk = major > 22 || (major === 22 && minor >= 13);
   const found = detected.filter((d) => d.found);
+  // Found but never signed in isn't ready: "✓ claude … Ready" was said to someone whose first relay would
+  // have failed (D-262). The command to sign in comes with it.
+  const signedOut = found.filter((d) => d.signedIn === false);
   // "gemini-cli" is the Gemini CLI's adapter name; "gemini" is kept for configs that name it so.
-  const agents = found.filter((d) => ["claude", "codex", "gemini-cli", "gemini", "agy"].includes(d.adapter));
+  const agents = found.filter((d) => !signedOut.includes(d) && ["claude", "codex", "gemini-cli", "gemini", "agy"].includes(d.adapter));
   const lines = [];
   lines.push(`${nodeOk ? "✓" : "✗"} Node ${nodeVersion}${nodeOk ? "" : " (cli-baton needs 22.13 or newer: https://nodejs.org)"}`);
-  for (const d of detected) lines.push(`${d.found ? "✓" : "·"} ${d.adapter.padEnd(18)} ${d.found ? d.targets.join(", ") : d.reason ?? "not found"}`);
+  for (const d of detected) lines.push(signedOut.includes(d) ? `! ${d.adapter.padEnd(18)} installed, but not signed in` : `${d.found ? "✓" : "·"} ${d.adapter.padEnd(18)} ${d.found ? d.targets.join(", ") : d.reason ?? "not found"}`);
   const next = [];
   // None or one agent: the same next step `doctor` and `cli-baton` give (D-200).
   const first = firstRunLines(agents.map((a) => (a.adapter === "gemini" ? "gemini-cli" : a.adapter)));
-  if (first.length) lines.push("", ...first);
-  if (!agents.length) next.push("Install a coding agent and sign in to it: the commands are above.");
+  if (first.length && !signedOut.length) lines.push("", ...first);
+  for (const d of signedOut) next.push(`Sign in to ${AGENT_CLIS[d.adapter]?.name ?? d.adapter}${agents.length ? ", so a relay can use it too" : ""}. Paste this here: ${d.fix}`);
+  if (!agents.length && !signedOut.length) next.push("Install a coding agent and sign in to it: the commands are above.");
   if (!watcherInstalled) next.push("Start the watcher at login, so a usage limit in Claude Code or Codex is noticed without you: `cli-baton watch --install`.");
   next.push("In a project where an agent stopped at its limit: `cli-baton continue` (or `cli-baton relay --pickup` to let it finish unattended; it uses the test command the session or the project shows).");
   next.push("See everything at once: `cli-baton dashboard`.");

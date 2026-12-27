@@ -1054,3 +1054,166 @@ test("a slow suite: turns are told cli-baton runs it and to run only what they c
   assert.equal(turnLimit({}, slow).timeoutMs, 1800000 + 26 * 60000);
   assert.ok(SLOW_TESTS_MS === 120000 && testsAdvice({ verify: "x", testMs: 60000 }) === "");
 });
+
+test("work an agent committed itself before its limit is still handed on, and counted as cut off (D-240)", async () => {
+  const clock = { t: Date.now() }, prompts = [], dir = repo();
+  const aa = { id: "aa", kind: "cli", capabilities: () => ({ agentMode: true }), invoke: async (req) => {
+    // Agents often commit as they go: here everything it did is committed, nothing is left in the folder.
+    writeFileSync(join(req.cwd, "steps.txt"), "first step\n");
+    git(req.cwd, "add", "-A"); git(req.cwd, "commit", "-q", "-m", "first step");
+    writeFileSync(join(req.cwd, "notes.txt"), "plan\n");
+    git(req.cwd, "add", "-A"); git(req.cwd, "commit", "-q", "-m", "notes");
+    throw new GatewayError("limit", { code: "QUOTA_LIMIT", untilMs: clock.t + 3600000 });
+  } };
+  const other = agent("bb", { clock, log: [] }), bb = { ...other, invoke: async (req, ctx) => { prompts.push(req.prompt); return other.invoke(req, ctx); } };
+  const gw = await createGateway({ adapters: [aa, bb], detect: false, now: () => clock.t, stateDir: join(dir, ".clibaton"), sharedStateDir: false, config: { targets: { aa: { adapter: "aa", provider: "a" }, bb: { adapter: "bb", provider: "b" } } } });
+  try {
+    assert.equal((await relay(gw, { ...quiet, cwd: dir, goal: "Write three steps.", verify: "node check.js", on: ["aa", "bb"], now: () => clock.t })).status, "done");
+    const st = readRelay(gw);
+    assert.equal(st.partials?.length, 1, "the cut-off turn is recorded");
+    assert.match(prompts[0], /## Already begun\naa started this and was stopped partway/);
+    assert.match(prompts[0], /steps\.txt/); assert.match(prompts[0], /notes\.txt/, "both of its commits are named");
+    assert.match(st.summary, /across 2 agent\(s\), with 1 turn\(s\) cut off/);
+  } finally { await gw.close(); }
+});
+
+test("a relay killed after its agent committed its own work says so on --resume, and the next agent is told (D-240)", async () => {
+  const { recoverInFlight, leftBehind } = await import("../src/relay.js");
+  const dir = repo(), head = git(dir, "rev-parse", "HEAD"), notes = [];
+  writeFileSync(join(dir, "steps.txt"), "first step\n"); git(dir, "add", "-A"); git(dir, "commit", "-q", "-m", "first step");
+  const st = { turns: [], inFlight: { n: 1, target: "aa", pid: 999999999, startedAt: Date.now(), head } };
+  const gw = { stateDir: join(dir, ".clibaton"), config: { targets: { aa: { adapter: "aa" } } }, env: process.env };
+  await recoverInFlight(gw, st, { cwd: dir }, (s) => notes.push(s));
+  assert.doesNotMatch(notes.join("\n"), /before it changed anything/);
+  assert.equal(st.recoveries[0].commit, git(dir, "rev-parse", "HEAD"));
+  assert.match(await leftBehind(gw, st, { cwd: dir }), /## Already begun\naa started this[\s\S]*steps\.txt/);
+});
+
+test("after two agents are cut off in a row, the next one is told who did which part (D-241)", async () => {
+  const { leftBehind } = await import("../src/relay.js");
+  const dir = repo();
+  writeFileSync(join(dir, "steps.txt"), "aa step\n"); git(dir, "add", "-A"); git(dir, "commit", "-q", "-m", "aa");
+  const a = git(dir, "rev-parse", "HEAD");
+  writeFileSync(join(dir, "other.txt"), "bb step\n"); git(dir, "add", "-A"); git(dir, "commit", "-q", "-m", "bb");
+  const b = git(dir, "rev-parse", "HEAD");
+  const st = { turns: [], partials: [{ at: 1, turn: 1, target: "aa", commit: a }, { at: 2, turn: 1, target: "bb", commit: b }] };
+  const text = await leftBehind({ config: { targets: {} }, env: process.env }, st, { cwd: dir });
+  assert.match(text, /aa and bb started this/, text);
+  assert.ok(text.includes(`git show ${a.slice(0, 8)}`) && text.includes(`git show ${b.slice(0, 8)}`), text);
+  assert.match(text, new RegExp(`${a.slice(0, 8)} \\(aa\\)`)); assert.match(text, new RegExp(`${b.slice(0, 8)} \\(bb\\)`));
+});
+
+test("the next agent's handoff shows the branch as it is now, not as it was before cli-baton's last commit (D-246)", async () => {
+  const clock = { t: Date.now() }, prompts = [], dir = repo();
+  let n = 0;
+  const aa = { id: "aa", kind: "cli", capabilities: () => ({ agentMode: true }), invoke: async (req) => {
+    const f = join(req.cwd, "steps.txt");
+    writeFileSync(f, `${readFileSync(f, "utf8")}aa step ${++n}\n`);
+    if (n === 2) throw new GatewayError("limit", { code: "QUOTA_LIMIT", untilMs: clock.t + 3600000 });
+    return { text: "Wrote a step.", usage: { input: 1, output: 1 } };
+  } };
+  const other = agent("bb", { clock, log: [] }), bb = { ...other, invoke: async (req, ctx) => { prompts.push(req.prompt); return other.invoke(req, ctx); } };
+  const gw = await createGateway({ adapters: [aa, bb], detect: false, now: () => clock.t, stateDir: join(dir, ".clibaton"), sharedStateDir: false, config: { targets: { aa: { adapter: "aa", provider: "a" }, bb: { adapter: "bb", provider: "b" } } } });
+  try {
+    assert.equal((await relay(gw, { ...quiet, cwd: dir, goal: "Write three steps.", verify: "node check.js", on: ["aa", "bb"], now: () => clock.t })).status, "done");
+    const st = readRelay(gw);
+    const atHandoff = st.partials[0].commit.slice(0, 7);
+    assert.match(prompts[0], /### Workspace/, prompts[0]);
+    assert.match(prompts[0], new RegExp(`Branch \\S+ at ${atHandoff}`), "the branch as the next agent finds it");
+    assert.doesNotMatch(prompts[0], /current diff \(git diff HEAD\)/, "everything is committed: no stale diff of the first turn's work");
+  } finally { await gw.close(); }
+});
+
+test("a relay killed while its passing work was being checked checks it again on --resume, with no agent turn (D-248)", async () => {
+  const clock = { t: Date.now() }, log = [], dir = repo();
+  const gw = await createGateway({ adapters: [oneShot(log)], detect: false, now: () => clock.t, stateDir: join(dir, ".clibaton"), sharedStateDir: false, config: { targets: { aa: { adapter: "aa", provider: "a" } } } });
+  try {
+    assert.equal((await relay(gw, { ...quiet, cwd: dir, goal: "Write three steps.", verify: "node check.js", now: () => clock.t })).status, "done");
+    // The state as the process left it when it was killed after the passing turn, during the check of the work.
+    const { writeRelay } = await import("../src/relay.js");
+    const st = readRelay(gw);
+    st.status = "running"; st.pid = 999999999; delete st.summary; delete st.endedAt; delete st.merge;
+    writeRelay(gw, st);
+    const r = await relay(gw, { ...quiet, cwd: dir, resume: true, now: () => clock.t });
+    assert.equal(r.status, "done");
+    assert.equal(log.length, 1, `no agent turn on work that already passes; prompts: ${log.slice(1).join(" | ")}`);
+    assert.ok(!log.some((p) => /does not pass yet \(0 failed/.test(p)), "never told the tests fail when they pass");
+  } finally { await gw.close(); }
+});
+
+test("work left in the middle of a rebase isn't done: the relay's branch must hold it (D-249)", async () => {
+  const clock = { t: Date.now() }, prompts = [], dir = repo();
+  const g = (cwd, ...a) => execFileSync("git", ["-c", "user.name=a", "-c", "user.email=a@example.invalid", ...a], { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
+  const aa = { id: "aa", kind: "cli", capabilities: () => ({ agentMode: true }), invoke: async (req) => {
+    writeFileSync(join(req.cwd, "steps.txt"), "aa step\n"); g(req.cwd, "commit", "-qam", "a step");
+    // A rebase it started and was stopped in: git is left on a detached HEAD, mid-rebase.
+    g(req.cwd, "checkout", "-q", "-b", "side", "HEAD~1"); writeFileSync(join(req.cwd, "other.txt"), "x\n"); g(req.cwd, "add", "-A"); g(req.cwd, "commit", "-qm", "side"); g(req.cwd, "checkout", "-q", "-");
+    try { g(req.cwd, "rebase", "-q", "side", "-x", "exit 1"); } catch { /* stops at the exec, as planned */ }
+    throw new GatewayError("limit", { code: "QUOTA_LIMIT", untilMs: clock.t + 3600000 });
+  } };
+  const bb = { id: "bb", kind: "cli", capabilities: () => ({ agentMode: true }), invoke: async (req) => {
+    prompts.push(req.prompt);
+    if (/rebase/.test(req.prompt)) g(req.cwd, "rebase", "--continue");
+    else writeFileSync(join(req.cwd, "steps.txt"), "aa step\nbb step\nbb step\n");
+    return { text: "done", usage: { input: 1, output: 1 } };
+  } };
+  const gw = await createGateway({ adapters: [aa, bb], detect: false, now: () => clock.t, stateDir: join(dir, ".clibaton"), sharedStateDir: false, config: { targets: { aa: { adapter: "aa", provider: "a" }, bb: { adapter: "bb", provider: "b" } } } });
+  try {
+    const r = await relay(gw, { ...quiet, cwd: dir, goal: "Write three steps.", verify: "node check.js", on: ["aa", "bb"], now: () => clock.t });
+    if (r.status === "done") assert.equal(git(dir, "show", `${r.branch}:steps.txt`).split("\n").filter(Boolean).length, 3, "done, but the branch it says to merge doesn't hold the work");
+    assert.equal(r.status, "done");
+    assert.match(prompts[1] ?? "", /rebase/, "the next turn is told the work isn't on the branch");
+    assert.equal(git(dir, "branch", "--show-current"), r.branch);
+  } finally { await gw.close(); }
+});
+
+test("two agents cut off in one round: each is credited only with its own commits (D-250)", async () => {
+  const clock = { t: Date.now() }, prompts = [], dir = repo();
+  const cut = (id, file) => ({ id, kind: "cli", capabilities: () => ({ agentMode: true }), invoke: async (req) => {
+    writeFileSync(join(req.cwd, file), `${id}\n`); git(req.cwd, "add", "-A"); git(req.cwd, "commit", "-q", "-m", `${id} did ${file}`);
+    throw new GatewayError(`${id}: limit`, { code: "QUOTA_LIMIT", untilMs: clock.t + 3600000 });
+  } });
+  const last = agent("cc", { clock, log: [] }), cc = { ...last, invoke: async (req, ctx) => { prompts.push(req.prompt); return last.invoke(req, ctx); } };
+  const gw = await createGateway({ adapters: [cut("aa", "a.txt"), cut("bb", "b.txt"), cc], detect: false, now: () => clock.t, stateDir: join(dir, ".clibaton"), sharedStateDir: false,
+    config: { targets: { aa: { adapter: "aa", provider: "a" }, bb: { adapter: "bb", provider: "b" }, cc: { adapter: "cc", provider: "c" } } } });
+  try {
+    await relay(gw, { ...quiet, cwd: dir, goal: "Write three steps.", verify: "node check.js", on: ["aa", "bb", "cc"], now: () => clock.t });
+    const part = (id) => new RegExp(`\\w{8}\\.\\.\\w{8} \\(${id}\\)\\n([\\s\\S]*?)changed`).exec(prompts[0])?.[1] ?? "none";
+    assert.match(part("aa"), /a\.txt/); assert.doesNotMatch(part("aa"), /b\.txt/);
+    assert.match(part("bb"), /b\.txt/); assert.doesNotMatch(part("bb"), /a\.txt/, "bb didn't do aa's part");
+  } finally { await gw.close(); }
+});
+
+test("a relay stopped at its turn limit with passing tests doesn't say they fail (D-251)", async () => {
+  const clock = { t: Date.now() }, dir = repo();
+  // Finishes the steps but leaves git in the middle of a rebase, so the branch doesn't hold them.
+  const aa = { id: "aa", kind: "cli", capabilities: () => ({ agentMode: true }), invoke: async (req) => {
+    const g = (...a) => { try { return git(req.cwd, ...a); } catch { return ""; } };
+    if (g("branch", "--show-current")) { writeFileSync(join(req.cwd, "steps.txt"), "one\n"); g("add", "-A"); g("commit", "-q", "-m", "one"); g("branch", "side", "HEAD~1"); g("rebase", "--force-rebase", "side", "-x", "exit 1"); }
+    writeFileSync(join(req.cwd, "steps.txt"), "one\ntwo\nthree\n");
+    return { text: "done", usage: { input: 1, output: 1 } };
+  } };
+  const gw = await createGateway({ adapters: [aa], detect: false, now: () => clock.t, stateDir: join(dir, ".clibaton"), sharedStateDir: false, config: { targets: { aa: { adapter: "aa", provider: "a" } } } });
+  try {
+    const r = await relay(gw, { ...quiet, cwd: dir, goal: "Write three steps.", verify: "node check.js", on: ["aa"], maxTurns: 1, now: () => clock.t });
+    assert.equal(r.status, "limit"); const said = readRelay(gw).summary;
+    assert.match(said, /with `node check\.js` passing, but the task isn't done: the work isn't on the relay's branch/); assert.doesNotMatch(said, /without `node check/);
+  } finally { await gw.close(); }
+});
+
+test("an agent that never finishes a rebase stops the relay as stuck, not after every turn it has (D-253)", async () => {
+  const clock = { t: Date.now() }, dir = repo(); let turns = 0;
+  const aa = { id: "aa", kind: "cli", capabilities: () => ({ agentMode: true }), invoke: async (req) => {
+    const g = (...a) => { try { return git(req.cwd, ...a); } catch { return ""; } };
+    if (!turns++) { writeFileSync(join(req.cwd, "steps.txt"), "one\n"); g("add", "-A"); g("commit", "-q", "-m", "one"); g("branch", "side", "HEAD~1"); g("rebase", "--force-rebase", "side", "-x", "exit 1"); }
+    writeFileSync(join(req.cwd, "steps.txt"), "one\ntwo\nthree\n");
+    return { text: "done", usage: { input: 1, output: 1 } };
+  } };
+  const gw = await createGateway({ adapters: [aa], detect: false, now: () => clock.t, stateDir: join(dir, ".clibaton"), sharedStateDir: false, config: { targets: { aa: { adapter: "aa", provider: "a" } } } });
+  try {
+    const r = await relay(gw, { ...quiet, cwd: dir, goal: "Write three steps.", verify: "node check.js", on: ["aa"], maxTurns: 12, now: () => clock.t });
+    const said = readRelay(gw).summary, at = git(dir, "rev-parse", "HEAD").slice(0, 8);
+    assert.equal(r.status, "stuck", said); assert.ok(turns <= 4, `${turns} turns`);
+    assert.ok(said.includes(at), `it says where the work is: ${said}`); assert.doesNotMatch(said, /Work so far is on baton/);
+  } finally { await gw.close(); }
+});

@@ -4,12 +4,16 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { homedir, tmpdir } from "node:os";
+import { basename, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { restartAnswer } from "../src/restart-check.js";
 import { hookStatus, installHook, restartHookCommand, uninstallHook } from "../src/wall.js";
 import { startWhenQuiet, watchWalls } from "../src/watch.js";
+import { pickUp } from "../src/continue.js";
+import { createGateway } from "../src/index.js";
+import { sessionLog } from "../src/locate.js";
+import { toldToStop } from "../src/stopped-sessions.js";
 
 const HOOK = join(dirname(fileURLToPath(import.meta.url)), "..", "bin", "cli-baton-restart.js");
 // Claude Code 2.1.357's own words, from its log.
@@ -125,4 +129,94 @@ test("two sessions in one folder: the relay waits for the second, then takes ove
     await new Promise((r) => setTimeout(r, 40));
     assert.deepEqual(ended, ["started", "busy", "reset"]);
   } finally { w.close(); }
+});
+
+// Seen for real on 2026-12-25: a goal ran eleven helper agents, one of them hit the limit seconds before
+// the session itself, and the relay was handed that helper's log: the previous day's request, not the goal.
+test("D-255: a helper agent's limit is its session's: the relay waits for the others and gets the session's own log", async () => {
+  const root = mkdtempSync(join(tmpdir(), "helper-")), claude = join(root, "claude"), cwd = join(root, "launch");
+  const main = join(claude, "p", "s1.jsonl"), dir = join(claude, "p", "s1", "subagents", "workflows", "wf_1");
+  mkdirSync(dir, { recursive: true });
+  const [h1, h2] = ["agent-1.jsonl", "agent-2.jsonl"].map((f) => join(dir, f));
+  const line = (x = "") => JSON.stringify({ type: "user", isSidechain: true, sessionId: "s1", cwd, x }) + "\n";
+  let t = T;
+  const walls = [], started = [];
+  const w = watchWalls({ dirs: { claude, codex: join(root, "none") }, events: false, pollMs: 0, now: () => t, onWall: (x) => walls.push(x) });
+  try {
+    for (const f of [main, h1, h2]) { writeFileSync(f, line()); w.scan(f, "claude"); }
+    appendFileSync(h1, wallLine(cwd, "s1", t)); w.scan(h1, "claude");
+    assert.equal(walls.length, 1);
+    assert.equal(walls[0].file, main);
+    assert.equal(startWhenQuiet(walls[0], { busy: w.busy, lastStopped: w.lastStopped, start: (x) => started.push(x.file), now: () => t, everyMs: 5 }), "waiting", "the session and its other helper are still at work");
+    t += 6000; appendFileSync(main, wallLine(cwd, "s1", t)); w.scan(main, "claude");
+    t += 1000; appendFileSync(h2, line("still at it")); w.scan(h2, "claude");
+    await new Promise((r) => setTimeout(r, 40));
+    assert.deepEqual(started, []);
+    t += 1000; appendFileSync(h2, wallLine(cwd, "s1", t)); w.scan(h2, "claude");
+    await new Promise((r) => setTimeout(r, 60));
+    assert.deepEqual(started, [main]);
+  } finally { w.close(); }
+});
+
+test("D-255: --pickup --file with a helper agent's log reads the session it belongs to", async () => {
+  const root = mkdtempSync(join(tmpdir(), "helper-")), main = join(root, "s1.jsonl"), helper = join(root, "s1", "subagents", "agent-1.jsonl");
+  mkdirSync(dirname(helper), { recursive: true });
+  writeFileSync(helper, "");
+  assert.equal(sessionLog(helper), helper, "without the session's own log there is nothing better");
+  writeFileSync(main, "");
+  assert.equal(sessionLog(helper), main);
+  assert.equal(sessionLog(main), main);
+  const say = (type, text, more = {}) => JSON.stringify({ type, sessionId: "s1", cwd: root, timestamp: "2026-12-25T22:35:04.000Z", message: { role: type, content: [{ type: "text", text }] }, ...more }) + "\n";
+  writeFileSync(helper, say("user", "You are the parent.", { isSidechain: true }));
+  writeFileSync(main, say("user", "Make the app ready for a class.") + say("assistant", "Eleven helpers are on it."));
+  const gw = await createGateway({ adapters: [], detect: false, stateDir: join(root, ".clibaton"), sharedStateDir: false });
+  try { assert.match((await pickUp(gw, { cwd: root, from: "claude", file: helper })).message, /Imported your Claude Code session .*\(2 turns\)/); } finally { await gw.close(); }
+});
+
+// The same evening: "stop" was the last thing typed before the next limit, and a relay went on with the job.
+test("D-255: no relay for a session the user told to stop", () => {
+  const dir = mkdtempSync(join(tmpdir(), "stop-")), file = join(dir, "s1.jsonl");
+  const told = (...texts) => {
+    writeFileSync(file, texts.map((content) => JSON.stringify({ type: "user", message: { role: "user", content } }) + "\n").join("") + wallLine(dir, "s1", T));
+    return toldToStop(file, "claude");
+  };
+  const job = "Make the app ready to show to a class";
+  for (const s of ["stop", "STOP", "stop!!", "ok stop", "stop it please", "please cancel", "cancel that", "abort", "stop now", "<system-reminder>The branch changed.</system-reminder>\nstop"]) assert.equal(told(job, s), true, s);
+  for (const s of ["stop the server from crashing on refresh", "cancel button does nothing", "dont stop", "stop using tabs and continue", job]) assert.equal(told(job, s), false, s);
+  assert.equal(told("stop", job), false, "a new request after it");
+  assert.equal(told("stop", "<command-name>/goal</command-name>\n<command-args>Finish the class screen</command-args>"), false, "a goal typed after it");
+  assert.equal(told(job, "stop", "<task-notification><task-id>x</task-id></task-notification>"), true, "a helper's notice is not the user");
+});
+
+test("in a folder without git the hook finds the relay too, and names the folder (D-260)", async () => {
+  const { folderEntry } = await import("../src/plain-folder.js");
+  const shared = mkdtempSync(join(tmpdir(), "restart-plain-")), cwd = mkdtempSync(join(tmpdir(), "restart-folder-")), old = process.env.CLI_BATON_STATE_DIR;
+  const log = join(shared, "s1.jsonl"), at = Date.now() - 60000;
+  writeFileSync(log, `${JSON.stringify({ type: "assistant", timestamp: new Date(at).toISOString(), error: "rate_limit", message: { content: [] } })}\n`);
+  const e = folderEntry(cwd, shared);
+  mkdirSync(e.state, { recursive: true });
+  writeFileSync(e.file, JSON.stringify({ root: e.root, running: false, job: { id: "a" } }));
+  const relay = (status) => writeFileSync(join(e.state, "relay.json"), JSON.stringify({ status, startedAt: at + 1000, branch: "baton/relay-1", plain: cwd, pickedUp: { tool: "claude", nativeId: "s1" } }));
+  process.env.CLI_BATON_STATE_DIR = shared;
+  try {
+    const input = { prompt: "Your claude.ai usage limit has reset. Continue.", session_id: "s1", cwd, transcript_path: log };
+    relay("done");
+    const r = restartAnswer(input);
+    assert.equal(r.decision, "block");
+    assert.match(r.reason, new RegExp(`it is in ${basename(cwd)}`));
+    relay("stuck");
+    const more = restartAnswer(input).hookSpecificOutput.additionalContext;
+    assert.match(more, /cli-baton changes/);
+    assert.doesNotMatch(more, /git|branch/);
+  } finally { if (old == null) delete process.env.CLI_BATON_STATE_DIR; else process.env.CLI_BATON_STATE_DIR = old; }
+});
+
+test("the hook looks where cli-baton keeps those folders, on every system (D-260)", async () => {
+  const { foldersAt } = await import("../src/restart-check.js"), { foldersDir } = await import("../src/plain-folder.js"), { defaultSharedDir } = await import("../src/state.js");
+  const home = homedir();
+  for (const platform of ["win32", "darwin", "linux"]) for (const env of [{}, { XDG_STATE_HOME: join(home, "x") }, { CLI_BATON_STATE_DIR: join(home, "own") }]) {
+    const e = { USERPROFILE: home, ...env };
+    assert.equal(foldersAt(e, platform, home), foldersDir(defaultSharedDir(e, platform), { platform, home }), `${platform} ${JSON.stringify(env)}`);
+  }
+  assert.match(foldersAt({}, "darwin", "/Users/x"), /Application Support/);
 });

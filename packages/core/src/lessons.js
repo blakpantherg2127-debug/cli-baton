@@ -10,6 +10,7 @@
 import { readFileSync, writeFileSync, renameSync, existsSync, mkdirSync, readdirSync } from "node:fs";
 import { join, dirname, extname } from "node:path";
 import { spawnSync } from "node:child_process";
+import { gitArgs } from "./plain-folder.js";
 
 const MAX_FIXES = 30;          // kept on disk; the newest 6 are shown
 const MAX_NOTES = 30;
@@ -255,7 +256,7 @@ const SOURCE = new Set([".js", ".mjs", ".cjs", ".ts", ".tsx", ".jsx", ".py", ".r
 
 /** The indentation most of a sample of tracked source files use: each file votes once. */
 function sampleIndent(cwd) {
-  const r = spawnSync("git", ["ls-files"], { cwd, encoding: "utf8", timeout: 10000 });
+  const r = spawnSync("git", gitArgs(cwd, ["ls-files"]), { cwd, encoding: "utf8", timeout: 10000 });
   if (r.status !== 0) return null;
   const files = r.stdout.split("\n").filter((f) => SOURCE.has(extname(f)) && !/(^|\/)(node_modules|vendor|dist|build)\//.test(f) && !/\.min\./.test(f)).slice(0, 30);
   const votes = new Map();

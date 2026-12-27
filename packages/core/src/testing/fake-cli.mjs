@@ -5,6 +5,8 @@
 // Env:
 //   FAKE_CLI_KIND      claude | codex | agy | gemini | opencode | pi   (or inferred from argv)
 // opencode and pi follow what OpenCode 1.18.18 and Pi 1.11.0 printed in real runs (D-228).
+//   FAKE_CLI_SIGNED_OUT=1  `claude auth status` / `codex login status` say not signed in (as Claude Code 2.1.358
+//                      and Codex 0.180.0 do in a fresh home); otherwise they say signed in.
 //   FAKE_CLI_SCENARIO  path to JSON: { "<kind>": { "sequence": [step...], "default": step } }
 //   FAKE_CLI_STATE     directory for the call counter and calls.jsonl (prompt, args, mode)
 // Step: "ok" | "quota" | "transient" | "auth" | "garbage" | "empty" | "crash" | "hang" | "slow"
@@ -18,7 +20,7 @@ import { randomUUID } from "node:crypto";
 import { spawn } from "node:child_process";
 
 const args = process.argv.slice(2);
-const kind = process.env.FAKE_CLI_KIND ?? (args[0] === "exec" ? "codex" : args[0] === "run" ? "opencode" : args.includes("--mode") ? "pi" : args.includes("--print-timeout") ? "agy" : args.includes("--output-format") && args.includes("-p") ? "claude" : "gemini");
+const kind = process.env.FAKE_CLI_KIND ?? (args[0] === "exec" || args[0] === "login" ? "codex" : args[0] === "auth" ? "claude" : args[0] === "run" ? "opencode" : args.includes("--mode") ? "pi" : args.includes("--print-timeout") ? "agy" : args.includes("--output-format") && args.includes("-p") ? "claude" : "gemini");
 const argVal = (flag) => { const i = args.indexOf(flag); return i >= 0 ? args[i + 1] : undefined; };
 
 function lock(dir) {
@@ -97,6 +99,18 @@ async function main() {
   if (kind === "opencode" && (args[0] === "session" || args[0] === "models")) {
     if (process.env.FAKE_CLI_STATE) { mkdirSync(process.env.FAKE_CLI_STATE, { recursive: true }); appendFileSync(join(process.env.FAKE_CLI_STATE, "side.jsonl"), JSON.stringify(args) + "\n"); }
     process.stdout.write(args[0] === "models" ? "deepseek/deepseek-v4-pro\nopencode/big-pickle\n" : `Session ${args[2]} deleted\n`);
+    return 0;
+  }
+  // Sign-in status, as Claude Code 2.1.358 and Codex 0.180.0 print it (no model call). Older versions have no such command.
+  if (kind === "claude" && args[0] === "auth" && args[1] === "status") {
+    if (LEGACY) { process.stderr.write("error: unknown command 'auth'\n"); return 1; }
+    const out = process.env.FAKE_CLI_SIGNED_OUT === "1" ? { loggedIn: false, authMethod: "none" } : { loggedIn: true, authMethod: "claude.ai" };
+    process.stdout.write(JSON.stringify(out, null, 2) + "\n");
+    return out.loggedIn ? 0 : 1;
+  }
+  if (kind === "codex" && args[0] === "login" && args[1] === "status") {
+    if (process.env.FAKE_CLI_SIGNED_OUT === "1") { process.stderr.write("Not logged in\n"); return 1; }
+    process.stderr.write("Logged in using ChatGPT\n");
     return 0;
   }
   if (args.includes("--help")) { process.stdout.write(kind === "codex" ? (args[0] === "exec" ? HELP.codexExec : HELP.codexTop) : HELP[kind]); return 0; }

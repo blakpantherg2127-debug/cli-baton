@@ -93,6 +93,7 @@ test("the page's commands run in a small git repo with the fake Claude Code", { 
     else r = await run(proj, runEnv, args, { ms: 60000 });
     ran.push(c);
     const ok = {
+      setup: () => r.status === 0 && /✓ claude/.test(r.out) && /Ready\. Next:/.test(r.out),
       doctor: () => r.status === 0 && /✓ claude/.test(r.out) && /permissions: auto/.test(r.out) && /State:/.test(r.out),
       continue: () => r.status === 0 && /## Session handoff/.test(r.out) && /tests are still to write/.test(r.out),
       relay: () => r.status === 1 && /started in its own worktree on branch baton\/relay-/.test(r.out) && /turn 1 on claude/.test(r.out) && /It merges cleanly into/.test(r.out),

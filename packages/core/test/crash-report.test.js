@@ -92,7 +92,7 @@ test("a GatewayError from the CLI keeps its message and hint, and exits 1", () =
   const { state, env: e } = env();
   const dir = tmp("crash-notgit-");
   mkdirSync(dir, { recursive: true });
-  const r = spawnSync(process.execPath, [CLI, "relay", "do x", "--verify", "node t.js"], { cwd: dir, env: e, encoding: "utf8", timeout: 60000 });
+  const r = spawnSync(process.execPath, [CLI, "relay", "do x", "--verify", "node t.js", "--pr"], { cwd: dir, env: e, encoding: "utf8", timeout: 60000 });
   assert.equal(r.status, 1);
   assert.match(r.stderr, /is not a git repository\nhint: /);
   assert.ok(!/didn't expect/.test(r.stderr));
