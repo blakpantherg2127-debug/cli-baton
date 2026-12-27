@@ -66,10 +66,10 @@ that has already reset. Claude reports usage only as part of a call, so the numb
 your next Claude call. Codex is read live from `codex app-server`.
 
 **A coding agent says it "could not run npm test".** That's the CLI's own permission system
-working. cli-baton never adds permission flags. If you want an agent to run commands or edit
-files unattended, set that in its config or in the target's `extraArgs`, and do it only in a
-folder you're willing to let it change. Pass `verify` to have cli-baton run your test command
-itself after each agent turn and record the result.
+working. In a relay, Claude Code and Codex run in their auto modes, which refuse what looks risky; the other
+agents may edit files and run the project's tests. It rarely matters: cli-baton runs your test command
+itself after every turn. `--full-access` turns the agents' checks off; use it only in a folder you're
+willing to let them change.
 
 **Claude Code started on a task the relay already finished.** It goes on by itself when its limit
 resets. Run `cli-baton watch --install --relay auto` once: it adds the hook that stops that restart

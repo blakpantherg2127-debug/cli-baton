@@ -15,8 +15,8 @@ cli-baton relay "add CSV export to the reports page"   # or start a task and lea
 - **"Done" is checked.** Your tests have to pass, and a separate check has to find everything you
   asked for. Otherwise it says what is missing.
 - **Your code stays yours.** In a git repository it works on a branch of its own, commits after every
-  turn, and never merges or pushes to your branches. No git? It works in your folder, and
-  `cli-baton undo` puts every file back. Don't carry on in the old session meanwhile.
+  turn, and never merges or pushes to your branches. Just a normal folder? Nothing to set up: it works
+  right there, and `cli-baton undo` takes its work back. Don't carry on in the old session meanwhile.
 
 In our tests, eight tasks were cut off by simulated limits. With `relay` **8 of 8** finished; with nobody
 there to carry on, **1 of 8** did. Claude Code can now go on by itself once its limit resets; `relay` does
@@ -52,7 +52,9 @@ Windows (PowerShell):
 irm https://raw.githubusercontent.com/blakpantherg2127-debug/cli-baton/main/scripts/install.ps1 | iex
 ```
 
-It needs Node 22.13+ and git (on Windows it offers to install them if they're missing), installs the `cli-baton` command, and runs `cli-baton setup`, which
+You don't need to know git: cli-baton uses it behind the scenes for undo. It and Node 22.13+ have to be
+on the computer, and on Windows the installer offers to add what's missing. It then installs the
+`cli-baton` command and runs `cli-baton setup`, which
 checks your agents and offers to start the watcher at login (so cli-baton notices when Claude Code
 or Codex hits its limit). `cli-baton upgrade` updates it, says what's new
 and restarts the watcher; `cli-baton uninstall` removes it. Prefer
@@ -60,8 +62,9 @@ to see each step? [docs/BETA.md](docs/BETA.md) does the same by hand. [Where it 
 
 `cli-baton doctor` then shows each agent it found, and says which are installed but not signed in
 (sign in to them as you normally would). A relay works in a git repository with at least one commit,
-or in a folder without git, and needs a test command: the project's own (`npm test`, `pytest`, `go test ./...` …) is found by
-itself, or name one with `--verify "<command>"`. "Done" means that command passes.
+or in a normal folder. The project's test command (`npm test`, `pytest`, `go test ./...` …) is found by
+itself, or name one with `--verify "<command>"`: "done" means it passes. When a relay picks up a stopped
+session and there are no tests, it checks the work against what you asked.
 
 Then work as usual. When an agent hits its limit, you get a notification, and with `--relay auto` the
 relay is already running.
