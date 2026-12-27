@@ -398,6 +398,13 @@ async function takeoverTurnedOn() {
   if (said) console.log(said);
 }
 
+/** Paused is said wherever someone looks why nothing happens (D-287). */
+async function sayPaused() {
+  const { pausedSince } = await import("../src/pause.js"), { defaultSharedDir } = await import("../src/state.js");
+  const at = pausedSince(defaultSharedDir());
+  if (at) console.log(`! cli-baton is paused since ${when(at)}: it starts nothing until \`${SELF} resume\`.\n`);
+}
+
 async function main() {
   // Only the tests set this: a crash on purpose, to check what a tester sees (D-210).
   if (cmd === "__crash" && process.env.CLI_BATON_TEST_CRASH === "1") throw new TypeError(`a deliberate crash for the test (${process.env.CLI_BATON_TEST_CRASH_DETAIL ?? ""})`);
@@ -1139,6 +1146,7 @@ Then run \`${SELF} detect\` again. \`${SELF} doctor\` explains anything that loo
       return 0;
     }
     case "status": {
+      await sayPaused();
       const gw = await createGateway({ ...gwOpts(), stateDir: false });
       // An agent that was never signed in isn't ready, whatever its limits say (found by a new user).
       const out = await signedOut(gw);
@@ -1158,6 +1166,7 @@ Then run \`${SELF} detect\` again. \`${SELF} doctor\` explains anything that loo
       return 0;
     }
     case "doctor": {
+      await sayPaused();
       const [major, minor] = process.versions.node.split(".").map(Number);
       let bad = 0;
       const line = (ok, msg) => { if (!ok) bad++; console.log(`${ok ? "✓" : "✗"} ${msg}`); };
