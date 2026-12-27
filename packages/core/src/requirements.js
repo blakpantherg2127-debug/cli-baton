@@ -295,18 +295,23 @@ const PROJECT_COMMAND = /^\s*(?:(?:npm|pnpm|yarn|bun)\s+(?:t|test|lint|run(?:-sc
 // Asked to keep something as it is, not to get it working.
 const ASKS_TO_KEEP = /\b(?:keep|keeps|still|continue|continues|remain|remains|stay|stays|don'?t\s+break|do\s+not\s+break)\b/i;
 
+const ENDS_PASSING = /\b(?:pass|passes|passing|green)(?:\s+(?:afterwards|after\s+(?:the|this|your)\s+changes?|at\s+the\s+end|as\s+(?:before|now|they\s+do(?:\s+now)?|it\s+does(?:\s+now)?)|with\s+the\s+(?:project'?s|existing|current)\s+[\w%\s-]*?(?:coverage|checks?|config)))?\s*[.!]?$/i;
+
 /**
  * A sentence whose only ask is that the project's own suite keeps passing: its tests, lint, type check,
  * build or coverage, or a project command it names ("Keep lint, the tests and the type tests passing.",
  * "Keep `npm test` passing."). Never one that also asks for work ("Add X and keep the tests passing"), a
  * behaviour to keep ("Keep add(2, 3) returning 5") or something to get working ("Make `npm test` pass").
- * Such a sentence holds when that suite passes, or fails exactly as it did before any change (D-273).
+ * Such a sentence holds when that suite passes or, when it says "keep" or "still", fails exactly as it did
+ * before any change (D-273). "Make sure `npm test` passes" is not met by a suite that still fails.
  */
 export function keepsSuitePassing(text) {
   const t = String(text ?? "").trim();
   if (clauses(t).length > 1) return false;
   if (!/^(?:please\s+)?(?:keep|leave|make\s+sure|ensure|check\s+that)\b/i.test(t) && !TESTS_PASS.test(t)) return false;
-  if (!/\b(?:pass|passes|passing|green)\b/i.test(t)) return false;
+  // Nothing after "passing" but when: "passes with the new date format" or "passes again" asks for more than
+  // the old tests can show.
+  if (!ENDS_PASSING.test(t.replace(/\([^)]*\)/g, " "))) return false;
   // What has to pass: the suite or a project command, and nothing that names code to build or keep.
   const rest = t.replace(/`[^`]*`/g, " CMD ").replace(/\([^)]*\)/g, " ");
   if (/[\w$]\(|\b(?:add|adds|implement|write|create|fix|return|returning|throw|export)\b/i.test(rest)) return false;
@@ -357,7 +362,8 @@ export async function settleNamedCommands(L, tree, deps, { verify, at = Date.now
     const r = await deps.run(cmd);
     if (r?.notACommand) continue;
     if (r?.exitCode === 0 && !r.changed) record(L, item.id, { tree, rev: L.rev, kind: "check", by: "relay", ok: true, command: cmd, detail: `\`${clip(cmd, 80)}\` passes (run by the relay)`, at });
-    else if (Number.isInteger(r?.exitCode) && !r.changed && await deps.failedBefore?.(cmd, r)) record(L, item.id, { tree, rev: L.rev, kind: "relay", by: "relay", ok: true, detail: `\`${clip(cmd, 80)}\` fails here, as it did before any change`, at });
+    // "Make sure it passes" isn't met by failing as before; only "keep it passing" is.
+    else if (ASKS_TO_KEEP.test(item.text) && Number.isInteger(r?.exitCode) && !r.changed && await deps.failedBefore?.(cmd, r)) record(L, item.id, { tree, rev: L.rev, kind: "relay", by: "relay", ok: true, detail: `\`${clip(cmd, 80)}\` fails here, as it did before any change`, at });
     else continue;
     settled.push(item.id);
   }
@@ -398,8 +404,8 @@ export async function judgeVerdicts(L, verdicts, { tree, by, noChange, deps, at 
       // checker's own script for "keep lint, the tests and the type tests passing" failed where the
       // project's `npm test` passed, and a tap command with a glob Windows doesn't expand.
       if (check && !check.ok && !check.changed) {
-        const project = PROJECT_COMMAND.test(v.check) && ASKS_TO_KEEP.test(item.text);
-        if ((project || keepsSuitePassing(item.text)) && await deps.failedBefore?.(v.check, r, project ? undefined : { exact: true })) { broken = v.check; check = null; }
+        const project = PROJECT_COMMAND.test(v.check);
+        if (ASKS_TO_KEEP.test(item.text) && (project || keepsSuitePassing(item.text)) && await deps.failedBefore?.(v.check, r, project ? undefined : { exact: true })) { broken = v.check; check = null; }
       }
     }
     const bad = quotes.length - good.length;

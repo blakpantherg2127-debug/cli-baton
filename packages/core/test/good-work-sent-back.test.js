@@ -114,7 +114,7 @@ test("good work: the relay runs the project command a 'keep it passing' sentence
   assert.equal(passes.ids.length, 1);
   assert.deepEqual(passes.ran, ["npm test"]);
   assert.match(passes.ev.detail, /`npm test` passes/);
-  // On Rowan's PC npm test fails in the untouched project: the same failure as before settles it too.
+  // On one Windows PC npm test fails in the untouched project: the same failure as before settles it too.
   const asBefore = await settle(keep, { exitCode: 2, failures: [] }, { before: true });
   assert.equal(asBefore.ids.length, 1);
   assert.match(asBefore.ev.detail, /fails here, as it did before any change/);
@@ -192,4 +192,24 @@ test("good work: a checker's own script for 'keep lint passing' that never worke
   const broken = await relayed(mathRepo({ test: "node test.js" }), own("node -e \"process.exit(require('./math').multiply?1:0)\""), goal);
   assert.notEqual(broken.r.status, "done", broken.st.summary);
   assert.ok(broken.work.length > 1);
+});
+
+test("good work: asked to get the tests passing, or to pass in a new case, nothing is waved through (review of D-273)", async () => {
+  const settle = async (ask, run, before) => {
+    const L = newLedger(ask);
+    return (await settleNamedCommands(L, "t", { run: async () => run, failedBefore: async () => before }, { verify: "node test.js" })).length;
+  };
+  // Failing before and still failing: fine when asked to keep it as it was, not when asked to make sure it passes.
+  assert.equal(await settle("Keep `npm test` passing.", { exitCode: 1 }, true), 1);
+  for (const ask of ["Make sure `npm test` passes.", "Ensure `npm run build` passes.", "Check that `npm test` passes."]) assert.equal(await settle(ask, { exitCode: 1 }, true), 0, ask);
+  assert.equal(await settle("Make sure `npm test` passes.", { exitCode: 0 }, false), 1, "it does pass");
+  // The old tests passing says nothing about the case the sentence adds: that is the checker's to judge.
+  for (const ask of ["Make sure `npm test` passes with the new date format.", "Ensure `npm test` passes even when the config file is missing.", "Keep `npm test` passing on an empty list.", "Make sure `npm run lint` passes again."]) {
+    assert.equal(keepsSuitePassing(ask), false, ask);
+    assert.equal(await settle(ask, { exitCode: 0 }, false), 0, ask);
+  }
+  for (const ask of ["Keep `npm test` passing.", "All tests must still pass after the change.", "Keep lint, the tests and the type tests passing."]) assert.equal(keepsSuitePassing(ask), true, ask);
+  // A checker's own command that fails as before counts against "make sure", not against "keep".
+  const same = { run: { exitCode: 1, output: "x" }, before: true };
+  assert.equal((await judged("Make sure the tests pass.", { check: "node my-check.js" }, same)).missing.length, 1);
 });
