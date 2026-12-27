@@ -4,7 +4,7 @@
 // reads or writes your own settings.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, writeFileSync, readFileSync, statSync, existsSync } from "node:fs";
+import { mkdtempSync, writeFileSync, readFileSync, statSync, existsSync, realpathSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { execFileSync, spawnSync } from "node:child_process";
@@ -127,7 +127,7 @@ test("your settings live outside the state folder, on every system", () => {
 });
 
 test("never-touch: whole folders to stay out of, and folders inside a project the agents may not change", () => {
-  const home = resolve(tmp("nt-home-"));
+  const home = realpathSync.native(tmp("nt-home-"));
   const abs = resolve(home, "work", "prod");
   const { folders, protect } = neverTouch([abs, "~/private", "infra/prod/", "./secrets"], home);
   assert.deepEqual(folders, [abs, join(home, "private")]);
@@ -135,6 +135,9 @@ test("never-touch: whole folders to stay out of, and folders inside a project th
   assert.equal(insideNeverTouch(join(abs, "app"), folders), abs);
   assert.equal(insideNeverTouch(abs, folders), abs);
   assert.equal(insideNeverTouch(`${abs}-other`, folders), null, "a folder that only starts with the same name");
+  // Another spelling of the same folder (a link here; on macOS /var is /private/var) is the same folder.
+  const link = join(tmp("nt-link-"), "to-prod");
+  try { symlinkSync(home, link, "junction"); assert.equal(insideNeverTouch(join(link, "work", "prod"), folders), abs); } catch (e) { if (e.code !== "EPERM") throw e; }
 });
 
 test("the listing says where each value came from, and what a project file tried and couldn't", () => {
