@@ -40,6 +40,24 @@ export async function readConfigFile(path) {
   }
 }
 
+/**
+ * What a target in a config file found in the project may say (D-266). That file comes with a cloned
+ * repository, so somebody else may have written it: it may choose among your agents and models, not which
+ * program runs, with which arguments, or which server gets your work and which key. A field that isn't here
+ * is left out, so that a new one is held back until somebody decides it is harmless.
+ */
+const PROJECT_TARGET_FIELDS = new Set(["id", "adapter", "provider", "model", "effort", "thinkingLevel", "tier", "tags", "driver", "dataset", "timeoutMs", "concurrency", "concurrencyGroup", "contextWindow", "maxOutput", "maxPromptChars", "tokenFamily", "quotaScope", "cost", "numCtx", "jsonSchema"]);
+
+/** The project file's config without the target fields it may not set, and what to say about them. */
+export function holdBackTargets(raw, file) {
+  if (!raw?.targets || typeof raw.targets !== "object") return { raw, notes: [] };
+  const left = new Set();
+  const clean = (t) => t && typeof t === "object" && !Array.isArray(t) ? Object.fromEntries(Object.entries(t).filter(([k]) => PROJECT_TARGET_FIELDS.has(k) || !left.add(k))) : t;
+  const targets = Array.isArray(raw.targets) ? raw.targets.map(clean) : Object.fromEntries(Object.entries(raw.targets).map(([id, t]) => [id, clean(t)]));
+  const notes = left.size ? [`${file} sets ${[...left].join(", ")} on its targets, which was left out: a project's file comes with the repository, so it can't choose which program runs, its arguments, a server or a key. If you wrote it yourself, name it: --config ${file}`] : [];
+  return { raw: { ...raw, targets }, notes };
+}
+
 function merge(base, over) {
   if (!over || typeof over !== "object" || Array.isArray(over)) return over ?? base;
   const out = { ...base };

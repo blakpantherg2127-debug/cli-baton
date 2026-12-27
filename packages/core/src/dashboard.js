@@ -430,7 +430,7 @@ function setInput(x,can){const dis=can?"":" disabled";const v=Array.isArray(x.va
  if(x.type==="choice")return '<select data-set="'+esc(x.name)+'"'+dis+'>'+x.choices.map((c)=>'<option'+(c===x.value?" selected":"")+'>'+esc(c)+'</option>').join("")+'</select>';
  return '<input data-set="'+esc(x.name)+'" value="'+esc(v)+'" placeholder="'+esc(x.default)+'" aria-label="'+esc(x.label)+'"'+dis+'>'}
 async function loadSettings(){const r=await fetch("/settings.json",{headers:auth()});if(!r.ok)return;const j=await r.json();$("setwrap").hidden=false;
- $("setnote").textContent=(j.canChange?"Each takes effect for the next relay and the next limit. A project's clibaton.config.json can make them stricter for its folder (cli-baton settings there shows it).":"Settings are changed on the computer running cli-baton; this device can only read them.")+(setMsg?" "+setMsg:"");
+ $("setnote").textContent=(j.broken?j.broken+" ":"")+(j.canChange?"Each takes effect for the next relay and the next limit. A project's clibaton.config.json can make them stricter for its folder (cli-baton settings there shows it).":"Settings are changed on the computer running cli-baton; this device can only read them.")+(setMsg?" "+setMsg:"");
  $("settings").innerHTML='<table><tr><th>setting</th><th>value</th><th>from</th><th></th></tr>'+j.settings.map((x)=>'<tr><td><b>'+esc(x.label)+'</b><div class="muted">'+esc(x.help)+'</div></td><td>'+setInput(x,j.canChange)+'</td><td class="muted">'+esc(x.from==="user"?"your settings":x.from)+'</td><td>'+(j.canChange?'<button type="button" class="setsave" data-name="'+esc(x.name)+'">Save</button>'+(x.from==="user"?' <button type="button" class="setreset" data-name="'+esc(x.name)+'">Default</button>':''):'')+'</td></tr>').join("")+'</table>'}
 async function saveSetting(name,reset){const el=document.querySelector('[data-set="'+name+'"]');const body=reset?{name,reset:true}:{name,value:el?el.value:""};
  const r=await fetch("/settings",{method:"POST",headers:{...auth(),"content-type":"application/json"},body:JSON.stringify(body)});const j=await r.json().catch(()=>({}));setMsg=j.ok?(j.text||"Saved."):"Not saved: "+(j.reason||j.error||r.status);loadSettings().catch(()=>{})}
@@ -678,7 +678,7 @@ export async function serveDashboard({ gateway, token, host = "127.0.0.1", port 
         const a = allow(req);
         if (!a.ok) return refuse(a);
         const st = await import("./settings.js");
-        return send(200, { settings: st.settingsData(st.resolveSettings({ env: gateway.env ?? process.env })), canChange: a.via === "token" });
+        return send(200, { settings: st.settingsData(st.resolveSettings({ env: gateway.env ?? process.env })), canChange: a.via === "token", broken: st.settingsBroken(gateway.env ?? process.env) });
       }
       if (req.method === "POST" && url.pathname === "/settings") {
         const a = allow(req, { post: true });
