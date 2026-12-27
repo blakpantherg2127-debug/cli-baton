@@ -22,6 +22,8 @@ function repo() {
   git(dir, "init", "-q", "-b", "main");
   git(dir, "config", "user.name", "Test");
   git(dir, "config", "user.email", "test@example.invalid");
+  // Byte for byte, also on Windows, where git would otherwise write the files back with CRLF.
+  git(dir, "config", "core.autocrlf", "false");
   writeFileSync(join(dir, "math.js"), "function add(a, b) {\n  return a + b;\n}\n\nmodule.exports = { add };\n");
   writeFileSync(join(dir, "notes.txt"), "base\n");
   writeFileSync(join(dir, "test.js"), "const { add } = require('./math');\nif (add(2, 3) !== 5) { console.log('not ok 1 - add\\n# pass 0\\n# fail 1'); process.exit(1); }\nconsole.log('ok 1 - add\\n# pass 1\\n# fail 0');\n");
