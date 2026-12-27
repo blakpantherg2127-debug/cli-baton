@@ -4,6 +4,9 @@
 // reaches cli-baton as `--verify "npx vitest run -t ^(?!slow"` plus the stray words `tests)"`, which
 // used to be joined onto the goal: the relay then ran a command that could never pass.
 
+import { readFileSync } from "node:fs";
+import { GatewayError } from "./errors.js";
+
 const COMMAND_FLAGS = ["--verify", "--check", "--hidden-check", "--setup"];
 
 /** Whether brackets or quotes in a command are left open. */
@@ -93,4 +96,30 @@ export function commandHelp(help, cmd) {
     if (current === cmd) out.push(line);
   }
   return out.join("\n");
+}
+
+const NUMBER_FLAGS = ["--max-turns", "--max-hours", "--max-cost", "--max-tokens", "--max-crashes", "--max-restarts", "--review-rounds", "--verify-rounds", "--verify-timeout", "--switch-after", "--workers", "--limit", "--below"];
+
+/**
+ * A message when an option that takes a number got something else, or null (D-286). Read as a number,
+ * `--max-cost $5` was "not a number", which no cost ever reaches: the limit was silently gone.
+ */
+export function numberProblem(rest) {
+  for (const name of [...NUMBER_FLAGS, "--port"]) {
+    const i = rest.indexOf(name);
+    if (i < 0) continue;
+    const v = rest[i + 1], port = name === "--port", takes = port ? "a number from 0 to 65535" : "a number";
+    if (v == null || v.startsWith("--")) return `${name} takes ${takes}, like ${name} ${port ? 4120 : 10}. Nothing was started.`;
+    if (!/^(?:\d+(?:\.\d+)?|\.\d+)$/.test(v.trim()) || (port && (!/^\d+$/.test(v.trim()) || Number(v) > 65535))) return `${name} takes ${takes}, not "${v}". Nothing was started.`;
+  }
+  return null;
+}
+
+/** The text of a file the person named, or what is wrong with the name in plain words (D-286). */
+export function readNamedFile(file) {
+  try { return readFileSync(file, "utf8"); } catch (e) {
+    const why = { ENOENT: `there is no file ${file} in ${process.cwd()}`, ENOTDIR: `there is no file ${file}`, EISDIR: `${file} is a folder, not a file`, EACCES: `${file} can't be opened: no permission`, EPERM: `${file} can't be opened: no permission` }[e.code];
+    if (!why) throw e;
+    throw new GatewayError(why, { code: "INVALID_REQUEST", hint: "Check the name, or give the whole path." });
+  }
 }

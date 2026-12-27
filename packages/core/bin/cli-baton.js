@@ -6,7 +6,7 @@ import { serve, resolveToken } from "../src/server.js";
 import { readFileSync, writeFileSync, existsSync as existsSyncSafe } from "node:fs";
 import { SELF } from "../src/self.js";
 import { projectStateDir, openRelayLog, jobRoot } from "../src/plain-folder.js";
-import { splitArgumentProblem, unknownOptions, optionsIn, commandOptions, commandHelp } from "../src/cli-args.js";
+import { splitArgumentProblem, unknownOptions, optionsIn, commandOptions, commandHelp, numberProblem, readNamedFile } from "../src/cli-args.js";
 const SELF_SOURCE = readFileSync(new URL(import.meta.url), "utf8");
 
 const [cmd = "help", ...rest] = process.argv.slice(2);
@@ -412,6 +412,7 @@ async function main() {
     console.log(text || `No help for "${cmd}". \`cli-baton help all\` lists every command.`);
     return text ? 0 : 2;
   }
+  { const bad = numberProblem(rest); if (bad) { console.error(bad); return 2; } }
   // A misspelled option is an error, not ignored (D-218): `continue --shwo` ran a real agent turn.
   // relay and dashboard check their own lists below.
   if (!["relay", "dashboard", "help", "--help", "-h", "version", "--version", "-v", "__crash"].includes(cmd) && /^[a-z][\w-]*$/.test(cmd) && SELF_SOURCE.includes(`case "${cmd}":`)) {
@@ -561,6 +562,7 @@ async function main() {
       const w = await import("../src/wall.js");
       const file = w.settingsPath({ user: flags.has("--user") });
       const sub = positional[0] ?? "status";
+      if (!["install", "uninstall", "status"].includes(sub)) { console.error(`unknown hooks command ${sub}: install, uninstall or status`); return 2; }
       if (sub === "install") {
         const r = w.installHook({ file, command: w.hookCommand(), matcher: flag("--matcher", "rate_limit") });
         console.log(r.added ? `Installed the cli-baton StopFailure hook in ${file}.\nWhen Claude Code hits its usage limit, you'll get a notification to run \`${SELF} continue\`. Remove it with \`cli-baton hooks uninstall${flags.has("--user") ? " --user" : ""}\`.` : `Already installed in ${file}.`);
@@ -907,7 +909,7 @@ async function main() {
       try {
         if (queueFile) {
           const { runQueue, loadTasks } = await import("../src/relay-queue.js");
-          const tasks = loadTasks(readFileSync(queueFile, "utf8"), { verify: flag("--verify") });
+          const tasks = loadTasks(readNamedFile(queueFile), { verify: flag("--verify") });
           const s = await runQueue(gw, { cwd: process.cwd(), tasks, workers: num("--workers"), common, signal: ac.signal });
           // 0 only when every task is done; a paused queue is not finished (D-142).
           return queueExitCode(s);
@@ -1341,6 +1343,7 @@ Then run \`${SELF} detect\` again. \`${SELF} doctor\` explains anything that loo
       const rows = await gw.quota({ refresh: !flags.has("--cached") });
       const { blockingWindow } = await import("../src/quota.js");
       let quiet = false;
+      if (!rows.length) { const { agentsFound, firstRunLines } = await import("../src/first-run.js"); console.log((agentsFound(gw.detected).length ? ["None of your agents reports its usage."] : firstRunLines([])).join("\n")); }
       for (const r of rows) {
         const s = r.snapshot;
         const head = s ? (s.allowed === false ? "✗ refused" : s.allowed ? "✓ allowed" : "? unknown") : "· no signal yet";
@@ -1459,6 +1462,7 @@ Then run \`${SELF} detect\` again. \`${SELF} doctor\` explains anything that loo
         // "show my sessions" got ids and kilobytes). The newest 20; --all for every one.
         const { sessionSummaries } = await import("../src/continue.js");
         const all = gw.sessions.list();
+        if (!all.length) console.log(`No sessions here yet. \`${SELF} continue\` in a folder where you used an agent makes the first one.`);
         const ENDED = { answer: "ended on an answer", work: "cut off mid-work", asked: "ended on your message" };
         for (const v of sessionSummaries(gw, { limit: flags.has("--all") ? 0 : 20 })) {
           console.log(`${v.id.padEnd(28)} ${when(v.updatedAt).padEnd(22)} ${String(v.turns).padStart(4)} turn${v.turns === 1 ? " " : "s"}  ${(ENDED[v.ended] ?? "").padEnd(21)} ${v.goal.length > 70 ? `${v.goal.slice(0, 69)}…` : v.goal}`);
@@ -1476,13 +1480,13 @@ Then run \`${SELF} detect\` again. \`${SELF} doctor\` explains anything that loo
         return 0;
       }
       if (sub === "import") {
-        const r = gw.sessions.import(readFileSync(id, "utf8"), { from: flag("--from"), id: flag("--id") });
+        const r = gw.sessions.import(readNamedFile(id), { from: flag("--from"), id: flag("--id") });
         console.log(`imported session ${r.id} (${r.records} records${r.warnings.length ? `, ${r.warnings.length} preserved unknown record(s)` : ""})`);
         return 0;
       }
       if (sub === "validate") {
         const { validateSession } = await import("../src/spec.js");
-        const v = validateSession(readFileSync(id, "utf8"));
+        const v = validateSession(readNamedFile(id));
         for (const e of v.errors) console.log(`✗ line ${e.line}: ${e.message}`);
         for (const w of v.warnings) console.log(`· line ${w.line}: ${w.message}`);
         console.log(v.ok ? `✓ valid cli-baton/session/1 (${v.records.length} records)` : "✗ not a valid cli-baton/session/1 file");
@@ -1670,6 +1674,7 @@ Then run \`${SELF} detect\` again. \`${SELF} doctor\` explains anything that loo
         return 0;
       }
       if (positional[0] !== "clear") { console.error("usage: cooldowns [clear [<target>]]"); return 2; }
+      if (positional[1] && !gw.status().targets.some((t) => t.target === positional[1])) { console.error(`There is no agent called ${positional[1]} here. \`${SELF} cooldowns\` lists the ones that wait.`); await gw.close(); return 1; }
       gw.clearCooldown(positional[1]);
       console.log(`cleared ${positional[1] ?? "all cooldowns"}`);
       return 0;
