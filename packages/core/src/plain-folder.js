@@ -188,7 +188,7 @@ const tooBig = (root, why) => new GatewayError(`cli-baton can't take over in ${r
 async function hidden(e, args, { index, stdin, signal, ok = false } = {}) {
   const env = index ? { ...process.env, GIT_INDEX_FILE: join(e.git, index) } : process.env;
   const r = await runProcess({ bin: "git", args: [`--git-dir=${e.git}`, `--work-tree=${e.root}`, ...args], cwd: e.root, env, stdin: stdin ?? "", signal, timeoutMs: 20 * 60000, maxOutputBytes: 256 * 1024 * 1024, raw: true });
-  if (r.code !== 0 && !ok) throw Object.assign(new GatewayError(`cli-baton could not save ${e.root}: ${String(r.stderr).trim().split("\n")[0] || `git ${args.find((a) => !a.startsWith("-"))} ended with ${r.code ?? r.signal} and said nothing`}`, { code: "BACKEND_ERROR", hint: "Nothing in the folder was changed." }), { stderr: String(r.stderr) });
+  if (r.code !== 0 && !ok) throw Object.assign(new GatewayError(`cli-baton could not save ${e.root}: ${String(r.stderr).trim().split("\n")[0] || `git ${args.find((a, i) => !a.startsWith("-") && args[i - 1] !== "-c")} ended with ${r.code ?? r.signal} and said nothing`}`, { code: "BACKEND_ERROR", hint: "Nothing in the folder was changed." }), { stderr: String(r.stderr) });
   return { ok: r.code === 0, out: r.stdout };
 }
 
@@ -204,6 +204,14 @@ async function create(e, signal) {
   await hidden(e, ["symbolic-ref", "HEAD", "refs/heads/main"], { signal });
 }
 
+/** Whether this git's update-index keeps what one call saves in one pack (2.37 and later, "git version 2.47.1.windows.1"). */
+export function packsInOneCall(version) {
+  const m = /\bgit version (\d+)\.(\d+)/.exec(String(version ?? ""));
+  return Boolean(m) && (Number(m[1]) > 2 || (Number(m[1]) === 2 && Number(m[2]) >= 37));
+}
+let packsInOneAnswer = null;
+const packsInOne = async (signal) => (packsInOneAnswer ??= runProcess({ bin: "git", args: ["--version"], signal, timeoutMs: 30000 }).then((r) => packsInOneCall(r.stdout), () => false));
+
 const nul = (list) => list.map((f) => `${f}\0`).join("");
 const split = (out) => String(out).split("\0").filter(Boolean);
 
@@ -213,7 +221,14 @@ async function snapshot(e, s, signal) {
   const stale = split((await hidden(e, ["ls-files", "-z"], { index, signal })).out).filter((f) => !keep.has(f));
   if (stale.length) await hidden(e, ["update-index", "--force-remove", "-z", "--stdin"], { index, stdin: nul(stale), signal });
   for (let left = 200; ; left--) {
-    try { await hidden(e, ["update-index", "--add", "--remove", "--replace", "-z", "--stdin"], { index, stdin: nul(s.files), signal }); break; } catch (err) {
+    // core.bigFileThreshold=1, for this command only: git puts what it saves into one pack instead of writing
+    // an object file per file. On a Windows PC the first save of 1,200 files went from 8.2 to 0.6 seconds (a
+    // prototype); 3,000 had taken 17 (D-265). Never in the history's settings: there it would make
+    // `changes --diff` call every file binary. A later save writes only what changed, so one small pack.
+    // Only from git 2.37, whose update-index keeps the files of one call in one pack; an older git would write
+    // a pack per file, slower to read than what it saves.
+    const fast = await packsInOne(signal) ? ["-c", "core.bigFileThreshold=1"] : [];
+    try { await hidden(e, [...fast, "update-index", "--add", "--remove", "--replace", "-z", "--stdin"], { index, stdin: nul(s.files), signal }); break; } catch (err) {
       // Open in a program that locks it: left out and named, like any other file that isn't saved.
       const bad = left > 0 ? s.files.find((f) => String(err.stderr ?? "").split("\n").some((l) => /^(?:error|fatal):/.test(l) && (l.includes(`"${f}"`) || l.includes(`'${f}'`) || l.endsWith(` ${f}`)))) : null;
       if (!bad) throw err;
