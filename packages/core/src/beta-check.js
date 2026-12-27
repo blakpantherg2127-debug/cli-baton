@@ -49,7 +49,9 @@ export async function betaCheck({ cli, node = process.execPath, env = process.en
     // 2. doctor, on this machine as it is: Node, and the agents found. No model call.
     const d = await runCli({ node, cli, args: ["doctor"], cwd: root, env, ms: 60000 });
     const agent = /^✓ (claude|codex|agy|gemini-cli)\b/m.test(d.out);
-    step("doctor: Node and at least one coding agent", d.status === 0 && agent, agent ? "run `cli-baton doctor` and follow what it says" : "install a coding agent and sign in to it; `cli-baton doctor` gives the command for each", d.out);
+    // Missing git, said above, is no second problem: anything else doctor marks with ✗ is.
+    const onlyGit = !hasGit && !d.out.split(/\r?\n/).some((l) => /^✗/.test(l) && !/^✗ git isn't installed/.test(l));
+    step("doctor: Node and at least one coding agent", (d.status === 0 || onlyGit) && agent, agent ? "run `cli-baton doctor` and follow what it says" : "install a coding agent and sign in to it; `cli-baton doctor` gives the command for each", d.out);
 
     // The rest runs sealed: a temp home and state, and the fake Claude Code as the only agent it uses.
     const sealed = { ...env, HOME: home, USERPROFILE: home, XDG_STATE_HOME: join(home, "state"), LOCALAPPDATA: join(home, "local"), CLI_BATON_STATE_DIR: join(home, "cli-baton"), CLAUDE_BIN: FAKE_AGENT, FAKE_CLI_KIND: "claude", FAKE_CLI_STATE: join(root, "fake"), CLI_BATON_NO_TIP: "1" };

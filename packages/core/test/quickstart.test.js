@@ -65,7 +65,7 @@ function run(cwd, runEnv, args, { until, ms = 120000 } = {}) {
   });
 }
 
-test("the page's commands run in a small git repo with the fake Claude Code", { skip: process.platform === "win32" && "the fake CLI runs through a POSIX shebang" }, async () => {
+test("the page's commands run with the fake Claude Code: in a folder without git where the page says so, else in a small git repo", async () => {
   const proj = tmp("quickstart-proj-");
   const git = (...a) => spawnSync("git", a, { cwd: proj, encoding: "utf8" });
   git("init", "-q");
@@ -83,22 +83,28 @@ test("the page's commands run in a small git repo with the fake Claude Code", { 
     { type: "assistant", sessionId: "s1", cwd: real, timestamp: new Date(t0 + 5000).toISOString(), message: { role: "assistant", model: "claude-sonnet", content: [{ type: "text", text: "Added the flag; the tests are still to write." }] } }
   ].map((r) => JSON.stringify(r)).join("\n") + "\n");
   const runEnv = { ...env, CLAUDE_BIN: FAKE_CLI_PATH, FAKE_CLI_KIND: "claude", FAKE_CLI_STATE: tmp("quickstart-fake-") };
-  const ran = [];
+  // The page's first relay, `changes` and `undo` are in an ordinary folder, one without git (D-290).
+  const plain = tmp("quickstart-plain-");
+  writeFileSync(join(plain, "index.html"), "<h1>Our shop</h1>\n");
+  const inPlain = (args) => ["changes", "undo"].includes(args[0]) || /opening hours/.test(args[1] ?? "");
+  const ran = [], relays = docCommands(PAGE).filter((c) => c.startsWith("relay ")).length;
   for (const c of docCommands(PAGE)) {
     const args = c.match(/"[^"]*"|\S+/g).map((a) => a.replace(/^"|"$/g, ""));
     let r;
     if (args[0] === "continue" && !args.includes("--show")) continue; // opens an agent in the terminal: --show is the same handoff
     else if (args[0] === "dashboard" && !args.includes("--once")) r = await run(proj, runEnv, [...args, "--port", "0"], { until: /http:\/\/127\.0\.0\.1:\d+\/#token=/ });
-    else if (args[0] === "relay") r = await run(proj, runEnv, [...args, "--max-turns", "1", "--setup", "none"]);
-    else r = await run(proj, runEnv, args, { ms: 60000 });
+    else if (args[0] === "relay") r = await run(inPlain(args) ? plain : proj, runEnv, [...args, "--max-turns", "1", "--setup", "none"]);
+    else r = await run(inPlain(args) ? plain : proj, runEnv, args, { ms: 60000 });
     ran.push(c);
     const ok = {
       setup: () => r.status === 0 && /✓ claude/.test(r.out) && /Ready\. Next:/.test(r.out),
       doctor: () => r.status === 0 && /✓ claude/.test(r.out) && /permissions: auto/.test(r.out) && /State:/.test(r.out),
       continue: () => r.status === 0 && /## Session handoff/.test(r.out) && /tests are still to write/.test(r.out),
-      relay: () => r.status === 1 && /started in its own worktree on branch baton\/relay-/.test(r.out) && /turn 1 on claude/.test(r.out) && /It merges cleanly into/.test(r.out),
-      dashboard: () => args.includes("--once") ? r.status === 0 && /1 finished/.test(r.out) : r.status === "matched",
-      report: () => r.status === 0 && /1 relay\(s\) started/.test(r.out)
+      changes: () => r.status === 0 && /quickstart-plain-/.test(r.out),
+      undo: () => r.status === 0 && /quickstart-plain-/.test(r.out),
+      relay: () => inPlain(args) ? r.status === 1 && /The folder is saved as it was/.test(r.out) && /turn 1 on claude/.test(r.out) : r.status === 1 && /started in its own worktree on branch baton\/relay-/.test(r.out) && /turn 1 on claude/.test(r.out) && /It merges cleanly into/.test(r.out),
+      dashboard: () => args.includes("--once") ? r.status === 0 && r.out.includes(`${relays} finished`) : r.status === "matched",
+      report: () => r.status === 0 && r.out.includes(`${relays} relay(s) started`) && !/waiting for a usage reset/.test(r.out)
     }[args[0]];
     assert.ok(ok, `no check for cli-baton ${c}`);
     assert.ok(ok(), `cli-baton ${c} (exit ${r.status}):\n${r.out.slice(-1500)}`);
