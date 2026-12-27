@@ -869,3 +869,33 @@ test("D-252: the agent that picks a session up is told what it left: new, rename
     for (const x of ["shop notes.txt", "tax table.txt", "steps.txt", `git show ${sha}`]) assert.ok(prompt.includes(x), `${x} is missing: ${prompt.slice(-1500)}`);
   } finally { await gw.close(); }
 });
+
+test("dropping a takeover's work keeps what you had not saved: the lines it prints bring it back, and undo prints them too (D-293)", async () => {
+  const { mkdirSync, rmSync, readFileSync, existsSync } = await import("node:fs");
+  for (const verify of ["node check.js", "node never.js"]) {
+    const dir = repo();
+    git(dir, "config", "core.autocrlf", "false");
+    writeFileSync(join(dir, "never.js"), "console.log('not ok 1\\n# pass 0\\n# fail 1'); process.exit(1)"); writeFileSync(join(dir, "old.txt"), "old\n");
+    git(dir, "add", "-A"); git(dir, "commit", "-qm", "more");
+    const gw = await gatewayWith(dir, (cwd) => writeFileSync(join(cwd, "steps.txt"), "a\nb\nc\n"));
+    try {
+      // Yours, not in git yet: a changed file, a new one, a deleted one.
+      writeFileSync(join(dir, "steps.txt"), "my own half\n"); mkdirSync(join(dir, "new")); writeFileSync(join(dir, "new", "mine.txt"), "only here\n"); rmSync(join(dir, "old.txt"));
+      const log = join(mkdtempSync(join(tmpdir(), "real-use-log-")), "11111111-aaaa-bbbb-cccc-000000000000.jsonl"), at = (ms) => new Date(Date.now() - ms).toISOString();
+      writeFileSync(log, [{ type: "user", sessionId: "11111111-aaaa", cwd: dir, timestamp: at(60000), message: { role: "user", content: "Write three steps into steps.txt." } }, { type: "assistant", sessionId: "11111111-aaaa", cwd: dir, timestamp: at(30000), message: { role: "assistant", content: [{ type: "text", text: "Wrote the first." }] } }].map((x) => JSON.stringify(x)).join("\n") + "\n");
+      const r = await relay(gw, { ...quiet, cwd: dir, pickup: true, from: "claude", file: log, verify, maxTurns: 1, setup: "none" });
+      assert.equal(r.status === "done", verify === "node check.js", r.status);
+      const said = readRelay(gw).summary;
+      assert.match(said, /Your own changes that weren't in git yet/);
+      const { requireJob } = await import("../src/changes.js");
+      let hint; try { requireJob(dir); } catch (e) { hint = `${e.message} ${e.hint}`; }
+      for (const text of [said, hint]) assert.match(text, /`git switch main`[\s\S]*`git cherry-pick --no-commit [0-9a-f]{8,}`/, text);
+      // Doing exactly what it says.
+      for (const [, line] of said.slice(said.indexOf("Your checkout")).slice(said.slice(said.indexOf("Your checkout")).search(/To drop|goes back|To go back/)).matchAll(/`git ([^`]+)`/g)) if (/^(?:switch|cherry-pick|branch -D)/.test(line)) git(dir, ...line.split(" "));
+      assert.equal(git(dir, "branch", "--show-current"), "main");
+      assert.equal(readFileSync(join(dir, "steps.txt"), "utf8"), "my own half\n");
+      assert.equal(readFileSync(join(dir, "new", "mine.txt"), "utf8"), "only here\n");
+      assert.equal(existsSync(join(dir, "old.txt")), false);
+    } finally { await gw.close(); }
+  }
+});

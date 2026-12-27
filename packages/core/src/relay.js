@@ -507,6 +507,19 @@ export function questionIn(text) {
   return null;
 }
 
+/**
+ * How to leave a relay's branch in your own checkout. What the session that was taken over had not saved in
+ * git is a commit on that branch and nowhere else, so "git branch -D" alone deleted your own work (D-293).
+ */
+export function goBackWords(st) {
+  const mine = st.pickedUp?.left?.commit;
+  return `To go back to how it was: \`git switch ${st.startBranch}\`${mine ? `, then \`git cherry-pick --no-commit ${mine.slice(0, 12)}\`. Your own changes that weren't in git yet are only in that commit: the second line puts them back` : ""}.`;
+}
+function dropWords(st) {
+  if (!st.pickedUp?.left?.commit) return `To drop it: \`git switch ${st.startBranch}\` then \`git branch -D ${st.branch}\`.`;
+  return `To drop it: ${goBackWords(st).replace("To go back to how it was: ", "")} After that: \`git branch -D ${st.branch}\`.`;
+}
+
 /** Earliest time any agent-capable target becomes ready again, or null if none will by waiting. */
 export function nextReset(gw) {
   const waits = gw.status().targets
@@ -1308,8 +1321,8 @@ async function runRelay(gw, o) {
     // to keep or drop it.
     if (!st.worktree && st.startBranch && st.branch && st.startBranch !== st.branch && (await git(o.cwd, ["branch", "--show-current"], o.signal)).out === st.branch) {
       summary += status === "done"
-        ? `\n\nYour checkout is on ${st.branch}, the relay's branch, with the finished work (it was on ${st.startBranch}). To keep the work: \`git switch ${st.startBranch}\` then \`git merge ${st.branch}\`. To drop it: \`git switch ${st.startBranch}\` then \`git branch -D ${st.branch}\`.`
-        : `\n\nYour checkout is on ${st.branch}, the relay's branch (it was on ${st.startBranch}), so you can look at the work. \`git switch ${st.startBranch}\` goes back; \`cli-baton relay --resume\` carries on.`;
+        ? `\n\nYour checkout is on ${st.branch}, the relay's branch, with the finished work (it was on ${st.startBranch}). To keep the work: \`git switch ${st.startBranch}\` then \`git merge ${st.branch}\`. ${dropWords(st)}`
+        : `\n\nYour checkout is on ${st.branch}, the relay's branch (it was on ${st.startBranch}), so you can look at the work. ${st.pickedUp?.left?.commit ? `${goBackWords(st)} \`cli-baton relay --resume\` carries on instead.` : `\`git switch ${st.startBranch}\` goes back; \`cli-baton relay --resume\` carries on.`}`;
     }
     if (review.length) summary += `\n\n${st.plain ? "Look at these:" : "Review before you merge:"}\n${review.map((r) => `- ${r}`).join("\n")}`;
     summary += asked;

@@ -2,7 +2,7 @@
 // back, in words that need no git.
 import { basename } from "node:path";
 import { changesOf, diffOf, undoPlan, undoJob, jobRoot, projectStateDir, checkpointPlan, undoToCheckpoint } from "./plain-folder.js";
-import { listRelays, writeRelay, relayActive } from "./relay.js";
+import { listRelays, writeRelay, relayActive, readRelay, goBackWords } from "./relay.js";
 import { pidAlive } from "./supervise.js";
 import { GatewayError } from "./errors.js";
 
@@ -13,6 +13,10 @@ const listed = (paths, max = 30) => [...paths.slice(0, max).map((p) => `  ${p}`)
 /** The folder with a job for `cwd`, or an error that says where to look instead. */
 export function requireJob(cwd) {
   const root = jobRoot(cwd);
+  // In a git project the relay's work is on a branch: undo says the lines that go back, yours included (D-293).
+  let st = null;
+  if (!root) try { st = readRelay({ stateDir: projectStateDir(cwd) }); } catch { /* none here */ }
+  if (st?.branch && st.startBranch && !st.plain && !st.worktree) throw new GatewayError(`this is a git project, so the relay's work is on a branch of its own, ${st.branch}`, { code: "INVALID_REQUEST", hint: `${relayActive(st) ? "The relay is still working: stop it first with `cli-baton pause`. " : ""}${goBackWords(st)} To see what changed: \`git diff ${st.startBranch}...${st.branch}\`.` });
   if (!root) throw new GatewayError(`no relay has worked in ${cwd} without git, so there is nothing to show or undo`, { code: "INVALID_REQUEST", hint: "In a git repository a relay's work is on a branch of its own: `cli-baton dashboard` shows it." });
   return root;
 }
