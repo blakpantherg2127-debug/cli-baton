@@ -5,7 +5,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { mkdtempSync, mkdirSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { betaCheck, FAKE_AGENT } from "../src/beta-check.js";
@@ -31,10 +31,10 @@ test("with git and an agent, every step passes, one line each", async () => {
   assert.match(lines.at(-1), /Ready for the beta: every step worked, with no model call\./);
 });
 
-test("with no git on PATH, the git step fails with its fix, the steps that need it say so, and the command exits 1", { skip: process.platform === "win32" && "a PATH holding only node is set up with a POSIX symlink" }, () => {
-  const h = home(), bin = join(h, "bin");
-  mkdirSync(bin);
-  symlinkSync(process.execPath, join(bin, "node"));
+test("with no git on PATH, the git step fails with its fix, the steps that need it say so, and the command exits 1", () => {
+  // A PATH holding only node: a symlink to it, or on Windows, where those need an administrator, its own folder.
+  const h = home(), win = process.platform === "win32", bin = win ? dirname(process.execPath) : join(h, "bin");
+  if (!win) { mkdirSync(bin); symlinkSync(process.execPath, join(bin, "node")); }
   const r = spawnSync(process.execPath, [CLI, "beta-check"], { cwd: h, encoding: "utf8", timeout: 180000, env: { ...withFake(h), PATH: bin } });
   const out = `${r.stdout}${r.stderr}`;
   assert.equal(r.status, 1, out);

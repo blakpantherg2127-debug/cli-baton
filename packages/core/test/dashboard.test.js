@@ -222,7 +222,7 @@ test("dashboard page: its script renders the report, escapes what agents wrote, 
     };
     const run = new Function(...Object.keys(sandbox), `return (async () => { ${script.replace("load().catch", "await load().catch")} })();`);
     await run(...Object.values(sandbox));
-    assert.match(els.sub.textContent, /1 project\(s\)/);
+    assert.match(els.sub.textContent, /1 project · updated/);
     assert.match(els.relays.innerHTML, /Port &lt;img src=x onerror=alert\(1\)&gt;/);
     assert.ok(!els.relays.innerHTML.includes("<img"), "what an agent or a goal says is never markup");
     assert.match(els.relays.innerHTML, /on <b>bb<\/b> now/);

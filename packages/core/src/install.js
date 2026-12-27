@@ -7,9 +7,10 @@ import { join, dirname, resolve, sep, parse } from "node:path";
 import { homedir, tmpdir } from "node:os";
 import { fileURLToPath } from "node:url";
 import { spawnSync, spawn } from "node:child_process";
-import { firstRunLines, AGENT_CLIS } from "./first-run.js";
-import { defaultSharedDir, legacySharedDir, LEGACY_MARKER } from "./state.js";
+import { firstRunLines, worthListing, AGENT_CLIS } from "./first-run.js";
+import { defaultSharedDir, legacySharedDir, LEGACY_MARKER, holdsOldState, onlyWatcherLog } from "./state.js";
 import { foldersDir } from "./plain-folder.js";
+import { configDir } from "./settings.js";
 
 /** The marker the install scripts leave in the app folder: only a folder with it is ever deleted. */
 export const MARKER = ".cli-baton-install.json";
@@ -93,17 +94,22 @@ export function uninstallPlan(info, { purge = false, env = process.env, npm = "n
   if (info.method === "script" || info.method === "npm") steps.push({ kind: "command", cmd: [npm, "uninstall", "-g", ...(prefix ? ["--prefix", prefix] : []), "cli-baton"], why: "remove the cli-baton command", afterExit: true });
   // Only a folder the install script made (it has the marker) is deleted; a contributor's checkout never is.
   if (info.method === "script" && info.appDir && existsSync(join(info.appDir, MARKER))) steps.push({ kind: "dir", path: info.appDir, why: "delete the app folder the install script made" });
+  // Your settings and the keys of `notify setup` live apart from the state: --purge left them there (D-291).
+  const config = configDir(env), own = ["settings.json", "notify.json"].map((n) => join(config, n)).filter((f) => existsSync(f));
+  if (purge && own.length) steps.push({ kind: "files", files: own, path: config, why: "delete your cli-baton settings and saved phone-message keys" });
   if (purge && sharedDir && existsSync(sharedDir)) steps.push({ kind: "dir", path: sharedDir, why: "delete cli-baton's shared state: cooldowns, quota history, track record, relay registry, token, and the saved copies `undo` uses in folders without git", thenEmptyParent: /[\\/]\.cli-baton[\\/]state$/.test(sharedDir) });
   // On a Mac those copies are elsewhere (D-260).
   const folders = foldersDir(sharedDir ?? defaultSharedDir(env));
   if (purge && sharedDir && !folders.startsWith(sharedDir) && existsSync(folders)) steps.push({ kind: "dir", path: folders, why: "delete the saved copies `undo` uses in folders without git" });
   // Windows state from before D-192: the old folder, once its contents were copied to the new one.
   const legacy = process.platform === "win32" || env.CLIBATON_TEST_LEGACY ? legacySharedDir(env) : null;
-  const legacyOld = legacy && legacy !== sharedDir && existsSync(join(legacy, LEGACY_MARKER));
+  const legacyOld = legacy && legacy !== sharedDir && existsSync(join(legacy, LEGACY_MARKER)) && holdsOldState(legacy);
+  if (purge && legacy && legacy !== sharedDir && onlyWatcherLog(legacy)) steps.push({ kind: "dir", path: legacy, why: "delete the watcher's log" });
   const holdsApp = legacyOld && info.appDir && resolve(info.appDir).toLowerCase().startsWith(resolve(legacy).toLowerCase() + sep);
   if (purge && legacyOld && !holdsApp) steps.push({ kind: "dir", path: legacy, why: "delete the old state from before cli-baton moved it (D-192), already copied to the new folder" });
   const kept = [];
   if (info.method === "git") kept.push(`the git checkout in ${info.appDir} (yours; unlink it with \`npm uninstall -g cli-baton\` and delete it yourself if you want)`);
+  if (!purge && own.length) kept.push(`your settings and saved phone-message keys in ${config} (add --purge to delete them)`);
   if (!purge && sharedDir && existsSync(sharedDir)) kept.push(`the shared state in ${sharedDir} (add --purge to delete it)`);
   // Windows state from before D-192 stays where it was when it was copied to the new folder.
   if (legacyOld && (!purge || holdsApp)) kept.push(`the old state in ${legacy}, copied to ${sharedDir} when cli-baton moved it (${holdsApp ? "it holds the app folder; delete it yourself after uninstalling" : "add --purge to delete it"})`);
@@ -125,6 +131,11 @@ export function runStep(step, { platform = process.platform, run = (cmd, cwd) =>
     const r = run(step.cmd, step.cwd);
     const out = `${r.stderr ?? ""}${r.stdout ?? ""}`.trim().split(/\r?\n/).slice(-6).join("\n");
     return { ok: r.status === 0, detail: r.error ? r.error.message : out };
+  }
+  if (step.kind === "files") {
+    for (const f of step.files) rmSync(f, { force: true });
+    removeIfEmpty(step.path);
+    return { ok: !step.files.some((f) => existsSync(f)), detail: "" };
   }
   if (step.kind === "dir") {
     // Never delete a home folder, a drive root or anything shallower than two levels.
@@ -159,8 +170,12 @@ function laterOnWindows(cmd, dirs = []) {
   spawn("cmd.exe", ["/d", "/s", "/c", `"${line}"`], { detached: true, stdio: "ignore", windowsHide: true, windowsVerbatimArguments: true }).unref();
 }
 
+/** cli-baton saves every step with git, so without it no relay starts: said by setup and doctor too (D-290). */
+export const GIT_MISSING = `git isn't installed: cli-baton needs it to save each step and to undo (you never use it yourself). ${process.platform === "win32" ? "Paste: winget install --id Git.Git -e   or get it at" : "Get it at"} https://git-scm.com/downloads, then open a new terminal`;
+export const hasGit = () => spawnSync("git", ["--version"], { timeout: 10000, windowsHide: true }).status === 0;
+
 /** First-run setup: what's installed, what's signed in, and the one optional step (the watcher). */
-export function setupReport({ detected = [], nodeVersion = process.versions.node, watcherInstalled = false } = {}) {
+export function setupReport({ detected = [], nodeVersion = process.versions.node, watcherInstalled = false, git = true } = {}) {
   const [major, minor] = nodeVersion.split(".").map(Number);
   const nodeOk = major > 22 || (major === 22 && minor >= 13);
   const found = detected.filter((d) => d.found);
@@ -171,20 +186,24 @@ export function setupReport({ detected = [], nodeVersion = process.versions.node
   const agents = found.filter((d) => !signedOut.includes(d) && ["claude", "codex", "gemini-cli", "gemini", "agy"].includes(d.adapter));
   const lines = [];
   lines.push(`${nodeOk ? "✓" : "✗"} Node ${nodeVersion}${nodeOk ? "" : " (cli-baton needs 22.13 or newer: https://nodejs.org)"}`);
-  for (const d of detected) lines.push(signedOut.includes(d) ? `! ${d.adapter.padEnd(18)} installed, but not signed in` : `${d.found ? "✓" : "·"} ${d.adapter.padEnd(18)} ${d.found ? d.targets.join(", ") : d.reason ?? "not found"}`);
+  if (!git) lines.push(`✗ ${GIT_MISSING}`);
+  const list = worthListing(detected);
+  for (const d of list.rows) lines.push(signedOut.includes(d) ? `! ${d.adapter.padEnd(18)} installed, but not signed in` : `${d.found ? "✓" : "·"} ${d.adapter.padEnd(18)} ${d.found ? d.targets.join(", ") : d.reason ?? "not found"}`);
+  lines.push(...list.rest);
   const next = [];
   // None or one agent: the same next step `doctor` and `cli-baton` give (D-200).
   const first = firstRunLines(agents.map((a) => (a.adapter === "gemini" ? "gemini-cli" : a.adapter)));
   if (first.length && !signedOut.length) lines.push("", ...first);
   for (const d of signedOut) next.push(`Sign in to ${AGENT_CLIS[d.adapter]?.name ?? d.adapter}${agents.length ? ", so a relay can use it too" : ""}. Paste this here: ${d.fix}`);
   if (!agents.length && !signedOut.length) next.push("Install a coding agent and sign in to it: the commands are above.");
+  if (!git) next.push("Install git (above), then open a new terminal.");
   if (!watcherInstalled) next.push("Start the watcher at login, so a usage limit in Claude Code or Codex is noticed without you: `cli-baton watch --install`.");
   next.push("In a project where an agent stopped at its limit: `cli-baton continue` (or `cli-baton relay --pickup` to let it finish unattended; it uses the test command the session or the project shows).");
   next.push("See everything at once: `cli-baton dashboard`.");
   // Set once (D-271): someone new doesn't know these exist until they're told.
   next.push("Get a message on your phone when a task is done or stuck: `cli-baton notify setup` (it asks which app, you paste one thing).");
   next.push("Choose what it may do on its own: `cli-baton settings guide` (four questions), or the Settings part of the dashboard.");
-  return { nodeOk, agents: agents.map((a) => a.adapter), lines, next, ready: nodeOk && agents.length > 0 };
+  return { nodeOk, agents: agents.map((a) => a.adapter), lines, next, ready: nodeOk && git && agents.length > 0 };
 }
 
 /** Remembers that setup ran, so the first-run tip stops showing. */

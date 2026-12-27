@@ -33,10 +33,11 @@ the plain prompt was right every time too.
 
 **Start:** [docs/QUICKSTART.md](docs/QUICKSTART.md), from install to a first finished relay in six steps.
 
-**Status:** beta, and not on npm yet. It works with Claude Code, Codex and Antigravity (and Gemini
-CLI with an API key), on your own subscriptions and logins; it runs on your machine and nothing is
-hosted. CI runs every test on Windows, macOS and Linux with stand-in agents; the runs with the real
-CLIs are recorded in [docs/DECISIONS.md](docs/DECISIONS.md).
+**Status:** beta, and not on npm yet. cli-baton is free and runs on your computer; nothing is hosted.
+It works with Claude Code, Codex and Antigravity (and Gemini CLI with an API key), on your own
+accounts. As always, those agents send what they work on to their own companies. CI runs every test on
+Windows, macOS and Linux with stand-in agents; the runs with the real CLIs are recorded in
+[docs/DECISIONS.md](docs/DECISIONS.md).
 
 ## Start here
 

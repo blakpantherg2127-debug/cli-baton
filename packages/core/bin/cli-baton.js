@@ -6,7 +6,7 @@ import { serve, resolveToken } from "../src/server.js";
 import { readFileSync, writeFileSync, existsSync as existsSyncSafe } from "node:fs";
 import { SELF } from "../src/self.js";
 import { projectStateDir, openRelayLog, jobRoot } from "../src/plain-folder.js";
-import { splitArgumentProblem, unknownOptions, optionsIn, commandOptions, commandHelp } from "../src/cli-args.js";
+import { splitArgumentProblem, unknownOptions, optionsIn, commandOptions, commandHelp, numberProblem, readNamedFile } from "../src/cli-args.js";
 const SELF_SOURCE = readFileSync(new URL(import.meta.url), "utf8");
 
 const [cmd = "help", ...rest] = process.argv.slice(2);
@@ -389,13 +389,21 @@ async function ask(question, dflt = false) {
 async function settingsHere(extra = {}) {
   const st = await import("../src/settings.js");
   const proj = await st.readProjectSettings(process.cwd());
-  return { st, proj, broken: st.settingsBroken(), rows: st.resolveSettings({ flags: { ...(FLAG_PERMISSIONS ? { permissions: FLAG_PERMISSIONS } : {}), ...extra }, ...proj }) };
+  const startup = (await import("../src/autostart.js")).startsRelays();
+  return { st, proj, broken: st.settingsBroken(), rows: st.resolveSettings({ startup, flags: { ...(FLAG_PERMISSIONS ? { permissions: FLAG_PERMISSIONS } : {}), ...extra }, ...proj }) };
 }
 
 /** After takeover was turned on in settings: the hook that stops Claude Code's own restart, and the watcher. */
 async function takeoverTurnedOn() {
   const said = await (await import("../src/settings.js")).takeoverReady(process.env, SELF);
   if (said) console.log(said);
+}
+
+/** Paused is said wherever someone looks why nothing happens (D-287). */
+async function sayPaused() {
+  const { pausedSince } = await import("../src/pause.js"), { defaultSharedDir } = await import("../src/state.js");
+  const at = pausedSince(defaultSharedDir());
+  if (at) console.log(`! cli-baton is paused since ${when(at)}: it starts nothing until \`${SELF} resume\`.\n`);
 }
 
 async function main() {
@@ -412,6 +420,7 @@ async function main() {
     console.log(text || `No help for "${cmd}". \`cli-baton help all\` lists every command.`);
     return text ? 0 : 2;
   }
+  { const bad = numberProblem(rest); if (bad) { console.error(bad); return 2; } }
   // A misspelled option is an error, not ignored (D-218): `continue --shwo` ran a real agent turn.
   // relay and dashboard check their own lists below.
   if (!["relay", "dashboard", "help", "--help", "-h", "version", "--version", "-v", "__crash"].includes(cmd) && /^[a-z][\w-]*$/.test(cmd) && SELF_SOURCE.includes(`case "${cmd}":`)) {
@@ -432,7 +441,7 @@ async function main() {
       const before = auto.loginItemStatus(plan).installed;
       const { signInStatus } = await import("../src/probe.js");
       const detected = await Promise.all(gw.detected.map(async (d) => (d.found ? { ...d, ...(await signInStatus(d.adapter, gw.config.targets[d.targets[0]]?.bin, process.env)) } : d)));
-      const r = ins.setupReport({ detected, watcherInstalled: before });
+      const r = ins.setupReport({ detected, watcherInstalled: before, git: ins.hasGit() });
       await gw.close();
       console.log(`cli-baton ${ins.installInfo().version}\n`);
       for (const l of r.lines) console.log(l);
@@ -453,7 +462,7 @@ async function main() {
       if (watcher && !flags.has("--yes") && process.stdin.isTTY && process.stdout.isTTY) {
         const st = await import("../src/settings.js");
         if (st.settingsBroken()) console.log(`\n! ${st.settingsBroken()}`);
-        else if (!st.settingValue("takeover").value && await ask("\nWhen Claude Code or Codex stops at its usage limit, should cli-baton finish the task by itself on your other agents? (you can change it later: cli-baton settings)")) {
+        else if (!st.settingValue("takeover", { startup: (await import("../src/autostart.js")).startsRelays() }).value && await ask("\nWhen Claude Code or Codex stops at its usage limit, should cli-baton finish the task by itself on your other agents? (you can change it later: cli-baton settings)")) {
           st.setUserSetting("takeover", "on");
           console.log("✓ takeover is on: at a limit, the watcher starts a relay to finish the task.");
           await takeoverTurnedOn();
@@ -544,6 +553,8 @@ async function main() {
         else if (s.afterExit && deferred) r = ins.runStep(s, { thenRemove: [deferred.path] });
         else if (s.kind === "login-item") {
           auto.uninstallLoginItem(plan);
+          const said = auto.describeStop(await auto.stopWatcher(sharedDir));
+          if (said) console.log(`  ${said}`);
           // The watcher's log, and its folder when that's cli-baton's own and now empty (D-212).
           try { rmSync(plan.log, { force: true }); } catch { /* in use or gone */ }
           if (/[\\/]cli-baton$/.test(dirname(plan.log))) ins.removeIfEmpty(dirname(plan.log));
@@ -561,6 +572,7 @@ async function main() {
       const w = await import("../src/wall.js");
       const file = w.settingsPath({ user: flags.has("--user") });
       const sub = positional[0] ?? "status";
+      if (!["install", "uninstall", "status"].includes(sub)) { console.error(`unknown hooks command ${sub}: install, uninstall or status`); return 2; }
       if (sub === "install") {
         const r = w.installHook({ file, command: w.hookCommand(), matcher: flag("--matcher", "rate_limit") });
         console.log(r.added ? `Installed the cli-baton StopFailure hook in ${file}.\nWhen Claude Code hits its usage limit, you'll get a notification to run \`${SELF} continue\`. Remove it with \`cli-baton hooks uninstall${flags.has("--user") ? " --user" : ""}\`.` : `Already installed in ${file}.`);
@@ -616,6 +628,12 @@ async function main() {
         if (flags.has("--install")) {
           const r = auto.installLoginItem(plan);
           console.log(`watch will start at login: ${r.file}\nlog: ${r.log}${r.warning ? `\nnote: ${r.warning}` : ""}\nRemove with: ${SELF} watch --uninstall`);
+          // One place says whether it takes over: the setting. It said "off" after this turned it on (D-289).
+          const st = await import("../src/settings.js");
+          if (verify) try { st.setUserSetting("takeover", "on"); } catch (e) { console.error(`note: ${e.message}`); }
+          console.log(st.settingValue("takeover", { startup: Boolean(verify) }).value
+            ? `At a limit it finishes the task by itself: takeover is on. Turn that off with: ${SELF} settings set takeover off`
+            : `At a limit it tells you. To have it finish the task by itself: ${SELF} settings set takeover on`);
           // Claude Code goes on by itself at the reset, also with work a relay already took over (D-230).
           if (verify) {
             const w = await import("../src/wall.js"), command = w.restartHookCommand();
@@ -630,7 +648,10 @@ async function main() {
         } else if (flags.has("--uninstall")) {
           const r = auto.uninstallLoginItem(plan);
           { const w = await import("../src/wall.js"), file = w.settingsPath({ user: true }); if (w.uninstallHook({ file, restart: true }).removed) console.log(`Removed the restart hook from ${file}.`); }
-          console.log(r.removed ? `Removed ${r.file}. (A watch that is running now stops at logout, or end it yourself.)` : `Not installed (${r.file}).`);
+          console.log(r.removed ? `Removed ${r.file}.` : `Not installed (${r.file}).`);
+          const { defaultSharedDir } = await import("../src/state.js");
+          const said = auto.describeStop(await auto.stopWatcher(defaultSharedDir()));
+          if (said) console.log(said);
         } else {
           const st = auto.loginItemStatus(plan);
           console.log(`${st.installed ? "starts at login" : "not installed"}: ${st.file}${st.installed ? `\nlog: ${st.log}` : ""}`);
@@ -673,15 +694,21 @@ async function main() {
       // takeover setting, read at every wall so that a change applies at once. A project's file can turn it
       // off for its folder, never on; never-touch folders get none.
       const settingsLib = await import("../src/settings.js"), { findConfigFile } = await import("../src/config.js"), YAML = (await import("yaml")).default;
+      // The startup entry's --relay is a choice made at install, below your settings; typed by hand, it is a
+      // flag and wins (D-289). Only the startup entry logs to a file.
+      const atLogin = flag("--log") != null, how0 = { startup: Boolean(verify) && atLogin, flags: verify && !atLogin ? { takeover: "on" } : {} };
       const relayFor = (wall) => {
         const proj = wall.cwd ? settingsLib.readProjectSettingsSync(wall.cwd, { yaml: YAML, findConfigFile }) : {};
         const broken = settingsLib.settingsBroken();
         if (broken) { console.log(`  no relay in ${wall.cwd}: ${broken}`); return null; }
-        const rows = settingsLib.resolveSettings({ flags: verify ? { takeover: "on" } : {}, ...proj });
+        const rows = settingsLib.resolveSettings({ ...how0, ...proj });
         const value = (n) => rows.find((r) => r.name === n).value;
         const nt = wall.cwd && settingsLib.insideNeverTouch(wall.cwd, settingsLib.neverTouch(value("never-touch")).folders);
         if (nt) { console.log(`  no relay in ${wall.cwd}: it is in ${nt}, which your never-touch setting keeps cli-baton out of`); return null; }
-        return verify ?? (value("takeover") ? "auto" : null);
+        if (value("takeover")) return verify ?? "auto";
+        const from = rows.find((r) => r.name === "takeover").from;
+        if (verify) console.log(`  no relay in ${wall.cwd}: takeover is off (${from === "user" ? "your settings" : from === "project" ? "this project's file" : from})`);
+        return null;
       };
       const startRelayWith = (verify) => (wall) => {
         if (paused()) { console.log(`  no relay in ${wall.cwd}: cli-baton is paused. When you want it finished: cli-baton resume, then cli-baton relay --pickup there`); return false; }
@@ -715,8 +742,8 @@ async function main() {
         // A relay's own agents switch by themselves: in its worktree, or in a folder a relay is working in.
         skip: (u) => Boolean(u.cwd) && (Boolean(settingsLib.insideNeverTouch(u.cwd, [join(defaultSharedDir(), "worktrees")])) || relayActive(readRelay({ stateDir: projectStateDir(u.cwd) }))),
         warn: (x) => {
-          const rows = settingsLib.resolveSettings(x.cwd ? settingsLib.readProjectSettingsSync(x.cwd, { yaml: YAML, findConfigFile }) : {}), value = (n) => rows.find((r) => r.name === n).value;
-          const m = soonLib.soonMessage(x, { takeover: Boolean(verify) || value("takeover") });
+          const rows = settingsLib.resolveSettings({ ...how0, ...(x.cwd ? settingsLib.readProjectSettingsSync(x.cwd, { yaml: YAML, findConfigFile }) : {}) }), value = (n) => rows.find((r) => r.name === n).value;
+          const m = soonLib.soonMessage(x, { takeover: value("takeover") });
           desktopNotify(m);
           console.log(`${new Date().toLocaleTimeString()}  ${m.message}`);
           if (notifyLib.allowedNow("limit-soon", { notifyOn: new Set(value("notify-on")), quiet: value("quiet-hours") })) {
@@ -757,7 +784,7 @@ async function main() {
         const channel = () => n.notifyChannels(process.env, gw.notifyConfig, n.readSavedChannels()).channels.find((c) => c.kind === "telegram") ?? null;
         return pb.startPolling({ dir: defaultSharedDir(), channel, act: pb.buttonActions({ sharedDir: defaultSharedDir(), resume: async ({ cwd, id }) => { const r = launchResume({ cwd, id: id ?? "" }); if (r?.pid) console.log(`  a phone button resumed the relay in ${cwd} (pid ${r.pid})`); return r; } }), onError: (e) => console.error(`watch: Telegram buttons: ${String(e?.message ?? e).replace(/bot\d+:[\w-]+/g, "bot<token>")}`) });
       })();
-      const how = verify ? `; a wall starts "relay --pickup${verify === "auto" ? "" : ` --verify ${JSON.stringify(verify)}`}" in that folder` : settingsLib.settingValue("takeover").value ? "; a wall starts a relay in that folder (your takeover setting)" : "";
+      const how = verify && settingsLib.settingValue("takeover", how0).value ? `; a wall starts "relay --pickup${verify === "auto" ? "" : ` --verify ${JSON.stringify(verify)}`}" in that folder` : settingsLib.settingValue("takeover").value ? "; a wall starts a relay in that folder (your takeover setting)" : "";
       console.log(`Watching Claude Code and Codex for usage limits${how}. Ctrl-C to stop.`);
       // A computer where neither was used yet (found by a new user's first command, D-236): not an error.
       if (!w.watching) console.log("Neither has been used on this computer yet; watching starts with the first session.");
@@ -776,10 +803,11 @@ async function main() {
       lock.release();
       await gw.close();
       if (!restart) return 0;
-      console.log("cli-baton was upgraded: restarting on the new version.");
       const item = auto.loginItem({});
+      if (!auto.loginItemStatus(item).installed) { console.log("The watcher was uninstalled: stopping."); return 0; }
+      console.log("cli-baton was upgraded: restarting on the new version.");
       // launchd and systemd start a service again when it ends with an error; elsewhere the login item is run.
-      return auto.loginItemStatus(item).installed && auto.startNow(item) ? 0 : 75;
+      return auto.startNow(item) ? 0 : 75;
     }
     case "relay": {
       const { relay, readRelay, writeRelay, exitCodeFor, queueExitCode } = await import("../src/relay.js");
@@ -907,7 +935,7 @@ async function main() {
       try {
         if (queueFile) {
           const { runQueue, loadTasks } = await import("../src/relay-queue.js");
-          const tasks = loadTasks(readFileSync(queueFile, "utf8"), { verify: flag("--verify") });
+          const tasks = loadTasks(readNamedFile(queueFile), { verify: flag("--verify") });
           const s = await runQueue(gw, { cwd: process.cwd(), tasks, workers: num("--workers"), common, signal: ac.signal });
           // 0 only when every task is done; a paused queue is not finished (D-142).
           return queueExitCode(s);
@@ -1137,9 +1165,12 @@ Then run \`${SELF} detect\` again. \`${SELF} doctor\` explains anything that loo
       return 0;
     }
     case "status": {
+      await sayPaused();
       const gw = await createGateway({ ...gwOpts(), stateDir: false });
       // An agent that was never signed in isn't ready, whatever its limits say (found by a new user).
       const out = await signedOut(gw);
+      // Nothing to list was printed as an empty line (D-281).
+      if (!gw.status().targets.length) for (const l of (await import("../src/first-run.js")).firstRunLines([])) console.log(l);
       for (const t of gw.status().targets) { const no = out.has(t.target); console.log(`${t.state === "ready" && !no ? "✓" : "✗"} ${t.target.padEnd(18)} ${String(t.model ?? "(default)").padEnd(26)} ${no ? "not signed in" : t.state}${t.until ? ` until ${when(t.until)}` : ""}${t.code ? ` [${t.code}]` : ""}`); }
       console.log("");
       for (const a of gw.status().aliases) console.log(`  ${a.alias.padEnd(13)} ${a.available ? `ready: ${a.ready.join(", ")}` : `none ready; next at ${when(a.nextReadyAt)}`}`);
@@ -1154,10 +1185,12 @@ Then run \`${SELF} detect\` again. \`${SELF} doctor\` explains anything that loo
       return 0;
     }
     case "doctor": {
+      await sayPaused();
       const [major, minor] = process.versions.node.split(".").map(Number);
       let bad = 0;
       const line = (ok, msg) => { if (!ok) bad++; console.log(`${ok ? "✓" : "✗"} ${msg}`); };
-      line(major >= 22, `Node ${process.versions.node} (needs 22+)`);
+      line(major > 22 || (major === 22 && minor >= 13), `Node ${process.versions.node} (needs 22.13 or newer)`);
+      { const ins = await import("../src/install.js"); if (!ins.hasGit()) line(false, ins.GIT_MISSING); }
       for (const v of ["ANTHROPIC_API_KEY", "CODEX_API_KEY"]) if (process.env[v]) line(false, `${v} is set: the ${v.startsWith("ANTHROPIC") ? "claude" : "codex"} CLI would bill the API instead of your subscription`);
       const gw = await createGateway({ ...gwOpts(), stateDir: false });
       // OpenCode Desktop keeps its sessions in its own database (D-183): found, it isn't "not installed"
@@ -1169,7 +1202,8 @@ Then run \`${SELF} detect\` again. \`${SELF} doctor\` explains anything that loo
       const { openCodeModelsUsed } = await import("../src/opencode-db.js");
       // The model behind each name, unless the name says it: "opencode" alone told nothing (D-254).
       const named = (id) => { const m = gw.config.targets[id]?.model; return m && (id.includes(m) || m.startsWith(id)) ? id : `${id} (${m ?? "its default model"})`; };
-      for (const d of gw.detected) {
+      const listed = (await import("../src/first-run.js")).worthListing(gw.detected, (d) => d.adapter === "opencode" && ocDesktop);
+      for (const d of listed.rows) {
         const s = d.found ? await signInStatus(d.adapter, gw.config.targets[d.targets[0]]?.bin, process.env) : { signedIn: null };
         if (s.signedIn === false) { console.log(`! ${d.adapter.padEnd(18)} installed, but not signed in: run \`${s.fix}\`, then \`cli-baton doctor\` again (${d.targets.join(", ")})`); continue; }
         console.log(`${d.found ? "✓" : "·"} ${d.adapter.padEnd(18)} ${d.found ? d.targets.map(named).join(", ") : d.adapter === "opencode" && ocDesktop ? ocNote : d.reason}`);
@@ -1178,6 +1212,7 @@ Then run \`${SELF} detect\` again. \`${SELF} doctor\` explains anything that loo
           if (more.length) console.log(`  ${"".padEnd(18)} also used there: ${more.slice(0, 5).join(", ")} (\`cli-baton models\` adds one)`);
         }
       }
+      for (const l of listed.rest) console.log(l);
       // No agent, or one: the next step, not a failure (D-200). Nothing can run yet, but nothing is broken.
       {
         const fr = await import("../src/first-run.js");
@@ -1337,6 +1372,7 @@ Then run \`${SELF} detect\` again. \`${SELF} doctor\` explains anything that loo
       const rows = await gw.quota({ refresh: !flags.has("--cached") });
       const { blockingWindow } = await import("../src/quota.js");
       let quiet = false;
+      if (!rows.length) { const { agentsFound, firstRunLines } = await import("../src/first-run.js"); console.log((agentsFound(gw.detected).length ? ["None of your agents reports its usage."] : firstRunLines([])).join("\n")); }
       for (const r of rows) {
         const s = r.snapshot;
         const head = s ? (s.allowed === false ? "✗ refused" : s.allowed ? "✓ allowed" : "? unknown") : "· no signal yet";
@@ -1455,6 +1491,7 @@ Then run \`${SELF} detect\` again. \`${SELF} doctor\` explains anything that loo
         // "show my sessions" got ids and kilobytes). The newest 20; --all for every one.
         const { sessionSummaries } = await import("../src/continue.js");
         const all = gw.sessions.list();
+        if (!all.length) console.log(`No sessions here yet. \`${SELF} continue\` in a folder where you used an agent makes the first one.`);
         const ENDED = { answer: "ended on an answer", work: "cut off mid-work", asked: "ended on your message" };
         for (const v of sessionSummaries(gw, { limit: flags.has("--all") ? 0 : 20 })) {
           console.log(`${v.id.padEnd(28)} ${when(v.updatedAt).padEnd(22)} ${String(v.turns).padStart(4)} turn${v.turns === 1 ? " " : "s"}  ${(ENDED[v.ended] ?? "").padEnd(21)} ${v.goal.length > 70 ? `${v.goal.slice(0, 69)}…` : v.goal}`);
@@ -1472,13 +1509,13 @@ Then run \`${SELF} detect\` again. \`${SELF} doctor\` explains anything that loo
         return 0;
       }
       if (sub === "import") {
-        const r = gw.sessions.import(readFileSync(id, "utf8"), { from: flag("--from"), id: flag("--id") });
+        const r = gw.sessions.import(readNamedFile(id), { from: flag("--from"), id: flag("--id"), needsTurns: true });
         console.log(`imported session ${r.id} (${r.records} records${r.warnings.length ? `, ${r.warnings.length} preserved unknown record(s)` : ""})`);
         return 0;
       }
       if (sub === "validate") {
         const { validateSession } = await import("../src/spec.js");
-        const v = validateSession(readFileSync(id, "utf8"));
+        const v = validateSession(readNamedFile(id));
         for (const e of v.errors) console.log(`✗ line ${e.line}: ${e.message}`);
         for (const w of v.warnings) console.log(`· line ${w.line}: ${w.message}`);
         console.log(v.ok ? `✓ valid cli-baton/session/1 (${v.records.length} records)` : "✗ not a valid cli-baton/session/1 file");
@@ -1666,6 +1703,7 @@ Then run \`${SELF} detect\` again. \`${SELF} doctor\` explains anything that loo
         return 0;
       }
       if (positional[0] !== "clear") { console.error("usage: cooldowns [clear [<target>]]"); return 2; }
+      if (positional[1] && !gw.status().targets.some((t) => t.target === positional[1])) { console.error(`There is no agent called ${positional[1]} here. \`${SELF} cooldowns\` lists the ones that wait.`); await gw.close(); return 1; }
       gw.clearCooldown(positional[1]);
       console.log(`cleared ${positional[1] ?? "all cooldowns"}`);
       return 0;
@@ -1676,7 +1714,7 @@ Then run \`${SELF} detect\` again. \`${SELF} doctor\` explains anything that loo
     }
     default: {
       const topic = ["help", "--help", "-h"].includes(cmd) ? positional[0] : null;
-      console.log(topic === "all" ? HELP_ALL : topic === "relay" ? HELP_RELAY : HELP);
+      console.log(topic === "all" ? HELP_ALL : topic === "relay" ? HELP_RELAY : (topic && commandHelp(HELP_ALL, topic)) || HELP);
       // No arguments: the first thing a new user runs. With no agent, or one, it says what to do next (D-200).
       if (process.argv.length <= 2) {
         const fr = await import("../src/first-run.js");
