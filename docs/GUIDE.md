@@ -69,6 +69,7 @@ your machine, the measurements in full, the other commands, and the library.
 | `token-limit` | none | A relay stops after this many tokens. |
 | `notify-on` | done, stuck, waiting, needs-review | Which events send a phone message (also `limit-soon`). |
 | `quiet-hours` | none | No phone messages between these times, like `22:00-07:00`. |
+| `screenshot` | off | On Telegram, a done message for a web project with Playwright comes with a picture of the app's first page. |
 | `never-touch` | none | Folders cli-baton never takes over or works in. A path inside a project (`secrets/`) is a folder the agents may not change there. |
 
 ```bash

@@ -312,7 +312,8 @@ answer them, and neither does a group or a channel, where anyone could press. Tw
 need a bot each: Telegram gives a press to whichever asks first, and the other one's button then says it
 expired.
 
-**A picture of the result.** On Telegram, a **done** message for a web project that already has Playwright
+**A picture of the result.** Off until you turn it on (`cli-baton settings set screenshot on`), because it
+shows whatever is on that page. On Telegram, a **done** message for a web project that already has Playwright
 (a `playwright.config.*` and Playwright installed in the project) comes with a screenshot of the app's
 first page. cli-baton runs the project's own Playwright with the project's own config, so its `webServer`
 starts the app and its `baseURL` says where; it adds a throwaway test in `.clibaton/screenshot/` and removes

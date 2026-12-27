@@ -14,6 +14,7 @@ import { configDir, readJsonFile, whyUnreadable, writePrivateFile } from "./sett
 
 const TIMEOUT_MS = 10000;
 const APPRISE_MS = 30000;
+const PHOTO_MS = 30000;
 const REPEAT_MS = 30 * 60000;   // the same message again within this is left out (D-267)
 
 /**
@@ -114,8 +115,7 @@ function scrub(text, ch) {
 }
 
 async function sendOne(ch, msg, fetchFn, { run, env, keyboard = null, photo = null }) {
-  const signal = AbortSignal.timeout(TIMEOUT_MS);
-  let res;
+  let res, signal = AbortSignal.timeout(TIMEOUT_MS);
   if (ch.kind === "ntfy") {
     // ntfy takes the body as the message; the title goes in a header, which must be plain ASCII.
     res = await fetchFn(ch.url, { method: "POST", body: msg.body, headers: { Title: msg.title.replace(/[^\x20-\x7e]/g, "-"), Tags: "baton" }, signal });
@@ -127,8 +127,10 @@ async function sendOne(ch, msg, fetchFn, { run, env, keyboard = null, photo = nu
       form.append("caption", `${msg.title}\n${msg.body}`.slice(0, 1000));
       if (keyboard) form.append("reply_markup", JSON.stringify({ inline_keyboard: keyboard }));
       form.append("photo", new Blob([photo], { type: "image/png" }), "result.png");
-      const p = await fetchFn(`${telegramApi(env)}/bot${ch.token}/sendPhoto`, { method: "POST", body: form, signal });
+      // With a time limit of its own: whatever happens to the picture, the text below still goes.
+      const p = await fetchFn(`${telegramApi(env)}/bot${ch.token}/sendPhoto`, { method: "POST", body: form, signal: AbortSignal.timeout(PHOTO_MS) }).catch(() => null);
       if (p?.ok) return;
+      signal = AbortSignal.timeout(TIMEOUT_MS);
     }
     // Buttons (D-268) only here: only Telegram can tell cli-baton who pressed them.
     res = await fetchFn(`${telegramApi(env)}/bot${ch.token}/sendMessage`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ chat_id: ch.chat, text: `${msg.title}\n${msg.body}`, disable_web_page_preview: true, ...(keyboard ? { reply_markup: { inline_keyboard: keyboard } } : {}) }), signal });

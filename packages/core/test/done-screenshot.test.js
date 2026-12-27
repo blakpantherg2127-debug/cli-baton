@@ -9,6 +9,7 @@ import { join } from "node:path";
 import { execFileSync } from "node:child_process";
 import { playwrightIn, screenshotOf } from "../src/screenshot.js";
 import { sendNotification } from "../src/notify.js";
+import { setUserSetting, settingValue } from "../src/settings.js";
 
 const tmp = (p) => mkdtempSync(join(tmpdir(), p));
 const PNG = Buffer.from("89504e470d0a1a0a0000000d49484452", "hex");
@@ -56,6 +57,14 @@ test("the screenshot comes from the project's own Playwright and config, and lea
   assert.deepEqual(readdirSync(bad.dir).sort(), [".git", ".gitignore", "node_modules", "playwright.config.ts"]);
 });
 
+test("a picture is sent only when you turned that on, and a project can't", () => {
+  const env = { CLI_BATON_CONFIG_DIR: tmp("shot-config-") };
+  assert.equal(settingValue("screenshot", { env }).value, false, "off until you say so: it shows your app to Telegram");
+  assert.equal(settingValue("screenshot", { env, project: { screenshot: true } }).value, false);
+  setUserSetting("screenshot", "on", env);
+  assert.equal(settingValue("screenshot", { env }).value, true);
+});
+
 test("the picture goes to Telegram with the text as its caption; the others get the text; a failed picture falls back to text", async () => {
   const calls = [];
   const fetchFn = async (url, init) => { calls.push({ method: String(url).split("/").pop(), init }); return { ok: !String(url).endsWith("/sendPhoto") || !fetchFn.failPhoto, status: 200, json: async () => ({ ok: true }) }; };
@@ -72,4 +81,9 @@ test("the picture goes to Telegram with the text as its caption; the others get 
   const r = await sendNotification({ project: "shop", status: "done", summary: "Again." }, { env: {}, saved: { telegram: saved.telegram }, fetch: fetchFn, telegramPhoto: PNG });
   assert.deepEqual(calls.map((c) => c.method), ["sendPhoto", "sendMessage"]);
   assert.equal(r[0].ok, true);
+  // An upload that breaks or takes too long doesn't cost you the message either.
+  const sent = [];
+  const breaks = async (url, init) => { const m = String(url).split("/").pop(); sent.push(m); if (m === "sendPhoto") throw new Error("socket hang up"); assert.equal(init.signal.aborted, false); return { ok: true, status: 200, json: async () => ({ ok: true }) }; };
+  const b = await sendNotification({ project: "shop", status: "done", summary: "Third." }, { env: {}, saved: { telegram: saved.telegram }, fetch: breaks, telegramPhoto: PNG });
+  assert.deepEqual([sent, b[0].ok], [["sendPhoto", "sendMessage"], true]);
 });
