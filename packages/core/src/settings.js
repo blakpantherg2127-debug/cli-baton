@@ -15,6 +15,7 @@ import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "
 import { homedir } from "node:os";
 import { join, resolve, sep, isAbsolute, delimiter } from "node:path";
 import { defaultSharedDir } from "./state.js";
+import { realPath } from "./locate.js";
 import { readModelOrder, writeModelOrder } from "./model-order.js";
 
 const PERMISSION_RANK = { safe: 0, auto: 1, full: 2 };
@@ -278,7 +279,7 @@ export function neverTouch(list, home = homedir()) {
   for (const raw of list ?? []) {
     const p = expand(String(raw).trim(), home);
     if (!p) continue;
-    if (isAbsolute(p)) folders.push(resolve(p));
+    if (isAbsolute(p)) folders.push(realPath(p)); // one spelling: a link, macOS's /var → /private/var, a short Windows name
     else inside.push(`${p.replace(/\\/g, "/").replace(/^\.\//, "").replace(/\/+$/, "")}/**`);
   }
   return { folders, protect: inside };
@@ -286,6 +287,6 @@ export function neverTouch(list, home = homedir()) {
 
 /** The never-touch folder `dir` is in (or is), or null. */
 export function insideNeverTouch(dir, folders) {
-  const d = folded(resolve(String(dir)));
+  const d = folded(realPath(String(dir)));
   return folders.find((f) => { const x = folded(f); return d === x || d.startsWith(x.endsWith(sep) ? x : x + sep); }) ?? null;
 }
