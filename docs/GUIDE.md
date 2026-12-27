@@ -4,6 +4,7 @@ Everything beyond the [README](../README.md): how `relay` and `continue` behave,
 your machine, the measurements in full, the other commands, and the library.
 
 - [Relay and continue](#relay-and-continue)
+- [Settings](#settings)
 - [What `relay` can and can't do](#what-relay-can-and-cant-do)
 - [Does it actually work?](#does-it-actually-work)
 - [More about the main path](#more-about-the-main-path)
@@ -53,6 +54,37 @@ your machine, the measurements in full, the other commands, and the library.
   or got stuck, which ones need you and why, the tokens and the cost at API prices per agent, and
   the pull requests opened. `--json` gives the same as data.
 
+## Settings
+
+`cli-baton settings` lists what cli-baton does on its own, and where each value comes from. The dashboard's
+**Settings** page shows the same list and changes it from your own computer (a paired phone can only read it).
+`cli-baton settings guide` asks the four questions people answer once.
+
+| Setting | Default | What it does |
+| --- | --- | --- |
+| `takeover` | off | When Claude Code or Codex stops at its limit, the watcher starts a relay to finish the task (like `watch --relay auto`). Turning it on adds the hook that stops Claude Code's own restart of that work. |
+| `agents` | cli-baton chooses | Which agents do the work, in order: the same list as `cli-baton models`. |
+| `permissions` | auto | `auto`, `safe` or `full` (see below). |
+| `switch-at` | 85 | Start the next turn on another agent at this percent of a usage window; 100 turns it off. |
+| `token-limit` | none | A relay stops after this many tokens. |
+| `notify-on` | done, stuck, waiting, needs-review | Which events send a phone message (also `limit-soon`). |
+| `quiet-hours` | none | No phone messages between these times, like `22:00-07:00`. |
+| `never-touch` | none | Folders cli-baton never takes over or works in. A path inside a project (`secrets/`) is a folder the agents may not change there. |
+
+```bash
+cli-baton settings set takeover on
+cli-baton settings get permissions     # its value, where it came from, what it takes
+cli-baton settings reset switch-at
+```
+
+Each value comes from the first of: a flag (`--permissions`, `--switch-at`, `--max-tokens`, `--on`), an
+environment variable (`settings get` names it), the project's `clibaton.config.json`, your own settings, the
+default. **A project file can only make things stricter**: it comes with a cloned repository, so somebody else
+may have written it. It can choose `safe` permissions, turn takeover off for its folder, lower the token limit
+and add folders to leave alone. A looser value there (full permissions, takeover on, a higher limit) is left
+out, and `cli-baton settings` says so. It can't add a notification target, and the settings that are about you
+(agents, notifications, quiet hours) aren't read from it at all.
+
 ## What `relay` can and can't do
 
 It edits code without you watching, so here is exactly what it does. `cli-baton relay "<goal>" --plan`
@@ -88,7 +120,8 @@ worktree), with no model call and no change to anything.
   and OpenCode have no such mode, so they get edits and your tests. The checker and reviewers stay
   read-only. Auto needs a recent Claude Code and Codex; an older one gets safe instead, and the
   relay's first lines and `cli-baton doctor` say so. Choose with **`--permissions auto|full|safe`** (or `CLI_BATON_PERMISSIONS`, or
-  `"permissions"` in the config):
+  `cli-baton settings set permissions <mode>`; a project's config file can choose a stricter mode, never a
+  looser one):
   - **`full`** (`--full-access`): each CLI's bypass mode (Claude `--dangerously-skip-permissions`,
     Codex `--dangerously-bypass-approvals-and-sandbox`, Gemini `yolo`). No prompts, no sandbox,
     any command as you.

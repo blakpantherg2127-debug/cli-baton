@@ -98,5 +98,23 @@ export async function sendNotification(message, { env = process.env, config = {}
   }));
 }
 
+/** Whether `at` (a Date) is inside quiet hours like "22:00-07:00", by this computer's clock. */
+export function inQuietHours(quiet, at = new Date()) {
+  const m = /^(\d{2}):(\d{2})-(\d{2}):(\d{2})$/.exec(String(quiet ?? ""));
+  if (!m) return false;
+  const t = at.getHours() * 60 + at.getMinutes(), a = +m[1] * 60 + +m[2], b = +m[3] * 60 + +m[4];
+  return a < b ? t >= a && t < b : t >= a || t < b;
+}
+
+/**
+ * Whether a phone message about `status` goes out now (D-266): it is one of the events in your
+ * notify-on setting, and it isn't quiet hours. The test message always goes.
+ */
+export function allowedNow(status, { notifyOn = null, quiet = null, now = new Date() } = {}) {
+  if (status === "test") return true;
+  if (notifyOn && !notifyOn.has(status)) return false;
+  return !inQuietHours(quiet, now);
+}
+
 /** The statuses that send a phone notification. */
 export const NOTIFY_STATUSES = new Set(["done", "stuck", "waiting", "needs-review"]);

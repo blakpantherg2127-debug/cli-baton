@@ -84,10 +84,10 @@ export class Gateway {
     for (const a of [...builtinAdapters, ...(o.adapters ?? [])]) this.adapters.set(a.id, a);
     const cwd = resolve(o.cwd ?? process.cwd());
     this.cwd = cwd;
-    let raw = {};
+    let raw = {}, projectFile = null;
     if (typeof o.config === "string") raw = await readConfigFile(resolve(cwd, o.config));
     else if (o.config && typeof o.config === "object") raw = o.config;
-    else { const f = findConfigFile(cwd); if (f) raw = await readConfigFile(f); }
+    else { const f = findConfigFile(cwd); if (f) { raw = await readConfigFile(f); projectFile = f; } }
     const shared = o.sharedStateDir === false ? null : (o.sharedStateDir ?? defaultSharedDir(this.env));
     this.sharedDir = shared; // the user's model order lives here too (D-182), read by OpenCode's detection (D-229)
     const hasTargets = raw.targets && Object.keys(raw.targets).length > 0;
@@ -101,6 +101,17 @@ export class Gateway {
     if (!Object.keys(cfg.aliases).length || detect) cfg.aliases = { ...defaultAliases(cfg.targets), ...cfg.aliases };
     this.config = cfg;
     this.settings = cfg.settings;
+    // D-266: a config file found in the project came with the repository. It may make the permissions
+    // stricter than yours, never looser, and it can't add a notification target. A config you name
+    // (--config) or pass in code is your own choice, as before.
+    this.projectConfigFile = projectFile;
+    {
+      const { settingValue, readUserSettings } = await import("./settings.js");
+      const r = settingValue("permissions", { env: {}, project: projectFile ? raw : null, projectFile, user: !projectFile && raw.permissions != null ? { permissions: raw.permissions } : readUserSettings(this.env) });
+      this.permissionSetting = r.value;
+      this.settingNotes = r.ignored ? [r.ignored] : [];
+    }
+    this.notifyConfig = projectFile ? null : cfg.settings?.notify ?? null;
     // State: machine-wide (cooldowns) and project (sessions, memory, ledger).
     this.state = new StateStore({ dir: shared, now: this.now });
     this.stateDir = o.stateDir === false ? null : resolve(cwd, o.stateDir ?? ".clibaton");
@@ -668,7 +679,7 @@ export class Gateway {
     const pick = (v) => { const m = String(v ?? "").trim().toLowerCase(); return PERMISSION_MODES.includes(m) ? m : null; };
     if (pick(opts.permissions)) return pick(opts.permissions);
     if (opts.fullAccess != null) return opts.fullAccess === true ? "full" : "safe";
-    return pick(this.env.CLI_BATON_PERMISSIONS) ?? pick(this.settings?.permissions) ?? "auto";
+    return pick(this.env.CLI_BATON_PERMISSIONS) ?? pick(this.permissionSetting) ?? "auto";
   }
 
   /**
