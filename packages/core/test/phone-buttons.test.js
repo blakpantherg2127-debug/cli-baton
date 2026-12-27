@@ -189,7 +189,8 @@ test("the running watcher answers a Stop press from your phone: cli-baton pauses
   const child = spawn(process.execPath, [CLI, "watch", "--log", join(home, "watch.log")], { env, stdio: "ignore" });
   try {
     const end = Date.now() + 60000;
-    while (Date.now() < end && !pausedSince(state)) await new Promise((r) => setTimeout(r, 200));
+    // The pause comes first, the answer to the phone right after it: wait for both.
+    while (Date.now() < end && !(pausedSince(state) && tg.calls.some((c) => c.method === "answerCallbackQuery"))) await new Promise((r) => setTimeout(r, 200));
     assert.ok(pausedSince(state), `paused by the button; watch log:\n${existsSync(join(home, "watch.log")) ? readFileSync(join(home, "watch.log"), "utf8") : ""}`);
     assert.ok(tg.calls.some((c) => c.method === "answerCallbackQuery"));
     assert.ok(tg.calls.every((c) => !c.url.includes("buttons-secret-part") || c.url.startsWith(`/bot${TOKEN}/`)), "the token only goes to Telegram");
