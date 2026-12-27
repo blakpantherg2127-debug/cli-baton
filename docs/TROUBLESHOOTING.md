@@ -267,8 +267,8 @@ A relay can tell your phone when it ends **done**, **stuck**, **waiting for a us
 **The easy way:** `cli-baton notify setup`. Pick ntfy, Telegram, Discord, Slack, or Apprise (offered when
 the `apprise` command is installed: then every service Apprise knows works too, with your own Apprise
 setup). Paste the one thing it asks for and you get a test message at once. For ntfy, press Enter and it
-makes a topic of your own; for Telegram you paste the bot's token and send the bot any message, and it
-finds your chat by itself. What you paste goes to `notify.json` in your settings folder (only you can
+makes a topic of your own; for Telegram you paste the bot's token and send the bot the number it shows,
+which is how it knows the chat is yours. What you paste isn't shown on the screen; it goes to `notify.json` in your settings folder (only you can
 read it), never into a project, and is never printed. `cli-baton notify` lists what is set up and
 `cli-baton notify remove <service>` stops one. The same message is not sent twice within half an hour.
 

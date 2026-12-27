@@ -67,14 +67,16 @@ export const settingsFile = (env = process.env) => join(configDir(env), "setting
  * (which folders to stay out of, for one), so nothing starts by itself and nothing overwrites the file.
  */
 export function settingsBroken(env = process.env) {
-  const file = settingsFile(env);
-  let why;
+  const file = settingsFile(env), why = whyUnreadable(file);
+  return why && `Your settings file ${file} can't be read (${why}), so cli-baton doesn't know which folders to stay out of. Until that is fixed it starts no work, and agents get safe permissions. Fix the file, or start over with \`cli-baton settings reset --all\` (the old one is kept next to it).`;
+}
+
+/** Why a JSON file of the config folder can't be read, or null: it can, or it isn't there. Never its text. */
+export function whyUnreadable(file) {
   try {
     const j = JSON.parse(readFileSync(file, "utf8").replace(/^\ufeff/, ""));
-    if (j && typeof j === "object" && !Array.isArray(j)) return null;
-    why = "it holds no settings";
-  } catch (e) { if (e.code === "ENOENT" || e.code === "ENOTDIR") return null; why = e.code ?? "it isn't valid JSON"; }
-  return `Your settings file ${file} can't be read (${why}), so cli-baton doesn't know which folders to stay out of. Until that is fixed it starts no work, and agents get safe permissions. Fix the file, or start over with \`cli-baton settings reset --all\` (the old one is kept next to it).`;
+    return j && typeof j === "object" && !Array.isArray(j) ? null : "it holds no settings";
+  } catch (e) { return e.code === "ENOENT" || e.code === "ENOTDIR" ? null : e.code ?? "it isn't valid JSON"; }
 }
 
 /** Reads a JSON file of the config folder: {} when it isn't there or can't be read. */

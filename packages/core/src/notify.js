@@ -8,9 +8,9 @@
 // A notification that fails is a warning, never a failure of the relay.
 
 import { createHash } from "node:crypto";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync, renameSync } from "node:fs";
 import { delimiter, join } from "node:path";
-import { configDir, readJsonFile, writePrivateFile } from "./settings.js";
+import { configDir, readJsonFile, whyUnreadable, writePrivateFile } from "./settings.js";
 
 const TIMEOUT_MS = 10000;
 const APPRISE_MS = 30000;
@@ -22,7 +22,13 @@ const REPEAT_MS = 30 * 60000;   // the same message again within this is left ou
  */
 export const notifyFile = (env = process.env) => join(configDir(env), "notify.json");
 export const readSavedChannels = (env = process.env) => readJsonFile(notifyFile(env));
+/** What to say when that file is there but can't be read (no message goes out by it), or null. */
+export function savedProblem(env = process.env) {
+  const why = whyUnreadable(notifyFile(env));
+  return why && `${notifyFile(env)} can't be read (${why}), so the services saved there get no messages. Set them up again: cli-baton notify setup (the old file is kept next to it)`;
+}
 export function saveChannel(kind, value, env = process.env) {
+  if (savedProblem(env)) renameSync(notifyFile(env), `${notifyFile(env)}.unreadable`);
   const all = readSavedChannels(env);
   if (value == null) delete all[kind]; else all[kind] = value;
   writePrivateFile(notifyFile(env), JSON.stringify(all, null, 2) + "\n");

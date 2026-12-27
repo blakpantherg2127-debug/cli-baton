@@ -1517,7 +1517,7 @@ Then run \`${SELF} detect\` again. \`${SELF} doctor\` explains anything that loo
     }
     case "notify": {
       // Phone notifications (D-160): `notify --test` sends one test message to each channel set up.
-      const { notifyChannels, sendNotification, channelName, readSavedChannels, saveChannel } = await import("../src/notify.js");
+      const { notifyChannels, sendNotification, channelName, readSavedChannels, saveChannel, savedProblem } = await import("../src/notify.js");
       const sub = positional[0];
       if (sub === "setup") {
         // D-267: pick a service, paste, get a test message. Saved in a file only you can read.
@@ -1526,16 +1526,10 @@ Then run \`${SELF} detect\` again. \`${SELF} doctor\` explains anything that loo
         const piped = !process.stdin.isTTY;
         // Piped in (a script): one line per answer, in order; nothing is asked.
         const lines = piped ? readFileSync(0, "utf8").split(/\r?\n/) : null;
-        const { createInterface } = await import("node:readline/promises");
-        const rl = piped ? null : createInterface({ input: process.stdin, output: process.stdout, terminal: true });
-        const ask = async (q) => (piped ? (process.stdout.write(`${q}\n`), lines.shift() ?? "") : rl.question(q));
-        // What you paste isn't shown as you type it.
-        const askSecret = async (q) => {
-          if (piped) { process.stdout.write(`${q}\n`); return lines.shift() ?? ""; }
-          const out = rl.output, write = rl._writeToOutput;
-          rl._writeToOutput = (t) => { if (t.includes(q)) write.call(rl, t); else out.write(t.includes("\n") ? "\n" : ""); };
-          try { return await rl.question(q); } finally { rl._writeToOutput = write; }
-        };
+        const asker = piped ? null : await ns.terminalAsker();
+        const ask = async (q) => (piped ? (process.stdout.write(`${q}\n`), lines.shift() ?? "") : asker.ask(q));
+        // What you paste isn't shown.
+        const askSecret = async (q) => (piped ? ask(q) : asker.askSecret(q));
         try {
           let kind = positional[1]?.toLowerCase();
           if (!kind) {
@@ -1547,7 +1541,7 @@ Then run \`${SELF} detect\` again. \`${SELF} doctor\` explains anything that loo
           }
           const r = await ns.setupService(kind, { ask, askSecret, say: (t) => console.log(t), confirm: async (q) => !piped && /^y(es)?$/i.test((await ask(`${q} [y/N] `)).trim()), project: process.cwd().split(/[\\/]/).filter(Boolean).at(-1) ?? "project" });
           return r.saved ? 0 : 1;
-        } finally { rl?.close(); }
+        } finally { asker?.close(); }
       }
       if (sub === "remove") {
         const kind = positional[1]?.toLowerCase(), saved = readSavedChannels();
@@ -1561,9 +1555,10 @@ Then run \`${SELF} detect\` again. \`${SELF} doctor\` explains anything that loo
       // D-266: a project's config file came with the repository, so its notify section isn't read.
       const fromProject = gw.projectConfigFile && gw.settings?.notify ? gw.projectConfigFile : null;
       await gw.close();
-      if (fromProject) console.error(`  ! ${fromProject} has a "notify" section, which cli-baton no longer reads: a project's file comes with the repository, so somebody else may have written it. Set yours with the environment variables below.`);
+      if (fromProject) console.error(`  ! ${fromProject} has a "notify" section, which cli-baton no longer reads: a project's file comes with the repository, so somebody else may have written it. Set yours with \`cli-baton notify setup\`.`);
       const saved = readSavedChannels();
       const { channels, problems } = notifyChannels(process.env, config, saved);
+      if (savedProblem()) problems.unshift(savedProblem());
       for (const p of problems) console.error(`  ✗ ${p}`);
       if (!flags.has("--test")) {
         console.log(channels.length ? `Phone notifications go to: ${channels.map((c) => `${channelName(c)} (${c.from})`).join(", ")}. \`cli-baton notify --test\` sends a test message; \`cli-baton notify setup\` adds another.` : NOTIFY_SETUP);
