@@ -81,7 +81,7 @@ test("a repository with no commits yet", () => {
 test("no test command found", () => {
   const r = baton(repo({ files: { "a.txt": "hi\n" } }), envFor(), "relay", "do x");
   assert.equal(r.status, 1);
-  assert.match(r.out, /relay needs --verify: the command that proves the task is done\nhint: .*Pass the command that shows the task is done, for example --verify "npm test"\. With no check at all, --verify "exit 0"/);
+  assert.match(r.out, /relay needs --verify: the command that proves the task is done\nhint: .*Pass the command that shows the task is done, for example --verify "npm test"\. No tests at all\? --verify auto: done is then decided by checking the work against what you asked/);
 });
 
 test("uncommitted changes in the way (in place)", () => {
@@ -97,7 +97,7 @@ test("no agent ready", { skip: posix }, () => {
   const env = envFor({ PATH: sealedPath(tmp("errors-path-")) });
   delete env.CLAUDE_BIN;
   const r = baton(dir, env, "relay", "do x", "--setup", "none");
-  assert.match(r.out, /No agent can continue: none is ready and none is waiting for a reset \(sign-in or install problems\)\. `cli-baton doctor` shows why\./);
+  assert.match(r.out, /nothing was started\. No coding agent found\. Install one and sign in to it[\s\S]*Claude Code: npm i -g/);
 });
 
 test("every agent at its usage limit", async () => {

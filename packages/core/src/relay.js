@@ -15,6 +15,7 @@ import { existsSync, readFileSync, writeFileSync, statSync, renameSync, copyFile
 import { join, dirname, basename, relative, resolve } from "node:path";
 import { createHash, randomBytes } from "node:crypto";
 import { GatewayError } from "./errors.js";
+import { firstRunLines } from "./first-run.js";
 import { runProcess } from "./process.js";
 import { continuationTargets, resolveOn, pickUp } from "./continue.js";
 import { ignoreStateDir, scopeText, scopeLine } from "./interactive.js";
@@ -554,7 +555,7 @@ function chosenVerify(found, info, cwd, optional = false) {
   }
   if (!found) {
     const s = cwd ? suggestVerify(cwd) : null;
-    throw new GatewayError("relay needs --verify: the command that proves the task is done", { code: "INVALID_REQUEST", hint: `cli-baton found no test command in the session or the project. Pass the command that shows the task is done${s ? `; for this project, --verify "${s}" checks that it still builds` : ', for example --verify "npm test"'}. With no check at all, --verify "exit 0" leaves done to the check of what was asked (a reading of your goal against the work).` });
+    throw new GatewayError("relay needs --verify: the command that proves the task is done", { code: "INVALID_REQUEST", hint: `cli-baton found no test command in the session or the project. Pass the command that shows the task is done${s ? `; for this project, --verify "${s}" checks that it still builds` : ', for example --verify "npm test"'}. No tests at all? --verify auto: done is then decided by checking the work against what you asked.` });
   }
   info(`  checking the work with \`${found.command}\` (${found.why}; --verify "<command>" picks another)`);
   return found;
@@ -820,10 +821,14 @@ async function runRelay(gw, o) {
     info(`The relay on ${st.branch} had finished; reopening it for the correction.`);
     st.status = "stuck";
   }
+  // With nobody to do the work, say so before anything is saved: it started and ended "stuck" (D-281).
+  // Last of the checks: what you typed, or an empty session, is said first.
+  const someoneToWork = () => { if (gw.config?.targets && !Object.keys(gw.config.targets).length) throw new GatewayError(`nothing was started. ${firstRunLines([]).join("\n")}`, { code: "NO_TARGETS", hint: "`cli-baton doctor` shows what cli-baton looked for." }); };
   if (!st) {
-    if (!o.goal && !o.pickup) throw new GatewayError('usage: cli-baton relay "<goal>" --verify "<test command>"   (or --pickup to finish your latest Claude Code, Codex or Antigravity session)', { code: "INVALID_REQUEST" });
+    if (!o.goal && !o.pickup) throw new GatewayError('usage: cli-baton relay "<goal>" --verify "<test command>"   (or --pickup to finish your latest Claude Code, Codex or Antigravity session)', { code: "INVALID_REQUEST", hint: 'Say what you want done, like: cli-baton relay "add a search box to the page". Your tests are found by themselves; without any, add --verify auto.' });
     // No --verify: the project's own test command (D-170). A pickup looks at its session first, below.
     if (!o.verify && !o.pickup) ({ command: o.verify, from: o.verifyFrom } = chosenVerify(inferVerify({ cwd: o.cwd }), info, o.cwd, o.verifyAuto));
+    if (!o.pickup) someoneToWork();
     const stamp = new Date(now()).toISOString().replace(/[-:]/g, "").replace(/\..*$/, "").replace("T", "-");
     const base = (await git(o.cwd, ["rev-parse", "HEAD"], o.signal)).out || null;
     if (o.worktree && !o.pickup) {
@@ -868,6 +873,7 @@ async function runRelay(gw, o) {
       throw new GatewayError(`the ${({ claude: "Claude Code", codex: "Codex", agy: "Antigravity" })[picked.source.tool] ?? picked.source.tool} session has no request in it, so there is nothing to finish`, { code: "INVALID_REQUEST", hint: 'Say what to do: `cli-baton relay --pickup "<what the session was doing>"` adds it as the goal, or `cli-baton relay "<goal>"` starts fresh.' });
     }
     if (!o.verify) ({ command: o.verify, from: o.verifyFrom } = chosenVerify(inferVerify({ cwd: o.cwd, records: picked ? gw.sessionStore.records(picked.id) : null, tool: picked?.source?.tool }), info, o.cwd, o.verifyAuto));
+    someoneToWork();
     if (plain) {
       lockRelay(gw, o, { worktree: null }); // before anything is saved: another relay's saved folder must not be replaced
       const edited = picked ? gw.sessionStore.records(picked.id).filter((r) => r.type === "file" && r.path).map((r) => String(r.path)) : [];
@@ -2102,7 +2108,7 @@ export async function relayPlan(gw, o) {
   const modes = gw.permissionModes ? await gw.permissionModes({ fullAccess: o.fullAccess, permissions: o.permissions }).catch(() => []) : [];
   const mode = gw.permissionMode?.({ fullAccess: o.fullAccess, permissions: o.permissions }) ?? "safe";
   const problems = [];
-  if (!verify) problems.push('no test command found: pass --verify "<command>"');
+  if (!verify) problems.push('no test command found: pass --verify "<command>", or --verify auto to have the work checked against what you asked');
   const no = plain ? refusal(o.cwd) : null;
   if (no) problems.push(`it can't work in ${o.cwd}: ${no}`);
   if (plain && o.pr) problems.push("--pr needs a git repository");
@@ -2125,7 +2131,7 @@ export function renderPlan(p) {
   const out = [];
   out.push("Plan (nothing has run: no model call, no branch, no worktree):");
   out.push(`  goal: ${p.goal ?? "(none)"}${p.pickup ? ` (from your ${p.pickup.tool ?? "agent"} session ${p.pickup.id})` : ""}`);
-  out.push(`  tests: ${p.verify ? `\`${p.verify.command}\` (${p.verify.why})` : "none found"}`);
+  out.push(`  tests: ${p.verify?.from === "none" ? "none found, so the work is checked against what you asked" : p.verify ? `\`${p.verify.command}\` (${p.verify.why})` : "none found"}`);
   out.push(`  setup: ${p.inPlace ? p.folder ? "none" : "none (it works in your checkout)" : p.setup ? `\`${p.setup}\` (${p.setupFrom})` : `none (${p.setupFrom ?? "no lock file"})`}`);
   out.push(`  permissions: ${p.permissions.mode}${p.permissions.agents.length ? ` · ${p.permissions.agents.map((a) => `${a.adapter ?? a.target}: ${a.label}`).join(", ")}` : ""}`);
   out.push(`  agents, in order: ${p.agents.length ? p.agents.join(", ") : "none ready"} (${p.agentsWhy.join("; ")})`);

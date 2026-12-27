@@ -14,6 +14,15 @@ export function agentsFound(detected = []) {
   return detected.filter((d) => d.found && AGENT_CLIS[d.adapter]).map((d) => d.adapter);
 }
 
+/**
+ * The agents to list one by one: the four a relay works with, and whatever else was found. The rest go in
+ * one line: ten rows of "not installed" told a new user nothing about which one to get (D-281).
+ */
+export function worthListing(detected = [], keep = () => false) {
+  const rows = detected.filter((d) => d.found || AGENT_CLIS[d.adapter] || keep(d)), rest = detected.filter((d) => !rows.includes(d)).map((d) => d.adapter);
+  return { rows, rest: rest.length ? [`· also looked for: ${rest.join(", ")}`] : [] };
+}
+
 /** The next steps for none or one agent, as lines; [] with two or more. */
 export function firstRunLines(agents) {
   if (!agents.length) {
