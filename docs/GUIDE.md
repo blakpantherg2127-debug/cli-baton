@@ -83,7 +83,9 @@ default. **A project file can only make things stricter**: it comes with a clone
 may have written it. It can choose `safe` permissions, turn takeover off for its folder, lower the token limit
 and add folders to leave alone. A looser value there (full permissions, takeover on, a higher limit) is left
 out, and `cli-baton settings` says so. It can't add a notification target, and the settings that are about you
-(agents, notifications, quiet hours) aren't read from it at all.
+(agents, notifications, quiet hours) aren't read from it at all. Its `targets` may choose agents, models and
+effort, but not a program, extra arguments, a server or a key (`bin`, `extraArgs`, `baseUrl`, `apiKeyEnv`):
+for those, name the file yourself with `--config clibaton.config.json`.
 
 ## What `relay` can and can't do
 
