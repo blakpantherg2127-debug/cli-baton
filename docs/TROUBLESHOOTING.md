@@ -308,7 +308,9 @@ presses only while a button waits, and opens no port. Only the chat you set up m
 works once and is gone a day later. Typing to the bot does nothing: it never takes a typed message as a
 command. ntfy, Discord and Slack get the same messages without buttons (anyone who knows an ntfy topic's
 name can read it, and webhooks only send). No watcher running means no buttons, since nothing would
-answer them.
+answer them, and neither does a group or a channel, where anyone could press. Two computers with cli-baton
+need a bot each: Telegram gives a press to whichever asks first, and the other one's button then says it
+expired.
 
 **"No pull request: …" after `relay --pr`.** The relay is done; only the draft pull request
 wasn't made. The message says why and what to run. The usual causes:
