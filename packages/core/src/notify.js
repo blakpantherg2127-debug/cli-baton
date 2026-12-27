@@ -7,39 +7,82 @@
 // pull request's link if there is one. Never code, diffs, file contents, tokens or the goal's text.
 // A notification that fails is a warning, never a failure of the relay.
 
+import { createHash } from "node:crypto";
+import { existsSync, readFileSync, renameSync } from "node:fs";
+import { delimiter, join } from "node:path";
+import { configDir, readJsonFile, whyUnreadable, writePrivateFile } from "./settings.js";
+
 const TIMEOUT_MS = 10000;
+const APPRISE_MS = 30000;
+const REPEAT_MS = 30 * 60000;   // the same message again within this is left out (D-267)
 
 /**
- * The channels set up, from the environment first, then the config file's `notify` section:
+ * Your channels, as `cli-baton notify setup` saved them (D-267): a file in your own config folder that only
+ * you can read, never in a project, and never printed. { ntfy, telegram: { token, chat }, discord, slack, apprise: { tag } }
+ */
+export const notifyFile = (env = process.env) => join(configDir(env), "notify.json");
+export const readSavedChannels = (env = process.env) => readJsonFile(notifyFile(env));
+/** What to say when that file is there but can't be read (no message goes out by it), or null. */
+export function savedProblem(env = process.env) {
+  const why = whyUnreadable(notifyFile(env));
+  return why && `${notifyFile(env)} can't be read (${why}), so the services saved there get no messages. Set them up again: cli-baton notify setup (the old file is kept next to it)`;
+}
+export function saveChannel(kind, value, env = process.env) {
+  if (savedProblem(env)) renameSync(notifyFile(env), `${notifyFile(env)}.unreadable`);
+  const all = readSavedChannels(env);
+  if (value == null) delete all[kind]; else all[kind] = value;
+  writePrivateFile(notifyFile(env), JSON.stringify(all, null, 2) + "\n");
+  return all;
+}
+
+/** The Apprise command on this computer, or null (D-267): with it, every service Apprise knows works too. */
+export function findApprise(env = process.env, platform = process.platform) {
+  const key = Object.keys(env).find((k) => k.toUpperCase() === "PATH") ?? "PATH";
+  const names = platform === "win32" ? ["apprise.exe"] : ["apprise"];
+  for (const d of String(env[key] ?? "").split(platform === "win32" ? ";" : delimiter).filter(Boolean)) for (const n of names) { const f = join(d, n); if (existsSync(f)) return f; }
+  return null;
+}
+
+/**
+ * The channels set up: the environment first, then what `notify setup` saved (`saved`), then the `notify`
+ * section of a config file you named:
  *   ntfy:     CLI_BATON_NTFY (a topic URL)                    or notify.ntfy
  *   Telegram: CLI_BATON_TELEGRAM_TOKEN + CLI_BATON_TELEGRAM_CHAT or notify.telegram.{token, chat}
  *   Discord:  CLI_BATON_DISCORD_WEBHOOK (a webhook URL)       or notify.discord
- * @returns {{ channels: Array<{kind: string}>, problems: string[] }}
+ *   Slack:    CLI_BATON_SLACK_WEBHOOK (an incoming webhook)   or notify.slack
+ *   Apprise:  notify.apprise ({ tag } or true): the apprise command with your own Apprise setup
+ * @returns {{ channels: Array<{kind: string, from: string}>, problems: string[] }}
  */
-export function notifyChannels(env = process.env, config = {}) {
-  const c = config && typeof config === "object" ? config : {};
+export function notifyChannels(env = process.env, config = {}, saved = {}) {
+  const file = config && typeof config === "object" ? config : {}, mine = saved && typeof saved === "object" ? saved : {};
+  const c = { ...file, ...Object.fromEntries(Object.entries(mine).filter(([, v]) => v != null)) };
+  const fromOf = (e, k) => (String(env[e] ?? "").trim() ? "environment" : Object.hasOwn(mine, k) ? "your settings" : "config file");
   const pick = (e, v) => String(env[e] ?? "").trim() || (typeof v === "string" ? v.trim() : "");
   const channels = [], problems = [];
   const ntfy = pick("CLI_BATON_NTFY", c.ntfy);
-  if (ntfy) { if (isHttpUrl(ntfy)) channels.push({ kind: "ntfy", url: ntfy }); else problems.push("ntfy: CLI_BATON_NTFY must be a topic URL, like https://ntfy.sh/<your-topic>"); }
+  if (ntfy) { if (isHttpUrl(ntfy)) channels.push({ kind: "ntfy", url: ntfy, from: fromOf("CLI_BATON_NTFY", "ntfy") }); else problems.push("ntfy: CLI_BATON_NTFY must be a topic URL, like https://ntfy.sh/<your-topic>"); }
   const token = pick("CLI_BATON_TELEGRAM_TOKEN", c.telegram?.token), chat = pick("CLI_BATON_TELEGRAM_CHAT", c.telegram?.chat != null ? String(c.telegram.chat) : "");
   if (token || chat) {
     if (!token || !chat) problems.push(`Telegram: set both CLI_BATON_TELEGRAM_TOKEN and CLI_BATON_TELEGRAM_CHAT (${token ? "the chat" : "the token"} is missing)`);
     else if (!/^\d+:[\w-]+$/.test(token)) problems.push("Telegram: CLI_BATON_TELEGRAM_TOKEN doesn't look like a bot token (digits, a colon, then letters)");
-    else channels.push({ kind: "telegram", token, chat });
+    else channels.push({ kind: "telegram", token, chat, from: fromOf("CLI_BATON_TELEGRAM_TOKEN", "telegram") });
   }
   const discord = pick("CLI_BATON_DISCORD_WEBHOOK", c.discord);
-  if (discord) { if (isDiscordWebhook(discord)) channels.push({ kind: "discord", url: discord }); else problems.push("Discord: CLI_BATON_DISCORD_WEBHOOK must be a webhook URL, like https://discord.com/api/webhooks/<id>/<token>"); }
+  if (discord) { if (isDiscordWebhook(discord)) channels.push({ kind: "discord", url: discord, from: fromOf("CLI_BATON_DISCORD_WEBHOOK", "discord") }); else problems.push("Discord: CLI_BATON_DISCORD_WEBHOOK must be a webhook URL, like https://discord.com/api/webhooks/<id>/<token>"); }
+  const slack = pick("CLI_BATON_SLACK_WEBHOOK", c.slack);
+  if (slack) { if (isSlackWebhook(slack)) channels.push({ kind: "slack", url: slack, from: fromOf("CLI_BATON_SLACK_WEBHOOK", "slack") }); else problems.push("Slack: the webhook must be an incoming webhook URL, like https://hooks.slack.com/services/T…/B…/…"); }
+  if (c.apprise) channels.push({ kind: "apprise", tag: typeof c.apprise === "object" && typeof c.apprise.tag === "string" && /^[\w,.-]{1,64}$/.test(c.apprise.tag) ? c.apprise.tag : null, from: Object.hasOwn(mine, "apprise") ? "your settings" : "config file" });
   return { channels, problems };
 }
 
-function isHttpUrl(s) { try { const u = new URL(s); return (u.protocol === "https:" || u.protocol === "http:") && Boolean(u.hostname) && u.pathname.length > 1; } catch { return false; } }
-function isDiscordWebhook(s) { try { const u = new URL(s); return u.protocol === "https:" && /^(?:\w+\.)?discord(?:app)?\.com$/.test(u.hostname) && u.pathname.startsWith("/api/webhooks/"); } catch { return false; } }
+export function isHttpUrl(s) { try { const u = new URL(s); return (u.protocol === "https:" || u.protocol === "http:") && Boolean(u.hostname) && u.pathname.length > 1; } catch { return false; } }
+export function isSlackWebhook(s) { try { const u = new URL(s); return u.protocol === "https:" && u.hostname === "hooks.slack.com" && /^\/services\/[\w/-]+$/.test(u.pathname); } catch { return false; } }
+export function isDiscordWebhook(s) { try { const u = new URL(s); return u.protocol === "https:" && /^(?:\w+\.)?discord(?:app)?\.com$/.test(u.hostname) && u.pathname.startsWith("/api/webhooks/"); } catch { return false; } }
 
 /** The channel as a person would name it, with no token or secret part of a URL. */
 export function channelName(ch) {
   if (ch.kind === "ntfy") { try { return `ntfy (${new URL(ch.url).host})`; } catch { return "ntfy"; } }
-  return ch.kind === "telegram" ? "Telegram" : ch.kind === "discord" ? "Discord" : ch.kind;
+  return { telegram: "Telegram", discord: "Discord", slack: "Slack", apprise: "Apprise" }[ch.kind] ?? ch.kind;
 }
 
 /**
@@ -70,32 +113,63 @@ function scrub(text, ch) {
   return s.replace(/bot\d+:[\w-]+/g, "bot<token>").slice(0, 200);
 }
 
-async function sendOne(ch, msg, fetchFn) {
+async function sendOne(ch, msg, fetchFn, { run, env }) {
   const signal = AbortSignal.timeout(TIMEOUT_MS);
   let res;
   if (ch.kind === "ntfy") {
     // ntfy takes the body as the message; the title goes in a header, which must be plain ASCII.
     res = await fetchFn(ch.url, { method: "POST", body: msg.body, headers: { Title: msg.title.replace(/[^\x20-\x7e]/g, "-"), Tags: "baton" }, signal });
   } else if (ch.kind === "telegram") {
-    res = await fetchFn(`https://api.telegram.org/bot${ch.token}/sendMessage`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ chat_id: ch.chat, text: `${msg.title}\n${msg.body}`, disable_web_page_preview: true }), signal });
+    res = await fetchFn(`${telegramApi(env)}/bot${ch.token}/sendMessage`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ chat_id: ch.chat, text: `${msg.title}\n${msg.body}`, disable_web_page_preview: true }), signal });
   } else if (ch.kind === "discord") {
     res = await fetchFn(ch.url, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ content: `**${msg.title}**\n${msg.body}`.slice(0, 1900), allowed_mentions: { parse: [] } }), signal });
+  } else if (ch.kind === "slack") {
+    res = await fetchFn(ch.url, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ text: `*${msg.title}*\n${msg.body}`.slice(0, 3000) }), signal });
+  } else if (ch.kind === "apprise") {
+    // Your own Apprise setup decides where it goes; cli-baton keeps no address or key for it.
+    const bin = ch.bin ?? findApprise(env);
+    if (!bin) throw new Error("the apprise command isn't on PATH any more");
+    const r = await run({ bin, args: ["-t", msg.title, "-b", msg.body, ...(ch.tag ? ["-g", ch.tag] : [])], timeoutMs: APPRISE_MS, env });
+    if (r.code !== 0) throw new Error(`apprise ended with exit code ${r.code}${r.code === 3 ? " (no service has that tag)" : r.code === 4 ? " (some services failed)" : ""}`);
+    return;
   } else throw new Error(`unknown channel ${ch.kind}`);
   if (!res || !res.ok) throw new Error(`HTTP ${res?.status ?? "no response"}`);
 }
 
+/** Telegram's Bot API: api.telegram.org, or your own Bot API server (CLI_BATON_TELEGRAM_API), which tests use too. */
+export const telegramApi = (env = process.env) => String(env?.CLI_BATON_TELEGRAM_API ?? "").replace(/\/+$/, "") || "https://api.telegram.org";
+
+async function defaultRun(o) { const { runProcess } = await import("./process.js"); return runProcess(o); }
+
+/**
+ * The same message within REPEAT_MS is left out (D-267): a relay resumed again and again, or two relays
+ * ending alike, would otherwise say the same thing over and over. Kept in `dir` (the shared state).
+ */
+function repeated(dir, msg, now) {
+  if (!dir) return { seen: false, keep: () => {} };
+  const file = join(dir, "notify-sent.json"), key = createHash("sha256").update(`${msg.title}\n${msg.body}`).digest("hex").slice(0, 32);
+  let sent = {}; try { sent = JSON.parse(readFileSync(file, "utf8")) ?? {}; } catch { /* none yet */ }
+  const fresh = Object.fromEntries(Object.entries(sent).filter(([, at]) => now - at < REPEAT_MS));
+  return { seen: Boolean(fresh[key]), keep: () => { try { writePrivateFile(file, JSON.stringify({ ...fresh, [key]: now })); } catch { /* a notification never stops a relay */ } } };
+}
+
 /**
  * Sends one message to every channel set up. Never throws: each channel's result comes back, and a
- * failure is a warning for the caller to print.
+ * failure is a warning for the caller to print. `saved`: what `notify setup` saved; `dedupeDir`: where
+ * messages already sent are remembered, so a repeat is left out (the test message always goes).
  * @returns {Promise<Array<{channel: string, ok: boolean, error?: string}>>}
  */
-export async function sendNotification(message, { env = process.env, config = {}, fetch: fetchFn = globalThis.fetch } = {}) {
-  const { channels } = notifyChannels(env, config);
+export async function sendNotification(message, { env = process.env, config = {}, saved = {}, dedupeDir = null, only = null, now = Date.now(), fetch: fetchFn = globalThis.fetch, run = defaultRun } = {}) {
+  const { channels } = notifyChannels(env, config, saved);
   const msg = notifyMessage(message);
-  return Promise.all(channels.map(async (ch) => {
-    try { await sendOne(ch, msg, fetchFn); return { channel: channelName(ch), ok: true }; }
+  const rep = message?.status === "test" ? { seen: false, keep: () => {} } : repeated(dedupeDir, msg, now);
+  if (rep.seen) return [];
+  const results = await Promise.all(channels.filter((ch) => !only || ch.kind === only).map(async (ch) => {
+    try { await sendOne(ch, msg, fetchFn, { run, env }); return { channel: channelName(ch), ok: true }; }
     catch (e) { return { channel: channelName(ch), ok: false, error: scrub(e?.name === "TimeoutError" ? `no answer in ${TIMEOUT_MS / 1000} s` : e?.message ?? e, ch) }; }
   }));
+  if (results.some((r) => r.ok)) rep.keep();
+  return results;
 }
 
 /** Whether `at` (a Date) is inside quiet hours like "22:00-07:00", by this computer's clock. */

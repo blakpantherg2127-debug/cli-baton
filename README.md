@@ -67,7 +67,7 @@ itself, or name one with `--verify "<command>"`: "done" means it passes. When a 
 session and there are no tests, it checks the work against what you asked.
 
 Then work as usual. When an agent hits its limit, you get a notification, and with `--relay auto` the
-relay is already running.
+relay is already running. Want it on your phone too? `cli-baton notify setup`.
 
 ## The commands you'll use
 
