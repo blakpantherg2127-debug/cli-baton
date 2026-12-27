@@ -294,7 +294,7 @@ ul{margin:6px 0 0 18px;padding:0}button.copy{font-size:12px;margin-left:6px}deta
 <h2>Queued</h2><div id="queued"></div>
 <h2>Recent</h2><div id="recent"></div></div>
 <h2>Agents</h2><p class="muted" id="order"></p><div id="agents"></div><p class="muted"><button id="rc" type="button">Refresh Claude usage</button> <span id="rcs">makes one tiny Claude call (Haiku, one word), which uses a sliver of the usage it reads</span></p>
-<div id="setwrap" hidden><h2>Settings</h2><p class="muted" id="setnote"></p><div id="settings"></div></div>
+<div id="setwrap" hidden><h2>Settings</h2><p class="muted" id="setnote"></p><p id="setphone"></p><div id="settings"></div></div>
 <div id="devwrap" hidden><h2>Devices</h2><div id="devices"></div></div>
 <div id="act2"><h2>Spending</h2><div id="spend"></div>
 <h2>Verification</h2><div id="finished"></div>
@@ -431,6 +431,7 @@ function setInput(x,can){const dis=can?"":" disabled";const v=Array.isArray(x.va
  return '<input data-set="'+esc(x.name)+'" value="'+esc(v)+'" placeholder="'+esc(x.default)+'" aria-label="'+esc(x.label)+'"'+dis+'>'}
 async function loadSettings(){const r=await fetch("/settings.json",{headers:auth()});if(!r.ok)return;const j=await r.json();$("setwrap").hidden=false;
  $("setnote").textContent=(j.broken?j.broken+" ":"")+(j.canChange?"Each takes effect for the next relay and the next limit. A project's clibaton.config.json can make them stricter for its folder (cli-baton settings there shows it).":"Settings are changed on the computer running cli-baton; this device can only read them.")+(setMsg?" "+setMsg:"");
+ const ph=j.phone||[];$("setphone").innerHTML=ph.length?'Phone messages go to '+ph.map(esc).join(", ")+'.':'Phone messages are not set up. On this computer, open a terminal and run <code>cli-baton notify setup</code> '+copy("cli-baton notify setup","copy")+': it asks which app and sends a test message.';
  $("settings").innerHTML='<table><tr><th>setting</th><th>value</th><th>from</th><th></th></tr>'+j.settings.map((x)=>'<tr><td><b>'+esc(x.label)+'</b><div class="muted">'+esc(x.help)+'</div></td><td>'+setInput(x,j.canChange)+'</td><td class="muted">'+esc(x.from==="user"?"your settings":x.from)+'</td><td>'+(j.canChange?'<button type="button" class="setsave" data-name="'+esc(x.name)+'">Save</button>'+(x.from==="user"?' <button type="button" class="setreset" data-name="'+esc(x.name)+'">Default</button>':''):'')+'</td></tr>').join("")+'</table>'}
 async function saveSetting(name,reset){const el=document.querySelector('[data-set="'+name+'"]');const body=reset?{name,reset:true}:{name,value:el?el.value:""};
  const r=await fetch("/settings",{method:"POST",headers:{...auth(),"content-type":"application/json"},body:JSON.stringify(body)});const j=await r.json().catch(()=>({}));setMsg=j.ok?(j.text||"Saved."):"Not saved: "+(j.reason||j.error||r.status);loadSettings().catch(()=>{})}
@@ -678,7 +679,10 @@ export async function serveDashboard({ gateway, token, host = "127.0.0.1", port 
         const a = allow(req);
         if (!a.ok) return refuse(a);
         const st = await import("./settings.js");
-        return send(200, { settings: st.settingsData(st.resolveSettings({ env: gateway.env ?? process.env })), canChange: a.via === "token", broken: st.settingsBroken(gateway.env ?? process.env) });
+        // Phone messages too (D-271): whether any are set up, and the one command that does it. Names only, never a key.
+        const n = await import("./notify.js"), env = gateway.env ?? process.env;
+        const phone = n.notifyChannels(env, gateway.notifyConfig, n.readSavedChannels(env)).channels.map((c) => n.channelName(c).replace(/ \(.*\)$/, ""));
+        return send(200, { settings: st.settingsData(st.resolveSettings({ env })), canChange: a.via === "token", broken: st.settingsBroken(env), phone });
       }
       if (req.method === "POST" && url.pathname === "/settings") {
         const a = allow(req, { post: true });
