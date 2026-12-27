@@ -697,6 +697,8 @@ async function main() {
       const soonLib = await import("../src/limit-soon.js"), notifyLib = await import("../src/notify.js");
       const soon = soonLib.soonWatcher({
         threshold: () => settingsLib.settingValue("switch-at").value,
+        // A relay's own agents switch by themselves: in its worktree, or in a folder a relay is working in.
+        skip: (u) => Boolean(u.cwd) && (Boolean(settingsLib.insideNeverTouch(u.cwd, [join(defaultSharedDir(), "worktrees")])) || relayActive(readRelay({ stateDir: projectStateDir(u.cwd) }))),
         warn: (x) => {
           const rows = settingsLib.resolveSettings(x.cwd ? settingsLib.readProjectSettingsSync(x.cwd, { yaml: YAML, findConfigFile }) : {}), value = (n) => rows.find((r) => r.name === n).value;
           const m = soonLib.soonMessage(x, { takeover: Boolean(verify) || value("takeover") });

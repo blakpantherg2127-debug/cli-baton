@@ -51,6 +51,40 @@ test("one warning per window, at the switch-at percent, with the time left from 
   assert.equal(full.feed({ ...codexUsage(tok(100, t0, 10)), cwd: "/w" }), null);
 });
 
+test("a reset time that moves by a few seconds is the same window: still one warning, still a pace", () => {
+  const warned = [], t0 = Date.now(), reset = t0 + 7200000;
+  const s = soonWatcher({ threshold: () => 85, warn: (w) => warned.push(w) });
+  // Codex's records of one window name resets that differ by seconds (D-227).
+  const at = (pct, min, off) => ({ tool: "codex", cwd: "/w", at: t0 + min * 60000, windows: [{ name: "5-hour", usedPercent: pct, resetsAt: reset + off * 1000 }] });
+  s.feed(at(70, 0, 0));
+  s.feed(at(86, 30, 3));
+  s.feed(at(88, 32, -2));
+  s.feed(at(90, 34, 5));
+  assert.equal(warned.length, 1);
+  assert.ok(warned[0].wallAt, "the pace was read across the moving reset");
+});
+
+test("a week that is nearly used up doesn't hide the 5-hour window filling after it", () => {
+  const warned = [], t0 = Date.now();
+  const s = soonWatcher({ threshold: () => 85, warn: (w) => warned.push(w.window) });
+  const at = (five, week, min) => ({ ...codexUsage(tok(five, t0 + min * 60000, week)), cwd: "/w" });
+  s.feed(at(20, 95, 0));
+  s.feed(at(70, 95, 10));
+  s.feed(at(87, 95, 20));
+  s.feed(at(91, 96, 25));
+  assert.deepEqual(warned, ["weekly", "5-hour"]);
+});
+
+test("cli-baton's own relay isn't a session you use: no warning, and yours in that folder still gets one", () => {
+  let relay = true;
+  const warned = [];
+  const s = soonWatcher({ threshold: () => 85, warn: (w) => warned.push(w), skip: () => relay });
+  assert.equal(s.feed({ ...codexUsage(tok(90)), cwd: "/w" }), null);
+  relay = false;
+  assert.ok(s.feed({ ...codexUsage(tok(91)), cwd: "/w" }));
+  assert.equal(warned.length, 1);
+});
+
 test("the message: how full, the time left or the reset, a clean handover, and that the session is left alone", () => {
   const now = Date.now();
   const m = soonMessage({ tool: "codex", cwd: "/work/shop", window: "5-hour", usedPercent: 88, wallAt: now + 25 * 60000, resetsAt: now + 3 * 3600000 }, { now });

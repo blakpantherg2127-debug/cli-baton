@@ -26,16 +26,18 @@ export function codexUsage(line) {
   return windows.length ? { tool: "codex", at: Date.parse(r.timestamp) || null, windows } : null;
 }
 
-/** The fullest window still filling: the one that would stop the session first. */
-const fullest = (windows, now) => [...windows].filter((w) => w.usedPercent < 100 && (!w.resetsAt || w.resetsAt > now)).sort((a, b) => b.usedPercent - a.usedPercent)[0] ?? null;
+const SAME_RESET_MS = 5 * 60000;      // two records of one window name resets that differ by seconds (D-227)
+/** Whether two readings are of one window, before it reset. */
+const sameWindow = (a, b) => a.name === b.name && (a.resetsAt === b.resetsAt || (a.resetsAt != null && b.resetsAt != null && Math.abs(a.resetsAt - b.resetsAt) < SAME_RESET_MS));
 
 /**
  * Keeps each session's recent readings and calls `warn` once per window (until it resets) when one reaches
- * `threshold()` percent (the switch-at setting; 100 turns the warning off).
+ * `threshold()` percent (the switch-at setting; 100 turns the warning off). `skip(reading)`: true for work
+ * that isn't a session you use (cli-baton's own relay, which switches agents by itself).
  */
-export function soonWatcher({ threshold = () => 85, warn, now = Date.now }) {
+export function soonWatcher({ threshold = () => 85, warn, skip = () => false, now = Date.now }) {
   const readings = new Map(); // tool|cwd → [{ at, windows }]
-  const warned = new Set();   // tool|cwd|window|resetsAt
+  let warned = [];            // { place, name, resetsAt }
   return {
     /** One reading: { tool, cwd, sessionId, at, windows }. Returns the warning given, or null. */
     feed(u) {
@@ -45,13 +47,13 @@ export function soonWatcher({ threshold = () => 85, warn, now = Date.now }) {
       const list = (readings.get(place) ?? []).filter((r) => at - r.at <= PACE_MS);
       list.push({ at, windows: u.windows });
       readings.set(place, list.slice(-50));
-      const w = fullest(u.windows, at);
-      if (!w || w.usedPercent < t) return null;
-      const key = `${place}|${w.name}|${w.resetsAt ?? ""}`;
-      if (warned.has(key)) return null;
-      warned.add(key);
+      // The fullest window still filling that hasn't been warned about: a nearly used-up week must not
+      // hide the 5-hour window that stops the session today.
+      const w = u.windows.filter((x) => x.usedPercent >= t && x.usedPercent < 100 && (!x.resetsAt || x.resetsAt > at)).sort((a, b) => b.usedPercent - a.usedPercent).find((x) => !warned.some((k) => k.place === place && sameWindow(k, x)));
+      if (!w || skip(u)) return null;
+      warned.push({ place, name: w.name, resetsAt: w.resetsAt ?? null });
       // The pace: the oldest reading of the same window in this reset period, and this one.
-      const first = list.find((r) => r.windows.some((x) => x.name === w.name && x.resetsAt === w.resetsAt && x.usedPercent < w.usedPercent));
+      const first = list.find((r) => r.windows.some((x) => sameWindow(x, w) && x.usedPercent < w.usedPercent));
       const snap = (r) => ({ at: r.at, allowed: null, windows: r.windows.filter((x) => x.name === w.name) });
       const wallAt = first ? predictWall(snap(first), snap({ at, windows: u.windows })) : null;
       const out = { tool: u.tool, cwd: u.cwd ?? null, sessionId: u.sessionId ?? null, window: w.name, usedPercent: Math.round(w.usedPercent), resetsAt: w.resetsAt, wallAt: wallAt && wallAt > at ? wallAt : null, at };
@@ -59,7 +61,7 @@ export function soonWatcher({ threshold = () => 85, warn, now = Date.now }) {
       return out;
     },
     /** Forgets what it warned about once its window has reset, so the next one can be warned about. */
-    sweep(at = now()) { for (const k of warned) { const r = Number(k.split("|").at(-1)); if (r && r <= at) warned.delete(k); } }
+    sweep(at = now()) { warned = warned.filter((k) => !(k.resetsAt && k.resetsAt <= at)); }
   };
 }
 
