@@ -54,7 +54,6 @@ import { inferVerify } from "./infer-verify.js";
 import { projectChecks, runProjectCheck, describeProjectFailure, notInstalled, loosenedConfig, checksWithOriginalConfig } from "./project-checks.js";
 export { TEST_FILE, TEST_DATA };
 import { takeRelayLock, pidAlive, readStateFile } from "./supervise.js";
-import { unfinishedOp, opWords, rescueAndAbort, NAMES as OP_NAMES } from "./unfinished-git.js";
 import { askSentences, newLedger, correct, addFindings, live, unmet, describeLedger, carryOver, settleByRelay, ledgerRows } from "./requirements.js";
 import { openDraftPr, prBody } from "./pr.js";
 import { NOTIFY_STATUSES } from "./notify.js";
@@ -72,6 +71,7 @@ import { lessonsFor, detectConventions, fixedFailures, pitfallOf } from "./lesso
 import { sessionBack } from "./session-back.js";
 import { hiddenHistory, inGit, refusal, startJob, reopenJob, endJob, jobRunning, changesOf } from "./plain-folder.js";
 import { stillOpen } from "./still-open.js";
+import { unfinishedOp, opWords, rescueAndAbort, NAMES as OP_NAMES } from "./unfinished-git.js";
 import { MARKER_VAR, findStrays, stopStrays, describeStrays } from "./strays.js";
 import { enableGitLongPaths } from "./longpaths.js";
 import { hasModelOrder } from "./model-order.js";
