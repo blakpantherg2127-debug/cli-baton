@@ -323,8 +323,7 @@ export async function undoPlan(root, { signal } = {}) {
   const { e, job } = await open(root, signal), s = await scan(root, { signal }), now = await snapshot(e, s, signal);
   // After going back to a checkpoint (D-270), what is there now is cli-baton's too: from now to the start.
   const back = job.left ? await diff(e, now, job.start, signal) : await diff(e, job.end, job.start, signal);
-  // What you changed since: since cli-baton last left the folder (the job's end, or a checkpoint it went back to).
-  const since = new Set((await diff(e, job.left ?? job.end, now, signal)).map((x) => x.path)), open_ = new Set((await diff(e, now, job.start, signal)).map((x) => x.path));
+  const since = await yoursSince(e, job, now, signal), open_ = new Set((await diff(e, now, job.start, signal)).map((x) => x.path));
   const todo = back.filter((c) => open_.has(c.path)); // one already as it was needs nothing
   return { changes: todo, edited: todo.filter((c) => since.has(c.path)).map((c) => c.path), undone: Boolean(job.undone), now };
 }
@@ -352,9 +351,18 @@ export async function undoJob(root, { replace = false, signal } = {}) {
   const wrong = new Set((await diff(e, after, job.start, signal)).map((x) => x.path));
   for (const f of [...removed, ...restored]) if (wrong.has(f) && !failed.includes(f)) failed.push(f);
   await keepTree(e, `${job.id}/after-undo-${n}`, after, signal);
-  saveMeta(e, { ...meta, job: { ...job, start: plan.now, end: after, undone: !job.undone, undos: n, empty: s.empty, left: undefined } });
+  saveMeta(e, { ...meta, job: { ...job, start: plan.now, end: after, undone: !job.undone, undos: n, empty: s.empty, left: undefined, yours: undefined } });
   const good = (list) => list.filter((f) => !failed.includes(f));
   return { restored: good(restored), removed: good(removed), kept, failed, notCovered: job.notCovered ?? [], undone: !job.undone };
+}
+
+/**
+ * The files that are yours: changed since cli-baton last left the folder (the job's end, or a checkpoint it
+ * went back to), and the ones it kept for you then. Those are part of how it left the folder, so without the
+ * list the next step back would take them for the relay's and overwrite them.
+ */
+async function yoursSince(e, job, now, signal) {
+  return new Set([...(await diff(e, job.left ?? job.end, now, signal)).map((x) => x.path), ...(job.yours ?? [])]);
 }
 
 /**
@@ -373,7 +381,7 @@ export async function checkpointPlan(root, { commit = null, signal } = {}) {
   }
   const s = await scan(root, { signal }), now = await snapshot(e, s, signal);
   const changes = await diff(e, now, target, signal);
-  const since = new Set((await diff(e, job.left ?? job.end, now, signal)).map((x) => x.path));
+  const since = await yoursSince(e, job, now, signal);
   return { changes, edited: changes.filter((c) => since.has(c.path)).map((c) => c.path), now, target, empty: s.empty };
 }
 
@@ -400,8 +408,8 @@ export async function undoToCheckpoint(root, { commit = null, replace = false, s
   const wrong = new Set((await diff(e, after, plan.target, signal)).map((x) => x.path));
   for (const f of [...removed, ...restored]) if (wrong.has(f) && !failed.includes(f) && !kept.includes(f)) failed.push(f);
   await keepTree(e, `${job.id}/after-undo-${n}`, after, signal);
-  // Where cli-baton left the folder: a change after this is yours.
-  saveMeta(e, { ...meta, job: { ...job, undos: n, left: after } });
+  // Where cli-baton left the folder: a change after this is yours, and so is what it just kept.
+  saveMeta(e, { ...meta, job: { ...job, undos: n, left: after, yours: replace ? [] : [...new Set([...(job.yours ?? []), ...kept])] } });
   const good = (list) => list.filter((f) => !failed.includes(f));
   return { restored: good(restored), removed: good(removed), kept, failed };
 }

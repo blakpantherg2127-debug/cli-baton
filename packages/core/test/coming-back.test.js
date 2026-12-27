@@ -21,7 +21,7 @@ const tmp = (p) => mkdtempSync(join(tmpdir(), p));
 const T = Date.parse("2026-12-27T10:00:00Z");
 
 test("the note: who worked, how many turns, the tests, how it ended, what is left, where the work is", () => {
-  const st = { branch: "baton/relay-7", status: "stuck", summary: "Two tests still fail in the parser. Details follow.", stillOpen: ["fix the parser's escape handling", "add the CSV export", "update the docs", "a fourth"], turns: [{ target: "codex", tests: { passed: 10, failed: 2 } }, { target: "codex" }] };
+  const st = { pickedUp: { tool: "claude" }, branch: "baton/relay-7", status: "stuck", summary: "Two tests still fail in the parser. Details follow.", stillOpen: ["fix the parser's escape handling", "add the CSV export", "update the docs", "a fourth"], turns: [{ target: "codex", tests: { passed: 10, failed: 2 } }, { target: "codex" }] };
   const n = backNote(st);
   assert.match(n, /^While you were at your usage limit, Codex worked on this task on branch baton\/relay-7: 2 turns, 2 tests failing\. It stopped before it was finished\./);
   assert.match(n, /Its last word: Two tests still fail in the parser\.\n/);
@@ -102,6 +102,37 @@ test("a file you changed since the relay ended is kept at a checkpoint too, unle
   const all = await prepareUndo(root);
   await runUndo(all.root);
   assert.deepEqual(files(root), { "a.txt": "start\n", "b.txt": null, "c.txt": null, "keep.txt": "mine\n" });
+});
+
+test("an edit of yours kept at one checkpoint is still yours at the next one, and at a plain undo", async () => {
+  const root = tmp("back-kept-"), put = (f, t) => writeFileSync(join(root, f), t), read = (f) => readFileSync(join(root, f), "utf8");
+  put("notes.txt", "start\n"); put("plan.txt", "start\n");
+  await startJob(root);
+  put("notes.txt", "relay\n"); put("plan.txt", "relay\n");
+  await endJob(root);
+  writeRelay({ stateDir: projectStateDir(root) }, { version: 1, id: "k", status: "done", plain: root, startedAt: T, turns: [] });
+  put("notes.txt", "my own words\n");                       // yours, after the relay
+  const first = await prepareUndoTo(root, 0);
+  assert.deepEqual(first.kept, ["notes.txt"]);
+  await runUndoTo(first);
+  assert.equal(read("plan.txt"), "start\n");
+  // Asked again: the edit that was kept a moment ago is not cli-baton's now.
+  const again = await prepareUndoTo(root, 0);
+  assert.deepEqual([again.kept, again.files.map((f) => f.path)], [["notes.txt"], []]);
+  await runUndoTo(again);
+  assert.equal(read("notes.txt"), "my own words\n", "never overwritten without being asked");
+  const plain = await prepareUndo(root);
+  assert.deepEqual(plain.kept, ["notes.txt"]);
+  await runUndo(root);
+  assert.equal(read("notes.txt"), "my own words\n");
+});
+
+test("the note doesn't claim a relay is still working when it was cut off, nor a limit nobody hit", () => {
+  const st = { branch: "baton/relay-9", status: "running", turns: [{ target: "codex" }] };
+  assert.match(backNote(st), /It stopped before it was finished/);
+  assert.match(backNote(st, { busy: true }), /It is still working on it/);
+  assert.doesNotMatch(backNote(st), /usage limit/, "started by hand: nothing was picked up from a limit");
+  assert.match(backNote({ ...st, pickedUp: { tool: "claude" } }), /^While you were at your usage limit, Codex worked/);
 });
 
 test("cli: undo --list, undo --to <n> --yes, and back", async () => {

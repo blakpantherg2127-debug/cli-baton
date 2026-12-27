@@ -1077,10 +1077,11 @@ Then run \`${SELF} detect\` again. \`${SELF} doctor\` explains anything that loo
     case "back": {
       // Coming back (D-270): what the other agent did here and what is left, in a few lines. Claude Code gets
       // the same on your first prompt in the session a relay took over; for Codex and the rest, this.
-      const { listRelays } = await import("../src/relay.js"), { backNote } = await import("../src/restart-check.js");
+      const { listRelays, relayActive } = await import("../src/relay.js"), { backNote } = await import("../src/restart-check.js"), { pidAlive } = await import("../src/supervise.js");
       const st = listRelays({ stateDir: stateHere() }).filter((r) => r.turns?.length).sort((a, b) => (b.startedAt ?? 0) - (a.startedAt ?? 0))[0];
       if (!st) { console.log("No relay has worked in this folder yet, so there is nothing to catch up on."); return 0; }
-      console.log(flags.has("--json") ? JSON.stringify({ note: backNote(st), status: st.status, branch: st.plain ? null : st.branch, folder: st.plain ?? null, turns: st.turns.length, stillOpen: st.stillOpen ?? [] }, null, 2) : backNote(st));
+      const note = backNote(st, { busy: relayActive(st) || (st.status === "waiting" && Boolean(st.pid) && pidAlive(st.pid, st.writtenAt)) });
+      console.log(flags.has("--json") ? JSON.stringify({ note, status: st.status, branch: st.plain ? null : st.branch, folder: st.plain ?? null, turns: st.turns.length, stillOpen: st.stillOpen ?? [] }, null, 2) : note);
       return 0;
     }
     case "undo": {

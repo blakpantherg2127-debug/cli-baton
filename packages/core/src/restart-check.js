@@ -67,16 +67,16 @@ const firstSentence = (text, max = 220) => { const s = String(text ?? "").replac
 
 /**
  * Coming back (D-270): what the other agent did and what is left, in a few lines, for the agent you return
- * to (and for `cli-baton back`). Only what the relay recorded: its turns, its tests, its summary, its list.
+ * to (and for `cli-baton back`). `busy`: its process is alive; a record can say "running" after a crash. Only what the relay recorded: its turns, its tests, its summary, its list.
  */
-export function backNote(st) {
+export function backNote(st, { busy = false } = {}) {
   if (!st) return "";
   const turns = st.turns ?? [], agents = [...new Set(turns.map((t) => agentName(t.target)).filter(Boolean))];
   const on = st.plain ? `in ${basename(st.plain)}` : `on branch ${st.branch}`;
   const last = [...turns].reverse().find((t) => t.tests)?.tests;
   const tests = last ? (last.failed === 0 && last.passed ? ", tests passing" : last.passed != null ? `, ${last.failed} test${last.failed === 1 ? "" : "s"} failing` : "") : "";
-  const ended = st.status === "done" ? (st.verification?.ok ? "It finished, and the check found everything you asked for." : "It finished.") : ["running", "waiting"].includes(st.status) ? "It is still working on it." : "It stopped before it was finished.";
-  const lines = [`While you were at your usage limit, ${agents.length ? agents.join(" and ") : "another agent"} worked on this task ${on}: ${turns.length} turn${turns.length === 1 ? "" : "s"}${tests}. ${ended}`];
+  const ended = st.status === "done" ? (st.verification?.ok ? "It finished, and the check found everything you asked for." : "It finished.") : busy ? "It is still working on it." : "It stopped before it was finished.";
+  const lines = [`${st.pickedUp ? "While you were at your usage limit, " : "The last relay here: "}${agents.length ? agents.join(" and ") : "another agent"} worked on this task ${on}: ${turns.length} turn${turns.length === 1 ? "" : "s"}${tests}. ${ended}`];
   if (st.summary) lines.push(`Its last word: ${firstSentence(st.summary)}`);
   const open = (st.stillOpen ?? []).slice(0, 3);
   if (open.length) lines.push(`Still open: ${open.map((x) => firstSentence(x, 120)).join("; ")}${(st.stillOpen ?? []).length > 3 ? "; …" : ""}`);
