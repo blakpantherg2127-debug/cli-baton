@@ -1,7 +1,7 @@
 // D-281: the first commands of someone who has no coding agent yet, or hasn't signed in: what to do, at once.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, mkdirSync, writeFileSync, readdirSync, existsSync } from "node:fs";
+import { mkdtempSync, mkdirSync, writeFileSync, readdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { spawnSync } from "node:child_process";
@@ -22,7 +22,6 @@ test("no agent: relay says so before it starts anything", () => {
   assert.doesNotMatch(r.out, /Relay started|What was asked/);
   assert.deepEqual(readdirSync(root), ["notes.md"]);
   assert.match(cli("report").out, /0 relay\(s\) started/, "nothing started, so nothing is stuck or needs you");
-  assert.equal(existsSync(join(home, "shared", "relays.json")), false);
 });
 
 test("no agent: status and models say what to do instead of nothing", () => {

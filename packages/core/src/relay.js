@@ -15,6 +15,7 @@ import { existsSync, readFileSync, writeFileSync, statSync, renameSync, copyFile
 import { join, dirname, basename, relative, resolve } from "node:path";
 import { createHash, randomBytes } from "node:crypto";
 import { GatewayError } from "./errors.js";
+import { firstRunLines } from "./first-run.js";
 import { runProcess } from "./process.js";
 import { continuationTargets, resolveOn, pickUp } from "./continue.js";
 import { ignoreStateDir, scopeText, scopeLine } from "./interactive.js";
@@ -822,6 +823,8 @@ async function runRelay(gw, o) {
   }
   if (!st) {
     if (!o.goal && !o.pickup) throw new GatewayError('usage: cli-baton relay "<goal>" --verify "<test command>"   (or --pickup to finish your latest Claude Code, Codex or Antigravity session)', { code: "INVALID_REQUEST", hint: 'Say what you want done, like: cli-baton relay "add a search box to the page". The test command is optional.' });
+    // With nobody to do the work, say so now: it saved the folder, started, and ended "stuck" (D-281).
+    if (gw.config?.targets && !Object.keys(gw.config.targets).length) throw new GatewayError(`nothing was started. ${firstRunLines([]).join("\n")}`, { code: "NO_TARGETS", hint: "`cli-baton doctor` shows what cli-baton looked for." });
     // No --verify: the project's own test command (D-170). A pickup looks at its session first, below.
     if (!o.verify && !o.pickup) ({ command: o.verify, from: o.verifyFrom } = chosenVerify(inferVerify({ cwd: o.cwd }), info, o.cwd, o.verifyAuto));
     const stamp = new Date(now()).toISOString().replace(/[-:]/g, "").replace(/\..*$/, "").replace("T", "-");

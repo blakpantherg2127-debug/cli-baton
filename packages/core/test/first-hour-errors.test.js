@@ -97,7 +97,7 @@ test("no agent ready", { skip: posix }, () => {
   const env = envFor({ PATH: sealedPath(tmp("errors-path-")) });
   delete env.CLAUDE_BIN;
   const r = baton(dir, env, "relay", "do x", "--setup", "none");
-  assert.match(r.out, /No agent can continue: none is ready and none is waiting for a reset \(sign-in or install problems\)\. `cli-baton doctor` shows why\./);
+  assert.match(r.out, /nothing was started\. No coding agent found\. Install one and sign in to it[\s\S]*Claude Code: npm i -g/);
 });
 
 test("every agent at its usage limit", async () => {
