@@ -349,7 +349,7 @@ leave the lid open, or set what the lid does in your system's power settings.
 **Unused limit resets:** Codex can give an account a banked reset of its usage limit. When Codex hits its limit and
 its own account read says there is one, the limit message, `cli-baton status` and a waiting relay say so, and where
 to use it (in the Codex app: its profile menu, then the usage summary). cli-baton never uses one: that is your
-choice. For Claude Code this is said only if Claude Code itself reports such a reset.
+choice. Claude Code reports no such reset, so nothing is said for it.
 
 `cli-baton pause` stops every relay with its work saved and starts none until `cli-baton resume`, also after a
 restart of the computer: use it to play a game, or to keep your limits for something else. Ending cli-baton in

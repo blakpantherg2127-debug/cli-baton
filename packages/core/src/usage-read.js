@@ -38,10 +38,9 @@ export function claudeUsageSnapshot(resp, { now = Date.now() } = {}) {
     windows.push({ name, usedPercent: Math.max(0, Math.min(100, Math.round(used))), resetsAt: toMs(w.resets_at ?? w.resetsAt), windowMins: name === "five_hour" ? 300 : 10080 });
   }
   if (!windows.length) return null;
-  const credits = Number(resp.rate_limit_reset_credits?.available_count ?? resp.rateLimitResetCredits?.availableCount);
   // A full window refuses calls until its reset, unless paid extra usage is on. Not by the rounded number: 99.6 isn't full.
   const full = CLAUDE_WINDOWS.some((n) => Number(rl[n]?.utilization_precise ?? rl[n]?.utilization ?? 0) >= 100) && rl.extra_usage?.is_enabled !== true;
-  return { provider: "anthropic", source: "claude get_usage", at: now, allowed: full ? false : null, windows, ...(credits > 0 ? { resetCredits: credits } : {}) };
+  return { provider: "anthropic", source: "claude get_usage", at: now, allowed: full ? false : null, windows };
 }
 
 /**

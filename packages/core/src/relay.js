@@ -1723,7 +1723,8 @@ async function runRelay(gw, o) {
       const why = waitWhy(gw);
       info(`Every agent is ${why.what}. Waiting until ${new Date(now() + wait).toLocaleString()} (${why.until}), then continuing.`);
       // An unused limit reset (D-323) could end the wait sooner: said, never used.
-      for (const tool of ["codex", "claude"]) { const t = Object.values(gw.config?.targets ?? {}).find((x) => x.adapter === tool); const said = t ? unusedResets(tool, gw.state?.quota?.(t.provider)) : null; if (said) info(`  ${said}`); }
+      const cx = Object.values(gw.config?.targets ?? {}).find((x) => x.adapter === "codex"), unused = cx ? unusedResets(gw.state?.quota?.(cx.provider), { now: now() }) : null;
+      if (unused) info(`  ${unused}`);
       notify({ title: "cli-baton relay: waiting", message: `Every agent is ${why.what}. Continuing at ${new Date(now() + wait).toLocaleTimeString()}.` });
       await emit("needs-you", { reason: "limit", until: now() + wait, branch: st.branch, outsideCode: outsideCodeEvent(st) }, { phone: "waiting", text: `Every agent is ${waitWhy(gw).what}; continuing at ${new Date(now() + wait).toLocaleTimeString()}.` });
       st.waitingUntil = now() + wait; writeRelay(gw, st);

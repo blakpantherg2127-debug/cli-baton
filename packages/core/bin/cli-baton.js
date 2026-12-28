@@ -909,18 +909,15 @@ async function main() {
               else if (why === "reset") console.log(`  no relay in ${x.cwd}: the limit reset while another session was working there`);
             }
           }) : null;
-          // Unused limit resets (D-323): said with the limit, from the last reading, and read again now; never used.
-          const qlib = quotaLib, providerOf = (tool) => Object.values(gw.config.targets).find((t) => t.adapter === tool)?.provider;
-          const known = providerOf(wall.tool) ? qlib.unusedResets(wall.tool, gw.state.quota(providerOf(wall.tool))) : null;
+          // Unused limit resets (D-323): said with the limit, from the last reading, else read now; never used.
+          const cx = wall.tool === "codex" ? Object.values(gw.config.targets).find((t) => t.adapter === "codex") : null;
+          const known = cx ? quotaLib.unusedResets(gw.state.quota(cx.provider)) : null;
           const r = actOnWall(gw, wall, { note: known, notify: (n) => desktopNotify(n), startRelay: later, refuse: (x) => { const p = relayPlace(x.cwd, { from: x.tool, file: x.file ?? null }); return p.why ? p : null; } });
           console.log(`${new Date().toLocaleTimeString()}  ${r.message}`);
-          if (!known && (wall.tool === "codex" || wall.tool === "claude")) (async () => {
-            const id = Object.keys(gw.config.targets).find((k) => gw.config.targets[k].adapter === wall.tool);
-            if (!id) return;
-            const snap = wall.tool === "claude" ? (await cu.readClaudeUsageFree(gw).catch(() => null))?.snapshot : await gw.freshQuota(id, { maxAgeMs: 0 }).catch(() => null);
-            const said = qlib.unusedResets(wall.tool, snap);
+          if (cx && !known) gw.freshQuota(cx.id, { maxAgeMs: 0 }).then((snap) => {
+            const said = quotaLib.unusedResets(snap);
             if (said) { desktopNotify({ title: "cli-baton: an unused limit reset", message: said }); console.log(`${new Date().toLocaleTimeString()}  ${said}`); }
-          })().catch(() => {});
+          }).catch(() => {});
         },
         onError: (e) => console.error(`watch: ${e.message}`)
       });
@@ -1354,16 +1351,11 @@ Then run \`${SELF} detect\` again. \`${SELF} doctor\` explains anything that loo
       for (const t of gw.status().targets) { const no = out.has(t.target); console.log(`${t.state === "ready" && !no ? "✓" : "✗"} ${t.target.padEnd(18)} ${String(t.model ?? "(default)").padEnd(26)} ${no ? "not signed in" : t.state}${t.until ? ` until ${when(t.until)}` : ""}${t.code ? ` [${t.code}]` : ""}`); }
       console.log("");
       for (const a of gw.status().aliases) console.log(`  ${a.alias.padEnd(13)} ${a.available ? `ready: ${a.ready.join(", ")}` : `none ready; next at ${when(a.nextReadyAt)}`}`);
-      // At a limit, with an unused limit reset (D-323): said, with where to use it; cli-baton never uses one.
-      {
-        const { unusedResets } = await import("../src/quota.js"), { readClaudeUsageFree } = await import("../src/claude-usage.js");
-        for (const tool of ["codex", "claude"]) {
-          const ts = gw.status().targets.filter((t) => t.adapter === tool);
-          if (!ts.length || !ts.every((t) => t.state === "cooling" && t.cls === "quota")) continue;
-          const snap = tool === "claude" ? (await readClaudeUsageFree(gw).catch(() => null))?.snapshot ?? gw.state.quota(ts[0].provider) : await gw.freshQuota(ts[0].target, { maxAgeMs: 10 * 60000 }).catch(() => null);
-          const said = unusedResets(tool, snap);
-          if (said) console.log(`\n${said}`);
-        }
+      // Codex at its limit, with an unused limit reset (D-323): said, with where to use it; cli-baton never uses one.
+      const cx = gw.status().targets.filter((t) => t.adapter === "codex");
+      if (cx.length && cx.every((t) => t.state === "cooling" && t.cls === "quota")) {
+        const said = (await import("../src/quota.js")).unusedResets(await gw.freshQuota(cx[0].target, { maxAgeMs: 10 * 60000 }).catch(() => null));
+        if (said) console.log(`\n${said}`);
       }
       // Relays whose process stopped before they finished (D-216, found for real: a user who came back
       // after a crash and typed `status` wasn't told).
