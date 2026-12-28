@@ -24,6 +24,7 @@ test("the helper on each system: SetThreadExecutionState on Windows, caffeinate 
   const script = w.args.at(-1);
   assert.match(script, /SetThreadExecutionState\(\[uint32\]2147483649\)/, "ES_CONTINUOUS | ES_SYSTEM_REQUIRED");
   assert.match(script, /Wait-Process -Id 4242/);
+  assert.match(script, /^\$ErrorActionPreference = 'Stop'.*-eq 0\) \{ exit 3 \}/, "where it can't hold, it ends with an error and is told");
   assert.deepEqual(awakeCommand({ platform: "darwin", pid: 7, has: () => true }), { bin: "caffeinate", args: ["-i", "-w", "7"], how: "caffeinate" });
   assert.equal(awakeCommand({ platform: "darwin", has: () => false }), null);
   const l = awakeCommand({ platform: "linux", pid: 9, node: "/n", has: (c) => c === "systemd-inhibit" });

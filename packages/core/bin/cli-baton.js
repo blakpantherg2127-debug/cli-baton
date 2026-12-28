@@ -827,15 +827,23 @@ async function main() {
         }, () => {}).finally(() => { claudeAsk.busy = false; });
       };
       // Leftover usage (D-320): the saved tasks, started only when every rule in src/later.js says yes.
-      const lo = await import("../src/later.js"), sharedDir = defaultSharedDir();
-      let lastUser = Math.max(lo.readUserActive(sharedDir) ?? 0, upSince), leftoverAt = 0, leftoverBusy = false, leftoverSaid = null;
-      const userBack = (u) => { if (u.cwd && skipOwn(u.cwd)) return; lastUser = Date.now(); lo.markUserActive(sharedDir, lastUser); };
+      const lo = await import("../src/later.js"), pics = await import("../src/pictures.js"), sharedDir = defaultSharedDir(), { pidAlive } = await import("../src/supervise.js");
+      let lastUser = Math.max(lo.readUserActive(sharedDir) ?? 0, upSince), leftoverAt = 0, leftoverBusy = false, leftoverSaid = null, userSaved = 0;
+      const userBack = (u) => { if (u.cwd && skipOwn(u.cwd)) return; lastUser = Date.now(); if (lastUser - userSaved > 5000) { userSaved = lastUser; lo.markUserActive(sharedDir, lastUser); } };
       const laterWaiting = () => { try { return Boolean(handSettings(null)("use-leftover")) && lo.readLater(sharedDir).length > 0; } catch { return false; } };
       const leftoverRound = async () => {
         if (leftoverBusy || Date.now() - leftoverAt < cu.ASK_EVERY_MS) return;
         leftoverBusy = true; leftoverAt = Date.now();
         try {
-          const value = handSettings(null), tasks = lo.readLater(sharedDir).filter((t) => existsSync(t.cwd));
+          const value = handSettings(null), tasks = [], stateOf = (t) => (t.relayId ? readRelay({ stateDir: projectStateDir(t.cwd) }, t.relayId) : null);
+          // Where each one is, by its relay's own state: this watcher may not be the one that started it.
+          for (const t of lo.readLater(sharedDir)) {
+            if (!existsSync(t.cwd)) continue;
+            const s = lo.taskState(t, stateOf(t), (st) => Boolean(st.pid) && pidAlive(st.pid, st.writtenAt));
+            if (s.state === "done") lo.removeLater(sharedDir, null, t.id);
+            else if (s.state === "ended") { if (!t.ended) lo.updateLater(sharedDir, t.id, { ended: s.why }); }
+            else if (s.state !== "running") tasks.push({ ...t, again: s.state === "again" });
+          }
           const projectSays = (cwd) => { const p = handSettings(cwd); const nt = settingsLib.insideNeverTouch(cwd, settingsLib.neverTouch(p("never-touch")).folders); return nt ?? (p("use-leftover") ? null : "that project's file turns use-leftover off"); };
           const base = { on: value("use-leftover"), inHours: lo.inHours(value("leftover-hours")), paused: Boolean(paused()), relayRunning: relays.size > 0 || (await runningRelays()).length > 0, lastUserActivity: lastUser, tasks, neverTouch: projectSays, paidKey: (a) => (lo.PAID_KEYS[a] ?? []).find((k) => process.env[k]) ?? null };
           let v = lo.leftoverVerdict({ ...base, agents: [] });
@@ -852,8 +860,7 @@ async function main() {
           }
           leftoverSaid = null;
           const t = v.task, ids = Object.keys(gw.config.targets).filter((k) => gw.config.targets[k].adapter === v.agent);
-          const st0 = t.relayId ? readRelay({ stateDir: projectStateDir(t.cwd) }, t.relayId) : null;
-          const again = st0 && st0.status === "paused" && st0.leftover;
+          const again = t.again;
           const id = again ? t.relayId : `${new Date().toISOString().replace(/[-:]/g, "").replace(/\..*$/, "").replace("T", "-")}-${Math.random().toString(16).slice(2, 6)}`;
           const args = again ? ["relay", "--resume", "--id", id, "--leftover", v.agent] : ["relay", t.task, "--id", id, "--leftover", v.agent, "--on", ids.join(",")];
           const { fd: log, shown } = openRelayLog(t.cwd);
@@ -865,14 +872,14 @@ async function main() {
           const name = lo.LEFTOVER_AGENTS[v.agent];
           console.log(`${new Date().toLocaleTimeString()}  leftover usage: ${again ? "carrying on with" : "started"} "${t.task}" on ${name} (relay ${id}, pid ${child.pid}) in ${t.cwd}; log: ${shown}`);
           child.on("exit", () => {
-            const st = readRelay({ stateDir: projectStateDir(t.cwd) }, id), done = st?.status === "done";
+            const st = readRelay({ stateDir: projectStateDir(t.cwd) }, id), s = lo.taskState({ relayId: id }, st), done = s.state === "done";
             const used = lo.usageUsed(st?.leftover?.start, st?.leftover?.last);
-            const how = done ? "it is done" : st?.leftoverStop ? `it stopped because ${st.leftoverStop}, and goes on another time` : `it ended ${st?.status ?? "without a state"}`;
-            const message = `On leftover ${name} usage, "${t.task.length > 80 ? `${t.task.slice(0, 79)}…` : t.task}": ${st?.turns?.length ?? 0} turn${st?.turns?.length === 1 ? "" : "s"}, and ${how}; ${used}. Its work is on ${st?.branch ?? "its branch"}, not merged.`;
-            if (done) lo.removeLater(sharedDir, null, t.id); else lo.updateLater(sharedDir, t.id, { last: st?.leftoverStop ?? st?.status ?? null });
+            const how = done ? "it is done" : s.state === "again" ? `it stopped because ${st.leftoverStop ?? (st.pausedAll ? "cli-baton was paused" : "it was cut off")}, and goes on another time` : `it isn't started again: ${s.why}`;
+            const message = `On leftover ${name} usage, "${t.task.length > 80 ? `${t.task.slice(0, 79)}…` : t.task}": ${st?.turns?.length ?? 0} finished turn${st?.turns?.length === 1 ? "" : "s"}, and ${how}; ${used}. Its work is on ${st?.branch ?? "its branch"}, not merged.`;
+            if (done) lo.removeLater(sharedDir, null, t.id); else lo.updateLater(sharedDir, t.id, { last: st?.leftoverStop ?? null, ...(s.state === "ended" ? { ended: s.why } : {}) });
             desktopNotify({ title: "cli-baton: leftover usage", message });
             console.log(`${new Date().toLocaleTimeString()}  ${message}`);
-            if (notifyLib.allowedNow("done", { notifyOn: new Set(value("notify-on")), quiet: value("quiet-hours") })) notifyLib.sendNotification({ project: String(t.cwd).split(/[\\/]/).filter(Boolean).at(-1), status: "done", summary: message }, { config: gw.notifyConfig, saved: notifyLib.readSavedChannels(), dedupeDir: sharedDir }).catch(() => {});
+            if (notifyLib.allowedNow("done", { notifyOn: new Set(value("notify-on")), quiet: value("quiet-hours") })) notifyLib.sendNotification({ project: String(t.cwd).split(/[\\/]/).filter(Boolean).at(-1), status: "done", summary: message }, { config: gw.notifyConfig, saved: notifyLib.readSavedChannels(), dedupeDir: sharedDir, pictures: done && value("screenshot") ? pics.keptPictures(join(projectStateDir(t.cwd), "pictures", id)) : [] }).catch(() => {});
           });
           child.unref();
         } catch (e) { console.error(`watch: leftover usage: ${e.message}`); } finally { leftoverBusy = false; }
@@ -1034,10 +1041,11 @@ async function main() {
       const gw = await createGateway({ ...gwOpts(), stateDir: stateGw.stateDir });
       for (const n of gw.settingNotes) console.error(`  ! ${n}`); // what the project's file asked for and didn't get
       // Leftover usage (D-320): a task the watcher started with --leftover <agent> uses that agent only (no other
-      // agent, no pay-per-use one), also when it is resumed, and each turn asks first whether its usage allows it.
+      // agent, no pay-per-use one), and before and during each turn it is asked whether its usage allows it.
       let leftover = flag("--leftover") ? { agent: flag("--leftover") } : null;
-      if (!leftover && flags.has("--resume")) { const prev = readRelay(stateGw, id); if (prev?.leftover?.agent) leftover = { agent: prev.leftover.agent }; }
-      let turnGate;
+      // Resumed by you, without it, a leftover task is an ordinary relay.
+      let guard = null;
+      const ac = new AbortController();
       if (leftover) {
         const lo = await import("../src/later.js");
         if (!lo.LEFTOVER_AGENTS[leftover.agent]) { console.error(`--leftover takes ${Object.keys(lo.LEFTOVER_AGENTS).join(", ")}`); await gw.close(); return 2; }
@@ -1045,18 +1053,9 @@ async function main() {
         for (const a of Object.values(gw.config.aliases ?? {})) a.targets = (a.targets ?? []).filter((t) => gw.config.targets[t]);
         const paid = (lo.PAID_KEYS[leftover.agent] ?? []).find((k) => process.env[k]);
         if (paid || !Object.keys(gw.config.targets).length) { console.error(paid ? `${paid} is set, so ${leftover.agent} could bill per call: a task on leftover usage doesn't start.` : `${leftover.agent} isn't set up here, so a task on leftover usage can't run.`); await gw.close(); return 2; }
-        turnGate = async (st) => {
-          const snap = await lo.leftoverReading(gw, leftover.agent);
-          // Each start (a new one, or going on another time) measures from its own first reading.
-          if (!st.leftover || st.leftover.pid !== process.pid) {
-            const { week } = lo.windowsOf(snap);
-            st.leftover = { agent: leftover.agent, pid: process.pid, startedAt: Date.now(), start: snap, lastDay: Boolean(week?.resetsAt && week.resetsAt - Date.now() <= lo.LEFTOVER.lastDayMs) };
-          }
-          st.leftover.last = snap;
-          return lo.leftoverStop({ start: st.leftover.start, snapshot: snap, lastUserActivity: lo.readUserActive(defaultSharedDir()), startedAt: st.leftover.startedAt, lastDay: st.leftover.lastDay });
-        };
+        const { runningWatcher } = await import("../src/autostart.js"), dir = defaultSharedDir();
+        guard = lo.leftoverGuard({ agent: leftover.agent, read: () => lo.leftoverReading(gw, leftover.agent), lastUser: () => lo.readUserActive(dir), watching: () => Boolean(runningWatcher(dir)), stop: () => ac.abort() });
       }
-      const ac = new AbortController();
       const stop = () => { if (!ac.signal.aborted) { process.stderr.write("\nStopping after cleanup… (the relay can be resumed)\n"); ac.abort(); } };
       process.once("SIGINT", stop);
       process.once("SIGTERM", stop);
@@ -1071,29 +1070,28 @@ async function main() {
       const awake = (await import("../src/keep-awake.js")).keepAwake({ mode: setting("keep-awake"), say: (m) => console.error(m) });
       process.once("exit", () => awake.close());
       if (!flags.has("--plan") && !flags.has("--show-brief")) await awake.hold();
-      const common = { awake, ...(turnGate ? { turnGate } : {}), pausedAll: () => pausedAll, keepGoing: flags.has("--keep-going"), on: flag("--on")?.split(",").map((x) => x.trim()).filter(Boolean), maxTurns: num("--max-turns"), maxHours: num("--max-hours"),
+      let shots = { pictures: [] }; // of the result, once it is done (D-321)
+      const common = { awake, ...(guard ? { turnGate: guard.gate, leftoverWhy: () => guard.why } : {}), pausedAll: () => pausedAll, keepGoing: flags.has("--keep-going"), on: flag("--on")?.split(",").map((x) => x.trim()).filter(Boolean), maxTurns: num("--max-turns"), maxHours: num("--max-hours"),
         review: flags.has("--review") || flags.has("--review-by"), reviewBy: flag("--review-by"), reviewRounds: num("--review-rounds"),
         verifyRequirements: !flags.has("--no-verify-requirements"), verifyRounds: num("--verify-rounds"), correct: all("--correct"),
         maxCost: num("--max-cost"), maxTokens: num("--max-tokens") ?? setting("token-limit") ?? undefined, maxCrashes: num("--max-crashes"), setup: flag("--setup"), verifyTimeoutMs: flag("--verify-timeout") != null ? Math.round(Number(flag("--verify-timeout")) * 60000) || undefined : undefined,
         check: all("--check"), hiddenCheck: all("--hidden-check"), protect: [...all("--protect"), ...untouchable.protect], cleanVerify: flags.has("--clean-verify"), allowTestChanges: flags.has("--allow-test-changes"), ignoreFailingBefore: flags.has("--ignore-failing-before"), projectChecks: !flags.has("--no-project-checks"), keepProcesses: flags.has("--keep-processes"), updateBranch: !flags.has("--no-update-branch"), baseline: !flags.has("--no-baseline"),
         switchAfter: flags.has("--no-switch") ? 0 : num("--switch-after"), switchAt: flags.has("--no-switch") ? 100 : switchAt, maxRollbacks: flags.has("--no-rollback") ? 0 : undefined, learn: !flags.has("--no-learn"),
-        notify: (n) => desktopNotify(n), pr: flags.has("--pr"), brief: flags.has("--no-brief") ? "off" : flag("--brief"),
+        // For a leftover task the watcher sends one message instead: how it ended and what it used.
+        notify: (n) => { if (!guard) desktopNotify(n); }, pr: flags.has("--pr"), brief: flags.has("--no-brief") ? "off" : flag("--brief"),
+        // Pictures of the result (D-321), kept for the dashboard and sent with the done message.
+        takePictures: setting("screenshot") ? async (r) => {
+          const pic = await import("../src/pictures.js"), { spawnSync } = await import("node:child_process"), { mkdirSync, writeFileSync } = await import("node:fs"), { join } = await import("node:path");
+          const diff = r.base ? spawnSync("git", ["diff", "--name-only", r.base, "HEAD"], { cwd: r.work, encoding: "utf8", windowsHide: true }) : null;
+          shots = await pic.takePictures({ work: r.work, repo: r.repo, base: r.base, own: r.own, changed: diff?.status === 0 ? String(diff.stdout).split(/\r?\n/).filter(Boolean) : [], env: process.env });
+          if (shots.pictures.length && r.id) { const dir = join(projectStateDir(r.repo), "pictures", String(r.id)); mkdirSync(dir, { recursive: true }); for (const p of shots.pictures) writeFileSync(join(dir, `${p.name}.png`), p.png); }
+          if (!shots.pictures.length && !shots.noPage) console.error(`  (no picture of the result: ${shots.why})`);
+        } : null,
         notifyPhone: async (m) => { const n = await import("../src/notify.js");
-          // Pictures of the result (D-321): with the screenshot setting on, for a done relay, shown on the dashboard
-          // and sent to Telegram and Discord. Taken before the quiet-hours check, so the dashboard has them anyway.
-          let pictures = [], privateNote = null;
-          if (setting("screenshot") && m.status === "done" && m.relay?.work) {
-            try {
-              const pic = await import("../src/pictures.js"), { spawnSync } = await import("node:child_process"), { mkdirSync, writeFileSync } = await import("node:fs"), { join } = await import("node:path");
-              const diff = m.relay.base ? spawnSync("git", ["diff", "--name-only", m.relay.base, "HEAD"], { cwd: m.relay.work, encoding: "utf8", windowsHide: true }) : null;
-              const r = await pic.takePictures({ work: m.relay.work, repo: m.relay.path ?? m.relay.work, base: m.relay.base, changed: diff?.status === 0 ? String(diff.stdout).split(/\r?\n/).filter(Boolean) : [], env: process.env });
-              pictures = r.pictures;
-              if (pictures.length && m.relay.id && m.relay.path) { const dir = join(projectStateDir(m.relay.path), "pictures", String(m.relay.id)); mkdirSync(dir, { recursive: true }); for (const p of pictures) writeFileSync(join(dir, `${p.name}.png`), p.png); }
-              if (!pictures.length && r.noPage) privateNote = (() => { const t = pic.checkTail(m.relay.tail, gw.redact); return t ? `The final check's last lines:\n${t}` : null; })();
-              else if (!pictures.length) console.error(`  (no picture for the done message: ${r.why})`);
-            } catch (e) { console.error(`  (no picture for the done message: ${e.message})`); }
-          }
-          if (!n.allowedNow(m.status, { notifyOn, quiet })) return [];
+          // A project with no page gets its final check's last lines instead (D-321).
+          const tail = m.status === "done" && shots.noPage ? (await import("../src/pictures.js")).checkTail(m.relay?.tail, gw.redact) : null;
+          const pictures = m.status === "done" ? shots.pictures : [], privateNote = tail ? `The final check's last lines:\n${tail}` : null;
+          if (guard || !n.allowedNow(m.status, { notifyOn, quiet })) return [];
           const saved = n.readSavedChannels(), tg = n.notifyChannels(process.env, gw.notifyConfig, saved).channels.find((c) => c.kind === "telegram");
           // Buttons only when the watcher is running: it is the one that answers them (D-268).
           let telegramKeyboard = null;
@@ -1127,7 +1125,7 @@ async function main() {
         // Webhook deliveries of the last events (D-187) get a few seconds before the process ends.
         await (await import("../src/webhooks.js")).drainWebhooks(5000);
         return exitCodeFor(r.status);
-      } finally { pauseWatch.close(); process.off("SIGINT", stop); process.off("SIGTERM", stop); await gw.close(); }
+      } finally { guard?.close(); pauseWatch.close(); process.off("SIGINT", stop); process.off("SIGTERM", stop); await gw.close(); }
     }
     case "run": {
       const { runPrompt } = await import("../src/continue.js");

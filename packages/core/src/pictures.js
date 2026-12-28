@@ -10,17 +10,20 @@
 import { createServer } from "node:http";
 import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, createReadStream } from "node:fs";
 import { tmpdir } from "node:os";
-import { extname, join, relative, resolve, sep } from "node:path";
+import { extname, join, posix, relative, resolve, sep, win32 } from "node:path";
 import { spawn } from "node:child_process";
 
 export const SIZES = { desktop: [1280, 800], phone: [390, 844] };
 const STATIC_ROOTS = [".", "public", "dist", "build", "site", "www", "docs"];
 const WEB_DEV = /\b(?:vite|next|nuxt|astro|svelte-kit|remix|react-scripts|webpack(?:-dev-server| serve)|parcel|http-server|serve|live-server|eleventy|gatsby|ng serve|vue-cli-service)\b/;
+// Those of them that build the page: its index.html as it is in the folder shows nothing.
+const WEB_BUILD = /\b(?:vite|next|nuxt|astro|svelte-kit|remix|react-scripts|webpack|parcel|eleventy|gatsby|ng serve|vue-cli-service)\b/;
 const TYPES = { ".html": "text/html; charset=utf-8", ".htm": "text/html; charset=utf-8", ".css": "text/css", ".js": "text/javascript", ".mjs": "text/javascript", ".json": "application/json", ".svg": "image/svg+xml", ".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".gif": "image/gif", ".webp": "image/webp", ".ico": "image/x-icon", ".woff": "font/woff", ".woff2": "font/woff2" };
 
 /** An installed Chrome, Edge or Chromium (CLI_BATON_BROWSER first), or null. Nothing is installed. */
 export function findBrowser(env = process.env, platform = process.platform, exists = existsSync) {
   if (env.CLI_BATON_BROWSER) return exists(env.CLI_BATON_BROWSER) ? env.CLI_BATON_BROWSER : null;
+  const join = platform === "win32" ? win32.join : posix.join; // the paths of the system asked about, wherever this runs
   const fixed = platform === "win32"
     ? [env.PROGRAMFILES, env["PROGRAMFILES(X86)"], env.LOCALAPPDATA].filter(Boolean).flatMap((d) => [join(d, "Google", "Chrome", "Application", "chrome.exe"), join(d, "Microsoft", "Edge", "Application", "msedge.exe"), join(d, "Chromium", "Application", "chrome.exe")])
     : platform === "darwin"
@@ -52,12 +55,19 @@ export function devScript(dir) {
   return null;
 }
 
+/** Whether the project's pages are built by its dev script, so its files can't be served as they are. */
+export function builtPage(dir) {
+  const name = devScript(dir);
+  return name != null && WEB_BUILD.test(JSON.parse(readFileSync(join(dir, "package.json"), "utf8")).scripts[name]);
+}
+
 /** Serves `root` on 127.0.0.1 at a free port, files inside it only. Returns { url, close }. */
 export function serveStatic(root) {
   const base = resolve(root);
   const server = createServer((req, res) => {
     let p;
     try { p = decodeURIComponent(new URL(req.url, "http://x").pathname); } catch { res.writeHead(400).end(); return; }
+    if (/(?:^|[\\/])\./.test(p)) { res.writeHead(403).end(); return; } // .env, .git: no part of a page
     let f = resolve(base, `.${p}`);
     if (f !== base && !f.startsWith(base + sep)) { res.writeHead(403).end(); return; }
     try { if (statSync(f).isDirectory()) f = join(f, "index.html"); } catch { /* not there */ }
@@ -67,8 +77,34 @@ export function serveStatic(root) {
   });
   return new Promise((ok, fail) => {
     server.once("error", fail);
-    server.listen(0, "127.0.0.1", () => ok({ url: `http://127.0.0.1:${server.address().port}`, close: () => new Promise((r) => server.close(() => r())) }));
+    server.listen(0, "127.0.0.1", () => ok({ url: `http://127.0.0.1:${server.address().port}`, close: () => new Promise((r) => { server.close(() => r()); server.closeAllConnections(); }) }));
   });
+}
+
+/**
+ * A page that shows `url` in a frame of exactly `size`, for a picture at phone size. A browser window can't be
+ * narrower than 500 pixels, so a 390 pixel picture taken directly is a 500 pixel page with its right side cut
+ * off (seen for real in Chrome and Edge), and none of the page's own phone styles apply. Returns
+ * { url, close }, or null when the page doesn't let itself be framed: no picture rather than a wrong one.
+ */
+export async function phoneFrame(url, size = SIZES.phone) {
+  const res = await fetch(url, { signal: AbortSignal.timeout(20000) }).catch(() => null);
+  if (!res) return null;
+  await res.body?.cancel().catch(() => {});
+  if (res.headers.get("x-frame-options") || /frame-ancestors/i.test(res.headers.get("content-security-policy") ?? "")) return null;
+  const html = `<!doctype html><meta charset="utf-8"><style>html,body{margin:0;background:#fff;overflow:hidden}iframe{display:block;border:0;width:${size[0]}px;height:${size[1]}px}</style><iframe src="${url.replace(/&/g, "&amp;").replace(/"/g, "&quot;")}"></iframe>`;
+  const server = createServer((_, r) => { r.writeHead(200, { "content-type": "text/html; charset=utf-8" }); r.end(html); });
+  await new Promise((ok, fail) => { server.once("error", fail); server.listen(0, "127.0.0.1", ok); });
+  return { url: `http://127.0.0.1:${server.address().port}/`, close: () => new Promise((r) => { server.close(() => r()); server.closeAllConnections(); }) };
+}
+
+/** The work's page as it is now, at desktop and at phone size: [{ name, png }]. */
+async function afterPictures(browser, url, run) {
+  const out = [], png = await shoot(browser, url, { run });
+  if (png) out.push({ name: "after", png });
+  const frame = await phoneFrame(url).catch(() => null);
+  if (frame) try { const small = await shoot(browser, frame.url, { size: SIZES.phone, run }); if (small) out.push({ name: "phone", png: small }); } finally { await frame.close(); }
+  return out;
 }
 
 const freePort = () => new Promise((ok) => { const s = createServer(); s.listen(0, "127.0.0.1", () => { const p = s.address().port; s.close(() => ok(p)); }); });
@@ -89,8 +125,9 @@ export async function startDev(dir, script, { env = process.env, timeoutMs = 900
     const timer = setTimeout(() => { stop(); end({ why: "the dev script printed no local address in time" }); }, timeoutMs);
     const look = (c) => {
       text = (text + c).slice(-20000);
-      const m = /https?:\/\/(?:localhost|127\.0\.0\.1|\[::1\]|0\.0\.0\.0):(\d{2,5})/.exec(text.replace(/\u001b\[[0-9;]*m/g, ""));
-      if (m) end({ url: `http://127.0.0.1:${m[1]}`, stop });
+      // "localhost" stays as it is: a server that listens there may answer on ::1 only.
+      const m = /(https?):\/\/(localhost|127\.0\.0\.1|\[::1\]|0\.0\.0\.0):(\d{2,5})/.exec(text.replace(/\u001b\[[0-9;]*m/g, ""));
+      if (m) end({ url: `${m[1]}://${m[2] === "0.0.0.0" ? "127.0.0.1" : m[2]}:${m[3]}`, stop });
     };
     child.stdout.on("data", look); child.stderr.on("data", look);
     child.on("error", (e) => end({ why: `the dev script couldn't start (${e.message})` }));
@@ -112,40 +149,46 @@ export async function shoot(browser, url, { size = SIZES.desktop, run, timeoutMs
 
 /**
  * The pictures for a finished relay: { pictures: [{ name, png }], why? }. `work`: its folder; `base`: the commit it
- * started from (for "before", only of a static page, which needs no install); `changed`: the files it changed.
+ * started from (for "before", only of a static page, which needs no install); `changed`: the files it changed;
+ * `own`: whether the folder is the relay's own worktree. The dev script runs only there: in the user's checkout
+ * it could write files, or get in the way of the dev server they have running.
  */
-export async function takePictures({ work, repo = work, base = null, changed = [], env = process.env, run, browser = findBrowser(env), git } = {}) {
+export async function takePictures({ work, repo = work, base = null, changed = [], own = true, env = process.env, run, browser = findBrowser(env), git } = {}) {
   if (!work || !existsSync(work)) return { pictures: [], why: "the work's folder is gone" };
   if (!browser) {
     const { playwrightIn, screenshotOf } = await import("./screenshot.js");
     if (playwrightIn(work)) { const s = await screenshotOf(work, { run, env }); return s.png ? { pictures: [{ name: "after", png: s.png }] } : { pictures: [], why: s.why }; }
     return { pictures: [], why: "no Chrome, Edge or Chromium is installed (cli-baton installs none)" };
   }
-  const page = staticPage(work, changed);
+  const page = builtPage(work) ? null : staticPage(work, changed);
   const pictures = [];
   if (page) {
     if (base) {
       const before = await beforeTree(repo, base, git);
       if (before) {
-        try { const old = staticPage(before.dir, changed); if (old) { const s = await serveStatic(old.root); try { const png = await shoot(browser, s.url + (existsSync(join(old.root, page.path)) ? page.path : "/"), { run }); if (png) pictures.push({ name: "before", png }); } finally { await s.close(); } } }
+        try { const old = staticPage(before.dir, changed); if (old && (page.path === "/" || existsSync(join(old.root, page.path)))) { const s = await serveStatic(old.root); try { const png = await shoot(browser, s.url + page.path, { run }); if (png) pictures.push({ name: "before", png }); } finally { await s.close(); } } }
         finally { await before.remove(); }
       }
     }
     const s = await serveStatic(page.root);
-    try {
-      for (const [name, size] of [["after", SIZES.desktop], ["phone", SIZES.phone]]) { const png = await shoot(browser, s.url + page.path, { size, run }); if (png) pictures.push({ name, png }); }
-    } finally { await s.close(); }
+    try { pictures.push(...await afterPictures(browser, s.url + page.path, run)); } finally { await s.close(); }
+    // The same picture twice says nothing.
+    if (pictures[0]?.name === "before" && pictures[1]?.name === "after" && pictures[0].png.equals(pictures[1].png)) pictures.shift();
     return pictures.length ? { pictures } : { pictures, why: "the browser saved no picture" };
   }
   const script = devScript(work);
   if (!script) return { pictures: [], why: "no web page in this project", noPage: true };
+  if (!own) return { pictures: [], why: "its dev script isn't run in your own checkout" };
   if (!existsSync(join(work, "node_modules"))) return { pictures: [], why: "its packages aren't installed in the work's folder, so its dev script can't run" };
   const dev = await startDev(work, script, { env });
   if (!dev.url) return { pictures: [], why: dev.why };
-  try {
-    for (const [name, size] of [["after", SIZES.desktop], ["phone", SIZES.phone]]) { const png = await shoot(browser, `${dev.url}/`, { size, run }); if (png) pictures.push({ name, png }); }
-  } finally { await dev.stop(); }
+  try { pictures.push(...await afterPictures(browser, `${dev.url}/`, run)); } finally { await dev.stop(); }
   return pictures.length ? { pictures } : { pictures, why: "the browser saved no picture" };
+}
+
+/** The pictures kept for a relay, as takePictures gave them. */
+export function keptPictures(dir) {
+  return ["before", "after", "phone"].map((name) => ({ name, file: join(dir, `${name}.png`) })).filter((p) => existsSync(p.file)).map((p) => ({ name: p.name, png: readFileSync(p.file) }));
 }
 
 /** The work as it was at `base`, in a temporary worktree, or null. */
