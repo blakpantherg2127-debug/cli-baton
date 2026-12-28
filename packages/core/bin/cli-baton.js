@@ -401,7 +401,11 @@ async function sayPaused() {
 
 async function main() {
   // Only the tests set this: a crash on purpose, to check what a tester sees (D-210).
-  if (cmd === "__crash" && process.env.CLI_BATON_TEST_CRASH === "1") throw new TypeError(`a deliberate crash for the test (${process.env.CLI_BATON_TEST_CRASH_DETAIL ?? ""})`);
+  if (cmd === "__crash" && process.env.CLI_BATON_TEST_CRASH === "1") {
+    const code = process.env.CLI_BATON_TEST_CRASH_CODE;
+    if (code) throw Object.assign(new Error(`${code}: a deliberate failure for the test, open`), { code, syscall: "open", path: `${process.cwd()}/project/.clibaton` });
+    throw new TypeError(`a deliberate crash for the test (${process.env.CLI_BATON_TEST_CRASH_DETAIL ?? ""})`);
+  }
   // First run: one line pointing at `setup`, on a terminal only, until setup has run once.
   if (process.stdout.isTTY && !["setup", "help", "--help", "-h", "version", "--version", "-v", "wall", "mcp", "uninstall", "upgrade"].includes(cmd) && !process.env.CLI_BATON_NO_TIP) {
     try { const ins = await import("../src/install.js"); if (!ins.setupDone()) console.error("Tip: run `cli-baton setup` once to check your agents and start the watcher.\n"); } catch { /* never block a command on the tip */ }
@@ -1714,6 +1718,8 @@ main().then((code) => { if (code !== undefined) process.exitCode = code; }, asyn
     process.exitCode = 1;
     return;
   }
+  const disk = crash.diskTrouble(e);
+  if (disk) { console.error(disk); process.exitCode = 1; return; }
   let saved = null, file = null;
   try {
     const { defaultSharedDir } = await import("../src/state.js");
