@@ -223,9 +223,10 @@ out or was unreachable. The relay waits a short cooldown and carries on.
   control, the pairing code and the device cookie can be read by others on it. Use it at home,
   and `--tailscale` elsewhere. cli-baton refuses to listen on a public address or 0.0.0.0.
 
-**Pairing a phone.** The terminal prints a 6-digit code when the dashboard starts; on the
-computer's page, **Pair a device** makes a new one. Open the printed address on the phone, type
-the code, and press **Pair this device**. A code works once, for 10 minutes. The phone then keeps
+**Pairing a phone.** The terminal shows a square QR code when the dashboard starts; on the
+computer's page, **Pair a device** makes a new one. Point the phone's camera at it, open the link,
+and press **Pair this device**: the code is already filled in. Without a camera, open the printed
+address on the phone and type the 6-digit code. A code works once, for 10 minutes. The phone then keeps
 a device cookie for 30 days: it sees the page and can press **Finish it unattended**, **Resume**
 and **Dismiss**. It can't make pairing codes. Paired devices are listed under **Devices** with
 **Revoke**. Only a hash of each device's secret is stored, in cli-baton's shared state folder
