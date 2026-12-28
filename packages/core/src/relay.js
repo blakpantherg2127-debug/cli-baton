@@ -1314,7 +1314,14 @@ async function runRelay(gw, o) {
           + (st.branchRemoved ? " Nothing was done, so its worktree and branch were removed." : ` Nothing was done, so its worktree was removed (its empty branch ${st.branch} is still there).`);
       }
     }
-    if (st.worktree && status === "done" && !(await git(o.cwd, ["status", "--porcelain"], o.signal)).out) {
+    // Read before the pictures: a dev server may write files of its own into the worktree.
+    const allCommitted = st.worktree && status === "done" && !(await git(o.cwd, ["status", "--porcelain"], o.signal)).out;
+    // Pictures of the result (D-321), while the worktree and its installed packages are still there (found for
+    // real: taken with the done message, after the worktree was removed, there was never one).
+    if (status === "done" && o.takePictures) {
+      try { await o.takePictures({ id: st.id ?? null, repo: o.repo ?? o.cwd, work: o.cwd, own: Boolean(st.worktree), base: st.base ?? null }); } catch (e) { info(`  (no picture of the result: ${String(e?.message ?? e).slice(0, 200)})`); }
+    }
+    if (allCommitted) {
       // Everything is committed on the branch, so the worktree (and its installed dependencies) can go.
       const only = await submodulesOnlyHere(st, o.signal);
       if (only.length) info(`  kept the worktree ${st.worktree}: commits made inside ${only.join(", ")} are only there. Push them from that folder before you merge the branch, or it names commits nobody has`);

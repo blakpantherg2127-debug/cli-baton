@@ -827,7 +827,7 @@ async function main() {
         }, () => {}).finally(() => { claudeAsk.busy = false; });
       };
       // Leftover usage (D-320): the saved tasks, started only when every rule in src/later.js says yes.
-      const lo = await import("../src/later.js"), sharedDir = defaultSharedDir(), { pidAlive } = await import("../src/supervise.js");
+      const lo = await import("../src/later.js"), pics = await import("../src/pictures.js"), sharedDir = defaultSharedDir(), { pidAlive } = await import("../src/supervise.js");
       let lastUser = Math.max(lo.readUserActive(sharedDir) ?? 0, upSince), leftoverAt = 0, leftoverBusy = false, leftoverSaid = null, userSaved = 0;
       const userBack = (u) => { if (u.cwd && skipOwn(u.cwd)) return; lastUser = Date.now(); if (lastUser - userSaved > 5000) { userSaved = lastUser; lo.markUserActive(sharedDir, lastUser); } };
       const laterWaiting = () => { try { return Boolean(handSettings(null)("use-leftover")) && lo.readLater(sharedDir).length > 0; } catch { return false; } };
@@ -879,7 +879,7 @@ async function main() {
             if (done) lo.removeLater(sharedDir, null, t.id); else lo.updateLater(sharedDir, t.id, { last: st?.leftoverStop ?? null, ...(s.state === "ended" ? { ended: s.why } : {}) });
             desktopNotify({ title: "cli-baton: leftover usage", message });
             console.log(`${new Date().toLocaleTimeString()}  ${message}`);
-            if (notifyLib.allowedNow("done", { notifyOn: new Set(value("notify-on")), quiet: value("quiet-hours") })) notifyLib.sendNotification({ project: String(t.cwd).split(/[\\/]/).filter(Boolean).at(-1), status: "done", summary: message }, { config: gw.notifyConfig, saved: notifyLib.readSavedChannels(), dedupeDir: sharedDir }).catch(() => {});
+            if (notifyLib.allowedNow("done", { notifyOn: new Set(value("notify-on")), quiet: value("quiet-hours") })) notifyLib.sendNotification({ project: String(t.cwd).split(/[\\/]/).filter(Boolean).at(-1), status: "done", summary: message }, { config: gw.notifyConfig, saved: notifyLib.readSavedChannels(), dedupeDir: sharedDir, pictures: done && value("screenshot") ? pics.keptPictures(join(projectStateDir(t.cwd), "pictures", id)) : [] }).catch(() => {});
           });
           child.unref();
         } catch (e) { console.error(`watch: leftover usage: ${e.message}`); } finally { leftoverBusy = false; }
@@ -1066,6 +1066,7 @@ async function main() {
       const switchAt = flag("--switch-at") != null ? Number(String(flag("--switch-at")).replace(/%$/, "")) : setting("switch-at");
       if (switchAt !== undefined && !(switchAt >= 1 && switchAt <= 100)) { console.error("--switch-at takes a percent from 1 to 100 (100 turns the early switch off), like --switch-at 85"); return 2; }
       const notifyOn = new Set(setting("notify-on")), quiet = setting("quiet-hours");
+      let shots = { pictures: [] }; // of the result, once it is done (D-321)
       const common = { ...(guard ? { turnGate: guard.gate, leftoverWhy: () => guard.why } : {}), pausedAll: () => pausedAll, keepGoing: flags.has("--keep-going"), on: flag("--on")?.split(",").map((x) => x.trim()).filter(Boolean), maxTurns: num("--max-turns"), maxHours: num("--max-hours"),
         review: flags.has("--review") || flags.has("--review-by"), reviewBy: flag("--review-by"), reviewRounds: num("--review-rounds"),
         verifyRequirements: !flags.has("--no-verify-requirements"), verifyRounds: num("--verify-rounds"), correct: all("--correct"),
@@ -1074,21 +1075,18 @@ async function main() {
         switchAfter: flags.has("--no-switch") ? 0 : num("--switch-after"), switchAt: flags.has("--no-switch") ? 100 : switchAt, maxRollbacks: flags.has("--no-rollback") ? 0 : undefined, learn: !flags.has("--no-learn"),
         // For a leftover task the watcher sends one message instead: how it ended and what it used.
         notify: (n) => { if (!guard) desktopNotify(n); }, pr: flags.has("--pr"), brief: flags.has("--no-brief") ? "off" : flag("--brief"),
+        // Pictures of the result (D-321), kept for the dashboard and sent with the done message.
+        takePictures: setting("screenshot") ? async (r) => {
+          const pic = await import("../src/pictures.js"), { spawnSync } = await import("node:child_process"), { mkdirSync, writeFileSync } = await import("node:fs"), { join } = await import("node:path");
+          const diff = r.base ? spawnSync("git", ["diff", "--name-only", r.base, "HEAD"], { cwd: r.work, encoding: "utf8", windowsHide: true }) : null;
+          shots = await pic.takePictures({ work: r.work, repo: r.repo, base: r.base, own: r.own, changed: diff?.status === 0 ? String(diff.stdout).split(/\r?\n/).filter(Boolean) : [], env: process.env });
+          if (shots.pictures.length && r.id) { const dir = join(projectStateDir(r.repo), "pictures", String(r.id)); mkdirSync(dir, { recursive: true }); for (const p of shots.pictures) writeFileSync(join(dir, `${p.name}.png`), p.png); }
+          if (!shots.pictures.length && !shots.noPage) console.error(`  (no picture of the result: ${shots.why})`);
+        } : null,
         notifyPhone: async (m) => { const n = await import("../src/notify.js");
-          // Pictures of the result (D-321): with the screenshot setting on, for a done relay, shown on the dashboard
-          // and sent to Telegram and Discord. Taken before the quiet-hours check, so the dashboard has them anyway.
-          let pictures = [], privateNote = null;
-          if (setting("screenshot") && m.status === "done" && m.relay?.work) {
-            try {
-              const pic = await import("../src/pictures.js"), { spawnSync } = await import("node:child_process"), { mkdirSync, writeFileSync } = await import("node:fs"), { join } = await import("node:path");
-              const diff = m.relay.base ? spawnSync("git", ["diff", "--name-only", m.relay.base, "HEAD"], { cwd: m.relay.work, encoding: "utf8", windowsHide: true }) : null;
-              const r = await pic.takePictures({ work: m.relay.work, repo: m.relay.path ?? m.relay.work, base: m.relay.base, changed: diff?.status === 0 ? String(diff.stdout).split(/\r?\n/).filter(Boolean) : [], env: process.env });
-              pictures = r.pictures;
-              if (pictures.length && m.relay.id && m.relay.path) { const dir = join(projectStateDir(m.relay.path), "pictures", String(m.relay.id)); mkdirSync(dir, { recursive: true }); for (const p of pictures) writeFileSync(join(dir, `${p.name}.png`), p.png); }
-              if (!pictures.length && r.noPage) privateNote = (() => { const t = pic.checkTail(m.relay.tail, gw.redact); return t ? `The final check's last lines:\n${t}` : null; })();
-              else if (!pictures.length) console.error(`  (no picture for the done message: ${r.why})`);
-            } catch (e) { console.error(`  (no picture for the done message: ${e.message})`); }
-          }
+          // A project with no page gets its final check's last lines instead (D-321).
+          const tail = m.status === "done" && shots.noPage ? (await import("../src/pictures.js")).checkTail(m.relay?.tail, gw.redact) : null;
+          const pictures = m.status === "done" ? shots.pictures : [], privateNote = tail ? `The final check's last lines:\n${tail}` : null;
           if (guard || !n.allowedNow(m.status, { notifyOn, quiet })) return [];
           const saved = n.readSavedChannels(), tg = n.notifyChannels(process.env, gw.notifyConfig, saved).channels.find((c) => c.kind === "telegram");
           // Buttons only when the watcher is running: it is the one that answers them (D-268).

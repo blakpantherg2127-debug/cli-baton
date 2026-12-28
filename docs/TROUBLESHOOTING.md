@@ -329,7 +329,10 @@ after, and after at phone size. A page the work changed comes first; otherwise t
   itself, on 127.0.0.1 only. Otherwise its `dev` (or `start`) script runs, when it starts a web server (Vite, Next and
   the like), with `HOST=127.0.0.1` and a free `PORT`, and exactly that process is stopped afterwards. The before
   picture is taken only of a static page, from the commit the relay started from: a dev server would need its
-  packages installed again.
+  packages installed again. The dev script runs only in the relay's own worktree with its packages installed, never in your
+  own checkout, where it could get in the way of the one you have running.
+- The phone picture shows the page in a frame 390 pixels wide, since a browser window can't be that narrow. A page that
+  doesn't allow a frame gets no phone picture.
 - With no such browser, a project that has Playwright still gets its one picture, as before.
 - A project with no page gets the last lines of its final check instead, with secrets taken out.
 - ntfy never gets pictures or those lines: anyone who knows a topic's name can read it.
