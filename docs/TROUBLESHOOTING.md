@@ -26,6 +26,12 @@ terminal kept separate relay lists and usage readings. cli-baton now keeps it in
 from each kind of terminal (D-192). Relays started before that keep their worktrees where they were.
 A watcher still running the old version writes to the old place: restart it (`cli-baton watch`). `cli-baton doctor` shows where state is, whether the old state was copied, and any watcher still running from the old folder.
 
+**`cli-baton upgrade` says "Your local changes to the following files would be overwritten by merge:
+packages/core/bin/cli-baton.js"** (installed with the install script before 28 December 2026). npm marks
+that file executable in the app folder, and git took the mark for a change of yours, so every update
+that touched the file stopped there. Your installed version still works. Run the install line from the
+README again: it updates the app folder in place and fixes this for good (D-310).
+
 **"the setup command `npm ci` left a broken link in node_modules, twice"** (relay, before any agent).
 A link npm made in the relay's worktree points to a folder that doesn't exist, so the tests would
 fail for a reason no agent can fix in the code. On Windows, the usual cause was cli-baton's folder
