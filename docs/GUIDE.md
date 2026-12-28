@@ -328,10 +328,13 @@ cli-baton isn't paused, no other relay is running, the folder isn't in never-tou
 `ANTHROPIC_API_KEY`) is set for that agent. If a reading is unknown, nothing starts. `cli-baton status` and
 `cli-baton later` say which rule said no.
 
-While it runs it uses that one agent only, and starts no new turn at 90% of the window, once the window has reset (the
-new one is yours), once the week gets ahead of pace, or as soon as you use Claude Code or Codex again. It then stops
-cleanly with its work saved and goes on another time; once done, the task leaves the list. It is never merged: you get
-a message with what was done and how much of the window it used, and review the branch as any relay's.
+While it runs it uses that one agent only. It stops at 90% of the window, once the window has reset (the new one is
+yours), once the week gets ahead of pace, or within about half a minute of you using Claude Code or Codex again, also in
+the middle of a turn. What it did is saved and it goes on another time; once done, the task leaves the list. A task whose
+relay gets stuck or can't start isn't tried again by itself: the list says why, and you can edit it or save it again. It
+is never merged: you get a message with what was done and how much of the window it used, and review the branch as any
+relay's. Work in a chat on the web or a phone isn't seen as you being at work. Antigravity reports no 5-hour window on
+some plans, and is then left out.
 
 `cli-baton pause` stops every relay with its work saved and starts none until `cli-baton resume`, also after a
 restart of the computer: use it to play a game, or to keep your limits for something else. Ending cli-baton in

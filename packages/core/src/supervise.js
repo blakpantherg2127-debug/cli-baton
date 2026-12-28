@@ -81,7 +81,7 @@ export function resumeArgsFor(args) {
   const valued = new Set(["--verify", "--from", "--file"]);
   const drop = new Set(["--pickup", "--resume", "--supervise", "--check", "--hidden-check", "--protect", "--setup", "--clean-verify", "--allow-test-changes", "--no-project-checks", "--no-baseline", "--no-update-branch", "--verify-timeout"]);
   const dropValued = new Set(["--check", "--hidden-check", "--protect", "--setup", "--verify-timeout"]); // in the saved state
-  const keepValued = new Set(["--id", "--queue", "--workers", "--on", "--max-turns", "--max-hours", "--max-cost", "--max-tokens", "--review-by", "--review-rounds", "--config", "--max-crashes", "--max-restarts"]);
+  const keepValued = new Set(["--id", "--queue", "--workers", "--on", "--max-turns", "--max-hours", "--max-cost", "--max-tokens", "--review-by", "--review-rounds", "--config", "--max-crashes", "--max-restarts", "--leftover"]);
   const out = ["--resume"];
   for (let i = 0; i < args.length; i++) {
     const a = args[i];
@@ -147,7 +147,7 @@ export function interruptedRelays(dir, readStateAt, alive = pidAlive, { now = Da
     const last = Math.max(Number(st.turns?.at?.(-1)?.at) || 0, Number(st.startedAt) || 0, Number(r.at) || 0);
     if (!byPause && (st.dismissedAt || (last && now - last > staleAfterMs))) continue;
     if (byPause || ["running", "waiting"].includes(st.status) && !(st.pid && alive(st.pid, st.writtenAt)) && (r.queue || st.status === "running")) {
-      out.push({ cwd: r.cwd, branch: r.queue ? "queue" : st.branch, goal: r.queue ? null : (st.goal ?? st.pickedUp?.task ?? null), args: r.queue ? ["--queue", r.queue] : r.id ?? st.branch ? ["--resume", "--id", r.id ?? st.branch] : ["--resume"] });
+      out.push({ cwd: r.cwd, branch: r.queue ? "queue" : st.branch, goal: r.queue ? null : (st.goal ?? st.pickedUp?.task ?? null), args: r.queue ? ["--queue", r.queue] : [...(r.id ?? st.branch ? ["--resume", "--id", r.id ?? st.branch] : ["--resume"]), ...(st.leftover?.agent ? ["--leftover", st.leftover.agent] : [])] }); // on leftover usage it asks its rules first (D-320)
     }
   }
   if (changed) { try { writeFileSync(registryFile(dir), JSON.stringify(reg, null, 2)); } catch { /* best effort */ } }
