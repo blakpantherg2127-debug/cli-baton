@@ -34,6 +34,7 @@ test("the list: saved per project, numbered from 1, removed by number; an empty 
   const id = laterFor(dir, b)[0].id;
   assert.equal(updateLater(dir, id, { task: "fix the footer on mobile" }).task, "fix the footer on mobile");
   assert.match(renderLater(laterFor(dir, a), { others: 1, on: false }), /1\. add a dark mode[\s\S]*1 more in other projects[\s\S]*use-leftover is off/);
+  assert.match(renderLater([], { on: true, watching: false }), /watcher isn't running.*watch --install/, "on, but nothing would start them");
 });
 
 test("settings: use-leftover off by default, any time; a project can turn it off, never on", () => {
