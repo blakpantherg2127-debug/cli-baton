@@ -86,7 +86,8 @@ export async function readClaudeUsage({ bin, env = process.env, timeoutMs = 1500
         if (res.request_id === "baton-1") { send("get_usage", { skip_behaviors: true }); continue; }
         if (res.request_id === "baton-2") {
           const snap = claudeUsageSnapshot(res.response ?? {}, { now: now() });
-          finish(snap ? { ok: true, snapshot: snap } : { ok: false, reason: "Claude Code answered without a usage reading" });
+          // Signed out, or signed in without a subscription, Claude Code 2.1.358 says rate_limits_available: false.
+          finish(snap ? { ok: true, snapshot: snap } : { ok: false, reason: res.response?.rate_limits_available === false ? "Claude Code has no usage limits to report here (signed out, or not signed in with a Claude subscription)" : "Claude Code answered without a usage reading" });
           return;
         }
       }
