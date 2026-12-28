@@ -329,16 +329,20 @@ cli-baton isn't paused, no other relay is running, the folder isn't in never-tou
 `ANTHROPIC_API_KEY`) is set for that agent. If a reading is unknown, nothing starts. `cli-baton status` and
 `cli-baton later` say which rule said no.
 
-While it runs it uses that one agent only, and starts no new turn at 90% of the window, once the window has reset (the
-new one is yours), once the week gets ahead of pace, or as soon as you use Claude Code or Codex again. It then stops
-cleanly with its work saved and goes on another time; once done, the task leaves the list. It is never merged: you get
-a message with what was done and how much of the window it used, and review the branch as any relay's.
+While it runs it uses that one agent only. It stops at 90% of the window, once the window has reset (the new one is
+yours), once the week gets ahead of pace, or within about half a minute of you using Claude Code or Codex again, also in
+the middle of a turn. What it did is saved and it goes on another time; once done, the task leaves the list. A task whose
+relay gets stuck or can't start isn't tried again by itself: the list says why, and you can edit it or save it again. It
+is never merged: you get a message with what was done and how much of the window it used, and review the branch as any
+relay's. Work in a chat on the web or a phone isn't seen as you being at work. Antigravity reports no 5-hour window on
+some plans, and is then left out.
 
 **Keep awake:** while a relay is working, the computer doesn't go to sleep by itself, so a relay left to run
 overnight is still running in the morning. The screen may still turn off. On Windows a hidden PowerShell asks the
 system to stay awake (SetThreadExecutionState); on a Mac it is `caffeinate`; on Linux `systemd-inhibit`, where it
 exists. It ends with the relay, also when the relay is killed, and lets go while the relay waits hours for a usage
-reset. `cli-baton settings set keep-awake plugged-in` does it only on mains power, `off` never. If it can't (no
+reset. If the computer went to sleep meanwhile, the relay goes on
+once it is awake again. `cli-baton settings set keep-awake plugged-in` does it only on mains power, `off` never. If it can't (no
 `systemd-inhibit`, say), the relay says so once and carries on. **Closing a laptop's lid still puts it to sleep**:
 leave the lid open, or set what the lid does in your system's power settings.
 

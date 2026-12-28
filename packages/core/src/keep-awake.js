@@ -15,9 +15,11 @@ const WAIT_FOR = (pid) => `const p=${Number(pid)};const t=setInterval(()=>{try{p
 /** The program and arguments that hold the system awake until process `pid` ends, or null where there is none. */
 export function awakeCommand({ platform = process.platform, pid = process.pid, node = process.execPath, has = whichCmd, env = process.env } = {}) {
   if (platform === "win32") {
+    // Stops with an error where it can't hold (Add-Type is blocked by some company policies, say), so it is told.
     const script = [
+      "$ErrorActionPreference = 'Stop'",
       `$s = Add-Type -Name A -Namespace CliBaton -PassThru -MemberDefinition '[DllImport("kernel32.dll")] public static extern uint SetThreadExecutionState(uint f);'`,
-      "[void]$s::SetThreadExecutionState([uint32]2147483649)",
+      "if ($s::SetThreadExecutionState([uint32]2147483649) -eq 0) { exit 3 }",
       `try { Wait-Process -Id ${Number(pid)} -ErrorAction Stop } catch { }`,
       "[void]$s::SetThreadExecutionState([uint32]2147483648)"
     ].join("; ");
@@ -73,7 +75,7 @@ export function keepAwake({ mode = "on", pid = process.pid, platform = process.p
       child = spawn(command.bin, command.args, { stdio: "ignore", detached: platform !== "win32", windowsHide: true });
       child.on("error", () => { child = null; tell(`This computer may go to sleep while the relay works: ${command.how} couldn't be started. The relay carries on.`); });
       const mine = child, at = Date.now();
-      child.on("exit", (code) => { if (child === mine) { child = null; if (code && Date.now() - at < 5000) tell(`This computer may go to sleep while the relay works: ${command.how} refused (exit code ${code}). The relay carries on.`); } });
+      child.on("exit", (code) => { if (child === mine) { child = null; if (code && Date.now() - at < 30000) tell(`This computer may go to sleep while the relay works: ${command.how} refused (exit code ${code}). The relay carries on.`); } });
       child.unref?.();
       return true;
     } catch { child = null; tell(`This computer may go to sleep while the relay works: ${command.how} couldn't be started. The relay carries on.`); return false; }
