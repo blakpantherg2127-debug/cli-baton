@@ -54,6 +54,14 @@ test("Claude Code is asked without a prompt: initialize, then get_usage, and no 
   assert.equal(args[args.indexOf("--settings") + 1], '{"disableAllHooks":true}', "the user's hooks don't run");
 });
 
+test("signed out, Claude Code 2.1.358 answers get_usage with no limits: unknown, and said why", { timeout: 30000 }, async () => {
+  // The answer as a real Claude Code 2.1.358 gave it, signed out (the session part shortened).
+  const out = claudeFake({ session: { total_cost_usd: 0 }, subscription_type: null, rate_limits_available: false, rate_limits: null, behaviors: null });
+  const r = await readClaudeUsage({ bin: out.bin, env: fakeEnv(out) });
+  assert.equal(r.ok, false);
+  assert.match(r.reason, /no usage limits to report here \(signed out/);
+});
+
 test("an older Claude Code, one that never answers, or none at all: the reading is unknown", { timeout: 40000 }, async () => {
   const old = claudeFake(null);
   const a = await readClaudeUsage({ bin: old.bin, env: fakeEnv(old) });
