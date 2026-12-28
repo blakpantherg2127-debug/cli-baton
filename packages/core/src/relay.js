@@ -10,6 +10,7 @@
 // State lives in <stateDir>/relay.json, so `cli-baton relay --resume` picks up after an
 // interruption (Ctrl-C, a closed terminal, a reboot).
 import { many, windowLabel } from "./words.js";
+import { windowsFor } from "./usage-read.js";
 import { claudeSessions, codexSessions, realPath, realFile } from "./locate.js";
 import { fromClaudeCode, fromCodexRollout } from "./spec.js";
 import { existsSync, readFileSync, writeFileSync, statSync, renameSync, copyFileSync, rmSync, mkdirSync, readdirSync } from "node:fs";
@@ -100,7 +101,8 @@ export function knownUsage(gw, target, at = Date.now()) {
   const t = gw.config?.targets?.[target];
   const snap = t ? gw.state?.quota?.(t.provider) : null;
   if (!snap?.windows?.length) return null;
-  const live = snap.windows.filter((w) => w.usedPercent != null && Number.isFinite(Number(w.usedPercent)) && (w.resetsAt ? w.resetsAt > at : at - (snap.at ?? 0) < STALE_USAGE_MS));
+  // Antigravity's groups are separate limits: only this model's own counts (D-318).
+  const live = windowsFor(snap, t.model).filter((w) => w.usedPercent != null && Number.isFinite(Number(w.usedPercent)) && (w.resetsAt ? w.resetsAt > at : at - (snap.at ?? 0) < STALE_USAGE_MS));
   if (!live.length) return null;
   const w = [...live].sort((a, b) => Number(b.usedPercent) - Number(a.usedPercent))[0];
   return { usedPercent: Math.round(Number(w.usedPercent)), window: w.name, resetsAt: w.resetsAt ?? null };

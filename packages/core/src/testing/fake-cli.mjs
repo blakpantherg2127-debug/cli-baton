@@ -114,6 +114,39 @@ async function main() {
     return 0;
   }
   if (args.includes("--help")) { process.stdout.write(kind === "codex" ? (args[0] === "exec" ? HELP.codexExec : HELP.codexTop) : HELP[kind]); return 0; }
+  // Usage asked without a prompt (D-318), kept apart from the calls (side.jsonl) like OpenCode's side commands.
+  //   claude: control requests over stream-json input; FAKE_CLI_USAGE is a JSON file with get_usage's answer,
+  //           "hang" never answers, unset answers as an older Claude Code that has no get_usage.
+  //   agy:    `agy usage --json`; FAKE_CLI_AGY_USAGE is a JSON file printed as it is, unset is an error.
+  const side = (what) => { if (process.env.FAKE_CLI_STATE) { mkdirSync(process.env.FAKE_CLI_STATE, { recursive: true }); appendFileSync(join(process.env.FAKE_CLI_STATE, "side.jsonl"), JSON.stringify(what) + "\n"); } };
+  if (kind === "claude" && argVal("--input-format") === "stream-json") {
+    side(args);
+    const usage = process.env.FAKE_CLI_USAGE;
+    if (usage === "hang") { setInterval(() => {}, 1000); return new Promise(() => {}); }
+    let buf = "";
+    for await (const c of process.stdin) {
+      buf += c;
+      let i;
+      while ((i = buf.indexOf("\n")) >= 0) {
+        const line = buf.slice(0, i); buf = buf.slice(i + 1);
+        let r; try { r = JSON.parse(line); } catch { continue; }
+        if (r.type !== "control_request") continue;
+        const sub = r.request?.subtype, id = r.request_id;
+        const answer = sub === "initialize" ? { subtype: "success", request_id: id, response: { commands: [] } }
+          : sub === "get_usage" && usage && existsSync(usage) ? { subtype: "success", request_id: id, response: JSON.parse(readFileSync(usage, "utf8")) }
+          : { subtype: "error", request_id: id, error: `Unsupported control request subtype: ${sub}` };
+        process.stdout.write(JSON.stringify({ type: "control_response", response: answer }) + "\n");
+      }
+    }
+    return 0;
+  }
+  if (kind === "agy" && args[0] === "usage") {
+    side(args);
+    const usage = process.env.FAKE_CLI_AGY_USAGE;
+    if (usage && existsSync(usage)) { process.stdout.write(readFileSync(usage, "utf8")); return 0; }
+    process.stderr.write("error: unknown command 'usage'\n");
+    return 1;
+  }
   let stdin = "";
   if (kind !== "agy") { for await (const c of process.stdin) stdin += c; }
   if (kind === "agy" && args[0] === "models") { process.stdout.write("gemini-3-flash\tGemini 3 Flash\n"); return 0; }

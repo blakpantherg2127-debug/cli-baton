@@ -315,7 +315,7 @@ svg.qr{display:block;width:240px;max-width:100%;margin:10px 0;border-radius:6px}
 <div id="runsec"><h2>Running and waiting</h2><div id="relays"></div></div>
 <h2>Queued</h2><div id="queued"></div>
 <h2>Recent</h2><div id="recent"></div></div>
-<h2>Agents</h2><p class="muted" id="order"></p><div id="agents"></div><p class="muted" id="rcwrap"><button id="rc" type="button">Refresh Claude usage</button> <span id="rcs">makes one tiny Claude call (Haiku, one word), which uses a sliver of the usage it reads</span></p>
+<h2>Agents</h2><p class="muted" id="order"></p><div id="agents"></div><p class="muted" id="rcwrap"><button id="rc" type="button">Refresh Claude usage</button> <span id="rcs">asks Claude Code for its usage, which costs nothing; only if that fails, one tiny Claude call (Haiku, one word) uses a sliver of the usage it reads</span></p>
 <div id="setwrap" hidden><h2>Settings</h2><p class="muted" id="setnote"></p><p id="setphone"></p><div id="settings"></div></div>
 <div id="devwrap" hidden><h2>Devices</h2><div id="devices"></div></div>
 <div id="act2"><h2>Spending</h2><div id="spend"></div>
@@ -461,7 +461,7 @@ async function resume(b){const k=b.dataset.path+"|"+b.dataset.id,s=b.parentNode.
 if(document.addEventListener)document.addEventListener("click",(e)=>{const t=e.target&&e.target.closest?e.target:null;if(!t)return;const sv=t.closest("button.setsave");if(sv&&sv.dataset&&sv.dataset.name)return saveSetting(sv.dataset.name,false);const rs=t.closest("button.setreset");if(rs&&rs.dataset&&rs.dataset.name)return saveSetting(rs.dataset.name,true);const b=t.closest("button.resume");if(b)return resume(b);const p=t.closest("button.pickup");if(p)return pickup(p);const ap=t.closest("button.askpr");if(ap)return askPr(ap,true);const np=t.closest("button.nopr");if(np)return askPr(np,false);const op=t.closest("button.openpr");if(op)return openPr(op);const x=t.closest("button.dismiss");if(x)return post("/dismiss",{project:x.dataset.path,id:x.dataset.id});const xs=t.closest("button.dismiss-session");if(xs)return post("/dismiss",{session:xs.dataset.key});const rv=t.closest("button.revoke");if(rv)return post("/devices/revoke",{id:rv.dataset.id});if(t.id==="newcode")return newCode();const c=t.closest("button.copy");if(c&&navigator.clipboard){navigator.clipboard.writeText(c.dataset.copy).then(()=>{c.textContent="copied"},()=>{c.textContent="copy failed"})}});
 $("rc").onclick=async()=>{const b=$("rc");b.disabled=true;$("rcs").textContent="asking Claude…";
  try{const r=await fetch("/refresh-claude",{method:"POST",headers:auth()});const j=await r.json();
-  $("rcs").textContent=j.ok?(j.throttled?"refreshed under a minute ago; showing that reading":"refreshed just now on "+j.target):("not refreshed: "+(j.reason||j.error||r.status));await load();}
+  $("rcs").textContent=j.ok?(j.free?"read just now from Claude Code, at no cost":j.throttled?"refreshed under a minute ago; showing that reading":"refreshed just now with one small call on "+j.target):("not refreshed: "+(j.reason||j.error||r.status));await load();}
  catch(e){$("rcs").textContent="not refreshed: "+e.message}finally{setTimeout(()=>{b.disabled=false},60000)}};
 // Settings (D-266): the same list as \`cli-baton settings\`; changed only from this computer's own page.
 let setMsg=null;
@@ -617,7 +617,7 @@ export async function serveDashboard({ gateway, token, host = "127.0.0.1", port 
         try { ask = JSON.parse(await readBody(req, 1024)); } catch (e) { return send(e.status ?? 400, { ok: false, reason: "the request is not JSON" }); }
         return send(remote.pairing.revoke(ask?.id) ? 200 : 404, { ok: true });
       }
-      // One small Claude call to read its usage, only when the button asks (D-169).
+      // Claude's usage, only when the button asks: free from Claude Code, else one small call (D-169, D-318).
       if (req.method === "POST" && url.pathname === "/refresh-claude") {
         const a = allow(req, { post: true });
         if (!a.ok) return refuse(a);

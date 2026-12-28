@@ -282,8 +282,11 @@ stop it. To have the relay finish instead, stop Claude Code and run `cli-baton r
 at your `switch-at` percent (85 by default), once per window, with the time left when the pace tells ("about
 25 minutes left at this pace") and how to hand over cleanly (let it finish its step, then `cli-baton continue`).
 It never stops or changes your session. Codex writes its usage in its own log, so every Codex session is
-covered; Claude Code doesn't (D-168), so for Claude it goes by cli-baton's own reading when one is fresh. It
-shows on the desktop and in the watcher's log; on your phone too if you add `limit-soon` to `notify-on`.
+covered. Claude Code doesn't, so while one of its sessions is working the watcher asks Claude Code for its usage
+every 5 minutes, without a prompt: it costs nothing and uses no tokens (never while cli-baton is paused). Claude
+Code calls that way of asking experimental; when it doesn't answer, Claude's usage is unknown and there is no
+warning for it. It shows on the desktop and in the watcher's log; on your phone too if you add `limit-soon` to
+`notify-on`.
 
 `cli-baton pause` stops every relay with its work saved and starts none until `cli-baton resume`, also after a
 restart of the computer: use it to play a game, or to keep your limits for something else. Ending cli-baton in
@@ -301,7 +304,8 @@ default; `--permissions safe` for edits and tests only).
 These work and are tested, but they aren't the main path and may change or go away before 1.0.
 `cli-baton help all` lists every command.
 
-**Other commands.** `quota` shows usage, the next reset and the predicted wall per subscription;
+**Other commands.** `quota` shows usage, the next reset and the predicted wall per subscription (Codex,
+Claude Code and Antigravity 1.5.22 or newer are asked live, which uses no tokens);
 `run` sends one prompt with failover; `dashboard`, `queue`, `lessons` and `track-record` show what
 the relay keeps on this machine.
 

@@ -10,7 +10,8 @@ import { GatewayError } from "../errors.js";
 import { findCli } from "../process.js";
 import { schemaInstructions, lastLines } from "../prompt.js";
 import { estimateTokens } from "../tokens.js";
-import { probeCli, helpHas } from "../probe.js";
+import { probeCli, helpHas, versionAtLeast } from "../probe.js";
+import { agyUsageSnapshot, AGY_USAGE_MIN } from "../usage-read.js";
 import { runAcpTurn, agentErrorFromText, acpTurnText } from "./acp.js";
 
 export const AGY_MAX_PROMPT_CHARS = process.platform === "win32" ? 30000 : 120000;
@@ -124,6 +125,21 @@ export default defineAdapter({
     const bin = target.bin ?? agyBin(ctx.env);
     if (!bin) return { tool: "agy", installed: false, reason: "agy not found (set AGY_BIN)" };
     return { installed: true, bin, ...(await probeAgy(bin, ctx.env)) };
+  },
+  /**
+   * Its usage, from `agy usage --json` (agy 1.5.22 or newer): no tokens, no model call (D-318). An older agy
+   * isn't asked (it might take the word for a prompt); an error or another shape is an unknown reading.
+   * Each group of models is a separate limit: windowsFor() picks a model's own.
+   */
+  async quota(ctx, target = {}) {
+    const bin = target.bin ?? agyBin(ctx.env);
+    if (!bin) return null;
+    const p = await probeCli(bin, { env: ctx.env });
+    if (!versionAtLeast(p.version, AGY_USAGE_MIN)) return null;
+    const r = await ctx.spawn({ bin, args: ["usage", "--json"], timeoutMs: 20000 }).catch(() => null);
+    if (!r || r.code !== 0) return null;
+    const s = String(r.stdout ?? ""), at = s.indexOf("{");
+    try { return at < 0 ? null : agyUsageSnapshot(JSON.parse(s.slice(at)), { now: ctx.now() }); } catch { return null; }
   },
   async detect(ctx) {
     const bin = agyBin(ctx.env);

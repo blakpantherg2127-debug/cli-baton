@@ -288,8 +288,8 @@ Setting up and checking
                          any kind of record cli-baton doesn't know yet, with the CLI version
   status                 target states (ready / cooling until … / unavailable) and aliases
   detect                 list the CLIs and API keys found on this machine, and the aliases built from them
-  quota (or usage) [--cached] [--refresh-claude]   usage, resets and blocking windows per provider (Codex read live;
-                         no model calls; --refresh-claude makes one tiny Claude call to read Claude's usage)
+  quota (or usage) [--cached] [--refresh-claude]   usage, resets and blocking windows per provider (Codex, Claude Code
+                         and Antigravity asked live, no tokens; --refresh-claude: if Claude Code can't say, one tiny Claude call)
   upgrade [--check]      brings this install up to date (git pull for a script install or a
                          checkout, npm for a registry install), says what's new and restarts the watcher;
                          --check shows the steps only
@@ -754,14 +754,32 @@ async function main() {
         }
       });
       const claudeSeen = new Map(); // file → when its session was last checked against cli-baton's reading of Claude
+      // Claude Code's own usage, asked for free every 5 minutes while one of its sessions is at work (D-318).
+      // The readings are filed under the Claude targets' provider: looking under "anthropic" found none.
+      const cu = await import("../src/claude-usage.js"), claudeAsk = { last: null, activity: null, cwd: null, sessionId: null, busy: false };
+      const feedClaude = (cwd, sessionId) => {
+        const r = soonLib.claudeReading(gw.state.quota(cu.claudeProvider(gw)), Date.now());
+        if (r) { soon.sweep(); soon.feed({ ...r, cwd, sessionId }); }
+      };
+      const askClaude = () => {
+        if (claudeAsk.busy || !cu.shouldAskClaude({ now: Date.now(), lastAsk: claudeAsk.last, lastActivity: claudeAsk.activity, paused: Boolean(paused()) })) return;
+        claudeAsk.busy = true; claudeAsk.last = Date.now();
+        cu.readClaudeUsageFree(gw).then((r) => {
+          if (r.ok) { claudeAsk.said = null; feedClaude(claudeAsk.cwd, claudeAsk.sessionId); }
+          else if (!/no Claude target/.test(r.reason) && claudeAsk.said !== r.reason && (claudeAsk.said = r.reason)) console.log(`${new Date().toLocaleTimeString()}  Claude Code's usage is unknown (${r.reason})`);
+        }, () => {}).finally(() => { claudeAsk.busy = false; });
+      };
+      const usageTimer = setInterval(askClaude, 60000);
+      usageTimer.unref?.();
       const w = watchWalls({
         onUsage: (u) => { soon.sweep(); soon.feed(u); },
         onActivity: (a) => {
           const at = Date.now();
+          Object.assign(claudeAsk, { activity: at, cwd: a.cwd, sessionId: a.sessionId });
+          askClaude();
           if (at - (claudeSeen.get(a.file) ?? 0) < 60000) return;
           claudeSeen.set(a.file, at);
-          const r = soonLib.claudeReading(gw.state.quota("anthropic"), at);
-          if (r) { soon.sweep(); soon.feed({ ...r, cwd: a.cwd, sessionId: a.sessionId }); }
+          feedClaude(a.cwd, a.sessionId);
         },
         onWall: (wall) => {
           const say = (message) => { desktopNotify({ title: "cli-baton", message }); console.log(`  ${message}`); };
@@ -798,6 +816,7 @@ async function main() {
       });
       // Left running, its timer kept a stopped watcher alive on macOS and Linux (D-236).
       answers?.close();
+      clearInterval(usageTimer);
       buttons.close();
       clearInterval(alive);
       w.close();
@@ -1356,10 +1375,15 @@ Then run \`${SELF} detect\` again. \`${SELF} doctor\` explains anything that loo
       }
       const gw = await createGateway({ ...gwOpts(), stateDir: false });
       if (flags.has("--refresh-claude")) {
-        // One tiny Claude call: the only way to read Claude's usage now (D-169).
+        // Free from Claude Code; if that fails, one tiny Claude call, since you asked (D-169, D-318).
         const { refreshClaudeUsage } = await import("../src/claude-usage.js");
         const r = await refreshClaudeUsage(gw);
-        console.log(r.ok ? `Claude usage read just now with one small call on ${r.target}.` : `Claude usage not refreshed: ${r.reason}`);
+        console.log(r.ok ? (r.free ? "Claude usage read just now from Claude Code (no tokens used)." : `Claude usage read just now with one small call on ${r.target}.`) : `Claude usage not refreshed: ${r.reason}`);
+      } else if (!flags.has("--cached")) {
+        // Claude Code says its usage for free (D-318); when it can't, the reading is unknown.
+        const { readClaudeUsageFree } = await import("../src/claude-usage.js");
+        const r = await readClaudeUsageFree(gw);
+        if (!r.ok && !/no Claude target/.test(r.reason)) console.log(`Claude usage unknown: ${r.reason}. \`cli-baton quota --refresh-claude\` asks with one tiny call instead.`);
       }
       const rows = await gw.quota({ refresh: !flags.has("--cached") });
       const { blockingWindow } = await import("../src/quota.js");
