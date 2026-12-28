@@ -26,6 +26,7 @@ import { GatewayError } from "./errors.js";
 import { readCookie, deviceCookie, allowedOrigins, allowedHosts, isPrivateAddress } from "./remote-access.js";
 import { readEvents as readEventLog } from "./events.js";
 import { projectStateDir, openRelayLog, inGit } from "./project-folder.js";
+import { pausedSince } from "./pause.js";
 
 const LOOPBACK = new Set(["127.0.0.1", "::1", "localhost"]);
 // Finished includes the relays that stopped short of done: waiting for an approval that nobody
@@ -88,7 +89,14 @@ export function mergedInto(repo, branch, into) {
   return new Promise((ok) => execFile("git", ["-C", repo, "merge-base", "--is-ancestor", branch, into], { timeout: 10000, windowsHide: true }, (e) => ok(!e ? true : e.code === 1 ? false : null)));
 }
 // Stopped sessions the user said not to finish, kept in the gateway's state folder (the last 200).
-const dismissedFile = (gw) => (gw.stateDir ? join(gw.stateDir, "dashboard-dismissed.json") : null);
+// `cli-baton dashboard` has no project state folder, only the shared one: dismissing a stopped session there
+// answered 500 every time (D-313).
+const dismissedFile = (gw) => { const dir = gw.stateDir ?? gw.sharedDir; return dir ? join(dir, "dashboard-dismissed.json") : null; };
+/** Why nothing may start now (cli-baton is paused), in words, or null. */
+function pausedWhy(gw) {
+  const since = pausedSince(gw.sharedDir ?? null);
+  return since ? `cli-baton is paused since ${new Date(since).toLocaleString()}, so nothing was started. Lift it with: cli-baton resume` : null;
+}
 export function dismissedSessions(gw) { const f = dismissedFile(gw); try { return f ? JSON.parse(readFileSync(f, "utf8")).sessions ?? [] : []; } catch { return []; } }
 function dismissSession(gw, key) { const f = dismissedFile(gw); if (!f) return false; const list = [...new Set([...dismissedSessions(gw), key])].slice(-200); mkdirSync(join(f, ".."), { recursive: true }); writeFileSync(f, JSON.stringify({ sessions: list })); return true; }
 const isVerified = (r) => r.status === "done" && Boolean(r.verification?.ok && r.verification.full);
@@ -627,6 +635,7 @@ export async function serveDashboard({ gateway, token, host = "127.0.0.1", port 
         const key = `${path}|${id}`, prev = resumed.get(key);
         if (prev === "starting" || (prev && isAlive(prev))) return send(409, { ok: false, reason: `already resumed${prev === "starting" ? "" : ` (pid ${prev})`}; it is still running` });
         if (row.phase !== "interrupted") return send(409, { ok: false, reason: `relay ${id} is ${row.phase === "finished" ? row.status : row.phase}, not interrupted` });
+        if (pausedWhy(gateway)) return send(409, { ok: false, reason: pausedWhy(gateway) });
         resumed.set(key, "starting"); // no await between the check and this: a second click can't slip in
         let started;
         try { started = await launch({ cwd: path, id }); } catch (e) { resumed.delete(key); throw e; }
@@ -718,6 +727,8 @@ export async function serveDashboard({ gateway, token, host = "127.0.0.1", port 
         if (!s) return send(404, { ok: false, reason: "not a stopped session this dashboard lists" });
         if (s.busy) return send(409, { ok: false, reason: "a relay is already running in that folder" });
         if (s.why) return send(409, { ok: false, reason: `${s.why}. ${s.hint ?? ""}`.trim() });
+        // The relay would refuse and say so only in its log, while this page said "started" (D-313).
+        if (pausedWhy(gateway)) return send(409, { ok: false, reason: pausedWhy(gateway) });
         const key = `pickup|${tool}|${session}`, prev = resumed.get(key);
         if (prev === "starting" || (prev && isAlive(prev))) return send(409, { ok: false, reason: `already started${prev === "starting" ? "" : ` (pid ${prev})`}; it is still running` });
         resumed.set(key, "starting");
