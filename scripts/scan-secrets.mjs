@@ -35,7 +35,11 @@ function envValues() {
   return values;
 }
 
+// Made-up keys in tests, already in the history of a branch: skipped by their exact value, nothing near it.
+const MADE_UP = ["sk-live-" + "0123456789abcdef"];
+
 function scanText(label, text, hits, secrets) {
+  for (const v of MADE_UP) text = text.replace(new RegExp(`\\b${v}(?![A-Za-z0-9_-])`, "g"), "made-up");
   for (const [name, re] of RULES) if (re.test(text)) hits.push(`${label}: ${name}`);
   for (const s of secrets) if (text.includes(s)) hits.push(`${label}: value from .env`);
 }
