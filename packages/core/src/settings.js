@@ -13,7 +13,7 @@
 // which are what cli-baton did before there were settings.
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { join, resolve, relative, sep, isAbsolute, delimiter } from "node:path";
+import { dirname, join, resolve, relative, sep, isAbsolute, delimiter } from "node:path";
 import { defaultSharedDir } from "./state.js";
 import { realPath } from "./locate.js";
 import { readModelOrder, writeModelOrder } from "./model-order.js";
@@ -282,13 +282,23 @@ export async function handOverReady(env = process.env) {
   const w = await import("./wall.js"), { handOverDir } = await import("./hand-over.js"), dir = handOverDir(defaultSharedDir(env));
   for (const [tool, file, name] of [["claude", w.settingsPath({ user: true, env }), "Claude Code"], ["codex", w.codexHooksPath(env), "Codex"]]) {
     const command = w.handOverHookCommand(tool, dir);
+    if (!existsSync(dirname(file))) continue; // that agent isn't used here: no folder is made for it
     if (!command) { out.push(`A temporary npx copy of cli-baton can't add the hand-over hook: install cli-baton to use it.`); break; }
     try {
-      const h = w.installHook({ file, command, handover: true });
+      const h = w.installHook({ file, command, ...(tool === "codex" ? { commandWindows: `& ${command}` } : {}), handover: true });
       if (h.added) out.push(tool === "codex" ? `Added a hook in ${file}: Codex asks you once to trust it (in Codex, /hooks).` : `Added a hook in ${file}: Claude Code can now be asked to finish its step before its limit.`);
     } catch (e) { out.push(`Could not add the hand-over hook to ${name}'s settings: ${e.message}.`); }
   }
   if (!settingValue("takeover", { env }).value) out.push("Hand-over needs takeover on too: cli-baton settings set takeover on");
+  return out.join(" ");
+}
+
+/** When hand-over is turned off: its hook goes, so nothing runs after every tool call any more. */
+export async function handOverOff(env = process.env) {
+  const w = await import("./wall.js"), out = [];
+  for (const file of [w.settingsPath({ user: true, env }), w.codexHooksPath(env)]) {
+    try { if (w.uninstallHook({ file, handover: true }).removed) out.push(`Removed the hand-over hook from ${file}.`); } catch (e) { out.push(`Could not remove the hand-over hook from ${file}: ${e.message}.`); }
+  }
   return out.join(" ");
 }
 

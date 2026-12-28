@@ -296,14 +296,17 @@ warning for it. It shows on the desktop and in the watcher's log; on your phone 
 into its limit mid-step, cli-baton can hand the task over a little before. At `hand-over-at` (95% by default):
 
 - `auto`: the session is told, once per window, to finish the step it is on, write what is done and what is left, and
-  end its turn. When it has gone quiet, the watcher starts a relay as it does at a real limit, on another agent.
+  end its turn. Once its log says the turn is over, the watcher starts a relay as it does at a real limit, on another agent.
 - `ask`: the warning comes with a **Hand over now** button on Telegram and on the dashboard's Needs you list, which does
   the same.
 
 cli-baton never stops, kills or pauses your session for this. It only adds a note the agent reads after its next step,
 through a hook that turning the setting on adds to Claude Code's settings and to Codex's hooks file (Codex asks you once
 to trust it, in `/hooks`; a Claude Code or Codex session that was already open may only see the hook after a restart).
-If the session doesn't stop within 30 minutes, or you type in it again, nothing happens and the work stays there. It
+The agent decides whether to follow the note: in our tries the larger Claude models and Codex stopped after the file
+they were on, and a small Claude model ignored it and worked on. If the session doesn't stop within 30 minutes, or you
+type in it again, nothing happens and the work stays there; at its real limit, takeover works as usual. Setting
+`hand-over` to `off`, or uninstalling cli-baton, removes the hook. It
 needs `takeover` on and another agent known to have room (a reading under `hand-over-at` from the last 15 minutes); the
 relay never starts on the agent that is nearly full. Otherwise you get the warning only, and the watcher's log says why.
 
