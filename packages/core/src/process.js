@@ -1,7 +1,7 @@
 // Child processes for CLI adapters: whole-tree kill on timeout/abort on every OS, output caps,
 // and executable discovery (PATH + PATHEXT, npm .cmd shims resolved to their Node entry point).
 import { spawn, spawnSync } from "node:child_process";
-import { existsSync, readFileSync, statSync, openSync, readSync, closeSync } from "node:fs";
+import { existsSync, readFileSync, statSync, openSync, readSync, closeSync, writeFileSync, rmSync } from "node:fs";
 import { delimiter, dirname, isAbsolute, join, resolve } from "node:path";
 import { GatewayError } from "./errors.js";
 
@@ -18,6 +18,50 @@ function installExitHook() {
 
 export function liveProcessCount() { return live.size; }
 
+// The agents a relay runs are written down while they run (D-311). A relay killed outright (SIGKILL, a
+// closed terminal, out of memory) runs no exit hook, and its agents, each in a process group of its own,
+// go on editing the worktree. The next relay in that place reads the list and stops them first.
+const ledgers = new Set();
+const ledgerName = new Map(); // child -> the program's name, to tell it from a process that got its number later
+function writeLedgers() {
+  if (!ledgers.size || isWin) return;
+  const rows = [...live].filter((c) => c.pid).map((c) => ({ pid: c.pid, cmd: ledgerName.get(c) ?? null }));
+  for (const f of ledgers) { try { writeFileSync(f, JSON.stringify(rows)); } catch { /* best effort: a full disk must not stop a turn */ } }
+}
+function track(child, r) { live.add(child); ledgerName.set(child, shortName(r.command === process.execPath && r.args[0] ? r.args[0] : r.command)); writeLedgers(); }
+function untrack(child) { live.delete(child); ledgerName.delete(child); writeLedgers(); }
+
+/** Write down every child this process runs in `file` while it runs; `stopRecording` ends it. */
+export function recordChildrenIn(file) { if (file && !isWin) { ledgers.add(file); writeLedgers(); } return () => { ledgers.delete(file); try { rmSync(file, { force: true }); } catch { /* gone */ } }; }
+
+/**
+ * Stop what a dead process wrote down in `file` and is still running: TERM its group, then KILL.
+ * A number now used by another program is left alone. Returns the pids it stopped.
+ */
+export async function stopLeftoverChildren(file, { graceMs = 2000 } = {}) {
+  if (isWin || !file || !existsSync(file)) return [];
+  let rows = [];
+  try { rows = JSON.parse(readFileSync(file, "utf8")); } catch { rows = []; }
+  const ours = (Array.isArray(rows) ? rows : []).filter((r) => Number.isInteger(r?.pid) && r.pid > 1 && r.pid !== process.pid && groupAlive(r.pid) && runs(r.pid, r.cmd));
+  for (const r of ours) signalGroup(r.pid, "SIGTERM");
+  const start = Date.now();
+  while (ours.some((r) => groupAlive(r.pid)) && Date.now() - start < graceMs) await new Promise((ok) => setTimeout(ok, 25));
+  for (const r of ours) if (groupAlive(r.pid)) signalGroup(r.pid, "SIGKILL");
+  try { rmSync(file, { force: true }); } catch { /* gone */ }
+  return ours.map((r) => r.pid);
+}
+
+/** Whether process `pid` still runs the program named `cmd` (its command line names it). */
+function runs(pid, cmd) {
+  if (!cmd) return false;
+  let line = "";
+  try { line = readFileSync(`/proc/${pid}/cmdline`, "utf8").replace(/\0/g, " "); } catch {
+    const r = spawnSync("ps", ["-o", "command=", "-p", String(pid)], { encoding: "utf8", timeout: 5000 });
+    line = r.status === 0 ? r.stdout : "";
+  }
+  return line.includes(cmd);
+}
+
 /**
  * Start a long-lived process (JSON-RPC servers such as `codex app-server` or `agy acp`).
  * It is tracked like every other child: its whole tree dies on stop(), on gateway close and if
@@ -33,9 +77,9 @@ export function startProcess({ bin, args = [], cwd, env }) {
     throw new GatewayError(`${shortName(bin)} could not start: ${e.message}`, { code: "CLI_NOT_FOUND" });
   }
   installExitHook();
-  live.add(child);
-  const exited = new Promise((res) => child.once("close", (code) => { live.delete(child); res(code); }));
-  child.once("error", () => live.delete(child));
+  track(child, r);
+  const exited = new Promise((res) => child.once("close", (code) => { untrack(child); res(code); }));
+  child.once("error", () => untrack(child));
   let stopping = null;
   const stop = () => (stopping ??= (child.exitCode !== null || child.signalCode !== null ? Promise.resolve() : killTree(child)).then(() => exited).then(() => {}));
   return { child, stop, exited };
@@ -149,13 +193,13 @@ export function runProcess({ bin, args = [], stdin = "", timeoutMs, cwd, env, si
       return;
     }
     installExitHook();
-    live.add(child);
+    track(child, r);
     let stdout = "", stderr = "", settled = false, stopReason = null, bytes = 0;
     let killing = Promise.resolve();
     const finish = (error, result) => {
       if (settled) return;
       settled = true;
-      live.delete(child);
+      untrack(child);
       if (timer) clearTimeout(timer);
       signal?.removeEventListener("abort", onAbort);
       if (error) reject(error); else resolvePromise(result);

@@ -27,6 +27,8 @@ function repo() {
   return dir;
 }
 
+const isAlive = (pid) => { try { process.kill(pid, 0); return true; } catch (e) { return e.code === "EPERM"; } };
+
 /** Runs one relay process; resolves with how it ended. */
 function child(dir, marker, extra = [], env = {}) {
   return new Promise((res) => {
@@ -36,6 +38,21 @@ function child(dir, marker, extra = [], env = {}) {
     p.on("exit", (code, signal) => res({ code, signal, out }));
   });
 }
+
+test("crash drill: the agent a killed relay left running is stopped before --resume goes on (D-311)", { skip: process.platform === "win32" && "agents aren't spawned in a group of their own on Windows" }, async () => {
+  const dir = repo(), marker = mkdtempSync(join(tmpdir(), "marker-"));
+  const first = await child(dir, marker, [], { LEAVE_AGENT: "4000" });
+  assert.ok(first.signal === "SIGKILL" || first.code !== 0, "the relay's process was killed mid-turn");
+  const agentPid = Number(readFileSync(join(marker, "agent.pid"), "utf8"));
+  assert.ok(isAlive(agentPid), "its agent is still at work after the relay died");
+  const second = await child(dir, marker, ["--resume"]);
+  assert.equal(second.code, 0, second.out);
+  const stopped = !isAlive(agentPid);
+  if (!stopped) try { process.kill(agentPid, "SIGKILL"); } catch { /* gone */ }
+  assert.ok(stopped, "the left-over agent was stopped, so two don't edit the project at once");
+  await new Promise((r) => setTimeout(r, 4500));
+  assert.doesNotMatch(readFileSync(join(dir, "steps.txt"), "utf8"), /late/, "the left-over agent never edited the project behind the resumed relay");
+});
 
 test("crash drill: SIGKILL mid-edit, then --resume commits the unfinished edit and finishes", async () => {
   const dir = repo(), marker = mkdtempSync(join(tmpdir(), "marker-"));
