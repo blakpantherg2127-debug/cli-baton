@@ -534,7 +534,7 @@ async function main() {
       const sharedDir = defaultSharedDir();
       const { rmSync } = await import("node:fs");
       const { dirname } = await import("node:path");
-      const p = ins.uninstallPlan(info, { purge: flags.has("--purge"), sharedDir, loginItemFile: plan.file, hookFile: w.hookStatus({ file: hookFile }) || w.hookStatus({ file: hookFile, restart: true }) ? hookFile : null, skillFiles: sk.installedSkillFiles(sharedDir) });
+      const p = ins.uninstallPlan(info, { purge: flags.has("--purge"), sharedDir, loginItemFile: plan.file, hookFile: w.hookStatus({ file: hookFile }) || w.hookStatus({ file: hookFile, restart: true }) || w.hookStatus({ file: hookFile, handover: true }) ? hookFile : null, codexHookFile: w.hookStatus({ file: w.codexHooksPath(), handover: true }) ? w.codexHooksPath() : null, skillFiles: sk.installedSkillFiles(sharedDir) });
       if (info.method === "npx") { console.log("This is a temporary npx copy: there is nothing installed to remove."); }
       console.log(p.steps.length ? "This removes:" : "Nothing to remove.");
       for (const s of p.steps) console.log(`  - ${s.why}${s.path ? `: ${s.path}` : s.cmd ? `: ${s.cmd.join(" ")}` : ""}`);
@@ -560,7 +560,7 @@ async function main() {
           r = { ok: !auto.loginItemStatus(plan).installed, detail: "" };
         }
         else if (s.kind === "skills") { const res = sk.uninstallSkill({ stateDir: sharedDir }); r = { ok: true, detail: "" }; for (const f of res.kept) console.log(`  kept ${f}: it was edited since cli-baton installed it`); }
-        else if (s.kind === "hook") { w.uninstallHook({ file: s.path }); w.uninstallHook({ file: s.path, restart: true }); r = { ok: true }; }
+        else if (s.kind === "hook") { w.uninstallHook({ file: s.path }); w.uninstallHook({ file: s.path, restart: true }); w.uninstallHook({ file: s.path, handover: true }); r = { ok: true }; }
         else r = ins.runStep(s);
         console.log(`${r.ok ? "✓" : "✗"} ${s.why}${r.later ? " (a moment after this command exits)" : ""}${r.ok || !r.detail ? "" : `: ${r.detail}`}`);
         if (!r.ok) bad++;
@@ -766,7 +766,8 @@ async function main() {
         skip: (u) => Boolean(u.cwd) && (Boolean(settingsLib.insideNeverTouch(u.cwd, [join(defaultSharedDir(), "worktrees")])) || relayActive(readRelay({ stateDir: projectStateDir(u.cwd) }))),
         warn: (x) => { handOver(x).catch((e) => console.error(`watch: hand-over: ${e.message}`)); }
       });
-      const feed = (u) => { soon.sweep(); soon.feed(u); hand.sweep(); hand.feed(u); };
+      // A window of one model (Claude's seven_day_<model>) says nothing about the model this session uses (D-301).
+      const feed = (u) => { soon.sweep(); soon.feed(u); hand.sweep(); hand.feed({ ...u, windows: u.windows.filter((x) => !/^seven_day_/.test(x.name)) }); };
       const handOver = async (x) => {
         const value = handSettings(x.cwd), mode = value("hand-over");
         const nt = x.cwd && settingsLib.insideNeverTouch(x.cwd, settingsLib.neverTouch(value("never-touch")).folders);
@@ -788,24 +789,20 @@ async function main() {
       };
       // Each round: a session that was told and has gone quiet is handed to a relay, as at a real limit.
       const handRound = () => {
-        const { wait, drop } = ho.dueRequests(ho.listRequests(hoDir));
-        for (const { rec, why } of drop) { ho.settleHandOver(hoDir, rec, "cancelled", why); console.log(`${new Date().toLocaleTimeString()}  no hand-over from ${rec.tool}${rec.cwd ? ` in ${rec.cwd}` : ""}: ${why}`); }
+        const list = ho.listRequests(hoDir), { wait, drop } = ho.dueRequests(list);
+        const end = (rec, state, why) => { ho.settleHandOver(hoDir, rec, state, why); console.log(`${new Date().toLocaleTimeString()}  ${state === "started" ? "handed over" : "no hand-over"} from ${rec.tool}${rec.cwd ? ` in ${rec.cwd}` : ""}${why ? `: ${why}` : ""}`); };
+        for (const { rec, why } of drop) end(rec, "cancelled", why);
+        ho.pruneRequests(hoDir, list);
         for (const rec of wait) {
-          ho.settleHandOver(hoDir, rec, "waiting");
           const wall = { tool: rec.tool, cwd: rec.cwd, file: rec.file, sessionId: rec.sessionId, until: rec.resetsAt, ts: Date.now(), stopped: true, handover: true, reason: `${rec.tool} handed over at ${rec.usedPercent}% of its ${rec.window} limit` };
-          const end = (state, why) => { ho.settleHandOver(hoDir, { ...rec, state: "waiting" }, state, why); console.log(`${new Date().toLocaleTimeString()}  ${state === "started" ? "handed over" : "no hand-over"} from ${rec.tool}${rec.cwd ? ` in ${rec.cwd}` : ""}${why ? `: ${why}` : ""}`); };
-          const go = (y) => {
-            if (ho.userTypedSince(rec.file, rec.tool, rec.toldAt ?? rec.askedAt ?? 0)) { end("cancelled", "you typed in the session again, so it carries on there"); return false; }
-            const cmd = relayFor(y);
-            if (!cmd) { end("skipped", "takeover or never-touch says no"); return false; }
-            const r = actOnWall(gw, y, { notify: (n) => desktopNotify(n), startRelay: startRelayWith(cmd), refuse: (z) => { const p = relayPlace(z.cwd, { from: z.tool, file: z.file ?? null }); return p.why ? p : null; } });
-            console.log(`${new Date().toLocaleTimeString()}  ${r.message}`);
-            end(r.relay === "started" ? "started" : "skipped", r.relay === "started" ? null : r.message);
-            return r.relay === "started";
-          };
-          // Quiet: the session itself stopped writing (a real wall's session has stopped already), and no other one works there.
-          const how = startWhenQuiet(wall, { busy: (y) => !ho.sessionQuiet(y.file) || w.busy(y), start: go, onEnd: (why) => { if (why === "busy") end("cancelled", "the session didn't stop within 30 minutes, so nothing was started"); else if (why === "reset") end("cancelled", "the limit reset first"); } });
-          void how;
+          const now = handSettings(rec.cwd)("hand-over") === "off" ? { end: "you turned hand-over off" } : ho.toldNow(rec, { busyElsewhere: () => w.busy(wall) });
+          if (now === "wait") continue;
+          if (now !== "go") { end(rec, "cancelled", now.end); continue; }
+          const cmd = relayFor(wall);
+          if (!cmd) { end(rec, "skipped", "takeover or never-touch says no"); continue; }
+          const r = actOnWall(gw, wall, { notify: (n) => desktopNotify(n), startRelay: startRelayWith(cmd), refuse: (y) => { const p = relayPlace(y.cwd, { from: y.tool, file: y.file ?? null }); return p.why ? p : null; } });
+          console.log(`${new Date().toLocaleTimeString()}  ${r.message}`);
+          end(rec, r.relay === "started" ? "started" : "skipped", r.relay === "started" ? null : r.message);
         }
       };
       const handTimer = setInterval(() => { try { handRound(); } catch (e) { console.error(`watch: hand-over: ${e.message}`); } }, 5000);
@@ -1673,12 +1670,12 @@ Then run \`${SELF} detect\` again. \`${SELF} doctor\` explains anything that loo
         const r = (await settingsHere()).rows.find((x) => x.name === st.settingNamed(name).name);
         console.log(said(r));
         if (r.name === "takeover" && r.value) await takeoverTurnedOn();
-        if (r.name === "hand-over" && r.value !== "off") { const said = await (await import("../src/settings.js")).handOverReady(process.env); if (said) console.log(said); }
+        if (r.name === "hand-over") { const said = await (r.value === "off" ? st.handOverOff : st.handOverReady)(process.env); if (said) console.log(said); }
         return 0;
       }
       if (sub === "reset") {
         if (!name && !flags.has("--all")) { console.error("usage: cli-baton settings reset <name>, or --all for every one"); return 2; }
-        try { const n = st.resetUserSetting(name ?? null); console.log(n.length ? `Back to the default: ${n.join(", ")}.` : "Nothing to reset: all of them are at their defaults."); } catch (e) { console.error(e.message); return 2; }
+        try { const n = st.resetUserSetting(name ?? null); console.log(n.length ? `Back to the default: ${n.join(", ")}.` : "Nothing to reset: all of them are at their defaults."); if (n.includes("hand-over")) { const said = await st.handOverOff(process.env); if (said) console.log(said); } } catch (e) { console.error(e.message); return 2; }
         return 0;
       }
       if (sub === "guide") {
@@ -1705,7 +1702,7 @@ Then run \`${SELF} detect\` again. \`${SELF} doctor\` explains anything that loo
         const after = (await settingsHere()).rows;
         console.log(`\n${st.renderSettings(after)}\n\nThe agents and their order: ${SELF} models    Phone messages: ${SELF} notify`);
         if (after.find((x) => x.name === "takeover").value && !now("takeover").value) await takeoverTurnedOn();
-        if (after.find((x) => x.name === "hand-over").value !== "off" && now("hand-over").value === "off") { const said = await st.handOverReady(process.env); if (said) console.log(said); }
+        if (after.find((x) => x.name === "hand-over").value !== now("hand-over").value) { const said = await (after.find((x) => x.name === "hand-over").value === "off" ? st.handOverOff : st.handOverReady)(process.env); if (said) console.log(said); }
         return 0;
       }
       console.error(`unknown: settings ${sub}. Try: cli-baton settings, settings get <name>, settings set <name> <value>, settings reset <name>, settings guide`);

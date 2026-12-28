@@ -85,10 +85,11 @@ export function whatsNew(dir, from, to) {
 }
 
 /** What `uninstall` removes. Nothing outside this list is touched. */
-export function uninstallPlan(info, { purge = false, env = process.env, npm = "npm", sharedDir = defaultSharedDir(env), loginItemFile = null, hookFile = null, skillFiles = [] } = {}) {
+export function uninstallPlan(info, { purge = false, env = process.env, npm = "npm", sharedDir = defaultSharedDir(env), loginItemFile = null, hookFile = null, codexHookFile = null, skillFiles = [] } = {}) {
   const steps = [];
   if (loginItemFile && existsSync(loginItemFile)) steps.push({ kind: "login-item", path: loginItemFile, why: "stop and remove the watcher that starts at login" });
   if (hookFile) steps.push({ kind: "hook", path: hookFile, why: "remove the cli-baton hook from Claude Code's user settings (other hooks stay)" });
+  if (codexHookFile) steps.push({ kind: "hook", path: codexHookFile, why: "remove the cli-baton hook from Codex's hooks file (other hooks stay)" });
   // Before the state goes: the list of what install-skill wrote is kept there (D-212).
   if (skillFiles.some((f) => existsSync(f))) steps.push({ kind: "skills", why: "remove the cli-baton skill and /baton command from Claude Code and Codex (a file you edited since stays)" });
   // The script links into the global npm folder, or into its own prefix when that isn't writable.

@@ -66,6 +66,8 @@ test("uninstallPlan removes only what cli-baton put there", () => {
   const p = uninstallPlan(installInfo({ pkgDir: join(script, "packages", "core") }), { sharedDir: shared, loginItemFile: login, hookFile: "/h/settings.json" });
   assert.deepEqual(p.steps.map((s) => s.kind), ["login-item", "hook", "command", "dir"]);
   assert.equal(p.steps[3].path, script);
+  // The hand-over hook in Codex's file goes too: left behind, it would run a deleted file after every step (D-319).
+  assert.deepEqual(uninstallPlan(installInfo({ pkgDir: join(script, "packages", "core") }), { sharedDir: shared, hookFile: "/h/settings.json", codexHookFile: "/h/hooks.json" }).steps.filter((s) => s.kind === "hook").map((s) => s.path), ["/h/settings.json", "/h/hooks.json"]);
   assert.ok(p.kept.some((k) => k.includes(shared) && k.includes("--purge")));
   assert.ok(p.kept.some((k) => k.includes(".clibaton/")));
   // --purge adds the shared state; a separate prefix is uninstalled from there.
