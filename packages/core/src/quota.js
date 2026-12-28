@@ -44,16 +44,27 @@ function labelFor(mins) {
   return `${mins}m`;
 }
 
-/** The window that blocks soonest: refused → its reset; else the fullest window. */
+/**
+ * The window in the way: when refused, the full one that resets last, since every full one has to reset before
+ * a call goes through (D-301); else the fullest window. A limit of one model (seven_day_opus) counts only when
+ * no general one is full: another model may have room.
+ */
 export function blockingWindow(snapshot, now = Date.now()) {
   if (!snapshot?.windows?.length) return null;
   const future = snapshot.windows.filter((w) => !w.resetsAt || w.resetsAt > now);
   if (snapshot.allowed === false) {
     const full = future.filter((w) => (w.usedPercent ?? 0) >= 100 || /rejected/.test(w.status ?? ""));
-    const pick = (full.length ? full : future).sort((a, b) => (a.resetsAt ?? Infinity) - (b.resetsAt ?? Infinity))[0];
-    return pick ?? null;
+    if (!full.length) return future.sort((a, b) => (a.resetsAt ?? Infinity) - (b.resetsAt ?? Infinity))[0] ?? null;
+    const general = full.filter((w) => !/^seven_day_/.test(w.name));
+    return (general.length ? general : full).sort((a, b) => (b.resetsAt ?? 0) - (a.resetsAt ?? 0))[0];
   }
   return [...future].sort((a, b) => (b.usedPercent ?? 0) - (a.usedPercent ?? 0))[0] ?? null;
+}
+
+/** Whether a reading that says neither allowed nor refused shows room: a limit not reset yet, and none of those full. */
+export function hasRoom(snapshot, now = Date.now()) {
+  const live = (snapshot?.windows ?? []).filter((w) => w.usedPercent != null && (!w.resetsAt || w.resetsAt > now));
+  return snapshot?.allowed !== false && live.length > 0 && live.every((w) => w.usedPercent < 100);
 }
 
 /** Near-limit signal for pre-wall checkpoints. */

@@ -9,10 +9,12 @@
 //                remaining_fraction (1 = unused) and reset_time. Each group is a separate limit, so a
 //                model is judged by its own group only.
 //
-// Snapshot, as in quota.js: { provider, source, at, allowed: null, windows: [{ name, usedPercent, resetsAt, windowMins, group? }] }
+// Snapshot, as in quota.js: { provider, source, at, allowed: false|null, windows: [{ name, usedPercent, resetsAt, windowMins, group? }] }
 import { startProcess } from "./process.js";
 
 const CLAUDE_ARGS = ["-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose", "--no-session-persistence", "--strict-mcp-config", "--settings", '{"disableAllHooks":true}'];
+// Not needed for a reading, and slow or noticeable every five minutes: claude.ai's connectors and an open editor.
+const QUIET = { ENABLE_CLAUDEAI_MCP_SERVERS: "false", CLAUDE_CODE_AUTO_CONNECT_IDE: "0", CLAUDE_CODE_IDE_SKIP_AUTO_INSTALL: "1" };
 const CLAUDE_WINDOWS = ["five_hour", "seven_day"]; // a limit of one model only (Opus's week) is not the agent's limit
 export const AGY_USAGE_MIN = "1.5.22";
 
@@ -37,7 +39,9 @@ export function claudeUsageSnapshot(resp, { now = Date.now() } = {}) {
   }
   if (!windows.length) return null;
   const credits = Number(resp.rate_limit_reset_credits?.available_count ?? resp.rateLimitResetCredits?.availableCount);
-  return { provider: "anthropic", source: "claude get_usage", at: now, allowed: null, windows, ...(credits > 0 ? { resetCredits: credits } : {}) };
+  // A full window refuses calls until its reset, unless paid extra usage is on. Not by the rounded number: 99.6 isn't full.
+  const full = CLAUDE_WINDOWS.some((n) => Number(rl[n]?.utilization_precise ?? rl[n]?.utilization ?? 0) >= 100) && rl.extra_usage?.is_enabled !== true;
+  return { provider: "anthropic", source: "claude get_usage", at: now, allowed: full ? false : null, windows, ...(credits > 0 ? { resetCredits: credits } : {}) };
 }
 
 /**
@@ -47,7 +51,7 @@ export function claudeUsageSnapshot(resp, { now = Date.now() } = {}) {
 export async function readClaudeUsage({ bin, env = process.env, timeoutMs = 15000, now = Date.now, start = startProcess } = {}) {
   if (!bin) return { ok: false, reason: "Claude Code isn't installed" };
   let p;
-  try { p = start({ bin, args: CLAUDE_ARGS, env }); } catch (e) { return { ok: false, reason: String(e?.message ?? e).slice(0, 200) }; }
+  try { p = start({ bin, args: CLAUDE_ARGS, env: { ...env, ...QUIET } }); } catch (e) { return { ok: false, reason: String(e?.message ?? e).slice(0, 200) }; }
   const { child } = p;
   return await new Promise((resolve) => {
     let buf = "", done = false, sent = 0;
@@ -121,12 +125,13 @@ export function agyUsageSnapshot(json, { now = Date.now() } = {}) {
 }
 
 /** Whether a group (by its listed models, else its name) is the one of `model`. */
-function groupHas(w, model) {
+function groupHas(w, model, all) {
   const m = String(model ?? "").toLowerCase();
   if (!m) return false;
   if (w.models?.length) return w.models.some((x) => x === m || m.includes(x) || x.includes(m));
-  const words = String(w.group ?? "").toLowerCase().split(/[^a-z0-9.]+/).filter(Boolean);
-  return words.length > 0 && words.every((x) => m.includes(x));
+  // Real names: "Gemini Models", and one group for two makers ("Claude and GPT Models").
+  const words = String(w.group ?? "").toLowerCase().split(/[^a-z0-9.]+/).filter((x) => x && !/^(models?|and|other|group|limits?|usage)$/.test(x));
+  return words.length > 0 && (all ? words.every((x) => m.includes(x)) : words.some((x) => m.includes(x)));
 }
 
 /**
@@ -136,5 +141,9 @@ function groupHas(w, model) {
 export function windowsFor(snapshot, model) {
   const all = snapshot?.windows ?? [];
   if (!all.some((w) => w.group)) return all;
-  return all.filter((w) => w.group && groupHas(w, model));
+  // No model set: agy's own default, whose group is known only when there is just one.
+  if (!model) return new Set(all.map((w) => w.group)).size === 1 ? all : [];
+  // A group all of whose words fit ("Gemini 3 Pro") before one that fits in part.
+  const own = all.filter((w) => w.group && groupHas(w, model, true));
+  return own.length ? own : all.filter((w) => w.group && groupHas(w, model, false));
 }

@@ -5,7 +5,7 @@
 import { windowLabel, limitName } from "./words.js";
 import { createServer } from "node:http";
 import { tokenMatches } from "./server.js";
-import { blockingWindow, predictFromHistory } from "./quota.js";
+import { blockingWindow, hasRoom, predictFromHistory } from "./quota.js";
 import { GatewayError } from "./errors.js";
 
 const LOOPBACK = new Set(["127.0.0.1", "::1", "localhost"]);
@@ -20,7 +20,7 @@ export async function quotaReport(gw, { refresh = false } = {}) {
       const w = s ? blockingWindow(s, now) : null;
       return {
         provider: r.provider, adapter: r.adapter,
-        allowed: s?.allowed ?? null, source: s?.source ?? null, seenAt: s?.at ?? null,
+        allowed: s?.allowed ?? (hasRoom(s, now) || null), source: s?.source ?? null, seenAt: s?.at ?? null,
         windows: (s?.windows ?? []).map((x) => ({ name: x.name, usedPercent: x.usedPercent, resetsAt: x.resetsAt, blocking: x === w })),
         predictedWall: predictFromHistory(r.history, { now }),
         cooldowns: r.cooldowns.map((c) => ({ target: c.target, until: c.until, code: c.code ?? c.cls ?? null })),
