@@ -158,6 +158,7 @@ test("actOnWall: cools that agent until the reset, notifies, and starts a relay 
     // A folder without git: nothing is started, and the message says why and what to do (D-295).
     const no = actOnWall(gw, { tool: "codex", until, cwd, reason: "limit" }, { startRelay: () => assert.fail("it could only refuse"), refuse: (w) => relayPlace(w.cwd) });
     assert.equal(no.relay, "skipped");
+    assert.doesNotMatch(no.message, /run this again/);
     assert.match(no.message, /Codex hit its limit .*can't finish the task by itself: .* isn't a git project, and a relay needs one.*git init.*To carry on now with another agent: cli-baton continue/);
     // Without --relay: just the hint.
     assert.match(actOnWall(gw, { tool: "codex", until, cwd: null, reason: "limit" }, { notify: (n) => notes.push(n) }).message, /relay --pickup/);
