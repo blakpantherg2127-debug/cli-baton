@@ -360,3 +360,15 @@ test("claude: an empty final result after the agent wrote text uses its own word
   assert.match(resultFrom(toolsOnly, { target: {}, prompt: "p", mode: "agent" }).text, /without a message\. Tools used: Edit, Bash/);
   assert.throws(() => resultFrom(toolsOnly, { target: {}, prompt: "p" }), (e) => e.code === "EMPTY_OUTPUT", "a plain prompt with no answer is still empty");
 });
+
+test("with two limits full at once, the wait is for the later reset; one model's own limit doesn't lengthen it (D-301)", () => {
+  const now = Date.now(), H = 3600000;
+  const full = (name, hours) => ({ name, usedPercent: 100, resetsAt: hours == null ? null : now + hours * H });
+  const waitsFor = (...windows) => blockingWindow({ allowed: false, windows }, now).name;
+  assert.equal(waitsFor(full("five_hour", 2), full("seven_day", 50)), "seven_day");
+  assert.equal(waitsFor(full("weekly", 3), full("5h", 4)), "5h", "the week can end first");
+  assert.equal(waitsFor(full("five_hour", 2), full("seven_day_opus", 50)), "five_hour", "another model may still have room after it");
+  assert.equal(waitsFor(full("seven_day_opus", 50)), "seven_day_opus");
+  assert.equal(waitsFor(full("five_hour", 2), full("seven_day", null)), "five_hour", "a reset nobody named can't be waited for");
+  assert.equal(waitsFor(full("five_hour", 2), { name: "seven_day", usedPercent: 60, resetsAt: now + 50 * H }), "five_hour");
+});
