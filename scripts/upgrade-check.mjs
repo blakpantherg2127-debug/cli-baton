@@ -69,7 +69,7 @@ async function oneVersion(from) {
   const background = (cwd, extra, a) => spawn(join(binDir, "cli-baton"), a, { cwd, env: { ...env, ...extra }, detached: true, stdio: "ignore" });
   const waitFor = async (fn, ms) => { for (const t = Date.now(); Date.now() - t < ms; await sleep(200)) if (fn()) return true; return fn(); };
   const workStarted = (extra) => { try { return readFileSync(join(extra.FAKE_CLI_STATE, "calls.jsonl"), "utf8").split("\n").filter(Boolean).length >= 1; } catch { return false; } };
-  const killAgents = (extra) => { try { for (const l of readFileSync(join(extra.FAKE_CLI_STATE, "calls.jsonl"), "utf8").split("\n").filter(Boolean)) { try { process.kill(JSON.parse(l).pid, "SIGKILL"); } catch { /* gone */ } } } catch { /* none */ } };
+  const killAgents = (extra) => { try { for (const l of readFileSync(join(extra.FAKE_CLI_STATE, "calls.jsonl"), "utf8").split("\n").filter(Boolean)) { const pid = JSON.parse(l).pid; if (!(Number.isInteger(pid) && pid > 1)) continue; try { process.kill(pid, "SIGKILL"); } catch { /* gone */ } } } catch { /* none */ } };
 
   // The source: the old commit as main, as GitHub would serve it.
   gitIn(ROOT, "update-ref", "refs/upgrade-check/old", from);
@@ -95,7 +95,7 @@ async function oneVersion(from) {
   try { process.kill(-c.pid, "SIGKILL"); } catch { /* gone */ }
   // An older version may run the relay in a process of its own: the pid its state names goes too.
   for (const f of [join(cut, ".clibaton", "relays", "cut1.json"), join(cut, ".clibaton", "relay.json")]) {
-    try { const pid = JSON.parse(readFileSync(f, "utf8")).pid; for (const p of [-pid, pid]) { try { process.kill(p, "SIGKILL"); } catch { /* gone */ } } } catch { /* none */ }
+    try { const pid = JSON.parse(readFileSync(f, "utf8")).pid; if (Number.isInteger(pid) && pid > 1) for (const p of [-pid, pid]) { try { process.kill(p, "SIGKILL"); } catch { /* gone */ } } } catch { /* none */ }
   }
   killAgents(slow); // what the older version leaves running (D-311)
   await Promise.race([cGone, sleep(10000)]);

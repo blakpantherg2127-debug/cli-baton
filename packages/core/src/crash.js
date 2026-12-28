@@ -72,7 +72,8 @@ export function diskTrouble(e) {
   const again = "then run the same command again; a relay that stopped this way carries on with `cli-baton relay --resume`.";
   if (e.code === "ENOSPC" || e.code === "EDQUOT") return `${where ? `The disk that holds ${where}` : "The disk cli-baton writes to"} is full${e.code === "EDQUOT" ? " (your share of it)" : ""}, so cli-baton couldn't write there. Free some space, ${again}`;
   if (e.code === "EROFS") return `cli-baton can't write to ${where ?? "a file it needs"}: that disk is read-only. Use a folder on a disk you can write to, ${again}`;
-  if ((e.code === "EACCES" || e.code === "EPERM") && where) return `cli-baton can't write to ${where}: no permission. Make it writable for your user (for cli-baton's own state, CLI_BATON_STATE_DIR can name another folder), ${again}`;
+  // Starting a program that may not run (an agent's file, say) is something else; its own words are better.
+  if ((e.code === "EACCES" || e.code === "EPERM") && where && !e.syscall.startsWith("spawn")) return `cli-baton can't read or write ${where}: no permission, or another program has it open. Give your user access to it (for cli-baton's own state, CLI_BATON_STATE_DIR can name another folder), ${again}`;
   return null;
 }
 
