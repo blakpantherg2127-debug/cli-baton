@@ -110,6 +110,26 @@ test("turned on, the hook goes into Claude Code's settings and Codex's hooks fil
   assert.equal(hookStatus({ file: claudeFile, restart: true }), false);
 });
 
+test("Codex shows the hook under cli-baton's name, and one already trusted without a name is left as it was", async () => {
+  const home = tmp("ho-name-"), env = { ...process.env, HOME: home, USERPROFILE: home, CLAUDE_CONFIG_DIR: join(home, ".claude"), CODEX_HOME: join(home, ".codex"), CLI_BATON_STATE_DIR: join(home, "state"), CLI_BATON_CONFIG_DIR: join(home, "config") };
+  mkdirSync(join(home, ".claude")); mkdirSync(join(home, ".codex"));
+  const file = codexHooksPath(env), hook = (f) => JSON.parse(readFileSync(f, "utf8")).hooks.PostToolUse[0].hooks[0];
+  const said = await handOverReady(env);
+  // Codex titles a hook with its statusMessage, and says "Unnamed hook" without one.
+  assert.equal(hook(file).statusMessage, "cli-baton: hand over before the limit");
+  assert.ok(said.includes(`"${hook(file).statusMessage}"`), "what to look for in /hooks is told");
+  assert.equal(hook(join(home, ".claude", "settings.json")).statusMessage, undefined, "Claude Code has no such list");
+  // The name counts in what Codex trusts: adding it to a hook you trusted would switch that hook off until you look again.
+  const { statusMessage, ...old } = hook(file);
+  writeFileSync(file, JSON.stringify({ hooks: { PostToolUse: [{ matcher: "*", hooks: [old] }] } }));
+  await handOverReady(env);
+  assert.deepEqual(hook(file), old);
+  // Moved to another folder, Codex asks again anyway, so it gets its name then.
+  writeFileSync(file, JSON.stringify({ hooks: { PostToolUse: [{ matcher: "*", hooks: [{ ...old, command: `"node" "C:/old/cli-baton-handover.js" codex "d"` }] }] } }));
+  await handOverReady(env);
+  assert.deepEqual(hook(file), { ...old, statusMessage });
+});
+
 test("once per window; ask waits for a press, which works once; a press after the reset does nothing", () => {
   const dir = tmp("ho-offer-"), now = Date.now();
   const rec = offerHandOver(dir, w95(), { mode: "ask", room: "codex", now });

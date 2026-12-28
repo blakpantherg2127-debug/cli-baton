@@ -287,8 +287,8 @@ export async function handOverReady(env = process.env) {
     if (!existsSync(dirname(file))) continue; // that agent isn't used here: no folder is made for it
     if (!command) { out.push(`A temporary npx copy of cli-baton can't add the hand-over hook: install cli-baton to use it.`); break; }
     try {
-      const h = w.installHook({ file, command, ...(tool === "codex" ? { commandWindows: `& ${command}` } : {}), handover: true });
-      if (h.added) out.push(tool === "codex" ? `Added a hook in ${file}: Codex asks you once to trust it (in Codex, /hooks).` : `Added a hook in ${file}: Claude Code can now be asked to finish its step before its limit.`);
+      const h = w.installHook({ file, command, ...(tool === "codex" ? { commandWindows: `& ${command}`, name: w.HANDOVER_NAME } : {}), handover: true });
+      if (h.added) out.push(tool === "codex" ? `Added a hook in ${file}: Codex asks you once to trust it. In Codex, open /hooks, then PostToolUse: it is called "${w.HANDOVER_NAME}".` : `Added a hook in ${file}: Claude Code can now be asked to finish its step before its limit.`);
     } catch (e) { out.push(`Could not add the hand-over hook to ${name}'s settings: ${e.message}.`); }
   }
   if (!settingValue("takeover", { env }).value) out.push("Hand-over needs takeover on too: cli-baton settings set takeover on");

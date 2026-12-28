@@ -120,23 +120,28 @@ export function handOverHookCommand(tool, dir, { script = HANDOVER_SCRIPT, node 
   return `"${fwd(node)}" "${fwd(script)}" ${tool} "${fwd(dir)}"`;
 }
 
+/** What Codex calls the hook in /hooks, where you decide whether to trust it ("Unnamed hook" without this), and while it runs. */
+export const HANDOVER_NAME = "cli-baton: hand over before the limit";
+
 /** Codex's own hooks file (its documented place for hooks of yours). On Windows Codex runs a hook in PowerShell, where a quoted program needs "& " before it: commandWindows. */
 export const codexHooksPath = (env = process.env) => join(env.CODEX_HOME || join(env.HOME || env.USERPROFILE || homedir(), ".codex"), "hooks.json");
 const which = ({ restart = false, handover = false }) => (handover ? HANDOVER_HOOK : restart ? RESTART_HOOK : { event: "StopFailure", mark: MARK });
 
 /**
  * Adds a hook (idempotent): the StopFailure one, or with `restart` the UserPromptSubmit one. The
- * restart hook's command is brought up to date when cli-baton moved. Returns { file, added }.
+ * restart hook's command is brought up to date when cli-baton moved. `name` is what Codex calls it: it
+ * counts in what you trusted, so a hook already there only gets it when its command changes anyway.
+ * Returns { file, added }.
  */
-export function installHook({ file, command, commandWindows = null, matcher = "rate_limit", restart = false, handover = false }) {
+export function installHook({ file, command, commandWindows = null, name = null, matcher = "rate_limit", restart = false, handover = false }) {
   const s = readJson(file);
   const { event, mark } = which({ restart, handover });
   s.hooks ??= {};
   s.hooks[event] ??= [];
   const ours = s.hooks[event].flatMap((g) => g.hooks ?? []).find((h) => mark.test(h.command ?? ""));
-  if (!ours) s.hooks[event].push({ ...(restart ? {} : { matcher: handover ? "*" : matcher }), hooks: [{ type: "command", command, ...(commandWindows ? { commandWindows } : {}), timeout: restart || handover ? 10 : 30 }] });
+  if (!ours) s.hooks[event].push({ ...(restart ? {} : { matcher: handover ? "*" : matcher }), hooks: [{ type: "command", command, ...(commandWindows ? { commandWindows } : {}), timeout: restart || handover ? 10 : 30, ...(name ? { statusMessage: name } : {}) }] });
   const moved = (restart || handover) && ours && (ours.command !== command || (commandWindows && ours.commandWindows !== commandWindows));
-  if (moved) { ours.command = command; if (commandWindows) ours.commandWindows = commandWindows; }
+  if (moved) { ours.command = command; if (commandWindows) ours.commandWindows = commandWindows; if (name) ours.statusMessage = name; }
   if (!ours || moved) writeSettings(file, s);
   return { file, added: !ours };
 }

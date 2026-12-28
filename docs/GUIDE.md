@@ -303,7 +303,9 @@ into its limit mid-step, cli-baton can hand the task over a little before. At `h
 
 cli-baton never stops, kills or pauses your session for this. It only adds a note the agent reads after its next step,
 through a hook that turning the setting on adds to Claude Code's settings and to Codex's hooks file (Codex asks you once
-to trust it, in `/hooks`; a Claude Code or Codex session that was already open may only see the hook after a restart).
+to trust it: in `/hooks`, under PostToolUse, it is called "cli-baton: hand over before the limit"; one added by an older
+version says "Unnamed hook" and works the same; a Claude Code or Codex session that was already open may only see the
+hook after a restart).
 The agent decides whether to follow the note: in our tries the larger Claude models and Codex stopped after the file
 they were on, and a small Claude model ignored it and worked on. If the session doesn't stop within 30 minutes, or you
 type in it again, nothing happens and the work stays there; at its real limit, takeover works as usual. Setting
