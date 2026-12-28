@@ -71,7 +71,8 @@ test("crash drill: --supervise restarts a killed relay by itself, with no one th
   });
   assert.equal(r.status, "done");
   assert.equal(r.restarts, 2, "killed twice, restarted twice");
-  assert.deepEqual(starts, [[], ["--resume"], ["--resume"]]);
+  const again = ["--resume", "--id", readRelay(stateGw).branch]; // in your checkout it goes by its branch (D-297)
+  assert.deepEqual(starts, [[], again, again]);
   const st = readRelay(stateGw);
   assert.equal(st.recoveries.length, 2);
   assert.match(st.summary, /across 2 agent\(s\), with 2 turn\(s\) cut off/);
