@@ -1074,18 +1074,27 @@ async function main() {
         check: all("--check"), hiddenCheck: all("--hidden-check"), protect: [...all("--protect"), ...untouchable.protect], cleanVerify: flags.has("--clean-verify"), allowTestChanges: flags.has("--allow-test-changes"), ignoreFailingBefore: flags.has("--ignore-failing-before"), projectChecks: !flags.has("--no-project-checks"), keepProcesses: flags.has("--keep-processes"), updateBranch: !flags.has("--no-update-branch"), baseline: !flags.has("--no-baseline"),
         switchAfter: flags.has("--no-switch") ? 0 : num("--switch-after"), switchAt: flags.has("--no-switch") ? 100 : switchAt, maxRollbacks: flags.has("--no-rollback") ? 0 : undefined, learn: !flags.has("--no-learn"),
         notify: (n) => desktopNotify(n), pr: flags.has("--pr"), brief: flags.has("--no-brief") ? "off" : flag("--brief"),
-        notifyPhone: async (m) => { const n = await import("../src/notify.js"); if (!n.allowedNow(m.status, { notifyOn, quiet })) return [];
+        notifyPhone: async (m) => { const n = await import("../src/notify.js");
+          // Pictures of the result (D-321): with the screenshot setting on, for a done relay, shown on the dashboard
+          // and sent to Telegram and Discord. Taken before the quiet-hours check, so the dashboard has them anyway.
+          let pictures = [], privateNote = null;
+          if (setting("screenshot") && m.status === "done" && m.relay?.work) {
+            try {
+              const pic = await import("../src/pictures.js"), { spawnSync } = await import("node:child_process"), { mkdirSync, writeFileSync } = await import("node:fs"), { join } = await import("node:path");
+              const diff = m.relay.base ? spawnSync("git", ["diff", "--name-only", m.relay.base, "HEAD"], { cwd: m.relay.work, encoding: "utf8", windowsHide: true }) : null;
+              const r = await pic.takePictures({ work: m.relay.work, repo: m.relay.path ?? m.relay.work, base: m.relay.base, changed: diff?.status === 0 ? String(diff.stdout).split(/\r?\n/).filter(Boolean) : [], env: process.env });
+              pictures = r.pictures;
+              if (pictures.length && m.relay.id && m.relay.path) { const dir = join(projectStateDir(m.relay.path), "pictures", String(m.relay.id)); mkdirSync(dir, { recursive: true }); for (const p of pictures) writeFileSync(join(dir, `${p.name}.png`), p.png); }
+              if (!pictures.length && r.noPage) privateNote = (() => { const t = pic.checkTail(m.relay.tail, gw.redact); return t ? `The final check's last lines:\n${t}` : null; })();
+              else if (!pictures.length) console.error(`  (no picture for the done message: ${r.why})`);
+            } catch (e) { console.error(`  (no picture for the done message: ${e.message})`); }
+          }
+          if (!n.allowedNow(m.status, { notifyOn, quiet })) return [];
           const saved = n.readSavedChannels(), tg = n.notifyChannels(process.env, gw.notifyConfig, saved).channels.find((c) => c.kind === "telegram");
           // Buttons only when the watcher is running: it is the one that answers them (D-268).
           let telegramKeyboard = null;
           if (tg) { const { runningWatcher } = await import("../src/autostart.js"); if (runningWatcher(defaultSharedDir())) { const pb = await import("../src/phone-buttons.js"); telegramKeyboard = pb.makeButtons(defaultSharedDir(), pb.actionsFor(m.status), { relay: m.relay, chat: tg.chat }); } }
-          // A picture of the result in the done message (D-272): a web project with Playwright, in git, on Telegram.
-          let telegramPhoto = null;
-          if (setting("screenshot") && tg && m.status === "done" && m.relay?.work) {
-            const { playwrightIn, screenshotOf } = await import("../src/screenshot.js");
-            if (playwrightIn(m.relay.work)) { const shot = await screenshotOf(m.relay.work); if (shot.png) telegramPhoto = shot.png; else console.error(`  (no screenshot for the done message: ${shot.why})`); }
-          }
-          return n.sendNotification(m, { config: gw.notifyConfig, saved, dedupeDir: defaultSharedDir(), telegramKeyboard, telegramPhoto }); } };
+          return n.sendNotification(m, { config: gw.notifyConfig, saved, dedupeDir: defaultSharedDir(), telegramKeyboard, pictures, privateNote }); } };
       try {
         if (queueFile) {
           const { runQueue, loadTasks } = await import("../src/relay-queue.js");
@@ -1848,6 +1857,14 @@ Then run \`${SELF} detect\` again. \`${SELF} doctor\` explains anything that loo
             if (!kind) { console.error("No such choice; nothing was saved."); return 2; }
           }
           const r = await ns.setupService(kind, { ask, askSecret, say: (t) => console.log(t), confirm: async (q) => !piped && /^y(es)?$/i.test((await ask(`${q} [y/N] `)).trim()), project: process.cwd().split(/[\\/]/).filter(Boolean).at(-1) ?? "project" });
+          // Pictures go to your own Telegram chat and Discord channel only (D-321), so they are offered here.
+          if (r.saved && (kind === "telegram" || kind === "discord")) {
+            const st = await import("../src/settings.js");
+            if (!st.settingValue("screenshot").value && /^y(es)?$/i.test((await ask("Send pictures of the finished page with each done message (before, after, and at phone size)? They show whatever is on that page. [y/N] ")).trim())) {
+              st.setUserSetting("screenshot", "on");
+              console.log("Pictures are on (screenshot). They use a Chrome, Edge or Chromium already installed; cli-baton installs none. `cli-baton settings set screenshot off` turns them off.");
+            }
+          }
           return r.saved ? 0 : 1;
         } finally { asker?.close(); }
       }

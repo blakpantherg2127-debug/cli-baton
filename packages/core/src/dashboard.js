@@ -151,6 +151,8 @@ function relayRow(st, project, now, alive) {
  * Everything the page shows, as data. `cwds` are project folders (see projectFolders).
  * @returns {Promise<object>}
  */
+const PICTURES = ["before", "after", "phone"];
+
 /** The tasks saved for leftover usage (D-320), and the watcher's last word on them. */
 async function laterTasks(gw) {
   const dir = gw.sharedDir ?? gw.state?.dir ?? null;
@@ -194,6 +196,8 @@ export async function dashboardReport(gw, { cwds = [], projects = null, now = Da
   relays.sort((a, b) => (order[a.phase] ?? 5) - (order[b.phase] ?? 5) || (b.endedAt ?? b.startedAt ?? 0) - (a.endedAt ?? a.startedAt ?? 0));
   const active = relays.filter((r) => r.phase !== "finished");
   const finished = relays.filter((r) => r.phase === "finished").slice(0, MAX_FINISHED);
+  // Pictures of done work (D-321), as the done message took them.
+  for (const r of finished) { if (!r.path || r.ref == null) continue; const dir = join(projectStateDir(r.path), "pictures", String(r.ref)); const have = PICTURES.filter((n) => existsSync(join(dir, `${n}.png`))); if (have.length) r.pictures = have; }
   // Done work still waiting to be merged (the last 7 days): its branch isn't in its target yet (D-174).
   await Promise.all(finished.filter((r) => r.status === "done" && r.branch && r.merge?.into && r.repo && now - (r.endedAt ?? 0) < 7 * 86400000)
     .map(async (r) => { r.merged = await mergedInto(r.repo, r.branch, r.merge.into); }));
@@ -374,7 +378,7 @@ function relay(r){const ph=r.phase==="waiting"&&r.awaiting?["warn","waiting for 
  const spend=r.spent&&(r.spent.input||r.spent.output)?num(r.spent.input+r.spent.output)+' tokens'+(r.spentChecks?' ('+num(r.spentChecks)+' on checks)':'')+(r.apiUsd?' · ≈'+usd(r.apiUsd)+' at API prices':'')+(r.spent.usd?' · '+usd(r.spent.usd):''):'';
  return '<div class="card"><div class="row"><span class="goal">'+gl(r)+'</span><span class="st '+ph[0]+'">'+esc(ph[1])+'</span></div>'+
  '<div class="muted">'+where+' · '+(r.turns===1?"1 turn":r.turns?r.turns+" turns":"no turns yet")+(r.agents.length?' on '+r.agents.map(esc).join(", "):'')+(r.switches?' · switched '+r.switches+'×':'')+(now?' · '+now:'')+(r.tests?' · tests: '+esc(r.tests):'')+(spend?' · '+spend:'')+(r.brief?' · brief: '+esc(r.brief)+(r.spentBrief?' ('+num(r.spentBrief)+' tokens)':''):'')+(r.startedAt?' · started '+rel(r.startedAt):'')+'</div>'+why(r)+
- (r.phase==="interrupted"?'<div class="muted">its process stopped (a crash, a reboot or a kill) before it finished; <code>cli-baton relay --resume-all</code> picks it up where it was</div>'+'<div class="muted"><button type="button" class="resume" data-path="'+esc(r.path)+'" data-id="'+esc(r.ref)+'">Resume</button> <span class="rs">'+esc(said[(r.path??"")+"|"+(r.ref??"")]||"")+'</span></div>':'')+(r.phase==="finished"?verif(r.verification,r.status)+(r.summary?'<details><summary class="muted">summary</summary><div class="muted" style="white-space:pre-line">'+esc(r.summary)+'</div></details>':''):(r.verification?verif(r.verification,r.status):''))+(r.merge?'<div class="muted">'+(r.merge.clean?'merges cleanly into '+esc(r.merge.into):'conflicts with '+esc(r.merge.into)+' in '+r.merge.conflicts.map(esc).join(", "))+'</div>':'')+(r.phase!=="finished"&&(EV.byRelay[(r.project||"")+"|"+(r.id||r.branch||"")]||[]).length?'<div class="evs">'+EV.byRelay[(r.project||"")+"|"+(r.id||r.branch||"")].map((e)=>'<div class="ev">'+evLine(e,false)+'</div>').join("")+'</div>':'')+'</div>'}
+ (r.phase==="interrupted"?'<div class="muted">its process stopped (a crash, a reboot or a kill) before it finished; <code>cli-baton relay --resume-all</code> picks it up where it was</div>'+'<div class="muted"><button type="button" class="resume" data-path="'+esc(r.path)+'" data-id="'+esc(r.ref)+'">Resume</button> <span class="rs">'+esc(said[(r.path??"")+"|"+(r.ref??"")]||"")+'</span></div>':'')+(r.phase==="finished"?(r.pictures&&r.pictures.length?'<div class="pics">'+r.pictures.map((n)=>'<img alt="'+n+'" title="'+n+'" data-pic="'+esc("/picture?project="+encodeURIComponent(r.path)+"&id="+encodeURIComponent(r.ref)+"&name="+n)+'" style="max-height:120px;margin:4px 6px 0 0;border:1px solid #8884">').join("")+'</div>':'')+verif(r.verification,r.status)+(r.summary?'<details><summary class="muted">summary</summary><div class="muted" style="white-space:pre-line">'+esc(r.summary)+'</div></details>':''):(r.verification?verif(r.verification,r.status):''))+(r.merge?'<div class="muted">'+(r.merge.clean?'merges cleanly into '+esc(r.merge.into):'conflicts with '+esc(r.merge.into)+' in '+r.merge.conflicts.map(esc).join(", "))+'</div>':'')+(r.phase!=="finished"&&(EV.byRelay[(r.project||"")+"|"+(r.id||r.branch||"")]||[]).length?'<div class="evs">'+EV.byRelay[(r.project||"")+"|"+(r.id||r.branch||"")].map((e)=>'<div class="ev">'+evLine(e,false)+'</div>').join("")+'</div>':'')+'</div>'}
 let shownAt=null;
 // The server is gone (its terminal was closed, the computer slept): old numbers must not pass for live ones (D-282).
 const GONE="the dashboard has stopped. Start it again with: cli-baton dashboard";
@@ -458,7 +462,9 @@ function drawLater(d){const L=d.later||{tasks:[]},w=$("laterwrap");if(!w)return;
 function drawNeeds(){if(!last)return;shownCards=withGaps(needs(last));put("needs",shownCards.length?shownCards.map((x)=>x[1]).join(""):'<p class="empty">Nothing needs you.</p>')}
 {const n=$("needs");if(n.addEventListener){for(const t of ["pointermove","pointerdown"])n.addEventListener(t,(e)=>{if(e.pointerType==="mouse")mouseAt=Date.now()});n.addEventListener("pointerleave",()=>{if(mouseAt){mouseAt=0;drawAll()}})}}
 /** The cards, and what runs above them: left as it is while the mouse is on the cards, or it would move them. */
-function drawAll(){if(!last)return;drawNeeds();if(over())return;drawLater(last);
+const picCache={};
+async function loadPics(){for(const img of document.querySelectorAll?[...document.querySelectorAll("img[data-pic]")]:[]){const u=img.dataset.pic;if(img.src)continue;if(!picCache[u]){try{const r=await fetch(u,{headers:auth()});if(!r.ok)continue;picCache[u]=URL.createObjectURL(await r.blob())}catch{continue}}img.src=picCache[u]}}
+function drawAll(){if(!last)return;drawNeeds();if(over())return;drawLater(last);setTimeout(()=>{loadPics().then(null,()=>{})},0);
  const shown=last.relays.filter((r)=>!r.dismissed);$("act1").className=shown.some((r)=>r.phase==="running"||r.phase==="waiting")?"busy":"";
  put("relays",shown.length?shown.map(relay).join(""):'<p class="empty">No relay is running.</p>')}
 async function openPr(b){const k="pr|"+b.dataset.path+"|"+b.dataset.id,at=b.dataset.at||"";delete asks[k];since[k]=at;said[k]="starting…";drawNeeds();
@@ -592,12 +598,25 @@ export async function serveDashboard({ gateway, token, host = "127.0.0.1", port 
   };
   const server = createServer(async (req, res) => {
     const url = new URL(req.url, "http://localhost");
-    const sec = { "cache-control": "no-store", "x-frame-options": "DENY", "x-content-type-options": "nosniff", "referrer-policy": "no-referrer", "content-security-policy": "default-src 'self'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'" };
+    const sec = { "cache-control": "no-store", "x-frame-options": "DENY", "x-content-type-options": "nosniff", "referrer-policy": "no-referrer", "content-security-policy": "default-src 'self'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; img-src 'self' blob:" };
     const send = (status, body, extra = {}) => { res.writeHead(status, { ...sec, "content-type": "application/json", ...extra }); return res.end(JSON.stringify(body)); };
     const refuse = (a) => send(a.status, { error: a.error, ...(a.pair ? { pair: true } : {}) });
     try {
       if (remote && !hosts.has(String(req.headers.host ?? "").toLowerCase())) return send(421, { error: "unknown host" });
       if (req.method === "GET" && url.pathname === "/") { res.writeHead(200, { ...sec, "content-type": "text/html; charset=utf-8" }); return res.end(PAGE); }
+      // A picture of done work (D-321): only one a known project's relay keeps.
+      if (req.method === "GET" && url.pathname === "/picture") {
+        const a = allow(req);
+        if (!a.ok) return refuse(a);
+        const project = url.searchParams.get("project") ?? "", id = url.searchParams.get("id") ?? "", name = url.searchParams.get("name") ?? "";
+        if (!PICTURES.includes(name) || !/^[\w.-]{1,80}$/.test(id) || !project) return send(400, { ok: false, reason: "a project, a relay id and before, after or phone are needed" });
+        const path = resolve(project);
+        if (!(typeof cwds === "function" ? cwds() : cwds).map((c) => resolve(c)).includes(path)) return send(404, { ok: false, reason: "not a project folder this dashboard knows" });
+        const file = join(projectStateDir(path), "pictures", id, `${name}.png`);
+        if (!existsSync(file)) return send(404, { ok: false, reason: "no such picture" });
+        res.writeHead(200, { ...sec, "content-type": "image/png" });
+        return res.end(readFileSync(file));
+      }
       if (req.method === "GET" && url.pathname === "/dashboard.json") {
         const a = allow(req);
         if (!a.ok) return refuse(a);

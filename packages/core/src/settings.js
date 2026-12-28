@@ -53,7 +53,7 @@ export const SETTINGS = [
   { name: "quiet-hours", type: "hours", default: null, env: "CLI_BATON_QUIET_HOURS", project: "never",
     label: "Quiet hours", help: "No phone messages between these times, like 22:00-07:00 (your computer's clock). none: any time." },
   { name: "screenshot", type: "bool", default: false, env: "CLI_BATON_SCREENSHOT", project: "never",
-    label: "Picture when done", help: "On Telegram, a done message for a web project that has Playwright comes with a screenshot of the app's first page. Off by default: the picture shows whatever is on that page." },
+    label: "Pictures when done", help: "A done message on Telegram or Discord, and the dashboard, show up to three pictures of the page the work changed: before, after, and at phone size, taken with a Chrome, Edge or Chromium already installed (else Playwright). A project with no page gets the last lines of its final check. Never on ntfy. Off by default: a picture shows whatever is on that page." },
   { name: "never-touch", type: "paths", default: [], env: "CLI_BATON_NEVER_TOUCH", project: "add",
     label: "Never touch", help: "Folders cli-baton never takes over or works in. A path inside a project (like secrets/ or infra/prod) is a folder the agents may not change there." }
 ];

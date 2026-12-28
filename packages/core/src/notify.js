@@ -128,8 +128,25 @@ function scrub(text, ch) {
   return s.replace(/bot\d+:[\w-]+/g, "bot<token>").slice(0, 200);
 }
 
-async function sendOne(ch, msg, fetchFn, { run, env, keyboard = null, photo = null }) {
+async function sendOne(ch, msg, fetchFn, { run, env, keyboard = null, photo = null, pictures = [] }) {
   let res, signal = AbortSignal.timeout(TIMEOUT_MS);
+  // Several pictures (D-321): before, after, phone. Telegram gets them as one album, then the text with its
+  // buttons; Discord as files on its message. ntfy never does: its topics can be read by anyone.
+  if (pictures.length > 1 && ch.kind === "telegram") {
+    const form = new FormData();
+    form.append("chat_id", String(ch.chat));
+    form.append("media", JSON.stringify(pictures.slice(0, 10).map((p, i) => ({ type: "photo", media: `attach://p${i}`, ...(i === 0 ? { caption: msg.title.slice(0, 200) } : {}) }))));
+    pictures.slice(0, 10).forEach((p, i) => form.append(`p${i}`, new Blob([p.png], { type: "image/png" }), `${p.name}.png`));
+    await fetchFn(`${telegramApi(env)}/bot${ch.token}/sendMediaGroup`, { method: "POST", body: form, signal: AbortSignal.timeout(PHOTO_MS) }).catch(() => null);
+  } else if (pictures.length === 1 && ch.kind === "telegram" && !photo) photo = pictures[0].png;
+  if (pictures.length && ch.kind === "discord") {
+    const form = new FormData();
+    form.append("payload_json", JSON.stringify({ content: `**${msg.title}**\n${msg.body}`.slice(0, 1900), allowed_mentions: { parse: [] }, attachments: pictures.slice(0, 10).map((p, i) => ({ id: i, filename: `${p.name}.png` })) }));
+    pictures.slice(0, 10).forEach((p, i) => form.append(`files[${i}]`, new Blob([p.png], { type: "image/png" }), `${p.name}.png`));
+    const r = await fetchFn(ch.url, { method: "POST", body: form, signal: AbortSignal.timeout(PHOTO_MS) }).catch(() => null);
+    if (r?.ok) return;
+    signal = AbortSignal.timeout(TIMEOUT_MS); // the text alone, below
+  }
   if (ch.kind === "ntfy") {
     // ntfy takes the body as the message; the title goes in a header, which must be plain ASCII.
     res = await fetchFn(ch.url, { method: "POST", body: msg.body, headers: { Title: msg.title.replace(/[^\x20-\x7e]/g, "-"), Tags: "baton" }, signal });
@@ -186,14 +203,16 @@ function repeated(dir, msg, now) {
  * messages already sent are remembered, so a repeat is left out (the test message always goes).
  * @returns {Promise<Array<{channel: string, ok: boolean, error?: string}>>}
  */
-export async function sendNotification(message, { env = process.env, config = {}, saved = {}, dedupeDir = null, only = null, now = Date.now(), fetch: fetchFn = globalThis.fetch, run = defaultRun, telegramKeyboard = null, telegramPhoto = null, retryMs = RETRY_MS } = {}) {
+export async function sendNotification(message, { env = process.env, config = {}, saved = {}, dedupeDir = null, only = null, now = Date.now(), fetch: fetchFn = globalThis.fetch, run = defaultRun, telegramKeyboard = null, telegramPhoto = null, pictures = [], privateNote = null, retryMs = RETRY_MS } = {}) {
   const { channels } = notifyChannels(env, config, saved);
   const msg = notifyMessage(message);
   const rep = message?.status === "test" ? { seen: false, keep: () => {} } : repeated(dedupeDir, msg, now);
   if (rep.seen) return [];
   const results = await Promise.all(channels.filter((ch) => !only || ch.kind === only).map(async (ch) => {
     for (let tries = 1; ; tries++) {
-      try { await sendOne(ch, msg, fetchFn, { run, env, keyboard: ch.kind === "telegram" ? telegramKeyboard : null, photo: ch.kind === "telegram" ? telegramPhoto : null }); return { channel: channelName(ch), ok: true }; }
+      // Text only for your own chats (D-321): the last lines of a check never go to a public ntfy topic.
+      const m = privateNote && (ch.kind === "telegram" || ch.kind === "discord") ? { ...msg, body: `${msg.body}\n\n${privateNote}` } : msg;
+      try { await sendOne(ch, m, fetchFn, { run, env, keyboard: ch.kind === "telegram" ? telegramKeyboard : null, photo: ch.kind === "telegram" ? telegramPhoto : null, pictures: tries === 1 && (ch.kind === "telegram" || ch.kind === "discord") ? pictures : [] }); return { channel: channelName(ch), ok: true }; }
       catch (e) {
         const f = failure(e);
         if (!f.again || tries > retryMs.length) return { channel: channelName(ch), ok: false, error: scrub(f.text + (tries > 1 ? `, ${tries} tries` : ""), ch) };

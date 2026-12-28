@@ -318,13 +318,22 @@ answer them, and neither does a group or a channel, where anyone could press. Tw
 need a bot each: Telegram gives a press to whichever asks first, and the other one's button then says it
 expired.
 
-**A picture of the result.** Off until you turn it on (`cli-baton settings set screenshot on`), because it
-shows whatever is on that page. On Telegram, a **done** message for a web project that already has Playwright
-(a `playwright.config.*` and Playwright installed in the project) comes with a screenshot of the app's
-first page. cli-baton runs the project's own Playwright with the project's own config, so its `webServer`
-starts the app and its `baseURL` says where; it adds a throwaway test in `.clibaton/screenshot/` and removes
-it again, and installs nothing. Only for a relay in a git repository, and only to your own Telegram chat;
-the other channels get the text. If Playwright can't open the app, the message goes without a picture.
+**Pictures of the result.** Off until you turn it on (`cli-baton settings set screenshot on`, or say yes when
+`cli-baton notify setup` asks), because a picture shows whatever is on that page. A **done** message on Telegram or
+Discord, and the relay's card on the dashboard, then show up to three pictures of the page the work changed: before,
+after, and after at phone size. A page the work changed comes first; otherwise the first page.
+
+- cli-baton installs nothing. It uses a Chrome, Edge or Chromium that is already on this computer (or the one
+  `CLI_BATON_BROWSER` names), headless, with a throwaway profile that is deleted afterwards.
+- A project with a static page (an `index.html` at the top or in `public/`, `dist/`, `build/` …) is served by cli-baton
+  itself, on 127.0.0.1 only. Otherwise its `dev` (or `start`) script runs, when it starts a web server (Vite, Next and
+  the like), with `HOST=127.0.0.1` and a free `PORT`, and exactly that process is stopped afterwards. The before
+  picture is taken only of a static page, from the commit the relay started from: a dev server would need its
+  packages installed again.
+- With no such browser, a project that has Playwright still gets its one picture, as before.
+- A project with no page gets the last lines of its final check instead, with secrets taken out.
+- ntfy never gets pictures or those lines: anyone who knows a topic's name can read it.
+- A picture that can't be taken never fails a relay: the message goes without it, and the relay's log says why.
 
 **"No pull request: …" after `relay --pr`.** The relay is done; only the draft pull request
 wasn't made. The message says why and what to run. The usual causes:

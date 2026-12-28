@@ -802,7 +802,7 @@ async function runRelay(gw, o) {
     if (!o.notifyPhone || !NOTIFY_STATUSES.has(status)) return;
     try {
       // Which relay, for the phone's buttons (D-268); never in the message's text.
-      const results = await o.notifyPhone({ project: basename(st?.repo ?? o.repo ?? o.cwd ?? "."), status, summary: text, pr, relay: { id: st?.id ?? null, path: st?.repo ?? o.repo ?? o.cwd ?? null, work: st?.worktree ?? o.cwd ?? null } });
+      const results = await o.notifyPhone({ project: basename(st?.repo ?? o.repo ?? o.cwd ?? "."), status, summary: text, pr, relay: { id: st?.id ?? null, path: st?.repo ?? o.repo ?? o.cwd ?? null, work: st?.worktree ?? o.cwd ?? null, base: st?.base ?? null, tail: [...(st?.turns ?? [])].reverse().find((x) => x.tests?.tail)?.tests?.tail ?? null } });
       for (const r of results ?? []) if (!r.ok) info(`  warning: the ${r.channel} notification failed (${r.error}); the relay goes on`);
     } catch (e) { info(`  warning: a phone notification failed (${String(e?.message ?? e).slice(0, 200)}); the relay goes on`); }
   };
@@ -2630,7 +2630,9 @@ async function learnFromTurn(lessons, st, o, tests, commit, agent) {
 function summarize(t) {
   // Past 20 failures only their names are kept, so the tests that failed before any change (D-193) can still be told apart.
   const more = (t?.failures?.length ?? 0) > 20 ? { failedNames: failNames(t).slice(0, 200) } : {};
-  return t ? { command: t.command, exitCode: t.exitCode, ...(t.incomplete ? { incomplete: t.incomplete } : {}), ...(t.flaky ? { flaky: t.flaky } : {}), passed: t.passed, failed: t.failed, summary: t.summary, failures: (t.failures ?? []).slice(0, 20), ...more } : null;
+  // Its last lines (D-321): what a done message shows, redacted, for a project with no page to picture.
+  const tail = typeof t?.output === "string" && t.output.trim() ? { tail: t.output.split(/\r?\n/).slice(-15).join("\n").slice(-1500) } : {};
+  return t ? { command: t.command, exitCode: t.exitCode, ...(t.incomplete ? { incomplete: t.incomplete } : {}), ...(t.flaky ? { flaky: t.flaky } : {}), passed: t.passed, failed: t.failed, summary: t.summary, failures: (t.failures ?? []).slice(0, 20), ...more, ...tail } : null;
 }
 /** The verify command's exit code decides; a check that didn't finish never passes; older records without an exit code fall back to the counts. */
 export function passes(t) {
