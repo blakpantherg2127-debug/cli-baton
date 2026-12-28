@@ -9,7 +9,8 @@ import { execFileSync, spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { createGateway } from "../src/index.js";
 import { relay, readRelay } from "../src/relay.js";
-import { addLater, removeLater, laterFor, readLater, updateLater, usageAllows, leftoverVerdict, leftoverStop, usageUsed, inHours, renderLater, LEFTOVER, windowsOf } from "../src/later.js";
+import { addLater, removeLater, laterFor, readLater, updateLater, usageAllows, leftoverVerdict, leftoverStop, usageUsed, inHours, renderLater, LEFTOVER, windowsOf, taskState, editLater, leftoverGuard } from "../src/later.js";
+import { interruptedRelays, registerRelay, resumeArgsFor } from "../src/supervise.js";
 import { resolveSettings } from "../src/settings.js";
 
 const CLI = fileURLToPath(new URL("../bin/cli-baton.js", import.meta.url));
@@ -145,6 +146,85 @@ test("a relay on leftover usage stops cleanly before a turn its usage doesn't al
     assert.equal(st.turns.length, 2, "its turns are saved on its branch");
     assert.ok(git(dir, "rev-parse", "--verify", st.branch), "the branch is there to go on from");
   } finally { await gw.close(); }
+});
+
+test("which saved task may start: one that failed never starts again by itself, a finished one goes", () => {
+  const t = { id: "t1", relayId: "r1" }, lo = { agent: "claude" }, is = (task, st, alive) => taskState(task, st, () => Boolean(alive)).state;
+  assert.equal(is({ id: "t1" }, null), "new");
+  assert.equal(is(t, { status: "done", leftover: lo }), "done", "also when the watcher that started it is gone");
+  assert.equal(is(t, { status: "running", leftover: lo }, true), "running");
+  assert.equal(is(t, { status: "running", leftover: lo }, false), "again", "cut off");
+  assert.equal(is(t, { status: "paused", leftover: lo, leftoverStop: "x" }), "again");
+  assert.equal(is(t, { status: "paused", leftover: lo, pausedAll: true }), "again");
+  // Started every 5 minutes otherwise, spending usage each time.
+  for (const status of ["stuck", "limit", "unavailable", "needs-review", "paused"]) assert.equal(is(t, { status, leftover: lo }), "ended", status);
+  assert.equal(is(t, null), "ended", "it never started: a folder with a problem, say");
+  assert.equal(is(t, { status: "running" }, false), "ended", "you resumed it yourself: it is yours");
+  assert.equal(is({ ...t, ended: "its relay ended stuck" }, { status: "done" }), "ended");
+  const dir = tmp("later-edit-"), saved = addLater(dir, dir, "a");
+  updateLater(dir, saved.id, { relayId: "r1", ended: "its relay ended stuck", last: "x" });
+  assert.match(renderLater(laterFor(dir, dir), { on: true }), /not started again: its relay ended stuck/);
+  editLater(dir, saved.id, "a, but smaller");
+  assert.equal(is(readLater(dir)[0], null), "new", "new words start it afresh");
+});
+
+test("while a turn runs: it stops within one look of you coming back, the reset, 90%, or the watcher ending", async () => {
+  const run = async (change, over = {}) => {
+    let at = NOW, snap = reading(), user = NOW - HOUR, up = true, stops = 0;
+    const g = leftoverGuard({ agent: "claude", read: async () => snap, lastUser: () => user, watching: () => up, stop: () => stops++, now: () => at, checkMs: 5, ...over });
+    const st = {};
+    try {
+      assert.equal(await g.gate(st), null);
+      assert.equal(st.leftover.agent, "claude");
+      await new Promise((r) => setTimeout(r, 40));
+      assert.equal(stops, 0, "nothing changed");
+      change({ later: (ms) => { at += ms; }, user: () => { user = at + 1; }, use: (p) => { snap = { ...reading({ five: p }), at }; }, watcher: (v) => { up = v; } });
+      for (let i = 0; i < 100 && !g.why; i++) await new Promise((r) => setTimeout(r, 5));
+      assert.equal(stops, g.why ? 1 : 0);
+      return g.why;
+    } finally { g.close(); }
+  };
+  assert.match(await run((x) => { x.later(MIN); x.user(); }), /you are back/);
+  assert.match(await run((x) => { x.later(4 * MIN); x.use(93); }), /93% used/);
+  assert.match(await run((x) => { x.later(31 * MIN); x.use(41); }), /has reset/);
+  assert.match(await run((x) => x.watcher(false)), /watcher/);
+  // The first look, in the relay itself: started after a restart of the computer, or you came meanwhile.
+  const first = async (user, snap) => { const g = leftoverGuard({ agent: "claude", read: async () => snap, lastUser: () => user, stop: () => {}, now: () => NOW }); try { return await g.gate({}); } finally { g.close(); } };
+  assert.match(await first(NOW - 5 * MIN, reading()), /last 30 minutes/);
+  assert.match(await first(NOW - HOUR, reading({ fiveIn: 3 * HOUR })), /not within the hour/);
+  assert.match(await first(NOW - HOUR, null), /unknown/);
+  assert.equal(await first(NOW - HOUR, reading()), null);
+});
+
+test("you come back in the middle of a turn: the turn stops, its work is saved, and it can go on", async () => {
+  const dir = repo(), events = [];
+  let back = null, why = null;
+  const ac = new AbortController();
+  const a = { id: "aa", kind: "cli", capabilities: () => ({ agentMode: true, cost: { billing: "subscription" } }), async invoke(req, ctx) {
+    writeFileSync(join(req.cwd, "steps.txt"), "half\n");
+    setTimeout(() => { why = back = "you are back at a Claude Code or Codex session"; ac.abort(); }, 50);
+    await new Promise((_, no) => { const end = () => no(Object.assign(new Error("cancelled"), { code: "CANCELLED" })); if (ctx.signal?.aborted) end(); else ctx.signal?.addEventListener("abort", end, { once: true }); });
+  } };
+  const gw = await createGateway({ adapters: [a], detect: false, stateDir: join(dir, ".clibaton"), sharedStateDir: false, config: { targets: { aa: { adapter: "aa", provider: "aa" } } } });
+  try {
+    const r = await relay(gw, { verifyRequirements: false, out: { write() {} }, info: (m) => events.push(m), cwd: dir, goal: "Write three steps.", verify: "node check.js", signal: ac.signal, turnGate: async (st) => { st.leftover ??= { agent: "aa" }; return null; }, leftoverWhy: () => why, sleep: async () => {} });
+    assert.ok(back);
+    assert.equal(r.status, "paused");
+    const st = readRelay(gw);
+    assert.match(st.leftoverStop, /you are back/);
+    assert.equal(taskState({ relayId: "x" }, st).state, "again");
+    assert.match(events.join("\n"), /goes on another time/);
+    assert.match(readFileSync(join(dir, "steps.txt"), "utf8") + git(dir, "show", `${st.branch}:steps.txt`), /half/, "what it wrote is kept");
+  } finally { await gw.close(); }
+});
+
+test("cut off by a restart of the computer, a leftover task comes back with its rules, never as an ordinary relay", () => {
+  const shared = tmp("later-cut-"), cwd = tmp("later-cut-p-");
+  registerRelay(shared, cwd, { id: "r1" });
+  const st = { status: "running", pid: 1, branch: "b", startedAt: Date.now(), turns: [], leftover: { agent: "codex" } };
+  const [r] = interruptedRelays(shared, () => st, () => false);
+  assert.deepEqual(r.args, ["--resume", "--id", "r1", "--leftover", "codex"]);
+  assert.deepEqual(resumeArgsFor([...r.args, "--supervise"]), ["--resume", "--id", "r1", "--leftover", "codex"]);
 });
 
 test("cli-baton later: add, list, remove, in a git project; status says why nothing started", () => {

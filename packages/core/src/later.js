@@ -12,7 +12,9 @@
 //     leftover-hours, and no pay-per-use key is set for that agent.
 // An unknown reading starts nothing. While it runs it uses only that agent, and starts no new turn at 90% of
 // the window (60% in the week's last day), after the window resets, over the week's pace, or once you are back.
-// Then it stops cleanly and goes on another time. It is never merged.
+// The same is looked at while a turn runs, which then stops as `cli-baton pause` stops one: its work saved.
+// It goes on another time. A task whose relay ended any other way (stuck, say) isn't started again by itself,
+// or it would spend your usage over and over. It is never merged.
 import { readFileSync, renameSync, writeFileSync, mkdirSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { randomBytes } from "node:crypto";
@@ -69,6 +71,26 @@ export function updateLater(sharedDir, id, change) {
   all[i] = { ...all[i], ...change };
   writeLater(sharedDir, all);
   return all[i];
+}
+
+/** New words for a task: it starts afresh, on a relay of its own, also when an earlier one had ended. */
+export const editLater = (sharedDir, id, task) => updateLater(sharedDir, id, { task, relayId: null, ended: null, last: null });
+
+/**
+ * Where a saved task is, by its relay's own state (the watcher may have restarted since it started it):
+ * { state: "new" | "again" | "running" | "done" | "ended", why }. Only "new" and "again" may start.
+ */
+export function taskState(t, st, alive = () => false) {
+  if (t.ended) return { state: "ended", why: t.ended };
+  if (!t.relayId) return { state: "new", why: null };
+  if (!st) return { state: "ended", why: "its relay didn't start; .clibaton/relay.log in that folder says why" };
+  if (st.status === "done") return { state: "done", why: null };
+  const live = ["running", "waiting"].includes(st.status);
+  if (live && alive(st)) return { state: "running", why: null };
+  if (!st.leftover) return { state: "ended", why: "you carried on with its relay yourself" };
+  // Stopped by its own rules, by `cli-baton pause`, or cut off (a crash, a restart of the computer).
+  if (live || (st.status === "paused" && (st.leftoverStop || st.pausedAll))) return { state: "again", why: null };
+  return { state: "ended", why: st.status === "paused" ? "you stopped its relay" : `its relay ended ${st.status}` };
 }
 
 // ---- the readings ----
@@ -146,6 +168,47 @@ export function leftoverStop({ start, snapshot, lastUserActivity = null, started
   return null;
 }
 
+/**
+ * Watches over one run of a leftover task, in the relay's own process. `gate(st)`, before each turn, returns
+ * why to stop or null; the first one also asks what the watcher asked before starting it, since that can be
+ * minutes ago (or, after a restart of the computer, never). Between them a timer looks every 30 seconds and
+ * calls `stop()` in the middle of a turn: one turn can take an hour, and you may be back in its first minute.
+ */
+export function leftoverGuard({ agent, read, lastUser, watching = () => true, stop, now = Date.now, checkMs = 30000, readMs = 3 * MIN, o = LEFTOVER }) {
+  let run = null, why = null, missed = 0, readAt = 0, busy = false;
+  const judge = () => {
+    // Only the watcher sees you come back. Twice in a row: it restarts itself after an upgrade.
+    missed = watching() ? 0 : missed + 1;
+    if (missed > 1) return "the watcher, which notices when you are back, isn't running";
+    return leftoverStop({ start: run.start, snapshot: run.last, startedAt: run.startedAt, lastDay: run.lastDay, lastUserActivity: lastUser(), now: now(), o });
+  };
+  const timer = setInterval(async () => {
+    if (!run || why || busy) return;
+    busy = true;
+    try {
+      if (now() - readAt >= readMs) { readAt = now(); const s = await read().catch(() => null); if (s) run.last = s; }
+      const w = why ?? judge();
+      if (w && !why) { why = w; stop(); }
+    } catch { /* the next look */ } finally { busy = false; }
+  }, checkMs);
+  timer.unref?.();
+  return {
+    get why() { return why; },
+    close: () => clearInterval(timer),
+    async gate(st) {
+      if (why) return why;
+      const snap = await read().catch(() => null);
+      readAt = now();
+      if (run) { run.last = snap; return (why = judge()); }
+      // Each start (a new one, or going on another time) measures from its own first reading.
+      const u = usageAllows(snap, { now: now(), o }), last = lastUser();
+      run = st.leftover = { agent, startedAt: now(), start: snap, last: snap, lastDay: Boolean(u.lastDay) };
+      if (last != null && now() - last < o.quietMs) return (why = "a Claude Code or Codex session of yours was at work in the last 30 minutes");
+      return (why = u.why ?? judge());
+    }
+  };
+}
+
 /** A reading of `agent`'s usage now, for free: Claude Code by get_usage, the others by their account read. Or null. */
 export async function leftoverReading(gw, agent) {
   if (agent === "claude") { const { readClaudeUsageFree } = await import("./claude-usage.js"); const r = await readClaudeUsageFree(gw).catch(() => null); return r?.ok ? r.snapshot : null; }
@@ -185,7 +248,7 @@ export function markUserActive(sharedDir, at = Date.now()) { try { mkdirSync(sha
 
 /** The lines of `cli-baton later`. */
 export function renderLater(mine, { others = 0, status = null, on = false } = {}) {
-  const out = mine.length ? ["Saved for leftover usage in this project:", ...mine.map((t, i) => `  ${i + 1}. ${t.task}${t.relayId ? `   (started: relay ${t.relayId}${t.last ? `, ${t.last}` : ""})` : ""}`)] : ["Nothing is saved for leftover usage in this project."];
+  const out = mine.length ? ["Saved for leftover usage in this project:", ...mine.map((t, i) => `  ${i + 1}. ${t.task}${t.relayId ? `   (${t.ended ? `not started again: ${t.ended}. To try again, remove it and save it again` : `started: relay ${t.relayId}${t.last ? `, stopped because ${t.last}` : ""}`})` : ""}`)] : ["Nothing is saved for leftover usage in this project."];
   if (others) out.push(`(${others} more in other projects: cli-baton dashboard shows them)`);
   out.push("", on ? `use-leftover is on.${status?.why ? ` Nothing started at ${new Date(status.at).toLocaleTimeString()}: ${status.why}.` : ""}` : "use-leftover is off, so nothing starts by itself: cli-baton settings set use-leftover on");
   out.push("Add one: cli-baton later \"<task>\"    Take one out: cli-baton later remove <n>");

@@ -572,7 +572,7 @@ function chosenVerify(found, info, cwd) {
 /** `--verify auto` is what no --verify means: the check cli-baton finds. */
 const autoVerify = (o) => (o.verify === "auto" ? { ...o, verify: undefined } : o);
 
-const pausedWords = (st) => (st.steppedAside ? `Claude Code is working on this again, so the relay stepped aside: two agents never work in one folder. What it did is saved on ${st.branch}, which is checked out here. If you'd rather have the relay finish it, stop Claude Code and run \`cli-baton relay --resume\`.` : st.pausedAll ? "cli-baton was paused. `cli-baton resume` carries on." : "Relay paused. `cli-baton relay --resume` carries on.");
+const pausedWords = (st) => (st.steppedAside ? `Claude Code is working on this again, so the relay stepped aside: two agents never work in one folder. What it did is saved on ${st.branch}, which is checked out here. If you'd rather have the relay finish it, stop Claude Code and run \`cli-baton relay --resume\`.` : st.leftoverStop ? `Stopped using leftover usage: ${st.leftoverStop}. What it did is saved on ${st.branch}; it goes on another time.` : st.pausedAll ? "cli-baton was paused. `cli-baton resume` carries on." : "Relay paused. `cli-baton relay --resume` carries on.");
 
 export async function relay(gw, o) {
   const locks = [];
@@ -588,6 +588,7 @@ export async function relay(gw, o) {
     const st = locks.at(-1)?.st;
     if (!o.signal?.aborted || e?.code !== "CANCELLED" || st?.status !== "running") throw e;
     if (o.pausedAll?.()) st.pausedAll = true;
+    else if (o.leftoverWhy?.()) st.leftoverStop = o.leftoverWhy();
     st.status = "paused";
     st.midTurn = true;
     writeRelay(gw, st);
@@ -1414,7 +1415,7 @@ async function runRelay(gw, o) {
     if (st.catchUp) st.catchUp.pending = false;
     return await gate(implementer, ver);
   };
-  const pausedResult = async () => { st.status = "paused"; if (o.pausedAll?.()) st.pausedAll = true; writeRelay(gw, st); if (!st.pausedAll && !st.steppedAside) await emit("needs-you", { reason: "interrupted", branch: st.branch }); info(pausedWords(st)); return { status: "paused", turns: st.turns.length, branch: st.branch, sessionId: st.sessionId }; };
+  const pausedResult = async () => { st.status = "paused"; if (o.pausedAll?.()) st.pausedAll = true; else if (o.leftoverWhy?.()) st.leftoverStop = o.leftoverWhy(); writeRelay(gw, st); if (!st.pausedAll && !st.steppedAside && !st.leftoverStop) await emit("needs-you", { reason: "interrupted", branch: st.branch }); info(pausedWords(st)); return { status: "paused", turns: st.turns.length, branch: st.branch, sessionId: st.sessionId }; };
   // Wait for a checker that is at a limit, until its real reset. In a queue the task gives up its
   // worker and the queue resumes it then. Returns "retry", a result to return, or null (no wait).
   const waitForChecker = async (cooling, who) => {
@@ -1618,11 +1619,11 @@ async function runRelay(gw, o) {
       writeRelay(gw, st);
       if (why) {
         st.status = "paused"; st.leftoverStop = why; writeRelay(gw, st);
-        info(`Stopped using leftover usage: ${why}. The work so far is on ${workAt()}; it goes on another time.`);
+        info(pausedWords(st));
         return { status: "paused", turns: st.turns.length, branch: st.branch, sessionId: st.sessionId, id: st.id, leftover: why };
       }
       delete st.leftoverStop;
-    }
+    } else if (st.leftover) { delete st.leftover; delete st.leftoverStop; } // resumed by you: an ordinary relay now
 
     // The last turn's work isn't committed (a hook rejected it, a lock file …): try the commit again
     // before anyone works on top of it. A turn only counts once it is a committed, verified revision.
