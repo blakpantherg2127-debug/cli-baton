@@ -58,7 +58,7 @@ your machine, the measurements in full, the other commands, and the library.
 
 `cli-baton settings` lists what cli-baton does on its own, and where each value comes from. The dashboard's
 **Settings** page shows the same list and changes it from your own computer (a paired phone can only read it).
-`cli-baton settings guide` asks the four questions people answer once.
+`cli-baton settings guide` asks the five questions people answer once.
 
 | Setting | Default | What it does |
 | --- | --- | --- |
@@ -66,6 +66,8 @@ your machine, the measurements in full, the other commands, and the library.
 | `agents` | cli-baton chooses | Which agents do the work, in order: the same list as `cli-baton models`. |
 | `permissions` | auto | `auto`, `safe` or `full` (see below). |
 | `switch-at` | 85 | Start the next turn on another agent at this percent of a usage window, and warn you at this point in a session you use; 100 turns both off. |
+| `hand-over` | off | Near the limit (`hand-over-at`), a Claude Code or Codex session you use can hand its task over before it is cut off. `off`: only the warning. `ask`: the warning has a Hand over now button. `auto`: the session is asked to finish its step and stop, then a relay carries on. |
+| `hand-over-at` | 95 | How full a usage window is when the hand-over is offered or started. |
 | `token-limit` | none | A relay stops after this many tokens. |
 | `notify-on` | done, stuck, waiting, needs-review | Which events send a phone message (also `limit-soon`). |
 | `quiet-hours` | none | No phone messages between these times, like `22:00-07:00`. |
@@ -287,6 +289,21 @@ every 5 minutes, without a prompt: it costs nothing and uses no tokens (never wh
 Code calls that way of asking experimental; when it doesn't answer, Claude's usage is unknown and there is no
 warning for it. It shows on the desktop and in the watcher's log; on your phone too if you add `limit-soon` to
 `notify-on`.
+
+**Hand over before the limit** (`cli-baton settings set hand-over ask` or `auto`): instead of letting a session run
+into its limit mid-step, cli-baton can hand the task over a little before. At `hand-over-at` (95% by default):
+
+- `auto`: the session is told, once per window, to finish the step it is on, write what is done and what is left, and
+  end its turn. When it has gone quiet, the watcher starts a relay as it does at a real limit, on another agent.
+- `ask`: the warning comes with a **Hand over now** button on Telegram and on the dashboard's Needs you list, which does
+  the same.
+
+cli-baton never stops, kills or pauses your session for this. It only adds a note the agent reads after its next step,
+through a hook that turning the setting on adds to Claude Code's settings and to Codex's hooks file (Codex asks you once
+to trust it, in `/hooks`; a Claude Code or Codex session that was already open may only see the hook after a restart).
+If the session doesn't stop within 30 minutes, or you type in it again, nothing happens and the work stays there. It
+needs `takeover` on and another agent known to have room (a reading under `hand-over-at` from the last 15 minutes); the
+relay never starts on the agent that is nearly full. Otherwise you get the warning only, and the watcher's log says why.
 
 `cli-baton pause` stops every relay with its work saved and starts none until `cli-baton resume`, also after a
 restart of the computer: use it to play a game, or to keep your limits for something else. Ending cli-baton in

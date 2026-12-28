@@ -38,6 +38,10 @@ export const SETTINGS = [
     label: "Permission mode", help: "auto: Claude Code and Codex review risky commands themselves (a check, not a sandbox). safe: edits, your tests and read-only git. full: no checks at all." },
   { name: "switch-at", type: "percent", default: 85, env: "CLI_BATON_SWITCH_AT", project: "any", flag: "--switch-at",
     label: "Switch at", help: "Start the next turn on another agent once the current one has used this much of a usage window, and the watcher warns you at this point in a session you use. 100 turns both off." },
+  { name: "hand-over", type: "choice", choices: ["off", "ask", "auto"], rank: { off: 0, ask: 1, auto: 2 }, default: "off", unknown: "off", env: "CLI_BATON_HAND_OVER", project: "tighten",
+    label: "Hand over before the limit", help: "At hand-over-at, a Claude Code or Codex session you use can hand its task to another agent before it is cut off. off: only the warning. ask: the warning has a Hand over now button (Telegram, dashboard). auto: the session is asked to finish its step and stop, then the relay carries on. Needs takeover on, and another agent known to have room." },
+  { name: "hand-over-at", type: "percent", default: 95, env: "CLI_BATON_HAND_OVER_AT", project: "any",
+    label: "Hand over at", help: "How full a usage window is when the hand-over is offered (ask) or started (auto). 100 turns it off." },
   { name: "token-limit", type: "count", default: null, env: "CLI_BATON_MAX_TOKENS", project: "tighten", flag: "--max-tokens",
     label: "Token limit", help: "A relay stops once it has used this many tokens. none: no limit." },
   { name: "notify-on", type: "list", choices: NOTIFY_EVENTS, default: ["done", "stuck", "waiting", "needs-review"], env: "CLI_BATON_NOTIFY_ON", project: "never",
@@ -146,12 +150,12 @@ export function showValue(s, v) {
 /** Whether `v` is no looser than `base`. */
 function noLooser(s, v, base) {
   if (s.type === "bool") return v === false || base === true;                    // a project may turn takeover off, never on
-  if (s.type === "choice") return PERMISSION_RANK[v] <= PERMISSION_RANK[base];
+  if (s.type === "choice") { const rank = s.rank ?? PERMISSION_RANK; return rank[v] <= rank[base]; }
   if (s.type === "count") return v != null && (base == null || v <= base);         // a lower token limit
   return true;
 }
 
-const LOOSER = { takeover: "turn automatic takeover on", permissions: "give agents more permissions than yours", "token-limit": "raise your token limit" };
+const LOOSER = { "hand-over": "hand work over more readily than you chose", takeover: "turn automatic takeover on", permissions: "give agents more permissions than yours", "token-limit": "raise your token limit" };
 
 /**
  * Every setting's value and where it came from.
@@ -263,6 +267,31 @@ export async function takeoverReady(env = process.env, self = "cli-baton") {
   } catch (e) { out.push(`Could not add the hook to Claude Code's settings: ${e.message}.`); }
   try { const auto = await import("./autostart.js"); if (!auto.loginItemStatus(auto.loginItem({})).installed) out.push(`The watcher doesn't start at login yet, and takeover needs it: ${self} watch --install`); } catch { /* can't tell */ }
   return out.join(" ");
+}
+
+/**
+ * When hand-over is turned to ask or auto (D-319): the PostToolUse hook that tells a session to finish its
+ * step, in Claude Code's settings and in Codex's hooks file. Returns what to tell.
+ */
+export async function handOverReady(env = process.env) {
+  const out = [];
+  const w = await import("./wall.js"), { handOverDir } = await import("./hand-over.js"), dir = handOverDir(defaultSharedDir(env));
+  for (const [tool, file, name] of [["claude", w.settingsPath({ user: true, env }), "Claude Code"], ["codex", w.codexHooksPath(env), "Codex"]]) {
+    const command = w.handOverHookCommand(tool, dir);
+    if (!command) { out.push(`A temporary npx copy of cli-baton can't add the hand-over hook: install cli-baton to use it.`); break; }
+    try {
+      const h = w.installHook({ file, command, handover: true });
+      if (h.added) out.push(tool === "codex" ? `Added a hook in ${file}: Codex asks you once to trust it (in Codex, /hooks).` : `Added a hook in ${file}: Claude Code can now be asked to finish its step before its limit.`);
+    } catch (e) { out.push(`Could not add the hand-over hook to ${name}'s settings: ${e.message}.`); }
+  }
+  if (!settingValue("takeover", { env }).value) out.push("Hand-over needs takeover on too: cli-baton settings set takeover on");
+  return out.join(" ");
+}
+
+/** Whether the hand-over hook is in place for `tool`. */
+export async function handOverHookReady(tool, env = process.env) {
+  const w = await import("./wall.js");
+  try { return w.hookStatus({ file: tool === "codex" ? w.codexHooksPath(env) : w.settingsPath({ user: true, env }), handover: true }); } catch { return false; }
 }
 
 /** The lines of `cli-baton settings`. */

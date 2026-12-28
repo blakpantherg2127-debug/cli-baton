@@ -14,7 +14,7 @@ export const BUTTON_MS = 24 * 3600000;
 const POLL_S = 25;
 
 const fileOf = (dir) => join(dir, "telegram-buttons.json");
-const LABEL = { stop: "Stop", keep: "Keep going" };
+const LABEL = { stop: "Stop", keep: "Keep going", handover: "Hand over now" };
 
 /** The buttons a relay's message gets, by its status. */
 export const actionsFor = (status) => (status === "waiting" ? ["stop"] : status === "stuck" ? ["keep"] : []);
@@ -159,7 +159,11 @@ export function buttonActions({ sharedDir, resume, now = Date.now }) {
       const started = await resume({ cwd: r.path, id: st.id ?? r.id ?? null });
       return { text: `Going on: the relay is working again${started?.pid ? ` (pid ${started.pid})` : ""}.`, short: "Going on" };
     }
-    void now;
+    if (action === "handover") {
+      // Hand over before the limit (D-319): the session is asked to finish its step; the watcher does the rest.
+      const ho = await import("./hand-over.js"), a = ho.askHandOver(ho.handOverDir(sharedDir), r.handover, { now: now() });
+      return a.ok ? { text: "Handing over: the session is asked to finish its step and stop, then a relay carries on. Typing in the session keeps the work there.", short: "Handing over" } : { text: `Not handed over: ${a.why}.`, short: "Not handed over" };
+    }
     return { text: "cli-baton doesn't know that button." };
   };
 }

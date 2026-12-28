@@ -19,7 +19,7 @@
 // modification time changed (that is where new logs appear). A missed event costs a delay of one
 // sweep, never a missed wall.
 import { watch as fsWatch, openSync, readSync, closeSync, fstatSync, existsSync, readdirSync, statSync } from "node:fs";
-import { join, resolve, sep } from "node:path";
+import { basename, join, resolve, sep } from "node:path";
 import { claudeProjectsDir, codexSessionsDir, sessionLog } from "./locate.js";
 import { parseResetTime } from "./errors.js";
 import { readRelay, relayActive } from "./relay.js";
@@ -156,7 +156,8 @@ export function watchWalls(o) {
         }
       }
       // A Claude Code session at work: its usage is in cli-baton's own readings only (D-168, D-269).
-      if (tool === "claude" && lines.length && o.onActivity) o.onActivity({ tool, cwd: st.cwd, sessionId: st.sessionId, file });
+      // Its id is its log's name (a helper agent's log belongs to its session's).
+      if (tool === "claude" && lines.length && o.onActivity) { const main = sessionLog(file); o.onActivity({ tool, cwd: st.cwd, sessionId: st.sessionId ?? basename(main).replace(/\.jsonl$/, ""), file: main }); }
     } catch (e) { o.onError?.(e); } finally { closeSync(fd); }
   }
 
@@ -328,13 +329,17 @@ export function actOnWall(gw, wall, { notify = () => {}, startRelay = null, refu
     else { const r = startRelay(wall); relay = r === "waiting" ? r : r && r !== "skipped" ? "started" : "skipped"; }
   }
   const where = wall.cwd ? ` in ${wall.cwd}` : "";
-  const message = relay === "started"
+  const message = wall.handover
+    ? (relay === "started" ? `${name} stopped before its limit (resets ${when}). Starting a relay to finish the task on your other agents${where}.`
+      : relay === "running" ? `${name} stopped before its limit (resets ${when}). The relay${where} carries on with your other agents.`
+      : `${name} stopped before its limit (resets ${when}), but no relay was started${no ? `: ${no.why}` : ""}. To carry on now with another agent: cli-baton continue${where}.`)
+    : relay === "started"
     ? `${name} hit its limit (resets ${when}). Starting a relay to finish the task on your other agents${where}.`
     : relay === "waiting" ? `${name} hit its limit (resets ${when}). Another session is still working${where}, so the relay starts when that one stops.`
     : relay === "running" ? `${name} hit its limit (resets ${when}). The relay${where} carries on with your other agents.`
     : no ? `${name} hit its limit (resets ${when}), and cli-baton can't finish the task by itself: ${no.why}.${no.hint ? ` ${no.hint}` : ""} To carry on now with another agent: cli-baton continue${where}.`
     : `${name} hit its limit (resets ${when}). Continue elsewhere: cli-baton continue, or cli-baton relay --pickup${where}.`;
-  if (!wall.followUp || relay) notify({ title: `cli-baton: ${name} hit its limit`, message });
+  if (!wall.followUp || relay) notify({ title: `cli-baton: ${wall.handover ? `${name} handed over` : `${name} hit its limit`}`, message });
   return { cooled: ids, relay, until, message };
 }
 

@@ -647,6 +647,7 @@ async function main() {
         } else if (flags.has("--uninstall")) {
           const r = auto.uninstallLoginItem(plan);
           { const w = await import("../src/wall.js"), file = w.settingsPath({ user: true }); if (w.uninstallHook({ file, restart: true }).removed) console.log(`Removed the restart hook from ${file}.`); }
+          { const w = await import("../src/wall.js"); for (const file of [w.settingsPath({ user: true }), w.codexHooksPath()]) { try { if (w.uninstallHook({ file, handover: true }).removed) console.log(`Removed the hand-over hook from ${file}.`); } catch { /* left as it was */ } } }
           console.log(r.removed ? `Removed ${r.file}.` : `Not installed (${r.file}).`);
           const { defaultSharedDir } = await import("../src/state.js");
           const said = auto.describeStop(await auto.stopWatcher(defaultSharedDir()));
@@ -756,30 +757,83 @@ async function main() {
       const claudeSeen = new Map(); // file → when its session was last checked against cli-baton's reading of Claude
       // Claude Code's own usage, asked for free every 5 minutes while one of its sessions is at work (D-318).
       // The readings are filed under the Claude targets' provider: looking under "anthropic" found none.
-      const cu = await import("../src/claude-usage.js"), claudeAsk = { last: null, activity: null, cwd: null, sessionId: null, busy: false };
-      const feedClaude = (cwd, sessionId) => {
+      // Hand over before the limit (D-319): a second watch of the same readings, at your hand-over-at percent.
+      const ho = await import("../src/hand-over.js"), hoDir = ho.handOverDir(defaultSharedDir());
+      const handSettings = (cwd) => { const rows = settingsLib.resolveSettings({ ...how0, ...(cwd ? settingsLib.readProjectSettingsSync(cwd, { yaml: YAML, findConfigFile }) : {}) }); return (n) => rows.find((r) => r.name === n).value; };
+      const handSaid = new Set();
+      const hand = soonLib.soonWatcher({
+        threshold: () => { const v = handSettings(null); return v("hand-over") === "off" ? 100 : v("hand-over-at"); },
+        skip: (u) => Boolean(u.cwd) && (Boolean(settingsLib.insideNeverTouch(u.cwd, [join(defaultSharedDir(), "worktrees")])) || relayActive(readRelay({ stateDir: projectStateDir(u.cwd) }))),
+        warn: (x) => { handOver(x).catch((e) => console.error(`watch: hand-over: ${e.message}`)); }
+      });
+      const feed = (u) => { soon.sweep(); soon.feed(u); hand.sweep(); hand.feed(u); };
+      const handOver = async (x) => {
+        const value = handSettings(x.cwd), mode = value("hand-over");
+        const nt = x.cwd && settingsLib.insideNeverTouch(x.cwd, settingsLib.neverTouch(value("never-touch")).folders);
+        const room = mode === "off" || nt ? null : await ho.roomElsewhere(gw, x.tool, { limit: value("hand-over-at") });
+        const d = nt ? { act: null, why: `it is in ${nt} (never-touch)` } : ho.handOverDecision({ mode, takeover: value("takeover"), room, sessionId: x.sessionId, hook: await settingsLib.handOverHookReady(x.tool), paused: Boolean(paused()) });
+        if (!d.act) { const k = `${x.tool}|${x.cwd}|${d.why}`; if (!handSaid.has(k)) { handSaid.add(k); console.log(`${new Date().toLocaleTimeString()}  no hand-over from ${x.tool}${x.cwd ? ` in ${x.cwd}` : ""}: ${d.why}; the warning stands.`); } return; }
+        const rec = ho.offerHandOver(hoDir, x, { mode: d.act, room });
+        if (!rec) return;
+        const m = ho.handOverMessage(rec, { room });
+        desktopNotify(m);
+        console.log(`${new Date().toLocaleTimeString()}  ${m.message}`);
+        // The button goes with "ask" even outside notify-on: without it the choice can't be made from the phone.
+        if (d.act === "ask" || notifyLib.allowedNow("limit-soon", { notifyOn: new Set(value("notify-on")), quiet: value("quiet-hours") })) {
+          const pb = await import("../src/phone-buttons.js"), tg = notifyLib.notifyChannels(process.env, gw.notifyConfig, notifyLib.readSavedChannels()).channels.find((c) => c.kind === "telegram");
+          const telegramKeyboard = d.act === "ask" && tg ? pb.makeButtons(defaultSharedDir(), ["handover"], { relay: { handover: ho.handOverId(rec) }, chat: tg.chat }) : null;
+          notifyLib.sendNotification({ project: x.cwd ? String(x.cwd).split(/[\\/]/).filter(Boolean).at(-1) : "your session", status: "limit-soon", summary: m.message }, { config: gw.notifyConfig, saved: notifyLib.readSavedChannels(), dedupeDir: defaultSharedDir(), telegramKeyboard })
+            .then((rs) => { for (const r of rs) if (!r.ok) console.error(`watch: the ${r.channel} message failed (${r.error})`); }, () => {});
+        }
+      };
+      // Each round: a session that was told and has gone quiet is handed to a relay, as at a real limit.
+      const handRound = () => {
+        const { wait, drop } = ho.dueRequests(ho.listRequests(hoDir));
+        for (const { rec, why } of drop) { ho.settleHandOver(hoDir, rec, "cancelled", why); console.log(`${new Date().toLocaleTimeString()}  no hand-over from ${rec.tool}${rec.cwd ? ` in ${rec.cwd}` : ""}: ${why}`); }
+        for (const rec of wait) {
+          ho.settleHandOver(hoDir, rec, "waiting");
+          const wall = { tool: rec.tool, cwd: rec.cwd, file: rec.file, sessionId: rec.sessionId, until: rec.resetsAt, ts: Date.now(), stopped: true, handover: true, reason: `${rec.tool} handed over at ${rec.usedPercent}% of its ${rec.window} limit` };
+          const end = (state, why) => { ho.settleHandOver(hoDir, { ...rec, state: "waiting" }, state, why); console.log(`${new Date().toLocaleTimeString()}  ${state === "started" ? "handed over" : "no hand-over"} from ${rec.tool}${rec.cwd ? ` in ${rec.cwd}` : ""}${why ? `: ${why}` : ""}`); };
+          const go = (y) => {
+            if (ho.userTypedSince(rec.file, rec.tool, rec.toldAt ?? rec.askedAt ?? 0)) { end("cancelled", "you typed in the session again, so it carries on there"); return false; }
+            const cmd = relayFor(y);
+            if (!cmd) { end("skipped", "takeover or never-touch says no"); return false; }
+            const r = actOnWall(gw, y, { notify: (n) => desktopNotify(n), startRelay: startRelayWith(cmd), refuse: (z) => { const p = relayPlace(z.cwd, { from: z.tool, file: z.file ?? null }); return p.why ? p : null; } });
+            console.log(`${new Date().toLocaleTimeString()}  ${r.message}`);
+            end(r.relay === "started" ? "started" : "skipped", r.relay === "started" ? null : r.message);
+            return r.relay === "started";
+          };
+          // Quiet: the session itself stopped writing (a real wall's session has stopped already), and no other one works there.
+          const how = startWhenQuiet(wall, { busy: (y) => !ho.sessionQuiet(y.file) || w.busy(y), start: go, onEnd: (why) => { if (why === "busy") end("cancelled", "the session didn't stop within 30 minutes, so nothing was started"); else if (why === "reset") end("cancelled", "the limit reset first"); } });
+          void how;
+        }
+      };
+      const handTimer = setInterval(() => { try { handRound(); } catch (e) { console.error(`watch: hand-over: ${e.message}`); } }, 5000);
+      handTimer.unref?.();
+      const cu = await import("../src/claude-usage.js"), claudeAsk = { last: null, activity: null, cwd: null, sessionId: null, file: null, busy: false };
+      const feedClaude = (cwd, sessionId, file) => {
         const r = soonLib.claudeReading(gw.state.quota(cu.claudeProvider(gw)), Date.now());
-        if (r) { soon.sweep(); soon.feed({ ...r, cwd, sessionId }); }
+        if (r) feed({ ...r, cwd, sessionId, file });
       };
       const askClaude = () => {
         if (claudeAsk.busy || !cu.shouldAskClaude({ now: Date.now(), lastAsk: claudeAsk.last, lastActivity: claudeAsk.activity, paused: Boolean(paused()) })) return;
         claudeAsk.busy = true; claudeAsk.last = Date.now();
         cu.readClaudeUsageFree(gw).then((r) => {
-          if (r.ok) { claudeAsk.said = null; feedClaude(claudeAsk.cwd, claudeAsk.sessionId); }
+          if (r.ok) { claudeAsk.said = null; feedClaude(claudeAsk.cwd, claudeAsk.sessionId, claudeAsk.file); }
           else if (!/no Claude target/.test(r.reason) && claudeAsk.said !== r.reason && (claudeAsk.said = r.reason)) console.log(`${new Date().toLocaleTimeString()}  Claude Code's usage is unknown (${r.reason})`);
         }, () => {}).finally(() => { claudeAsk.busy = false; });
       };
       const usageTimer = setInterval(askClaude, 60000);
       usageTimer.unref?.();
       const w = watchWalls({
-        onUsage: (u) => { soon.sweep(); soon.feed(u); },
+        onUsage: (u) => feed(u),
         onActivity: (a) => {
           const at = Date.now();
-          Object.assign(claudeAsk, { activity: at, cwd: a.cwd, sessionId: a.sessionId });
+          Object.assign(claudeAsk, { activity: at, cwd: a.cwd, sessionId: a.sessionId, file: a.file });
           askClaude();
           if (at - (claudeSeen.get(a.file) ?? 0) < 60000) return;
           claudeSeen.set(a.file, at);
-          feedClaude(a.cwd, a.sessionId);
+          feedClaude(a.cwd, a.sessionId, a.file);
         },
         onWall: (wall) => {
           const say = (message) => { desktopNotify({ title: "cli-baton", message }); console.log(`  ${message}`); };
@@ -817,6 +871,7 @@ async function main() {
       // Left running, its timer kept a stopped watcher alive on macOS and Linux (D-236).
       answers?.close();
       clearInterval(usageTimer);
+      clearInterval(handTimer);
       buttons.close();
       clearInterval(alive);
       w.close();
@@ -1618,6 +1673,7 @@ Then run \`${SELF} detect\` again. \`${SELF} doctor\` explains anything that loo
         const r = (await settingsHere()).rows.find((x) => x.name === st.settingNamed(name).name);
         console.log(said(r));
         if (r.name === "takeover" && r.value) await takeoverTurnedOn();
+        if (r.name === "hand-over" && r.value !== "off") { const said = await (await import("../src/settings.js")).handOverReady(process.env); if (said) console.log(said); }
         return 0;
       }
       if (sub === "reset") {
@@ -1641,6 +1697,7 @@ Then run \`${SELF} detect\` again. \`${SELF} doctor\` explains anything that loo
         try {
           console.log("A few questions; press Enter to keep what is in brackets.\n");
           await askFor("takeover", "When Claude Code or Codex stops at its usage limit, should cli-baton finish the task by itself? (on/off)");
+          await askFor("hand-over", "Near the limit (95%), may a session you use hand its task over before it is cut off? off (only a warning), ask (a Hand over now button) or auto");
           await askFor("permissions", "What may agents do without asking? auto (they check risky commands themselves), safe (edits and tests only) or full (anything)");
           await askFor("quiet-hours", "Hours with no phone messages, like 22:00-07:00 (none for any time)");
           await askFor("never-touch", "Folders cli-baton must never work in, separated by commas (none for no such folder)");
@@ -1648,6 +1705,7 @@ Then run \`${SELF} detect\` again. \`${SELF} doctor\` explains anything that loo
         const after = (await settingsHere()).rows;
         console.log(`\n${st.renderSettings(after)}\n\nThe agents and their order: ${SELF} models    Phone messages: ${SELF} notify`);
         if (after.find((x) => x.name === "takeover").value && !now("takeover").value) await takeoverTurnedOn();
+        if (after.find((x) => x.name === "hand-over").value !== "off" && now("hand-over").value === "off") { const said = await st.handOverReady(process.env); if (said) console.log(said); }
         return 0;
       }
       console.error(`unknown: settings ${sub}. Try: cli-baton settings, settings get <name>, settings set <name> <value>, settings reset <name>, settings guide`);

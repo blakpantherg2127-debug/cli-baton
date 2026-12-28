@@ -110,29 +110,42 @@ export function restartHookCommand({ script = RESTART_SCRIPT, node = process.exe
   return `"${fwd(node)}" "${fwd(script)}"`;
 }
 const RESTART_HOOK = { event: "UserPromptSubmit", mark: /cli-baton-restart\.js"?\s*$/ };
+const HANDOVER_HOOK = { event: "PostToolUse", mark: /cli-baton-handover\.js"?\s/ };
+const HANDOVER_SCRIPT = fileURLToPath(new URL("../bin/cli-baton-handover.js", import.meta.url));
+
+/** The hook that passes on a hand-over before the limit (D-319), for "claude" or "codex", or null for a temporary npx copy. */
+export function handOverHookCommand(tool, dir, { script = HANDOVER_SCRIPT, node = process.execPath } = {}) {
+  if (/[\\/]_npx[\\/]/.test(script)) return null;
+  const fwd = (p) => p.replace(/\\/g, "/");
+  return `"${fwd(node)}" "${fwd(script)}" ${tool} "${fwd(dir)}"`;
+}
+
+/** Codex's own hooks file (its documented place for hooks of yours). */
+export const codexHooksPath = (env = process.env) => join(env.CODEX_HOME || join(env.HOME || env.USERPROFILE || homedir(), ".codex"), "hooks.json");
+const which = ({ restart = false, handover = false }) => (handover ? HANDOVER_HOOK : restart ? RESTART_HOOK : { event: "StopFailure", mark: MARK });
 
 /**
  * Adds a hook (idempotent): the StopFailure one, or with `restart` the UserPromptSubmit one. The
  * restart hook's command is brought up to date when cli-baton moved. Returns { file, added }.
  */
-export function installHook({ file, command, matcher = "rate_limit", restart = false }) {
+export function installHook({ file, command, matcher = "rate_limit", restart = false, handover = false }) {
   const s = readJson(file);
-  const { event, mark } = restart ? RESTART_HOOK : { event: "StopFailure", mark: MARK };
+  const { event, mark } = which({ restart, handover });
   s.hooks ??= {};
   s.hooks[event] ??= [];
   const ours = s.hooks[event].flatMap((g) => g.hooks ?? []).find((h) => mark.test(h.command ?? ""));
-  if (!ours) s.hooks[event].push({ ...(restart ? {} : { matcher }), hooks: [{ type: "command", command, timeout: restart ? 10 : 30 }] });
-  const moved = restart && ours && ours.command !== command;
+  if (!ours) s.hooks[event].push({ ...(restart ? {} : { matcher: handover ? "*" : matcher }), hooks: [{ type: "command", command, timeout: restart || handover ? 10 : 30 }] });
+  const moved = (restart || handover) && ours && ours.command !== command;
   if (moved) ours.command = command;
   if (!ours || moved) writeSettings(file, s);
   return { file, added: !ours };
 }
 
 /** Removes cli-baton's StopFailure hook (with `restart`, the other one), leaving everything else as it was. Returns { file, removed }. */
-export function uninstallHook({ file, restart = false }) {
+export function uninstallHook({ file, restart = false, handover = false }) {
   if (!existsSync(file)) return { file, removed: 0 };
   const s = readJson(file);
-  const { event, mark } = restart ? RESTART_HOOK : { event: "StopFailure", mark: MARK };
+  const { event, mark } = which({ restart, handover });
   const groups = s.hooks?.[event] ?? [];
   let removed = 0;
   const kept = groups.map((g) => ({ ...g, hooks: (g.hooks ?? []).filter((h) => { const ours = mark.test(h.command ?? ""); if (ours) removed++; return !ours; }) })).filter((g) => g.hooks.length);
@@ -148,8 +161,8 @@ export function uninstallHook({ file, restart = false }) {
   return { file, removed };
 }
 
-export function hookStatus({ file, restart = false }) {
+export function hookStatus({ file, restart = false, handover = false }) {
   const s = existsSync(file) ? readJson(file) : {};
-  const { event, mark } = restart ? RESTART_HOOK : { event: "StopFailure", mark: MARK };
+  const { event, mark } = which({ restart, handover });
   return (s.hooks?.[event] ?? []).some((g) => (g.hooks ?? []).some((h) => mark.test(h.command ?? "")));
 }

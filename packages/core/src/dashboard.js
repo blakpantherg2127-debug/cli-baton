@@ -151,6 +151,13 @@ function relayRow(st, project, now, alive) {
  * Everything the page shows, as data. `cwds` are project folders (see projectFolders).
  * @returns {Promise<object>}
  */
+/** Hand-overs before the limit waiting for your press (D-319): "ask" mode's offers, until their limit resets. */
+async function handOversOffered(gw, now) {
+  const dir = gw.sharedDir ?? gw.state?.dir ?? null;
+  if (!dir) return [];
+  try { const ho = await import("./hand-over.js"); return ho.listRequests(ho.handOverDir(dir)).filter((r) => r.state === "offered" && (!r.resetsAt || r.resetsAt > now)).map((r) => ({ id: r.id, tool: r.tool, cwd: r.cwd, window: r.window, usedPercent: r.usedPercent, resetsAt: r.resetsAt, room: r.room ?? null })); } catch { return []; }
+}
+
 export async function dashboardReport(gw, { cwds = [], projects = null, now = Date.now(), quota = true, refresh = false, alive = pidAlive, sessions = true, learnMerges = true, events = true, readEvents = readEventLog } = {}) {
   // A project is a folder with its state in .clibaton, or (for the bench and embedders) any state folder.
   const list = projects ?? cwds.map((cwd) => ({ name: projectName(cwd), path: cwd, stateDir: projectStateDir(cwd) }));
@@ -255,7 +262,7 @@ export async function dashboardReport(gw, { cwds = [], projects = null, now = Da
     // Nothing to show yet (D-206): the page shows how to start instead of empty sections.
     firstVisit: relays.length === 0 && queued.length === 0 && stopped.length === 0 && eventData.recent.length === 0,
     counts: { running: active.filter((r) => r.phase === "running").length, waiting: active.filter((r) => r.phase === "waiting").length, interrupted: active.filter((r) => r.phase === "interrupted" && !r.dismissed).length, queued: queued.length, finished: relays.length - active.length, verified: verified.filter(isVerified).length },
-    relays: active, queued, finished, agents, spending, stopped,
+    relays: active, queued, finished, agents, spending, stopped, handOvers: await handOversOffered(gw, now),
     // The order agents are used in for work, and where it comes from (D-182).
     order: (() => { try { const saved = readModelOrder(gw); return { ids: continuationTargets(gw, null), skip: saved?.skip ?? [], why: saved?.order.length ? "your order (cli-baton models)" : preferredTier(gw.env ?? process.env, { adapter: "claude" }).why }; } catch { return null; } })(),
     trackRecord: (() => { try { return trackRecordFor(gw).table(); } catch { return []; } })(),
@@ -422,6 +429,8 @@ const prKey=(r)=>"pr|"+(r.path??"")+"|"+(r.ref??"");
 function prButton(r){const k=prKey(r),at=' data-path="'+esc(r.path)+'" data-id="'+esc(r.ref)+'"';
  return asks[k]?' <div class="ask" role="group">This pushes the branch to GitHub and opens a draft pull request there. <button type="button" class="openpr" data-at="'+esc(r.prAt||"")+'"'+at+'>Yes, open it</button> <button type="button" class="nopr"'+at+'>Cancel</button></div>':' <button type="button" class="askpr"'+at+'>Create PR</button>'}
 function needs(d){const out=[],card=(k,h)=>out.push([k,h]);
+ for(const h of d.handOvers||[]){const k="h|"+h.id;
+  card(k,'<div class="card"><div class="row"><span class="goal">'+(h.tool==="claude"?"Claude Code":"Codex")+' has used '+esc(h.usedPercent)+'% of its '+esc(limitName(h.window))+' limit</span><span class="st warn">nearly at its limit</span></div><div class="muted">'+esc(h.cwd||"")+(h.resetsAt?' · resets '+rel(h.resetsAt):'')+'</div><div class="act"><button type="button" class="handover" data-id="'+esc(h.id)+'">Hand over now</button> <span class="rs muted">'+esc(said[k]||"the session is asked to finish its step and stop, then a relay carries on"+(h.room?" on "+h.room:""))+'</span></div></div>')}
  for(const s of d.stopped||[]){const k="p|"+s.tool+"|"+s.sessionId;
   card(k,'<div class="card"><div class="row"><span class="goal">'+esc(s.ask||"(no request found in the log)")+'</span><span class="st warn">'+(s.tool==="claude"?"Claude Code":"Codex")+' stopped at its '+esc(limitName(s.window))+' limit</span></div>'+
   '<div class="muted">'+esc(s.cwd)+' · '+rel(s.at)+(s.until?' · its limit resets '+rel(s.until):'')+'</div><div class="act">'+(s.busy?'<span class="muted">a relay is already running in that folder</span>':(s.why?copy("cli-baton continue","copy: cli-baton continue"):'<button type="button" class="pickup" data-cwd="'+esc(s.cwd)+'" data-tool="'+esc(s.tool)+'" data-session="'+esc(s.sessionId)+'">Finish it unattended</button>')+' <button type="button" class="dismiss-session" data-key="'+esc(s.tool+"|"+s.sessionId)+'" aria-label="Dismiss: leave it out of this list; nothing is deleted" title="leave it out of this list; nothing is deleted">Dismiss</button> <span class="rs muted">'+esc(said[k]||(s.why?"cli-baton can't finish it by itself: "+s.why+". "+(s.hint||""):"another agent finishes it on a new branch in that folder, and checks it after every turn"))+'</span>')+'</div></div>')}
@@ -458,7 +467,7 @@ async function resume(b){const k=b.dataset.path+"|"+b.dataset.id,s=b.parentNode.
   said[k]=j.ok?"resumed (pid "+j.pid+"); log: "+(j.log||".clibaton/relay.log"):"not resumed: "+(j.reason||j.error||r.status)}
  catch(e){said[k]="not resumed: "+e.message}
  if(s)s.textContent=said[k];b.disabled=false;load().then(null,()=>{})}
-if(document.addEventListener)document.addEventListener("click",(e)=>{const t=e.target&&e.target.closest?e.target:null;if(!t)return;const sv=t.closest("button.setsave");if(sv&&sv.dataset&&sv.dataset.name)return saveSetting(sv.dataset.name,false);const rs=t.closest("button.setreset");if(rs&&rs.dataset&&rs.dataset.name)return saveSetting(rs.dataset.name,true);const b=t.closest("button.resume");if(b)return resume(b);const p=t.closest("button.pickup");if(p)return pickup(p);const ap=t.closest("button.askpr");if(ap)return askPr(ap,true);const np=t.closest("button.nopr");if(np)return askPr(np,false);const op=t.closest("button.openpr");if(op)return openPr(op);const x=t.closest("button.dismiss");if(x)return post("/dismiss",{project:x.dataset.path,id:x.dataset.id});const xs=t.closest("button.dismiss-session");if(xs)return post("/dismiss",{session:xs.dataset.key});const rv=t.closest("button.revoke");if(rv)return post("/devices/revoke",{id:rv.dataset.id});if(t.id==="newcode")return newCode();const c=t.closest("button.copy");if(c&&navigator.clipboard){navigator.clipboard.writeText(c.dataset.copy).then(()=>{c.textContent="copied"},()=>{c.textContent="copy failed"})}});
+if(document.addEventListener)document.addEventListener("click",(e)=>{const t=e.target&&e.target.closest?e.target:null;if(!t)return;const sv=t.closest("button.setsave");if(sv&&sv.dataset&&sv.dataset.name)return saveSetting(sv.dataset.name,false);const rs=t.closest("button.setreset");if(rs&&rs.dataset&&rs.dataset.name)return saveSetting(rs.dataset.name,true);const b=t.closest("button.resume");if(b)return resume(b);const p=t.closest("button.pickup");if(p)return pickup(p);const ap=t.closest("button.askpr");if(ap)return askPr(ap,true);const np=t.closest("button.nopr");if(np)return askPr(np,false);const op=t.closest("button.openpr");if(op)return openPr(op);const x=t.closest("button.dismiss");if(x)return post("/dismiss",{project:x.dataset.path,id:x.dataset.id});const xs=t.closest("button.dismiss-session");if(xs)return post("/dismiss",{session:xs.dataset.key});const ho=t.closest("button.handover");if(ho){said["h|"+ho.dataset.id]="asking the session to finish its step…";return post("/hand-over",{id:ho.dataset.id})}const rv=t.closest("button.revoke");if(rv)return post("/devices/revoke",{id:rv.dataset.id});if(t.id==="newcode")return newCode();const c=t.closest("button.copy");if(c&&navigator.clipboard){navigator.clipboard.writeText(c.dataset.copy).then(()=>{c.textContent="copied"},()=>{c.textContent="copy failed"})}});
 $("rc").onclick=async()=>{const b=$("rc");b.disabled=true;$("rcs").textContent="asking Claude…";
  try{const r=await fetch("/refresh-claude",{method:"POST",headers:auth()});const j=await r.json();
   $("rcs").textContent=j.ok?(j.free?"read just now from Claude Code, at no cost":j.throttled?"refreshed under a minute ago; showing that reading":"refreshed just now with one small call on "+j.target):("not refreshed: "+(j.reason||j.error||r.status));await load();}
@@ -680,6 +689,17 @@ export async function serveDashboard({ gateway, token, host = "127.0.0.1", port 
       }
       // Leave a relay or a stopped session out of "Needs you". Nothing is deleted; a relay still
       // running can't be dismissed, so this never writes a state a live relay is writing (D-174).
+      // Hand over now (D-319): one offer from the watcher, by its id; the watcher does the rest.
+      if (req.method === "POST" && url.pathname === "/hand-over") {
+        const a = allow(req, { post: true });
+        if (!a.ok) return refuse(a);
+        let ask;
+        try { ask = JSON.parse(await readBody(req, 1024)); } catch (e) { return send(e.status ?? 400, { ok: false, reason: "the request is not JSON" }); }
+        const dir = gateway.sharedDir ?? gateway.state?.dir ?? null;
+        if (!dir || typeof ask?.id !== "string") return send(400, { ok: false, reason: "a hand-over id is needed" });
+        const ho = await import("./hand-over.js"), r = ho.askHandOver(ho.handOverDir(dir), ask.id);
+        return send(r.ok ? 200 : 409, r.ok ? { ok: true } : { ok: false, reason: r.why });
+      }
       if (req.method === "POST" && url.pathname === "/dismiss") {
         const a = allow(req, { post: true });
         if (!a.ok) return refuse(a);
@@ -720,7 +740,7 @@ export async function serveDashboard({ gateway, token, host = "127.0.0.1", port 
         if (!s) return send(400, { ok: false, reason: "no such setting" });
         try { if (ask.reset === true) st.resetUserSetting(s.name, env); else st.setUserSetting(s.name, ask.value, env); } catch (e) { return send(400, { ok: false, reason: e.message }); }
         const r = st.settingValue(s.name, { env });
-        const extra = s.name === "takeover" && r.value ? await st.takeoverReady(env) : "";
+        const extra = s.name === "takeover" && r.value ? await st.takeoverReady(env) : s.name === "hand-over" && r.value !== "off" ? await st.handOverReady(env) : "";
         return send(200, { ok: true, value: r.value, shown: r.shown, from: r.from, text: `${s.label}: ${r.shown}.${extra ? ` ${extra}` : ""}` });
       }
       // Finish a session that stopped at a usage limit: only one this dashboard's own report lists (D-174).

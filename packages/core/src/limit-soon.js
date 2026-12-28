@@ -56,7 +56,7 @@ export function soonWatcher({ threshold = () => 85, warn, skip = () => false, no
       const first = list.find((r) => r.windows.some((x) => sameWindow(x, w) && x.usedPercent < w.usedPercent));
       const snap = (r) => ({ at: r.at, allowed: null, windows: r.windows.filter((x) => x.name === w.name) });
       const wallAt = first ? predictWall(snap(first), snap({ at, windows: u.windows })) : null;
-      const out = { tool: u.tool, cwd: u.cwd ?? null, sessionId: u.sessionId ?? null, window: w.name, usedPercent: Math.round(w.usedPercent), resetsAt: w.resetsAt, wallAt: wallAt && wallAt > at ? wallAt : null, at };
+      const out = { tool: u.tool, cwd: u.cwd ?? null, sessionId: u.sessionId ?? null, file: u.file ?? null, window: w.name, usedPercent: Math.round(w.usedPercent), resetsAt: w.resetsAt, wallAt: wallAt && wallAt > at ? wallAt : null, at };
       warn(out);
       return out;
     },
