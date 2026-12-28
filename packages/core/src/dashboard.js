@@ -765,7 +765,7 @@ export async function serveDashboard({ gateway, token, host = "127.0.0.1", port 
         if (!s) return send(400, { ok: false, reason: "no such setting" });
         try { if (ask.reset === true) st.resetUserSetting(s.name, env); else st.setUserSetting(s.name, ask.value, env); } catch (e) { return send(400, { ok: false, reason: e.message }); }
         const r = st.settingValue(s.name, { env });
-        const extra = s.name === "takeover" && r.value ? await st.takeoverReady(env) : s.name === "hand-over" && r.value !== "off" ? await st.handOverReady(env) : "";
+        const extra = s.name === "takeover" && r.value ? await st.takeoverReady(env) : s.name === "hand-over" ? await (r.value === "off" ? st.handOverOff : st.handOverReady)(env) : "";
         return send(200, { ok: true, value: r.value, shown: r.shown, from: r.from, text: `${s.label}: ${r.shown}.${extra ? ` ${extra}` : ""}` });
       }
       // Finish a session that stopped at a usage limit: only one this dashboard's own report lists (D-174).

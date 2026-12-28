@@ -11,8 +11,8 @@ import { spawn, spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { FAKE_CLI_PATH } from "../src/testing/index.js";
 import { hookAnswer, readRequest, writeRequest, handOverNote } from "../src/hand-over-check.js";
-import { handOverDecision, offerHandOver, askHandOver, dueRequests, roomElsewhere, userTypedSince, sessionQuiet, listRequests, handOverId, handOverMessage } from "../src/hand-over.js";
-import { resolveSettings, setUserSetting, handOverReady, handOverHookReady } from "../src/settings.js";
+import { handOverDecision, offerHandOver, askHandOver, dueRequests, roomElsewhere, userTypedSince, sessionQuiet, turnOver, toldNow, pruneRequests, listRequests, handOverId, handOverMessage } from "../src/hand-over.js";
+import { resolveSettings, setUserSetting, handOverReady, handOverOff, handOverHookReady } from "../src/settings.js";
 import { installHook, hookStatus, handOverHookCommand, codexHooksPath } from "../src/wall.js";
 import { buttonActions } from "../src/phone-buttons.js";
 
@@ -78,6 +78,9 @@ test("the hook script itself: reads the event on stdin, answers in one JSON line
 
 test("turned on, the hook goes into Claude Code's settings and Codex's hooks file, once, and comes out again", async () => {
   const home = tmp("ho-home-"), env = { ...process.env, HOME: home, USERPROFILE: home, CLAUDE_CONFIG_DIR: join(home, ".claude"), CODEX_HOME: join(home, ".codex"), CLI_BATON_STATE_DIR: join(home, "state"), CLI_BATON_CONFIG_DIR: join(home, "config") };
+  assert.doesNotMatch(await handOverReady(env), /Added a hook/, "neither agent is used here");
+  assert.equal(existsSync(join(home, ".codex")), false, "no folder is made for an agent you don't have");
+  mkdirSync(join(home, ".claude")); mkdirSync(join(home, ".codex"));
   const said = await handOverReady(env);
   assert.match(said, /Codex asks you once to trust it/);
   assert.match(said, /needs takeover on too/);
@@ -88,12 +91,20 @@ test("turned on, the hook goes into Claude Code's settings and Codex's hooks fil
   assert.match(x.hooks.PostToolUse[0].hooks[0].command, /cli-baton-handover\.js" codex "/);
   assert.equal(await handOverHookReady("claude", env), true);
   assert.equal(await handOverHookReady("codex", env), true);
+  // Codex runs hooks in PowerShell on Windows, where the command needs "& " (seen for real: every call failed).
+  assert.equal(x.hooks.PostToolUse[0].hooks[0].commandWindows, `& ${x.hooks.PostToolUse[0].hooks[0].command}`);
+  assert.equal(c.hooks.PostToolUse[0].hooks[0].commandWindows, undefined, "Claude Code runs them in bash");
   setUserSetting("takeover", "on", env);
   assert.equal(await handOverReady(env), "", "a second time adds nothing");
   assert.equal(JSON.parse(readFileSync(claudeFile, "utf8")).hooks.PostToolUse.length, 1);
   const { uninstallHook } = await import("../src/wall.js");
   assert.equal(uninstallHook({ file: claudeFile, handover: true }).removed, 1);
   assert.equal(hookStatus({ file: claudeFile, handover: true }), false);
+  // Turned off: both hooks go, so nothing runs after every tool call.
+  await handOverReady(env);
+  assert.match(await handOverOff(env), /settings\.json.*hooks\.json/);
+  assert.equal(await handOverHookReady("claude", env), false);
+  assert.equal(await handOverHookReady("codex", env), false);
   // Other hooks of yours stay.
   installHook({ file: claudeFile, command: handOverHookCommand("claude", join(home, "d")), handover: true });
   assert.equal(hookStatus({ file: claudeFile, restart: true }), false);
@@ -169,6 +180,52 @@ test("you typed again: a prompt of yours after the note counts; the agent's own 
   assert.equal(sessionQuiet(claude, { now: Date.now() + 61000 }), true);
 });
 
+test("a told session is handed over only when its log says its turn is over, never because the log is quiet", () => {
+  const dir = tmp("ho-over-"), now = Date.now(), told = now - 10 * 60000, t = (ms) => new Date(told + ms).toISOString();
+  const file = (name, rows, ageMs = 5 * 60000) => { const p = join(dir, name); writeFileSync(p, rows.map((r) => JSON.stringify(r)).join("\n") + "\n"); const at = (now - ageMs) / 1000; utimesSync(p, at, at); return p; };
+  const say = (stop, extra = {}) => ({ type: "assistant", timestamp: t(1000), message: { role: "assistant", stop_reason: stop, content: [{ type: "text", text: "x" }] }, ...extra });
+  const result = { type: "user", timestamp: t(2000), message: { role: "user", content: [{ type: "tool_result", content: "ok" }] } };
+  const at = (tool, p, over = {}, opts = {}) => toldNow({ ...w95({ tool, file: p }), state: "told", toldAt: told, ...over }, { now, ...opts });
+  const done = file("done.jsonl", [say("end_turn"), { type: "last-prompt" }]);
+  assert.equal(at("claude", done), "go");
+  assert.equal(at("claude", file("fresh.jsonl", [say("end_turn")], 1000)), "wait", "just written");
+  assert.equal(at("claude", done, {}, { busyElsewhere: () => true }), "wait", "another session works there");
+  // A test run of five minutes writes nothing: the session is still at work.
+  assert.equal(at("claude", file("tool.jsonl", [say("tool_use")])), "wait", "a long tool call");
+  assert.equal(at("claude", file("think.jsonl", [say("tool_use"), result])), "wait", "a long think");
+  assert.equal(at("claude", file("helper.jsonl", [say("tool_use"), say("end_turn", { isSidechain: true })])), "wait", "only a helper agent finished");
+  assert.equal(at("claude", join(dir, "gone.jsonl")), "wait", "a log that can't be read says nothing");
+  assert.match(at("claude", file("tool2.jsonl", [say("tool_use")]), { toldAt: now - 31 * 60000 }).end, /didn't stop within 30 minutes/);
+  assert.match(at("claude", file("typed.jsonl", [say("end_turn"), { type: "user", timestamp: t(3000), message: { role: "user", content: "keep going here" } }])).end, /you typed/);
+  // The note was ignored and the real limit came: the usual takeover must not be held up by this.
+  const wall = { type: "assistant", timestamp: t(4000), isApiErrorMessage: true, error: "rate_limit", quotaLimits: { status: "rejected", resetsAt: Math.floor(now / 1000) + 3600 }, message: { role: "assistant", stop_reason: "stop_sequence", content: [{ type: "text", text: "You've hit your limit · resets 11:59pm (UTC)" }] } };
+  assert.match(at("claude", file("wall.jsonl", [say("tool_use"), wall])).end, /reached its limit first/);
+  const ev = (type) => ({ type: "event_msg", timestamp: t(1000), payload: { type } });
+  assert.equal(at("codex", file("c1.jsonl", [ev("task_started"), ev("task_complete")])), "go");
+  assert.equal(at("codex", file("c2.jsonl", [ev("task_complete"), ev("task_started")])), "wait");
+  // Its last step used the limit up and it still ended its turn: nobody else would carry on.
+  const full = { type: "event_msg", timestamp: t(900), payload: { type: "token_count", rate_limits: { primary: { used_percent: 100, window_minutes: 300, resets_at: Math.floor(now / 1000) + 3600 } } } };
+  assert.equal(at("codex", file("c4.jsonl", [ev("task_started"), full, ev("task_complete")])), "go");
+  assert.equal(turnOver(file("c3.jsonl", [ev("task_started"), ev("turn_aborted")]), "codex"), false, "you stopped it yourself");
+});
+
+test("records nothing needs any more are deleted; a window still running keeps its record, so it asks once", () => {
+  const dir = tmp("ho-prune-"), now = Date.now();
+  for (const [sessionId, state, resetsAt] of [["a", "started", now - 1], ["b", "cancelled", now + HOUR], ["c", "told", now - 1]]) writeRequest(dir, { ...w95({ sessionId, resetsAt }), state, at: now });
+  pruneRequests(dir, listRequests(dir), { now });
+  assert.deepEqual(listRequests(dir).map((r) => r.sessionId).sort(), ["b", "c"]);
+});
+
+test("on Windows, Codex's hook command runs in PowerShell as written", { skip: process.platform !== "win32" }, async () => {
+  const home = tmp("ho cx "), env = { ...process.env, HOME: home, USERPROFILE: home, CLAUDE_CONFIG_DIR: join(home, ".claude"), CODEX_HOME: join(home, ".codex"), CLI_BATON_STATE_DIR: join(home, "state"), CLI_BATON_CONFIG_DIR: join(home, "config") };
+  mkdirSync(join(home, ".codex"));
+  await handOverReady(env);
+  writeRequest(join(home, "state", "hand-over"), { ...w95({ tool: "codex" }), state: "asked" });
+  const h = JSON.parse(readFileSync(codexHooksPath(env), "utf8")).hooks.PostToolUse[0].hooks[0];
+  const r = spawnSync("powershell.exe", ["-NoProfile", "-Command", h.commandWindows], { input: JSON.stringify({ session_id: "s-1", hook_event_name: "PostToolUse" }), encoding: "utf8" });
+  assert.match(r.stdout, /finish the step you are on/, r.stderr);
+});
+
 test("the Telegram button Hand over now asks the session, once", async () => {
   const shared = tmp("ho-tg-"), dir = join(shared, "hand-over");
   const rec = offerHandOver(dir, w95(), { mode: "ask" });
@@ -214,7 +271,7 @@ test("the running watcher, auto: at 95% it asks through the hook, and once the s
     const r = spawnSync(args[0], args.slice(1), { input: JSON.stringify({ session_id: "s-9", hook_event_name: "PostToolUse" }), encoding: "utf8" });
     assert.match(r.stdout, /finish the step you are on/);
     // It finishes its step and stops: its log goes quiet.
-    appendFileSync(session, JSON.stringify({ type: "assistant", cwd: work, sessionId: "s-9", timestamp: new Date().toISOString(), message: { role: "assistant", content: [{ type: "text", text: "Done: the cart. Left: checkout." }] } }) + "\n");
+    appendFileSync(session, JSON.stringify({ type: "assistant", cwd: work, sessionId: "s-9", timestamp: new Date().toISOString(), message: { role: "assistant", stop_reason: "end_turn", content: [{ type: "text", text: "Done: the cart. Left: checkout." }] } }) + "\n");
     const old = (Date.now() - 5 * 60000) / 1000;
     utimesSync(session, old, old);
     assert.ok(await waitFor(/stopped before its limit/), read());

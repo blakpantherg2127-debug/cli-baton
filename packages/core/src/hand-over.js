@@ -6,16 +6,18 @@
 // It never kills or pauses the session. If the session doesn't stop, or you type in it again, nothing
 // happens. Only with takeover on and another agent known to have room; the relay doesn't start on the agent
 // that is nearly full (it is cooled until its reset, as at a real limit).
-import { closeSync, fstatSync, openSync, readdirSync, readSync, statSync } from "node:fs";
+import { closeSync, fstatSync, openSync, readdirSync, readSync, rmSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { readRequest, writeRequest, requestName } from "./hand-over-check.js";
 import { knownUsage } from "./relay.js";
 import { claudeUserTurn } from "./spec.js";
+import { wallInLog } from "./watch.js";
 
 export const handOverDir = (sharedDir) => join(sharedDir, "hand-over");
 const FRESH_MS = 15 * 60000;          // a reading of another agent older than this doesn't show it has room
 const SAME_RESET_MS = 5 * 60000;
 const ASKED_MS = 30 * 60000;          // asked, and no tool call came to tell it: given up
+const TOLD_MS = 30 * 60000;           // told, and it went on working: given up
 const sameWindow = (a, b) => a.window === b.window && (a.resetsAt === b.resetsAt || (a.resetsAt != null && b.resetsAt != null && Math.abs(a.resetsAt - b.resetsAt) < SAME_RESET_MS));
 
 /** Every hand-over record, newest first. */
@@ -64,7 +66,7 @@ export function askHandOver(dir, id, { now = Date.now() } = {}) {
   const rec = requestById(dir, id);
   if (!rec) return { ok: false, why: "that hand-over can't be found any more" };
   if (rec.resetsAt && rec.resetsAt <= now) return { ok: false, why: "the limit has reset since, so the session carries on by itself" };
-  if (rec.state !== "offered") return { ok: false, why: rec.state === "asked" || rec.state === "told" || rec.state === "waiting" ? "it is already under way" : `it has ended (${rec.state})` };
+  if (rec.state !== "offered") return { ok: false, why: rec.state === "asked" || rec.state === "told" ? "it is already under way" : `it has ended (${rec.state})` };
   return { ok: true, rec: writeRequest(dir, { ...rec, state: "asked", askedAt: now }) };
 }
 
@@ -84,6 +86,29 @@ export function dueRequests(list, { now = Date.now() } = {}) {
   return { wait, drop };
 }
 
+/** Deletes records nothing needs any more: ended, and their window has reset (8 days when its reset is unknown). */
+export function pruneRequests(dir, list, { now = Date.now() } = {}) {
+  for (const r of list) {
+    if (["offered", "asked", "told"].includes(r.state) || (r.resetsAt ? r.resetsAt > now : now - (r.at ?? 0) < 8 * 86400000)) continue;
+    try { rmSync(join(dir, requestName(r.tool, r.sessionId)), { force: true }); } catch { /* next time */ }
+  }
+}
+
+/**
+ * What to do now with a session that was told: "go" (its turn is over, so a relay may start), "wait", or
+ * { end: why }. Its turn is over only when its log says so. A quiet log alone doesn't: a long test run or
+ * a long think writes nothing for minutes, and a relay started then would work beside it.
+ */
+export function toldNow(rec, { now = Date.now(), busyElsewhere = () => false } = {}) {
+  const since = rec.toldAt ?? rec.askedAt ?? 0;
+  if (userTypedSince(rec.file, rec.tool, since)) return { end: "you typed in the session again, so it carries on there" };
+  // It went on and its real limit cut it off: the usual takeover has it. Used up but not cut off, that one starts nothing (D-227).
+  const wall = rec.file ? wallInLog(rec.file, rec.tool, since) : null;
+  if (wall && wall.stopped !== false) return { end: "it reached its limit first, so the usual takeover has it" };
+  if (sessionQuiet(rec.file, { now }) && turnOver(rec.file, rec.tool) && !busyElsewhere()) return "go";
+  return now - since > TOLD_MS ? { end: "the session didn't stop within 30 minutes, so nothing was started" } : "wait";
+}
+
 /**
  * Another agent known to have room: ready, and a reading under `limit` percent no older than 15 minutes
  * (read now when it can be read for free). Returns its id, or null. Never the agent that is nearly full.
@@ -101,31 +126,56 @@ export async function roomElsewhere(gw, tool, { limit = 95, now = Date.now, fres
 }
 
 export const QUIET_MS = 60000;
-/** Whether the session itself has gone quiet: its log unwritten for a minute (a missing log is quiet). */
+/** Whether the session's log has been unwritten for a minute. A log that can't be read says nothing: not quiet. */
 export function sessionQuiet(file, { now = Date.now(), quietMs = QUIET_MS } = {}) {
-  try { return now - statSync(file).mtimeMs >= quietMs; } catch { return true; }
+  try { return now - statSync(file).mtimeMs >= quietMs; } catch { return false; }
+}
+
+/** The records at the end of a log, newest first. */
+function* tail(file) {
+  let fd;
+  try { fd = openSync(file, "r"); } catch { return; }
+  let text = "";
+  try {
+    const size = fstatSync(fd).size, n = Math.min(size, 512 * 1024), buf = Buffer.alloc(n);
+    readSync(fd, buf, 0, n, size - n);
+    text = buf.toString("utf8");
+  } catch { return; } finally { closeSync(fd); }
+  for (const line of text.split("\n").reverse()) { let r; try { r = JSON.parse(line); } catch { continue; } if (r && typeof r === "object") yield r; }
+}
+
+/**
+ * Whether the session's last turn is over, by its own log: Claude Code's last message ends its turn (not a
+ * tool call, a tool result or an interruption), Codex's last turn event is task_complete.
+ */
+export function turnOver(file, tool) {
+  if (!file) return false;
+  for (const r of tail(file)) {
+    if (tool === "codex") {
+      const t = r.type === "event_msg" ? r.payload?.type : null;
+      if (t === "task_complete") return true;
+      if (t === "task_started" || t === "turn_aborted" || t === "user_message") return false;
+    } else if (!r.isSidechain && !r.isMeta) {
+      if (r.type === "assistant") return r.message?.stop_reason === "end_turn" && !r.isApiErrorMessage;
+      if (r.type === "user") return false;
+    }
+  }
+  return false;
 }
 
 /** Whether you typed in the session since `since` (ms), from the end of its log. */
 export function userTypedSince(file, tool, since) {
   if (!file) return false;
-  let fd;
-  try { fd = openSync(file, "r"); } catch { return false; }
-  try {
-    const size = fstatSync(fd).size, n = Math.min(size, 512 * 1024), buf = Buffer.alloc(n);
-    readSync(fd, buf, 0, n, size - n);
-    for (const line of buf.toString("utf8").split("\n").reverse()) {
-      let r; try { r = JSON.parse(line); } catch { continue; }
-      const at = Date.parse(r.timestamp);
-      if (!(at > since)) { if (Number.isFinite(at)) return false; continue; }
-      if (tool === "codex" && r.type === "event_msg" && r.payload?.type === "user_message") return true;
-      if (tool === "claude" && r.type === "user" && r.message?.role === "user") {
-        const c = r.message.content, text = typeof c === "string" ? c : Array.isArray(c) ? c.filter((x) => x?.type === "text").map((x) => x.text).join("\n") : "";
-        if (text && claudeUserTurn(r, text)) return true;
-      }
+  for (const r of tail(file)) {
+    const at = Date.parse(r.timestamp);
+    if (!(at > since)) { if (Number.isFinite(at)) return false; continue; }
+    if (tool === "codex" && r.type === "event_msg" && r.payload?.type === "user_message") return true;
+    if (tool === "claude" && r.type === "user" && r.message?.role === "user") {
+      const c = r.message.content, text = typeof c === "string" ? c : Array.isArray(c) ? c.filter((x) => x?.type === "text").map((x) => x.text).join("\n") : "";
+      if (text && claudeUserTurn(r, text)) return true;
     }
-    return false;
-  } catch { return false; } finally { closeSync(fd); }
+  }
+  return false;
 }
 
 const NAMES = { claude: "Claude Code", codex: "Codex" };
