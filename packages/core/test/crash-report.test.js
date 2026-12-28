@@ -98,3 +98,36 @@ test("a GatewayError from the CLI keeps its message and hint, and exits 1", () =
   assert.ok(!/didn't expect/.test(r.stderr));
   assert.deepEqual(readCrashes(state), []);
 });
+
+test("a full disk or a folder it may not write to is said plainly, not reported as a bug (D-312)", () => {
+  for (const [code, said] of [["ENOSPC", /The disk that holds .*\/project\/\.clibaton is full/], ["EACCES", /cli-baton can't write to .*\/project\/\.clibaton: no permission/], ["EROFS", /can't write to .*: that disk is read-only/]]) {
+    const { state, env: e } = env({ CLI_BATON_TEST_CRASH: "1", CLI_BATON_TEST_CRASH_CODE: code });
+    const r = run(e, "__crash");
+    assert.equal(r.status, 1, `${code}: ${r.stderr}`);
+    assert.match(r.stderr, said, code);
+    assert.doesNotMatch(r.stderr, /hit a bug/, `${code} is no bug`);
+    assert.doesNotMatch(r.stderr, /    at /, "no stack trace");
+    assert.equal(readCrashes(state).length, 0, "and nothing for an issue is saved");
+  }
+});
+
+test("a full disk met through an open file, with no path, is said plainly too (D-312)", async () => {
+  const { diskTrouble } = await import("../src/crash.js");
+  assert.match(diskTrouble(Object.assign(new Error("ENOSPC: no space left on device, write"), { code: "ENOSPC", syscall: "write" })), /^The disk cli-baton writes to is full/);
+  assert.equal(diskTrouble(Object.assign(new Error("EACCES"), { code: "EACCES", syscall: "kill" })), null, "a permission refused with no file is something else");
+  assert.equal(diskTrouble(new TypeError("x")), null);
+});
+
+test("a relay in a folder it may not write to says so and starts nothing (D-312)", { skip: (process.platform === "win32" || process.getuid?.() === 0) && "needs a POSIX user that file permissions apply to" }, () => {
+  const dir = tmp("ro-project-");
+  const git = (...a) => spawnSync("git", ["-c", "user.name=t", "-c", "user.email=t@example.invalid", ...a], { cwd: dir, encoding: "utf8" });
+  git("init", "-q"); writeFileSync(join(dir, "a.txt"), "a\n"); git("add", "-A"); git("commit", "-qm", "init");
+  spawnSync("chmod", ["-R", "a-w", dir]);
+  try {
+    const { env: e } = env({ CLAUDE_BIN: fileURLToPath(new URL("../src/testing/fake-cli.mjs", import.meta.url)), FAKE_CLI_KIND: "claude", FAKE_CLI_STATE: tmp("ro-fake-") });
+    const r = spawnSync(process.execPath, [CLI, "relay", "do a thing", "--verify", "node -e 0"], { cwd: dir, env: e, encoding: "utf8", timeout: 60000 });
+    assert.equal(r.status, 1, r.stderr);
+    assert.match(r.stderr, /can't write to .*: no permission/);
+    assert.doesNotMatch(r.stderr, /hit a bug/);
+  } finally { spawnSync("chmod", ["-R", "u+w", dir]); }
+});
