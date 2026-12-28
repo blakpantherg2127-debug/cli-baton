@@ -311,6 +311,7 @@ test("the running watcher: your takeover setting starts a relay at a limit, at o
   const home = tmp("settings-watch-home-"), claude = join(home, ".claude"), projects = join(claude, "projects", "p");
   mkdirSync(projects, { recursive: true });
   const work = tmp("settings-watch-work-"), other = tmp("settings-watch-other-");
+  spawnSync("git", ["init", "-q"], { cwd: other }); // a relay needs a git project (D-295)
   const env = { ...process.env, HOME: home, USERPROFILE: home, CLAUDE_CONFIG_DIR: claude, CODEX_HOME: join(home, ".codex"), CLI_BATON_STATE_DIR: join(home, "state"), CLI_BATON_CONFIG_DIR: join(home, "config"), CLI_BATON_NO_TIP: "1" };
   const log = join(home, "watch.log");
   const child = spawn(process.execPath, [CLI, "watch", "--log", log], { env, stdio: "ignore" });
