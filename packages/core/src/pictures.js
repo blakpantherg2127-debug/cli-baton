@@ -10,7 +10,7 @@
 import { createServer } from "node:http";
 import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, createReadStream } from "node:fs";
 import { tmpdir } from "node:os";
-import { extname, join, relative, resolve, sep } from "node:path";
+import { extname, join, posix, relative, resolve, sep, win32 } from "node:path";
 import { spawn } from "node:child_process";
 
 export const SIZES = { desktop: [1280, 800], phone: [390, 844] };
@@ -21,6 +21,7 @@ const TYPES = { ".html": "text/html; charset=utf-8", ".htm": "text/html; charset
 /** An installed Chrome, Edge or Chromium (CLI_BATON_BROWSER first), or null. Nothing is installed. */
 export function findBrowser(env = process.env, platform = process.platform, exists = existsSync) {
   if (env.CLI_BATON_BROWSER) return exists(env.CLI_BATON_BROWSER) ? env.CLI_BATON_BROWSER : null;
+  const join = platform === "win32" ? win32.join : posix.join; // the paths of the system asked about, wherever this runs
   const fixed = platform === "win32"
     ? [env.PROGRAMFILES, env["PROGRAMFILES(X86)"], env.LOCALAPPDATA].filter(Boolean).flatMap((d) => [join(d, "Google", "Chrome", "Application", "chrome.exe"), join(d, "Microsoft", "Edge", "Application", "msedge.exe"), join(d, "Chromium", "Application", "chrome.exe")])
     : platform === "darwin"

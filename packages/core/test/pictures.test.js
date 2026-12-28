@@ -5,7 +5,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, win32 } from "node:path";
 import { execFileSync } from "node:child_process";
 import { findBrowser, staticPage, devScript, serveStatic, shoot, takePictures, startDev, checkTail, SIZES } from "../src/pictures.js";
 import { sendNotification } from "../src/notify.js";
@@ -33,7 +33,8 @@ test("an installed Chrome, Edge or Chromium is found where it is installed; noth
   assert.equal(findBrowser({ PATH: "/usr/bin:/opt/x" }, "linux", has("/opt/x/chromium")), "/opt/x/chromium");
   assert.equal(findBrowser({ PATH: "/usr/bin" }, "linux", has()), null);
   assert.equal(findBrowser({}, "darwin", has("/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge")), "/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge");
-  assert.equal(findBrowser({ PROGRAMFILES: "C:\\Program Files" }, "win32", has(join("C:\\Program Files", "Google", "Chrome", "Application", "chrome.exe"))), join("C:\\Program Files", "Google", "Chrome", "Application", "chrome.exe"));
+  const chrome = win32.join("C:\\Program Files", "Google", "Chrome", "Application", "chrome.exe");
+  assert.equal(findBrowser({ PROGRAMFILES: "C:\\Program Files" }, "win32", has(chrome)), chrome);
   assert.equal(findBrowser({ CLI_BATON_BROWSER: "/my/chrome" }, "linux", has("/my/chrome", "/usr/bin/chromium")), "/my/chrome", "yours first");
 });
 
