@@ -1158,6 +1158,13 @@ Then run \`${SELF} detect\` again. \`${SELF} doctor\` explains anything that loo
         for (const r of cut.slice(0, 5)) console.log(`  ${r.cwd}${r.goal ? `: ${String(r.goal).slice(0, 100)}` : ""}`);
         console.log("  `cli-baton relay --resume-all` carries on where each was.");
       }
+      // Installed to start at login, and not running: after a restart where nothing starts it (no systemd, no
+      // desktop session), `status` said nothing of it (D-317, found by a new user).
+      {
+        const auto = await import("../src/autostart.js"), { defaultSharedDir } = await import("../src/state.js");
+        if (auto.loginItemStatus(auto.loginItem({})).installed && !auto.runningWatcher(defaultSharedDir()))
+          console.log(`\n! The watcher isn't running, so a usage limit isn't noticed and nothing is finished by itself. Start it with \`${SELF} watch --install\`; \`${SELF} watch --status\` shows the end of its log.`);
+      }
       return 0;
     }
     case "doctor": {

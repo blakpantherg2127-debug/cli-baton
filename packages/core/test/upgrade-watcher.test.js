@@ -126,3 +126,20 @@ test("a watcher in the middle of a relay stops after it, also when the state fol
   a.close(); lock.release();
   assert.deepEqual(await stopWatcher(d, { waitMs: 100 }), { state: "none" });
 });
+
+test("after a restart that didn't start the watcher, `status` says it isn't running and how to start it (D-317)", { timeout: 60000 }, () => {
+  const h = mkdtempSync(join(tmpdir(), "down-")), shared = join(h, "shared");
+  const env = { ...Object.fromEntries(Object.entries(process.env).filter(([k]) => !/_API_KEY$|^OPENAI_|^ANTHROPIC_|^CLI_BATON|^CLIBATON/.test(k))), HOME: h, USERPROFILE: h, APPDATA: join(h, "a"), LOCALAPPDATA: join(h, "l"), XDG_CONFIG_HOME: join(h, "c"), XDG_STATE_HOME: join(h, "s"),
+    CLI_BATON_STATE_DIR: shared, CODEX_HOME: join(h, ".codex"), CLAUDE_CONFIG_DIR: join(h, ".claude"), CLAUDE_BIN: join(h, "none"), CODEX_BIN: join(h, "none"), CLI_BATON_NO_TIP: "1", CLIBATON_NO_SERVICE_START: "1", CLIBATON_NO_SYSTEMD: "1" };
+  const status = () => spawnSync(process.execPath, [CLI, "status"], { cwd: h, env, encoding: "utf8", timeout: 30000 });
+  assert.doesNotMatch(status().stdout, /watcher/i, "nothing installed: nothing said");
+  const plan = loginItem({ env, home: h });
+  mkdirSync(join(plan.file, ".."), { recursive: true });
+  writeFileSync(plan.file, plan.content);
+  const down = status();
+  assert.equal(down.status, 0, down.stderr);
+  assert.match(down.stdout, /! The watcher isn't running, so a usage limit isn't noticed/);
+  assert.match(down.stdout, /cli-baton watch --install/);
+  const lock = takeWatchLock(shared);
+  try { assert.doesNotMatch(status().stdout, /watcher isn't running/, "running: nothing said"); } finally { lock.release(); }
+});
