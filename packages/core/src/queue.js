@@ -7,6 +7,7 @@ import { join } from "node:path";
 import { randomUUID } from "node:crypto";
 import { GatewayError } from "./errors.js";
 import { blockingWindow } from "./quota.js";
+import { windowsFor } from "./usage-read.js";
 
 export class Queue {
   constructor(dir) {
@@ -42,7 +43,7 @@ export function readiness(gw, job, now = Date.now()) {
     if (st.state !== "ready") { waits.push({ until: st.until ?? null, reason: `${id} ${st.state}` }); continue; }
     const t = gw.config.targets[id];
     const snap = gw.state.quota(t.provider);
-    const w = snap ? blockingWindow(snap, now) : null;
+    const w = snap ? blockingWindow({ ...snap, windows: windowsFor(snap, t.model) }, now) : null; // agy: this model's own group (D-318)
     if (w && (w.usedPercent ?? 0) >= job.belowPercent) { waits.push({ until: w.resetsAt ?? null, reason: `${t.provider} ${w.name} at ${w.usedPercent}% (threshold ${job.belowPercent}%)` }); continue; }
     return { ready: true, target: id };
   }

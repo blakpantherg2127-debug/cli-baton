@@ -179,3 +179,27 @@ test("the running watcher asks Claude Code while one of its sessions works, and 
     assert.equal(fake.calls().length, 0, "read for free, no model call");
   } finally { child.kill(); }
 });
+
+// The answers below are real ones (agy 1.6.4 and Claude Code 2.1.358, 2026-12-28), shortened.
+test("agy names a group \"Gemini Models\": its models find it, others don't (D-318)", () => {
+  const bucket = (left) => [{ id: "x", name: "Weekly Limit Remaining", window: "weekly", remaining_fraction: left, reset_time: "2026-12-30T23:49:23Z" }];
+  const answer = (...groups) => agyUsageSnapshot({ status: "SUCCESS", command: { name: "usage", data: { groups: groups.map(([name, left]) => ({ name, buckets: bucket(left) })) } } });
+  const one = answer(["Gemini Models", 0.9369400143623352]);
+  assert.deepEqual(windowsFor(one, "gemini-helium-high").map((w) => [w.name, w.usedPercent]), [["weekly", 6]]);
+  assert.equal(windowsFor(one, null).length, 1, "agy's own default model: there is only one limit it can be");
+  assert.equal(windowsFor(one, "claude-opus").length, 0);
+  const two = answer(["Gemini Models", 0.9], ["Claude and GPT Models", 0]);
+  assert.deepEqual(windowsFor(two, "claude-opus").map((w) => w.usedPercent), [100]);
+  assert.deepEqual(windowsFor(two, "gpt-oss-120b").map((w) => w.usedPercent), [100]);
+  assert.deepEqual(windowsFor(two, "gemini-helium-low").map((w) => w.usedPercent), [10]);
+  assert.equal(windowsFor(two, null).length, 0, "which of the two isn't known");
+});
+
+test("a full Claude limit means no more calls until its reset, unless extra usage is on (D-318)", () => {
+  const read = (five, extra) => claudeUsageSnapshot({ rate_limits_available: true, rate_limits: { five_hour: { utilization: Math.round(five), utilization_precise: five, resets_at: "2026-12-28T12:30:00+00:00" }, seven_day: { utilization: 38, utilization_precise: 37.3, resets_at: "2027-01-02T05:00:00+00:00" }, extra_usage: extra } });
+  assert.equal(read(100, { is_enabled: false }).allowed, false);
+  assert.equal(read(100, null).allowed, false);
+  assert.equal(read(99.6, null).allowed, null, "not full yet, though it rounds to 100");
+  assert.equal(read(100, { is_enabled: true }).allowed, null, "paid extra usage goes on");
+  assert.equal(read(13, null).allowed, null);
+});
