@@ -14,7 +14,7 @@ import { agyActivityMs, pickAgySession } from "./acp-sessions.js";
 import { agyBin } from "./adapters/agy.js";
 import { readLineage, writeLineage, writeHandoffFiles, firstMessage, scopeText, scopeLine, interactiveCommand, runInteractive, INTERACTIVE } from "./interactive.js";
 import { SELF } from "./self.js";
-import { inGit, workFolder } from "./plain-folder.js";
+import { inGit, workFolder, needsGitWords } from "./project-folder.js";
 import { wallInLog } from "./watch.js";
 import { trackRecordFor, taskKind } from "./track-record.js";
 import { tierRank } from "./tiers.js";
@@ -146,6 +146,17 @@ export function pickupFolder(cwd, { from = null, file = null, env = process.env 
   const { folder, several } = workFolder(cwd, edited);
   if (several.length) throw new GatewayError(`that session worked on ${several.length} git projects in ${cwd} (${several.map((d) => basename(d)).join(", ")})`, { code: "INVALID_REQUEST", hint: "A relay finishes work in one project. Carry on yourself with `cli-baton continue`, or run a relay in each project's own folder." });
   return folder === cwd ? null : { cwd: folder, tool: s.tool, file: s.file };
+}
+
+/**
+ * Where a relay can finish a stopped session: { cwd }, or { why, hint } when its folder has no git (D-295).
+ * For the watcher and the dashboard, which must not start one that can only refuse.
+ */
+export function relayPlace(cwd, o = {}) {
+  if (inGit(cwd)) return { cwd };
+  try { const to = pickupFolder(cwd, o); if (to) return { cwd: to.cwd }; } catch (e) { return { why: e.message, hint: e.hint ?? null }; }
+  const w = needsGitWords(cwd);
+  return { why: w.message, hint: w.hint };
 }
 
 /**

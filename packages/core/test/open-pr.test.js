@@ -4,7 +4,7 @@ import { mkdtempSync, writeFileSync, realpathSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { execFileSync } from "node:child_process";
-import { writeRelay, readRelay } from "../src/relay.js";
+import { writeRelay, readRelay, relayNamed } from "../src/relay.js";
 import { openPrFor, reviewNotes } from "../src/open-pr.js";
 
 const git = (cwd, ...a) => execFileSync("git", a, { cwd, stdio: "pipe" }).toString().trim();
@@ -39,6 +39,14 @@ test("Create PR: a done relay gets one draft pull request with the relay's evide
   const again = await openPrFor(gw, { id: "x", openPr });
   assert.equal(again.already, true);
   assert.equal(calls.length, 1, "never a second pull request");
+});
+
+test("Create PR and --resume --id take the branch of a relay in your checkout, which has no id (D-297)", async () => {
+  const { gw } = doneRelay({ id: undefined, worktree: undefined });
+  assert.equal((await openPrFor(gw, { id: "baton/relay-x", openPr: async () => ({ url: "https://github.com/o/r/pull/8", branch: "baton/pr-x" }) })).url, "https://github.com/o/r/pull/8");
+  assert.match((await openPrFor(gw, { id: "baton/relay-other" })).reason, /no relay baton\/relay-other/);
+  assert.equal(relayNamed(gw, "baton/relay-x").branch, "baton/relay-x");
+  assert.equal(relayNamed(gw, "../../x"), null);
 });
 
 test("Create PR: only for done work with turns, and a problem is said plainly and kept (D-185)", async () => {

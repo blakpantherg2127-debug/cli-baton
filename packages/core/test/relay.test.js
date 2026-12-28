@@ -120,12 +120,11 @@ test("relay: when every agent is at its limit it waits for the earliest reset, t
   } finally { await gw.close(); }
 });
 
-test("relay: stops when nothing changes, refuses a dirty tree, needs --verify, and resumes after an interruption", async () => {
+test("relay: stops when nothing changes, refuses a dirty tree, and resumes after an interruption", async () => {
   const clock = { t: Date.parse("2026-12-16T10:00:00Z") }, log = [];
   const idle = { id: "idle", kind: "cli", capabilities: () => ({ agentMode: true }), invoke: async () => ({ text: "thinking", usage: { input: 1, output: 1 } }) };
   const { dir, gw } = await setup([idle], clock);
   try {
-    await assert.rejects(relay(gw, { ...quiet, cwd: dir, goal: "x" }), (e) => e.code === "INVALID_REQUEST" && /--verify/.test(e.message));
     writeFileSync(join(dir, "mine.txt"), "uncommitted");
     await assert.rejects(relay(gw, { ...quiet, cwd: dir, goal: "x", verify: "node check.js" }), (e) => /uncommitted/.test(e.message));
     git(dir, "add", "-A"); git(dir, "commit", "-q", "-m", "mine");

@@ -10,7 +10,6 @@
 import { readFileSync, writeFileSync, renameSync, existsSync, mkdirSync, readdirSync } from "node:fs";
 import { join, dirname, extname } from "node:path";
 import { spawnSync } from "node:child_process";
-import { gitArgs } from "./plain-folder.js";
 
 const MAX_FIXES = 30;          // kept on disk; the newest 6 are shown
 const MAX_NOTES = 30;
@@ -121,7 +120,8 @@ export class ProjectLessons {
     const d = this.read();
     if (this.isEmpty(d)) return null;
     const out = ["What this project has taught earlier agents (recorded by cli-baton from what actually happened here):"];
-    const cmds = orderedCommands(d).map(([, c]) => c);
+    // `exit 0` stood in for "no tests here" before D-296: it is not a command anyone should run.
+    const cmds = orderedCommands(d).map(([, c]) => c).filter((c) => c.cmd !== "exit 0");
     const works = cmds.filter((c) => c.last?.ok).slice(0, SHOW.commands);
     const fails = cmds.filter((c) => c.last && !c.last.ok).slice(0, 3);
     if (works.length) {
@@ -256,7 +256,7 @@ const SOURCE = new Set([".js", ".mjs", ".cjs", ".ts", ".tsx", ".jsx", ".py", ".r
 
 /** The indentation most of a sample of tracked source files use: each file votes once. */
 function sampleIndent(cwd) {
-  const r = spawnSync("git", gitArgs(cwd, ["ls-files"]), { cwd, encoding: "utf8", timeout: 10000 });
+  const r = spawnSync("git", ["ls-files"], { cwd, encoding: "utf8", timeout: 10000 });
   if (r.status !== 0) return null;
   const files = r.stdout.split("\n").filter((f) => SOURCE.has(extname(f)) && !/(^|\/)(node_modules|vendor|dist|build)\//.test(f) && !/\.min\./.test(f)).slice(0, 30);
   const votes = new Map();

@@ -50,12 +50,11 @@ export function loadTasks(text, { verify } = {}) {
   return list.map((t, i) => {
     const goal = typeof t === "string" ? t : t.goal;
     if (!goal) throw new GatewayError(`task ${i + 1} has no goal`, { code: "INVALID_REQUEST" });
-    const v = (typeof t === "object" && t.verify) || verify;
-    if (!v) throw new GatewayError(`task ${i + 1} has no verify command`, { code: "INVALID_REQUEST", hint: "Give each task a verify, or pass --verify for all of them." });
+    const v = (typeof t === "object" && t.verify) || verify; // none: the relay finds it, as without a queue (D-296)
     const id = (typeof t === "object" && t.id) || `q${i + 1}-${createHash("sha256").update(goal).digest("hex").slice(0, 6)}`;
     if (seen.has(id)) throw new GatewayError(`two tasks have the id ${id}`, { code: "INVALID_REQUEST" });
     seen.add(id);
-    return { id, goal, verify: v, ...(t.setup ? { setup: t.setup } : {}), ...(t.check ? { check: [].concat(t.check) } : {}), ...(t.hiddenCheck ? { hiddenCheck: [].concat(t.hiddenCheck) } : {}), ...(t.protect ? { protect: [].concat(t.protect) } : {}), ...(t.on ? { on: [].concat(t.on) } : {}) };
+    return { id, goal, ...(v ? { verify: v } : {}), ...(t.setup ? { setup: t.setup } : {}), ...(t.check ? { check: [].concat(t.check) } : {}), ...(t.hiddenCheck ? { hiddenCheck: [].concat(t.hiddenCheck) } : {}), ...(t.protect ? { protect: [].concat(t.protect) } : {}), ...(t.on ? { on: [].concat(t.on) } : {}) };
   });
 }
 

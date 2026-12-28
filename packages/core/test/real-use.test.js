@@ -5,12 +5,13 @@ import assert from "node:assert/strict";
 import { mkdtempSync, writeFileSync, readFileSync, existsSync, mkdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { createGateway } from "../src/index.js";
 import { relay, readRelay } from "../src/relay.js";
 import { fromClaudeCode, fromCodexRollout } from "../src/spec.js";
 import { Session, SessionStore } from "../src/sessions.js";
 import { buildSkeleton, renderHandoff, notAFact } from "../src/handoff.js";
+import { fileURLToPath } from "node:url";
 import { shellForScript } from "../src/process.js";
 
 const git = (cwd, ...a) => execFileSync("git", a, { cwd, encoding: "utf8" }).trim();
@@ -363,6 +364,7 @@ test("D-216: a queue file can be plain text, one task per line; broken JSON is a
   assert.throws(() => loadTasks('[{"goal": "x",', { verify: "exit 0" }), (e) => e.code === "INVALID_REQUEST" && /isn't valid JSON/.test(e.message));
   assert.throws(() => loadTasks("\n# nothing\n", { verify: "exit 0" }), (e) => e.code === "INVALID_REQUEST" && /holds no tasks/.test(e.message));
   assert.equal(loadTasks('[{"goal": "a", "verify": "npm test"}]').length, 1, "JSON still works");
+  assert.equal("verify" in loadTasks("a goal\n")[0], false, "none named: each relay finds the project's own (D-296)");
 });
 
 test("D-216: a relay's worktree inherits your Gemini trust of its repository; an untrusted one stops at once with the fix", async () => {
@@ -887,8 +889,7 @@ test("dropping a takeover's work keeps what you had not saved: the lines it prin
       assert.equal(r.status === "done", verify === "node check.js", r.status);
       const said = readRelay(gw).summary;
       assert.match(said, /Your own changes that weren't in git yet/);
-      const { requireJob } = await import("../src/changes.js");
-      let hint; try { requireJob(dir); } catch (e) { hint = `${e.message} ${e.hint}`; }
+      const hint = spawnSync(process.execPath, [fileURLToPath(new URL("../bin/cli-baton.js", import.meta.url)), "undo"], { cwd: dir, encoding: "utf8", timeout: 60000 }).stdout;
       for (const text of [said, hint]) assert.match(text, /`git switch main`[\s\S]*`git cherry-pick --no-commit [0-9a-f]{8,}`/, text);
       // Doing exactly what it says.
       for (const [, line] of said.slice(said.indexOf("Your checkout")).slice(said.slice(said.indexOf("Your checkout")).search(/To drop|goes back|To go back/)).matchAll(/`git ([^`]+)`/g)) if (/^(?:switch|cherry-pick|branch -D)/.test(line)) git(dir, ...line.split(" "));

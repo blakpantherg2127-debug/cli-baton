@@ -58,10 +58,13 @@ function sealedPath(root) {
   return bin;
 }
 
-test("not a git repository: a relay works there (D-260); only what needs git says so", () => {
-  const r = baton(tmp("errors-plain-"), envFor(), "relay", "do x", "--verify", "node t.js", "--pr");
-  assert.equal(r.status, 1);
-  assert.match(r.out, /is not a git repository\nhint: .*Run `git init` and commit first/);
+test("not a git repository: the three commands that make it one (D-295)", () => {
+  const dir = tmp("errors-plain-");
+  for (const more of [[], ["--pr"], ["--in-place"]]) {
+    const r = baton(dir, envFor(), "relay", "do x", "--verify", "node t.js", ...more);
+    assert.equal(r.status, 1);
+    assert.match(r.out, /isn't a git project, and a relay needs one: .*\nhint: Make it one, once .*`git init`, then `git add -A`, then `git commit -m start`/);
+  }
 });
 
 test("a repository git won't open isn't taken for a folder without git (D-260)", () => {
@@ -78,10 +81,11 @@ test("a repository with no commits yet", () => {
   assert.match(r.out, /the repository has no commits yet, so a relay has nothing to branch from\nhint: Commit what's there first \(`git add -A` then `git commit -m start`\), then run the relay again\./);
 });
 
-test("no test command found", () => {
+test("no test command found: not an error, the work is checked against what you asked (D-296)", () => {
   const r = baton(repo({ files: { "a.txt": "hi\n" } }), envFor(), "relay", "do x");
-  assert.equal(r.status, 1);
-  assert.match(r.out, /relay needs --verify: the command that proves the task is done\nhint: .*Pass the command that shows the task is done, for example --verify "npm test"\. No tests at all\? --verify auto: done is then decided by checking the work against what you asked/);
+  assert.doesNotMatch(r.out, /needs --verify/);
+  assert.match(r.out, /no test command found, so the work is checked against what you asked/);
+  assert.doesNotMatch(r.out, /exit 0/, "the stand-in is nobody's business: neither yours nor the agent's");
 });
 
 test("uncommitted changes in the way (in place)", () => {
