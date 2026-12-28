@@ -2,6 +2,7 @@
 // words, versions, the agents found and the mode each runs in, the last relay in this folder (no code
 // or diffs) and the last unexpected crash (D-210), all redacted the way bug-report redacts. It is only
 // printed (or saved with --save); nothing is sent anywhere.
+import { many } from "./words.js";
 import { platform, release, arch } from "node:os";
 import { listRelays } from "./relay.js";
 import { lastCrash, crashScrubber } from "./crash.js";
@@ -47,7 +48,7 @@ export function feedbackBody({ words = "", version = null, agents = [], relay = 
   const r = relayFacts(relay);
   if (!r) out.push("No relay has run in this folder.");
   else {
-    out.push(`- ${r.id ? `relay ${r.id}: ` : ""}${r.status ?? "unknown"} after ${r.turns} turn(s)${r.agents.length ? ` on ${r.agents.join(", ")}` : ""}`);
+    out.push(`- ${r.id ? `relay ${r.id}: ` : ""}${r.status ?? "unknown"} after ${many(r.turns, "turn")}${r.agents.length ? ` on ${r.agents.join(", ")}` : ""}`);
     if (r.startedAt) out.push(`- started ${r.startedAt}${r.endedAt ? `, ended ${r.endedAt}` : ""}`);
     if (r.line) out.push(`- ${r.line}`);
     if (r.tests) out.push(`- last test run: ${r.tests.passed ?? "?"} passed, ${r.tests.failed ?? "?"} failed${r.tests.failing.length ? `: ${r.tests.failing.join(", ")}` : ""}`);

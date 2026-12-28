@@ -8,6 +8,7 @@
 //
 // When the queue ends, every finished branch is checked against your branch and against each other
 // with `git merge-tree`, without touching any checkout, so you know which merges will conflict.
+import { many } from "./words.js";
 import { readFileSync, writeFileSync, existsSync, mkdirSync, renameSync } from "node:fs";
 import { FINAL_STATUSES } from "./relay-status.js";
 import { join, dirname } from "node:path";
@@ -76,7 +77,7 @@ export async function runQueue(gw, o) {
   const done = (t) => FINAL.has(t.status);
   const active = new Map();
   const say = (t, s) => info(s.split("\n").map((l) => `[${t.id}] ${l}`).join("\n"));
-  info(`Queue: ${q.tasks.length} task(s), ${workers} at a time. ${q.tasks.filter(done).length} already finished.`);
+  info(`Queue: ${many(q.tasks.length, "task")}, ${workers} at a time. ${q.tasks.filter(done).length} already finished.`);
 
   const start = (t) => {
     const resume = Boolean(readRelay(gw, t.id));

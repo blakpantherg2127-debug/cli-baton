@@ -2,6 +2,7 @@
 // time to reset, predicted wall time and cooldowns, refreshed every minute. The page itself holds no
 // data; /quota.json needs the bearer token (passed in the URL fragment, which never reaches the
 // server log). Live Codex reads are rate-limited to one per 2 minutes.
+import { windowLabel, limitName } from "./words.js";
 import { createServer } from "node:http";
 import { tokenMatches } from "./server.js";
 import { blockingWindow, predictFromHistory } from "./quota.js";
@@ -41,13 +42,15 @@ h1{font-size:20px;margin:0 0 4px}p.sub{color:var(--muted);margin:0 0 20px}.card{
 <h1>Quota</h1><p class="sub" id="sub">Loading…</p><div id="list"></div></main><script>
 const token=new URLSearchParams(location.hash.slice(1)).get("token")||localStorage.getItem("clibaton-token")||"";
 if(token)try{localStorage.setItem("clibaton-token",token);history.replaceState(null,"",location.pathname)}catch{}
-const rel=(t)=>{if(!t)return"";const d=t-Date.now(),a=Math.abs(d),m=Math.round(a/60000),h=Math.floor(m/60),s=h?h+"h "+(m%60)+"m":m+"m";return d>0?"in "+s:s+" ago"};
+const rel=(t)=>{if(!t)return"";const d=t-Date.now(),a=Math.abs(d),m=Math.round(a/60000),h=Math.floor(m/60);if(!m)return d>0?"in under a minute":"just now";const s=h>=48?Math.round(h/24)+" days":h?h+"h "+(m%60)+"m":m+"m";return d>0?"in "+s:s+" ago"};
+${windowLabel}
+${limitName}
 const esc=(s)=>String(s??"").replace(/[&<>"]/g,(c)=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"})[c]);
 async function load(){const r=await fetch("/quota.json",{headers:{authorization:"Bearer "+token}});
 if(r.status===401){document.getElementById("sub").textContent="Open the link printed by cli-baton quota --serve (it carries the token).";return}
 const d=await r.json();document.getElementById("sub").textContent="Official signals · updated "+new Date(d.at).toLocaleTimeString();
 document.getElementById("list").innerHTML=d.providers.map((p)=>{const st=p.allowed===false?["bad","refused"]:p.cooldowns.length?["warn","cooling"]:p.allowed?["ok","allowed"]:["","no signal yet"];
-const ws=p.windows.map((w)=>{if(w.resetsAt&&w.resetsAt<=Date.now())return '<div class="w"><div class="wl"><span>'+esc(w.name)+'</span><span>has reset since '+rel(w.resetsAt)+' · no fresh signal yet</span></div></div>';const u=w.usedPercent??0,c=u>=95?"var(--bad)":u>=75?"var(--warn)":"var(--ok)";return '<div class="w"><div class="wl"><span>'+esc(w.name)+(w.blocking?" · blocking":"")+'</span><span>'+(w.usedPercent??"?")+'%'+(w.resetsAt?" · resets "+rel(w.resetsAt):"")+'</span></div><div class="bar"><div class="fill" style="width:'+Math.min(100,u)+'%;background:'+c+'"></div></div></div>'}).join("");
+const ws=p.windows.map((w)=>{if(w.resetsAt&&w.resetsAt<=Date.now())return '<div class="w"><div class="wl"><span>'+esc(limitName(w.name))+'</span><span>has reset since '+rel(w.resetsAt)+' · no fresh signal yet</span></div></div>';const u=w.usedPercent??0,c=u>=95?"var(--bad)":u>=75?"var(--warn)":"var(--ok)";return '<div class="w"><div class="wl"><span>'+esc(limitName(w.name))+(w.blocking?" · blocking":"")+'</span><span>'+(w.usedPercent??"?")+'%'+(w.resetsAt?" · resets "+rel(w.resetsAt):"")+'</span></div><div class="bar"><div class="fill" style="width:'+Math.min(100,u)+'%;background:'+c+'"></div></div></div>'}).join("");
 const notes=[];if(p.predictedWall)notes.push("At the current pace this hits its limit "+rel(p.predictedWall)+".");for(const c of p.cooldowns)notes.push(esc(c.target)+" cooling until "+new Date(c.until).toLocaleString()+" ("+esc(c.code)+")");if(p.error)notes.push("refresh failed: "+esc(p.error));
 return '<div class="card"><div class="head"><span class="name">'+esc(p.provider)+'</span><span class="st '+st[0]+'">'+st[1]+'</span></div>'+(ws||'<div class="note">'+(p.adapter==="claude"?"Claude reports quota during calls.":"No official quota signal for this backend; only walls are seen.")+'</div>')+(notes.length?'<div class="note">'+notes.join("<br>")+'</div>':"")+(p.source?'<div class="note">source: <code>'+esc(p.source)+'</code></div>':"")+'</div>'}).join("")}
 load();setInterval(load,60000);</script></body></html>`;

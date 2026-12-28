@@ -50,7 +50,7 @@ test("feedback: the body has every part, and no secret or home folder", () => {
   assert.match(b, /the relay stopped and I don't know why/);
   assert.match(b, /- cli-baton \d+\.\d+\.\d+\n- Node \d+/);
   assert.match(b, /- claude-[\w-]+: \w+/, "the fake Claude Code was found");
-  assert.match(b, /relay r1: stuck after 2 turn\(s\) on claude-opus, codex/);
+  assert.match(b, /relay r1: stuck after 2 turns on claude-opus, codex/);
   assert.match(b, /- Stuck after 2 turns: `npm test` still fails in ~/, "the stop line, home folder scrubbed");
   assert.match(b, /last test run: 4 passed, 1 failed: keeps order/);
   assert.match(b, /TypeError: boom with <redacted>/);
@@ -85,5 +85,5 @@ test("relayFacts and the body from data: no agents, a relay with no tests yet", 
   assert.deepEqual([f.turns, f.agents, f.tests, f.line], [1, ["a"], null, ""]);
   const b = feedbackBody({ words: "hi", agents: [], relay: { id: "x", status: "running", turns: [] }, env: {}, home: "/nowhere" });
   assert.match(b, /- none: `cli-baton doctor` says why/);
-  assert.match(b, /relay x: running after 0 turn\(s\)/);
+  assert.match(b, /relay x: running after 0 turns/);
 });

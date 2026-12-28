@@ -99,7 +99,7 @@ test("relay: a wall mid-task hands off to the next agent, tests decide when it's
     assert.equal(git(dir, "rev-list", "--count", "main..HEAD"), "3", "one checkpoint commit per turn");
     assert.equal(git(dir, "status", "--porcelain"), "", ".clibaton stays out of the checkpoints");
     assert.equal(notes.at(-1).title, "cli-baton relay: done");
-    assert.match(st.summary, /Done in 3 turn\(s\) across 2 agent\(s\)/);
+    assert.match(st.summary, /Done in 3 turns across 2 agents/);
     assert.doesNotMatch(st.summary, /cut off/);
   } finally { await gw.close(); }
 });
@@ -234,7 +234,7 @@ for (const code of ["QUOTA_LIMIT", "TIMEOUT"]) test(`relay: edits from a turn cu
     const subjects = git(dir, "log", "--format=%s", "main..HEAD").split("\n");
     assert.ok(subjects.includes("relay: partial work from interrupted turn 1 (aa)"), subjects.join(" | "));
     assert.equal(readRelay(gw).partials.length, 1);
-    assert.match(readRelay(gw).summary, /Done in 2 turn\(s\) across 2 agent\(s\), with 1 turn\(s\) cut off/);
+    assert.match(readRelay(gw).summary, /Done in 2 turns across 2 agents, with 1 turn cut off/);
     assert.equal(readFileSync(join(dir, "steps.txt"), "utf8").split("\n").filter(Boolean)[0], "aa step", "bb built on aa's partial work");
   } finally { await gw.close(); }
 });
@@ -1072,7 +1072,7 @@ test("work an agent committed itself before its limit is still handed on, and co
     assert.equal(st.partials?.length, 1, "the cut-off turn is recorded");
     assert.match(prompts[0], /## Already begun\naa started this and was stopped partway/);
     assert.match(prompts[0], /steps\.txt/); assert.match(prompts[0], /notes\.txt/, "both of its commits are named");
-    assert.match(st.summary, /across 2 agent\(s\), with 1 turn\(s\) cut off/);
+    assert.match(st.summary, /across 2 agents, with 1 turn cut off/);
   } finally { await gw.close(); }
 });
 

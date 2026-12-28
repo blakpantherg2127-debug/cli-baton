@@ -67,7 +67,7 @@ test("relay: an agent that keeps failing hands the work to the next one, with no
     assert.deepEqual(st.switches, [{ turn: 3, from: "aa", to: "bb", reason: "no progress" }]);
     assert.equal(st.kind, "fix/js");
     assert.ok(info.some((s) => /aa made no progress in 2 turns in a row; the work moves to bb/.test(s)));
-    assert.match(st.summary, /switching agents 1 time\(s\) on its own/);
+    assert.match(st.summary, /switching agents 1 time on its own/);
   } finally { await gw.close(); }
 });
 
@@ -111,7 +111,7 @@ test("relay learns: after aa fails fix tasks that bb finishes, the next fix task
   }
   assert.deepEqual(runs[0].log.slice(0, 2), ["aa", "aa"], "no evidence yet: the default order");
   assert.deepEqual(runs[2].log, ["bb", "bb", "bb"], "the third fix task goes straight to bb");
-  assert.ok(runs[2].info.some((s) => /track record: bb \d+% over \d+ fix\/js turn\(s\), aa \d+%/.test(s)));
+  assert.ok(runs[2].info.some((s) => /track record: bb \d+% over \d+ fix\/js turns?, aa \d+%/.test(s)));
   assert.equal(record.stats("fix/js", "aa").kind.none, 4);
   // Another kind of task with no record of its own uses the overall record, once there is enough of it.
   assert.deepEqual(record.rank("docs/js", [{ target: "a", agent: "aa" }, { target: "b", agent: "bb" }]).order, ["a", "b"], "aa has only 4 turns overall");

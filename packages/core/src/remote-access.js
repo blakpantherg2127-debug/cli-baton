@@ -28,10 +28,15 @@ export function isPrivateAddress(addr) {
 
 /** This machine's private LAN addresses (never loopback, link-local, public or a wildcard). */
 export function privateAddresses(ifaces = networkInterfaces()) {
-  const out = [];
-  for (const list of Object.values(ifaces ?? {})) for (const i of list ?? []) if (!i.internal && isPrivateAddress(i.address) && !out.includes(i.address)) out.push(i.address);
-  return out;
+  const all = Object.entries(ifaces ?? {}).flatMap(([name, list]) => (list ?? []).filter((i) => !i.internal && isPrivateAddress(i.address)).map((i) => ({ address: i.address, inside: VIRTUAL.test(name) || VIRTUAL_MAC.test(i.mac ?? "") })));
+  // The ones a phone on the same Wi-Fi can reach: not the networks inside this computer (virtual
+  // machines, containers, a VPN), and the plain IPv4 address when there is one (D-299).
+  const real = all.filter((x) => !x.inside), some = real.length ? real : all, v4 = some.filter((x) => isIP(x.address) === 4);
+  return [...new Set((v4.length ? v4 : some).map((x) => x.address))];
 }
+const VIRTUAL = /^(?:vEthernet|VirtualBox|VMware|vboxnet|vmnet|virbr|docker|br-|veth|lxc|lxd|podman|utun|tun\d|tap\d|wg\d|zt|ham\d|bridge\d)|tailscale|zerotier|hyper-v|host-only|\bWSL\b/i;
+// VirtualBox's host network can be called "Ethernet 3" on Windows; its hardware address tells.
+const VIRTUAL_MAC = /^(?:0a:00:27|08:00:27|00:50:56|00:0c:29|00:05:69|00:15:5d|02:42)/i;
 
 const sha256 = (s) => createHash("sha256").update(String(s)).digest();
 const same = (a, b) => a.length === b.length && timingSafeEqual(a, b);

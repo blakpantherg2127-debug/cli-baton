@@ -47,7 +47,7 @@ your machine, the measurements in full, the other commands, and the library.
   needs your local token; `--once` prints the same in the terminal.
   From your phone: `--tailscale` (your tailnet, HTTPS) or `--lan` (your private network), each
   with a one-time pairing code. See [TROUBLESHOOTING.md](TROUBLESHOOTING.md), "The dashboard on your phone".
-  Done work that isn't merged has a **Create PR** button: it opens the draft pull request
+  Done work that isn't merged has a **Create PR** button: it asks first, then opens the draft pull request
   `relay --pr` would have opened (`cli-baton relay --open-pr --id <id>` does the same).
 - **What happened while you were away.** `cli-baton report` (default: the last 12 hours;
   `--since 2d` or a date for more) says how many relays started, finished, were verified, merged

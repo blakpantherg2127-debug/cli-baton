@@ -1,5 +1,6 @@
 // The dashboard: running, waiting and queued relays across projects, each agent's state and limit,
 // spending, and every task's verification result. Agents are scripted; git, files and tests are real.
+import { limitName } from "../src/words.js";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { mkdtempSync, writeFileSync, readFileSync, mkdirSync, realpathSync } from "node:fs";
@@ -231,7 +232,7 @@ test("dashboard page: its script renders the report, escapes what agents wrote, 
     assert.match(els.finished.innerHTML, /Refused task[\s\S]*✗ not verified[\s\S]*tests were removed/);
     assert.match(els.stats.innerHTML, /<b>1<\/b><span>done and verified<\/span>/);
     assert.match(els.agents.innerHTML, /<b>aa<\/b>/);
-    assert.match(els.agents.innerHTML, /seven_day[\s\S]*80% used[\s\S]*five_hour[\s\S]*30% used/);
+    assert.match(els.agents.innerHTML, /7-day[\s\S]*80% used[\s\S]*5-hour[\s\S]*30% used/);
     assert.match(els.agents.innerHTML, /read 2m ago/);
     for (const w of data.agents[0].windows) assert.ok(els.agents.innerHTML.includes(new Date(w.resetsAt).toLocaleString([], { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })));
 
@@ -257,8 +258,9 @@ test("dashboard: all active Claude and Codex windows are ordered and listed in t
       assert.ok(a.windows.every((w) => w.readAt === readAt && w.resetsAt > now));
       assert.deepEqual(a.window, a.windows[0]);
       const line = renderDashboardText(d).split("\n").find((l) => l.includes(a.target));
-      assert.ok(line.indexOf(names[0]) < line.indexOf(names[1]));
-      for (const w of a.windows) assert.ok(line.includes(`${w.name} ${w.usedPercent}% used, resets ${new Date(w.resetsAt).toLocaleString()}`));
+      const at = names.map((n) => line.indexOf(limitName(n)));
+      assert.ok(at[0] > 0 && at[0] < at[1], line);
+      for (const w of a.windows) assert.ok(line.includes(`${limitName(w.name)} ${w.usedPercent}% used, resets ${new Date(w.resetsAt).toLocaleString()}`));
       assert.ok(!line.includes("expired"));
     }
     gw.state.recordQuota({ provider: "acme", source: "test", at: now, allowed: false, windows: [
@@ -315,7 +317,7 @@ test("dashboard: a limit hit in Claude Code itself shows, from Claude Code's own
     const d = await dashboardReport(gw, { cwds: [dir], now });
     const c = d.agents.find((a) => a.target === "claude-opus"), b = d.agents.find((a) => a.target === "bb");
     assert.deepEqual({ window: c.claudeWall.window, resetsAt: c.claudeWall.resetsAt }, { window: "five_hour", resetsAt: Math.floor((now + 2 * 3600000) / 1000) * 1000 });
-    assert.match(renderDashboardText(d), /claude-opus\s+ready · at its limit in Claude Code \(five_hour\) until/);
+    assert.match(renderDashboardText(d), /claude-opus\s+ready · at its limit in Claude Code \(5-hour\) until/);
     assert.equal(b.window.readAt, now - 7200000, "a reading carries when it was read");
     // Once that limit has reset, nothing is claimed.
     writeFileSync(log, line(now - 60000, now - 600000) + "\n");

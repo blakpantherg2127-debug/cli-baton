@@ -106,11 +106,11 @@ export async function betaCheck({ cli, node = process.execPath, env = process.en
 
     // 6. report: what happened, from the relay above.
     const rep = await runCli({ node, cli, args: ["report", "--since", "1h"], cwd: proj, env: sealed, ms: 60000 });
-    step("report: what happened while you were away", rep.status === 0 && (made ? /1 relay\(s\) started/.test(rep.out) : /relay\(s\) started|Nothing happened/.test(rep.out)), "run `cli-baton report` and send the output with a bug report", rep.out);
+    step("report: what happened while you were away", rep.status === 0 && (made ? /1 relay started/.test(rep.out) : /relays? started|Nothing happened/.test(rep.out)), "run `cli-baton report` and send the output with a bug report", rep.out);
   } finally {
     if (!keep) { try { rmSync(root, { recursive: true, force: true }); } catch { /* best effort */ } }
   }
   const ok = steps.every((s) => s.ok);
-  log(ok ? "\nReady for the beta: every step worked, with no model call." : `\n${steps.filter((s) => !s.ok).length} step(s) need a fix (above).`);
+  log(ok ? "\nReady for the beta: every step worked, with no model call." : `\n${steps.filter((s) => !s.ok).length === 1 ? "1 step needs" : `${steps.filter((s) => !s.ok).length} steps need`} a fix (above).`);
   return { ok, steps };
 }

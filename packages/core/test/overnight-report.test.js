@@ -64,9 +64,9 @@ test("the report counts relays, what needs you, tokens and API prices per agent,
   assert.deepEqual(r.agents.codex, { turns: 2, input: 3500, output: 450, apiUsd: 0.25, unpriced: 1 });
   assert.deepEqual(r.prs, [{ project: name, id: "a", url: "https://github.com/o/r/pull/3" }]);
   const text = renderOvernight(r);
-  assert.match(text, /6 relay\(s\) started, 2 done \(1 verified, 1 merged\), 2 stuck, 4 need you\./);
-  assert.match(text, /claude-sonnet +3 turn\(s\) · +3,610 tokens · ≈\$1\.00/);
-  assert.match(text, /codex +2 turn\(s\) · +3,950 tokens · ≈\$0\.25 \(1 turn\(s\) without an API price\)/);
+  assert.match(text, /6 relays started, 2 done \(1 verified, 1 merged\), 2 stuck, 4 need you\./);
+  assert.match(text, /claude-sonnet +3 turns · +3,610 tokens · ≈\$1\.00/);
+  assert.match(text, /codex +2 turns · +3,950 tokens · ≈\$0\.25 \(1 turn without an API price\)/);
   assert.match(text, /about \$1\.25 in all/);
   assert.match(text, /Pull requests opened:\n  - .* · relay a: https:\/\/github\.com\/o\/r\/pull\/3/);
   assert.doesNotMatch(text, /9,999|\$9/, "nothing from before the window");
@@ -91,7 +91,7 @@ test("cli: report prints the summary, --json the data; report --save still makes
   const since = new Date(NOW - 12 * H).toISOString();
   const text = run("report", "--since", since);
   assert.equal(text.status, 0, text.stderr);
-  assert.match(text.stdout, /relay\(s\) started, 2 done \(1 verified, 0 merged\)/, "git can't find these fixture branches, so none counts as merged");
+  assert.match(text.stdout, /relays? started, 2 done \(1 verified, 0 merged\)/, "git can't find these fixture branches, so none counts as merged");
   const json = JSON.parse(run("report", "--since", since, "--json").stdout);
   assert.equal(json.relays.done, 2);
   assert.equal(run("report", "--since", "nope").status, 2);

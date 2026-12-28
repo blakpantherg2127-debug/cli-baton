@@ -2,6 +2,7 @@
 // formats without notice. `cli-baton doctor` reads the newest local log of each, read-only, and says
 // whether every record kind in it is one cli-baton knows, naming the unknown ones and the CLI version
 // that wrote it, so a format change shows up on the day it happens rather than as a worse handoff.
+import { many } from "./words.js";
 import { readdirSync, statSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { claudeProjectsDir, codexSessionsDir } from "./locate.js";
@@ -65,7 +66,7 @@ export function logHealthLines(results) {
     if (!h.found) return `· ${h.name} log: none found on this machine`;
     const who = `${h.name} log${h.version ? ` (version ${h.version})` : ""}, ${new Date(h.mtime).toLocaleString()}`;
     if (h.error) return `! ${who}: cli-baton couldn't read it: ${h.error}`;
-    if (!h.unknown.count) return `✓ ${who}: cli-baton knows every kind of record in it (${h.turns} turn${h.turns === 1 ? "" : "s"} read)${h.damaged ? `; ${h.damaged} damaged line(s) read past` : ""}`;
+    if (!h.unknown.count) return `✓ ${who}: cli-baton knows every kind of record in it (${h.turns} turn${h.turns === 1 ? "" : "s"} read)${h.damaged ? `; ${many(h.damaged, "damaged line")} read past` : ""}`;
     return `! ${who}: ${h.note}. Its format may have changed; handoffs still use the ${h.turns} turn${h.turns === 1 ? "" : "s"} it could read.`;
   });
 }

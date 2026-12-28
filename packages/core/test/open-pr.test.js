@@ -133,7 +133,7 @@ test("Create PR on the dashboard: the button shows on done unmerged work, and a 
     };
     const run = new Function(...Object.keys(sandbox), `return (async () => { ${page.split("<script>")[1].split("</script>")[0].replace("load().catch", "await load().catch")} })();`);
     await run(...Object.values(sandbox));
-    assert.equal((els.needs.innerHTML.match(/class="openpr"/g) ?? []).length, 1, "one Create PR button");
+    assert.equal((els.needs.innerHTML.match(/class="askpr"/g) ?? []).length, 1, "one Create PR button");
     assert.match(els.needs.innerHTML, /<a class="prlink" href="https:\/\/github\.com\/o\/r\/pull\/9" target="_blank" rel="noopener noreferrer">pull request<\/a>/);
     // A pr value that isn't an https link is never shown as one.
     const { r: bad } = unmerged({ pr: { url: "javascript:alert(1)" } });

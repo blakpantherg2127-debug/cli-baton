@@ -42,7 +42,7 @@ export async function choices(gw) {
   const picked = new Set(Object.values(saved.opencode));
   if (targets.opencode) for (const u of await openCodeModelsUsed(gw.env)) if (!picked.has(u.model)) more.push({ id: null, adapter: "opencode", model: u.model, note: `you used it on ${new Date(u.at).toLocaleDateString()}` });
   for (const id of Object.keys(targets)) if (!inOrder.has(id) && works(id) && id !== "opencode") more.push(entry(id, saved.skip.includes(id) ? { note: "you left it out" } : {}));
-  return { order, more: more.slice(0, 12), checkOnly: Object.keys(targets).filter((id) => !works(id)).map((id) => entry(id)) };
+  return { yours: saved.order.length > 0, order, more: more.slice(0, 12), checkOnly: Object.keys(targets).filter((id) => !works(id)).map((id) => entry(id)) };
 }
 
 /** Every model OpenCode lists ("provider/model"), or [] without OpenCode. */
@@ -120,10 +120,12 @@ export function warnings(entries) {
 }
 
 /** The list as text, numbered from 1 across `order` and `more`. */
-export function listText({ order, more, checkOnly }) {
+export function listText({ order, more, checkOnly, yours = false }) {
   const wide = Math.max(...[...order, ...more].map((e) => agentName(e.adapter).length), 6) + 2;
   const row = (e, i) => `  ${String(i + 1).padStart(2)}  ${agentName(e.adapter).padEnd(wide)}${e.model ?? "its own default model"}${e.note ? `  (${e.note})` : ""}`;
   const out = ["Who does the work, first to last:", ...(order.length ? order.map(row) : ["  nobody yet", ...firstRunLines([])])];
+  // Without an order of your own the first one isn't always first (D-299).
+  if (order.length > 1 && !yours) out.push("", "A relay may start with another of these: the one that did best on that kind of task here, or now and then", "one it wants to compare. An order you pick yourself is always kept.");
   if (more.length) out.push("", "Not used unless you add them:", ...more.map((e, i) => row(e, order.length + i)));
   if (checkOnly.length) out.push("", `Only used to check work: ${checkOnly.map((e) => e.id).join(", ")}`);
   return out.join("\n");

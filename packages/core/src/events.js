@@ -9,6 +9,7 @@
 //   agent-switched { relay, project, from, to, reason }
 //   needs-you      { relay, project, reason: limit | interrupted | stuck | done-not-merged | needs-review | changes-requested | unverified | unavailable, until?, branch?, into?, pr?, outsideCode? }
 //   done           { relay, project, verified, turns, apiUsd, branch, pr? }
+import { many, needsYouWords } from "./words.js";
 import { appendFileSync, existsSync, mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { randomBytes } from "node:crypto";
@@ -108,8 +109,8 @@ export function renderEvent(e) {
     case "relay-started": return `${when}  started      ${where}: ${e.goal ?? ""}`;
     case "turn-finished": return `${when}  turn ${e.turn}       ${where} · ${e.agent ?? "?"}${e.tests ? ` · tests: ${e.tests}` : ""}${e.tokens ? ` · ${e.tokens.input + e.tokens.output} tokens` : ""}${usd}`;
     case "agent-switched": return `${when}  switched     ${where}: ${e.from} → ${e.to} (${e.reason ?? "?"})`;
-    case "needs-you": return `${when}  needs you    ${where}: ${e.reason}${e.until ? ` until ${new Date(e.until).toLocaleTimeString()}` : ""}${e.pr ? ` · ${e.pr}` : ""}`;
-    case "done": return `${when}  done         ${where}: ${e.verified ? "verified" : "not verified"} · ${e.turns} turn(s)${usd}${e.pr ? ` · ${e.pr}` : ""}`;
+    case "needs-you": return `${when}  needs you    ${where}: ${needsYouWords(e.reason)}${e.until ? ` until ${new Date(e.until).toLocaleTimeString()}` : ""}${e.pr ? ` · ${e.pr}` : ""}`;
+    case "done": return `${when}  done         ${where}: ${e.verified ? "verified" : "not verified"} · ${many(e.turns, "turn")}${usd}${e.pr ? ` · ${e.pr}` : ""}`;
     default: return `${when}  ${e.type}  ${where}`;
   }
 }

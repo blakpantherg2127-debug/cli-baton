@@ -120,9 +120,8 @@ re-explaining? What did it miss, get wrong, or redo?
   [Troubleshooting](TROUBLESHOOTING.md#relay-why-it-stopped-and-what-its-notes-mean) explains why
   a relay stopped and what each `note:` line means. `cli-baton help relay` lists every option.
 - **Wake up to a pull request:** add `--pr` and a finished relay opens a draft pull request with
-  `gh`: one squashed commit of the work. To hear about it on your phone, set `CLI_BATON_NTFY`,
-  the two `CLI_BATON_TELEGRAM_*` variables or `CLI_BATON_DISCORD_WEBHOOK`, then run
-  `cli-baton notify --test` ([setup](TROUBLESHOOTING.md#phone-notifications)).
+  `gh`: one squashed commit of the work. To hear about it on your phone, run
+  `cli-baton notify setup` once ([setup](TROUBLESHOOTING.md#phone-notifications)).
 
 ## Experimental: also worth trying
 

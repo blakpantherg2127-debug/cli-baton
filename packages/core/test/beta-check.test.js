@@ -41,7 +41,7 @@ test("with no git on PATH, the git step fails with its fix, the steps that need 
   assert.match(out, /✗ git is installed\n {4}fix: install git \(https:\/\/git-scm\.com\), then open a new terminal/);
   assert.match(out, /✗ relay: a worktree, a turn and the tests\n {4}fix: the steps below need git and a temp git project; fix git first/);
   assert.match(out, /✓ doctor: Node and at least one coding agent/, "a step that doesn't need git still runs");
-  assert.match(out, /step\(s\) need a fix \(above\)\./);
+  assert.match(out, /steps? needs? a fix \(above\)\./);
 });
 
 test("it's in the CLI's help", () => {

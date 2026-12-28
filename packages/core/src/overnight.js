@@ -2,6 +2,7 @@
 // done, verified, merged, stuck and needing you; tokens and the cost at API prices per agent; and
 // the pull requests opened. Read from the relays' own state in each project folder cli-baton knows,
 // and from the relay event log (D-187) for relays whose folder isn't known. Reads only; no model calls.
+import { many } from "./words.js";
 import { basename, join } from "node:path";
 import { listRelays } from "./relay.js";
 import { readEvents } from "./events.js";
@@ -120,7 +121,7 @@ const when = (t) => new Date(t).toLocaleString([], { month: "short", day: "numer
 export function renderOvernight(r) {
   const out = [];
   const x = r.relays;
-  out.push(`Since ${when(r.since)}: ${x.started} relay(s) started, ${x.done} done (${x.verified} verified, ${x.merged} merged), ${x.stuck} stuck, ${x.needYou} need you.`);
+  out.push(`Since ${when(r.since)}: ${many(x.started, "relay")} started, ${x.done} done (${x.verified} verified, ${x.merged} merged), ${x.stuck} stuck, ${x.needYou} ${x.needYou === 1 ? "needs" : "need"} you.`);
   for (const a of r.alreadyFailing ?? []) out.push(`  ${a.project}${a.id ? ` · relay ${a.id}` : ""}: ${a.tests} test${a.tests === 1 ? " was" : "s were"} already failing before the relay started (left out with --ignore-failing-before; worth a look).`);
   if (r.needing.length) {
     out.push("", "Needs you:");
@@ -131,7 +132,7 @@ export function renderOvernight(r) {
     out.push("", "Per agent (turns · tokens · at API prices):");
     for (const k of names) {
       const a = r.agents[k];
-      out.push(`  ${k.padEnd(16)} ${String(a.turns).padStart(3)} turn(s) · ${n(a.input + a.output).padStart(10)} tokens · ${a.apiUsd ? `≈${usd(a.apiUsd)}` : "–"}${a.unpriced ? ` (${a.unpriced} turn(s) without an API price)` : ""}`);
+      out.push(`  ${k.padEnd(16)} ${String(a.turns).padStart(3)} ${a.turns === 1 ? "turn " : "turns"} · ${n(a.input + a.output).padStart(10)} tokens · ${a.apiUsd ? `≈${usd(a.apiUsd)}` : "–"}${a.unpriced ? ` (${many(a.unpriced, "turn")} without an API price)` : ""}`);
     }
     const total = names.reduce((s, k) => s + r.agents[k].apiUsd, 0);
     if (total) out.push(`  At API prices, about ${usd(total)} in all. Subscriptions bill no price per call; this is what the same work would cost on the API.`);

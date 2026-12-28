@@ -98,7 +98,7 @@ test("the page's commands run with the fake Claude Code in a small git repo", as
       continue: () => r.status === 0 && /## Session handoff/.test(r.out) && /tests are still to write/.test(r.out),
       relay: () => r.status === 1 && /started in its own worktree on branch baton\/relay-/.test(r.out) && /turn 1 on claude/.test(r.out) && /It merges cleanly into/.test(r.out),
       dashboard: () => args.includes("--once") ? r.status === 0 && r.out.includes(`${relays} finished`) : r.status === "matched",
-      report: () => r.status === 0 && r.out.includes(`${relays} relay(s) started`) && !/waiting for a usage reset/.test(r.out)
+      report: () => r.status === 0 && r.out.includes(`${relays} relay started`) && !/waiting for a usage reset/.test(r.out)
     }[args[0]];
     assert.ok(ok, `no check for cli-baton ${c}`);
     assert.ok(ok(), `cli-baton ${c} (exit ${r.status}):\n${r.out.slice(-1500)}`);

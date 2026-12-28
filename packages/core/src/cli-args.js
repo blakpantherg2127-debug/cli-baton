@@ -32,6 +32,13 @@ export function unknownOptions(rest, known, command) {
   return bad.map((b) => { const n = near(b); return `unknown option ${b} for ${command}${n && n.d <= 3 ? ` (did you mean ${n.k}?)` : ""}`; }).join("\n") + `\n\`cli-baton help ${command}\` lists every option. Nothing was started.`;
 }
 
+/** What to say to a command that doesn't exist (D-299): one line, with the nearest real one. */
+export function unknownCommand(cmd, help) {
+  const names = [...new Set([...String(help).matchAll(/^  ([a-z][\w-]*)\b/gm)].map((m) => m[1]))];
+  const n = names.map((k) => ({ k, d: distance(cmd.toLowerCase(), k) })).sort((x, y) => x.d - y.d)[0];
+  return `There is no command "${cmd}"${n && n.d <= Math.min(2, Math.floor(cmd.length / 3)) ? `. Did you mean \`cli-baton ${n.k}\`?` : "."}\n\`cli-baton help\` shows the commands. Nothing was started.`;
+}
+
 /** Edit distance, for "did you mean". */
 function distance(a, b) {
   const d = Array.from({ length: a.length + 1 }, (_, i) => [i, ...Array(b.length).fill(0)]);

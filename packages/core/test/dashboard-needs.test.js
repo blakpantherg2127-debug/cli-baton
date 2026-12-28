@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { execFileSync } from "node:child_process";
 import { stoppedSessions } from "../src/stopped-sessions.js";
-import { dashboardReport, serveDashboard, mergedInto } from "../src/dashboard.js";
+import { renderDashboardText, dashboardReport, serveDashboard, mergedInto } from "../src/dashboard.js";
 import { writeRelay } from "../src/relay.js";
 
 const git = (cwd, ...a) => execFileSync("git", a, { cwd, stdio: "pipe" }).toString().trim();
@@ -97,6 +97,10 @@ test("Needs you: Finish it starts relay --pickup for a listed session only, once
     const shown = await render(s, token, await (await fetch(s.url + "/dashboard.json", { headers: { authorization: `Bearer ${token}` } })).json());
     assert.equal((shown.needs.innerHTML.match(/class="pickup"/g) ?? []).length, 1, "the button only where it can work");
     assert.match(shown.needs.innerHTML, /cli-baton can&#39;t finish it by itself: [^<]*isn&#39;t a git project/);
+    assert.match(shown.needs.innerHTML, /Claude Code stopped at its 5-hour limit/);
+    const text = renderDashboardText(await dashboardReport(gw, { quota: false }));
+    assert.match(text, /at its 5-hour limit in .*\(finish it: cli-baton relay --pickup --from claude\)/);
+    assert.match(text, /Codex at its .*isn't a git project.*To carry on yourself: cli-baton continue\)/, "no command that can only refuse");
     // Dismissed: no longer listed.
     assert.equal((await post("/dismiss", { session: "codex|cccc3333" })).status, 200);
     const d = await (await fetch(s.url + "/dashboard.json", { headers: { authorization: `Bearer ${token}` } })).json();
@@ -193,7 +197,7 @@ test("a takeover in your checkout has no id: its card still has Dismiss, Create 
   try {
     const { needs } = await render(s, token, await report());
     assert.equal((needs.innerHTML.match(new RegExp(`class="dismiss"[^>]*data-id="${b}"`, "g")) ?? []).length, 3, needs.innerHTML);
-    assert.match(needs.innerHTML, new RegExp(`class="openpr"[^>]*data-id="${b}"`));
+    assert.match(needs.innerHTML, new RegExp(`class="askpr"[^>]*data-id="${b}"`));
     assert.match(needs.innerHTML, new RegExp(`relay --resume --id ${b} --correct`));
     assert.equal((await post("/resume", { project: cut, id: b })).status, 200);
     assert.equal((await post("/pr", { project: done, id: b })).status, 200);

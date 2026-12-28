@@ -124,8 +124,8 @@ export class TrackRecord {
     const out = scored.map((c) => c.target);
     slots.forEach((slot, j) => { out[slot] = ranked[j].target; });
     const changed = out.some((t, i) => t !== candidates[i].target);
-    const describe = (c) => `${c.agent} ${Math.round(c.s.score * 100)}% over ${c.s.turns} ${c.s.basis === "kind" ? kind : "earlier"} turn(s)`;
-    return { order: out, reason: changed ? `track record: ${ranked.map(describe).join(", ")}` : null };
+    const describe = (c) => `${c.agent} ${Math.round(c.s.score * 100)}% over ${c.s.turns} ${c.s.basis === "kind" ? `${kind} ` : "earlier "}${c.s.turns === 1 ? "turn" : "turns"}`;
+    return { order: out, reason: changed ? `track record: ${[...new Set(ranked.map(describe))].join(", ")}` : null };
   }
 
   /** Every kind and agent, for `cli-baton track-record`. */

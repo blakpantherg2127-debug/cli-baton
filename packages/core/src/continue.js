@@ -2,6 +2,7 @@
 // agent, in the same repo. In a terminal it opens that agent's own interactive UI with the handoff
 // loaded; with --print it runs one headless agent turn and streams it. `cli-baton run`: one prompt
 // with failover.
+import { many } from "./words.js";
 import { join, dirname, basename } from "node:path";
 import { tmpdir } from "node:os";
 import { readFileSync, statSync, existsSync } from "node:fs";
@@ -229,7 +230,7 @@ export async function pickUp(gw, o) {
       writeLineage(gw, lin);
     }
     return { id: lin.sessionId, source, owner: lin.sessionId, session: gw.sessionStore.load(lin.sessionId), switchFrom: source.tool, merged: turns.length,
-      message: `Merged ${turns.length} new turn(s) from your ${TOOL_NAMES[source.tool]} session into cli-baton session ${lin.sessionId}.` };
+      message: `Merged ${many(turns.length, "new turn")} from your ${TOOL_NAMES[source.tool]} session into cli-baton session ${lin.sessionId}.` };
   }
   const owner = o.fresh ? null : ownerSession(gw, source.id);
   // A session imported earlier is continued under its id, but it is still the tool's session: the
@@ -245,7 +246,7 @@ export async function pickUp(gw, o) {
   else if (gw.sessionStore.exists(id)) {
     const added = refreshImport(gw, id, source);
     message = added
-      ? `Continuing cli-baton session ${id}, with ${added} new turn(s) from your ${TOOL_NAMES[source.tool]} session since it was imported.`
+      ? `Continuing cli-baton session ${id}, with ${many(added, "new turn")} from your ${TOOL_NAMES[source.tool]} session since it was imported.`
       : `Continuing cli-baton session ${id} (already imported; nothing new in the ${TOOL_NAMES[source.tool]} log since).`;
   }
   else {
@@ -256,7 +257,7 @@ export async function pickUp(gw, o) {
     // number matches what the person sees in their agent.
     const turns = gw.sessions.records(r.id ?? id).filter((x) => x.type === "turn").length;
     message = `Imported your ${TOOL_NAMES[source.tool]} session from ${new Date(source.mtime).toLocaleString()} (${turns} turn${turns === 1 ? "" : "s"}) as ${id}.`;
-    if (r.damagedLines) message += ` ${r.damagedLines} damaged line(s) of your log (a crash mid-write leaves these) were read past; the log itself is unchanged.`;
+    if (r.damagedLines) message += ` ${many(r.damagedLines, "damaged line")} of your log (a crash mid-write leaves these) were read past; the log itself is unchanged.`;
     // A kind of record cli-baton doesn't know yet (the vendor changed its format): said once, by name (D-163).
     const unknown = unknownNote(source.tool === "agy" ? source.records.unknownRecords : r.unknownRecords);
     if (unknown) message += ` ${unknown}; the rest was imported.`;

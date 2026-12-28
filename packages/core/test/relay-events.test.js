@@ -271,7 +271,7 @@ test("cli: events lists the log as text or JSON, from a cursor; --webhook shows 
   appendEvent(dir, makeEvent("done", { relay: "9", project: "widget", verified: false, turns: 4 }, 1766300060000));
   const text = run();
   assert.match(text.stdout, /started .*widget · relay 9: Fix the build/);
-  assert.match(text.stdout, /done .*not verified · 4 turn\(s\)/);
+  assert.match(text.stdout, /done .*not verified · 4 turns/);
   const json = run("--json", "--since", a.id).stdout.trim().split("\n").map((l) => JSON.parse(l));
   assert.deepEqual(json.map((e) => e.type), ["done"]);
   assert.equal(run("--json", "--limit", "1").stdout.trim().split("\n").length, 1);

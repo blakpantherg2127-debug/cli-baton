@@ -154,7 +154,7 @@ test("an unknown option, and an unknown command", () => {
   assert.equal(execFileSync("git", ["branch", "--list"], { cwd: dir, encoding: "utf8" }).trim(), "* main", "no relay started");
   const c = baton(dir, envFor(), "teleport");
   assert.equal(c.status, 2);
-  assert.match(c.out, /unknown command "teleport"\. `cli-baton help all` lists every command\./);
+  assert.match(c.out, /^There is no command "teleport"\.\n`cli-baton help` shows the commands\. Nothing was started\./);
 });
 
 /** Each `new GatewayError(...)` call in `src`, as its full text, read with a small scanner that skips strings. */

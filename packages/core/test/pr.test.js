@@ -86,7 +86,7 @@ test("relay --pr: done pushes one squashed commit on baton/pr-<id> and opens a d
     assert.equal(git(bare, "for-each-ref", "--format=%(refname)", "refs/heads"), "refs/heads/baton/pr-p1", "only the PR branch was pushed");
     // The message follows the repository's style (conventional commits here), from the goal and the summary.
     const msg = git(bare, "log", "-1", "--format=%B", pushed);
-    assert.match(msg, /^chore: write the two steps in steps\.txt\n\nWrite the two steps in steps\.txt\. Keep check\.js as it is\.\n\nDone in 2 turn\(s\)/);
+    assert.match(msg, /^chore: write the two steps in steps\.txt\n\nWrite the two steps in steps\.txt\. Keep check\.js as it is\.\n\nDone in 2 turns/);
     assert.doesNotMatch(msg, /Co-Authored-By|Generated with/i);
     // The draft: gh was asked for exactly that, with the body holding what the goal asked for.
     const create = gh.calls().find((c) => c.args[0] === "pr" && c.args[1] === "create");

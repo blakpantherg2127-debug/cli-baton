@@ -22,7 +22,7 @@ test("no agent: relay says so before it starts anything", () => {
   assert.match(r.out, NEXT);
   assert.doesNotMatch(r.out, /Relay started|What was asked/);
   assert.deepEqual(readdirSync(root).filter((f) => f !== ".git"), ["notes.md"]);
-  assert.match(cli("report").out, /0 relay\(s\) started/, "nothing started, so nothing is stuck or needs you");
+  assert.match(cli("report").out, /0 relays started/, "nothing started, so nothing is stuck or needs you");
 });
 
 test("no agent: status and models say what to do instead of nothing", () => {

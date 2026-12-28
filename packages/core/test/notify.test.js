@@ -43,10 +43,10 @@ test("channels come from the environment or the config file, never with a broken
 });
 
 test("a message holds the folder, the status, one line and the PR link, and never code or the goal", () => {
-  const summary = "Done in 4 turn(s) across 2 agent(s): `npm test` passes on commit abc1234.\n\nReview before you merge:\n- It adds a dependency: left-pad.\n\nWhat was asked:\n  ✓ R1 Add rotate(n) to FixedDeque: src/deque.js:12 `rotate(n) {`";
+  const summary = "Done in 4 turns across 2 agents: `npm test` passes on commit abc1234.\n\nReview before you merge:\n- It adds a dependency: left-pad.\n\nWhat was asked:\n  ✓ R1 Add rotate(n) to FixedDeque: src/deque.js:12 `rotate(n) {`";
   const m = notifyMessage({ project: "widget", status: "done", summary, pr: "https://github.com/acme/widget/pull/7" });
   assert.equal(m.title, "cli-baton · widget: done");
-  assert.equal(m.body, "Done in 4 turn(s) across 2 agent(s): the check passes on commit abc1234.\nhttps://github.com/acme/widget/pull/7");
+  assert.equal(m.body, "Done in 4 turns across 2 agents: the check passes on commit abc1234.\nhttps://github.com/acme/widget/pull/7");
   assert.doesNotMatch(m.body, /npm test|rotate|left-pad|src\//);
   assert.equal(summaryLine("x".repeat(300)).length, 158);
   assert.equal(notifyMessage({ project: "p", status: "waiting", summary: "" }).title, "cli-baton · p: waiting for a usage reset");
@@ -135,7 +135,7 @@ test("cli: notify --test with nothing set up, or a bad value, says how and sends
   assert.match(bad.stderr, /Discord: CLI_BATON_DISCORD_WEBHOOK must be a webhook URL/);
   const help = spawnSync(process.execPath, [CLI, "help", "relay"], { encoding: "utf8" });
   assert.match(help.stdout, /--pr {18}when the relay is done/);
-  assert.match(help.stdout, /CLI_BATON_NTFY/);
+  assert.match(help.stdout, /cli-baton notify setup/);
 });
 
 test("cli: notify --test sends one test message to a channel set in the config file (a local stand-in for ntfy)", async () => {

@@ -32,7 +32,7 @@ export async function openPrFor(gw, { id, repo, openPr = openDraftPr } = {}) {
   const lastTests = [...st.turns].reverse().find((t) => t.tests)?.tests ?? null;
   const body = prBody({ goal: st.goal, requirements: st.ledger && tree ? ledgerRows(st.ledger, tree) : [], testsBefore: st.baseline?.tests, testsAfter: lastTests, turns: st.turns, earlySwitches: st.earlySwitches?.length ?? 0, rollbacks: st.rollbacks?.length ?? 0, review: reviewNotes(st.summary), relayId, branch: st.branch });
   const p = await openPr({ repo: where, branch: st.branch, into: st.into, base: st.base, relayId, goal: st.goal, summary: doneLine(st.summary), kind: st.kind, body, env: gw.env });
-  st.pr = { branch: p.branch, ...(p.url ? { url: p.url } : {}), ...(p.pushed ? { pushed: true } : {}), ...(p.problem ? { problem: p.problem } : {}) };
+  st.pr = { at: Date.now(), branch: p.branch, ...(p.url ? { url: p.url } : {}), ...(p.pushed ? { pushed: true } : {}), ...(p.problem ? { problem: p.problem } : {}) };
   writeRelay(gw, st);
   return p.url ? { ok: true, url: p.url, branch: p.branch } : { ok: false, branch: p.branch, reason: p.problem };
 }

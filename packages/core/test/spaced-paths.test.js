@@ -61,7 +61,7 @@ function wholeRelay({ proj, env, git, setupLog }, cwd) {
   assert.match(r.out, /baseline before any change: `node "check it\.js"` 1 failed, 0 passed/);
   assert.match(r.out, /turn 1 on claude/);
   assert.match(r.out, /✓ node "check it\.js": 0 failed, 1 passed · checkpoint [0-9a-f]+/);
-  assert.match(r.out, /✓ Done in 1 turn\(s\)[^\n]*`node "check it\.js"` passes on commit [0-9a-f]+\. Review and merge branch baton\/relay-[\w-]+\. It merges cleanly into main\./, "the done line");
+  assert.match(r.out, /✓ Done in 1 turn[^\n]*`node "check it\.js"` passes on commit [0-9a-f]+\. Review and merge branch baton\/relay-[\w-]+\. It merges cleanly into main\./, "the done line");
   // Setup ran inside that worktree.
   assert.deepEqual(readFileSync(setupLog, "utf8").trim().split("\n").map((p) => resolve(p).toLowerCase() === resolve(wt).toLowerCase()), [true]);
 
@@ -77,7 +77,7 @@ function wholeRelay({ proj, env, git, setupLog }, cwd) {
   assert.equal(row.status, "done");
   const rep = baton(cwd, env, "report");
   assert.equal(rep.status, 0, rep.out);
-  assert.match(rep.out, /1 relay\(s\) started/);
+  assert.match(rep.out, /1 relay started/);
   assert.match(rep.out, /Add a step to steps\.txt/);
   return id;
 }

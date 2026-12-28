@@ -532,7 +532,7 @@ test("debug output added to library code is named in the summary, and output in 
   const lib = GOOD_LIB.replace("module.exports", "console.log(\"loaded\");\nmodule.exports");
   const { r, st } = await run(dir, [both(write("lib.js", lib), write("tests/print.js", "console.log(\"from a test\");\n"), write("bin/cli.js", "console.log(\"usage\");\n"))], { check: ["node accept.js"] });
   assert.equal(r.status, "done");
-  assert.match(st.summary, /It adds output that looks left over from debugging, in library code: lib\.js:\d+ `console\.log\("loaded"\);`\./);
+  assert.match(st.summary, /It prints something that looks left over from debugging: lib\.js:\d+ `console\.log\("loaded"\);`\./);
   assert.doesNotMatch(st.summary, /tests\/print\.js|bin\/cli\.js/);
 });
 

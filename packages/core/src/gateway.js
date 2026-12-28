@@ -1,6 +1,7 @@
 // The gateway: resolve alias -> ordered targets, compile context per target, invoke adapters with
 // cooldowns, budgets, concurrency and validation-driven failover, and keep portable sessions.
 // Grew out of an earlier single-user prototype's router, decoupled from HTTP.
+import { many } from "./words.js";
 import { createHash, randomUUID } from "node:crypto";
 import { mkdtempSync, mkdirSync, rmSync, appendFileSync, existsSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -835,7 +836,7 @@ export class Gateway {
         const sid = checkSessionId(id ?? records[0].id);
         const n = store.importRecords(sid, records);
         const damaged = records.damagedLines ?? [];
-        const warnings = damaged.length ? [...v.warnings, `${damaged.length} damaged line(s) of the ${{ claude: "Claude Code", codex: "Codex", pi: "Pi" }[from] ?? from} log were read past (line${damaged.length === 1 ? "" : "s"} ${damaged.slice(0, 5).join(", ")}${damaged.length > 5 ? ", …" : ""}); the log itself was not changed`] : v.warnings;
+        const warnings = damaged.length ? [...v.warnings, `${many(damaged.length, "damaged line")} of the ${{ claude: "Claude Code", codex: "Codex", pi: "Pi" }[from] ?? from} log were read past (line${damaged.length === 1 ? "" : "s"} ${damaged.slice(0, 5).join(", ")}${damaged.length > 5 ? ", …" : ""}); the log itself was not changed`] : v.warnings;
         // Records of a kind the import doesn't know were skipped: said once, with their names (D-163).
         const unknown = records.unknownRecords ?? { count: 0, types: [] };
         if (unknown.count) warnings.push(unknownNote(unknown));

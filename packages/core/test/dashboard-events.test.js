@@ -86,7 +86,7 @@ test("the page shows Recent with relative times, and the last 3 events under a r
     await run(...Object.values(sandbox));
     const lines = els.recent.innerHTML.match(/<div class="ev">/g) ?? [];
     assert.equal(lines.length, 15);
-    assert.match(els.recent.innerHTML, new RegExp(`m ago</span> ${name}: <span class="ok">done, verified</span> in 4 turn\\(s\\)`));
+    assert.match(els.recent.innerHTML, new RegExp(`m ago</span> ${name}: <span class="ok">done, verified</span> in 4 turns`));
     assert.doesNotMatch(els.recent.innerHTML, /codex/, "the dismissed relay's events aren't shown");
     const card = els.relays.innerHTML;
     assert.equal((card.match(/<div class="ev">/g) ?? []).length, 3);

@@ -9,6 +9,7 @@
 //
 // State lives in <stateDir>/relay.json, so `cli-baton relay --resume` picks up after an
 // interruption (Ctrl-C, a closed terminal, a reboot).
+import { many, windowLabel } from "./words.js";
 import { claudeSessions, codexSessions, realPath, realFile } from "./locate.js";
 import { fromClaudeCode, fromCodexRollout } from "./spec.js";
 import { existsSync, readFileSync, writeFileSync, statSync, renameSync, copyFileSync, rmSync, mkdirSync, readdirSync } from "node:fs";
@@ -88,16 +89,7 @@ const STALE_USAGE_MS = 5 * 3600000;
 // How old a usage reading may be before a relay reads it live again (where the agent can be asked).
 const QUOTA_REFRESH_MS = 10 * 60000;
 
-/** A window's name as people say it: five_hour → "5-hour", seven_day → "7-day", 5h → "5-hour". */
-export function windowLabel(name) {
-  const s = String(name ?? "");
-  const words = { one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, twelve: 12 };
-  let m = s.match(/^(one|two|three|four|five|six|seven|eight|twelve)_(hour|day)/);
-  if (m) return `${words[m[1]]}-${m[2]}`;
-  m = s.match(/^(\d+)(h|d|m|w)$/);
-  if (m) return `${m[1]}-${{ h: "hour", d: "day", m: "minute", w: "week" }[m[2]]}`;
-  return s.replace(/_/g, " ") || "usage";
-}
+export { windowLabel };
 
 /**
  * The fullest window an agent is known to have used, or null when its usage is unknown: no
@@ -913,7 +905,7 @@ async function runRelay(gw, o) {
     if (st.uncommitted) st.uncommitted.failures = 0;
     const why = await ensureWorktree(gw, st, { ...o, repo: st.repo ?? o.repo }, info);
     if (why) throw new GatewayError(why, { code: "INVALID_REQUEST", hint: why.startsWith("the setup command") ? "Pass --setup \"<command>\" to change the install step, or --setup none to skip it." : "Check that git can write to the worktree's folder, then run `cli-baton relay --resume` again." });
-    info(`Resuming relay ${st.id} on ${st.branch} after ${st.turns.length} turn(s)${crashed ? ", after its process ended unexpectedly" : ""}.`);
+    info(`Resuming relay ${st.id} on ${st.branch} after ${many(st.turns.length, "turn")}${crashed ? ", after its process ended unexpectedly" : ""}.`);
     writeRelay(gw, st);
     await recoverInFlight(gw, st, { ...o, cwd: st.worktree, byUser }, info, now);
   } else {
@@ -929,7 +921,7 @@ async function runRelay(gw, o) {
     st.pid = process.pid;
     if (!crashed) st.stallFrom = st.turns.length; // a resume after a stop usually follows a hint: judge progress from here
     if (st.uncommitted) st.uncommitted.failures = 0; // the user may have fixed what blocked the commit
-    info(`Resuming the relay on ${st.branch} after ${st.turns.length} turn(s)${crashed ? ", after its process ended unexpectedly" : ""}.`);
+    info(`Resuming the relay on ${st.branch} after ${many(st.turns.length, "turn")}${crashed ? ", after its process ended unexpectedly" : ""}.`);
     writeRelay(gw, st);
     await recoverInFlight(gw, st, { ...o, byUser }, info, now);
   }
@@ -1157,7 +1149,7 @@ async function runRelay(gw, o) {
       // Output left over from debugging in library code (console.log, print(, fmt.Println): every
       // caller gets it, but programs print on purpose, so it is named for review (D-112).
       const noisy = await addedDebugOutput(o.cwd, from, "HEAD", { signal: o.signal }).catch(() => []);
-      if (noisy.length) { st.debugOutput = noisy; review.push(`It adds output that looks left over from debugging, in library code: ${describeDebugOutput(noisy)}.`); }
+      if (noisy.length) { st.debugOutput = noisy; review.push(`It prints something that looks left over from debugging: ${describeDebugOutput(noisy)}.`); }
       else delete st.debugOutput;
       // Files deleted outside the tests: often the task, but nothing checks a README or a config
       // file went on purpose, so they are named for review (D-116).
@@ -1426,14 +1418,14 @@ async function runRelay(gw, o) {
       const head = full.slice(0, 7);
       const tree = (await git(o.cwd, ["rev-parse", "HEAD^{tree}"], o.signal)).out;
       const noChange = Boolean(st.base) && (await git(o.cwd, ["rev-parse", `${st.base}^{tree}`], o.signal)).out === tree;
-      const sw = `${st.switches?.length ? `, switching agents ${st.switches.length} time(s) on its own` : ""}${st.earlySwitches?.length ? `, switched early ${st.earlySwitches.length} time${st.earlySwitches.length === 1 ? "" : "s"} before a usage limit` : ""}`;
+      const sw = `${st.switches?.length ? `, switching agents ${many(st.switches.length, "time")} on its own` : ""}${st.earlySwitches?.length ? `, switched early ${st.earlySwitches.length} time${st.earlySwitches.length === 1 ? "" : "s"} before a usage limit` : ""}`;
       const rolled = st.rollbacks?.length ? `, rolling back ${st.rollbacks.length} time${st.rollbacks.length === 1 ? "" : "s"} when the same tests kept failing` : "";
       // Interrupted work lives outside completed turns, but its agents still contributed.
       const cutOff = [...(st.partials ?? []), ...(st.recoveries ?? [])];
       const agents = new Set([...st.turns, ...cutOff].map((t) => t.target));
-      const interrupted = cutOff.length ? `, with ${cutOff.length} turn(s) cut off` : "";
+      const interrupted = cutOff.length ? `, with ${many(cutOff.length, "turn")} cut off` : "";
       const before = failingBeforeWords(st, lastTests);
-      const done = `${st.turns.length || cutOff.length ? `Done in ${st.turns.length} turn(s) across ${agents.size} agent(s)` : "Done with no agent turn: the picked-up session had already finished the work"}${interrupted}${sw}${rolled}: ${NO_CHECK.test(String(st.verify ?? "").trim()) ? `no test command${noTests(st) ? " here" : ` (--verify "${st.verify}")`}, so done rests on the check of what was asked` : `\`${st.verify}\` passes`}${before ? ` but for the tests that failed before` : ""}${head ? ` on commit ${head}` : ""}${ver?.note ? ` (${ver.note})` : ""}.${before ? ` ${before[0].toUpperCase()}${before.slice(1)}.` : ""}`;
+      const done = `${st.turns.length || cutOff.length ? `Done in ${many(st.turns.length, "turn")} across ${many(agents.size, "agent")}` : "Done with no agent turn: the picked-up session had already finished the work"}${interrupted}${sw}${rolled}: ${NO_CHECK.test(String(st.verify ?? "").trim()) ? `no test command${noTests(st) ? " here" : ` (--verify "${st.verify}")`}, so done rests on the check of what was asked` : `\`${st.verify}\` passes`}${before ? ` but for the tests that failed before` : ""}${head ? ` on commit ${head}` : ""}${ver?.note ? ` (${ver.note})` : ""}.${before ? ` ${before[0].toUpperCase()}${before.slice(1)}.` : ""}`;
       const L = st.ledger;
       const rev = L?.rev ?? 0;
       const strict = st.verifyRequirements !== false && Boolean(L?.items?.length);
@@ -1479,7 +1471,7 @@ async function runRelay(gw, o) {
           // Nothing an agent could add would show it: another turn only makes something up (found for real,
           // D-235: a document written to satisfy "start the test you always wanted"). The user decides.
           if (answer.missing.every((m) => m.unclear)) return await finish("unverified", `${stands(st, ` on commit ${head}`)}, but the request doesn't say what the result should be, so nothing can show it was done: ${answer.missing.map((m) => `"${m.text}"`).join("; ")}. Look at branch ${st.branch} yourself and merge it if it is what you wanted, or say it more exactly: \`cli-baton relay --resume --correct "<what you want>"\`.`, { missing: answer.missing });
-          if (st.requirementRounds > cfg.verifyRounds) return await finish("unverified", `${stands(st, ` on commit ${head}`)}, but after ${st.requirementRounds} check(s) the work still isn't shown to do what was asked: ${list}. Not done. Work so far is on ${st.branch}; add a hint with \`cli-baton relay --resume --correct "<what you want>"\`, or finish it yourself.`, { missing: answer.missing });
+          if (st.requirementRounds > cfg.verifyRounds) return await finish("unverified", `${stands(st, ` on commit ${head}`)}, but after ${many(st.requirementRounds, "check")} the work still isn't shown to do what was asked: ${list}. Not done. Work so far is on ${st.branch}; add a hint with \`cli-baton relay --resume --correct "<what you want>"\`, or finish it yourself.`, { missing: answer.missing });
           info(`  ✗ not done yet: what was asked isn't shown to hold: ${list}`);
           return null;
         }
@@ -1516,7 +1508,7 @@ async function runRelay(gw, o) {
       st.pendingReview = { by: v.by, issues: found.length ? found : ["The reviewer did not approve but gave no reason."] };
       writeRelay(gw, st);
       const rounds = st.reviews.length - (st.reviewFrom ?? 0);
-      if (rounds >= cfg.reviewRounds) return await finish("changes-requested", `${stands(st, ` on commit ${head}`)}, but ${v.by} did not approve it after ${rounds} review round(s): ${st.pendingReview.issues.join("; ")}. Not done. Fix these, then run \`cli-baton relay --resume\`; the next agent gets them.`, { reviewOpen: st.pendingReview.issues });
+      if (rounds >= cfg.reviewRounds) return await finish("changes-requested", `${stands(st, ` on commit ${head}`)}, but ${v.by} did not approve it after ${many(rounds, "review round")}: ${st.pendingReview.issues.join("; ")}. Not done. Fix these, then run \`cli-baton relay --resume\`; the next agent gets them.`, { reviewOpen: st.pendingReview.issues });
       return null;
     }
   };

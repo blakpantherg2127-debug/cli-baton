@@ -1,12 +1,13 @@
 #!/usr/bin/env node
 // cli-baton command line: detect, doctor, serve, token, memory, sessions, status.
+import { many, limitName } from "../src/words.js";
 import { createGateway } from "../src/index.js";
 import { describeError } from "../src/errors.js";
 import { serve, resolveToken } from "../src/server.js";
 import { readFileSync, writeFileSync, existsSync as existsSyncSafe } from "node:fs";
 import { SELF } from "../src/self.js";
 import { projectStateDir, openRelayLog } from "../src/project-folder.js";
-import { splitArgumentProblem, unknownOptions, optionsIn, commandOptions, commandHelp, numberProblem, readNamedFile } from "../src/cli-args.js";
+import { splitArgumentProblem, unknownOptions, optionsIn, commandOptions, commandHelp, numberProblem, readNamedFile, unknownCommand } from "../src/cli-args.js";
 const SELF_SOURCE = readFileSync(new URL(import.meta.url), "utf8");
 
 const [cmd = "help", ...rest] = process.argv.slice(2);
@@ -118,10 +119,9 @@ const HELP_RELAY = `cli-baton relay: start a long task once, or finish a walled 
            --pr                  when the relay is done, push its work as one squashed commit on
                          baton/pr-<id> and open a draft pull request with gh (the relay's own branch
                          stays as it is); without --pr nothing is pushed
-           Phone notifications on done, stuck, waiting for a reset and needs-review: set
-                         CLI_BATON_NTFY, CLI_BATON_TELEGRAM_TOKEN + CLI_BATON_TELEGRAM_CHAT or
-                         CLI_BATON_DISCORD_WEBHOOK (never on the command line); \`cli-baton notify
-                         --test\` sends a test message
+           A message on your phone when it is done, stuck, waiting for a reset or needs a review:
+                         run \`cli-baton notify setup\` once (Telegram, Discord, Slack, ntfy …);
+                         \`cli-baton notify --test\` sends a test message
            --clean-verify        before done, run setup, verify and checks again in a fresh checkout
            --allow-test-changes  accept work that changes what existing tests expect (by default
                          the original versions of any test file the work changed must still pass)
@@ -237,10 +237,9 @@ The main path: watch, continue, relay
            --pr                  when the relay is done, push its work as one squashed commit on
                          baton/pr-<id> and open a draft pull request with gh (the relay's own branch
                          stays as it is); without --pr nothing is pushed
-           Phone notifications on done, stuck, waiting for a reset and needs-review: set
-                         CLI_BATON_NTFY, CLI_BATON_TELEGRAM_TOKEN + CLI_BATON_TELEGRAM_CHAT or
-                         CLI_BATON_DISCORD_WEBHOOK (never on the command line); \`cli-baton notify
-                         --test\` sends a test message
+           A message on your phone when it is done, stuck, waiting for a reset or needs a review:
+                         run \`cli-baton notify setup\` once (Telegram, Discord, Slack, ntfy …);
+                         \`cli-baton notify --test\` sends a test message
            --clean-verify        before done, run setup, verify and checks again in a fresh checkout
            --allow-test-changes  accept work that changes what existing tests expect (by default
                          the original versions of any test file the work changed must still pass)
@@ -1298,6 +1297,7 @@ Then run \`${SELF} detect\` again. \`${SELF} doctor\` explains anything that loo
       }
       console.log(`dashboard: ${s.url}/#token=${token}`);
       console.log("(the link carries your local token; it never leaves this machine)");
+      if (!remote) console.log("To open it on your phone too, on the same Wi-Fi: cli-baton dashboard --lan (it prints an address and a code)");
       let ts = null;
       if (remote) {
         remote.urls.push(...s.lanUrls);
@@ -1309,7 +1309,7 @@ Then run \`${SELF} detect\` again. \`${SELF} doctor\` explains anything that loo
             remote.urls.push(ts.url);
           } catch (e) { console.error(`--tailscale: ${e.message}`); await s.close(); await gw.close(); return 1; }
         }
-        if (wantLan) console.log(`On your LAN: ${s.lanUrls.join(" or ")}\n  Warning: anyone on this network can reach this page and try a pairing code. It is plain http, so the code and the device cookie cross the network unencrypted; prefer --tailscale on networks you don't control.`);
+        if (wantLan) console.log(`On your phone, on the same Wi-Fi, open: ${s.lanUrls.join(" or ")}\n  and type the pairing code below.\n  Warning: anyone on this network can reach this page and try a pairing code. It is plain http, so the code and the device cookie cross the network unencrypted; prefer --tailscale on networks you don't control.`);
         if (ts) console.log(`On your tailnet: ${ts.url}\n  Warning: every device signed in to your tailnet can reach this page and try a pairing code (HTTPS; never the public internet).`);
         console.log("A paired device sees this page and can press Resume, Finish it unattended and Dismiss. Revoke devices on the page.");
         remote.onCode(remote.pairing.newCode());
@@ -1352,8 +1352,8 @@ Then run \`${SELF} detect\` again. \`${SELF} doctor\` explains anything that loo
         console.log(`${r.provider.padEnd(24)} ${head}${s ? `  (${s.source}, ${when(s.at)})` : ""}${r.error ? `  [refresh failed: ${r.error}]` : ""}`);
         for (const w of s?.windows ?? []) {
           // A window whose reset has passed says nothing about now: show it as stale, not current.
-          if (w.resetsAt && w.resetsAt <= Date.now()) { console.log(`    ${String(w.name).padEnd(10)}   ? (has reset since ${when(w.resetsAt)}; no fresh signal yet)`); continue; }
-          console.log(`    ${String(w.name).padEnd(10)} ${String(w.usedPercent ?? "?").padStart(3)}% used${w.resetsAt ? `, resets ${when(w.resetsAt)}` : ""}${blockingWindow(s) === w && s.allowed === false ? "  ← blocking" : ""}`);
+          if (w.resetsAt && w.resetsAt <= Date.now()) { console.log(`    ${limitName(w.name).padEnd(14)}   ? (has reset since ${when(w.resetsAt)}; no fresh signal yet)`); continue; }
+          console.log(`    ${limitName(w.name).padEnd(14)} ${String(w.usedPercent ?? "?").padStart(3)}% used${w.resetsAt ? `, resets ${when(w.resetsAt)}` : ""}${blockingWindow(s) === w && s.allowed === false ? "  ← blocking" : ""}`);
         }
         for (const c of r.cooldowns) console.log(`    cooldown ${c.target} until ${when(c.until)} [${c.code ?? c.cls}]`);
         if (!s && !r.cooldowns.length) quiet = true;
@@ -1483,7 +1483,7 @@ Then run \`${SELF} detect\` again. \`${SELF} doctor\` explains anything that loo
       }
       if (sub === "import") {
         const r = gw.sessions.import(readNamedFile(id), { from: flag("--from"), id: flag("--id"), needsTurns: true });
-        console.log(`imported session ${r.id} (${r.records} records${r.warnings.length ? `, ${r.warnings.length} preserved unknown record(s)` : ""})`);
+        console.log(`imported session ${r.id} (${r.records} records${r.warnings.length ? `, ${many(r.warnings.length, "preserved unknown record")}` : ""})`);
         return 0;
       }
       if (sub === "validate") {
@@ -1686,7 +1686,8 @@ Then run \`${SELF} detect\` again. \`${SELF} doctor\` explains anything that loo
       return 0;
     }
     default: {
-      const topic = ["help", "--help", "-h"].includes(cmd) ? positional[0] : null;
+      if (process.argv.length > 2 && !["help", "--help", "-h"].includes(cmd)) { console.error(unknownCommand(cmd, HELP_ALL)); return 2; }
+      const topic = positional[0] ?? null;
       console.log(topic === "all" ? HELP_ALL : topic === "relay" ? HELP_RELAY : (topic && commandHelp(HELP_ALL, topic)) || HELP);
       // No arguments: the first thing a new user runs. With no agent, or one, it says what to do next (D-200).
       if (process.argv.length <= 2) {
@@ -1697,9 +1698,7 @@ Then run \`${SELF} detect\` again. \`${SELF} doctor\` explains anything that loo
         if (lines.length) console.log(`\n${lines.join("\n")}`);
         return 0;
       }
-      if (cmd === "help" || cmd === "--help" || cmd === "-h") return 0;
-      console.error(`\nunknown command "${cmd}". \`cli-baton help all\` lists every command.`);
-      return 2;
+      return 0;
     }
   }
 }

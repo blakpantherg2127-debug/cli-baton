@@ -431,7 +431,7 @@ triggers every one through the real CLI.
 | `No pull request: …` | `gh` is missing or not signed in (`gh auth login`). The relay's work is kept; the line under it gives the command to open the pull request later. |
 | `a relay in this folder is already running (pid …)` | Wait for it, or stop it with Ctrl-C in its terminal. A relay that crashed leaves no lock that blocks you: a dead pid is ignored. |
 | `unknown option --x for relay (did you mean --y?)` | Fix the spelling; `cli-baton help relay` lists every option. Nothing was started. |
-| `unknown command "x"` | `cli-baton help all` lists every command. |
+| `There is no command "x"` | It names the nearest one; `cli-baton help all` lists every command. |
 
 ## Every error code
 

@@ -112,7 +112,7 @@ test("continue: a session imported earlier (a --show preview) picks up what the 
       { type: "assistant", sessionId: "11111111-aaaa", cwd: f.cwd, timestamp: new Date(base + 65000).toISOString(), message: { role: "assistant", content: [{ type: "text", text: "Understood, computeTotal it is." }] } }
     ].map((r) => JSON.stringify(r)).join("\n") + "\n");
     await continueSession(gw, { cwd: f.cwd, env: f.env, out: sink(), info: (s) => info.push(s) });
-    assert.match(info.join("\n"), /with 2 new turn\(s\) from your Claude Code session since it was imported/);
+    assert.match(info.join("\n"), /with 2 new turns from your Claude Code session since it was imported/);
     assert.match(seen[0].prompt, /computeTotal, singular/, "the next agent gets the latest correction");
     // Nothing new since: nothing is added twice.
     await continueSession(gw, { cwd: f.cwd, env: f.env, out: sink(), info: (s) => info.push(s), show: true });
@@ -356,7 +356,7 @@ test("interactive continue: writes the handoff, opens the next agent's UI, and m
     const info2 = [];
     const back = await continueSession(gw, { cwd: f.cwd, env: f.env, interactive: true, spawnFn, out: sink(), info: (s) => info2.push(s) });
     assert.equal(back.id, r.id, "one history across tools");
-    assert.match(info2[0], /Merged 2 new turn\(s\) from your Codex session/);
+    assert.match(info2[0], /Merged 2 new turns from your Codex session/);
     assert.ok(launched[1].args.includes(join(f.home, "claude.js")), "after Codex, it moves to another agent");
     const hist = readFileSync(join(f.cwd, ".clibaton", "transcript.md"), "utf8");
     assert.match(hist, /Added input validation/, "Codex's work is in the history Claude now reads");
