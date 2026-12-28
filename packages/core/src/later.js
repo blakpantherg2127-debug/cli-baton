@@ -184,10 +184,12 @@ export function readUserActive(sharedDir) { try { const n = Number(JSON.parse(re
 export function markUserActive(sharedDir, at = Date.now()) { try { mkdirSync(sharedDir, { recursive: true }); writeFileSync(userActiveFile(sharedDir), JSON.stringify({ at })); } catch { /* best effort */ } }
 
 /** The lines of `cli-baton later`. */
-export function renderLater(mine, { others = 0, status = null, on = false } = {}) {
+export function renderLater(mine, { others = 0, status = null, on = false, watching = true } = {}) {
   const out = mine.length ? ["Saved for leftover usage in this project:", ...mine.map((t, i) => `  ${i + 1}. ${t.task}${t.relayId ? `   (started: relay ${t.relayId}${t.last ? `, ${t.last}` : ""})` : ""}`)] : ["Nothing is saved for leftover usage in this project."];
   if (others) out.push(`(${others} more in other projects: cli-baton dashboard shows them)`);
-  out.push("", on ? `use-leftover is on.${status?.why ? ` Nothing started at ${new Date(status.at).toLocaleTimeString()}: ${status.why}.` : ""}` : "use-leftover is off, so nothing starts by itself: cli-baton settings set use-leftover on");
+  out.push("", !on ? "use-leftover is off, so nothing starts by itself: cli-baton settings set use-leftover on"
+    : !watching ? "use-leftover is on, but the watcher isn't running, and it is what starts them: cli-baton watch --install"
+    : `use-leftover is on.${status?.why ? ` Nothing started at ${new Date(status.at).toLocaleTimeString()}: ${status.why}.` : status?.started ? ` Last started at ${new Date(status.at).toLocaleTimeString()}: "${String(status.started.task).slice(0, 80)}".` : " The watcher checks every 5 minutes."}`);
   out.push("Add one: cli-baton later \"<task>\"    Take one out: cli-baton later remove <n>");
   return out.join("\n");
 }

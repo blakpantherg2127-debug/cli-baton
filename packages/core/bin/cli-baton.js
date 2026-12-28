@@ -1269,11 +1269,13 @@ Then run \`${SELF} detect\` again. \`${SELF} doctor\` explains anything that loo
         const t = lo.addLater(dir, cwd, words.join(" "));
         const n = lo.laterFor(dir, cwd).findIndex((x) => x.id === t.id) + 1;
         console.log(`Saved as ${n}: ${t.task}`);
-        console.log((await on()) ? "It starts when an agent has usage that would otherwise go unused, as a relay on a branch of its own." : "use-leftover is off, so it won't start by itself: cli-baton settings set use-leftover on");
+        const { runningWatcher } = await import("../src/autostart.js");
+        console.log(!(await on()) ? "use-leftover is off, so it won't start by itself: cli-baton settings set use-leftover on" : runningWatcher(dir) ? "It starts when an agent has usage that would otherwise go unused, as a relay on a branch of its own." : "use-leftover is on, but the watcher isn't running, and it is what starts it: cli-baton watch --install");
         return 0;
       }
       const mine = lo.laterFor(dir, cwd), all = lo.readLater(dir);
-      console.log(lo.renderLater(mine, { others: all.length - mine.length, status: lo.readLeftoverStatus(dir), on: await on() }));
+      const { runningWatcher } = await import("../src/autostart.js");
+      console.log(lo.renderLater(mine, { others: all.length - mine.length, status: lo.readLeftoverStatus(dir), on: await on(), watching: Boolean(runningWatcher(dir)) }));
       return 0;
     }
     case "back": {
