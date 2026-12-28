@@ -157,7 +157,7 @@ const PICTURES = ["before", "after", "phone"];
 async function laterTasks(gw) {
   const dir = gw.sharedDir ?? gw.state?.dir ?? null;
   if (!dir) return { tasks: [], status: null };
-  try { const lo = await import("./later.js"); return { tasks: lo.readLater(dir).map((t) => ({ id: t.id, task: t.task, cwd: t.cwd, relayId: t.relayId ?? null, last: t.last ?? null })), status: lo.readLeftoverStatus(dir) }; } catch { return { tasks: [], status: null }; }
+  try { const lo = await import("./later.js"); return { tasks: lo.readLater(dir).map((t) => ({ id: t.id, task: t.task, cwd: t.cwd, relayId: t.relayId ?? null, last: t.last ?? null, ended: t.ended ?? null })), status: lo.readLeftoverStatus(dir) }; } catch { return { tasks: [], status: null }; }
 }
 
 /** Hand-overs before the limit waiting for your press (D-319): "ask" mode's offers, until their limit resets. */
@@ -458,7 +458,7 @@ function withGaps(cards){if(!over())return cards;const now=new Map(cards),out=[]
  for(const x of now)out.push(x);return out}
 function drawLater(d){const L=d.later||{tasks:[]},w=$("laterwrap");if(!w)return;w.hidden=!L.tasks.length;if(!L.tasks.length)return;
  $("laternote").textContent=L.status&&L.status.why?"Nothing started "+rel(L.status.at)+": "+L.status.why+".":L.status&&L.status.started?"Last started "+rel(L.status.at)+".":"cli-baton later \"<task>\" adds one; they start only on usage that would otherwise go unused (use-leftover).";
- put("later",L.tasks.map((t)=>'<div class="card"><div class="row"><span class="goal">'+esc(t.task)+'</span>'+(t.relayId?'<span class="st muted">started'+(t.last?": "+esc(t.last):"")+'</span>':'')+'</div><div class="muted">'+esc(t.cwd)+'</div><div class="act"><button type="button" class="later-edit" data-id="'+esc(t.id)+'" data-task="'+esc(t.task)+'">Edit</button> <button type="button" class="later-rm" data-id="'+esc(t.id)+'">Remove</button></div></div>').join(""))}
+ put("later",L.tasks.map((t)=>'<div class="card"><div class="row"><span class="goal">'+esc(t.task)+'</span>'+(t.ended?'<span class="st warn">not started again: '+esc(t.ended)+'. Edit it to try again</span>':t.relayId?'<span class="st muted">started'+(t.last?", stopped because "+esc(t.last):"")+'</span>':'')+'</div><div class="muted">'+esc(t.cwd)+'</div><div class="act"><button type="button" class="later-edit" data-id="'+esc(t.id)+'" data-task="'+esc(t.task)+'">Edit</button> <button type="button" class="later-rm" data-id="'+esc(t.id)+'">Remove</button></div></div>').join(""))}
 function drawNeeds(){if(!last)return;shownCards=withGaps(needs(last));put("needs",shownCards.length?shownCards.map((x)=>x[1]).join(""):'<p class="empty">Nothing needs you.</p>')}
 {const n=$("needs");if(n.addEventListener){for(const t of ["pointermove","pointerdown"])n.addEventListener(t,(e)=>{if(e.pointerType==="mouse")mouseAt=Date.now()});n.addEventListener("pointerleave",()=>{if(mouseAt){mouseAt=0;drawAll()}})}}
 /** The cards, and what runs above them: left as it is while the mouse is on the cards, or it would move them. */
@@ -731,7 +731,7 @@ export async function serveDashboard({ gateway, token, host = "127.0.0.1", port 
         if (ask.remove === true) return send(lo.removeLater(dir, null, ask.id) ? 200 : 404, { ok: true });
         const text = typeof ask.task === "string" ? ask.task.trim() : "";
         if (!text || text.length > 4000) return send(400, { ok: false, reason: "the task is empty or longer than 4000 characters" });
-        return send(lo.updateLater(dir, ask.id, { task: text }) ? 200 : 404, { ok: true });
+        return send(lo.editLater(dir, ask.id, text) ? 200 : 404, { ok: true });
       }
       // Hand over now (D-319): one offer from the watcher, by its id; the watcher does the rest.
       if (req.method === "POST" && url.pathname === "/hand-over") {
