@@ -249,8 +249,6 @@ export function markUserActive(sharedDir, at = Date.now()) { try { mkdirSync(sha
 /** The lines of `cli-baton later`. */
 export function renderLater(mine, { others = 0, status = null, on = false, watching = true } = {}) {
   const out = mine.length ? ["Saved for leftover usage in this project:", ...mine.map((t, i) => `  ${i + 1}. ${t.task}${t.relayId ? `   (${t.ended ? `not started again: ${t.ended}. To try again, remove it and save it again` : `started: relay ${t.relayId}${t.last ? `, stopped because ${t.last}` : ""}`})` : ""}`)] : ["Nothing is saved for leftover usage in this project."];
-||||||| merged common ancestors
-  const out = mine.length ? ["Saved for leftover usage in this project:", ...mine.map((t, i) => `  ${i + 1}. ${t.task}${t.relayId ? `   (started: relay ${t.relayId}${t.last ? `, ${t.last}` : ""})` : ""}`)] : ["Nothing is saved for leftover usage in this project."];
   if (others) out.push(`(${others} more in other projects: cli-baton dashboard shows them)`);
   out.push("", !on ? "use-leftover is off, so nothing starts by itself: cli-baton settings set use-leftover on"
     : !watching ? "use-leftover is on, but the watcher isn't running, and it is what starts them: cli-baton watch --install"
