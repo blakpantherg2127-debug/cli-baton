@@ -61,6 +61,9 @@ export function upgradePlan(info, { ref = null, npm = "npm" } = {}) {
   const cwd = info.appDir;
   const branch = ref ?? info.marker?.ref ?? null;
   const steps = [
+    // npm marks the command's files executable in the app folder; git took that for a change of the
+    // user's and refused the update (D-310). Only the script's own folder: a contributor's stays as it is.
+    info.method === "script" ? { cmd: ["git", "config", "core.fileMode", "false"], cwd, why: "let npm's executable mark on the command's files not count as a change", quiet: true } : null,
     { cmd: ["git", "fetch", "--quiet", "origin"], cwd, why: "fetch the newest code" },
     branch ? { cmd: ["git", "checkout", "--quiet", branch], cwd, why: `stay on ${branch}` } : null,
     { cmd: ["git", "merge", "--ff-only", "--quiet", branch ? `origin/${branch}` : "@{upstream}"], cwd, why: "move to it (fast-forward only: a clone with your own commits is left alone)" },

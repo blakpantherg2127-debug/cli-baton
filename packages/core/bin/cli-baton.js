@@ -499,9 +499,9 @@ async function main() {
       console.log(`cli-baton ${info.version} (${info.method === "script" ? `installed by the install script in ${info.appDir}` : info.method === "git" ? `git checkout in ${info.appDir}` : info.method})`);
       if (plan.note) console.log(plan.note);
       if (!plan.steps.length) return 0;
-      if (flags.has("--check") || flags.has("--dry-run")) { for (const s of plan.steps) console.log(`  would run: ${s.cmd.join(" ")}${s.cwd ? `   (in ${s.cwd})` : ""}   # ${s.why}`); return 0; }
+      if (flags.has("--check") || flags.has("--dry-run")) { for (const s of plan.steps.filter((x) => !x.quiet)) console.log(`  would run: ${s.cmd.join(" ")}${s.cwd ? `   (in ${s.cwd})` : ""}   # ${s.why}`); return 0; }
       for (const s of plan.steps) {
-        console.log(`→ ${s.why}: ${s.cmd.join(" ")}`);
+        if (!s.quiet) console.log(`→ ${s.why}: ${s.cmd.join(" ")}`);
         const r = ins.runStep(s);
         if (!r.ok) { console.error(`✗ failed${r.detail ? `:\n${r.detail}` : ""}\nNothing after this step ran. Your installed version still works.`); return 1; }
       }
