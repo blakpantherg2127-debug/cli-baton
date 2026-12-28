@@ -615,7 +615,7 @@ test("D-218: `cli-baton usage` and `limits` show the quota, with the no-signal n
     const r = spawnSync(process.execPath, [cli, c, "--cached"], { encoding: "utf8", env: { ...process.env, CLI_BATON_NO_TIP: "1" } });
     assert.equal(r.status, 0, r.stderr);
     assert.doesNotMatch(r.stdout, /The main path/, "not the general help");
-    assert.ok((r.stdout.match(/no signal yet: Claude reports its usage/g) ?? []).length <= 1);
+    assert.ok((r.stdout.match(/no signal yet: Claude Code, Codex and Antigravity/g) ?? []).length <= 1);
   }
 });
 

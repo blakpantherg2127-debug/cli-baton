@@ -61,6 +61,12 @@ export function blockingWindow(snapshot, now = Date.now()) {
   return [...future].sort((a, b) => (b.usedPercent ?? 0) - (a.usedPercent ?? 0))[0] ?? null;
 }
 
+/** Whether a reading that says neither allowed nor refused shows room: a limit not reset yet, and none of those full. */
+export function hasRoom(snapshot, now = Date.now()) {
+  const live = (snapshot?.windows ?? []).filter((w) => w.usedPercent != null && (!w.resetsAt || w.resetsAt > now));
+  return snapshot?.allowed !== false && live.length > 0 && live.every((w) => w.usedPercent < 100);
+}
+
 /** Near-limit signal for pre-wall checkpoints. */
 export function quotaLevel(snapshot, now = Date.now()) {
   const w = blockingWindow(snapshot, now);

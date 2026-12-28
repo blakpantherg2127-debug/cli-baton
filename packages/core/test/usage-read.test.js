@@ -14,6 +14,7 @@ import { claudeUsageSnapshot, readClaudeUsage, agyUsageSnapshot, windowsFor, toM
 import { readClaudeUsageFree, refreshClaudeUsage, claudeProvider, shouldAskClaude, ASK_EVERY_MS } from "../src/claude-usage.js";
 import { claudeReading } from "../src/limit-soon.js";
 import { knownUsage } from "../src/relay.js";
+import { hasRoom } from "../src/quota.js";
 
 const CLI = fileURLToPath(new URL("../bin/cli-baton.js", import.meta.url));
 const tmp = (p) => mkdtempSync(join(tmpdir(), p));
@@ -202,4 +203,13 @@ test("a full Claude limit means no more calls until its reset, unless extra usag
   assert.equal(read(99.6, null).allowed, null, "not full yet, though it rounds to 100");
   assert.equal(read(100, { is_enabled: true }).allowed, null, "paid extra usage goes on");
   assert.equal(read(13, null).allowed, null);
+});
+
+test("a usage reading with room in it isn't shown as unknown (D-318)", () => {
+  const now = Date.now(), w = (usedPercent, h = 1) => ({ name: "five_hour", usedPercent, resetsAt: now + h * 3600000 });
+  assert.equal(hasRoom({ allowed: null, windows: [w(1), w(38)] }, now), true);
+  assert.equal(hasRoom({ allowed: null, windows: [w(1), w(100)] }, now), false);
+  assert.equal(hasRoom({ allowed: null, windows: [w(1, -1)] }, now), false, "that window has reset since: unknown");
+  assert.equal(hasRoom({ allowed: false, windows: [w(1)] }, now), false);
+  assert.equal(hasRoom(null, now), false);
 });

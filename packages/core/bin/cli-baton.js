@@ -1386,12 +1386,12 @@ Then run \`${SELF} detect\` again. \`${SELF} doctor\` explains anything that loo
         if (!r.ok && !/no Claude target/.test(r.reason)) console.log(`Claude usage unknown: ${r.reason}. \`cli-baton quota --refresh-claude\` asks with one tiny call instead.`);
       }
       const rows = await gw.quota({ refresh: !flags.has("--cached") });
-      const { blockingWindow } = await import("../src/quota.js");
+      const { blockingWindow, hasRoom } = await import("../src/quota.js");
       let quiet = false;
       if (!rows.length) { const { agentsFound, firstRunLines } = await import("../src/first-run.js"); console.log((agentsFound(gw.detected).length ? ["None of your agents reports its usage."] : firstRunLines([])).join("\n")); }
       for (const r of rows) {
         const s = r.snapshot;
-        const head = s ? (s.allowed === false ? "✗ refused" : s.allowed ? "✓ allowed" : "? unknown") : "· no signal yet";
+        const head = s ? (s.allowed === false ? "✗ refused" : s.allowed ? "✓ allowed" : hasRoom(s) ? "✓ has room" : "? unknown") : "· no signal yet";
         console.log(`${r.provider.padEnd(24)} ${head}${s ? `  (${s.source}, ${when(s.at)})` : ""}${r.error ? `  [refresh failed: ${r.error}]` : ""}`);
         for (const w of s?.windows ?? []) {
           // A window whose reset has passed says nothing about now: show it as stale, not current.
@@ -1402,7 +1402,7 @@ Then run \`${SELF} detect\` again. \`${SELF} doctor\` explains anything that loo
         if (!s && !r.cooldowns.length) quiet = true;
       }
       // Said once, not under every provider with no signal (found for real, D-218: three times in a row).
-      if (quiet) console.log("\n· no signal yet: Claude reports its usage during calls and Codex is read live; the others say nothing until they hit a limit.");
+      if (quiet) console.log("\n· no signal yet: Claude Code, Codex and Antigravity are asked live; the others say nothing until they hit a limit.");
       await gw.close();
       return 0;
     }
