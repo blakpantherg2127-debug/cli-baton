@@ -702,6 +702,7 @@ async function ensureWorktree(gw, st, o, info) {
   const add = await addWorktree(st, o);
   // git's progress lines ("Updating files: 74% (612/823)") say nothing about why it failed (D-168).
   if (!add.ok) return `could not create a worktree at ${st.worktree}: ${gitError(add.err)}`;
+  await fillSubmodules(st, info, o.signal);
   if (st.setup) {
     info(`  setting up the worktree: ${st.setup}`);
     const v = await runVerify(st.setup, st.worktree, { signal: o.signal, env: gw.env, timeoutMs: 20 * 60000 }).catch((e) => ({ exitCode: null, summary: e.message }));
@@ -723,6 +724,29 @@ async function ensureWorktree(gw, st, o, info) {
     await recordSetupFiles(st.worktree, o.signal);
   }
   return null;
+}
+
+/**
+ * A new worktree has its submodules empty, and tests that need them then failed every turn, 30 turns,
+ * with nothing saying why (D-315). Each submodule your checkout has filled in is filled here from that
+ * copy, at the commit the project names: no network, and your checkout and its settings stay as they are.
+ */
+async function fillSubmodules(st, info, signal) {
+  const top = st.repo ?? null;
+  if (!top || !existsSync(join(st.worktree, ".gitmodules"))) return;
+  const list = await git(st.worktree, ["config", "-f", ".gitmodules", "--get-regexp", "^submodule\\..*\\.path$"], signal);
+  if (!list.ok || !list.out) return;
+  const filled = [], missed = [];
+  for (const line of list.out.split(/\r?\n/)) {
+    const m = /^submodule\.(.+)\.path (.+)$/.exec(line.trim());
+    if (!m) continue;
+    const [, name, path] = m, yours = join(top, path);
+    if (!existsSync(join(yours, ".git"))) continue; // empty in your checkout too: the same for both
+    const r = await git(st.worktree, ["-c", "protocol.file.allow=always", "-c", `submodule.${name}.url=${yours}`, "submodule", "update", "--init", "--", path], signal);
+    (r.ok ? filled : missed).push(path);
+  }
+  if (filled.length) info(`  filled ${many(filled.length, "submodule")} from your checkout: ${filled.join(", ")}`);
+  if (missed.length) info(`  ! couldn't fill ${missed.join(", ")} from your checkout (it may lack the commit the project names): tests that need ${missed.length === 1 ? "it" : "them"} can fail here for that alone`);
 }
 
 /**

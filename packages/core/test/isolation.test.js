@@ -369,3 +369,19 @@ test("D-259: half-done work is recovered even when an unrelated program has the 
     assert.equal(reused.recoveries.length, 1);
   } finally { other.kill(); }
 });
+
+test("worktree relay: a submodule your checkout has is there in the relay's worktree too, so its tests don't fail for that alone (D-315)", async () => {
+  const sub = repo({ "lib.txt": "from the submodule\n" });
+  const dir = repo();
+  execFileSync("git", ["-c", "protocol.file.allow=always", "submodule", "add", "-q", sub, "lib/sub"], { cwd: dir });
+  writeFileSync(join(dir, "check.js"), "const fs = require('fs');\nif (!fs.existsSync('lib/sub/lib.txt')) { console.log('not ok 1 - the submodule is empty\\n# pass 0\\n# fail 1'); process.exit(1); }\nconst l = fs.readFileSync('steps.txt','utf8').split('\\n').filter(Boolean);\nif (l.length >= 3) console.log('# pass 1\\n# fail 0'); else { console.log('not ok 1 - needs 3 steps, has ' + l.length + '\\n# pass 0\\n# fail 1'); process.exit(1); }\n");
+  git(dir, "add", "-A"); git(dir, "commit", "-q", "-m", "the tests need the submodule");
+  const wtDir = mkdtempSync(join(tmpdir(), "wts-sub-")), said = [];
+  const gw = await gateway(dir, [agent("aa")]);
+  try {
+    const r = await relay(gw, { ...quiet, info: (s) => said.push(s), cwd: dir, goal: "Write three steps.", verify: "node check.js", on: ["aa"], worktree: true, id: "s1", worktreeDir: wtDir, setup: "none", maxTurns: 5 });
+    assert.equal(r.status, "done", said.join("\n"));
+    assert.ok(said.some((s) => /filled 1 submodule from your checkout: lib\/sub/.test(s)), said.join("\n"));
+    assert.equal(git(sub, "log", "--oneline").split("\n").length, 1, "your submodule is untouched");
+  } finally { await gw.close(); }
+});
