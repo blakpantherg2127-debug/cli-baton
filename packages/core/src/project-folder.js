@@ -1,6 +1,6 @@
 // The folder cli-baton works on. A relay needs a git project (D-295): its work goes on a branch of its own, so
 // yours stays as it is. For a folder without git there is one answer, `needsGit`, and no second way of working.
-import { existsSync, mkdirSync, openSync } from "node:fs";
+import { existsSync, mkdirSync, openSync, readFileSync, readdirSync } from "node:fs";
 import { basename, dirname, join, parse, resolve, sep } from "node:path";
 import { homedir } from "node:os";
 import { realPath as real } from "./locate.js";
@@ -43,6 +43,30 @@ export function needsGitWords(cwd) {
       : "Make it one, once (nothing leaves your computer): run `git init`, then `git add -A`, then `git commit -m start` in it. If it holds files with keys or passwords, name them in a .gitignore file first. Then run this again."
   };
 }
+/**
+ * Where an older cli-baton (before D-295) kept its copies of this folder, worked in without git, or null. They
+ * stay until `cli-baton uninstall --purge`; nothing reads them any more but this, so that `back`, `undo` and
+ * `changes` there don't say no relay ever worked in it (D-316).
+ */
+export function olderFolderCopies(cwd, sharedDir, { platform = process.platform, home = homedir() } = {}) {
+  const here = fold(real(cwd)), places = [join(sharedDir, "folders")];
+  if (platform === "darwin") places.push(join(home, "Library", "Application Support", "cli-baton", "folders"));
+  for (const place of places) {
+    let names = [];
+    try { names = readdirSync(place); } catch { continue; }
+    for (const n of names) {
+      try { const meta = JSON.parse(readFileSync(join(place, n, "folder.json"), "utf8")); if (meta?.root && fold(real(meta.root)) === here) return join(place, n); } catch { /* not one */ }
+    }
+  }
+  return null;
+}
+
+/** What `back`, `undo` and `changes` say in a folder an older cli-baton worked in without git. */
+export function olderFolderWords(cwd, copies) {
+  const no = notOneProject(cwd);
+  return `An older cli-baton worked in this folder without git. cli-baton no longer works in folders without git, so there is nothing here to show or undo: your files are as that relay left them. The copies it saved are in ${copies}, until \`cli-baton uninstall --purge\`.\n${no ? `This folder can't be a git project (${no}), so relays work in a project's own folder.` : "For relays here, make it a git project, once (nothing leaves your computer): run `git init`, then `git add -A`, then `git commit -m start` in it. If it holds files with keys or passwords, name them in a .gitignore file first."}`;
+}
+
 export function needsGit(cwd) { const w = needsGitWords(cwd); return new GatewayError(w.message, { code: "INVALID_REQUEST", hint: w.hint }); }
 
 /**

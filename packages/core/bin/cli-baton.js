@@ -6,7 +6,7 @@ import { describeError } from "../src/errors.js";
 import { serve, resolveToken } from "../src/server.js";
 import { readFileSync, writeFileSync, existsSync as existsSyncSafe } from "node:fs";
 import { SELF } from "../src/self.js";
-import { projectStateDir, openRelayLog } from "../src/project-folder.js";
+import { projectStateDir, openRelayLog, olderFolderCopies, olderFolderWords } from "../src/project-folder.js";
 import { splitArgumentProblem, unknownOptions, optionsIn, commandOptions, commandHelp, numberProblem, readNamedFile, unknownCommand } from "../src/cli-args.js";
 const SELF_SOURCE = readFileSync(new URL(import.meta.url), "utf8");
 
@@ -30,6 +30,8 @@ const all = (name) => rest.flatMap((a, i) => (a === name && rest[i + 1] && !rest
 /** Where this folder's sessions and relays are kept. */
 const stateHere = () => projectStateDir(process.cwd());
 const gwOpts = () => ({ stateDir: stateHere(), ...(flag("--config") ? { config: flag("--config") } : {}), ...(flags.has("--no-code-map") ? { codeMap: false } : {}) });
+/** In a folder an older cli-baton worked in without git, what `back`, `undo` and `changes` say (D-316), or null. */
+const olderFolderSaid = async () => { const { defaultSharedDir } = await import("../src/state.js"), copies = olderFolderCopies(process.cwd(), defaultSharedDir()); return copies && olderFolderWords(process.cwd(), copies); };
 const when = (ms) => (ms ? new Date(ms).toLocaleString() : "");
 
 const HELP = `cli-baton: when your coding agent hits its usage limit, the task keeps going on your other agents.
@@ -1101,7 +1103,7 @@ Then run \`${SELF} detect\` again. \`${SELF} doctor\` explains anything that loo
       // the same on your first prompt in the session a relay took over; for Codex and the rest, this.
       const { listRelays, relayActive } = await import("../src/relay.js"), { backNote } = await import("../src/restart-check.js"), { pidAlive } = await import("../src/supervise.js");
       const st = listRelays({ stateDir: stateHere() }).filter((r) => r.turns?.length).sort((a, b) => (b.startedAt ?? 0) - (a.startedAt ?? 0))[0];
-      if (!st) { console.log("No relay has worked in this folder yet, so there is nothing to catch up on."); return 0; }
+      if (!st) { console.log(await olderFolderSaid() ?? "No relay has worked in this folder yet, so there is nothing to catch up on."); return 0; }
       const note = backNote(st, { busy: relayActive(st) || (st.status === "waiting" && Boolean(st.pid) && pidAlive(st.pid, st.writtenAt)) });
       console.log(flags.has("--json") ? JSON.stringify({ note, status: st.status, branch: st.branch, turns: st.turns.length, stillOpen: st.stillOpen ?? [] }, null, 2) : note);
       return 0;
@@ -1111,7 +1113,7 @@ Then run \`${SELF} detect\` again. \`${SELF} doctor\` explains anything that loo
       // Gone with folders without git (D-295); typed all the same, they say where the work is and how to drop it.
       const { listRelays, goBackWords, relayActive } = await import("../src/relay.js");
       const st = listRelays({ stateDir: stateHere() }).filter((r) => r.branch).sort((a, b) => (b.startedAt ?? 0) - (a.startedAt ?? 0))[0];
-      if (!st) { console.log("No relay has worked in this folder, so there is nothing to show or undo."); return 0; }
+      if (!st) { console.log(await olderFolderSaid() ?? "No relay has worked in this folder, so there is nothing to show or undo."); return 0; }
       const into = st.into ?? st.startBranch;
       console.log(`The last relay's work is on a branch of its own, ${st.branch}${st.worktree ? ", so your files are as you left them" : ""}.`);
       if (into) console.log(`To see what it changed: git diff ${into}...${st.branch}`);
