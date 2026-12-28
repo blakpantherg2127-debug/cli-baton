@@ -1432,7 +1432,10 @@ async function runRelay(gw, o) {
     writeRelay(gw, st);
     info(`  the ${who} (${names}) is at its limit. Waiting until ${new Date(until).toLocaleString()}, then asking again.`);
     notify({ title: `cli-baton relay: waiting for the ${who}`, message: `The work passes its tests and waits for ${names}, which is at its limit. Continuing at ${new Date(until).toLocaleTimeString()}.` });
+    // Waiting hours for a reset, the computer may sleep (D-322).
+    o.awake?.release();
     await sleep(until - now(), o.signal);
+    await o.awake?.hold();
     delete st.waitingUntil;
     if (o.signal?.aborted) return await pausedResult();
     return "retry";
@@ -1713,7 +1716,9 @@ async function runRelay(gw, o) {
       notify({ title: "cli-baton relay: waiting", message: `Every agent is ${why.what}. Continuing at ${new Date(now() + wait).toLocaleTimeString()}.` });
       await emit("needs-you", { reason: "limit", until: now() + wait, branch: st.branch, outsideCode: outsideCodeEvent(st) }, { phone: "waiting", text: `Every agent is ${waitWhy(gw).what}; continuing at ${new Date(now() + wait).toLocaleTimeString()}.` });
       st.waitingUntil = now() + wait; writeRelay(gw, st);
+      o.awake?.release();
       await sleep(wait, o.signal);
+      await o.awake?.hold();
       delete st.waitingUntil;
       continue;
     }

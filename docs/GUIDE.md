@@ -74,6 +74,7 @@ your machine, the measurements in full, the other commands, and the library.
 | `notify-on` | done, stuck, waiting, needs-review | Which events send a phone message (also `limit-soon`). |
 | `quiet-hours` | none | No phone messages between these times, like `22:00-07:00`. |
 | `screenshot` | off | A done message on Telegram or Discord, and the dashboard, show up to three pictures of the page the work changed: before, after, and at phone size. Never on ntfy. `notify setup` offers it. |
+| `keep-awake` | on | While a relay works, the computer doesn't go to sleep by itself (the screen may still turn off). `plugged-in`: only on mains power. Not while it waits for a usage reset. Closing a laptop's lid still puts it to sleep. |
 | `never-touch` | none | Folders cli-baton never takes over or works in. A path inside a project (`secrets/`) is a folder the agents may not change there. |
 
 ```bash
@@ -332,6 +333,14 @@ While it runs it uses that one agent only, and starts no new turn at 90% of the 
 new one is yours), once the week gets ahead of pace, or as soon as you use Claude Code or Codex again. It then stops
 cleanly with its work saved and goes on another time; once done, the task leaves the list. It is never merged: you get
 a message with what was done and how much of the window it used, and review the branch as any relay's.
+
+**Keep awake:** while a relay is working, the computer doesn't go to sleep by itself, so a relay left to run
+overnight is still running in the morning. The screen may still turn off. On Windows a hidden PowerShell asks the
+system to stay awake (SetThreadExecutionState); on a Mac it is `caffeinate`; on Linux `systemd-inhibit`, where it
+exists. It ends with the relay, also when the relay is killed, and lets go while the relay waits hours for a usage
+reset. `cli-baton settings set keep-awake plugged-in` does it only on mains power, `off` never. If it can't (no
+`systemd-inhibit`, say), the relay says so once and carries on. **Closing a laptop's lid still puts it to sleep**:
+leave the lid open, or set what the lid does in your system's power settings.
 
 `cli-baton pause` stops every relay with its work saved and starts none until `cli-baton resume`, also after a
 restart of the computer: use it to play a game, or to keep your limits for something else. Ending cli-baton in

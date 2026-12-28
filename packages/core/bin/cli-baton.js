@@ -1067,7 +1067,11 @@ async function main() {
       const switchAt = flag("--switch-at") != null ? Number(String(flag("--switch-at")).replace(/%$/, "")) : setting("switch-at");
       if (switchAt !== undefined && !(switchAt >= 1 && switchAt <= 100)) { console.error("--switch-at takes a percent from 1 to 100 (100 turns the early switch off), like --switch-at 85"); return 2; }
       const notifyOn = new Set(setting("notify-on")), quiet = setting("quiet-hours");
-      const common = { ...(turnGate ? { turnGate } : {}), pausedAll: () => pausedAll, keepGoing: flags.has("--keep-going"), on: flag("--on")?.split(",").map((x) => x.trim()).filter(Boolean), maxTurns: num("--max-turns"), maxHours: num("--max-hours"),
+      // Keep the computer awake while it works (D-322); the helper ends with this process, also if it is killed.
+      const awake = (await import("../src/keep-awake.js")).keepAwake({ mode: setting("keep-awake"), say: (m) => console.error(m) });
+      process.once("exit", () => awake.close());
+      if (!flags.has("--plan") && !flags.has("--show-brief")) await awake.hold();
+      const common = { awake, ...(turnGate ? { turnGate } : {}), pausedAll: () => pausedAll, keepGoing: flags.has("--keep-going"), on: flag("--on")?.split(",").map((x) => x.trim()).filter(Boolean), maxTurns: num("--max-turns"), maxHours: num("--max-hours"),
         review: flags.has("--review") || flags.has("--review-by"), reviewBy: flag("--review-by"), reviewRounds: num("--review-rounds"),
         verifyRequirements: !flags.has("--no-verify-requirements"), verifyRounds: num("--verify-rounds"), correct: all("--correct"),
         maxCost: num("--max-cost"), maxTokens: num("--max-tokens") ?? setting("token-limit") ?? undefined, maxCrashes: num("--max-crashes"), setup: flag("--setup"), verifyTimeoutMs: flag("--verify-timeout") != null ? Math.round(Number(flag("--verify-timeout")) * 60000) || undefined : undefined,

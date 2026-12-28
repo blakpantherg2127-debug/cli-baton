@@ -31,6 +31,8 @@ if (withAgent.length) console.log(`# test runner: ${withAgent.length} folder(s) 
 delete env.CLI_BATON_STATE_DIR;
 // Your own settings and notification keys (D-266) are in a config folder: the tests get one of their own.
 delete env.CLI_BATON_CONFIG_DIR;
+// A relay holds the computer awake (D-322): the suite's hundreds of relays don't hold yours, and don't print that it can't.
+env.CLI_BATON_KEEP_AWAKE = "off";
 env.XDG_CONFIG_HOME = join(root, "config");
 if (process.platform === "darwin") env.HOME = join(root, "home");
 if (process.platform === "win32") env.USERPROFILE = join(root, "home");
