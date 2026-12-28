@@ -342,6 +342,11 @@ reset. `cli-baton settings set keep-awake plugged-in` does it only on mains powe
 `systemd-inhibit`, say), the relay says so once and carries on. **Closing a laptop's lid still puts it to sleep**:
 leave the lid open, or set what the lid does in your system's power settings.
 
+**Unused limit resets:** Codex can give an account a banked reset of its usage limit. When Codex hits its limit and
+its own account read says there is one, the limit message, `cli-baton status` and a waiting relay say so, and where
+to use it (in the Codex app: its profile menu, then the usage summary). cli-baton never uses one: that is your
+choice. For Claude Code this is said only if Claude Code itself reports such a reset.
+
 `cli-baton pause` stops every relay with its work saved and starts none until `cli-baton resume`, also after a
 restart of the computer: use it to play a game, or to keep your limits for something else. Ending cli-baton in
 Task Manager looks like a crash, so the relay would start again at the next login.

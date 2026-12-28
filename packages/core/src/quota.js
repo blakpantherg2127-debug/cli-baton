@@ -34,7 +34,9 @@ export function fromCodexRateLimits(resp, { now = Date.now() } = {}) {
   }
   // The protocol says: trust ordinaryUsageAllowed, never infer recovery from percentages.
   const allowed = typeof resp.ordinaryUsageAllowed === "boolean" ? resp.ordinaryUsageAllowed : null;
-  return { provider: "openai", source: "codex account/rateLimits", at: now, allowed, plan: snap.planType ?? null, windows };
+  // Banked limit resets (D-323): only counted and told, never used.
+  const credits = Number(resp.rateLimitResetCredits?.availableCount ?? snap.rateLimitResetCredits?.availableCount);
+  return { provider: "openai", source: "codex account/rateLimits", at: now, allowed, plan: snap.planType ?? null, windows, ...(credits > 0 ? { resetCredits: credits } : {}) };
 }
 
 function labelFor(mins) {
@@ -100,4 +102,20 @@ export function predictWall(prev, cur) {
   if (!(dt > 0) || !(du > 0)) return null;
   const at = cur.at + ((100 - b.usedPercent) / du) * dt;
   return b.resetsAt && at > b.resetsAt ? null : at;
+}
+
+const RESET_WHERE = {
+  codex: "in the Codex app: its profile menu, then the usage summary (\"1 reset available\")",
+  claude: "in Claude Code: /usage"
+};
+
+/**
+ * What to tell about unused limit resets (D-323): "Codex has 2 unused limit resets: you can use one in …; cli-baton
+ * never uses one." or null. `tool`: "codex" or "claude"; `snapshot`: its last reading, which says how many.
+ */
+export function unusedResets(tool, snapshot) {
+  const n = Number(snapshot?.resetCredits);
+  if (!(n > 0) || !RESET_WHERE[tool]) return null;
+  const name = tool === "codex" ? "Codex" : "Claude Code";
+  return `${name} has ${n} unused limit reset${n === 1 ? "" : "s"}: you can use one ${RESET_WHERE[tool]}. cli-baton never uses one.`;
 }

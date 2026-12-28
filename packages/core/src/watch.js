@@ -315,7 +315,7 @@ const TOOL_NAMES = { claude: "Claude Code", codex: "Codex" };
  * relay can work there at all ({ why, hint }: a folder without git, D-295), or null.
  * @returns {{cooled: string[], relay: "started"|"waiting"|"running"|"skipped"|null}}
  */
-export function actOnWall(gw, wall, { notify = () => {}, startRelay = null, refuse = () => null, now = Date.now, fallbackMs = 3600000 } = {}) {
+export function actOnWall(gw, wall, { notify = () => {}, startRelay = null, refuse = () => null, note = null, now = Date.now, fallbackMs = 3600000 } = {}) {
   const ids = Object.values(gw.config.targets).filter((t) => t.adapter === wall.tool).map((t) => t.id);
   const until = wall.until && wall.until > now() ? wall.until : now() + fallbackMs;
   for (const t of ids) gw.state.setCooldown([t], { until, cls: "quota", code: "QUOTA_LIMIT", reason: wall.reason, provider: gw.config.targets[t].provider });
@@ -339,8 +339,9 @@ export function actOnWall(gw, wall, { notify = () => {}, startRelay = null, refu
     : relay === "running" ? `${name} hit its limit (resets ${when}). The relay${where} carries on with your other agents.`
     : no ? `${name} hit its limit (resets ${when}), and cli-baton can't finish the task by itself: ${no.why}.${no.hint ? ` ${no.hint}` : ""} To carry on now with another agent: cli-baton continue${where}.`
     : `${name} hit its limit (resets ${when}). Continue elsewhere: cli-baton continue, or cli-baton relay --pickup${where}.`;
-  if (!wall.followUp || relay) notify({ title: `cli-baton: ${wall.handover ? `${name} handed over` : `${name} hit its limit`}`, message });
-  return { cooled: ids, relay, until, message };
+  const said = note ? `${message} ${note}` : message;
+  if (!wall.followUp || relay) notify({ title: `cli-baton: ${wall.handover ? `${name} handed over` : `${name} hit its limit`}`, message: said });
+  return { cooled: ids, relay, until, message: said };
 }
 
 /**
