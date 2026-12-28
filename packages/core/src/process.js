@@ -22,27 +22,28 @@ export function liveProcessCount() { return live.size; }
 // closed terminal, out of memory) runs no exit hook, and its agents, each in a process group of its own,
 // go on editing the worktree. The next relay in that place reads the list and stops them first.
 const ledgers = new Set();
-const ledgerName = new Map(); // child -> the program's name, to tell it from a process that got its number later
+const ledgerRow = new Map(); // child -> the program's name and its start, to tell it from a process that got its number later
 function writeLedgers() {
   if (!ledgers.size || isWin) return;
-  const rows = [...live].filter((c) => c.pid).map((c) => ({ pid: c.pid, cmd: ledgerName.get(c) ?? null }));
+  const rows = [...live].filter((c) => c.pid).map((c) => ({ pid: c.pid, ...ledgerRow.get(c) }));
   for (const f of ledgers) { try { writeFileSync(f, JSON.stringify(rows)); } catch { /* best effort: a full disk must not stop a turn */ } }
 }
-function track(child, r) { live.add(child); ledgerName.set(child, shortName(r.command === process.execPath && r.args[0] ? r.args[0] : r.command)); writeLedgers(); }
-function untrack(child) { live.delete(child); ledgerName.delete(child); writeLedgers(); }
+function track(child, r) { live.add(child); ledgerRow.set(child, { cmd: shortName(r.command === process.execPath && r.args[0] ? r.args[0] : r.command), at: Date.now() }); writeLedgers(); }
+function untrack(child) { live.delete(child); ledgerRow.delete(child); writeLedgers(); }
 
 /** Write down every child this process runs in `file` while it runs; `stopRecording` ends it. */
 export function recordChildrenIn(file) { if (file && !isWin) { ledgers.add(file); writeLedgers(); } return () => { ledgers.delete(file); try { rmSync(file, { force: true }); } catch { /* gone */ } }; }
 
 /**
  * Stop what a dead process wrote down in `file` and is still running: TERM its group, then KILL.
- * A number now used by another program is left alone. Returns the pids it stopped.
+ * A number now used by another process is left alone, also when it is the same program: after a restart
+ * of the computer it can be the user's own Claude Code. Returns the pids it stopped.
  */
 export async function stopLeftoverChildren(file, { graceMs = 2000 } = {}) {
   if (isWin || !file || !existsSync(file)) return [];
   let rows = [];
   try { rows = JSON.parse(readFileSync(file, "utf8")); } catch { rows = []; }
-  const ours = (Array.isArray(rows) ? rows : []).filter((r) => Number.isInteger(r?.pid) && r.pid > 1 && r.pid !== process.pid && groupAlive(r.pid) && runs(r.pid, r.cmd));
+  const ours = (Array.isArray(rows) ? rows : []).filter((r) => Number.isInteger(r?.pid) && r.pid > 1 && r.pid !== process.pid && groupAlive(r.pid) && runs(r.pid, r.cmd) && startedAround(r.pid, r.at));
   for (const r of ours) signalGroup(r.pid, "SIGTERM");
   const start = Date.now();
   while (ours.some((r) => groupAlive(r.pid)) && Date.now() - start < graceMs) await new Promise((ok) => setTimeout(ok, 25));
@@ -60,6 +61,19 @@ function runs(pid, cmd) {
     line = r.status === 0 ? r.stdout : "";
   }
   return line.includes(cmd);
+}
+
+/** Whether process `pid` started when the list says (within 30 seconds). When that can't be read: no. */
+function startedAround(pid, at) {
+  let t = NaN;
+  try { // Linux: clock ticks (100 a second) since the computer started, after the name, which can hold spaces
+    const ticks = Number(readFileSync(`/proc/${pid}/stat`, "utf8").replace(/^.*\) /s, "").split(" ")[19]);
+    t = (Number(/^btime (\d+)/m.exec(readFileSync("/proc/stat", "utf8"))[1]) + ticks / 100) * 1000;
+  } catch {
+    const r = spawnSync("ps", ["-o", "lstart=", "-p", String(pid)], { encoding: "utf8", timeout: 5000, env: { ...process.env, LC_ALL: "C" } });
+    if (r.status === 0) t = Date.parse(r.stdout.trim());
+  }
+  return Number.isFinite(at) && Math.abs(t - at) < 30000;
 }
 
 /**
