@@ -875,7 +875,7 @@ async function main() {
             const st = readRelay({ stateDir: projectStateDir(t.cwd) }, id), s = lo.taskState({ relayId: id }, st), done = s.state === "done";
             const used = lo.usageUsed(st?.leftover?.start, st?.leftover?.last);
             const how = done ? "it is done" : s.state === "again" ? `it stopped because ${st.leftoverStop ?? (st.pausedAll ? "cli-baton was paused" : "it was cut off")}, and goes on another time` : `it isn't started again: ${s.why}`;
-            const message = `On leftover ${name} usage, "${t.task.length > 80 ? `${t.task.slice(0, 79)}…` : t.task}": ${st?.turns?.length ?? 0} turn${st?.turns?.length === 1 ? "" : "s"}, and ${how}; ${used}. Its work is on ${st?.branch ?? "its branch"}, not merged.`;
+            const message = `On leftover ${name} usage, "${t.task.length > 80 ? `${t.task.slice(0, 79)}…` : t.task}": ${st?.turns?.length ?? 0} finished turn${st?.turns?.length === 1 ? "" : "s"}, and ${how}; ${used}. Its work is on ${st?.branch ?? "its branch"}, not merged.`;
             if (done) lo.removeLater(sharedDir, null, t.id); else lo.updateLater(sharedDir, t.id, { last: st?.leftoverStop ?? null, ...(s.state === "ended" ? { ended: s.why } : {}) });
             desktopNotify({ title: "cli-baton: leftover usage", message });
             console.log(`${new Date().toLocaleTimeString()}  ${message}`);
