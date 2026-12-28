@@ -136,6 +136,15 @@ export class DevicePairing {
   }
 }
 
+/**
+ * The link a phone's camera opens: the page's address with the pairing code after the #, the part a
+ * browser never sends. The https address when there is one. Null without an address.
+ */
+export function pairLink(urls, code) {
+  const u = (urls ?? []).find((x) => String(x).startsWith("https:")) ?? urls?.[0];
+  return u ? new URL(`#pair=${code}`, u).href : null;
+}
+
 const publicDevice = (d) => ({ id: d.id, name: d.name, createdAt: d.createdAt, lastSeenAt: d.lastSeenAt ?? null, expiresAt: d.expiresAt });
 
 /** The origins a page of this dashboard can have: loopback, each LAN address, and the Tailscale https name. */
