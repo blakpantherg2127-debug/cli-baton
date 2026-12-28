@@ -286,3 +286,51 @@ test("devices are kept with owner-only permissions where the OS has them", async
   assert.equal(statSync(p.file).mode & 0o777, 0o600);
   writeFileSync(join(p.dir, "unrelated"), "x");
 });
+
+test("pairing by camera: the computer's page shows a QR code that stays until it's used; the scanned page has the code filled in (D-300)", async () => {
+  const { s, close } = await start({ extra: { urls: ["http://192.168.1.20:4120/"] } });
+  try {
+    const script = (await (await fetch(`${s.url}/`)).text()).split("<script>")[1].split("</script>")[0];
+    const run = async (hash, respond) => {
+      const els = {}, on = {}, cleared = [];
+      const sandbox = {
+        document: { getElementById: (id) => (els[id] ??= { innerHTML: "", textContent: "", value: "", hidden: true }) },
+        location: { hash, pathname: "/" }, localStorage: { getItem: () => null, setItem() {} }, history: { replaceState: (a, b, to) => cleared.push(to) },
+        addEventListener: (name, f) => { on[name] = f; },
+        URLSearchParams, Date, Math, Number, String, Object, JSON, setInterval: () => 0, navigator: { userAgent: "Android" }, fetch: async (u, o) => respond(u, o)
+      };
+      const page = await new Function(...Object.keys(sandbox), `return (async () => { ${script}; await load(); return { load, newCode }; })();`)(...Object.values(sandbox));
+      return { els, on, cleared, location: sandbox.location, ...page };
+    };
+    const real = async (u, o = {}) => fetch(s.url + u, { ...o, headers: tokenHeaders({ origin: s.url }) });
+
+    // The computer: the code used to vanish at the next refresh, within ten seconds.
+    const pc = await run(`#token=${TOKEN}`, real);
+    assert.doesNotMatch(pc.els.devices.innerHTML, /<svg/);
+    await pc.newCode();
+    assert.match(pc.els.devices.innerHTML, /<svg class="qr"/);
+    const code = /class="code">(\d{6})</.exec(pc.els.devices.innerHTML)[1];
+    await pc.load();
+    assert.ok(pc.els.devices.innerHTML.includes(code), "still there after a refresh");
+
+    // The phone: scanned, the code is filled in and gone from the address; nothing is sent until the press.
+    const asked = [];
+    const phone = await run(`#pair=${code}`, async (u) => { asked.push(u); return { ok: false, status: 401, json: async () => ({ error: "token required", pair: true }) }; });
+    assert.equal(phone.els.paircode.value, code);
+    assert.match(phone.els.pairmsg.textContent, /filled in/);
+    assert.deepEqual(phone.cleared, ["/"]);
+    assert.ok(!asked.includes("/pair"));
+    // Scanned again with the page still open: only the part after the # changes, so nothing reloads.
+    phone.location.hash = "#pair=654321"; phone.on.hashchange();
+    assert.equal(phone.els.paircode.value, "654321");
+    const odd = await run("#pair=<b>12", async () => ({ ok: false, status: 401, json: async () => ({ pair: true }) }));
+    assert.equal(odd.els.paircode?.value ?? "", "", "only six digits are taken");
+
+    // Used: the code leaves the computer's page.
+    const paired = await fetch(`${s.url}/pair`, { method: "POST", headers: { "content-type": "application/json", origin: s.url }, body: JSON.stringify({ code, name: "Android" }) });
+    assert.equal(paired.status, 200);
+    await pc.load();
+    assert.doesNotMatch(pc.els.devices.innerHTML, /<svg|class="code"/);
+    assert.match(pc.els.devices.innerHTML, /Android/);
+  } finally { await close(); }
+});

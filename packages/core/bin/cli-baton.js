@@ -401,7 +401,11 @@ async function sayPaused() {
 
 async function main() {
   // Only the tests set this: a crash on purpose, to check what a tester sees (D-210).
-  if (cmd === "__crash" && process.env.CLI_BATON_TEST_CRASH === "1") throw new TypeError(`a deliberate crash for the test (${process.env.CLI_BATON_TEST_CRASH_DETAIL ?? ""})`);
+  if (cmd === "__crash" && process.env.CLI_BATON_TEST_CRASH === "1") {
+    const code = process.env.CLI_BATON_TEST_CRASH_CODE;
+    if (code) throw Object.assign(new Error(`${code}: a deliberate failure for the test, open`), { code, syscall: "open", path: `${process.cwd()}/project/.clibaton` });
+    throw new TypeError(`a deliberate crash for the test (${process.env.CLI_BATON_TEST_CRASH_DETAIL ?? ""})`);
+  }
   // First run: one line pointing at `setup`, on a terminal only, until setup has run once.
   if (process.stdout.isTTY && !["setup", "help", "--help", "-h", "version", "--version", "-v", "wall", "mcp", "uninstall", "upgrade"].includes(cmd) && !process.env.CLI_BATON_NO_TIP) {
     try { const ins = await import("../src/install.js"); if (!ins.setupDone()) console.error("Tip: run `cli-baton setup` once to check your agents and start the watcher.\n"); } catch { /* never block a command on the tip */ }
@@ -499,9 +503,9 @@ async function main() {
       console.log(`cli-baton ${info.version} (${info.method === "script" ? `installed by the install script in ${info.appDir}` : info.method === "git" ? `git checkout in ${info.appDir}` : info.method})`);
       if (plan.note) console.log(plan.note);
       if (!plan.steps.length) return 0;
-      if (flags.has("--check") || flags.has("--dry-run")) { for (const s of plan.steps) console.log(`  would run: ${s.cmd.join(" ")}${s.cwd ? `   (in ${s.cwd})` : ""}   # ${s.why}`); return 0; }
+      if (flags.has("--check") || flags.has("--dry-run")) { for (const s of plan.steps.filter((x) => !x.quiet)) console.log(`  would run: ${s.cmd.join(" ")}${s.cwd ? `   (in ${s.cwd})` : ""}   # ${s.why}`); return 0; }
       for (const s of plan.steps) {
-        console.log(`→ ${s.why}: ${s.cmd.join(" ")}`);
+        if (!s.quiet) console.log(`→ ${s.why}: ${s.cmd.join(" ")}`);
         const r = ins.runStep(s);
         if (!r.ok) { console.error(`✗ failed${r.detail ? `:\n${r.detail}` : ""}\nNothing after this step ran. Your installed version still works.`); return 1; }
       }
@@ -1279,10 +1283,16 @@ Then run \`${SELF} detect\` again. \`${SELF} doctor\` explains anything that loo
       const wantLan = flags.has("--lan"), wantTs = flags.has("--tailscale");
       let remote = null;
       if (wantLan || wantTs) {
-        const { DevicePairing, privateAddresses } = await import("../src/remote-access.js");
+        const { DevicePairing, privateAddresses, pairLink } = await import("../src/remote-access.js");
         const lanHosts = wantLan ? privateAddresses() : [];
         if (wantLan && !lanHosts.length) { console.error("--lan: this machine has no private LAN address (10.x, 172.16-31.x, 192.168.x or fd00::/8); cli-baton never listens on a public one."); await gw.close(); return 1; }
-        const showCode = (c) => console.log(`pairing code: ${c.code} (one device, until ${new Date(c.expiresAt).toLocaleTimeString()})`);
+        const { qrText } = await import("../src/qr.js");
+        const showCode = (c) => {
+          // A picture only where someone can point a camera at it, not in a log (D-300).
+          const link = pairLink(remote.urls, c.code), qr = link && process.stdout.isTTY && process.env.TERM !== "dumb" ? qrText(link) : null;
+          if (qr) console.log(`\nPoint your phone's camera at this and open the link:\n${qr}\nOr type the address above and this code.`);
+          console.log(`pairing code: ${c.code} (one device, until ${new Date(c.expiresAt).toLocaleTimeString()})`);
+        };
         remote = { lanHosts, httpsOrigins: [], urls: [], pairing: new DevicePairing({ dir: defaultSharedDir() }), onCode: showCode };
       }
       let s;
@@ -1297,7 +1307,7 @@ Then run \`${SELF} detect\` again. \`${SELF} doctor\` explains anything that loo
       }
       console.log(`dashboard: ${s.url}/#token=${token}`);
       console.log("(the link carries your local token; it never leaves this machine)");
-      if (!remote) console.log("To open it on your phone too, on the same Wi-Fi: cli-baton dashboard --lan (it prints an address and a code)");
+      if (!remote) console.log("To open it on your phone too, on the same Wi-Fi: cli-baton dashboard --lan (it shows a code to point the camera at)");
       let ts = null;
       if (remote) {
         remote.urls.push(...s.lanUrls);
@@ -1714,6 +1724,8 @@ main().then((code) => { if (code !== undefined) process.exitCode = code; }, asyn
     process.exitCode = 1;
     return;
   }
+  const disk = crash.diskTrouble(e);
+  if (disk) { console.error(disk); process.exitCode = 1; return; }
   let saved = null, file = null;
   try {
     const { defaultSharedDir } = await import("../src/state.js");

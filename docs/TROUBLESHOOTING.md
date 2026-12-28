@@ -26,6 +26,12 @@ terminal kept separate relay lists and usage readings. cli-baton now keeps it in
 from each kind of terminal (D-192). Relays started before that keep their worktrees where they were.
 A watcher still running the old version writes to the old place: restart it (`cli-baton watch`). `cli-baton doctor` shows where state is, whether the old state was copied, and any watcher still running from the old folder.
 
+**`cli-baton upgrade` says "Your local changes to the following files would be overwritten by merge:
+packages/core/bin/cli-baton.js"** (installed with the install script before 28 December 2026). npm marks
+that file executable in the app folder, and git took the mark for a change of yours, so every update
+that touched the file stopped there. Your installed version still works. Run the install line from the
+README again: it updates the app folder in place and fixes this for good (D-310).
+
 **"the setup command `npm ci` left a broken link in node_modules, twice"** (relay, before any agent).
 A link npm made in the relay's worktree points to a folder that doesn't exist, so the tests would
 fail for a reason no agent can fix in the code. On Windows, the usual cause was cli-baton's folder
@@ -223,9 +229,10 @@ out or was unreachable. The relay waits a short cooldown and carries on.
   control, the pairing code and the device cookie can be read by others on it. Use it at home,
   and `--tailscale` elsewhere. cli-baton refuses to listen on a public address or 0.0.0.0.
 
-**Pairing a phone.** The terminal prints a 6-digit code when the dashboard starts; on the
-computer's page, **Pair a device** makes a new one. Open the printed address on the phone, type
-the code, and press **Pair this device**. A code works once, for 10 minutes. The phone then keeps
+**Pairing a phone.** The terminal shows a square QR code when the dashboard starts; on the
+computer's page, **Pair a device** makes a new one. Point the phone's camera at it, open the link,
+and press **Pair this device**: the code is already filled in. Without a camera, open the printed
+address on the phone and type the 6-digit code. A code works once, for 10 minutes. The phone then keeps
 a device cookie for 30 days: it sees the page and can press **Finish it unattended**, **Resume**
 and **Dismiss**. It can't make pairing codes. Paired devices are listed under **Devices** with
 **Revoke**. Only a hash of each device's secret is stored, in cli-baton's shared state folder

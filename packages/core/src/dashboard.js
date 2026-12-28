@@ -23,9 +23,11 @@ import { refreshClaudeUsage } from "./claude-usage.js";
 import { trackRecordFor } from "./track-record.js";
 import { learnerFor, checkMerges } from "./learn.js";
 import { GatewayError } from "./errors.js";
-import { readCookie, deviceCookie, allowedOrigins, allowedHosts, isPrivateAddress } from "./remote-access.js";
+import { readCookie, deviceCookie, allowedOrigins, allowedHosts, isPrivateAddress, pairLink } from "./remote-access.js";
+import { qrSvg } from "./qr.js";
 import { readEvents as readEventLog } from "./events.js";
 import { projectStateDir, openRelayLog, inGit } from "./project-folder.js";
+import { pausedSince } from "./pause.js";
 
 const LOOPBACK = new Set(["127.0.0.1", "::1", "localhost"]);
 // Finished includes the relays that stopped short of done: waiting for an approval that nobody
@@ -88,7 +90,14 @@ export function mergedInto(repo, branch, into) {
   return new Promise((ok) => execFile("git", ["-C", repo, "merge-base", "--is-ancestor", branch, into], { timeout: 10000, windowsHide: true }, (e) => ok(!e ? true : e.code === 1 ? false : null)));
 }
 // Stopped sessions the user said not to finish, kept in the gateway's state folder (the last 200).
-const dismissedFile = (gw) => (gw.stateDir ? join(gw.stateDir, "dashboard-dismissed.json") : null);
+// `cli-baton dashboard` has no project state folder, only the shared one: dismissing a stopped session there
+// answered 500 every time (D-313).
+const dismissedFile = (gw) => { const dir = gw.stateDir ?? gw.sharedDir; return dir ? join(dir, "dashboard-dismissed.json") : null; };
+/** Why nothing may start now (cli-baton is paused), in words, or null. */
+function pausedWhy(gw) {
+  const since = pausedSince(gw.sharedDir ?? null);
+  return since ? `cli-baton is paused since ${new Date(since).toLocaleString()}, so nothing was started. Lift it with: cli-baton resume` : null;
+}
 export function dismissedSessions(gw) { const f = dismissedFile(gw); try { return f ? JSON.parse(readFileSync(f, "utf8")).sessions ?? [] : []; } catch { return []; } }
 function dismissSession(gw, key) { const f = dismissedFile(gw); if (!f) return false; const list = [...new Set([...dismissedSessions(gw), key])].slice(-200); mkdirSync(join(f, ".."), { recursive: true }); writeFileSync(f, JSON.stringify({ sessions: list })); return true; }
 const isVerified = (r) => r.status === "done" && Boolean(r.verification?.ok && r.verification.full);
@@ -299,7 +308,7 @@ ul{margin:6px 0 0 18px;padding:0}button.copy{font-size:12px;margin-left:6px}deta
 .start ol{margin:8px 0 0 20px;padding:0}.start li{margin:0 0 12px}.start pre{margin:4px 0 0;padding:8px 10px;background:var(--chip);border-radius:6px;white-space:pre-wrap;overflow-wrap:anywhere}.start pre code{font-size:13px}
 #act1{display:flex;flex-direction:column}#act1[hidden]{display:none}#act1.busy #runsec{order:-1}.gone{color:var(--muted);font-size:13px;border-style:dashed}
 .evs{margin-top:6px;font-size:13px}.ev{padding:1px 0}
-#pairbox input{font-size:22px;letter-spacing:.2em;width:8em;padding:8px}.code{font-size:28px;font-weight:700;letter-spacing:.15em}
+svg.qr{display:block;width:240px;max-width:100%;margin:10px 0;border-radius:6px}#pairbox input{font-size:22px;letter-spacing:.2em;width:8em;padding:8px}.code{font-size:28px;font-weight:700;letter-spacing:.15em}
 @media (max-width:640px){#act1.busy #runsec{order:0}main{padding:14px 10px 40px;overflow-wrap:anywhere}.act button,#pairbox button,#devices button,#settings button,#rc{display:block;width:100%;min-height:44px;padding:10px 16px;font-size:16px;margin:6px 0}button.copy{display:none}.start button.copy{display:block;width:100%;min-height:44px;margin:6px 0 0;font-size:16px}.act .rs{display:block;margin-top:4px}.row{flex-direction:column;gap:2px}.st{white-space:normal}.stat{min-width:0;flex:1 1 30%;padding:8px}.stat b{font-size:18px}table,tbody,tr,td{display:block;width:100%;max-width:100%}table{font-size:14px}th,tr:first-child:has(th){display:none}select,input{min-height:40px;font-size:16px;max-width:100%}tr{border:1px solid var(--line);border-radius:10px;padding:6px 10px;margin:0 0 8px}td{border:0;padding:3px 0;overflow-wrap:anywhere}td[data-label]::before{content:attr(data-label);display:block;color:var(--muted);font-size:12px}code{word-break:break-all}#pairbox input{width:100%}}</style></head><body><main>
 <h1>cli-baton</h1><p class="sub" id="sub">Loading…</p><div id="pairbox" hidden><p>Enter the 6-digit code shown on the computer running <code>cli-baton dashboard</code>.</p><form id="pairform"><input id="paircode" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" maxlength="6" required aria-label="pairing code"> <button type="submit">Pair this device</button></form><p class="muted" id="pairmsg"></p></div><div class="stats" id="stats"></div>
 <div id="start" hidden></div><div id="act1"><div><h2>Needs you</h2><div id="needs"></div></div>
@@ -383,11 +392,18 @@ function learned(l){if(!l||!l.relays)return'<p class="empty">Nothing yet: cli-ba
  const k=l.kinds.map((k)=>'<tr><td>'+esc(k.kind)+(k.few?' <span class="muted">('+k.relays+' relay'+(k.relays===1?'':'s')+': too few to be sure)</span>':'')+'</td><td>'+(k.best?esc(k.best.arm)+' <span class="muted">'+Math.round(k.best.mean*100)+'% over '+k.best.n+'</span>':'<span class="muted">–</span>')+'</td><td>'+(Object.entries(k.briefs).map(([v,b])=>esc(v)+': '+b.firstTurnDone+'/'+b.relays).join(", ")||'<span class="muted">–</span>')+'</td><td>'+k.verified+' verified, '+k.merged+' merged</td></tr>').join("");
  const c=l.checkers.map((c)=>'<span class="chip '+(c.n>=3&&c.trust<0.5?'bad':'')+'">'+esc(c.id)+' '+Math.round(c.trust*100)+'%'+(c.n<3?' (few)':'')+'</span>').join("");
  return '<table><tr><th>kind of task</th><th>best start</th><th>brief: done on turn 1</th><th>results</th></tr>'+k+'</table>'+(c?'<p class="muted">Checker trust: '+c+'</p>':'')}
-function devices(a){if(!a){$("devwrap").hidden=false;put("devices",'<p class="muted">To open this page on your phone, on the same Wi-Fi: stop this dashboard (Ctrl+C) and start it with <code>cli-baton dashboard --lan</code> '+copy("cli-baton dashboard --lan","copy")+'. It prints the address to type and a code.</p>');return}$("devwrap").hidden=false;
+// A pairing code stays until it is used or too old. It used to go at the next refresh (D-300).
+let access=null,pcode=null;
+function codeOut(a){if(pcode&&pcode.ok&&(pcode.expiresAt<=Date.now()||a.devices.some((x)=>!pcode.had.includes(x.id))))pcode=null;if(!pcode)return "";
+ return pcode.ok?(pcode.qr?'<span class="muted">Point your phone camera at this and open the link, or type the address and the code.</span>'+pcode.qr:"")+'code <span class="code">'+esc(pcode.code)+'</span> <span class="muted">· good for one device until '+new Date(pcode.expiresAt).toLocaleTimeString()+'</span>':'<span class="bad">'+esc(pcode.error)+'</span>'}
+function devices(a){access=a;if(!a){$("devwrap").hidden=false;put("devices",'<p class="muted">To open this page on your phone, on the same Wi-Fi: stop this dashboard (Ctrl+C) and start it with <code>cli-baton dashboard --lan</code> '+copy("cli-baton dashboard --lan","copy")+'. Then point your phone camera at the square code it shows.</p>');return}$("devwrap").hidden=false;
  const list=a.devices.length?'<table><tr><th>device</th><th>paired</th><th>last seen</th><th></th></tr>'+a.devices.map((x)=>'<tr><td>'+esc(x.name)+(x.id===a.you?' <span class="muted">(this one)</span>':'')+'</td><td>'+at(x.createdAt)+'</td><td>'+(x.lastSeenAt?rel(x.lastSeenAt):'')+'</td><td><button type="button" class="revoke" data-id="'+esc(x.id)+'">Revoke</button></td></tr>').join("")+'</table>':'<p class="empty">No device paired yet.</p>';
- $("devices").innerHTML=(a.urls.length?'<p class="muted">Open on the other device: '+a.urls.map((u)=>'<code>'+esc(u)+'</code>').join(" or ")+'</p>':'')+(a.via==="token"?'<p><button type="button" id="newcode">Pair a device</button> <span id="codeout"></span></p>':'')+list}
+ put("devices",(a.urls.length?'<p class="muted">Open on the other device: '+a.urls.map((u)=>'<code>'+esc(u)+'</code>').join(" or ")+'</p>':'')+(a.via==="token"?'<p><button type="button" id="newcode">Pair a device</button> </p><div id="codeout">'+codeOut(a)+'</div>':'')+list)}
 async function newCode(){const r=await fetch("/pair/code",{method:"POST",headers:auth()});const j=await r.json().catch(()=>({}));
- $("codeout").innerHTML=j.ok?'code <span class="code">'+esc(j.code)+'</span> <span class="muted">· good for one device until '+new Date(j.expiresAt).toLocaleTimeString()+'</span>':'<span class="bad">'+esc(j.error||r.status)+'</span>'}
+ pcode={...j,error:j.error||r.status,had:access.devices.map((x)=>x.id)};devices(access)}
+// Opened from the QR code: the code is filled in, and the person still presses the button.
+function scanned(){const c=new URLSearchParams(location.hash.slice(1)).get("pair")||"";if(!/^[0-9]{6}$/.test(c))return;$("paircode").value=c;$("pairmsg").textContent="The code is filled in: press the button.";history.replaceState(null,"",location.pathname)}
+scanned();if(typeof addEventListener==="function")addEventListener("hashchange",scanned);
 async function pair(e){e.preventDefault();$("pairmsg").textContent="pairing…";
  const r=await fetch("/pair",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({code:$("paircode").value,name:/iPhone|iPad/.test(navigator.userAgent)?"iPhone":/Android/.test(navigator.userAgent)?"Android":"browser"})});
  const j=await r.json().catch(()=>({}));if(j.ok){$("pairmsg").textContent="";load().then(null,()=>{})}else $("pairmsg").textContent=j.reason||j.error||("not paired ("+r.status+")")}
@@ -591,7 +607,8 @@ export async function serveDashboard({ gateway, token, host = "127.0.0.1", port 
         if (a.via !== "token") return send(403, { error: "pairing codes are made on the computer running cli-baton" });
         const c = remote.pairing.newCode();
         remote.onCode?.(c);
-        return send(200, { ok: true, ...c });
+        const link = pairLink(remote.urls, c.code);
+        return send(200, { ok: true, ...c, qr: link ? qrSvg(link) : null });
       }
       if (remote && req.method === "POST" && url.pathname === "/devices/revoke") {
         const a = allow(req, { post: true });
@@ -627,6 +644,7 @@ export async function serveDashboard({ gateway, token, host = "127.0.0.1", port 
         const key = `${path}|${id}`, prev = resumed.get(key);
         if (prev === "starting" || (prev && isAlive(prev))) return send(409, { ok: false, reason: `already resumed${prev === "starting" ? "" : ` (pid ${prev})`}; it is still running` });
         if (row.phase !== "interrupted") return send(409, { ok: false, reason: `relay ${id} is ${row.phase === "finished" ? row.status : row.phase}, not interrupted` });
+        if (pausedWhy(gateway)) return send(409, { ok: false, reason: pausedWhy(gateway) });
         resumed.set(key, "starting"); // no await between the check and this: a second click can't slip in
         let started;
         try { started = await launch({ cwd: path, id }); } catch (e) { resumed.delete(key); throw e; }
@@ -718,6 +736,8 @@ export async function serveDashboard({ gateway, token, host = "127.0.0.1", port 
         if (!s) return send(404, { ok: false, reason: "not a stopped session this dashboard lists" });
         if (s.busy) return send(409, { ok: false, reason: "a relay is already running in that folder" });
         if (s.why) return send(409, { ok: false, reason: `${s.why}. ${s.hint ?? ""}`.trim() });
+        // The relay would refuse and say so only in its log, while this page said "started" (D-313).
+        if (pausedWhy(gateway)) return send(409, { ok: false, reason: pausedWhy(gateway) });
         const key = `pickup|${tool}|${session}`, prev = resumed.get(key);
         if (prev === "starting" || (prev && isAlive(prev))) return send(409, { ok: false, reason: `already started${prev === "starting" ? "" : ` (pid ${prev})`}; it is still running` });
         resumed.set(key, "starting");

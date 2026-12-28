@@ -60,6 +60,23 @@ export function saveCrash(e, { stateDir, argv = process.argv.slice(2), env = pro
   } catch { return null; }
 }
 
+/**
+ * A disk that is full or a folder cli-baton may not write to is the computer's state, not a bug (D-312):
+ * the plain sentence for it, or null for any other error. Found by running out of space and by a
+ * read-only project: both crashed with a stack trace and asked for a bug report.
+ */
+export function diskTrouble(e) {
+  // A write through an open file has no path: the sentence then says what it can.
+  if (typeof e?.syscall !== "string") return null;
+  const where = typeof e?.path === "string" && e.path ? e.path : null;
+  const again = "then run the same command again; a relay that stopped this way carries on with `cli-baton relay --resume`.";
+  if (e.code === "ENOSPC" || e.code === "EDQUOT") return `${where ? `The disk that holds ${where}` : "The disk cli-baton writes to"} is full${e.code === "EDQUOT" ? " (your share of it)" : ""}, so cli-baton couldn't write there. Free some space, ${again}`;
+  if (e.code === "EROFS") return `cli-baton can't write to ${where ?? "a file it needs"}: that disk is read-only. Use a folder on a disk you can write to, ${again}`;
+  // Starting a program that may not run (an agent's file, say) is something else; its own words are better.
+  if ((e.code === "EACCES" || e.code === "EPERM") && where && !e.syscall.startsWith("spawn")) return `cli-baton can't read or write ${where}: no permission, or another program has it open. Give your user access to it (for cli-baton's own state, CLI_BATON_STATE_DIR can name another folder), ${again}`;
+  return null;
+}
+
 /** What the tester sees. */
 export function crashLines({ saved = true, file = null } = {}) {
   return [

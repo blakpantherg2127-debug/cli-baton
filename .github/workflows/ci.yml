@@ -67,6 +67,9 @@ jobs:
         run: node packages/core/scripts/python-e2e.mjs
       - name: One-command install, upgrade and uninstall (temporary folders only)
         run: node scripts/install-check.mjs
+      - name: Upgrading installs from the last two weeks that have relays (temporary folders only)
+        if: runner.os == 'Linux'
+        run: node scripts/upgrade-check.mjs
       - name: Packages build
         run: npm run pack:check
       - name: Publish dry run

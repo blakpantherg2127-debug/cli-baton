@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { mkdtempSync, readFileSync, existsSync, writeFileSync, mkdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { spawn } from "node:child_process";
 import { runProcess, envIn, pidAlive, liveProcessCount, findExecutable, resolveCommand, npmShimTarget } from "../src/process.js";
 import { GatewayError } from "../src/errors.js";
 
@@ -106,4 +107,34 @@ test("a .cmd wrapper around a native .exe runs that .exe: npm's shim for Claude 
   // Anything more than that still needs a shell, and is still refused.
   writeFileSync(join(dir, "busy.cmd"), `@ECHO off\r\nset X=1\r\n"${exe}" %*\r\n`);
   assert.throws(() => resolveCommand(join(dir, "busy.cmd")), (e) => e.code === "CLI_NOT_FOUND");
+});
+
+test("stopLeftoverChildren stops what a dead relay wrote down, and leaves a number another program now uses alone (D-311)", { skip: process.platform === "win32" && "POSIX process groups" }, async () => {
+  const { recordChildrenIn, stopLeftoverChildren, runProcess: run } = await import("../src/process.js");
+  const dir = mkdtempSync(join(tmpdir(), "ledger-")), file = join(dir, "relay.agents.json");
+  const stop = recordChildrenIn(file);
+  const pending = run({ bin: process.execPath, args: ["-e", "setTimeout(() => {}, 30000)"], timeoutMs: 60000 }).catch(() => {});
+  for (let i = 0; i < 100 && !(existsSync(file) && JSON.parse(readFileSync(file, "utf8")).length); i++) await new Promise((r) => setTimeout(r, 20));
+  const rows = JSON.parse(readFileSync(file, "utf8"));
+  assert.equal(rows.length, 1, "the running child is written down");
+  const saved = readFileSync(file, "utf8");
+  stop(); // as if this process were gone: only the file is left
+  writeFileSync(file, saved);
+  // A row whose program name doesn't match is someone else's process now: left alone.
+  const other = spawn(process.execPath, ["-e", "setTimeout(() => {}, 30000)"], { detached: true, stdio: "ignore" });
+  writeFileSync(file, JSON.stringify([...rows, { ...rows[0], pid: other.pid, cmd: "not-the-agent" }]));
+  const stopped = await stopLeftoverChildren(file, { graceMs: 1000 });
+  assert.deepEqual(stopped, [rows[0].pid]);
+  const alive = (pid) => { try { process.kill(pid, 0); return true; } catch { return false; } };
+  assert.ok(alive(other.pid), "another program with a written-down number is not touched");
+  assert.ok(!existsSync(file), "the list is gone once read");
+  // The same program with the same number, but started at another time (a list from before the computer
+  // restarted): the user's own Claude Code, say. Left alone too, and so is a row without a time.
+  writeFileSync(file, JSON.stringify([{ ...rows[0], pid: other.pid, at: Date.now() - 3600000 }]));
+  assert.deepEqual(await stopLeftoverChildren(file, { graceMs: 1000 }), []);
+  writeFileSync(file, JSON.stringify([{ pid: other.pid, cmd: rows[0].cmd }]));
+  assert.deepEqual(await stopLeftoverChildren(file, { graceMs: 1000 }), []);
+  assert.ok(alive(other.pid), "a process started at another time is not touched");
+  other.kill("SIGKILL");
+  await pending;
 });

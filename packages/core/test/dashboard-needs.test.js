@@ -206,3 +206,29 @@ test("a takeover in your checkout has no id: its card still has Dismiss, Create 
     assert.equal((await report()).finished.find((r) => r.path === stuck).dismissed, true);
   } finally { await s.close(); }
 });
+
+test("the dashboard `cli-baton dashboard` runs: Dismiss on a stopped session works, and Finish it says cli-baton is paused instead of 'started' (D-313)", async () => {
+  const now = Date.now();
+  const { env, project } = agentHome(now);
+  git(project, "init", "-q");
+  const shared = tmp("needs-shared-");
+  // As the CLI builds it: no project state folder, only the shared one.
+  const gw = { env, stateDir: null, sharedDir: shared, status: () => ({ targets: [] }), sessionStore: { list: () => [] }, redact: (s) => s, config: { targets: {} } };
+  const started = [];
+  const token = "needs-token-0123456789abcdef";
+  const s = await serveDashboard({ gateway: gw, token, port: 0, cwds: () => [], alive: () => false, launchPickup: async (o) => { started.push(o); return { pid: 4343 }; } });
+  const post = (path, body) => fetch(s.url + path, { method: "POST", headers: { "content-type": "application/json", authorization: `Bearer ${token}` }, body: JSON.stringify(body) });
+  try {
+    const { pause, unpause } = await import("../src/pause.js");
+    pause(shared);
+    const held = await post("/pickup", { cwd: project, tool: "claude", session: "aaaa1111" });
+    assert.equal(held.status, 409, "nothing is started while cli-baton is paused");
+    assert.match((await held.json()).reason, /paused.*cli-baton resume/);
+    assert.equal(started.length, 0);
+    unpause(shared);
+    const r = await post("/dismiss", { session: "claude|aaaa1111" });
+    assert.equal(r.status, 200, "Dismiss works without a project state folder");
+    const d = await (await fetch(s.url + "/dashboard.json", { headers: { authorization: `Bearer ${token}` } })).json();
+    assert.ok(!d.stopped.some((x) => x.sessionId === "aaaa1111"), "and the session is no longer listed");
+  } finally { await s.close(); }
+});

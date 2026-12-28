@@ -17,7 +17,7 @@ import { join, dirname, basename, relative, resolve } from "node:path";
 import { createHash, randomBytes } from "node:crypto";
 import { GatewayError } from "./errors.js";
 import { firstRunLines } from "./first-run.js";
-import { runProcess } from "./process.js";
+import { runProcess, recordChildrenIn, stopLeftoverChildren } from "./process.js";
 import { continuationTargets, resolveOn, pickUp } from "./continue.js";
 import { ignoreStateDir, scopeText, scopeLine } from "./interactive.js";
 import { unlinkOutsideLinks, brokenLinks } from "./links.js";
@@ -624,10 +624,19 @@ function stepAside(o, locks) {
 }
 
 /** One relay per checkout at a time (two would commit over each other); worktree relays each have their own. */
-function lockRelay(gw, o, st) {
+async function lockRelay(gw, o, st, info = () => {}) {
   const name = st.worktree ? `relay-${st.id}.lock` : "relay.lock";
   const lock = takeRelayLock(gw.stateDir, process.pid, name);
   if (!lock.ok) throw new GatewayError(`${st.worktree ? `the relay ${st.id}` : "a relay in this folder"} is already running (pid ${lock.pid})`, { code: "INVALID_REQUEST", hint: "Wait for it to finish, or stop it with Ctrl-C in its terminal; `cli-baton relay --resume` carries on later." });
+  // A relay killed outright leaves its agent at work in the same place: stop it before anything goes on
+  // there, so two never edit at once, then write down this relay's own agents (D-311).
+  if (gw.stateDir) {
+    const children = join(gw.stateDir, name.replace(/\.lock$/, ".agents.json"));
+    const stopped = await stopLeftoverChildren(children);
+    if (stopped.length) info(`  stopped ${stopped.length === 1 ? "the agent" : `${stopped.length} agents`} the cut-off relay left running (pid ${stopped.join(", ")}), so two don't work here at once`);
+    const stop = recordChildrenIn(children), release = lock.release;
+    lock.release = () => { stop(); release(); };
+  }
   o.locks.push(Object.assign(lock, { st })); // `relay` marks it paused when it is interrupted
 }
 
@@ -851,7 +860,7 @@ async function runRelay(gw, o) {
         setup: o.setup === "none" ? null : o.setup ?? detectSetup(topDir), ...(o.queue ? { queue: o.queue } : {}),
         review: o.review ? { by: o.reviewBy ?? null } : null, reviews: [], sessionId: `relay-${id}`, startedAt: now(), status: "running", turns: [] };
       fresh = true;
-      lockRelay(gw, o, st);
+      await lockRelay(gw, o, st, info);
       const dirtyHere = await git(o.cwd, ["status", "--porcelain", "--", ".", ":(exclude).clibaton"], o.signal);
       if (dirtyHere.out) info(`  (your uncommitted changes stay in your checkout and are not part of this relay; it starts from commit ${String(base).slice(0, 8)})`);
       writeRelay(gw, st);
@@ -903,7 +912,7 @@ async function runRelay(gw, o) {
     const base = (await git(o.cwd, ["rev-parse", "HEAD"], o.signal)).out || null;
     // The branch the user was on: a done relay puts the checkout back there (D-215).
     const startBranch = (await git(o.cwd, ["branch", "--show-current"], o.signal)).out || null;
-    lockRelay(gw, o, { worktree: null });
+    await lockRelay(gw, o, { worktree: null }, info);
     const sw = await git(o.cwd, ["switch", "-c", branch], o.signal);
     if (!sw.ok) throw new GatewayError(`could not create branch ${branch}: ${gitError(sw.err)}`, { code: "INVALID_REQUEST", hint: "Check that git can write to this repository (no rebase or merge in progress, no lock left in .git), then run it again." });
     // The next agent is told what that commit holds: it heard of the files the session edited, not of the
@@ -920,7 +929,7 @@ async function runRelay(gw, o) {
     await emit("relay-started", { goal: st.goal ?? st.pickedUp?.task ?? null, branch }); // a pickup's task (D-221)
     info(`Relay started on branch ${branch} (session ${st.sessionId}). Stop any time with Ctrl-C; \`cli-baton relay --resume\` carries on.`);
   } else if (st.worktree) {
-    lockRelay(gw, o, st);
+    await lockRelay(gw, o, st, info);
     const crashed = st.status === "running";
     reopen(st);
     st.status = "running";
@@ -933,7 +942,7 @@ async function runRelay(gw, o) {
     writeRelay(gw, st);
     await recoverInFlight(gw, st, { ...o, cwd: st.worktree, byUser }, info, now);
   } else {
-    lockRelay(gw, o, st);
+    await lockRelay(gw, o, st, info);
     const cur = await git(o.cwd, ["branch", "--show-current"], o.signal);
     if (cur.out !== st.branch) {
       const sw = await git(o.cwd, ["switch", st.branch], o.signal);
