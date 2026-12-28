@@ -71,6 +71,14 @@ test("what an older cli-baton kept of a relay without git breaks nothing", { tim
   put(old, { "folder.json": JSON.stringify({ root, state: join(old, "state"), running: true, job: { at: Date.now() } }), "state/relay.json": JSON.stringify({ version: 1, plain: root, status: "running", pid: 1, startedAt: Date.now(), branch: "main", turns: [] }) });
   put(m.shared, { "relays.json": JSON.stringify({ relays: { [root]: { cwd: root, at: Date.now() }, [`${root}#x`]: { cwd: root, id: "x", at: Date.now() } } }) });
   for (const a of [["status"], ["dashboard", "--text"], ["relay", "--resume-all"], ["back"], ["undo"], ["changes"]]) { const r = await m.cli(root, ...a); assert.equal(r.code, 0, r.out); assert.doesNotMatch(r.out, /at .*\.js:\d+/, r.out); }
+  // After an upgrade, `back`, `undo` and `changes` there don't say no relay ever worked here (D-316).
+  for (const a of ["back", "undo", "changes"]) {
+    const r = await m.cli(root, a);
+    assert.doesNotMatch(r.out, /No relay has worked in this folder/, `${a}: ${r.out}`);
+    assert.match(r.out, /An older cli-baton worked in this folder without git/, `${a}: ${r.out}`);
+    assert.ok(r.out.includes(old), `${a} says where its copies are: ${r.out}`);
+    assert.match(r.out, /run `git init`, then `git add -A`, then `git commit -m start`/, a);
+  }
   assert.equal(existsSync(join(old, "folder.json")), true, "its saved copies stay");
 });
 
