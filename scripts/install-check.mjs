@@ -67,8 +67,11 @@ if (isWin) {
 r = baton("upgrade", "--check");
 check(r.status === 0 && /installed by the install script/.test(r.out), "upgrade knows it was installed by the script", r.out);
 
-// 2. Upgrade to a newer commit on main.
+// 2. Upgrade to a newer commit on main. It changes the command's own file, as nearly every real update does:
+// npm marks that file executable in the app folder, and git once took that for a change of the user's (D-310).
 writeFileSync(join(src, "UPGRADE-CHECK.txt"), "new\n");
+const cmdFile = join(src, "packages", "core", "bin", "cli-baton.js");
+writeFileSync(cmdFile, `${readFileSync(cmdFile, "utf8")}\n// a newer commit\n`);
 git(src, "add", "-A"); git(src, "commit", "--quiet", "-m", "a newer commit");
 r = baton("upgrade");
 check(r.status === 0, "upgrade exits 0", r.out);

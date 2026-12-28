@@ -47,7 +47,7 @@ test("writeMarker keeps the first install time and updates the rest", () => {
 test("upgradePlan: a script install fast-forwards its branch and reinstalls only what runs; npm reinstalls; npx has nothing to do", () => {
   const root = fakeRepo({ marker: true });
   const p = upgradePlan(installInfo({ pkgDir: join(root, "packages", "core") }));
-  assert.deepEqual(p.steps.map((s) => s.cmd.join(" ")), ["git fetch --quiet origin", "git checkout --quiet main", "git merge --ff-only --quiet origin/main", "npm ci --omit=dev --no-audit --no-fund"]);
+  assert.deepEqual(p.steps.map((s) => s.cmd.join(" ")), ["git config core.fileMode false", "git fetch --quiet origin", "git checkout --quiet main", "git merge --ff-only --quiet origin/main", "npm ci --omit=dev --no-audit --no-fund"]);
   assert.ok(p.steps.every((s) => s.cwd === root));
   assert.equal(p.note, null);
   const g = upgradePlan(installInfo({ pkgDir: join(fakeRepo(), "packages", "core") }));
@@ -55,7 +55,7 @@ test("upgradePlan: a script install fast-forwards its branch and reinstalls only
   assert.deepEqual(g.steps.map((s) => s.cmd[1]), ["fetch", "merge", "install"], "a contributor's checkout keeps its dev tools and its branch");
   assert.deepEqual(upgradePlan({ method: "npm" }).steps[0].cmd, ["npm", "install", "-g", "cli-baton@latest"]);
   assert.deepEqual(upgradePlan({ method: "npx" }).steps, []);
-  assert.deepEqual(upgradePlan(installInfo({ pkgDir: join(root, "packages", "core") }), { ref: "beta" }).steps[1].cmd, ["git", "checkout", "--quiet", "beta"]);
+  assert.deepEqual(upgradePlan(installInfo({ pkgDir: join(root, "packages", "core") }), { ref: "beta" }).steps[2].cmd, ["git", "checkout", "--quiet", "beta"]);
 });
 
 test("uninstallPlan removes only what cli-baton put there", () => {

@@ -7,6 +7,7 @@ import { readFileSync, writeFileSync, existsSync } from "node:fs";
 import { join } from "node:path";
 import { createGateway } from "../../src/index.js";
 import { relay } from "../../src/relay.js";
+import { runProcess } from "../../src/process.js";
 
 const [dir, marker, ...flags] = process.argv.slice(2);
 const killOn = Number(process.env.KILL_ON_TURN ?? 2);
@@ -24,6 +25,12 @@ function agent(id) {
       if (turn === killOn && kills < killTimes) {
         writeFileSync(f, `${readFileSync(f, "utf8")}partial ${id} edit\n`);
         writeFileSync(join(marker, "kills"), String(kills + 1));
+        // LEAVE_AGENT: the agent's own program is still at work when the relay dies, as a real CLI is.
+        // It writes its pid, then edits the project a few seconds later.
+        if (process.env.LEAVE_AGENT) {
+          runProcess({ bin: process.execPath, args: ["-e", `require("fs").writeFileSync(${JSON.stringify(join(marker, "agent.pid"))}, String(process.pid)); setTimeout(() => require("fs").appendFileSync(${JSON.stringify(f)}, "late ${id} edit\\n"), ${Number(process.env.LEAVE_AGENT)}); setTimeout(() => {}, 30000)`], cwd: req.cwd }).catch(() => {});
+          for (let i = 0; i < 200 && !existsSync(join(marker, "agent.pid")); i++) await new Promise((r) => setTimeout(r, 10));
+        }
         process.kill(process.pid, "SIGKILL");
         await new Promise(() => {});
       }

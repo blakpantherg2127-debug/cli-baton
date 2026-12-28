@@ -36,6 +36,9 @@ NODE_OK=$(node -e 'const [a,b]=process.versions.node.split(".").map(Number);cons
 # 2. The app folder: a new clone, or an update of the one this script made before.
 if [ -d "$APP" ] && [ -f "$APP/$MARKER" ]; then
   say "Updating cli-baton in $APP"
+  # npm marks the command's files executable; without this, git takes that for a change of yours and
+  # refuses every update that touches them (D-310). It also heals a folder an older script made.
+  git -C "$APP" config core.fileMode false
   git -C "$APP" fetch --quiet origin "$REF"
   git -C "$APP" checkout --quiet "$REF" 2>/dev/null || git -C "$APP" checkout --quiet -b "$REF" "origin/$REF"
   git -C "$APP" merge --ff-only --quiet "origin/$REF" || fail "$APP has changes of its own, so it wasn't updated. Remove the folder and run this again for a fresh install."
@@ -45,6 +48,7 @@ else
   say "Installing cli-baton into $APP"
   mkdir -p "$(dirname "$APP")"
   git clone --quiet --branch "$REF" "$REPO" "$APP" || fail "could not clone $REPO ($REF)."
+  git -C "$APP" config core.fileMode false
 fi
 
 # 3. What it needs to run (no dev tools), then the command.
