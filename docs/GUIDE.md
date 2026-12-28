@@ -68,6 +68,8 @@ your machine, the measurements in full, the other commands, and the library.
 | `switch-at` | 85 | Start the next turn on another agent at this percent of a usage window, and warn you at this point in a session you use; 100 turns both off. |
 | `hand-over` | off | Near the limit (`hand-over-at`), a Claude Code or Codex session you use can hand its task over before it is cut off. `off`: only the warning. `ask`: the warning has a Hand over now button. `auto`: the session is asked to finish its step and stop, then a relay carries on. |
 | `hand-over-at` | 95 | How full a usage window is when the hand-over is offered or started. |
+| `use-leftover` | off | Do the tasks you saved with `cli-baton later` on usage that would otherwise go unused (see below). |
+| `leftover-hours` | none | Start those only between these times, like `01:00-07:00`; none: any time. |
 | `token-limit` | none | A relay stops after this many tokens. |
 | `notify-on` | done, stuck, waiting, needs-review | Which events send a phone message (also `limit-soon`). |
 | `quiet-hours` | none | No phone messages between these times, like `22:00-07:00`. |
@@ -304,6 +306,29 @@ to trust it, in `/hooks`; a Claude Code or Codex session that was already open m
 If the session doesn't stop within 30 minutes, or you type in it again, nothing happens and the work stays there. It
 needs `takeover` on and another agent known to have room (a reading under `hand-over-at` from the last 15 minutes); the
 relay never starts on the agent that is nearly full. Otherwise you get the warning only, and the watcher's log says why.
+
+**Use leftover usage** (`cli-baton settings set use-leftover on`): a 5-hour window that resets with room left is
+usage you paid for and didn't use. Save tasks for it, one per command, in the project they are for:
+
+```bash
+cli-baton later "add a dark mode toggle to the settings page"
+cli-baton later                 # the list for this project, and why nothing started
+cli-baton later remove 2
+```
+
+The dashboard shows the same list, where you can edit or remove a task. cli-baton never makes up a task. The watcher
+starts one, as a normal relay on a branch of its own, only when all of these hold for one agent: its 5-hour window
+resets within the hour and is under 70% used (by a reading from the last 15 minutes); its week isn't ahead of pace
+(the percent used is no more than the percent of the week gone; in the week's last day any 5-hour window will do,
+keeping 40% of it free); none of your Claude Code or Codex sessions on this computer did anything for 30 minutes;
+cli-baton isn't paused, no other relay is running, the folder isn't in never-touch, and no pay-per-use key (like
+`ANTHROPIC_API_KEY`) is set for that agent. If a reading is unknown, nothing starts. `cli-baton status` and
+`cli-baton later` say which rule said no.
+
+While it runs it uses that one agent only, and starts no new turn at 90% of the window, once the window has reset (the
+new one is yours), once the week gets ahead of pace, or as soon as you use Claude Code or Codex again. It then stops
+cleanly with its work saved and goes on another time; once done, the task leaves the list. It is never merged: you get
+a message with what was done and how much of the window it used, and review the branch as any relay's.
 
 `cli-baton pause` stops every relay with its work saved and starts none until `cli-baton resume`, also after a
 restart of the computer: use it to play a game, or to keep your limits for something else. Ending cli-baton in

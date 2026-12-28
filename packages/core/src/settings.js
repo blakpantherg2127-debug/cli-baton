@@ -42,6 +42,10 @@ export const SETTINGS = [
     label: "Hand over before the limit", help: "At hand-over-at, a Claude Code or Codex session you use can hand its task to another agent before it is cut off. off: only the warning. ask: the warning has a Hand over now button (Telegram, dashboard). auto: the session is asked to finish its step and stop, then the relay carries on. Needs takeover on, and another agent known to have room." },
   { name: "hand-over-at", type: "percent", default: 95, env: "CLI_BATON_HAND_OVER_AT", project: "any",
     label: "Hand over at", help: "How full a usage window is when the hand-over is offered (ask) or started (auto). 100 turns it off." },
+  { name: "use-leftover", type: "bool", default: false, unknown: false, env: "CLI_BATON_USE_LEFTOVER", project: "tighten",
+    label: "Use leftover usage", help: "Do the tasks you saved with cli-baton later on usage that would otherwise go unused: a 5-hour window about to reset with room left, while you aren't using that agent and its week isn't ahead of pace. Each as a relay on a branch of its own, never merged." },
+  { name: "leftover-hours", type: "hours", default: null, env: "CLI_BATON_LEFTOVER_HOURS", project: "never",
+    label: "Leftover hours", help: "Start tasks on leftover usage only between these times, like 01:00-07:00 (your computer's clock). none: any time." },
   { name: "token-limit", type: "count", default: null, env: "CLI_BATON_MAX_TOKENS", project: "tighten", flag: "--max-tokens",
     label: "Token limit", help: "A relay stops once it has used this many tokens. none: no limit." },
   { name: "notify-on", type: "list", choices: NOTIFY_EVENTS, default: ["done", "stuck", "waiting", "needs-review"], env: "CLI_BATON_NOTIFY_ON", project: "never",
@@ -155,7 +159,7 @@ function noLooser(s, v, base) {
   return true;
 }
 
-const LOOSER = { "hand-over": "hand work over more readily than you chose", takeover: "turn automatic takeover on", permissions: "give agents more permissions than yours", "token-limit": "raise your token limit" };
+const LOOSER = { "use-leftover": "start tasks on leftover usage", "hand-over": "hand work over more readily than you chose", takeover: "turn automatic takeover on", permissions: "give agents more permissions than yours", "token-limit": "raise your token limit" };
 
 /**
  * Every setting's value and where it came from.

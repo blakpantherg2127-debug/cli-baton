@@ -151,6 +151,13 @@ function relayRow(st, project, now, alive) {
  * Everything the page shows, as data. `cwds` are project folders (see projectFolders).
  * @returns {Promise<object>}
  */
+/** The tasks saved for leftover usage (D-320), and the watcher's last word on them. */
+async function laterTasks(gw) {
+  const dir = gw.sharedDir ?? gw.state?.dir ?? null;
+  if (!dir) return { tasks: [], status: null };
+  try { const lo = await import("./later.js"); return { tasks: lo.readLater(dir).map((t) => ({ id: t.id, task: t.task, cwd: t.cwd, relayId: t.relayId ?? null, last: t.last ?? null })), status: lo.readLeftoverStatus(dir) }; } catch { return { tasks: [], status: null }; }
+}
+
 /** Hand-overs before the limit waiting for your press (D-319): "ask" mode's offers, until their limit resets. */
 async function handOversOffered(gw, now) {
   const dir = gw.sharedDir ?? gw.state?.dir ?? null;
@@ -262,7 +269,7 @@ export async function dashboardReport(gw, { cwds = [], projects = null, now = Da
     // Nothing to show yet (D-206): the page shows how to start instead of empty sections.
     firstVisit: relays.length === 0 && queued.length === 0 && stopped.length === 0 && eventData.recent.length === 0,
     counts: { running: active.filter((r) => r.phase === "running").length, waiting: active.filter((r) => r.phase === "waiting").length, interrupted: active.filter((r) => r.phase === "interrupted" && !r.dismissed).length, queued: queued.length, finished: relays.length - active.length, verified: verified.filter(isVerified).length },
-    relays: active, queued, finished, agents, spending, stopped, handOvers: await handOversOffered(gw, now),
+    relays: active, queued, finished, agents, spending, stopped, handOvers: await handOversOffered(gw, now), later: await laterTasks(gw),
     // The order agents are used in for work, and where it comes from (D-182).
     order: (() => { try { const saved = readModelOrder(gw); return { ids: continuationTargets(gw, null), skip: saved?.skip ?? [], why: saved?.order.length ? "your order (cli-baton models)" : preferredTier(gw.env ?? process.env, { adapter: "claude" }).why }; } catch { return null; } })(),
     trackRecord: (() => { try { return trackRecordFor(gw).table(); } catch { return []; } })(),
@@ -321,6 +328,7 @@ svg.qr{display:block;width:240px;max-width:100%;margin:10px 0;border-radius:6px}
 <div id="start" hidden></div><div id="act1"><div><h2>Needs you</h2><div id="needs"></div></div>
 <div id="runsec"><h2>Running and waiting</h2><div id="relays"></div></div>
 <h2>Queued</h2><div id="queued"></div>
+<div id="laterwrap" hidden><h2>Saved for leftover usage</h2><p class="muted" id="laternote"></p><div id="later"></div></div>
 <h2>Recent</h2><div id="recent"></div></div>
 <h2>Agents</h2><p class="muted" id="order"></p><div id="agents"></div><p class="muted" id="rcwrap"><button id="rc" type="button">Refresh Claude usage</button> <span id="rcs">asks Claude Code for its usage, which costs nothing; only if that fails, one tiny Claude call (Haiku, one word) uses a sliver of the usage it reads</span></p>
 <div id="setwrap" hidden><h2>Settings</h2><p class="muted" id="setnote"></p><p id="setphone"></p><div id="settings"></div></div>
@@ -444,10 +452,13 @@ const over=()=>Date.now()-mouseAt<15000;
 function withGaps(cards){if(!over())return cards;const now=new Map(cards),out=[],kids=$("needs").children||[];
  shownCards.forEach(([k,h],i)=>{if(now.has(k)){out.push([k,now.get(k)]);now.delete(k)}else out.push([k,h.startsWith('<div class="card gone"')?h:'<div class="card gone" style="height:'+(kids[i]?kids[i].offsetHeight:60)+'px">No longer in this list</div>'])});
  for(const x of now)out.push(x);return out}
+function drawLater(d){const L=d.later||{tasks:[]},w=$("laterwrap");if(!w)return;w.hidden=!L.tasks.length;if(!L.tasks.length)return;
+ $("laternote").textContent=L.status&&L.status.why?"Nothing started "+rel(L.status.at)+": "+L.status.why+".":L.status&&L.status.started?"Last started "+rel(L.status.at)+".":"cli-baton later \"<task>\" adds one; they start only on usage that would otherwise go unused (use-leftover).";
+ put("later",L.tasks.map((t)=>'<div class="card"><div class="row"><span class="goal">'+esc(t.task)+'</span>'+(t.relayId?'<span class="st muted">started'+(t.last?": "+esc(t.last):"")+'</span>':'')+'</div><div class="muted">'+esc(t.cwd)+'</div><div class="act"><button type="button" class="later-edit" data-id="'+esc(t.id)+'" data-task="'+esc(t.task)+'">Edit</button> <button type="button" class="later-rm" data-id="'+esc(t.id)+'">Remove</button></div></div>').join(""))}
 function drawNeeds(){if(!last)return;shownCards=withGaps(needs(last));put("needs",shownCards.length?shownCards.map((x)=>x[1]).join(""):'<p class="empty">Nothing needs you.</p>')}
 {const n=$("needs");if(n.addEventListener){for(const t of ["pointermove","pointerdown"])n.addEventListener(t,(e)=>{if(e.pointerType==="mouse")mouseAt=Date.now()});n.addEventListener("pointerleave",()=>{if(mouseAt){mouseAt=0;drawAll()}})}}
 /** The cards, and what runs above them: left as it is while the mouse is on the cards, or it would move them. */
-function drawAll(){if(!last)return;drawNeeds();if(over())return;
+function drawAll(){if(!last)return;drawNeeds();if(over())return;drawLater(last);
  const shown=last.relays.filter((r)=>!r.dismissed);$("act1").className=shown.some((r)=>r.phase==="running"||r.phase==="waiting")?"busy":"";
  put("relays",shown.length?shown.map(relay).join(""):'<p class="empty">No relay is running.</p>')}
 async function openPr(b){const k="pr|"+b.dataset.path+"|"+b.dataset.id,at=b.dataset.at||"";delete asks[k];since[k]=at;said[k]="starting…";drawNeeds();
@@ -467,7 +478,7 @@ async function resume(b){const k=b.dataset.path+"|"+b.dataset.id,s=b.parentNode.
   said[k]=j.ok?"resumed (pid "+j.pid+"); log: "+(j.log||".clibaton/relay.log"):"not resumed: "+(j.reason||j.error||r.status)}
  catch(e){said[k]="not resumed: "+e.message}
  if(s)s.textContent=said[k];b.disabled=false;load().then(null,()=>{})}
-if(document.addEventListener)document.addEventListener("click",(e)=>{const t=e.target&&e.target.closest?e.target:null;if(!t)return;const sv=t.closest("button.setsave");if(sv&&sv.dataset&&sv.dataset.name)return saveSetting(sv.dataset.name,false);const rs=t.closest("button.setreset");if(rs&&rs.dataset&&rs.dataset.name)return saveSetting(rs.dataset.name,true);const b=t.closest("button.resume");if(b)return resume(b);const p=t.closest("button.pickup");if(p)return pickup(p);const ap=t.closest("button.askpr");if(ap)return askPr(ap,true);const np=t.closest("button.nopr");if(np)return askPr(np,false);const op=t.closest("button.openpr");if(op)return openPr(op);const x=t.closest("button.dismiss");if(x)return post("/dismiss",{project:x.dataset.path,id:x.dataset.id});const xs=t.closest("button.dismiss-session");if(xs)return post("/dismiss",{session:xs.dataset.key});const ho=t.closest("button.handover");if(ho){said["h|"+ho.dataset.id]="asking the session to finish its step…";return post("/hand-over",{id:ho.dataset.id})}const rv=t.closest("button.revoke");if(rv)return post("/devices/revoke",{id:rv.dataset.id});if(t.id==="newcode")return newCode();const c=t.closest("button.copy");if(c&&navigator.clipboard){navigator.clipboard.writeText(c.dataset.copy).then(()=>{c.textContent="copied"},()=>{c.textContent="copy failed"})}});
+if(document.addEventListener)document.addEventListener("click",(e)=>{const t=e.target&&e.target.closest?e.target:null;if(!t)return;const sv=t.closest("button.setsave");if(sv&&sv.dataset&&sv.dataset.name)return saveSetting(sv.dataset.name,false);const rs=t.closest("button.setreset");if(rs&&rs.dataset&&rs.dataset.name)return saveSetting(rs.dataset.name,true);const b=t.closest("button.resume");if(b)return resume(b);const p=t.closest("button.pickup");if(p)return pickup(p);const ap=t.closest("button.askpr");if(ap)return askPr(ap,true);const np=t.closest("button.nopr");if(np)return askPr(np,false);const op=t.closest("button.openpr");if(op)return openPr(op);const x=t.closest("button.dismiss");if(x)return post("/dismiss",{project:x.dataset.path,id:x.dataset.id});const xs=t.closest("button.dismiss-session");if(xs)return post("/dismiss",{session:xs.dataset.key});const le=t.closest("button.later-edit");if(le){const v=window.prompt?window.prompt("The task:",le.dataset.task):null;if(v&&v.trim())return post("/later",{id:le.dataset.id,task:v.trim()});return}const lr=t.closest("button.later-rm");if(lr)return post("/later",{id:lr.dataset.id,remove:true});const ho=t.closest("button.handover");if(ho){said["h|"+ho.dataset.id]="asking the session to finish its step…";return post("/hand-over",{id:ho.dataset.id})}const rv=t.closest("button.revoke");if(rv)return post("/devices/revoke",{id:rv.dataset.id});if(t.id==="newcode")return newCode();const c=t.closest("button.copy");if(c&&navigator.clipboard){navigator.clipboard.writeText(c.dataset.copy).then(()=>{c.textContent="copied"},()=>{c.textContent="copy failed"})}});
 $("rc").onclick=async()=>{const b=$("rc");b.disabled=true;$("rcs").textContent="asking Claude…";
  try{const r=await fetch("/refresh-claude",{method:"POST",headers:auth()});const j=await r.json();
   $("rcs").textContent=j.ok?(j.free?"read just now from Claude Code, at no cost":j.throttled?"refreshed under a minute ago; showing that reading":"refreshed just now with one small call on "+j.target):("not refreshed: "+(j.reason||j.error||r.status));await load();}
@@ -689,6 +700,20 @@ export async function serveDashboard({ gateway, token, host = "127.0.0.1", port 
       }
       // Leave a relay or a stopped session out of "Needs you". Nothing is deleted; a relay still
       // running can't be dismissed, so this never writes a state a live relay is writing (D-174).
+      // The tasks saved for leftover usage (D-320): edited or removed only from this computer's own page.
+      if (req.method === "POST" && url.pathname === "/later") {
+        const a = allow(req, { post: true });
+        if (!a.ok) return refuse(a);
+        if (a.via !== "token") return send(403, { ok: false, reason: "the saved tasks are changed on the computer running cli-baton" });
+        let ask;
+        try { ask = JSON.parse(await readBody(req, 8192)); } catch (e) { return send(e.status ?? 400, { ok: false, reason: "the request is not JSON" }); }
+        const dir = gateway.sharedDir ?? gateway.state?.dir ?? null, lo = await import("./later.js");
+        if (!dir || typeof ask?.id !== "string") return send(400, { ok: false, reason: "a task id is needed" });
+        if (ask.remove === true) return send(lo.removeLater(dir, null, ask.id) ? 200 : 404, { ok: true });
+        const text = typeof ask.task === "string" ? ask.task.trim() : "";
+        if (!text || text.length > 4000) return send(400, { ok: false, reason: "the task is empty or longer than 4000 characters" });
+        return send(lo.updateLater(dir, ask.id, { task: text }) ? 200 : 404, { ok: true });
+      }
       // Hand over now (D-319): one offer from the watcher, by its id; the watcher does the rest.
       if (req.method === "POST" && url.pathname === "/hand-over") {
         const a = allow(req, { post: true });

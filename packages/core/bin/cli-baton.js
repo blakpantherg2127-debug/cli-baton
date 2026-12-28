@@ -23,7 +23,7 @@ let FLAG_PERMISSIONS = null; // for `settings`, which says where each value came
 }
 const flag = (name, dflt) => { const i = rest.indexOf(name); return i >= 0 && rest[i + 1] && !rest[i + 1].startsWith("--") ? rest[i + 1] : dflt; };
 /** Options that take a value. */
-const VALUE_FLAGS = ["--to", "--port", "--config", "--tools", "--host", "--out", "--from", "--id", "--model", "--session", "--below", "--on", "--file", "--prompt", "--verify", "--matcher", "--max-turns", "--max-hours", "--relay", "--review-by", "--review-rounds", "--verify-rounds", "--correct", "--log", "--max-cost", "--max-tokens", "--max-crashes", "--max-restarts", "--queue", "--workers", "--setup", "--check", "--hidden-check", "--protect", "--switch-after", "--switch-at", "--brief", "--for", "--verify-timeout", "--add", "--forget", "--record-install", "--ref", "--repo", "--prefix", "--order", "--skip", "--webhook", "--test-webhook", "--since", "--limit", "--permissions"];
+const VALUE_FLAGS = ["--to", "--port", "--config", "--tools", "--host", "--out", "--from", "--id", "--model", "--session", "--below", "--on", "--file", "--prompt", "--verify", "--matcher", "--max-turns", "--max-hours", "--relay", "--review-by", "--review-rounds", "--verify-rounds", "--correct", "--log", "--max-cost", "--max-tokens", "--max-crashes", "--max-restarts", "--queue", "--workers", "--setup", "--check", "--hidden-check", "--protect", "--switch-after", "--switch-at", "--brief", "--for", "--verify-timeout", "--add", "--forget", "--record-install", "--ref", "--repo", "--prefix", "--order", "--skip", "--leftover", "--webhook", "--test-webhook", "--since", "--limit", "--permissions"];
 const positional = rest.filter((a, i) => !a.startsWith("--") && !(i > 0 && rest[i - 1].startsWith("--") && VALUE_FLAGS.includes(rest[i - 1])));
 /** Every value of a flag that may be given more than once (--check a --check b). */
 const all = (name) => rest.flatMap((a, i) => (a === name && rest[i + 1] && !rest[i + 1].startsWith("--") ? [rest[i + 1]] : []));
@@ -51,6 +51,7 @@ Setting up
   back                   back from your limit: what the other agent did here and what is left, in a few lines
 
   pause / resume         stop everything with its work saved (to play a game, say), and carry on later
+  later "<task>"         save a task for usage that would go unused (with use-leftover on); later: the list
   settings               what cli-baton does on its own, and where each choice comes from (guide: a few questions)
 
 More: cli-baton help relay   every relay option
@@ -172,6 +173,9 @@ The main path: watch, continue, relay
   pause                  stop every relay and queue, with its work saved, and start none until \`resume\`,
                          also after a restart of the computer
   resume                 lift the pause and carry on with what it stopped
+  later ["<task>"] | later remove <n>
+                         tasks for this project done on usage that would otherwise go unused (use-leftover
+                         setting); with no task, the list and why nothing started
   continue [--on codex|claude|gemini] [--from claude|codex|agy|opencode] [--prompt "next step"]
                          pick up your latest Claude Code or Codex session for this folder: opens the
                          next agent in this terminal with the handoff loaded; run it again later to
@@ -761,6 +765,8 @@ async function main() {
       const ho = await import("../src/hand-over.js"), hoDir = ho.handOverDir(defaultSharedDir());
       const handSettings = (cwd) => { const rows = settingsLib.resolveSettings({ ...how0, ...(cwd ? settingsLib.readProjectSettingsSync(cwd, { yaml: YAML, findConfigFile }) : {}) }); return (n) => rows.find((r) => r.name === n).value; };
       const handSaid = new Set();
+      // A relay's own agents aren't you: in its worktree, or in a folder a relay is working in.
+      const skipOwn = (cwd) => Boolean(settingsLib.insideNeverTouch(cwd, [join(defaultSharedDir(), "worktrees")])) || relayActive(readRelay({ stateDir: projectStateDir(cwd) }));
       const hand = soonLib.soonWatcher({
         threshold: () => { const v = handSettings(null); return v("hand-over") === "off" ? 100 : v("hand-over-at"); },
         skip: (u) => Boolean(u.cwd) && (Boolean(settingsLib.insideNeverTouch(u.cwd, [join(defaultSharedDir(), "worktrees")])) || relayActive(readRelay({ stateDir: projectStateDir(u.cwd) }))),
@@ -816,20 +822,72 @@ async function main() {
         if (r) feed({ ...r, cwd, sessionId, file });
       };
       const askClaude = () => {
-        if (claudeAsk.busy || !cu.shouldAskClaude({ now: Date.now(), lastAsk: claudeAsk.last, lastActivity: claudeAsk.activity, paused: Boolean(paused()) })) return;
+        if (claudeAsk.busy || !cu.shouldAskClaude({ now: Date.now(), lastAsk: claudeAsk.last, lastActivity: claudeAsk.activity, paused: Boolean(paused()), laterWaiting: laterWaiting() })) return;
         claudeAsk.busy = true; claudeAsk.last = Date.now();
         cu.readClaudeUsageFree(gw).then((r) => {
           if (r.ok) { claudeAsk.said = null; feedClaude(claudeAsk.cwd, claudeAsk.sessionId, claudeAsk.file); }
           else if (!/no Claude target/.test(r.reason) && claudeAsk.said !== r.reason && (claudeAsk.said = r.reason)) console.log(`${new Date().toLocaleTimeString()}  Claude Code's usage is unknown (${r.reason})`);
         }, () => {}).finally(() => { claudeAsk.busy = false; });
       };
-      const usageTimer = setInterval(askClaude, 60000);
+      // Leftover usage (D-320): the saved tasks, started only when every rule in src/later.js says yes.
+      const lo = await import("../src/later.js"), sharedDir = defaultSharedDir();
+      let lastUser = Math.max(lo.readUserActive(sharedDir) ?? 0, upSince), leftoverAt = 0, leftoverBusy = false, leftoverSaid = null;
+      const userBack = (u) => { if (u.cwd && skipOwn(u.cwd)) return; lastUser = Date.now(); lo.markUserActive(sharedDir, lastUser); };
+      const laterWaiting = () => { try { return Boolean(handSettings(null)("use-leftover")) && lo.readLater(sharedDir).length > 0; } catch { return false; } };
+      const leftoverRound = async () => {
+        if (leftoverBusy || Date.now() - leftoverAt < cu.ASK_EVERY_MS) return;
+        leftoverBusy = true; leftoverAt = Date.now();
+        try {
+          const value = handSettings(null), tasks = lo.readLater(sharedDir).filter((t) => existsSync(t.cwd));
+          const projectSays = (cwd) => { const p = handSettings(cwd); const nt = settingsLib.insideNeverTouch(cwd, settingsLib.neverTouch(p("never-touch")).folders); return nt ?? (p("use-leftover") ? null : "that project's file turns use-leftover off"); };
+          const base = { on: value("use-leftover"), inHours: lo.inHours(value("leftover-hours")), paused: Boolean(paused()), relayRunning: relays.size > 0 || (await runningRelays()).length > 0, lastUserActivity: lastUser, tasks, neverTouch: projectSays, paidKey: (a) => (lo.PAID_KEYS[a] ?? []).find((k) => process.env[k]) ?? null };
+          let v = lo.leftoverVerdict({ ...base, agents: [] });
+          if (/no agent whose usage/.test(v.why ?? "")) {
+            const kinds = [...new Set(Object.values(gw.config.targets).map((t) => t.adapter).filter((a) => lo.LEFTOVER_AGENTS[a]))];
+            const agents = [];
+            for (const agent of kinds) agents.push({ agent, snapshot: await lo.leftoverReading(gw, agent) });
+            v = lo.leftoverVerdict({ ...base, agents });
+          }
+          if (!v.start) {
+            if (base.on) lo.writeLeftoverStatus(sharedDir, { at: Date.now(), why: v.why });
+            if (base.on && tasks.length && v.why !== leftoverSaid) { leftoverSaid = v.why; console.log(`${new Date().toLocaleTimeString()}  leftover usage: nothing started (${v.why})`); }
+            return;
+          }
+          leftoverSaid = null;
+          const t = v.task, ids = Object.keys(gw.config.targets).filter((k) => gw.config.targets[k].adapter === v.agent);
+          const st0 = t.relayId ? readRelay({ stateDir: projectStateDir(t.cwd) }, t.relayId) : null;
+          const again = st0 && st0.status === "paused" && st0.leftover;
+          const id = again ? t.relayId : `${new Date().toISOString().replace(/[-:]/g, "").replace(/\..*$/, "").replace("T", "-")}-${Math.random().toString(16).slice(2, 6)}`;
+          const args = again ? ["relay", "--resume", "--id", id, "--leftover", v.agent] : ["relay", t.task, "--id", id, "--leftover", v.agent, "--on", ids.join(",")];
+          const { fd: log, shown } = openRelayLog(t.cwd);
+          const child = spawn(process.execPath, [process.argv[1], ...args], { cwd: t.cwd, stdio: ["ignore", log, log], detached: true, windowsHide: true });
+          closeSync(log);
+          mine(child);
+          lo.updateLater(sharedDir, t.id, { relayId: id, startedAt: Date.now() });
+          lo.writeLeftoverStatus(sharedDir, { at: Date.now(), why: null, started: { task: t.task, agent: v.agent, relay: id } });
+          const name = lo.LEFTOVER_AGENTS[v.agent];
+          console.log(`${new Date().toLocaleTimeString()}  leftover usage: ${again ? "carrying on with" : "started"} "${t.task}" on ${name} (relay ${id}, pid ${child.pid}) in ${t.cwd}; log: ${shown}`);
+          child.on("exit", () => {
+            const st = readRelay({ stateDir: projectStateDir(t.cwd) }, id), done = st?.status === "done";
+            const used = lo.usageUsed(st?.leftover?.start, st?.leftover?.last);
+            const how = done ? "it is done" : st?.leftoverStop ? `it stopped because ${st.leftoverStop}, and goes on another time` : `it ended ${st?.status ?? "without a state"}`;
+            const message = `On leftover ${name} usage, "${t.task.length > 80 ? `${t.task.slice(0, 79)}…` : t.task}": ${st?.turns?.length ?? 0} turn${st?.turns?.length === 1 ? "" : "s"}, and ${how}; ${used}. Its work is on ${st?.branch ?? "its branch"}, not merged.`;
+            if (done) lo.removeLater(sharedDir, null, t.id); else lo.updateLater(sharedDir, t.id, { last: st?.leftoverStop ?? st?.status ?? null });
+            desktopNotify({ title: "cli-baton: leftover usage", message });
+            console.log(`${new Date().toLocaleTimeString()}  ${message}`);
+            if (notifyLib.allowedNow("done", { notifyOn: new Set(value("notify-on")), quiet: value("quiet-hours") })) notifyLib.sendNotification({ project: String(t.cwd).split(/[\\/]/).filter(Boolean).at(-1), status: "done", summary: message }, { config: gw.notifyConfig, saved: notifyLib.readSavedChannels(), dedupeDir: sharedDir }).catch(() => {});
+          });
+          child.unref();
+        } catch (e) { console.error(`watch: leftover usage: ${e.message}`); } finally { leftoverBusy = false; }
+      };
+      const usageTimer = setInterval(() => { askClaude(); leftoverRound(); }, 60000);
       usageTimer.unref?.();
       const w = watchWalls({
-        onUsage: (u) => feed(u),
+        onUsage: (u) => { userBack(u); feed(u); },
         onActivity: (a) => {
           const at = Date.now();
           Object.assign(claudeAsk, { activity: at, cwd: a.cwd, sessionId: a.sessionId, file: a.file });
+          userBack(a);
           askClaude();
           if (at - (claudeSeen.get(a.file) ?? 0) < 60000) return;
           claudeSeen.set(a.file, at);
@@ -978,6 +1036,29 @@ async function main() {
       sup.registerRelay(defaultSharedDir(), process.cwd(), queueFile ? { queue: resolve(queueFile) } : id ? { id } : {});
       const gw = await createGateway({ ...gwOpts(), stateDir: stateGw.stateDir });
       for (const n of gw.settingNotes) console.error(`  ! ${n}`); // what the project's file asked for and didn't get
+      // Leftover usage (D-320): a task the watcher started with --leftover <agent> uses that agent only (no other
+      // agent, no pay-per-use one), also when it is resumed, and each turn asks first whether its usage allows it.
+      let leftover = flag("--leftover") ? { agent: flag("--leftover") } : null;
+      if (!leftover && flags.has("--resume")) { const prev = readRelay(stateGw, id); if (prev?.leftover?.agent) leftover = { agent: prev.leftover.agent }; }
+      let turnGate;
+      if (leftover) {
+        const lo = await import("../src/later.js");
+        if (!lo.LEFTOVER_AGENTS[leftover.agent]) { console.error(`--leftover takes ${Object.keys(lo.LEFTOVER_AGENTS).join(", ")}`); await gw.close(); return 2; }
+        for (const k of Object.keys(gw.config.targets)) if (gw.config.targets[k].adapter !== leftover.agent) delete gw.config.targets[k];
+        for (const a of Object.values(gw.config.aliases ?? {})) a.targets = (a.targets ?? []).filter((t) => gw.config.targets[t]);
+        const paid = (lo.PAID_KEYS[leftover.agent] ?? []).find((k) => process.env[k]);
+        if (paid || !Object.keys(gw.config.targets).length) { console.error(paid ? `${paid} is set, so ${leftover.agent} could bill per call: a task on leftover usage doesn't start.` : `${leftover.agent} isn't set up here, so a task on leftover usage can't run.`); await gw.close(); return 2; }
+        turnGate = async (st) => {
+          const snap = await lo.leftoverReading(gw, leftover.agent);
+          // Each start (a new one, or going on another time) measures from its own first reading.
+          if (!st.leftover || st.leftover.pid !== process.pid) {
+            const { week } = lo.windowsOf(snap);
+            st.leftover = { agent: leftover.agent, pid: process.pid, startedAt: Date.now(), start: snap, lastDay: Boolean(week?.resetsAt && week.resetsAt - Date.now() <= lo.LEFTOVER.lastDayMs) };
+          }
+          st.leftover.last = snap;
+          return lo.leftoverStop({ start: st.leftover.start, snapshot: snap, lastUserActivity: lo.readUserActive(defaultSharedDir()), startedAt: st.leftover.startedAt, lastDay: st.leftover.lastDay });
+        };
+      }
       const ac = new AbortController();
       const stop = () => { if (!ac.signal.aborted) { process.stderr.write("\nStopping after cleanup… (the relay can be resumed)\n"); ac.abort(); } };
       process.once("SIGINT", stop);
@@ -989,7 +1070,7 @@ async function main() {
       const switchAt = flag("--switch-at") != null ? Number(String(flag("--switch-at")).replace(/%$/, "")) : setting("switch-at");
       if (switchAt !== undefined && !(switchAt >= 1 && switchAt <= 100)) { console.error("--switch-at takes a percent from 1 to 100 (100 turns the early switch off), like --switch-at 85"); return 2; }
       const notifyOn = new Set(setting("notify-on")), quiet = setting("quiet-hours");
-      const common = { pausedAll: () => pausedAll, keepGoing: flags.has("--keep-going"), on: flag("--on")?.split(",").map((x) => x.trim()).filter(Boolean), maxTurns: num("--max-turns"), maxHours: num("--max-hours"),
+      const common = { ...(turnGate ? { turnGate } : {}), pausedAll: () => pausedAll, keepGoing: flags.has("--keep-going"), on: flag("--on")?.split(",").map((x) => x.trim()).filter(Boolean), maxTurns: num("--max-turns"), maxHours: num("--max-hours"),
         review: flags.has("--review") || flags.has("--review-by"), reviewBy: flag("--review-by"), reviewRounds: num("--review-rounds"),
         verifyRequirements: !flags.has("--no-verify-requirements"), verifyRounds: num("--verify-rounds"), correct: all("--correct"),
         maxCost: num("--max-cost"), maxTokens: num("--max-tokens") ?? setting("token-limit") ?? undefined, maxCrashes: num("--max-crashes"), setup: flag("--setup"), verifyTimeoutMs: flag("--verify-timeout") != null ? Math.round(Number(flag("--verify-timeout")) * 60000) || undefined : undefined,
@@ -1172,6 +1253,32 @@ Then run \`${SELF} detect\` again. \`${SELF} doctor\` explains anything that loo
       for (const a of aliases) console.log(`  ${a.alias.padEnd(13)} ${a.targets.join(" → ")}`);
       return 0;
     }
+    case "later": {
+      // Leftover usage (D-320): the tasks saved for this project. cli-baton never makes one up.
+      const lo = await import("../src/later.js"), { defaultSharedDir } = await import("../src/state.js"), { spawnSync } = await import("node:child_process");
+      const top = spawnSync("git", ["rev-parse", "--show-toplevel"], { encoding: "utf8", windowsHide: true });
+      if (top.status !== 0) { console.error("A task for later is done by a relay, which works in a git project: run this inside one."); return 2; }
+      const cwd = (await import("node:path")).resolve(String(top.stdout).trim()), dir = defaultSharedDir();
+      const words = positional;
+      const on = async () => (await settingsHere()).rows.find((r) => r.name === "use-leftover").value;
+      if (words[0] === "remove" || words[0] === "rm") {
+        if (!words[1]) { console.error("usage: cli-baton later remove <n>   (the numbers are in: cli-baton later)"); return 2; }
+        const t = lo.removeLater(dir, cwd, words[1]);
+        if (!t) { console.error(`No task ${words[1]} here. cli-baton later lists them.`); return 1; }
+        console.log(`Removed: ${t.task}${t.relayId ? `\n(its relay's work stays on its branch; cli-baton dashboard shows it)` : ""}`);
+        return 0;
+      }
+      if (words.length) {
+        const t = lo.addLater(dir, cwd, words.join(" "));
+        const n = lo.laterFor(dir, cwd).findIndex((x) => x.id === t.id) + 1;
+        console.log(`Saved as ${n}: ${t.task}`);
+        console.log((await on()) ? "It starts when an agent has usage that would otherwise go unused, as a relay on a branch of its own." : "use-leftover is off, so it won't start by itself: cli-baton settings set use-leftover on");
+        return 0;
+      }
+      const mine = lo.laterFor(dir, cwd), all = lo.readLater(dir);
+      console.log(lo.renderLater(mine, { others: all.length - mine.length, status: lo.readLeftoverStatus(dir), on: await on() }));
+      return 0;
+    }
     case "back": {
       // Coming back (D-270): what the other agent did here and what is left, in a few lines. Claude Code gets
       // the same on your first prompt in the session a relay took over; for Codex and the rest, this.
@@ -1240,6 +1347,12 @@ Then run \`${SELF} detect\` again. \`${SELF} doctor\` explains anything that loo
         const auto = await import("../src/autostart.js"), { defaultSharedDir } = await import("../src/state.js");
         if (auto.loginItemStatus(auto.loginItem({})).installed && !auto.runningWatcher(defaultSharedDir()))
           console.log(`\n! The watcher isn't running, so a usage limit isn't noticed and nothing is finished by itself. Start it with \`${SELF} watch --install\`; \`${SELF} watch --status\` shows the end of its log.`);
+      }
+      // Leftover usage (D-320): why no saved task started, as the watcher last saw it.
+      {
+        const lo = await import("../src/later.js"), { defaultSharedDir } = await import("../src/state.js"), dir = defaultSharedDir(), saved = lo.readLater(dir);
+        const on = (await settingsHere()).rows.find((r) => r.name === "use-leftover").value, st = lo.readLeftoverStatus(dir);
+        if (saved.length) console.log(`\n${saved.length} task${saved.length === 1 ? "" : "s"} saved for leftover usage (cli-baton later). ${!on ? "use-leftover is off, so none starts by itself." : st?.started ? `Last started: "${String(st.started.task).slice(0, 80)}" (${when(st.at)}).` : st?.why ? `Nothing started (${when(st.at)}): ${st.why}.` : "The watcher hasn't looked yet."}`);
       }
       return 0;
     }

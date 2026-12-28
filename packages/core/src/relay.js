@@ -1611,6 +1611,18 @@ async function runRelay(gw, o) {
     if ((st.crashes ?? 0) >= cfg.maxCrashes) return await finish("stuck", `The relay's process ended unexpectedly ${st.crashes} times in a row during turn ${st.turns.length + 1}, so it stopped instead of trying again. The work from each try is committed on ${st.branch}. Check the relay's log for what ended it, then run \`cli-baton relay --resume\`.`);
     const over = overBudget(st, cfg);
     if (over) return await finish("limit", `Stopped at the spending limit: ${over},${lacking()}. Work so far is on ${workAt()}; raise the limit and run \`cli-baton relay --resume\` to continue.`);
+    // A task on leftover usage (D-320): no new turn once the agent's own usage says stop. It stops cleanly,
+    // paused with its work saved, and the watcher carries it on another time.
+    if (o.turnGate) {
+      const why = await o.turnGate(st).catch(() => "its usage is unknown");
+      writeRelay(gw, st);
+      if (why) {
+        st.status = "paused"; st.leftoverStop = why; writeRelay(gw, st);
+        info(`Stopped using leftover usage: ${why}. The work so far is on ${workAt()}; it goes on another time.`);
+        return { status: "paused", turns: st.turns.length, branch: st.branch, sessionId: st.sessionId, id: st.id, leftover: why };
+      }
+      delete st.leftoverStop;
+    }
 
     // The last turn's work isn't committed (a hook rejected it, a lock file …): try the commit again
     // before anyone works on top of it. A turn only counts once it is a committed, verified revision.
