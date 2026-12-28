@@ -385,3 +385,35 @@ test("worktree relay: a submodule your checkout has is there in the relay's work
     assert.equal(git(sub, "log", "--oneline").split("\n").length, 1, "your submodule is untouched");
   } finally { await gw.close(); }
 });
+
+test("worktree relay with a submodule: the final check's fresh checkout has it too, and commits the agent made inside it aren't thrown away (D-315)", async () => {
+  const sub = repo({ "lib.txt": "from the submodule\n" });
+  const dir = repo();
+  execFileSync("git", ["-c", "protocol.file.allow=always", "submodule", "add", "-q", sub, "lib/sub"], { cwd: dir });
+  writeFileSync(join(dir, "check.js"), "const fs = require('fs');\nif (!fs.existsSync('lib/sub/lib.txt')) { console.log('not ok 1 - the submodule is empty\\n# pass 0\\n# fail 1'); process.exit(1); }\nconst l = fs.existsSync('steps.txt') ? fs.readFileSync('steps.txt','utf8').split('\\n').filter(Boolean) : [];\nif (l.length >= 3) console.log('# pass 1\\n# fail 0'); else { console.log('not ok 1 - needs 3 steps, has ' + l.length + '\\n# pass 0\\n# fail 1'); process.exit(1); }\n");
+  git(dir, "add", "-A"); git(dir, "commit", "-q", "-m", "the tests need the submodule");
+  const run = async (id, target) => {
+    const said = [], gw = await gateway(dir, [target]);
+    try {
+      const r = await relay(gw, { ...quiet, info: (s) => said.push(s), cwd: dir, goal: "Write three steps.", verify: "node check.js", on: [target.id], worktree: true, id, worktreeDir: mkdtempSync(join(tmpdir(), "wts-sub-")), setup: "none", maxTurns: 5, cleanVerify: true });
+      return { r, st: readRelay(gw, id), said: said.join("\n") };
+    } finally { await gw.close(); }
+  };
+  const plain = await run("s2", agent("aa"));
+  assert.equal(plain.r.status, "done", plain.said);
+  assert.match(plain.said, /in a fresh checkout/);
+  assert.equal(plain.st.worktreeRemoved, true, "nothing is only there, so it goes as always");
+
+  // An agent that also commits inside the submodule: that commit is only in the relay's worktree.
+  const inner = agent("bb"), write = inner.invoke;
+  inner.invoke = async (req) => {
+    const s = join(req.cwd, "lib", "sub");
+    if (!existsSync(join(s, "new.txt"))) { writeFileSync(join(s, "new.txt"), "work\n"); git(s, "add", "-A"); git(s, "-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-q", "-m", "inside"); }
+    return write(req);
+  };
+  const kept = await run("s3", inner);
+  assert.equal(kept.r.status, "done", kept.said);
+  assert.ok(!kept.st.worktreeRemoved && existsSync(join(kept.st.worktree, "lib", "sub", "new.txt")), "the worktree stays: it holds the only copy");
+  assert.match(kept.said, /kept the worktree .*: commits made inside lib\/sub are only there/);
+  assert.throws(() => git(join(dir, "lib", "sub"), "cat-file", "-e", git(dir, "rev-parse", `${kept.r.branch}:lib/sub`)), "your own copy is left as it was");
+});

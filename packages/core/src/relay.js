@@ -711,7 +711,7 @@ async function ensureWorktree(gw, st, o, info) {
   const add = await addWorktree(st, o);
   // git's progress lines ("Updating files: 74% (612/823)") say nothing about why it failed (D-168).
   if (!add.ok) return `could not create a worktree at ${st.worktree}: ${gitError(add.err)}`;
-  await fillSubmodules(st, info, o.signal);
+  await fillSubmodules(st.worktree, [st.repo], info, o.signal);
   if (st.setup) {
     info(`  setting up the worktree: ${st.setup}`);
     const v = await runVerify(st.setup, st.worktree, { signal: o.signal, env: gw.env, timeoutMs: 20 * 60000 }).catch((e) => ({ exitCode: null, summary: e.message }));
@@ -735,27 +735,45 @@ async function ensureWorktree(gw, st, o, info) {
   return null;
 }
 
+/** The submodules a checkout names: [{ name, path }]. */
+async function submodulesOf(dir, signal) {
+  if (!existsSync(join(dir, ".gitmodules"))) return [];
+  const list = await git(dir, ["config", "-f", ".gitmodules", "--get-regexp", "^submodule\\..*\\.path$"], signal);
+  return (list.ok ? list.out : "").split(/\r?\n/).map((l) => /^submodule\.(.+)\.path (.+)$/.exec(l.trim())).filter(Boolean).map(([, name, path]) => ({ name, path }));
+}
+/** The commit of the submodule at `path` that `dir`'s HEAD names, and whether the copy in `from` has it. */
+const submoduleSha = async (dir, path, signal) => { const r = await git(dir, ["rev-parse", `HEAD:${path}`], signal); return r.ok ? r.out : null; };
+const hasCommit = async (from, path, sha, signal) => existsSync(join(from, path, ".git")) && Boolean(sha) && (await git(join(from, path), ["cat-file", "-e", `${sha}^{commit}`], signal)).ok;
+
 /**
  * A new worktree has its submodules empty, and tests that need them then failed every turn, 30 turns,
- * with nothing saying why (D-315). Each submodule your checkout has filled in is filled here from that
- * copy, at the commit the project names: no network, and your checkout and its settings stay as they are.
+ * with nothing saying why (D-315). Each submodule your checkout has filled in is filled in `dir` from the
+ * first of `copies` that has the commit the project names: no network, and your checkout and its settings
+ * stay as they are.
  */
-async function fillSubmodules(st, info, signal) {
-  const top = st.repo ?? null;
-  if (!top || !existsSync(join(st.worktree, ".gitmodules"))) return;
-  const list = await git(st.worktree, ["config", "-f", ".gitmodules", "--get-regexp", "^submodule\\..*\\.path$"], signal);
-  if (!list.ok || !list.out) return;
+async function fillSubmodules(dir, copies, info, signal) {
   const filled = [], missed = [];
-  for (const line of list.out.split(/\r?\n/)) {
-    const m = /^submodule\.(.+)\.path (.+)$/.exec(line.trim());
-    if (!m) continue;
-    const [, name, path] = m, yours = join(top, path);
-    if (!existsSync(join(yours, ".git"))) continue; // empty in your checkout too: the same for both
-    const r = await git(st.worktree, ["-c", "protocol.file.allow=always", "-c", `submodule.${name}.url=${yours}`, "submodule", "update", "--init", "--", path], signal);
+  for (const { name, path } of await submodulesOf(dir, signal)) {
+    const have = copies.filter((c) => c && existsSync(join(c, path, ".git")));
+    if (!have.length) continue; // empty in your checkout too: the same for both
+    const sha = await submoduleSha(dir, path, signal);
+    let from = null;
+    for (const c of have) if (!from && await hasCommit(c, path, sha, signal)) from = c;
+    const r = from ? await git(dir, ["-c", "protocol.file.allow=always", "-c", `submodule.${name}.url=${join(from, path)}`, "submodule", "update", "--init", "--", path], signal) : { ok: false };
     (r.ok ? filled : missed).push(path);
   }
   if (filled.length) info(`  filled ${many(filled.length, "submodule")} from your checkout: ${filled.join(", ")}`);
   if (missed.length) info(`  ! couldn't fill ${missed.join(", ")} from your checkout (it may lack the commit the project names): tests that need ${missed.length === 1 ? "it" : "them"} can fail here for that alone`);
+}
+
+/** The submodules whose commit on the relay's branch is only in its worktree: the agent committed inside them. */
+async function submodulesOnlyHere(st, signal) {
+  const only = [];
+  for (const { path } of await submodulesOf(st.worktree, signal)) {
+    if (!existsSync(join(st.worktree, path, ".git"))) continue;
+    if (!await hasCommit(st.repo ?? "", path, await submoduleSha(st.worktree, path, signal), signal)) only.push(path);
+  }
+  return only;
 }
 
 /**
@@ -1295,9 +1313,13 @@ async function runRelay(gw, o) {
     }
     if (st.worktree && status === "done" && !(await git(o.cwd, ["status", "--porcelain"], o.signal)).out) {
       // Everything is committed on the branch, so the worktree (and its installed dependencies) can go.
-      unlinkOutsideLinks(st.worktree); // never through a link: see links.js
-      const rm = await git(o.repo, ["worktree", "remove", "--force", st.worktree], o.signal);
-      if (rm.ok) st.worktreeRemoved = true;
+      const only = await submodulesOnlyHere(st, o.signal);
+      if (only.length) info(`  kept the worktree ${st.worktree}: commits made inside ${only.join(", ")} are only there. Push them from that folder before you merge the branch, or it names commits nobody has`);
+      else {
+        unlinkOutsideLinks(st.worktree); // never through a link: see links.js
+        const rm = await git(o.repo, ["worktree", "remove", "--force", st.worktree], o.signal);
+        if (rm.ok) st.worktreeRemoved = true;
+      }
     }
     // Said right after the done line, not at the end: "Done" for work the agent itself calls unfinished
     // read as if nothing was left (found for real, D-258).
@@ -2541,6 +2563,7 @@ async function inCheckout(gw, st, o, sha, fn, info = () => {}) {
     const add = await git(repo, ["worktree", "add", "--detach", dir, sha], o.signal);
     if (!add.ok) return await fn(dir, `the fresh checkout could not be made (${add.err})`);
     info(`  verifying commit ${sha.slice(0, 8)} in a fresh checkout`);
+    await fillSubmodules(dir, [st.worktree, repo], () => {}, o.signal); // the relay's own copy first: it can hold newer commits
     const setup = st.setup ?? (st.worktree ? null : detectSetup(dir));
     if (setup) {
       const s = await runVerify(setup, dir, { signal: o.signal, env: gw.env, timeoutMs: 20 * 60000 }).catch((e) => ({ exitCode: null, summary: e.message }));
