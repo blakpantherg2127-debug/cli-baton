@@ -301,9 +301,8 @@ text. A notification that fails is only a warning (`warning: the Telegram notifi
 
 **Buttons on your phone (Telegram).** When Telegram is set up and the watcher is running, a message
 comes with buttons: **Stop** while a relay waits for a usage reset (it pauses everything with its work
-saved, like `cli-baton pause`), **Keep going** when a relay is stuck or stopped (it lifts the pause and
-resumes that relay), and **Undo** for work in a folder without git (it says how many files it would put
-back and asks again; nothing changes until you press **Yes, undo**). The watcher asks Telegram for button
+saved, like `cli-baton pause`), and **Keep going** when a relay is stuck or stopped (it lifts the pause and
+resumes that relay). The watcher asks Telegram for button
 presses only while a button waits, and opens no port. Only the chat you set up may press; each button
 works once and is gone a day later. Typing to the bot does nothing: it never takes a typed message as a
 command. ntfy, Discord and Slack get the same messages without buttons (anyone who knows an ntfy topic's
@@ -421,11 +420,10 @@ triggers every one through the real CLI.
 
 | you see | what to do |
 | --- | --- |
-| `… is not a git repository` | Only with `--queue` or `--pr`, which need git. Run `git init` and commit first, or leave the option out: a relay works in a folder without git too. |
+| `… isn't a git project, and a relay needs one` | Run the three commands it prints in that folder, once: `git init`, `git add -A`, `git commit -m start`. Then run the relay again. `cli-baton continue` works without git. |
 | `git can't open the repository in …` | Run `git status` there: it says what is wrong, for example that the folder belongs to another user, and how to fix it. |
-| `cli-baton can't take over in …: it is your home folder` | It won't take on a folder that holds everything. Open the project's own folder in Claude Code or Codex. |
+| `This folder can't be made one: it is your home folder` | It holds more than one project. Go to the project's own folder. |
 | `the repository has no commits yet, so a relay has nothing to branch from` | Commit what's there (`git add -A` then `git commit -m start`), then run the relay again. |
-| `relay needs --verify: the command that proves the task is done` | No test command was found in the project. Pass one, for example `--verify "npm test"`. |
 | `the working tree has uncommitted changes` | Only with `--in-place`. Commit or stash them first, or drop `--in-place` so the relay works in its own worktree. |
 | `No agent can continue: none is ready …` | `cli-baton doctor` shows which agent CLIs it found and why each isn't ready (not installed, not signed in). |
 | `Every agent is at its usage limit. Waiting until …` | Nothing to fix: the relay carries on at the earliest reset. Stop it with Ctrl-C and run `cli-baton relay --resume --id <id>` later. |

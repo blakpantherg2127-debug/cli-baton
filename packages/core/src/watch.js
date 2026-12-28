@@ -23,7 +23,7 @@ import { join, resolve, sep } from "node:path";
 import { claudeProjectsDir, codexSessionsDir, sessionLog } from "./locate.js";
 import { parseResetTime } from "./errors.js";
 import { readRelay, relayActive } from "./relay.js";
-import { projectStateDir } from "./plain-folder.js";
+import { projectStateDir } from "./project-folder.js";
 import { codexUsage } from "./limit-soon.js";
 
 const CLAUDE_HINT = '"rate_limit"';
@@ -310,19 +310,21 @@ const TOOL_NAMES = { claude: "Claude Code", codex: "Codex" };
 /**
  * What `cli-baton watch` does with a wall: cool that agent's targets until the reset (so every
  * cli-baton command routes around it), notify, and optionally start a relay in that folder.
- * `startRelay` returns true, false, or "waiting" when it starts later (startWhenQuiet).
+ * `startRelay` returns true, false, or "waiting" when it starts later (startWhenQuiet). `refuse` says why no
+ * relay can work there at all ({ why, hint }: a folder without git, D-295), or null.
  * @returns {{cooled: string[], relay: "started"|"waiting"|"running"|"skipped"|null}}
  */
-export function actOnWall(gw, wall, { notify = () => {}, startRelay = null, now = Date.now, fallbackMs = 3600000 } = {}) {
+export function actOnWall(gw, wall, { notify = () => {}, startRelay = null, refuse = () => null, now = Date.now, fallbackMs = 3600000 } = {}) {
   const ids = Object.values(gw.config.targets).filter((t) => t.adapter === wall.tool).map((t) => t.id);
   const until = wall.until && wall.until > now() ? wall.until : now() + fallbackMs;
   for (const t of ids) gw.state.setCooldown([t], { until, cls: "quota", code: "QUOTA_LIMIT", reason: wall.reason, provider: gw.config.targets[t].provider });
   const name = TOOL_NAMES[wall.tool] ?? wall.tool;
   const when = new Date(until).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
-  let relay = null;
+  let relay = null, no = null;
   // Used up but not cut off: the work may be finished, so nothing is started for it (D-227).
   if (startRelay && wall.cwd && wall.stopped !== false) {
     if (relayActive(readRelay({ stateDir: projectStateDir(wall.cwd) }))) relay = "running";
+    else if ((no = refuse(wall))) relay = "skipped";
     else { const r = startRelay(wall); relay = r === "waiting" ? r : r && r !== "skipped" ? "started" : "skipped"; }
   }
   const where = wall.cwd ? ` in ${wall.cwd}` : "";
@@ -330,7 +332,8 @@ export function actOnWall(gw, wall, { notify = () => {}, startRelay = null, now 
     ? `${name} hit its limit (resets ${when}). Starting a relay to finish the task on your other agents${where}.`
     : relay === "waiting" ? `${name} hit its limit (resets ${when}). Another session is still working${where}, so the relay starts when that one stops.`
     : relay === "running" ? `${name} hit its limit (resets ${when}). The relay${where} carries on with your other agents.`
-    : `${name} hit its limit (resets ${when}). Continue elsewhere: cli-baton continue, or cli-baton relay --pickup --verify "<tests>"${where}.`;
+    : no ? `${name} hit its limit (resets ${when}), and cli-baton can't finish the task by itself: ${no.why}.${no.hint ? ` ${no.hint}` : ""} To carry on now with another agent: cli-baton continue${where}.`
+    : `${name} hit its limit (resets ${when}). Continue elsewhere: cli-baton continue, or cli-baton relay --pickup${where}.`;
   if (!wall.followUp || relay) notify({ title: `cli-baton: ${name} hit its limit`, message });
   return { cooled: ids, relay, until, message };
 }

@@ -8,7 +8,7 @@ import { FINAL_STATUSES } from "./relay-status.js";
 import { existsSync, realpathSync, readdirSync, statSync, openSync, readSync, closeSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { spawn, execFile } from "node:child_process";
 import { stoppedSessions } from "./stopped-sessions.js";
-import { ownerSession, continuationTargets } from "./continue.js";
+import { ownerSession, continuationTargets, relayPlace } from "./continue.js";
 import { readModelOrder } from "./model-order.js";
 import { preferredTier } from "./tiers.js";
 import { claudeProjectsDir } from "./locate.js";
@@ -24,8 +24,7 @@ import { learnerFor, checkMerges } from "./learn.js";
 import { GatewayError } from "./errors.js";
 import { readCookie, deviceCookie, allowedOrigins, allowedHosts, isPrivateAddress } from "./remote-access.js";
 import { readEvents as readEventLog } from "./events.js";
-import { projectStateDir, openRelayLog, inGit, changesOf, jobRunning } from "./plain-folder.js";
-import { prepareUndo, renderUndoPlan, runUndo, renderUndone } from "./changes.js";
+import { projectStateDir, openRelayLog, inGit } from "./project-folder.js";
 
 const LOOPBACK = new Set(["127.0.0.1", "::1", "localhost"]);
 // Finished includes the relays that stopped short of done: waiting for an approval that nobody
@@ -52,6 +51,16 @@ function folderKey(p) {
   let d = p;
   try { d = realpathSync.native(p); } catch { /* gone: compare as written */ }
   return process.platform === "win32" ? d.toLowerCase() : d;
+}
+
+/** Why no relay can finish a stopped session (its folder has no git, D-295): { why, hint }; { work }: it worked on a project inside; or {}. Read once per stop. */
+const places = new Map();
+function noRelay(x, env = process.env) {
+  if (inGit(x.cwd)) return {};
+  const k = `${x.file}|${x.at}|${x.cwd}`;
+  if (!places.has(k)) { if (places.size > 200) places.clear(); places.set(k, relayPlace(x.cwd, { from: x.tool, file: x.file ?? null, env })); }
+  const p = places.get(k);
+  return p.why ? { why: p.why, hint: p.hint } : { work: p.cwd };
 }
 
 /** Where a relay is now: running (a live process), waiting for a reset, paused, or finished. */
@@ -88,12 +97,14 @@ export function firstLine(text, max = 300) {
   const l = String(text ?? "").split(/\r?\n/).map((x) => x.trim()).find(Boolean) ?? "";
   return l.length > max ? `${l.slice(0, max - 1).trimEnd()}…` : l;
 }
+/** What a relay is called: its id, or its branch when it works in your checkout and has none (D-297). */
+const refOf = (st) => st.id ?? st.branch ?? null;
 function relayRow(st, project, now, alive) {
   const p = phase(st, alive);
   const v = st.verification;
   const used = [...new Set((st.turns ?? []).map((t) => t.target))];
   return {
-    project, id: st.id ?? null, goal: st.goal ?? st.pickedUp?.task ?? null, branch: st.plain ? null : st.branch ?? null, plain: Boolean(st.plain), status: st.status, phase: p,
+    project, id: st.id ?? null, ref: refOf(st), goal: st.goal ?? st.pickedUp?.task ?? null, branch: st.branch ?? null, status: st.status, phase: p,
     agent: st.inFlight?.target ?? null, agents: used, turns: st.turns?.length ?? 0, switches: st.switches?.length ?? 0,
     startedAt: st.startedAt ?? null, endedAt: st.endedAt ?? null, awaiting: st.pendingApproval && !FINISHED.has(st.status) ? (st.pendingApproval.kind === "review" ? "a review" : "a check of what was asked") : null, waitingUntil: st.waitingUntil && st.waitingUntil > now ? st.waitingUntil : null,
     // With no test command nothing ran, and "passed" was only the empty command's exit code (D-282).
@@ -161,9 +172,6 @@ export async function dashboardReport(gw, { cwds = [], projects = null, now = Da
   // Done work still waiting to be merged (the last 7 days): its branch isn't in its target yet (D-174).
   await Promise.all(finished.filter((r) => r.status === "done" && r.branch && r.merge?.into && r.repo && now - (r.endedAt ?? 0) < 7 * 86400000)
     .map(async (r) => { r.merged = await mergedInto(r.repo, r.branch, r.merge.into); }));
-  // Work done in a folder without git (D-260): what changed, for 7 days, with a button that takes it back.
-  await Promise.all(relays.filter((r) => r.plain && (r.phase === "finished" || r.phase === "paused") && r.path && !r.dismissed && now - (r.endedAt ?? r.startedAt ?? 0) < 7 * 86400000 && !jobRunning(r.path))
-    .map(async (r) => { try { const c = await changesOf(r.path); if (c.files.length) r.changes = { count: c.files.length, files: c.files.slice(0, 100), notCovered: c.notCovered.slice(0, 20), undone: c.undone }; } catch { /* its saved copy is gone */ } }));
   // Claude Code and Codex sessions that stopped at a usage limit and nothing finished: one click
   // starts `relay --pickup` there (D-174). Sessions cli-baton ran itself are never offered.
   let stopped = [];
@@ -173,7 +181,7 @@ export async function dashboardReport(gw, { cwds = [], projects = null, now = Da
       const busy = new Set(active.filter((r) => r.phase === "running" || r.phase === "waiting").map((r) => samePath(r.path ?? "")));
       const gone = new Set(dismissedSessions(gw));
       stopped = stoppedSessions({ env: gw.env ?? process.env, now, handled: (tool, id) => picked.has(String(id)) || gone.has(`${tool}|${id}`) || Boolean(ownerSession(gw, id)) })
-        .filter((x) => !OWN_DIRS.test(x.cwd)).map((x) => ({ ...x, busy: busy.has(samePath(x.cwd)), plain: !inGit(x.cwd) }));
+        .filter((x) => !OWN_DIRS.test(x.cwd)).map((x) => ({ ...x, busy: busy.has(samePath(x.cwd)), ...noRelay(x, gw.env) }));
     } catch { stopped = []; }
   }
 
@@ -333,7 +341,7 @@ function relay(r){const ph=r.phase==="waiting"&&r.awaiting?["warn","waiting for 
  const spend=r.spent&&(r.spent.input||r.spent.output)?num(r.spent.input+r.spent.output)+' tokens'+(r.spentChecks?' ('+num(r.spentChecks)+' on checks)':'')+(r.apiUsd?' · ≈'+usd(r.apiUsd)+' at API prices':'')+(r.spent.usd?' · '+usd(r.spent.usd):''):'';
  return '<div class="card"><div class="row"><span class="goal">'+gl(r)+'</span><span class="st '+ph[0]+'">'+esc(ph[1])+'</span></div>'+
  '<div class="muted">'+where+' · '+(r.turns===1?"1 turn":r.turns?r.turns+" turns":"no turns yet")+(r.agents.length?' on '+r.agents.map(esc).join(", "):'')+(r.switches?' · switched '+r.switches+'×':'')+(now?' · '+now:'')+(r.tests?' · tests: '+esc(r.tests):'')+(spend?' · '+spend:'')+(r.brief?' · brief: '+esc(r.brief)+(r.spentBrief?' ('+num(r.spentBrief)+' tokens)':''):'')+(r.startedAt?' · started '+rel(r.startedAt):'')+'</div>'+why(r)+
- (r.phase==="interrupted"?'<div class="muted">its process stopped (a crash, a reboot or a kill) before it finished; <code>cli-baton relay --resume-all</code> picks it up where it was</div>'+'<div class="muted"><button type="button" class="resume" data-path="'+esc(r.path)+'" data-id="'+esc(r.id)+'">Resume</button> <span class="rs">'+esc(said[(r.path??"")+"|"+(r.id??"")]||"")+'</span></div>':'')+(r.phase==="finished"?verif(r.verification,r.status)+(r.summary?'<details><summary class="muted">summary</summary><div class="muted" style="white-space:pre-line">'+esc(r.summary)+'</div></details>':''):(r.verification?verif(r.verification,r.status):''))+(r.merge?'<div class="muted">'+(r.merge.clean?'merges cleanly into '+esc(r.merge.into):'conflicts with '+esc(r.merge.into)+' in '+r.merge.conflicts.map(esc).join(", "))+'</div>':'')+(r.phase!=="finished"&&(EV.byRelay[(r.project||"")+"|"+(r.id||r.branch||"")]||[]).length?'<div class="evs">'+EV.byRelay[(r.project||"")+"|"+(r.id||r.branch||"")].map((e)=>'<div class="ev">'+evLine(e,false)+'</div>').join("")+'</div>':'')+'</div>'}
+ (r.phase==="interrupted"?'<div class="muted">its process stopped (a crash, a reboot or a kill) before it finished; <code>cli-baton relay --resume-all</code> picks it up where it was</div>'+'<div class="muted"><button type="button" class="resume" data-path="'+esc(r.path)+'" data-id="'+esc(r.ref)+'">Resume</button> <span class="rs">'+esc(said[(r.path??"")+"|"+(r.ref??"")]||"")+'</span></div>':'')+(r.phase==="finished"?verif(r.verification,r.status)+(r.summary?'<details><summary class="muted">summary</summary><div class="muted" style="white-space:pre-line">'+esc(r.summary)+'</div></details>':''):(r.verification?verif(r.verification,r.status):''))+(r.merge?'<div class="muted">'+(r.merge.clean?'merges cleanly into '+esc(r.merge.into):'conflicts with '+esc(r.merge.into)+' in '+r.merge.conflicts.map(esc).join(", "))+'</div>':'')+(r.phase!=="finished"&&(EV.byRelay[(r.project||"")+"|"+(r.id||r.branch||"")]||[]).length?'<div class="evs">'+EV.byRelay[(r.project||"")+"|"+(r.id||r.branch||"")].map((e)=>'<div class="ev">'+evLine(e,false)+'</div>').join("")+'</div>':'')+'</div>'}
 let shownAt=null;
 // The server is gone (its terminal was closed, the computer slept): old numbers must not pass for live ones (D-282).
 const GONE="the dashboard has stopped. Start it again with: cli-baton dashboard";
@@ -379,7 +387,7 @@ if($("pairform"))$("pairform").onsubmit=pair;
 const said={};const line1=(s)=>{const l=String(s||"").split("\\n").map((x)=>x.trim()).find(Boolean)||"";return l.length>240?l.slice(0,239)+"…":l};
 // A long goal is cut to about 200 characters; the whole of it shows on hover (D-216: a paragraph-long goal filled a card).
 const gl=(r)=>{const g=String(r.goal||"(picked up session)");return g.length>200?'<span title="'+esc(g)+'">'+esc(g.slice(0,197).trimEnd())+'…</span>':esc(g)};
-const dis=(r)=>r.id&&r.path?' <button type="button" class="dismiss" data-path="'+esc(r.path)+'" data-id="'+esc(r.id)+'" aria-label="Dismiss: leave it out of this list; nothing is deleted" title="leave it out of this list; nothing is deleted">Dismiss</button>':'';
+const dis=(r)=>r.ref&&r.path?' <button type="button" class="dismiss" data-path="'+esc(r.path)+'" data-id="'+esc(r.ref)+'" aria-label="Dismiss: leave it out of this list; nothing is deleted" title="leave it out of this list; nothing is deleted">Dismiss</button>':'';
 const copy=(text,label)=>'<button type="button" class="copy" data-copy="'+esc(text)+'">'+esc(label||"copy")+'</button>';
 function oc(r){return (r.outsideCode||[]).map((x)=>'<div class="muted outside">'+esc(x.agent||"An agent")+' says <code>'+esc(x.test)+'</code> fails because '+esc(x.reason)+'</div>').join("")}
 const NEXT={unavailable:1,stuck:1,unverified:1,"needs-review":1,"changes-requested":1,limit:1};
@@ -389,16 +397,10 @@ function start(){return '<div class="card start"><b>Nothing here yet. Three step
 function needs(d){const out=[];
  for(const s of d.stopped||[]){const k="p|"+s.tool+"|"+s.sessionId;
   out.push('<div class="card"><div class="row"><span class="goal">'+esc(s.ask||"(no request found in the log)")+'</span><span class="st warn">'+(s.tool==="claude"?"Claude Code":"Codex")+' stopped at its '+esc(s.window||"usage")+' limit</span></div>'+
-  '<div class="muted">'+esc(s.cwd)+' · '+rel(s.at)+(s.until?' · its limit resets '+rel(s.until):'')+'</div><div class="act">'+(s.busy?'<span class="muted">a relay is already running in that folder</span>':'<button type="button" class="pickup" data-cwd="'+esc(s.cwd)+'" data-tool="'+esc(s.tool)+'" data-session="'+esc(s.sessionId)+'">Finish it unattended</button> <button type="button" class="dismiss-session" data-key="'+esc(s.tool+"|"+s.sessionId)+'" aria-label="Dismiss: leave it out of this list; nothing is deleted" title="leave it out of this list; nothing is deleted">Dismiss</button> <span class="rs muted">'+esc(said[k]||(s.plain?"another agent finishes it in that folder; you can undo all of it afterwards":"another agent finishes it on a new branch in that folder, with tests after every turn"))+'</span>')+'</div></div>')}
- for(const r of d.relays.filter((r)=>r.phase==="interrupted"&&!r.dismissed))out.push('<div class="card"><div class="row"><span class="goal">'+gl(r)+'</span><span class="st bad">interrupted</span></div><div class="muted">'+esc(r.project)+'</div><div class="act"><button type="button" class="resume" data-path="'+esc(r.path)+'" data-id="'+esc(r.id)+'">Resume</button>'+dis(r)+' <span class="rs muted">'+esc(said[(r.path??"")+"|"+(r.id??"")]||"")+'</span></div></div>');
- for(const r of [...d.relays,...d.finished].filter((r)=>r.changes&&!r.dismissed)){const c=r.changes,k="u|"+r.path,u=undos[k],D={A:c.undone?"removed":"added",M:c.undone?"changed back":"changed",D:c.undone?"brought back":"deleted"},n=c.count+" file"+(c.count===1?"":"s"),at=' data-path="'+esc(r.path)+'"';
-  out.push('<div class="card"><div class="row"><span class="goal">'+gl(r)+'</span><span class="st '+(c.undone?'':(ST[r.status]||[""])[0])+'">'+(c.undone?'undone':esc((ST[r.status]||["",r.status])[1]))+'</span></div><div class="muted">'+(c.undone?n+' put back as '+(c.count===1?'it was':'they were')+' in ':n+' changed in ')+esc(r.project)+' · '+esc(r.path)+'</div>'+
-  '<details data-open="'+esc(k)+'"'+(opened.has(k)?' open':'')+'><summary class="muted">which files</summary><div class="muted" style="white-space:pre-line">'+c.files.map((f)=>D[f.status]+': '+esc(f.path)).join("\\n")+(c.count>c.files.length?"\\n… and "+(c.count-c.files.length)+" more":"")+'</div></details>'+
-  (c.notCovered.length?'<div class="muted">Also changed, and not something undo can put back: '+c.notCovered.map((x)=>esc(x.path)+' ('+esc(x.why)+')').join(", ")+'</div>':'')+
-  (u&&u.said?'<div class="muted" style="white-space:pre-line">'+esc(u.said)+'</div>':'')+
-  '<div class="act">'+(u&&u.ask?'<button type="button" class="undo-yes"'+at+'>'+(c.undone?'Yes, bring it back':'Yes, undo it')+'</button> <button type="button" class="undo-no"'+at+'>Cancel</button>':'<button type="button" class="undo"'+at+'>'+(c.undone?'Bring it back':'Undo everything')+'</button> <button type="button" class="keep"'+at+' title="put this card away; nothing is changed">'+(c.undone?'OK':'Keep it')+'</button>')+'</div></div>')}
- for(const r of d.finished.filter((r)=>r.merged===false&&!r.dismissed))out.push('<div class="card"><div class="row"><span class="goal">'+gl(r)+'</span><span class="st ok">done'+(r.verification&&r.verification.ok&&r.verification.full?' and verified':'')+', not merged yet</span></div><div class="muted">'+esc(r.project)+' · <code>'+esc(r.branch)+'</code> → '+esc(r.merge.into)+(r.merge.clean===null?'':r.merge.clean?' · merges cleanly':' · conflicts in '+r.merge.conflicts.map(esc).join(", "))+'</div><div class="act">'+copy('git -C "'+r.repo+'" diff '+r.merge.into+'...'+r.branch,'copy review command')+copy('git -C "'+r.repo+'" merge '+r.branch,'copy merge command')+(r.pr?' <a class="prlink" href="'+esc(r.pr)+'" target="_blank" rel="noopener noreferrer">pull request</a>':(r.id&&r.path?' <button type="button" class="openpr" data-path="'+esc(r.path)+'" data-id="'+esc(r.id)+'">Create PR</button>':''))+dis(r)+' <span class="rs muted">'+esc(said["pr|"+(r.path??"")+"|"+(r.id??"")]||"")+'</span></div>'+(r.prProblem?'<div class="muted prproblem">No pull request yet: '+esc(r.prProblem)+'</div>':'')+'</div>');
- for(const r of d.finished.filter((r)=>NEXT[r.status]&&r.id&&r.path&&!r.dismissed&&Date.now()-(r.endedAt||0)<7*86400000))out.push('<div class="card"><div class="row"><span class="goal">'+gl(r)+'</span><span class="st '+(ST[r.status]||[""])[0]+'">'+esc((ST[r.status]||["",r.status])[1])+'</span></div>'+(r.summary?'<div>'+esc(line1(r.summary))+'</div>':'')+'<div class="muted">'+esc(r.project)+(r.status==="unavailable"?' · <code>cli-baton doctor</code> shows what is missing; then resume it':r.plain?' · say what you want, and it carries on':' · say what you want, and it carries on from its branch')+'</div>'+oc(r)+'<div class="act">'+copy('cd "'+r.path+'"; cli-baton relay --resume'+(r.plain?'':' --id '+r.id)+(r.status==="unavailable"?'':' --correct "<what you want>"'),'copy the command')+dis(r)+'</div></div>');
+  '<div class="muted">'+esc(s.cwd)+' · '+rel(s.at)+(s.until?' · its limit resets '+rel(s.until):'')+'</div><div class="act">'+(s.busy?'<span class="muted">a relay is already running in that folder</span>':(s.why?copy("cli-baton continue","copy: cli-baton continue"):'<button type="button" class="pickup" data-cwd="'+esc(s.cwd)+'" data-tool="'+esc(s.tool)+'" data-session="'+esc(s.sessionId)+'">Finish it unattended</button>')+' <button type="button" class="dismiss-session" data-key="'+esc(s.tool+"|"+s.sessionId)+'" aria-label="Dismiss: leave it out of this list; nothing is deleted" title="leave it out of this list; nothing is deleted">Dismiss</button> <span class="rs muted">'+esc(said[k]||(s.why?"cli-baton can't finish it by itself: "+s.why+". "+(s.hint||""):"another agent finishes it on a new branch in that folder, and checks it after every turn"))+'</span>')+'</div></div>')}
+ for(const r of d.relays.filter((r)=>r.phase==="interrupted"&&!r.dismissed))out.push('<div class="card"><div class="row"><span class="goal">'+gl(r)+'</span><span class="st bad">interrupted</span></div><div class="muted">'+esc(r.project)+'</div><div class="act"><button type="button" class="resume" data-path="'+esc(r.path)+'" data-id="'+esc(r.ref)+'">Resume</button>'+dis(r)+' <span class="rs muted">'+esc(said[(r.path??"")+"|"+(r.ref??"")]||"")+'</span></div></div>');
+ for(const r of d.finished.filter((r)=>r.merged===false&&!r.dismissed))out.push('<div class="card"><div class="row"><span class="goal">'+gl(r)+'</span><span class="st ok">done'+(r.verification&&r.verification.ok&&r.verification.full?' and verified':'')+', not merged yet</span></div><div class="muted">'+esc(r.project)+' · <code>'+esc(r.branch)+'</code> → '+esc(r.merge.into)+(r.merge.clean===null?'':r.merge.clean?' · merges cleanly':' · conflicts in '+r.merge.conflicts.map(esc).join(", "))+'</div><div class="act">'+copy('git -C "'+r.repo+'" diff '+r.merge.into+'...'+r.branch,'copy review command')+copy('git -C "'+r.repo+'" merge '+r.branch,'copy merge command')+(r.pr?' <a class="prlink" href="'+esc(r.pr)+'" target="_blank" rel="noopener noreferrer">pull request</a>':(r.ref&&r.path?' <button type="button" class="openpr" data-path="'+esc(r.path)+'" data-id="'+esc(r.ref)+'">Create PR</button>':''))+dis(r)+' <span class="rs muted">'+esc(said["pr|"+(r.path??"")+"|"+(r.ref??"")]||"")+'</span></div>'+(r.prProblem?'<div class="muted prproblem">No pull request yet: '+esc(r.prProblem)+'</div>':'')+'</div>');
+ for(const r of d.finished.filter((r)=>NEXT[r.status]&&r.ref&&r.path&&!r.dismissed&&Date.now()-(r.endedAt||0)<7*86400000))out.push('<div class="card"><div class="row"><span class="goal">'+gl(r)+'</span><span class="st '+(ST[r.status]||[""])[0]+'">'+esc((ST[r.status]||["",r.status])[1])+'</span></div>'+(r.summary?'<div>'+esc(line1(r.summary))+'</div>':'')+'<div class="muted">'+esc(r.project)+(r.status==="unavailable"?' · <code>cli-baton doctor</code> shows what is missing; then resume it':' · say what you want, and it carries on from its branch')+'</div>'+oc(r)+'<div class="act">'+copy('cd "'+r.path+'"; cli-baton relay --resume --id '+r.ref+(r.status==="unavailable"?'':' --correct "<what you want>"'),'copy the command')+dis(r)+'</div></div>');
  return out.length?out.join(""):'<p class="empty">Nothing needs you.</p>'}
 async function openPr(b){const k="pr|"+b.dataset.path+"|"+b.dataset.id,s=b.parentNode.querySelector(".rs");b.disabled=true;said[k]="starting…";if(s)s.textContent=said[k];
  try{const r=await fetch("/pr",{method:"POST",headers:{...auth(),"content-type":"application/json"},body:JSON.stringify({project:b.dataset.path,id:b.dataset.id})});const j=await r.json().catch(()=>({}));
@@ -406,16 +408,6 @@ async function openPr(b){const k="pr|"+b.dataset.path+"|"+b.dataset.id,s=b.paren
  catch(e){said[k]="not started: "+e.message}
  if(s)s.textContent=said[k];load().then(null,()=>{})}
 async function post(path,body){try{await fetch(path,{method:"POST",headers:{...auth(),"content-type":"application/json"},body:JSON.stringify(body)})}catch{}tick()}
-// Undo in a folder without git: the first click shows what it would do, the second does it.
-const undos={};
-// The page is drawn again every 10 seconds: a list you opened stays open.
-const opened=new Set();
-if(document.addEventListener)document.addEventListener("toggle",(e)=>{const k=e.target&&e.target.dataset&&e.target.dataset.open;if(k)e.target.open?opened.add(k):opened.delete(k)},true);
-async function undo(b,confirm){const k="u|"+b.dataset.path;b.disabled=true;
- try{const r=await fetch("/undo",{method:"POST",headers:{...auth(),"content-type":"application/json"},body:JSON.stringify({project:b.dataset.path,confirm})});const j=await r.json().catch(()=>({}));
-  undos[k]=j.ok?{said:j.text,ask:!confirm&&j.ask}:{said:"Not undone: "+(j.reason||j.error||r.status)}}
- catch(e){undos[k]={said:"Not undone: "+e.message}}
- return load().then(null,()=>{})}
 async function pickup(b){const k="p|"+b.dataset.tool+"|"+b.dataset.session,s=b.parentNode.querySelector(".rs");b.disabled=true;said[k]="starting…";if(s)s.textContent=said[k];
  try{const r=await fetch("/pickup",{method:"POST",headers:{...auth(),"content-type":"application/json"},body:JSON.stringify({cwd:b.dataset.cwd,tool:b.dataset.tool,session:b.dataset.session})});const j=await r.json().catch(()=>({}));
   said[k]=j.ok?"started (pid "+j.pid+"); log: "+(j.log||".clibaton/relay.log in that folder"):"not started: "+(j.reason||j.error||r.status)}
@@ -426,7 +418,7 @@ async function resume(b){const k=b.dataset.path+"|"+b.dataset.id,s=b.parentNode.
   said[k]=j.ok?"resumed (pid "+j.pid+"); log: "+(j.log||".clibaton/relay.log"):"not resumed: "+(j.reason||j.error||r.status)}
  catch(e){said[k]="not resumed: "+e.message}
  if(s)s.textContent=said[k];b.disabled=false;load().then(null,()=>{})}
-if(document.addEventListener)document.addEventListener("click",(e)=>{const t=e.target&&e.target.closest?e.target:null;if(!t)return;const sv=t.closest("button.setsave");if(sv&&sv.dataset&&sv.dataset.name)return saveSetting(sv.dataset.name,false);const rs=t.closest("button.setreset");if(rs&&rs.dataset&&rs.dataset.name)return saveSetting(rs.dataset.name,true);const b=t.closest("button.resume");if(b)return resume(b);const p=t.closest("button.pickup");if(p)return pickup(p);const op=t.closest("button.openpr");if(op)return openPr(op);const un=t.closest("button.undo");if(un)return undo(un,false);const uy=t.closest("button.undo-yes");if(uy)return undo(uy,true);const uc=t.closest("button.undo-no");if(uc){delete undos["u|"+uc.dataset.path];return load().then(null,()=>{})}const kp=t.closest("button.keep");if(kp)return post("/dismiss",{project:kp.dataset.path,folder:true});const x=t.closest("button.dismiss");if(x)return post("/dismiss",{project:x.dataset.path,id:x.dataset.id});const xs=t.closest("button.dismiss-session");if(xs)return post("/dismiss",{session:xs.dataset.key});const rv=t.closest("button.revoke");if(rv)return post("/devices/revoke",{id:rv.dataset.id});if(t.id==="newcode")return newCode();const c=t.closest("button.copy");if(c&&navigator.clipboard){navigator.clipboard.writeText(c.dataset.copy).then(()=>{c.textContent="copied"},()=>{c.textContent="copy failed"})}});
+if(document.addEventListener)document.addEventListener("click",(e)=>{const t=e.target&&e.target.closest?e.target:null;if(!t)return;const sv=t.closest("button.setsave");if(sv&&sv.dataset&&sv.dataset.name)return saveSetting(sv.dataset.name,false);const rs=t.closest("button.setreset");if(rs&&rs.dataset&&rs.dataset.name)return saveSetting(rs.dataset.name,true);const b=t.closest("button.resume");if(b)return resume(b);const p=t.closest("button.pickup");if(p)return pickup(p);const op=t.closest("button.openpr");if(op)return openPr(op);const x=t.closest("button.dismiss");if(x)return post("/dismiss",{project:x.dataset.path,id:x.dataset.id});const xs=t.closest("button.dismiss-session");if(xs)return post("/dismiss",{session:xs.dataset.key});const rv=t.closest("button.revoke");if(rv)return post("/devices/revoke",{id:rv.dataset.id});if(t.id==="newcode")return newCode();const c=t.closest("button.copy");if(c&&navigator.clipboard){navigator.clipboard.writeText(c.dataset.copy).then(()=>{c.textContent="copied"},()=>{c.textContent="copy failed"})}});
 $("rc").onclick=async()=>{const b=$("rc");b.disabled=true;$("rcs").textContent="asking Claude…";
  try{const r=await fetch("/refresh-claude",{method:"POST",headers:auth()});const j=await r.json();
   $("rcs").textContent=j.ok?(j.throttled?"refreshed under a minute ago; showing that reading":"refreshed just now on "+j.target):("not refreshed: "+(j.reason||j.error||r.status));await load();}
@@ -514,7 +506,6 @@ export async function serveDashboard({ gateway, token, host = "127.0.0.1", port 
   let lastLive = 0;
   const resumed = new Map(); // `${path}|${id}` → pid of the process this dashboard started (or "starting")
   const prOpening = new Map(); // the same for Create PR (D-185): one at a time per relay
-  const undoing = new Set(); // folders an undo is running in
   const isAlive = alive ?? pidAlive;
   let origins = new Set(), hosts = new Set();
   const loopbackPeer = (req) => LOOPBACK.has(String(req.socket.remoteAddress ?? "").replace(/^::ffff:/, ""));
@@ -607,7 +598,7 @@ export async function serveDashboard({ gateway, token, host = "127.0.0.1", port 
         const path = resolve(project);
         if (!folders.includes(path)) return send(404, { ok: false, reason: "not a project folder this dashboard knows" });
         const d = await dashboardReport(gateway, { cwds: [path], quota: false, events: false, ...(alive ? { alive } : {}) });
-        const row = [...d.relays, ...d.finished].find((r) => r.id != null && String(r.id) === id && r.path && resolve(r.path) === path);
+        const row = [...d.relays, ...d.finished].find((r) => r.ref != null && String(r.ref) === id && r.path && resolve(r.path) === path);
         if (!row) return send(404, { ok: false, reason: `no relay ${id} in ${path}` });
         const key = `${path}|${id}`, prev = resumed.get(key);
         if (prev === "starting" || (prev && isAlive(prev))) return send(409, { ok: false, reason: `already resumed${prev === "starting" ? "" : ` (pid ${prev})`}; it is still running` });
@@ -631,7 +622,7 @@ export async function serveDashboard({ gateway, token, host = "127.0.0.1", port 
         const path = resolve(project);
         if (!(typeof cwds === "function" ? cwds() : cwds).map((c) => resolve(c)).includes(path)) return send(404, { ok: false, reason: "not a project folder this dashboard knows" });
         const d = await dashboardReport(gateway, { cwds: [path], quota: false, sessions: false, learnMerges: false, ...(alive ? { alive } : {}) });
-        const row = d.finished.find((r) => r.id != null && String(r.id) === id && r.path && resolve(r.path) === path);
+        const row = d.finished.find((r) => r.ref != null && String(r.ref) === id && r.path && resolve(r.path) === path);
         if (!row) return send(404, { ok: false, reason: `no finished relay ${id} in ${path}` });
         if (row.pr) return send(409, { ok: false, reason: `relay ${id} already has a pull request: ${row.pr}`, url: row.pr });
         if (row.status !== "done" || row.merged !== false || !row.turns) return send(409, { ok: false, reason: `relay ${id} is ${row.status !== "done" ? row.status : row.merged ? "already merged" : !row.turns ? "done with no turns" : "not known to be unmerged"}; only done work that isn't merged gets a pull request` });
@@ -654,39 +645,18 @@ export async function serveDashboard({ gateway, token, host = "127.0.0.1", port 
         try { ask = JSON.parse(await readBody(req)); } catch (e) { return send(e.status ?? 400, { ok: false, reason: e.status ? e.message : "the request is not JSON" }); }
         if (typeof ask?.session === "string" && /^(claude|codex)\|[\w.-]{1,128}$/.test(ask.session)) return send(dismissSession(gateway, ask.session) ? 200 : 500, { ok: true });
         const project = typeof ask?.project === "string" ? ask.project : "", id = typeof ask?.id === "string" ? ask.id : "";
-        // The one relay of a folder without git has no id (D-260).
-        const folder = ask?.folder === true;
-        if (!project || (!id && !folder)) return send(400, { ok: false, reason: "a project folder and a relay id, or a session, are needed" });
+        if (!project || !id) return send(400, { ok: false, reason: "a project folder and a relay id, or a session, are needed" });
         const path = resolve(project);
         if (!(typeof cwds === "function" ? cwds() : cwds).map((c) => resolve(c)).includes(path)) return send(404, { ok: false, reason: "not a project folder this dashboard knows" });
         const d = await dashboardReport(gateway, { cwds: [path], quota: false, events: false, sessions: false, ...(alive ? { alive } : {}) });
-        const row = [...d.relays, ...d.finished].find((r) => (folder ? r.plain : String(r.id) === id));
+        const row = [...d.relays, ...d.finished].find((r) => String(r.ref) === id);
         if (!row) return send(404, { ok: false, reason: `no relay ${id} in ${path}` });
-        if (row.phase !== "finished" && row.phase !== "interrupted" && !(folder && row.phase === "paused")) return send(409, { ok: false, reason: `relay ${id} is ${row.phase}; stop it first` });
+        if (row.phase !== "finished" && row.phase !== "interrupted") return send(409, { ok: false, reason: `relay ${id} is ${row.phase}; stop it first` });
         const view = { stateDir: projectStateDir(path) };
-        const st = listRelays(view).find((x) => (folder ? x.plain : String(x.id) === id));
+        const st = listRelays(view).find((x) => String(refOf(x)) === id);
         if (!st) return send(404, { ok: false, reason: `no relay ${id} in ${path}` });
         writeRelay(view, { ...st, dismissedAt: Date.now() });
         return send(200, { ok: true });
-      }
-      // Undo what a relay did in a folder without git (D-260), only in a folder this dashboard shows.
-      // Without `confirm` it only says what it would do. Files changed since are always kept.
-      if (req.method === "POST" && url.pathname === "/undo") {
-        const a = allow(req, { post: true });
-        if (!a.ok) return refuse(a);
-        let ask;
-        try { ask = JSON.parse(await readBody(req)); } catch (e) { return send(e.status ?? 400, { ok: false, reason: e.status ? e.message : "the request is not JSON" }); }
-        const path = typeof ask?.project === "string" && ask.project ? resolve(ask.project) : null;
-        if (!path) return send(400, { ok: false, reason: "a project folder is needed" });
-        if (!(typeof cwds === "function" ? cwds() : cwds).map((c) => resolve(c)).includes(path)) return send(404, { ok: false, reason: "not a project folder this dashboard knows" });
-        if (undoing.has(path)) return send(409, { ok: false, reason: "an undo is already running there" });
-        undoing.add(path);
-        try {
-          const p = await prepareUndo(path);
-          if (ask.confirm !== true || !p.files.length) return send(200, { ok: true, ask: p.files.length > 0, text: renderUndoPlan(p, { hint: false }) });
-          const r = await runUndo(p.root);
-          return send(200, { ok: true, text: renderUndone(r, p.root, { hint: false }) });
-        } catch (e) { return send(409, { ok: false, reason: gateway.redact(String(e?.message ?? e)) }); } finally { undoing.delete(path); }
       }
       // Settings (D-266): anyone who may read the page sees them; only this computer's own page (the token) changes them.
       if (req.method === "GET" && url.pathname === "/settings.json") {
@@ -723,11 +693,12 @@ export async function serveDashboard({ gateway, token, host = "127.0.0.1", port 
         const s = d.stopped.find((x) => x.tool === tool && String(x.sessionId) === session && samePath(x.cwd) === samePath(cwd));
         if (!s) return send(404, { ok: false, reason: "not a stopped session this dashboard lists" });
         if (s.busy) return send(409, { ok: false, reason: "a relay is already running in that folder" });
+        if (s.why) return send(409, { ok: false, reason: `${s.why}. ${s.hint ?? ""}`.trim() });
         const key = `pickup|${tool}|${session}`, prev = resumed.get(key);
         if (prev === "starting" || (prev && isAlive(prev))) return send(409, { ok: false, reason: `already started${prev === "starting" ? "" : ` (pid ${prev})`}; it is still running` });
         resumed.set(key, "starting");
         let started;
-        try { started = await launchPickup({ cwd: s.cwd, tool: s.tool, file: s.file }); } catch (e) { resumed.delete(key); throw e; }
+        try { started = await launchPickup({ cwd: s.work ?? s.cwd, tool: s.tool, file: s.file }); } catch (e) { resumed.delete(key); throw e; }
         if (!started?.pid) { resumed.delete(key); return send(500, { ok: false, reason: "the relay process did not start" }); }
         resumed.set(key, started.pid);
         return send(200, { ok: true, pid: started.pid, ...(started.log ? { log: started.log } : {}) });

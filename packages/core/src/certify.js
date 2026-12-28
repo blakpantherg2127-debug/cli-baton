@@ -269,7 +269,7 @@ export async function ask(gw, st, o, info, id, { review, strict, noChange, tree,
   // A reviewer sees every requirement; a requirements check only those still to show (D-155).
   const items = !review && only?.length ? only : live(L);
   const verdicts = !(review && strict === false);
-  const prompt = verificationPrompt({ items, review, verdicts, noChange, verify: st.verify, ...mat });
+  const prompt = verificationPrompt({ items, review, verdicts, noChange, verify: st.verifyFrom === "none" ? null : st.verify, ...mat });
   info(`\n── ${review ? "review" : "requirements check"} by ${id}`);
   let r;
   // In the worktree, so anything it reads is the work; it is read-only, and whatever it changes

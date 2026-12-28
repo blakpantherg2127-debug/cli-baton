@@ -75,20 +75,18 @@ test("the plan says what would stop a relay, and what --pr would do", async () =
   const gw = await createGateway({ adapters: [], detect: false, stateDir: join(dir, ".clibaton"), sharedStateDir: false, config: { targets: {} } });
   try {
     const p = await relayPlan(gw, { ...quiet, cwd: dir, goal: "Write two steps.", worktree: false, pr: true });
-    assert.equal(p.verify, null);
+    assert.deepEqual([p.verify.command, p.verify.from], ["exit 0", "none"], "no tests: checked against what was asked, not refused (D-296)");
     assert.equal(p.inPlace, true);
-    assert.deepEqual(p.problems, ['no test command found: pass --verify "<command>", or --verify auto to have the work checked against what you asked', "the working tree has uncommitted changes: commit or stash them first (or drop --in-place)", "no agent is ready: `cli-baton status` says why"]);
+    assert.deepEqual(p.problems, ["the working tree has uncommitted changes: commit or stash them first (or drop --in-place)", "no agent is ready: `cli-baton status` says why"]);
     assert.match(p.pr, /draft pull request \(needs gh signed in\)/);
     const text = renderPlan(p);
     assert.match(text, /^Plan \(nothing has run: no model call, no branch, no worktree\):/);
-    assert.match(text, /It wouldn't start as it is:\n {2}- no test command found/);
-    // Without git it says where, and what it won't take on (D-260).
+    assert.match(text, /It wouldn't start as it is:\n {2}- the working tree has uncommitted changes/);
+    assert.match(text, /^ {2}tests: none found, so the work is checked against what you asked$/m, "`exit 0` means nothing to a reader (D-284)");
+    // A folder without git: the plan says what is missing (D-295).
     const plain = mkdtempSync(join(tmpdir(), "relay-plan-plain-")), q = await relayPlan(gw, { ...quiet, cwd: plain, goal: "x", worktree: true });
-    assert.deepEqual([q.branch, q.inPlace, q.folder], [null, true, plain]);
-    assert.equal(q.verify.command, "exit 0", "no tests there: checked against what was asked, not refused");
-    assert.match(renderPlan(q), /^ {2}tests: none found, so the work is checked against what you asked$/m, "`exit 0` means nothing to a reader (D-284)");
-    assert.match(renderPlan(q), /has no git: it is saved first, and `cli-baton undo` takes everything back/);
-    assert.doesNotMatch(renderPlan(q), /branch:|pull request/);
+    assert.match(q.problems[0], /isn't a git project, and a relay needs one.*run `git init`/);
+    assert.equal(q.problems.some((x) => /uncommitted/.test(x)), false);
   } finally { await gw.close(); }
 });
 

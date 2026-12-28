@@ -11,7 +11,6 @@ import { spawnSync } from "node:child_process";
 import { estimateTokens } from "./tokens.js";
 import { projectChecks } from "./project-checks.js";
 import { RE } from "./handoff.js";
-import { gitArgs } from "./plain-folder.js";
 
 /** About how many tokens a brief may take. */
 export const BRIEF_TOKENS = 600;
@@ -28,7 +27,7 @@ const isTest = (f) => TEST_FILE.test(f) && CODE.test(f);
 
 /** The repository's files (git's list; a short walk without git), forward slashes, at most `max`. */
 export function repoFiles(cwd, max = 20000) {
-  const r = spawnSync("git", gitArgs(cwd, ["ls-files", "-z"]), { cwd, encoding: "utf8", maxBuffer: 64 * 1024 * 1024, windowsHide: true });
+  const r = spawnSync("git", ["ls-files", "-z"], { cwd, encoding: "utf8", maxBuffer: 64 * 1024 * 1024, windowsHide: true });
   if (r.status === 0 && r.stdout) return r.stdout.split("\0").filter(Boolean).slice(0, max);
   const out = [];
   const walk = (dir, depth) => {
@@ -157,6 +156,8 @@ export const CHECKLIST = [
     items: ["Secrets: never log or commit them."] }
 ];
 
+const NO_TESTS = "This project has no tests. Don't add any unless the goal asks for them: read or run what you made to check it.";
+
 /** The checklist sections the task's words and files call for. */
 export function checklistFor(signal) {
   return CHECKLIST.filter((c) => c.always || c.re.test(signal));
@@ -177,7 +178,7 @@ export function freeBrief(o) {
 }
 
 /** The free brief's sections and the names of its parts, before rendering. */
-export function briefSections({ cwd, goal = "", texts = [], files = [], verify = null, verifyFrom = null, tool = null, handoff = null, variant = "standard" }) {
+export function briefSections({ cwd, goal = "", texts = [], files = [], verify = null, verifyFrom = null, noTests = false, tool = null, handoff = null, variant = "standard" }) {
   const repo = cwd ? repoFiles(cwd) : [];
   const named = [...new Set([...files, ...[goal, ...texts].flatMap((t) => [...String(t ?? "").matchAll(RE.file)].map((m) => m[1].replace(/^\.\//, "")))])];
   const sections = [];
@@ -214,7 +215,8 @@ export function briefSections({ cwd, goal = "", texts = [], files = [], verify =
   // The checklist.
   const signal = [goal, ...texts, ...named].join("\n");
   const chosen = checklistFor(signal);
-  const lines = chosen.flatMap((c) => (variant === "lean" && !c.always ? [] : c.items));
+  // Asked for tests in a project that has none, an agent adds a test file nobody wanted (D-296).
+  const lines = chosen.flatMap((c) => (variant === "lean" && !c.always ? [] : noTests && c.always ? [NO_TESTS, ...c.items.slice(2)] : c.items));
   sections.push({ id: "checklist", title: "Before you call it done", lines, priority: 4 });
   parts.push(`checklist${chosen.length > 1 && variant !== "lean" ? ` (${chosen.filter((c) => !c.always).map((c) => c.id).join(", ")})` : ""}`);
   return { sections, parts };

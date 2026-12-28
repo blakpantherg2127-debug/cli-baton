@@ -69,7 +69,8 @@ test("merge state: a done branch in its target, not yet, or gone (D-174)", async
 
 test("Needs you: Finish it starts relay --pickup for a listed session only, once, behind the token; Dismiss leaves it out (D-174)", async () => {
   const now = Date.now();
-  const { env, project } = agentHome(now);
+  const { env, project, other } = agentHome(now);
+  git(project, "init", "-q");
   const state = tmp("needs-state-");
   const gw = { env, stateDir: state, status: () => ({ targets: [] }), sessionStore: { list: () => [] }, redact: (s) => s, config: { targets: {} } };
   const started = [];
@@ -88,6 +89,14 @@ test("Needs you: Finish it starts relay --pickup for a listed session only, once
     assert.equal(realpathSync(started[0].cwd), project);
     assert.match(started[0].file, /aaaa1111\.jsonl$/);
     assert.equal((await post("/pickup", { cwd: project, tool: "claude", session: "aaaa1111" })).status, 409, "never started twice");
+    // A folder without git: no relay can finish it, and it says what to do (D-295).
+    const no = await post("/pickup", { cwd: other, tool: "codex", session: "cccc3333" });
+    assert.equal(no.status, 409);
+    assert.match((await no.json()).reason, /isn't a git project.*git init/);
+    assert.equal(started.length, 1);
+    const shown = await render(s, token, await (await fetch(s.url + "/dashboard.json", { headers: { authorization: `Bearer ${token}` } })).json());
+    assert.equal((shown.needs.innerHTML.match(/class="pickup"/g) ?? []).length, 1, "the button only where it can work");
+    assert.match(shown.needs.innerHTML, /cli-baton can&#39;t finish it by itself: [^<]*isn&#39;t a git project/);
     // Dismissed: no longer listed.
     assert.equal((await post("/dismiss", { session: "codex|cccc3333" })).status, 200);
     const d = await (await fetch(s.url + "/dashboard.json", { headers: { authorization: `Bearer ${token}` } })).json();
@@ -150,5 +159,46 @@ test("Needs you: a dismissed interrupted relay is gone from the running list too
     await new Function(...Object.keys(sandbox), `return (async () => { ${page.split("<script>")[1].split("</script>")[0].replace("load().catch", "await load().catch")} })();`)(...Object.values(sandbox));
     assert.ok(!/Broken old relay/.test(els.relays.innerHTML), els.relays.innerHTML);
     assert.ok(!/Broken old relay/.test(els.needs.innerHTML));
+  } finally { await s.close(); }
+});
+
+/** The page's own script, with just enough of a browser around it. */
+async function render(s, token, d) {
+  const page = await (await fetch(s.url + "/")).text(), els = {};
+  const sandbox = {
+    document: { getElementById: (id) => (els[id] ??= { innerHTML: "", textContent: "" }) },
+    location: { hash: `#token=${token}`, pathname: "/" }, localStorage: { getItem: () => null, setItem() {} }, history: { replaceState() {} },
+    URLSearchParams, Date, Math, Number, String, Object, setInterval: () => 0, navigator: {},
+    fetch: async () => ({ status: 200, json: async () => d })
+  };
+  await new Function(...Object.keys(sandbox), `return (async () => { ${page.split("<script>")[1].split("</script>")[0].replace("load().catch", "await load().catch")} })();`)(...Object.values(sandbox));
+  return els;
+}
+
+test("a takeover in your checkout has no id: its card still has Dismiss, Create PR and Resume, by its branch (D-297)", async () => {
+  const token = "needs-token-0123456789abcdef", b = "baton/relay-20261227-101010", started = [];
+  const make = (extra) => {
+    const r = tmp("needs-inplace-");
+    git(r, "init", "-q", "-b", "main"); git(r, "config", "user.name", "T"); git(r, "config", "user.email", "t@example.invalid");
+    writeFileSync(join(r, "a"), "1"); git(r, "add", "-A"); git(r, "commit", "-qm", "a");
+    git(r, "switch", "-q", "-c", b); writeFileSync(join(r, "b"), "2"); git(r, "add", "-A"); git(r, "commit", "-qm", "b");
+    writeRelay({ stateDir: join(r, ".clibaton") }, { version: 1, repo: r, branch: b, startBranch: "main", pickedUp: { tool: "claude", nativeId: "s1", task: "Add b." }, startedAt: Date.now() - 5000, turns: [{ n: 1, target: "aa" }], ...extra });
+    return r;
+  };
+  const done = make({ status: "done", endedAt: Date.now(), verification: { ok: true, problems: [], checks: [] } }), cut = make({ status: "running", pid: 999999991 }), stuck = make({ status: "stuck", endedAt: Date.now(), summary: "One test still fails." });
+  const gw = { env: { HOME: tmp("needs-inplace-home-") }, stateDir: null, status: () => ({ targets: [] }), sessionStore: { list: () => [] }, redact: (x) => x, config: { targets: {} } };
+  const s = await serveDashboard({ gateway: gw, token, port: 0, cwds: () => [done, cut, stuck], alive: () => false, launch: async (o) => { started.push(["resume", o]); return { pid: 1 }; }, launchPr: async (o) => { started.push(["pr", o]); return { pid: 2 }; } });
+  const post = (path, body) => fetch(s.url + path, { method: "POST", headers: { authorization: `Bearer ${token}`, "content-type": "application/json" }, body: JSON.stringify(body) });
+  const report = async () => (await fetch(s.url + "/dashboard.json", { headers: { authorization: `Bearer ${token}` } })).json();
+  try {
+    const { needs } = await render(s, token, await report());
+    assert.equal((needs.innerHTML.match(new RegExp(`class="dismiss"[^>]*data-id="${b}"`, "g")) ?? []).length, 3, needs.innerHTML);
+    assert.match(needs.innerHTML, new RegExp(`class="openpr"[^>]*data-id="${b}"`));
+    assert.match(needs.innerHTML, new RegExp(`relay --resume --id ${b} --correct`));
+    assert.equal((await post("/resume", { project: cut, id: b })).status, 200);
+    assert.equal((await post("/pr", { project: done, id: b })).status, 200);
+    assert.deepEqual(started, [["resume", { cwd: cut, id: b }], ["pr", { cwd: done, id: b }]]);
+    assert.equal((await post("/dismiss", { project: stuck, id: b })).status, 200);
+    assert.equal((await report()).finished.find((r) => r.path === stuck).dismissed, true);
   } finally { await s.close(); }
 });

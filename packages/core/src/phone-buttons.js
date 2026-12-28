@@ -1,9 +1,8 @@
-// Buttons on the phone (D-268): Stop, Keep going and Undo under a Telegram message, answered by the watcher.
+// Buttons on the phone (D-268): Stop and Keep going under a Telegram message, answered by the watcher.
 //
 // No port is opened: the watcher asks Telegram for button presses (getUpdates, long polling), only while a
 // button is waiting, and only for button presses. Only the chat `notify setup` saved may press. Every button
-// works once and expires after a day. Undo asks again before it changes a file. A message typed to the bot
-// is never a command, whatever it says. ntfy topics can be read by anyone who knows the name, Discord and
+// works once and expires after a day. A message typed to the bot is never a command, whatever it says. ntfy topics can be read by anyone who knows the name, Discord and
 // Slack webhooks only send: none of them get buttons.
 import { randomBytes } from "node:crypto";
 import { closeSync, mkdirSync, openSync, rmSync, statSync } from "node:fs";
@@ -15,16 +14,10 @@ export const BUTTON_MS = 24 * 3600000;
 const POLL_S = 25;
 
 const fileOf = (dir) => join(dir, "telegram-buttons.json");
-const LABEL = { stop: "Stop", keep: "Keep going", undo: "Undo", "undo-yes": "Yes, undo", "undo-no": "No" };
+const LABEL = { stop: "Stop", keep: "Keep going" };
 
-/** The buttons a relay's message gets, by its status; Undo only for a folder without git (in git the work is on a branch). */
-export function actionsFor(status, relay) {
-  const undo = relay?.plain ? ["undo"] : [];
-  if (status === "waiting") return ["stop"];
-  if (status === "stuck") return ["keep", ...undo];
-  if (status === "done" || status === "needs-review") return undo;
-  return [];
-}
+/** The buttons a relay's message gets, by its status. */
+export const actionsFor = (status) => (status === "waiting" ? ["stop"] : status === "stuck" ? ["keep"] : []);
 
 function load(dir, now) {
   const j = readJsonFile(fileOf(dir));
@@ -145,7 +138,7 @@ export function startPolling({ dir, channel, env = process.env, fetch: fetchFn =
 
 /**
  * What each button does, for the watcher. `stop`: pause everything, with its work saved (cli-baton pause).
- * `keep`: lift the pause and resume this relay. `undo`: ask again; `undo-yes`: put the folder back.
+ * `keep`: lift the pause and resume this relay.
  */
 export function buttonActions({ sharedDir, resume, now = Date.now }) {
   return async (action, b) => {
@@ -156,7 +149,7 @@ export function buttonActions({ sharedDir, resume, now = Date.now }) {
       return { text: "Stopped: every relay saves its work and waits. Nothing starts until then: Keep going carries on with this one, cli-baton resume on your computer with all of them.", short: "Stopped", actions: ["keep"] };
     }
     if (action === "keep") {
-      const { unpause } = await import("./pause.js"), { listRelays, relayActive } = await import("./relay.js"), { projectStateDir } = await import("./plain-folder.js");
+      const { unpause } = await import("./pause.js"), { listRelays, relayActive } = await import("./relay.js"), { projectStateDir } = await import("./project-folder.js");
       unpause(sharedDir);
       if (!r.path) return { text: "Going on: cli-baton isn't paused any more.", short: "Going on" };
       const all = listRelays({ stateDir: projectStateDir(r.path) }), st = r.id ? all.find((x) => x.id === r.id) : all.at(-1);
@@ -166,22 +159,6 @@ export function buttonActions({ sharedDir, resume, now = Date.now }) {
       const started = await resume({ cwd: r.path, id: st.id ?? r.id ?? null });
       return { text: `Going on: the relay is working again${started?.pid ? ` (pid ${started.pid})` : ""}.`, short: "Going on" };
     }
-    if (action === "undo") {
-      const { prepareUndo } = await import("./changes.js");
-      const p = await prepareUndo(r.path);
-      if (!p.files.length) return { text: "Nothing to undo: every file is already as it was.", short: "Nothing to undo" };
-      const n = p.files.length;
-      return { text: `Undo puts ${n} file${n === 1 ? "" : "s"} back as ${n === 1 ? "it was" : "they were"} before the relay${p.kept.length ? `, and keeps the ${p.kept.length} you changed since` : ""}. Sure?`, short: "Sure?", actions: ["undo-yes", "undo-no"] };
-    }
-    if (action === "undo-yes") {
-      const { prepareUndo, runUndo } = await import("./changes.js");
-      const p = await prepareUndo(r.path);
-      const done = await runUndo(p.root);
-      // How many, never which: a file's name is not for a message (D-160).
-      const n = done.restored.length + done.removed.length, k = done.kept.length, f = done.failed.length;
-      return { text: `${n} file${n === 1 ? " is back as it was" : "s are back as they were"} before the relay${k ? `; ${k} you changed since ${k === 1 ? "is" : "are"} kept` : ""}${f ? `; ${f} could not be put back (open in a program?)` : ""}. On your computer, cli-baton changes lists them, and cli-baton undo brings the work back.`, short: "Undone" };
-    }
-    if (action === "undo-no") return { text: "Left as it is.", short: "Left as it is" };
     void now;
     return { text: "cli-baton doesn't know that button." };
   };

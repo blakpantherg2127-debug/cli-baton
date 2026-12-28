@@ -13,7 +13,7 @@ import { fileURLToPath } from "node:url";
 import { actionsFor, makeButtons, takeButton, answerUpdate, pollOnce, buttonActions, buttonsWaiting, BUTTON_MS } from "../src/phone-buttons.js";
 import { sendNotification } from "../src/notify.js";
 import { pausedSince, pause } from "../src/pause.js";
-import { startJob, endJob, projectStateDir } from "../src/plain-folder.js";
+import { projectStateDir } from "../src/project-folder.js";
 import { writeRelay } from "../src/relay.js";
 
 const CLI = fileURLToPath(new URL("../bin/cli-baton.js", import.meta.url));
@@ -30,19 +30,16 @@ function fakeFetch() {
 const press = (data, { from = CHAT, chat = CHAT, id = "q1" } = {}) => ({ update_id: 1, callback_query: { id, data, from: { id: Number(from) }, message: { message_id: 7, chat: { id: Number(chat) }, text: "cli-baton · shop: stuck" } } });
 const tokenOf = (kb, i = 0) => kb[0][i].callback_data;
 
-test("which buttons a message gets: Stop while waiting, Keep going when stuck, Undo only without git", () => {
-  assert.deepEqual(actionsFor("waiting", {}), ["stop"]);
-  assert.deepEqual(actionsFor("stuck", { plain: false }), ["keep"]);
-  assert.deepEqual(actionsFor("stuck", { plain: true }), ["keep", "undo"]);
-  assert.deepEqual(actionsFor("done", { plain: true }), ["undo"]);
-  assert.deepEqual(actionsFor("done", { plain: false }), []);
-  assert.deepEqual(actionsFor("test", {}), []);
+test("which buttons a message gets: Stop while waiting, Keep going when stuck", () => {
+  assert.deepEqual(actionsFor("waiting"), ["stop"]);
+  assert.deepEqual(actionsFor("stuck"), ["keep"]);
+  assert.deepEqual(actionsFor("done"), []);
 });
 
 test("buttons are one-time tokens that fit Telegram's 64 bytes, kept where only you can read them, and expire", () => {
   const dir = tmp("buttons-"), now = Date.UTC(2026, 11, 27);
-  const kb = makeButtons(dir, ["keep", "undo"], { relay: { path: "/p", id: "r1" }, chat: CHAT, now });
-  assert.deepEqual(kb[0].map((b) => b.text), ["Keep going", "Undo"]);
+  const kb = makeButtons(dir, ["keep", "stop"], { relay: { path: "/p", id: "r1" }, chat: CHAT, now });
+  assert.deepEqual(kb[0].map((b) => b.text), ["Keep going", "Stop"]);
   for (const b of kb[0]) assert.ok(Buffer.byteLength(b.callback_data) <= 64);
   assert.notEqual(kb[0][0].callback_data, kb[0][1].callback_data);
   if (process.platform !== "win32") assert.equal(statSync(join(dir, "telegram-buttons.json")).mode & 0o077, 0);
@@ -95,50 +92,6 @@ test("Stop pauses everything with its work saved and offers Keep going; Keep goi
   assert.equal(resumed.length, 1);
 });
 
-test("Undo asks again, and changes nothing until Yes", async () => {
-  const shared = tmp("buttons-undo-shared-"), root = tmp("buttons-undo-folder-");
-  const prev = process.env.CLI_BATON_STATE_DIR;
-  process.env.CLI_BATON_STATE_DIR = join(shared, "state");
-  try {
-    writeFileSync(join(root, "notes.txt"), "mine\n");
-    await startJob(root);
-    writeFileSync(join(root, "notes.txt"), "the relay's\n");
-    writeFileSync(join(root, "added.txt"), "new\n");
-    await endJob(root);
-    const act = buttonActions({ sharedDir: shared, resume: async () => ({}) });
-    const ask = await act("undo", { relay: { path: root, plain: true } });
-    assert.match(ask.text, /Undo puts 2 files back as they were before the relay\. Sure\?/);
-    assert.deepEqual(ask.actions, ["undo-yes", "undo-no"]);
-    assert.equal(readFileSync(join(root, "notes.txt"), "utf8"), "the relay's\n", "nothing changed by asking");
-    assert.equal((await act("undo-no", { relay: { path: root, plain: true } })).text, "Left as it is.");
-    assert.equal(existsSync(join(root, "added.txt")), true);
-    const yes = await act("undo-yes", { relay: { path: root, plain: true } });
-    assert.match(yes.text, /2 files are back as they were before the relay/);
-    assert.equal(readFileSync(join(root, "notes.txt"), "utf8"), "mine\n");
-    assert.equal(existsSync(join(root, "added.txt")), false);
-  } finally { if (prev == null) delete process.env.CLI_BATON_STATE_DIR; else process.env.CLI_BATON_STATE_DIR = prev; }
-});
-
-test("what an undo says on the phone holds no file names, only how many", async () => {
-  const shared = tmp("buttons-names-shared-"), root = tmp("buttons-names-folder-");
-  const prev = process.env.CLI_BATON_STATE_DIR;
-  process.env.CLI_BATON_STATE_DIR = join(shared, "state");
-  try {
-    writeFileSync(join(root, "notes.txt"), "mine\n");
-    writeFileSync(join(root, "salary-2026.txt"), "one\n");
-    await startJob(root);
-    writeFileSync(join(root, "notes.txt"), "the relay's\n");
-    writeFileSync(join(root, "salary-2026.txt"), "two\n");
-    await endJob(root);
-    writeFileSync(join(root, "salary-2026.txt"), "mine again\n");
-    const act = buttonActions({ sharedDir: shared, resume: async () => ({}) });
-    const yes = await act("undo-yes", { relay: { path: root, plain: true } });
-    assert.match(yes.text, /1 file is back as it was before the relay; 1 you changed since is kept/);
-    assert.doesNotMatch(yes.text, /salary|notes/);
-    assert.equal(readFileSync(join(root, "salary-2026.txt"), "utf8"), "mine again\n");
-  } finally { if (prev == null) delete process.env.CLI_BATON_STATE_DIR; else process.env.CLI_BATON_STATE_DIR = prev; }
-});
-
 test("a relay adding buttons while the watcher takes one: none is lost, and a pressed one doesn't come back", { timeout: 60000 }, async () => {
   const dir = tmp("buttons-race-"), lib = new URL("../src/phone-buttons.js", import.meta.url).href;
   const code = `const { makeButtons } = await import(${JSON.stringify(lib)}); for (let i = 0; i < 25; i++) makeButtons(${JSON.stringify(dir)}, ["stop"], { chat: "1" });`;
@@ -157,15 +110,15 @@ test("a chat that isn't yours alone gets no buttons: nobody could press them", (
   assert.equal(buttonsWaiting(dir), false);
 });
 
-test("Undo's follow-up buttons are new ones; the first Undo can't be pressed twice", async () => {
+test("a press's follow-up buttons are new ones; the first can't be pressed twice", async () => {
   const dir = tmp("buttons-follow-"), f = fakeFetch();
-  const kb = makeButtons(dir, ["undo"], { chat: CHAT, relay: { path: "/x", plain: true } });
-  const act = async (a) => (a === "undo" ? { text: "Sure?", actions: ["undo-yes", "undo-no"] } : { text: a });
+  const kb = makeButtons(dir, ["stop"], { chat: CHAT, relay: { path: "/x" } });
+  const act = async (a) => (a === "stop" ? { text: "Stopped", actions: ["keep"] } : { text: a });
   await answerUpdate(press(tokenOf(kb)), { dir, chat: CHAT, token: TOKEN, env: {}, fetch: f, act });
   const next = f.calls.find((c) => c.method === "editMessageText").body.reply_markup.inline_keyboard;
-  assert.deepEqual(next[0].map((b) => b.text), ["Yes, undo", "No"]);
+  assert.deepEqual(next[0].map((b) => b.text), ["Keep going"]);
   assert.deepEqual(await answerUpdate(press(tokenOf(kb)), { dir, chat: CHAT, token: TOKEN, env: {}, fetch: f, act }), { ignored: "used or expired" });
-  assert.equal((await answerUpdate(press(next[0][0].callback_data), { dir, chat: CHAT, token: TOKEN, env: {}, fetch: f, act })).action, "undo-yes");
+  assert.equal((await answerUpdate(press(next[0][0].callback_data), { dir, chat: CHAT, token: TOKEN, env: {}, fetch: f, act })).action, "keep");
 });
 
 test("buttons go only to Telegram; ntfy, Discord and Slack get the same text without them", async () => {

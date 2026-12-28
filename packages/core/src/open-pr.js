@@ -2,7 +2,7 @@
 // end of a relay, later, for one that ran without it. Used by `cli-baton relay --open-pr --id <id>`
 // and the dashboard's Create PR button. Only a done relay with turns, and only once: a relay that
 // already has a pull request gives back its address. The relay's own branch is never pushed.
-import { readRelay, writeRelay } from "./relay.js";
+import { relayNamed, writeRelay } from "./relay.js";
 import { openDraftPr, prBody } from "./pr.js";
 import { ledgerRows } from "./requirements.js";
 import { runProcess } from "./process.js";
@@ -21,7 +21,7 @@ const doneLine = (summary) => String(summary ?? "").split(/\n\s*\n/)[0].trim();
  * @returns {Promise<{ ok: boolean, url?: string, branch?: string, already?: boolean, reason?: string }>}
  */
 export async function openPrFor(gw, { id, repo, openPr = openDraftPr } = {}) {
-  const st = readRelay(gw, id ? String(id) : undefined);
+  const st = relayNamed(gw, id);
   if (!st) return { ok: false, reason: `no relay ${id ?? ""} in this folder`.replace("  ", " ") };
   if (st.pr?.url) return { ok: true, already: true, url: st.pr.url, branch: st.pr.branch };
   if (st.status !== "done") return { ok: false, reason: `relay ${st.id ?? ""} is ${st.status ?? "not finished"}, not done: only done work gets a pull request`.replace("  ", " ") };

@@ -9,7 +9,6 @@ import { fileURLToPath } from "node:url";
 import { spawnSync, spawn } from "node:child_process";
 import { firstRunLines, worthListing, AGENT_CLIS } from "./first-run.js";
 import { defaultSharedDir, legacySharedDir, LEGACY_MARKER, holdsOldState, onlyWatcherLog } from "./state.js";
-import { foldersDir } from "./plain-folder.js";
 import { configDir } from "./settings.js";
 
 /** The marker the install scripts leave in the app folder: only a folder with it is ever deleted. */
@@ -97,10 +96,10 @@ export function uninstallPlan(info, { purge = false, env = process.env, npm = "n
   // Your settings and the keys of `notify setup` live apart from the state: --purge left them there (D-291).
   const config = configDir(env), own = ["settings.json", "notify.json"].map((n) => join(config, n)).filter((f) => existsSync(f));
   if (purge && own.length) steps.push({ kind: "files", files: own, path: config, why: "delete your cli-baton settings and saved phone-message keys" });
-  if (purge && sharedDir && existsSync(sharedDir)) steps.push({ kind: "dir", path: sharedDir, why: "delete cli-baton's shared state: cooldowns, quota history, track record, relay registry, token, and the saved copies `undo` uses in folders without git", thenEmptyParent: /[\\/]\.cli-baton[\\/]state$/.test(sharedDir) });
-  // On a Mac those copies are elsewhere (D-260).
-  const folders = foldersDir(sharedDir ?? defaultSharedDir(env));
-  if (purge && sharedDir && !folders.startsWith(sharedDir) && existsSync(folders)) steps.push({ kind: "dir", path: folders, why: "delete the saved copies `undo` uses in folders without git" });
+  if (purge && sharedDir && existsSync(sharedDir)) steps.push({ kind: "dir", path: sharedDir, why: "delete cli-baton's shared state: cooldowns, quota history, track record, relay registry and token", thenEmptyParent: /[\\/]\.cli-baton[\\/]state$/.test(sharedDir) });
+  // Before D-295 relays also worked in folders without git and saved a copy of them; on a Mac, apart from the state.
+  const folders = join(homedir(), "Library", "Application Support", "cli-baton", "folders");
+  if (purge && sharedDir && process.platform === "darwin" && sharedDir === defaultSharedDir({}) && existsSync(folders)) steps.push({ kind: "dir", path: folders, why: "delete the copies an older cli-baton saved of folders without git" });
   // Windows state from before D-192: the old folder, once its contents were copied to the new one.
   const legacy = process.platform === "win32" || env.CLIBATON_TEST_LEGACY ? legacySharedDir(env) : null;
   const legacyOld = legacy && legacy !== sharedDir && existsSync(join(legacy, LEGACY_MARKER)) && holdsOldState(legacy);
@@ -171,7 +170,7 @@ function laterOnWindows(cmd, dirs = []) {
 }
 
 /** cli-baton saves every step with git, so without it no relay starts: said by setup and doctor too (D-290). */
-export const GIT_MISSING = `git isn't installed: cli-baton needs it to save each step and to undo (you never use it yourself). ${process.platform === "win32" ? "Paste: winget install --id Git.Git -e   or get it at" : "Get it at"} https://git-scm.com/downloads, then open a new terminal`;
+export const GIT_MISSING = `git isn't installed: cli-baton works on git projects, each relay on a branch of its own. ${process.platform === "win32" ? "Paste: winget install --id Git.Git -e   or get it at" : "Get it at"} https://git-scm.com/downloads, then open a new terminal`;
 export const hasGit = () => spawnSync("git", ["--version"], { timeout: 10000, windowsHide: true }).status === 0;
 
 /** First-run setup: what's installed, what's signed in, and the one optional step (the watcher). */

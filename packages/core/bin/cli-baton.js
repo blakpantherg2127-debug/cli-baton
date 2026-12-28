@@ -5,7 +5,7 @@ import { describeError } from "../src/errors.js";
 import { serve, resolveToken } from "../src/server.js";
 import { readFileSync, writeFileSync, existsSync as existsSyncSafe } from "node:fs";
 import { SELF } from "../src/self.js";
-import { projectStateDir, openRelayLog, jobRoot } from "../src/plain-folder.js";
+import { projectStateDir, openRelayLog } from "../src/project-folder.js";
 import { splitArgumentProblem, unknownOptions, optionsIn, commandOptions, commandHelp, numberProblem, readNamedFile } from "../src/cli-args.js";
 const SELF_SOURCE = readFileSync(new URL(import.meta.url), "utf8");
 
@@ -26,8 +26,8 @@ const VALUE_FLAGS = ["--to", "--port", "--config", "--tools", "--host", "--out",
 const positional = rest.filter((a, i) => !a.startsWith("--") && !(i > 0 && rest[i - 1].startsWith("--") && VALUE_FLAGS.includes(rest[i - 1])));
 /** Every value of a flag that may be given more than once (--check a --check b). */
 const all = (name) => rest.flatMap((a, i) => (a === name && rest[i + 1] && !rest[i + 1].startsWith("--") ? [rest[i + 1]] : []));
-/** Where this folder's sessions and relays are kept: not in the folder when it has no git, or is inside one that was relayed (D-260, D-262). */
-const stateHere = () => projectStateDir(jobRoot(process.cwd()) ?? process.cwd());
+/** Where this folder's sessions and relays are kept. */
+const stateHere = () => projectStateDir(process.cwd());
 const gwOpts = () => ({ stateDir: stateHere(), ...(flag("--config") ? { config: flag("--config") } : {}), ...(flags.has("--no-code-map") ? { codeMap: false } : {}) });
 const when = (ms) => (ms ? new Date(ms).toLocaleString() : "");
 
@@ -46,7 +46,7 @@ Setting up
   doctor                 what is installed and signed in, and what each CLI version supports
   status                 which agents are ready, and which are waiting for a reset
   back                   back from your limit: what the other agent did here and what is left, in a few lines
-  changes / undo         in a folder without git: what a relay did, and taking it back (all, or to a checkpoint)
+
   pause / resume         stop everything with its work saved (to play a game, say), and carry on later
   settings               what cli-baton does on its own, and where each choice comes from (guide: a few questions)
 
@@ -167,12 +167,6 @@ The main path: watch, continue, relay
                          start watch at login (per user: Startup folder, LaunchAgent or systemd user unit)
   back [--json]          what the other agent did in this folder while you were at your limit, and what is
                          left (Claude Code is told the same on your first prompt in that session)
-  changes [--diff] [--json]
-                         what the last relay did in this folder, when the folder has no git
-  undo [--yes] [--replace] [--list | --to <checkpoint>]
-                         take all of it back: every file is as it was when the relay started. Files you
-                         changed since are kept (--replace: put back too). \`undo\` again brings the work back.
-                         --list: the checkpoints (before it started, after each turn); --to <n>: back to one
   pause                  stop every relay and queue, with its work saved, and start none until \`resume\`,
                          also after a restart of the computer
   resume                 lift the pause and carry on with what it stopped
@@ -710,13 +704,15 @@ async function main() {
         if (verify) console.log(`  no relay in ${wall.cwd}: takeover is off (${from === "user" ? "your settings" : from === "project" ? "this project's file" : from})`);
         return null;
       };
+      const { relayPlace } = await import("../src/continue.js");
       const startRelayWith = (verify) => (wall) => {
         if (paused()) { console.log(`  no relay in ${wall.cwd}: cli-baton is paused. When you want it finished: cli-baton resume, then cli-baton relay --pickup there`); return false; }
         if (wall.file && toldToStop(wall.file, wall.tool)) { console.log(`  no relay in ${wall.cwd}: the last thing you typed in that session was to stop. To finish it anyway: cli-baton relay --pickup`); return false; }
-        const { fd: log, path: logPath, shown } = openRelayLog(wall.cwd);
+        const place = relayPlace(wall.cwd, { from: wall.tool, file: wall.file ?? null }).cwd ?? wall.cwd; // a project inside the folder it was opened in
+        const { fd: log, path: logPath, shown } = openRelayLog(place);
         const from = statSync(logPath).size;
         // The very session that hit the limit, not the folder's newest one (D-227).
-        const child = spawn(process.execPath, [process.argv[1], "relay", "--pickup", "--supervise", "--from", wall.tool, ...(wall.file ? ["--file", wall.file] : []), "--verify", verify], { cwd: wall.cwd, stdio: ["ignore", log, log], detached: true, windowsHide: true });
+        const child = spawn(process.execPath, [process.argv[1], "relay", "--pickup", "--supervise", "--from", wall.tool, ...(wall.file ? ["--file", wall.file] : []), "--verify", verify], { cwd: place, stdio: ["ignore", log, log], detached: true, windowsHide: true });
         closeSync(log);
         mine(child);
         // A relay that can't start says why only in its log, which nobody is reading.
@@ -731,7 +727,7 @@ async function main() {
           console.log(`  no relay: ${message}${refused.hint ? `\n  hint: ${refused.hint}` : ""}`);
         });
         child.unref();
-        console.log(`  started relay (pid ${child.pid}) in ${wall.cwd}; log: ${shown}`);
+        console.log(`  started relay (pid ${child.pid}) in ${place}; log: ${shown}`);
         return true;
       };
       // A warning before the limit (D-269): at your switch-at percent, once per window, with the time left
@@ -773,7 +769,7 @@ async function main() {
               else if (why === "reset") console.log(`  no relay in ${x.cwd}: the limit reset while another session was working there`);
             }
           }) : null;
-          const r = actOnWall(gw, wall, { notify: (n) => desktopNotify(n), startRelay: later });
+          const r = actOnWall(gw, wall, { notify: (n) => desktopNotify(n), startRelay: later, refuse: (x) => { const p = relayPlace(x.cwd, { from: x.tool, file: x.file ?? null }); return p.why ? p : null; } });
           console.log(`${new Date().toLocaleTimeString()}  ${r.message}`);
         },
         onError: (e) => console.error(`watch: ${e.message}`)
@@ -831,8 +827,7 @@ async function main() {
           if (!flags.has("--json")) console.error(`(working from the repository's root, ${root})`);
           process.chdir(root);
         }
-        // Without git (D-260): a stopped session's work may belong to a project inside the folder it was
-        // opened in, and a relay to resume may have been started in a folder above.
+        // A stopped session opened in a folder without git may have worked on one git project inside it (D-260).
         if (!root && flags.has("--pickup")) {
           const { pickupFolder } = await import("../src/continue.js");
           const to = pickupFolder(process.cwd(), { from: flag("--from"), file: flag("--file") });
@@ -841,7 +836,7 @@ async function main() {
             if (!flags.has("--json")) console.error(`(that session's work is in ${to.cwd}, so the relay works there)`);
             process.chdir(to.cwd);
           }
-        } else if (!root && flags.has("--resume")) { const up = jobRoot(process.cwd()); if (up) process.chdir(up); }
+        }
       }
       const stateGw = { stateDir: projectStateDir(process.cwd()) };
       // An option nothing reads would be ignored, and the relay would start without it (D-204).
@@ -883,7 +878,9 @@ async function main() {
       const worktree = !flags.has("--in-place") && !flags.has("--pickup") && !flags.has("--resume") && !queueFile;
       const { listRelays } = await import("../src/relay.js");
       const openOne = flags.has("--resume") && !flag("--id") ? listRelays(stateGw).filter((r) => r.status !== "done" && !r.queue) : [];
-      const id = flag("--id") ?? (openOne.length === 1 && openOne[0].worktree ? openOne[0].id : undefined) ?? (worktree ? `${new Date().toISOString().replace(/[-:]/g, "").replace(/\..*$/, "").replace("T", "-")}-${Math.random().toString(16).slice(2, 6)}` : undefined);
+      // A relay that works in your checkout has no id: it goes by its branch (D-297).
+      const byBranch = flags.has("--resume") && /[\\/]/.test(flag("--id") ?? "") ? flag("--id") : null;
+      const id = byBranch ? undefined : flag("--id") ?? (openOne.length === 1 && openOne[0].worktree ? openOne[0].id : undefined) ?? (worktree ? `${new Date().toISOString().replace(/[-:]/g, "").replace(/\..*$/, "").replace("T", "-")}-${Math.random().toString(16).slice(2, 6)}` : undefined);
       if (flags.has("--supervise")) {
         // A parent that restarts the relay with --resume if its process dies before it finishes.
         const { readQueue } = await import("../src/relay-queue.js");
@@ -924,10 +921,10 @@ async function main() {
           const saved = n.readSavedChannels(), tg = n.notifyChannels(process.env, gw.notifyConfig, saved).channels.find((c) => c.kind === "telegram");
           // Buttons only when the watcher is running: it is the one that answers them (D-268).
           let telegramKeyboard = null;
-          if (tg) { const { runningWatcher } = await import("../src/autostart.js"); if (runningWatcher(defaultSharedDir())) { const pb = await import("../src/phone-buttons.js"); telegramKeyboard = pb.makeButtons(defaultSharedDir(), pb.actionsFor(m.status, m.relay), { relay: m.relay, chat: tg.chat }); } }
+          if (tg) { const { runningWatcher } = await import("../src/autostart.js"); if (runningWatcher(defaultSharedDir())) { const pb = await import("../src/phone-buttons.js"); telegramKeyboard = pb.makeButtons(defaultSharedDir(), pb.actionsFor(m.status), { relay: m.relay, chat: tg.chat }); } }
           // A picture of the result in the done message (D-272): a web project with Playwright, in git, on Telegram.
           let telegramPhoto = null;
-          if (setting("screenshot") && tg && m.status === "done" && m.relay?.work && !m.relay.plain) {
+          if (setting("screenshot") && tg && m.status === "done" && m.relay?.work) {
             const { playwrightIn, screenshotOf } = await import("../src/screenshot.js");
             if (playwrightIn(m.relay.work)) { const shot = await screenshotOf(m.relay.work); if (shot.png) telegramPhoto = shot.png; else console.error(`  (no screenshot for the done message: ${shot.why})`); }
           }
@@ -956,7 +953,7 @@ async function main() {
           return 0;
         }
         const r = await relay(gw, { ...common, cwd: process.cwd(), goal: positional.join(" ") || undefined, verify: flag("--verify"), resume: flags.has("--resume"), pickup: flags.has("--pickup"), from: flag("--from"), file: flag("--file"),
-          worktree, id, signal: ac.signal });
+          worktree, id: byBranch ?? id, signal: ac.signal });
         // Webhook deliveries of the last events (D-187) get a few seconds before the process ends.
         await (await import("../src/webhooks.js")).drainWebhooks(5000);
         return exitCodeFor(r.status);
@@ -1096,12 +1093,6 @@ Then run \`${SELF} detect\` again. \`${SELF} doctor\` explains anything that loo
       for (const a of aliases) console.log(`  ${a.alias.padEnd(13)} ${a.targets.join(" → ")}`);
       return 0;
     }
-    case "changes": {
-      const { showChanges, renderChanges } = await import("../src/changes.js");
-      const c = await showChanges(process.cwd(), { diff: flags.has("--diff") });
-      console.log(flags.has("--json") ? JSON.stringify(c, null, 2) : renderChanges(c));
-      return 0;
-    }
     case "back": {
       // Coming back (D-270): what the other agent did here and what is left, in a few lines. Claude Code gets
       // the same on your first prompt in the session a relay took over; for Codex and the rest, this.
@@ -1109,38 +1100,20 @@ Then run \`${SELF} detect\` again. \`${SELF} doctor\` explains anything that loo
       const st = listRelays({ stateDir: stateHere() }).filter((r) => r.turns?.length).sort((a, b) => (b.startedAt ?? 0) - (a.startedAt ?? 0))[0];
       if (!st) { console.log("No relay has worked in this folder yet, so there is nothing to catch up on."); return 0; }
       const note = backNote(st, { busy: relayActive(st) || (st.status === "waiting" && Boolean(st.pid) && pidAlive(st.pid, st.writtenAt)) });
-      console.log(flags.has("--json") ? JSON.stringify({ note, status: st.status, branch: st.plain ? null : st.branch, folder: st.plain ?? null, turns: st.turns.length, stillOpen: st.stillOpen ?? [] }, null, 2) : note);
+      console.log(flags.has("--json") ? JSON.stringify({ note, status: st.status, branch: st.branch, turns: st.turns.length, stillOpen: st.stillOpen ?? [] }, null, 2) : note);
       return 0;
     }
+    case "changes":
     case "undo": {
-      const { prepareUndo, renderUndoPlan, runUndo, renderUndone, checkpointsOf, renderCheckpoints, prepareUndoTo, renderUndoToPlan, runUndoTo, renderUndoneTo } = await import("../src/changes.js");
-      const replace = flags.has("--replace");
-      // A chosen checkpoint, not only the start (D-270).
-      if (flags.has("--list")) { console.log(renderCheckpoints(checkpointsOf(process.cwd()))); return 0; }
-      if (flag("--to") != null) {
-        const p = await prepareUndoTo(process.cwd(), flag("--to"), { replace });
-        console.log(renderUndoToPlan(p));
-        if (!p.files.length) return 0;
-        if (!flags.has("--yes") && !await ask("\nGo ahead?")) {
-          const asked = process.stdin.isTTY && process.stdout.isTTY;
-          console.log(asked ? "Nothing was changed." : `\nNothing was changed: add --yes to go ahead (cli-baton undo --to ${flag("--to")} --yes${replace ? " --replace" : ""}).`);
-          return asked ? 0 : 1;
-        }
-        const r = await runUndoTo(p, { replace });
-        console.log(`\n${renderUndoneTo(r, p)}`);
-        return r.failed.length ? 1 : 0;
-      }
-      const p = await prepareUndo(process.cwd(), { replace });
-      console.log(renderUndoPlan(p));
-      if (!p.files.length) return 0;
-      if (!flags.has("--yes") && !await ask("\nGo ahead?")) {
-        const asked = process.stdin.isTTY && process.stdout.isTTY;
-        console.log(asked ? "Nothing was changed." : `\nNothing was changed: add --yes to go ahead (cli-baton undo --yes${replace ? " --replace" : ""}).`);
-        return asked ? 0 : 1;
-      }
-      const r = await runUndo(p.root, { replace });
-      console.log(`\n${renderUndone(r, p.root)}`);
-      return r.failed.length ? 1 : 0;
+      // Gone with folders without git (D-295); typed all the same, they say where the work is and how to drop it.
+      const { listRelays, goBackWords, relayActive } = await import("../src/relay.js");
+      const st = listRelays({ stateDir: stateHere() }).filter((r) => r.branch).sort((a, b) => (b.startedAt ?? 0) - (a.startedAt ?? 0))[0];
+      if (!st) { console.log("No relay has worked in this folder, so there is nothing to show or undo."); return 0; }
+      const into = st.into ?? st.startBranch;
+      console.log(`The last relay's work is on a branch of its own, ${st.branch}${st.worktree ? ", so your files are as you left them" : ""}.`);
+      if (into) console.log(`To see what it changed: git diff ${into}...${st.branch}`);
+      if (!st.worktree && st.startBranch) console.log(`${relayActive(st) ? "It is still working: stop it first with `cli-baton pause`. " : ""}${goBackWords(st)}`);
+      return 0;
     }
     case "pause": {
       const { pause } = await import("../src/pause.js");

@@ -55,7 +55,9 @@ export async function supervise(o) {
     const wait = Math.min(cfg.maxBackoffMs, cfg.backoffMs * 2 ** (inARow - 1));
     info(`\n↻ The relay's process ${how} before the relay finished. Restarting it with --resume in ${Math.round(wait / 1000)} s (restart ${restarts}).`);
     await sleep(wait);
-    args = o.resumeArgs;
+    // A takeover works in your checkout and has no id: its branch names it, or a second open relay there would
+    // leave the resume asking which one (D-297).
+    args = o.resumeArgs?.[0] === "--resume" && !o.resumeArgs.includes("--id") && st.branch && !st.worktree ? [...o.resumeArgs, "--id", st.id ?? st.branch] : o.resumeArgs;
   }
 }
 
@@ -145,7 +147,7 @@ export function interruptedRelays(dir, readStateAt, alive = pidAlive, { now = Da
     const last = Math.max(Number(st.turns?.at?.(-1)?.at) || 0, Number(st.startedAt) || 0, Number(r.at) || 0);
     if (!byPause && (st.dismissedAt || (last && now - last > staleAfterMs))) continue;
     if (byPause || ["running", "waiting"].includes(st.status) && !(st.pid && alive(st.pid, st.writtenAt)) && (r.queue || st.status === "running")) {
-      out.push({ cwd: r.cwd, branch: r.queue ? "queue" : st.branch, goal: r.queue ? null : (st.goal ?? st.pickedUp?.task ?? null), args: r.queue ? ["--queue", r.queue] : r.id ? ["--resume", "--id", r.id] : ["--resume"] });
+      out.push({ cwd: r.cwd, branch: r.queue ? "queue" : st.branch, goal: r.queue ? null : (st.goal ?? st.pickedUp?.task ?? null), args: r.queue ? ["--queue", r.queue] : r.id ?? st.branch ? ["--resume", "--id", r.id ?? st.branch] : ["--resume"] });
     }
   }
   if (changed) { try { writeFileSync(registryFile(dir), JSON.stringify(reg, null, 2)); } catch { /* best effort */ } }

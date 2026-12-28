@@ -1,11 +1,13 @@
-// D-260, for real: the command itself in folders without git, with stand-in agents in processes of their own.
+// D-295: a relay needs a git project, and says so plainly; D-296: it needs no tests. For real: the command itself,
+// with stand-in agents in processes of their own.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, writeFileSync, readFileSync, mkdirSync, existsSync, readdirSync, appendFileSync, realpathSync } from "node:fs";
+import { mkdtempSync, writeFileSync, readFileSync, mkdirSync, existsSync, readdirSync, realpathSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { execFileSync, spawn } from "node:child_process";
+import { verificationPrompt } from "../src/requirements.js";
 
 const CLI = fileURLToPath(new URL("../bin/cli-baton.js", import.meta.url));
 const put = (root, files) => { for (const [f, body] of Object.entries(files)) { mkdirSync(dirname(join(root, f)), { recursive: true }); writeFileSync(join(root, f), body); } };
@@ -22,7 +24,7 @@ function machine(script = "") {
 const a = process.argv.slice(2), log = ${JSON.stringify(pids)};
 if (a[0] !== "exec" || a.includes("--help")) { console.log(a.includes("--version") ? "codex-cli 0.150.0" : "Usage: codex exec [--json] [-m model] [--sandbox mode] [--skip-git-repo-check] [-o file] resume login"); process.exit(0); }
 const turn = existsSync(log) ? readFileSync(log, "utf8").trim().split("\\n").length + 1 : 1;
-appendFileSync("steps.txt", "step\\n");
+appendFileSync("steps.txt", "step\\n"); appendFileSync(${JSON.stringify(join(h, "prompts.txt"))}, a.join(" ") + readFileSync(0, "utf8") + "\\n");
 ${script}
 appendFileSync(log, process.pid + " " + process.cwd() + "\\n");
 if (globalThis.hang) setInterval(() => {}, 1000);
@@ -45,53 +47,57 @@ else for (const e of [{ type: "thread.started", thread_id: "t1" }, { type: "item
 const OPTS = ["--verify", "node check.js", "--no-verify-requirements", "--no-brief", "--no-learn"];
 const project = (m, name = "recipes", files = {}) => { const root = join(m.h, name); put(root, { "check.js": CHECK, "steps.txt": "", "index.html": "<h1>\r\n", ...files }); return root; };
 
-test("for real: a stopped session is finished in a folder without git, then changes, undo, and undo again", { timeout: 110000 }, async () => {
-  const m = machine('writeFileSync("added.txt", "new\\n"); rmSync("index.html", { force: true });'), root = project(m), was = all(root);
+const git = (cwd, ...a) => execFileSync("git", a, { cwd, encoding: "utf8" });
+const makeGit = (d) => { git(d, "init", "-q", "-b", "main"); git(d, "config", "user.name", "T"); git(d, "config", "user.email", "t@example.invalid"); git(d, "add", "-A"); git(d, "commit", "-qm", "start"); };
+
+test("a folder without git: every way to start a relay says what to do, and touches nothing", { timeout: 110000 }, async () => {
+  const m = machine(), root = project(m), was = all(root);
   m.session(root, [join(root, "steps.txt")]);
-  const r = await m.cli(root, "relay", "--pickup", ...OPTS);
-  assert.equal(r.code, 0, r.out);
-  assert.match(r.out, /Relay started in recipes/);
-  assert.match(r.out, /3 files changed in recipes/);
-  assert.doesNotMatch(r.out, /\bbranch\b|git switch|\bmerge/i);
-  const done = all(root);
-  assert.deepEqual(Object.keys(done).sort(), ["added.txt", "check.js", "steps.txt"], "no .git, no .clibaton");
-  const c = await m.cli(root, "changes");
-  assert.match(c.out, /added +added\.txt\n +deleted +index\.html\n +changed +steps\.txt/, c.out);
-  assert.match((await m.cli(root, "changes", "--diff")).out, /\+step/);
-  const asked = await m.cli(root, "undo");
-  assert.equal(asked.code, 1);
-  assert.match(asked.out, /Nothing was changed: add --yes/);
-  assert.deepEqual(all(root), done);
-  const u = await m.cli(root, "undo", "--yes");
-  assert.equal(u.code, 0, u.out);
-  assert.match(u.out, /recipes is back as it was before the relay \(3 files\)/);
+  for (const a of [["relay", "write two steps"], ["relay", "--pickup"], ["relay", "--pickup", "--verify", "auto"]]) {
+    const r = await m.cli(root, ...a);
+    assert.equal(r.code, 1, r.out);
+    assert.match(r.out, /recipes isn't a git project, and a relay needs one/);
+    assert.match(r.out, /run `git init`, then `git add -A`, then `git commit -m start`/);
+    assert.match(r.out, /\.gitignore/);
+  }
+  assert.match((await m.cli(root, "relay", "write two steps", "--plan")).out, /isn't a git project/);
+  assert.match((await m.cli(m.h, "relay", "write two steps")).out, /can't be made one: it is your home folder/);
   assert.deepEqual(all(root), was);
-  assert.match((await m.cli(root, "relay", "--resume")).out, /you undid this relay's work/);
-  assert.match((await m.cli(root, "undo", "--yes")).out, /The relay's work in recipes is back/);
-  assert.deepEqual(all(root), done);
+  assert.equal(m.agents().length, 0);
 });
 
-test("for real: killed in the middle, resumed in a new process, and undo still goes back to the moment of the limit", { timeout: 110000 }, async () => {
-  const m = machine('if (turn === 1) { writeFileSync("half.txt", "half\\n"); globalThis.hang = true; }'), root = project(m), was = all(root);
-  const c = m.start(root, "relay", "write two steps", ...OPTS);
-  try {
-    assert.ok(await until(() => m.agents().length === 1), c.out);
-    const u = await m.cli(root, "undo", "--yes");
-    assert.match(u.out, /a relay is still working in recipes/);
-    c.kill("SIGKILL"); await c.ended;
-    m.stop();
-    const r = await m.cli(root, "relay", "--resume");
-    assert.equal(r.code, 0, r.out + c.out);
-    assert.ok(existsSync(join(root, "half.txt")));
-    await m.cli(root, "undo", "--yes");
-    assert.deepEqual(all(root), was);
-  } finally { m.stop(); }
+test("what an older cli-baton kept of a relay without git breaks nothing", { timeout: 110000 }, async () => {
+  const m = machine(), root = project(m), old = join(m.shared, "folders", "recipes-0123456789ab");
+  put(old, { "folder.json": JSON.stringify({ root, state: join(old, "state"), running: true, job: { at: Date.now() } }), "state/relay.json": JSON.stringify({ version: 1, plain: root, status: "running", pid: 1, startedAt: Date.now(), branch: "main", turns: [] }) });
+  put(m.shared, { "relays.json": JSON.stringify({ relays: { [root]: { cwd: root, at: Date.now() }, [`${root}#x`]: { cwd: root, id: "x", at: Date.now() } } }) });
+  for (const a of [["status"], ["dashboard", "--text"], ["relay", "--resume-all"], ["back"], ["undo"], ["changes"]]) { const r = await m.cli(root, ...a); assert.equal(r.code, 0, r.out); assert.doesNotMatch(r.out, /at .*\.js:\d+/, r.out); }
+  assert.equal(existsSync(join(old, "folder.json")), true, "its saved copies stay");
+});
+
+test("a git project without tests starts by itself, and the agent hears of no stand-in test command (D-296)", { timeout: 110000 }, async () => {
+  const m = machine(), root = join(m.h, "bakery"); put(root, { "index.html": "<h1>Bread</h1>\n" }); makeGit(root);
+  const r = await m.cli(root, "relay", "write a step", "--no-verify-requirements");
+  assert.equal(r.code, 0, r.out);
+  assert.match(r.out, /no test command found, so the work is checked against what you asked/);
+  assert.doesNotMatch(r.out, /exit 0/);
+  const again = await m.cli(root, "relay", "write another step", "--no-verify-requirements"); // now with what the first one taught
+  assert.equal(again.code, 0, again.out);
+  const said = readFileSync(join(m.h, "prompts.txt"), "utf8");
+  assert.match(said, /This project has no tests\. Don't add any unless the goal asks/);
+  assert.doesNotMatch(said, /exit 0|Write tests that fail/);
+  assert.match(verificationPrompt({ items: [], verify: null, stat: "", diff: "" }), /## Tests\nThis project has none\./, "nor does the agent that checks");
+  const back = await m.cli(root, "back");
+  assert.doesNotMatch(back.out, /passing/);
+  // `undo`, typed from habit: where the work is.
+  const undo = await m.cli(root, "undo");
+  assert.match(undo.out, /on a branch of its own, baton\/relay-\S+, so your files are as you left them/);
+  assert.match(undo.out, /git diff main\.\.\.baton\/relay-/);
 });
 
 test("for real: a session opened above the project is finished in the project it worked on", { timeout: 110000 }, async () => {
-  const m = machine(), above = join(m.h, "code"), git = (cwd, ...a) => execFileSync("git", ["-c", "user.name=T", "-c", "user.email=t@example.invalid", ...a], { cwd, encoding: "utf8" });
+  const m = machine(), above = join(m.h, "code");
   const app = project(m, "code/app"), other = project(m, "code/other");
-  for (const d of [app, other]) { git(d, "init", "-q", "-b", "main"); git(d, "config", "user.name", "T"); git(d, "config", "user.email", "t@example.invalid"); git(d, "add", "-A"); git(d, "commit", "-qm", "x"); }
+  for (const d of [app, other]) makeGit(d);
   m.session(above, [join(app, "steps.txt")]);
   const r = await m.cli(above, "relay", "--pickup", ...OPTS);
   assert.equal(r.code, 0, r.out);
@@ -103,47 +109,4 @@ test("for real: a session opened above the project is finished in the project it
   assert.equal(two.code, 1);
   assert.match(two.out, /worked on 2 git projects in .* \(app, other\)/);
   assert.equal(git(other, "status", "--porcelain"), "");
-});
-
-test("for real: a session opened in the home folder is finished in the folder it worked on, and home itself is refused", { timeout: 110000 }, async () => {
-  const m = machine(), site = project(m, "my site");
-  const log = m.session(m.h, [join(site, "steps.txt"), join(site, "css", "a.css")]);
-  const r = await m.cli(m.h, "relay", "--pickup", "--from", "claude", "--file", log, ...OPTS);
-  assert.equal(r.code, 0, r.out);
-  assert.match(r.out, /3?.*changed in my site/);
-  const no = await m.cli(m.h, "relay", "write two steps", ...OPTS);
-  assert.equal(no.code, 1);
-  assert.match(no.out, /it is your home folder/);
-  assert.equal(m.agents().every((a) => a.cwd.endsWith("my site")), true);
-});
-
-test("for real: no command leaves a .clibaton in a folder without git, and `hist` finds the relay's session there (D-262)", { timeout: 110000 }, async () => {
-  const m = machine(), root = project(m), sub = join(root, "css"); mkdirSync(sub);
-  // Found with a real agent: the handoff says `cli-baton hist` has the earlier turns, and running it made the folder.
-  m.session(root, [join(root, "steps.txt")]);
-  assert.equal((await m.cli(root, "relay", "--pickup", ...OPTS)).code, 0);
-  const h = await m.cli(root, "hist", "claude-s1");
-  assert.match(h.out, /write two steps in steps\.txt/, h.out);
-  assert.match((await m.cli(sub, "hist", "claude-s1")).out, /write two steps in steps\.txt/, "from a folder in it too");
-  for (const c of [["sessions"], ["continue", "--show"], ["lessons"]]) await m.cli(root, ...c);
-  assert.deepEqual(readdirSync(root).filter((f) => f.startsWith(".")), []);
-  assert.deepEqual(readdirSync(sub), []);
-  const other = join(m.h, "never relayed"); mkdirSync(other);
-  await m.cli(other, "hist", "latest");
-  assert.deepEqual(readdirSync(other), []);
-});
-
-test("for real: two agents in a row, a file edited afterwards stays, and the state is where the dashboard looks", { timeout: 110000 }, async () => {
-  const m = machine(), root = project(m);
-  assert.equal((await m.cli(root, "relay", "write two steps", ...OPTS)).code, 0);
-  assert.equal(m.agents().length, 2);
-  appendFileSync(join(root, "steps.txt"), "mine\n");
-  const u = await m.cli(root, "undo", "--yes");
-  assert.match(u.out, /You changed this one since, so it stays as it is/);
-  assert.match(readFileSync(join(root, "steps.txt"), "utf8"), /mine/);
-  assert.match((await m.cli(root, "undo", "--yes", "--replace")).out, /steps\.txt/);
-  assert.match((await m.cli(root, "dashboard", "--text")).out, /recipes/);
-  assert.equal(existsSync(join(root, ".clibaton")), false);
-  const nothing = await m.cli(m.h, "undo");
-  assert.match(nothing.out, /nothing to show or undo/);
 });

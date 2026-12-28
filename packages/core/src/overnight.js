@@ -6,7 +6,7 @@ import { basename, join } from "node:path";
 import { listRelays } from "./relay.js";
 import { readEvents } from "./events.js";
 import { mergedInto, firstLine } from "./dashboard.js";
-import { projectStateDir } from "./plain-folder.js";
+import { projectStateDir } from "./project-folder.js";
 
 const ENDED_NOT_DONE = new Set(["stuck", "unverified", "needs-review", "changes-requested", "unavailable"]);
 const UNITS = { m: 60000, h: 3600000, d: 86400000, w: 604800000 };

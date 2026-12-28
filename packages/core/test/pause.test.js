@@ -57,7 +57,7 @@ test("a relay stopped by a pause keeps its work, is not resumed at login, and go
     const at = (cwd) => readRelay({ stateDir: join(cwd, ".clibaton") });
     assert.deepEqual(interruptedRelays(shared, at), [], "a login doesn't start it");
     const found = interruptedRelays(shared, at, undefined, { paused: true });
-    assert.deepEqual(found.map((x) => x.args), [["--resume"]]);
+    assert.deepEqual(found.map((x) => x.args), [["--resume", "--id", found[0].branch]], "a relay in your checkout goes by its branch (D-297)");
     assert.equal((await relay(gw, { ...o, resume: true })).status, "done");
     assert.equal(readRelay(gw).pausedAll, undefined);
     assert.deepEqual(interruptedRelays(shared, at, undefined, { paused: true }), []);

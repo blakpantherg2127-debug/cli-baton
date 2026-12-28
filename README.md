@@ -14,9 +14,9 @@ cli-baton relay "add CSV export to the reports page"   # or start a task and lea
   When all are at their limits, it waits for the first reset. If it can't take over, it tells you why.
 - **"Done" is checked.** Your tests have to pass, and a separate check has to find everything you
   asked for. Otherwise it says what is missing.
-- **Your code stays yours.** In a git repository it works on a branch of its own, commits after every
-  turn, and never merges or pushes to your branches. Just a normal folder? Nothing to set up: it works
-  right there, and `cli-baton undo` takes its work back. Don't carry on in the old session meanwhile.
+- **Your code stays yours.** It works on a git branch of its own, commits after every turn, and never
+  merges or pushes to your branches. Your project has to be in git ([how, once](docs/QUICKSTART.md#your-project-has-to-be-in-git)).
+  Don't carry on in the old session meanwhile.
 
 In our tests, eight tasks were cut off by simulated limits. With `relay` **8 of 8** finished; with nobody
 there to carry on, **1 of 8** did. Claude Code can now go on by itself once its limit resets; `relay` does
@@ -53,19 +53,17 @@ Windows (PowerShell):
 irm https://raw.githubusercontent.com/blakpantherg2127-debug/cli-baton/main/scripts/install.ps1 | iex
 ```
 
-You don't need to know git: cli-baton uses it behind the scenes for undo. It and Node 22.13+ have to be
-on the computer, and on Windows the installer offers to add what's missing. It then installs the
-`cli-baton` command and runs `cli-baton setup`, which
+Git and Node 22.13+ have to be on the computer, and on Windows the installer offers to add what's
+missing. It then installs the `cli-baton` command and runs `cli-baton setup`, which
 checks your agents and offers to start the watcher at login (so cli-baton notices when Claude Code
 or Codex hits its limit). `cli-baton upgrade` updates it, says what's new
 and restarts the watcher; `cli-baton uninstall` removes it. Prefer
 to see each step? [docs/BETA.md](docs/BETA.md) does the same by hand. [Where it keeps things](#where-cli-baton-keeps-things) lists its folders.
 
 `cli-baton doctor` then shows each agent it found, and says which are installed but not signed in
-(sign in to them as you normally would). A relay works in a git repository with at least one commit,
-or in a normal folder. The project's test command (`npm test`, `pytest`, `go test ./...` …) is found by
-itself, or name one with `--verify "<command>"`: "done" means it passes. When a relay picks up a stopped
-session and there are no tests, it checks the work against what you asked.
+(sign in to them as you normally would). A relay works in a git project with at least one commit.
+The project's test command (`npm test`, `pytest`, `go test ./...` …) is found by itself, or name one with
+`--verify "<command>"`: "done" means it passes. With no tests, the work is checked against what you asked.
 
 Then work as usual. When an agent hits its limit, you get a notification, and with `--relay auto` the
 relay is already running. Want it on your phone too? `cli-baton notify setup`.
@@ -78,8 +76,6 @@ cli-baton relay --pickup                  # finish the session that just hit its
 cli-baton continue                        # carry on yourself in the next agent
 cli-baton status                          # which agents are ready, and which wait for a reset
 cli-baton report                          # what happened while you were away
-cli-baton changes                         # in a folder without git: what the relay did there
-cli-baton undo                            # in a folder without git: take all of it back (--to <n>: to a checkpoint)
 cli-baton back                            # back from your limit: what the other agent did and what is left
 cli-baton models                          # choose who does the work, from a numbered list
 cli-baton dashboard                       # all of it on one local page
@@ -143,7 +139,6 @@ with what went wrong.
 | Shared state (usage limits, the relay list, events, the watcher) | `%USERPROFILE%\.cli-baton\state` | `~/Library/Caches/cli-baton` | `$XDG_STATE_HOME/cli-baton` (else `~/.local/state/cli-baton`) |
 | Your own settings (`cli-baton settings`) | `%USERPROFILE%\.cli-baton\config` | `~/Library/Application Support/cli-baton` | `$XDG_CONFIG_HOME/cli-baton` (else `~/.config/cli-baton`) |
 | Each project's sessions, relays and lessons | `.clibaton\` in the project | `.clibaton/` in the project | `.clibaton/` in the project |
-| The same for a folder without git, with its saved copy for `undo` (kept 30 days) | `folders\` in the shared state | `~/Library/Application Support/cli-baton/folders` | `folders/` in the shared state |
 
 `CLI_BATON_HOME` sets the app folder and `CLI_BATON_STATE_DIR` the shared state folder (`CLI_BATON_CONFIG_DIR` your settings), on any
 system. On Windows, cli-baton before 0.2.0 kept its state in `%LOCALAPPDATA%\cli-baton`; the first

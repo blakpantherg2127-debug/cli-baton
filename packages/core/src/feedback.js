@@ -5,7 +5,7 @@
 import { platform, release, arch } from "node:os";
 import { listRelays } from "./relay.js";
 import { lastCrash, crashScrubber } from "./crash.js";
-import { projectStateDir } from "./plain-folder.js";
+import { projectStateDir } from "./project-folder.js";
 
 const failNames = (t) => (t?.failedNames ?? (t?.failures ?? []).map((f) => (typeof f === "string" ? f : f?.name))).filter(Boolean);
 const firstLine = (s) => String(s ?? "").split("\n").map((l) => l.trim()).find(Boolean) ?? "";
