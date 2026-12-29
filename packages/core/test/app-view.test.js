@@ -299,3 +299,15 @@ test("the app's settings have short words of their own, with no command in them"
 test("with nothing finished, the Finished page says so in three words, then what will show there", () => {
   assert.equal(NOTHING_FINISHED, "Nothing finished yet. Finished work shows here, ready to look at.");
 });
+
+test("a settings file that can't be read comes first: cli-baton starts no work, and starting over is one press", () => {
+  const v = appView(base({ settingsUnreadable: { file: "C:\\Users\\me\\.config\\cli-baton\\settings.json", why: "it isn't valid JSON" }, relays: [relay()] }), opts);
+  assert.equal(v.mood, "needs-you");
+  assert.equal(v.headline, "Your settings file can't be read, so cli-baton starts no work until it is fixed.");
+  const n = v.needs[0];
+  assert.equal(n.kind, "settings");
+  assert.match(n.line, /isn't valid JSON/);
+  assert.match(n.line, /safe permissions/);
+  assert.match(n.line, /settings\.json\.unreadable/, "says the old file is kept, and where");
+  assert.deepEqual(n.actions, [{ label: "Start over with the defaults", path: "/settings", body: { resetAll: true } }]);
+});

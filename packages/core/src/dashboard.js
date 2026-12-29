@@ -319,6 +319,8 @@ export async function dashboardReport(gw, { cwds = [], projects = null, now = Da
     at: now,
     // Since when cli-baton is paused (D-256), or null: the app shows it first (D-330).
     paused: pausedSince(gw.sharedDir ?? gw.state?.dir ?? null),
+    // A settings file that can't be read stops all work (D-266): the app says so, with a way to start over.
+    settingsUnreadable: await (async () => { try { const st = await import("./settings.js"), file = st.settingsFile(gw.env ?? process.env), why = st.whyUnreadable(file); return why ? { file, why } : null; } catch { return null; } })(),
     // Nothing to show yet (D-206): the page shows how to start instead of empty sections.
     firstVisit: relays.length === 0 && queued.length === 0 && stopped.length === 0 && eventData.recent.length === 0,
     counts: { running: active.filter((r) => r.phase === "running").length, waiting: active.filter((r) => r.phase === "waiting").length, interrupted: active.filter((r) => r.phase === "interrupted" && !r.dismissed).length, queued: queued.length, finished: relays.length - active.length, verified: verified.filter(isVerified).length },
@@ -856,6 +858,8 @@ export async function serveDashboard({ gateway, token, host = "127.0.0.1", port 
         let ask;
         try { ask = JSON.parse(await readBody(req)); } catch (e) { return send(e.status ?? 400, { ok: false, reason: e.status ? e.message : "the request is not JSON" }); }
         const st = await import("./settings.js"), env = gateway.env ?? process.env, s = st.settingNamed(ask?.name);
+        // Start over (the app, for a settings file that can't be read): the old file is kept beside it.
+        if (ask?.resetAll === true) { try { st.resetUserSetting(null, env); } catch (e) { return send(400, { ok: false, reason: e.message }); } return send(200, { ok: true, text: "Settings are back to the defaults. The old file is kept beside the new one." }); }
         if (!s) return send(400, { ok: false, reason: "no such setting" });
         try { if (ask.reset === true) st.resetUserSetting(s.name, env); else st.setUserSetting(s.name, ask.value, env); } catch (e) { return send(400, { ok: false, reason: e.message }); }
         const r = st.settingValue(s.name, { env });

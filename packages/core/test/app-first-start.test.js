@@ -96,3 +96,22 @@ test("/setup.json and /setup-done: what the first start shows, and marking it se
     assert.equal((await (await fetch(s.url + "/setup.json", { headers: h })).json()).seen, true);
   } finally { await s.close(); }
 });
+
+test("a damaged settings file is in the report, and the app's Start over replaces it, keeping the old one; token only", async () => {
+  const env = { HOME: tmp("broken-home-"), CLI_BATON_CONFIG_DIR: tmp("broken-cfg-") };
+  writeFileSync(join(env.CLI_BATON_CONFIG_DIR, "settings.json"), "{ not json");
+  const gw = { env, stateDir: null, sharedDir: tmp("broken-shared-"), status: () => ({ targets: [] }), sessionStore: { list: () => [] }, redact: (s) => s, config: { targets: {} }, detected: [] };
+  const token = "broken-settings-token-0123456789";
+  const s = await serveDashboard({ gateway: gw, token, port: 0, cwds: () => [] });
+  const h = { authorization: `Bearer ${token}`, "content-type": "application/json" };
+  try {
+    const r = await (await fetch(s.url + "/dashboard.json", { headers: h })).json();
+    assert.equal(r.settingsUnreadable?.file, join(env.CLI_BATON_CONFIG_DIR, "settings.json"));
+    assert.equal(r.settingsUnreadable?.why, "it isn't valid JSON");
+    assert.equal((await fetch(s.url + "/settings", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ resetAll: true }) })).status, 401);
+    const done = await (await fetch(s.url + "/settings", { method: "POST", headers: h, body: JSON.stringify({ resetAll: true }) })).json();
+    assert.equal(done.ok, true);
+    assert.equal(existsSync(join(env.CLI_BATON_CONFIG_DIR, "settings.json.unreadable")), true, "the old file is kept beside it");
+    assert.equal((await (await fetch(s.url + "/dashboard.json", { headers: h })).json()).settingsUnreadable, null);
+  } finally { await s.close(); }
+});

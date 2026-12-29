@@ -127,6 +127,11 @@ function plainWhy(r) {
 
 /** What needs the person, most pressing first; each with the dashboard's own action for it. */
 function needsList(report, now, clock, agents = []) {
+  const first = [];
+  if (report.settingsUnreadable) {
+    const { file, why } = report.settingsUnreadable;
+    first.push({ kind: "settings", title: "Your settings file can't be read", line: `${file}: ${why}. Until it is fixed or replaced, cli-baton starts no work and agents only get safe permissions. Starting over puts the defaults in place and keeps the old file beside it, as settings.json.unreadable.`, at: null, headline: "Your settings file can't be read, so cli-baton starts no work until it is fixed.", actions: [{ label: "Start over with the defaults", path: "/settings", body: { resetAll: true } }] });
+  }
   const out = [];
   for (const x of report.stopped ?? []) {
     if (x.busy) continue;
@@ -152,7 +157,7 @@ function needsList(report, now, clock, agents = []) {
     const line = plain && r.branch ? "Its work so far is on a branch of its own. Nothing was merged." : why;
     out.push({ kind: "failed", title: `${quoted(r.goal)} couldn't be finished`, line, at: r.endedAt ?? null, headline: `${quoted(r.goal)} couldn't be finished: ${why}.`.replace(/\.\.$/, "."), actions: [{ label: "Dismiss", path: "/dismiss", body: { project: r.path, id: String(r.ref) } }] });
   }
-  return out;
+  return [...first, ...out];
 }
 
 function finishedList(report, now, clock) {
