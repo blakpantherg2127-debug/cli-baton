@@ -8,7 +8,7 @@
 //
 // node scripts/app-screens/first-time.mjs <installed app folder> <out folder> [--channel msedge]
 import { spawn, spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, writeFileSync, realpathSync } from "node:fs";
+import { mkdirSync, mkdtempSync, writeFileSync, readFileSync, realpathSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { chromium } from "playwright-core";
@@ -112,9 +112,14 @@ try {
   await step("Review shows the finished work and what was checked", async () => {
     await page.locator("#cards").getByRole("button", { name: "Review" }).click();
     const sheet = page.locator("#sheet");
-    await sheet.getByText("Finished").first().waitFor({ timeout: 10000 });
+    await page.locator("#sheet-h", { hasText: "Finished" }).waitFor({ state: "visible", timeout: 10000 });
+    // The sheet slides up: the picture waits until it has stopped moving.
+    await page.waitForFunction(() => document.getAnimations().every((a) => a.playState !== "running"), null, { timeout: 5000 });
     if (!/delivery date/i.test(await sheet.innerText())) throw new Error("the finished task isn't in the list");
+    const box = await sheet.boundingBox();
+    if (!box || box.y < 0 || box.y + box.height > 720) throw new Error("the finished work isn't whole on the screen");
     await shot("5-review");
+    if (readFileSync(join(out, "5-review.png")).equals(readFileSync(join(out, "4-done.png")))) throw new Error("Review changed nothing on the screen");
   });
 } catch {
   // Already said by step().
