@@ -330,6 +330,9 @@ namespace CliBaton
         readonly Engine engine = new Engine();
         readonly NotifyIcon tray = new NotifyIcon();
         readonly System.Windows.Forms.Timer poll = new System.Windows.Forms.Timer();
+        // Hidden for a minute or more, the page is let go: WebView2's processes end, as at login (--tray).
+        readonly System.Windows.Forms.Timer letGo = new System.Windows.Forms.Timer();
+        int hiddenTicks;
         readonly EventWaitHandle showEvent;
         readonly EventWaitHandle quitEvent;
         MainWindow window;
@@ -384,6 +387,14 @@ namespace CliBaton
 
             poll.Interval = 45000; // the icon by the clock: once in 45 seconds, a small read
             poll.Tick += (s, e) => RefreshTray();
+            letGo.Interval = o.MemoryOut != null ? 5000 : 60000;
+            letGo.Tick += (s, e) =>
+            {
+                var shown = window.Visible || (panel != null && panel.Visible);
+                hiddenTicks = shown || viewTask == null ? 0 : hiddenTicks + 1;
+                if (hiddenTicks >= 2) LetPageGo();
+            };
+            letGo.Start();
         }
 
         bool engineOk;
@@ -428,6 +439,21 @@ namespace CliBaton
             }
             window.Open(engine);
             return true;
+        }
+
+        /// <summary>
+        /// Hidden by the clock, the page and the panel are closed and WebView2's processes end; the window and the
+        /// panel make them again when they open, which takes about a second. The tray keeps its own small read.
+        /// </summary>
+        void LetPageGo()
+        {
+            hiddenTicks = 0;
+            if (viewTask == null || !viewTask.IsCompleted) return;
+            if (panel != null) { panel.Close(); panel.Dispose(); panel = null; }
+            window.DropView();
+            env = null;
+            viewTask = null;
+            Log.Write("hidden: the page was let go; it opens again with the window");
         }
 
         /// <summary>The page says what it shows (mood, headline): the tray follows it at once.</summary>
@@ -636,20 +662,30 @@ namespace CliBaton
 
         public void ShowAndResume()
         {
-            if (view != null && view.CoreWebView2 != null) { view.Visible = true; try { view.CoreWebView2.Resume(); } catch (Exception) { } }
+            if (view != null && view.CoreWebView2 != null) { view.Visible = true; try { view.CoreWebView2.MemoryUsageTargetLevel = CoreWebView2MemoryUsageTargetLevel.Normal; view.CoreWebView2.Resume(); } catch (Exception) { } }
             Show();
             if (WindowState == FormWindowState.Minimized) WindowState = FormWindowState.Normal;
             Activate();
             Reload();
         }
 
-        /// <summary>Hidden: the page is suspended, so it draws nothing and uses no processor.</summary>
+        /// <summary>Hidden: the page is suspended, so it draws nothing and uses no processor, and holds less memory.</summary>
         public async void HideAndSuspend()
         {
             Hide();
             if (view == null || view.CoreWebView2 == null) return;
             view.Visible = false;
+            try { view.CoreWebView2.MemoryUsageTargetLevel = CoreWebView2MemoryUsageTargetLevel.Low; } catch (Exception) { }
             try { await view.CoreWebView2.TrySuspendAsync(); } catch (Exception) { }
+        }
+
+        /// <summary>The page goes; Attach makes a new one when the window opens again.</summary>
+        public void DropView()
+        {
+            if (view == null) return;
+            Controls.Remove(view);
+            view.Dispose();
+            view = null;
         }
 
         protected override void OnResize(EventArgs e)
