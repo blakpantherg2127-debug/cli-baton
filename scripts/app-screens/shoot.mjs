@@ -145,6 +145,15 @@ async function shoot(look, name, sc, { size = SIZES[""], page: sheet = null, que
   // The first start's sheet covers the scene, so there only the sheet is checked.
   const firstStart = Boolean(sc.setup && !sc.setup.seen);
   if (!sheet) for (const p of await page.evaluate(check, firstStart)) problems.push(`${look}--${name}${suffix}: ${p}`);
+  // "Skip to what is going on" shows only for the Tab key, not when the window gets focus by itself.
+  if (!sheet && !firstStart && !query && !suffix) {
+    const top = () => page.evaluate(() => document.querySelector(".skip").getBoundingClientRect().bottom);
+    await page.evaluate(() => document.querySelector(".skip").focus());
+    if (await top() > 0) problems.push(`${look}--${name}: "Skip to what is going on" shows when the page is focused without the Tab key`);
+    await page.evaluate(() => document.activeElement.blur());
+    await page.keyboard.press("Tab");
+    if (await top() <= 0) problems.push(`${look}--${name}: "Skip to what is going on" doesn't show for the Tab key`);
+  }
   shots.push(file);
   await ctx.close();
 }
@@ -161,4 +170,4 @@ await browser.close();
 server.close();
 console.log(`${shots.length} screenshots in ${out}`);
 if (problems.length) { console.error(`Layout checks failed:\n${problems.join("\n")}`); process.exit(1); }
-console.log("checked: the lens stays in the window and off the hours, nothing covers the moon or the sun, the bar leaves the timeline free and has no card under it, no label is cut off, the house is off the line, the first start shows its buttons whole and no focus box on its title");
+console.log("checked: the lens stays in the window and off the hours, nothing covers the moon or the sun, the bar leaves the timeline free and has no card under it, no label is cut off, the house is off the line, the first start shows its buttons whole and no focus box on its title, and the skip link shows only for the Tab key");
