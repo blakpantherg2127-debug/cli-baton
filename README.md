@@ -6,7 +6,7 @@
 
 <img src="docs/assets/takeover.svg" alt="Claude Code hits its usage limit partway through a task; Codex carries on and finishes it, with the tests passing" width="100%">
 
-<sub>A real run with Claude Code and Codex, sped up. The usage limit is simulated.</sub>
+<sub>A real two-minute run, sped up and shortened ([all of its output](docs/assets/takeover.txt)). The usage limit is simulated.</sub>
 
 Turn it on once, then work in your usual app or terminal:
 
@@ -75,6 +75,10 @@ cli-baton dashboard                       # all of it on one local page
 cli-baton settings                        # what it does on its own, and where each choice comes from
 ```
 
+<img src="docs/assets/dashboard.png" alt="The dashboard: one relay running, and two finished ones with buttons to review, merge or open a pull request" width="100%">
+
+<sub>`cli-baton dashboard`, with example projects. It works on your phone too.</sub>
+
 - **It finishes what was interrupted, then stops** and says what is still open. `--keep-going` also does
   the rest of what you asked for in that session.
 - **Claude Code's own restart:** Claude Code goes on by itself when its limit resets, also with work a relay
@@ -112,8 +116,9 @@ repo, with no model call and no change.
 
 ## Does it actually work?
 
-- **A real limit, once so far** (24 December 2026): Claude Code stopped in the middle of a feature. The watcher
-  noticed and Codex finished it in 8 minutes, with all 443 tests passing and nobody stepping in.
+- **Real limits, three so far** (24 and 25 December 2026). In the first, Claude Code stopped in the middle of a feature; the
+  watcher noticed and Codex finished it in 8 minutes, with all 443 tests passing and nobody stepping in. The other two came
+  during one long job: the first of them handed over an older request, which is fixed, and the second carried on the right one.
 - **Simulated limits:** 8 of 8 tasks finished with `relay`, 1 of 8 with nobody carrying on
   ([RelayBench](docs/bench/RELAY.md)). Claude Code can now go on by itself once its limit resets; `relay` does the
   work during the wait.

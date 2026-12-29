@@ -1,0 +1,35 @@
+The run in takeover.svg, unshortened: 120 seconds. Claude Code, Codex and Antigravity are real; Claude Code's usage limit is
+simulated (packages/core/bench/cut-claude.mjs stops it after its first change).
+
+$ cli-baton relay "Add a --csv option to the report, with tests and a line in the README" --on claude-sonnet,codex --max-turns 5
+  checking the work with `npm test` (the project's own test command; --verify "<command>" picks another)
+  setting up the worktree: npm ci
+Relay 20261229-052716-0d16 started in its own worktree on branch baton/relay-20261229-052716-0d16, from main: <state>\worktrees\shop\20261229-052716-0d16
+Agents run in auto mode: Claude Code and Codex approve routine commands themselves and refuse risky ones (not a sandbox); other agents get edits and the project's tests. --permissions full or safe changes it.
+Your checkout is untouched. Stop any time with Ctrl-C; `cli-baton relay --resume --id 20261229-052716-0d16` carries on.
+  the goal is short, so claude-sonnet read it as 8 criteria for the agents (guidance only; what you asked is still what is checked)
+  baseline before any change: `npm test` 0 failed, 1 passed
+
+── turn 1 on claude-sonnet
+  Brief added (450 tokens): conventions, checklist (cli), a reading of the goal (8 criteria).
+Using test-driven development: tests first. The CSV will have the columns the default report shows (customer, item, price), with no total row.
+The new tests fail because `csvReport` doesn't exist yet. Now the implementation.
+  partial work from claude-sonnet saved · checkpoint 87002513
+  claude-sonnet hit its usage limit (resets Dec 29, 4:27 AM)
+
+── turn 1 on codex (carrying on from claude-sonnet)
+  Brief added (459 tokens): conventions, checklist (cli), a reading of the goal (8 criteria).
+Implemented `--csv` with `customer,item,price` columns, two-decimal prices, proper escaping, and no total row. Empty reports produce only the header.
+
+Updated CLI help, argument validation, tests, and README. Default text output remains unchanged.
+
+`npm test` passes: 9 tests.
+  ✓ npm test: 0 failed, 9 passed · checkpoint 1fb0733f
+
+── requirements check by agy-best
+  ✓ every requirement shown to hold (1)
+
+✓ Done in 1 turn across 2 agents, with 1 turn cut off, switching agents once on its own: `npm test` passes on commit 1fb0733 (9 tests pass, 1 before). Review and merge branch baton/relay-20261229-052716-0d16. It merges cleanly into main. Spent 31,483 tokens: 21,608 on the work, 3,744 on checking it, 6,131 on the brief. At API prices that would be about $0.07 (1 run with no known API price).
+
+What was asked:
+  ✓ R1 Add a --csv option to the report, with tests and a line in the README: `node --test test/csv.test.js` passes; shown at src/report.js:14, src/report.js:16, src/cli.js:14; another li…
