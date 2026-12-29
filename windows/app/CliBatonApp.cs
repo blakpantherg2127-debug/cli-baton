@@ -79,6 +79,7 @@ namespace CliBaton
                 Application.EnableVisualStyles();
                 Application.SetCompatibleTextRenderingDefault(false);
                 Log.Open();
+                Updates.ClearOldDownloads();
                 try
                 {
                     var app = new AppContext(opts);
@@ -1093,6 +1094,32 @@ namespace CliBaton
         }
 
         static void Gone(string folder) { try { if (Directory.Exists(folder)) Directory.Delete(folder, true); } catch (Exception) { } }
+
+        /// <summary>Each update downloads into a folder of its own. When the app starts again the update is over, so
+        /// those folders go; one still in use (an installer that hasn't quite finished) goes a minute later.</summary>
+        public static void ClearOldDownloads()
+        {
+            if (ClearDownloadsOnce()) return;
+            var t = new Thread(() => { Thread.Sleep(60000); ClearDownloadsOnce(); });
+            t.IsBackground = true;
+            t.Start();
+        }
+
+        static bool ClearDownloadsOnce()
+        {
+            bool all = true;
+            try
+            {
+                foreach (var d in Directory.GetDirectories(Path.GetTempPath(), "cli-baton-update-*"))
+                {
+                    if (!Regex.IsMatch(Path.GetFileName(d), "^cli-baton-update-[0-9a-fA-F]{32}$")) continue;
+                    Gone(d);
+                    if (Directory.Exists(d)) all = false;
+                }
+            }
+            catch (Exception) { }
+            return all;
+        }
 
         public static void Install(MainWindow w, int[] own)
         {
