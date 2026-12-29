@@ -124,6 +124,43 @@ namespace CliBaton
     }
 
     /// <summary>
+    /// Another cli-baton than the app's own (D-340): the install script's (CLI_BATON_HOME, else
+    /// %USERPROFILE%\.cli-baton\app, with its marker), or a `cli-baton` command on PATH that isn't the app's,
+    /// as npm or the install script in another folder leaves it.
+    /// </summary>
+    static class OtherInstall
+    {
+        /// <summary>Where it is, or null. Entry is its cli-baton.js, or null when it can't be told.</summary>
+        public static string Find(out string entry)
+        {
+            entry = null;
+            var home = Environment.GetEnvironmentVariable("CLI_BATON_HOME");
+            if (string.IsNullOrEmpty(home)) home = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".cli-baton", "app");
+            if (File.Exists(Path.Combine(home, ".cli-baton-install.json")))
+            {
+                var e = Path.Combine(home, "packages", "core", "bin", "cli-baton.js");
+                entry = File.Exists(e) ? e : null;
+                return home;
+            }
+            foreach (var d in (Environment.GetEnvironmentVariable("PATH") ?? "").Split(';'))
+            {
+                try
+                {
+                    var dir = d.Trim().TrimEnd('\\');
+                    if (dir.Length == 0 || dir.StartsWith(Paths.AppDir.TrimEnd('\\'), StringComparison.OrdinalIgnoreCase)) continue;
+                    if (!File.Exists(Path.Combine(dir, "cli-baton.cmd")) && !File.Exists(Path.Combine(dir, "cli-baton.ps1")) && !File.Exists(Path.Combine(dir, "cli-baton.exe"))) continue;
+                    // npm's shim sits beside node_modules\cli-baton (a link to the install script's copy, too).
+                    var e = Path.Combine(dir, "node_modules", "cli-baton", "bin", "cli-baton.js");
+                    entry = File.Exists(e) ? e : null;
+                    return dir;
+                }
+                catch (Exception) { }
+            }
+            return null;
+        }
+    }
+
+    /// <summary>
     /// The engine: `cli-baton dashboard --port 0` (the page and its data) and `cli-baton watch` (which notices
     /// limits), each in a job object, so they end with the app even when it is killed. A relay either of them
     /// starts is not in it: a task carries on when the app quits, crashes or updates.
@@ -165,12 +202,11 @@ namespace CliBaton
         {
             var env = Environment.GetEnvironmentVariable("CLI_BATON_APP_ENTRY");
             if (!string.IsNullOrEmpty(env) && File.Exists(env)) { from = "CLI_BATON_APP_ENTRY"; return env; }
-            var home = Environment.GetEnvironmentVariable("CLI_BATON_HOME");
-            if (string.IsNullOrEmpty(home)) home = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".cli-baton", "app");
-            var script = Path.Combine(home, "packages", "core", "bin", "cli-baton.js");
-            if (File.Exists(script) && File.Exists(Path.Combine(home, ".cli-baton-install.json"))) { from = "the existing install"; return script; }
+            string script;
+            var where = OtherInstall.Find(out script);
+            if (script != null && File.Exists(Path.Combine(Path.GetDirectoryName(Path.GetDirectoryName(script)), "app", "index.html"))) { from = "the existing install in " + where; return script; }
             var own = Path.Combine(Paths.AppDir, "engine", "packages", "core", "bin", "cli-baton.js");
-            from = "the app";
+            from = where == null ? "the app" : "the app (the cli-baton in " + where + " has no page for the window)";
             return File.Exists(own) ? own : null;
         }
 
@@ -866,16 +902,18 @@ namespace CliBaton
                 return 0;
             }
             var engineEntry = Path.Combine(dir, "engine", "packages", "core", "bin", "cli-baton.js");
-            var home = Environment.GetEnvironmentVariable("CLI_BATON_HOME");
-            if (string.IsNullOrEmpty(home)) home = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".cli-baton", "app");
-            bool scriptInstall = File.Exists(Path.Combine(home, ".cli-baton-install.json"));
+            // Another cli-baton keeps what it added (hooks, skills, its watcher at login): only the app's own
+            // things go. When unsure whether one is there, the same holds (D-340).
+            string otherEntry;
+            var other = OtherInstall.Find(out otherEntry);
+            bool scriptInstall = other != null;
             if (!quiet)
             {
                 if (MessageBox.Show("Remove cli-baton from this computer?\n\nYour projects, and the work cli-baton did in them, stay as they are.", "Uninstall cli-baton", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return 0;
                 if (!scriptInstall) purge = MessageBox.Show("Also delete cli-baton's settings and history (its usage readings and the list of past relays)?\n\nChoose No to keep them for a later install. Projects aren't touched either way.", "Uninstall cli-baton", MessageBoxButtons.YesNo, MessageBoxIcon.Question) == DialogResult.Yes;
             }
             Log.Open();
-            Log.Write("uninstall " + dir + (purge ? " with --purge" : "") + (scriptInstall ? " (an install script copy stays)" : ""));
+            Log.Write("uninstall " + dir + (purge ? " with --purge" : "") + (scriptInstall ? " (the cli-baton in " + other + " stays, with what it added)" : ""));
             // 1. The running app quits, with its dashboard and watcher.
             try { using (var e = EventWaitHandle.OpenExisting(Program.QuitEventName)) e.Set(); } catch (Exception) { }
             for (int n = 0; n < 60; n++) { bool running = false; try { using (Mutex.OpenExisting(Program.MutexName)) running = true; } catch (Exception) { } if (!running) break; Thread.Sleep(250); }
@@ -902,7 +940,7 @@ namespace CliBaton
                 catch (Exception) { Thread.Sleep(250); }
             }
             var left = Directory.Exists(dir);
-            if (!quiet) MessageBox.Show(left ? "cli-baton was removed, except some files in " + dir + " that were in use. They can be deleted by hand." : "cli-baton was removed." + (scriptInstall ? " The cli-baton you installed with the install script is still there." : ""), "cli-baton");
+            if (!quiet) MessageBox.Show(left ? "cli-baton was removed, except some files in " + dir + " that were in use. They can be deleted by hand." : "cli-baton was removed." + (scriptInstall ? " The cli-baton installed in " + other + " is still there, with its hooks, skills and start at login." : ""), "cli-baton");
             // This copy in the temp folder goes a moment after it exits.
             try { Process.Start(new ProcessStartInfo("cmd.exe", "/d /c ping -n 3 127.0.0.1 >nul & rmdir /s /q \"" + Paths.AppDir.TrimEnd('\\') + "\"") { UseShellExecute = false, CreateNoWindow = true }); } catch (Exception) { }
             return left ? 1 : 0;
