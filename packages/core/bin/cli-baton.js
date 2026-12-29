@@ -337,6 +337,9 @@ Experimental: these work, but may change or go away before 1.0
   lessons [--add "<note>"] [--forget note|fix|command <n>] [--clear] [--json]
                          what this project has taught earlier agents (commands that work, conventions,
                          failures and their fixes, refused shortcuts); every later agent here gets it
+  app [--port 0] [--no-open]
+                         the app's page (what needs you, what is working or waiting, finished work)
+                         in your browser, for macOS and Linux; runs until Ctrl-C
   dashboard [--port 4120] [--once|--text] [--json]
                          one local page for everything on this machine: running, waiting and
                          queued relays, each agent's state, limit and reset, spending, and every
@@ -1487,6 +1490,32 @@ Then run \`${SELF} detect\` again. \`${SELF} doctor\` explains anything that loo
         if (!q.read().length) console.log('No queued prompts. `cli-baton queue add "<prompt>"` queues one to run when an agent is ready; for coding tasks, `cli-baton relay --queue <file>` runs several relays.');
       }
       await gw.close();
+      return 0;
+    }
+    case "app": {
+      // The app's page in the browser (D-349), for macOS and Linux, which have no window of their own: the
+      // dashboard on a free port, and the browser opened with a one-time code, never the token, since every
+      // user of the computer can read a command line.
+      { const bad = unknownOptions(rest, new Set(["--port", "--no-open", "--help"]), "app"); if (bad) { console.error(bad); return 2; } }
+      const gw = await createGateway({ ...gwOpts(), stateDir: false });
+      const { defaultSharedDir } = await import("../src/state.js");
+      const dash = await import("../src/dashboard.js");
+      const cwds = () => dash.projectFolders({ registryDir: defaultSharedDir(), cwd: process.cwd() });
+      const { token } = resolveToken();
+      const s = await dash.serveDashboard({ gateway: gw, token, port: Number(flag("--port", 0)), cwds });
+      const { spawn } = await import("node:child_process");
+      const open = (url) => {
+        if (process.env.CLI_BATON_APP_OPEN_TEST) return writeFileSync(process.env.CLI_BATON_APP_OPEN_TEST, url); // tests only
+        const [bin, args] = process.platform === "darwin" ? ["open", [url]] : process.platform === "win32" ? ["cmd", ["/c", "start", "", url]] : ["xdg-open", [url]];
+        const p = spawn(bin, args, { stdio: "ignore", detached: true, windowsHide: true });
+        p.on("error", () => console.log(`Couldn't open a browser here. Open ${s.url}/app and run \`cli-baton dashboard\` for the address with the token.`));
+        p.unref();
+      };
+      console.log(`cli-baton's app is at ${s.url}/app${flags.has("--no-open") ? "" : ", opening it in your browser"}. It runs until you press Ctrl-C.`);
+      if (process.platform === "win32") console.log("On Windows, the cli-baton app (its installer is on the releases page) shows the same page in a window of its own, with an icon by the clock.");
+      if (!flags.has("--no-open")) open(`${s.url}/app#once=${s.once()}`);
+      await new Promise((r) => { process.on("SIGINT", r); process.on("SIGTERM", r); });
+      await s.close(); await gw.close();
       return 0;
     }
     case "dashboard": {
