@@ -248,6 +248,14 @@ namespace CliBaton
 
         public bool Alive { get { try { return dashboard != null && !dashboard.HasExited; } catch (Exception) { return false; } } }
 
+        /// <summary>The ids of the app's own dashboard and watcher: whatever else runs on its Node is a task.</summary>
+        public int[] OwnIds()
+        {
+            var ids = new List<int>();
+            foreach (var p in new[] { dashboard, watcher }) { try { if (p != null && !p.HasExited) ids.Add(p.Id); } catch (Exception) { } }
+            return ids.ToArray();
+        }
+
         /// <summary>GET a path of the dashboard with the token; null when it doesn't answer.</summary>
         public string Get(string path, int timeoutMs)
         {
@@ -391,7 +399,7 @@ namespace CliBaton
             else if (type == "external") OpenExternal(a);
             else if (type == "autostart") { Autostart.Set(a == "on"); window.SendHost(); }
             else if (type == "update-check") Updates.Check(window);
-            else if (type == "update-install") Updates.Install(window);
+            else if (type == "update-install") Updates.Install(window, engine.OwnIds());
             else if (type == "uninstall") { try { Process.Start(new ProcessStartInfo(Application.ExecutablePath, "--uninstall") { UseShellExecute = false }); } catch (Exception e) { Log.Write("uninstall: " + e.Message); } }
             else if (type == "ready") window.SendHost();
         }
@@ -777,9 +785,29 @@ namespace CliBaton
             t.Start();
         }
 
-        public static void Install(MainWindow w)
+        /// <summary>
+        /// Processes on the app's own programs other than the app and its own dashboard and watcher: a relay
+        /// and what it runs. An update replaces the folder they run from, so it waits for them (D-332).
+        /// </summary>
+        public static int Tasks(int[] own)
+        {
+            int n = 0, me = Process.GetCurrentProcess().Id;
+            foreach (var p in Process.GetProcesses())
+            {
+                try
+                {
+                    if (p.Id == me || Array.IndexOf(own, p.Id) >= 0) continue;
+                    if (p.MainModule.FileName.StartsWith(Paths.AppDir, StringComparison.OrdinalIgnoreCase)) n++;
+                }
+                catch (Exception) { }
+            }
+            return n;
+        }
+
+        public static void Install(MainWindow w, int[] own)
         {
             if (setupUrl == null || sumUrl == null) return;
+            if (Tasks(own) > 0) { Say(w, "A task is running with cli-baton right now. The update waits for it: install it once the task is done.", true); return; }
             var t = new Thread(() =>
             {
                 try
