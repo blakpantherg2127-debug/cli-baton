@@ -748,7 +748,7 @@ namespace CliBaton
             Controls.Add(view);
             await view.EnsureCoreWebView2Async(env);
             Pages.Lock(view.CoreWebView2, () => engine);
-            view.CoreWebView2.WebMessageReceived += (s, e) => Pages.OnMessage(app, e);
+            view.CoreWebView2.WebMessageReceived += (s, e) => { if (Pages.Own(e.Source, engine)) Pages.OnMessage(app, e); };
         }
 
         public bool HasView { get { return view != null && view.CoreWebView2 != null; } }
@@ -878,7 +878,7 @@ namespace CliBaton
         {
             await view.EnsureCoreWebView2Async(env);
             Pages.Lock(view.CoreWebView2, () => engine);
-            view.CoreWebView2.WebMessageReceived += (s, e) => Pages.OnMessage(app, e);
+            view.CoreWebView2.WebMessageReceived += (s, e) => { if (Pages.Own(e.Source, engine)) Pages.OnMessage(app, e); };
             view.CoreWebView2.Navigate(engine.BaseUrl + "/app?panel=1#token=" + engine.Token);
             ready = true;
         }
@@ -930,6 +930,12 @@ namespace CliBaton
                 AppContext.OpenExternal(e.Uri);
             };
             core.PermissionRequested += (s, e) => { e.State = CoreWebView2PermissionState.Deny; };
+        }
+
+        /// <summary>Whether an address is one of the dashboard's own pages: only they may ask the app to update or uninstall.</summary>
+        public static bool Own(string uri, Engine en)
+        {
+            return uri != null && en != null && en.BaseUrl != null && (uri == en.BaseUrl || uri.StartsWith(en.BaseUrl + "/"));
         }
 
         public static void OnMessage(AppContext app, CoreWebView2WebMessageReceivedEventArgs e)
@@ -994,31 +1000,49 @@ namespace CliBaton
             using (var r = new StreamReader(res.GetResponseStream(), Encoding.UTF8)) return r.ReadToEnd();
         }
 
-        /// <summary>What a release's description offers, by today's rules (for CI).</summary>
+        const string Downloads = "https://github.com/blakpantherg2127-debug/cli-baton/releases/download/";
+
+        /// <summary>
+        /// What a release's description offers: null and the version with its installer and checksum, or why
+        /// nothing is offered. Only a newer version, and only files of this project's own release of that
+        /// version: not another repository's, another release's or a plain http address (D-345).
+        /// </summary>
         public static string Decide(string json, string current, out string tag, out string setup, out string sum)
         {
             setup = null; sum = null;
-            tag = (Json.Str(json, "tag_name") ?? "").TrimStart('v');
-            foreach (Match m in Regex.Matches(json, "\"browser_download_url\"\\s*:\\s*\"(https://github\\.com/[^\"]+)\""))
+            var raw = Json.Str(json, "tag_name") ?? "";
+            tag = raw.TrimStart('v');
+            Version have, got;
+            if (!Regex.IsMatch(raw, "^v?\\d{1,4}\\.\\d{1,4}\\.\\d{1,4}$") || !Version.TryParse(current, out have) || !Version.TryParse(tag, out got) || got <= have) { tag = null; return "You have the newest version (" + current + ")."; }
+            var mine = Downloads + raw + "/";
+            foreach (Match m in Regex.Matches(json, "\"browser_download_url\"\\s*:\\s*\"([^\"]+)\""))
             {
                 var u = m.Groups[1].Value;
-                if (u.EndsWith("/cli-baton-setup.exe")) setup = u;
-                else if (u.EndsWith("/cli-baton-setup.exe.sha256")) sum = u;
+                if (u == mine + "cli-baton-setup.exe") setup = u;
+                else if (u == mine + "cli-baton-setup.exe.sha256") sum = u;
             }
-            Version have, got;
-            if (!Version.TryParse(current, out have) || !Version.TryParse(tag, out got) || got <= have) return "You have the newest version (" + current + ").";
-            if (setup == null || sum == null) return "Version " + tag + " is out, but its release has no Windows installer with a checksum yet.";
+            if (setup == null || sum == null) { setup = null; sum = null; return "Version " + tag + " is out, but its release has no Windows installer with a checksum yet."; }
             return null;
         }
 
-        /// <summary>The installer when it matches its checksum, by today's rules (for CI).</summary>
+        /// <summary>
+        /// The installer, open so that nothing can change it, when it matches its checksum; else null. Kept open
+        /// from the check until it has started: a file checked, closed and then run could be swapped between.
+        /// </summary>
         public static FileStream Verified(string file, string want)
         {
-            string got;
-            using (var sha = System.Security.Cryptography.SHA256.Create())
-            using (var f = File.OpenRead(file)) got = BitConverter.ToString(sha.ComputeHash(f)).Replace("-", "").ToLowerInvariant();
-            if (want.Length != 64 || got != want.ToLowerInvariant()) return null;
-            return new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+            want = (want ?? "").Trim().ToLowerInvariant();
+            if (!Regex.IsMatch(want, "^[0-9a-f]{64}$")) return null;
+            var f = new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.Read);
+            try
+            {
+                string got;
+                using (var sha = System.Security.Cryptography.SHA256.Create()) got = BitConverter.ToString(sha.ComputeHash(f)).Replace("-", "").ToLowerInvariant();
+                if (got == want) return f;
+            }
+            catch (Exception) { }
+            f.Dispose();
+            return null;
         }
 
         static void Say(MainWindow w, string text, bool canInstall)
@@ -1039,17 +1063,10 @@ namespace CliBaton
                     Say(w, r != null && r.StatusCode == HttpStatusCode.NotFound ? "No release has been published yet, so there is nothing newer than " + Current + "." : "Couldn't reach GitHub to check: " + e.Message, false);
                     return;
                 }
-                var tag = (Json.Str(json, "tag_name") ?? "").TrimStart('v');
-                setupUrl = null; sumUrl = null; newVersion = tag;
-                foreach (Match m in Regex.Matches(json, "\"browser_download_url\"\\s*:\\s*\"(https://github\\.com/[^\"]+)\""))
-                {
-                    var u = m.Groups[1].Value;
-                    if (u.EndsWith("/cli-baton-setup.exe")) setupUrl = u;
-                    else if (u.EndsWith("/cli-baton-setup.exe.sha256")) sumUrl = u;
-                }
-                Version have, got;
-                if (!Version.TryParse(Current, out have) || !Version.TryParse(tag, out got) || got <= have) { Say(w, "You have the newest version (" + Current + ").", false); return; }
-                if (setupUrl == null || sumUrl == null) { Say(w, "Version " + tag + " is out, but its release has no Windows installer with a checksum yet.", false); return; }
+                string tag, setup, sum;
+                var no = Decide(json, Current, out tag, out setup, out sum);
+                setupUrl = setup; sumUrl = sum; newVersion = tag;
+                if (no != null) { Say(w, no, false); return; }
                 Say(w, "Version " + tag + " is out. Installing it closes cli-baton for a moment and opens the new one. Your settings and history stay.", true);
             });
             t.IsBackground = true;
@@ -1075,26 +1092,32 @@ namespace CliBaton
             return n;
         }
 
+        static void Gone(string folder) { try { if (Directory.Exists(folder)) Directory.Delete(folder, true); } catch (Exception) { } }
+
         public static void Install(MainWindow w, int[] own)
         {
             if (setupUrl == null || sumUrl == null) return;
             if (Tasks(own) > 0) { Say(w, "A task is running with cli-baton right now. The update waits for it: install it once the task is done.", true); return; }
             var t = new Thread(() =>
             {
+                // A folder of its own for each download: nothing waiting there under a name it could guess.
+                var folder = Path.Combine(Path.GetTempPath(), "cli-baton-update-" + Guid.NewGuid().ToString("N"));
                 try
                 {
                     Say(w, "Downloading " + newVersion + "…", false);
-                    var want = Regex.Match(Fetch(sumUrl), "[0-9a-fA-F]{64}").Value.ToLowerInvariant();
-                    var file = Path.Combine(Path.GetTempPath(), "cli-baton-setup-" + newVersion + ".exe");
+                    var want = Regex.Match(Fetch(sumUrl), "[0-9a-fA-F]{64}").Value;
+                    Directory.CreateDirectory(folder);
+                    var file = Path.Combine(folder, "cli-baton-setup.exe");
                     using (var c = new WebClient()) { c.Headers["User-Agent"] = "cli-baton-app"; c.DownloadFile(setupUrl, file); }
-                    string got;
-                    using (var sha = System.Security.Cryptography.SHA256.Create())
-                    using (var f = File.OpenRead(file)) got = BitConverter.ToString(sha.ComputeHash(f)).Replace("-", "").ToLowerInvariant();
-                    if (want.Length != 64 || got != want) { File.Delete(file); Say(w, "The download didn't match its checksum, so it wasn't installed.", false); return; }
-                    Say(w, "Installing " + newVersion + "…", false);
-                    Process.Start(new ProcessStartInfo(file, "--silent --dir \"" + Paths.AppDir.TrimEnd('\\') + "\"") { UseShellExecute = false });
+                    using (var held = Verified(file, want))
+                    {
+                        if (held == null) { Gone(folder); Say(w, "The download was cut off or isn't the published file (it doesn't match its checksum), so nothing was installed.", false); return; }
+                        Say(w, "Installing " + newVersion + "…", false);
+                        // The installer refuses to be anything but the version offered, and never an older one.
+                        Process.Start(new ProcessStartInfo(file, "--silent --dir \"" + Paths.AppDir.TrimEnd('\\') + "\" --version-must-be " + newVersion) { UseShellExecute = false });
+                    }
                 }
-                catch (Exception e) { Say(w, "The update didn't install: " + e.Message, false); }
+                catch (Exception e) { Gone(folder); Say(w, "The update didn't install: " + e.Message, false); }
             });
             t.IsBackground = true;
             t.Start();

@@ -22,6 +22,7 @@ using System.IO;
 using System.IO.Compression;
 using System.Reflection;
 using System.Text;
+using System.Text.RegularExpressions;
 using System.Threading;
 using System.Windows.Forms;
 using Microsoft.Win32;
@@ -46,7 +47,7 @@ namespace CliBaton.Setup
                 else if (args[i] == "--dir" && i + 1 < args.Length) o.Dir = Path.GetFullPath(args[++i]);
                 else if (args[i] == "--no-autostart") o.Autostart = false;
                 else if (args[i] == "--no-start") o.Start = false;
-                else if (args[i] == "--version-must-be" && i + 1 < args.Length) i++;
+                else if (args[i] == "--version-must-be" && i + 1 < args.Length) o.MustBe = args[++i];
             }
             if (o.Silent)
             {
@@ -69,6 +70,23 @@ namespace CliBaton.Setup
             public string Dir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Programs", "cli-baton");
             public bool Autostart = true;
             public bool Start = true;
+            /// <summary>The version the app offered as an update: any other is refused (D-345).</summary>
+            public string MustBe;
+        }
+
+        /// <summary>
+        /// Why this installer may not install here, or null: it is never another version than the one the app
+        /// offered, and never older than the cli-baton already installed in the folder (D-345).
+        /// </summary>
+        public static string WrongVersion(Options o)
+        {
+            if (o.MustBe != null && o.MustBe != Version) return "This installer is cli-baton " + Version + ", not " + o.MustBe + " as the update said. Nothing was changed.";
+            string have = null;
+            try { have = Regex.Match(File.ReadAllText(Path.Combine(o.Dir, "installed.json")), "\"version\"\\s*:\\s*\"([0-9.]+)\"").Groups[1].Value; } catch (Exception) { }
+            System.Version a, b;
+            if (!string.IsNullOrEmpty(have) && System.Version.TryParse(have, out a) && System.Version.TryParse(Version, out b) && a > b)
+                return "A newer cli-baton (" + have + ") is already installed in " + o.Dir + ". This installer is " + Version + ", so nothing was changed. To go back to an older version, uninstall cli-baton first.";
+            return null;
         }
 
         public const string UninstallKey = "Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\cli-baton";
@@ -83,6 +101,8 @@ namespace CliBaton.Setup
         public static string Run(Options o, Action<int, string> progress)
         {
             if (progress == null) progress = (p, s) => { };
+            var wrong = WrongVersion(o);
+            if (wrong != null) return wrong;
             try
             {
                 // A folder with other things in it is never taken over: it would be moved aside and lost.
