@@ -435,6 +435,54 @@ jobs:
           for ($i = 0; $i -lt 360 -and (Get-Process | Where-Object { $_.Path -like "*\cli-baton-uninstall-*" }); $i++) { Start-Sleep -Milliseconds 250 }
           if (Test-Path "$dir\cli-baton.exe") { throw "it didn't uninstall" }
           if ($ok -ne 0) { throw "a first-time user would have been stuck (see above)" }
+      - name: Two users on one computer, one with a space and non-English letters in their name
+        shell: powershell
+        run: |
+          # The name is built from character codes: this script file isn't read as UTF-8 by Windows PowerShell.
+          $name = "Zo" + [char]0xEB + " " + [char]0xD1 + "u" + [char]0xF1 + "ez-" + [char]0x141 + [char]0xF3 + "d" + [char]0x17A
+          $pw = "Cb1!" + [guid]::NewGuid().ToString("N")
+          $secure = ConvertTo-SecureString $pw -AsPlainText -Force
+          New-LocalUser -Name $name -Password $secure -PasswordNeverExpires | Out-Null
+          $cred = New-Object System.Management.Automation.PSCredential (".\$name", $secure)
+          Start-Service seclogon -ErrorAction SilentlyContinue
+          $T = "C:\cb-two-users"; New-Item -ItemType Directory -Force $T | Out-Null
+          Copy-Item "$env:RUNNER_TEMP\out\cli-baton-setup.exe", "$env:GITHUB_WORKSPACE\windows\test\as-user.ps1" $T
+          icacls $T /grant "*S-1-1-0:(OI)(CI)M" | Out-Null
+          function As-Them([string]$step, [int]$s = 600) {
+            $p = Start-Process powershell.exe -Credential $cred -LoadUserProfile -WorkingDirectory $T -ArgumentList "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", "$T\as-user.ps1", "-Step", $step, "-Setup", "$T\cli-baton-setup.exe", "-Out", $T -PassThru -WindowStyle Hidden
+            $null = $p.Handle; if (-not $p.WaitForExit($s * 1000)) { $p.Kill(); throw "$step as the second user didn't finish" }
+            $said = Get-Content "$T\$step.txt" -Encoding UTF8
+            Write-Host "--- $step, as the second user"; $said | ForEach-Object { Write-Host "  $_" }
+            return ($said -join "`n")
+          }
+          $fails = @()
+          function Check($ok, $what) { if ($ok) { Write-Host "ok: $what" } else { Write-Host "NOT OK: $what"; $script:fails += $what } }
+          # The runner's own user installs too, where Windows puts a per-user install.
+          $mine = "$env:LOCALAPPDATA\Programs\cli-baton"
+          $p = Start-Process "$env:RUNNER_TEMP\out\cli-baton-setup.exe" -ArgumentList "--silent", "--no-start", "--no-autostart" -PassThru; $null = $p.Handle; $null = $p.WaitForExit(300000)
+          Check (Test-Path "$mine\cli-baton.exe") "the first user's install"
+          $s = As-Them "install"
+          Check ($s -match "exit: 0" -and $s -match "app: True" -and $s -match "start menu: True" -and $s -match "installed apps entry: True") "the second user installs it, with a Start menu entry and an Installed apps entry of their own"
+          Check ($s -match [regex]::Escape($name)) "in their own folder, under their name"
+          $s = As-Them "start"
+          Check ($s -match '"ok":true') "the window starts for the second user and shows its first screen"
+          $s = As-Them "relay"
+          Check ($s -match "relay status: done") "a relay with stand-in agents finishes in a folder under their name"
+          $s = As-Them "update"
+          Check ($s -match "exit: 0" -and $s -match "app: True") "the installer run again over it, as an update does"
+          $s = As-Them "start"
+          Check ($s -match '"ok":true') "the window starts again after the update"
+          $s = As-Them "uninstall"
+          Check ($s -match "gone: True" -and $s -match "installed apps entry gone: True") "the second user uninstalls it"
+          Check (Test-Path "$mine\cli-baton.exe") "the first user's install is untouched"
+          $d = "$env:RUNNER_TEMP\two-users"; New-Item -ItemType Directory -Force $d | Out-Null
+          $p = Start-Process "$mine\cli-baton.exe" -ArgumentList "--smoke-test", "$d\smoke.json" -PassThru; $null = $p.Handle; $null = $p.WaitForExit(180000)
+          Check ((Get-Content "$d\smoke.json" -Raw | ConvertFrom-Json).ok) "the first user's window still starts"
+          $p = Start-Process "$mine\cli-baton.exe" -ArgumentList "--uninstall", "--quiet", "--purge" -PassThru; $null = $p.Handle; $null = $p.WaitForExit(120000)
+          for ($i = 0; $i -lt 360 -and (Get-Process | Where-Object { $_.Path -like "*\cli-baton-uninstall-*" }); $i++) { Start-Sleep -Milliseconds 250 }
+          Copy-Item "$T\window.png" "$env:RUNNER_TEMP\out\second-user-window.png" -ErrorAction SilentlyContinue
+          Remove-LocalUser -Name $name
+          if ($fails.Count) { throw ("for two users: " + ($fails -join "; ")) }
       - uses: actions/upload-artifact@v4
         if: always()
         with:
