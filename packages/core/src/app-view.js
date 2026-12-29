@@ -277,25 +277,33 @@ const SETTING_WORDS = {
 /** The app's label, sentence and choice names for a setting, or null for one it doesn't show. */
 export function settingWords(name) { return SETTING_WORDS[name] ?? null; }
 
-const DOWNLOADS = {
-  claude: { label: "Get the Claude app", url: "https://claude.com/download" },
-  codex: { label: "Get the Codex app", url: "https://developers.openai.com/codex/app" }
+// Where each agent comes from, for someone who never opens a terminal (D-334). The Claude and Codex desktop
+// apps carry a copy of their command-line tool that cli-baton finds (D-262); Antigravity's app and Gemini
+// CLI don't, so their lines say where the tool itself is.
+const INSTALL = {
+  claude: { label: "Get the Claude app", url: "https://claude.com/download", line: "The Claude app brings it: install the app, sign in and open Code once, then check again." },
+  codex: { label: "Get the Codex app", url: "https://learn.chatgpt.com/docs/windows/windows-app", line: "The Codex app brings it: install the app and sign in, then check again." },
+  "gemini-cli": { label: "How to install it", url: "https://www.geminicli.com/docs/get-started/installation", line: "Gemini CLI is for work accounts with Gemini Code Assist and needs Node.js; its page shows how to install it. A personal Google account uses Antigravity instead." },
+  agy: { label: "How to install it", url: "https://antigravity.google/docs/install/", line: "The Antigravity app alone isn't enough: its page shows how to install the Antigravity CLI. Then sign in and check again." }
 };
 
 /**
  * The first start (D-333) from /setup.json: each agent found or not, signed in or not, git, and a
- * sentence on where that leaves you. Links go to each maker's own download page; no command to paste.
+ * sentence on where that leaves you. Links go to each agent's own install page; no command to paste.
  */
 export function firstStart(setup) {
   const agents = (setup?.agents ?? []).map((d) => {
     const name = agentName(d.adapter);
-    if (!d.found) return { name, adapter: d.adapter, state: "missing", line: `Not on this computer. ${name} comes with its app: install it, sign in, then check again.`, link: DOWNLOADS[d.adapter] ?? null };
+    if (!d.found) {
+      const how = INSTALL[d.adapter];
+      return { name, adapter: d.adapter, state: "missing", line: `Not on this computer. ${how?.line ?? "Install it, sign in, then check again."}`, link: how ? { label: how.label, url: how.url } : null };
+    }
     if (d.signedIn === false) return { name, adapter: d.adapter, state: "signed-out", line: `Installed, not signed in. Open ${name} and sign in, then check again.`, link: null };
     if (d.signedIn === true) return { name, adapter: d.adapter, state: "ready", line: "Installed and signed in.", link: null };
     return { name, adapter: d.adapter, state: "unknown", line: "Installed. Whether it is signed in couldn't be read.", link: null };
   });
   const ready = agents.filter((a) => a.state === "ready" || a.state === "unknown").length;
-  const git = setup?.git === false ? { line: "Git isn't on this computer. cli-baton keeps every step of the work with it, on a branch of its own, so it is needed.", link: { label: "Get Git for Windows", url: "https://git-scm.com/downloads/win" } } : null;
+  const git = setup?.git === false ? { line: "Git isn't on this computer. cli-baton keeps every step of the work with it, on a branch of its own, so it is needed.", link: { label: "Get Git for Windows", url: "https://git-scm.com/install/windows" } } : null;
   const summary = !ready ? "No agent is ready yet. Install one of these and sign in, then check again."
     : ready === 1 ? "One agent is ready. With a second one, cli-baton can finish the work when the first is at its limit."
     : git ? "Your agents are ready. Install Git too, then cli-baton can start."

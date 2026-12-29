@@ -1,6 +1,7 @@
 // D-333: the app's first start says which agents it found, which need signing in, whether git is
 // missing and where to get it, and offers one switch: take over by itself at a limit, off until you
-// choose. Words for someone who never opens a terminal: no command to paste, a link to each download.
+// choose. Words for someone who never opens a terminal: no command to paste, a link to where each agent
+// comes from.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { mkdtempSync, realpathSync, existsSync } from "node:fs";
@@ -34,9 +35,22 @@ test("a missing agent gets its download page, and git its own when it is missing
   assert.equal(v.ready, false);
   assert.match(v.summary, /^No agent is ready yet\./);
   assert.deepEqual(v.agents.find((a) => a.name === "Claude Code").link, { label: "Get the Claude app", url: "https://claude.com/download" });
-  assert.equal(v.agents.find((a) => a.name === "Codex").link.url, "https://developers.openai.com/codex/app");
+  assert.equal(v.agents.find((a) => a.name === "Codex").link.url, "https://learn.chatgpt.com/docs/windows/windows-app");
   assert.match(v.git.line, /git/i);
-  assert.equal(v.git.link.url, "https://git-scm.com/downloads/win");
+  assert.equal(v.git.link.url, "https://git-scm.com/install/windows");
+});
+
+test("only the agents whose app brings them say so; the others say where to get them", () => {
+  // The Claude and Codex apps carry a copy cli-baton finds (D-262). Antigravity's app doesn't, and Gemini
+  // CLI has no app at all.
+  const v = firstStart({ agents: ["claude", "codex", "gemini-cli", "agy"].map((a) => row(a, false)), git: true });
+  for (const a of v.agents) assert.match(a.link.url, /^https:\/\//, a.name);
+  assert.deepEqual(v.agents.filter((a) => /app brings it/.test(a.line)).map((a) => a.adapter), ["claude", "codex"]);
+  const gemini = v.agents.find((a) => a.adapter === "gemini-cli");
+  assert.equal(gemini.line, "Not on this computer. Gemini CLI is for work accounts with Gemini Code Assist and needs Node.js; its page shows how to install it. A personal Google account uses Antigravity instead.");
+  assert.equal(gemini.link.url, "https://www.geminicli.com/docs/get-started/installation");
+  assert.equal(v.agents.find((a) => a.adapter === "agy").link.url, "https://antigravity.google/docs/install/");
+  assert.equal(v.agents.find((a) => a.adapter === "agy").line, "Not on this computer. The Antigravity app alone isn't enough: its page shows how to install the Antigravity CLI. Then sign in and check again.");
 });
 
 test("an agent whose sign-in can't be read isn't called signed in", () => {
