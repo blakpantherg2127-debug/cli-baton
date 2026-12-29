@@ -9,7 +9,7 @@
 import { windowLabel } from "./words.js";
 
 const M = 60000, H = 60 * M;
-const NAMES = { claude: "Claude Code", codex: "Codex", "gemini-cli": "Gemini CLI", gemini: "Gemini CLI", agy: "Antigravity", opencode: "OpenCode", pi: "Pi" };
+const NAMES = { claude: "Claude Code", codex: "Codex", "gemini-cli": "Gemini CLI", gemini: "Gemini CLI", agy: "Antigravity", opencode: "OpenCode", pi: "Pi", "gemini-api": "Gemini API", deepseek: "DeepSeek", ollama: "Ollama", "openai-compatible": "OpenAI-compatible API" };
 
 const pad2 = (n) => String(n).padStart(2, "0");
 /** The clock the words use. Tests pass their own, so nothing depends on the machine's time zone. */
@@ -52,6 +52,9 @@ const andList = (xs) => (xs.length <= 1 ? xs.join("") : `${xs.slice(0, -1).join(
 const isAre = (xs) => (xs.length === 1 ? "is" : "are");
 
 // Which of an agent's models speaks for it: the one that can work, before one that can't (D-330).
+/** A reset time, with its day when it isn't today: a 7-day limit can reset days from now. */
+const resetAt = (clock, t, now) => (clock.when ? clock.when(t, now) : clock.time(t));
+
 const RANK = { working: 0, ready: 1, unknown: 2, limit: 3, unavailable: 4, "signed-out": 5 };
 
 /**
@@ -59,6 +62,7 @@ const RANK = { working: 0, ready: 1, unknown: 2, limit: 3, unavailable: 4, "sign
  * its limit only when every model is, until the first of them resets.
  */
 function agentRows(report, now, clock, busy) {
+  const at = (t) => resetAt(clock, t, now);
   const groups = new Map();
   for (const a of report.agents ?? []) {
     const key = a.adapter ?? a.target;
@@ -71,7 +75,7 @@ function agentRows(report, now, clock, busy) {
     const models = targets.map((a) => {
       const w = a.window;
       const left = w && Number.isFinite(w.usedPercent) ? Math.max(0, Math.round(100 - w.usedPercent)) : null;
-      const leftWords = left == null ? "Usage left unknown" : `${left}% left of its ${windowLabel(w.name)} limit${w.resetsAt ? `, resets ${clock.time(w.resetsAt)}` : ""}`;
+      const leftWords = left == null ? "Usage left unknown" : `${left}% left of its ${windowLabel(w.name)} limit${w.resetsAt ? `, resets ${at(w.resetsAt)}` : ""}`;
       let state, line;
       if (a.state === "unavailable" && a.code === "AUTH_REQUIRED") { state = "signed-out"; line = "Not signed in"; }
       else if (a.state === "unavailable") { state = "unavailable"; line = oneLine(a.reason, 80) || "Can't be used right now"; }
@@ -89,10 +93,10 @@ function agentRows(report, now, clock, busy) {
       // Over a spending cap only when every model is; otherwise it is a usage limit.
       const cap = limited.every((m) => m.a.state === "over-budget");
       until = first(limited);
-      line = cap ? `Over the spending cap you set${until ? ` until ${clock.time(until)}` : ""}` : until ? `At its limit until ${clock.time(until)}` : "At its limit; the reset time isn't known";
+      line = cap ? `Over the spending cap you set${until ? ` until ${at(until)}` : ""}` : until ? `At its limit until ${at(until)}` : "At its limit; the reset time isn't known";
     } else if ((state === "ready" || state === "working") && limited.length) {
-      const at = first(limited);
-      line += limited.length === 1 ? `. One model is at its limit${at ? ` until ${clock.time(at)}` : ""}` : `. ${limited.length} models are at their limit`;
+      const first0 = first(limited);
+      line += limited.length === 1 ? `. One model is at its limit${first0 ? ` until ${at(first0)}` : ""}` : `. ${limited.length} models are at their limit`;
     }
     // A bar says how much is left; at a limit nothing is, whatever an older reading says (D-330).
     rows.push({ name, adapter: targets[0].adapter ?? null, state, line, left: state === "ready" || state === "working" ? best.left : null, until });
@@ -242,7 +246,7 @@ export function appView(report, { now = report?.at ?? Date.now(), clock = localC
   } else if (waiting.length) {
     const r = waiting[0];
     view.mood = "waiting";
-    view.headline = `Every agent is at its limit. ${quoted(r.goal)} carries on ${r.waitingUntil ? `at ${clock.time(r.waitingUntil)}` : "when a limit resets; the time isn't known yet"}.`;
+    view.headline = `Every agent is at its limit. ${quoted(r.goal)} carries on ${r.waitingUntil ? `at ${resetAt(clock, r.waitingUntil, now)}` : "when a limit resets; the time isn't known yet"}.`;
   } else if (failed) {
     view.mood = "failed"; view.headline = failed.headline;
   } else if (freshDone) {
@@ -255,7 +259,7 @@ export function appView(report, { now = report?.at ?? Date.now(), clock = localC
     const limited = agents.filter((a) => a.state === "limit");
     view.mood = "limit";
     const nobody = limited.length === 1 ? nobodyElse(agents, limited[0].adapter) : null;
-    view.headline = limited.map((a) => `${a.name} is at its limit${a.until ? ` until ${clock.time(a.until)}` : ""}.`).join(" ") + (ready.length ? ` ${andList(ready)} ${isAre(ready)} ready.` : nobody ? ` No other agent can take over: ${nobody}.` : " No agent can work until a limit resets.");
+    view.headline = limited.map((a) => `${a.name} is at its limit${a.until ? ` until ${resetAt(clock, a.until, now)}` : ""}.`).join(" ") + (ready.length ? ` ${andList(ready)} ${isAre(ready)} ready.` : nobody ? ` No other agent can take over: ${nobody}.` : " No agent can work until a limit resets.");
   } else {
     view.mood = "idle";
     view.headline = agents.length ? `Nothing is running.${ready.length ? ` ${andList(ready)} ${isAre(ready)} ready.` : " No agent is ready to work."}` : "Nothing is running, and no coding agent was found.";
