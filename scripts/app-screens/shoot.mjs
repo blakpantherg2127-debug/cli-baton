@@ -156,6 +156,19 @@ async function shoot(look, name, sc, { size = SIZES[""], page: sheet = null, que
     await page.keyboard.press("Tab");
     if (await top() <= 0) problems.push(`${look}--${name}: "Skip to what is going on" doesn't show for the Tab key`);
   }
+  // A page's card scrolls inside its round corners, with a thin scrollbar in the card's own colours.
+  if (sheet) for (const p of await page.evaluate(() => {
+    const out = [], card = document.getElementById("sheet"), inner = document.getElementById("sheet-in");
+    if (/auto|scroll/.test(getComputedStyle(card).overflowY)) out.push("the card itself scrolls, so its scrollbar runs into the round corners");
+    const cs = getComputedStyle(inner);
+    if (!/auto|scroll/.test(cs.overflowY)) out.push("the card's content doesn't scroll");
+    if (cs.scrollbarWidth !== "thin" || cs.scrollbarColor === "auto") out.push("the scrollbar isn't thin and in the card's colours");
+    const cr = card.getBoundingClientRect(), ir = inner.getBoundingClientRect(), radius = parseFloat(getComputedStyle(card).borderTopRightRadius);
+    // Where the scrollbar runs (8 pixels in from the right), the corner's curve takes this much height.
+    const curve = radius - Math.sqrt(Math.max(0, radius * radius - (radius - 8) ** 2));
+    if (ir.top - cr.top < curve || cr.bottom - ir.bottom < curve) out.push("the scrollbar reaches into the card's round corners");
+    return out;
+  })) problems.push(`${look}--${name}--${sheet}: ${p}`);
   shots.push(file);
   await ctx.close();
 }
@@ -172,4 +185,4 @@ await browser.close();
 server.close();
 console.log(`${shots.length} screenshots in ${out}`);
 if (problems.length) { console.error(`Layout checks failed:\n${problems.join("\n")}`); process.exit(1); }
-console.log("checked: the lens stays in the window and off the hours, nothing covers the moon or the sun, the bar leaves the timeline free and has no card under it, no label is cut off, the house is off the line, the first start shows its buttons whole and no focus box on its title, and the skip link shows only for the Tab key");
+console.log("checked: the lens stays in the window and off the hours, nothing covers the moon or the sun, the bar leaves the timeline free and has no card under it, no label is cut off, the house is off the line, the first start shows its buttons whole and no focus box on its title, the skip link shows only for the Tab key, and a page's card scrolls inside its round corners");
