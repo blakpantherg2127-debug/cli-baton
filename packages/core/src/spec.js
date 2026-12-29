@@ -459,6 +459,19 @@ export function codexCompaction(p, convo, ts) {
 // from the repository's root still knows them when the session ran in a subfolder (D-217).
 const inSession = (cwd, p) => (!cwd || /^(?:[A-Za-z]:[\\/]|[\\/])/.test(p) ? p : `${String(cwd).replace(/[\\/]+$/, "")}/${p}`);
 
+/**
+ * The files a patch names, as it spells them. In an exec call's code the patch is a string: its lines end in a
+ * written-out \\n and a Windows path has doubled backslashes (found for real: 33 of 367 patches, each read as "C:",
+ * so the session's own edits looked like someone else's, D-305). A patch as it is has real lines and single ones.
+ */
+export function patchedFiles(text) {
+  if (!/\*\*\* Begin Patch/.test(text)) return [];
+  const lines = /\*\*\* Begin Patch\r?\n/.test(text)
+    ? text.matchAll(/^\*\*\* (?:Add|Update|Delete) File: ([^\n\r"]+)/gm)
+    : text.matchAll(/\*\*\* (?:Add|Update|Delete) File: ((?:[^\n\r"\\]|\\\\)+?)(?=\\[nr]|[\n\r"]|$)/g);
+  return [...lines].map((m) => m[1].replace(/\\\\/g, "\\").trim()).filter(Boolean);
+}
+
 export function fromCodexRollout(text, { id } = {}) {
   const out = [];
   let goal = null, goalTs = null;
@@ -502,7 +515,7 @@ export function fromCodexRollout(text, { id } = {}) {
       // Newer Codex wraps the patch in an `exec` call's code, as a string with escaped newlines (found
       // for real), so the markers are matched anywhere in the input.
       const patchText = String(p.input ?? p.arguments ?? "");
-      if (/\*\*\* Begin Patch/.test(patchText)) for (const f of patchText.matchAll(/\*\*\* (?:Add|Update|Delete) File: ([^\n\r"\\]+?)(?:\\[nr]|[\n\r"]|$)/g)) out.push({ type: "file", ts, path: inSession(cwd, f[1].trim()) });
+      for (const f of patchedFiles(patchText)) out.push({ type: "file", ts, path: inSession(cwd, f) });
     } else if (m.type === "event_msg" && p.type === "thread_goal_updated" && p.goal) {
       // Codex's own /goal (D-165): the latest active objective is the session's goal.
       const o = decodeEntities(String(p.goal.objective ?? "")).trim();
