@@ -34,9 +34,10 @@ jobs:
       - uses: actions/checkout@v5
       - name: brew style and audit
         run: |
-          brew style packaging/homebrew/cli-baton.rb
+          # In a tap of its own, as a formula is checked (a bare file gets the rules for Homebrew's own code).
           brew tap-new --no-git local/check
           cp packaging/homebrew/cli-baton.rb "$(brew --repository local/check)/Formula/"
+          brew style local/check/cli-baton
           brew audit --strict --formula local/check/cli-baton
       - name: Install it from this commit's source, as from a release's archive, and run its test
         run: |
