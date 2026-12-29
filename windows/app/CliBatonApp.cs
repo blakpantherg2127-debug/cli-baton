@@ -898,7 +898,7 @@ namespace CliBaton
                 foreach (var f in new[] { "cli-baton.exe.config", "Microsoft.Web.WebView2.Core.dll", "Microsoft.Web.WebView2.WinForms.dll", "WebView2Loader.dll" })
                     if (File.Exists(Path.Combine(dir, f))) File.Copy(Path.Combine(dir, f), Path.Combine(tmp, f));
                 // This copy leaves at once, so the folder it runs from can go.
-                Process.Start(new ProcessStartInfo(Path.Combine(tmp, "cli-baton.exe"), "--uninstall --from \"" + dir + "\"" + (quiet ? " --quiet" : "") + (purge ? " --purge" : "")) { UseShellExecute = false, WorkingDirectory = tmp });
+                Process.Start(new ProcessStartInfo(Path.Combine(tmp, "cli-baton.exe"), "--uninstall --from \"" + dir + "\"" + (quiet ? " --quiet" : "") + (purge ? " --purge" : "")) { UseShellExecute = false, WorkingDirectory = Path.GetTempPath() });
                 return 0;
             }
             var engineEntry = Path.Combine(dir, "engine", "packages", "core", "bin", "cli-baton.js");
@@ -941,8 +941,9 @@ namespace CliBaton
             }
             var left = Directory.Exists(dir);
             if (!quiet) MessageBox.Show(left ? "cli-baton was removed, except some files in " + dir + " that were in use. They can be deleted by hand." : "cli-baton was removed." + (scriptInstall ? " The cli-baton installed in " + other + " is still there, with its hooks, skills and start at login." : ""), "cli-baton");
-            // This copy in the temp folder goes a moment after it exits.
-            try { Process.Start(new ProcessStartInfo("cmd.exe", "/d /c ping -n 3 127.0.0.1 >nul & rmdir /s /q \"" + Paths.AppDir.TrimEnd('\\') + "\"") { UseShellExecute = false, CreateNoWindow = true }); } catch (Exception) { }
+            // This copy in the temp folder goes a moment after it exits. The command runs from the temp folder
+            // itself: a folder that is a program's working directory can be emptied but not removed.
+            try { Process.Start(new ProcessStartInfo("cmd.exe", "/d /c ping -n 3 127.0.0.1 >nul & rmdir /s /q \"" + Paths.AppDir.TrimEnd('\\') + "\"") { UseShellExecute = false, CreateNoWindow = true, WorkingDirectory = Path.GetTempPath() }); } catch (Exception) { }
             return left ? 1 : 0;
         }
     }
