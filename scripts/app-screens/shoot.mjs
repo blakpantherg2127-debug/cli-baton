@@ -228,6 +228,8 @@ async function access(look) {
     const open = async (name, query = "") => {
       current = sc[name];
       await page.clock.setFixedTime(current.now);
+      // A fresh load each time: the same address with only its #token would not reload the page.
+      await page.goto("about:blank");
       await page.goto(`${base}/app?look=${look}${query}#token=example-token`);
       await page.waitForFunction(() => document.getElementById("say").textContent !== "Loading…");
       await page.evaluate(() => document.fonts.ready);
