@@ -1,0 +1,356 @@
+// The app's page (D-330): reads the dashboard's report with the local token, turns it into what the
+// screen says (lib/app-view.js, the same file the tests run), and draws it with the chosen look.
+// Every text from a project or an agent goes into the page as text (textContent), never as markup.
+// Nothing moves by itself: the page redraws when the data changes, the minute turns or you drag the
+// lens, and it stops asking for data while the window is hidden.
+import { appView, momentAt, localClock, settingWords } from "/app/lib/app-view.js";
+
+// The looks the app can wear (D-330): The night is the one it uses. A new look is a stylesheet and a sky painter in looks/.
+const LOOKS = { night: "The night" };
+const DEFAULT_LOOK = "night";
+const POLL_MS = 15000;
+const params = new URLSearchParams(location.search);
+const lookName = Object.hasOwn(LOOKS, params.get("look") ?? "") ? params.get("look") : DEFAULT_LOOK;
+document.getElementById("look-css").href = `/app/looks/${lookName}.css`;
+const look = await import(`/app/looks/${lookName}.js`);
+
+const $ = (id) => document.getElementById(id);
+const app = $("app");
+app.dataset.look = lookName;
+const host = window.chrome?.webview ?? null; // the Windows app's window, when the page runs inside it
+
+// The token comes in the address's #fragment (it never reaches a server log); kept for this window only.
+const fromHash = new URLSearchParams(location.hash.slice(1)).get("token");
+if (fromHash) { sessionStorage.setItem("cli-baton-token", fromHash); history.replaceState(null, "", location.pathname + location.search); }
+const token = sessionStorage.getItem("cli-baton-token") ?? "";
+
+/** Builds an element: el("button", { class: "do", onclick }, "text" | [children]). Text is always text. */
+function el(tag, props = {}, kids = []) {
+  const e = document.createElement(tag);
+  for (const [k, v] of Object.entries(props)) {
+    if (v == null || v === false) continue;
+    if (k === "class") e.className = v;
+    else if (k.startsWith("on")) e.addEventListener(k.slice(2), v);
+    else if (k === "text") e.textContent = v;
+    else e.setAttribute(k, v === true ? "" : String(v));
+  }
+  for (const c of [].concat(kids)) if (c != null && c !== false) e.append(c instanceof Node ? c : document.createTextNode(String(c)));
+  return e;
+}
+const svgIcon = (d) => { const s = document.createElementNS("http://www.w3.org/2000/svg", "svg"); s.setAttribute("viewBox", "0 0 24 24"); s.setAttribute("aria-hidden", "true"); const p = document.createElementNS("http://www.w3.org/2000/svg", "path"); p.setAttribute("d", d); s.append(p); return s; };
+const ICON = { pause: "M7 4h3.5v16H7zM13.5 4H17v16h-3.5z", play: "M7 4.5v15l12.5-7.5z" };
+
+let report = null, view = null, offline = false, page = "home", lensAt = null, settings = null, busy = false, timer = 0, clockTimer = 0;
+const reducedMotion = matchMedia("(prefers-reduced-motion: reduce)");
+const reducedGlass = matchMedia("(prefers-reduced-transparency: reduce)");
+
+async function api(path, body) {
+  const r = await fetch(path, body === undefined ? { headers: { authorization: `Bearer ${token}` } } : { method: "POST", headers: { authorization: `Bearer ${token}`, "content-type": "application/json" }, body: JSON.stringify(body) });
+  let data = null;
+  try { data = await r.json(); } catch { data = null; }
+  if (!r.ok) throw Object.assign(new Error(data?.reason ?? data?.error ?? `cli-baton answered ${r.status}`), { status: r.status });
+  return data;
+}
+
+function toast(text) {
+  const t = $("toast");
+  t.textContent = text;
+  clearTimeout(toast.t);
+  toast.t = setTimeout(() => { t.textContent = ""; }, 6000);
+}
+
+async function load() {
+  if (busy) return;
+  busy = true;
+  try { report = await api("/dashboard.json"); offline = false; }
+  catch (e) { offline = true; if (e.status === 401) report = null; }
+  finally { busy = false; }
+  render();
+}
+
+function schedule() {
+  clearTimeout(timer);
+  if (document.hidden) return; // hidden: nothing runs
+  timer = setTimeout(async () => { await load(); schedule(); }, POLL_MS);
+}
+document.addEventListener("visibilitychange", () => { if (!document.hidden) { load().then(schedule); tickClock(); } else { clearTimeout(timer); clearTimeout(clockTimer); } });
+
+// The minute: the clock and the sky follow it, nothing else moves.
+function tickClock() {
+  clearTimeout(clockTimer);
+  if (document.hidden) return;
+  clockTimer = setTimeout(() => { if (view) { view.now = Date.now(); if (lensAt == null) renderTime(); paint(); } tickClock(); }, 60000 - (Date.now() % 60000) + 50);
+}
+
+const at = () => (lensAt ?? view?.now ?? Date.now());
+function splitTime(t) {
+  const s = localClock.time(t), m = /^(.*?)\s*([^\d\s:.]+\.?\s*[^\d\s:.]*)$/.exec(s);
+  return m && /\d/.test(m[1]) ? [m[1], m[2]] : [s, ""];
+}
+
+function render() {
+  view = appView(report, { now: Date.now(), offline: offline || !report });
+  app.dataset.mood = view.mood;
+  renderTime(); renderCards(); renderLine(); renderHold();
+  if (page !== "home") renderSheet();
+  paint();
+}
+
+function renderTime() {
+  const t = at(), [hm, ap] = splitTime(t);
+  $("time-hm").textContent = hm; $("time-ap").textContent = ap;
+  const said = lensAt == null ? { sentence: view.headline } : momentAt(view, t);
+  const say = $("say");
+  if (say.textContent !== said.sentence) say.textContent = said.sentence;
+  $("detail").textContent = lensAt == null ? (view.detail ?? "") : "";
+  $("back-now").hidden = lensAt == null;
+  const lens = $("lens"), x = pos(t);
+  lens.style.left = `${(x * 100).toFixed(3)}%`;
+  lens.setAttribute("aria-valuenow", String(Math.round(x * 1000)));
+  lens.setAttribute("aria-valuetext", `${localClock.time(t)}. ${said.sentence}`);
+}
+
+const pos = (t) => { const l = view.timeline; return Math.max(0, Math.min(1, (t - l.from) / Math.max(1, l.to - l.from))); };
+const adapterOf = (s) => (report?.agents ?? []).find((a) => a.target === s.agent)?.adapter ?? s.agent ?? "other";
+
+function renderLine() {
+  const track = $("track"), l = view.timeline;
+  track.replaceChildren();
+  for (const k of l.ticks) {
+    const x = `${(pos(k.at) * 100).toFixed(3)}%`;
+    const tick = el("i", { class: `tick ${k.major ? "major" : "minor"}`, "aria-hidden": "true" }); tick.style.left = x; track.append(tick);
+    if (k.major) { const lab = el("span", { class: "tlabel", "aria-hidden": "true", text: k.label }); lab.style.left = x; track.append(lab); }
+  }
+  const trackW = track.getBoundingClientRect().width || 1000;
+  for (const s of l.spans) {
+    const width = Math.max(0.4, (pos(s.to) - pos(s.from)) * 100);
+    // The longest label that fits the bar whole: never a word cut off (D-330). The full words are in its title.
+    const label = fitLabel(s.wait ? ["Waiting for a reset", "Waiting", "Wait"] : [s.name, s.name.split(" ")[0]], (width / 100) * trackW - 22);
+    const seg = el("div", { class: `seg ${s.wait ? "wait" : `a-${String(adapterOf(s)).replace(/[^\w-]/g, "")}`}${s.live ? " live" : ""}`, title: s.wait ? "Waiting for a usage limit to reset" : `${s.name}${s.goal ? `: ${s.goal}` : ""}`, text: label });
+    seg.style.left = `${(pos(s.from) * 100).toFixed(3)}%`;
+    seg.style.width = `${width.toFixed(3)}%`;
+    track.append(seg);
+  }
+  for (const m of l.marks) { const d = el("i", { class: `mark m-${m.kind}`, title: m.text, "aria-hidden": "true" }); d.style.left = `${(pos(m.at) * 100).toFixed(3)}%`; track.append(d); }
+  if (l.to > view.now) { const n = el("i", { class: "nowline", "aria-hidden": "true" }); n.style.left = `${(pos(view.now) * 100).toFixed(3)}%`; track.append(n); }
+  $("empty").hidden = !l.empty; $("empty").textContent = l.empty ?? "";
+  $("lens").hidden = Boolean(l.empty) && !l.spans.length;
+}
+
+let measure = null;
+/** The first of `labels` that is narrower than `px` in the timeline's type, or "" when none is. */
+function fitLabel(labels, px) {
+  measure ??= document.createElement("canvas").getContext("2d");
+  measure.font = `600 13px ${getComputedStyle(document.body).fontFamily}`;
+  return labels.find((t) => measure.measureText(t).width <= px) ?? "";
+}
+
+function actionButtons(actions, quietFrom = 1) {
+  return actions.map((a, i) => el("button", { type: "button", class: i >= quietFrom ? "do quiet" : "do", onclick: (e) => act(a, e.currentTarget) }, a.label));
+}
+
+async function act(a, btn) {
+  if (btn) btn.disabled = true;
+  try {
+    const r = await api(a.path, a.body);
+    toast({ "/pickup": "Started: another agent is finishing it on a branch of its own.", "/resume": "Resumed where it stopped.", "/pr": "Opening the pull request…", "/hand-over": "Asking the session to finish its step and hand over…", "/dismiss": "Left out of the list. Nothing was deleted." }[a.path] ?? "Done.");
+    if (r?.log) console.info("log:", r.log);
+  } catch (e) { toast(e.message); if (btn) btn.disabled = false; return; }
+  await load();
+}
+
+function renderCards() {
+  const box = $("cards");
+  box.replaceChildren();
+  const cards = view.needs.slice(0, 2).map((n) => el("div", { class: "card" }, [el("b", { text: n.title }), n.why || n.line ? el("p", { class: "why", text: n.why ?? n.line }) : null, el("div", { class: "acts" }, actionButtons(n.actions))]));
+  if (view.needs.length > 2) cards.push(el("p", { class: "more" }, [`${view.needs.length - 2} more need you. `, el("button", { type: "button", class: "do quiet", onclick: () => go("needs") }, "Show all")]));
+  const done = view.finished[0];
+  if (done && !view.needs.length && view.mood !== "offline") cards.push(el("div", { class: "card" }, [el("b", { text: `${done.title}${done.verified ? " is ready" : ""}` }), el("p", { class: "why", text: done.line }), el("div", { class: "acts" }, [el("button", { type: "button", class: "do", onclick: () => go("finished") }, "Review")])]));
+  box.append(...cards);
+  box.hidden = !cards.length;
+}
+
+function renderHold() {
+  const h = $("hold");
+  h.replaceChildren(svgIcon(view.paused ? ICON.play : ICON.pause));
+  h.setAttribute("aria-label", view.paused ? "Resume cli-baton" : "Pause cli-baton");
+  h.title = view.paused ? "Resume: what the pause stopped carries on" : "Pause: everything stops with its work saved, also after a restart";
+  h.disabled = view.mood === "offline";
+}
+$("hold").addEventListener("click", async () => {
+  const want = !view.paused;
+  try { await api("/pause", { paused: want }); toast(want ? "Paused. Everything stops with its work saved." : "Resumed."); } catch (e) { toast(e.message); }
+  await load();
+});
+
+// Pages: Home, and the sheets over it.
+function go(p) {
+  page = p;
+  for (const b of $("bar").querySelectorAll("button")) { if (b.dataset.page === p) b.setAttribute("aria-current", "page"); else b.removeAttribute("aria-current"); }
+  $("sheet").hidden = p === "home";
+  if (p === "home") { $("say").focus({ preventScroll: true }); return; }
+  renderSheet(true);
+  if (p === "settings") loadSettings();
+}
+$("bar").addEventListener("click", (e) => { const b = e.target.closest("button[data-page]"); if (b) go(b.dataset.page); });
+document.addEventListener("keydown", (e) => { if (e.key === "Escape" && page !== "home") go("home"); });
+
+function renderSheet(focus = false) {
+  const inner = $("sheet-in");
+  const parts = { finished: finishedPage, agents: agentsPage, settings: settingsPage, needs: needsPage }[page]?.() ?? [];
+  inner.replaceChildren(...parts);
+  if (focus) $("sheet-h")?.focus({ preventScroll: true });
+}
+
+const h2 = (text) => el("h2", { id: "sheet-h", tabindex: "-1", text });
+
+function needsPage() {
+  return [h2("Needs you"), ...view.needs.map((n) => el("div", { class: "li" }, [el("div", {}, [el("b", { text: n.title }), n.why || n.line ? el("small", { text: n.why ?? n.line }) : null]), el("div", { class: "acts" }, actionButtons(n.actions))]))];
+}
+
+function finishedPage() {
+  if (!view.finished.length) return [h2("Finished"), el("p", { class: "lead", text: view.mood === "offline" ? "Unknown until cli-baton answers." : "Nothing finished in the last days yet. Finished work shows here, ready to look at." })];
+  return [h2("Finished"), el("p", { class: "lead", text: "Each one is on a branch of its own. Nothing was merged into your work." }), ...view.finished.map((f) => el("div", { class: "li" }, [
+    el("div", {}, [
+      el("b", {}, [f.title, el("span", { class: `chip ${f.verified ? "good" : "warn"}`, text: f.verified ? "checked" : "not fully checked" })]),
+      el("small", { text: f.line }),
+      el("details", {}, [el("summary", { text: "What was checked" }),
+        el("p", {}, ["Branch ", el("code", { text: f.branch ?? "unknown" }), f.into ? [" from ", el("code", { text: f.into })] : null, f.merged ? ", already merged." : f.pr ? ". " : ", not merged yet."]),
+        f.pr ? el("p", {}, ["Pull request: ", el("a", { href: f.pr, target: "_blank", rel: "noopener noreferrer", text: f.pr })]) : null,
+        ...f.checks.map((c) => el("p", {}, [c.ok ? "✓ " : "✗ ", el("code", { text: c.command })])),
+        ...f.problems.map((p) => el("p", { text: `! ${p}` }))])
+    ]),
+    el("div", { class: "acts" }, actionButtons(f.actions))
+  ]))];
+}
+
+function agentsPage() {
+  if (!view.agents.length) return [h2("Agents"), el("p", { class: "lead", text: view.mood === "offline" ? "Unknown until cli-baton answers." : "No coding agent was found on this computer. Install Claude Code or Codex and sign in, then they show here." })];
+  return [h2("Agents"), ...view.agents.map((a) => el("div", { class: "li" }, [el("div", {}, [
+    el("b", {}, [a.name, a.state === "signed-out" ? el("span", { class: "chip bad", text: "sign in" }) : a.state === "limit" ? el("span", { class: "chip warn", text: "at its limit" }) : a.state === "working" ? el("span", { class: "chip good", text: "working" }) : null]),
+    el("small", { text: a.line }),
+    a.left != null ? (() => { const m = el("div", { class: "meter", role: "img", "aria-label": `${a.left}% left` }), i = el("i"); i.style.width = `${a.left}%`; m.append(i); return m; })() : null
+  ])]))];
+}
+
+async function loadSettings() {
+  try { settings = await api("/settings.json"); } catch (e) { settings = { error: e.message }; }
+  if (page === "settings") renderSheet();
+}
+const SWITCHES = ["takeover", "use-leftover", "screenshot"], CHOICES = ["hand-over", "permissions", "keep-awake"];
+function settingsPage() {
+  const out = [h2("Settings")];
+  if (!settings) return [...out, el("p", { class: "lead", text: "Loading…" })];
+  if (settings.error) return [...out, el("p", { class: "lead", text: `Settings can't be read right now: ${settings.error}` })];
+  const by = new Map(settings.settings.map((s) => [s.name, s]));
+  for (const name of SWITCHES) {
+    const s = by.get(name); if (!s) continue;
+    const on = s.value === true;
+    const w = settingWords(name);
+    out.push(el("div", { class: "li" }, [el("div", {}, [el("b", { text: w.label }), el("small", { text: w.help })]),
+      el("button", { type: "button", class: "sw", role: "switch", "aria-checked": String(on), "aria-label": w.label, disabled: !settings.canChange, onclick: () => saveSetting(name, on ? "off" : "on") })]));
+  }
+  for (const name of CHOICES) {
+    const s = by.get(name); if (!s?.choices) continue;
+    const w = settingWords(name);
+    const ctl = el("div", { class: "seg-ctl", role: "radiogroup", "aria-label": w.label }, s.choices.map((c) => el("button", { type: "button", role: "radio", "aria-checked": String(String(s.value) === c), disabled: !settings.canChange, onclick: () => saveSetting(name, c) }, w.choices?.[c] ?? c)));
+    out.push(el("div", { class: "li" }, [el("div", {}, [el("b", { text: w.label }), el("small", { text: w.help })]), ctl]));
+  }
+  out.push(el("p", { class: "foot" }, ["Every other setting, and phone messages: ", el("a", { href: `/#token=${encodeURIComponent(token)}`, target: "_blank", rel: "noopener", text: "the full dashboard" }), "."]));
+  return out;
+}
+async function saveSetting(name, value) {
+  try { const r = await api("/settings", { name, value }); const w = settingWords(name); toast(`${w?.label ?? name}: ${w?.choices?.[r.value] ?? (r.value === true ? "on" : r.value === false ? "off" : r.shown ?? "saved")}.`); } catch (e) { toast(e.message); }
+  await loadSettings();
+}
+
+// The lens: drag it, or click the line, or use the arrow keys. Near the right end it sticks to now.
+function setLens(t) {
+  const l = view.timeline;
+  t = Math.max(l.from, Math.min(Math.max(l.to, view.now), t));
+  lensAt = Math.abs(t - view.now) < (l.to - l.from) * 0.012 ? null : t;
+  renderTime(); paint();
+}
+const fromX = (clientX) => { const r = $("track").getBoundingClientRect(), l = view.timeline; return l.from + ((clientX - r.left) / Math.max(1, r.width)) * (l.to - l.from); };
+for (const target of [$("lens"), $("track")]) {
+  target.addEventListener("pointerdown", (e) => {
+    if (!view || view.timeline.empty) return;
+    target.setPointerCapture(e.pointerId);
+    setLens(fromX(e.clientX));
+    const move = (v) => setLens(fromX(v.clientX));
+    const up = () => { target.removeEventListener("pointermove", move); target.removeEventListener("pointerup", up); target.removeEventListener("pointercancel", up); };
+    target.addEventListener("pointermove", move); target.addEventListener("pointerup", up); target.addEventListener("pointercancel", up);
+  });
+}
+$("lens").addEventListener("keydown", (e) => {
+  const l = view.timeline, span = l.to - l.from, step = { ArrowLeft: -0.01, ArrowDown: -0.01, ArrowRight: 0.01, ArrowUp: 0.01, PageDown: -0.1, PageUp: 0.1 }[e.key];
+  if (step) { e.preventDefault(); setLens(at() + step * span); }
+  else if (e.key === "Home") { e.preventDefault(); setLens(l.from); }
+  else if (e.key === "End") { e.preventDefault(); setLens(view.now); }
+});
+$("now-btn").addEventListener("click", () => { lensAt = null; renderTime(); paint(); $("lens").focus(); });
+
+// The scene: the look paints the canvas. Only on change: data, lens, minute, size.
+const canvas = $("sky");
+function paint() {
+  if (!view) return;
+  const dpr = Math.min(2, window.devicePixelRatio || 1), w = canvas.clientWidth, h = canvas.clientHeight;
+  if (!w || !h) return;
+  if (canvas.width !== Math.round(w * dpr) || canvas.height !== Math.round(h * dpr)) { canvas.width = Math.round(w * dpr); canvas.height = Math.round(h * dpr); }
+  const ctx = canvas.getContext("2d");
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  const drawn = look.paint(ctx, w, h, { at: at(), view, line: box($("track")), text: box($("home")), cards: $("cards").hidden ? null : box($("cards")), reducedMotion: reducedMotion.matches });
+  // Where the moon, the sun and the house are, for the check that nothing ever covers them.
+  canvas.dataset.drawn = JSON.stringify(drawn ?? {});
+  // The floor under the bar in a small window is the scene's own ground, solid (D-330).
+  const [r, g, b] = ctx.getImageData(Math.round((w / 2) * dpr), Math.round(h * dpr) - 2, 1, 1).data;
+  app.style.setProperty("--floor", `rgb(${r}, ${g}, ${b})`);
+}
+/** Where an element is on the canvas: a look keeps its deep colours behind the words, and draws the line's time under it. */
+function box(e) { const c = canvas.getBoundingClientRect(), r = e.getBoundingClientRect(); return { left: r.left - c.left, right: r.right - c.left, top: r.top - c.top, bottom: r.bottom - c.top }; }
+let resizeT = 0;
+addEventListener("resize", () => { clearTimeout(resizeT); resizeT = setTimeout(() => { paint(); glass(); }, 120); });
+
+// Glass that bends what is behind it (the technique from the design): a displacement map
+// for each floating piece. Off with reduced transparency, where the pieces are solid instead.
+let glassId = 0;
+function glass() {
+  const solid = reducedGlass.matches || params.get("solid") === "1";
+  app.classList.toggle("solid", solid);
+  const defs = $("glass-defs");
+  defs.replaceChildren();
+  if (solid) { for (const e of document.querySelectorAll(".glass")) e.style.backdropFilter = ""; return; }
+  for (const e of document.querySelectorAll(".glass")) {
+    const w = e.offsetWidth, h = e.offsetHeight;
+    if (!w || !h) continue;
+    const big = e.id === "lens", bevel = big ? 22 : 24, E = big ? 24 : 30, mag = big ? 0.2 : 0;
+    const r = Math.min(parseFloat(getComputedStyle(e).borderTopLeftRadius) || 0, w / 2, h / 2);
+    const c = document.createElement("canvas"); c.width = w; c.height = h;
+    const x = c.getContext("2d"), d = x.createImageData(w, h), S = E + mag * Math.max(w, h) / 2;
+    for (let j = 0; j < h; j++) for (let i = 0; i < w; i++) {
+      const px = i + 0.5 - w / 2, py = j + 0.5 - h / 2, qx = Math.abs(px) - (w / 2 - r), qy = Math.abs(py) - (h / 2 - r);
+      let nx = 0, ny = 0, sd;
+      if (qx > 0 && qy > 0) { const len = Math.hypot(qx, qy) || 1; sd = len - r; nx = qx / len; ny = qy / len; } else if (qx > qy) { sd = qx - r; nx = 1; } else { sd = qy - r; ny = 1; }
+      const t = Math.min(1, Math.max(0, 1 + sd / bevel)), m = 1 - Math.sqrt(1 - t * t), k = (j * w + i) * 4;
+      d.data[k] = 128 - 127 * (m * nx * Math.sign(px) * E + mag * px) / S; d.data[k + 1] = 128 - 127 * (m * ny * Math.sign(py) * E + mag * py) / S; d.data[k + 2] = 128; d.data[k + 3] = 255;
+    }
+    x.putImageData(d, 0, 0);
+    const id = `g${glassId++}`, ns = "http://www.w3.org/2000/svg";
+    const f = document.createElementNS(ns, "filter");
+    for (const [k, v] of Object.entries({ id, x: 0, y: 0, width: w, height: h, filterUnits: "userSpaceOnUse", primitiveUnits: "userSpaceOnUse", "color-interpolation-filters": "sRGB" })) f.setAttribute(k, v);
+    const img = document.createElementNS(ns, "feImage");
+    for (const [k, v] of Object.entries({ href: c.toDataURL(), x: 0, y: 0, width: w, height: h, preserveAspectRatio: "none", result: "m" })) img.setAttribute(k, v);
+    const map = document.createElementNS(ns, "feDisplacementMap");
+    for (const [k, v] of Object.entries({ in: "SourceGraphic", in2: "m", scale: 2 * S, xChannelSelector: "R", yChannelSelector: "G" })) map.setAttribute(k, v);
+    f.append(img, map); defs.append(f);
+    e.style.backdropFilter = `${big ? "blur(0.5px) " : "blur(2px) "}url(#${id}) saturate(1.25)`;
+  }
+}
+reducedGlass.addEventListener?.("change", glass);
+
+// The window around the page (Windows app): it can hide to the tray and tell the page what it is.
+if (host) host.addEventListener("message", (e) => { if (e.data?.type === "refresh") load(); });
+
+await load();
+schedule(); tickClock();
+document.fonts?.ready.then(glass);

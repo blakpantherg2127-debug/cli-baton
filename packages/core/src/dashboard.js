@@ -13,7 +13,8 @@ import { ownerSession, continuationTargets, relayPlace } from "./continue.js";
 import { readModelOrder } from "./model-order.js";
 import { preferredTier } from "./tiers.js";
 import { claudeProjectsDir } from "./locate.js";
-import { join, resolve, basename } from "node:path";
+import { join, resolve, basename, dirname, extname } from "node:path";
+import { fileURLToPath } from "node:url";
 import { tokenMatches } from "./server.js";
 import { listRelays, writeRelay, gitError } from "./relay.js";
 import { readQueue } from "./relay-queue.js";
@@ -30,6 +31,34 @@ import { projectStateDir, openRelayLog, inGit } from "./project-folder.js";
 import { pausedSince } from "./pause.js";
 
 const LOOPBACK = new Set(["127.0.0.1", "::1", "localhost"]);
+
+// The Windows app's screen (D-330): the files in ../app, and the two plain modules it shares with
+// Node. Only these paths are served, looked up whole, so no request can reach another file.
+const APP_DIR = join(dirname(fileURLToPath(import.meta.url)), "..", "app");
+const APP_TYPES = { ".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8", ".woff2": "font/woff2", ".txt": "text/plain; charset=utf-8", ".svg": "image/svg+xml", ".png": "image/png" };
+let appFiles = null;
+/** The app's files by URL path: { "/app/app.js": "<file>", … }. Read once. */
+export function appFileMap() {
+  if (appFiles) return appFiles;
+  const map = new Map();
+  const walk = (dir, rel) => {
+    let entries = [];
+    try { entries = readdirSync(dir, { withFileTypes: true }); } catch { return; }
+    for (const e of entries) {
+      if (e.isDirectory()) walk(join(dir, e.name), `${rel}/${e.name}`);
+      else if (APP_TYPES[extname(e.name)]) map.set(`${rel}/${e.name}`, join(dir, e.name));
+    }
+  };
+  walk(APP_DIR, "/app");
+  map.set("/app", join(APP_DIR, "index.html"));
+  map.set("/app/", join(APP_DIR, "index.html"));
+  const src = dirname(fileURLToPath(import.meta.url));
+  for (const f of ["app-view.js", "app-sky.js", "words.js"]) map.set(`/app/lib/${f}`, join(src, f));
+  appFiles = map;
+  return map;
+}
+// No inline script or style for the app: its own files only. data: for the glass's displacement map.
+const APP_CSP = "default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self' data: blob:; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
 // Finished includes the relays that stopped short of done: waiting for an approval that nobody
 // could give, refused one, or not shown to do what was asked (D-142). Only "done" is success.
 const FINISHED = FINAL_STATUSES;
@@ -107,6 +136,23 @@ export function firstLine(text, max = 300) {
   const l = String(text ?? "").split(/\r?\n/).map((x) => x.trim()).find(Boolean) ?? "";
   return l.length > max ? `${l.slice(0, max - 1).trimEnd()}…` : l;
 }
+/**
+ * When each turn ran, on which agent (D-330), for the app's timeline: a turn runs from the end of the
+ * one before (or the relay's start) to its own end. The turn under way runs to now, only while its
+ * process lives; a wait for a reset runs to the reset. Only times the relay recorded.
+ */
+export function turnSpans(st, now, alive) {
+  const out = [];
+  let from = Number.isFinite(st.startedAt) ? st.startedAt : null;
+  for (const t of st.turns ?? []) {
+    if (Number.isFinite(from) && Number.isFinite(t.at) && t.at >= from) out.push({ agent: t.target ?? null, from, to: t.at });
+    if (Number.isFinite(t.at)) from = t.at;
+  }
+  if (FINISHED.has(st.status) || !Number.isFinite(from)) return out;
+  if (st.waitingUntil && st.waitingUntil > now && (st.status === "waiting" || alive)) out.push({ wait: true, from, to: st.waitingUntil });
+  else if (alive && st.inFlight?.target) out.push({ agent: st.inFlight.target, from: Number.isFinite(st.inFlight.startedAt) ? st.inFlight.startedAt : from, to: now, live: true });
+  return out;
+}
 /** What a relay is called: its id, or its branch when it works in your checkout and has none (D-297). */
 const refOf = (st) => st.id ?? st.branch ?? null;
 function relayRow(st, project, now, alive) {
@@ -116,7 +162,7 @@ function relayRow(st, project, now, alive) {
   return {
     project, id: st.id ?? null, ref: refOf(st), goal: st.goal ?? st.pickedUp?.task ?? null, branch: st.branch ?? null, status: st.status, phase: p,
     agent: st.inFlight?.target ?? null, agents: used, turns: st.turns?.length ?? 0, switches: st.switches?.length ?? 0,
-    startedAt: st.startedAt ?? null, endedAt: st.endedAt ?? null, awaiting: st.pendingApproval && !FINISHED.has(st.status) ? (st.pendingApproval.kind === "review" ? "a review" : "a check of what was asked") : null, waitingUntil: st.waitingUntil && st.waitingUntil > now ? st.waitingUntil : null,
+    startedAt: st.startedAt ?? null, endedAt: st.endedAt ?? null, spans: turnSpans(st, now, alive), awaiting: st.pendingApproval && !FINISHED.has(st.status) ? (st.pendingApproval.kind === "review" ? "a review" : "a check of what was asked") : null, waitingUntil: st.waitingUntil && st.waitingUntil > now ? st.waitingUntil : null,
     // With no test command nothing ran, and "passed" was only the empty command's exit code (D-282).
     tests: st.verifyFrom === "none" ? null : st.turns?.at(-1)?.tests?.summary ?? st.baseline?.tests?.summary ?? null,
     spent: st.spent ?? { input: 0, output: 0, usd: 0 },
@@ -270,6 +316,8 @@ export async function dashboardReport(gw, { cwds = [], projects = null, now = Da
   const eventData = events ? eventView(gw.state?.dir ?? gw.sharedDir ?? null, relays, readEvents) : { recent: [], byRelay: {} };
   return {
     at: now,
+    // Since when cli-baton is paused (D-256), or null: the app shows it first (D-330).
+    paused: pausedSince(gw.sharedDir ?? gw.state?.dir ?? null),
     // Nothing to show yet (D-206): the page shows how to start instead of empty sections.
     firstVisit: relays.length === 0 && queued.length === 0 && stopped.length === 0 && eventData.recent.length === 0,
     counts: { running: active.filter((r) => r.phase === "running").length, waiting: active.filter((r) => r.phase === "waiting").length, interrupted: active.filter((r) => r.phase === "interrupted" && !r.dismissed).length, queued: queued.length, finished: relays.length - active.length, verified: verified.filter(isVerified).length },
@@ -515,6 +563,14 @@ load().catch((e)=>{e instanceof TypeError&&/fetch|network/i.test(e.message)?lost
  * Starts `cli-baton relay --resume --id <id>` in `cwd` as a detached background process, with the
  * node and the cli-baton this dashboard runs on; its output goes to .clibaton/relay.log. Returns { pid }.
  */
+/** Runs `cli-baton <args>` detached, with the node and the cli-baton this dashboard runs on (D-330). */
+export function launchCliCommand(args, { node = process.execPath, entry = process.argv[1] } = {}) {
+  const child = spawn(node, [entry, ...args], { stdio: "ignore", detached: true, windowsHide: true });
+  child.on("error", () => {});
+  child.unref();
+  return { pid: child.pid };
+}
+
 export function launchResume({ cwd, id, node = process.execPath, entry = process.argv[1] }) {
   const { fd: log, shown } = openRelayLog(cwd);
   try {
@@ -563,7 +619,7 @@ function readBody(req, limit = 16384) {
 }
 
 /** Starts the dashboard. Returns { url, close }. `launch` starts a resumed relay (see launchResume); tests pass their own. */
-export async function serveDashboard({ gateway, token, host = "127.0.0.1", port = 4120, cwds = () => [], alive, launch = launchResume, launchPickup = launchPickupRelay, launchPr = launchOpenPr, remote = null }) {
+export async function serveDashboard({ gateway, token, host = "127.0.0.1", port = 4120, cwds = () => [], alive, launch = launchResume, launchPickup = launchPickupRelay, launchPr = launchOpenPr, launchCli = launchCliCommand, remote = null }) {
   if (!LOOPBACK.has(host)) throw new GatewayError(`refusing to listen on ${host}: the dashboard is loopback only`, { code: "CONFIG_INVALID" });
   if (!token) throw new GatewayError("the dashboard needs a token", { code: "CONFIG_INVALID" });
   // Another device (D-186): only with remote set (dashboard --lan or --tailscale), only private LAN
@@ -606,6 +662,13 @@ export async function serveDashboard({ gateway, token, host = "127.0.0.1", port 
     try {
       if (remote && !hosts.has(String(req.headers.host ?? "").toLowerCase())) return send(421, { error: "unknown host" });
       if (req.method === "GET" && url.pathname === "/") { res.writeHead(200, { ...sec, "content-type": "text/html; charset=utf-8" }); return res.end(PAGE); }
+      // The app's screen and its files (D-330): no data in them; the page reads /dashboard.json with the token.
+      if (req.method === "GET" && (url.pathname === "/app" || url.pathname.startsWith("/app/"))) {
+        const file = appFileMap().get(url.pathname);
+        if (!file || !existsSync(file)) { res.writeHead(404, sec); return res.end(); }
+        res.writeHead(200, { ...sec, "content-security-policy": APP_CSP, "content-type": APP_TYPES[extname(file)] ?? "application/octet-stream" });
+        return res.end(readFileSync(file));
+      }
       // A picture of done work (D-321): only one a known project's relay keeps.
       if (req.method === "GET" && url.pathname === "/picture") {
         const a = allow(req);
@@ -788,6 +851,23 @@ export async function serveDashboard({ gateway, token, host = "127.0.0.1", port 
         const r = st.settingValue(s.name, { env });
         const extra = s.name === "takeover" && r.value ? await st.takeoverReady(env) : s.name === "hand-over" ? await (r.value === "off" ? st.handOverOff : st.handOverReady)(env) : "";
         return send(200, { ok: true, value: r.value, shown: r.shown, from: r.from, text: `${s.label}: ${r.shown}.${extra ? ` ${extra}` : ""}` });
+      }
+      // Pause and resume (D-330), from this computer's own page only. Pausing writes the pause file, which every
+      // relay watches for; resuming is `cli-baton resume`, which also restarts what the pause stopped (D-256).
+      if (req.method === "POST" && url.pathname === "/pause") {
+        const a = allow(req, { post: true });
+        if (!a.ok) return refuse(a);
+        if (a.via !== "token") return send(403, { ok: false, reason: "pause and resume work on the computer running cli-baton" });
+        let ask;
+        try { ask = JSON.parse(await readBody(req, 1024)); } catch (e) { return send(e.status ?? 400, { ok: false, reason: "the request is not JSON" }); }
+        const dir = gateway.sharedDir ?? gateway.state?.dir ?? null;
+        if (!dir || typeof ask?.paused !== "boolean") return send(400, { ok: false, reason: "paused: true or false is needed" });
+        const p = await import("./pause.js");
+        if (ask.paused) return send(200, { ok: true, paused: p.pause(dir) });
+        if (!p.pausedSince(dir)) return send(200, { ok: true, paused: null });
+        const started = launchCli(["resume"]);
+        if (!started?.pid) return send(500, { ok: false, reason: "cli-baton resume did not start" });
+        return send(200, { ok: true, paused: null, pid: started.pid });
       }
       // Finish a session that stopped at a usage limit: only one this dashboard's own report lists (D-174).
       if (req.method === "POST" && url.pathname === "/pickup") {

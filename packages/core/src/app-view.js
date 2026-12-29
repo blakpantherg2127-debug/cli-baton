@@ -1,0 +1,278 @@
+// What the Windows app's screen says (D-330), worked out from the dashboard's own report
+// (dashboardReport) by plain functions. The look only draws this: it can be replaced without
+// touching what is said, and this file runs unchanged in Node (tests) and in the app's page.
+//
+// Rules it keeps: one sentence says what is going on, in plain words; every number and time comes
+// from the report; what the report doesn't know is said to be unknown, never guessed. Text from
+// projects and agents (goals, folder names, reasons) is passed on as data: the look escapes it.
+// No Node import here: the page loads this file as it is.
+import { windowLabel } from "./words.js";
+
+const M = 60000, H = 60 * M;
+const NAMES = { claude: "Claude Code", codex: "Codex", "gemini-cli": "Gemini CLI", gemini: "Gemini CLI", agy: "Antigravity", opencode: "OpenCode", pi: "Pi" };
+
+const pad2 = (n) => String(n).padStart(2, "0");
+/** The clock the words use. Tests pass their own, so nothing depends on the machine's time zone. */
+export const localClock = {
+  time: (t) => new Date(t).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }),
+  when: (t, now = Date.now()) => new Date(t).toDateString() === new Date(now).toDateString() ? localClock.time(t) : new Date(t).toLocaleString([], { weekday: "short", hour: "numeric", minute: "2-digit" }),
+  hour: (t) => new Date(t).toLocaleTimeString([], { hour: "numeric" }),
+  day: (t) => new Date(t).toLocaleDateString([], { weekday: "short" }),
+  hm: (t) => { const d = new Date(t); return `${pad2(d.getHours())}:${pad2(d.getMinutes())}`; }
+};
+
+/** An agent's name as people know it: from an adapter ("claude") or a target id ("sonnet") through the report's agents. */
+export function agentName(id, agents = []) {
+  if (id == null || id === "") return "An agent";
+  const t = agents.find((a) => a.target === id);
+  if (t) return NAMES[t.adapter] ?? t.adapter ?? String(id);
+  return NAMES[id] ?? String(id);
+}
+
+/** "22 tests pass" / "3 of 25 tests fail", only from a summary with counts ("0 failed, 22 passed"). */
+export function testsWords(summary) {
+  const m = /(\d+) failed, (\d+) passed/.exec(String(summary ?? ""));
+  if (!m) return null;
+  const failed = Number(m[1]), passed = Number(m[2]), all = failed + passed;
+  if (!all) return null;
+  if (!failed) return passed === 1 ? "1 test passes" : `${passed} tests pass`;
+  return all === failed ? (failed === 1 ? "1 test fails" : `${failed} tests fail`) : `${failed} of ${all} tests fail`;
+}
+
+/** A text's first non-empty line, cut at `max` characters. */
+export function oneLine(text, max = 90) {
+  const l = String(text ?? "").split(/\r?\n/).map((x) => x.trim()).find(Boolean) ?? "";
+  return l.length > max ? `${l.slice(0, max - 1).trimEnd()}…` : l;
+}
+const folder = (p) => String(p ?? "").split(/[\\/]/).filter(Boolean).pop() ?? String(p ?? "");
+const quoted = (goal) => (goal ? `“${oneLine(goal)}”` : "a task");
+const where = (r) => (r.project ? ` in ${r.project}` : "");
+const isVerified = (r) => r.status === "done" && Boolean(r.verification?.ok && r.verification?.full);
+const andList = (xs) => (xs.length <= 1 ? xs.join("") : `${xs.slice(0, -1).join(", ")} and ${xs.at(-1)}`);
+const isAre = (xs) => (xs.length === 1 ? "is" : "are");
+
+// Which of an agent's models speaks for it: the one that can work, before one that can't (D-330).
+const RANK = { working: 0, ready: 1, unknown: 2, limit: 3, unavailable: 4, "signed-out": 5 };
+
+/**
+ * One row per agent, from all of its models (targets): it is as ready as its readiest model, and at
+ * its limit only when every model is, until the first of them resets.
+ */
+function agentRows(report, now, clock, busy) {
+  const groups = new Map();
+  for (const a of report.agents ?? []) {
+    const key = a.adapter ?? a.target;
+    if (!groups.has(key)) groups.set(key, []);
+    groups.get(key).push(a);
+  }
+  const rows = [];
+  for (const [key, targets] of groups) {
+    const name = agentName(key);
+    const models = targets.map((a) => {
+      const w = a.window;
+      const left = w && Number.isFinite(w.usedPercent) ? Math.max(0, Math.round(100 - w.usedPercent)) : null;
+      const leftWords = left == null ? "Usage left unknown" : `${left}% left of its ${windowLabel(w.name)} limit${w.resetsAt ? `, resets ${clock.time(w.resetsAt)}` : ""}`;
+      let state, line;
+      if (a.state === "unavailable" && a.code === "AUTH_REQUIRED") { state = "signed-out"; line = "Not signed in"; }
+      else if (a.state === "unavailable") { state = "unavailable"; line = oneLine(a.reason, 80) || "Can't be used right now"; }
+      else if (a.state === "cooling" || a.state === "over-budget") state = "limit";
+      else if (busy.has(key)) { state = "working"; line = `Working now. ${leftWords}`; }
+      else if (a.state === "ready") { state = "ready"; line = left == null ? "Ready. Usage left unknown" : leftWords; }
+      else { state = "unknown"; line = "Its state isn't known"; }
+      return { a, state, line, left };
+    });
+    const best = models.reduce((b, m) => (RANK[m.state] < RANK[b.state] ? m : b));
+    const limited = models.filter((m) => m.state === "limit");
+    const first = (xs) => xs.map((m) => m.a.until).filter(Boolean).sort((x, y) => x - y)[0] ?? null;
+    let { state, line } = best, until = best.a.until ?? null;
+    if (state === "limit") {
+      // Over a spending cap only when every model is; otherwise it is a usage limit.
+      const cap = limited.every((m) => m.a.state === "over-budget");
+      until = first(limited);
+      line = cap ? `Over the spending cap you set${until ? ` until ${clock.time(until)}` : ""}` : until ? `At its limit until ${clock.time(until)}` : "At its limit; the reset time isn't known";
+    } else if ((state === "ready" || state === "working") && limited.length) {
+      const at = first(limited);
+      line += limited.length === 1 ? `. One model is at its limit${at ? ` until ${clock.time(at)}` : ""}` : `. ${limited.length} models are at their limit`;
+    }
+    // A bar says how much is left; at a limit nothing is, whatever an older reading says (D-330).
+    rows.push({ name, adapter: targets[0].adapter ?? null, state, line, left: state === "ready" || state === "working" ? best.left : null, until });
+  }
+  return rows;
+}
+
+/** Why no other agent than `adapter` can work now, in words, or null when one can. */
+function nobodyElse(agents, adapter) {
+  const others = agents.filter((a) => a.adapter !== adapter);
+  if (others.some((a) => a.state === "ready" || a.state === "working")) return null;
+  if (!others.length) return "no other agent is installed";
+  return andList(others.map((a) => `${a.name} ${a.state === "signed-out" ? "isn't signed in" : a.state === "limit" ? "is at its limit too" : "can't be used right now"}`));
+}
+
+/** What needs the person, most pressing first; each with the dashboard's own action for it. */
+function needsList(report, now, clock, agents = []) {
+  const out = [];
+  for (const x of report.stopped ?? []) {
+    if (x.busy) continue;
+    const name = agentName(x.tool), place = folder(x.cwd), nobody = agents.length ? nobodyElse(agents, x.tool) : null;
+    const actions = [];
+    if (!x.why && !nobody) actions.push({ label: "Finish it", path: "/pickup", body: { cwd: x.cwd, tool: x.tool, session: String(x.sessionId) } });
+    actions.push({ label: "Not now", path: "/dismiss", body: { session: `${x.tool}|${x.sessionId}` } });
+    out.push({ kind: "stopped", title: `${name} stopped at its limit in ${place}`, line: x.ask ? quoted(x.ask) : null, until: x.until ?? null, why: x.why ?? null, at: x.at ?? null, headline: x.why ? `${name} stopped at its limit in ${place}.` : nobody ? `${name} stopped at its limit in ${place}. No other agent can take over: ${nobody}.` : `${name} stopped at its limit in ${place}. Another agent can finish it.`, actions });
+  }
+  for (const h of report.handOvers ?? []) {
+    const name = agentName(h.tool);
+    const pct = Number.isFinite(h.usedPercent) ? `${Math.round(h.usedPercent)}% of its ${windowLabel(h.window)} limit` : "near its limit";
+    out.push({ kind: "hand-over", title: `${name} is at ${pct} in ${folder(h.cwd)}`, line: h.resetsAt ? `The limit resets at ${clock.time(h.resetsAt)}.` : null, at: null, headline: `${name} is close to its limit in ${folder(h.cwd)}. It can hand its task over now.`, actions: [{ label: "Hand over now", path: "/hand-over", body: { id: h.id } }] });
+  }
+  for (const r of report.relays ?? []) {
+    if (r.phase !== "interrupted" || r.dismissed) continue;
+    out.push({ kind: "interrupted", title: `${quoted(r.goal)} was interrupted`, line: r.project ?? null, at: r.startedAt ?? null, headline: `${quoted(r.goal)} was interrupted${where(r)}. It can carry on where it stopped.`, actions: [{ label: "Resume", path: "/resume", body: { project: r.path, id: String(r.ref) } }, { label: "Dismiss", path: "/dismiss", body: { project: r.path, id: String(r.ref) } }] });
+  }
+  for (const r of report.finished ?? []) {
+    if (r.dismissed || r.status === "done" || now - (r.endedAt ?? 0) > 7 * 24 * H) continue;
+    const why = oneLine(r.unavailable ?? r.summary, 160) || oneLine(r.verification?.problems?.[0], 160) || "the reason wasn't recorded";
+    out.push({ kind: "failed", title: `${quoted(r.goal)} couldn't be finished`, line: why, at: r.endedAt ?? null, headline: `${quoted(r.goal)} couldn't be finished: ${why}`, actions: [{ label: "Dismiss", path: "/dismiss", body: { project: r.path, id: String(r.ref) } }] });
+  }
+  return out;
+}
+
+function finishedList(report, now, clock) {
+  const when = (t) => (clock.when ? clock.when(t, now) : clock.time(t));
+  return (report.finished ?? []).filter((r) => r.status === "done" && !r.dismissed).map((r) => {
+    const tests = testsWords(r.tests);
+    const actions = [];
+    if (r.merged === false && !r.pr && r.branch) actions.push({ label: "Open a pull request", path: "/pr", body: { project: r.path, id: String(r.ref) } });
+    actions.push({ label: "Dismiss", path: "/dismiss", body: { project: r.path, id: String(r.ref) } });
+    return {
+      title: oneLine(r.goal) || "A task", project: r.project ?? null, at: r.endedAt ?? null, tests, verified: isVerified(r), branch: r.branch ?? null, into: r.merge?.into ?? null,
+      merged: r.merged ?? null, pr: r.pr ?? null, checks: r.verification?.checks ?? [], problems: r.verification?.problems ?? [],
+      line: [r.project, r.endedAt ? when(r.endedAt) : null, tests].filter(Boolean).join(", "), actions
+    };
+  });
+}
+
+/** The span of time the line covers and what is on it: agents' turns, waits, and moments worth a mark. */
+export function timeline(report, { now = report.at ?? Date.now(), clock = localClock } = {}) {
+  const agents = report.agents ?? [];
+  const spans = [], marks = [];
+  for (const r of [...(report.relays ?? []), ...(report.finished ?? [])]) {
+    if (r.dismissed) continue;
+    for (const s of r.spans ?? []) {
+      if (!Number.isFinite(s.from) || !Number.isFinite(s.to) || s.to < s.from) continue;
+      spans.push({ from: s.from, to: s.to, wait: Boolean(s.wait), live: Boolean(s.live), agent: s.agent ?? null, name: s.wait ? "Waiting for a reset" : agentName(s.agent, agents), goal: r.goal ?? null, project: r.project ?? null });
+    }
+    if (r.phase === "finished" && Number.isFinite(r.endedAt)) {
+      const tests = testsWords(r.tests);
+      marks.push({ at: r.endedAt, kind: r.status === "done" ? "done" : "failed", text: r.status === "done" ? `${quoted(r.goal)} was finished${where(r)}.${tests ? ` ${tests}.` : ""}` : `${quoted(r.goal)} couldn't be finished${where(r)}.` });
+    }
+  }
+  for (const x of report.stopped ?? []) if (Number.isFinite(x.at)) marks.push({ at: x.at, kind: "limit", text: `${agentName(x.tool)} stopped at its limit in ${folder(x.cwd)}.` });
+  const back = now - 48 * H;
+  const seen = spans.filter((s) => s.to >= back), ms = marks.filter((m) => m.at >= back && m.at <= now + H);
+  const out = { now, spans: seen, marks: ms, ticks: [], empty: null };
+  if (!seen.length && !ms.length) {
+    Object.assign(out, { from: now - 8 * H, to: now, empty: "Nothing ran in the last 8 hours." });
+  } else {
+    const lo = Math.max(back, Math.min(...seen.map((s) => s.from), ...ms.map((m) => m.at)));
+    const hi = Math.max(now, ...seen.map((s) => s.to));
+    const pad = Math.max(M, (hi - lo) * 0.04);
+    Object.assign(out, { from: lo - pad, to: hi === now ? now : hi + pad });
+  }
+  out.ticks = ticks(out.from, out.to, clock);
+  return out;
+}
+
+const STEPS = [1, 2, 5, 10, 15, 30, 60, 120, 180, 240, 360, 720, 1440].map((m) => m * M);
+/** Labelled ticks at round times: about six to ten across, a day's name at midnight. */
+function ticks(from, to, clock) {
+  const step = STEPS.find((s) => (to - from) / s <= 10) ?? 1440 * M;
+  const midnight = new Date(from); midnight.setHours(0, 0, 0, 0);
+  const out = [];
+  for (let t = midnight.getTime() + Math.ceil((from - midnight.getTime()) / step) * step; t <= to; t += step) {
+    const d = new Date(t), atMidnight = d.getHours() === 0 && d.getMinutes() === 0;
+    out.push({ at: t, major: step >= H ? true : d.getMinutes() % 60 === 0 || (to - from) <= 30 * M, label: atMidnight && step >= H ? clock.day(t) : step >= H ? clock.hour(t) : clock.time(t) });
+  }
+  return out;
+}
+
+/**
+ * The app's whole screen as data. `offline`: cli-baton didn't answer, so nothing from an older
+ * report is shown as current.
+ */
+export function appView(report, { now = report?.at ?? Date.now(), clock = localClock, offline = false } = {}) {
+  if (offline || !report) {
+    return { mood: "offline", now, headline: "cli-baton isn't answering. It may still be starting, or it stopped.", detail: null, needs: [], finished: [], agents: [], paused: false, timeline: { now, from: now - 8 * H, to: now, spans: [], marks: [], ticks: ticks(now - 8 * H, now, clock), empty: "Nothing to show until cli-baton answers." } };
+  }
+  const running = (report.relays ?? []).filter((r) => r.phase === "running");
+  const waiting = (report.relays ?? []).filter((r) => r.phase === "waiting");
+  const busy = new Set(running.map((r) => (report.agents ?? []).find((a) => a.target === r.agent)?.adapter ?? r.agent).filter(Boolean));
+  const agents = agentRows(report, now, clock, busy);
+  const needs = needsList(report, now, clock, agents);
+  const finished = finishedList(report, now, clock);
+  const line = timeline(report, { now, clock });
+  const view = { now, needs, finished, agents, timeline: line, paused: Boolean(report.paused), detail: null };
+  const ready = agents.filter((a) => a.state === "ready" || a.state === "working").map((a) => a.name);
+  const act = needs.find((n) => n.kind !== "failed"), failed = needs.find((n) => n.kind === "failed");
+  const freshDone = (report.finished ?? []).filter((r) => r.status === "done" && !r.dismissed && now - (r.endedAt ?? 0) < 24 * H).sort((a, b) => (b.endedAt ?? 0) - (a.endedAt ?? 0))[0];
+
+  if (report.paused) {
+    view.mood = "paused"; view.headline = `cli-baton is paused since ${clock.time(report.paused)}. Nothing starts until you resume.`;
+  } else if (act) {
+    view.mood = "needs-you"; view.headline = act.headline; view.detail = act.why ?? null;
+  } else if (running.length) {
+    const r = running[0], tests = testsWords(r.tests), turn = (r.turns ?? 0) + (r.agent ? 1 : 0);
+    view.mood = "running";
+    view.headline = `${r.agent ? agentName(r.agent, report.agents) : "cli-baton"} is working on ${quoted(r.goal)}${where(r)}.`;
+    view.detail = [turn ? `Turn ${turn}.` : null, tests ? `${tests} so far.` : null, running.length > 1 ? `${running.length - 1} more ${running.length === 2 ? "task is" : "tasks are"} running too.` : null].filter(Boolean).join(" ") || null;
+  } else if (waiting.length) {
+    const r = waiting[0];
+    view.mood = "waiting";
+    view.headline = `Every agent is at its limit. ${quoted(r.goal)} carries on ${r.waitingUntil ? `at ${clock.time(r.waitingUntil)}` : "when a limit resets; the time isn't known yet"}.`;
+  } else if (failed) {
+    view.mood = "failed"; view.headline = failed.headline;
+  } else if (freshDone) {
+    const tests = testsWords(freshDone.tests);
+    view.mood = "finished";
+    view.headline = `${quoted(freshDone.goal)} is done${isVerified(freshDone) ? " and checked" : ", but it wasn't fully checked"}.${tests ? ` ${tests}.` : ""}`;
+  } else if (report.firstVisit) {
+    view.mood = "first"; view.headline = "Nothing has happened yet. Work as usual in Claude Code or Codex: when one stops at its limit, it shows here.";
+  } else if (agents.some((a) => a.state === "limit")) {
+    const limited = agents.filter((a) => a.state === "limit");
+    view.mood = "limit";
+    const nobody = limited.length === 1 ? nobodyElse(agents, limited[0].adapter) : null;
+    view.headline = limited.map((a) => `${a.name} is at its limit${a.until ? ` until ${clock.time(a.until)}` : ""}.`).join(" ") + (ready.length ? ` ${andList(ready)} ${isAre(ready)} ready.` : nobody ? ` No other agent can take over: ${nobody}.` : " No agent can work until a limit resets.");
+  } else {
+    view.mood = "idle";
+    view.headline = agents.length ? `Nothing is running.${ready.length ? ` ${andList(ready)} ${isAre(ready)} ready.` : " No agent is ready to work."}` : "Nothing is running, and no coding agent was found.";
+  }
+  return view;
+}
+
+/** What the lens shows at a moment `t`: its time and one sentence, from the timeline only. */
+export function momentAt(view, t, { clock = localClock } = {}) {
+  const line = view.timeline, now = view.now;
+  const time = clock.time(t);
+  if (Math.abs(t - now) < M) return { at: t, time, sentence: view.headline };
+  const near = Math.max(2 * M, (line.to - line.from) * 0.01);
+  const mark = (line.marks ?? []).filter((m) => Math.abs(m.at - t) <= near).sort((a, b) => Math.abs(a.at - t) - Math.abs(b.at - t))[0];
+  if (mark) return { at: t, time, sentence: mark.text };
+  const on = (line.spans ?? []).filter((s) => s.from <= t && t <= s.to).sort((a, b) => Number(a.wait) - Number(b.wait) || b.from - a.from)[0];
+  if (!on) return { at: t, time, sentence: t > now ? "This hasn't happened yet." : "Nothing was running." };
+  if (on.wait) return { at: t, time, sentence: `Every agent was at its limit, waiting for the reset at ${clock.time(on.to)}.` };
+  return { at: t, time, sentence: `${on.name} ${t > now ? "will be" : "was"} working on ${quoted(on.goal)}${on.project ? ` in ${on.project}` : ""}.` };
+}
+
+/**
+ * The app's own words for the settings it shows (D-330): one plain sentence each, no command names.
+ * The command line keeps its own, fuller help (settings.js); the values are the same.
+ */
+const SETTING_WORDS = {
+  takeover: { label: "Take over by itself at a limit", help: "When Claude Code or Codex stops at its limit, another agent finishes the task." },
+  "use-leftover": { label: "Use leftover usage", help: "Tasks you saved for later run on usage that would otherwise go unused." },
+  screenshot: { label: "Pictures when done", help: "A finished task comes with pictures of the page it changed." },
+  "hand-over": { label: "Hand over before the limit", help: "When an agent is nearly out of usage, its task can move to another one before it is cut off.", choices: { off: "Off", ask: "Ask me", auto: "By itself" } },
+  permissions: { label: "What agents may do alone", help: "How much an agent may run on its own while nobody watches.", choices: { safe: "Edits and tests", auto: "Agent checks itself", full: "Anything" } },
+  "keep-awake": { label: "Keep the computer awake", help: "While an agent works, the computer doesn't go to sleep by itself.", choices: { on: "Yes", "plugged-in": "When plugged in", off: "No" } }
+};
+/** The app's label, sentence and choice names for a setting, or null for one it doesn't show. */
+export function settingWords(name) { return SETTING_WORDS[name] ?? null; }

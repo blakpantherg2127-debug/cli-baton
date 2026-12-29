@@ -1,0 +1,9 @@
+{
+  "name": "cli-baton-app-screens",
+  "private": true,
+  "description": "Takes the Windows app's screenshots in CI (D-330). Not part of any package.",
+  "type": "module",
+  "dependencies": {
+    "playwright-core": "1.66.1"
+  }
+}

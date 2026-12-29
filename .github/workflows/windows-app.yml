@@ -1,0 +1,38 @@
+name: windows-app
+# The Windows app (D-330): its screen in every state, photographed in Edge on Windows (the engine of
+# the app's window) and kept as an artifact. Runs when the app or what it reads changes.
+on:
+  push:
+    branches: [main]
+    paths: ["packages/core/app/**", "packages/core/src/app-*.js", "packages/core/src/dashboard.js", "packages/core/src/words.js", "scripts/app-screens/**", "windows/**", ".github/workflows/windows-app.yml"]
+  pull_request:
+    paths: ["packages/core/app/**", "packages/core/src/app-*.js", "packages/core/src/dashboard.js", "packages/core/src/words.js", "scripts/app-screens/**", "windows/**", ".github/workflows/windows-app.yml"]
+  workflow_dispatch:
+
+concurrency:
+  group: windows-app-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  screens:
+    name: the app's screen in every state (Edge on Windows)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      # Only playwright-core, pinned with its checksum in the lock file; the browser is the Edge already on the machine.
+      - run: npm ci --prefix scripts/app-screens
+      - name: Screenshots of both looks, every state, 200% in a small window, and without transparency
+        run: node scripts/app-screens/shoot.mjs "${{ runner.temp }}/app-screens" --channel msedge
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: app-screens
+          path: ${{ runner.temp }}/app-screens
