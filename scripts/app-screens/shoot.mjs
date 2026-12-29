@@ -142,7 +142,9 @@ async function shoot(look, name, sc, { size = SIZES[""], page: sheet = null, que
   await page.waitForTimeout(400);
   const file = join(out, `${look}--${name}${suffix}.png`);
   await page.screenshot({ path: file });
-  if (!sheet && !(sc.setup && !sc.setup.seen)) for (const p of await page.evaluate(check)) problems.push(`${look}--${name}${suffix}: ${p}`);
+  // The first start's sheet covers the scene, so there only its own check counts (6).
+  const firstStart = Boolean(sc.setup && !sc.setup.seen);
+  if (!sheet) for (const p of await page.evaluate(check)) if (!firstStart || p.startsWith("review 2, 6")) problems.push(`${look}--${name}${suffix}: ${p}`);
   shots.push(file);
   await ctx.close();
 }
