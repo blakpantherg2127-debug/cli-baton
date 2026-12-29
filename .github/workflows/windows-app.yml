@@ -222,6 +222,21 @@ jobs:
           Start-Sleep -Seconds 3
           Check (-not (Test-Path $dir)) "the app is gone"
           Check ((Test-Path "$script\.cli-baton-install.json") -and (Test-Path "$script\packages\core\bin\cli-baton.js")) "the install script's copy is untouched"
+      - name: A first-time user's afternoon, with stand-in agents
+        shell: powershell
+        run: |
+          npm ci --prefix scripts/app-screens
+          $T = "$env:RUNNER_TEMP\first-time"; New-Item -ItemType Directory -Force $T | Out-Null
+          $env:CLI_BATON_APP_DATA = "$T\data"; $env:CLI_BATON_STATE_DIR = "$T\state"; $env:CLI_BATON_CONFIG_DIR = "$T\config"; $env:CLI_BATON_HOME = "$T\no-install"
+          $dir = "$T\Programs\cli-baton"; $setup = "$env:RUNNER_TEMP\out\cli-baton-setup.exe"
+          $p = Start-Process $setup -ArgumentList "--silent", "--dir", "`"$dir`"", "--no-start", "--no-autostart" -PassThru; $null = $p.Handle
+          if (-not $p.WaitForExit(300000) -or $p.ExitCode -ne 0) { throw "it didn't install" }
+          node scripts/app-screens/first-time.mjs "$dir" "$env:RUNNER_TEMP\out\first-time" --channel msedge
+          $ok = $LASTEXITCODE
+          $p = Start-Process "$dir\cli-baton.exe" -ArgumentList "--uninstall", "--quiet" -PassThru; $null = $p.Handle; $null = $p.WaitForExit(120000)
+          for ($i = 0; $i -lt 360 -and (Get-Process | Where-Object { $_.Path -like "*\cli-baton-uninstall-*" }); $i++) { Start-Sleep -Milliseconds 250 }
+          if (Test-Path "$dir\cli-baton.exe") { throw "it didn't uninstall" }
+          if ($ok -ne 0) { throw "a first-time user would have been stuck (see above)" }
       - uses: actions/upload-artifact@v4
         if: always()
         with:
