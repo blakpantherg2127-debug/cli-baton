@@ -3,13 +3,15 @@
 // with a Start menu entry, an entry in Windows' Installed apps (its uninstaller is the app itself:
 // cli-baton.exe --uninstall) and, if you keep it ticked, a start with Windows (by the clock, no window).
 // Run again with a newer one, it closes the running app, swaps the folder and starts it again: that is
-// the update. Your settings, history and projects live elsewhere and are never touched.
+// the update. A task still running on the app's own Node puts it off, and a swap that fails puts the old
+// folder back. Your settings, history and projects live elsewhere and are never touched.
 //
 //   cli-baton-setup.exe                 the window: one button
 //   cli-baton-setup.exe --silent        no window (CI, and the app's own updates)
 //     --dir <folder>                    install somewhere else (CI: temporary folders)
 //     --no-autostart                    don't start with Windows
 //     --no-start                        don't start the app at the end
+//   CLI_BATON_SETUP_FAIL_SWAP=1         tests only: the swap fails, to check that the old folder comes back
 //
 // Built with the C# compiler inside Windows (C# 5), like the app.
 using System;
@@ -82,8 +84,21 @@ namespace CliBaton.Setup
             if (progress == null) progress = (p, s) => { };
             try
             {
+                // A folder with other things in it is never taken over: it would be moved aside and lost.
+                var ours = File.Exists(Path.Combine(o.Dir, "installed.json")) || File.Exists(Path.Combine(o.Dir, "cli-baton.exe"));
+                if (Directory.Exists(o.Dir) && !ours && Directory.EnumerateFileSystemEntries(o.Dir).GetEnumerator().MoveNext())
+                    return "That folder has other things in it and isn't a cli-baton install: " + o.Dir + ". Nothing was changed. Pick an empty folder, or leave out --dir.";
+                // Whether this is an update is known only now: after the swap the folder is the new one.
+                var update = File.Exists(Path.Combine(o.Dir, "installed.json"));
                 progress(5, "Closing cli-baton if it is open…");
                 var wasRunning = CloseApp(o.Dir);
+                // A task still running on the app's own Node (a relay and its agent) would end with the folder.
+                if (Running(o.Dir) > 0)
+                {
+                    if (wasRunning) StartApp(o.Dir, "--tray");
+                    return "A task is still running with cli-baton, so the update was put off and nothing was changed. Run it again once the task is done.";
+                }
+                update = update || wasRunning;
                 var fresh = o.Dir + ".new";
                 if (Directory.Exists(fresh)) Directory.Delete(fresh, true);
                 progress(15, "Unpacking…");
@@ -107,9 +122,22 @@ namespace CliBaton.Setup
                 progress(82, "Putting it in place…");
                 var old = o.Dir + ".old";
                 if (Directory.Exists(old)) TryDelete(old);
-                if (Directory.Exists(o.Dir)) Retry(() => Directory.Move(o.Dir, old));
-                Directory.CreateDirectory(Path.GetDirectoryName(o.Dir));
-                Retry(() => Directory.Move(fresh, o.Dir));
+                var moved = false;
+                if (Directory.Exists(o.Dir)) { Retry(() => Directory.Move(o.Dir, old)); moved = true; }
+                try
+                {
+                    Directory.CreateDirectory(Path.GetDirectoryName(o.Dir));
+                    if (Environment.GetEnvironmentVariable("CLI_BATON_SETUP_FAIL_SWAP") == "1") throw new IOException("the swap failed on purpose (a test)");
+                    Retry(() => Directory.Move(fresh, o.Dir));
+                }
+                catch (Exception e)
+                {
+                    // Never leave you without the app: the old folder goes back where it was.
+                    if (moved) { if (Directory.Exists(o.Dir)) TryDelete(o.Dir); Retry(() => Directory.Move(old, o.Dir)); }
+                    TryDelete(fresh);
+                    if (wasRunning) StartApp(o.Dir, "--tray");
+                    return "The new version couldn't be put in place (" + e.Message + "). The one you had is back as it was.";
+                }
                 TryDelete(old);
 
                 progress(90, "Adding it to Windows…");
@@ -130,7 +158,6 @@ namespace CliBaton.Setup
                 }
                 MakeShortcut(Shortcut, exe, o.Dir);
                 // An update keeps the choice made before: the start with Windows is left as it is.
-                var update = File.Exists(Path.Combine(o.Dir, "installed.json")) || wasRunning;
                 using (var run = Registry.CurrentUser.CreateSubKey(RunKey))
                 {
                     var had = run.GetValue("cli-baton") != null;
@@ -159,12 +186,38 @@ namespace CliBaton.Setup
                 if (!still) break;
                 Thread.Sleep(250);
             }
-            // Whatever of the old folder still runs (its Node, a stuck window) is ended: it is about to be replaced.
-            foreach (var p in Process.GetProcesses())
+            // A window that didn't quit is ended. Its dashboard and watcher end with it (they are in its job);
+            // anything else still on the app's Node is a task, which Running() counts, and is left alone.
+            foreach (var p in FromFolder(dir))
             {
-                try { var f = p.MainModule.FileName; if (f.StartsWith(dir + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase)) { p.Kill(); p.WaitForExit(5000); } } catch (Exception) { }
+                try { if (string.Equals(p.ProcessName, "cli-baton", StringComparison.OrdinalIgnoreCase)) { p.Kill(); p.WaitForExit(5000); } } catch (Exception) { }
             }
             return true;
+        }
+
+        /// <summary>Processes whose program is in the folder.</summary>
+        static List<Process> FromFolder(string dir)
+        {
+            var list = new List<Process>();
+            foreach (var p in Process.GetProcesses())
+            {
+                try { if (p.MainModule.FileName.StartsWith(dir + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase)) list.Add(p); } catch (Exception) { }
+            }
+            return list;
+        }
+
+        /// <summary>How many processes still run from the folder, a few seconds after the app quit.</summary>
+        static int Running(string dir)
+        {
+            if (!Directory.Exists(dir)) return 0;
+            int n = 0;
+            for (int i = 0; i < 20; i++) { n = FromFolder(dir).Count; if (n == 0) return 0; Thread.Sleep(250); }
+            return n;
+        }
+
+        static void StartApp(string dir, string args)
+        {
+            try { Process.Start(new ProcessStartInfo(Path.Combine(dir, "cli-baton.exe"), args) { UseShellExecute = true, WorkingDirectory = dir }); } catch (Exception) { }
         }
 
         static void MakeShortcut(string lnk, string target, string dir)
