@@ -18,7 +18,7 @@ import { insideNeverTouch, neverTouch, readProjectSettings, settingValue } from 
 import { claudeQueuedLine, claudeQueuedMessage, claudeTurnLine, claudeUserTurn, codexUserText, fromCodexRollout, jsonLines, textOfBlocks } from "./spec.js";
 import { many } from "./words.js";
 
-const MAX = { pictures: 8, pictureBytes: 15e6, files: 10, fileBytes: 256 * 1024, notes: 60, noteBytes: 64 * 1024, indexChars: 2500 };
+const MAX = { pictures: 8, pictureBytes: 15e6, checkBytes: 3.5e6, checkChars: 8000, files: 10, fileBytes: 256 * 1024, notes: 60, noteBytes: 64 * 1024, indexChars: 2500 };
 const EXT = { "image/png": "png", "image/jpeg": "jpg", "image/gif": "gif", "image/webp": "webp", "application/pdf": "pdf" };
 const PICTURE_FILE = /\.(?:png|jpe?g|gif|webp|pdf)$/i;
 // Names that hold keys or sign-ins. What is inside any other text file still goes through the redactor.
@@ -26,6 +26,9 @@ const SECRET_FILE = /^\.env|\.(?:pem|key|p12|pfx|jks|kdbx|sqlite3?|db)$|^id_(?:r
 
 // What a command left in the scratch folder only to be read once: not worth a line, unless the agent wrote it itself.
 const OUTPUT_FILE = /\.(?:log|out|err|sha|code|pid|lock|tmp|bak)$/i;
+
+// What a checker is shown of the agent's own files: what it wrote down, not its scripts.
+const DOCUMENT = /\.(?:md|txt|json|csv|ya?ml)$/i;
 
 const fwd = (p) => String(p).replace(/\\/g, "/");
 /** Git Bash's /c/Users/… is C:\Users\… to everything else on Windows. */
@@ -177,6 +180,7 @@ export async function passOn(gw, id, source, { cwd = null, env = process.env } =
   const redact = gw.redact ?? ((s) => s);
   const off = neverTouch(settingValue("never-touch", { env }).value).folders;
   const got = source.tool === "claude" ? readClaude(readFileSync(source.file, "utf8")) : readCodex(readFileSync(source.file, "utf8"));
+  prune(gw.stateDir, id);
   const dir = join(rootOf(gw, id), `${source.tool}-${partName(source.id)}`), before = readIndex(dir);
   const write = (name, body) => { const f = join(dir, name); mkdirSync(dirname(f), { recursive: true }); writeFileSync(f, body); return name; };
 
@@ -234,6 +238,16 @@ export async function passOn(gw, id, source, { cwd = null, env = process.env } =
   return { pictures: pictures.length, files: files.length, notes: notes.files.length || index.length };
 }
 
+/** Copies of sessions picked up more than 30 days ago go: they hold what the user showed an agent. */
+function prune(stateDir, keep, days = 30) {
+  const root = join(stateDir, "passed-on");
+  let ids; try { ids = readdirSync(root); } catch { return; }
+  for (const id of ids) {
+    if (id === keep) continue;
+    try { if (statSync(join(root, id)).mtimeMs < Date.now() - days * 86400000 && readdirSync(join(root, id)).every((x) => (Date.parse(readIndex(join(root, id, x))?.at) || 0) < Date.now() - days * 86400000)) forgetPassedOn(stateDir, id); } catch { /* raced */ }
+  }
+}
+
 const NAMES = { claude: "Claude Code", codex: "Codex" };
 
 /** What was passed on, for the user, or "". */
@@ -267,15 +281,44 @@ export function passedOnText(gw, id, { cwd = null, tool = null, mode = "all", br
     if (older.length) lines.push(`Pictures the user sent ${latest.length ? "earlier" : "in this session"} (look at one when the task refers to it):`, ...older.map(pic));
     const attached = (x.files ?? []).filter((f) => f.attached), temp = (x.files ?? []).filter((f) => !f.attached);
     if (attached.length) lines.push(`Files the user attached: ${attached.map((f) => f.file).join(", ")}`);
-    if (temp.length) lines.push(`${NAMES[x.tool]}'s own working files from outside the project, copied (plans, scripts, results; read one when it helps, don't add them to the project):`, ...byFolder(temp));
+    if (temp.length) lines.push(`${NAMES[x.tool]}'s own working files from outside the project, copied (plans, scripts, results; read one when it helps):`, ...byFolder(temp));
     if (x.notes?.length && mode === "all" && x.tool !== tool) {
       let used = 0;
       const shown = brief ? [] : x.notes.filter((l) => (used += l.length + 1) <= MAX.indexChars);
       lines.push(`Notes ${NAMES[x.tool]} keeps about this project, with what the user corrected before. They can be out of date: the user's words and the code win. In full in notes/${shown.length < x.notes.length ? ` (all ${x.notes.length} listed in notes/MEMORY.md)` : ""}${shown.length ? ":" : "."}`, ...shown);
     }
-    if (lines.length) out.push([`Copies are in ${here}/`, ...lines].join("\n"));
+    if (lines.length) out.push([`Copies are in ${here}/`, "They are for you to read. Put one in the project only if the user asked for it there.", ...lines].join("\n"));
   }
   return out.length ? `### Passed on with this session\n${out.join("\n")}` : "";
+}
+
+/**
+ * What a checker needs of it: { pictures: [{ path, name, words }] (those of the latest request first, at most four),
+ * files: [{ name, text }] (documents, cut to fit), notes: [line] }. Work that rests on a file only the agents
+ * saw was sent back as made up (found for real).
+ */
+export async function passedOnForCheck(gw, id, { cwd = null } = {}) {
+  const none = { pictures: [], files: [], notes: [] };
+  if (!gw.stateDir || !id || !existsSync(rootOf(gw, id))) return none;
+  const mode = await passOnMode({ cwd, env: gw.env });
+  if (mode === "off") return none;
+  const parts = readdirSync(rootOf(gw, id)).sort().map((name) => ({ dir: join(rootOf(gw, id), name), x: readIndex(join(rootOf(gw, id), name)) })).filter((p) => p.x);
+  const pictures = parts.flatMap(({ dir, x }) => (x.pictures ?? []).map((p) => ({ ...p, path: join(dir, p.file) })))
+    .filter((p) => { try { return !/\.pdf$/i.test(p.path) && statSync(p.path).size <= MAX.checkBytes; } catch { return false; } })
+    .toSorted((a, b) => b.latest - a.latest).slice(0, 4).map((p) => ({ path: p.path, name: basename(p.file), words: p.words }));
+  const files = [];
+  let room = MAX.checkChars;
+  for (const { dir, x } of parts) for (const f of x.files ?? []) {
+    if (room < 200 || !(f.attached || DOCUMENT.test(f.file))) continue;
+    const t = smallText(join(dir, f.file), MAX.fileBytes)?.text.trim();
+    if (!t) continue;
+    const text = t.length > Math.min(room, 3000) ? `${t.slice(0, Math.min(room, 3000))}\n(cut here)` : t;
+    room -= text.length;
+    files.push({ name: basename(f.file), text });
+  }
+  let used = 0;
+  const notes = mode === "all" ? parts.flatMap(({ x }) => x.notes ?? []).filter((l) => (used += l.length + 1) <= MAX.indexChars) : [];
+  return { pictures, files, notes };
 }
 
 /** Removes the copies made for a session. */

@@ -75,6 +75,7 @@ your machine, the measurements in full, the other commands, and the library.
 | `quiet-hours` | none | No phone messages between these times, like `22:00-07:00`. |
 | `screenshot` | off | A done message on Telegram or Discord, and the dashboard, show up to three pictures of the page the work changed: before, after, and at phone size. Never on ntfy. `notify setup` offers it. |
 | `keep-awake` | on | While a relay works, the computer doesn't go to sleep by itself (the screen may still turn off). `plugged-in`: only on mains power. Not while it waits for a usage reset. Closing a laptop's lid still puts it to sleep. |
+| `pass-on` | all | What the next agent gets besides the conversation. `all`: the pictures you sent, the agent's temp files, and the notes Claude Code keeps about the project (not those about you). `files`: pictures and files, no notes. `off`: only the conversation. |
 | `never-touch` | none | Folders cli-baton never takes over or works in. A path inside a project (`secrets/`) is a folder the agents may not change there. |
 
 ```bash
@@ -292,6 +293,22 @@ every 5 minutes, without a prompt: it costs nothing and uses no tokens (never wh
 Code calls that way of asking experimental; when it doesn't answer, Claude's usage is unknown and there is no
 warning for it. It shows on the desktop and in the watcher's log; on your phone too if you add `limit-soon` to
 `notify-on`.
+
+**What goes along with a session** (`pass-on`, on by default): your words often point at something else, like "make it look
+like this picture". When an agent takes over from Claude Code or Codex, it also gets:
+
+- the pictures you sent (up to eight: the latest request's, the first one's, then the newest), and text files you attached in the Codex app;
+- the agent's own small text files from its temp folder, such as a plan or a script. If one is already deleted, it is put
+  together again from the session's log when Claude Code wrote it with its own tools;
+- the notes Claude Code keeps about this project, with what you corrected before. Notes about you as a person stay out, and
+  Claude Code isn't given its own.
+
+The checker that decides whether the work is done sees them too: Claude and Codex look at the picture themselves, and other
+checkers are told they can't. The copies are in the project's `.clibaton/passed-on/`, which git ignores, and
+cli-baton says what it passes on. Known kinds of keys are taken out of the text, and files named like a store of keys
+(`.env`, `credentials.json`, `*.pem`) aren't copied, but nothing can be taken out of a picture. Like the
+conversation, all this goes to the next agent's provider: `cli-baton settings set pass-on files` leaves the notes out, `off`
+everything. Copies older than 30 days are removed at a later pickup.
 
 **Hand over before the limit** (`cli-baton settings set hand-over ask` or `auto`): instead of letting a session run
 into its limit mid-step, cli-baton can hand the task over a little before. At `hand-over-at` (95% by default):

@@ -10,6 +10,10 @@ import { claudeSlug } from "../src/locate.js";
 import { isTempPath, passedOnText } from "../src/pass-on.js";
 import { fromClaudeCode, fromCodexRollout, PICTURE_ONLY } from "../src/spec.js";
 import { setUserSetting } from "../src/settings.js";
+import { ask } from "../src/certify.js";
+import { newLedger } from "../src/requirements.js";
+import claude from "../src/adapters/claude.js";
+import codex from "../src/adapters/codex.js";
 
 // Two 1×1 pictures.
 const PNG = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
@@ -203,4 +207,57 @@ test("a session with nothing besides its words is handed over as before, and a d
 test("which paths are an agent's own scratch space", () => {
   for (const x of ["C:\\Users\\a\\AppData\\Local\\Temp\\claude\\x\\scratchpad\\a.md", "/tmp/a.md", "/home/a/.claude/plans/quiet-fox.md", "/x/tmp/a"]) assert.equal(isTempPath(x), true, x);
   for (const x of ["C:\\shop\\template\\a.md", "/home/a/shop/temporary.md", "/home/a/.claude/settings.json", "/home/a/.claude/projects/x/memory/a.md"]) assert.equal(isTempPath(x), false, x);
+});
+
+test("the checker gets the pictures, or is told it can't see them, and never asks for them in the project", async () => {
+  const p = place();
+  p.user(say("Make the shop page look like this picture."), image());
+  p.tool("Write", { file_path: join(p.scratch, "products.md"), content: "- Teapot, 340" });
+  p.tool("Write", { file_path: join(p.scratch, "big.txt"), content: "x".repeat(50000) });
+  p.tool("Write", { file_path: join(p.scratch, "look.py"), content: "print('script')" });
+  mkdirSync(p.notes); writeFileSync(join(p.notes, "MEMORY.md"), "- prices in euros\n");
+  const { id } = await handedOver(p);
+  const asked = async (images) => {
+    let got = null; const said = [];
+    const gw = { env: p.env, stateDir: join(p.cwd, ".clibaton"), caps: () => ({ images }), config: { targets: { c: { adapter: "x" } } }, run: async (m, prompt, o) => { got = { prompt, ...o }; return { data: { requirements: [] } }; } };
+    const st = { sessionId: id, ledger: newLedger("Make the shop page look like this picture."), learn: false };
+    await ask(gw, st, { cwd: p.cwd }, (s) => said.push(s), "c", { review: false, tree: "t", mat: {}, deps: {} });
+    return { ...got, said: said.join("\n") };
+  };
+  const sees = await asked(true);
+  assert.deepEqual(sees.images.map((f) => readFileSync(f).length), [Buffer.from(PNG, "base64").length]);
+  assert.match(sees.prompt, /## Pictures the user sent\n[^\n]*attached[^\n]*\n- picture-1\.png, sent with: "Make the shop page look like this picture\."/);
+  // Seen for real: right prices, which only the agents had read, were sent back as made up.
+  assert.match(sees.prompt, /What the agents had besides the request[\s\S]*### products\.md\n- Teapot, 340[\s\S]*### Notes about this project\n- prices in euros/);
+  assert.doesNotMatch(sees.prompt, /print\('script'\)/); assert.match(sees.prompt, /\(cut here\)/); assert.ok(sees.prompt.length < 20000);
+  const blind = await asked(false);
+  assert.equal(blind.images, undefined);
+  assert.match(blind.prompt, /can't see/); assert.match(blind.said, /can't see pictures/);
+  for (const x of [sees, blind]) assert.match(x.prompt, /Never ask for a picture to be added to the project/);
+});
+
+test("Claude Code and Codex get a picture with a prompt the way each takes it", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "pass-on-ad-")), pic = join(dir, "a, b.png");
+  writeFileSync(pic, Buffer.from(PNG, "base64"));
+  let c;
+  const ctx = { env: { ...process.env, ANTHROPIC_API_KEY: "", CODEX_API_KEY: "" }, workDir: dir, now: Date.now, log: { warn() {} }, tmpDir: async () => mkdtempSync(join(dir, "t-")), spawn: async (o) => { c = o; return { code: 0, stderr: "", stdout: o.bin === "claude-x" ? '{"type":"result","result":"ok"}\n' : '{"type":"thread.started","thread_id":"t"}\n{"type":"item.completed","item":{"type":"agent_message","text":"ok"}}\n' }; } };
+  assert.deepEqual([claude, codex].map((x) => x.capabilities({ model: "m" }).images), [true, true]);
+  assert.equal(codex.capabilities({ driver: "app-server" }).images, false);
+  await claude.invoke({ target: { bin: "claude-x", driver: "stream-json" }, mode: "completion", prompt: "Look.", images: [pic] }, ctx);
+  assert.equal(c.args[c.args.indexOf("--input-format") + 1], "stream-json");
+  assert.deepEqual(JSON.parse(c.stdin).message.content, [image(), { type: "text", text: "Look." }]);
+  await claude.invoke({ target: { bin: "claude-x", driver: "stream-json" }, mode: "completion", prompt: "Look." }, ctx);
+  assert.equal(c.stdin, "Look."); assert.equal(c.args.includes("--input-format"), false, "without one, as before");
+  await codex.invoke({ target: { bin: "codex-x" }, mode: "completion", prompt: "Look.", images: [pic] }, ctx);
+  const given = c.args.filter((a) => a.startsWith("--image=")).map((a) => a.slice(8));
+  assert.equal(given.length, 1); assert.doesNotMatch(given[0].slice(dir.length), /,/, "Codex splits a list at commas");
+  assert.deepEqual(readFileSync(given[0]), readFileSync(pic)); assert.equal(c.args.at(-1), "-");
+});
+
+test("copies of a session picked up more than 30 days ago go at a later pickup, newer ones stay", async () => {
+  const p = place(), root = join(p.cwd, ".clibaton", "passed-on"), ago = (d) => new Date(Date.now() - d * 86400000);
+  for (const [id, d] of [["claude-old", 31], ["claude-new", 29]]) { const dir = join(root, id, "claude-x"); mkdirSync(dir, { recursive: true }); writeFileSync(join(dir, "index.json"), JSON.stringify({ version: 1, tool: "claude", at: ago(d).toISOString() })); utimesSync(join(root, id), ago(d), ago(d)); }
+  p.user(say("Like this one please."), image());
+  const r = await handedOver(p);
+  assert.deepEqual(readdirSync(root).sort(), [r.id, "claude-new"].sort());
 });

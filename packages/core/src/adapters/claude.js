@@ -15,6 +15,7 @@ import { probeCli, helpHas } from "../probe.js";
 import { appCopy } from "../app-copies.js";
 import { claudeHasAuto } from "../permissions.js";
 import { fromClaudeRateLimit, quotaLevel } from "../quota.js";
+import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
 const WINDOWS = { opus: 200000, sonnet: 200000, haiku: 200000 };
@@ -182,12 +183,20 @@ export function resultFrom(parsed, req) {
   };
 }
 
+const IMAGE_TYPES = { png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg", gif: "image/gif", webp: "image/webp" };
+/** A prompt with pictures as one stream-json user message: `claude -p` takes them no other way (D-304). */
+function withImages(req) {
+  const content = req.images.map((f) => ({ type: "image", source: { type: "base64", media_type: IMAGE_TYPES[f.split(".").at(-1).toLowerCase()] ?? "image/png", data: readFileSync(f).toString("base64") } }));
+  return `${JSON.stringify({ type: "user", message: { role: "user", content: [...content, { type: "text", text: req.prompt }] } })}\n`;
+}
+
 async function invokeStreamJson(req, ctx, bin, onDelta) {
   const args = baseArgs(req, "stream-json");
+  if (req.images?.length) args.push("--input-format", "stream-json");
   if (onDelta) args.push("--include-partial-messages");
   let pending = "", streamed = false;
   const r = await ctx.spawn({
-    bin, args, stdin: req.prompt, cwd: req.mode === "agent" ? req.cwd : ctx.workDir,
+    bin, args, stdin: req.images?.length ? withImages(req) : req.prompt, cwd: req.mode === "agent" ? req.cwd : ctx.workDir,
     onStdout: onDelta ? (chunk) => {
       pending += chunk;
       let i;
@@ -217,7 +226,7 @@ async function invokeStreamJson(req, ctx, bin, onDelta) {
 }
 
 async function invokeJson(req, ctx, bin) {
-  const r = await ctx.spawn({ bin, args: baseArgs(req, "json"), stdin: req.prompt, cwd: req.mode === "agent" ? req.cwd : ctx.workDir });
+  const r = await ctx.spawn({ bin, args: baseArgs(req, "json"), stdin: req.images?.length ? `${req.prompt}\n\n(The pictures could not be attached here: you can't see them.)` : req.prompt, cwd: req.mode === "agent" ? req.cwd : ctx.workDir });
   let env = null;
   try { env = JSON.parse(r.stdout.trim()); } catch { /* not JSON */ }
   if (env?.is_error || (r.code !== 0 && env)) {
@@ -275,6 +284,7 @@ export default defineAdapter({
       nativeResume: true,
       streaming: true,
       agentMode: true,
+      images: target?.driver !== "json",
       tokenFamily: "anthropic",
       cost: { billing: "subscription" },
       quotaScope: "provider"

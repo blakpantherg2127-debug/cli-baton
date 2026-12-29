@@ -9,6 +9,7 @@
 // a file. A command that does change files has its changes undone.
 
 import { runProcess, findExecutable } from "./process.js";
+import { passedOnForCheck } from "./pass-on.js";
 import { existsSync } from "node:fs";
 import { join, isAbsolute } from "node:path";
 import { runVerify } from "./workspace.js";
@@ -269,14 +270,18 @@ export async function ask(gw, st, o, info, id, { review, strict, noChange, tree,
   // A reviewer sees every requirement; a requirements check only those still to show (D-155).
   const items = !review && only?.length ? only : live(L);
   const verdicts = !(review && strict === false);
-  const prompt = verificationPrompt({ items, review, verdicts, noChange, verify: st.verifyFrom === "none" ? null : st.verify, ...mat });
+  // What the user showed belongs to what they asked (D-304).
+  const came = await passedOnForCheck(gw, st.sessionId, { cwd: o.cwd }).catch(() => null), list = came?.pictures ?? [];
+  const target = gw.config?.targets?.[id], seen = Boolean(list.length && target && gw.caps?.(target)?.images);
+  const prompt = verificationPrompt({ pictures: { list, seen }, came, items, review, verdicts, noChange, verify: st.verifyFrom === "none" ? null : st.verify, ...mat });
   info(`\n── ${review ? "review" : "requirements check"} by ${id}`);
+  if (list.length && !seen) info(`  ${id} can't see pictures here: what was asked about ${list.length === 1 ? "the picture you sent" : "the pictures you sent"} is judged by its words and the code`);
   let r;
   // In the worktree, so anything it reads is the work; it is read-only, and whatever it changes
   // anyway is undone before its answer is used.
   const before = await snapshot(o);
   const t0 = Date.now();
-  try { r = await gw.run(`@${id}`, prompt, { schema: !verdicts ? REVIEW_ONLY_SCHEMA : review ? REVIEW_VERIFY_SCHEMA : VERIFY_SCHEMA, cwd: o.cwd, signal: o.signal }); }
+  try { r = await gw.run(`@${id}`, prompt, { schema: !verdicts ? REVIEW_ONLY_SCHEMA : review ? REVIEW_VERIFY_SCHEMA : VERIFY_SCHEMA, ...(seen ? { images: list.map((p) => p.path) } : {}), cwd: o.cwd, signal: o.signal }); }
   catch (e) { const code = e.attempts?.find((a) => a.outcome === "error")?.code ?? e.code; info(`  ${id} could not ${review ? "review" : "check"}: ${code}`); st.checkerFailed = { ...st.checkerFailed, [id]: code ?? "error" }; return { error: code ?? "error", by: id }; }
   finally { addTime(st, "check", Date.now() - t0); if ((await snapshot(o)).status !== before.status) { info(`  ${id} changed files while checking; they were put back`); await restore(o, before); } }
   addSpend?.(st, r, "checks");

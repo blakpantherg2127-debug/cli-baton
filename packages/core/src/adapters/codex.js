@@ -2,8 +2,8 @@
 // Native sessions: the `thread.started` event carries the thread id; `codex exec resume <id> -`
 // continues it. `exec resume` has no --sandbox flag, so the sandbox is set via `-c` everywhere.
 import { codexSessionTotal, codexTurnUsage } from "./codex-usage.js";
-import { mkdirSync, writeFileSync, readFileSync, existsSync } from "node:fs";
-import { join } from "node:path";
+import { copyFileSync, mkdirSync, writeFileSync, readFileSync, existsSync } from "node:fs";
+import { extname, join } from "node:path";
 import { homedir } from "node:os";
 import { defineAdapter, envOf } from "../adapter.js";
 import { GatewayError } from "../errors.js";
@@ -110,10 +110,11 @@ export async function probeCodex(bin, env) {
 export default defineAdapter({
   id: "codex",
   kind: "cli",
-  capabilities() {
+  capabilities(target) {
     return {
       contextWindow: 272000,
       maxOutput: 32000,
+      images: target?.driver !== "app-server",
       structuredOutput: "native",
       nativeResume: true,
       streaming: false,
@@ -161,6 +162,8 @@ export default defineAdapter({
     const outPath = join(dir, "last-message.txt");
     const resume = req.native?.resumeId;
     const args = resume ? ["exec", "resume", resume] : ["exec"];
+    // Copies under plain names: --image takes a list, split at commas (D-304).
+    for (const [i, f] of (req.images ?? []).entries()) { const copy = join(dir, `picture-${i + 1}${extname(f)}`); copyFileSync(f, copy); args.push(`--image=${copy}`); }
     args.push("--json", "--skip-git-repo-check", "-o", outPath);
     if (!resume && !req.native?.newId) args.push("--ephemeral");
     if (req.target.model) args.push("-m", req.target.model);

@@ -430,6 +430,7 @@ export class Gateway {
       const attemptSignal = AbortSignal.any([signal, attemptCtl.signal]);
       const invokeReq = {
         target, system: compiled.system, messages: compiled.messages, prompt: toPrompt(compiled),
+        ...(opts.images?.length && caps.images ? { images: opts.images } : {}),
         schema: opts.schema ?? null, temperature: opts.temperature, maxTokens: opts.maxTokens,
         mode: opts.mode ?? "completion", cwd: opts.cwd ? resolve(opts.cwd) : this.cwd, native,
         // Opt-in, agent mode only: the vendor's official "edit files in this folder" mode. Never
