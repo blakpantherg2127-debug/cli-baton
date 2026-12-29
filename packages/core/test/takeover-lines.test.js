@@ -29,7 +29,8 @@ test("an agent at its limit is said in plain words, and so is who carries on", a
     const text = info.join("\n");
     assert.ok(text.includes(`  aa hit its usage limit (resets ${resetWords(until)})`), text);
     assert.match(text, /── turn 1 on bb \(carrying on from aa\)/);
-    assert.doesNotMatch(text, /QUOTA_LIMIT|429/);
+    // \b: a branch named by the time (relay-20261229-142922) holds "429" without any error in it.
+    assert.doesNotMatch(text, /QUOTA_LIMIT|\b429\b/);
   } finally { await gw.close(); }
 });
 

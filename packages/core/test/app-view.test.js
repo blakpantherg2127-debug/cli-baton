@@ -132,6 +132,20 @@ test("failed: what couldn't be finished, and its own first line of why", () => {
   assert.equal(v.needs[0].kind, "failed");
 });
 
+test("an unfinished task says why in plain words, never the relay's own log line", () => {
+  // Seen in a first-time run: the summary of a relay whose work couldn't be shown to do what was asked.
+  const summary = "`npm test` passes on commit 540ee84, but after 3 checks the work still isn't shown to do what was asked: R1 \"Show the delivery date at checkout.\" (no verdict).";
+  const r = relay({ goal: "Show the delivery date at checkout.", phase: "finished", status: "unverified", endedAt: NOW - H, tests: "0 failed, 1 passed", summary, verification: { ok: false, full: true, problems: ["R1 not shown"] } });
+  const v = appView(base({ finished: [r] }), opts);
+  assert.equal(v.headline, "“Show the delivery date at checkout.” couldn't be finished: its tests pass, but it couldn't be shown to do what was asked.");
+  assert.equal(v.needs[0].line, "Its work so far is on a branch of its own. Nothing was merged.");
+  for (const text of [v.headline, v.needs[0].line, v.needs[0].title]) assert.doesNotMatch(text, /`|\bR\d+\b|verdict|\b[0-9a-f]{7,}\b/, text);
+  const failing = appView(base({ finished: [{ ...r, tests: "2 failed, 1 passed" }] }), opts);
+  assert.equal(failing.headline, "“Show the delivery date at checkout.” couldn't be finished: 2 of 3 tests still fail.");
+  const limit = appView(base({ finished: [{ ...r, status: "limit", summary: "every target cooling" }] }), opts);
+  assert.equal(limit.headline, "“Show the delivery date at checkout.” couldn't be finished: every agent reached its limit first.");
+});
+
 test("dismissed work isn't news, and an interrupted relay offers Resume", () => {
   const gone = relay({ phase: "finished", status: "stuck", endedAt: NOW - 2 * H, dismissed: true });
   const cut = relay({ id: "r9", ref: "r9", phase: "interrupted", status: "running", agent: null });
