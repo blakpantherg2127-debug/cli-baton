@@ -1,4 +1,4 @@
-// D-215: what a normal user tripped over on a real project (C:\Chouse, a session cut off mid-work and
+// D-215: what a normal user tripped over on a real project (a session cut off mid-work and
 // picked up with plain `cli-baton relay --pickup`), each fixed and checked here.
 import { test } from "node:test";
 import assert from "node:assert/strict";
@@ -637,7 +637,7 @@ test("D-218: Codex's own review sub-sessions are never taken for your latest ses
 
 test("D-218: agy sessions a program opened (a repeated 'You are …' opening, health pings) aren't taken for yours", async () => {
   const { peopleSessions } = await import("../src/acp-sessions.js");
-  const worker = (i) => ({ sessionId: `w${i}`, title: "You are the transliteration engine for nunci8, a karaoke pronunciation PWA." });
+  const worker = (i) => ({ sessionId: `w${i}`, title: "You are the transliteration engine for a karaoke app." });
   const kept = peopleSessions([worker(1), worker(2), worker(3), { sessionId: "p1", title: "Reply with just: ok" }, { sessionId: "p2", title: "Reply with exactly the JSON {\"ok\":true} and nothing else." }, { sessionId: "me", title: "Karaoke Lyrics Transliteration Engine" }, { sessionId: "me2", title: "You are right, fix the parser then" }]);
   assert.deepEqual(kept.map((s) => s.sessionId), ["me", "me2"]);
 });

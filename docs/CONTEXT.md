@@ -127,7 +127,7 @@ Claude: prefer small commits.
 
 - **Inject (automatic when the file exists):** the common part becomes a `memory` source on every
   call. No files are written.
-- **Render (opt-in):** `npx cli-baton memory render` writes CLAUDE.md, AGENTS.md and GEMINI.md.
+- **Render (opt-in):** `cli-baton memory render` writes CLAUDE.md, AGENTS.md and GEMINI.md.
   A file is written only if it is missing or carries the generated header. **A hand-written file is
   never overwritten**; it is reported as `MEMORY_CONFLICT`. With `--block`, the gateway manages
   only a marked block inside it and leaves the rest byte-for-byte. `memory status` shows drift.

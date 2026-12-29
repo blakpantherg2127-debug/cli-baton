@@ -101,7 +101,7 @@ On an error the target cools down by class:
 | `bad-output` | invalid JSON, schema or rule failure | none: next target, this call only |
 
 Cooldowns live in the shared state dir, so every process on the machine sees the same walls.
-`gw.clearCooldown(id?)` and `npx cli-baton cooldowns clear` reset them.
+`gw.clearCooldown(id?)` and `cli-baton cooldowns clear` reset them.
 
 ## `gw.stream(model, input, options?) → RunStream`
 
@@ -136,7 +136,7 @@ Every failure is a `GatewayError` with `cls`, `code`, `message`, `hint` and, whe
 | `RATE_LIMITED` | quota | The provider is rate-limiting this key. Lower concurrency for this target or add another target to the alias. |
 | `AUTH_REQUIRED` | auth | Sign in to the CLI once interactively (for example `claude` or `codex login`), or check the API key (Gemini CLI: GEMINI_API_KEY). |
 | `INSUFFICIENT_BALANCE` | auth | The API account has no credit left. Top it up or remove the target from the alias. |
-| `MODEL_NOT_FOUND` | auth | The configured model id is not available to this account. Run `npx cli-baton detect` to list models, then fix the target's `model`. |
+| `MODEL_NOT_FOUND` | auth | The configured model id is not available to this account. Run `cli-baton detect` to list models, then fix the target's `model`. |
 | `CLI_NOT_FOUND` | auth | Install the CLI and make sure it is on PATH, or set its *_BIN environment variable (for example CLAUDE_BIN) to the executable. |
 | `API_KEY_CONFLICT` | auth | An API-key variable is set that would make the CLI bill the API instead of your subscription. Unset it, or use the API adapter on purpose. |
 | `BACKEND_UNAVAILABLE` | transient | The backend is overloaded or unreachable. The gateway retries it after a short cooldown; nothing to do unless it persists. |
@@ -163,17 +163,17 @@ Every failure is a `GatewayError` with `cls`, `code`, `message`, `hint` and, whe
 | `STREAM_INTERRUPTED` | stream-interrupted | The backend failed after text was already streamed, so no failover was attempted. `partialText` has what arrived; retry the call. |
 | `ALL_TARGETS_COOLING` | exhausted | Every target is cooling down or over budget. Wait until `retryAt`, or add another backend to the alias. |
 | `ALL_TARGETS_FAILED` | exhausted | Every target was tried and none produced a valid answer. See `attempts` for each backend's reason. |
-| `ALL_TARGETS_UNAVAILABLE` | exhausted | Every target needs sign-in or is missing. Run `npx cli-baton doctor`. |
+| `ALL_TARGETS_UNAVAILABLE` | exhausted | Every target needs sign-in or is missing. Run `cli-baton doctor`. |
 | `SESSION_CORRUPT` | config | The session file could not be read. Delete it with `gw.sessions.delete(id)` or restore it from version control. |
 | `MEMORY_CONFLICT` | config | The file is hand-written, so it was left alone. Use block mode (`--block`) to manage only a marked section, or delete the file. |
-| `FORMAT_CHANGED` | other | This CLI version prints output cli-baton does not recognize (it was probably updated). cli-baton tried its fallback driver; update cli-baton, or pin a driver with `driver: "json"` on the target, and run `npx cli-baton doctor`. |
+| `FORMAT_CHANGED` | other | This CLI version prints output cli-baton does not recognize (it was probably updated). cli-baton tried its fallback driver; update cli-baton, or pin a driver with `driver: "json"` on the target, and run `cli-baton doctor`. |
 | `INTERNAL` | other | This looks like a bug in cli-baton. Please report it with the requestId. |
 <!-- ERROR_CODES:END -->
 
-## Server: `npx cli-baton serve [--port 4100] [--allow-agent]`
+## Server: `cli-baton serve [--port 4100] [--allow-agent]`
 
 It listens on 127.0.0.1 only and requires `Authorization: Bearer <token>`. The token comes from
-`CLI_BATON_TOKEN`, or is generated once into the shared state dir; `npx cli-baton token`
+`CLI_BATON_TOKEN`, or is generated once into the shared state dir; `cli-baton token`
 prints it. Requests with a browser `Origin` other than localhost are refused.
 
 | route | |
@@ -194,9 +194,9 @@ as the API key. For Python there is also `clients/python` (stdlib only).
 ## CLI
 
 ```
-npx cli-baton detect | status | doctor [--live] | quota [--cached] | serve | token
-npx cli-baton memory status | memory render [--block] [--dry-run] [--tools claude,codex,gemini]
-npx cli-baton sessions list | show <id> | handoff <id> | delete <id>
-npx cli-baton sessions export <id> [--out file] [--strip-paths] | import <file> [--from claude|codex] [--id name] | validate <file>
-npx cli-baton cooldowns clear [<target>]
+cli-baton detect | status | doctor [--live] | quota [--cached] | serve | token
+cli-baton memory status | memory render [--block] [--dry-run] [--tools claude,codex,gemini]
+cli-baton sessions list | show <id> | handoff <id> | delete <id>
+cli-baton sessions export <id> [--out file] [--strip-paths] | import <file> [--from claude|codex] [--id name] | validate <file>
+cli-baton cooldowns clear [<target>]
 ```

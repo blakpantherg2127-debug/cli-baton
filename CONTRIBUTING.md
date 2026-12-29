@@ -12,7 +12,7 @@ npm install
 npm test
 ```
 
-Node 22+. Tests use scripted fakes (`cli-baton/testing`), so they need no CLI logins or API keys
+Node 22.13 or newer. Tests use scripted fakes (`cli-baton/testing`), so they need no CLI logins or API keys
 and run the same on Windows, macOS and Linux.
 
 `npm test` runs through `packages/core/scripts/run-tests.mjs`, which gives the suite a state
@@ -21,8 +21,8 @@ folder of its own in your temp folder, so the tests never touch your own cli-bat
 
 ## Before a pull request
 
-- `npm test`, `npm run test:coverage` (core ≥ 85% lines), `npm run typecheck`, `npm run eval`
-  (handoff retention ≥ 90%), `npm run docs:check -w cli-baton`.
+- `npm test`, `npm run test:coverage` (core ≥ 90% lines), `npm run typecheck`, `npm run eval`
+  (handoff retention ≥ 95%), `npm run docs:check -w cli-baton`.
 - New adapters must pass `runAdapterConformance` ([docs/ADAPTERS.md](docs/ADAPTERS.md)) and spawn
   through `ctx.spawn` / fetch through `ctx.fetch`.
 - New error situations get a code with a fix hint in `src/errors.js`.
@@ -33,7 +33,8 @@ folder of its own in your temp folder, so the tests never touch your own cli-bat
 
 - No account rotation, no quota evasion, no features that help get around a provider's limits or
   terms. The gateway respects every wall it sees.
-- Adapters never add permission or sandbox-bypass flags to a CLI.
+- An adapter turns a CLI's own checks off only when the user chose `--permissions full`; the default is the CLI's own
+  automatic review.
 - No secrets in code, fixtures, logs or test output. A secret scan runs on commit
   (`node scripts/scan-secrets.mjs`); assemble fake key shapes at runtime in tests.
 - Keep the core small. Things that need a database or a daemon belong in a separate package.

@@ -64,7 +64,7 @@ delete the clone.
 </details>
 
 `cli-baton doctor` shows which CLIs it found, their versions, what each version supports, and how
-to fix anything missing. Where the guide says `npx cli-baton …`, type `cli-baton …`.
+to fix anything missing.
 
 ## Your first 15 minutes
 

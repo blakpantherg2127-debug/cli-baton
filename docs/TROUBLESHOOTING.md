@@ -3,17 +3,17 @@
 Start with these two commands. Both are read-only and make no model calls:
 
 ```bash
-npx cli-baton doctor     # each CLI found: version, what it supports, sign-in state, quota source
-npx cli-baton quota      # each subscription: usage per window, next reset, predicted wall
+cli-baton doctor     # each CLI found: version, what it supports, sign-in state, quota source
+cli-baton quota      # each subscription: usage per window, next reset, predicted wall
 ```
 
-If you're reporting a problem, `npx cli-baton bug-report` prints a redacted bundle: versions,
+If you're reporting a problem, `cli-baton bug-report` prints a redacted bundle: versions,
 capabilities, target states, and environment variable *names* only. It is printed in full before
 anything is saved, and it is never sent anywhere. Paste the parts you're comfortable sharing
 into the issue.
 
 If cli-baton says "cli-baton hit a bug it didn't expect", that's our bug, not your setup. It saved what
-happened (redacted, the last 5 crashes) in `crash.json` in its state folder; `npx cli-baton bug-report --last-crash`
+happened (redacted, the last 5 crashes) in `crash.json` in its state folder; `cli-baton bug-report --last-crash`
 adds the newest to the bundle.
 
 ## Things we hit for real, and what to do
@@ -59,7 +59,7 @@ test:relay"`.
 **"Codex: model is not supported when using Codex with a ChatGPT account"** (MODEL_NOT_FOUND)
 Your `~/.codex/config.toml` names a model your plan can't use. cli-baton picks the account's
 default model from `codex app-server` (`model/list`) when it detects Codex, so this only happens
-if you pinned `model` on a target. Run `npx cli-baton doctor` to see the models your account
+if you pinned `model` on a target. Run `cli-baton doctor` to see the models your account
 offers.
 
 **An agent answers with a warning instead of an answer** (for example "⚠ You do not have a
@@ -82,14 +82,14 @@ resets. Run `cli-baton watch --install --relay auto` once: it adds the hook that
 (`cli-baton doctor` says if it's missing). Or turn it off for every session with
 `"autoContinueAtUsageLimit": false` in `~/.claude/settings.json`.
 
-**No notification when Claude hit its limit.** The hook is opt-in: run `npx cli-baton hooks status`
+**No notification when Claude hit its limit.** The hook is opt-in: run `cli-baton hooks status`
 in the project (or `--user`), then `hooks install`. It uses Claude Code's `StopFailure` event
 (`rate_limit`). Its last event is in `.clibaton/last-wall.json`. Notifications use a Windows
 toast, `osascript` on macOS, or `notify-send` on Linux; if your desktop blocks them, the
 terminal notification (OSC 9) still shows in terminals that support it.
 
 **Every call fails with ALL_TARGETS_COOLING.** Every backend in the alias is waiting out a wall.
-The error carries `retryAt`. `npx cli-baton queue add …` runs the job after the reset, or you
+The error carries `retryAt`. `cli-baton queue add …` runs the job after the reset, or you
 can add another backend to the alias.
 
 **A CLI updated and calls now fail with FORMAT_CHANGED.** cli-baton saw output it doesn't
@@ -464,7 +464,7 @@ code is missing.
 | `RATE_LIMITED` | quota | The provider is rate-limiting this key. Lower concurrency for this target or add another target to the alias. |
 | `AUTH_REQUIRED` | auth | Sign in to the CLI once interactively (for example `claude`, `codex login`, `gemini`), or check the API key. |
 | `INSUFFICIENT_BALANCE` | auth | The API account has no credit left. Top it up or remove the target from the alias. |
-| `MODEL_NOT_FOUND` | auth | The configured model id is not available to this account. Run `npx cli-baton detect` to list models, then fix the target's `model`. |
+| `MODEL_NOT_FOUND` | auth | The configured model id is not available to this account. Run `cli-baton detect` to list models, then fix the target's `model`. |
 | `CLI_NOT_FOUND` | auth | Install the CLI and make sure it is on PATH, or set its *_BIN environment variable (for example CLAUDE_BIN) to the executable. |
 | `API_KEY_CONFLICT` | auth | An API-key variable is set that would make the CLI bill the API instead of your subscription. Unset it, or use the API adapter on purpose. |
 | `BACKEND_UNAVAILABLE` | transient | The backend is overloaded or unreachable. The gateway retries it after a short cooldown; nothing to do unless it persists. |
@@ -491,8 +491,8 @@ code is missing.
 | `STREAM_INTERRUPTED` | stream-interrupted | The backend failed after text was already streamed, so no failover was attempted. `partialText` has what arrived; retry the call. |
 | `ALL_TARGETS_COOLING` | exhausted | Every target is cooling down or over budget. Wait until `retryAt`, or add another backend to the alias. |
 | `ALL_TARGETS_FAILED` | exhausted | Every target was tried and none produced a valid answer. See `attempts` for each backend's reason. |
-| `ALL_TARGETS_UNAVAILABLE` | exhausted | Every target needs sign-in or is missing. Run `npx cli-baton doctor`. |
+| `ALL_TARGETS_UNAVAILABLE` | exhausted | Every target needs sign-in or is missing. Run `cli-baton doctor`. |
 | `SESSION_CORRUPT` | config | The session file could not be read. Delete it with `gw.sessions.delete(id)` or restore it from version control. |
 | `MEMORY_CONFLICT` | config | The file is hand-written, so it was left alone. Use block mode (`--block`) to manage only a marked section, or delete the file. |
-| `FORMAT_CHANGED` | other | This CLI version prints output cli-baton does not recognize (it was probably updated). cli-baton tried its fallback driver; update cli-baton, or pin a driver with `driver: "json"` on the target, and run `npx cli-baton doctor`. |
+| `FORMAT_CHANGED` | other | This CLI version prints output cli-baton does not recognize (it was probably updated). cli-baton tried its fallback driver; update cli-baton, or pin a driver with `driver: "json"` on the target, and run `cli-baton doctor`. |
 | `INTERNAL` | other | This looks like a bug in cli-baton. Please report it with the requestId. |

@@ -76,7 +76,7 @@ The real-agent path was checked end to end on Dec 18 with a stand-in for the `cl
 (`bench/stand-in-claude.mjs`). It answers like Claude Code and writes the reference solution, so
 it shows the plumbing works and nothing about what a real agent can do. It ran 3 tasks (JavaScript,
 Go and Python), and all 3 were driven, verified and judged correctly
-([results](../packages/core/bench/real-repos/results/2026-12-18-stand-in-claude.md)). 
+([results](../../packages/core/bench/real-repos/results/2026-12-18-stand-in-claude.md)). 
 
 On Windows, CI runs this same script on `windows-latest` with the stand-in CLI, on every change
 (the "real-agent kit on Windows" job). The JavaScript and Go tasks are driven, verified and judged

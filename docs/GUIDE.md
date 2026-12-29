@@ -1,14 +1,14 @@
 # The full guide
 
 Everything beyond the [README](../README.md): how `relay` and `continue` behave, what they may do on
-your machine, the measurements in full, the other commands, and the library.
+your machine, the measurements in full and the other commands. Building on cli-baton? See [LIBRARY.md](LIBRARY.md).
 
 - [Relay and continue](#relay-and-continue)
 - [Settings](#settings)
 - [What `relay` can and can't do](#what-relay-can-and-cant-do)
 - [Does it actually work?](#does-it-actually-work)
 - [More about the main path](#more-about-the-main-path)
-- [Experimental](#experimental): other commands, the MCP server, the library
+- [Experimental](#experimental): other commands, the MCP server
 - [What has been verified](#status)
 
 ## Relay and continue
@@ -209,10 +209,10 @@ Measured on real CLIs, not mocks ([full results, method and limits](bench/RESULT
 ## More about the main path
 
 ```bash
-npx cli-baton continue                     # open the next agent here, with the handoff loaded
-npx cli-baton relay --pickup                       # or let cli-baton finish it unattended
-npx cli-baton continue --on gemini --prompt "finish step 4"
-npx cli-baton continue --print --allow-edits --verify "npm test"   # headless: one agent turn, edits allowed
+cli-baton continue                     # open the next agent here, with the handoff loaded
+cli-baton relay --pickup                       # or let cli-baton finish it unattended
+cli-baton continue --on gemini --prompt "finish step 4"
+cli-baton continue --print --allow-edits --verify "npm test"   # headless: one agent turn, edits allowed
 ```
 
 A handoff is compact, so it leaves things out, but nothing is lost: its last line names the session
@@ -261,7 +261,7 @@ when you're away; OpenCode refuses to leave the project folder.
   or a signed webhook (`cli-baton events --webhook <https url>`;
   [details](TROUBLESHOOTING.md#relay-events-and-webhooks)).
 
-**Never miss a wall:** `npx cli-baton watch` notices when Claude Code **or Codex** hits its usage
+**Never miss a wall:** `cli-baton watch` notices when Claude Code **or Codex** hits its usage
 limit, even when you use them directly, from their own log records, with the exact reset time.
 cli-baton routes around that agent until the reset and notifies you. `watch --relay auto` also starts
 `relay --pickup` in that folder, so the task carries on without you. It checks the work with the test
@@ -392,13 +392,13 @@ Claude Code and Antigravity 1.5.22 or newer are asked live, which uses no tokens
 the relay keeps on this machine.
 
 ```bash
-npx cli-baton run "summarize what changed in src/" --model fast
-npx cli-baton quota                        # usage, next reset and predicted wall per subscription
+cli-baton run "summarize what changed in src/" --model fast
+cli-baton quota                        # usage, next reset and predicted wall per subscription
 ```
 
-**A Claude Code hook.** `watch` already covers this; the hook is the older way. `npx cli-baton hooks
+**A Claude Code hook.** `watch` already covers this; the hook is the older way. `cli-baton hooks
 install` adds an opt-in Claude Code hook to this project. When Claude hits its usage limit, you get
-a desktop notification to run `npx cli-baton continue`, and cli-baton routes around Claude until the
+a desktop notification to run `cli-baton continue`, and cli-baton routes around Claude until the
 reset. `hooks uninstall` removes it.
 
 **Inside Claude Code, Codex or Gemini CLI**, as an MCP server. Tell Codex "continue where
@@ -407,74 +407,11 @@ agent can also hand work to another model, or check quota before a long job.
 [Setup for each CLI](MCP.md):
 
 ```bash
-claude mcp add baton -- npx -y cli-baton mcp
+claude mcp add baton -- cli-baton mcp
 ```
 
-**In your own code**, as a library (`createGateway()` runs in your process, no server):
-
-```bash
-npm install cli-baton
-```
-
-```js
-// quickstart.mjs
-import { createGateway } from "cli-baton";
-
-const gw = await createGateway();            // auto-detects installed CLIs and API keys
-
-// One call, structured and validated, with failover across backends.
-const r = await gw.run("fast", "Name three prime numbers.", {
-  schema: { type: "object", required: ["primes"], properties: { primes: { type: "array", items: { type: "integer" } } } }
-});
-console.log(r.data.primes, "via", r.target);
-
-// A session that survives backend switches.
-await gw.run("best", "We're migrating to Postgres 17; the deadline is March 3.", { sessionId: "migration" });
-const next = await gw.run("best", "What's the deadline again?", { sessionId: "migration" });
-console.log(next.text, next.handoff ? `(continued from ${next.handoff.from})` : "");
-
-await gw.close();
-```
-
-```bash
-node quickstart.mjs
-```
-
-What the library handles for you:
-
-- **Failover that understands quota walls.** It parses "resets 5:10am" and "Resets in 163h20m",
-  and the backend sits out until exactly then, for every process on the machine.
-- **Portable sessions** in an [open format](spec/session-v1.md), so other tools can read and
-  continue them too.
-- **A context compiler** that fits each request to each backend's window and your budget, never
-  drops pinned items, and tells you what it kept.
-- **Correct process handling.** Prompts go on stdin, output is capped, and the whole process tree
-  is killed on timeout or abort, on Windows, macOS and Linux.
-
-Sessions and project memory live in `.clibaton/` in your project; add it to `.gitignore`. Every
-error has a class, a code and a fix hint; `npx cli-baton doctor` checks your setup.
-
-### The library, at a glance
-
-| | |
-| --- | --- |
-| `gw.run(model, input, opts)` | `model` is an alias (`"best"`) or a pinned target (`"@codex"`). `opts`: `schema`, `validate`, `sessionId`, `context`, `budget`, `mode`, `signal`, `timeoutMs`, `tags` |
-| `gw.stream(...)` | text deltas; failover only before the first delta |
-| `gw.status()` | every target's state (ready / cooling until … / unavailable / over-budget) |
-| `gw.on(event, fn)` | `attempt`, `cooldown`, `handoff`, `checkpoint`, `result`, `error` (redacted) |
-| `gw.sessions` | `get`, `list`, `note` (pinned facts), `handoff`, `delete` |
-| `gw.memory` | one `.clibaton/memory.md` → injected, or rendered to CLAUDE.md / AGENTS.md / GEMINI.md |
-| `npx cli-baton serve` | OpenAI-compatible server on 127.0.0.1 with a bearer token |
-| `npx cli-baton mcp` | MCP server, so Claude Code, Codex or Gemini CLI can delegate to another model or continue a session elsewhere |
-
-Packages in this repo:
-
-| Package | |
-| --- | --- |
-| [`cli-baton`](../packages/core) | the library, adapters, server, CLI, testing kit |
-| [`cli-baton-jobs`](../packages/jobs) | crash-proof batch jobs: checkpoints, supervisor, quota-aware scheduling, playbooks |
-| [`cli-baton-learn`](../packages/learn) | routing that learns from your ratings, per alias and slice |
-| [`clients/python`](../clients/python) | stdlib-only Python client for the server |
+**In your own code:** cli-baton is also a library, with an OpenAI-compatible local server, a Python client and
+batch jobs. See [LIBRARY.md](LIBRARY.md).
 
 ## Status
 
@@ -488,4 +425,4 @@ Pre-1.0. What has been verified on real CLIs (Windows):
   individual Google accounts, so an API key (or a Cloud project) is required.
 
 macOS and Linux are covered by CI (3 OSes × Node 22/24) with scripted fakes and a clean-container
-quickstart. See [CHANGELOG](../CHANGELOG.md) and [PROGRESS](PROGRESS.md).
+quickstart. See the [changelog](../CHANGELOG.md).

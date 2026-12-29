@@ -1,7 +1,7 @@
 # Folders without git: implementation plan
 
 **Goal:** a relay works in a folder without git, and `cli-baton undo` puts the folder back as it was.
-**Spec:** `docs/superpowers/specs/2026-12-25-no-git-folders-design.md`.
+**Spec:** `docs/internal/superpowers/specs/2026-12-25-no-git-folders-design.md`.
 **Architecture:** a git history in cli-baton's state folder, reached only through `--git-dir`/`--work-tree`
 arguments. The relay's own code hardly changes: it sees a repository whose one uncommitted change is what the
 session edited. What undo needs is kept apart from the relay's branch, as whole-folder snapshots.

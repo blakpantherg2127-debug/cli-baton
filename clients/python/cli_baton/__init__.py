@@ -1,7 +1,7 @@
-"""Python client for `npx cli-baton serve` (stdlib only).
+"""Python client for `cli-baton serve` (stdlib only).
 
     from cli_baton import Gateway
-    gw = Gateway()                       # token from CLI_BATON_TOKEN or `npx cli-baton token`
+    gw = Gateway()                       # token from CLI_BATON_TOKEN or `cli-baton token`
     r = gw.run("best", "Plan the migration", session_id="migrate-db")
     print(r.text, r.target)
 
@@ -55,10 +55,10 @@ def _default_token() -> str:
     tok = os.environ.get("CLI_BATON_TOKEN")
     if tok:
         return tok
-    npx = shutil.which("npx")
-    if not npx:
-        raise RuntimeError("set CLI_BATON_TOKEN (print it with `npx cli-baton token`)")
-    out = subprocess.run([npx, "cli-baton", "token"], capture_output=True, text=True, check=True)
+    cli = shutil.which("cli-baton")
+    if not cli:
+        raise RuntimeError("set CLI_BATON_TOKEN (print it with `cli-baton token`)")
+    out = subprocess.run([cli, "token"], capture_output=True, text=True, check=True)
     return out.stdout.strip()
 
 

@@ -604,7 +604,7 @@ export class Gateway {
     const dir = cwd ?? session.workspace?.root ?? session.meta?.cwd ?? (this.stateDir ? dirname(this.stateDir) : null);
     if (!dir) return null;
     // Only a map of the session's own project: a session continued from another folder would get
-    // a map of that folder's files (found for real: a Chouse session mapped to cli-baton's docs).
+    // a map of that folder's files (found for real: a Python project's session mapped to cli-baton's docs).
     // A worktree of the same repository counts as the same project (D-165).
     const origin = session.meta?.cwd ?? session.workspace?.root ?? null;
     if (origin && !(await sameRepository(origin, dir, this.closer.signal))) return null;

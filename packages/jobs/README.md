@@ -5,10 +5,10 @@ a supervisor restarts crashed workers, jobs pause at quota walls until the gatew
 playbooks map errors to retry-later / skip / pause / fail.
 
 ```bash
-npx cli-baton serve &
-CLI_BATON_TOKEN=$(npx cli-baton token) npx cli-baton-jobs create spec.yaml
-npx cli-baton-jobs start <job-id>
-npx cli-baton-jobs status <job-id>
+cli-baton serve &
+CLI_BATON_TOKEN=$(cli-baton token) cli-baton-jobs create spec.yaml
+cli-baton-jobs start <job-id>
+cli-baton-jobs status <job-id>
 ```
 
 ```yaml

@@ -8,7 +8,7 @@ const docs = (name) => fileURLToPath(new URL(`../../../docs/${name}`, import.met
 
 /** The error-code table in docs/API.md, from src/errors.js. */
 function apiDoc(doc) {
-  const table = ["| code | class | hint |", "| --- | --- | --- |", ...Object.entries(ERROR_CODES).map(([c, { cls, hint }]) => `| \`${c}\` | ${cls} | ${hint.replace(/\|/g, "\|")} |`)].join("\n");
+  const table = ["| code | class | hint |", "| --- | --- | --- |", ...Object.entries(ERROR_CODES).map(([c, { cls, hint }]) => `| \`${c}\` | ${cls} | ${hint.replace(/\|/g, "\|").replaceAll("npx cli-baton", "cli-baton")} |`)].join("\n");
   return doc.replace(/(<!-- ERROR_CODES:BEGIN[^>]*-->)[\s\S]*?(<!-- ERROR_CODES:END -->)/, `$1\n${table}\n$2`);
 }
 

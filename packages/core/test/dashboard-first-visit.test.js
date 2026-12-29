@@ -50,10 +50,10 @@ test("a first visit shows the three steps, escaped, and hides the empty sections
   for (const id of ["act1", "act2", "stats"]) assert.equal(els[id].hidden, true, `${id} is hidden`);
   const html = els.start.innerHTML;
   assert.equal((html.match(/<li>/g) ?? []).length, 3);
-  assert.match(html, /<code>npx cli-baton doctor<\/code><\/pre><button type="button" class="copy" data-copy="npx cli-baton doctor">copy<\/button>/);
-  assert.match(html, /<code>npx cli-baton continue<\/code>/);
-  assert.match(html, /<code>npx cli-baton relay &quot;Add a --json flag to the report command&quot; --verify &quot;npm test&quot;<\/code>/, "quotes escaped in the text");
-  assert.match(html, /data-copy="npx cli-baton relay &quot;Add a --json flag to the report command&quot; --verify &quot;npm test&quot;"/, "and in the copy button's attribute");
+  assert.match(html, /<code>cli-baton doctor<\/code><\/pre><button type="button" class="copy" data-copy="cli-baton doctor">copy<\/button>/);
+  assert.match(html, /<code>cli-baton continue<\/code>/);
+  assert.match(html, /<code>cli-baton relay &quot;Add a --json flag to the report command&quot; --verify &quot;npm test&quot;<\/code>/, "quotes escaped in the text");
+  assert.match(html, /data-copy="cli-baton relay &quot;Add a --json flag to the report command&quot; --verify &quot;npm test&quot;"/, "and in the copy button's attribute");
   assert.ok(!/"Add a/.test(html), "no raw quote anywhere");
   assert.match(html, /<a href="https:\/\/github\.com\/blakpantherg2127-debug\/cli-baton\/blob\/main\/docs\/QUICKSTART\.md" target="_blank" rel="noopener">the quickstart<\/a>/);
   // Phone layout: the steps keep a full-width copy button where other copy buttons are hidden.

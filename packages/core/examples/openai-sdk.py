@@ -1,5 +1,5 @@
-# Point the official OpenAI SDK at `npx cli-baton serve`:
-#   pip install openai ; CLI_BATON_TOKEN=$(npx cli-baton token) python examples/openai-sdk.py
+# Point the official OpenAI SDK at `cli-baton serve`:
+#   pip install openai ; CLI_BATON_TOKEN=$(cli-baton token) python examples/openai-sdk.py
 import os
 from openai import OpenAI
 

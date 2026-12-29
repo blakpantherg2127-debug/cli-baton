@@ -332,7 +332,7 @@ and why. P-entries were provisional choices made while the design awaited approv
   parser took two turns), walled 0/2, relay 2/2, with both agents walled and a reset waited out
   in each.
 - **D-72 A real project finds what benchmarks don't.** The first honest test ran on the
-  maintainer's drone-harness, in a scratch clone (a Python repo with 251 tests and a 7-minute
+  maintainer's robotics project, in a scratch clone (a Python repo with 251 tests and a 7-minute
   suite). The task was a real one: fix two bugs in `drone/preflight.py` and add its first tests,
   scored afterwards by acceptance tests written before any agent ran. It failed twice, both
   times because of cli-baton, never because of the agents:
@@ -950,7 +950,7 @@ and why. P-entries were provisional choices made while the design awaited approv
   real setting a user of gyp can change.
 - **D-131 No more checks until the existing ones are measured on accepted work.** Every bench number
   so far comes from scripted agents making mistakes the bench planted, so it shows that each check
-  catches what it was built to catch and nothing about how often it fires on good work. Rowan's
+  catches what it was built to catch and nothing about how often it fires on good work. The maintainer's
   metric is real tasks finished with no intervention, and a summary full of notes on ordinary work
   is one people stop reading. So Prompt 16 adds no check. `bench/history-notes.mjs` reads the last
   100 commits of four real projects (the maintainers accepted every one) as if an agent had just
@@ -980,7 +980,7 @@ and why. P-entries were provisional choices made while the design awaited approv
   sign in inside the cloud container that builds cli-baton (tried Dec 18), and there are no API keys
   there, so no real-agent run can happen here. A scripted run must never stand in for it. Instead,
   `scripts/real-agent-run.ps1` runs the real-repo bench with real Claude Code (and optionally Codex)
-  on Rowan's Windows PC in one command. It checks the tools and the sign-in first and leaves out
+  on the maintainer's Windows PC in one command. It checks the tools and the sign-in first and leaves out
   tasks whose project needs a tool the PC lacks. The path was checked end to end here with a
   stand-in CLI (`bench/stand-in-claude.mjs`) that answers like Claude Code and writes the reference
   solution: 3 of 3 tasks were driven, verified and judged. That shows the plumbing, not what an
@@ -1033,8 +1033,8 @@ and why. P-entries were provisional choices made while the design awaited approv
   In progress. A finished step that was the last thing said stays under Done as before. Offline
   fact retention is unchanged (97.9%, 98.3%, 97.9% at the three budgets). Found by running the beta
   guide (D-137), which now checks it.
-- **D-139 A preflight before the real-agent run.** Rowan's run takes about an hour of his Claude
-  plan, and every way it could fail on something about his PC (a missing tool, no sign-in, a
+- **D-139 A preflight before the real-agent run.** The maintainer's run takes about an hour of their Claude
+  plan, and every way it could fail on something about their PC (a missing tool, no sign-in, a
   project that won't install, a project whose tests already fail there) can be found without a
   relay. `real-agent-run.ps1 -Check` runs all of those steps and stops before the first relay;
   `real-repos.mjs --preflight` is the bench's part (it clones, installs and runs each project's
@@ -1104,16 +1104,16 @@ and why. P-entries were provisional choices made while the design awaited approv
   comes back from the branch) and checks the work against the corrected ask; with no correction,
   done stays done; if the branch is gone it refuses and says to start a new relay.
 - **D-145 Handoffs from three more real sessions.** `continue --show` on scratch copies of the
-  maintainer's latest Claude Code sessions in drone-harness (538 turns, 79 MB, 6 s), Chouse (99
-  turns) and bolex (55 turns) found two things a reader would trip on:
-  - Chouse's "latest request" was mostly an `<artifact-view-context>` block that the Claude desktop
+  maintainer's latest Claude Code sessions in a robotics project (538 turns, 79 MB, 6 s), a Python project (99
+  turns) and a small project (55 turns) found two things a reader would trip on:
+  - A Python project's "latest request" was mostly an `<artifact-view-context>` block that the Claude desktop
     app injects into user messages.
-  - bolex's was "Try again".
+  - A small project's was "Try again".
 
   Injected context blocks (`<…-context>`, `<…-activity>`, `<ide_…>`) are now dropped on import like
   `<system-reminder>`. A whole message that only says go ahead ("try again", "yes", "ok", "go on")
   counts as a bare step order, but "yes, use Postgres 17" does not. Fact retention is unchanged
-  (97.9–98.3%). drone-harness's handoff was right as it stood: its "Next step" is the agent's own
+  (97.9–98.3%). A robotics project's handoff was right as it stood: its "Next step" is the agent's own
   last plan.
 - **D-146 Never remove a worktree through a link.** Found by the first real-agent run, on Windows.
   The bench's setup links a shared `node_modules` into each checkout with a directory junction. On
@@ -1169,7 +1169,7 @@ and why. P-entries were provisional choices made while the design awaited approv
   it, and never by keeping the old behaviour.
   A real rerun showed two more ways Claude was still refused, both now covered. First, Claude Code
   runs commands in Git Bash on Windows and wrote the verify program as
-  `/c/Chouse/.venv/Scripts/python.exe`, which a `C:\…` rule doesn't match. So the rules also cover
+  `/c/shop/.venv/Scripts/python.exe`, which a `C:\…` rule doesn't match. So the rules also cover
   the `C:/…` and `/c/…` spellings. Second, it pipes output through `tail`, and each part of a pipe
   is checked on its own, so read-only `head` and `tail` are allowed too. Both were checked for real
   with the exact command that had been refused.
@@ -1179,7 +1179,7 @@ and why. P-entries were provisional choices made while the design awaited approv
   because two of the checker's behaviour checks failed, for reasons that had nothing to do with
   the work:
   - The project's shared virtualenv has the user's own checkout installed in editable mode. So a
-    `python -c "from chouse…"` run in the relay's worktree imported the user's unchanged code
+    `python -c "from shop…"` run in the relay's worktree imported the user's unchanged code
     ("unexpected keyword argument 'week'"). pytest was right only because the project's
     `pythonpath` setting puts `src` first.
   - The checker wrote its commands in PowerShell syntax (`& 'C:\…\python.exe' -c '…'`), and
@@ -1487,11 +1487,11 @@ and why. P-entries were provisional choices made while the design awaited approv
 - **D-165 What D-162–D-164 missed on real logs.** D-162–D-164 were built in the cloud, against
   synthetic fixtures. Checked on the maintainer's PC against scratch copies of 7 real sessions (5
   Claude Code, 2 Codex) and the 50 newest real logs, four things didn't hold:
-  - **The code map** was built from whatever folder cli-baton ran in. A Chouse session continued
+  - **The code map** was built from whatever folder cli-baton ran in. A Python project's session continued
     from the cli-baton folder got a map of cli-baton's own docs. Now a map is built only when that
     folder holds the session's own project: the same repository (a worktree counts), or a clone
-    sharing its first commit. Otherwise there's no map. On the real Chouse session in its own folder
-    (read only), the map lists Chouse's files and symbols.
+    sharing its first commit. Otherwise there's no map. On that real session in its own folder
+    (read only), the map lists a Python project's files and symbols.
   - **The format guard** reported routine records as unknown on every real import ("7027 records
     … skipped"), and `doctor` flagged both agents' logs as possibly changed on a machine where
     nothing had changed. The census of 50 real logs found 20 Claude Code kinds (`api-request-blob`,
@@ -1838,7 +1838,7 @@ and why. P-entries were provisional choices made while the design awaited approv
   used, and no MCP server or tool schema is added. A file of the same name the user already has is
   never replaced; it is refused and named. What was written is recorded with its hash, so
   `--uninstall` removes exactly that, and keeps a file the user has edited since. Not tried with the
-  real CLIs from the cloud: the maintainer's steps are in PROGRESS.md.
+  real CLIs from the cloud: the maintainer's steps are in internal/PROGRESS.md.
 
   Reviewed with `--show-brief` on cli-baton's own repository before merging, and fixed:
   - It said "Tests live in docs/spec/, named *.md". A spec document in a `spec/` folder counted
@@ -1907,7 +1907,7 @@ and why. P-entries were provisional choices made while the design awaited approv
   these two are made up, so whether a real quota or sign-in error is classed right is unknown.
   So the targets are tagged `experimental`: `doctor` says so, they join no default alias, and
   `continue` never picks them unless named (`--on pi`, `@opencode`). Removing the tag, per tool,
-  waits for the maintainer's run (PROGRESS.md, step 8). Measured: the adapter conformance kit
+  waits for the maintainer's run (internal/PROGRESS.md, step 8). Measured: the adapter conformance kit
   passes for both against the fake CLI (10 checks each), and the 12 tests in
   `test/more-agents.test.js` cover the imports, the arguments and the event parsing.
 - **D-182 The user chooses which models are used, and in what order.** D-171 put Claude Sonnet
@@ -2025,7 +2025,7 @@ and why. P-entries were provisional choices made while the design awaited approv
 
   Tested with a stand-in `tailscale` (from the commands in its source) and over loopback; the
   LAN listener is tested only where the CI machine has a private address. Not tried with a real
-  tailnet or a real phone: the maintainer's steps are in PROGRESS.md.
+  tailnet or a real phone: the maintainer's steps are in internal/PROGRESS.md.
 
 - **D-187 Relay events: one small log, read by everything else.** Other tools (a status bar, a
   bot, an agent with the MCP server) want to react to relays without reading cli-baton's state.

@@ -39,7 +39,7 @@ export const SESSIONS = [
       ["assistant", [N("Pushed the fix to #121."), N("Now waiting on CI again."), ...table([["#121", "split arguments", "9 pass"], ["#123", "worktree race", "running"]])]],
       ...waiting(6, "#123"),
       ["assistant", [R("The npm package is published from packages/core, not from the repo root."), N("Next I'll merge #119 and #120."), N("Done with the merges for now.")]],
-      ["user", [R("Hold #123 until Rowan has tried it on his PC."), N("Thanks, keep going with the rest.")]],
+      ["user", [R("Hold #123 until Sam has tried it on Windows."), N("Thanks, keep going with the rest.")]],
       ["assistant", [N("Understood, holding #123."), R("The changelog entry for 0.3.0 goes under the cli-baton heading in CHANGELOG.md."), N("I'm going to update the changelog next.")]]
     ]
   },

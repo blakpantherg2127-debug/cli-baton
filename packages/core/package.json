@@ -1,11 +1,11 @@
 {
   "name": "cli-baton",
   "version": "0.2.0",
-  "description": "One call surface over AI CLIs (claude, codex, agy, gemini) and APIs: failover, quota-aware cooldowns, and portable sessions that survive backend switches.",
+  "description": "When Claude Code or Codex hits its usage limit, another agent finishes the job.",
   "type": "module",
   "license": "MIT",
   "engines": {
-    "node": ">=22"
+    "node": ">=22.13"
   },
   "exports": {
     ".": {
@@ -61,17 +61,18 @@
     "url": "git+https://github.com/blakpantherg2127-debug/cli-baton.git",
     "directory": "packages/core"
   },
+  "homepage": "https://github.com/blakpantherg2127-debug/cli-baton#readme",
+  "bugs": "https://github.com/blakpantherg2127-debug/cli-baton/issues",
   "keywords": [
-    "ai",
-    "llm",
-    "cli",
-    "claude",
+    "claude-code",
     "codex",
-    "gemini",
+    "antigravity",
+    "coding-agent",
+    "ai-agents",
+    "usage-limit",
+    "rate-limit",
+    "handoff",
     "failover",
-    "quota",
-    "context",
-    "sessions",
-    "openai-compatible"
+    "cli"
   ]
 }

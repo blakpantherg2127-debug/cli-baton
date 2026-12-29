@@ -3,7 +3,7 @@
 // --uninstall removes exactly what was installed. A temporary HOME only; never the real one.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync } from "node:fs";
+import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, readdirSync, existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { spawnSync } from "node:child_process";
@@ -86,6 +86,15 @@ test("an older cli-baton skill, unedited, is updated in place", () => {
   const r = installSkill({ env: a.env, stateDir: a.state, self: "cli-baton" });
   assert.equal(r.installed.length, 2);
   assert.equal(r.refused.length, 0);
+});
+
+test("nothing cli-baton tells an agent or a user fetches it from npm, where the name isn't ours yet (D-306)", () => {
+  const a = home();
+  installSkill({ env: a.env, stateDir: a.state, self: "cli-baton" });
+  const skill = readFileSync(join(a.h, ".claude", "skills", "cli-baton", "SKILL.md"), "utf8");
+  assert.doesNotMatch(skill, /npx/); assert.match(skill, /never download or install it yourself/);
+  const root = new URL("../../../", import.meta.url), docs = readdirSync(new URL("docs/", root)).filter((f) => f.endsWith(".md") && f !== "DECISIONS.md").map((f) => `docs/${f}`);
+  for (const f of ["README.md", "packages/core/README.md", "packages/jobs/README.md", "clients/python/cli_baton/__init__.py", "packages/core/src/dashboard.js", ".github/ISSUE_TEMPLATE/bug_report.yml", ...docs]) assert.doesNotMatch(readFileSync(new URL(f, root), "utf8"), /\bnpx (?:-y |--yes )?cli-baton|"-y", ?"cli-baton"|npm (?:i|install) (?:-g )?cli-baton/, f);
 });
 
 test("cli-baton install-skill and --uninstall, with --for", () => {

@@ -42,11 +42,11 @@ afterwards; finished relay branches were left for review.
 - OpenCode and Pi on anything but small tasks (D-228).
 - Anyone other than the owner. This is what the beta is for.
 
-Tested agent versions and their quirks: [AGENT-VERSIONS.md](AGENT-VERSIONS.md).
+Tested agent versions and their quirks: [AGENT-VERSIONS.md](../AGENT-VERSIONS.md).
 
 ## For a tester: the first hour
 
-[BETA.md](BETA.md) has the install and a 15-minute walk-through. The most useful things to try:
+[BETA.md](../BETA.md) has the install and a 15-minute walk-through. The most useful things to try:
 
 1. On a real project, work with Claude Code or Codex until it hits its limit (or stop it mid-task),
    then run `cli-baton relay --pickup` in that folder. Did it finish what you were doing?

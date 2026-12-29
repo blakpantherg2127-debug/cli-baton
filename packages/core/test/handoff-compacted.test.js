@@ -157,7 +157,7 @@ test("a real desktop-app compaction summary: notice first, titles without colons
 
 for (const separator of [" ", "\n", "\n> "]) {
   test(`compacted session: quoted /goal excludes summary commentary (${JSON.stringify(separator)})`, () => {
-    const ask = "CAN YOU TEST NUNCI8 FROM THE API TO THE UI";
+    const ask = "CAN YOU TEST SHOPAPP FROM THE API TO THE UI";
     const summary = `This session is being continued from a previous conversation.
 1. Primary Request and Intent:
 - **Active /goal (Stop hook enforced):**${separator}"${ask}".

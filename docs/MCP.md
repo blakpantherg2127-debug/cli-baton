@@ -32,13 +32,13 @@ Errors come back as tool results with `isError: true`, the error code, and a fix
 ## Claude Code
 
 ```bash
-claude mcp add baton -- npx -y cli-baton mcp
+claude mcp add baton -- cli-baton mcp
 ```
 
 Or per project in `.mcp.json`:
 
 ```json
-{ "mcpServers": { "baton": { "command": "npx", "args": ["-y", "cli-baton", "mcp"] } } }
+{ "mcpServers": { "baton": { "command": "cli-baton", "args": ["mcp"] } } }
 ```
 
 For one run without changing any config:
@@ -53,14 +53,14 @@ claude -p "Call baton_status" --mcp-config baton.json --allowedTools "mcp__baton
 
 ```toml
 [mcp_servers.baton]
-command = "npx"
-args = ["-y", "cli-baton", "mcp"]
+command = "cli-baton"
+args = ["mcp"]
 ```
 
 For one run without changing any config:
 
 ```bash
-codex exec -c 'mcp_servers.baton.command="npx"' -c 'mcp_servers.baton.args=["-y","cli-baton","mcp"]' "Call baton_status"
+codex exec -c 'mcp_servers.baton.command="cli-baton"' -c 'mcp_servers.baton.args=["mcp"]' "Call baton_status"
 ```
 
 ## Gemini CLI
@@ -68,7 +68,7 @@ codex exec -c 'mcp_servers.baton.command="npx"' -c 'mcp_servers.baton.args=["-y"
 `~/.gemini/settings.json` (or `.gemini/settings.json` in a project):
 
 ```json
-{ "mcpServers": { "baton": { "command": "npx", "args": ["-y", "cli-baton", "mcp"] } } }
+{ "mcpServers": { "baton": { "command": "cli-baton", "args": ["mcp"] } } }
 ```
 
 In interactive Gemini CLI you approve each tool call. For headless runs (`gemini -p`), either

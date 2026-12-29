@@ -2,7 +2,7 @@
 // `StopFailure` hook (matcher `rate_limit`) that runs `cli-baton wall`. When Claude Code's turn ends
 // on its usage limit, cli-baton records the wall (so it routes around Claude until the reset), shows
 // a desktop notification, and sends a terminal notification sequence, all pointing at
-// `npx cli-baton continue`. StopFailure output can't appear in Claude Code's own UI (its docs: only
+// `cli-baton continue`. StopFailure output can't appear in Claude Code's own UI (its docs: only
 // `terminalSequence` is honored), hence the desktop notification.
 import { spawn } from "node:child_process";
 import { existsSync, readFileSync, writeFileSync, mkdirSync, copyFileSync, renameSync } from "node:fs";
@@ -77,7 +77,8 @@ export function settingsPath({ user = false, cwd = process.cwd(), env = process.
 
 /** The command the hook runs: npx when cli-baton came from npx, else this exact install. */
 export function hookCommand({ entry = process.argv[1], node = process.execPath } = {}) {
-  if (!entry || /[\\/]_npx[\\/]/.test(entry)) return "npx -y cli-baton wall --from claude";
+  if (!entry) return "cli-baton wall --from claude";
+  if (/[\\/]_npx[\\/]/.test(entry)) return "npx -y cli-baton wall --from claude";
   const fwd = (p) => p.replace(/\\/g, "/");
   return `"${fwd(node)}" "${fwd(entry)}" wall --from claude`;
 }

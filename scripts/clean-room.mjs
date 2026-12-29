@@ -1,7 +1,7 @@
 #!/usr/bin/env node
-// Follows the library quickstart in docs/GUIDE.md literally in an empty folder, the way a stranger would.
+// Follows the quickstart in docs/LIBRARY.md literally in an empty folder, the way a stranger would.
 //   node scripts/clean-room.mjs <cli-baton-x.y.z.tgz> [workdir]
-// The quickstart code is extracted verbatim from docs/GUIDE.md, so docs and test can't drift apart.
+// The quickstart code is extracted verbatim from docs/LIBRARY.md, so docs and test can't drift apart.
 // The quickstart runs sealed: PATH holds only Node, HOME is an empty folder and no API keys are
 // set, so no real CLI or login on this machine can answer. The only backend is a local
 // OpenAI-compatible fake (OPENAI_API_KEY + OPENAI_BASE_URL + OPENAI_MODEL, as the guide documents),
@@ -43,10 +43,10 @@ function sealedEnv(extra = {}) {
   return env;
 }
 
-// 1. The quickstart code, verbatim from the guide.
-const guide = readFileSync(join(ROOT, "docs", "GUIDE.md"), "utf8");
+// 1. The quickstart code, verbatim from its page.
+const guide = readFileSync(join(ROOT, "docs", "LIBRARY.md"), "utf8");
 const block = [...guide.matchAll(/```js\r?\n([\s\S]*?)```/g)].map((m) => m[1]).find((c) => c.startsWith("// quickstart.mjs"));
-check(!!block, "docs/GUIDE.md has a quickstart.mjs block");
+check(!!block, "docs/LIBRARY.md has a quickstart.mjs block");
 if (!block) process.exit(1);
 
 // 2. A local OpenAI-compatible fake that answers like a model would.

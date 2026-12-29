@@ -15,7 +15,7 @@ test("infer verify: the agent's own wrappers and output filters come off; chaine
   assert.equal(cleanCommand("bash -lc 'npm test'", "linux"), "npm test");
   assert.equal(cleanCommand("powershell.exe -NoProfile -Command npx vitest run tests/a.test.ts", "win32"), "npx vitest run tests/a.test.ts");
   assert.equal(cleanCommand("npm test 2>&1 | tail -30", "linux"), "npm test");
-  assert.equal(cleanCommand("& 'C:\\Chouse\\.venv\\Scripts\\python.exe' -m pytest -q", "win32"), '"C:\\Chouse\\.venv\\Scripts\\python.exe" -m pytest -q');
+  assert.equal(cleanCommand("& 'C:\\shop\\.venv\\Scripts\\python.exe' -m pytest -q", "win32"), '"C:\\shop\\.venv\\Scripts\\python.exe" -m pytest -q');
   assert.equal(cleanCommand("cd packages/core && node --test", "linux"), null);
   assert.equal(cleanCommand("npm ci && npm test", "linux"), null);
   assert.equal(cleanCommand("pytest -k 'slow and not db'", "win32"), null, "cmd would pass the single quotes through");

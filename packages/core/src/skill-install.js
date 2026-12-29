@@ -18,7 +18,7 @@ export const codexDir = (env = process.env) => env.CODEX_HOME || join(home(env),
 
 const sha = (s) => createHash("sha256").update(s).digest("hex");
 
-const RUN = (self) => `Run cli-baton's commands in the user's project folder with your shell tool. If \`${self}\` is not found, try \`npx cli-baton\`.`;
+const RUN = (self) => `Run cli-baton's commands in the user's project folder with your shell tool. If \`${self}\` is not found, say so and stop: never download or install it yourself.`;
 
 /** What the skill tells the agent: plain words in, cli-baton commands out. */
 export function skillBody(self = "cli-baton") {

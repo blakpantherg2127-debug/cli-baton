@@ -86,7 +86,7 @@ The 3 newest behaviours end correctly with or without completion verification (4
 and the summary names what each one added in all 45 runs both ways: those notes don't depend on
 verification. What these runs show is that the relay's checks catch what scripted agents do on
 purpose and leave honest work alone; they don't show how often a real agent finishes, which only a
-run with a signed-in agent can measure ([docs/REAL-AGENT-RUN.md](../REAL-AGENT-RUN.md)). Per-run
+run with a signed-in agent can measure ([how to run it](../internal/REAL-AGENT-RUN.md)). Per-run
 tables:
 [with verification](../../packages/core/bench/real-repos/results/2026-12-18-all-9.md),
 [without](../../packages/core/bench/real-repos/results/2026-12-18-all-9-no-verification.md),

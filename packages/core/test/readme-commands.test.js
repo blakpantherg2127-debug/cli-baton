@@ -11,7 +11,7 @@ import { fileURLToPath } from "node:url";
 
 const CLI = fileURLToPath(new URL("../bin/cli-baton.js", import.meta.url));
 // The README and the full guide, which holds what the README leaves out (D-232).
-const README = ["README.md", "docs/GUIDE.md"].map((f) => readFileSync(fileURLToPath(new URL(`../../../${f}`, import.meta.url)), "utf8")).join("\n");
+const README = ["README.md", "docs/GUIDE.md", "docs/LIBRARY.md"].map((f) => readFileSync(fileURLToPath(new URL(`../../../${f}`, import.meta.url)), "utf8")).join("\n");
 const home = mkdtempSync(join(tmpdir(), "readme-cmds-"));
 const env = { ...process.env, HOME: home, USERPROFILE: home, XDG_STATE_HOME: join(home, "s"), LOCALAPPDATA: join(home, "l") };
 const helpOf = (...a) => { const r = spawnSync(process.execPath, [CLI, "help", ...a], { cwd: home, encoding: "utf8", env }); return `${r.stdout}\n${r.stderr}`; };

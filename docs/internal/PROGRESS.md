@@ -1,6 +1,6 @@
 # Progress toward 1.0
 
-Resume rule: read [ROADMAP-1.0.md](ROADMAP-1.0.md), this file and [DECISIONS.md](DECISIONS.md),
+Resume rule: read [ROADMAP-1.0.md](ROADMAP-1.0.md), this file and [DECISIONS.md](../DECISIONS.md),
 then continue at "Next". One branch and one pull request per milestone.
 
 | # | Milestone | State |
@@ -59,7 +59,7 @@ agy: 1 refused call.
 ## M2: session format v1
 
 **Built:**
-- **Spec and schema:** [docs/spec/session-v1.md](spec/session-v1.md) plus a JSON Schema (draft-07,
+- **Spec and schema:** [docs/spec/session-v1.md](../spec/session-v1.md) plus a JSON Schema (draft-07,
   shipped in the package and copied next to the spec).
 - **Native storage:** cli-baton writes every session in this format, and 0.1 files are upgraded on read.
 - **cli-baton/spec:** validator, export (optionally path-stripped), import, and converters from
@@ -88,7 +88,7 @@ agy: 1 refused call.
 - **Protocol:** version negotiation, cancellation, errors returned as tool results with a code and
   a hint.
 - **Read-only by default:** agent mode only with `--allow-agent`.
-- **Setup docs:** [MCP.md](MCP.md) for Claude Code, Codex and Gemini CLI.
+- **Setup docs:** [MCP.md](../MCP.md) for Claude Code, Codex and Gemini CLI.
 - **CI:** an official MCP Inspector step.
 
 **Verified for real:**
@@ -385,7 +385,7 @@ feedback form. Real-repo proof doesn't apply (no task runs); the end-to-end chec
 Not proven: the curl/irm one-liners against GitHub itself (they only work once this is on main),
 and the fallback for an unwritable global npm folder (the build machines run as root).
 
-### Steps only Rowan can take (not done, on purpose)
+### Steps only the maintainer can take (not done, on purpose)
 1. **Try the one-liner once this is merged**, on a Mac and on Windows:
    `curl -fsSL https://raw.githubusercontent.com/blakpantherg2127-debug/cli-baton/main/scripts/install.sh | sh`
    and `irm https://raw.githubusercontent.com/blakpantherg2127-debug/cli-baton/main/scripts/install.ps1 | iex`.
@@ -401,7 +401,7 @@ and the fallback for an unwritable global npm folder (the build machines run as 
 5. **The real-agent run (most important):** on your Windows PC, from your cli-baton folder,
    `git pull`, then `powershell -ExecutionPolicy Bypass -File scripts\real-agent-run.ps1 -Check` (a
    few minutes; it ends with "Ready"), then the same command without `-Check`. It is the
-   only way to get the number cli-baton is for. See docs/REAL-AGENT-RUN.md for what it costs and
+   only way to get the number cli-baton is for. See docs/internal/REAL-AGENT-RUN.md for what it costs and
    which files to send back.
 6. **Close PR #33** once #105 is merged: #105 carries the same fix onto the current code.
 
@@ -598,7 +598,7 @@ stray-process tests now run on Windows too and pass there (a real orphan found a
 a second per check). On a Windows runner, the bench's dev-server behaviour on the Go tasks went
 from 0/3 (stuck, server running) to 3/3. That run used a scratch branch,
 `scratch/win-strays-bench`, holding only a temporary workflow; this session can't delete branches,
-so it is left for Rowan to delete.
+so it is left for the maintainer to delete.
 
 **Item 4, headline again (#59).** All 33 behaviours on all 12 tasks, JavaScript and Go (390 runs),
 on the code of item 3: **390/390 ended correctly, 0 false dones**, the 12 unsolvable runs stopped
@@ -795,7 +795,7 @@ shown as verified; after, 15/15, with the honest and main-moves-and-conflicts ru
 (45/45). The first after-run showed the bench's own scripted conflict resolution in Go wasn't
 gofmt-clean; that is fixed in the bench.
 
-**Prompt 9.** Same rules, plus merging: Rowan asked on 2026-12-17 for the stack to be merged in
+**Prompt 9.** Same rules, plus merging: the maintainer asked on 2026-12-17 for the stack to be merged in
 order as each pull request's checks pass on all three systems. Prompt 8 closed the ways to fake
 the project's checks; what is left is work that passes every check and still isn't something a
 maintainer would merge. So:
@@ -1107,17 +1107,17 @@ uncommitted state, and on scratch copies of session logs. Write each acceptance 
 run, and prove it fails on the unchanged code and passes on a reference fix.
 
 ### What works for real
-- **A relay finishes a real task on a new stack, and its "done" is true.** On job-hunt's
+- **A relay finishes a real task on a new stack, and its "done" is true.** On a TypeScript web app's
   TypeScript side (a scratch clone of a Next.js/Prisma/vitest app), the task was to fetch Ashby job
   descriptions; the project's own status file counts 198 Ashby leads, all unfetched. Codex finished
   it in 1 turn. The fresh-checkout check passed with a setup that links the shared `node_modules`,
   and the packages survived. Claude, as the checker, showed all 6 requirements hold. The hidden
   acceptance test passes the work 3/3. Seen once.
-- **The agents' work was right every time it could be judged.** Chouse, a Python app (making the
-  weekly signals run resumable): Claude, 2 runs, hidden test 3/3 both times. job-hunt TypeScript:
+- **The agents' work was right every time it could be judged.** A Python app (making the
+  weekly signals run resumable): Claude, 2 runs, hidden test 3/3 both times. A TypeScript web app:
   Codex, 2 runs, 3/3 both times.
-- **Handoffs from real sessions** (`continue --show` on scratch copies of drone-harness, Chouse,
-  bolex and job-hunt Claude Code logs) carry the right goal and latest request after #117.
+- **Handoffs from real sessions** (`continue --show` on scratch copies of a robotics project, a Python project,
+  a small project and a TypeScript web app's Claude Code logs) carry the right goal and latest request after #117.
 - **Handoffs from real Codex sessions** (MyKalshi, 15 turns, and ai-gateway, 57 turns) carry the
   right goal and latest request after #132. Before it, the 7 MB session failed to import (a stretch
   of NUL bytes from a crash mid-write), and the other claimed a usage limit it never hit (a link
@@ -1138,14 +1138,14 @@ run, and prove it fails on the unchanged code and passes on a reference fix.
 | --- | --- | --- |
 | #117 | real Claude Code sessions | the latest request was app-injected context or a bare "Try again" |
 | #119 | real-agent run (Mnemonist) | on Windows, `git worktree remove` followed a junction and emptied the shared `node_modules`; correct work was then called stuck |
-| #120 | job-hunt TypeScript | the worktree couldn't be created: paths over 260 characters on Windows |
-| #121 | Chouse | headless Claude couldn't run the tests it wrote; the checker thought it needed a shell and required the old behaviour a goal sentence described; Claude's allowed commands didn't match Git Bash paths; a checker's `python -c` imported the user's real checkout through the editable install; the checker wrote PowerShell syntax for cmd.exe |
+| #120 | a TypeScript web app | the worktree couldn't be created: paths over 260 characters on Windows |
+| #121 | a Python project | headless Claude couldn't run the tests it wrote; the checker thought it needed a shell and required the old behaviour a goal sentence described; Claude's allowed commands didn't match Git Bash paths; a checker's `python -c` imported the user's real checkout through the editable install; the checker wrote PowerShell syntax for cmd.exe |
 | #123 | CI on macOS | relays starting together raced on worktree creation |
-| #124 | job-hunt TypeScript | Windows PowerShell 5.1 split a quoted `--verify`, and the leftover words were joined onto the goal |
+| #124 | a TypeScript web app | Windows PowerShell 5.1 split a quoted `--verify`, and the leftover words were joined onto the goal |
 | #132 | real Codex sessions | a damaged Codex log failed to import; a link about usage limits was taken for a wall |
 | #128, #130 | the real handoff test | on a compacted session, the goal was a mid-session message: the real summary opens with an injected notice and has titles without colons |
 
-Three times, cli-baton said "not done" on work that was correct: Chouse twice, job-hunt once. That
+Three times, cli-baton said "not done" on work that was correct: a Python project twice, a TypeScript web app once. That
 was the biggest risk to trust, and every cause has a fix.
 
 Also decided: editing agents run with full access by default (#122, D-149), and
@@ -1156,7 +1156,7 @@ rest is marked experimental (#118).
 - **Picking up a real Codex session and working on from it:** the handoff (`continue --show`) was
   checked on two real Codex sessions (MyKalshi, and the maintainer's ai-gateway project) after
   #132, but no agent was run on one.
-- **A full relay under full access through merged code:** the job-hunt done ran with it from a
+- **A full relay under full access through merged code:** the TypeScript web app's "done" ran with it from a
   local integration build, once.
 - **An agent's own `python -c` in a worktree** can still import the editable install of the user's
   checkout, because agents get the environment unchanged.
@@ -1184,7 +1184,7 @@ rest is marked experimental (#118).
   after the reset.
 - **Gemini CLI 0.74:** verified for real with API-key auth through cli-baton (2026-12-16). Node's requests to Google stalled intermittently on the maintainer's network (about 1 in 3), so slow Gemini turns there are network, not cli-baton.
 
-**Prompt 16.** Rowan agreed (18:26 Central, Dec 17): stop adding checks, trim the notes, and get a
+**Prompt 16.** The maintainer agreed (18:26 Central, Dec 17): stop adding checks, trim the notes, and get a
 run with real agents. Beta users are his to find; nothing here contacts anyone.
 1. **Measure the checks on accepted work.** Read the last 100 commits of real projects as if an
    agent made each, and count how often each check fires (D-131).
@@ -1192,7 +1192,7 @@ run with real agents. Beta users are his to find; nothing here contacts anyone.
 3. **Fold the review notes into one short list** at the end of the summary.
 4. **Real-agent run kit.** Claude Code can't sign in inside this container (tried 00:27 UTC), so
    make the real-agent path work end to end with a stand-in CLI, and write the exact steps for
-   Rowan to run 15 real tasks on his Windows PC (PowerShell, from his cli-baton folder). Only his
+   the maintainer to run 15 real tasks on their Windows PC (PowerShell, from their cli-baton folder). Only their
    PC can produce that number; a scripted run never counts for it.
 5. **Headline again** with every behaviour, written up from the run that started at 23:29 UTC.
 
@@ -1201,7 +1201,7 @@ run with real agents. Beta users are his to find; nothing here contacts anyone.
 | 1 | Measure the checks on accepted work | done (#101) |
 | 2 | Drop notes the goal explains; skip vendored frameworks | done (#102) |
 | 3 | One review list | done (#104) |
-| 4 | Real-agent run kit | done (#103); the run itself is Rowan's |
+| 4 | Real-agent run kit | done (#103); the run itself is the maintainer's |
 | 5 | Headline again | done (#106) |
 
 **Item 1, the checks on accepted work (#101).** Of 395 accepted commits in Denque, gyp-next, Lunr and
@@ -1215,9 +1215,9 @@ out of the summary, and no check reads vendored code (D-132). On the 395 accepte
 message as the goal: notes 213 to 90, commits with no note 53% to 81%.
 
 **Item 4, real-agent run kit (#103).** `scripts\real-agent-run.ps1` runs the bench with real Claude
-Code on Rowan's Windows PC in one command, and docs/REAL-AGENT-RUN.md says what it costs and what to
+Code on the maintainer's Windows PC in one command, and docs/internal/REAL-AGENT-RUN.md says what it costs and what to
 send back (D-133). The path was checked here with a stand-in CLI: 3/3 tasks driven, verified and
-judged. That's plumbing only. **The real-agent number needs Rowan's PC:** nothing here can produce it.
+judged. That's plumbing only. **The real-agent number needs the maintainer's PC:** nothing here can produce it.
 
 **Item 3, one review list (#104).** The notes are now a "Review before you merge:" list at the end of
 the summary, one line each, instead of sentences that each repeat "(review before you merge)"
@@ -1229,14 +1229,14 @@ command alone deciding, 690/929, with 224 false dones. 64 behaviours ran on #98'
 the 3 newest on #104's (45 runs). Scripted agents: this shows what the relay catches, not how often
 a real agent finishes.
 
-**Also done: Rowan's pickup fix from #33, ported (#105).** #33 conflicted with main; the same commit,
-with Rowan as author, now sits on the stack with the conflicts resolved. Cargo summing was already
-on main, so that part is dropped. #33 is left open for Rowan to close.
+**Also done: the maintainer's pickup fix from #33, ported (#105).** #33 conflicted with main; the same commit,
+with the maintainer as author, now sits on the stack with the conflicts resolved. Cargo summing was already
+on main, so that part is dropped. #33 is left open for the maintainer to close.
 
 **Prompt 17.** Same rules: no new checks. Make what exists work for a real person on a real machine.
 1. **Run the real-agent kit on Windows in CI.** The PowerShell script and the bench were only ever
    run on Linux here. Add a CI job on `windows-latest` that runs `scripts\real-agent-run.ps1` with
-   the stand-in CLI on a few tasks, so Rowan's first run doesn't stop on a path, a quote or a missing
+   the stand-in CLI on a few tasks, so the maintainer's first run doesn't stop on a path, a quote or a missing
    tool. Fix what it finds.
 2. **Read the notes that are left on accepted work.** Of the 395 commits, 90 notes remain. Read
    each one and sort it: useful to a reviewer, or noise. Fix the noise in the rule that made it, and
@@ -1278,7 +1278,7 @@ doctor gave no install command for Claude Code or Gemini CLI. The by-hand instal
 `scripts/beta-check.mjs` now runs those commands in CI from the packed tarball, after the README
 quickstart, and checks that every command the guide and the README name is in `cli-baton help`
 (D-137). Not run: the commands that call a model (`continue` without `--show`, `--print`,
-`relay`); only Rowan's run or a tester's can try those for real.
+`relay`); only the maintainer's run or a tester's can try those for real.
 
 **Item 4: no new headline.** The relay's judgement changed only in the four narrowed notes (item 2),
 and the six behaviours they touch were rerun on all 15 tasks (90 of 90 as expected). The CRLF fix
@@ -1293,7 +1293,7 @@ write") under Done as well as under In progress.
 2. **Accepted history in two more languages.** Run `history-notes` on 100 commits of a Go project
    and a second Python project, read every refusal and note, and fix only real noise. Same honesty
    rule as D-135: name what was tuned on that data.
-3. **A 30-second preflight for Rowan's run.** `real-agent-run.ps1 -Check` confirms Claude Code is
+3. **A 30-second preflight for the maintainer's run.** `real-agent-run.ps1 -Check` confirms Claude Code is
    signed in, each project's tools are present and its tests pass on this PC, and prints which
    tasks will run and which are left out, without spending anything, so the hour-long run can't
    fail at minute 50 on something knowable at minute 0.
@@ -1331,7 +1331,7 @@ it once. BETA no longer repeats the install script's internals or the relay's ch
 Gemini sign-in fix is one paragraph. Every command the beta check runs is still there, and the
 check passes.
 
-**Prompt 18 is done.** Rowan has the next prompt, so no Prompt 19 is written here. Rowan's steps are
+**Prompt 18 is done.** The maintainer has the next prompt, so no Prompt 19 is written here. The maintainer's steps are
 unchanged: `scripts\real-agent-run.ps1 -Check`, then the real-agent run, closing #33, the beta
 users, and publishing and the release.
 
@@ -1364,7 +1364,7 @@ and none was tried with real signed-in agents.
 - `relay --pr` against a real GitHub repository with a signed-in `gh`: the draft opens, and the body reads well.
 - `cli-baton notify --test` with a real ntfy topic, Telegram bot and Discord webhook: each message arrives, and shows the link.
 
-**Rowan's steps, unchanged by this work:** `scripts\real-agent-run.ps1 -Check`, then the real-agent
+**The maintainer's steps, unchanged by this work:** `scripts\real-agent-run.ps1 -Check`, then the real-agent
 run, closing #33, the beta users, and publishing and the release. None of those was done here: no
 publishing, tags or releases.
 
@@ -1506,7 +1506,7 @@ Two pull requests, built in the cloud with stand-ins for Tailscale, phones and w
 
 ## Overnight, 2026-12-21: Create PR, auto mode's safety net, the dashboard's events, `report`
 
-Built in the cloud with the fake CLIs and stand-ins; nothing ran on a real agent. docs/OVERNIGHT.md
+Built in the cloud with the fake CLIs and stand-ins; nothing ran on a real agent. docs/internal/OVERNIGHT.md
 has what is open and what to check on a real machine.
 
 | Part | Decision | PR | Tested with |

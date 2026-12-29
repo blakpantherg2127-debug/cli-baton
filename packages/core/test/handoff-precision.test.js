@@ -36,7 +36,7 @@ test("table rows, status lines, narration and echoes of the request are never de
 
 test("a request to do something now isn't a fact; a lasting instruction is", () => {
   for (const s of ["Fix #121 and push.", "Open the PR.", "Great, open the PR.", "And open the PR when it's ready.", "Find out why and fix it.", "Look at the workflow and speed it up.", "Can you also handle rate limits?"]) assert.equal(notAFact(s, true), true, s);
-  for (const s of ["Never force-push main.", "Don't touch the Windows CI matrix; it stays on Node 22 and 24.", "Use the same lock file, src/lock.js, instead of a new mechanism.", "Hold #123 until Rowan has tried it.", "Split the slow e2e tests into their own job."]) assert.equal(notAFact(s, true), false, s);
+  for (const s of ["Never force-push main.", "Don't touch the Windows CI matrix; it stays on Node 22 and 24.", "Use the same lock file, src/lock.js, instead of a new mechanism.", "Hold #123 until Sam has tried it.", "Split the slow e2e tests into their own job."]) assert.equal(notAFact(s, true), false, s);
   for (const s of ["Run 3: 321 passed, 0 failed.", "Still waiting on the Windows job for #120.", "You want exports over 100,000 rows to stream.", "That looks good."]) assert.equal(notAFact(s, false), true, s);
   assert.equal(notAFact("The orders table has 42 million rows.", false), false);
 });
