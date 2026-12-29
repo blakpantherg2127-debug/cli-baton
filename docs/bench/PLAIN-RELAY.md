@@ -28,21 +28,31 @@ a hidden check, the project's own tests and its type check.
 nothing to catch, and it isn't free. What relay adds is carrying on past a usage limit
 ([RelayBench](RELAY.md): 8 of 8 finished, against 1 of 8 with nobody there).
 
-## Again, five days later (2026-12-28, 8 runs each)
+## Again, five days later (2026-12-28, 32 runs)
 
-The same tasks with Codex (gpt-6.1-sol) first and Claude Opus checking, after changes to what the check reads and runs.
+The same tasks, after changes to what the check reads and runs, and to how often cli-baton asks git and the agents:
 
 | | right when it said "done" | wrong "done" | seconds (average) | tokens (average) |
 | --- | --- | --- | --- | --- |
-| plain, Codex | 8 of 8 | 0 | 85 | 29,752 |
-| relay, Codex first | 8 of 8 | 0 | 120 | 37,363 |
+| plain, Opus | 8 of 8 | 0 | 49 | 63,800 |
+| relay, Opus first | 8 of 8 | 0 | 84 | 74,951 |
+| plain, Codex | 8 of 8 | 0 | 70 | 27,553 |
+| relay, Codex first | 8 of 8 | 0 | 95 | 36,113 |
 
-Relay took 41% longer and used 26% more tokens, against 62% and 46% for Codex first in the round above.
+What relay adds, compared with the plain prompt of the same round:
 
-**The check caught a real mistake.** On cli-args the agent's first version passed the project's tests, and the check sent it
-back: the help text was indented wrongly for options without a short name. That version fails one of the eight hidden tests; the
-one after it passes all eight. In the other seven tasks it sent nothing back. The plain prompt got cli-args right this time,
-so this shows that the check can catch a mistake, not that relay is right more often.
+| | 23 December | 28 December |
+| --- | --- | --- |
+| Opus first | 128% longer, 49% more tokens | 71% longer, 17% more tokens |
+| Codex first | 62% longer, 46% more tokens | 36% longer, 31% more tokens |
+| both together | 86% longer, 48% more tokens | 50% longer (30 seconds a task), 22% more tokens |
+
+**An earlier Codex round that evening** (16 more runs, 8 of 8 each, 85 and 120 seconds, 29,752 and 37,363 tokens) isn't in the
+table: it ran before the last of those changes and with a game open on the same computer. **There the check caught a real
+mistake.** On cli-args the agent's first version passed the project's tests, and the check sent it back: the help text was
+indented wrongly for options without a short name. That version fails one of the eight hidden tests; the one after it passes
+all eight. The check sent nothing else back in the 24 relay runs of that day. The plain prompt got cli-args right too, so this shows
+that the check can catch a mistake, not that relay is right more often.
 
 ## Limits (read before citing)
 
@@ -52,7 +62,8 @@ so this shows that the check can catch a mistake, not that relay is right more o
   to trim three starting items; the request only says to pass options on, and the constructor itself
   doesn't trim. That line was dropped and the four recorded results, both arms alike, were judged again.
   Before that, each row read 7 of 8. The check in the
-  repository still had that line until 2026-12-28, so denque-from was judged again in the second round too, both arms alike.
+  repository still had that line until 2026-12-28, so denque-from was judged again in that evening's first
+  round too, both arms alike.
 - **Eight runs a row** can't show a rare failure: 0 of 16 still allows a rate of up to about 20%.
 - Earlier results with scripted agents ([REAL-REPOS.md](REAL-REPOS.md)) show what the check catches when an
   agent does go wrong. They don't show how often real ones do.

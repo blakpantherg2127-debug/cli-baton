@@ -129,9 +129,9 @@ repo, with no model call and no change.
 - **False "done":** none in 929 runs with scripted agents that cheat, crash or stop early. With the test command
   alone deciding, 224 ([method](docs/bench/REAL-REPOS.md#everything-at-once)).
 
-**When you don't need it:** a task that fits inside your usage limit. On [eight of those, run
-twice](docs/bench/PLAIN-RELAY.md), one agent with a careful prompt got every one right. So did `relay`,
-but it took about twice as long and about 50% more tokens. On [nine harder tasks](docs/bench/HARD-TASKS.md)
+**When you don't need it:** a task that fits inside your usage limit. On [eight of those, in five
+rounds](docs/bench/PLAIN-RELAY.md), one agent with a careful prompt got every one right. So did `relay`,
+which took about 30 seconds longer each and about 20% more tokens. On [nine harder tasks](docs/bench/HARD-TASKS.md)
 the plain prompt was right every time too.
 
 The samples with real agents are small; [the guide](docs/GUIDE.md#does-it-actually-work) lists them all,
