@@ -178,6 +178,20 @@ namespace CliBaton
         public static string Clean(string line)
         {
             var s = line ?? "";
+            // A line of cli-baton's own: its fixed words, and in each gap only what can't say who you are or what
+            // you work on. Anything else goes through the rules below.
+            var own = Regex.Match(s, "^(\\S+ (?:watch|dashboard)[:!] )(\\d{1,2}:\\d{2}(?::\\d{2})?(?:\\s?[AaPp]\\.?[Mm]\\.?)?\\s+)?(.*)$");
+            if (own.Success)
+            {
+                var known = Messages.Render(own.Groups[3].Value, 0);
+                if (known != null) return own.Groups[1].Value + own.Groups[2].Value + known;
+            }
+            return Rules(s);
+        }
+
+        static string Rules(string line)
+        {
+            var s = line;
             s = Regex.Replace(s, "https?://(127\\.0\\.0\\.1|localhost)(:\\d+)?[^\\s\"'<>]*", "[the local page]", RegexOptions.IgnoreCase);
             s = Regex.Replace(s, "https?://([^/\\s\"'<>:]+)[^\\s\"'<>]*", m => "[an address at " + m.Groups[1].Value.ToLowerInvariant() + "]", RegexOptions.IgnoreCase);
             s = Regex.Replace(s, "[\\w.+-]+@[\\w-]+(\\.[\\w-]+)+", "[an email]");
@@ -187,6 +201,12 @@ namespace CliBaton
             s = Regex.Replace(s, "(?i)\\bbearer\\s+\\S+", "Bearer [hidden]");
             s = Regex.Replace(s, "(?i)\\b(sk|pk|rk|ghp|gho|ghs|ghu|github_pat|xox[abpr]|glpat|AKIA)[-_]?[A-Za-z0-9_-]{8,}", "[a key]");
             s = Regex.Replace(s, "[A-Za-z0-9+/_=-]{24,}", "[a long code]");
+            // Between backticks: a file, a branch, a command with them in it. Only cli-baton's own commands stay.
+            s = Regex.Replace(s, "`([^`\\r\\n]*)`", m => Regex.IsMatch(m.Groups[1].Value, "^cli-baton( [a-z-]+)*( --?[a-z-]+)*$") ? m.Value : "[words between backticks]");
+            // Files: a relative path, a name with a file ending, a dotfile.
+            s = Regex.Replace(s, "(?<![\\w.\\[\\]/\\\\-])[\\w@.+-]*[A-Za-z_][\\w@.+-]*(?:[\\\\/][\\w@.+-]+)+[\\\\/]?", "[a file]");
+            s = Regex.Replace(s, "(?<!\\[an address at )(?<![\\w.\\[/\\\\-])[\\w@+-][\\w@.+-]*\\.[A-Za-z][A-Za-z0-9]{0,7}\\b(?![\\w(])", m => OwnFile(m.Value) ? m.Value : "[a file]");
+            s = Regex.Replace(s, "(?<![\\w.\\]])\\.[A-Za-z_][\\w.-]*", "[a file]");
             foreach (var name in Names())
                 s = Regex.Replace(s, "(?i)(?<![\\w])" + Regex.Escape(name) + "(?![\\w])", "[a name]");
             return s;
@@ -199,6 +219,97 @@ namespace CliBaton
             var extra = Environment.GetEnvironmentVariable("CLI_BATON_REPORT_TEST_NAMES"); // CI: made-up names, as yours would be
             if (!string.IsNullOrEmpty(extra)) all.AddRange(extra.Split('|'));
             foreach (var n in all) if (!string.IsNullOrEmpty(n) && n.Trim().Length >= 3) yield return n.Trim();
+        }
+
+        /// <summary>cli-baton's and Node's own files, which say nothing about you.</summary>
+        static bool OwnFile(string name)
+        {
+            var n = name.ToLowerInvariant();
+            return n.StartsWith("cli-baton") || n == "node.exe" || n == "node.js" || n == "app.log" || n == "msedgewebview2.exe";
+        }
+    }
+
+    /// <summary>
+    /// cli-baton's own messages, as the build lists them from its source in report-lines.txt (windows/report-lines.mjs):
+    /// fixed words around gaps. A line that is one of them keeps its words; a gap keeps only a time, a number, an
+    /// agent's name or words cli-baton itself wrote, else it is "…" (or, when it holds another message, that one).
+    /// </summary>
+    static class Messages
+    {
+        class One { public string[] Words; public string Key; public int Weight; public Regex Match; }
+        static List<One> all;
+        static HashSet<string> fixedWords;
+        static readonly string[] Agents = { "Claude Code", "Gemini CLI", "OpenCode", "Antigravity", "Codex", "Cursor", "Copilot", "Qwen Code", "Pi" };
+        static readonly HashSet<string> SafeWords = new HashSet<string>(("am pm a.m. p.m. in at about ago until from to on off and or of tomorrow today yesterday " +
+            "ms s sec secs second seconds min mins minute minutes h hr hrs hour hours day days week weeks no yes none one two three").Split(' '));
+
+        static void Load()
+        {
+            if (all != null) return;
+            all = new List<One>();
+            fixedWords = new HashSet<string>(StringComparer.Ordinal);
+            try
+            {
+                var file = Environment.GetEnvironmentVariable("CLI_BATON_REPORT_LINES"); // CI: the list from this checkout
+                if (string.IsNullOrEmpty(file)) file = Path.Combine(Paths.AppDir, "report-lines.txt");
+                if (!File.Exists(file)) return;
+                foreach (var l in File.ReadAllLines(file, Encoding.UTF8))
+                {
+                    if (l.StartsWith("F\t")) { fixedWords.Add(l.Substring(2)); continue; }
+                    if (!l.StartsWith("T\t")) continue;
+                    var w = l.Substring(2).Split('\u001f');
+                    var key = ""; int weight = 0;
+                    foreach (var x in w) { weight += x.Length; if (x.Length > key.Length) key = x; }
+                    var re = new StringBuilder("^");
+                    for (int i = 0; i < w.Length; i++) { if (i > 0) re.Append("(.*?)"); re.Append(Regex.Escape(i == 0 ? w[i].TrimStart() : w[i])); }
+                    re.Append("$");
+                    all.Add(new One { Words = w, Key = key.Trim(), Weight = weight, Match = new Regex(re.ToString(), RegexOptions.CultureInvariant) });
+                }
+            }
+            catch (Exception) { }
+        }
+
+        /// <summary>The line with its gaps filled safely, or null when it isn't one of cli-baton's messages.</summary>
+        public static string Render(string text, int depth)
+        {
+            Load();
+            if (depth > 3 || text.Length == 0) return null;
+            var lead = text.Substring(0, text.Length - text.TrimStart().Length);
+            var body = text.Substring(lead.Length);
+            One best = null; Match got = null;
+            foreach (var m in all)
+            {
+                if (best != null && m.Weight <= best.Weight) continue;
+                if (m.Key.Length > 0 && body.IndexOf(m.Key, StringComparison.Ordinal) < 0) continue;
+                var r = m.Match.Match(body);
+                if (r.Success) { best = m; got = r; }
+            }
+            if (best == null) return null;
+            var sb = new StringBuilder(lead);
+            sb.Append(best.Words[0].TrimStart());
+            for (int i = 1; i < best.Words.Length; i++)
+            {
+                var gap = got.Groups[i].Value;
+                if (gap.Length == 0 || Safe(gap)) sb.Append(gap);
+                else sb.Append(Render(gap, depth + 1) ?? "…");
+                sb.Append(best.Words[i]);
+            }
+            return sb.ToString();
+        }
+
+        static bool Safe(string gap)
+        {
+            var t = gap.Trim();
+            if (fixedWords.Contains(t)) return true;
+            foreach (var a in Agents) t = Regex.Replace(t, "(?<![\\w])" + Regex.Escape(a) + "(?![\\w])", " ");
+            foreach (var w in Regex.Split(t.Trim(), "\\s+"))
+            {
+                if (w.Length == 0) continue;
+                if (Regex.IsMatch(w, "^[(\\[]?[\\d:.,%+-]*\\d[\\d:.,%+-]*(ms|s|m|h|d|k|x)?[)\\],.;]?$")) continue;
+                if (SafeWords.Contains(w.ToLowerInvariant().Trim('(', ')', ',', '.', ';'))) continue;
+                return false;
+            }
+            return true;
         }
     }
 
