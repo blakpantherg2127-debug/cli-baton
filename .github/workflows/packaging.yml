@@ -38,6 +38,8 @@ jobs:
           # In a tap of its own, as a formula is checked (a bare file gets the rules for Homebrew's own code).
           brew tap-new --no-git local/check
           cp packaging/homebrew/cli-baton.rb "$(brew --repository local/check)/Formula/"
+          # Homebrew loads a formula from a tap of someone else's only once trusted: this one formula, here.
+          brew trust --formula local/check/cli-baton
           brew style local/check/cli-baton
           brew audit --strict --formula local/check/cli-baton
       - name: Install it from this commit's source, as from a release's archive, and run its test
