@@ -59,6 +59,11 @@ test("an agent whose sign-in can't be read isn't called signed in", () => {
   assert.equal(v.agents[0].line, "Installed. Whether it is signed in couldn't be read.");
 });
 
+test("the takeover switch says it is off until you turn it on only while it is off", () => {
+  assert.match(firstStart({ agents: [], git: true, takeover: false }).takeoverLine, /Off until you turn it on\.$/);
+  assert.doesNotMatch(firstStart({ agents: [], git: true, takeover: true }).takeoverLine, /Off/);
+});
+
 test("/setup.json says what the watcher does: a startup entry with --relay counts as takeover on, as in Settings", async () => {
   const env = { HOME: tmp("first-home-"), CLI_BATON_CONFIG_DIR: tmp("first-cfg-") };
   const { loginItem } = await import("../src/autostart.js");
@@ -94,5 +99,24 @@ test("/setup.json and /setup-done: what the first start shows, and marking it se
     assert.equal((await fetch(s.url + "/setup-done", { method: "POST", headers: h, body: "{}" })).status, 200);
     assert.equal(existsSync(join(shared, "setup.json")), true);
     assert.equal((await (await fetch(s.url + "/setup.json", { headers: h })).json()).seen, true);
+  } finally { await s.close(); }
+});
+
+test("a damaged settings file is in the report, and the app's Start over replaces it, keeping the old one; token only", async () => {
+  const env = { HOME: tmp("broken-home-"), CLI_BATON_CONFIG_DIR: tmp("broken-cfg-") };
+  writeFileSync(join(env.CLI_BATON_CONFIG_DIR, "settings.json"), "{ not json");
+  const gw = { env, stateDir: null, sharedDir: tmp("broken-shared-"), status: () => ({ targets: [] }), sessionStore: { list: () => [] }, redact: (s) => s, config: { targets: {} }, detected: [] };
+  const token = "broken-settings-token-0123456789";
+  const s = await serveDashboard({ gateway: gw, token, port: 0, cwds: () => [] });
+  const h = { authorization: `Bearer ${token}`, "content-type": "application/json" };
+  try {
+    const r = await (await fetch(s.url + "/dashboard.json", { headers: h })).json();
+    assert.equal(r.settingsUnreadable?.file, join(env.CLI_BATON_CONFIG_DIR, "settings.json"));
+    assert.equal(r.settingsUnreadable?.why, "it isn't valid JSON");
+    assert.equal((await fetch(s.url + "/settings", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ resetAll: true }) })).status, 401);
+    const done = await (await fetch(s.url + "/settings", { method: "POST", headers: h, body: JSON.stringify({ resetAll: true }) })).json();
+    assert.equal(done.ok, true);
+    assert.equal(existsSync(join(env.CLI_BATON_CONFIG_DIR, "settings.json.unreadable")), true, "the old file is kept beside it");
+    assert.equal((await (await fetch(s.url + "/dashboard.json", { headers: h })).json()).settingsUnreadable, null);
   } finally { await s.close(); }
 });

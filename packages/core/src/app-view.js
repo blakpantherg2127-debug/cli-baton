@@ -127,6 +127,11 @@ function plainWhy(r) {
 
 /** What needs the person, most pressing first; each with the dashboard's own action for it. */
 function needsList(report, now, clock, agents = []) {
+  const first = [];
+  if (report.settingsUnreadable) {
+    const { file, why } = report.settingsUnreadable;
+    first.push({ kind: "settings", title: "Your settings file can't be read", line: `${file}: ${why}. Until it is fixed or replaced, cli-baton starts no work and agents only get safe permissions. Starting over puts the defaults in place and keeps the old file beside it, as settings.json.unreadable.`, at: null, headline: "Your settings file can't be read, so cli-baton starts no work until it is fixed.", actions: [{ label: "Start over with the defaults", path: "/settings", body: { resetAll: true } }] });
+  }
   const out = [];
   for (const x of report.stopped ?? []) {
     if (x.busy) continue;
@@ -152,7 +157,7 @@ function needsList(report, now, clock, agents = []) {
     const line = plain && r.branch ? "Its work so far is on a branch of its own. Nothing was merged." : why;
     out.push({ kind: "failed", title: `${quoted(r.goal)} couldn't be finished`, line, at: r.endedAt ?? null, headline: `${quoted(r.goal)} couldn't be finished: ${why}.`.replace(/\.\.$/, "."), actions: [{ label: "Dismiss", path: "/dismiss", body: { project: r.path, id: String(r.ref) } }] });
   }
-  return out;
+  return [...first, ...out];
 }
 
 function finishedList(report, now, clock) {
@@ -296,6 +301,17 @@ const SETTING_WORDS = {
 /** The Finished page with nothing on it. */
 export const NOTHING_FINISHED = "Nothing finished yet. Finished work shows here, ready to look at.";
 
+/**
+ * What went wrong when cli-baton answered with an error, in plain words for the two causes people can act on:
+ * a full drive, and a file another program holds (often antivirus). Anything else is said as it came.
+ */
+export function plainError(message) {
+  const m = String(message ?? "");
+  if (/\bENOSPC\b/.test(m)) return "The drive is full, so cli-baton couldn't save that. Free some space, then try again.";
+  if (/\b(EBUSY|EPERM)\b/.test(m)) return "Another program is using one of cli-baton's files, often antivirus checking it. Try again in a moment.";
+  return m;
+}
+
 /** The app's label, sentence and choice names for a setting, or null for one it doesn't show. */
 export function settingWords(name) { return SETTING_WORDS[name] ?? null; }
 
@@ -330,5 +346,7 @@ export function firstStart(setup) {
     : ready === 1 ? "One agent is ready. With a second one, cli-baton can finish the work when the first is at its limit."
     : git ? "Your agents are ready. Install Git too, then cli-baton can start."
     : "You're ready. When an agent stops at its limit, cli-baton notices.";
-  return { agents, git, summary, ready: ready > 0 && !git, takeover: Boolean(setup?.takeover) };
+  const takeover = Boolean(setup?.takeover);
+  const takeoverLine = `${settingWords("takeover").help}${takeover ? "" : " Off until you turn it on."}`;
+  return { agents, git, summary, ready: ready > 0 && !git, takeover, takeoverLine };
 }

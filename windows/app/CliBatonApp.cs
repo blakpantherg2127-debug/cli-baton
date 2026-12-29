@@ -70,12 +70,14 @@ namespace CliBaton
         }
     }
 
-    /// <summary>Command line: --tray (start hidden, as at login), --smoke-test out.json (CI: start, check, picture, quit).</summary>
+    /// <summary>Command line: --tray (start hidden, as at login), --smoke-test out.json (CI: start, check, picture, quit),
+    /// --memory-test out.json (CI: the memory of the app and everything it started, open and hidden).</summary>
     class Options
     {
         public bool Tray;
         public string SmokeOut;
         public string SmokeShot;
+        public string MemoryOut;
         public static Options Parse(string[] args)
         {
             var o = new Options();
@@ -84,6 +86,7 @@ namespace CliBaton
                 if (args[i] == "--tray") o.Tray = true;
                 else if (args[i] == "--smoke-test" && i + 1 < args.Length) o.SmokeOut = args[++i];
                 else if (args[i] == "--smoke-shot" && i + 1 < args.Length) o.SmokeShot = args[++i];
+                else if (args[i] == "--memory-test" && i + 1 < args.Length) o.MemoryOut = args[++i];
             }
             return o;
         }
@@ -174,6 +177,10 @@ namespace CliBaton
         public string Problem;
         Process dashboard, watcher;
         readonly IntPtr job;
+        bool quitting;
+        /// <summary>The dashboard (after it had answered) or the watcher ended while the app runs: "dashboard" or "watch".</summary>
+        public event Action<string> Stopped;
+        void Tell(string which) { var h = Stopped; if (h != null && !quitting) h(which); }
 
         public Engine()
         {
@@ -233,6 +240,7 @@ namespace CliBaton
         public bool Start(int timeoutMs)
         {
             string from;
+            BaseUrl = null; Token = null; Problem = null;
             Node = FindNode();
             Entry = FindEntry(out from);
             if (Node == null) { Problem = "Node wasn't found: the app's own copy is missing. Reinstalling cli-baton puts it back."; return false; }
@@ -240,9 +248,11 @@ namespace CliBaton
             Log.Write("engine: node " + Node + ", cli-baton from " + from + " (" + Entry + ")");
             var ready = new ManualResetEvent(false);
             var url = new Regex("^dashboard: (http://127\\.0\\.0\\.1:\\d+)/#token=([A-Za-z0-9_\\-]+)\\s*$");
+            var answered = false;
             try
             {
-                dashboard = new Process { StartInfo = Info("dashboard", "--port", "0"), EnableRaisingEvents = true };
+                var d = new Process { StartInfo = Info("dashboard", "--port", "0"), EnableRaisingEvents = true };
+                dashboard = d;
                 dashboard.OutputDataReceived += (s, e) =>
                 {
                     if (e.Data == null) return;
@@ -251,7 +261,7 @@ namespace CliBaton
                     else Log.Write("dashboard: " + e.Data);
                 };
                 dashboard.ErrorDataReceived += (s, e) => { if (e.Data != null) Log.Write("dashboard! " + e.Data); };
-                dashboard.Exited += (s, e) => { ready.Set(); };
+                d.Exited += (s, e) => { ready.Set(); if (answered) Tell("dashboard"); };
                 dashboard.Start();
                 Native.AddToJob(job, dashboard);
                 dashboard.BeginOutputReadLine();
@@ -259,6 +269,7 @@ namespace CliBaton
             }
             catch (Exception e) { Problem = "The dashboard didn't start: " + e.Message; return false; }
             ready.WaitOne(timeoutMs);
+            answered = BaseUrl != null && !dashboard.HasExited;
             if (BaseUrl == null) { Problem = dashboard.HasExited ? "The dashboard stopped as it started. The details are in " + Log.Path : "The dashboard didn't answer within " + (timeoutMs / 1000) + " seconds."; return false; }
             return true;
         }
@@ -272,7 +283,10 @@ namespace CliBaton
             if (Node == null || Entry == null) return;
             try
             {
-                watcher = new Process { StartInfo = Info("watch"), EnableRaisingEvents = true };
+                var w = new Process { StartInfo = Info("watch"), EnableRaisingEvents = true };
+                watcher = w;
+                // Ended by itself with 0: done, or another watcher already runs (an install's own). Anything else: it stopped.
+                w.Exited += (s, e) => { int code = 0; try { code = w.ExitCode; } catch (Exception) { } if (code != 0) Tell("watch"); };
                 watcher.OutputDataReceived += (s, e) => { if (e.Data != null) Log.Write("watch: " + e.Data); };
                 watcher.ErrorDataReceived += (s, e) => { if (e.Data != null) Log.Write("watch! " + e.Data); };
                 watcher.Start();
@@ -311,6 +325,7 @@ namespace CliBaton
 
         public void Dispose()
         {
+            quitting = true;
             foreach (var p in new[] { dashboard, watcher })
             {
                 try { if (p != null && !p.HasExited) p.Kill(); } catch (Exception) { }
@@ -327,6 +342,9 @@ namespace CliBaton
         readonly Engine engine = new Engine();
         readonly NotifyIcon tray = new NotifyIcon();
         readonly System.Windows.Forms.Timer poll = new System.Windows.Forms.Timer();
+        // Hidden for a minute or more, the page is let go: WebView2's processes end, as at login (--tray).
+        readonly System.Windows.Forms.Timer letGo = new System.Windows.Forms.Timer();
+        int hiddenTicks;
         readonly EventWaitHandle showEvent;
         readonly EventWaitHandle quitEvent;
         MainWindow window;
@@ -369,6 +387,7 @@ namespace CliBaton
             {
                 if (e.CloseReason == CloseReason.UserClosing && opts.SmokeOut == null) { e.Cancel = true; HideWindow(); }
             };
+            engine.Stopped += which => { try { window.BeginInvoke((Action)(() => EngineStopped(which))); } catch (Exception) { } };
             var start = new Thread(() =>
             {
                 var ok = engine.Start(60000);
@@ -381,9 +400,62 @@ namespace CliBaton
 
             poll.Interval = 45000; // the icon by the clock: once in 45 seconds, a small read
             poll.Tick += (s, e) => RefreshTray();
+            letGo.Interval = o.MemoryOut != null ? 5000 : 60000;
+            letGo.Tick += (s, e) =>
+            {
+                var shown = window.Visible || (panel != null && panel.Visible);
+                hiddenTicks = shown || viewTask == null ? 0 : hiddenTicks + 1;
+                if (hiddenTicks >= 2) LetPageGo();
+            };
+            letGo.Start();
         }
 
         bool engineOk;
+        readonly List<DateTime> restarts = new List<DateTime>();
+
+        /// <summary>
+        /// The dashboard or the watcher stopped (it crashed, or something ended it): it starts again, and the window
+        /// follows the new dashboard. Three times in ten minutes, and it is left stopped, with what to do.
+        /// </summary>
+        void EngineStopped(string which)
+        {
+            restarts.RemoveAll(t => (DateTime.UtcNow - t).TotalMinutes > 10);
+            if (restarts.Count >= 3)
+            {
+                Log.Write(which + " stopped again; left stopped after 3 starts in 10 minutes");
+                if (which == "watch") return;
+                engineOk = false;
+                engine.Problem = "Its background part stopped three times in a few minutes, so it was left stopped.";
+                SetState("offline", engine.Problem, false);
+                window.ShowOffline(engine.Problem);
+                return;
+            }
+            restarts.Add(DateTime.UtcNow);
+            Log.Write(which + " stopped; starting it again");
+            if (which == "watch") { engine.StartWatcher(); return; }
+            SetState("offline", "cli-baton's background part stopped. It is starting again.", false);
+            var again = new Thread(() =>
+            {
+                var ok = engine.Start(60000);
+                try { window.BeginInvoke((Action)(() => Restarted(ok))); } catch (Exception) { }
+            });
+            again.IsBackground = true;
+            again.Start();
+        }
+
+        void Restarted(bool ok)
+        {
+            engineOk = ok;
+            if (!ok) { Log.Write("engine: " + engine.Problem); SetState("offline", engine.Problem, false); window.ShowOffline(engine.Problem); return; }
+            Log.Write("dashboard started again");
+            restartedOnce = true;
+            // The panel showed the old address: it is made again when it opens.
+            if (panel != null) { panel.Close(); panel.Dispose(); panel = null; }
+            if (window.HasView) { window.Open(engine); viewTask = Task.FromResult(true); }
+            else if (window.Visible) { viewTask = null; EnsureView(); }
+            RefreshTray();
+        }
+        bool restartedOnce;
 
         void Started(bool ok)
         {
@@ -412,11 +484,26 @@ namespace CliBaton
             catch (WebView2RuntimeNotFoundException)
             {
                 Log.Write("WebView2 runtime not found");
-                window.ShowNoWebView(engineOk ? engine.BaseUrl + "/app#token=" + engine.Token : null);
+                window.ShowNoWebView(null, engineOk ? engine.BaseUrl + "/app#token=" + engine.Token : null);
                 Smoke(false, "WebView2 runtime not found");
                 return false;
             }
-            await window.Attach(env);
+            catch (Exception e)
+            {
+                // Installed but broken, or its folder can't be written (a full drive, a folder without access).
+                Log.Write("WebView2 didn't start: " + e.Message);
+                window.ShowNoWebView(e.Message, engineOk ? engine.BaseUrl + "/app#token=" + engine.Token : null);
+                Smoke(false, "WebView2 didn't start: " + e.Message);
+                return false;
+            }
+            try { await window.Attach(env); }
+            catch (Exception e)
+            {
+                Log.Write("WebView2 didn't start: " + e.Message);
+                window.ShowNoWebView(e.Message, engineOk ? engine.BaseUrl + "/app#token=" + engine.Token : null);
+                Smoke(false, "WebView2 didn't start: " + e.Message);
+                return false;
+            }
             if (!engineOk)
             {
                 window.ShowOffline(engine.Problem);
@@ -427,10 +514,25 @@ namespace CliBaton
             return true;
         }
 
+        /// <summary>
+        /// Hidden by the clock, the page and the panel are closed and WebView2's processes end; the window and the
+        /// panel make them again when they open, which takes about a second. The tray keeps its own small read.
+        /// </summary>
+        void LetPageGo()
+        {
+            hiddenTicks = 0;
+            if (viewTask == null || !viewTask.IsCompleted) return;
+            if (panel != null) { panel.Close(); panel.Dispose(); panel = null; }
+            window.DropView();
+            env = null;
+            viewTask = null;
+            Log.Write("hidden: the page was let go; it opens again with the window");
+        }
+
         /// <summary>The page says what it shows (mood, headline): the tray follows it at once.</summary>
         public void FromPage(string type, string a, string b)
         {
-            if (type == "state") { SetState(a, b, b != null && a == "paused"); if (opts.SmokeOut != null && a != "loading") Smoke(true, null); }
+            if (type == "state") { SetState(a, b, b != null && a == "paused"); if (opts.SmokeOut != null && a != "loading" && a != "offline") SmokeState(); if (opts.MemoryOut != null && a != "loading" && a != "offline") MemoryStep(); }
             else if (type == "open") ShowWindow();
             else if (type == "hide") HideWindow();
             else if (type == "external") OpenExternal(a);
@@ -528,6 +630,25 @@ namespace CliBaton
             ExitThread();
         }
 
+        /// <summary>
+        /// CI: the first state shown ends the smoke test. With CLI_BATON_APP_TEST_KILL=dashboard, the dashboard is
+        /// ended there instead, and the test ends once the page shows a state from the dashboard started again.
+        /// </summary>
+        void SmokeState()
+        {
+            if (Environment.GetEnvironmentVariable("CLI_BATON_APP_TEST_KILL") == "dashboard" && !restartedOnce)
+            {
+                if (killedForTest) return;
+                killedForTest = true;
+                var ids = engine.OwnIds();
+                Log.Write("test: ending the dashboard");
+                try { Process.GetProcessById(ids[0]).Kill(); } catch (Exception e) { Log.Write("test: " + e.Message); }
+                return;
+            }
+            Smoke(true, null);
+        }
+        bool killedForTest;
+
         /// <summary>CI: once the page has shown its first state (or failed), write the result and a picture, then quit.</summary>
         async void Smoke(bool ok, string problem)
         {
@@ -535,12 +656,42 @@ namespace CliBaton
             smoked = true;
             string shot = null;
             if (ok && opts.SmokeShot != null) { await Task.Delay(1500); shot = await window.CaptureTo(opts.SmokeShot) ? opts.SmokeShot : null; }
-            var json = "{\"ok\":" + (ok ? "true" : "false") + ",\"mood\":" + Json.Quote(mood) + ",\"headline\":" + Json.Quote(headline) + ",\"problem\":" + Json.Quote(problem) + ",\"node\":" + Json.Quote(engine.Node) + ",\"entry\":" + Json.Quote(engine.Entry) + ",\"webview\":" + Json.Quote(env != null ? env.BrowserVersionString : null) + ",\"shot\":" + Json.Quote(shot) + "}";
+            // How big the page draws, for CI's check of Windows' text size (1 at 100% on a 100% screen).
+            var dpr = ok ? await window.Script("window.devicePixelRatio") : null;
+            var json = "{\"ok\":" + (ok ? "true" : "false") + ",\"mood\":" + Json.Quote(mood) + ",\"headline\":" + Json.Quote(headline) + ",\"problem\":" + Json.Quote(problem) + ",\"node\":" + Json.Quote(engine.Node) + ",\"entry\":" + Json.Quote(engine.Entry) + ",\"webview\":" + Json.Quote(env != null ? env.BrowserVersionString : null) + ",\"shot\":" + Json.Quote(shot) + ",\"dpr\":" + (dpr ?? "null") + ",\"restarted\":" + (restartedOnce ? "true" : "false") + "}";
             File.WriteAllText(opts.SmokeOut, json);
             ExitCode = ok ? 0 : 1;
             Quit();
         }
         bool smoked;
+
+        /// <summary>
+        /// CI: the memory of the app and every process it started (WebView2's, Node's), with the window open,
+        /// hidden by the clock, and how long the page takes to show again. Written to the file, then it quits.
+        /// </summary>
+        async void MemoryStep()
+        {
+            if (memoryState == 1) { memoryBack.Stop(); memoryState = 2; return; }
+            if (memoryState != 0) return;
+            memoryState = -1;
+            var me = Process.GetCurrentProcess().Id;
+            await Task.Delay(10000);
+            var open = Native.TreeMemory(me);
+            HideWindow();
+            await Task.Delay(20000);
+            var hidden = Native.TreeMemory(me);
+            memoryBack.Restart();
+            memoryState = 1;
+            ShowWindow();
+            for (int i = 0; i < 300 && memoryState != 2; i++) await Task.Delay(100);
+            var back = memoryState == 2 ? memoryBack.ElapsedMilliseconds : -1;
+            await Task.Delay(5000);
+            var again = Native.TreeMemory(me);
+            File.WriteAllText(opts.MemoryOut, "{\"open\":" + open + ",\"hidden\":" + hidden + ",\"backMs\":" + back + ",\"openAgain\":" + again + "}");
+            Quit();
+        }
+        int memoryState;
+        readonly Stopwatch memoryBack = new Stopwatch();
     }
 
     /// <summary>The main window: the page, full size, with Windows' own title bar in the dark.</summary>
@@ -575,6 +726,8 @@ namespace CliBaton
             view.CoreWebView2.WebMessageReceived += (s, e) => Pages.OnMessage(app, e);
         }
 
+        public bool HasView { get { return view != null && view.CoreWebView2 != null; } }
+
         public void Open(Engine e)
         {
             engine = e;
@@ -596,29 +749,53 @@ namespace CliBaton
             view.CoreWebView2.NavigateToString(Pages.Offline(problem));
         }
 
-        public void ShowNoWebView(string browserUrl)
+        /// <summary>
+        /// Without WebView2 (missing: problem null; broken or its folder not writable: what it said): what happened,
+        /// the one page that fixes it, and how to open cli-baton again. Meanwhile the screen opens in the browser.
+        /// </summary>
+        public void ShowNoWebView(string problem, string browserUrl)
         {
-            var box = new Label { Dock = DockStyle.Fill, ForeColor = Color.White, Font = new Font("Segoe UI", 13f), TextAlign = ContentAlignment.MiddleCenter, Text = "cli-baton shows its window with Microsoft Edge WebView2, which Windows 11 includes and Windows 10 gets with Edge. It isn't on this computer.\n\nGet it from Microsoft (developer.microsoft.com/microsoft-edge/webview2), then open cli-baton again." + (browserUrl != null ? "\n\nMeanwhile the same screen opens in your browser." : "") };
+            const string Page = "https://developer.microsoft.com/microsoft-edge/webview2/";
+            var what = problem == null
+                ? "cli-baton draws its window with Microsoft Edge WebView2, which Windows 11 includes and Windows 10 gets with Edge. It isn't on this computer."
+                : "cli-baton draws its window with Microsoft Edge WebView2, and it didn't start (" + problem + "). If the drive is full, free some space; otherwise installing WebView2 again repairs it.";
+            var text = what + "\n\nGet the WebView2 Runtime from Microsoft's page, then quit cli-baton from its icon by the clock (right-click it, then Quit cli-baton) and open it again from the Start menu."
+                + (browserUrl != null ? "\n\nMeanwhile the same screen is open in your browser." : "");
+            var box = new LinkLabel { Dock = DockStyle.Fill, ForeColor = Color.White, LinkColor = Color.FromArgb(168, 196, 255), ActiveLinkColor = Color.White, Font = new Font("Segoe UI", 13f), TextAlign = ContentAlignment.MiddleCenter, Padding = new Padding(32), Text = text };
+            var at = text.IndexOf("Microsoft's page", StringComparison.Ordinal);
+            box.Links.Add(at, "Microsoft's page".Length, Page);
+            box.LinkClicked += (s, e) => AppContext.OpenExternal((string)e.Link.LinkData);
+            box.AccessibleName = text;
             Controls.Add(box);
             if (browserUrl != null) try { Process.Start(new ProcessStartInfo(browserUrl) { UseShellExecute = true }); } catch (Exception) { }
         }
 
         public void ShowAndResume()
         {
-            if (view != null && view.CoreWebView2 != null) { view.Visible = true; try { view.CoreWebView2.Resume(); } catch (Exception) { } }
+            if (view != null && view.CoreWebView2 != null) { view.Visible = true; try { view.CoreWebView2.MemoryUsageTargetLevel = CoreWebView2MemoryUsageTargetLevel.Normal; view.CoreWebView2.Resume(); } catch (Exception) { } }
             Show();
             if (WindowState == FormWindowState.Minimized) WindowState = FormWindowState.Normal;
             Activate();
             Reload();
         }
 
-        /// <summary>Hidden: the page is suspended, so it draws nothing and uses no processor.</summary>
+        /// <summary>Hidden: the page is suspended, so it draws nothing and uses no processor, and holds less memory.</summary>
         public async void HideAndSuspend()
         {
             Hide();
             if (view == null || view.CoreWebView2 == null) return;
             view.Visible = false;
+            try { view.CoreWebView2.MemoryUsageTargetLevel = CoreWebView2MemoryUsageTargetLevel.Low; } catch (Exception) { }
             try { await view.CoreWebView2.TrySuspendAsync(); } catch (Exception) { }
+        }
+
+        /// <summary>The page goes; Attach makes a new one when the window opens again.</summary>
+        public void DropView()
+        {
+            if (view == null) return;
+            Controls.Remove(view);
+            view.Dispose();
+            view = null;
         }
 
         protected override void OnResize(EventArgs e)
@@ -626,6 +803,11 @@ namespace CliBaton
             base.OnResize(e);
             if (WindowState == FormWindowState.Minimized && view != null && view.CoreWebView2 != null) { view.Visible = false; view.CoreWebView2.TrySuspendAsync(); }
             else if (view != null && !view.Visible && Visible) { view.Visible = true; try { view.CoreWebView2.Resume(); } catch (Exception) { } }
+        }
+
+        public async Task<string> Script(string js)
+        {
+            try { return view != null && view.CoreWebView2 != null ? await view.CoreWebView2.ExecuteScriptAsync(js) : null; } catch (Exception) { return null; }
         }
 
         public async Task<bool> CaptureTo(string file)
@@ -740,7 +922,7 @@ namespace CliBaton
         public static string Offline(string problem)
         {
             var p = WebUtility.HtmlEncode(problem ?? "It stopped.");
-            return "<!doctype html><meta charset=utf-8><style>body{margin:0;height:100vh;display:grid;place-items:center;background:#0b1030;color:#fff;font:17px/1.5 'Segoe UI',system-ui,sans-serif}main{max-width:560px;padding:32px}h1{font-size:26px;font-weight:600;margin:0 0 12px}p{margin:0 0 10px;color:#dfe3ff}</style><main><h1>cli-baton isn't answering.</h1><p>" + p + "</p><p>Close this window and open cli-baton again from the Start menu. If it happens again, the details are in " + WebUtility.HtmlEncode(Log.Path) + ".</p></main>";
+            return "<!doctype html><meta charset=utf-8><style>body{margin:0;height:100vh;display:grid;place-items:center;background:#0b1030;color:#fff;font:17px/1.5 'Segoe UI',system-ui,sans-serif}main{max-width:560px;padding:32px}h1{font-size:26px;font-weight:600;margin:0 0 12px}p{margin:0 0 10px;color:#dfe3ff}</style><main><h1>cli-baton isn't answering.</h1><p>" + p + "</p><p>To start it again, quit cli-baton from its icon by the clock (right-click the icon, then Quit cli-baton), and open it again from the Start menu. Closing this window isn't enough: it keeps running by the clock.</p><p>If it happens again, the details are in " + WebUtility.HtmlEncode(Log.Path) + ".</p></main>";
         }
     }
 
@@ -1036,6 +1218,39 @@ namespace CliBaton
         [DllImport("kernel32.dll")] static extern bool SetInformationJobObject(IntPtr job, int infoClass, ref ExtendedLimits info, int size);
         [DllImport("kernel32.dll")] static extern bool AssignProcessToJobObject(IntPtr job, IntPtr process);
         [DllImport("kernel32.dll")] public static extern bool CloseHandle(IntPtr handle);
+        [DllImport("kernel32.dll")] static extern IntPtr CreateToolhelp32Snapshot(uint flags, uint pid);
+        [DllImport("kernel32.dll", CharSet = CharSet.Unicode)] static extern bool Process32FirstW(IntPtr snap, ref ProcessEntry e);
+        [DllImport("kernel32.dll", CharSet = CharSet.Unicode)] static extern bool Process32NextW(IntPtr snap, ref ProcessEntry e);
+        [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+        struct ProcessEntry { public uint Size, Usage, Pid; public IntPtr HeapId; public uint ModuleId, Threads, ParentPid; public int PriorityBase; public uint Flags; [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 260)] public string ExeFile; }
+
+        /// <summary>
+        /// The memory of a process and all it started, as JSON: processes, private megabytes (what they hold) and
+        /// working-set megabytes (what is in RAM now, which Task Manager shows).
+        /// </summary>
+        public static string TreeMemory(int root)
+        {
+            var parent = new Dictionary<int, int>();
+            var snap = CreateToolhelp32Snapshot(2, 0); // TH32CS_SNAPPROCESS
+            try
+            {
+                var e = new ProcessEntry(); e.Size = (uint)Marshal.SizeOf(typeof(ProcessEntry));
+                for (var ok = Process32FirstW(snap, ref e); ok; ok = Process32NextW(snap, ref e)) parent[(int)e.Pid] = (int)e.ParentPid;
+            }
+            finally { CloseHandle(snap); }
+            var tree = new HashSet<int> { root };
+            for (bool more = true; more; )
+            {
+                more = false;
+                foreach (var kv in parent) if (!tree.Contains(kv.Key) && tree.Contains(kv.Value) && kv.Key != kv.Value) { tree.Add(kv.Key); more = true; }
+            }
+            long priv = 0, ws = 0; int n = 0;
+            foreach (var pid in tree)
+            {
+                try { using (var p = Process.GetProcessById(pid)) { p.Refresh(); priv += p.PrivateMemorySize64; ws += p.WorkingSet64; n++; } } catch (Exception) { }
+            }
+            return "{\"processes\":" + n + ",\"privateMB\":" + (priv >> 20) + ",\"workingSetMB\":" + (ws >> 20) + "}";
+        }
 
         [StructLayout(LayoutKind.Sequential)]
         struct BasicLimits { public long PerProcessUserTimeLimit, PerJobUserTimeLimit; public uint LimitFlags; public UIntPtr MinimumWorkingSetSize, MaximumWorkingSetSize; public uint ActiveProcessLimit; public UIntPtr Affinity; public uint PriorityClass, SchedulingClass; }

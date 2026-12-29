@@ -3,7 +3,7 @@
 // Every text from a project or an agent goes into the page as text (textContent), never as markup.
 // Nothing moves by itself: the page redraws when the data changes, the minute turns or you drag the
 // lens, and it stops asking for data while the window is hidden.
-import { appView, momentAt, localClock, settingWords, firstStart, NOTHING_FINISHED } from "/app/lib/app-view.js";
+import { appView, momentAt, localClock, settingWords, firstStart, NOTHING_FINISHED, plainError } from "/app/lib/app-view.js";
 
 // The looks the app can wear (D-330): The night is the one it uses. A new look is a stylesheet and a sky painter in looks/.
 const LOOKS = { night: "The night" };
@@ -50,7 +50,7 @@ async function api(path, body) {
   const r = await fetch(path, body === undefined ? { headers: { authorization: `Bearer ${token}` } } : { method: "POST", headers: { authorization: `Bearer ${token}`, "content-type": "application/json" }, body: JSON.stringify(body) });
   let data = null;
   try { data = await r.json(); } catch { data = null; }
-  if (!r.ok) throw Object.assign(new Error(data?.reason ?? data?.error ?? `cli-baton answered ${r.status}`), { status: r.status });
+  if (!r.ok) throw Object.assign(new Error(plainError(data?.reason ?? data?.error ?? `cli-baton answered ${r.status}`)), { status: r.status });
   return data;
 }
 
@@ -157,7 +157,7 @@ async function act(a, btn) {
   if (btn) btn.disabled = true;
   try {
     const r = await api(a.path, a.body);
-    toast({ "/pickup": "Started: another agent is finishing it on a branch of its own.", "/resume": "Resumed where it stopped.", "/pr": "Opening the pull request…", "/hand-over": "Asking the session to finish its step and hand over…", "/dismiss": "Left out of the list. Nothing was deleted." }[a.path] ?? "Done.");
+    toast({ "/pickup": "Started: another agent is finishing it on a branch of its own.", "/resume": "Resumed where it stopped.", "/pr": "Opening the pull request…", "/hand-over": "Asking the session to finish its step and hand over…", "/dismiss": "Left out of the list. Nothing was deleted.", "/settings": "Settings are back to the defaults. The old file is kept beside the new one." }[a.path] ?? "Done.");
     if (r?.log) console.info("log:", r.log);
   } catch (e) { toast(e.message); if (btn) btn.disabled = false; return; }
   await load();
@@ -201,16 +201,32 @@ function go(p) {
   if (p === "settings") loadSettings();
 }
 $("bar").addEventListener("click", (e) => { const b = e.target.closest("button[data-page]"); if (b) go(b.dataset.page); });
-document.addEventListener("keydown", (e) => { if (e.key === "Escape" && page !== "home") go("home"); });
+// Escape closes a page and gives the focus back to the button that opened it, as a dialog does.
+document.addEventListener("keydown", (e) => {
+  if (e.key !== "Escape" || page === "home") return;
+  const from = page;
+  go("home");
+  $("bar").querySelector(`button[data-page="${from}"]`)?.focus({ preventScroll: true });
+});
 // The skip link shows only once the Tab key is used (base.css), not when the window focuses itself.
 document.addEventListener("keydown", (e) => { if (e.key === "Tab") document.documentElement.classList.add("tabbed"); }, true);
 document.addEventListener("pointerdown", () => document.documentElement.classList.remove("tabbed"), true);
 
+const FOCUSABLE = "button, a[href], input, select, [role=switch], [tabindex]";
 function renderSheet(focus = false) {
   const inner = $("sheet-in");
+  // A refresh redraws the page: the focus stays on the same control (same words, else the same place), so a
+  // keyboard or screen reader user isn't sent back to the top every few seconds.
+  const had = inner.contains(document.activeElement) ? document.activeElement : null;
+  const before = had ? [...inner.querySelectorAll(FOCUSABLE)] : [];
+  const at = had ? { i: before.indexOf(had), text: had.textContent, label: had.getAttribute("aria-label") } : null;
   const parts = { finished: finishedPage, agents: agentsPage, settings: settingsPage, needs: needsPage, first: firstPage }[page]?.() ?? [];
   inner.replaceChildren(...parts);
-  if (focus) $("sheet-h")?.focus({ preventScroll: true });
+  if (focus) { $("sheet-h")?.focus({ preventScroll: true }); return; }
+  if (!at) return;
+  const now = [...inner.querySelectorAll(FOCUSABLE)];
+  const same = now.find((e) => e.textContent === at.text && e.getAttribute("aria-label") === at.label) ?? now[at.i] ?? $("sheet-h");
+  same?.focus({ preventScroll: true });
 }
 
 const h2 = (text) => el("h2", { id: "sheet-h", tabindex: "-1", text });
@@ -229,10 +245,10 @@ function firstPage() {
   out.push(el("p", { class: "lead", text: v.summary }));
   const chip = { ready: ["good", "ready"], "signed-out": ["bad", "sign in"], missing: ["warn", "not installed"], unknown: ["", "installed"] };
   for (const a of v.agents) out.push(el("div", { class: "li" }, [el("div", {}, [el("b", {}, [a.name, el("span", { class: `chip ${chip[a.state][0]}`, text: chip[a.state][1] })]), el("small", { text: a.line })]),
-    a.link ? el("a", { class: "do quiet", href: a.link.url, target: "_blank", rel: "noopener noreferrer", text: a.link.label }) : null]));
+    a.link ? el("a", { class: "do quiet", href: a.link.url, target: "_blank", rel: "noopener noreferrer", "aria-label": `${a.link.label}: ${a.name}`, text: a.link.label }) : null]));
   if (v.git) out.push(el("div", { class: "li" }, [el("div", {}, [el("b", {}, ["Git", el("span", { class: "chip warn", text: "missing" })]), el("small", { text: v.git.line })]), el("a", { class: "do quiet", href: v.git.link.url, target: "_blank", rel: "noopener noreferrer", text: v.git.link.label })]));
   const w = settingWords("takeover");
-  out.push(el("div", { class: "li" }, [el("div", {}, [el("b", { text: w.label }), el("small", { text: `${w.help} Off until you turn it on.` })]),
+  out.push(el("div", { class: "li" }, [el("div", {}, [el("b", { text: w.label }), el("small", { text: v.takeoverLine })]),
     el("button", { type: "button", class: "sw", role: "switch", "aria-checked": String(v.takeover), "aria-label": w.label, onclick: async () => { try { await api("/settings", { name: "takeover", value: v.takeover ? "off" : "on" }); } catch (e) { toast(e.message); } setupInfo = null; renderSheet(); loadSetup(); } })]));
   out.push(el("div", { class: "acts first-acts" }, [
     el("button", { type: "button", class: "do quiet", onclick: () => { setupInfo = null; renderSheet(); loadSetup(); } }, "Check again"),
