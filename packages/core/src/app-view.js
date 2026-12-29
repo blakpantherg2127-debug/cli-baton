@@ -70,21 +70,30 @@ function agentRows(report, now, clock, busy) {
     else if (busy.has(key)) { state = "working"; line = `Working now. ${leftWords}`; }
     else if (a.state === "ready") { state = "ready"; line = left == null ? "Ready. Usage left unknown" : leftWords; }
     else { state = "unknown"; line = "Its state isn't known"; }
-    rows.push({ name, adapter: a.adapter ?? null, state, line, left, until: a.until ?? null });
+    // A bar says how much is left; at a limit nothing is, whatever an older reading says (D-330).
+    rows.push({ name, adapter: a.adapter ?? null, state, line, left: state === "ready" || state === "working" ? left : null, until: a.until ?? null });
   }
   return rows;
 }
 
+/** Why no other agent than `adapter` can work now, in words, or null when one can. */
+function nobodyElse(agents, adapter) {
+  const others = agents.filter((a) => a.adapter !== adapter);
+  if (others.some((a) => a.state === "ready" || a.state === "working")) return null;
+  if (!others.length) return "no other agent is installed";
+  return andList(others.map((a) => `${a.name} ${a.state === "signed-out" ? "isn't signed in" : a.state === "limit" ? "is at its limit too" : "can't be used right now"}`));
+}
+
 /** What needs the person, most pressing first; each with the dashboard's own action for it. */
-function needsList(report, now, clock) {
+function needsList(report, now, clock, agents = []) {
   const out = [];
   for (const x of report.stopped ?? []) {
     if (x.busy) continue;
-    const name = agentName(x.tool), place = folder(x.cwd);
+    const name = agentName(x.tool), place = folder(x.cwd), nobody = agents.length ? nobodyElse(agents, x.tool) : null;
     const actions = [];
-    if (!x.why) actions.push({ label: "Finish it", path: "/pickup", body: { cwd: x.cwd, tool: x.tool, session: String(x.sessionId) } });
+    if (!x.why && !nobody) actions.push({ label: "Finish it", path: "/pickup", body: { cwd: x.cwd, tool: x.tool, session: String(x.sessionId) } });
     actions.push({ label: "Not now", path: "/dismiss", body: { session: `${x.tool}|${x.sessionId}` } });
-    out.push({ kind: "stopped", title: `${name} stopped at its limit in ${place}`, line: x.ask ? quoted(x.ask) : null, until: x.until ?? null, why: x.why ?? null, at: x.at ?? null, headline: x.why ? `${name} stopped at its limit in ${place}.` : `${name} stopped at its limit in ${place}. Another agent can finish it.`, actions });
+    out.push({ kind: "stopped", title: `${name} stopped at its limit in ${place}`, line: x.ask ? quoted(x.ask) : null, until: x.until ?? null, why: x.why ?? null, at: x.at ?? null, headline: x.why ? `${name} stopped at its limit in ${place}.` : nobody ? `${name} stopped at its limit in ${place}. No other agent can take over: ${nobody}.` : `${name} stopped at its limit in ${place}. Another agent can finish it.`, actions });
   }
   for (const h of report.handOvers ?? []) {
     const name = agentName(h.tool);
@@ -174,7 +183,7 @@ export function appView(report, { now = report?.at ?? Date.now(), clock = localC
   const waiting = (report.relays ?? []).filter((r) => r.phase === "waiting");
   const busy = new Set(running.map((r) => (report.agents ?? []).find((a) => a.target === r.agent)?.adapter ?? r.agent).filter(Boolean));
   const agents = agentRows(report, now, clock, busy);
-  const needs = needsList(report, now, clock);
+  const needs = needsList(report, now, clock, agents);
   const finished = finishedList(report, now, clock);
   const line = timeline(report, { now, clock });
   const view = { now, needs, finished, agents, timeline: line, paused: Boolean(report.paused), detail: null };
@@ -206,7 +215,8 @@ export function appView(report, { now = report?.at ?? Date.now(), clock = localC
   } else if (agents.some((a) => a.state === "limit")) {
     const limited = agents.filter((a) => a.state === "limit");
     view.mood = "limit";
-    view.headline = limited.map((a) => `${a.name} is at its limit${a.until ? ` until ${clock.time(a.until)}` : ""}.`).join(" ") + (ready.length ? ` ${andList(ready)} ${isAre(ready)} ready.` : " No agent is ready.");
+    const nobody = limited.length === 1 ? nobodyElse(agents, limited[0].adapter) : null;
+    view.headline = limited.map((a) => `${a.name} is at its limit${a.until ? ` until ${clock.time(a.until)}` : ""}.`).join(" ") + (ready.length ? ` ${andList(ready)} ${isAre(ready)} ready.` : nobody ? ` No other agent can take over: ${nobody}.` : " No agent can work until a limit resets.");
   } else {
     view.mood = "idle";
     view.headline = agents.length ? `Nothing is running.${ready.length ? ` ${andList(ready)} ${isAre(ready)} ready.` : " No agent is ready to work."}` : "Nothing is running, and no coding agent was found.";
@@ -227,3 +237,18 @@ export function momentAt(view, t, { clock = localClock } = {}) {
   if (on.wait) return { at: t, time, sentence: `Every agent was at its limit, waiting for the reset at ${clock.time(on.to)}.` };
   return { at: t, time, sentence: `${on.name} ${t > now ? "will be" : "was"} working on ${quoted(on.goal)}${on.project ? ` in ${on.project}` : ""}.` };
 }
+
+/**
+ * The app's own words for the settings it shows (D-330): one plain sentence each, no command names.
+ * The command line keeps its own, fuller help (settings.js); the values are the same.
+ */
+const SETTING_WORDS = {
+  takeover: { label: "Take over by itself at a limit", help: "When Claude Code or Codex stops at its limit, another agent finishes the task." },
+  "use-leftover": { label: "Use leftover usage", help: "Tasks you saved for later run on usage that would otherwise go unused." },
+  screenshot: { label: "Pictures when done", help: "A finished task comes with pictures of the page it changed." },
+  "hand-over": { label: "Hand over before the limit", help: "When an agent is nearly out of usage, its task can move to another one before it is cut off.", choices: { off: "Off", ask: "Ask me", auto: "By itself" } },
+  permissions: { label: "What agents may do alone", help: "How much an agent may run on its own while nobody watches.", choices: { safe: "Edits and tests", auto: "Agent checks itself", full: "Anything" } },
+  "keep-awake": { label: "Keep the computer awake", help: "While an agent works, the computer doesn't go to sleep by itself.", choices: { on: "Yes", "plugged-in": "When plugged in", off: "No" } }
+};
+/** The app's label, sentence and choice names for a setting, or null for one it doesn't show. */
+export function settingWords(name) { return SETTING_WORDS[name] ?? null; }

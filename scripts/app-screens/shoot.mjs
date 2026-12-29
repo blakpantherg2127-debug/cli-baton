@@ -5,7 +5,11 @@
 // The data is EXAMPLE data, built here in the shape of the dashboard's report: these pictures show the
 // states, not anyone's work. The app itself only ever shows the report cli-baton gives it.
 //
-// node scripts/app-screens/shoot.mjs <out folder> [--channel msedge|chrome] [--looks night,long]
+// node scripts/app-screens/shoot.mjs <out folder> [--channel msedge|chrome] [--looks night]
+//
+// It also checks each Home picture for what was seen wrong once (D-330), and fails if any comes back:
+// the lens leaving the window, a card or the words over the moon or the sun, the bottom bar over the
+// timeline, a label cut off on the timeline, the house on the timeline.
 import { createServer } from "node:http";
 import { readFileSync, mkdirSync, mkdtempSync } from "node:fs";
 import { join, extname, dirname } from "node:path";
@@ -22,7 +26,7 @@ const args = process.argv.slice(2);
 const out = args.find((a) => !a.startsWith("--")) ?? join(tmpdir(), "app-screens");
 const opt = (k, d) => { const i = args.indexOf(k); return i >= 0 ? args[i + 1] : d; };
 const channel = opt("--channel", process.platform === "win32" ? "msedge" : "chrome");
-const looks = opt("--looks", "night,long").split(",");
+const looks = opt("--looks", "night").split(",");
 mkdirSync(out, { recursive: true });
 
 const M = 60000, H = 60 * M;
@@ -43,7 +47,8 @@ function scenarios() {
     "needs-you-morning": { now: day(7, 40), report: report(day(7, 40), { finished: [csv], stopped: [{ tool: "claude", sessionId: "s2", cwd: "C:\\work\\booking-api", at: day(6, 55), ask: "Fix the login redirect after a password reset", window: "five_hour", until: day(11, 0), busy: false, file: "x" }], agents: [claude({ state: "cooling", until: day(11, 0) }), codex(), agy()] }) },
     "finished-morning": { now: day(8, 15), report: report(day(8, 15), { finished: [relay({ id: "r2", ref: "r2", project: "shop", goal: "Show the delivery date at checkout", phase: "finished", status: "done", agent: null, endedAt: day(5, 58), tests: "0 failed, 31 passed", verification: { ok: true, full: true, checks: [{ command: "npm test", ok: true }] }, merged: false, spans: [{ agent: "sonnet", from: day(1, 20), to: day(2, 41) }, { agent: "codex", from: day(2, 41), to: day(5, 58) }] }), csv] }) },
     "waiting-reset": { now: day(4, 10), report: report(day(4, 10), { relays: [relay({ phase: "waiting", status: "waiting", agent: null, waitingUntil: day(4, 50), spans: [{ agent: "sonnet", from: day(0, 30), to: day(2, 5) }, { agent: "codex", from: day(2, 5), to: day(3, 52) }, { wait: true, from: day(3, 52), to: day(4, 50) }] })], agents: [claude({ state: "cooling", until: day(4, 50) }), codex({ state: "cooling", until: day(5, 30) }), agy()] }) },
-    "limit-afternoon": { now: day(15, 30), report: report(day(15, 30), { finished: [relay({ phase: "finished", status: "done", agent: null, endedAt: day(14, 2), tests: "0 failed, 12 passed", verification: { ok: true, full: true }, merged: true, spans: [{ agent: "sonnet", from: day(13, 10), to: day(14, 2) }] })], agents: [claude({ state: "cooling", until: day(18, 0) }), codex(), agy()] }) },
+    // At a limit with nobody able to take over: Claude Code waits for its reset, Codex isn't signed in.
+    "limit-nobody-afternoon": { now: day(15, 30), report: report(day(15, 30), { stopped: [{ tool: "claude", sessionId: "s5", cwd: "C:\\work\\reports-app", at: day(14, 2), ask: "Add a chart to the weekly report", window: "five_hour", until: day(18, 0), busy: false, file: "x" }], agents: [claude({ state: "cooling", until: day(18, 0), window: { name: "five_hour", usedPercent: 100, resetsAt: day(18, 0) } }), codex({ state: "unavailable", code: "AUTH_REQUIRED", window: null })] }) },
     "paused-evening": { now: day(21, 0), report: report(day(21, 0), { paused: day(20, 34), relays: [relay({ phase: "interrupted", status: "running", agent: null, spans: [{ agent: "codex", from: day(19, 50), to: day(20, 34) }] })] }) },
     "failed-midmorning": { now: day(10, 5), report: report(day(10, 5), { finished: [relay({ id: "r7", ref: "r7", project: "notes-sync", goal: "Sync notes when the laptop wakes", phase: "finished", status: "stuck", agent: null, endedAt: day(9, 20), summary: "No progress in 4 turns: the same 3 tests fail.", verification: { ok: false, full: true, problems: ["3 tests fail"] }, spans: [{ agent: "codex", from: day(7, 30), to: day(8, 40) }, { agent: "sonnet", from: day(8, 40), to: day(9, 20) }] })] }) },
     "first-noon": { now: day(12, 0), report: report(day(12, 0), { firstVisit: true }) },
@@ -70,7 +75,28 @@ await new Promise((ok) => server.listen(0, "127.0.0.1", ok));
 const base = `http://127.0.0.1:${server.address().port}`;
 
 const browser = await chromium.launch({ channel });
-const shots = [];
+const shots = [], problems = [];
+/** What was seen wrong once, checked on the page as drawn (D-330). Each line starts with the owner's number for it. */
+const check = () => {
+  const out = [], W = innerWidth;
+  const box = (e) => (e && !e.hidden && e.offsetParent !== null ? e.getBoundingClientRect() : null);
+  const hit = (a, b) => Boolean(a && b && a.width > 0 && b.width > 0 && a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom);
+  const lens = box(document.getElementById("lens"));
+  if (lens && (lens.left < 0 || lens.right > W)) out.push(`1 the lens leaves the window (${Math.round(lens.left)} to ${Math.round(lens.right)} of ${W})`);
+  const drawn = JSON.parse(document.getElementById("sky").dataset.drawn || "{}");
+  const cards = [...document.querySelectorAll(".card")].map((c) => c.getBoundingClientRect());
+  const words = [...document.querySelectorAll("#home > *")].filter((e) => !e.hidden && e.textContent.trim()).map((e) => { const r = document.createRange(); r.selectNodeContents(e); return r.getBoundingClientRect(); });
+  for (const d of drawn.discs ?? []) {
+    const b = { left: d.x - d.r, right: d.x + d.r, top: d.y - d.r, bottom: d.y + d.r, width: 2 * d.r };
+    if (cards.some((c) => hit(b, c))) out.push(`2 a card covers the ${d.kind}`);
+    if (words.some((w) => hit(b, w))) out.push(`3 the ${d.kind} is behind the words`);
+  }
+  if (hit(box(document.querySelector(".nav")), box(document.getElementById("line")))) out.push("3 the bottom bar covers the timeline");
+  const h = drawn.house;
+  if (h && hit({ left: h.x, right: h.x + h.w, top: h.y, bottom: h.y + h.h, width: h.w }, box(document.getElementById("track")))) out.push("8 the house is on the timeline");
+  for (const s of document.querySelectorAll(".seg")) if (s.scrollWidth > s.clientWidth + 1) out.push(`7 cut off on the timeline: "${s.textContent}"`);
+  return out;
+};
 const SIZES = { "": { width: 1120, height: 720, deviceScaleFactor: 1 } };
 async function shoot(look, name, sc, { size = SIZES[""], page: sheet = null, query = "", suffix = "" } = {}) {
   current = sc;
@@ -84,6 +110,7 @@ async function shoot(look, name, sc, { size = SIZES[""], page: sheet = null, que
   await page.waitForTimeout(400);
   const file = join(out, `${look}--${name}${suffix}.png`);
   await page.screenshot({ path: file });
+  if (!sheet) for (const p of await page.evaluate(check)) problems.push(`${look}--${name}${suffix}: ${p}`);
   shots.push(file);
   await ctx.close();
 }
@@ -97,3 +124,5 @@ for (const look of looks) {
 await browser.close();
 server.close();
 console.log(`${shots.length} screenshots in ${out}`);
+if (problems.length) { console.error(`What was seen wrong once is back:\n${problems.join("\n")}`); process.exit(1); }
+console.log("checked: the lens stays in the window, nothing covers the moon or the sun, the bar leaves the timeline free, no label is cut off, the house is off the line");
