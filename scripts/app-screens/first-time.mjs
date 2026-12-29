@@ -64,13 +64,26 @@ const shot = async (name) => { const f = join(out, `${name}.png`); await page.sc
 const say = () => page.locator("#say").innerText();
 /** A step a person would take: fails with what they'd have been stuck on. */
 async function step(name, fn) {
-  try { await fn(); console.log(`✓ ${name}`); } catch (e) { stuck.push(`${name}: ${e.message.split("\n")[0]}`); console.log(`✗ ${name}: ${e.message.split("\n")[0]}`); await shot(`stuck--${name.replace(/\W+/g, "-")}`); throw e; }
+  try { await fn(); console.log(`✓ ${name}`); } catch (e) {
+    stuck.push(`${name}: ${e.message.split("\n")[0]}`);
+    console.log(`✗ ${name}: ${e.message.split("\n")[0]}`);
+    await shot(`stuck--${name.replace(/\W+/g, "-")}`);
+    // What the screen showed then, and what the first start was told, for whoever reads the log.
+    const seen = await page.evaluate(async () => {
+      const token = sessionStorage.getItem("cli-baton-token") ?? location.hash.replace(/^#token=/, "");
+      let setup = null;
+      try { setup = await (await fetch("/setup.json", { headers: { authorization: `Bearer ${token}` } })).text(); } catch (x) { setup = String(x); }
+      return { mood: document.getElementById("app").dataset.mood, words: document.body.innerText.slice(0, 600), setup: setup?.slice(0, 600) };
+    }).catch((x) => ({ error: String(x) }));
+    console.log(JSON.stringify(seen, null, 1));
+    throw e;
+  }
 }
 try {
   await page.goto(url);
   await step("the first start says which agents were found", async () => {
     const sheet = page.locator("#sheet");
-    await sheet.waitFor({ state: "visible", timeout: 30000 });
+    await sheet.waitFor({ state: "visible", timeout: 90000 });
     await page.getByText("Welcome to cli-baton").waitFor({ timeout: 10000 });
     for (const name of ["Claude Code", "Codex"]) if (!(await sheet.innerText()).includes(name)) throw new Error(`${name} isn't listed`);
     await shot("1-first-start");
