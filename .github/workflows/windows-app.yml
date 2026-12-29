@@ -452,7 +452,9 @@ jobs:
           # The icon by the clock at each step, drawn by the app, with the words that show beside it.
           $want = @{ running = "working"; waiting = "wait"; finished = "done" }
           $wrong = @()
-          foreach ($m in @(Get-Content "$pics\moods.json" -Raw | ConvertFrom-Json)) {
+          # Windows PowerShell hands a JSON list on as one object: kept in a variable, it is gone through item by item.
+          $moods = Get-Content "$pics\moods.json" -Raw | ConvertFrom-Json
+          foreach ($m in $moods) {
             $png = "$pics\$($m.step)--icon.png"
             $p = Start-Process "$dir\cli-baton.exe" -ArgumentList "--icon-shot", $m.mood, "`"$png`"" -PassThru; $null = $p.Handle; $null = $p.WaitForExit(30000)
             $tip = Get-Content "$png.txt" -Raw
