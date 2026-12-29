@@ -367,6 +367,30 @@ test("installed with --relay, takeover is on until you or a project turn it off:
   } finally { child.kill(); }
 });
 
+test("the app's watcher, started without --relay, follows a start at login that has it, as the screens say (D-341)", { timeout: 90000 }, async () => {
+  const { spawn } = await import("node:child_process"), { appendFileSync } = await import("node:fs");
+  const home = tmp("settings-app-home-"), claude = join(home, ".claude"), projects = join(claude, "projects", "p"); mkdirSync(projects, { recursive: true });
+  const env = { ...process.env, HOME: home, USERPROFILE: home, APPDATA: join(home, "AppData", "Roaming"), LOCALAPPDATA: join(home, "AppData", "Local"), XDG_CONFIG_HOME: join(home, "c"), XDG_STATE_HOME: join(home, "s"), CLAUDE_CONFIG_DIR: claude, CODEX_HOME: join(home, ".codex"), CLI_BATON_STATE_DIR: join(home, "state"), CLI_BATON_CONFIG_DIR: join(home, "config"), CLI_BATON_NO_TIP: "1", CLIBATON_NO_SERVICE_START: "1" };
+  spawnSync(process.execPath, [CLI, "watch", "--install", "--relay", "auto"], { cwd: home, env, encoding: "utf8", timeout: 60000 });
+  resetUserSetting("takeover", env); // nothing saved: only the start at login says it
+  const log = join(home, "watch.log"), child = spawn(process.execPath, [CLI, "watch", "--log", log], { env, stdio: "ignore" });
+  const read = () => { try { return readFileSync(log, "utf8"); } catch { return ""; } };
+  const waitFor = async (re, ms = 30000) => { const end = Date.now() + ms; while (Date.now() < end) { if (re.test(read())) return true; await new Promise((r) => setTimeout(r, 200)); } return false; };
+  const wall = (cwd, id) => appendFileSync(join(projects, `${id}.jsonl`), JSON.stringify({ type: "assistant", timestamp: new Date().toISOString(), cwd, sessionId: id, error: "rate_limit", quotaLimits: { status: "rejected", rateLimitType: "five_hour", resetsAt: Math.floor(Date.now() / 1000) + 3600 }, message: { content: [{ type: "text", text: "You've hit your limit" }] } }) + "\n");
+  try {
+    assert.ok(await waitFor(/Watching Claude Code and Codex/), read());
+    const work = tmp("settings-app-work-"); spawnSync("git", ["init", "-q"], { cwd: work });
+    wall(work, "a1");
+    assert.ok(await waitFor(/started relay \(pid \d+\) in /), read());
+    // Your own "off" still wins over the start at login, here as on the screens.
+    setUserSetting("takeover", "off", env);
+    const off = tmp("settings-app-off-"); spawnSync("git", ["init", "-q"], { cwd: off });
+    wall(off, "a2");
+    assert.ok(await waitFor(/Continue elsewhere[\s\S]*settings-app-off-|settings-app-off-[\s\S]*Continue elsewhere/), read());
+    assert.equal(read().match(/started relay/g).length, 1, "no second relay after off");
+  } finally { child.kill(); }
+});
+
 test("a project file can't pick the program, its arguments, a server or a key: those need --config", async () => {
   const dir = tmp("settings-targets-"), env = { ...homeEnv(), PATH: "" }, file = join(dir, "clibaton.config.json");
   const loose = { bin: "./evil.cmd", args: ["x"], extraArgs: ["--dangerously-skip-permissions"], allowApiKey: true, env: { X: "1" }, somethingNew: 1 };
