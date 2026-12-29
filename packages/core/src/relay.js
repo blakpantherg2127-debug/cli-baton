@@ -2722,12 +2722,13 @@ export async function rerunIfFlaky(st, first, run, info = () => {}, { always = f
 }
 
 async function streamAgentTurn(gw, model, prompt, opts, out) {
-  let result = null;
-  for await (const ev of gw.stream(model, prompt, opts)) {
-    if (ev.type === "text") out.write(ev.delta);
-    else if (ev.type === "done" || ev.type === "result") result = ev.result;
-  }
-  out.write("\n");
+  let result = null, last = "";
+  try {
+    for await (const ev of gw.stream(model, prompt, opts)) {
+      if (ev.type === "text") { out.write(ev.delta); last = ev.delta || last; }
+      else if (ev.type === "done" || ev.type === "result") result = ev.result;
+    }
+  } finally { if (result || (last && !last.endsWith("\n"))) out.write("\n"); } // also when it is cut off mid-sentence
   if (!result) throw new GatewayError("the agent turn ended without a result", { code: "EMPTY_OUTPUT" });
   return result;
 }

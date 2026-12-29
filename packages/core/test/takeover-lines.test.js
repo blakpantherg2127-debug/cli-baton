@@ -53,3 +53,14 @@ test("a reset today is a time, a later one has its day; once, twice, 3 times", (
   assert.match(resetWords(new Date(2027, 0, 1, 23, 0).getTime(), now), /\D1\D.*11|1.*23/);
   assert.deepEqual([1, 2, 3].map(times), ["once", "twice", "3 times"]);
 });
+
+test("an agent cut off mid-sentence doesn't run into the next line", async () => {
+  const dir = repo(); let text = "";
+  const cut = { ...works("aa"), capabilities: () => ({ agentMode: true, streaming: true, cost: { billing: "subscription" }, quotaScope: "target" }), async *stream() { yield { type: "text", delta: "Writing the tests first." }; throw new GatewayError("limit", { code: "QUOTA_LIMIT", untilMs: Date.now() + 3600000 }); } };
+  const gw = await gateway([cut, works("bb")], dir);
+  try {
+    const r = await relay(gw, { ...quiet, out: { write: (s) => { text += s; } }, info: (s) => { text += `${s}\n`; }, cwd: dir, goal: "Write done.txt.", verify: "node check.js", on: ["aa", "bb"] });
+    assert.equal(r.status, "done");
+    assert.match(text, /Writing the tests first\.\n/);
+  } finally { await gw.close(); }
+});
