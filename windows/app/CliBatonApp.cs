@@ -656,7 +656,9 @@ namespace CliBaton
             smoked = true;
             string shot = null;
             if (ok && opts.SmokeShot != null) { await Task.Delay(1500); shot = await window.CaptureTo(opts.SmokeShot) ? opts.SmokeShot : null; }
-            var json = "{\"ok\":" + (ok ? "true" : "false") + ",\"mood\":" + Json.Quote(mood) + ",\"headline\":" + Json.Quote(headline) + ",\"problem\":" + Json.Quote(problem) + ",\"node\":" + Json.Quote(engine.Node) + ",\"entry\":" + Json.Quote(engine.Entry) + ",\"webview\":" + Json.Quote(env != null ? env.BrowserVersionString : null) + ",\"shot\":" + Json.Quote(shot) + ",\"restarted\":" + (restartedOnce ? "true" : "false") + "}";
+            // How big the page draws, for CI's check of Windows' text size (1 at 100% on a 100% screen).
+            var dpr = ok ? await window.Script("window.devicePixelRatio") : null;
+            var json = "{\"ok\":" + (ok ? "true" : "false") + ",\"mood\":" + Json.Quote(mood) + ",\"headline\":" + Json.Quote(headline) + ",\"problem\":" + Json.Quote(problem) + ",\"node\":" + Json.Quote(engine.Node) + ",\"entry\":" + Json.Quote(engine.Entry) + ",\"webview\":" + Json.Quote(env != null ? env.BrowserVersionString : null) + ",\"shot\":" + Json.Quote(shot) + ",\"dpr\":" + (dpr ?? "null") + ",\"restarted\":" + (restartedOnce ? "true" : "false") + "}";
             File.WriteAllText(opts.SmokeOut, json);
             ExitCode = ok ? 0 : 1;
             Quit();
@@ -801,6 +803,11 @@ namespace CliBaton
             base.OnResize(e);
             if (WindowState == FormWindowState.Minimized && view != null && view.CoreWebView2 != null) { view.Visible = false; view.CoreWebView2.TrySuspendAsync(); }
             else if (view != null && !view.Visible && Visible) { view.Visible = true; try { view.CoreWebView2.Resume(); } catch (Exception) { } }
+        }
+
+        public async Task<string> Script(string js)
+        {
+            try { return view != null && view.CoreWebView2 != null ? await view.CoreWebView2.ExecuteScriptAsync(js) : null; } catch (Exception) { return null; }
         }
 
         public async Task<bool> CaptureTo(string file)
