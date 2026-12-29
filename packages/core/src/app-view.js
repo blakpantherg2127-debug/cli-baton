@@ -51,27 +51,51 @@ const isVerified = (r) => r.status === "done" && Boolean(r.verification?.ok && r
 const andList = (xs) => (xs.length <= 1 ? xs.join("") : `${xs.slice(0, -1).join(", ")} and ${xs.at(-1)}`);
 const isAre = (xs) => (xs.length === 1 ? "is" : "are");
 
-/** One row per agent (the first target of each adapter), with what it can do now in words. */
+// Which of an agent's models speaks for it: the one that can work, before one that can't (D-330).
+const RANK = { working: 0, ready: 1, unknown: 2, limit: 3, unavailable: 4, "signed-out": 5 };
+
+/**
+ * One row per agent, from all of its models (targets): it is as ready as its readiest model, and at
+ * its limit only when every model is, until the first of them resets.
+ */
 function agentRows(report, now, clock, busy) {
-  const seen = new Set(), rows = [];
+  const groups = new Map();
   for (const a of report.agents ?? []) {
     const key = a.adapter ?? a.target;
-    if (seen.has(key)) continue;
-    seen.add(key);
-    const name = agentName(a.adapter ?? a.target);
-    const w = a.window;
-    const left = w && Number.isFinite(w.usedPercent) ? Math.max(0, Math.round(100 - w.usedPercent)) : null;
-    const leftWords = left == null ? "Usage left unknown" : `${left}% left of its ${windowLabel(w.name)} limit${w.resetsAt ? `, resets ${clock.time(w.resetsAt)}` : ""}`;
-    let state, line;
-    if (a.state === "unavailable" && a.code === "AUTH_REQUIRED") { state = "signed-out"; line = "Not signed in"; }
-    else if (a.state === "unavailable") { state = "unavailable"; line = oneLine(a.reason, 80) || "Can't be used right now"; }
-    else if (a.state === "cooling") { state = "limit"; line = a.until ? `At its limit until ${clock.time(a.until)}` : "At its limit; the reset time isn't known"; }
-    else if (a.state === "over-budget") { state = "limit"; line = `Over the spending cap you set${a.until ? ` until ${clock.time(a.until)}` : ""}`; }
-    else if (busy.has(key)) { state = "working"; line = `Working now. ${leftWords}`; }
-    else if (a.state === "ready") { state = "ready"; line = left == null ? "Ready. Usage left unknown" : leftWords; }
-    else { state = "unknown"; line = "Its state isn't known"; }
+    if (!groups.has(key)) groups.set(key, []);
+    groups.get(key).push(a);
+  }
+  const rows = [];
+  for (const [key, targets] of groups) {
+    const name = agentName(key);
+    const models = targets.map((a) => {
+      const w = a.window;
+      const left = w && Number.isFinite(w.usedPercent) ? Math.max(0, Math.round(100 - w.usedPercent)) : null;
+      const leftWords = left == null ? "Usage left unknown" : `${left}% left of its ${windowLabel(w.name)} limit${w.resetsAt ? `, resets ${clock.time(w.resetsAt)}` : ""}`;
+      let state, line;
+      if (a.state === "unavailable" && a.code === "AUTH_REQUIRED") { state = "signed-out"; line = "Not signed in"; }
+      else if (a.state === "unavailable") { state = "unavailable"; line = oneLine(a.reason, 80) || "Can't be used right now"; }
+      else if (a.state === "cooling" || a.state === "over-budget") state = "limit";
+      else if (busy.has(key)) { state = "working"; line = `Working now. ${leftWords}`; }
+      else if (a.state === "ready") { state = "ready"; line = left == null ? "Ready. Usage left unknown" : leftWords; }
+      else { state = "unknown"; line = "Its state isn't known"; }
+      return { a, state, line, left };
+    });
+    const best = models.reduce((b, m) => (RANK[m.state] < RANK[b.state] ? m : b));
+    const limited = models.filter((m) => m.state === "limit");
+    const first = (xs) => xs.map((m) => m.a.until).filter(Boolean).sort((x, y) => x - y)[0] ?? null;
+    let { state, line } = best, until = best.a.until ?? null;
+    if (state === "limit") {
+      // Over a spending cap only when every model is; otherwise it is a usage limit.
+      const cap = limited.every((m) => m.a.state === "over-budget");
+      until = first(limited);
+      line = cap ? `Over the spending cap you set${until ? ` until ${clock.time(until)}` : ""}` : until ? `At its limit until ${clock.time(until)}` : "At its limit; the reset time isn't known";
+    } else if ((state === "ready" || state === "working") && limited.length) {
+      const at = first(limited);
+      line += limited.length === 1 ? `. One model is at its limit${at ? ` until ${clock.time(at)}` : ""}` : `. ${limited.length} models are at their limit`;
+    }
     // A bar says how much is left; at a limit nothing is, whatever an older reading says (D-330).
-    rows.push({ name, adapter: a.adapter ?? null, state, line, left: state === "ready" || state === "working" ? left : null, until: a.until ?? null });
+    rows.push({ name, adapter: targets[0].adapter ?? null, state, line, left: state === "ready" || state === "working" ? best.left : null, until });
   }
   return rows;
 }
