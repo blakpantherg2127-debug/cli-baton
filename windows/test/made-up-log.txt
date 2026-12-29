@@ -9,3 +9,5 @@
 2026-12-29T10:00:08 watch: \\fileserver\home\mira\notes.txt and /Users/mira/dev/acme-web and ~/projects/acme-web
 2026-12-29T10:00:09 dashboard! ghp_EXAMPLEnotArealTOKEN0000 used on MIRA-DESKTOP by Mira Østby
 2026-12-29T10:00:10 dashboard started again
+2026-12-29T10:00:12 watch:   no relay: these files have uncommitted changes the Codex session didn't make: `launch-plan.md`, `budget/q3-numbers.xlsx`, `.globex-env`. The relay would commit them as the session's work.
+2026-12-29T10:00:13 watch:   hint: If they're yours, set them aside first (`git stash push -- launch-plan.md budget/q3-numbers.xlsx .globex-env`) or commit them, then run `cli-baton relay --pickup` again.

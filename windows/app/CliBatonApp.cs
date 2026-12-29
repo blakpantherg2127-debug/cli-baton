@@ -44,6 +44,9 @@ namespace CliBaton
             // For CI: the report "Copy a report" makes, from a given log (--report-test app.log out.txt).
             int rt = Array.IndexOf(args, "--report-test");
             if (rt >= 0 && rt + 2 < args.Length) { File.WriteAllText(args[rt + 2], Report.Build(args[rt + 1]), Encoding.UTF8); return 0; }
+            // For CI: each line of a file as the report would show it (--clean-test lines.txt out.txt).
+            int ct = Array.IndexOf(args, "--clean-test");
+            if (ct >= 0 && ct + 2 < args.Length) { File.WriteAllLines(args[ct + 2], Array.ConvertAll(File.ReadAllLines(args[ct + 1], Encoding.UTF8), Report.Clean), Encoding.UTF8); return 0; }
             var opts = Options.Parse(args);
             bool first;
             using (var mutex = new Mutex(true, MutexName, out first))
