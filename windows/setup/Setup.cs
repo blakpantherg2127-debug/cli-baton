@@ -60,6 +60,36 @@ namespace CliBaton.Setup
         }
     }
 
+    /// <summary>Windows' shell link, its Unicode interface (shobjidl.h), for the Start menu shortcut.</summary>
+    static class ShellLink
+    {
+        [System.Runtime.InteropServices.ComImport, System.Runtime.InteropServices.Guid("00021401-0000-0000-C000-000000000046")]
+        public class CShellLink { }
+
+        [System.Runtime.InteropServices.ComImport, System.Runtime.InteropServices.InterfaceType(System.Runtime.InteropServices.ComInterfaceType.InterfaceIsIUnknown), System.Runtime.InteropServices.Guid("000214F9-0000-0000-C000-000000000046")]
+        public interface IShellLinkW
+        {
+            void GetPath([System.Runtime.InteropServices.Out, System.Runtime.InteropServices.MarshalAs(System.Runtime.InteropServices.UnmanagedType.LPWStr)] StringBuilder file, int cch, IntPtr data, uint flags);
+            void GetIDList(out IntPtr pidl);
+            void SetIDList(IntPtr pidl);
+            void GetDescription([System.Runtime.InteropServices.Out, System.Runtime.InteropServices.MarshalAs(System.Runtime.InteropServices.UnmanagedType.LPWStr)] StringBuilder name, int cch);
+            void SetDescription([System.Runtime.InteropServices.MarshalAs(System.Runtime.InteropServices.UnmanagedType.LPWStr)] string name);
+            void GetWorkingDirectory([System.Runtime.InteropServices.Out, System.Runtime.InteropServices.MarshalAs(System.Runtime.InteropServices.UnmanagedType.LPWStr)] StringBuilder dir, int cch);
+            void SetWorkingDirectory([System.Runtime.InteropServices.MarshalAs(System.Runtime.InteropServices.UnmanagedType.LPWStr)] string dir);
+            void GetArguments([System.Runtime.InteropServices.Out, System.Runtime.InteropServices.MarshalAs(System.Runtime.InteropServices.UnmanagedType.LPWStr)] StringBuilder args, int cch);
+            void SetArguments([System.Runtime.InteropServices.MarshalAs(System.Runtime.InteropServices.UnmanagedType.LPWStr)] string args);
+            void GetHotkey(out short key);
+            void SetHotkey(short key);
+            void GetShowCmd(out int cmd);
+            void SetShowCmd(int cmd);
+            void GetIconLocation([System.Runtime.InteropServices.Out, System.Runtime.InteropServices.MarshalAs(System.Runtime.InteropServices.UnmanagedType.LPWStr)] StringBuilder path, int cch, out int icon);
+            void SetIconLocation([System.Runtime.InteropServices.MarshalAs(System.Runtime.InteropServices.UnmanagedType.LPWStr)] string path, int icon);
+            void SetRelativePath([System.Runtime.InteropServices.MarshalAs(System.Runtime.InteropServices.UnmanagedType.LPWStr)] string path, uint reserved);
+            void Resolve(IntPtr hwnd, uint flags);
+            void SetPath([System.Runtime.InteropServices.MarshalAs(System.Runtime.InteropServices.UnmanagedType.LPWStr)] string file);
+        }
+    }
+
     static class Install
     {
         public class Options
@@ -220,20 +250,23 @@ namespace CliBaton.Setup
             try { Process.Start(new ProcessStartInfo(Path.Combine(dir, "cli-baton.exe"), args) { UseShellExecute = true, WorkingDirectory = dir }); } catch (Exception) { }
         }
 
+        /// <summary>
+        /// The Start menu shortcut, through Windows' own Unicode interface. WScript.Shell's took the path in the
+        /// computer's ANSI code page, so for a user named with letters outside it (Łódź on an English Windows) the
+        /// path changed and the shortcut, and so the install, failed (found by CI with such a user).
+        /// </summary>
         static void MakeShortcut(string lnk, string target, string dir)
         {
-            var t = Type.GetTypeFromProgID("WScript.Shell");
-            dynamic shell = Activator.CreateInstance(t);
+            var link = (ShellLink.IShellLinkW)new ShellLink.CShellLink();
             try
             {
-                var sc = shell.CreateShortcut(lnk);
-                sc.TargetPath = target;
-                sc.WorkingDirectory = dir;
-                sc.Description = "See what your agents did while you were away";
-                sc.IconLocation = target + ",0";
-                sc.Save();
+                link.SetPath(target);
+                link.SetWorkingDirectory(dir);
+                link.SetDescription("See what your agents did while you were away");
+                link.SetIconLocation(target, 0);
+                ((System.Runtime.InteropServices.ComTypes.IPersistFile)link).Save(lnk, true);
             }
-            finally { System.Runtime.InteropServices.Marshal.FinalReleaseComObject(shell); }
+            finally { System.Runtime.InteropServices.Marshal.FinalReleaseComObject(link); }
         }
 
         static long FolderSize(string d)
