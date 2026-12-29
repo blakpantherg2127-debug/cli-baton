@@ -85,6 +85,34 @@ jobs:
           if ($engine) { throw "the dashboard or the watcher outlived the app" }
           if ($left.Count -ne 2) { throw "a relay started by the dashboard or the watcher ended with the app" }
           Write-Host "both relays still ran after the app was killed; its dashboard and watcher had ended"
+      - name: When its dashboard or watcher stops, it starts again
+        shell: powershell
+        run: |
+          $d = "$env:RUNNER_TEMP\app-again"; New-Item -ItemType Directory -Force $d | Out-Null
+          $env:CLI_BATON_APP_DATA = "$d\data"; $env:CLI_BATON_STATE_DIR = "$d\state"; $env:CLI_BATON_CONFIG_DIR = "$d\config"; $env:CLI_BATON_HOME = "$d\no-install"
+          # The dashboard ended once the first screen shows: the window follows the one started again.
+          $env:CLI_BATON_APP_TEST_KILL = "dashboard"
+          $p = Start-Process "$env:RUNNER_TEMP\dist\cli-baton.exe" -ArgumentList "--smoke-test", "$d\smoke.json" -PassThru
+          $done = $p.WaitForExit(180000)
+          Remove-Item Env:\CLI_BATON_APP_TEST_KILL
+          Get-Content "$d\data\app.log" -ErrorAction SilentlyContinue
+          if (-not $done) { $p.Kill(); throw "it didn't show a screen again within 3 minutes" }
+          $r = Get-Content "$d\smoke.json" -Raw | ConvertFrom-Json
+          if (-not ($r.ok -and $r.restarted -eq $true -and $r.mood -ne "offline")) { throw "after its dashboard stopped, it didn't start it again and show the screen" }
+          Write-Host "the dashboard was ended; it started again and the window showed: $($r.headline)"
+          # The watcher killed: a new one starts.
+          $p = Start-Process "$env:RUNNER_TEMP\dist\cli-baton.exe" -ArgumentList "--tray" -PassThru
+          function Watchers { @(Get-CimInstance Win32_Process -Filter "Name = 'node.exe'" | Where-Object { $_.CommandLine -like "*cli-baton.js`" `"watch`"*" -and $_.ExecutablePath -like "$env:RUNNER_TEMP\dist\*" }) }
+          for ($i = 0; $i -lt 120 -and (Watchers).Count -eq 0; $i++) { Start-Sleep -Milliseconds 500 }
+          $first = Watchers
+          if ($first.Count -ne 1) { Stop-Process -Id $p.Id -Force; throw "its watcher didn't start" }
+          Stop-Process -Id $first[0].ProcessId -Force
+          for ($i = 0; $i -lt 60 -and -not (Watchers | Where-Object { $_.ProcessId -ne $first[0].ProcessId }); $i++) { Start-Sleep -Milliseconds 500 }
+          $again = Watchers | Where-Object { $_.ProcessId -ne $first[0].ProcessId }
+          Stop-Process -Id $p.Id -Force
+          Get-Content "$d\data\app.log" -Tail 5 -ErrorAction SilentlyContinue
+          if (-not $again) { throw "after its watcher was ended, no new one started" }
+          Write-Host "the watcher was ended; a new one started"
       - name: Hidden by the clock, it uses close to no processor
         shell: powershell
         run: |
