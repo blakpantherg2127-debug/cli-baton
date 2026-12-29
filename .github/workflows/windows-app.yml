@@ -67,13 +67,12 @@ jobs:
       - name: Without a working WebView2, it says so and what to do
         shell: powershell
         run: |
-          $d = "$env:RUNNER_TEMP\app-nowv"; New-Item -ItemType Directory -Force "$d\no-webview" | Out-Null
+          $d = "$env:RUNNER_TEMP\app-nowv"; New-Item -ItemType Directory -Force "$d\data" | Out-Null
           $env:CLI_BATON_APP_DATA = "$d\data"; $env:CLI_BATON_STATE_DIR = "$d\state"; $env:CLI_BATON_CONFIG_DIR = "$d\config"; $env:CLI_BATON_HOME = "$d\no-install"
-          # WebView2 is pointed at an empty folder, as on a PC where it is missing or broken.
-          $env:WEBVIEW2_BROWSER_EXECUTABLE_FOLDER = "$d\no-webview"
+          # WebView2 can't use its folder (a file is where its folder goes), as when it is broken or can't write.
+          Set-Content "$d\data\webview" "not a folder"
           $p = Start-Process "$env:RUNNER_TEMP\dist\cli-baton.exe" -ArgumentList "--smoke-test", "$d\smoke.json" -PassThru
           $done = $p.WaitForExit(120000)
-          Remove-Item Env:\WEBVIEW2_BROWSER_EXECUTABLE_FOLDER
           Get-Content "$d\data\app.log" -ErrorAction SilentlyContinue
           if (-not $done) { $p.Kill(); throw "it showed nothing and didn't say why within 2 minutes" }
           $r = Get-Content "$d\smoke.json" -Raw | ConvertFrom-Json
