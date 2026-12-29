@@ -1,7 +1,7 @@
 /* The night: the owner's design. Words on the deep top of the sky, the line on the dark front hill. */
 .app { --tint: #ffffff12; --drop: #00000040; }
 .time, .say, .detail { text-shadow: 0 1px 14px #0005; }
-.lens { --r: 50px; width: 128px; height: 104px; margin-left: -64px; background: linear-gradient(#ffffff1a, #ffffff05 40%, #ffffff14); }
+.lens { --r: 34px; background: linear-gradient(90deg, #ffffff16, #ffffff04 45%, #ffffff12); }
 .track { color: #ffffff; }
 .tlabel { text-shadow: 0 1px 5px #10163fb0; }
 .seg.a-claude { background: #ff8a5c; color: #3a0f00; }
