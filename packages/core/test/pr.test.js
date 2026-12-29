@@ -169,7 +169,7 @@ test("commit style, message and body", async () => {
   const body = prBody({ goal: "G", requirements: [{ id: "R1", text: "a | b", met: true, evidence: "src/a.js:3 x" }], testsBefore: { passed: 1, failed: 2 }, testsAfter: { passed: 3, failed: 0, command: "npm test" }, turns: [{ target: "a" }, { target: "b" }, { target: "b" }], earlySwitches: 1, rollbacks: 1, review: ["It adds a dependency: x."], relayId: "r", branch: "baton/relay-r" });
   assert.match(body, /\| R1 a \\\| b \| yes \| src\/a\.js:3 x \|/);
   assert.match(body, /1 passing, 2 failing before → 3 passing, 0 failing after \(`npm test`\)/);
-  assert.match(body, /3 turns: a 1, b 2\. Switched early 1 time before a usage limit\. Rolled back 1 time when the same tests kept failing\./);
+  assert.match(body, /3 turns: a 1, b 2\. Switched early once before a usage limit\. Rolled back once when the same tests kept failing\./);
   assert.match(body, /- It adds a dependency: x\./);
   const { dir } = project();
   assert.deepEqual(await githubRemote(dir), { name: "origin", url: "https://github.com/acme/widget.git" }, "read as written, not as rewritten");

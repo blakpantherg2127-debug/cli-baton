@@ -168,7 +168,7 @@ Agents working unattended leave things behind. After every turn, before it commi
   "claude is at 91% of its 5-hour window; continuing on codex". `--switch-at <percent>` sets the
   threshold and `--switch-at 100` turns it off. An agent whose usage isn't known never switches
   early, and the work never moves to an agent that is over the threshold too or cooling down. The
-  summary counts these ("switched early 1 time before a usage limit").
+  summary counts these ("switched early once before a usage limit").
 - **rolls back work that goes round in circles.** When two turns in a row change the same files
   and leave the same tests failing, the relay's own branch goes back to the last checkpoint that
   had the best test result so far. The discarded commits stay under

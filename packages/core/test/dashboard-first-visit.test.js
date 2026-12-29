@@ -68,3 +68,11 @@ test("once a relay exists, the normal page", async () => {
   for (const id of ["act1", "act2", "stats"]) assert.equal(els[id].hidden, false, `${id} shows`);
   assert.match(els.finished.innerHTML, /Add retries/);
 });
+
+test("a relay at work in your own folder isn't said to conflict: nobody has looked yet (D-307)", async () => {
+  const proj = tmp("first-inplace-");
+  writeRelay({ stateDir: join(proj, ".clibaton") }, { version: 1, id: null, repo: proj, goal: "Add retries", branch: "baton/relay-r2", startBranch: "main", status: "running", pid: process.pid, startedAt: Date.now() - 60000, turns: [] });
+  const d = await dashboardReport(fakeGw(), { cwds: [proj], quota: false, sessions: false, learnMerges: false, events: false, alive: () => true });
+  const { els } = await runPage(d), html = Object.values(els).map((e) => e.innerHTML).join("\n");
+  assert.match(html, /Add retries/); assert.doesNotMatch(html, /conflicts with/);
+});

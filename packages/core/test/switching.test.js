@@ -67,7 +67,7 @@ test("relay: an agent that keeps failing hands the work to the next one, with no
     assert.deepEqual(st.switches, [{ turn: 3, from: "aa", to: "bb", reason: "no progress" }]);
     assert.equal(st.kind, "fix/js");
     assert.ok(info.some((s) => /aa made no progress in 2 turns in a row; the work moves to bb/.test(s)));
-    assert.match(st.summary, /switching agents 1 time on its own/);
+    assert.match(st.summary, /switching agents once on its own/);
   } finally { await gw.close(); }
 });
 

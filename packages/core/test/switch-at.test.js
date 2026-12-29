@@ -70,7 +70,7 @@ test("relay: an agent at 91% of its 5-hour window hands the next turn to the nex
     assert.equal(st.earlySwitches.length, 1);
     assert.deepEqual({ ...st.earlySwitches[0], at: 0 }, { turn: 2, from: "claude", to: "codex", usedPercent: 91, window: "five_hour", at: 0 });
     assert.ok(info.some((s) => s.includes("claude is at 91% of its 5-hour window; continuing on codex")), info.join("\n"));
-    assert.match(st.summary, /switched early 1 time before a usage limit/);
+    assert.match(st.summary, /switched early once before a usage limit/);
     assert.equal(st.switches, undefined, "an early switch isn't a switch for lack of progress");
   } finally { await gw.close(); }
 });

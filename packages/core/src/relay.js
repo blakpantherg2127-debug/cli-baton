@@ -9,7 +9,7 @@
 //
 // State lives in <stateDir>/relay.json, so `cli-baton relay --resume` picks up after an
 // interruption (Ctrl-C, a closed terminal, a reboot).
-import { many, windowLabel } from "./words.js";
+import { many, resetWords, times, windowLabel } from "./words.js";
 import { windowsFor } from "./usage-read.js";
 import { unusedResets } from "./quota.js";
 import { claudeSessions, codexSessions, realPath, realFile } from "./locate.js";
@@ -1121,7 +1121,7 @@ async function runRelay(gw, o) {
     if (o[k] != null) { if (st.caps?.[k] !== o[k]) { st.caps = { ...st.caps, [k]: o[k] }; writeRelay(gw, st); } }
     else if (st.caps?.[k] != null) { cfg[k] = st.caps[k]; info(`  ${flag} ${st.caps[k]}, as the relay was started`); }
   }
-  const onTargets = o.on?.length ? o.on.flatMap((n) => resolveOn(gw, n)) : null;
+  const onTargets = o.on?.length ? o.on.flatMap((n) => resolveOn(gw, n)) : null, leftOut = new Set();
   // Automatic switching and learning: what kind of task this is, and each agent's track record on it.
   const adapterOf = (t) => gw.config.targets[t]?.adapter ?? t;
   if (!st.kind) { st.kind = taskKind(st.goal ?? requestText(gw, st.sessionId), o.cwd); writeRelay(gw, st); }
@@ -1487,8 +1487,8 @@ async function runRelay(gw, o) {
       const head = full.slice(0, 7);
       const tree = (await git(o.cwd, ["rev-parse", "HEAD^{tree}"], o.signal)).out;
       const noChange = Boolean(st.base) && (await git(o.cwd, ["rev-parse", `${st.base}^{tree}`], o.signal)).out === tree;
-      const sw = `${st.switches?.length ? `, switching agents ${many(st.switches.length, "time")} on its own` : ""}${st.earlySwitches?.length ? `, switched early ${st.earlySwitches.length} time${st.earlySwitches.length === 1 ? "" : "s"} before a usage limit` : ""}`;
-      const rolled = st.rollbacks?.length ? `, rolling back ${st.rollbacks.length} time${st.rollbacks.length === 1 ? "" : "s"} when the same tests kept failing` : "";
+      const sw = `${st.switches?.length ? `, switching agents ${times(st.switches.length)} on its own` : ""}${st.earlySwitches?.length ? `, switched early ${times(st.earlySwitches.length)} before a usage limit` : ""}`;
+      const rolled = st.rollbacks?.length ? `, rolling back ${times(st.rollbacks.length)} when the same tests kept failing` : "";
       // Interrupted work lives outside completed turns, but its agents still contributed.
       const cutOff = [...(st.partials ?? []), ...(st.recoveries ?? [])];
       const agents = new Set([...st.turns, ...cutOff].map((t) => t.target));
@@ -1695,6 +1695,7 @@ async function runRelay(gw, o) {
     const fresh_ = ready.filter((t) => !demoted.includes(t));
     const lead = last && fresh_.includes(last) ? [last, ...fresh_.filter((t) => t !== last)] : fresh_;
     let ordered = [...lead, ...demoted];
+    for (const x of cantRun(gw, o.on)) if (!leftOut.has(x.name)) { leftOut.add(x.name); info(`  ${x.name} can't run, so it is left out: ${x.reason}`); }
     if (last && ordered.length && ordered[0] !== last && demoted.includes(last)) info(`\n  ↪ ${last} made no progress in ${st.streak?.target === last ? st.streak.turns : cfg.switchAfter} turns in a row; the work moves to ${ordered[0]}.`);
     // Near a usage limit: start on the next ready agent instead of losing the turn mid-way (D-158).
     // Usage that a turn doesn't report (a `codex exec` turn) is read live first, when stale (D-161).
@@ -1742,7 +1743,8 @@ async function runRelay(gw, o) {
     let result = null, failure = null, snap = null, turnStart = 0;
     const stops = {};
     for (const target of ordered) {
-      info(`\n── turn ${st.turns.length + 1} on ${target}${last && target !== last ? ` (handoff from ${last})` : ""}`);
+      const cutBy = Object.keys(stops).findLast((t) => stops[t] === "limit");
+      info(`\n── turn ${st.turns.length + 1} on ${target}${last && target !== last ? ` (handoff from ${last})` : cutBy ? ` (carrying on from ${cutBy})` : ""}`);
       // Written before the agent may edit anything: if this process dies mid-turn, the next start
       // knows a turn was in flight, on which agent, and commits what it left (recoverInFlight).
       st.inFlight = { n: st.turns.length + 1, target, pid: process.pid, startedAt: now(), head: (await git(o.cwd, ["rev-parse", "HEAD"])).out || null }; // another agent may just have been cut off here; no signal: a stop now is the turn's to handle
@@ -1788,7 +1790,9 @@ async function runRelay(gw, o) {
         writeRelay(gw, st);
         if (o.signal?.aborted) break;
         const a = e.attempts?.find((x) => x.outcome === "error") ?? e.attempts?.[0];
-        info(`  ${target} stopped: ${a?.code ?? e.code}${a?.reason ? `: ${a.reason}` : ""}`);
+        // The moment a relay is for: said in plain words, not as an error (D-307).
+        const until = (a?.cls ?? e.cls) === "quota" ? gw.status().targets.find((s) => s.target === target)?.until : null;
+        info((a?.cls ?? e.cls) === "quota" ? `  ${target} hit its usage limit${until ? ` (resets ${resetWords(until, now())})` : ""}` : `  ${target} stopped: ${a?.code ?? e.code}${a?.reason ? `: ${a.reason}` : ""}`);
         // Kept for the summary if no agent can go on: what went wrong and how to fix it (D-216).
         lastFail = { target, code: a?.code ?? e.code, cls: a?.cls ?? null, reason: a?.reason ?? e.message, hint: a?.hint ?? e.hint ?? null };
         stops[target] = COOLING.has(a?.cls) ? "limit" : "error";
@@ -2162,7 +2166,7 @@ export async function relayPlan(gw, o) {
   // The agents, in the order the first turn would try them, and why.
   const onTargets = o.on?.length ? o.on.flatMap((n) => resolveOn(gw, n)) : null;
   let order = onTargets ? onTargets.filter((t) => gw.status().targets.some((x) => x.target === t && x.state === "ready" && x.capabilities?.agentMode)) : continuationTargets(gw, picked?.switchFrom ?? null);
-  const why = [onTargets ? "--on sets the order" : hasModelOrder(gw) ? "your own order (cli-baton models)" : "the default order: agent first, then its best model"];
+  const why = [onTargets ? ["--on sets the order", ...cantRun(gw, o.on).map((x) => `${x.name} can't run: ${x.reason}`)].join("; ") : hasModelOrder(gw) ? "your own order (cli-baton models)" : "the default order: agent first, then its best model"];
   const adapterOf = (t) => gw.config.targets[t]?.adapter ?? t;
   const tierOf = (t) => gw.config.targets[t]?.tier ?? null;
   if (o.learn !== false && !onTargets && !hasModelOrder(gw) && order.length > 1) {
@@ -2190,6 +2194,16 @@ export async function relayPlan(gw, o) {
     pr: o.pr ? `when done, one squashed commit on baton/pr-${id}, pushed and opened as a draft pull request (needs gh signed in)` : null,
     problems
   };
+}
+
+/** The agents named with --on that can't run at all (not installed, not signed in), and why. One at its limit is waited for. */
+function cantRun(gw, on) {
+  const all = gw.status().targets;
+  return (on ?? []).flatMap((name) => {
+    const mine = resolveOn(gw, name).map((id) => all.find((t) => t.target === id)).filter(Boolean);
+    const why = mine.length && mine.every((t) => t.state !== "ready" && t.cls === "auth") ? mine[0] : null;
+    return why ? [{ name: name.replace(/^@/, ""), reason: String(why.reason ?? why.code).replace(/[.\s]+$/, "") }] : [];
+  });
 }
 
 /** The plan as text for the terminal. */
@@ -2708,12 +2722,13 @@ export async function rerunIfFlaky(st, first, run, info = () => {}, { always = f
 }
 
 async function streamAgentTurn(gw, model, prompt, opts, out) {
-  let result = null;
-  for await (const ev of gw.stream(model, prompt, opts)) {
-    if (ev.type === "text") out.write(ev.delta);
-    else if (ev.type === "done" || ev.type === "result") result = ev.result;
-  }
-  out.write("\n");
+  let result = null, last = "";
+  try {
+    for await (const ev of gw.stream(model, prompt, opts)) {
+      if (ev.type === "text") { out.write(ev.delta); last = ev.delta || last; }
+      else if (ev.type === "done" || ev.type === "result") result = ev.result;
+    }
+  } finally { if (result || (last && !last.endsWith("\n"))) out.write("\n"); } // also when it is cut off mid-sentence
   if (!result) throw new GatewayError("the agent turn ended without a result", { code: "EMPTY_OUTPUT" });
   return result;
 }

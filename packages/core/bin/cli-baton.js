@@ -1388,7 +1388,7 @@ Then run \`${SELF} detect\` again. \`${SELF} doctor\` explains anything that loo
       line(major > 22 || (major === 22 && minor >= 13), `Node ${process.versions.node} (needs 22.13 or newer)`);
       { const ins = await import("../src/install.js"); if (!ins.hasGit()) line(false, ins.GIT_MISSING); }
       for (const v of ["ANTHROPIC_API_KEY", "CODEX_API_KEY"]) if (process.env[v]) line(false, `${v} is set: the ${v.startsWith("ANTHROPIC") ? "claude" : "codex"} CLI would bill the API instead of your subscription`);
-      const gw = await createGateway({ ...gwOpts(), stateDir: false });
+      const gw = await createGateway({ ...gwOpts(), stateDir: false, freshModels: true });
       // OpenCode Desktop keeps its sessions in its own database (D-183): found, it isn't "not installed"
       // (D-216, found for real: doctor said so on a machine with OpenCode Desktop).
       const { openCodeDbPath } = await import("../src/opencode-db.js");
@@ -1399,8 +1399,9 @@ Then run \`${SELF} detect\` again. \`${SELF} doctor\` explains anything that loo
       // The model behind each name, unless the name says it: "opencode" alone told nothing (D-254).
       const named = (id) => { const m = gw.config.targets[id]?.model; return m && (id.includes(m) || m.startsWith(id)) ? id : `${id} (${m ?? "its default model"})`; };
       const listed = (await import("../src/first-run.js")).worthListing(gw.detected, (d) => d.adapter === "opencode" && ocDesktop);
-      for (const d of listed.rows) {
-        const s = d.found ? await signInStatus(d.adapter, gw.config.targets[d.targets[0]]?.bin, process.env) : { signedIn: null };
+      const probed = gw.doctor(), signIns = listed.rows.map((d) => (d.found ? signInStatus(d.adapter, gw.config.targets[d.targets[0]]?.bin, process.env) : { signedIn: null }));
+      for (const [i, d] of listed.rows.entries()) {
+        const s = await signIns[i];
         if (s.signedIn === false) { console.log(`! ${d.adapter.padEnd(18)} installed, but not signed in: run \`${s.fix}\`, then \`cli-baton doctor\` again (${d.targets.join(", ")})`); continue; }
         console.log(`${d.found ? "✓" : "·"} ${d.adapter.padEnd(18)} ${d.found ? d.targets.map(named).join(", ") : d.adapter === "opencode" && ocDesktop ? ocNote : d.reason}`);
         if (d.found && d.adapter === "opencode") {
@@ -1419,7 +1420,7 @@ Then run \`${SELF} detect\` again. \`${SELF} doctor\` explains anything that loo
       console.log("\nWhat each installed version supports (probed with --version/--help; no model calls):");
       const { effectivePermissions } = await import("../src/permissions.js");
       const asked = gw.permissionMode();
-      for (const p of await gw.doctor()) {
+      for (const p of await probed) {
         if (!p.installed) { console.log(`· ${p.adapter.padEnd(10)} ${p.adapter === "opencode" && ocDesktop ? "OpenCode Desktop found (its sessions can be continued); no opencode command on PATH" : p.reason ?? "not installed"}`); continue; }
         console.log(`✓ ${p.adapter.padEnd(10)} ${p.version ?? "?"}  driver: ${p.selected ?? "none"}`);
         if (p.adapter === "claude") {
@@ -2022,9 +2023,9 @@ async function resumeCutOffRelays(onStart = () => {}, { paused = false } = {}) {
 async function signedOut(gw) {
   const { signInStatus } = await import("../src/probe.js");
   const out = new Set(), asked = new Map();
-  for (const t of Object.values(gw.config.targets)) {
-    const key = `${t.adapter}|${t.bin ?? ""}`;
-    if (!asked.has(key)) asked.set(key, signInStatus(t.adapter, t.bin, process.env));
+  const all = Object.values(gw.config.targets).map((t) => ({ t, key: `${t.adapter}|${t.bin ?? ""}` }));
+  for (const { t, key } of all) if (!asked.has(key)) asked.set(key, signInStatus(t.adapter, t.bin, process.env)); // all at once
+  for (const { t, key } of all) {
     if ((await asked.get(key)).signedIn === false) out.add(t.id);
   }
   return out;

@@ -2,7 +2,7 @@
 // Left alone with one task, which is wrong less often when it says "done": one agent with a plain,
 // careful prompt, or `cli-baton relay`? No usage limits here (there relay wins by definition), the same
 // first agent and permissions, and neither sees the checks that judge it.
-//   node bench/plain-relay.mjs [--first claude|codex] [--tasks a,b] [--jobs 4] [--out file]
+//   node bench/plain-relay.mjs [--first claude|codex] [--tasks a,b] [--arms relay] [--jobs 4] [--out file]
 import { readFileSync, writeFileSync, mkdtempSync, rmSync, existsSync, mkdirSync } from "node:fs";
 import { tmpdir, homedir } from "node:os";
 import { join, dirname } from "node:path";
@@ -49,7 +49,7 @@ async function run(id, arm) {
       const wt = mkdtempSync(join(tmpdir(), "pr-wt-")), log = [];
       const r = await relay(gw, { cwd: s.repo, repo: s.repo, goal: s.goal, verify: s.verify, on: order, permissions: "auto", worktree: true, id: "bench", worktreeDir: wt, setup: s.setup, maxTurns: 8, learn: false, out: { write() {} }, info: (l) => log.push(l) });
       const st = readRelay(gw, "bench");
-      Object.assign(out, { status: r.status, saidDone: r.status === "done", answer: st.summary, turns: st.turns.map((t) => t.target), tokens: (st.spent?.input ?? 0) + (st.spent?.output ?? 0), caught: log.filter((l) => /✗/.test(l)).map((l) => l.trim().slice(0, 400)), branch: st.branch });
+      Object.assign(out, { status: r.status, saidDone: r.status === "done", answer: st.summary, turns: st.turns.map((t) => t.target), tokens: (st.spent?.input ?? 0) + (st.spent?.output ?? 0), timing: st.timing, spentBy: st.spentBy, caught: log.filter((l) => /✗/.test(l)).map((l) => l.trim().slice(0, 400)), branch: st.branch });
     }
     out.seconds = Math.round((Date.now() - t0) / 1000);
     out.diff = git(s.repo, "diff", `main...${out.branch}`).slice(0, 60000);
@@ -61,8 +61,8 @@ async function run(id, arm) {
   return JSON.parse(pathScrubber([[s.repo, "<repo>"], [state, "<state>"], [tmpdir(), "<tmp>"], [homedir(), "~"]])(JSON.stringify(out)));
 }
 
-const ids = opt("--tasks", IDS.join(",")).split(","), queue = ids.flatMap((id) => [[id, "plain"], [id, "relay"]]), runs = [], file = opt("--out", join(HERE, "plain-relay-results", `${new Date().toISOString().slice(0, 10)}-${first}.json`));
+const ids = opt("--tasks", IDS.join(",")).split(","), arms = opt("--arms", "plain,relay").split(","), queue = ids.flatMap((id) => arms.map((arm) => [id, arm])), runs = [], file = opt("--out", join(HERE, "plain-relay-results", `${new Date().toISOString().slice(0, 10)}-${first}.json`));
 mkdirSync(dirname(file), { recursive: true });
 for (const r of ["denque", "mnemonist"]) if (ids.some((i) => i.startsWith(r))) ensureSource(REPOS, r);
 await Promise.all(Array.from({ length: Number(opt("--jobs", 4)) }, async () => { for (let j; (j = queue.shift());) { runs.push(await run(...j)); writeFileSync(file, JSON.stringify({ bench: "plain-relay", date: new Date().toISOString(), models: { claude: process.env.BENCH_CLAUDE_MODEL, codex: process.env.BENCH_CODEX_MODEL }, first, runs }, null, 1)); } }));
-console.table(Object.fromEntries(["plain", "relay"].map((a) => { const x = runs.filter((r) => r.arm === a && !r.error); return [a, { runs: x.length, correctDone: x.filter((r) => r.saidDone && r.correct).length, falseDone: x.filter((r) => r.saidDone && !r.correct).length, notDone: x.filter((r) => !r.saidDone).length, avgSeconds: Math.round(x.reduce((n, r) => n + r.seconds, 0) / x.length), avgTokens: Math.round(x.reduce((n, r) => n + r.tokens, 0) / x.length) }]; })));
+console.table(Object.fromEntries(arms.map((a) => { const x = runs.filter((r) => r.arm === a && !r.error); return [a, { runs: x.length, correctDone: x.filter((r) => r.saidDone && r.correct).length, falseDone: x.filter((r) => r.saidDone && !r.correct).length, notDone: x.filter((r) => !r.saidDone).length, avgSeconds: Math.round(x.reduce((n, r) => n + r.seconds, 0) / x.length), avgTokens: Math.round(x.reduce((n, r) => n + r.tokens, 0) / x.length) }]; })));
