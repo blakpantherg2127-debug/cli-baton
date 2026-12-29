@@ -1,0 +1,1 @@
+- **The README has a Windows app section** (docs only): what the installer does, the first start, the window by the clock, and what SmartScreen says about an unsigned download, with a picture of the window.

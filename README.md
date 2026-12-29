@@ -61,6 +61,20 @@ The project's test command (`npm test`, `pytest`, `go test ./...` …) is found 
 Then work as usual. When an agent hits its limit, you get a notification, and with `--relay auto` the
 relay is already running. Want it on your phone too? `cli-baton notify setup`.
 
+## On Windows, without a terminal
+
+<img src="docs/assets/windows-app.jpg" alt="The cli-baton window at night: the time, one sentence saying Codex is working on a task, a card saying another task is ready to review, and a timeline of which agent worked when" width="100%">
+
+Download [cli-baton-setup.exe](https://github.com/blakpantherg2127-debug/cli-baton/releases/latest/download/cli-baton-setup.exe)
+and open it. It installs for you only, with no admin rights, and brings its own Node. The first start shows
+which agents it found and which need signing in, and one switch: take over by itself at a limit, off until
+you turn it on. Then it sits by the clock. When an agent stops at its limit, the window says so, and
+"Finish it" hands the task to another agent. Finished work waits on its own branch for you to look at.
+
+Windows may warn that the download isn't signed yet: choose "More info", then "Run anyway". Settings has
+Update and Uninstall; uninstalling leaves your projects as they are. An install made with the PowerShell line
+above is used as it is, with its settings.
+
 ## The commands you'll use
 
 ```bash
