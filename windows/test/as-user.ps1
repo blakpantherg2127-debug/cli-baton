@@ -5,12 +5,14 @@ param([string]$Step, [string]$Setup, [string]$Out)
 $ErrorActionPreference = "Stop"
 $said = @("user: $env:USERNAME", "home: $env:USERPROFILE")
 $dir = Join-Path $env:LOCALAPPDATA "Programs\cli-baton"
+$said += "start menu folder: " + [Environment]::GetFolderPath("Programs")
+$err = Join-Path $Out "$Step-said.txt"
 function Wait-Exit($p, [int]$s) { $null = $p.Handle; if (-not $p.WaitForExit($s * 1000)) { $p.Kill(); throw "it didn't finish within $s s" }; return $p.ExitCode }
 try {
   switch ($Step) {
     "install" {
-      $code = Wait-Exit (Start-Process $Setup -ArgumentList "--silent", "--no-start", "--no-autostart" -PassThru) 300
-      $said += "exit: $code"; $said += "installed in: $dir"; $said += "app: $(Test-Path "$dir\cli-baton.exe")"
+      $code = Wait-Exit (Start-Process $Setup -ArgumentList "--silent", "--no-start", "--no-autostart" -PassThru -RedirectStandardError $err) 300
+      $said += "exit: $code"; $said += "it said: " + (Get-Content $err -Raw -ErrorAction SilentlyContinue); $said += "installed in: $dir"; $said += "app: $(Test-Path "$dir\cli-baton.exe")"
       $said += "start menu: $(Test-Path "$env:APPDATA\Microsoft\Windows\Start Menu\Programs\cli-baton.lnk")"
       $said += "installed apps entry: $(Test-Path 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\cli-baton')"
     }
@@ -38,14 +40,15 @@ try {
       Pop-Location
     }
     "update" {
-      $code = Wait-Exit (Start-Process $Setup -ArgumentList "--silent", "--no-start", "--no-autostart" -PassThru) 300
-      $said += "exit: $code"; $said += "app: $(Test-Path "$dir\cli-baton.exe")"
+      $code = Wait-Exit (Start-Process $Setup -ArgumentList "--silent", "--no-start", "--no-autostart" -PassThru -RedirectStandardError $err) 300
+      $said += "exit: $code"; $said += "it said: " + (Get-Content $err -Raw -ErrorAction SilentlyContinue); $said += "app: $(Test-Path "$dir\cli-baton.exe")"
     }
     "uninstall" {
       $code = Wait-Exit (Start-Process "$dir\cli-baton.exe" -ArgumentList "--uninstall", "--quiet", "--purge" -PassThru) 120
       for ($i = 0; $i -lt 360 -and (Get-Process | Where-Object { $_.Path -like "*\cli-baton-uninstall-*" }); $i++) { Start-Sleep -Milliseconds 250 }
       Start-Sleep -Seconds 2
       $said += "exit: $code"; $said += "gone: $(-not (Test-Path $dir))"
+      $said += "the app's log: " + ((Get-Content (Join-Path $env:LOCALAPPDATA "cli-baton-app\app.log") -Tail 8 -ErrorAction SilentlyContinue) -join " / ")
       $said += "installed apps entry gone: $(-not (Test-Path 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\cli-baton'))"
     }
   }
