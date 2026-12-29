@@ -70,3 +70,11 @@ test("reset times read from an agent's words stay right across summer time", () 
   assert.equal(run("America/Chicago", "Claude AI usage limit reached · resets 5:10am", "2027-11-07T04:00:00Z"), Date.parse("2027-11-07T11:10:00Z"), "5:10 AM winter time, the morning after");
   assert.equal(run("Europe/Berlin", "You've hit your usage limit. Try again at 4:42 AM.", "2027-03-28T00:30:00Z"), Date.parse("2027-03-28T02:42:00Z"), "Berlin's change night");
 });
+
+test("a wait for a time that isn't a number ends at once, instead of looking again every millisecond", async () => {
+  const { sleepUntil } = await import("../src/sleep-until.js");
+  let looks = 0;
+  const t = Date.now();
+  await Promise.race([sleepUntil(NaN, null, { now: () => { looks++; return Date.now(); }, stepMs: 1000 }), new Promise((r) => setTimeout(r, 500))]);
+  assert.ok(looks <= 2, `it looked at the clock ${looks} times in ${Date.now() - t} ms`);
+});
