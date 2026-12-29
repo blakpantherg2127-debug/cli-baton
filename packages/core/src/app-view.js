@@ -108,6 +108,19 @@ function nobodyElse(agents, adapter) {
   return andList(others.map((a) => `${a.name} ${a.state === "signed-out" ? "isn't signed in" : a.state === "limit" ? "is at its limit too" : "can't be used right now"}`));
 }
 
+/**
+ * Why a relay ended unfinished, in plain words, for the endings whose summary is a log line (commits,
+ * requirement ids, verdicts): null for the others, whose summary already reads as a sentence (D-338).
+ */
+function plainWhy(r) {
+  const tests = testsWords(r.tests), failing = /fails?$/.test(tests ?? "") && !/^0 /.test(tests ?? "");
+  if (r.status === "unverified") return failing ? tests.replace(/ (fails?)$/, " still $1") : tests ? "its tests pass, but it couldn't be shown to do what was asked" : "it couldn't be shown to do what was asked";
+  if (r.status === "limit") return "every agent reached its limit first";
+  if (r.status === "needs-review") return "it waits for a review";
+  if (r.status === "changes-requested") return "the review asked for changes";
+  return null;
+}
+
 /** What needs the person, most pressing first; each with the dashboard's own action for it. */
 function needsList(report, now, clock, agents = []) {
   const out = [];
@@ -130,8 +143,10 @@ function needsList(report, now, clock, agents = []) {
   }
   for (const r of report.finished ?? []) {
     if (r.dismissed || r.status === "done" || now - (r.endedAt ?? 0) > 7 * 24 * H) continue;
-    const why = oneLine(r.unavailable ?? r.summary, 160) || oneLine(r.verification?.problems?.[0], 160) || "the reason wasn't recorded";
-    out.push({ kind: "failed", title: `${quoted(r.goal)} couldn't be finished`, line: why, at: r.endedAt ?? null, headline: `${quoted(r.goal)} couldn't be finished: ${why}`, actions: [{ label: "Dismiss", path: "/dismiss", body: { project: r.path, id: String(r.ref) } }] });
+    const plain = plainWhy(r);
+    const why = plain ?? (oneLine(r.unavailable ?? r.summary, 160) || oneLine(r.verification?.problems?.[0], 160) || "the reason wasn't recorded");
+    const line = plain && r.branch ? "Its work so far is on a branch of its own. Nothing was merged." : why;
+    out.push({ kind: "failed", title: `${quoted(r.goal)} couldn't be finished`, line, at: r.endedAt ?? null, headline: `${quoted(r.goal)} couldn't be finished: ${why}.`.replace(/\.\.$/, "."), actions: [{ label: "Dismiss", path: "/dismiss", body: { project: r.path, id: String(r.ref) } }] });
   }
   return out;
 }
