@@ -1,0 +1,50 @@
+name: packaging
+# The winget manifest and the Homebrew formula in packaging/, checked with winget's and Homebrew's own tools
+# (D-350). Nothing is submitted anywhere and nothing is published.
+on:
+  pull_request:
+    paths: ["packaging/**", "windows/setup/**", "packages/core/package.json", ".github/workflows/packaging.yml"]
+  push:
+    branches: [main]
+    paths: ["packaging/**", "windows/setup/**", "packages/core/package.json", ".github/workflows/packaging.yml"]
+
+permissions:
+  contents: read
+
+jobs:
+  winget:
+    name: the winget manifest (winget validate)
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+      - name: winget validate
+        shell: powershell
+        run: |
+          if (-not (Get-Command winget -ErrorAction SilentlyContinue)) { throw "winget isn't on this runner" }
+          winget --version
+          winget validate --manifest packaging\winget
+          if ($LASTEXITCODE -ne 0) { throw "winget validate refused the manifest" }
+
+  homebrew:
+    name: the Homebrew formula (brew style, audit, install, test)
+    runs-on: macos-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v5
+      - name: brew style and audit
+        run: |
+          brew style packaging/homebrew/cli-baton.rb
+          brew tap-new --no-git local/check
+          cp packaging/homebrew/cli-baton.rb "$(brew --repository local/check)/Formula/"
+          brew audit --strict --formula local/check/cli-baton
+      - name: Install it from this commit's source, as from a release's archive, and run its test
+        run: |
+          git archive --format=tar.gz --prefix=cli-baton-0.2.0/ -o "$RUNNER_TEMP/cli-baton-0.2.0.tar.gz" HEAD
+          sum=$(shasum -a 256 "$RUNNER_TEMP/cli-baton-0.2.0.tar.gz" | cut -d' ' -f1)
+          f="$(brew --repository local/check)/Formula/cli-baton.rb"
+          sed -i '' -e "s#url \".*\"#url \"file://$RUNNER_TEMP/cli-baton-0.2.0.tar.gz\"#" -e "s#sha256 \".*\"#sha256 \"$sum\"#" "$f"
+          HOMEBREW_NO_INSTALL_FROM_API=1 brew install --build-from-source local/check/cli-baton
+          brew test local/check/cli-baton
+          cli-baton --version
+          brew uninstall cli-baton
