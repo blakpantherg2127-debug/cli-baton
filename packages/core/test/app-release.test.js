@@ -30,3 +30,12 @@ test("the release workflow starts only by hand, reads only, and publishes nothin
   for (const line of w.split("\n").filter((l) => /\$\{\{\s*(github\.event\.)?inputs\./.test(l))) assert.match(line, /^\s+VERSION: \$\{\{ inputs\.version \}\}$/, line);
   assert.match(w, /actions\/upload-artifact@/, "the installer is kept as an artifact");
 });
+
+// A disabled WinForms control draws its text in the system's grey, which is almost black on the setup
+// window's dark blue. While it installs, the window keeps its text as it was and only stops the clicks.
+test("the setup window greys out no text while it installs", () => {
+  const src = read("windows/setup/Setup.cs");
+  const off = [...src.matchAll(/(\w+)\.Enabled\s*=\s*false/g)].map((m) => m[1]);
+  const kinds = Object.fromEntries([...src.matchAll(/readonly (\w+) (\w+(?:, \w+)*) =/g)].flatMap((m) => m[2].split(", ").map((n) => [n, m[1]])));
+  for (const name of off) assert.equal(kinds[name], "Button", `${name} (${kinds[name]}) is disabled, so its text turns grey on dark blue`);
+});
