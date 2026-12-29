@@ -18,6 +18,8 @@ const $ = (id) => document.getElementById(id);
 const app = $("app");
 app.dataset.look = lookName;
 const host = window.chrome?.webview ?? null; // the Windows app's window, when the page runs inside it
+const panel = params.get("panel") === "1"; // the small panel by the clock (D-331)
+if (panel) { app.classList.add("panel"); $("panel-acts").hidden = false; }
 
 // The token comes in the address's #fragment (it never reaches a server log); kept for this window only.
 const fromHash = new URLSearchParams(location.hash.slice(1)).get("token");
@@ -94,6 +96,8 @@ function render() {
   renderTime(); renderCards(); renderLine(); renderHold();
   if (page !== "home") renderSheet();
   paint();
+  // The window around the page follows what it says: the icon by the clock, its tooltip (D-331).
+  host?.postMessage({ type: "state", mood: view.mood, headline: view.headline });
 }
 
 function renderTime() {
@@ -163,9 +167,9 @@ function renderCards() {
   const box = $("cards");
   box.replaceChildren();
   const cards = view.needs.slice(0, 2).map((n) => el("div", { class: "card" }, [el("b", { text: n.title }), n.why || n.line ? el("p", { class: "why", text: n.why ?? n.line }) : null, el("div", { class: "acts" }, actionButtons(n.actions))]));
-  if (view.needs.length > 2) cards.push(el("p", { class: "more" }, [`${view.needs.length - 2} more need you. `, el("button", { type: "button", class: "do quiet", onclick: () => go("needs") }, "Show all")]));
+  if (view.needs.length > 2) cards.push(el("p", { class: "more" }, [`${view.needs.length - 2} more need you. `, el("button", { type: "button", class: "do quiet", onclick: () => (panel ? $("panel-open").click() : go("needs")) }, "Show all")]));
   const done = view.finished[0];
-  if (done && !view.needs.length && view.mood !== "offline") cards.push(el("div", { class: "card" }, [el("b", { text: `${done.title}${done.verified ? " is ready" : ""}` }), el("p", { class: "why", text: done.line }), el("div", { class: "acts" }, [el("button", { type: "button", class: "do", onclick: () => go("finished") }, "Review")])]));
+  if (done && !view.needs.length && view.mood !== "offline") cards.push(el("div", { class: "card" }, [el("b", { text: `${done.title}${done.verified ? " is ready" : ""}` }), el("p", { class: "why", text: done.line }), el("div", { class: "acts" }, [el("button", { type: "button", class: "do", onclick: () => (panel ? $("panel-open").click() : go("finished")) }, "Review")])]));
   box.append(...cards);
   box.hidden = !cards.length;
 }
@@ -176,7 +180,11 @@ function renderHold() {
   h.setAttribute("aria-label", view.paused ? "Resume cli-baton" : "Pause cli-baton");
   h.title = view.paused ? "Resume: what the pause stopped carries on" : "Pause: everything stops with its work saved, also after a restart";
   h.disabled = view.mood === "offline";
+  const pp = $("panel-pause");
+  pp.textContent = view.paused ? "Resume" : "Pause"; pp.disabled = h.disabled;
 }
+$("panel-open").addEventListener("click", () => { if (host) host.postMessage({ type: "open" }); else location.search = ""; });
+$("panel-pause").addEventListener("click", () => $("hold").click());
 $("hold").addEventListener("click", async () => {
   const want = !view.paused;
   try { await api("/pause", { paused: want }); toast(want ? "Paused. Everything stops with its work saved." : "Resumed."); } catch (e) { toast(e.message); }
@@ -348,7 +356,7 @@ function glass() {
 }
 reducedGlass.addEventListener?.("change", glass);
 
-// The window around the page (Windows app): it can hide to the tray and tell the page what it is.
+// The window around the page (Windows app, D-331): it asks for a fresh read when it is shown again.
 if (host) host.addEventListener("message", (e) => { if (e.data?.type === "refresh") load(); });
 
 await load();

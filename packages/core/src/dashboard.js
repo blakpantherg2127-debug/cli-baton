@@ -29,6 +29,7 @@ import { qrSvg } from "./qr.js";
 import { readEvents as readEventLog } from "./events.js";
 import { projectStateDir, openRelayLog, inGit } from "./project-folder.js";
 import { pausedSince } from "./pause.js";
+import { appView } from "./app-view.js";
 
 const LOOPBACK = new Set(["127.0.0.1", "::1", "localhost"]);
 
@@ -691,6 +692,15 @@ export async function serveDashboard({ gateway, token, host = "127.0.0.1", port 
         if (remote) body.access = { via: a.via, devices: remote.pairing.list(), urls: remote.urls ?? [], ...(a.device ? { you: a.device.id } : {}) };
         res.writeHead(200, { ...sec, "content-type": "application/json" });
         return res.end(JSON.stringify(body));
+      }
+      // The icon by the clock (D-331): the mood and the sentence, as the app says them; cached usage, no live read.
+      if (req.method === "GET" && url.pathname === "/tray.json") {
+        const a = allow(req);
+        if (!a.ok) return refuse(a);
+        if (a.via !== "token") return send(403, { error: "the token is needed" });
+        const d = await dashboardReport(gateway, { cwds: typeof cwds === "function" ? cwds() : cwds, refresh: false, learnMerges: false, events: false, ...(alive ? { alive } : {}) });
+        const v = appView(d, { now: Date.now() });
+        return send(200, { mood: v.mood, headline: v.headline, needs: v.needs.length, paused: v.paused });
       }
       // Pairing (D-186): a one-time code shown on this machine, then a device cookie.
       if (remote && req.method === "POST" && url.pathname === "/pair") {
