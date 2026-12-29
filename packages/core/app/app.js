@@ -170,6 +170,8 @@ function renderCards() {
   if (view.needs.length > 2) cards.push(el("p", { class: "more" }, [`${view.needs.length - 2} more need you. `, el("button", { type: "button", class: "do quiet", onclick: () => (panel ? $("panel-open").click() : go("needs")) }, "Show all")]));
   const done = view.finished[0];
   if (done && !view.needs.length && view.mood !== "offline") cards.push(el("div", { class: "card" }, [el("b", { text: done.card }), el("p", { class: "why", text: done.line }), el("div", { class: "acts" }, [el("button", { type: "button", class: "do", onclick: () => (panel ? $("panel-open").click() : go("finished")) }, "Review")])]));
+  // Something went wrong in the Windows app: a report for asking for help, to the clipboard only (D-347).
+  if (view.mood === "offline" && host && !panel) cards.push(el("div", { class: "card" }, [el("b", { text: "Asking for help?" }), el("p", { class: "why", text: "Copy a report: the version, Windows' version and the last lines of the log, without your names, folders, projects or keys. It only goes to your clipboard; you choose where to paste it." }), el("div", { class: "acts" }, [el("button", { type: "button", class: "do quiet", onclick: () => { host.postMessage({ type: "copy-report" }); toast("Copied. Paste it where you ask for help; nothing was sent."); } }, "Copy a report")])]));
   box.append(...cards);
   box.hidden = !cards.length;
 }

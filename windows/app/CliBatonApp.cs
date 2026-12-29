@@ -41,6 +41,9 @@ namespace CliBaton
         static int Main(string[] args)
         {
             if (Array.IndexOf(args, "--uninstall") >= 0) return Uninstaller.Run(args);
+            // For CI: the report "Copy a report" makes, from a given log (--report-test app.log out.txt).
+            int rt = Array.IndexOf(args, "--report-test");
+            if (rt >= 0 && rt + 2 < args.Length) { File.WriteAllText(args[rt + 2], Report.Build(args[rt + 1]), Encoding.UTF8); return 0; }
             var opts = Options.Parse(args);
             bool first;
             using (var mutex = new Mutex(true, MutexName, out first))
@@ -123,6 +126,50 @@ namespace CliBaton
             if (Path == null) return;
             line = Regex.Replace(line ?? "", "token=[^\\s&\"']+", "token=[hidden]");
             lock (Gate) { try { File.AppendAllText(Path, DateTime.Now.ToString("s") + " " + line + Environment.NewLine); } catch (Exception) { } }
+        }
+    }
+
+    /// <summary>
+    /// "Copy a report", on the screens that say something went wrong: the version, Windows' version and the last
+    /// lines of the log, without names, folders, project names, prompts or keys. It goes to the clipboard only:
+    /// you choose where to paste it. Nothing is sent anywhere.
+    /// </summary>
+    static class Report
+    {
+        public static string Build(string logPath)
+        {
+            var sb = new StringBuilder();
+            sb.AppendLine("cli-baton " + Updates.Current + ", the Windows app");
+            sb.AppendLine("Windows: " + WindowsName());
+            string wv = null;
+            try { wv = CoreWebView2Environment.GetAvailableBrowserVersionString(); } catch (Exception) { }
+            sb.AppendLine("WebView2: " + (wv ?? "not found"));
+            var lines = new string[0];
+            try { if (logPath != null && File.Exists(logPath)) lines = File.ReadAllLines(logPath); } catch (Exception) { }
+            sb.AppendLine("The last lines of its log (names, folders, quoted words and keys taken out):");
+            for (int i = Math.Max(0, lines.Length - 40); i < lines.Length; i++) sb.AppendLine(Clean(lines[i]));
+            return sb.ToString();
+        }
+
+        static string WindowsName()
+        {
+            try
+            {
+                using (var k = Registry.LocalMachine.OpenSubKey("SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion"))
+                {
+                    var build = Convert.ToString(k.GetValue("CurrentBuild"));
+                    var name = Convert.ToString(k.GetValue("ProductName"));
+                    // Windows 11 still calls itself Windows 10 here; its builds start at 22000.
+                    int b; if (int.TryParse(build, out b) && b >= 22000) name = name.Replace("Windows 10", "Windows 11");
+                    return name + " " + Convert.ToString(k.GetValue("DisplayVersion")) + " (build " + build + "." + Convert.ToString(k.GetValue("UBR")) + ")";
+                }
+            }
+            catch (Exception) { return Environment.OSVersion.VersionString; }
+        }
+
+        public static string Clean(string line)
+        {
+            return Regex.Replace(line ?? "", "token=[^\\s&\"']+", "token=[hidden]");
         }
     }
 
@@ -541,6 +588,13 @@ namespace CliBaton
             else if (type == "update-install") Updates.Install(window, engine.OwnIds());
             else if (type == "uninstall") { try { Process.Start(new ProcessStartInfo(Application.ExecutablePath, "--uninstall") { UseShellExecute = false }); } catch (Exception e) { Log.Write("uninstall: " + e.Message); } }
             else if (type == "ready") window.SendHost();
+            else if (type == "copy-report") CopyReport();
+        }
+
+        /// <summary>The report, to the clipboard only.</summary>
+        public static void CopyReport()
+        {
+            try { Clipboard.SetText(Report.Build(Log.Path)); Log.Write("a report was copied to the clipboard"); } catch (Exception e) { Log.Write("copy a report: " + e.Message); }
         }
 
         void SetState(string m, string h, bool p)
@@ -766,7 +820,10 @@ namespace CliBaton
             box.Links.Add(at, "Microsoft's page".Length, Page);
             box.LinkClicked += (s, e) => AppContext.OpenExternal((string)e.Link.LinkData);
             box.AccessibleName = text;
+            var copy = new Button { Text = "Copy a report", Dock = DockStyle.Bottom, Height = 48, FlatStyle = FlatStyle.Flat, ForeColor = Color.White, Font = new Font("Segoe UI", 12f), AccessibleDescription = "The version, Windows' version and the last lines of the log, without your names, folders, projects or keys, to your clipboard only." };
+            copy.Click += (s, e) => { AppContext.CopyReport(); copy.Text = "Copied. Paste it where you ask for help; nothing was sent."; };
             Controls.Add(box);
+            Controls.Add(copy);
             if (browserUrl != null) try { Process.Start(new ProcessStartInfo(browserUrl) { UseShellExecute = true }); } catch (Exception) { }
         }
 
@@ -915,14 +972,17 @@ namespace CliBaton
             if (type == "state") app.FromPage("state", Json.Str(json, "mood"), Json.Str(json, "headline"));
             else if (type == "external") app.FromPage("external", Json.Str(json, "url"), null);
             else if (type == "autostart") app.FromPage("autostart", Json.Str(json, "on"), null);
-            else if (type == "open" || type == "hide" || type == "update-check" || type == "update-install" || type == "uninstall" || type == "ready") app.FromPage(type, null, null);
+            else if (type == "open" || type == "hide" || type == "update-check" || type == "update-install" || type == "uninstall" || type == "ready" || type == "copy-report") app.FromPage(type, null, null);
         }
+
+        /// <summary>"Copy a report" on a screen of the app's own: it asks the app, which puts the report on the clipboard.</summary>
+        const string ReportButton = "<p style='margin-top:22px'><button id=r style='font:inherit;padding:10px 18px;border-radius:10px;border:1px solid #a8c4ff;background:#1a2466;color:#fff;cursor:pointer'>Copy a report</button></p><p id=rs style='font-size:15px'>For asking for help: the version, Windows' version and the last lines of the log, without your names, folders, projects or keys. It only goes to your clipboard; you choose where to paste it.</p><script>document.getElementById('r').onclick=function(){window.chrome.webview.postMessage({type:'copy-report'});document.getElementById('rs').textContent='Copied. Paste it where you ask for help; nothing was sent.';};</script>";
 
         /// <summary>When the dashboard can't start: the same calm screen, said plainly, with the way to the details.</summary>
         public static string Offline(string problem)
         {
             var p = WebUtility.HtmlEncode(problem ?? "It stopped.");
-            return "<!doctype html><meta charset=utf-8><style>body{margin:0;height:100vh;display:grid;place-items:center;background:#0b1030;color:#fff;font:17px/1.5 'Segoe UI',system-ui,sans-serif}main{max-width:560px;padding:32px}h1{font-size:26px;font-weight:600;margin:0 0 12px}p{margin:0 0 10px;color:#dfe3ff}</style><main><h1>cli-baton isn't answering.</h1><p>" + p + "</p><p>To start it again, quit cli-baton from its icon by the clock (right-click the icon, then Quit cli-baton), and open it again from the Start menu. Closing this window isn't enough: it keeps running by the clock.</p><p>If it happens again, the details are in " + WebUtility.HtmlEncode(Log.Path) + ".</p></main>";
+            return "<!doctype html><meta charset=utf-8><style>body{margin:0;height:100vh;display:grid;place-items:center;background:#0b1030;color:#fff;font:17px/1.5 'Segoe UI',system-ui,sans-serif}main{max-width:560px;padding:32px}h1{font-size:26px;font-weight:600;margin:0 0 12px}p{margin:0 0 10px;color:#dfe3ff}</style><main><h1>cli-baton isn't answering.</h1><p>" + p + "</p><p>To start it again, quit cli-baton from its icon by the clock (right-click the icon, then Quit cli-baton), and open it again from the Start menu. Closing this window isn't enough: it keeps running by the clock.</p><p>If it happens again, the details are in " + WebUtility.HtmlEncode(Log.Path) + ".</p>" + ReportButton + "</main>";
         }
     }
 

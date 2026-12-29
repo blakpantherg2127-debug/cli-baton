@@ -435,6 +435,26 @@ jobs:
           for ($i = 0; $i -lt 360 -and (Get-Process | Where-Object { $_.Path -like "*\cli-baton-uninstall-*" }); $i++) { Start-Sleep -Milliseconds 250 }
           if (Test-Path "$dir\cli-baton.exe") { throw "it didn't uninstall" }
           if ($ok -ne 0) { throw "a first-time user would have been stuck (see above)" }
+      - name: Copy a report keeps names, folders, projects, prompts and keys out
+        shell: powershell
+        run: |
+          $T = "$env:RUNNER_TEMP\report"; New-Item -ItemType Directory -Force $T | Out-Null
+          # A made-up log full of made-up secrets, and this computer's own user and computer names in it too.
+          $log = "$T\app.log"
+          Copy-Item "$env:GITHUB_WORKSPACE\windows\test\made-up-log.txt" $log
+          Add-Content $log "2026-12-29T10:00:11 watch! signed in as $env:USERNAME on $env:COMPUTERNAME" -Encoding UTF8
+          $env:CLI_BATON_REPORT_TEST_NAMES = "MIRA-DESKTOP|Mira " + [char]0xD8 + "stby|Mira"
+          $p = Start-Process "$env:RUNNER_TEMP\dist\cli-baton.exe" -ArgumentList "--report-test", "`"$log`"", "`"$T\report.txt`"" -PassThru; $null = $p.Handle; $null = $p.WaitForExit(60000)
+          $r = Get-Content "$T\report.txt" -Raw -Encoding UTF8
+          Write-Host $r
+          $secrets = @("Mira", "stby", "MIRA-DESKTOP", $env:USERNAME, $env:COMPUTERNAME, "secret-launch-project", "Globex", "acme-web", "delivery date", "plans.md", "notes.txt", "fileserver", "Zm9vYmFy", "cbt_EXAMPLE", "sk-ant-EXAMPLE", "mira.ostby", "example.com", "ghp_EXAMPLE", "Clients", "work here", "AppData")
+          $leaks = @($secrets | Where-Object { $_ -and $r -match [regex]::Escape($_) })
+          $fails = @()
+          if ($leaks.Count) { $fails += "it holds: $($leaks -join ', ')" }
+          if ($r -notmatch "cli-baton \d+\.\d+\.\d+") { $fails += "no version" }
+          if ($r -notmatch "Windows.*build \d+") { $fails += "no Windows version" }
+          if ($r -notmatch "dashboard started again" -or $r -notmatch "hit its limit") { $fails += "what happened was taken out too" }
+          if ($fails.Count) { throw ("the report: " + ($fails -join "; ")) }
       - uses: actions/upload-artifact@v4
         if: always()
         with:
