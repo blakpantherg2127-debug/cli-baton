@@ -86,6 +86,9 @@ Copy-Item (Join-Path $stage "node_modules") (Join-Path $engine "node_modules") -
 # Workspace links npm made for the other packages are not part of cli-baton.
 foreach ($l in @("cli-baton", "cli-baton-jobs", "cli-baton-learn")) { $p = Join-Path $engine "node_modules\$l"; if (Test-Path $p) { Remove-Item $p -Recurse -Force } }
 Remove-Item $stage -Recurse -Force
+# Tells cli-baton it is the app's copy (D-332): `upgrade` and `uninstall` leave the folder to the app.
+$ver = (Get-Content (Join-Path $repo "packages\core\package.json") -Raw | ConvertFrom-Json).version
+Set-Content -Path (Join-Path $engine ".cli-baton-app.json") -Value ("{`"app`":`"windows`",`"version`":`"$ver`"}") -Encoding ASCII
 Copy-Item (Join-Path $repo "LICENSE") (Join-Path $Out "licenses\cli-baton-LICENSE.txt")
 
 $size = (Get-ChildItem $Out -Recurse -File | Measure-Object Length -Sum).Sum

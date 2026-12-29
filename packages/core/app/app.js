@@ -264,6 +264,14 @@ function settingsPage() {
     const ctl = el("div", { class: "seg-ctl", role: "radiogroup", "aria-label": w.label }, s.choices.map((c) => el("button", { type: "button", role: "radio", "aria-checked": String(String(s.value) === c), disabled: !settings.canChange, onclick: () => saveSetting(name, c) }, w.choices?.[c] ?? c)));
     out.push(el("div", { class: "li" }, [el("div", {}, [el("b", { text: w.label }), el("small", { text: w.help })]), ctl]));
   }
+  if (hostInfo) {
+    out.push(el("div", { class: "li" }, [el("div", {}, [el("b", { text: "Start with Windows" }), el("small", { text: "Waits by the clock from when you sign in, so it notices when an agent stops at its limit." })]),
+      el("button", { type: "button", class: "sw", role: "switch", "aria-checked": String(Boolean(hostInfo.autostart)), "aria-label": "Start with Windows", onclick: () => host.postMessage({ type: "autostart", on: hostInfo.autostart ? "off" : "on" }) })]));
+    out.push(el("div", { class: "li" }, [el("div", {}, [el("b", { text: `cli-baton ${hostInfo.version}` }), el("small", { text: updateSaid?.text ?? "Updates come from the project's releases on GitHub, checked only when you ask." })]),
+      el("div", { class: "acts" }, [updateSaid?.canInstall ? el("button", { type: "button", class: "do", onclick: () => host.postMessage({ type: "update-install" }) }, "Install it") : el("button", { type: "button", class: "do quiet", onclick: () => { updateSaid = { text: "Checking…" }; renderSheet(); host.postMessage({ type: "update-check" }); } }, "Check for updates")])]));
+    if (hostInfo.installed) out.push(el("div", { class: "li" }, [el("div", {}, [el("b", { text: "Uninstall cli-baton" }), el("small", { text: "Removes the app and what it added. Your projects stay as they are. It asks first." })]),
+      el("button", { type: "button", class: "do quiet", onclick: () => host.postMessage({ type: "uninstall" }) }, "Uninstall…")]));
+  }
   out.push(el("p", { class: "foot" }, ["Every other setting, and phone messages: ", el("a", { href: `/#token=${encodeURIComponent(token)}`, target: "_blank", rel: "noopener", text: "the full dashboard" }), "."]));
   return out;
 }
@@ -356,8 +364,18 @@ function glass() {
 }
 reducedGlass.addEventListener?.("change", glass);
 
-// The window around the page (Windows app, D-331): it asks for a fresh read when it is shown again.
-if (host) host.addEventListener("message", (e) => { if (e.data?.type === "refresh") load(); });
+// The window around the page (Windows app, D-331): it asks for a fresh read when it is shown again, and
+// tells what only it knows: its version, whether it starts with Windows, what an update check found (D-332).
+let hostInfo = null, updateSaid = null;
+if (host) {
+  host.addEventListener("message", (e) => {
+    const m = e.data ?? {};
+    if (m.type === "refresh") load();
+    else if (m.type === "host") { hostInfo = m; if (page === "settings") renderSheet(); }
+    else if (m.type === "update") { updateSaid = m; if (page === "settings") renderSheet(); }
+  });
+  host.postMessage({ type: "ready" });
+}
 
 await load();
 schedule(); tickClock();
