@@ -1,6 +1,12 @@
 # cli-baton
 
+[![ci](https://github.com/blakpantherg2127-debug/cli-baton/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/blakpantherg2127-debug/cli-baton/actions/workflows/ci.yml) [![MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
+
 **Keep using Claude Code or Codex as you do now. When one hits its usage limit, cli-baton takes over.**
+
+<img src="docs/assets/takeover.svg" alt="Claude Code hits its usage limit partway through a task; Codex carries on and finishes it, with the tests passing" width="100%">
+
+<sub>A real run with Claude Code and Codex, sped up. The usage limit is simulated.</sub>
 
 Turn it on once, then work in your usual app or terminal:
 
@@ -17,19 +23,6 @@ cli-baton relay "add CSV export to the reports page"   # or start a task and lea
 - **Your code stays yours.** It works on a git branch of its own, commits after every turn, and never
   merges or pushes to your branches. Your project has to be in git ([how, once](docs/QUICKSTART.md#your-project-has-to-be-in-git)).
   Don't carry on in the old session meanwhile.
-
-In our tests, eight tasks were cut off by simulated limits. With `relay` **8 of 8** finished; with nobody
-there to carry on, **1 of 8** did. Claude Code can now go on by itself once its limit resets; `relay` does
-the work during the wait.
-
-**Still at your desk?** `cli-baton continue` opens your next agent with a handoff. In
-[our comparison](docs/bench/FREE-PROMPT.md) it finished 6 of 6 jobs; typing "read the last agent's
-log" finished 5 of 6, and "read the git diff and carry on" 2 of 6.
-
-**When you don't need it:** a task that fits inside your usage limit. On [eight of those, run
-twice](docs/bench/PLAIN-RELAY.md), one agent with a careful prompt got every one right. So did `relay`,
-but it took about twice as long and about 50% more tokens. On [nine harder tasks](docs/bench/HARD-TASKS.md)
-the plain prompt was right every time too.
 
 **Start:** [docs/QUICKSTART.md](docs/QUICKSTART.md), from install to a first finished relay in six steps.
 
@@ -122,11 +115,19 @@ repo, with no model call and no change.
 - **A real limit, once so far** (24 December 2026): Claude Code stopped in the middle of a feature. The watcher
   noticed and Codex finished it in 8 minutes, with all 443 tests passing and nobody stepping in.
 - **Simulated limits:** 8 of 8 tasks finished with `relay`, 1 of 8 with nobody carrying on
-  ([RelayBench](docs/bench/RELAY.md)).
+  ([RelayBench](docs/bench/RELAY.md)). Claude Code can now go on by itself once its limit resets; `relay` does the
+  work during the wait.
+- **Handing over yourself:** with `cli-baton continue`, 6 of 6 jobs finished; typing "read the last agent's log"
+  finished 5 of 6, and "read the git diff and carry on" 2 of 6 ([comparison](docs/bench/FREE-PROMPT.md)).
 - **Switching agents mid-task** finished as often as not switching, over 44 real runs between Claude Code and
   Codex. Without the handoff, the next agent finished only 76% ([results](docs/bench/RESULTS.md)).
 - **False "done":** none in 929 runs with scripted agents that cheat, crash or stop early. With the test command
   alone deciding, 224 ([method](docs/bench/REAL-REPOS.md#everything-at-once)).
+
+**When you don't need it:** a task that fits inside your usage limit. On [eight of those, run
+twice](docs/bench/PLAIN-RELAY.md), one agent with a careful prompt got every one right. So did `relay`,
+but it took about twice as long and about 50% more tokens. On [nine harder tasks](docs/bench/HARD-TASKS.md)
+the plain prompt was right every time too.
 
 The samples with real agents are small; [the guide](docs/GUIDE.md#does-it-actually-work) lists them all,
 with what went wrong.
@@ -147,19 +148,22 @@ says which folder is in use.
 
 ## Docs
 
-- [The full guide](docs/GUIDE.md)
-- [API reference](docs/API.md)
-- [Use it from Claude Code, Codex and Gemini CLI (MCP)](docs/MCP.md)
-- [Writing an adapter](docs/ADAPTERS.md) (and the conformance kit)
-- [Context design: sessions, handoffs, the compiler, memory](docs/CONTEXT.md)
-- [Session format spec (cli-baton/session/1)](docs/spec/session-v1.md): an open, versioned NDJSON format with a JSON Schema and conformance examples, so other tools can read and continue sessions
-- [HandoffBench results](docs/bench/RESULTS.md): does a coding task still get finished when the agent changes mid-task? Method, results and limits
-- [Coding handoff demo](examples/coding-handoff): a real refactor started on Claude and finished on Codex
-- [How cli-baton decides a task is done](docs/DONE.md): the checks, what the relay puts right on its own, and what it can't know
-- [What "done" means, at a glance](docs/DONE-AT-A-GLANCE.md): the same, one line each
-- [Beta testers](docs/BETA.md) · [Troubleshooting](docs/TROUBLESHOOTING.md) · [Agent versions tested](docs/AGENT-VERSIONS.md)
-- [Design](docs/DESIGN.md) · [Decisions](docs/DECISIONS.md)
-- [Examples](packages/core/examples)
+**Using it**
+- [Quickstart](docs/QUICKSTART.md): from install to a first finished relay
+- [The full guide](docs/GUIDE.md): every command and setting
+- [Troubleshooting](docs/TROUBLESHOOTING.md)
+- [What "done" means](docs/DONE-AT-A-GLANCE.md), and [how it is checked](docs/DONE.md)
+- [Use it from inside Claude Code, Codex and Gemini CLI](docs/MCP.md)
+- [Agent versions it was tested with](docs/AGENT-VERSIONS.md)
+- [Testing the beta](docs/BETA.md)
+
+**Building on it**
+- [The library](docs/LIBRARY.md) and its [API reference](docs/API.md)
+- [Writing an adapter](docs/ADAPTERS.md) for another agent
+- [Session format](docs/spec/session-v1.md): an open format, so other tools can read and continue sessions
+- [How handoffs are made](docs/CONTEXT.md), [design](docs/DESIGN.md) and [decisions](docs/DECISIONS.md)
+- Measurements: [switching agents mid-task](docs/bench/RESULTS.md), [usage limits](docs/bench/RELAY.md),
+  [relay against a plain prompt](docs/bench/PLAIN-RELAY.md), [harder tasks](docs/bench/HARD-TASKS.md)
 
 ## License
 
