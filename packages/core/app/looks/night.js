@@ -1,4 +1,4 @@
-// "The night" (the owner's design, built for real): one sky for one moment. The sky, the moon or the
+// "The night": one sky for one moment. The sky, the moon or the
 // sun, and the hills follow the time the lens is on: drag it back and the night comes back.
 // paint() says where it drew the moon or the sun and the house, so a check can see that no card,
 // no words and no timeline ever sit on them.

@@ -7,10 +7,11 @@
 //
 // node scripts/app-screens/shoot.mjs <out folder> [--channel msedge|chrome] [--looks night]
 //
-// It also checks each Home picture for what was seen wrong once (D-330), and fails if any comes back:
-// the lens leaving the window or covering an hour, a card or the words over the moon or the sun, a card
-// under the glass bar, the bottom bar over the timeline, a label cut off on the timeline, the house on
-// the timeline, a button cut off at a sheet's foot, a focus box around a heading.
+// It also checks the layout of each Home screen and fails if any check fails: the lens stays inside the
+// window and off the hour labels, no card or words cover the moon or the sun, no card sits under the
+// glass bar, the bar leaves the timeline free, no label on the timeline is cut off, the house is off it.
+// On the first start, whose sheet covers the scene, it checks the sheet instead: its buttons show whole
+// and its title, focused for screen readers, draws no focus box.
 import { createServer } from "node:http";
 import { readFileSync, mkdirSync, mkdtempSync } from "node:fs";
 import { join, extname, dirname } from "node:path";
@@ -80,27 +81,26 @@ const base = `http://127.0.0.1:${server.address().port}`;
 
 const browser = await chromium.launch({ channel });
 const shots = [], problems = [];
-/** What was seen wrong once, checked on the page as drawn (D-330). Each line starts with the owner's number for it. */
-const check = () => {
+/** Layout checks on the page as drawn (D-330): one line for each problem found. */
+const check = (onlySheet) => {
   const out = [], W = innerWidth;
   const box = (e) => (e && !e.hidden && e.offsetParent !== null ? e.getBoundingClientRect() : null);
   const hit = (a, b) => Boolean(a && b && a.width > 0 && b.width > 0 && a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom);
   const lens = box(document.getElementById("lens"));
-  if (lens && (lens.left < 0 || lens.right > W)) out.push(`1 the lens leaves the window (${Math.round(lens.left)} to ${Math.round(lens.right)} of ${W})`);
+  if (lens && (lens.left < 0 || lens.right > W)) out.push(`the lens leaves the window (${Math.round(lens.left)} to ${Math.round(lens.right)} of ${W})`);
   const drawn = JSON.parse(document.getElementById("sky").dataset.drawn || "{}");
   const cards = [...document.querySelectorAll(".card")].map((c) => c.getBoundingClientRect());
   const words = [...document.querySelectorAll("#home > *")].filter((e) => !e.hidden && e.textContent.trim()).map((e) => { const r = document.createRange(); r.selectNodeContents(e); return r.getBoundingClientRect(); });
   for (const d of drawn.discs ?? []) {
     const b = { left: d.x - d.r, right: d.x + d.r, top: d.y - d.r, bottom: d.y + d.r, width: 2 * d.r };
-    if (cards.some((c) => hit(b, c))) out.push(`2 a card covers the ${d.kind}`);
-    if (words.some((w) => hit(b, w))) out.push(`3 the ${d.kind} is behind the words`);
+    if (cards.some((c) => hit(b, c))) out.push(`a card covers the ${d.kind}`);
+    if (words.some((w) => hit(b, w))) out.push(`the ${d.kind} is behind the words`);
   }
-  if (hit(box(document.querySelector(".nav")), box(document.getElementById("line")))) out.push("3 the bottom bar covers the timeline");
+  if (hit(box(document.querySelector(".nav")), box(document.getElementById("line")))) out.push("the bottom bar covers the timeline");
   const h = drawn.house;
-  if (h && hit({ left: h.x, right: h.x + h.w, top: h.y, bottom: h.y + h.h, width: h.w }, box(document.getElementById("track")))) out.push("8 the house is on the timeline");
-  for (const s of document.querySelectorAll(".seg")) if (s.scrollWidth > s.clientWidth + 1) out.push(`7 cut off on the timeline: "${s.textContent}"`);
-  // The second review's numbers. 5: under the glass bar is the scene, never a card, so the page names
-  // and the pause button stay readable.
+  if (h && hit({ left: h.x, right: h.x + h.w, top: h.y, bottom: h.y + h.h, width: h.w }, box(document.getElementById("track")))) out.push("the house is on the timeline");
+  for (const s of document.querySelectorAll(".seg")) if (s.scrollWidth > s.clientWidth + 1) out.push(`cut off on the timeline: "${s.textContent}"`);
+  // Under the glass bar is the scene, never a card, so the page names and the pause button stay readable.
   const nav = document.querySelector(".nav");
   for (const g of [document.getElementById("bar"), document.getElementById("hold")]) {
     const r = box(g);
@@ -109,24 +109,24 @@ const check = () => {
       const x = r.left + (r.width * i) / 8;
       if (x < 0 || x >= W || y < 0 || y >= innerHeight) continue;
       const under = document.elementsFromPoint(x, y).find((e) => !nav.contains(e));
-      if (under?.closest(".card")) { out.push(`review 2, 5: a card is under the glass bar at ${Math.round(x)},${Math.round(y)}`); i = 8; break; }
+      if (under?.closest(".card")) { out.push(`a card is under the glass bar at ${Math.round(x)},${Math.round(y)}`); i = 8; break; }
     }
   }
-  // 6: a sheet's own buttons at its foot show whole, and a heading that is focused for screen readers
-  // shows no focus box (it isn't something to press).
-  const sh = box(document.getElementById("sheet"));
+  // The lens never sits on an hour's label.
+  for (const t of document.querySelectorAll(".tlabel")) if (hit(lens, t.getBoundingClientRect())) out.push(`the lens covers the label "${t.textContent}"`);
+  // An open sheet: its buttons at the foot show whole, and a focused heading (focused so a screen reader
+  // starts there; it isn't something to press) draws no focus box.
+  const sheetOut = [], sh = box(document.getElementById("sheet"));
   if (sh) for (const b of document.querySelectorAll("#sheet .first-acts button, #sheet .first-acts a")) {
     const r = b.getBoundingClientRect();
-    if (r.top < sh.top - 0.5 || r.bottom > sh.bottom + 0.5 || r.left < sh.left - 0.5 || r.right > sh.right + 0.5) out.push(`review 2, 6: the button "${b.textContent}" is cut off`);
+    if (r.top < sh.top - 0.5 || r.bottom > sh.bottom + 0.5 || r.left < sh.left - 0.5 || r.right > sh.right + 0.5) sheetOut.push(`the button "${b.textContent}" is cut off`);
   }
   const f = document.activeElement;
   if (f && f !== document.body && !f.matches("button, a, input, select, textarea, [role=slider], [role=switch], [role=radio], [role=checkbox]")) {
     const cs = getComputedStyle(f);
-    if (cs.outlineStyle !== "none" && parseFloat(cs.outlineWidth) > 0) out.push(`review 2, 6: a focus box around "${f.textContent.trim().slice(0, 40)}"`);
+    if (cs.outlineStyle !== "none" && parseFloat(cs.outlineWidth) > 0) sheetOut.push(`a focus box around "${f.textContent.trim().slice(0, 40)}"`);
   }
-  // 7: the lens never sits on an hour's label.
-  for (const t of document.querySelectorAll(".tlabel")) if (hit(lens, t.getBoundingClientRect())) out.push(`review 2, 7: the lens covers the label "${t.textContent}"`);
-  return out;
+  return onlySheet ? sheetOut : [...out, ...sheetOut];
 };
 const SIZES = { "": { width: 1120, height: 720, deviceScaleFactor: 1 } };
 async function shoot(look, name, sc, { size = SIZES[""], page: sheet = null, query = "", suffix = "" } = {}) {
@@ -142,9 +142,9 @@ async function shoot(look, name, sc, { size = SIZES[""], page: sheet = null, que
   await page.waitForTimeout(400);
   const file = join(out, `${look}--${name}${suffix}.png`);
   await page.screenshot({ path: file });
-  // The first start's sheet covers the scene, so there only its own check counts (6).
+  // The first start's sheet covers the scene, so there only the sheet is checked.
   const firstStart = Boolean(sc.setup && !sc.setup.seen);
-  if (!sheet) for (const p of await page.evaluate(check)) if (!firstStart || p.startsWith("review 2, 6")) problems.push(`${look}--${name}${suffix}: ${p}`);
+  if (!sheet) for (const p of await page.evaluate(check, firstStart)) problems.push(`${look}--${name}${suffix}: ${p}`);
   shots.push(file);
   await ctx.close();
 }
@@ -158,5 +158,5 @@ for (const look of looks) {
 await browser.close();
 server.close();
 console.log(`${shots.length} screenshots in ${out}`);
-if (problems.length) { console.error(`What was seen wrong once is back:\n${problems.join("\n")}`); process.exit(1); }
+if (problems.length) { console.error(`Layout checks failed:\n${problems.join("\n")}`); process.exit(1); }
 console.log("checked: the lens stays in the window and off the hours, nothing covers the moon or the sun, the bar leaves the timeline free and has no card under it, no label is cut off, the house is off the line, the first start shows its buttons whole and no focus box on its title");

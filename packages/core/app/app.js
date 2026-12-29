@@ -5,7 +5,7 @@
 // lens, and it stops asking for data while the window is hidden.
 import { appView, momentAt, localClock, settingWords, firstStart } from "/app/lib/app-view.js";
 
-// The looks the app can wear (D-330): the owner chose The night. A new look is a stylesheet and a sky painter in looks/.
+// The looks the app can wear (D-330): The night is the one it uses. A new look is a stylesheet and a sky painter in looks/.
 const LOOKS = { night: "The night" };
 const DEFAULT_LOOK = "night";
 const POLL_MS = 15000;
@@ -353,7 +353,7 @@ function box(e) { const c = canvas.getBoundingClientRect(), r = e.getBoundingCli
 let resizeT = 0;
 addEventListener("resize", () => { clearTimeout(resizeT); resizeT = setTimeout(() => { paint(); glass(); }, 120); });
 
-// Glass that bends what is behind it (the owner's own technique, from the design): a displacement map
+// Glass that bends what is behind it (the technique from the design): a displacement map
 // for each floating piece. Off with reduced transparency, where the pieces are solid instead.
 let glassId = 0;
 function glass() {
