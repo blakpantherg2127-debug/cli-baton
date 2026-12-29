@@ -145,8 +145,8 @@ namespace CliBaton
 
         /// <summary>
         /// Node: the app's own (node\node.exe beside it), else one on PATH. cli-baton: an install made with the
-        /// install script (%USERPROFILE%\.cli-baton\app), whose settings and state are the same folders, else the
-        /// app's own copy. CLI_BATON_APP_NODE and CLI_BATON_APP_ENTRY name others (tests).
+        /// install script (%USERPROFILE%\.cli-baton\app) that has the app's page, whose settings and state are the
+        /// same folders, else the app's own copy. CLI_BATON_APP_NODE and CLI_BATON_APP_ENTRY name others (tests).
         /// </summary>
         public static string FindNode()
         {
@@ -168,8 +168,15 @@ namespace CliBaton
             var home = Environment.GetEnvironmentVariable("CLI_BATON_HOME");
             if (string.IsNullOrEmpty(home)) home = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".cli-baton", "app");
             var script = Path.Combine(home, "packages", "core", "bin", "cli-baton.js");
-            if (File.Exists(script) && File.Exists(Path.Combine(home, ".cli-baton-install.json"))) { from = "the existing install"; return script; }
             var own = Path.Combine(Paths.AppDir, "engine", "packages", "core", "bin", "cli-baton.js");
+            if (File.Exists(script) && File.Exists(Path.Combine(home, ".cli-baton-install.json")))
+            {
+                // An install from before the app has no page for the window (its dashboard answers 404 for
+                // /app): then the app's own copy runs, with the same settings and state (D-339).
+                if (File.Exists(Path.Combine(home, "packages", "core", "app", "index.html"))) { from = "the existing install"; return script; }
+                from = "the app (the existing install in " + home + " is older and has no page for the window)";
+                return File.Exists(own) ? own : null;
+            }
             from = "the app";
             return File.Exists(own) ? own : null;
         }
