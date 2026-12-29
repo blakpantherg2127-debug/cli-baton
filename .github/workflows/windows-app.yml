@@ -64,6 +64,21 @@ jobs:
           if ($r.entry -notlike "$env:RUNNER_TEMP\dist\engine\*") { throw "it didn't use its own cli-baton: $($r.entry)" }
           Start-Sleep -Seconds 3
           if (Get-Process node -ErrorAction SilentlyContinue | Where-Object { $_.Path -like "$env:RUNNER_TEMP\dist\*" }) { throw "its node processes outlived it" }
+      - name: Without a working WebView2, it says so and what to do
+        shell: powershell
+        run: |
+          $d = "$env:RUNNER_TEMP\app-nowv"; New-Item -ItemType Directory -Force "$d\no-webview" | Out-Null
+          $env:CLI_BATON_APP_DATA = "$d\data"; $env:CLI_BATON_STATE_DIR = "$d\state"; $env:CLI_BATON_CONFIG_DIR = "$d\config"; $env:CLI_BATON_HOME = "$d\no-install"
+          # WebView2 is pointed at an empty folder, as on a PC where it is missing or broken.
+          $env:WEBVIEW2_BROWSER_EXECUTABLE_FOLDER = "$d\no-webview"
+          $p = Start-Process "$env:RUNNER_TEMP\dist\cli-baton.exe" -ArgumentList "--smoke-test", "$d\smoke.json" -PassThru
+          $done = $p.WaitForExit(120000)
+          Remove-Item Env:\WEBVIEW2_BROWSER_EXECUTABLE_FOLDER
+          Get-Content "$d\data\app.log" -ErrorAction SilentlyContinue
+          if (-not $done) { $p.Kill(); throw "it showed nothing and didn't say why within 2 minutes" }
+          $r = Get-Content "$d\smoke.json" -Raw | ConvertFrom-Json
+          Write-Host "said: $($r.problem)"
+          if ($r.ok -or $r.problem -notmatch "WebView2") { throw "it didn't say that WebView2 is missing or broken" }
       - name: A task that is running carries on when the app ends or crashes
         shell: powershell
         run: |
