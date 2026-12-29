@@ -36,6 +36,23 @@ test("agents go by the names people know, and an unknown one by its own id", () 
   assert.equal(agentName("sonnet", agents()), "Claude Code", "a target id, through the report's agents");
   assert.equal(agentName("mystery-model", agents()), "mystery-model");
   assert.equal(agentName(null), "An agent");
+  assert.equal(agentName("gemini-api"), "Gemini API");
+  assert.equal(agentName("deepseek"), "DeepSeek");
+  assert.equal(agentName("ollama"), "Ollama");
+  assert.equal(agentName("openai-compatible"), "OpenAI-compatible API");
+});
+
+test("a reset that isn't today names its day, on the agents list and in the headline", () => {
+  // The app's clock says the day for a time that isn't today ("Fri 11:00 PM"); the test's stands in.
+  const withDay = { ...clock, when: (t, now) => (t - now > 12 * H ? `Fri ${clock.time(t)}` : clock.time(t)) };
+  const week = agents({ claude: { window: { name: "seven_day", usedPercent: 70, resetsAt: NOW + 72 * H } } });
+  const v = appView(base({ agents: week }), { now: NOW, clock: withDay });
+  assert.equal(v.agents.find((a) => a.name === "Claude Code").line, "30% left of its 7-day limit, resets Fri +72h");
+  const at = appView(base({ agents: agents({ claude: { state: "cooling", until: NOW + 72 * H } }) }), { now: NOW, clock: withDay });
+  assert.equal(at.agents.find((a) => a.name === "Claude Code").line, "At its limit until Fri +72h");
+  assert.match(at.headline, /^Claude Code is at its limit until Fri \+72h\./);
+  const soon = appView(base(), { now: NOW, clock: withDay });
+  assert.equal(soon.agents.find((a) => a.name === "Claude Code").line, "60% left of its 5-hour limit, resets +2h", "today: the time alone");
 });
 
 test("a first visit says nothing has happened yet, with no numbers", () => {
