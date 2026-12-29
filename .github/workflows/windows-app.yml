@@ -486,6 +486,15 @@ jobs:
           Check ($r.code -ne 0 -and $r.said -match "0\.3\.0") "an installer that isn't the version offered installs nothing"
           $p = Start-Process "$dir\cli-baton.exe" -ArgumentList "--uninstall", "--quiet", "--purge" -PassThru; $null = $p.Handle; $null = $p.WaitForExit(120000)
           for ($i = 0; $i -lt 360 -and (Get-Process | Where-Object { $_.Path -like "*\cli-baton-uninstall-*" }); $i++) { Start-Sleep -Milliseconds 250 }
+          # After an update that worked, its download's folder is left in the temp folder: the app removes it when it starts.
+          $tmp = [IO.Path]::GetTempPath()
+          $left = Join-Path $tmp ("cli-baton-update-" + [guid]::NewGuid().ToString("N")); New-Item -ItemType Directory -Force $left | Out-Null; Set-Content "$left\cli-baton-setup.exe" "left over"
+          $notOurs = Join-Path $tmp "cli-baton-update-notes"; New-Item -ItemType Directory -Force $notOurs | Out-Null
+          $p = Start-Process $app -ArgumentList "--smoke-test", "`"$T\smoke.json`"" -PassThru; $null = $p.Handle
+          if (-not $p.WaitForExit(180000)) { $p.Kill(); throw "the app didn't finish starting within 3 minutes" }
+          Check (-not (Test-Path $left)) "a finished update's download folder is gone once the app starts"
+          Check (Test-Path $notOurs) "other folders in the temp folder stay"
+          Remove-Item -Recurse -Force $notOurs, $left -ErrorAction SilentlyContinue
           if ($fails.Count) { throw ("updates: " + ($fails -join "; ")) }
       - uses: actions/upload-artifact@v4
         if: always()
