@@ -3,6 +3,15 @@
 /** "1 turn", "3 turns". */
 export const many = (n, word, plural = `${word}s`) => `${n} ${Number(n) === 1 ? word : plural}`;
 
+/** "once", "twice", "3 times". */
+export const times = (n) => (Number(n) === 1 ? "once" : Number(n) === 2 ? "twice" : `${n} times`);
+
+/** When a limit resets: a time today ("5:30 PM"), with its day when it is later. */
+export function resetWords(at, now = Date.now()) {
+  const d = new Date(at), time = { hour: "numeric", minute: "2-digit" };
+  return d.toDateString() === new Date(now).toDateString() ? d.toLocaleTimeString([], time) : d.toLocaleString([], { month: "short", day: "numeric", ...time });
+}
+
 /** Why a relay needs you, in words; the event keeps its short code. */
 export const NEEDS_YOU = {
   limit: "stopped at a usage limit", interrupted: "interrupted", stuck: "stuck", "done-not-merged": "finished, not merged yet",
