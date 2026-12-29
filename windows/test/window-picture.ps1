@@ -2,7 +2,7 @@
 # whose program path matches -Like (and, if given, whose title contains -Title), and saves it as a PNG.
 # PrintWindow draws the window itself, so nothing else on the screen gets into the picture.
 param([Parameter(Mandatory)][string]$Like, [Parameter(Mandatory)][string]$Out, [string]$Title = "", [int]$Seconds = 60)
-Add-Type -ReferencedAssemblies System.Drawing -TypeDefinition @"
+if (-not ("WinPic" -as [type])) { Add-Type -ReferencedAssemblies System.Drawing -TypeDefinition @"
 using System; using System.Collections.Generic; using System.Drawing; using System.Runtime.InteropServices; using System.Text;
 public static class WinPic {
   delegate bool EnumProc(IntPtr h, IntPtr l);
@@ -36,7 +36,7 @@ public static class WinPic {
     return true;
   }
 }
-"@
+"@ }
 for ($i = 0; $i -lt $Seconds * 2; $i++) {
   $pids = @(Get-Process | Where-Object { $_.Path -like $Like } | ForEach-Object { $_.Id })
   if ($pids.Count) {

@@ -230,13 +230,14 @@ jobs:
           $setup = "$env:RUNNER_TEMP\out\cli-baton-setup.exe"; $dir = "$T\Programs\cli-baton"; $pic = "$env:GITHUB_WORKSPACE\windows\test\window-picture.ps1"
           # The setup window as a first-time user sees it; it is closed without installing.
           $w = Start-Process $setup -PassThru
-          & $pic -Like $setup -Title "Install cli-baton" -Out "$P\setup-window.png"
+          function Picture([string]$like, [string]$title, [string]$file) { powershell -NoProfile -ExecutionPolicy Bypass -File $pic -Like $like -Title $title -Out $file; if ($LASTEXITCODE -ne 0) { throw "no picture of $title" } }
+          Picture $setup "Install cli-baton" "$P\setup-window.png"
           Stop-Process -Id $w.Id -Force
           # The uninstall question, from an install; answered by closing it, so nothing is removed.
           $p = Start-Process $setup -ArgumentList "--silent", "--dir", "`"$dir`"", "--no-start", "--no-autostart" -PassThru; $null = $p.Handle
           if (-not $p.WaitForExit(300000) -or $p.ExitCode -ne 0) { throw "the install for the pictures failed" }
           Start-Process "$dir\cli-baton.exe" -ArgumentList "--uninstall" | Out-Null
-          & $pic -Like "*\cli-baton-uninstall-*" -Title "Uninstall cli-baton" -Out "$P\uninstall-question.png"
+          Picture "*\cli-baton-uninstall-*" "Uninstall cli-baton" "$P\uninstall-question.png"
           Get-Process | Where-Object { $_.Path -like "*\cli-baton-uninstall-*" } | Stop-Process -Force
           if (-not (Test-Path "$dir\cli-baton.exe")) { throw "closing the question removed something" }
           $p = Start-Process "$dir\cli-baton.exe" -ArgumentList "--uninstall", "--quiet" -PassThru; $null = $p.Handle; $null = $p.WaitForExit(120000)
