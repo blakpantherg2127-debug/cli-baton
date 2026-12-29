@@ -302,6 +302,9 @@ function paint() {
   const drawn = look.paint(ctx, w, h, { at: at(), view, line: box($("track")), text: box($("home")), cards: $("cards").hidden ? null : box($("cards")), reducedMotion: reducedMotion.matches });
   // Where the moon, the sun and the house are, for the check that nothing ever covers them.
   canvas.dataset.drawn = JSON.stringify(drawn ?? {});
+  // The floor under the bar in a small window is the scene's own ground, solid (D-330).
+  const [r, g, b] = ctx.getImageData(Math.round((w / 2) * dpr), Math.round(h * dpr) - 2, 1, 1).data;
+  app.style.setProperty("--floor", `rgb(${r}, ${g}, ${b})`);
 }
 /** Where an element is on the canvas: a look keeps its deep colours behind the words, and draws the line's time under it. */
 function box(e) { const c = canvas.getBoundingClientRect(), r = e.getBoundingClientRect(); return { left: r.left - c.left, right: r.right - c.left, top: r.top - c.top, bottom: r.bottom - c.top }; }
