@@ -308,7 +308,8 @@ namespace CliBaton.Setup
 
         void Start()
         {
-            go.Enabled = false; autostart.Enabled = false; bar.Visible = true;
+            // The choice stays readable: a disabled check box draws its text almost black on this blue.
+            go.Enabled = false; autostart.AutoCheck = false; autostart.TabStop = false; bar.Visible = true;
             o.Autostart = autostart.Checked;
             var t = new Thread(() =>
             {
@@ -318,7 +319,7 @@ namespace CliBaton.Setup
                     if (r == null) { Close(); return; }
                     status.Text = "It didn't install.";
                     MessageBox.Show(this, "cli-baton didn't install: " + r + "\n\nNothing you had was changed.", "cli-baton", MessageBoxButtons.OK, MessageBoxIcon.Warning);
-                    go.Enabled = true; go.Text = "Try again";
+                    go.Enabled = true; go.Text = "Try again"; autostart.AutoCheck = true; autostart.TabStop = true;
                 }));
             });
             t.IsBackground = true;
