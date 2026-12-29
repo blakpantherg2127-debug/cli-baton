@@ -296,6 +296,17 @@ const SETTING_WORDS = {
 /** The Finished page with nothing on it. */
 export const NOTHING_FINISHED = "Nothing finished yet. Finished work shows here, ready to look at.";
 
+/**
+ * What went wrong when cli-baton answered with an error, in plain words for the two causes people can act on:
+ * a full drive, and a file another program holds (often antivirus). Anything else is said as it came.
+ */
+export function plainError(message) {
+  const m = String(message ?? "");
+  if (/\bENOSPC\b/.test(m)) return "The drive is full, so cli-baton couldn't save that. Free some space, then try again.";
+  if (/\b(EBUSY|EPERM)\b/.test(m)) return "Another program is using one of cli-baton's files, often antivirus checking it. Try again in a moment.";
+  return m;
+}
+
 /** The app's label, sentence and choice names for a setting, or null for one it doesn't show. */
 export function settingWords(name) { return SETTING_WORDS[name] ?? null; }
 
