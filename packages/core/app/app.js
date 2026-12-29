@@ -157,7 +157,7 @@ async function act(a, btn) {
   if (btn) btn.disabled = true;
   try {
     const r = await api(a.path, a.body);
-    toast({ "/pickup": "Started: another agent is finishing it on a branch of its own.", "/resume": "Resumed where it stopped.", "/pr": "Opening the pull request…", "/hand-over": "Asking the session to finish its step and hand over…", "/dismiss": "Left out of the list. Nothing was deleted." }[a.path] ?? "Done.");
+    toast({ "/pickup": "Started: another agent is finishing it on a branch of its own.", "/resume": "Resumed where it stopped.", "/pr": "Opening the pull request…", "/hand-over": "Asking the session to finish its step and hand over…", "/dismiss": "Left out of the list. Nothing was deleted.", "/settings": "Settings are back to the defaults. The old file is kept beside the new one." }[a.path] ?? "Done.");
     if (r?.log) console.info("log:", r.log);
   } catch (e) { toast(e.message); if (btn) btn.disabled = false; return; }
   await load();
