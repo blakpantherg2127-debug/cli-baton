@@ -6,8 +6,10 @@
 export function sleepUntil(until, signal, { now = Date.now, stepMs = 30000 } = {}) {
   return new Promise((res) => {
     let t = null;
+    const step = stepMs > 0 ? stepMs : 30000;
     const done = () => { clearTimeout(t); signal?.removeEventListener("abort", done); res(); };
-    const look = () => { const left = until - now(); if (left <= 0 || signal?.aborted) return done(); t = setTimeout(look, Math.min(left, stepMs)); };
+    // !(left > 0): also a time that isn't a number, which looked again every millisecond, forever.
+    const look = () => { const left = until - now(); if (!(left > 0) || signal?.aborted) return done(); t = setTimeout(look, Math.min(left, step)); };
     signal?.addEventListener("abort", done, { once: true });
     look();
   });
