@@ -1,0 +1,809 @@
+// The cli-baton window for Windows (D-331): a small native window and an icon by the clock around the
+// page the dashboard already serves (/app). It starts `cli-baton dashboard --port 0` with its own Node
+// (or the one beside an existing install), reads the local address and token the dashboard prints, and
+// shows the page in WebView2. Everything the app knows and does comes from that page and its
+// dashboard; this file only keeps the window, the tray icon, the panel and the processes.
+//
+// Written for the C# compiler that ships inside Windows (.NET Framework 4.8, C# 5), so building it
+// needs no SDK: see windows/build.ps1.
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Drawing;
+using System.Drawing.Drawing2D;
+using System.IO;
+using System.Net;
+using System.Runtime.InteropServices;
+using System.Text;
+using System.Text.RegularExpressions;
+using System.Threading;
+using System.Threading.Tasks;
+using System.Windows.Forms;
+using Microsoft.Win32;
+using Microsoft.Web.WebView2.Core;
+using Microsoft.Web.WebView2.WinForms;
+
+[assembly: System.Reflection.AssemblyTitle("cli-baton")]
+[assembly: System.Reflection.AssemblyProduct("cli-baton")]
+[assembly: System.Reflection.AssemblyDescription("When Claude Code or Codex hits its usage limit, another agent finishes the job.")]
+[assembly: System.Reflection.AssemblyVersion("0.2.0.0")]
+[assembly: System.Reflection.AssemblyFileVersion("0.2.0.0")]
+
+namespace CliBaton
+{
+    static class Program
+    {
+        public const string ShowEventName = "Local\\cli-baton-app-show";
+        public const string MutexName = "Local\\cli-baton-app";
+
+        [STAThread]
+        static int Main(string[] args)
+        {
+            var opts = Options.Parse(args);
+            bool first;
+            using (var mutex = new Mutex(true, MutexName, out first))
+            {
+                if (!first && opts.SmokeOut == null)
+                {
+                    // Already running: bring its window up and leave.
+                    try { using (var e = EventWaitHandle.OpenExisting(ShowEventName)) e.Set(); } catch (Exception) { }
+                    return 0;
+                }
+                Application.EnableVisualStyles();
+                Application.SetCompatibleTextRenderingDefault(false);
+                Log.Open();
+                try
+                {
+                    var app = new AppContext(opts);
+                    Application.Run(app);
+                    return app.ExitCode;
+                }
+                catch (Exception e)
+                {
+                    Log.Write("crash: " + e);
+                    MessageBox.Show("cli-baton stopped because of a problem it didn't expect.\n\n" + e.Message + "\n\nThe details are in " + Log.Path, "cli-baton", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                    return 1;
+                }
+            }
+        }
+    }
+
+    /// <summary>Command line: --tray (start hidden, as at login), --smoke-test out.json (CI: start, check, picture, quit).</summary>
+    class Options
+    {
+        public bool Tray;
+        public string SmokeOut;
+        public string SmokeShot;
+        public static Options Parse(string[] args)
+        {
+            var o = new Options();
+            for (int i = 0; i < args.Length; i++)
+            {
+                if (args[i] == "--tray") o.Tray = true;
+                else if (args[i] == "--smoke-test" && i + 1 < args.Length) o.SmokeOut = args[++i];
+                else if (args[i] == "--smoke-shot" && i + 1 < args.Length) o.SmokeShot = args[++i];
+            }
+            return o;
+        }
+    }
+
+    /// <summary>The app's own folder for its log and WebView2's data: %LOCALAPPDATA%\cli-baton-app. Never a project.</summary>
+    static class Paths
+    {
+        public static string AppDir { get { return AppDomain.CurrentDomain.BaseDirectory; } }
+        public static string DataDir
+        {
+            get
+            {
+                var d = Environment.GetEnvironmentVariable("CLI_BATON_APP_DATA");
+                if (string.IsNullOrEmpty(d)) d = System.IO.Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "cli-baton-app");
+                Directory.CreateDirectory(d);
+                return d;
+            }
+        }
+    }
+
+    static class Log
+    {
+        static readonly object Gate = new object();
+        public static string Path;
+        public static void Open()
+        {
+            Path = System.IO.Path.Combine(Paths.DataDir, "app.log");
+            try { if (File.Exists(Path) && new FileInfo(Path).Length > 1000000) File.Delete(Path); } catch (Exception) { }
+        }
+        /// <summary>One line, with any token taken out: the dashboard's address carries one.</summary>
+        public static void Write(string line)
+        {
+            if (Path == null) return;
+            line = Regex.Replace(line ?? "", "token=[^\\s&\"']+", "token=[hidden]");
+            lock (Gate) { try { File.AppendAllText(Path, DateTime.Now.ToString("s") + " " + line + Environment.NewLine); } catch (Exception) { } }
+        }
+    }
+
+    /// <summary>
+    /// The engine: `cli-baton dashboard --port 0` (the page and its data) and `cli-baton watch` (which notices
+    /// limits), each in a job object, so they end with the app even when it is killed.
+    /// </summary>
+    class Engine : IDisposable
+    {
+        public string BaseUrl;
+        public string Token;
+        public string Node;
+        public string Entry;
+        public string Problem;
+        Process dashboard, watcher;
+        readonly IntPtr job;
+
+        public Engine()
+        {
+            job = Native.CreateKillOnCloseJob();
+        }
+
+        /// <summary>
+        /// Node: the app's own (node\node.exe beside it), else one on PATH. cli-baton: an install made with the
+        /// install script (%USERPROFILE%\.cli-baton\app), whose settings and state are the same folders, else the
+        /// app's own copy. CLI_BATON_APP_NODE and CLI_BATON_APP_ENTRY name others (tests).
+        /// </summary>
+        public static string FindNode()
+        {
+            var env = Environment.GetEnvironmentVariable("CLI_BATON_APP_NODE");
+            if (!string.IsNullOrEmpty(env) && File.Exists(env)) return env;
+            var own = Path.Combine(Paths.AppDir, "node", "node.exe");
+            if (File.Exists(own)) return own;
+            foreach (var dir in (Environment.GetEnvironmentVariable("PATH") ?? "").Split(';'))
+            {
+                try { var p = Path.Combine(dir.Trim(), "node.exe"); if (File.Exists(p)) return p; } catch (Exception) { }
+            }
+            return null;
+        }
+
+        public static string FindEntry(out string from)
+        {
+            var env = Environment.GetEnvironmentVariable("CLI_BATON_APP_ENTRY");
+            if (!string.IsNullOrEmpty(env) && File.Exists(env)) { from = "CLI_BATON_APP_ENTRY"; return env; }
+            var home = Environment.GetEnvironmentVariable("CLI_BATON_HOME");
+            if (string.IsNullOrEmpty(home)) home = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".cli-baton", "app");
+            var script = Path.Combine(home, "packages", "core", "bin", "cli-baton.js");
+            if (File.Exists(script) && File.Exists(Path.Combine(home, ".cli-baton-install.json"))) { from = "the existing install"; return script; }
+            var own = Path.Combine(Paths.AppDir, "engine", "packages", "core", "bin", "cli-baton.js");
+            from = "the app";
+            return File.Exists(own) ? own : null;
+        }
+
+        ProcessStartInfo Info(params string[] args)
+        {
+            var sb = new StringBuilder(Quote(Entry));
+            foreach (var a in args) sb.Append(' ').Append(Quote(a));
+            var psi = new ProcessStartInfo(Node, sb.ToString());
+            psi.UseShellExecute = false;
+            psi.CreateNoWindow = true;
+            psi.RedirectStandardOutput = true;
+            psi.RedirectStandardError = true;
+            psi.StandardOutputEncoding = Encoding.UTF8;
+            psi.StandardErrorEncoding = Encoding.UTF8;
+            psi.WorkingDirectory = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+            psi.EnvironmentVariables["CLI_BATON_FROM_APP"] = "1";
+            psi.EnvironmentVariables["NO_COLOR"] = "1";
+            return psi;
+        }
+
+        static string Quote(string a) { return "\"" + a.Replace("\"", "\\\"") + "\""; }
+
+        /// <summary>Starts the dashboard and waits for its address. False with Problem set when it can't.</summary>
+        public bool Start(int timeoutMs)
+        {
+            string from;
+            Node = FindNode();
+            Entry = FindEntry(out from);
+            if (Node == null) { Problem = "Node wasn't found: the app's own copy is missing. Reinstalling cli-baton puts it back."; return false; }
+            if (Entry == null) { Problem = "cli-baton itself wasn't found beside the app. Reinstalling cli-baton puts it back."; return false; }
+            Log.Write("engine: node " + Node + ", cli-baton from " + from + " (" + Entry + ")");
+            var ready = new ManualResetEvent(false);
+            var url = new Regex("^dashboard: (http://127\\.0\\.0\\.1:\\d+)/#token=([A-Za-z0-9_\\-]+)\\s*$");
+            try
+            {
+                dashboard = new Process { StartInfo = Info("dashboard", "--port", "0"), EnableRaisingEvents = true };
+                dashboard.OutputDataReceived += (s, e) =>
+                {
+                    if (e.Data == null) return;
+                    var m = url.Match(e.Data);
+                    if (m.Success && BaseUrl == null) { BaseUrl = m.Groups[1].Value; Token = m.Groups[2].Value; ready.Set(); }
+                    else Log.Write("dashboard: " + e.Data);
+                };
+                dashboard.ErrorDataReceived += (s, e) => { if (e.Data != null) Log.Write("dashboard! " + e.Data); };
+                dashboard.Exited += (s, e) => { ready.Set(); };
+                dashboard.Start();
+                Native.AddToJob(job, dashboard);
+                dashboard.BeginOutputReadLine();
+                dashboard.BeginErrorReadLine();
+            }
+            catch (Exception e) { Problem = "The dashboard didn't start: " + e.Message; return false; }
+            ready.WaitOne(timeoutMs);
+            if (BaseUrl == null) { Problem = dashboard.HasExited ? "The dashboard stopped as it started. The details are in " + Log.Path : "The dashboard didn't answer within " + (timeoutMs / 1000) + " seconds."; return false; }
+            return true;
+        }
+
+        /// <summary>
+        /// The watcher, unless one runs already (an install's own, started at login): `watch` refuses a second
+        /// one by itself, through its lock, and that refusal is only logged.
+        /// </summary>
+        public void StartWatcher()
+        {
+            if (Node == null || Entry == null) return;
+            try
+            {
+                watcher = new Process { StartInfo = Info("watch"), EnableRaisingEvents = true };
+                watcher.OutputDataReceived += (s, e) => { if (e.Data != null) Log.Write("watch: " + e.Data); };
+                watcher.ErrorDataReceived += (s, e) => { if (e.Data != null) Log.Write("watch! " + e.Data); };
+                watcher.Start();
+                Native.AddToJob(job, watcher);
+                watcher.BeginOutputReadLine();
+                watcher.BeginErrorReadLine();
+            }
+            catch (Exception e) { Log.Write("watch didn't start: " + e.Message); }
+        }
+
+        public bool Alive { get { try { return dashboard != null && !dashboard.HasExited; } catch (Exception) { return false; } } }
+
+        /// <summary>GET a path of the dashboard with the token; null when it doesn't answer.</summary>
+        public string Get(string path, int timeoutMs)
+        {
+            if (BaseUrl == null) return null;
+            try
+            {
+                var req = (HttpWebRequest)WebRequest.Create(BaseUrl + path);
+                req.Headers["Authorization"] = "Bearer " + Token;
+                req.Timeout = timeoutMs;
+                req.Proxy = null;
+                using (var res = (HttpWebResponse)req.GetResponse())
+                using (var r = new StreamReader(res.GetResponseStream(), Encoding.UTF8)) return r.ReadToEnd();
+            }
+            catch (Exception) { return null; }
+        }
+
+        public void Dispose()
+        {
+            foreach (var p in new[] { dashboard, watcher })
+            {
+                try { if (p != null && !p.HasExited) p.Kill(); } catch (Exception) { }
+            }
+            Native.CloseHandle(job);
+        }
+    }
+
+    /// <summary>The app: the window, the tray icon and its panel, all on one thread.</summary>
+    class AppContext : ApplicationContext
+    {
+        public int ExitCode;
+        readonly Options opts;
+        readonly Engine engine = new Engine();
+        readonly NotifyIcon tray = new NotifyIcon();
+        readonly System.Windows.Forms.Timer poll = new System.Windows.Forms.Timer();
+        readonly EventWaitHandle showEvent;
+        MainWindow window;
+        PanelWindow panel;
+        CoreWebView2Environment env;
+        string mood = "loading", headline = "Starting…";
+        bool paused;
+        bool toldAboutTray;
+
+        public AppContext(Options o)
+        {
+            opts = o;
+            showEvent = new EventWaitHandle(false, EventResetMode.AutoReset, Program.ShowEventName);
+            var listen = new Thread(() => { while (true) { showEvent.WaitOne(); try { window.BeginInvoke((Action)(() => ShowWindow())); } catch (Exception) { } } });
+            listen.IsBackground = true;
+            listen.Start();
+
+            tray.Text = "cli-baton";
+            tray.Icon = Icons.Tray("loading");
+            tray.Visible = true;
+            tray.MouseClick += (s, e) => { if (e.Button == MouseButtons.Left) TogglePanel(); };
+            var menu = new ContextMenuStrip();
+            menu.Items.Add("Open cli-baton", null, (s, e) => ShowWindow());
+            var pauseItem = new ToolStripMenuItem("Pause", null, (s, e) => TogglePause());
+            menu.Items.Add(pauseItem);
+            menu.Items.Add(new ToolStripSeparator());
+            menu.Items.Add("Quit cli-baton", null, (s, e) => Quit());
+            menu.Opening += (s, e) => { pauseItem.Text = paused ? "Resume" : "Pause"; };
+            tray.ContextMenuStrip = menu;
+
+            window = new MainWindow(this);
+            // The window's handle is made now, hidden or not: other threads hand work to it through BeginInvoke.
+            if (window.Handle == IntPtr.Zero) Log.Write("no window handle");
+            window.FormClosing += (s, e) =>
+            {
+                if (e.CloseReason == CloseReason.UserClosing && opts.SmokeOut == null) { e.Cancel = true; HideWindow(); }
+            };
+            var start = new Thread(() =>
+            {
+                var ok = engine.Start(60000);
+                if (ok) engine.StartWatcher();
+                window.BeginInvoke((Action)(() => Started(ok)));
+            });
+            start.IsBackground = true;
+            start.Start();
+            if (!o.Tray || o.SmokeOut != null) window.Show();
+
+            poll.Interval = 45000; // the icon by the clock: once in 45 seconds, a small read
+            poll.Tick += (s, e) => RefreshTray();
+        }
+
+        bool engineOk;
+
+        void Started(bool ok)
+        {
+            engineOk = ok;
+            if (!ok) Log.Write("engine: " + engine.Problem);
+            // At login (--tray) nothing is drawn until you open it: no browser runs while the window is hidden.
+            if (window.Visible) EnsureView();
+            if (ok) { RefreshTray(); poll.Start(); }
+            else SetState("offline", engine.Problem, false);
+        }
+
+        Task<bool> viewTask;
+        /// <summary>WebView2 and the page, made the first time they are needed.</summary>
+        Task<bool> EnsureView()
+        {
+            if (viewTask == null) viewTask = MakeView();
+            return viewTask;
+        }
+
+        async Task<bool> MakeView()
+        {
+            try
+            {
+                env = await CoreWebView2Environment.CreateAsync(null, Path.Combine(Paths.DataDir, "webview"));
+            }
+            catch (WebView2RuntimeNotFoundException)
+            {
+                Log.Write("WebView2 runtime not found");
+                window.ShowNoWebView(engineOk ? engine.BaseUrl + "/app#token=" + engine.Token : null);
+                Smoke(false, "WebView2 runtime not found");
+                return false;
+            }
+            await window.Attach(env);
+            if (!engineOk)
+            {
+                window.ShowOffline(engine.Problem);
+                Smoke(false, engine.Problem);
+                return false;
+            }
+            window.Open(engine);
+            return true;
+        }
+
+        /// <summary>The page says what it shows (mood, headline): the tray follows it at once.</summary>
+        public void FromPage(string type, string a, string b)
+        {
+            if (type == "state") { SetState(a, b, b != null && a == "paused"); if (opts.SmokeOut != null && a != "loading") Smoke(true, null); }
+            else if (type == "open") ShowWindow();
+            else if (type == "hide") HideWindow();
+            else if (type == "external") OpenExternal(a);
+        }
+
+        void SetState(string m, string h, bool p)
+        {
+            mood = m ?? "loading"; headline = h ?? ""; paused = mood == "paused";
+            var tip = mood == "needs-you" ? "cli-baton: needs you" : mood == "paused" ? "cli-baton: paused" : mood == "running" ? "cli-baton: working" : mood == "offline" ? "cli-baton: not answering" : "cli-baton";
+            tray.Text = tip.Length > 63 ? tip.Substring(0, 63) : tip;
+            var old = tray.Icon;
+            tray.Icon = Icons.Tray(mood);
+            if (old != null) old.Dispose();
+            if (panel != null) panel.Refresh(engine);
+        }
+
+        void RefreshTray()
+        {
+            var t = new Thread(() =>
+            {
+                var json = engine.Alive ? engine.Get("/tray.json", 20000) : null;
+                string m = "offline", h = "cli-baton isn't answering.";
+                if (json != null) { m = Json.Str(json, "mood") ?? "offline"; h = Json.Str(json, "headline") ?? ""; }
+                try { window.BeginInvoke((Action)(() => SetState(m, h, m == "paused"))); } catch (Exception) { }
+            });
+            t.IsBackground = true;
+            t.Start();
+        }
+
+        void TogglePause()
+        {
+            if (engine.BaseUrl == null) return;
+            var want = !paused;
+            var t = new Thread(() =>
+            {
+                try
+                {
+                    var req = (HttpWebRequest)WebRequest.Create(engine.BaseUrl + "/pause");
+                    req.Method = "POST"; req.ContentType = "application/json"; req.Proxy = null; req.Timeout = 15000;
+                    req.Headers["Authorization"] = "Bearer " + engine.Token;
+                    var body = Encoding.UTF8.GetBytes(want ? "{\"paused\":true}" : "{\"paused\":false}");
+                    using (var s = req.GetRequestStream()) s.Write(body, 0, body.Length);
+                    using (req.GetResponse()) { }
+                }
+                catch (Exception e) { Log.Write("pause: " + e.Message); }
+                RefreshTray();
+                try { window.BeginInvoke((Action)(() => window.Reload())); } catch (Exception) { }
+            });
+            t.IsBackground = true;
+            t.Start();
+        }
+
+        async void TogglePanel()
+        {
+            if (engine.BaseUrl == null) { ShowWindow(); return; }
+            if (panel != null && panel.Visible) { panel.Hide(); return; }
+            if (!await EnsureView()) { ShowWindow(); return; }
+            if (panel == null) panel = new PanelWindow(this, env, engine);
+            panel.ShowNearTray();
+        }
+
+        public void ShowWindow()
+        {
+            if (panel != null) panel.Hide();
+            window.ShowAndResume();
+            if (viewTask == null && (engineOk || engine.Problem != null)) EnsureView();
+        }
+
+        void HideWindow()
+        {
+            window.HideAndSuspend();
+            if (!toldAboutTray)
+            {
+                toldAboutTray = true;
+                tray.ShowBalloonTip(4000, "cli-baton is still watching", "It waits by the clock. Click the icon to see what's going on, or right-click to quit.", ToolTipIcon.None);
+            }
+        }
+
+        public static void OpenExternal(string url)
+        {
+            // Only web pages: a pull request, the agents' download pages. Never a file or a program.
+            if (url == null || !Regex.IsMatch(url, "^https://[^\\s\"<>]+$")) return;
+            try { Process.Start(new ProcessStartInfo(url) { UseShellExecute = true }); } catch (Exception e) { Log.Write("open: " + e.Message); }
+        }
+
+        void Quit()
+        {
+            tray.Visible = false;
+            engine.Dispose();
+            ExitThread();
+        }
+
+        /// <summary>CI: once the page has shown its first state (or failed), write the result and a picture, then quit.</summary>
+        async void Smoke(bool ok, string problem)
+        {
+            if (opts.SmokeOut == null || smoked) return;
+            smoked = true;
+            string shot = null;
+            if (ok && opts.SmokeShot != null) { await Task.Delay(1500); shot = await window.CaptureTo(opts.SmokeShot) ? opts.SmokeShot : null; }
+            var json = "{\"ok\":" + (ok ? "true" : "false") + ",\"mood\":" + Json.Quote(mood) + ",\"headline\":" + Json.Quote(headline) + ",\"problem\":" + Json.Quote(problem) + ",\"node\":" + Json.Quote(engine.Node) + ",\"entry\":" + Json.Quote(engine.Entry) + ",\"webview\":" + Json.Quote(env != null ? env.BrowserVersionString : null) + ",\"shot\":" + Json.Quote(shot) + "}";
+            File.WriteAllText(opts.SmokeOut, json);
+            ExitCode = ok ? 0 : 1;
+            Quit();
+        }
+        bool smoked;
+    }
+
+    /// <summary>The main window: the page, full size, with Windows' own title bar in the dark.</summary>
+    class MainWindow : Form
+    {
+        readonly AppContext app;
+        WebView2 view;
+        Engine engine;
+
+        public MainWindow(AppContext a)
+        {
+            app = a;
+            Text = "cli-baton";
+            Icon = Icons.App();
+            BackColor = Color.FromArgb(11, 16, 48);
+            AutoScaleMode = AutoScaleMode.Dpi;
+            StartPosition = FormStartPosition.CenterScreen;
+            var area = Screen.PrimaryScreen.WorkingArea;
+            Size = new Size(Math.Min(1180, area.Width - 40), Math.Min(800, area.Height - 40));
+            MinimumSize = new Size(420, 380);
+            Shown += (s, e) => Native.DarkTitleBar(Handle);
+        }
+
+        public async Task Attach(CoreWebView2Environment env)
+        {
+            view = new WebView2();
+            view.Dock = DockStyle.Fill;
+            view.DefaultBackgroundColor = BackColor;
+            Controls.Add(view);
+            await view.EnsureCoreWebView2Async(env);
+            Pages.Lock(view.CoreWebView2, () => engine);
+            view.CoreWebView2.WebMessageReceived += (s, e) => Pages.OnMessage(app, e);
+        }
+
+        public void Open(Engine e)
+        {
+            engine = e;
+            view.CoreWebView2.Navigate(e.BaseUrl + "/app#token=" + e.Token);
+        }
+
+        public void Reload() { if (view != null && view.CoreWebView2 != null && engine != null) view.CoreWebView2.PostWebMessageAsJson("{\"type\":\"refresh\"}"); }
+
+        public void ShowOffline(string problem)
+        {
+            if (view == null || view.CoreWebView2 == null) return;
+            view.CoreWebView2.NavigateToString(Pages.Offline(problem));
+        }
+
+        public void ShowNoWebView(string browserUrl)
+        {
+            var box = new Label { Dock = DockStyle.Fill, ForeColor = Color.White, Font = new Font("Segoe UI", 13f), TextAlign = ContentAlignment.MiddleCenter, Text = "cli-baton shows its window with Microsoft Edge WebView2, which Windows 11 includes and Windows 10 gets with Edge. It isn't on this computer.\n\nGet it from Microsoft (developer.microsoft.com/microsoft-edge/webview2), then open cli-baton again." + (browserUrl != null ? "\n\nMeanwhile the same screen opens in your browser." : "") };
+            Controls.Add(box);
+            if (browserUrl != null) try { Process.Start(new ProcessStartInfo(browserUrl) { UseShellExecute = true }); } catch (Exception) { }
+        }
+
+        public void ShowAndResume()
+        {
+            if (view != null && view.CoreWebView2 != null) { view.Visible = true; try { view.CoreWebView2.Resume(); } catch (Exception) { } }
+            Show();
+            if (WindowState == FormWindowState.Minimized) WindowState = FormWindowState.Normal;
+            Activate();
+            Reload();
+        }
+
+        /// <summary>Hidden: the page is suspended, so it draws nothing and uses no processor.</summary>
+        public async void HideAndSuspend()
+        {
+            Hide();
+            if (view == null || view.CoreWebView2 == null) return;
+            view.Visible = false;
+            try { await view.CoreWebView2.TrySuspendAsync(); } catch (Exception) { }
+        }
+
+        protected override void OnResize(EventArgs e)
+        {
+            base.OnResize(e);
+            if (WindowState == FormWindowState.Minimized && view != null && view.CoreWebView2 != null) { view.Visible = false; view.CoreWebView2.TrySuspendAsync(); }
+            else if (view != null && !view.Visible && Visible) { view.Visible = true; try { view.CoreWebView2.Resume(); } catch (Exception) { } }
+        }
+
+        public async Task<bool> CaptureTo(string file)
+        {
+            try
+            {
+                using (var fs = File.Create(file)) await view.CoreWebView2.CapturePreviewAsync(CoreWebView2CapturePreviewImageFormat.Png, fs);
+                return true;
+            }
+            catch (Exception e) { Log.Write("capture: " + e.Message); return false; }
+        }
+    }
+
+    /// <summary>The panel by the clock: the same page, small, for the essentials. Closes when you click elsewhere.</summary>
+    class PanelWindow : Form
+    {
+        readonly WebView2 view = new WebView2();
+        readonly AppContext app;
+        readonly CoreWebView2Environment env;
+        Engine engine;
+        bool ready;
+
+        public PanelWindow(AppContext a, CoreWebView2Environment e, Engine en)
+        {
+            app = a; env = e; engine = en;
+            FormBorderStyle = FormBorderStyle.None;
+            ShowInTaskbar = false;
+            TopMost = true;
+            StartPosition = FormStartPosition.Manual;
+            BackColor = Color.FromArgb(11, 16, 48);
+            AutoScaleMode = AutoScaleMode.Dpi;
+            Size = new Size(380, 460);
+            view.Dock = DockStyle.Fill;
+            view.DefaultBackgroundColor = BackColor;
+            Controls.Add(view);
+            Deactivate += (s, ev) => Hide();
+            KeyPreview = true;
+            KeyDown += (s, ev) => { if (ev.KeyCode == Keys.Escape) Hide(); };
+            Init();
+        }
+
+        async void Init()
+        {
+            await view.EnsureCoreWebView2Async(env);
+            Pages.Lock(view.CoreWebView2, () => engine);
+            view.CoreWebView2.WebMessageReceived += (s, e) => Pages.OnMessage(app, e);
+            view.CoreWebView2.Navigate(engine.BaseUrl + "/app?panel=1#token=" + engine.Token);
+            ready = true;
+        }
+
+        public void Refresh(Engine e) { if (ready && Visible) view.CoreWebView2.PostWebMessageAsJson("{\"type\":\"refresh\"}"); }
+
+        public void ShowNearTray()
+        {
+            var area = Screen.FromPoint(Cursor.Position).WorkingArea;
+            var x = Math.Min(Math.Max(area.Left + 8, Cursor.Position.X - Width / 2), area.Right - Width - 8);
+            var y = Cursor.Position.Y > area.Top + area.Height / 2 ? area.Bottom - Height - 8 : area.Top + 8;
+            Location = new Point(x, y);
+            Show();
+            Activate();
+            Native.RoundCorners(Handle);
+            if (ready) view.CoreWebView2.PostWebMessageAsJson("{\"type\":\"refresh\"}");
+        }
+    }
+
+    /// <summary>What the page may do inside the app: stay on the dashboard's own address; web links open in the browser.</summary>
+    static class Pages
+    {
+        public static void Lock(CoreWebView2 core, Func<Engine> engine)
+        {
+            core.Settings.AreDevToolsEnabled = Environment.GetEnvironmentVariable("CLI_BATON_APP_DEVTOOLS") == "1";
+            core.Settings.IsStatusBarEnabled = false;
+            core.Settings.AreDefaultContextMenusEnabled = false;
+            core.Settings.IsZoomControlEnabled = true;
+            core.Settings.IsGeneralAutofillEnabled = false;
+            core.Settings.IsPasswordAutosaveEnabled = false;
+            core.NavigationStarting += (s, e) =>
+            {
+                var en = engine();
+                var own = en != null && en.BaseUrl != null && (e.Uri == en.BaseUrl || e.Uri.StartsWith(en.BaseUrl + "/"));
+                if (own || e.Uri.StartsWith("data:") || e.Uri == "about:blank") return;
+                e.Cancel = true;
+                AppContext.OpenExternal(e.Uri);
+            };
+            core.NewWindowRequested += (s, e) =>
+            {
+                e.Handled = true;
+                var en = engine();
+                // The full dashboard, from Settings: in the browser, where it has always been.
+                if (en != null && en.BaseUrl != null && e.Uri.StartsWith(en.BaseUrl + "/"))
+                {
+                    try { Process.Start(new ProcessStartInfo(e.Uri) { UseShellExecute = true }); } catch (Exception) { }
+                    return;
+                }
+                AppContext.OpenExternal(e.Uri);
+            };
+            core.PermissionRequested += (s, e) => { e.State = CoreWebView2PermissionState.Deny; };
+        }
+
+        public static void OnMessage(AppContext app, CoreWebView2WebMessageReceivedEventArgs e)
+        {
+            string json;
+            try { json = e.WebMessageAsJson; } catch (Exception) { return; }
+            var type = Json.Str(json, "type");
+            if (type == "state") app.FromPage("state", Json.Str(json, "mood"), Json.Str(json, "headline"));
+            else if (type == "external") app.FromPage("external", Json.Str(json, "url"), null);
+            else if (type == "open" || type == "hide") app.FromPage(type, null, null);
+        }
+
+        /// <summary>When the dashboard can't start: the same calm screen, said plainly, with the way to the details.</summary>
+        public static string Offline(string problem)
+        {
+            var p = WebUtility.HtmlEncode(problem ?? "It stopped.");
+            return "<!doctype html><meta charset=utf-8><style>body{margin:0;height:100vh;display:grid;place-items:center;background:#0b1030;color:#fff;font:17px/1.5 'Segoe UI',system-ui,sans-serif}main{max-width:560px;padding:32px}h1{font-size:26px;font-weight:600;margin:0 0 12px}p{margin:0 0 10px;color:#dfe3ff}</style><main><h1>cli-baton isn't answering.</h1><p>" + p + "</p><p>Close this window and open cli-baton again from the Start menu. If it happens again, the details are in " + WebUtility.HtmlEncode(Log.Path) + ".</p></main>";
+        }
+    }
+
+    /// <summary>The app's icons, drawn here: a deep night square and a warm baton. The tray's shows the state.</summary>
+    static class Icons
+    {
+        public static Icon App() { return Draw(32, "idle"); }
+        public static Icon Tray(string mood) { return Draw(SystemInformation.SmallIconSize.Width, mood); }
+
+        static Icon Draw(int size, string mood)
+        {
+            using (var bmp = new Bitmap(size, size))
+            {
+                using (var g = Graphics.FromImage(bmp))
+                {
+                    g.SmoothingMode = SmoothingMode.AntiAlias;
+                    g.Clear(Color.Transparent);
+                    var r = new RectangleF(0.5f, 0.5f, size - 1f, size - 1f);
+                    var top = mood == "paused" || mood == "offline" ? Color.FromArgb(70, 74, 92) : Color.FromArgb(20, 28, 76);
+                    var bottom = mood == "paused" || mood == "offline" ? Color.FromArgb(110, 114, 132) : Color.FromArgb(60, 75, 160);
+                    using (var path = Rounded(r, size * 0.24f))
+                    using (var fill = new LinearGradientBrush(r, top, bottom, 90f)) g.FillPath(fill, path);
+                    var w = Math.Max(2f, size * 0.14f);
+                    using (var pen = new Pen(Color.FromArgb(255, 246, 228), w) { StartCap = LineCap.Round, EndCap = LineCap.Round })
+                        g.DrawLine(pen, size * 0.27f, size * 0.73f, size * 0.55f, size * 0.45f);
+                    // A crescent moon: a warm disc with a smaller one taken out of it (as windows/make-icon.mjs draws it).
+                    using (var moon = new GraphicsPath())
+                    using (var bite = new GraphicsPath())
+                    using (var warm = new SolidBrush(Color.FromArgb(255, 190, 130)))
+                    {
+                        moon.AddEllipse(size * 0.595f, size * 0.175f, size * 0.23f, size * 0.23f);
+                        bite.AddEllipse(size * 0.56f, size * 0.15f, size * 0.2f, size * 0.2f);
+                        using (var region = new Region(moon)) { region.Exclude(bite); g.FillRegion(warm, region); }
+                    }
+                    if (mood == "needs-you" || mood == "failed")
+                        using (var dot = new SolidBrush(Color.FromArgb(255, 92, 72))) g.FillEllipse(dot, size * 0.56f, size * 0.56f, size * 0.42f, size * 0.42f);
+                    if (mood == "paused")
+                        using (var bar = new SolidBrush(Color.White)) { g.FillRectangle(bar, size * 0.58f, size * 0.56f, size * 0.12f, size * 0.36f); g.FillRectangle(bar, size * 0.78f, size * 0.56f, size * 0.12f, size * 0.36f); }
+                    if (mood == "running" || mood == "waiting")
+                        using (var dot = new SolidBrush(Color.FromArgb(79, 224, 187))) g.FillEllipse(dot, size * 0.62f, size * 0.62f, size * 0.32f, size * 0.32f);
+                }
+                var h = bmp.GetHicon();
+                var icon = (Icon)Icon.FromHandle(h).Clone();
+                Native.DestroyIcon(h);
+                return icon;
+            }
+        }
+
+        static GraphicsPath Rounded(RectangleF r, float rad)
+        {
+            var p = new GraphicsPath();
+            var d = rad * 2;
+            p.AddArc(r.X, r.Y, d, d, 180, 90); p.AddArc(r.Right - d, r.Y, d, d, 270, 90);
+            p.AddArc(r.Right - d, r.Bottom - d, d, d, 0, 90); p.AddArc(r.X, r.Bottom - d, d, d, 90, 90);
+            p.CloseFigure();
+            return p;
+        }
+    }
+
+    /// <summary>Just enough JSON for the few flat messages the page and /tray.json send.</summary>
+    static class Json
+    {
+        public static string Str(string json, string key)
+        {
+            if (json == null) return null;
+            var m = Regex.Match(json, "\"" + Regex.Escape(key) + "\"\\s*:\\s*(null|\"((?:[^\"\\\\]|\\\\.)*)\")");
+            if (!m.Success || m.Groups[1].Value == "null") return null;
+            return Regex.Unescape(m.Groups[2].Value);
+        }
+        public static string Quote(string s)
+        {
+            if (s == null) return "null";
+            var sb = new StringBuilder("\"");
+            foreach (var c in s)
+            {
+                if (c == '"' || c == '\\') sb.Append('\\').Append(c);
+                else if (c < 32) sb.Append("\\u").Append(((int)c).ToString("x4"));
+                else sb.Append(c);
+            }
+            return sb.Append('"').ToString();
+        }
+    }
+
+    static class Native
+    {
+        [DllImport("dwmapi.dll")] static extern int DwmSetWindowAttribute(IntPtr hwnd, int attr, ref int value, int size);
+        [DllImport("user32.dll")] public static extern bool DestroyIcon(IntPtr handle);
+        [DllImport("kernel32.dll", CharSet = CharSet.Unicode)] static extern IntPtr CreateJobObject(IntPtr attrs, string name);
+        [DllImport("kernel32.dll")] static extern bool SetInformationJobObject(IntPtr job, int infoClass, ref ExtendedLimits info, int size);
+        [DllImport("kernel32.dll")] static extern bool AssignProcessToJobObject(IntPtr job, IntPtr process);
+        [DllImport("kernel32.dll")] public static extern bool CloseHandle(IntPtr handle);
+
+        [StructLayout(LayoutKind.Sequential)]
+        struct BasicLimits { public long PerProcessUserTimeLimit, PerJobUserTimeLimit; public uint LimitFlags; public UIntPtr MinimumWorkingSetSize, MaximumWorkingSetSize; public uint ActiveProcessLimit; public UIntPtr Affinity; public uint PriorityClass, SchedulingClass; }
+        [StructLayout(LayoutKind.Sequential)]
+        struct IoCounters { public ulong a, b, c, d, e, f; }
+        [StructLayout(LayoutKind.Sequential)]
+        struct ExtendedLimits { public BasicLimits Basic; public IoCounters Io; public UIntPtr ProcessMemoryLimit, JobMemoryLimit, PeakProcessMemoryUsed, PeakJobMemoryUsed; }
+
+        /// <summary>A job whose processes end when the app ends, however it ends.</summary>
+        public static IntPtr CreateKillOnCloseJob()
+        {
+            try
+            {
+                var job = CreateJobObject(IntPtr.Zero, null);
+                var info = new ExtendedLimits();
+                info.Basic.LimitFlags = 0x2000; // JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
+                SetInformationJobObject(job, 9, ref info, Marshal.SizeOf(typeof(ExtendedLimits)));
+                return job;
+            }
+            catch (Exception) { return IntPtr.Zero; }
+        }
+
+        public static void AddToJob(IntPtr job, Process p)
+        {
+            if (job == IntPtr.Zero) return;
+            try { AssignProcessToJobObject(job, p.Handle); } catch (Exception) { }
+        }
+
+        /// <summary>Windows' own title bar, dark like the page (Windows 10 2004 and later; older ones keep theirs).</summary>
+        public static void DarkTitleBar(IntPtr hwnd)
+        {
+            try { int on = 1; if (DwmSetWindowAttribute(hwnd, 20, ref on, 4) != 0) DwmSetWindowAttribute(hwnd, 19, ref on, 4); } catch (Exception) { }
+        }
+
+        /// <summary>Rounded corners for the panel, on Windows 11.</summary>
+        public static void RoundCorners(IntPtr hwnd)
+        {
+            try { int round = 2; DwmSetWindowAttribute(hwnd, 33, ref round, 4); } catch (Exception) { }
+        }
+    }
+}

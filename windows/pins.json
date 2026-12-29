@@ -1,0 +1,15 @@
+{
+  "_why": "Every download the Windows build makes, pinned to a version and its SHA-256 (D-331). build.ps1 refuses a file whose checksum differs.",
+  "node": {
+    "version": "22.24.0",
+    "url": "https://nodejs.org/dist/v22.24.0/node-v22.24.0-win-x64.zip",
+    "sha256": "4263b6f719b291ceec663d4416100e745429f3981e76eb97d362409e635e3366",
+    "source": "https://nodejs.org/dist/v22.24.0/SHASUMS256.txt"
+  },
+  "webview2": {
+    "version": "1.0.4443.33",
+    "url": "https://api.nuget.org/v3-flatcontainer/microsoft.web.webview2/1.0.4443.33/microsoft.web.webview2.1.0.4443.33.nupkg",
+    "sha256": "a570cb0767db31c525040c4f889aa32cedbd71ff92d5fc2e0e98b85f9530d44b",
+    "source": "computed from the package nuget.org served on 2026-12-29"
+  }
+}

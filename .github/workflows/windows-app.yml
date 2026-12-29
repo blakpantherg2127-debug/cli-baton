@@ -36,3 +36,57 @@ jobs:
         with:
           name: app-screens
           path: ${{ runner.temp }}/app-screens
+
+  window:
+    name: the window, built and started on Windows
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+          cache: npm
+      - name: Build (Windows' own C# compiler; Node and WebView2 checked against windows/pins.json)
+        shell: powershell
+        run: powershell -ExecutionPolicy Bypass -File windows\build.ps1 -Out "$env:RUNNER_TEMP\dist"
+      - name: Start it, wait for its first screen, take a picture, quit
+        shell: powershell
+        run: |
+          $d = "$env:RUNNER_TEMP\app-run"; New-Item -ItemType Directory -Force $d | Out-Null
+          $env:CLI_BATON_APP_DATA = "$d\data"; $env:CLI_BATON_STATE_DIR = "$d\state"; $env:CLI_BATON_CONFIG_DIR = "$d\config"; $env:CLI_BATON_HOME = "$d\no-install"
+          $p = Start-Process "$env:RUNNER_TEMP\dist\cli-baton.exe" -ArgumentList "--smoke-test", "$d\smoke.json", "--smoke-shot", "$d\window.png" -PassThru
+          if (-not $p.WaitForExit(180000)) { $p.Kill(); Get-Content "$d\data\app.log" -ErrorAction SilentlyContinue; throw "it didn't finish within 3 minutes" }
+          Get-Content "$d\data\app.log" -ErrorAction SilentlyContinue
+          $r = Get-Content "$d\smoke.json" -Raw | ConvertFrom-Json
+          $r | Format-List | Out-String | Write-Host
+          if (-not $r.ok -or $r.mood -eq "offline" -or -not $r.shot) { throw "the first screen wasn't shown" }
+          if ($r.entry -notlike "$env:RUNNER_TEMP\dist\engine\*") { throw "it didn't use its own cli-baton: $($r.entry)" }
+          Start-Sleep -Seconds 3
+          if (Get-Process node -ErrorAction SilentlyContinue | Where-Object { $_.Path -like "$env:RUNNER_TEMP\dist\*" }) { throw "its node processes outlived it" }
+      - name: Hidden by the clock, it uses close to no processor
+        shell: powershell
+        run: |
+          $d = "$env:RUNNER_TEMP\app-idle"; New-Item -ItemType Directory -Force $d | Out-Null
+          $env:CLI_BATON_APP_DATA = "$d\data"; $env:CLI_BATON_STATE_DIR = "$d\state"; $env:CLI_BATON_CONFIG_DIR = "$d\config"; $env:CLI_BATON_HOME = "$d\no-install"
+          $p = Start-Process "$env:RUNNER_TEMP\dist\cli-baton.exe" -ArgumentList "--tray" -PassThru
+          Start-Sleep -Seconds 40
+          function Tree-Cpu($root) {
+            $all = Get-CimInstance Win32_Process
+            $ids = @($root); $grew = $true
+            while ($grew) { $grew = $false; foreach ($x in $all) { if ($ids -contains $x.ParentProcessId -and $ids -notcontains $x.ProcessId) { $ids += $x.ProcessId; $grew = $true } } }
+            $t = 0; foreach ($i in $ids) { $q = Get-Process -Id $i -ErrorAction SilentlyContinue; if ($q) { $t += $q.TotalProcessorTime.TotalMilliseconds } }
+            return @{ ms = $t; count = $ids.Count }
+          }
+          $a = Tree-Cpu $p.Id; Start-Sleep -Seconds 120; $b = Tree-Cpu $p.Id
+          $share = ($b.ms - $a.ms) / (120000 * [Environment]::ProcessorCount) * 100
+          Write-Host ("{0} processes, {1:N0} ms of processor in 120 s, {2:N3}% of this machine" -f $b.count, ($b.ms - $a.ms), $share)
+          Stop-Process -Id $p.Id -Force
+          if ($share -gt 0.5) { throw "hidden, it used more than 0.5% of the processor" }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: windows-app
+          path: |
+            ${{ runner.temp }}\dist
+            ${{ runner.temp }}\app-run\window.png
+            ${{ runner.temp }}\app-run\smoke.json

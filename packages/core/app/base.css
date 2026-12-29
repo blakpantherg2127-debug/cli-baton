@@ -136,3 +136,20 @@ button { font: inherit; color: inherit; background: none; border: 0; cursor: poi
   .glass, .card, .sheet, .seg, .do, .bar button[aria-current="page"], .sw { forced-color-adjust: auto; border: 1px solid CanvasText; backdrop-filter: none; }
   .sky { display: none; }
 }
+
+/* The panel by the clock (D-331): the essentials, small. */
+.app.panel { height: auto; min-height: 100vh; overflow: auto; display: flex; flex-direction: column; }
+body:has(.app.panel) { overflow: auto; }
+.app.panel .line, .app.panel .nav, .app.panel .sheet, .app.panel .skip, .app.panel .back-now { display: none !important; }
+.app.panel .sky { position: fixed; }
+.app.panel .home, .app.panel .cards { position: static; width: auto; }
+.app.panel .home { padding: 18px 20px 4px; }
+.app.panel .time { font-size: 44px; }
+.app.panel .say { font-size: 17px; margin-top: 6px; }
+.app.panel .detail { font-size: 14px; }
+.app.panel .cards { padding: 10px 16px; gap: 10px; }
+.app.panel .card { padding: 13px 14px; box-shadow: 0 10px 26px #0005; }
+.app.panel .card b { font-size: 15px; }
+.panel-acts { display: flex; gap: 8px; padding: 6px 16px 18px; margin-top: auto; }
+.panel-acts .do.quiet { color: var(--on-sky); box-shadow: inset 0 0 0 1.5px #ffffff66; }
+.app.panel .toast { position: fixed; bottom: 70px; }
