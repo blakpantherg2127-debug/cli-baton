@@ -341,7 +341,9 @@ function paint() {
   if (canvas.width !== Math.round(w * dpr) || canvas.height !== Math.round(h * dpr)) { canvas.width = Math.round(w * dpr); canvas.height = Math.round(h * dpr); }
   const ctx = canvas.getContext("2d");
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-  const drawn = look.paint(ctx, w, h, { at: at(), view, line: box($("track")), text: box($("home")), cards: $("cards").hidden ? null : box($("cards")), reducedMotion: reducedMotion.matches });
+  // The panel has no timeline: the hills sit where they would in the window, low behind its buttons.
+  const line = panel ? { left: 0, right: w, top: Math.round(h * 0.78), bottom: h } : box($("track"));
+  const drawn = look.paint(ctx, w, h, { at: at(), view, line, text: box($("home")), cards: $("cards").hidden ? null : box($("cards")), reducedMotion: reducedMotion.matches });
   // Where the moon, the sun and the house are, for the check that nothing ever covers them.
   canvas.dataset.drawn = JSON.stringify(drawn ?? {});
   // The floor under the bar in a small window is the scene's own ground, solid (D-330).
