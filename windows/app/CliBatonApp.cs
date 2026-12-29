@@ -484,11 +484,26 @@ namespace CliBaton
             catch (WebView2RuntimeNotFoundException)
             {
                 Log.Write("WebView2 runtime not found");
-                window.ShowNoWebView(engineOk ? engine.BaseUrl + "/app#token=" + engine.Token : null);
+                window.ShowNoWebView(null, engineOk ? engine.BaseUrl + "/app#token=" + engine.Token : null);
                 Smoke(false, "WebView2 runtime not found");
                 return false;
             }
-            await window.Attach(env);
+            catch (Exception e)
+            {
+                // Installed but broken, or its folder can't be written (a full drive, a folder without access).
+                Log.Write("WebView2 didn't start: " + e.Message);
+                window.ShowNoWebView(e.Message, engineOk ? engine.BaseUrl + "/app#token=" + engine.Token : null);
+                Smoke(false, "WebView2 didn't start: " + e.Message);
+                return false;
+            }
+            try { await window.Attach(env); }
+            catch (Exception e)
+            {
+                Log.Write("WebView2 didn't start: " + e.Message);
+                window.ShowNoWebView(e.Message, engineOk ? engine.BaseUrl + "/app#token=" + engine.Token : null);
+                Smoke(false, "WebView2 didn't start: " + e.Message);
+                return false;
+            }
             if (!engineOk)
             {
                 window.ShowOffline(engine.Problem);
@@ -732,9 +747,23 @@ namespace CliBaton
             view.CoreWebView2.NavigateToString(Pages.Offline(problem));
         }
 
-        public void ShowNoWebView(string browserUrl)
+        /// <summary>
+        /// Without WebView2 (missing: problem null; broken or its folder not writable: what it said): what happened,
+        /// the one page that fixes it, and how to open cli-baton again. Meanwhile the screen opens in the browser.
+        /// </summary>
+        public void ShowNoWebView(string problem, string browserUrl)
         {
-            var box = new Label { Dock = DockStyle.Fill, ForeColor = Color.White, Font = new Font("Segoe UI", 13f), TextAlign = ContentAlignment.MiddleCenter, Text = "cli-baton shows its window with Microsoft Edge WebView2, which Windows 11 includes and Windows 10 gets with Edge. It isn't on this computer.\n\nGet it from Microsoft (developer.microsoft.com/microsoft-edge/webview2), then open cli-baton again." + (browserUrl != null ? "\n\nMeanwhile the same screen opens in your browser." : "") };
+            const string Page = "https://developer.microsoft.com/microsoft-edge/webview2/";
+            var what = problem == null
+                ? "cli-baton draws its window with Microsoft Edge WebView2, which Windows 11 includes and Windows 10 gets with Edge. It isn't on this computer."
+                : "cli-baton draws its window with Microsoft Edge WebView2, and it didn't start (" + problem + "). If the drive is full, free some space; otherwise installing WebView2 again repairs it.";
+            var text = what + "\n\nGet the WebView2 Runtime from Microsoft's page, then quit cli-baton from its icon by the clock (right-click it, then Quit cli-baton) and open it again from the Start menu."
+                + (browserUrl != null ? "\n\nMeanwhile the same screen is open in your browser." : "");
+            var box = new LinkLabel { Dock = DockStyle.Fill, ForeColor = Color.White, LinkColor = Color.FromArgb(168, 196, 255), ActiveLinkColor = Color.White, Font = new Font("Segoe UI", 13f), TextAlign = ContentAlignment.MiddleCenter, Padding = new Padding(32), Text = text };
+            var at = text.IndexOf("Microsoft's page", StringComparison.Ordinal);
+            box.Links.Add(at, "Microsoft's page".Length, Page);
+            box.LinkClicked += (s, e) => AppContext.OpenExternal((string)e.Link.LinkData);
+            box.AccessibleName = text;
             Controls.Add(box);
             if (browserUrl != null) try { Process.Start(new ProcessStartInfo(browserUrl) { UseShellExecute = true }); } catch (Exception) { }
         }
