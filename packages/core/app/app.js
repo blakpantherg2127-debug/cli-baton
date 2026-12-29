@@ -3,10 +3,11 @@
 // Every text from a project or an agent goes into the page as text (textContent), never as markup.
 // Nothing moves by itself: the page redraws when the data changes, the minute turns or you drag the
 // lens, and it stops asking for data while the window is hidden.
-import { appView, momentAt, localClock } from "/app/lib/app-view.js";
+import { appView, momentAt, localClock, settingWords } from "/app/lib/app-view.js";
 
-const LOOKS = { night: "The night", long: "The long sky" };
-const DEFAULT_LOOK = "long";
+// The looks the app can wear (D-330): the owner chose The night. A new look is a stylesheet and a sky painter in looks/.
+const LOOKS = { night: "The night" };
+const DEFAULT_LOOK = "night";
 const POLL_MS = 15000;
 const params = new URLSearchParams(location.search);
 const lookName = Object.hasOwn(LOOKS, params.get("look") ?? "") ? params.get("look") : DEFAULT_LOOK;
@@ -120,16 +121,28 @@ function renderLine() {
     const tick = el("i", { class: `tick ${k.major ? "major" : "minor"}`, "aria-hidden": "true" }); tick.style.left = x; track.append(tick);
     if (k.major) { const lab = el("span", { class: "tlabel", "aria-hidden": "true", text: k.label }); lab.style.left = x; track.append(lab); }
   }
+  const trackW = track.getBoundingClientRect().width || 1000;
   for (const s of l.spans) {
-    const seg = el("div", { class: `seg ${s.wait ? "wait" : `a-${String(adapterOf(s)).replace(/[^\w-]/g, "")}`}${s.live ? " live" : ""}`, title: s.wait ? "Waiting for a usage limit to reset" : `${s.name}${s.goal ? `: ${s.goal}` : ""}`, text: s.name });
+    const width = Math.max(0.4, (pos(s.to) - pos(s.from)) * 100);
+    // The longest label that fits the bar whole: never a word cut off (D-330). The full words are in its title.
+    const label = fitLabel(s.wait ? ["Waiting for a reset", "Waiting", "Wait"] : [s.name, s.name.split(" ")[0]], (width / 100) * trackW - 22);
+    const seg = el("div", { class: `seg ${s.wait ? "wait" : `a-${String(adapterOf(s)).replace(/[^\w-]/g, "")}`}${s.live ? " live" : ""}`, title: s.wait ? "Waiting for a usage limit to reset" : `${s.name}${s.goal ? `: ${s.goal}` : ""}`, text: label });
     seg.style.left = `${(pos(s.from) * 100).toFixed(3)}%`;
-    seg.style.width = `${Math.max(0.4, (pos(s.to) - pos(s.from)) * 100).toFixed(3)}%`;
+    seg.style.width = `${width.toFixed(3)}%`;
     track.append(seg);
   }
   for (const m of l.marks) { const d = el("i", { class: `mark m-${m.kind}`, title: m.text, "aria-hidden": "true" }); d.style.left = `${(pos(m.at) * 100).toFixed(3)}%`; track.append(d); }
   if (l.to > view.now) { const n = el("i", { class: "nowline", "aria-hidden": "true" }); n.style.left = `${(pos(view.now) * 100).toFixed(3)}%`; track.append(n); }
   $("empty").hidden = !l.empty; $("empty").textContent = l.empty ?? "";
   $("lens").hidden = Boolean(l.empty) && !l.spans.length;
+}
+
+let measure = null;
+/** The first of `labels` that is narrower than `px` in the timeline's type, or "" when none is. */
+function fitLabel(labels, px) {
+  measure ??= document.createElement("canvas").getContext("2d");
+  measure.font = `600 13px ${getComputedStyle(document.body).fontFamily}`;
+  return labels.find((t) => measure.measureText(t).width <= px) ?? "";
 }
 
 function actionButtons(actions, quietFrom = 1) {
@@ -233,19 +246,21 @@ function settingsPage() {
   for (const name of SWITCHES) {
     const s = by.get(name); if (!s) continue;
     const on = s.value === true;
-    out.push(el("div", { class: "li" }, [el("div", {}, [el("b", { text: name === "takeover" ? "Take over by itself at a limit" : s.label }), el("small", { text: s.help })]),
-      el("button", { type: "button", class: "sw", role: "switch", "aria-checked": String(on), "aria-label": s.label, disabled: !settings.canChange, onclick: () => saveSetting(name, on ? "off" : "on") })]));
+    const w = settingWords(name);
+    out.push(el("div", { class: "li" }, [el("div", {}, [el("b", { text: w.label }), el("small", { text: w.help })]),
+      el("button", { type: "button", class: "sw", role: "switch", "aria-checked": String(on), "aria-label": w.label, disabled: !settings.canChange, onclick: () => saveSetting(name, on ? "off" : "on") })]));
   }
   for (const name of CHOICES) {
     const s = by.get(name); if (!s?.choices) continue;
-    const ctl = el("div", { class: "seg-ctl", role: "radiogroup", "aria-label": s.label }, s.choices.map((c) => el("button", { type: "button", role: "radio", "aria-checked": String(String(s.value) === c), disabled: !settings.canChange, onclick: () => saveSetting(name, c) }, c)));
-    out.push(el("div", { class: "li" }, [el("div", {}, [el("b", { text: s.label }), el("small", { text: s.help })]), ctl]));
+    const w = settingWords(name);
+    const ctl = el("div", { class: "seg-ctl", role: "radiogroup", "aria-label": w.label }, s.choices.map((c) => el("button", { type: "button", role: "radio", "aria-checked": String(String(s.value) === c), disabled: !settings.canChange, onclick: () => saveSetting(name, c) }, w.choices?.[c] ?? c)));
+    out.push(el("div", { class: "li" }, [el("div", {}, [el("b", { text: w.label }), el("small", { text: w.help })]), ctl]));
   }
   out.push(el("p", { class: "foot" }, ["Every other setting, and phone messages: ", el("a", { href: `/#token=${encodeURIComponent(token)}`, target: "_blank", rel: "noopener", text: "the full dashboard" }), "."]));
   return out;
 }
 async function saveSetting(name, value) {
-  try { const r = await api("/settings", { name, value }); toast(r.text ?? "Saved."); } catch (e) { toast(e.message); }
+  try { const r = await api("/settings", { name, value }); const w = settingWords(name); toast(`${w?.label ?? name}: ${w?.choices?.[r.value] ?? (r.value === true ? "on" : r.value === false ? "off" : r.shown ?? "saved")}.`); } catch (e) { toast(e.message); }
   await loadSettings();
 }
 
@@ -284,7 +299,9 @@ function paint() {
   if (canvas.width !== Math.round(w * dpr) || canvas.height !== Math.round(h * dpr)) { canvas.width = Math.round(w * dpr); canvas.height = Math.round(h * dpr); }
   const ctx = canvas.getContext("2d");
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-  look.paint(ctx, w, h, { at: at(), view, line: box($("track")), text: box($("home")), reducedMotion: reducedMotion.matches });
+  const drawn = look.paint(ctx, w, h, { at: at(), view, line: box($("track")), text: box($("home")), cards: $("cards").hidden ? null : box($("cards")), reducedMotion: reducedMotion.matches });
+  // Where the moon, the sun and the house are, for the check that nothing ever covers them.
+  canvas.dataset.drawn = JSON.stringify(drawn ?? {});
 }
 /** Where an element is on the canvas: a look keeps its deep colours behind the words, and draws the line's time under it. */
 function box(e) { const c = canvas.getBoundingClientRect(), r = e.getBoundingClientRect(); return { left: r.left - c.left, right: r.right - c.left, top: r.top - c.top, bottom: r.bottom - c.top }; }

@@ -4,7 +4,7 @@
 // No agent, no model, no browser: the report is built by hand in the shape dashboardReport returns.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { appView, momentAt, testsWords, agentName, timeline } from "../src/app-view.js";
+import { appView, momentAt, testsWords, agentName, timeline, settingWords } from "../src/app-view.js";
 
 const H = 3600000, M = 60000;
 const NOW = Date.UTC(2026, 11, 29, 9, 0);
@@ -197,4 +197,40 @@ test("the lens says what happened at a moment, from the spans and marks only", (
   assert.equal(momentAt(v, NOW).sentence, v.headline, "now is the headline");
   assert.equal(momentAt(v, NOW - 6 * H).sentence, "Nothing was running.");
   assert.equal(momentAt(v, NOW - 2 * H + 30000).sentence, "Claude Code stopped at its limit in reports-app.", "a mark close by wins");
+});
+
+test("an agent at its limit shows no usage bar: its words and its bar never disagree", () => {
+  // A reading taken before the limit (38% used) beside "at its limit": the bar would say 62% left.
+  const v = appView(base({ agents: agents({ claude: { state: "cooling", until: NOW + 2 * H, window: { name: "five_hour", usedPercent: 38, resetsAt: NOW + 2 * H } } }) }), opts);
+  const claude = v.agents.find((a) => a.name === "Claude Code");
+  assert.equal(claude.state, "limit");
+  assert.equal(claude.left, null);
+  assert.equal(claude.line, "At its limit until +2h");
+});
+
+test("at a limit with nobody to take over, the screen says so, and why", () => {
+  const v = appView(base({ agents: agents({ claude: { state: "cooling", until: NOW + 3 * H }, codex: { state: "unavailable", code: "AUTH_REQUIRED" } }) }), opts);
+  assert.equal(v.mood, "limit");
+  assert.equal(v.headline, "Claude Code is at its limit until +3h. No other agent can take over: Codex isn't signed in.");
+  const alone = appView(base({ agents: [agents({ claude: { state: "cooling", until: NOW + 3 * H } })[0]] }), opts);
+  assert.equal(alone.headline, "Claude Code is at its limit until +3h. No other agent can take over: no other agent is installed.");
+});
+
+test("a stopped session offers another agent only when one can work", () => {
+  const stopped = [{ tool: "claude", sessionId: "q", cwd: "/p/api", at: NOW - 5 * M, ask: "t", busy: false }];
+  const v = appView(base({ stopped, agents: agents({ claude: { state: "cooling", until: NOW + H }, codex: { state: "unavailable", code: "AUTH_REQUIRED" } }) }), opts);
+  assert.equal(v.headline, "Claude Code stopped at its limit in api. No other agent can take over: Codex isn't signed in.");
+  assert.deepEqual(v.needs[0].actions.map((a) => a.label), ["Not now"], "no Finish it when nobody can");
+});
+
+test("the app's settings have short words of their own, with no command in them", () => {
+  for (const name of ["takeover", "use-leftover", "screenshot", "hand-over", "permissions", "keep-awake"]) {
+    const w = settingWords(name);
+    assert.ok(w.label && w.help, name);
+    for (const text of [w.label, w.help, ...Object.values(w.choices ?? {})]) {
+      assert.doesNotMatch(text, /--|`|cli-baton |\bwatch\b|\brelay\b|hand-over-at|takeover|\bntfy\b|Telegram/i, `${name}: ${text}`);
+    }
+    assert.ok(w.help.split(/[.!?](\s|$)/).filter((x) => x && x.trim()).length === 1, `${name}: one sentence`);
+  }
+  assert.equal(settingWords("nothing-like-it"), null);
 });
