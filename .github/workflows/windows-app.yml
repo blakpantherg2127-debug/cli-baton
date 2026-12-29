@@ -261,6 +261,69 @@ jobs:
           Check (-not (Test-Path $dir)) "the app is gone"
           Check (Test-Path $startup) "the other install's watcher at login stayed"
           Remove-Item $startup
+      - name: Updating for real, from the build of 134901f, with the window open and with a task running
+        shell: powershell
+        run: |
+          $T = "$env:RUNNER_TEMP\update"; New-Item -ItemType Directory -Force $T | Out-Null
+          $env:CLI_BATON_APP_DATA = "$T\data"; $env:CLI_BATON_STATE_DIR = "$T\state"; $env:CLI_BATON_CONFIG_DIR = "$T\config"; $env:CLI_BATON_HOME = "$T\no-install"
+          $dir = "$T\Programs\cli-baton"; $setup = "$env:RUNNER_TEMP\out\cli-baton-setup.exe"
+          function Run([string]$exe, [string[]]$a, [int]$s = 300) { $p = Start-Process $exe -ArgumentList $a -PassThru; $null = $p.Handle; if (-not $p.WaitForExit($s * 1000)) { $p.Kill(); throw "$exe didn't finish" }; return $p }
+          function Check($ok, $what) { if (-not $ok) { Get-Content "$T\data\app.log" -ErrorAction SilentlyContinue; throw "not so: $what" }; Write-Host "ok: $what" }
+          function App { Get-Process cli-baton -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq "$dir\cli-baton.exe" } }
+          function Wait-App { for ($i = 0; $i -lt 120 -and -not (App); $i++) { Start-Sleep -Milliseconds 500 }; return [bool](App) }
+          function Setting { (cmd /c "`"$dir\node\node.exe`" `"$dir\engine\packages\core\bin\cli-baton.js`" settings 2>&1") -match "^\s*switch-at\s+70%" }
+          function RunKey { (Get-ItemProperty HKCU:\Software\Microsoft\Windows\CurrentVersion\Run -ErrorAction SilentlyContinue)."cli-baton" }
+          function Leftovers { @(Get-ChildItem (Split-Path $dir) -Directory | Where-Object { $_.Name -ne "cli-baton" }) + @(Get-ChildItem ([IO.Path]::GetTempPath()) -Directory -Filter "cli-baton-*" | Where-Object { $_.Name -notlike "cli-baton-build-cache*" -and $_.Name -notlike "cli-baton-engine-*" }) }
+
+          # The installer of 134901f, built from that commit with its own scripts.
+          $src = "$T\src-134901f"
+          cmd /c "git fetch -q --depth=1 origin 134901f95ff66737fd90207ae9375f6c2df9918f 2>&1 && git worktree add -q --detach `"$src`" FETCH_HEAD 2>&1"
+          Check ($LASTEXITCODE -eq 0) "134901f was checked out"
+          powershell -ExecutionPolicy Bypass -File "$src\windows\build.ps1" -Out "$T\old-dist" | Out-Null
+          powershell -ExecutionPolicy Bypass -File "$src\windows\package.ps1" -App "$T\old-dist" -Out "$T\old\cli-baton-setup.exe" | Out-Null
+          Check (Test-Path "$T\old\cli-baton-setup.exe") "the installer of 134901f was built"
+
+          # 1. Install it without the start with Windows, open its window, and change a setting.
+          $p = Run "$T\old\cli-baton-setup.exe" @("--silent", "--dir", "`"$dir`"", "--no-start", "--no-autostart")
+          Check ($p.ExitCode -eq 0) "134901f installed"
+          $oldExe = (Get-FileHash "$dir\cli-baton.exe").Hash
+          Start-Process "$dir\cli-baton.exe" | Out-Null
+          Check (Wait-App) "its window is open"
+          Start-Sleep -Seconds 15
+          cmd /c "`"$dir\node\node.exe`" `"$dir\engine\packages\core\bin\cli-baton.js`" settings set switch-at 70 2>&1" | Out-Null
+          Check (Setting) "a setting was changed: switch-at 70%"
+          Check (-not (RunKey)) "it doesn't start with Windows, as chosen"
+          $before = @(Leftovers).Count
+
+          # 2. The new installer over it, with the window open: the app closes, updates and opens again.
+          $p = Run $setup @("--silent", "--dir", "`"$dir`"")
+          Check ($p.ExitCode -eq 0) "the update installed over the open window"
+          Check ((Get-FileHash "$dir\cli-baton.exe").Hash -ne $oldExe) "the app is the new one"
+          Check (Wait-App) "the app is open again"
+          Check (Setting) "the setting survived"
+          Check (-not (RunKey)) "the choice not to start with Windows survived"
+          Check (@(Leftovers).Count -eq $before) "nothing is left behind (no .old or .new folder, nothing in the temp folder)"
+
+          # 3. Again, with a task running on the app's own Node (a stand-in for a relay): the update waits.
+          $task = Start-Process "$dir\node\node.exe" -ArgumentList "-e", "setTimeout(()=>{},300000)" -PassThru
+          $at = (Get-Content "$dir\installed.json" -Raw | ConvertFrom-Json).at
+          $p = Run $setup @("--silent", "--dir", "`"$dir`"")
+          Check ($p.ExitCode -ne 0) "the update said it was put off"
+          Check (-not $task.HasExited) "the task is still running"
+          Check ((Get-Content "$dir\installed.json" -Raw | ConvertFrom-Json).at -eq $at) "nothing was changed"
+          Check (Wait-App) "the app is running again"
+          Check ((Setting) -and -not (RunKey)) "the setting and the start with Windows choice are as they were"
+          Check (@(Leftovers).Count -eq $before) "nothing is left behind"
+
+          # 4. Once the task is done, the same update goes through.
+          Stop-Process -Id $task.Id -Force
+          $p = Run $setup @("--silent", "--dir", "`"$dir`"", "--no-start")
+          Check ($p.ExitCode -eq 0) "the update went through once the task was done"
+          Check ((Setting) -and -not (RunKey)) "the setting and the start with Windows choice survived"
+          Check (@(Leftovers).Count -eq $before) "nothing is left behind"
+          App | Stop-Process -Force
+          $p = Run "$dir\cli-baton.exe" @("--uninstall", "--quiet", "--purge")
+          for ($i = 0; $i -lt 360 -and (Get-Process | Where-Object { $_.Path -like "*\cli-baton-uninstall-*" }); $i++) { Start-Sleep -Milliseconds 250 }
       - name: Pictures of the setup window and the uninstall question
         shell: powershell
         run: |
