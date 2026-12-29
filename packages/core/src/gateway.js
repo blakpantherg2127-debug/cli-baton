@@ -97,7 +97,7 @@ export class Gateway {
     const hasTargets = raw.targets && Object.keys(raw.targets).length > 0;
     const detect = o.detect ?? !hasTargets;
     if (detect) {
-      const found = await this.detectTargets(typeof detect === "object" ? detect : {});
+      const found = await this.detectTargets({ fresh: o.freshModels === true, ...(typeof detect === "object" ? detect : {}) });
       const targets = { ...Object.fromEntries(found.map((t) => [t.id, t])), ...(Array.isArray(raw.targets) ? Object.fromEntries(raw.targets.map((t) => [t.id, t])) : raw.targets ?? {}) };
       raw = { ...raw, targets };
     }
@@ -131,13 +131,15 @@ export class Gateway {
 
   async detectTargets(dopts = {}) {
     const only = dopts.adapters ? new Set(dopts.adapters) : null;
-    const ctx = { ...this.baseCtx(this.closer.signal, 5000), pickedModels: readModelOrder(this)?.opencode ?? {} };
+    const ctx = { ...this.baseCtx(this.closer.signal, 5000), cacheDir: this.sharedDir || null, fresh: dopts.fresh === true, pickedModels: readModelOrder(this)?.opencode ?? {} };
     const out = [];
     this.detected = [];
-    for (const a of this.adapters.values()) {
-      if (!a.detect || (only && !only.has(a.id))) continue;
+    // All at once: one after another, the slowest programs made every command wait (D-308).
+    const asked = [...this.adapters.values()].filter((a) => a.detect && (!only || only.has(a.id))).map((a) => ({ a, answer: (async () => a.detect(ctx))().then((found) => ({ found }), (error) => ({ error })) }));
+    for (const { a, answer } of asked) {
       try {
-        const found = await a.detect(ctx);
+        const { found, error } = await answer;
+        if (error) throw error;
         const ok = found.filter((t) => !t.skip);
         const skip = found.find((t) => t.skip);
         this.detected.push(ok.length ? { adapter: a.id, found: true, targets: ok.map((t) => t.id) } : { adapter: a.id, found: false, reason: skip?.skip ?? "not installed / no key" });
@@ -212,7 +214,7 @@ export class Gateway {
    */
   async doctor() {
     const ctx = this.baseCtx(this.closer.signal, 30000);
-    const out = [];
+    const asked = [];
     const seen = new Set();
     // Every adapter that can probe, with or without targets (an installed but signed-out CLI too).
     const candidates = [...Object.values(this.config.targets), ...[...this.adapters.values()].filter((a) => a.probe && !Object.values(this.config.targets).some((t) => t.adapter === a.id)).map((a) => ({ adapter: a.id }))];
@@ -222,9 +224,9 @@ export class Gateway {
       const key = `${a.id}|${t.bin ?? ""}`;
       if (seen.has(key)) continue;
       seen.add(key);
-      try { out.push({ adapter: a.id, targets: Object.values(this.config.targets).filter((x) => x.adapter === a.id).map((x) => x.id), ...(await a.probe(ctx, t)) }); }
-      catch (e) { out.push({ adapter: a.id, installed: null, reason: this.redact(e.message) }); }
+      asked.push((async () => ({ adapter: a.id, targets: Object.values(this.config.targets).filter((x) => x.adapter === a.id).map((x) => x.id), ...(await a.probe(ctx, t)) }))().catch((e) => ({ adapter: a.id, installed: null, reason: this.redact(e.message) })));
     }
+    const out = await Promise.all(asked);
     ctx.cleanup();
     return out;
   }

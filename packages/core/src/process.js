@@ -1,5 +1,6 @@
 // Child processes for CLI adapters: whole-tree kill on timeout/abort on every OS, output caps,
 // and executable discovery (PATH + PATHEXT, npm .cmd shims resolved to their Node entry point).
+import { gitMemoGet, gitMemoKey, gitMemoPut } from "./git-memo.js";
 import { spawn, spawnSync } from "node:child_process";
 import { existsSync, readFileSync, statSync, openSync, readSync, closeSync, writeFileSync, rmSync } from "node:fs";
 import { delimiter, dirname, isAbsolute, join, resolve } from "node:path";
@@ -193,7 +194,15 @@ export function envIn(cwd, env = process.env) {
   return cwd && e.PWD != null ? { ...e, PWD: resolve(cwd) } : e;
 }
 
-export function runProcess({ bin, args = [], stdin = "", timeoutMs, cwd, env, signal, maxOutputBytes = 8 * 1024 * 1024, onStdout, graceMs = 1500, verbatim = false }) {
+export function runProcess(o) {
+  const key = o.signal?.aborted ? null : gitMemoKey(o); // what two commits hold never changes (D-308)
+  if (!key) return runNow(o);
+  const have = gitMemoGet(key);
+  if (have) return Promise.resolve(have);
+  return runNow(o).then((r) => { gitMemoPut(key, gitMemoKey(o), r); return r; });
+}
+
+function runNow({ bin, args = [], stdin = "", timeoutMs, cwd, env, signal, maxOutputBytes = 8 * 1024 * 1024, onStdout, graceMs = 1500, verbatim = false }) {
   return new Promise((resolvePromise, reject) => {
     if (signal?.aborted) { reject(abortReason(signal)); return; }
     let r, child;
