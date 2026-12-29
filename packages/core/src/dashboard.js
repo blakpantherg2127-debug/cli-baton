@@ -630,7 +630,7 @@ export async function serveDashboard({ gateway, token, host = "127.0.0.1", port 
   const lanHosts = remote?.lanHosts ?? [];
   for (const h of lanHosts) if (!isPrivateAddress(h)) throw new GatewayError(`refusing to listen on ${h}: only a private LAN address (10.x, 172.16-31.x, 192.168.x or an IPv6 fd00::/8 address) can be used`, { code: "CONFIG_INVALID" });
   if (remote && !remote.pairing) throw new GatewayError("reaching the dashboard from another device needs pairing", { code: "CONFIG_INVALID" });
-  let lastLive = 0;
+  let lastLive = 0, reading = null;
   const resumed = new Map(); // `${path}|${id}` → pid of the process this dashboard started (or "starting")
   const prOpening = new Map(); // the same for Create PR (D-185): one at a time per relay
   const isAlive = alive ?? pidAlive;
@@ -688,9 +688,14 @@ export async function serveDashboard({ gateway, token, host = "127.0.0.1", port 
       if (req.method === "GET" && url.pathname === "/dashboard.json") {
         const a = allow(req);
         if (!a.ok) return refuse(a);
-        const live = Date.now() - lastLive > 120000; // live quota reads at most every 2 minutes
-        if (live) lastLive = Date.now();
-        const body = await dashboardReport(gateway, { cwds: typeof cwds === "function" ? cwds() : cwds, refresh: live, ...(alive ? { alive } : {}) });
+        // Live usage reads at most every 2 minutes, one at a time, and never awaited: one that is slow
+        // (offline, a slow network, an agent that doesn't answer) held the window's first screen (D-343).
+        // This answer shows the last readings; the fresh ones come with a later answer.
+        if (Date.now() - lastLive > 120000 && !reading && typeof gateway.quota === "function") {
+          lastLive = Date.now();
+          reading = Promise.resolve().then(() => gateway.quota({ refresh: true })).catch(() => {}).finally(() => { reading = null; });
+        }
+        const body = await dashboardReport(gateway, { cwds: typeof cwds === "function" ? cwds() : cwds, refresh: false, ...(alive ? { alive } : {}) });
         if (remote) body.access = { via: a.via, devices: remote.pairing.list(), urls: remote.urls ?? [], ...(a.device ? { you: a.device.id } : {}) };
         res.writeHead(200, { ...sec, "content-type": "application/json" });
         return res.end(JSON.stringify(body));
