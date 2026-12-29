@@ -296,6 +296,8 @@ test("the running watcher, auto: at 95% it asks through the hook, and once the s
     utimesSync(session, old, old);
     assert.ok(await waitFor(/stopped before its limit/), read());
     assert.ok(await waitFor(/started relay \(pid \d+\) in /), read());
+    // The record is saved after that line and the desktop message, just before this one.
+    assert.ok(await waitFor(/handed over from claude/), read());
     assert.equal(readRequest(dir, "claude", "s-9").state, "started");
     assert.equal(existsSync(join(bins, "state", "calls.jsonl")), false, "no agent was asked for a turn by the watcher itself");
   } finally { child.kill(); }
