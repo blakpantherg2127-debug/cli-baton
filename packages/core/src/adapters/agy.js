@@ -4,6 +4,7 @@
 //   text  `agy --print-timeout <s>s --model M --sandbox -p <prompt>`, answer on stdout (older versions)
 // The prompt is a command-line argument either way, so it is capped (Windows ~32k chars).
 // Exit code 3 = quota wall ("Individual quota reached … Resets in 163h20m53s").
+import { mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { defineAdapter } from "../adapter.js";
 import { GatewayError } from "../errors.js";
@@ -60,6 +61,18 @@ export async function probeAgy(bin, env) {
     drivers, selected: json ? "json" : "text",
     features: { nativeResume: json && helpHas(p.help, "--conversation"), structuredOutput: helpHas(p.help, "--json-schema"), streaming: false, quotaSignal: null, agentMode: false, acp }
   };
+}
+
+/** Reads the model list kept for this copy of agy, at most an hour old, or null; with `models`, keeps it (none: forgets it). */
+function modelsCache(ctx, bin, models) {
+  if (!ctx.cacheDir) return null;
+  const file = join(ctx.cacheDir, "agy-models.json");
+  try {
+    const st = statSync(bin), copy = `${bin}|${st.mtimeMs}|${st.size}`;
+    if (models) { if (models.length) { mkdirSync(ctx.cacheDir, { recursive: true }); writeFileSync(file, JSON.stringify({ copy, at: ctx.now(), models })); } else rmSync(file, { force: true }); return null; }
+    const x = JSON.parse(readFileSync(file, "utf8")), age = ctx.now() - x.at;
+    return x.copy === copy && age >= 0 && age < 3600000 && Array.isArray(x.models) && x.models.length && x.models.every((m) => typeof m?.id === "string") ? x.models : null;
+  } catch { return null; }
 }
 
 async function ensureReady(bin, ctx) {
@@ -145,18 +158,23 @@ export default defineAdapter({
     const bin = agyBin(ctx.env);
     if (!bin) return [];
     // Model ids change with the account's plan, so read them from `agy models` ("id<TAB>name").
-    let models = [];
-    try {
-      const r = await ctx.spawn({ bin, args: ["models"], timeoutMs: 45000 });
-      models = parseAgyModels(r.stdout);
-    } catch { /* not signed in or offline: no targets */ }
+    // It takes seconds, so the list is kept for an hour. A turn still asks before it starts (ensureReady).
+    const cached = ctx.fresh ? null : modelsCache(ctx, bin);
+    let models = cached ?? [];
+    if (!cached) {
+      try {
+        const r = await ctx.spawn({ bin, args: ["models"], timeoutMs: 45000 });
+        models = parseAgyModels(r.stdout);
+      } catch { /* not signed in or offline: no targets */ }
+      modelsCache(ctx, bin, models);
+    }
     if (!models.length) return [{ skip: "agy is installed but `agy models` listed nothing (sign in with `agy`)" }];
     const pick = (re) => models.find((m) => re.test(m.id));
     const fast = pick(/flash|-low$|lite/i) ?? models[models.length - 1];
     const best = pick(/pro|-high$/i) ?? models[0];
     const out = [{ id: "agy-fast", model: fast.id, tier: "fast" }];
     if (best.id !== fast.id) out.push({ id: "agy-best", model: best.id, tier: "balanced" });
-    readiness.set(bin, true);
+    if (!cached) readiness.set(bin, true);
     return out.map((t) => ({ ...t, adapter: "agy", provider: "google-subscription", bin }));
   },
   async invoke(req, ctx) {
