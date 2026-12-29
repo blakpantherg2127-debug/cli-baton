@@ -459,6 +459,7 @@ namespace CliBaton
 
         void Started(bool ok)
         {
+            engineMs = (long)(DateTime.Now - Process.GetCurrentProcess().StartTime).TotalMilliseconds;
             engineOk = ok;
             if (!ok) Log.Write("engine: " + engine.Problem);
             // At login (--tray) nothing is drawn until you open it: no browser runs while the window is hidden.
@@ -654,16 +655,19 @@ namespace CliBaton
         {
             if (opts.SmokeOut == null || smoked) return;
             smoked = true;
+            shownMs = (long)(DateTime.Now - Process.GetCurrentProcess().StartTime).TotalMilliseconds;
             string shot = null;
             if (ok && opts.SmokeShot != null) { await Task.Delay(1500); shot = await window.CaptureTo(opts.SmokeShot) ? opts.SmokeShot : null; }
             // How big the page draws, for CI's check of Windows' text size (1 at 100% on a 100% screen).
             var dpr = ok ? await window.Script("window.devicePixelRatio") : null;
-            var json = "{\"ok\":" + (ok ? "true" : "false") + ",\"mood\":" + Json.Quote(mood) + ",\"headline\":" + Json.Quote(headline) + ",\"problem\":" + Json.Quote(problem) + ",\"node\":" + Json.Quote(engine.Node) + ",\"entry\":" + Json.Quote(engine.Entry) + ",\"webview\":" + Json.Quote(env != null ? env.BrowserVersionString : null) + ",\"shot\":" + Json.Quote(shot) + ",\"dpr\":" + (dpr ?? "null") + ",\"restarted\":" + (restartedOnce ? "true" : "false") + "}";
+            var json = "{\"ok\":" + (ok ? "true" : "false") + ",\"mood\":" + Json.Quote(mood) + ",\"headline\":" + Json.Quote(headline) + ",\"problem\":" + Json.Quote(problem) + ",\"node\":" + Json.Quote(engine.Node) + ",\"entry\":" + Json.Quote(engine.Entry) + ",\"webview\":" + Json.Quote(env != null ? env.BrowserVersionString : null) + ",\"shot\":" + Json.Quote(shot) + ",\"dpr\":" + (dpr ?? "null") + ",\"restarted\":" + (restartedOnce ? "true" : "false") + ",\"engineMs\":" + engineMs + ",\"shownMs\":" + shownMs + "}";
             File.WriteAllText(opts.SmokeOut, json);
             ExitCode = ok ? 0 : 1;
             Quit();
         }
         bool smoked;
+        // CI's timings, from the app's start: the dashboard answering, and the page showing its first state.
+        long engineMs = -1, shownMs = -1;
 
         /// <summary>
         /// CI: the memory of the app and every process it started (WebView2's, Node's), with the window open,
