@@ -1,0 +1,32 @@
+// D-336: the Windows installer for a release is built by a workflow that is started by hand only, can't
+// write to the repository or publish anything, and refuses a version the app doesn't carry: the app's
+// update check compares the release's tag with its own version, so the two must agree.
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
+
+const root = fileURLToPath(new URL("../../../", import.meta.url));
+const read = (p) => readFileSync(root + p, "utf8");
+
+test("the app, its installer and cli-baton carry one version", () => {
+  const version = JSON.parse(read("packages/core/package.json")).version;
+  for (const f of ["windows/app/CliBatonApp.cs", "windows/setup/Setup.cs"]) {
+    const m = read(f).match(/AssemblyVersion\("(\d+\.\d+\.\d+)\.0"\)/);
+    assert.ok(m, `${f} has an AssemblyVersion`);
+    assert.equal(m[1], version, `${f} is ${m[1]}, cli-baton is ${version}`);
+  }
+});
+
+test("the release workflow starts only by hand, reads only, and publishes nothing", () => {
+  const w = read(".github/workflows/windows-release.yml");
+  const on = w.slice(w.indexOf("\non:"), w.indexOf("\npermissions:"));
+  assert.match(on, /workflow_dispatch:/);
+  assert.doesNotMatch(on, /\b(push|pull_request|schedule|release|workflow_run):/, "no other trigger");
+  assert.match(w, /\npermissions:\n  contents: read\n/);
+  assert.doesNotMatch(w, /: write\b/, "no write permission anywhere");
+  assert.doesNotMatch(w, /gh release|releases\/|softprops|action-gh-release|upload-release-asset/, "nothing is published");
+  // What someone types when starting it reaches a script only through an environment variable.
+  for (const line of w.split("\n").filter((l) => /\$\{\{\s*(github\.event\.)?inputs\./.test(l))) assert.match(line, /^\s+VERSION: \$\{\{ inputs\.version \}\}$/, line);
+  assert.match(w, /actions\/upload-artifact@/, "the installer is kept as an artifact");
+});

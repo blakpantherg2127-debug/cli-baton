@@ -1,0 +1,63 @@
+name: windows-release
+# The Windows installer for a release (D-336): built, installed, started and uninstalled on a clean runner,
+# then kept as this run's artifact with its checksum. Started by hand only. It can't write to the repository
+# and publishes nothing: attaching the two files to a draft release is done by hand.
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "The version to build, the one in packages/core/package.json (for example 0.2.0)"
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  installer:
+    name: the installer for a release
+    runs-on: windows-latest
+    timeout-minutes: 40
+    env:
+      VERSION: ${{ inputs.version }}
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+          cache: npm
+      - name: The version asked for is the app's own
+        shell: powershell
+        run: |
+          if ($env:VERSION -notmatch '^\d+\.\d+\.\d+$') { throw "a version looks like 0.2.0, not '$env:VERSION'" }
+          $have = (Get-Content packages\core\package.json -Raw | ConvertFrom-Json).version
+          if ($have -ne $env:VERSION) { throw "cli-baton here is $have, not $env:VERSION: the app's update check would offer the wrong one" }
+          node packages\core\scripts\run-tests.mjs packages\core\test\app-release.test.js
+      - name: Build (Windows' own C# compiler; Node and WebView2 checked against windows/pins.json)
+        shell: powershell
+        run: powershell -ExecutionPolicy Bypass -File windows\build.ps1 -Out "$env:RUNNER_TEMP\dist"
+      - name: Package the installer and its checksum
+        shell: powershell
+        run: powershell -ExecutionPolicy Bypass -File windows\package.ps1 -App "$env:RUNNER_TEMP\dist" -Out "$env:RUNNER_TEMP\release\cli-baton-setup.exe"
+      - name: Install it, start it, uninstall it, in temporary folders
+        shell: powershell
+        run: |
+          $T = "$env:RUNNER_TEMP\try"; New-Item -ItemType Directory -Force $T | Out-Null
+          $env:CLI_BATON_APP_DATA = "$T\data"; $env:CLI_BATON_STATE_DIR = "$T\state"; $env:CLI_BATON_CONFIG_DIR = "$T\config"; $env:CLI_BATON_HOME = "$T\no-install"
+          $dir = "$T\Programs\cli-baton"; $setup = "$env:RUNNER_TEMP\release\cli-baton-setup.exe"
+          function Run([string]$exe, [string[]]$a, [int]$s = 300) { $p = Start-Process $exe -ArgumentList $a -PassThru; $null = $p.Handle; if (-not $p.WaitForExit($s * 1000)) { $p.Kill(); throw "$exe didn't finish" }; return $p }
+          $p = Run $setup @("--silent", "--dir", "`"$dir`"", "--no-start", "--no-autostart")
+          if ($p.ExitCode -ne 0) { throw "it didn't install" }
+          $p = Run "$dir\cli-baton.exe" @("--smoke-test", "$T\smoke.json") 180
+          $r = Get-Content "$T\smoke.json" -Raw | ConvertFrom-Json
+          if (-not $r.ok) { throw "the installed app didn't show its first screen" }
+          $null = Run "$dir\cli-baton.exe" @("--uninstall", "--quiet", "--purge")
+          for ($i = 0; $i -lt 360 -and (Get-Process | Where-Object { $_.Path -like "*\cli-baton-uninstall-*" }); $i++) { Start-Sleep -Milliseconds 250 }
+          if (Test-Path "$dir\cli-baton.exe") { throw "it didn't uninstall" }
+          Get-Content "$env:RUNNER_TEMP\release\cli-baton-setup.exe.sha256"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: cli-baton-setup-${{ env.VERSION }}
+          path: |
+            ${{ runner.temp }}\release\cli-baton-setup.exe
+            ${{ runner.temp }}\release\cli-baton-setup.exe.sha256
+          if-no-files-found: error
