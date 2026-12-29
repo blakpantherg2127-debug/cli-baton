@@ -217,6 +217,7 @@ async function walk(page, where, max = 60) {
     if (!f.seen) problems.push(`${where}: the Tab key reaches "${f.name || f.id}", which is off the screen`);
     if (!f.ring) problems.push(`${where}: "${f.name || f.id}" shows no focus ring`);
   }
+  if (seen.size < 3) console.error(`${where}: the Tab key reached ${seen.size} control(s): ${[...seen.keys()].join(", ") || "none"}; focus now on ${await page.evaluate(() => document.activeElement?.outerHTML?.slice(0, 120))}`);
   for (const id of await page.evaluate(reachable)) if (!seen.has(id)) problems.push(`${where}: the Tab key never reaches "${id}"`);
   return seen;
 }
