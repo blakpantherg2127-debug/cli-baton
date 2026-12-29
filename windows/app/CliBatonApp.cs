@@ -174,6 +174,10 @@ namespace CliBaton
         public string Problem;
         Process dashboard, watcher;
         readonly IntPtr job;
+        bool quitting;
+        /// <summary>The dashboard (after it had answered) or the watcher ended while the app runs: "dashboard" or "watch".</summary>
+        public event Action<string> Stopped;
+        void Tell(string which) { var h = Stopped; if (h != null && !quitting) h(which); }
 
         public Engine()
         {
@@ -233,6 +237,7 @@ namespace CliBaton
         public bool Start(int timeoutMs)
         {
             string from;
+            BaseUrl = null; Token = null; Problem = null;
             Node = FindNode();
             Entry = FindEntry(out from);
             if (Node == null) { Problem = "Node wasn't found: the app's own copy is missing. Reinstalling cli-baton puts it back."; return false; }
@@ -240,9 +245,11 @@ namespace CliBaton
             Log.Write("engine: node " + Node + ", cli-baton from " + from + " (" + Entry + ")");
             var ready = new ManualResetEvent(false);
             var url = new Regex("^dashboard: (http://127\\.0\\.0\\.1:\\d+)/#token=([A-Za-z0-9_\\-]+)\\s*$");
+            var answered = false;
             try
             {
-                dashboard = new Process { StartInfo = Info("dashboard", "--port", "0"), EnableRaisingEvents = true };
+                var d = new Process { StartInfo = Info("dashboard", "--port", "0"), EnableRaisingEvents = true };
+                dashboard = d;
                 dashboard.OutputDataReceived += (s, e) =>
                 {
                     if (e.Data == null) return;
@@ -251,7 +258,7 @@ namespace CliBaton
                     else Log.Write("dashboard: " + e.Data);
                 };
                 dashboard.ErrorDataReceived += (s, e) => { if (e.Data != null) Log.Write("dashboard! " + e.Data); };
-                dashboard.Exited += (s, e) => { ready.Set(); };
+                d.Exited += (s, e) => { ready.Set(); if (answered) Tell("dashboard"); };
                 dashboard.Start();
                 Native.AddToJob(job, dashboard);
                 dashboard.BeginOutputReadLine();
@@ -259,6 +266,7 @@ namespace CliBaton
             }
             catch (Exception e) { Problem = "The dashboard didn't start: " + e.Message; return false; }
             ready.WaitOne(timeoutMs);
+            answered = BaseUrl != null && !dashboard.HasExited;
             if (BaseUrl == null) { Problem = dashboard.HasExited ? "The dashboard stopped as it started. The details are in " + Log.Path : "The dashboard didn't answer within " + (timeoutMs / 1000) + " seconds."; return false; }
             return true;
         }
@@ -272,7 +280,10 @@ namespace CliBaton
             if (Node == null || Entry == null) return;
             try
             {
-                watcher = new Process { StartInfo = Info("watch"), EnableRaisingEvents = true };
+                var w = new Process { StartInfo = Info("watch"), EnableRaisingEvents = true };
+                watcher = w;
+                // Ended by itself with 0: done, or another watcher already runs (an install's own). Anything else: it stopped.
+                w.Exited += (s, e) => { int code = 0; try { code = w.ExitCode; } catch (Exception) { } if (code != 0) Tell("watch"); };
                 watcher.OutputDataReceived += (s, e) => { if (e.Data != null) Log.Write("watch: " + e.Data); };
                 watcher.ErrorDataReceived += (s, e) => { if (e.Data != null) Log.Write("watch! " + e.Data); };
                 watcher.Start();
@@ -311,6 +322,7 @@ namespace CliBaton
 
         public void Dispose()
         {
+            quitting = true;
             foreach (var p in new[] { dashboard, watcher })
             {
                 try { if (p != null && !p.HasExited) p.Kill(); } catch (Exception) { }
@@ -369,6 +381,7 @@ namespace CliBaton
             {
                 if (e.CloseReason == CloseReason.UserClosing && opts.SmokeOut == null) { e.Cancel = true; HideWindow(); }
             };
+            engine.Stopped += which => { try { window.BeginInvoke((Action)(() => EngineStopped(which))); } catch (Exception) { } };
             var start = new Thread(() =>
             {
                 var ok = engine.Start(60000);
@@ -384,6 +397,51 @@ namespace CliBaton
         }
 
         bool engineOk;
+        readonly List<DateTime> restarts = new List<DateTime>();
+
+        /// <summary>
+        /// The dashboard or the watcher stopped (it crashed, or something ended it): it starts again, and the window
+        /// follows the new dashboard. Three times in ten minutes, and it is left stopped, with what to do.
+        /// </summary>
+        void EngineStopped(string which)
+        {
+            restarts.RemoveAll(t => (DateTime.UtcNow - t).TotalMinutes > 10);
+            if (restarts.Count >= 3)
+            {
+                Log.Write(which + " stopped again; left stopped after 3 starts in 10 minutes");
+                if (which == "watch") return;
+                engineOk = false;
+                engine.Problem = "Its background part stopped three times in a few minutes, so it was left stopped.";
+                SetState("offline", engine.Problem, false);
+                window.ShowOffline(engine.Problem);
+                return;
+            }
+            restarts.Add(DateTime.UtcNow);
+            Log.Write(which + " stopped; starting it again");
+            if (which == "watch") { engine.StartWatcher(); return; }
+            SetState("offline", "cli-baton's background part stopped. It is starting again.", false);
+            var again = new Thread(() =>
+            {
+                var ok = engine.Start(60000);
+                try { window.BeginInvoke((Action)(() => Restarted(ok))); } catch (Exception) { }
+            });
+            again.IsBackground = true;
+            again.Start();
+        }
+
+        void Restarted(bool ok)
+        {
+            engineOk = ok;
+            if (!ok) { Log.Write("engine: " + engine.Problem); SetState("offline", engine.Problem, false); window.ShowOffline(engine.Problem); return; }
+            Log.Write("dashboard started again");
+            restartedOnce = true;
+            // The panel showed the old address: it is made again when it opens.
+            if (panel != null) { panel.Close(); panel.Dispose(); panel = null; }
+            if (window.HasView) { window.Open(engine); viewTask = Task.FromResult(true); }
+            else if (window.Visible) { viewTask = null; EnsureView(); }
+            RefreshTray();
+        }
+        bool restartedOnce;
 
         void Started(bool ok)
         {
@@ -430,7 +488,7 @@ namespace CliBaton
         /// <summary>The page says what it shows (mood, headline): the tray follows it at once.</summary>
         public void FromPage(string type, string a, string b)
         {
-            if (type == "state") { SetState(a, b, b != null && a == "paused"); if (opts.SmokeOut != null && a != "loading") Smoke(true, null); }
+            if (type == "state") { SetState(a, b, b != null && a == "paused"); if (opts.SmokeOut != null && a != "loading" && a != "offline") SmokeState(); }
             else if (type == "open") ShowWindow();
             else if (type == "hide") HideWindow();
             else if (type == "external") OpenExternal(a);
@@ -528,6 +586,25 @@ namespace CliBaton
             ExitThread();
         }
 
+        /// <summary>
+        /// CI: the first state shown ends the smoke test. With CLI_BATON_APP_TEST_KILL=dashboard, the dashboard is
+        /// ended there instead, and the test ends once the page shows a state from the dashboard started again.
+        /// </summary>
+        void SmokeState()
+        {
+            if (Environment.GetEnvironmentVariable("CLI_BATON_APP_TEST_KILL") == "dashboard" && !restartedOnce)
+            {
+                if (killedForTest) return;
+                killedForTest = true;
+                var ids = engine.OwnIds();
+                Log.Write("test: ending the dashboard");
+                try { Process.GetProcessById(ids[0]).Kill(); } catch (Exception e) { Log.Write("test: " + e.Message); }
+                return;
+            }
+            Smoke(true, null);
+        }
+        bool killedForTest;
+
         /// <summary>CI: once the page has shown its first state (or failed), write the result and a picture, then quit.</summary>
         async void Smoke(bool ok, string problem)
         {
@@ -535,7 +612,7 @@ namespace CliBaton
             smoked = true;
             string shot = null;
             if (ok && opts.SmokeShot != null) { await Task.Delay(1500); shot = await window.CaptureTo(opts.SmokeShot) ? opts.SmokeShot : null; }
-            var json = "{\"ok\":" + (ok ? "true" : "false") + ",\"mood\":" + Json.Quote(mood) + ",\"headline\":" + Json.Quote(headline) + ",\"problem\":" + Json.Quote(problem) + ",\"node\":" + Json.Quote(engine.Node) + ",\"entry\":" + Json.Quote(engine.Entry) + ",\"webview\":" + Json.Quote(env != null ? env.BrowserVersionString : null) + ",\"shot\":" + Json.Quote(shot) + "}";
+            var json = "{\"ok\":" + (ok ? "true" : "false") + ",\"mood\":" + Json.Quote(mood) + ",\"headline\":" + Json.Quote(headline) + ",\"problem\":" + Json.Quote(problem) + ",\"node\":" + Json.Quote(engine.Node) + ",\"entry\":" + Json.Quote(engine.Entry) + ",\"webview\":" + Json.Quote(env != null ? env.BrowserVersionString : null) + ",\"shot\":" + Json.Quote(shot) + ",\"restarted\":" + (restartedOnce ? "true" : "false") + "}";
             File.WriteAllText(opts.SmokeOut, json);
             ExitCode = ok ? 0 : 1;
             Quit();
@@ -574,6 +651,8 @@ namespace CliBaton
             Pages.Lock(view.CoreWebView2, () => engine);
             view.CoreWebView2.WebMessageReceived += (s, e) => Pages.OnMessage(app, e);
         }
+
+        public bool HasView { get { return view != null && view.CoreWebView2 != null; } }
 
         public void Open(Engine e)
         {
@@ -740,7 +819,7 @@ namespace CliBaton
         public static string Offline(string problem)
         {
             var p = WebUtility.HtmlEncode(problem ?? "It stopped.");
-            return "<!doctype html><meta charset=utf-8><style>body{margin:0;height:100vh;display:grid;place-items:center;background:#0b1030;color:#fff;font:17px/1.5 'Segoe UI',system-ui,sans-serif}main{max-width:560px;padding:32px}h1{font-size:26px;font-weight:600;margin:0 0 12px}p{margin:0 0 10px;color:#dfe3ff}</style><main><h1>cli-baton isn't answering.</h1><p>" + p + "</p><p>Close this window and open cli-baton again from the Start menu. If it happens again, the details are in " + WebUtility.HtmlEncode(Log.Path) + ".</p></main>";
+            return "<!doctype html><meta charset=utf-8><style>body{margin:0;height:100vh;display:grid;place-items:center;background:#0b1030;color:#fff;font:17px/1.5 'Segoe UI',system-ui,sans-serif}main{max-width:560px;padding:32px}h1{font-size:26px;font-weight:600;margin:0 0 12px}p{margin:0 0 10px;color:#dfe3ff}</style><main><h1>cli-baton isn't answering.</h1><p>" + p + "</p><p>To start it again, quit cli-baton from its icon by the clock (right-click the icon, then Quit cli-baton), and open it again from the Start menu. Closing this window isn't enough: it keeps running by the clock.</p><p>If it happens again, the details are in " + WebUtility.HtmlEncode(Log.Path) + ".</p></main>";
         }
     }
 
