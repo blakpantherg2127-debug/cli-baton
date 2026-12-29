@@ -31,8 +31,10 @@ const env = {
   CLAUDE_BIN: fake, CODEX_BIN: fake, FAKE_CLI_STATE: join(root, "fake"), FAKE_CLI_SCENARIO: join(root, "scenario.json"), NO_COLOR: "1"
 };
 for (const k of ["AGY_BIN", "GEMINI_CLI_BIN", "OPENCODE_BIN", "PI_BIN", "FAKE_CLI_KIND"]) delete env[k];
-// Claude Code is at its limit; Codex answers, and its answer adds a line to the project.
-writeFileSync(env.FAKE_CLI_SCENARIO, JSON.stringify({ claude: { default: "quota" }, codex: { default: { mode: "ok", append: "notes.txt" } } }));
+// Claude Code is at its limit. Codex's turn adds a line to the project, and when the relay asks it to
+// check the work, it answers that the one requirement is met, quoting that line, as a real agent would.
+const verdict = { requirements: [{ id: "R1", met: true, evidence: [{ file: "notes.txt", line: 1, quote: "fake step" }] }], approve: true, issues: [] };
+writeFileSync(env.FAKE_CLI_SCENARIO, JSON.stringify({ claude: { default: "quota" }, codex: { default: { mode: "ok", append: "notes.txt", text: JSON.stringify(verdict) } } }));
 const git = (...a) => { const r = spawnSync("git", a, { cwd: project, env, encoding: "utf8" }); if (r.status) throw new Error(`git ${a.join(" ")}: ${r.stderr}`); };
 writeFileSync(join(project, "package.json"), JSON.stringify({ name: "shop", private: true, scripts: { test: "node test.js" } }, null, 2));
 writeFileSync(join(project, "test.js"), "console.log('ok 1 - checkout shows a date'); console.log('# pass 1'); console.log('# fail 0');\n");
