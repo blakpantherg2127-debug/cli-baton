@@ -56,6 +56,8 @@ export const SETTINGS = [
     label: "Pictures when done", help: "A done message on Telegram or Discord, and the dashboard, show up to three pictures of the page the work changed: before, after, and at phone size, taken with a Chrome, Edge or Chromium already installed (else Playwright). A project with no page gets the last lines of its final check. Never on ntfy. Off by default: a picture shows whatever is on that page." },
   { name: "keep-awake", type: "choice", choices: ["on", "plugged-in", "off"], default: "on", unknown: "on", env: "CLI_BATON_KEEP_AWAKE", project: "never",
     label: "Keep awake", help: "While a relay works, this computer doesn't go to sleep by itself (the screen may still turn off). plugged-in: only on mains power. Not while it waits for a usage reset. Closing a laptop's lid still puts it to sleep." },
+  { name: "pass-on", type: "choice", choices: ["all", "files", "off"], rank: { off: 0, files: 1, all: 2 }, default: "all", unknown: "off", env: "CLI_BATON_PASS_ON", project: "tighten",
+    label: "Pass on with a session", help: "What the next agent gets besides the conversation. all: the pictures you sent, the agent's temp files, and the notes Claude Code keeps about the project (not those about you). files: pictures and files, no notes. off: only the conversation. Copies stay in the project's .clibaton folder, with keys removed from text." },
   { name: "never-touch", type: "paths", default: [], env: "CLI_BATON_NEVER_TOUCH", project: "add",
     label: "Never touch", help: "Folders cli-baton never takes over or works in. A path inside a project (like secrets/ or infra/prod) is a folder the agents may not change there." }
 ];

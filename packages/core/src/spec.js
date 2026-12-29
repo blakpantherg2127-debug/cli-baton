@@ -136,7 +136,7 @@ function deepMapStrings(v, fn) {
 
 // ---------------------------------------------------------------- converters (explicit import only)
 
-const textOfBlocks = (content) => (typeof content === "string" ? content : Array.isArray(content) ? content.filter((c) => c?.type === "text" || c?.type === "input_text" || c?.type === "output_text").map((c) => c.text ?? "").join("\n") : "");
+export const textOfBlocks = (content) => (typeof content === "string" ? content : Array.isArray(content) ? content.filter((c) => c?.type === "text" || c?.type === "input_text" || c?.type === "output_text").map((c) => c.text ?? "").join("\n") : "");
 
 /** Claude Code local session log (one JSON object per line) -> v1 records. */
 // Claude Code logs more than the user's words as "user" records: hook and skill injections
@@ -144,6 +144,9 @@ const textOfBlocks = (content) => (typeof content === "string" ? content : Array
 // slash-command markup and system reminders. Keep what the user said. A slash command becomes its
 // arguments (for /goal, the goal itself); a bare one (/clear, /model) is dropped. A compaction
 // summary becomes a system turn: it informs the handoff but is not the goal or the latest request.
+/** Stands for a message that was only a picture (D-304): dropped, the next answer seemed to come from nowhere. */
+export const PICTURE_ONLY = "(a picture, sent without words)";
+const isPicture = (c) => c?.type === "image" || c?.type === "input_image" || c?.type === "document";
 const CLAUDE_NOISE = /^\s*(?:<(?:task-notification|local-command-(?:stdout|stderr|caveat)|bash-(?:input|stdout|stderr))>|\[Request interrupted)/;
 export function claudeUserTurn(m, raw) {
   if (m.isMeta) return null;
@@ -244,7 +247,7 @@ export function unknownNote(u) {
 // Claude Code writes compact JSON; a log written by another tool may put spaces around the colon, and
 // was then read as 0 turns (found on a hand-made log, D-217).
 const CLAUDE_KEPT_RESULT = /"toolUseResult"\s*:\s*\{\s*"(?:questions"|task"\s*:\s*\{)/; // the user's answers, a new task's number (D-227)
-const claudeTurnLine = (l) => (CLAUDE_KEPT_RESULT.test(l) || l.includes('"type":"assistant"') || (l.includes('"type":"user"') && !l.includes('"toolUseResult"'))
+export const claudeTurnLine = (l) => (CLAUDE_KEPT_RESULT.test(l) || l.includes('"type":"assistant"') || (l.includes('"type":"user"') && !l.includes('"toolUseResult"'))
   || (/"type"\s*:\s*"(?:assistant|user)"/.test(l) && !/"toolUseResult"\s*:/.test(l)));
 
 /**
@@ -303,7 +306,7 @@ export function fromClaudeCode(text, { id } = {}) {
     // The notice that a limit was hit is written as an answer; the session was cut off, not finished (D-227).
     if (m.type === "assistant" && m.isApiErrorMessage) ended = ended === "answer" ? "work" : ended;
     else if (m.type === "assistant") ended = blocks.some((c) => c?.type === "tool_use" || c?.type === "server_tool_use" || c?.type === "mcp_tool_use") ? "work" : textOfBlocks(m.message?.content).trim() ? "answer" : ended;
-    else if (m.type === "user") ended = blocks.some((c) => c?.type === "tool_result") ? "work" : (typeof m.message?.content === "string" || blocks.some((c) => c?.type === "text")) && !m.isMeta ? "asked" : ended;
+    else if (m.type === "user") ended = blocks.some((c) => c?.type === "tool_result") ? "work" : (typeof m.message?.content === "string" || blocks.some((c) => c?.type === "text" || isPicture(c))) && !m.isMeta ? "asked" : ended;
     if (m.type === "user" && m.toolUseResult?.task?.id != null) {
       const call = blocks.find((c) => c?.type === "tool_result")?.tool_use_id;
       tasks.set(String(m.toolUseResult.task.id), { text: String(newTasks.get(call) ?? m.toolUseResult.task.subject ?? ""), status: "pending" });
@@ -317,7 +320,8 @@ export function fromClaudeCode(text, { id } = {}) {
       }
     }
     if (m.type === "user" && m.message) {
-      const u = claudeUserTurn(m, textOfBlocks(m.message.content));
+      const words = textOfBlocks(m.message.content);
+      const u = claudeUserTurn(m, words) ?? (!m.isMeta && !words.trim() && blocks.some(isPicture) ? { role: "user", text: PICTURE_ONLY } : null);
       if (u) { out.push({ type: "turn", ts, ...u }); if (typed) queued.add(out.at(-1)); }
     } else if (m.type === "assistant" && m.message) {
       lastModel = m.message.model ?? lastModel;
@@ -363,7 +367,8 @@ export function fromClaudeCode(text, { id } = {}) {
 // attachment paths and browser state. An answer to the agent's question keeps question and answer.
 const CODEX_NOISE = /^(?:<(?:environment_context|user_instructions|permissions|turn_aborted|external_[a-z_]+)\b|# AGENTS\.md instructions\b)/;
 export function codexUserText(raw) {
-  const t = String(raw ?? "").trim();
+  // Codex wraps a picture in tags of its own ("<image name=[Image #1] path=…>", seen in 0.180.0).
+  const t = String(raw ?? "").replace(/<image name=\[[^\]\n]*\][^>\n]*>\s*(?:<\/image>\s*)?/g, "").trim();
   if (!t || CODEX_NOISE.test(t)) return null;
   const reply = /^<send_user_message_question_reply>([\s\S]*?)<\/send_user_message_question_reply>$/.exec(t);
   if (reply) {
@@ -507,7 +512,7 @@ export function fromCodexRollout(text, { id } = {}) {
       continue;
     }
     if (m.type === "response_item" && p.type === "message" && (p.role === "user" || p.role === "assistant")) {
-      const t = p.role === "user" ? codexUserText(textOfBlocks(p.content)) : textOfBlocks(p.content);
+      const t = p.role === "user" ? codexUserText(textOfBlocks(p.content)) ?? (Array.isArray(p.content) && p.content.some(isPicture) ? PICTURE_ONLY : null) : textOfBlocks(p.content);
       if (t && t.trim()) { out.push({ type: "turn", ts, role: p.role, text: t, ...(p.role === "assistant" ? { actor: { tool: "codex" } } : {}) }); convo.push({ role: p.role, text: t }); ended = p.role === "assistant" ? "answer" : "asked"; }
     } else if (m.type === "response_item" && (p.type === "function_call_output" || p.type === "custom_tool_call_output")) {
       ended = "work";

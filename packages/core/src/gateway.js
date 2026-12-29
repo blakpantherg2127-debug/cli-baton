@@ -19,6 +19,7 @@ import { blockingWindow } from "./quota.js";
 import { SessionStore, checkSessionId, NOTE_KINDS } from "./sessions.js";
 import { SPEC_ID, exportSession, validateSession, parseSessionText, upgradeRecord, fromClaudeCode, fromCodexRollout, unknownNote } from "./spec.js";
 import { fromPiSession, fromOpenCodeExport } from "./agent-logs.js";
+import { forgetPassedOn, passOnMode, passedOnText } from "./pass-on.js";
 import { buildSkeleton, renderHandoff, renderEarlier, handoffVariants, mergeHandoff, HANDOFF_SCHEMA, enrichmentPrompt, splitSentences, RE } from "./handoff.js";
 import { buildCodeMap, rankFiles, codeMapTokens } from "./code-map.js";
 import { historyLine, hasBatonMcp } from "./history.js";
@@ -638,6 +639,12 @@ export class Gateway {
         const mcp = hasBatonMcp(target?.adapter, this.env);
         const history = { full: historyLine(session.id, { mcp }), compact: historyLine(session.id, { mcp, compact: true }) };
         sources.push({ id: "handoff", kind: "handoff", text: renderHandoff(merged, { from: session.lastTarget, turns: session.turns.length, earlier: false, history }), priority: 95, variants: handoffVariants(merged, { from: session.lastTarget, history }) });
+        // Pictures, temp files and notes that came with the session (D-304): only an agent that can open files.
+        if (opts.mode === "agent" && this.stateDir) {
+          const o = { cwd: opts.cwd ?? this.cwd, tool: target?.adapter, mode: await passOnMode({ cwd: opts.cwd ?? this.cwd, env: this.env }) };
+          const came = passedOnText(this, session.id, o);
+          if (came) sources.push({ id: "passed-on", kind: "handoff", text: came, priority: 94, variants: [passedOnText(this, session.id, { ...o, brief: true })] });
+        }
         // Coding handoff: the latest workspace state (plan, failing tests, changed files, commands)
         // right after the handoff; the diff itself is a separate, cuttable source.
         if (session.workspace) {
@@ -794,7 +801,7 @@ export class Gateway {
     return {
       get: (id) => (store.exists(id) ? store.load(id).toJSON() : null),
       list: () => store.list(),
-      delete: (id) => store.delete(id),
+      delete: (id) => { checkSessionId(id); forgetPassedOn(this.stateDir, id); return store.delete(id); },
       note: (id, note) => {
         checkSessionId(id);
         if (!note || !NOTE_KINDS.includes(note.kind) || typeof note.text !== "string" || !note.text.trim()) {
@@ -809,7 +816,9 @@ export class Gateway {
         if (enrich) sections = mergeHandoff(sections, await this.enrich(s, model ?? this.settings.session.summarizer ?? (this.config.aliases.cheap ? "cheap" : Object.keys(this.config.aliases)[0]), signal));
         const map = await this.codeMapFor(s, { cwd, budget, sections });
         if (map) sections = { ...sections, codeMap: map };
-        return { sections, text: renderHandoff(sections, { from: s.lastTarget, turns: s.turns.length, history: historyLine(s.id, { mcp: hasBatonMcp(tool, this.env) }) }) };
+        const came = passedOnText(this, id, { cwd, tool, mode: await passOnMode({ cwd: cwd ?? this.cwd, env: this.env }) });
+        const text = renderHandoff(sections, { from: s.lastTarget, turns: s.turns.length, history: historyLine(s.id, { mcp: hasBatonMcp(tool, this.env) }) });
+        return { sections, text: came ? `${text}\n${came}` : text };
       },
       /** Raw stored records (as written). */
       records: (id) => store.records(id),

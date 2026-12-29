@@ -2,6 +2,7 @@
 // agent, in the same repo. In a terminal it opens that agent's own interactive UI with the handoff
 // loaded; with --print it runs one headless agent turn and streams it. `cli-baton run`: one prompt
 // with failover.
+import { passOn, passedOnLine } from "./pass-on.js";
 import { many } from "./words.js";
 import { join, dirname, basename } from "node:path";
 import { tmpdir } from "node:os";
@@ -229,8 +230,9 @@ export async function pickUp(gw, o) {
       lin.mergedUpTo = { ...lin.mergedUpTo, [source.id]: Math.max(...turns.map((t) => Date.parse(t.ts))) };
       writeLineage(gw, lin);
     }
+    const came = await passOn(gw, lin.sessionId, source, { cwd: o.cwd, env }).catch(() => null);
     return { id: lin.sessionId, source, owner: lin.sessionId, session: gw.sessionStore.load(lin.sessionId), switchFrom: source.tool, merged: turns.length,
-      message: `Merged ${many(turns.length, "new turn")} from your ${TOOL_NAMES[source.tool]} session into cli-baton session ${lin.sessionId}.` };
+      message: `Merged ${many(turns.length, "new turn")} from your ${TOOL_NAMES[source.tool]} session into cli-baton session ${lin.sessionId}.${came ? passedOnLine(came) : ""}` };
   }
   const owner = o.fresh ? null : ownerSession(gw, source.id);
   // A session imported earlier is continued under its id, but it is still the tool's session: the
@@ -262,6 +264,9 @@ export async function pickUp(gw, o) {
     const unknown = unknownNote(source.tool === "agy" ? source.records.unknownRecords : r.unknownRecords);
     if (unknown) message += ` ${unknown}; the rest was imported.`;
   }
+  // What came with the session besides its words (D-304). Never a reason not to carry on.
+  const came = await passOn(gw, id, source, { cwd: o.cwd, env }).catch((e) => ({ failed: e.message }));
+  message += came.failed ? ` The pictures and files of that session could not be copied (${came.failed}).` : passedOnLine(came);
   // Imported from a tool: continue on a different agent. Our own headless session: stay with the
   // agent that was doing the work while it is ready.
   if (source.foundFor) message += ` (It was started in ${source.foundFor}, the project this folder is part of.)`;

@@ -3,6 +3,8 @@
 // explicit notes verbatim, and drops earlier items that a later sentence supersedes
 // ("actually use Postgres 17"). Model enrichment can only add to it (mergeHandoff).
 
+import { PICTURE_ONLY } from "./spec.js";
+
 export const SECTION_ORDER = ["decisions", "facts", "done", "open", "files"];
 const CAPS = { decisions: 30, facts: 50, done: 25, open: 15, files: 30 };
 const MAX_ITEM = 320;
@@ -292,7 +294,7 @@ export function buildSkeleton(session, { recentTurns = 6, workspace } = {}) {
   });
   if (summaryGoal) goalText = null;
   session.turns.forEach((turn, idx) => {
-    if (isCompactSummary(turn)) return;
+    if (isCompactSummary(turn) || turn.text === PICTURE_ONLY) return;
     const user = turn.role === "user";
     for (const s of splitSentences(turn.text)) {
       // A link or URL that mentions limits ("[Usage limit best practices](https://…)") is a
@@ -331,7 +333,7 @@ export function buildSkeleton(session, { recentTurns = 6, workspace } = {}) {
     if (n.kind === "next") next = { text: n.text, turn: Infinity };
   }
 
-  const userTurns = session.turns.filter((t) => t.role === "user");
+  const userTurns = session.turns.filter((t) => t.role === "user" && t.text !== PICTURE_ONLY);
   // The user's most recent real instruction. The goal comes from the first message ("do steps 1 and
   // 2, then stop"), so without this the next agent can stop early (seen for real). Bare step orders
   // ("Continue.") say nothing new and are skipped.
@@ -466,7 +468,7 @@ const OWN_PROMPT = /^(?:#{1,3} (?:System|Brief from cli-baton|Project memory|Han
 export const isOwnPrompt = (text) => OWN_PROMPT.test(String(text ?? "").trimStart());
 
 /** A message that asks for something: at least three words, and not a bare step order. */
-export const isAsk = (text) => { const t = String(text ?? "").trim(); return t.split(/\s+/).filter((w) => /\w/.test(w)).length >= 3 && !isStep(t); };
+export const isAsk = (text) => { const t = String(text ?? "").trim(); return t !== PICTURE_ONLY && t.split(/\s+/).filter((w) => /\w/.test(w)).length >= 3 && !isStep(t); };
 
 const STARTERS = new Set("the this that these those we it its let's lets use our a an in on at before after each please actually correction update scratch got noted understood make if when then so and but also yes no ok okay sure thanks thank i you they there here what which who how why where all any some every most more many keep monitoring communication documentation edge automating rollback".split(" "));
 

@@ -25,7 +25,7 @@ const row = (rows, name) => rows.find((r) => r.name === name);
 test("someone who changes nothing gets what cli-baton did before there were settings", () => {
   const rows = resolveSettings({ env: homeEnv(), user: {} });
   const v = Object.fromEntries(rows.map((r) => [r.name, r.value]));
-  assert.deepEqual(v, { takeover: false, agents: [], permissions: "auto", "switch-at": 85, "hand-over": "off", "hand-over-at": 95, "use-leftover": false, "leftover-hours": null, "token-limit": null, "notify-on": ["done", "stuck", "waiting", "needs-review"], "quiet-hours": null, screenshot: false, "keep-awake": "on", "never-touch": [] });
+  assert.deepEqual(v, { takeover: false, agents: [], permissions: "auto", "switch-at": 85, "hand-over": "off", "hand-over-at": 95, "use-leftover": false, "leftover-hours": null, "token-limit": null, "notify-on": ["done", "stuck", "waiting", "needs-review"], "quiet-hours": null, screenshot: false, "keep-awake": "on", "pass-on": "all", "never-touch": [] });
   assert.ok(rows.every((r) => r.from === "default"));
   // Every setting has a default, a label and a help line.
   for (const s of SETTINGS) { assert.ok(Object.hasOwn(s, "default"), s.name); assert.ok(s.label && s.help, s.name); }
