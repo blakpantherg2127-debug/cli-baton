@@ -1,0 +1,89 @@
+# Releasing cli-baton
+
+The steps to a release, for one person, from a green `main` to an installer that installed apps offer as an
+update. Nothing here is automatic: every step that publishes something is done by hand.
+
+## What a release is
+
+- A **git tag** `vX.Y.Z` on `main`, with the version in `packages/core/package.json` and in the
+  `AssemblyVersion` of `windows/app/CliBatonApp.cs` and `windows/setup/Setup.cs` (a test checks the three
+  agree: `packages/core/test/app-release.test.js`).
+- A **GitHub release** for that tag with two files, named exactly `cli-baton-setup.exe` and
+  `cli-baton-setup.exe.sha256`. The Windows app's update check reads
+  `https://api.github.com/repos/blakpantherg2127-debug/cli-baton/releases/latest` and looks for those two
+  names. "Latest" leaves out drafts and pre-releases, so installed apps see a release only once it is
+  published as a normal release.
+- Optionally, the **npm package** `cli-baton`. The install scripts (`scripts/install.sh`, `scripts/install.ps1`)
+  don't need it: they clone the repository (`CLI_BATON_REF`, `main` by default).
+
+## Before: check
+
+1. `main` is green, including both Windows jobs (`windows-app.yml`) and the clean-room quickstart.
+2. Fold the change notes and read them once as a user would:
+   `node scripts/fold-changes.mjs`, then give the `CHANGELOG.md` heading its date.
+3. Bump the version in the three places above, and run, from the repository root:
+   `npm test`, `npm run typecheck`, `npm run pack:check`,
+   `npm run scan-secrets`.
+4. On a real Windows PC, with the installer from the step below (before it is published):
+   install, first start, every page, the panel by the clock, pause and resume, a second start, close and
+   reopen, and uninstall. Also install it over the previous release with the window open, and check that
+   settings, "Start with Windows" and history are still there. Note what SmartScreen says when you open the
+   downloaded file (see Signing).
+5. If an agent's CLI changed since the last release, run `scripts/real-agent-run.ps1` once with real sign-ins
+   (see `docs/internal/REAL-AGENT-RUN.md`).
+
+## The release
+
+1. Commit the version bump and the folded changes on `main`, then tag it:
+   `git tag -a vX.Y.Z -m "cli-baton X.Y.Z"` and `git push origin vX.Y.Z`.
+2. In GitHub: **Actions → windows-release → Run workflow**, on the tag, with the version `X.Y.Z`. It builds
+   the installer, installs it, starts it, uninstalls it on a clean runner, and keeps
+   `cli-baton-setup-X.Y.Z` as the run's artifact. It can't write to the repository and publishes nothing.
+3. Download the artifact, unzip it, and check the file against its checksum (PowerShell):
+   `(Get-FileHash cli-baton-setup.exe -Algorithm SHA256).Hash` must equal the first word of
+   `cli-baton-setup.exe.sha256`.
+4. If you sign (below), sign now, then write the checksum again, since signing changes the file:
+   `"$((Get-FileHash cli-baton-setup.exe -Algorithm SHA256).Hash.ToLower())  cli-baton-setup.exe" | Set-Content cli-baton-setup.exe.sha256`.
+5. **Releases → Draft a new release**, choose the tag, paste that version's `CHANGELOG.md` section as the notes,
+   attach the two files under their exact names, and save it as a **draft**.
+6. Download the installer from the draft and run step 4 of "Before" with it.
+7. **Publish release** (not as a pre-release). From then on, installed apps that check for updates offer it.
+8. Optionally, publish to npm: `npm publish -w cli-baton` (needs an npm account with two-factor sign-in).
+9. Take the README's Windows section out of draft (#314) so it links to the release.
+
+## Signing the installer
+
+Without a signature, Windows shows "Windows protected your PC" when the downloaded installer is opened, and
+the user has to choose **More info → Run anyway**. Some company PCs don't allow that, and Windows 11's
+Smart App Control blocks unsigned files that have no reputation. A signature alone doesn't remove the warning
+at first either: SmartScreen builds reputation for a publisher and a file over weeks of clean installs
+("several weeks and hundreds of clean installs from a wide audience"), and an EV certificate no longer skips
+that ([Microsoft: SmartScreen reputation](https://learn.microsoft.com/windows/apps/package-and-deploy/smartscreen-reputation)).
+What a signature does give: the warning names the publisher, reputation carries over to the next version
+signed by the same publisher, and the file can't be changed without breaking the signature.
+
+Sign both `cli-baton.exe` (inside the installer, after `windows/build.ps1`) and `cli-baton-setup.exe` (after
+`windows/package.ps1`), with a timestamp, so that signatures stay valid after the certificate expires.
+
+The choices, as their own pages described them on 2026-12-29:
+
+| Choice | Cost | Who can get it | What it needs |
+| --- | --- | --- | --- |
+| No signature | Free | Anyone | Users click through the warning; Smart App Control and some company PCs block it. |
+| [Azure Artifact Signing](https://learn.microsoft.com/windows/apps/package-and-deploy/code-signing-options) (was Trusted Signing) | About $9.99 a month | Individuals in the USA and Canada; organizations there, in the EU and the UK | An Azure subscription and an identity check (a few business days). No hardware key; signs from GitHub Actions. |
+| [SignPath Foundation](https://signpath.org/terms) | Free | Open-source projects that qualify | An OSI licence for every part (cli-baton is MIT), an existing release, a "Code signing policy" on the project's page, named authors, reviewers and approvers, two-factor sign-in for everyone, and a manual approval for each signing. |
+| [Certum Open Source Code Signing](https://shop.certum.eu/open-source-code-signing-on-simplysign.html) | €49 (cloud) or [€69 with a card and reader](https://shop.certum.eu/open-source-code-signing.html) | Individual open-source developers | An identity check; the cloud version needs Certum's SimplySign app on a phone and on the PC that signs. The pages don't state the term. |
+| OV certificate from a company such as DigiCert, Sectigo or SSL.com | About $150–300 a year ([Microsoft's figure](https://learn.microsoft.com/windows/apps/package-and-deploy/code-signing-options)) | Anyone, worldwide | An identity check (several business days), and the key on a hardware token or in the company's cloud signing service ([SSL.com's tokens are $249–279](https://www.ssl.com/?p=34967); its cloud service is a monthly fee). |
+| EV certificate | $400 or more a year | Anyone, worldwide (Microsoft's table) | A stricter identity check. Since 2024 it gets the same SmartScreen treatment as OV, so it isn't worth the price for this. |
+
+Since March 2026 a code signing certificate lasts at most 460 days
+([DigiCert](https://knowledge.digicert.com/alerts/code-signing-certificates-459-day-validity)), so a bought
+certificate is renewed (and re-checked) every year or so.
+
+For one person: in the USA or Canada, Azure Artifact Signing is the cheapest paid choice and the only one that
+signs from the release workflow without a key on your PC. Elsewhere, SignPath (free, but with a review for
+each release) or Certum's open-source certificate. Whatever is chosen, the signing secret never goes into the
+repository; a signing step in `windows-release.yml` would need its own reviewed pull request and secrets set
+by the repository's owner.
+
+Nothing here has been signed up for or bought.
