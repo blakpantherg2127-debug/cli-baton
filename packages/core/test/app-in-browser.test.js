@@ -1,0 +1,55 @@
+// `cli-baton app` on macOS and Linux (and anywhere): the app's page in the browser. The browser is opened with a
+// one-time code, never the token: a command line can be read by every user of the computer.
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { mkdtempSync, readFileSync, existsSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { spawn } from "node:child_process";
+import { fileURLToPath } from "node:url";
+import { serveDashboard } from "../src/dashboard.js";
+
+const tmp = (p) => mkdtempSync(join(tmpdir(), p));
+const gw = () => ({ env: { HOME: tmp("ab-home-"), CLI_BATON_CONFIG_DIR: tmp("ab-cfg-") }, stateDir: null, sharedDir: tmp("ab-shared-"), status: () => ({ targets: [] }), sessionStore: { list: () => [] }, redact: (s) => s, config: { targets: {} }, detected: [] });
+const token = "app-in-browser-token-0123456789";
+const exchange = (s, code, origin = s.url) => fetch(`${s.url}/once`, { method: "POST", headers: { "content-type": "application/json", origin }, body: JSON.stringify({ code }) });
+
+test("a one-time code gets the page its token once, only from the page itself, and not after a minute", async () => {
+  let now = Date.now();
+  const s = await serveDashboard({ gateway: gw(), token, port: 0, cwds: () => [], now: () => now });
+  try {
+    const code = s.once();
+    assert.ok(!code.includes(token));
+    assert.equal((await exchange(s, code, "https://evil.example")).status, 403, "not from another site's page");
+    const r = await exchange(s, code);
+    assert.equal(r.status, 200);
+    assert.equal((await r.json()).token, token);
+    assert.equal((await exchange(s, code)).status, 403, "once only");
+    const late = s.once();
+    now += 61000;
+    assert.equal((await exchange(s, late)).status, 403, "not after a minute");
+    assert.equal((await exchange(s, "made-up-code-0123456789")).status, 403);
+  } finally { await s.close(); }
+});
+
+test("cli-baton app serves the app's page and opens it with a one-time code; the token is in no command line or output", async () => {
+  const home = tmp("ab-cli-"), opened = join(home, "opened.txt");
+  const cli = fileURLToPath(new URL("../bin/cli-baton.js", import.meta.url));
+  const env = { ...process.env, HOME: home, USERPROFILE: home, CLI_BATON_STATE_DIR: join(home, "state"), CLI_BATON_CONFIG_DIR: join(home, "cfg"), CLI_BATON_NO_TIP: "1", CLI_BATON_APP_OPEN_TEST: opened };
+  const p = spawn(process.execPath, [cli, "app"], { cwd: home, env });
+  let out = "";
+  p.stdout.on("data", (d) => (out += d)); p.stderr.on("data", (d) => (out += d));
+  try {
+    for (let i = 0; i < 120 && !existsSync(opened); i++) await new Promise((r) => setTimeout(r, 250));
+    assert.ok(existsSync(opened), `it opened nothing: ${out}`);
+    const url = readFileSync(opened, "utf8").trim();
+    const m = url.match(/^(http:\/\/127\.0\.0\.1:\d+)\/app#once=([\w-]+)$/);
+    assert.ok(m, `it opened ${url}`);
+    const token = readFileSync(join(home, "state", "server.token"), "utf8").trim();
+    assert.ok(!url.includes(token) && !out.includes(token), "the token is in no address it opens and nothing it prints");
+    const r = await fetch(`${m[1]}/once`, { method: "POST", headers: { "content-type": "application/json", origin: m[1] }, body: JSON.stringify({ code: m[2] }) });
+    assert.equal((await r.json()).token, token, "the page gets the token from the code");
+    assert.equal((await fetch(`${m[1]}/app`)).status, 200, "the app's page is served");
+    assert.match(out, /Ctrl-C/, "it says how to stop it");
+  } finally { p.kill(); }
+});
