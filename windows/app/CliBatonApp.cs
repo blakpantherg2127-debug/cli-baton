@@ -70,12 +70,14 @@ namespace CliBaton
         }
     }
 
-    /// <summary>Command line: --tray (start hidden, as at login), --smoke-test out.json (CI: start, check, picture, quit).</summary>
+    /// <summary>Command line: --tray (start hidden, as at login), --smoke-test out.json (CI: start, check, picture, quit),
+    /// --memory-test out.json (CI: the memory of the app and everything it started, open and hidden).</summary>
     class Options
     {
         public bool Tray;
         public string SmokeOut;
         public string SmokeShot;
+        public string MemoryOut;
         public static Options Parse(string[] args)
         {
             var o = new Options();
@@ -84,6 +86,7 @@ namespace CliBaton
                 if (args[i] == "--tray") o.Tray = true;
                 else if (args[i] == "--smoke-test" && i + 1 < args.Length) o.SmokeOut = args[++i];
                 else if (args[i] == "--smoke-shot" && i + 1 < args.Length) o.SmokeShot = args[++i];
+                else if (args[i] == "--memory-test" && i + 1 < args.Length) o.MemoryOut = args[++i];
             }
             return o;
         }
@@ -327,6 +330,9 @@ namespace CliBaton
         readonly Engine engine = new Engine();
         readonly NotifyIcon tray = new NotifyIcon();
         readonly System.Windows.Forms.Timer poll = new System.Windows.Forms.Timer();
+        // Hidden for a minute or more, the page is let go: WebView2's processes end, as at login (--tray).
+        readonly System.Windows.Forms.Timer letGo = new System.Windows.Forms.Timer();
+        int hiddenTicks;
         readonly EventWaitHandle showEvent;
         readonly EventWaitHandle quitEvent;
         MainWindow window;
@@ -381,6 +387,14 @@ namespace CliBaton
 
             poll.Interval = 45000; // the icon by the clock: once in 45 seconds, a small read
             poll.Tick += (s, e) => RefreshTray();
+            letGo.Interval = o.MemoryOut != null ? 5000 : 60000;
+            letGo.Tick += (s, e) =>
+            {
+                var shown = window.Visible || (panel != null && panel.Visible);
+                hiddenTicks = shown || viewTask == null ? 0 : hiddenTicks + 1;
+                if (hiddenTicks >= 2) LetPageGo();
+            };
+            letGo.Start();
         }
 
         bool engineOk;
@@ -427,10 +441,25 @@ namespace CliBaton
             return true;
         }
 
+        /// <summary>
+        /// Hidden by the clock, the page and the panel are closed and WebView2's processes end; the window and the
+        /// panel make them again when they open, which takes about a second. The tray keeps its own small read.
+        /// </summary>
+        void LetPageGo()
+        {
+            hiddenTicks = 0;
+            if (viewTask == null || !viewTask.IsCompleted) return;
+            if (panel != null) { panel.Close(); panel.Dispose(); panel = null; }
+            window.DropView();
+            env = null;
+            viewTask = null;
+            Log.Write("hidden: the page was let go; it opens again with the window");
+        }
+
         /// <summary>The page says what it shows (mood, headline): the tray follows it at once.</summary>
         public void FromPage(string type, string a, string b)
         {
-            if (type == "state") { SetState(a, b, b != null && a == "paused"); if (opts.SmokeOut != null && a != "loading") Smoke(true, null); }
+            if (type == "state") { SetState(a, b, b != null && a == "paused"); if (opts.SmokeOut != null && a != "loading") Smoke(true, null); if (opts.MemoryOut != null && a != "loading") MemoryStep(); }
             else if (type == "open") ShowWindow();
             else if (type == "hide") HideWindow();
             else if (type == "external") OpenExternal(a);
@@ -541,6 +570,34 @@ namespace CliBaton
             Quit();
         }
         bool smoked;
+
+        /// <summary>
+        /// CI: the memory of the app and every process it started (WebView2's, Node's), with the window open,
+        /// hidden by the clock, and how long the page takes to show again. Written to the file, then it quits.
+        /// </summary>
+        async void MemoryStep()
+        {
+            if (memoryState == 1) { memoryBack.Stop(); memoryState = 2; return; }
+            if (memoryState != 0) return;
+            memoryState = -1;
+            var me = Process.GetCurrentProcess().Id;
+            await Task.Delay(10000);
+            var open = Native.TreeMemory(me);
+            HideWindow();
+            await Task.Delay(20000);
+            var hidden = Native.TreeMemory(me);
+            memoryBack.Restart();
+            memoryState = 1;
+            ShowWindow();
+            for (int i = 0; i < 300 && memoryState != 2; i++) await Task.Delay(100);
+            var back = memoryState == 2 ? memoryBack.ElapsedMilliseconds : -1;
+            await Task.Delay(5000);
+            var again = Native.TreeMemory(me);
+            File.WriteAllText(opts.MemoryOut, "{\"open\":" + open + ",\"hidden\":" + hidden + ",\"backMs\":" + back + ",\"openAgain\":" + again + "}");
+            Quit();
+        }
+        int memoryState;
+        readonly Stopwatch memoryBack = new Stopwatch();
     }
 
     /// <summary>The main window: the page, full size, with Windows' own title bar in the dark.</summary>
@@ -605,20 +662,30 @@ namespace CliBaton
 
         public void ShowAndResume()
         {
-            if (view != null && view.CoreWebView2 != null) { view.Visible = true; try { view.CoreWebView2.Resume(); } catch (Exception) { } }
+            if (view != null && view.CoreWebView2 != null) { view.Visible = true; try { view.CoreWebView2.MemoryUsageTargetLevel = CoreWebView2MemoryUsageTargetLevel.Normal; view.CoreWebView2.Resume(); } catch (Exception) { } }
             Show();
             if (WindowState == FormWindowState.Minimized) WindowState = FormWindowState.Normal;
             Activate();
             Reload();
         }
 
-        /// <summary>Hidden: the page is suspended, so it draws nothing and uses no processor.</summary>
+        /// <summary>Hidden: the page is suspended, so it draws nothing and uses no processor, and holds less memory.</summary>
         public async void HideAndSuspend()
         {
             Hide();
             if (view == null || view.CoreWebView2 == null) return;
             view.Visible = false;
+            try { view.CoreWebView2.MemoryUsageTargetLevel = CoreWebView2MemoryUsageTargetLevel.Low; } catch (Exception) { }
             try { await view.CoreWebView2.TrySuspendAsync(); } catch (Exception) { }
+        }
+
+        /// <summary>The page goes; Attach makes a new one when the window opens again.</summary>
+        public void DropView()
+        {
+            if (view == null) return;
+            Controls.Remove(view);
+            view.Dispose();
+            view = null;
         }
 
         protected override void OnResize(EventArgs e)
@@ -1036,6 +1103,39 @@ namespace CliBaton
         [DllImport("kernel32.dll")] static extern bool SetInformationJobObject(IntPtr job, int infoClass, ref ExtendedLimits info, int size);
         [DllImport("kernel32.dll")] static extern bool AssignProcessToJobObject(IntPtr job, IntPtr process);
         [DllImport("kernel32.dll")] public static extern bool CloseHandle(IntPtr handle);
+        [DllImport("kernel32.dll")] static extern IntPtr CreateToolhelp32Snapshot(uint flags, uint pid);
+        [DllImport("kernel32.dll", CharSet = CharSet.Unicode)] static extern bool Process32FirstW(IntPtr snap, ref ProcessEntry e);
+        [DllImport("kernel32.dll", CharSet = CharSet.Unicode)] static extern bool Process32NextW(IntPtr snap, ref ProcessEntry e);
+        [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+        struct ProcessEntry { public uint Size, Usage, Pid; public IntPtr HeapId; public uint ModuleId, Threads, ParentPid; public int PriorityBase; public uint Flags; [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 260)] public string ExeFile; }
+
+        /// <summary>
+        /// The memory of a process and all it started, as JSON: processes, private megabytes (what they hold) and
+        /// working-set megabytes (what is in RAM now, which Task Manager shows).
+        /// </summary>
+        public static string TreeMemory(int root)
+        {
+            var parent = new Dictionary<int, int>();
+            var snap = CreateToolhelp32Snapshot(2, 0); // TH32CS_SNAPPROCESS
+            try
+            {
+                var e = new ProcessEntry(); e.Size = (uint)Marshal.SizeOf(typeof(ProcessEntry));
+                for (var ok = Process32FirstW(snap, ref e); ok; ok = Process32NextW(snap, ref e)) parent[(int)e.Pid] = (int)e.ParentPid;
+            }
+            finally { CloseHandle(snap); }
+            var tree = new HashSet<int> { root };
+            for (bool more = true; more; )
+            {
+                more = false;
+                foreach (var kv in parent) if (!tree.Contains(kv.Key) && tree.Contains(kv.Value) && kv.Key != kv.Value) { tree.Add(kv.Key); more = true; }
+            }
+            long priv = 0, ws = 0; int n = 0;
+            foreach (var pid in tree)
+            {
+                try { using (var p = Process.GetProcessById(pid)) { p.Refresh(); priv += p.PrivateMemorySize64; ws += p.WorkingSet64; n++; } } catch (Exception) { }
+            }
+            return "{\"processes\":" + n + ",\"privateMB\":" + (priv >> 20) + ",\"workingSetMB\":" + (ws >> 20) + "}";
+        }
 
         [StructLayout(LayoutKind.Sequential)]
         struct BasicLimits { public long PerProcessUserTimeLimit, PerJobUserTimeLimit; public uint LimitFlags; public UIntPtr MinimumWorkingSetSize, MaximumWorkingSetSize; public uint ActiveProcessLimit; public UIntPtr Affinity; public uint PriorityClass, SchedulingClass; }
