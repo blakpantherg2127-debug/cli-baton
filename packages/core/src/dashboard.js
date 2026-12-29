@@ -322,7 +322,7 @@ h1{font-size:20px;margin:0 0 2px}h2{font-size:15px;margin:28px 0 10px;color:var(
 .ok{color:var(--ok)}.warn{color:var(--warn)}.bad{color:var(--bad)}.st{font-size:13px;font-weight:600;white-space:nowrap}
 .bar{height:6px;background:var(--bar);border-radius:3px;overflow:hidden;margin-top:6px}.fill{height:100%}
 table{width:100%;border-collapse:collapse;font-size:14px}td,th{text-align:left;padding:6px 8px;border-bottom:1px solid var(--line);vertical-align:top}th{color:var(--muted);font-weight:600;font-size:13px}
-ul{margin:6px 0 0 18px;padding:0}button.copy{font-size:12px;margin-left:6px}.act button.copy{font-size:inherit;margin-left:0}details summary{cursor:pointer}.act{margin-top:6px}code{font-size:12px}.empty{color:var(--muted);font-size:14px}
+ul{margin:6px 0 0 18px;padding:0}button.copy{font-size:12px;margin-left:6px}.act button.copy{font-size:13px;margin:0 6px 0 0}details summary{cursor:pointer}.act{margin-top:6px}code{font-size:12px}.empty{color:var(--muted);font-size:14px}
 .start ol{margin:8px 0 0 20px;padding:0}.start li{margin:0 0 12px}.start pre{margin:4px 0 0;padding:8px 10px;background:var(--chip);border-radius:6px;white-space:pre-wrap;overflow-wrap:anywhere}.start pre code{font-size:13px}
 #act1{display:flex;flex-direction:column}#act1[hidden]{display:none}#act1.busy #runsec{order:-1}.gone{color:var(--muted);font-size:13px;border-style:dashed}
 .evs{margin-top:6px;font-size:13px}.ev{padding:1px 0}
