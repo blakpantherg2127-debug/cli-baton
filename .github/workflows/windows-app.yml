@@ -261,6 +261,38 @@ jobs:
           Check (-not (Test-Path $dir)) "the app is gone"
           Check (Test-Path $startup) "the other install's watcher at login stayed"
           Remove-Item $startup
+      - name: The installer says why it can't install, and what to do
+        shell: powershell
+        run: |
+          $T = "$env:RUNNER_TEMP\why"; New-Item -ItemType Directory -Force $T | Out-Null
+          $env:CLI_BATON_APP_DATA = "$T\data"; $env:CLI_BATON_STATE_DIR = "$T\state"; $env:CLI_BATON_CONFIG_DIR = "$T\config"; $env:CLI_BATON_HOME = "$T\no-install"
+          $dir = "$T\Programs\cli-baton"; $setup = "$env:RUNNER_TEMP\out\cli-baton-setup.exe"
+          function Setup { $p = Start-Process $setup -ArgumentList @("--silent", "--dir", "`"$dir`"", "--no-start", "--no-autostart") -PassThru -RedirectStandardError "$T\said.txt"; $null = $p.Handle; if (-not $p.WaitForExit(300000)) { $p.Kill(); throw "the installer didn't finish" }; return @{ code = $p.ExitCode; said = (Get-Content "$T\said.txt" -Raw) } }
+          function Check($ok, $what) { if (-not $ok) { throw "not so: $what" }; Write-Host "ok: $what" }
+          $r = Setup
+          Check ($r.code -eq 0) "it installed"
+          $at = (Get-Content "$dir\installed.json" -Raw | ConvertFrom-Json).at
+
+          # A file in the app's folder held by another program (as antivirus does while it checks new files).
+          $held = [IO.File]::Open("$dir\cli-baton.exe.config", "Open", "Read", "None")
+          $r = Setup
+          $held.Close()
+          Write-Host "said: $($r.said)"
+          Check ($r.code -ne 0) "the update said it didn't install"
+          Check ($r.said -match "another program" -and $r.said -match "antivirus" -and $r.said -match "run the installer again") "it says another program holds a file, and what to do"
+          Check ($r.said -match "Nothing you had was changed") "it says nothing was changed"
+          Check ((Get-Content "$dir\installed.json" -Raw | ConvertFrom-Json).at -eq $at -and -not (Test-Path "$dir.old") -and -not (Test-Path "$dir.new")) "and nothing was"
+
+          # Not enough free space (the installer is told the drive has 5 MB free).
+          $env:CLI_BATON_SETUP_FREE_MB = "5"
+          $r = Setup
+          Remove-Item Env:\CLI_BATON_SETUP_FREE_MB
+          Write-Host "said: $($r.said)"
+          Check ($r.code -ne 0) "with too little space, it didn't install"
+          Check ($r.said -match "free space" -and $r.said -match "MB" -and $r.said -match "run the installer again") "it says how much space it needs, and what to do"
+          Check ((Get-Content "$dir\installed.json" -Raw | ConvertFrom-Json).at -eq $at -and -not (Test-Path "$dir.new")) "nothing was changed"
+          $p = Start-Process "$dir\cli-baton.exe" -ArgumentList "--uninstall", "--quiet", "--purge" -PassThru; $null = $p.WaitForExit(120000)
+          for ($i = 0; $i -lt 360 -and (Get-Process | Where-Object { $_.Path -like "*\cli-baton-uninstall-*" }); $i++) { Start-Sleep -Milliseconds 250 }
       - name: Pictures of the setup window and the uninstall question
         shell: powershell
         run: |
