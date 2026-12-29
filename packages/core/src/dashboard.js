@@ -648,7 +648,7 @@ export async function serveDashboard({ gateway, token, host = "127.0.0.1", port 
    * the token whenever an Origin is sent. With remote on, the Host must be one of ours too.
    */
   const allow = (req, { post = false, auth = true } = {}) => {
-    if (remote && !hosts.has(String(req.headers.host ?? "").toLowerCase())) return { status: 421, error: "unknown host" };
+    if (!hosts.has(String(req.headers.host ?? "").toLowerCase())) return { status: 421, error: "unknown host" };
     const w = auth ? who(req) : { via: "none" };
     if (!w) return { status: 401, error: "token required", pair: Boolean(remote) };
     if (post) {
@@ -663,7 +663,9 @@ export async function serveDashboard({ gateway, token, host = "127.0.0.1", port 
     const send = (status, body, extra = {}) => { res.writeHead(status, { ...sec, "content-type": "application/json", ...extra }); return res.end(JSON.stringify(body)); };
     const refuse = (a) => send(a.status, { error: a.error, ...(a.pair ? { pair: true } : {}) });
     try {
-      if (remote && !hosts.has(String(req.headers.host ?? "").toLowerCase())) return send(421, { error: "unknown host" });
+      // Only this computer's own names for it (and, with --lan or --tailscale, those), also on this computer: a web
+      // page renamed to 127.0.0.1 (DNS rebinding) got the page's files from it (D-345).
+      if (!hosts.has(String(req.headers.host ?? "").toLowerCase())) return send(421, { error: "unknown host" });
       if (req.method === "GET" && url.pathname === "/") { res.writeHead(200, { ...sec, "content-type": "text/html; charset=utf-8" }); return res.end(PAGE); }
       // The app's screen and its files (D-330): no data in them; the page reads /dashboard.json with the token.
       if (req.method === "GET" && (url.pathname === "/app" || url.pathname.startsWith("/app/"))) {
