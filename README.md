@@ -68,12 +68,14 @@ relay is already running. Want it on your phone too? `cli-baton notify setup`.
 Download [cli-baton-setup.exe](https://github.com/blakpantherg2127-debug/cli-baton/releases/latest/download/cli-baton-setup.exe)
 and open it. It installs for you only, with no admin rights, and brings its own Node. The first start shows
 which agents it found and which need signing in, and one switch: take over by itself at a limit, off until
-you turn it on. Then it sits by the clock. When an agent stops at its limit, the window says so, and
-"Finish it" hands the task to another agent. Finished work waits on its own branch for you to look at.
+you turn it on. Then it sits by the clock: closing the window keeps it there, and its icon opens a small
+panel or quits it. When an agent stops at its limit, the window says so, and "Finish it" hands the task to
+another agent. Finished work waits on its own branch for you to look at.
 
 Windows may warn that the download isn't signed yet: choose "More info", then "Run anyway". Settings has
-Update and Uninstall; uninstalling leaves your projects as they are. An install made with the PowerShell line
-above is used as it is, with its settings.
+Update and Uninstall. An update keeps your settings and waits while a task is still running; uninstalling
+leaves your projects as they are. A cli-baton you already installed (with the PowerShell line above, or with
+npm) is used with its settings if it is new enough to have the app's page, and uninstalling the app leaves it.
 
 ## The commands you'll use
 
