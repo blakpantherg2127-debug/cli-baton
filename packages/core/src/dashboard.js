@@ -862,6 +862,29 @@ export async function serveDashboard({ gateway, token, host = "127.0.0.1", port 
         const extra = s.name === "takeover" && r.value ? await st.takeoverReady(env) : s.name === "hand-over" ? await (r.value === "off" ? st.handOverOff : st.handOverReady)(env) : "";
         return send(200, { ok: true, value: r.value, shown: r.shown, from: r.from, text: `${s.label}: ${r.shown}.${extra ? ` ${extra}` : ""}` });
       }
+      // The app's first start (D-333): the agents a relay works with, found and signed in or not, git, and the
+      // takeover setting; the same checks `cli-baton setup` makes. This computer's own page only.
+      if (req.method === "GET" && url.pathname === "/setup.json") {
+        const a = allow(req);
+        if (!a.ok) return refuse(a);
+        if (a.via !== "token") return send(403, { error: "the token is needed" });
+        const env = gateway.env ?? process.env, { signInStatus } = await import("./probe.js"), { AGENT_CLIS } = await import("./first-run.js"), ins = await import("./install.js"), st = await import("./settings.js");
+        const rows = (gateway.detected ?? []).filter((d) => AGENT_CLIS[d.adapter]);
+        const agents = await Promise.all(rows.map(async (d) => ({ adapter: d.adapter, found: Boolean(d.found), signedIn: d.found ? (await signInStatus(d.adapter, gateway.config?.targets?.[d.targets?.[0]]?.bin, env)).signedIn ?? null : null })));
+        const dir = gateway.sharedDir ?? gateway.state?.dir ?? null;
+        let takeover = false;
+        try { takeover = Boolean(st.settingValue("takeover", { env }).value); } catch { takeover = false; }
+        return send(200, { agents, git: ins.hasGit(), seen: dir ? ins.setupDone(dir) : false, takeover });
+      }
+      if (req.method === "POST" && url.pathname === "/setup-done") {
+        const a = allow(req, { post: true });
+        if (!a.ok) return refuse(a);
+        if (a.via !== "token") return send(403, { error: "the token is needed" });
+        const dir = gateway.sharedDir ?? gateway.state?.dir ?? null;
+        if (!dir) return send(400, { ok: false, reason: "no state folder" });
+        (await import("./install.js")).markSetupDone(dir);
+        return send(200, { ok: true });
+      }
       // Pause and resume (D-330), from this computer's own page only. Pausing writes the pause file, which every
       // relay watches for; resuming is `cli-baton resume`, which also restarts what the pause stopped (D-256).
       if (req.method === "POST" && url.pathname === "/pause") {

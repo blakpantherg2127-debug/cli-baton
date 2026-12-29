@@ -10,6 +10,8 @@
 // It also checks the layout of each Home screen and fails if any check fails: the lens stays inside the
 // window and off the hour labels, no card or words cover the moon or the sun, no card sits under the
 // glass bar, the bar leaves the timeline free, no label on the timeline is cut off, the house is off it.
+// On the first start, whose sheet covers the scene, it checks the sheet instead: its buttons show whole
+// and its title, focused for screen readers, draws no focus box.
 import { createServer } from "node:http";
 import { readFileSync, mkdirSync, mkdtempSync } from "node:fs";
 import { join, extname, dirname } from "node:path";
@@ -54,7 +56,9 @@ function scenarios() {
     "first-noon": { now: day(12, 0), report: report(day(12, 0), { firstVisit: true }) },
     "idle-noon-short-job": { now: day(12, 30), report: report(day(12, 30), { finished: [relay({ id: "r9", ref: "r9", goal: "Rename the settings page", phase: "finished", status: "done", agent: null, endedAt: day(12, 18), tests: "0 failed, 7 passed", verification: { ok: true, full: true }, merged: true, spans: [{ agent: "sonnet", from: day(11, 58), to: day(12, 9) }, { agent: "codex", from: day(12, 9), to: day(12, 18) }] })] }) },
     "two-days": { now: day(9, 0, 30), report: report(day(9, 0, 30), { relays: [relay({ goal: "Move the app to the new payments API", project: "billing", spans: [{ agent: "sonnet", from: day(10, 0), to: day(15, 0) }, { wait: true, from: day(15, 0), to: day(17, 30) }, { agent: "codex", from: day(17, 30), to: day(23, 50) }, { agent: "sonnet", from: day(23, 50), to: day(6, 0, 30) }, { agent: "codex", from: day(6, 0, 30), to: day(9, 0, 30), live: true }] })] }) },
-    "offline": { now: day(19, 30), report: null }
+    "offline": { now: day(19, 30), report: null },
+    // The first start: Claude Code ready, Codex installed but not signed in, Git missing.
+    "first-start": { now: day(10, 0), report: report(day(10, 0), { firstVisit: true }), setup: { agents: [{ adapter: "claude", found: true, signedIn: true }, { adapter: "codex", found: true, signedIn: false }, { adapter: "gemini-cli", found: false }, { adapter: "agy", found: false }], git: false, seen: false, takeover: false } }
   };
 }
 
@@ -65,6 +69,7 @@ let current = null;
 const server = createServer((req, res) => {
   const url = new URL(req.url, "http://x");
   if (url.pathname === "/dashboard.json") { if (!current.report) { res.writeHead(503); return res.end("{}"); } res.writeHead(200, { "content-type": "application/json" }); return res.end(JSON.stringify(current.report)); }
+  if (url.pathname === "/setup.json") { res.writeHead(200, { "content-type": "application/json" }); return res.end(JSON.stringify(current.setup ?? { agents: [], git: true, seen: true, takeover: false })); }
   if (url.pathname === "/settings.json") { res.writeHead(200, { "content-type": "application/json" }); return res.end(JSON.stringify(settingsBody)); }
   const f = appFileMap().get(url.pathname);
   if (!f) { res.writeHead(404); return res.end(); }
@@ -77,7 +82,7 @@ const base = `http://127.0.0.1:${server.address().port}`;
 const browser = await chromium.launch({ channel });
 const shots = [], problems = [];
 /** Layout checks on the page as drawn (D-330): one line for each problem found. */
-const check = () => {
+const check = (onlySheet) => {
   const out = [], W = innerWidth;
   const box = (e) => (e && !e.hidden && e.offsetParent !== null ? e.getBoundingClientRect() : null);
   const hit = (a, b) => Boolean(a && b && a.width > 0 && b.width > 0 && a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom);
@@ -109,7 +114,19 @@ const check = () => {
   }
   // The lens never sits on an hour's label.
   for (const t of document.querySelectorAll(".tlabel")) if (hit(lens, t.getBoundingClientRect())) out.push(`the lens covers the label "${t.textContent}"`);
-  return out;
+  // An open sheet: its buttons at the foot show whole, and a focused heading (focused so a screen reader
+  // starts there; it isn't something to press) draws no focus box.
+  const sheetOut = [], sh = box(document.getElementById("sheet"));
+  if (sh) for (const b of document.querySelectorAll("#sheet .first-acts button, #sheet .first-acts a")) {
+    const r = b.getBoundingClientRect();
+    if (r.top < sh.top - 0.5 || r.bottom > sh.bottom + 0.5 || r.left < sh.left - 0.5 || r.right > sh.right + 0.5) sheetOut.push(`the button "${b.textContent}" is cut off`);
+  }
+  const f = document.activeElement;
+  if (f && f !== document.body && !f.matches("button, a, input, select, textarea, [role=slider], [role=switch], [role=radio], [role=checkbox]")) {
+    const cs = getComputedStyle(f);
+    if (cs.outlineStyle !== "none" && parseFloat(cs.outlineWidth) > 0) sheetOut.push(`a focus box around "${f.textContent.trim().slice(0, 40)}"`);
+  }
+  return onlySheet ? sheetOut : [...out, ...sheetOut];
 };
 const SIZES = { "": { width: 1120, height: 720, deviceScaleFactor: 1 } };
 async function shoot(look, name, sc, { size = SIZES[""], page: sheet = null, query = "", suffix = "" } = {}) {
@@ -121,10 +138,13 @@ async function shoot(look, name, sc, { size = SIZES[""], page: sheet = null, que
   await page.waitForFunction(() => document.getElementById("say").textContent !== "Loading…");
   await page.evaluate(() => document.fonts.ready);
   if (sheet) { await page.click(`button[data-page="${sheet}"]`); await page.waitForTimeout(450); }
+  if (sc.setup && !sc.setup.seen) await page.waitForSelector("#sheet-h", { timeout: 5000 });
   await page.waitForTimeout(400);
   const file = join(out, `${look}--${name}${suffix}.png`);
   await page.screenshot({ path: file });
-  if (!sheet) for (const p of await page.evaluate(check)) problems.push(`${look}--${name}${suffix}: ${p}`);
+  // The first start's sheet covers the scene, so there only the sheet is checked.
+  const firstStart = Boolean(sc.setup && !sc.setup.seen);
+  if (!sheet) for (const p of await page.evaluate(check, firstStart)) problems.push(`${look}--${name}${suffix}: ${p}`);
   shots.push(file);
   await ctx.close();
 }
@@ -139,4 +159,4 @@ await browser.close();
 server.close();
 console.log(`${shots.length} screenshots in ${out}`);
 if (problems.length) { console.error(`Layout checks failed:\n${problems.join("\n")}`); process.exit(1); }
-console.log("checked: the lens stays in the window and off the hours, nothing covers the moon or the sun, the bar leaves the timeline free and has no card under it, no label is cut off, the house is off the line");
+console.log("checked: the lens stays in the window and off the hours, nothing covers the moon or the sun, the bar leaves the timeline free and has no card under it, no label is cut off, the house is off the line, the first start shows its buttons whole and no focus box on its title");
