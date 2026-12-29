@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="color-scheme" content="dark light">
+<title>cli-baton</title>
+<link rel="stylesheet" href="/app/base.css">
+<link rel="stylesheet" id="look-css" href="/app/looks/night.css">
+</head>
+<body>
+<div id="app" class="app" data-mood="loading">
+  <canvas id="sky" class="sky" aria-hidden="true"></canvas>
+  <svg class="defs" width="0" height="0" aria-hidden="true" focusable="false"><defs id="glass-defs"></defs></svg>
+  <a class="skip" href="#say">Skip to what is going on</a>
+  <main class="home" id="home">
+    <p class="time" id="time"><span id="time-hm"></span><small id="time-ap"></small></p>
+    <h1 class="say" id="say" tabindex="-1">Loading…</h1>
+    <p class="detail" id="detail"></p>
+    <p class="back-now" id="back-now" hidden><button type="button" id="now-btn">Back to now</button></p>
+  </main>
+  <aside class="cards" id="cards" aria-label="Needs you"></aside>
+  <section class="line" id="line" aria-label="When each agent worked">
+    <div class="track" id="track"></div>
+    <div class="lens glass" id="lens" role="slider" tabindex="0" aria-label="Look back in time" aria-valuemin="0" aria-valuemax="1000"></div>
+    <p class="empty" id="empty" hidden></p>
+  </section>
+  <section class="sheet" id="sheet" aria-labelledby="sheet-h" hidden>
+    <div class="sheet-in" id="sheet-in"></div>
+  </section>
+  <nav class="nav" aria-label="Pages">
+    <div class="bar glass" id="bar">
+      <button type="button" data-page="home" aria-current="page">Home</button>
+      <button type="button" data-page="finished">Finished</button>
+      <button type="button" data-page="agents">Agents</button>
+      <button type="button" data-page="settings">Settings</button>
+    </div>
+    <button type="button" class="hold glass" id="hold" aria-label="Pause cli-baton"></button>
+  </nav>
+  <p class="toast" id="toast" role="status" aria-live="polite"></p>
+</div>
+<script type="module" src="/app/app.js"></script>
+</body>
+</html>

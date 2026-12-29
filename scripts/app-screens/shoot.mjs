@@ -1,0 +1,99 @@
+// Screenshots of the Windows app's screen in every state, for each look (D-330). Run in CI with the
+// browser that is already on the machine (Edge on Windows, the same engine as the app's window, or
+// Chrome on Linux): nothing is downloaded but this folder's pinned playwright-core.
+//
+// The data is EXAMPLE data, built here in the shape of the dashboard's report: these pictures show the
+// states, not anyone's work. The app itself only ever shows the report cli-baton gives it.
+//
+// node scripts/app-screens/shoot.mjs <out folder> [--channel msedge|chrome] [--looks night,long]
+import { createServer } from "node:http";
+import { readFileSync, mkdirSync, mkdtempSync } from "node:fs";
+import { join, extname, dirname } from "node:path";
+import { tmpdir } from "node:os";
+import { fileURLToPath } from "node:url";
+import { chromium } from "playwright-core";
+
+const here = dirname(fileURLToPath(import.meta.url));
+const core = join(here, "..", "..", "packages", "core");
+const { appFileMap } = await import(join(core, "src", "dashboard.js"));
+const st = await import(join(core, "src", "settings.js"));
+
+const args = process.argv.slice(2);
+const out = args.find((a) => !a.startsWith("--")) ?? join(tmpdir(), "app-screens");
+const opt = (k, d) => { const i = args.indexOf(k); return i >= 0 ? args[i + 1] : d; };
+const channel = opt("--channel", process.platform === "win32" ? "msedge" : "chrome");
+const looks = opt("--looks", "night,long").split(",");
+mkdirSync(out, { recursive: true });
+
+const M = 60000, H = 60 * M;
+const day = (h, m = 0, d = 29) => Date.UTC(2026, 11, d, h, m);
+const claude = (over = {}) => ({ target: "sonnet", adapter: "claude", provider: "anthropic-subscription", state: "ready", window: { name: "five_hour", usedPercent: 38, resetsAt: null }, ...over });
+const codex = (over = {}) => ({ target: "codex", adapter: "codex", provider: "openai-subscription", state: "ready", window: { name: "five_hour", usedPercent: 41, resetsAt: null }, ...over });
+const agy = (over = {}) => ({ target: "agy", adapter: "agy", provider: "google", state: "unavailable", code: "AUTH_REQUIRED", window: null, ...over });
+const relay = (over = {}) => ({ project: "reports-app", path: "C:\\work\\reports-app", id: "r1", ref: "r1", goal: "Add CSV export to the reports page", branch: "baton/relay-r1", status: "running", phase: "running", agent: "codex", turns: 2, tests: "0 failed, 9 passed", startedAt: null, endedAt: null, verification: null, spans: [], merge: { into: "main" }, ...over });
+const report = (now, over = {}) => ({ at: now, firstVisit: false, paused: null, relays: [], queued: [], finished: [], stopped: [], handOvers: [], agents: [claude(), codex(), agy()], counts: {}, ...over });
+
+/** Each state, at a time of day, with the report it shows. */
+function scenarios() {
+  const night = day(3, 6);
+  const csv = relay({ id: "r0", ref: "r0", goal: "Add CSV export to the reports page", phase: "finished", status: "done", agent: null, endedAt: day(1, 12), tests: "0 failed, 22 passed", verification: { ok: true, full: true, checks: [{ command: "npm test", ok: true }] }, merged: false, spans: [{ agent: "sonnet", from: day(23, 14, 28), to: day(1, 12) }] });
+  const checkout = relay({ id: "r2", ref: "r2", project: "shop", path: "C:\\work\\shop", goal: "Show the delivery date at checkout", spans: [{ agent: "sonnet", from: day(1, 20), to: day(2, 41) }, { agent: "codex", from: day(2, 41), to: night, live: true }], startedAt: day(1, 20) });
+  return {
+    "running-night": { now: night, report: report(night, { relays: [checkout], finished: [csv], stopped: [{ tool: "claude", sessionId: "s1", cwd: "C:\\work\\shop", at: day(2, 41), ask: "Show the delivery date at checkout", busy: true }], agents: [claude({ state: "cooling", until: day(4, 20) }), codex({ window: { name: "five_hour", usedPercent: 38, resetsAt: day(6, 10) } }), agy()] }) },
+    "needs-you-morning": { now: day(7, 40), report: report(day(7, 40), { finished: [csv], stopped: [{ tool: "claude", sessionId: "s2", cwd: "C:\\work\\booking-api", at: day(6, 55), ask: "Fix the login redirect after a password reset", window: "five_hour", until: day(11, 0), busy: false, file: "x" }], agents: [claude({ state: "cooling", until: day(11, 0) }), codex(), agy()] }) },
+    "finished-morning": { now: day(8, 15), report: report(day(8, 15), { finished: [relay({ id: "r2", ref: "r2", project: "shop", goal: "Show the delivery date at checkout", phase: "finished", status: "done", agent: null, endedAt: day(5, 58), tests: "0 failed, 31 passed", verification: { ok: true, full: true, checks: [{ command: "npm test", ok: true }] }, merged: false, spans: [{ agent: "sonnet", from: day(1, 20), to: day(2, 41) }, { agent: "codex", from: day(2, 41), to: day(5, 58) }] }), csv] }) },
+    "waiting-reset": { now: day(4, 10), report: report(day(4, 10), { relays: [relay({ phase: "waiting", status: "waiting", agent: null, waitingUntil: day(4, 50), spans: [{ agent: "sonnet", from: day(0, 30), to: day(2, 5) }, { agent: "codex", from: day(2, 5), to: day(3, 52) }, { wait: true, from: day(3, 52), to: day(4, 50) }] })], agents: [claude({ state: "cooling", until: day(4, 50) }), codex({ state: "cooling", until: day(5, 30) }), agy()] }) },
+    "limit-afternoon": { now: day(15, 30), report: report(day(15, 30), { finished: [relay({ phase: "finished", status: "done", agent: null, endedAt: day(14, 2), tests: "0 failed, 12 passed", verification: { ok: true, full: true }, merged: true, spans: [{ agent: "sonnet", from: day(13, 10), to: day(14, 2) }] })], agents: [claude({ state: "cooling", until: day(18, 0) }), codex(), agy()] }) },
+    "paused-evening": { now: day(21, 0), report: report(day(21, 0), { paused: day(20, 34), relays: [relay({ phase: "interrupted", status: "running", agent: null, spans: [{ agent: "codex", from: day(19, 50), to: day(20, 34) }] })] }) },
+    "failed-midmorning": { now: day(10, 5), report: report(day(10, 5), { finished: [relay({ id: "r7", ref: "r7", project: "notes-sync", goal: "Sync notes when the laptop wakes", phase: "finished", status: "stuck", agent: null, endedAt: day(9, 20), summary: "No progress in 4 turns: the same 3 tests fail.", verification: { ok: false, full: true, problems: ["3 tests fail"] }, spans: [{ agent: "codex", from: day(7, 30), to: day(8, 40) }, { agent: "sonnet", from: day(8, 40), to: day(9, 20) }] })] }) },
+    "first-noon": { now: day(12, 0), report: report(day(12, 0), { firstVisit: true }) },
+    "idle-noon-short-job": { now: day(12, 30), report: report(day(12, 30), { finished: [relay({ id: "r9", ref: "r9", goal: "Rename the settings page", phase: "finished", status: "done", agent: null, endedAt: day(12, 18), tests: "0 failed, 7 passed", verification: { ok: true, full: true }, merged: true, spans: [{ agent: "sonnet", from: day(11, 58), to: day(12, 9) }, { agent: "codex", from: day(12, 9), to: day(12, 18) }] })] }) },
+    "two-days": { now: day(9, 0, 30), report: report(day(9, 0, 30), { relays: [relay({ goal: "Move the app to the new payments API", project: "billing", spans: [{ agent: "sonnet", from: day(10, 0), to: day(15, 0) }, { wait: true, from: day(15, 0), to: day(17, 30) }, { agent: "codex", from: day(17, 30), to: day(23, 50) }, { agent: "sonnet", from: day(23, 50), to: day(6, 0, 30) }, { agent: "codex", from: day(6, 0, 30), to: day(9, 0, 30), live: true }] })] }) },
+    "offline": { now: day(19, 30), report: null }
+  };
+}
+
+const TYPES = { ".html": "text/html; charset=utf-8", ".js": "text/javascript", ".css": "text/css", ".woff2": "font/woff2", ".txt": "text/plain" };
+const settingsDir = mkdtempSync(join(tmpdir(), "screens-settings-"));
+const settingsBody = { settings: st.settingsData(st.resolveSettings({ env: { CLI_BATON_CONFIG_DIR: settingsDir } })), canChange: true, broken: null, phone: [] };
+let current = null;
+const server = createServer((req, res) => {
+  const url = new URL(req.url, "http://x");
+  if (url.pathname === "/dashboard.json") { if (!current.report) { res.writeHead(503); return res.end("{}"); } res.writeHead(200, { "content-type": "application/json" }); return res.end(JSON.stringify(current.report)); }
+  if (url.pathname === "/settings.json") { res.writeHead(200, { "content-type": "application/json" }); return res.end(JSON.stringify(settingsBody)); }
+  const f = appFileMap().get(url.pathname);
+  if (!f) { res.writeHead(404); return res.end(); }
+  res.writeHead(200, { "content-type": TYPES[extname(f)] ?? "application/octet-stream" });
+  res.end(readFileSync(f));
+});
+await new Promise((ok) => server.listen(0, "127.0.0.1", ok));
+const base = `http://127.0.0.1:${server.address().port}`;
+
+const browser = await chromium.launch({ channel });
+const shots = [];
+const SIZES = { "": { width: 1120, height: 720, deviceScaleFactor: 1 } };
+async function shoot(look, name, sc, { size = SIZES[""], page: sheet = null, query = "", suffix = "" } = {}) {
+  current = sc;
+  const ctx = await browser.newContext({ viewport: { width: size.width, height: size.height }, deviceScaleFactor: size.deviceScaleFactor, timezoneId: "UTC", locale: "en-US", colorScheme: "dark" });
+  const page = await ctx.newPage();
+  await page.clock.setFixedTime(sc.now);
+  await page.goto(`${base}/app?look=${look}${query}#token=example-token`);
+  await page.waitForFunction(() => document.getElementById("say").textContent !== "Loading…");
+  await page.evaluate(() => document.fonts.ready);
+  if (sheet) { await page.click(`button[data-page="${sheet}"]`); await page.waitForTimeout(450); }
+  await page.waitForTimeout(400);
+  const file = join(out, `${look}--${name}${suffix}.png`);
+  await page.screenshot({ path: file });
+  shots.push(file);
+  await ctx.close();
+}
+const all = scenarios();
+for (const look of looks) {
+  for (const [name, sc] of Object.entries(all)) await shoot(look, name, sc);
+  for (const p of ["finished", "agents", "settings"]) await shoot(look, "running-night", all["running-night"], { page: p, suffix: `--${p}` });
+  await shoot(look, "running-night", all["running-night"], { size: { width: 560, height: 420, deviceScaleFactor: 2 }, suffix: "--200pc-small" });
+  await shoot(look, "finished-morning", all["finished-morning"], { query: "&solid=1", suffix: "--solid" });
+}
+await browser.close();
+server.close();
+console.log(`${shots.length} screenshots in ${out}`);

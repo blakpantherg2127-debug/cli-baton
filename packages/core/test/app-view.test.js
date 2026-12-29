@@ -1,0 +1,200 @@
+// D-330: the Windows app's screen is built from the dashboard's own report by one plain function,
+// so the look can change without touching what it says. These tests pin what it says in every
+// state: one plain sentence, only numbers and times the report holds, and "unknown" said as such.
+// No agent, no model, no browser: the report is built by hand in the shape dashboardReport returns.
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { appView, momentAt, testsWords, agentName, timeline } from "../src/app-view.js";
+
+const H = 3600000, M = 60000;
+const NOW = Date.UTC(2026, 11, 29, 9, 0);
+// Times read as "+3h" from NOW, so no test depends on the machine's time zone or language.
+const clock = { time: (t) => { const d = Math.round((t - NOW) / M); return d === 0 ? "now" : `${d > 0 ? "+" : ""}${d % 60 === 0 ? `${d / 60}h` : `${d}m`}`; }, day: () => "Tue", hour: (t) => `h${Math.round((t - NOW) / H)}` };
+const opts = { now: NOW, clock };
+
+const agents = (over = {}) => [
+  { target: "sonnet", adapter: "claude", provider: "anthropic-subscription", state: "ready", window: { name: "five_hour", usedPercent: 40, resetsAt: NOW + 2 * H }, ...over.claude },
+  { target: "codex", adapter: "codex", provider: "openai-subscription", state: "ready", window: null, ...over.codex }
+];
+const base = (more = {}) => ({ at: NOW, firstVisit: false, paused: null, relays: [], queued: [], finished: [], stopped: [], handOvers: [], agents: agents(), counts: {}, ...more });
+const relay = (more = {}) => ({ project: "reports-app", path: "/p/reports-app", id: "r1", ref: "r1", goal: "add CSV export to the reports page", branch: "baton/relay-r1", status: "running", phase: "running", agent: "codex", turns: 2, tests: "0 failed, 9 passed", startedAt: NOW - 3 * H, endedAt: null, verification: null, spans: [], ...more });
+
+test("tests are said in words only when the report has a count", () => {
+  assert.equal(testsWords("0 failed, 22 passed"), "22 tests pass");
+  assert.equal(testsWords("0 failed, 1 passed"), "1 test passes");
+  assert.equal(testsWords("3 failed, 22 passed"), "3 of 25 tests fail");
+  assert.equal(testsWords("1 failed, 0 passed"), "1 test fails");
+  assert.equal(testsWords("0 failed, 0 passed"), null, "nothing ran: no claim");
+  assert.equal(testsWords("passed"), null, "no count: no number invented");
+  assert.equal(testsWords(null), null);
+});
+
+test("agents go by the names people know, and an unknown one by its own id", () => {
+  assert.equal(agentName("claude"), "Claude Code");
+  assert.equal(agentName("codex"), "Codex");
+  assert.equal(agentName("agy"), "Antigravity");
+  assert.equal(agentName("sonnet", agents()), "Claude Code", "a target id, through the report's agents");
+  assert.equal(agentName("mystery-model", agents()), "mystery-model");
+  assert.equal(agentName(null), "An agent");
+});
+
+test("a first visit says nothing has happened yet, with no numbers", () => {
+  const v = appView(base({ firstVisit: true, agents: [] }), opts);
+  assert.equal(v.mood, "first");
+  assert.match(v.headline, /^Nothing has happened yet\./);
+  assert.doesNotMatch(v.headline + (v.detail ?? ""), /\d/);
+  assert.deepEqual(v.needs, []);
+  assert.equal(v.timeline.spans.length, 0);
+});
+
+test("can't reach cli-baton: offline, and nothing from an old report is shown as current", () => {
+  const v = appView(base({ relays: [relay()] }), { ...opts, offline: true });
+  assert.equal(v.mood, "offline");
+  assert.match(v.headline, /cli-baton isn't answering/);
+  assert.deepEqual(v.needs, []);
+  assert.deepEqual(v.agents, []);
+});
+
+test("running: which agent, on what, where, and the tests so far", () => {
+  const v = appView(base({ relays: [relay()] }), opts);
+  assert.equal(v.mood, "running");
+  assert.equal(v.headline, "Codex is working on “add CSV export to the reports page” in reports-app.");
+  assert.equal(v.detail, "Turn 3. 9 tests pass so far.", "two turns done, the third under way");
+});
+
+test("a long goal is cut on one line, and its words are kept as they are", () => {
+  const goal = "<b>fix</b> the login redirect so that " + "it works ".repeat(30) + "\nsecond line";
+  const v = appView(base({ relays: [relay({ goal })] }), opts);
+  assert.ok(v.headline.length < 160, v.headline);
+  assert.match(v.headline, /“<b>fix<\/b> the login redirect/, "the text is data: the look escapes it, this function doesn't rewrite it");
+  assert.doesNotMatch(v.headline, /second line/);
+});
+
+test("waiting for a reset: when it carries on, from the report's own reset time", () => {
+  const v = appView(base({ relays: [relay({ phase: "waiting", status: "waiting", agent: null, waitingUntil: NOW + 80 * M })], agents: agents({ claude: { state: "cooling", until: NOW + 80 * M }, codex: { state: "cooling", until: NOW + 3 * H } }) }), opts);
+  assert.equal(v.mood, "waiting");
+  assert.equal(v.headline, "Every agent is at its limit. “add CSV export to the reports page” carries on at +80m.");
+});
+
+test("an agent at its limit with nothing running says until when, and who is ready", () => {
+  const v = appView(base({ agents: agents({ claude: { state: "cooling", until: NOW + 2 * H } }) }), opts);
+  assert.equal(v.mood, "limit");
+  assert.equal(v.headline, "Claude Code is at its limit until +2h. Codex is ready.");
+});
+
+test("paused comes first: nothing starts, and since when", () => {
+  const v = appView(base({ paused: NOW - 30 * M, relays: [relay()] }), opts);
+  assert.equal(v.mood, "paused");
+  assert.equal(v.headline, "cli-baton is paused since -30m. Nothing starts until you resume.");
+  assert.equal(v.paused, true);
+});
+
+test("a session stopped at its limit needs you, with the one action that finishes it", () => {
+  const stopped = [{ tool: "claude", sessionId: "abc", cwd: "/p/booking-api", at: NOW - 40 * M, ask: "make the delivery date show at checkout", file: "/logs/abc.jsonl", window: "five_hour", until: NOW + H, busy: false }];
+  const v = appView(base({ stopped }), opts);
+  assert.equal(v.mood, "needs-you");
+  assert.equal(v.headline, "Claude Code stopped at its limit in booking-api. Another agent can finish it.");
+  assert.equal(v.needs.length, 1);
+  assert.deepEqual(v.needs[0].actions.map((a) => [a.label, a.path, a.body]), [["Finish it", "/pickup", { cwd: "/p/booking-api", tool: "claude", session: "abc" }], ["Not now", "/dismiss", { session: "claude|abc" }]]);
+});
+
+test("a stopped session in a folder without git says why nothing can finish it", () => {
+  const stopped = [{ tool: "codex", sessionId: "x", cwd: "/p/notes", at: NOW - 5 * M, ask: "t", why: "This folder isn't a git project.", hint: "git init", busy: false }];
+  const v = appView(base({ stopped }), opts);
+  assert.equal(v.needs[0].why, "This folder isn't a git project.");
+  assert.deepEqual(v.needs[0].actions.map((a) => a.label), ["Not now"]);
+});
+
+test("finished and checked: the work is ready to look at, with its real test count", () => {
+  const done = relay({ phase: "finished", status: "done", agent: null, endedAt: NOW - H, tests: "0 failed, 22 passed", verification: { ok: true, full: true }, merged: false, merge: { into: "main" } });
+  const v = appView(base({ finished: [done] }), opts);
+  assert.equal(v.mood, "finished");
+  assert.equal(v.headline, "“add CSV export to the reports page” is done and checked. 22 tests pass.");
+  assert.equal(v.finished[0].title, "add CSV export to the reports page");
+  assert.equal(v.finished[0].line, "reports-app, -1h, 22 tests pass");
+  assert.deepEqual(v.finished[0].actions.map((a) => a.label), ["Open a pull request", "Dismiss"]);
+});
+
+test("done work already merged, or with a pull request, offers no second one", () => {
+  const merged = relay({ phase: "finished", status: "done", endedAt: NOW - H, verification: { ok: true, full: true }, merged: true });
+  const withPr = relay({ id: "r2", ref: "r2", phase: "finished", status: "done", endedAt: NOW - H, verification: { ok: true, full: true }, merged: false, pr: "https://github.com/o/r/pull/7" });
+  const v = appView(base({ finished: [merged, withPr] }), opts);
+  assert.deepEqual(v.finished[0].actions.map((a) => a.label), ["Dismiss"]);
+  assert.equal(v.finished[1].pr, "https://github.com/o/r/pull/7");
+  assert.deepEqual(v.finished[1].actions.map((a) => a.label), ["Dismiss"]);
+});
+
+test("failed: what couldn't be finished, and its own first line of why", () => {
+  const stuck = relay({ phase: "finished", status: "stuck", endedAt: NOW - 2 * H, summary: "No progress in 4 turns: the same 3 tests fail.\nmore", verification: { ok: false, full: true, problems: ["3 tests fail"] } });
+  const v = appView(base({ finished: [stuck] }), opts);
+  assert.equal(v.mood, "failed");
+  assert.equal(v.headline, "“add CSV export to the reports page” couldn't be finished: No progress in 4 turns: the same 3 tests fail.");
+  assert.equal(v.needs[0].kind, "failed");
+});
+
+test("dismissed work isn't news, and an interrupted relay offers Resume", () => {
+  const gone = relay({ phase: "finished", status: "stuck", endedAt: NOW - 2 * H, dismissed: true });
+  const cut = relay({ id: "r9", ref: "r9", phase: "interrupted", status: "running", agent: null });
+  const v = appView(base({ finished: [gone], relays: [cut] }), opts);
+  assert.equal(v.mood, "needs-you");
+  assert.equal(v.needs.length, 1);
+  assert.deepEqual(v.needs[0].actions.map((a) => [a.label, a.path]), [["Resume", "/resume"], ["Dismiss", "/dismiss"]]);
+});
+
+test("nothing running and nothing new: the agents are ready, said plainly", () => {
+  const v = appView(base(), opts);
+  assert.equal(v.mood, "idle");
+  assert.equal(v.headline, "Nothing is running. Claude Code and Codex are ready.");
+});
+
+test("an agent that isn't signed in says so on the agents list", () => {
+  const v = appView(base({ agents: agents({ codex: { state: "unavailable", code: "AUTH_REQUIRED" } }) }), opts);
+  const codex = v.agents.find((a) => a.name === "Codex");
+  assert.equal(codex.state, "signed-out");
+  assert.equal(codex.line, "Not signed in");
+  const claude = v.agents.find((a) => a.name === "Claude Code");
+  assert.equal(claude.line, "60% left of its 5-hour limit, resets +2h");
+  assert.equal(v.agents.find((a) => a.name === "Codex" && a.state === "signed-out").left, null, "no reading: no number");
+});
+
+test("usage left is said only from a reading; without one, unknown", () => {
+  const v = appView(base(), opts);
+  assert.equal(v.agents.find((a) => a.name === "Codex").line, "Ready. Usage left unknown");
+});
+
+test("the timeline spans the work it has: 20 minutes, a night, or two days", () => {
+  const short = timeline(base({ relays: [relay({ spans: [{ agent: "sonnet", from: NOW - 20 * M, to: NOW - 2 * M }] })] }), opts);
+  assert.ok(short.to - short.from < 40 * M, "a 20-minute job isn't drawn on eight hours");
+  assert.ok(short.ticks.length >= 4 && short.ticks.length <= 12, `ticks: ${short.ticks.length}`);
+  const night = timeline(base({ relays: [relay({ spans: [{ agent: "sonnet", from: NOW - 8 * H, to: NOW - 4 * H }, { agent: "codex", from: NOW - 4 * H, to: NOW, live: true }] })] }), opts);
+  assert.deepEqual(night.spans.map((s) => s.name), ["Claude Code", "Codex"]);
+  assert.ok(night.ticks.length >= 4 && night.ticks.length <= 12);
+  const twoDays = timeline(base({ finished: [relay({ phase: "finished", status: "done", spans: [{ agent: "codex", from: NOW - 47 * H, to: NOW - 30 * H }, { agent: "sonnet", from: NOW - 20 * H, to: NOW - 1 * H }] })] }), opts);
+  assert.ok(twoDays.to - twoDays.from >= 47 * H);
+  assert.ok(twoDays.ticks.length <= 12, `ticks: ${twoDays.ticks.length}`);
+});
+
+test("with nothing to show the timeline is empty and says the span it looked at", () => {
+  const t = timeline(base(), opts);
+  assert.equal(t.spans.length, 0);
+  assert.equal(t.empty, "Nothing ran in the last 8 hours.");
+  assert.equal(t.to, NOW);
+});
+
+test("a wait for a reset is drawn as a wait, ending at the real reset", () => {
+  const t = timeline(base({ relays: [relay({ phase: "waiting", spans: [{ agent: "sonnet", from: NOW - 2 * H, to: NOW - H }, { wait: true, from: NOW - H, to: NOW + 30 * M }] })] }), opts);
+  const w = t.spans.find((s) => s.wait);
+  assert.equal(w.to, NOW + 30 * M);
+  assert.ok(t.to >= NOW + 30 * M, "the reset ahead is on the line");
+});
+
+test("the lens says what happened at a moment, from the spans and marks only", () => {
+  const r = relay({ spans: [{ agent: "sonnet", from: NOW - 4 * H, to: NOW - 2 * H }, { agent: "codex", from: NOW - 2 * H, to: NOW, live: true }] });
+  const stopped = [{ tool: "claude", sessionId: "s", cwd: "/p/reports-app", at: NOW - 2 * H, ask: "t", busy: true }];
+  const v = appView(base({ relays: [r], stopped }), opts);
+  assert.equal(momentAt(v, NOW - 3 * H).sentence, "Claude Code was working on “add CSV export to the reports page” in reports-app.");
+  assert.equal(momentAt(v, NOW - H).sentence, "Codex was working on “add CSV export to the reports page” in reports-app.");
+  assert.equal(momentAt(v, NOW).sentence, v.headline, "now is the headline");
+  assert.equal(momentAt(v, NOW - 6 * H).sentence, "Nothing was running.");
+  assert.equal(momentAt(v, NOW - 2 * H + 30000).sentence, "Claude Code stopped at its limit in reports-app.", "a mark close by wins");
+});

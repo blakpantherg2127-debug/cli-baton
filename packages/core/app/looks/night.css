@@ -1,0 +1,16 @@
+/* The night: the owner's design. Words on the deep top of the sky, the line on the dark front hill. */
+.app { --tint: #ffffff12; --drop: #00000040; }
+.time, .say, .detail { text-shadow: 0 1px 14px #0005; }
+.lens { --r: 50px; width: 128px; height: 104px; margin-left: -64px; background: linear-gradient(#ffffff1a, #ffffff05 40%, #ffffff14); }
+.track { color: #ffffff; }
+.tlabel { text-shadow: 0 1px 5px #10163fb0; }
+.seg.a-claude { background: #ff8a5c; color: #3a0f00; }
+.seg.a-codex { background: #4fe0bb; color: #00352a; }
+.seg.a-agy { background: #9db8ff; color: #0d1d4a; }
+.seg.a-gemini-cli, .seg.a-gemini { background: #c9a6ff; color: #2a0f52; }
+.seg.a-opencode, .seg.a-pi, .seg.a-other { background: #f0d77a; color: #3a2c00; }
+.seg.live { box-shadow: 0 0 0 2px #ffffffcc; }
+.mark { color: #fff3d6; }
+.mark.m-failed { color: #ff9d8f; }
+.mark.m-limit { color: #ffcf6b; }
+.app[data-mood="offline"] .sky { filter: grayscale(0.7) brightness(0.8); }
