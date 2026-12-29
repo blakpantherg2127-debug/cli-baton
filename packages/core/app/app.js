@@ -245,7 +245,7 @@ function firstPage() {
   out.push(el("p", { class: "lead", text: v.summary }));
   const chip = { ready: ["good", "ready"], "signed-out": ["bad", "sign in"], missing: ["warn", "not installed"], unknown: ["", "installed"] };
   for (const a of v.agents) out.push(el("div", { class: "li" }, [el("div", {}, [el("b", {}, [a.name, el("span", { class: `chip ${chip[a.state][0]}`, text: chip[a.state][1] })]), el("small", { text: a.line })]),
-    a.link ? el("a", { class: "do quiet", href: a.link.url, target: "_blank", rel: "noopener noreferrer", text: a.link.label }) : null]));
+    a.link ? el("a", { class: "do quiet", href: a.link.url, target: "_blank", rel: "noopener noreferrer", "aria-label": `${a.link.label}: ${a.name}`, text: a.link.label }) : null]));
   if (v.git) out.push(el("div", { class: "li" }, [el("div", {}, [el("b", {}, ["Git", el("span", { class: "chip warn", text: "missing" })]), el("small", { text: v.git.line })]), el("a", { class: "do quiet", href: v.git.link.url, target: "_blank", rel: "noopener noreferrer", text: v.git.link.label })]));
   const w = settingWords("takeover");
   out.push(el("div", { class: "li" }, [el("div", {}, [el("b", { text: w.label }), el("small", { text: `${w.help} Off until you turn it on.` })]),
