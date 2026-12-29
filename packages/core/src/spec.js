@@ -322,7 +322,7 @@ export function fromClaudeCode(text, { id } = {}) {
     if (m.type === "user" && m.message) {
       const words = textOfBlocks(m.message.content);
       const u = claudeUserTurn(m, words) ?? (!m.isMeta && !words.trim() && blocks.some(isPicture) ? { role: "user", text: PICTURE_ONLY } : null);
-      if (u) { out.push({ type: "turn", ts, ...u }); if (typed) queued.add(out.at(-1)); }
+      if (u) { out.push({ type: "turn", ts, ...u, ...(typed ? { whileWorking: true } : {}) }); if (typed) queued.add(out.at(-1)); }
     } else if (m.type === "assistant" && m.message) {
       lastModel = m.message.model ?? lastModel;
       const t = textOfBlocks(m.message.content);

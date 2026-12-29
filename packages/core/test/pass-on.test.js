@@ -43,7 +43,11 @@ async function handedOver(p, { from = "claude", to = "codex" } = {}) {
     return { ...r, text: h.text, sections: h.sections, gw };
   } finally { await gw.close?.(); }
 }
-const copyIn = (p, text, name) => { const m = text.split("\n").find((l) => l.includes(name)); assert.ok(m, `${name} is named in:\n${text}`); return join(p.cwd, /- (\.clibaton\/passed-on\/.+?)(?:, sent with|, sent without| \(was)/.exec(m)[1]); };
+const copyIn = (p, text, name) => {
+  const dir = /^Copies are in (\.clibaton\/passed-on\/\S+)\/$/m.exec(text)?.[1], file = [...text.matchAll(/(?:files\/[^,\n]+?|picture-\w+\.\w+)(?=,| \(from|$)/gm)].map((m) => m[0]).find((x) => x.endsWith(name));
+  assert.ok(dir && file, `${name} is named in:\n${text}`);
+  return join(p.cwd, dir, file);
+};
 
 test("a picture sent with the request goes along, inside the project, and the next agent is told to look", async () => {
   const p = place();
@@ -95,7 +99,7 @@ test("the agent's temp files go along: from disk, or from the log once they are 
   assert.equal(readFileSync(copyIn(p, r.text, "layout-plan.md"), "utf8"), "three columns, wider", "as it is on disk now");
   assert.equal(readFileSync(copyIn(p, r.text, "gone.md"), "utf8"), "first draft\nprices in euros $& $1", "put together from the log");
   assert.equal(readFileSync(copyIn(p, r.text, "made-by-shell.py"), "utf8"), "print(1)");
-  assert.doesNotMatch(r.text, /passed-on\S*index\.html/, "the project's own files are already there");
+  assert.doesNotMatch(r.text, /files\/index\.html/, "the project's own files are already there");
   // Picked up again after the temp folder was cleaned: the copy made earlier stays.
   rmSync(p.scratch, { recursive: true });
   const again = await handedOver(p);
@@ -109,7 +113,7 @@ test("keys stay behind: files named for them, and values in the others; so do bi
   p.user(say("Build the shop page now."));
   p.tool("Write", { file_path: f("run.sh", `curl -H "x: ${key}"`), content: "x" });
   p.tool("Write", { file_path: join(p.scratch, "logged.sh"), content: `TOKEN_X=${key}` });
-  f(".env", "A=1"); f("credentials.json", "{}"); f("server.pem", "x"); f("data.bin", Buffer.from([1, 0, 2])); f("huge.txt", "x".repeat(300000)); f("old.txt", "old");
+  f(".env", "A=1"); f("credentials.json", "{}"); f("server.pem", "x"); f("out.log", "noise"); f("data.bin", Buffer.from([1, 0, 2])); f("huge.txt", "x".repeat(300000)); f("old.txt", "old");
   utimesSync(join(p.scratch, "old.txt"), new Date(Date.now() - 9e8), new Date(Date.now() - 9e8));
   const r = await handedOver(p), dir = dirname(copyIn(p, r.text, "run.sh"));
   assert.deepEqual(readdirSync(dir).sort(), ["logged.sh", "run.sh"]);
@@ -175,7 +179,7 @@ test("Codex: pictures in its log, files attached in its app, and temp files it p
   assert.equal(r.sections.latest, "Use these prices for the page.");
   assert.match(r.text, /Pictures the user sent in this session[^\n]*\n- [^\n]*picture-1\.png, sent with: "Make the page look like this\."/);
   assert.equal(readFileSync(copyIn(p, r.text, "pasted.txt"), "utf8"), "the price list");
-  assert.match(r.text, /Files the user attached:\n[^\n]*pasted\.txt/);
+  assert.match(r.text, /Files the user attached: files\/pasted\.txt/);
   assert.equal(readFileSync(copyIn(p, r.text, "plan.md"), "utf8"), "two columns");
   const only = fromCodexRollout([msg(1, "user", { type: "input_image", image_url: `data:image/png;base64,${PNG}` })].join("\n"));
   assert.equal(only.find((x) => x.type === "turn").text, PICTURE_ONLY);

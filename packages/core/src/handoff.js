@@ -385,6 +385,7 @@ export function buildSkeleton(session, { recentTurns = 6, workspace } = {}) {
   if (sections.inProgress) sections.open = sections.open.filter((t) => !sections.inProgress.includes(t));
   if (wall && wall.turn >= (agentTurns.at(-1) ?? -1) - 1) sections.stopped = wall.text;
   sections.latest = lastAsk ? clip(String(lastAsk.text).trim(), MAX_USER_ITEM) : null;
+  if (lastAsk?.whileWorking) sections.latestAdds = true; // it adds to the request under way (D-303)
   const older = session.turns.slice(0, Math.max(0, session.turns.length - recentTurns));
   // Condensed older turns: only sentences that carry specifics survive. A test-run report is left out
   // when a later turn reports one too (D-216): the latest result is the one that matters.
@@ -518,7 +519,7 @@ export function renderHandoff(sections, { from, turns, earlier = true, history }
   const lines = [`## Session handoff`];
   lines.push(`You are continuing an existing session${from ? ` that was running on ${from}` : ""}${turns ? ` (${turns} turns so far)` : ""}. Treat this as your own working memory. When items conflict, the later one wins.`);
   if (sections.goal) lines.push(`Goal: ${sections.goal}`);
-  if (sections.latest) lines.push(`Latest request from the user: ${sections.latest}`);
+  if (sections.latest) lines.push(`Latest request from the user${sections.latestAdds ? " (typed while the agent was still at work on the one before it, so both count)" : ""}: ${sections.latest}`);
   // Where the work stands comes before the lists: an agent reads the top first (seen for real: with
   // this at the bottom, the next agent took up the latest request and left a half-done fix unfinished).
   if (sections.inProgress) lines.push(`In progress when the session stopped (finish this first): ${sections.inProgress}`);

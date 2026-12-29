@@ -1,8 +1,9 @@
 // Messages typed while Claude Code is still working (D-303). Record shapes as Claude Code writes them.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { fromClaudeCode } from "../src/spec.js";
-import { buildSkeleton } from "../src/handoff.js";
+import { fromClaudeCode, validateSession } from "../src/spec.js";
+import { buildSkeleton, renderHandoff } from "../src/handoff.js";
+import { askedFor } from "../src/relay.js";
 import { Session } from "../src/sessions.js";
 import { lastAsk, toldToStop } from "../src/stopped-sessions.js";
 import { turnOver, userTypedSince } from "../src/hand-over.js";
@@ -61,4 +62,17 @@ test("typing while Claude works means you are still in the session, so it isn't 
   const over = JSON.stringify({ ...base(4), type: "assistant", message: { role: "assistant", stop_reason: "end_turn", content: [{ type: "text", text: "Done." }] } });
   assert.equal(turnOver(logOf(user(1, "Go."), over), "claude"), true);
   assert.equal(turnOver(logOf(user(1, "Go."), over, queued(5, "and a footer")), "claude"), false, "it still has that to answer");
+});
+
+test("a message typed mid-work adds to the task under way, however it is worded", () => {
+  const A = "Build the shop page with three products.", B = "Use the blue logo in the header.";
+  const recs = fromClaudeCode([user(1, A), agent(2, tool), queued(3, B)].join("\n")), t = recs.filter((r) => r.type === "turn");
+  assert.equal(t[1].whileWorking, true); assert.equal(t[0].whileWorking, undefined);
+  assert.equal(validateSession(recs).ok, true);
+  assert.deepEqual(askedFor([A, B]), [B], "sent after it finished, it is a task of its own");
+  assert.deepEqual(askedFor([A, B], { midWork: new Set([B]) }), [A, B]);
+  const s = new Session("s-1");
+  for (const r of recs) s.apply(r);
+  const text = renderHandoff(buildSkeleton(s));
+  assert.match(text, /Latest request from the user \(typed while the agent was still at work on the one before it, so both count\): Use the blue logo/);
 });

@@ -2053,10 +2053,11 @@ const POSTPONED = new RegExp([
 /**
  * The user's messages a picked-up relay has to show done (D-226). The task that was interrupted: the
  * last message that starts a task, and everything said after it; a message that only adds to the one
- * before takes that one with it. With `all` (--keep-going), every request in the session.
+ * before takes that one with it, and so does one typed while the agent was still at work (`midWork`, D-303).
+ * With `all` (--keep-going), every request in the session.
  */
-export function askedFor(texts, { all = false } = {}) {
-  const adds = (t) => FOLLOW_UP.test(t) || HANDOFF_RE.supersede.test(t) || (HANDOFF_RE.constraint.test(t) && t.split(/\s+/).length < 25);
+export function askedFor(texts, { all = false, midWork = null } = {}) {
+  const adds = (t) => midWork?.has(t) || FOLLOW_UP.test(t) || HANDOFF_RE.supersede.test(t) || (HANDOFF_RE.constraint.test(t) && t.split(/\s+/).length < 25);
   const kept = texts.filter((t) => (isAsk(t) || adds(t)) && (!QUESTION.test(t) || REQUEST_QUESTION.test(t)));
   if (!kept.length) return texts.slice(0, 1);
   let from = kept.length - 1;
@@ -2074,7 +2075,7 @@ export function ledgerFrom(gw, st) {
   if (st.goal) return newLedger(st.goal);
   // "Leave that for later" holds until the user moves on to it, and with --keep-going later is now (seen
   // live, D-226: the agent did the postponed work and the check had it taken out again).
-  const texts = askedFor(userTexts(gw, st.sessionId), { all: st.keepGoing });
+  const texts = askedFor(userTexts(gw, st.sessionId), { all: st.keepGoing, midWork: midWork(gw, st.sessionId) });
   const [first, ...rest] = texts.map((t, i) => (st.keepGoing || i < texts.length - 1 ? askSentences(t).filter((s) => !POSTPONED.test(s)).join(" ") : t)).filter(Boolean);
   const L = newLedger(first ?? "");
   for (const t of rest) correct(L, t);
@@ -2224,7 +2225,12 @@ export async function turnBrief(gw, st, o, target) {
 
 /** The request a session is on: the task that was interrupted, not the session's first message (D-235). */
 function requestText(gw, id) {
-  return askedFor(userTexts(gw, id))[0] ?? "";
+  return askedFor(userTexts(gw, id), { midWork: midWork(gw, id) })[0] ?? "";
+}
+
+/** What the user typed while the agent was at work. */
+function midWork(gw, id) {
+  try { return new Set((gw.sessionStore.load(id).turns ?? []).filter((t) => t.whileWorking).map((t) => t.text)); } catch { return new Set(); }
 }
 
 /** What the user said in a session, without cli-baton's own prompts (kept when there is nothing else). */

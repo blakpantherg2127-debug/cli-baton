@@ -18,11 +18,14 @@ import { insideNeverTouch, neverTouch, readProjectSettings, settingValue } from 
 import { claudeQueuedLine, claudeQueuedMessage, claudeTurnLine, claudeUserTurn, codexUserText, fromCodexRollout, jsonLines, textOfBlocks } from "./spec.js";
 import { many } from "./words.js";
 
-const MAX = { pictures: 8, pictureBytes: 15e6, files: 12, fileBytes: 256 * 1024, notes: 60, noteBytes: 64 * 1024, indexChars: 2500 };
+const MAX = { pictures: 8, pictureBytes: 15e6, files: 10, fileBytes: 256 * 1024, notes: 60, noteBytes: 64 * 1024, indexChars: 2500 };
 const EXT = { "image/png": "png", "image/jpeg": "jpg", "image/gif": "gif", "image/webp": "webp", "application/pdf": "pdf" };
 const PICTURE_FILE = /\.(?:png|jpe?g|gif|webp|pdf)$/i;
 // Names that hold keys or sign-ins. What is inside any other text file still goes through the redactor.
 const SECRET_FILE = /^\.env|\.(?:pem|key|p12|pfx|jks|kdbx|sqlite3?|db)$|^id_(?:rsa|dsa|ecdsa|ed25519)|^\.?(?:credentials?|cookies?|auth|secrets?|netrc|npmrc|pgpass)(?:\.|$)/i;
+
+// What a command left in the scratch folder only to be read once: not worth a line, unless the agent wrote it itself.
+const OUTPUT_FILE = /\.(?:log|out|err|sha|code|pid|lock|tmp|bak)$/i;
 
 const fwd = (p) => String(p).replace(/\\/g, "/");
 /** Git Bash's /c/Users/… is C:\Users\… to everything else on Windows. */
@@ -119,7 +122,7 @@ function scratchFiles({ scratch, since }, sessionId) {
   const dir = dirs.find((d) => existsSync(d));
   if (!dir) return { dir: null, files: [] };
   const files = [];
-  try { for (const e of readdirSync(dir, { withFileTypes: true })) if (e.isFile() && !e.name.startsWith(".")) { const f = join(dir, e.name); if (!since || statSync(f).mtimeMs >= since) files.push(f); } } catch { /* unreadable */ }
+  try { for (const e of readdirSync(dir, { withFileTypes: true })) if (e.isFile() && !e.name.startsWith(".") && !OUTPUT_FILE.test(e.name)) { const f = join(dir, e.name); if (!since || statSync(f).mtimeMs >= since) files.push(f); } } catch { /* unreadable */ }
   return { dir, files };
 }
 
@@ -240,6 +243,13 @@ export function passedOnLine(r) {
   return ` Passing on ${parts.length > 1 ? `${parts.slice(0, -1).join(", ")} and ${parts.at(-1)}` : parts[0]} with it (copies in .clibaton/passed-on; the setting pass-on limits this).`;
 }
 
+/** One line per folder they came from, so a long path is said once. */
+function byFolder(files) {
+  const by = new Map();
+  for (const f of files) { const d = dirname(f.was); by.set(d, [...(by.get(d) ?? []), f.file]); }
+  return [...by].map(([d, list]) => `- ${list.join(", ")} (from ${d})`);
+}
+
 /**
  * The handoff's part about them for the agent `tool`, or "": where the copies are and what each is. An agent
  * isn't given its own notes: it reads those itself. `brief` leaves the notes' lines out, for a tight budget.
@@ -251,19 +261,19 @@ export function passedOnText(gw, id, { cwd = null, tool = null, mode = "all", br
     const dir = join(rootOf(gw, id), name), x = readIndex(dir);
     if (!x) continue;
     const here = fwd(cwd && inside(dir, cwd) ? relative(realPath(cwd), realPath(dir)) : dir), lines = [];
-    const pic = (p) => `- ${here}/${p.file}${p.words ? `, sent with: "${p.words}"` : ", sent without words"}`;
+    const pic = (p) => `- ${p.file}${p.words ? `, sent with: "${p.words}"` : ", sent without words"}`;
     const latest = (x.pictures ?? []).filter((p) => p.latest), older = (x.pictures ?? []).filter((p) => !p.latest);
     if (latest.length) lines.push(`The user's latest request came with ${latest.length === 1 ? "this picture. Look at it" : "these pictures. Look at them"} before you start:`, ...latest.map(pic));
     if (older.length) lines.push(`Pictures the user sent ${latest.length ? "earlier" : "in this session"} (look at one when the task refers to it):`, ...older.map(pic));
     const attached = (x.files ?? []).filter((f) => f.attached), temp = (x.files ?? []).filter((f) => !f.attached);
-    if (attached.length) lines.push("Files the user attached:", ...attached.map((f) => `- ${here}/${f.file} (was ${f.was})`));
-    if (temp.length) lines.push(`${NAMES[x.tool]}'s own working files from outside the project, copied (plans, scripts, results; read one when it helps, don't add them to the project):`, ...temp.map((f) => `- ${here}/${f.file} (was ${f.was})`));
+    if (attached.length) lines.push(`Files the user attached: ${attached.map((f) => f.file).join(", ")}`);
+    if (temp.length) lines.push(`${NAMES[x.tool]}'s own working files from outside the project, copied (plans, scripts, results; read one when it helps, don't add them to the project):`, ...byFolder(temp));
     if (x.notes?.length && mode === "all" && x.tool !== tool) {
       let used = 0;
       const shown = brief ? [] : x.notes.filter((l) => (used += l.length + 1) <= MAX.indexChars);
-      lines.push(`Notes ${NAMES[x.tool]} keeps about this project, with what the user corrected before. They can be out of date: the user's words and the code win. In full in ${here}/notes/${shown.length < x.notes.length ? ` (all ${x.notes.length} listed in MEMORY.md there)` : ""}${shown.length ? ":" : "."}`, ...shown);
+      lines.push(`Notes ${NAMES[x.tool]} keeps about this project, with what the user corrected before. They can be out of date: the user's words and the code win. In full in notes/${shown.length < x.notes.length ? ` (all ${x.notes.length} listed in notes/MEMORY.md)` : ""}${shown.length ? ":" : "."}`, ...shown);
     }
-    if (lines.length) out.push(lines.join("\n"));
+    if (lines.length) out.push([`Copies are in ${here}/`, ...lines].join("\n"));
   }
   return out.length ? `### Passed on with this session\n${out.join("\n")}` : "";
 }
