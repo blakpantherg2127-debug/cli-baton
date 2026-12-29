@@ -428,8 +428,8 @@ async function main() {
   }
   { const bad = numberProblem(rest); if (bad) { console.error(bad); return 2; } }
   // A misspelled option is an error, not ignored (D-218): `continue --shwo` ran a real agent turn.
-  // relay and dashboard check their own lists below.
-  if (!["relay", "dashboard", "help", "--help", "-h", "version", "--version", "-v", "__crash"].includes(cmd) && /^[a-z][\w-]*$/.test(cmd) && SELF_SOURCE.includes(`case "${cmd}":`)) {
+  // relay, dashboard and app check their own lists below.
+  if (!["relay", "dashboard", "app", "help", "--help", "-h", "version", "--version", "-v", "__crash"].includes(cmd) && /^[a-z][\w-]*$/.test(cmd) && SELF_SOURCE.includes(`case "${cmd}":`)) {
     // Options read outside the command's own block: hist's are parsed in history.js; `report --save`
     // goes on as `bug-report`.
     const extra = { hist: ["--grep", "--json"], report: [...commandOptions(SELF_SOURCE, HELP, "bug-report")] }[cmd] ?? [];
