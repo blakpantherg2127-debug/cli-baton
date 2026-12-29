@@ -64,6 +64,21 @@ jobs:
           if ($r.entry -notlike "$env:RUNNER_TEMP\dist\engine\*") { throw "it didn't use its own cli-baton: $($r.entry)" }
           Start-Sleep -Seconds 3
           if (Get-Process node -ErrorAction SilentlyContinue | Where-Object { $_.Path -like "$env:RUNNER_TEMP\dist\*" }) { throw "its node processes outlived it" }
+      - name: Windows' text size makes its text bigger
+        shell: powershell
+        run: |
+          $d = "$env:RUNNER_TEMP\app-text"; New-Item -ItemType Directory -Force $d | Out-Null
+          $env:CLI_BATON_APP_DATA = "$d\data"; $env:CLI_BATON_STATE_DIR = "$d\state"; $env:CLI_BATON_CONFIG_DIR = "$d\config"; $env:CLI_BATON_HOME = "$d\no-install"
+          # Settings > Accessibility > Text size at 200%, as Windows keeps it.
+          New-Item -Force HKCU:\Software\Microsoft\Accessibility | Out-Null
+          Set-ItemProperty HKCU:\Software\Microsoft\Accessibility TextScaleFactor 200 -Type DWord
+          $p = Start-Process "$env:RUNNER_TEMP\dist\cli-baton.exe" -ArgumentList "--smoke-test", "$d\smoke.json", "--smoke-shot", "$d\text-200.png" -PassThru
+          $done = $p.WaitForExit(180000)
+          Set-ItemProperty HKCU:\Software\Microsoft\Accessibility TextScaleFactor 100 -Type DWord
+          if (-not $done) { $p.Kill(); throw "it didn't finish within 3 minutes" }
+          $r = Get-Content "$d\smoke.json" -Raw | ConvertFrom-Json
+          Write-Host "with text at 200%, the page draws at $($r.dpr)x"
+          if (-not ($r.dpr -ge 1.9)) { throw "with Windows' text size at 200%, the app's text didn't get bigger" }
       - name: A task that is running carries on when the app ends or crashes
         shell: powershell
         run: |
@@ -310,4 +325,5 @@ jobs:
           path: |
             ${{ runner.temp }}\dist
             ${{ runner.temp }}\app-run\window.png
+            ${{ runner.temp }}\app-text\text-200.png
             ${{ runner.temp }}\app-run\smoke.json
