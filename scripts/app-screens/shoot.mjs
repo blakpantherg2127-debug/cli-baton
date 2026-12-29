@@ -198,12 +198,12 @@ const focusInfo = () => {
   const r = e.getBoundingClientRect(), cs = getComputedStyle(e);
   const label = e.getAttribute("aria-label") || (e.getAttribute("aria-labelledby") && document.getElementById(e.getAttribute("aria-labelledby"))?.textContent) || e.textContent || e.getAttribute("title") || "";
   const ring = (cs.outlineStyle !== "none" && parseFloat(cs.outlineWidth) > 0) || cs.boxShadow !== "none";
-  const id = e.id || e.dataset.page || `${e.tagName.toLowerCase()}:${label.trim().slice(0, 30)}`;
+  const id = e.id || e.dataset.page || `${e.tagName.toLowerCase()}:${label.trim().slice(0, 30)}${e.getAttribute("href") ? ` (${e.getAttribute("href")})` : ""}`;
   return { id, name: label.trim().replace(/\s+/g, " ").slice(0, 60), seen: r.width > 0 && r.height > 0 && r.bottom > 0 && r.top < innerHeight && r.right > 0 && r.left < innerWidth, ring };
 };
 const reachable = () => [...document.querySelectorAll("button, a[href], input, select, [role=slider], [role=switch], [tabindex='0']")]
   .filter((e) => { if (e.disabled || e.closest("[hidden]")) return false; const r = e.getBoundingClientRect(), cs = getComputedStyle(e); return r.width > 0 && r.height > 0 && cs.visibility !== "hidden" && cs.display !== "none"; })
-  .map((e) => { const label = e.getAttribute("aria-label") || e.textContent || ""; return e.id || e.dataset.page || `${e.tagName.toLowerCase()}:${label.trim().slice(0, 30)}`; });
+  .map((e) => { const label = e.getAttribute("aria-label") || e.textContent || ""; return e.id || e.dataset.page || `${e.tagName.toLowerCase()}:${label.trim().slice(0, 30)}${e.getAttribute("href") ? ` (${e.getAttribute("href")})` : ""}`; });
 async function walk(page, where, max = 60) {
   const seen = new Map();
   await page.evaluate(() => { document.activeElement?.blur(); window.scrollTo(0, 0); });
