@@ -4,7 +4,7 @@
 // No agent, no model, no browser: the report is built by hand in the shape dashboardReport returns.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { appView, momentAt, testsWords, agentName, timeline, settingWords, NOTHING_FINISHED } from "../src/app-view.js";
+import { appView, momentAt, testsWords, agentName, timeline, settingWords, NOTHING_FINISHED, plainError } from "../src/app-view.js";
 
 const H = 3600000, M = 60000;
 const NOW = Date.UTC(2026, 11, 29, 9, 0);
@@ -298,4 +298,12 @@ test("the app's settings have short words of their own, with no command in them"
 
 test("with nothing finished, the Finished page says so in three words, then what will show there", () => {
   assert.equal(NOTHING_FINISHED, "Nothing finished yet. Finished work shows here, ready to look at.");
+});
+
+test("a full drive or a file held by another program is said plainly, with what to do; other errors stay as they are", () => {
+  assert.equal(plainError("ENOSPC: no space left on device, open 'C:\\Users\\me\\.config\\cli-baton\\settings.json'"), "The drive is full, so cli-baton couldn't save that. Free some space, then try again.");
+  assert.equal(plainError("EBUSY: resource busy or locked, rename 'a' -> 'b'"), "Another program is using one of cli-baton's files, often antivirus checking it. Try again in a moment.");
+  assert.equal(plainError("EPERM: operation not permitted, open 'x'"), "Another program is using one of cli-baton's files, often antivirus checking it. Try again in a moment.");
+  assert.equal(plainError("no such setting"), "no such setting");
+  assert.equal(plainError(""), "");
 });
