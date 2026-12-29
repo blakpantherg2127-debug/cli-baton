@@ -59,6 +59,11 @@ test("an agent whose sign-in can't be read isn't called signed in", () => {
   assert.equal(v.agents[0].line, "Installed. Whether it is signed in couldn't be read.");
 });
 
+test("the takeover switch says it is off until you turn it on only while it is off", () => {
+  assert.match(firstStart({ agents: [], git: true, takeover: false }).takeoverLine, /Off until you turn it on\.$/);
+  assert.doesNotMatch(firstStart({ agents: [], git: true, takeover: true }).takeoverLine, /Off/);
+});
+
 test("/setup.json says what the watcher does: a startup entry with --relay counts as takeover on, as in Settings", async () => {
   const env = { HOME: tmp("first-home-"), CLI_BATON_CONFIG_DIR: tmp("first-cfg-") };
   const { loginItem } = await import("../src/autostart.js");

@@ -346,5 +346,7 @@ export function firstStart(setup) {
     : ready === 1 ? "One agent is ready. With a second one, cli-baton can finish the work when the first is at its limit."
     : git ? "Your agents are ready. Install Git too, then cli-baton can start."
     : "You're ready. When an agent stops at its limit, cli-baton notices.";
-  return { agents, git, summary, ready: ready > 0 && !git, takeover: Boolean(setup?.takeover) };
+  const takeover = Boolean(setup?.takeover);
+  const takeoverLine = `${settingWords("takeover").help}${takeover ? "" : " Off until you turn it on."}`;
+  return { agents, git, summary, ready: ready > 0 && !git, takeover, takeoverLine };
 }

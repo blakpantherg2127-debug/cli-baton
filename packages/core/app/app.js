@@ -248,7 +248,7 @@ function firstPage() {
     a.link ? el("a", { class: "do quiet", href: a.link.url, target: "_blank", rel: "noopener noreferrer", "aria-label": `${a.link.label}: ${a.name}`, text: a.link.label }) : null]));
   if (v.git) out.push(el("div", { class: "li" }, [el("div", {}, [el("b", {}, ["Git", el("span", { class: "chip warn", text: "missing" })]), el("small", { text: v.git.line })]), el("a", { class: "do quiet", href: v.git.link.url, target: "_blank", rel: "noopener noreferrer", text: v.git.link.label })]));
   const w = settingWords("takeover");
-  out.push(el("div", { class: "li" }, [el("div", {}, [el("b", { text: w.label }), el("small", { text: `${w.help} Off until you turn it on.` })]),
+  out.push(el("div", { class: "li" }, [el("div", {}, [el("b", { text: w.label }), el("small", { text: v.takeoverLine })]),
     el("button", { type: "button", class: "sw", role: "switch", "aria-checked": String(v.takeover), "aria-label": w.label, onclick: async () => { try { await api("/settings", { name: "takeover", value: v.takeover ? "off" : "on" }); } catch (e) { toast(e.message); } setupInfo = null; renderSheet(); loadSetup(); } })]));
   out.push(el("div", { class: "acts first-acts" }, [
     el("button", { type: "button", class: "do quiet", onclick: () => { setupInfo = null; renderSheet(); loadSetup(); } }, "Check again"),
