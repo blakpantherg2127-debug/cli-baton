@@ -222,6 +222,43 @@ jobs:
           Start-Sleep -Seconds 3
           Check (-not (Test-Path $dir)) "the app is gone"
           Check ((Test-Path "$script\.cli-baton-install.json") -and (Test-Path "$script\packages\core\bin\cli-baton.js")) "the install script's copy is untouched"
+
+          # 6. With an older install from before the app (0.2.0 at 06fa2ee, no /app page): the app uses its own
+          #    copy, with the same settings and state, and leaves the older one as it was.
+          $old = "$T\old-install"
+          # Through cmd, so that git's and npm's notes on stderr don't stop PowerShell.
+          cmd /c "git fetch -q --depth=1 origin 06fa2ee83db3c947b40c504b94eaa5a69fd623bd 2>&1 && git worktree add -q --detach `"$old`" FETCH_HEAD 2>&1"
+          Check ($LASTEXITCODE -eq 0) "the older cli-baton was checked out"
+          cmd /c "cd /d `"$old`" && npm ci --omit=dev --ignore-scripts --no-audit --no-fund >nul 2>&1"
+          Check ($LASTEXITCODE -eq 0) "its packages were installed"
+          Set-Content "$old\.cli-baton-install.json" '{"installedAt":1}'
+          $env:CLI_BATON_HOME = $old
+          $p = Run $setup @("--silent", "--dir", "`"$dir`"", "--no-start")
+          $p = Start-Process "$dir\cli-baton.exe" -ArgumentList "--smoke-test", "$T\smoke3.json" -PassThru
+          Check ($p.WaitForExit(180000)) "it started beside the older install"
+          $r = Get-Content "$T\smoke3.json" -Raw | ConvertFrom-Json
+          Write-Host "entry: $($r.entry), mood: $($r.mood)"
+          Check ($r.ok -and $r.mood -ne "offline" -and $r.entry -like "$dir\engine\*") "it used its own cli-baton, which has the app's page, and showed it"
+          $p = Run "$dir\cli-baton.exe" @("--uninstall", "--quiet")
+          Check (Wait-Gone "*\cli-baton-uninstall-*" 90) "the uninstaller finished"
+          Check ((Test-Path "$old\.cli-baton-install.json") -and (Test-Path "$old\packages\core\bin\cli-baton.js")) "the older install is untouched"
+
+          # 7. With cli-baton installed elsewhere and found only on PATH (as npm installs it, or the install script
+          #    in another folder): uninstalling the app leaves that install's watcher at login, hooks and skills.
+          Remove-Item Env:\CLI_BATON_HOME
+          $npm = "$T\npm-global"; New-Item -ItemType Directory -Force "$npm\node_modules" | Out-Null
+          Copy-Item "$env:RUNNER_TEMP\dist\engine\packages\core" "$npm\node_modules\cli-baton" -Recurse
+          Set-Content "$npm\cli-baton.cmd" "@node `"%~dp0node_modules\cli-baton\bin\cli-baton.js`" %*"
+          $env:Path = "$npm;$env:Path"
+          $startup = "$env:APPDATA\Microsoft\Windows\Start Menu\Programs\Startup\cli-baton-watch.vbs"
+          Set-Content $startup "' cli-baton watch at login (the other install's)"
+          $p = Run $setup @("--silent", "--dir", "`"$dir`"", "--no-start")
+          $p = Run "$dir\cli-baton.exe" @("--uninstall", "--quiet")
+          Check (Wait-Gone "*\cli-baton-uninstall-*" 90) "the uninstaller finished"
+          Start-Sleep -Seconds 3
+          Check (-not (Test-Path $dir)) "the app is gone"
+          Check (Test-Path $startup) "the other install's watcher at login stayed"
+          Remove-Item $startup
       - name: Pictures of the setup window and the uninstall question
         shell: powershell
         run: |
