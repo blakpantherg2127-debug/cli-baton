@@ -252,3 +252,29 @@ const SETTING_WORDS = {
 };
 /** The app's label, sentence and choice names for a setting, or null for one it doesn't show. */
 export function settingWords(name) { return SETTING_WORDS[name] ?? null; }
+
+const DOWNLOADS = {
+  claude: { label: "Get the Claude app", url: "https://claude.com/download" },
+  codex: { label: "Get the Codex app", url: "https://developers.openai.com/codex/app" }
+};
+
+/**
+ * The first start (D-333) from /setup.json: each agent found or not, signed in or not, git, and a
+ * sentence on where that leaves you. Links go to each maker's own download page; no command to paste.
+ */
+export function firstStart(setup) {
+  const agents = (setup?.agents ?? []).map((d) => {
+    const name = agentName(d.adapter);
+    if (!d.found) return { name, adapter: d.adapter, state: "missing", line: `Not on this computer. ${name} comes with its app: install it, sign in, then check again.`, link: DOWNLOADS[d.adapter] ?? null };
+    if (d.signedIn === false) return { name, adapter: d.adapter, state: "signed-out", line: `Installed, not signed in. Open ${name} and sign in, then check again.`, link: null };
+    if (d.signedIn === true) return { name, adapter: d.adapter, state: "ready", line: "Installed and signed in.", link: null };
+    return { name, adapter: d.adapter, state: "unknown", line: "Installed. Whether it is signed in couldn't be read.", link: null };
+  });
+  const ready = agents.filter((a) => a.state === "ready" || a.state === "unknown").length;
+  const git = setup?.git === false ? { line: "Git isn't on this computer. cli-baton keeps every step of the work with it, on a branch of its own, so it is needed.", link: { label: "Get Git for Windows", url: "https://git-scm.com/downloads/win" } } : null;
+  const summary = !ready ? "No agent is ready yet. Install one of these and sign in, then check again."
+    : ready === 1 ? "One agent is ready. With a second one, cli-baton can finish the work when the first is at its limit."
+    : git ? "Your agents are ready. Install Git too, then cli-baton can start."
+    : "You're ready. When an agent stops at its limit, cli-baton notices.";
+  return { agents, git, summary, ready: ready > 0 && !git, takeover: Boolean(setup?.takeover) };
+}

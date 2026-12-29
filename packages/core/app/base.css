@@ -98,6 +98,8 @@ button { font: inherit; color: inherit; background: none; border: 0; cursor: poi
 .seg-ctl { display: inline-flex; flex: none; background: var(--paper-2); border-radius: 18px; padding: 3px; }
 .seg-ctl button { padding: 6px 12px; border-radius: 15px; font-size: 13px; font-weight: 600; color: var(--ink-2); }
 .seg-ctl button[aria-checked="true"] { background: var(--act); color: var(--act-fg); }
+.sheet a.do { text-decoration: none; display: inline-flex; align-items: center; flex: none; }
+.first-acts { display: flex; gap: 10px; justify-content: flex-end; padding: 14px 0 8px; border-top: 1px solid var(--line); }
 .sheet .foot { font-size: 13px; color: var(--ink-2); padding: 12px 0 6px; border-top: 1px solid var(--line); }
 .sheet .foot a { color: var(--ink); font-weight: 600; }
 

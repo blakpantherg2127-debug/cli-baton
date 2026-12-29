@@ -54,7 +54,9 @@ function scenarios() {
     "first-noon": { now: day(12, 0), report: report(day(12, 0), { firstVisit: true }) },
     "idle-noon-short-job": { now: day(12, 30), report: report(day(12, 30), { finished: [relay({ id: "r9", ref: "r9", goal: "Rename the settings page", phase: "finished", status: "done", agent: null, endedAt: day(12, 18), tests: "0 failed, 7 passed", verification: { ok: true, full: true }, merged: true, spans: [{ agent: "sonnet", from: day(11, 58), to: day(12, 9) }, { agent: "codex", from: day(12, 9), to: day(12, 18) }] })] }) },
     "two-days": { now: day(9, 0, 30), report: report(day(9, 0, 30), { relays: [relay({ goal: "Move the app to the new payments API", project: "billing", spans: [{ agent: "sonnet", from: day(10, 0), to: day(15, 0) }, { wait: true, from: day(15, 0), to: day(17, 30) }, { agent: "codex", from: day(17, 30), to: day(23, 50) }, { agent: "sonnet", from: day(23, 50), to: day(6, 0, 30) }, { agent: "codex", from: day(6, 0, 30), to: day(9, 0, 30), live: true }] })] }) },
-    "offline": { now: day(19, 30), report: null }
+    "offline": { now: day(19, 30), report: null },
+    // The first start: Claude Code ready, Codex installed but not signed in, Git missing.
+    "first-start": { now: day(10, 0), report: report(day(10, 0), { firstVisit: true }), setup: { agents: [{ adapter: "claude", found: true, signedIn: true }, { adapter: "codex", found: true, signedIn: false }, { adapter: "gemini-cli", found: false }, { adapter: "agy", found: false }], git: false, seen: false, takeover: false } }
   };
 }
 
@@ -65,6 +67,7 @@ let current = null;
 const server = createServer((req, res) => {
   const url = new URL(req.url, "http://x");
   if (url.pathname === "/dashboard.json") { if (!current.report) { res.writeHead(503); return res.end("{}"); } res.writeHead(200, { "content-type": "application/json" }); return res.end(JSON.stringify(current.report)); }
+  if (url.pathname === "/setup.json") { res.writeHead(200, { "content-type": "application/json" }); return res.end(JSON.stringify(current.setup ?? { agents: [], git: true, seen: true, takeover: false })); }
   if (url.pathname === "/settings.json") { res.writeHead(200, { "content-type": "application/json" }); return res.end(JSON.stringify(settingsBody)); }
   const f = appFileMap().get(url.pathname);
   if (!f) { res.writeHead(404); return res.end(); }
@@ -107,10 +110,11 @@ async function shoot(look, name, sc, { size = SIZES[""], page: sheet = null, que
   await page.waitForFunction(() => document.getElementById("say").textContent !== "Loading…");
   await page.evaluate(() => document.fonts.ready);
   if (sheet) { await page.click(`button[data-page="${sheet}"]`); await page.waitForTimeout(450); }
+  if (sc.setup && !sc.setup.seen) await page.waitForSelector("#sheet-h", { timeout: 5000 });
   await page.waitForTimeout(400);
   const file = join(out, `${look}--${name}${suffix}.png`);
   await page.screenshot({ path: file });
-  if (!sheet) for (const p of await page.evaluate(check)) problems.push(`${look}--${name}${suffix}: ${p}`);
+  if (!sheet && !(sc.setup && !sc.setup.seen)) for (const p of await page.evaluate(check)) problems.push(`${look}--${name}${suffix}: ${p}`);
   shots.push(file);
   await ctx.close();
 }

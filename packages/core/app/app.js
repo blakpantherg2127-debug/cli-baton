@@ -3,7 +3,7 @@
 // Every text from a project or an agent goes into the page as text (textContent), never as markup.
 // Nothing moves by itself: the page redraws when the data changes, the minute turns or you drag the
 // lens, and it stops asking for data while the window is hidden.
-import { appView, momentAt, localClock, settingWords } from "/app/lib/app-view.js";
+import { appView, momentAt, localClock, settingWords, firstStart } from "/app/lib/app-view.js";
 
 // The looks the app can wear (D-330): the owner chose The night. A new look is a stylesheet and a sky painter in looks/.
 const LOOKS = { night: "The night" };
@@ -205,12 +205,38 @@ document.addEventListener("keydown", (e) => { if (e.key === "Escape" && page !==
 
 function renderSheet(focus = false) {
   const inner = $("sheet-in");
-  const parts = { finished: finishedPage, agents: agentsPage, settings: settingsPage, needs: needsPage }[page]?.() ?? [];
+  const parts = { finished: finishedPage, agents: agentsPage, settings: settingsPage, needs: needsPage, first: firstPage }[page]?.() ?? [];
   inner.replaceChildren(...parts);
   if (focus) $("sheet-h")?.focus({ preventScroll: true });
 }
 
 const h2 = (text) => el("h2", { id: "sheet-h", tabindex: "-1", text });
+
+// The first start (D-333): which agents were found and signed in, git, and the one switch. Shown until Done.
+let setupInfo = null;
+async function loadSetup() {
+  try { setupInfo = await api("/setup.json"); } catch (e) { setupInfo = { error: e.message }; }
+  if (page === "first") renderSheet();
+}
+function firstPage() {
+  const out = [h2("Welcome to cli-baton")];
+  if (!setupInfo) return [...out, el("p", { class: "lead", text: "Looking for your agents…" })];
+  if (setupInfo.error) return [...out, el("p", { class: "lead", text: `It couldn't look just now: ${setupInfo.error}` }), el("div", { class: "acts" }, [el("button", { type: "button", class: "do", onclick: () => { setupInfo = null; renderSheet(); loadSetup(); } }, "Try again")])];
+  const v = firstStart(setupInfo);
+  out.push(el("p", { class: "lead", text: v.summary }));
+  const chip = { ready: ["good", "ready"], "signed-out": ["bad", "sign in"], missing: ["warn", "not installed"], unknown: ["", "installed"] };
+  for (const a of v.agents) out.push(el("div", { class: "li" }, [el("div", {}, [el("b", {}, [a.name, el("span", { class: `chip ${chip[a.state][0]}`, text: chip[a.state][1] })]), el("small", { text: a.line })]),
+    a.link ? el("a", { class: "do quiet", href: a.link.url, target: "_blank", rel: "noopener noreferrer", text: a.link.label }) : null]));
+  if (v.git) out.push(el("div", { class: "li" }, [el("div", {}, [el("b", {}, ["Git", el("span", { class: "chip warn", text: "missing" })]), el("small", { text: v.git.line })]), el("a", { class: "do quiet", href: v.git.link.url, target: "_blank", rel: "noopener noreferrer", text: v.git.link.label })]));
+  const w = settingWords("takeover");
+  out.push(el("div", { class: "li" }, [el("div", {}, [el("b", { text: w.label }), el("small", { text: `${w.help} Off until you turn it on.` })]),
+    el("button", { type: "button", class: "sw", role: "switch", "aria-checked": String(v.takeover), "aria-label": w.label, onclick: async () => { try { await api("/settings", { name: "takeover", value: v.takeover ? "off" : "on" }); } catch (e) { toast(e.message); } setupInfo = null; renderSheet(); loadSetup(); } })]));
+  out.push(el("div", { class: "acts first-acts" }, [
+    el("button", { type: "button", class: "do quiet", onclick: () => { setupInfo = null; renderSheet(); loadSetup(); } }, "Check again"),
+    el("button", { type: "button", class: "do", onclick: async () => { try { await api("/setup-done", {}); } catch (e) { toast(e.message); } go("home"); } }, v.ready ? "Done" : "Continue anyway")
+  ]));
+  return out;
+}
 
 function needsPage() {
   return [h2("Needs you"), ...view.needs.map((n) => el("div", { class: "li" }, [el("div", {}, [el("b", { text: n.title }), n.why || n.line ? el("small", { text: n.why ?? n.line }) : null]), el("div", { class: "acts" }, actionButtons(n.actions))]))];
@@ -376,4 +402,6 @@ if (host) {
 
 await load();
 schedule(); tickClock();
+// Shown once, until Done is pressed: not in the small panel by the clock.
+if (!panel && !offline) { await loadSetup(); if (setupInfo && !setupInfo.error && !setupInfo.seen) go("first"); }
 document.fonts?.ready.then(glass);
