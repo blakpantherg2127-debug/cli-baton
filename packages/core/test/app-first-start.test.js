@@ -4,9 +4,9 @@
 // comes from.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, realpathSync, existsSync } from "node:fs";
+import { mkdtempSync, realpathSync, existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, dirname } from "node:path";
 import { firstStart } from "../src/app-view.js";
 import { serveDashboard } from "../src/dashboard.js";
 
@@ -57,6 +57,25 @@ test("an agent whose sign-in can't be read isn't called signed in", () => {
   const v = firstStart({ agents: [row("claude", true, null)], git: true });
   assert.equal(v.agents[0].state, "unknown");
   assert.equal(v.agents[0].line, "Installed. Whether it is signed in couldn't be read.");
+});
+
+test("/setup.json says what the watcher does: a startup entry with --relay counts as takeover on, as in Settings", async () => {
+  const env = { HOME: tmp("first-home-"), CLI_BATON_CONFIG_DIR: tmp("first-cfg-") };
+  const { loginItem } = await import("../src/autostart.js");
+  const item = loginItem({ env, args: ["--relay"] });
+  mkdirSync(dirname(item.file), { recursive: true });
+  writeFileSync(item.file, item.content);
+  const gw = { env, stateDir: null, sharedDir: tmp("first-shared-"), status: () => ({ targets: [] }), sessionStore: { list: () => [] }, redact: (s) => s, config: { targets: {} }, detected: [] };
+  const token = "first-start-token-0123456789";
+  const s = await serveDashboard({ gateway: gw, token, port: 0, cwds: () => [] });
+  const h = { authorization: `Bearer ${token}`, "content-type": "application/json" };
+  try {
+    const setup = await (await fetch(s.url + "/setup.json", { headers: h })).json();
+    const settings = await (await fetch(s.url + "/settings.json", { headers: h })).json();
+    const shown = settings.settings.find((x) => x.name === "takeover").value;
+    assert.equal(shown, true, "Settings counts the startup entry");
+    assert.equal(setup.takeover, shown, "the first start shows the same answer as Settings");
+  } finally { await s.close(); }
 });
 
 test("/setup.json and /setup-done: what the first start shows, and marking it seen; token only", async () => {
