@@ -105,7 +105,11 @@ jobs:
           function Watchers { @(Get-CimInstance Win32_Process -Filter "Name = 'node.exe'" | Where-Object { $_.CommandLine -like "*cli-baton.js`" `"watch`"*" -and $_.ExecutablePath -like "$env:RUNNER_TEMP\dist\*" }) }
           for ($i = 0; $i -lt 120 -and (Watchers).Count -eq 0; $i++) { Start-Sleep -Milliseconds 500 }
           $first = Watchers
-          if ($first.Count -ne 1) { Stop-Process -Id $p.Id -Force; throw "its watcher didn't start" }
+          if ($first.Count -ne 1) {
+            Get-CimInstance Win32_Process -Filter "Name = 'node.exe'" | ForEach-Object { Write-Host "node $($_.ProcessId): $($_.CommandLine)" }
+            Get-Content "$d\data\app.log" -Tail 20 -ErrorAction SilentlyContinue
+            Stop-Process -Id $p.Id -Force; throw "its watcher didn't start ($($first.Count) found)"
+          }
           Stop-Process -Id $first[0].ProcessId -Force
           for ($i = 0; $i -lt 60 -and -not (Watchers | Where-Object { $_.ProcessId -ne $first[0].ProcessId }); $i++) { Start-Sleep -Milliseconds 500 }
           $again = Watchers | Where-Object { $_.ProcessId -ne $first[0].ProcessId }
