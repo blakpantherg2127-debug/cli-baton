@@ -167,9 +167,35 @@ namespace CliBaton
             catch (Exception) { return Environment.OSVersion.VersionString; }
         }
 
+        /// <summary>
+        /// One log line without what could say who you are or what you work on: addresses beyond their site,
+        /// emails, quoted words (goals, prompts, project names), folders, keys and long codes, your user name and
+        /// the computer's name. What is left says what happened.
+        /// </summary>
         public static string Clean(string line)
         {
-            return Regex.Replace(line ?? "", "token=[^\\s&\"']+", "token=[hidden]");
+            var s = line ?? "";
+            s = Regex.Replace(s, "https?://(127\\.0\\.0\\.1|localhost)(:\\d+)?[^\\s\"'<>]*", "[the local page]", RegexOptions.IgnoreCase);
+            s = Regex.Replace(s, "https?://([^/\\s\"'<>:]+)[^\\s\"'<>]*", m => "[an address at " + m.Groups[1].Value.ToLowerInvariant() + "]", RegexOptions.IgnoreCase);
+            s = Regex.Replace(s, "[\\w.+-]+@[\\w-]+(\\.[\\w-]+)+", "[an email]");
+            s = Regex.Replace(s, "\u201c[^\u201d]*\u201d|\"[^\"]*\"|(?<=^|[\\s(:=\\[])'[^'\\r\\n]{1,300}'(?=$|[\\s),.;:\\]])", "[quoted words]");
+            s = Regex.Replace(s, "(?i)\\b[a-z]:[\\\\/][^\"'<>|\\r\\n]*|\\\\\\\\[^\\s\\\\]+\\\\[^\"'<>|\\r\\n]*|~[\\\\/][^\"'<>|\\r\\n]*|(?<![\\w.])/(users|home|tmp|var|mnt|private|opt|root|srv)/[^\"'<>|\\r\\n]*", "[a folder]");
+            s = Regex.Replace(s, "(?i)token=[^\\s&\"']+", "token=[hidden]");
+            s = Regex.Replace(s, "(?i)\\bbearer\\s+\\S+", "Bearer [hidden]");
+            s = Regex.Replace(s, "(?i)\\b(sk|pk|rk|ghp|gho|ghs|ghu|github_pat|xox[abpr]|glpat|AKIA)[-_]?[A-Za-z0-9_-]{8,}", "[a key]");
+            s = Regex.Replace(s, "[A-Za-z0-9+/_=-]{24,}", "[a long code]");
+            foreach (var name in Names())
+                s = Regex.Replace(s, "(?i)(?<![\\w])" + Regex.Escape(name) + "(?![\\w])", "[a name]");
+            return s;
+        }
+
+        /// <summary>Your user name, the folder of your profile and the computer's name: never in a report.</summary>
+        static IEnumerable<string> Names()
+        {
+            var all = new List<string> { Environment.UserName, Environment.MachineName, Path.GetFileName((Environment.GetFolderPath(Environment.SpecialFolder.UserProfile) ?? "").TrimEnd('\\')) };
+            var extra = Environment.GetEnvironmentVariable("CLI_BATON_REPORT_TEST_NAMES"); // CI: made-up names, as yours would be
+            if (!string.IsNullOrEmpty(extra)) all.AddRange(extra.Split('|'));
+            foreach (var n in all) if (!string.IsNullOrEmpty(n) && n.Trim().Length >= 3) yield return n.Trim();
         }
     }
 
