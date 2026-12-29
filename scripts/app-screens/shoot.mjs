@@ -10,7 +10,7 @@
 // It also checks each Home picture for what was seen wrong once (D-330), and fails if any comes back:
 // the lens leaving the window or covering an hour, a card or the words over the moon or the sun, a card
 // under the glass bar, the bottom bar over the timeline, a label cut off on the timeline, the house on
-// the timeline.
+// the timeline, a button cut off at a sheet's foot, a focus box around a heading.
 import { createServer } from "node:http";
 import { readFileSync, mkdirSync, mkdtempSync } from "node:fs";
 import { join, extname, dirname } from "node:path";
@@ -112,6 +112,18 @@ const check = () => {
       if (under?.closest(".card")) { out.push(`review 2, 5: a card is under the glass bar at ${Math.round(x)},${Math.round(y)}`); i = 8; break; }
     }
   }
+  // 6: a sheet's own buttons at its foot show whole, and a heading that is focused for screen readers
+  // shows no focus box (it isn't something to press).
+  const sh = box(document.getElementById("sheet"));
+  if (sh) for (const b of document.querySelectorAll("#sheet .first-acts button, #sheet .first-acts a")) {
+    const r = b.getBoundingClientRect();
+    if (r.top < sh.top - 0.5 || r.bottom > sh.bottom + 0.5 || r.left < sh.left - 0.5 || r.right > sh.right + 0.5) out.push(`review 2, 6: the button "${b.textContent}" is cut off`);
+  }
+  const f = document.activeElement;
+  if (f && f !== document.body && !f.matches("button, a, input, select, textarea, [role=slider], [role=switch], [role=radio], [role=checkbox]")) {
+    const cs = getComputedStyle(f);
+    if (cs.outlineStyle !== "none" && parseFloat(cs.outlineWidth) > 0) out.push(`review 2, 6: a focus box around "${f.textContent.trim().slice(0, 40)}"`);
+  }
   // 7: the lens never sits on an hour's label.
   for (const t of document.querySelectorAll(".tlabel")) if (hit(lens, t.getBoundingClientRect())) out.push(`review 2, 7: the lens covers the label "${t.textContent}"`);
   return out;
@@ -145,4 +157,4 @@ await browser.close();
 server.close();
 console.log(`${shots.length} screenshots in ${out}`);
 if (problems.length) { console.error(`What was seen wrong once is back:\n${problems.join("\n")}`); process.exit(1); }
-console.log("checked: the lens stays in the window and off the hours, nothing covers the moon or the sun, the bar leaves the timeline free and has no card under it, no label is cut off, the house is off the line");
+console.log("checked: the lens stays in the window and off the hours, nothing covers the moon or the sun, the bar leaves the timeline free and has no card under it, no label is cut off, the house is off the line, the first start shows its buttons whole and no focus box on its title");
