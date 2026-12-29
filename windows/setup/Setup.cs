@@ -107,6 +107,10 @@ namespace CliBaton.Setup
                     if (s == null) return "This installer holds no app (it was built without one).";
                     using (var zip = new ZipArchive(s, ZipArchiveMode.Read))
                     {
+                        // Enough room first: the new copy is unpacked beside the old one before they swap.
+                        long need = 0; foreach (var e in zip.Entries) need += e.Length;
+                        var short_ = TooLittleSpace(o.Dir, need + need / 10);
+                        if (short_ != null) { if (wasRunning) StartApp(o.Dir, "--tray"); return short_; }
                         int n = 0, all = zip.Entries.Count;
                         foreach (var e in zip.Entries)
                         {
@@ -136,7 +140,7 @@ namespace CliBaton.Setup
                     if (moved) { if (Directory.Exists(o.Dir)) TryDelete(o.Dir); Retry(() => Directory.Move(old, o.Dir)); }
                     TryDelete(fresh);
                     if (wasRunning) StartApp(o.Dir, "--tray");
-                    return "The new version couldn't be put in place (" + e.Message + "). The one you had is back as it was.";
+                    return Plain(e, o.Dir) ?? "The new version couldn't be put in place (" + e.Message + "). The one you had is back as it was.";
                 }
                 TryDelete(old);
 
@@ -169,7 +173,36 @@ namespace CliBaton.Setup
                 if (o.Start) Process.Start(new ProcessStartInfo(exe) { UseShellExecute = true, WorkingDirectory = o.Dir });
                 return null;
             }
-            catch (Exception e) { return e.Message; }
+            catch (Exception e) { TryDelete(o.Dir + ".new"); return Plain(e, o.Dir) ?? e.Message; }
+        }
+
+        /// <summary>
+        /// The two causes people can act on, in plain words: a file held by another program (antivirus checking
+        /// new files, a window open in the folder), and a full drive. Null for anything else.
+        /// </summary>
+        static string Plain(Exception e, string dir)
+        {
+            int code = e.HResult & 0xFFFF;
+            if (code == 112 || code == 39) return TooLittleSpace(dir, -1);
+            if (e is UnauthorizedAccessException || code == 32 || code == 33 || code == 5)
+                return "Another program is using a file in " + dir + ", so the installer couldn't change it. Often that is antivirus checking the new files, or a window open in that folder. Wait a minute, close anything open there, and run the installer again. Nothing you had was changed.";
+            return null;
+        }
+
+        /// <summary>What to say when the drive has less than `need` bytes free (any amount: -1), or null.</summary>
+        static string TooLittleSpace(string dir, long need)
+        {
+            try
+            {
+                var drive = new DriveInfo(Path.GetPathRoot(Path.GetFullPath(dir)));
+                long free = drive.AvailableFreeSpace;
+                // A test can say how much is free, so CI can try a full drive.
+                long told; if (long.TryParse(Environment.GetEnvironmentVariable("CLI_BATON_SETUP_FREE_MB"), out told)) free = told << 20;
+                if (need >= 0 && free >= need) return null;
+                var needMb = need >= 0 ? (need >> 20) + 1 : 0;
+                return "There isn't enough free space on drive " + drive.Name.TrimEnd('\\') + (needMb > 0 ? ": cli-baton needs about " + needMb + " MB and " + (free >> 20) + " MB is free" : "") + ". Free some space, for example by emptying the Recycle Bin, and run the installer again. Nothing you had was changed.";
+            }
+            catch (Exception) { return need >= 0 ? null : "The drive is full. Free some space and run the installer again. Nothing you had was changed."; }
         }
 
         /// <summary>Asks a running app to quit (it listens for this), and waits for it. True if one was running.</summary>
