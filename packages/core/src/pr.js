@@ -7,6 +7,7 @@ import { mkdtempSync, writeFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { runProcess, findExecutable } from "./process.js";
+import { times } from "./words.js";
 
 async function run(bin, args, cwd, env) {
   try {
@@ -150,7 +151,7 @@ export function prBody({ goal, requirements = [], testsBefore, testsAfter, turns
   lines.push("## Agents and turns", "");
   const per = {};
   for (const x of turns) per[x.target] = (per[x.target] ?? 0) + 1;
-  lines.push(`${turns.length} turn${turns.length === 1 ? "" : "s"}: ${Object.entries(per).map(([a, n]) => `${a} ${n}`).join(", ") || "none"}.${earlySwitches ? ` Switched early ${earlySwitches} time${earlySwitches === 1 ? "" : "s"} before a usage limit.` : ""}${rollbacks ? ` Rolled back ${rollbacks} time${rollbacks === 1 ? "" : "s"} when the same tests kept failing.` : ""}`, "");
+  lines.push(`${turns.length} turn${turns.length === 1 ? "" : "s"}: ${Object.entries(per).map(([a, n]) => `${a} ${n}`).join(", ") || "none"}.${earlySwitches ? ` Switched early ${times(earlySwitches)} before a usage limit.` : ""}${rollbacks ? ` Rolled back ${times(rollbacks)} when the same tests kept failing.` : ""}`, "");
   lines.push("## Notes for review", "");
   if (review.length) for (const r of review) lines.push(`- ${String(r).trim()}`);
   else lines.push("- Nothing in particular was flagged. Read the diff as you would any pull request.");

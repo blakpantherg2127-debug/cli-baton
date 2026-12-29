@@ -1488,7 +1488,7 @@ async function runRelay(gw, o) {
       const tree = (await git(o.cwd, ["rev-parse", "HEAD^{tree}"], o.signal)).out;
       const noChange = Boolean(st.base) && (await git(o.cwd, ["rev-parse", `${st.base}^{tree}`], o.signal)).out === tree;
       const sw = `${st.switches?.length ? `, switching agents ${times(st.switches.length)} on its own` : ""}${st.earlySwitches?.length ? `, switched early ${times(st.earlySwitches.length)} before a usage limit` : ""}`;
-      const rolled = st.rollbacks?.length ? `, rolling back ${st.rollbacks.length} time${st.rollbacks.length === 1 ? "" : "s"} when the same tests kept failing` : "";
+      const rolled = st.rollbacks?.length ? `, rolling back ${times(st.rollbacks.length)} when the same tests kept failing` : "";
       // Interrupted work lives outside completed turns, but its agents still contributed.
       const cutOff = [...(st.partials ?? []), ...(st.recoveries ?? [])];
       const agents = new Set([...st.turns, ...cutOff].map((t) => t.target));

@@ -99,7 +99,7 @@ test("relay: the same failures after two turns on the same files roll the branch
     const notes = gw.sessions.get(st.sessionId).notes;
     assert.ok(notes.some((n) => n.kind === "fact" && /^Already tried, and it failed the same way: changing lib\.js/.test(n.text)), JSON.stringify(notes));
     assert.ok(info.some((s) => s.includes(`rolled back 2 commits to ${rb.to.slice(0, 8)}: same 2 failures; the next agent is told not to repeat changing lib.js`)), info.join("\n"));
-    assert.match(st.summary, /rolling back 1 time when the same tests kept failing/);
+    assert.match(st.summary, /rolling back once when the same tests kept failing/);
     // Only the relay's own branch moved.
     assert.equal(git(dir, "rev-parse", "main"), mainBefore);
   } finally { await gw.close(); }
