@@ -159,7 +159,7 @@ function finishedList(report, now, clock) {
     if (r.merged === false && !r.pr && r.branch) actions.push({ label: "Open a pull request", path: "/pr", body: { project: r.path, id: String(r.ref) } });
     actions.push({ label: "Dismiss", path: "/dismiss", body: { project: r.path, id: String(r.ref) } });
     return {
-      title: oneLine(r.goal) || "A task", project: r.project ?? null, at: r.endedAt ?? null, tests, verified: isVerified(r), branch: r.branch ?? null, into: r.merge?.into ?? null,
+      title: oneLine(r.goal) || "A task", card: `${quoted(r.goal)} ${isVerified(r) ? "is ready" : "is done, not fully checked"}`, project: r.project ?? null, at: r.endedAt ?? null, tests, verified: isVerified(r), branch: r.branch ?? null, into: r.merge?.into ?? null,
       merged: r.merged ?? null, pr: r.pr ?? null, checks: r.verification?.checks ?? [], problems: r.verification?.problems ?? [],
       line: [r.project, r.endedAt ? when(r.endedAt) : null, tests].filter(Boolean).join(", "), actions
     };

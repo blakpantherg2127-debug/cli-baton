@@ -146,6 +146,13 @@ test("an unfinished task says why in plain words, never the relay's own log line
   assert.equal(limit.headline, "“Show the delivery date at checkout.” couldn't be finished: every agent reached its limit first.");
 });
 
+test("finished work's card quotes the request, so a request ending in a full stop still reads", () => {
+  const done = relay({ goal: "Show the delivery date at checkout.", phase: "finished", status: "done", endedAt: NOW - H, tests: "0 failed, 1 passed", verification: { ok: true, full: true }, merged: false });
+  assert.equal(appView(base({ finished: [done] }), opts).finished[0].card, "“Show the delivery date at checkout.” is ready");
+  const unchecked = { ...done, verification: { ok: true, full: false } };
+  assert.equal(appView(base({ finished: [unchecked] }), opts).finished[0].card, "“Show the delivery date at checkout.” is done, not fully checked");
+});
+
 test("dismissed work isn't news, and an interrupted relay offers Resume", () => {
   const gone = relay({ phase: "finished", status: "stuck", endedAt: NOW - 2 * H, dismissed: true });
   const cut = relay({ id: "r9", ref: "r9", phase: "interrupted", status: "running", agent: null });
