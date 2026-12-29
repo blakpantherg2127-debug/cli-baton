@@ -63,6 +63,27 @@ jobs:
           if ($r.entry -notlike "$env:RUNNER_TEMP\dist\engine\*") { throw "it didn't use its own cli-baton: $($r.entry)" }
           Start-Sleep -Seconds 3
           if (Get-Process node -ErrorAction SilentlyContinue | Where-Object { $_.Path -like "$env:RUNNER_TEMP\dist\*" }) { throw "its node processes outlived it" }
+      - name: A task that is running carries on when the app ends or crashes
+        shell: powershell
+        run: |
+          $d = "$env:RUNNER_TEMP\app-relay"; New-Item -ItemType Directory -Force $d | Out-Null
+          $env:CLI_BATON_APP_DATA = "$d\data"; $env:CLI_BATON_STATE_DIR = "$d\state"; $env:CLI_BATON_CONFIG_DIR = "$d\config"; $env:CLI_BATON_HOME = "$d\no-install"
+          $env:CLI_BATON_APP_ENTRY = "$env:GITHUB_WORKSPACE\windows\test\stand-in-engine.mjs"
+          $env:CLI_BATON_STAND_IN_REAL = "$env:RUNNER_TEMP\dist\engine\packages\core\bin\cli-baton.js"
+          $env:CLI_BATON_STAND_IN_PIDS = "$d\pids"
+          $p = Start-Process "$env:RUNNER_TEMP\dist\cli-baton.exe" -ArgumentList "--tray" -PassThru
+          for ($i = 0; $i -lt 120 -and -not ((Test-Path "$d\pids\dashboard.pid") -and (Test-Path "$d\pids\watch.pid")); $i++) { Start-Sleep -Milliseconds 500 }
+          Get-Content "$d\data\app.log" -ErrorAction SilentlyContinue
+          if (-not (Test-Path "$d\pids\watch.pid")) { throw "the stand-in engine didn't start" }
+          $relays = @("dashboard", "watch") | ForEach-Object { [int](Get-Content "$d\pids\$_.pid") }
+          Stop-Process -Id $p.Id -Force
+          Start-Sleep -Seconds 3
+          $engine = Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -like "*stand-in-engine.mjs*" -and $_.CommandLine -notlike "*--relay*" }
+          $left = $relays | Where-Object { Get-Process -Id $_ -ErrorAction SilentlyContinue }
+          $relays | ForEach-Object { Stop-Process -Id $_ -Force -ErrorAction SilentlyContinue }
+          if ($engine) { throw "the dashboard or the watcher outlived the app" }
+          if ($left.Count -ne 2) { throw "a relay started by the dashboard or the watcher ended with the app" }
+          Write-Host "both relays still ran after the app was killed; its dashboard and watcher had ended"
       - name: Hidden by the clock, it uses close to no processor
         shell: powershell
         run: |

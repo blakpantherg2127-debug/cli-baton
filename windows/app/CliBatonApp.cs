@@ -125,7 +125,8 @@ namespace CliBaton
 
     /// <summary>
     /// The engine: `cli-baton dashboard --port 0` (the page and its data) and `cli-baton watch` (which notices
-    /// limits), each in a job object, so they end with the app even when it is killed.
+    /// limits), each in a job object, so they end with the app even when it is killed. A relay either of them
+    /// starts is not in it: a task carries on when the app quits, crashes or updates.
     /// </summary>
     class Engine : IDisposable
     {
@@ -976,14 +977,18 @@ namespace CliBaton
         [StructLayout(LayoutKind.Sequential)]
         struct ExtendedLimits { public BasicLimits Basic; public IoCounters Io; public UIntPtr ProcessMemoryLimit, JobMemoryLimit, PeakProcessMemoryUsed, PeakJobMemoryUsed; }
 
-        /// <summary>A job whose processes end when the app ends, however it ends.</summary>
+        /// <summary>
+        /// A job whose processes end when the app ends, however it ends. Only the processes put in it: what
+        /// they start themselves (a relay, its agent) is outside it and carries on, because Node's detached
+        /// spawn alone doesn't leave a job (D-331).
+        /// </summary>
         public static IntPtr CreateKillOnCloseJob()
         {
             try
             {
                 var job = CreateJobObject(IntPtr.Zero, null);
                 var info = new ExtendedLimits();
-                info.Basic.LimitFlags = 0x2000; // JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
+                info.Basic.LimitFlags = 0x2000 | 0x1000; // JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE | JOB_OBJECT_LIMIT_SILENT_BREAKAWAY_OK
                 SetInformationJobObject(job, 9, ref info, Marshal.SizeOf(typeof(ExtendedLimits)));
                 return job;
             }
