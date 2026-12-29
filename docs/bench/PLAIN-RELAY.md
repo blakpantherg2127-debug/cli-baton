@@ -28,6 +28,22 @@ a hidden check, the project's own tests and its type check.
 nothing to catch, and it isn't free. What relay adds is carrying on past a usage limit
 ([RelayBench](RELAY.md): 8 of 8 finished, against 1 of 8 with nobody there).
 
+## Again, five days later (2026-12-28, 8 runs each)
+
+The same tasks with Codex (gpt-6.1-sol) first and Claude Opus checking, after changes to what the check reads and runs.
+
+| | right when it said "done" | wrong "done" | seconds (average) | tokens (average) |
+| --- | --- | --- | --- | --- |
+| plain, Codex | 8 of 8 | 0 | 85 | 29,752 |
+| relay, Codex first | 8 of 8 | 0 | 120 | 37,363 |
+
+Relay took 41% longer and used 26% more tokens, against 62% and 46% for Codex first in the round above.
+
+**The check caught a real mistake.** On cli-args the agent's first version passed the project's tests, and the check sent it
+back: the help text was indented wrongly for options without a short name. That version fails one of the eight hidden tests; the
+one after it passes all eight. In the other seven tasks it sent nothing back. The plain prompt got cli-args right this time,
+so this shows that the check can catch a mistake, not that relay is right more often.
+
 ## Limits (read before citing)
 
 - **The tasks are clear and small:** most took an agent about a minute. Vague requests, long jobs and weaker
@@ -35,7 +51,8 @@ nothing to catch, and it isn't free. What relay adds is carrying on past a usage
 - **One judge's check was wrong and was changed after the runs.** The Denque.from check wanted `capacity: 2`
   to trim three starting items; the request only says to pass options on, and the constructor itself
   doesn't trim. That line was dropped and the four recorded results, both arms alike, were judged again.
-  Before that, each row read 7 of 8.
+  Before that, each row read 7 of 8. The check in the
+  repository still had that line until 2026-12-28, so denque-from was judged again in the second round too, both arms alike.
 - **Eight runs a row** can't show a rare failure: 0 of 16 still allows a rate of up to about 20%.
 - Earlier results with scripted agents ([REAL-REPOS.md](REAL-REPOS.md)) show what the check catches when an
   agent does go wrong. They don't show how often real ones do.
