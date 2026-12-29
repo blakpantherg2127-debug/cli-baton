@@ -199,6 +199,8 @@ jobs:
           Check (Wait-Gone "*\cli-baton-uninstall-*" 90) "the uninstaller finished"
           Start-Sleep -Seconds 3
           Check (-not (Test-Path $dir)) "the app's folder is gone"
+          for ($i = 0; $i -lt 40 -and (Get-ChildItem ([IO.Path]::GetTempPath()) -Directory -Filter "cli-baton-uninstall-*"); $i++) { Start-Sleep -Milliseconds 250 }
+          Check (-not (Get-ChildItem ([IO.Path]::GetTempPath()) -Directory -Filter "cli-baton-uninstall-*")) "nothing is left in the temp folder"
           Check (-not (Test-Path HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\cli-baton)) "it left Installed apps"
           Check (-not (Test-Path "$env:APPDATA\Microsoft\Windows\Start Menu\Programs\cli-baton.lnk")) "it left the Start menu"
           Check (-not (RunKey)) "it no longer starts with Windows"
