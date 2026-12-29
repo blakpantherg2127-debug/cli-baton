@@ -154,6 +154,8 @@ for (const look of looks) {
   for (const p of ["finished", "agents", "settings"]) await shoot(look, "running-night", all["running-night"], { page: p, suffix: `--${p}` });
   await shoot(look, "running-night", all["running-night"], { size: { width: 560, height: 420, deviceScaleFactor: 2 }, suffix: "--200pc-small" });
   await shoot(look, "finished-morning", all["finished-morning"], { query: "&solid=1", suffix: "--solid" });
+  // The panel by the clock, at the size the app opens it (380 by 460).
+  for (const n of ["running-night", "needs-you-morning"]) await shoot(look, n, all[n], { size: { width: 380, height: 460, deviceScaleFactor: 1 }, query: "&panel=1", suffix: "--panel" });
 }
 await browser.close();
 server.close();

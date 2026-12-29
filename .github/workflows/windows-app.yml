@@ -222,6 +222,25 @@ jobs:
           Start-Sleep -Seconds 3
           Check (-not (Test-Path $dir)) "the app is gone"
           Check ((Test-Path "$script\.cli-baton-install.json") -and (Test-Path "$script\packages\core\bin\cli-baton.js")) "the install script's copy is untouched"
+      - name: Pictures of the setup window and the uninstall question
+        shell: powershell
+        run: |
+          $T = "$env:RUNNER_TEMP\pics"; $P = "$env:RUNNER_TEMP\out\pictures"; New-Item -ItemType Directory -Force $T, $P | Out-Null
+          $env:CLI_BATON_APP_DATA = "$T\data"; $env:CLI_BATON_STATE_DIR = "$T\state"; $env:CLI_BATON_CONFIG_DIR = "$T\config"; $env:CLI_BATON_HOME = "$T\no-install"
+          $setup = "$env:RUNNER_TEMP\out\cli-baton-setup.exe"; $dir = "$T\Programs\cli-baton"; $pic = "$env:GITHUB_WORKSPACE\windows\test\window-picture.ps1"
+          # The setup window as a first-time user sees it; it is closed without installing.
+          $w = Start-Process $setup -PassThru
+          & $pic -Like $setup -Title "Install cli-baton" -Out "$P\setup-window.png"
+          Stop-Process -Id $w.Id -Force
+          # The uninstall question, from an install; answered by closing it, so nothing is removed.
+          $p = Start-Process $setup -ArgumentList "--silent", "--dir", "`"$dir`"", "--no-start", "--no-autostart" -PassThru; $null = $p.Handle
+          if (-not $p.WaitForExit(300000) -or $p.ExitCode -ne 0) { throw "the install for the pictures failed" }
+          Start-Process "$dir\cli-baton.exe" -ArgumentList "--uninstall" | Out-Null
+          & $pic -Like "*\cli-baton-uninstall-*" -Title "Uninstall cli-baton" -Out "$P\uninstall-question.png"
+          Get-Process | Where-Object { $_.Path -like "*\cli-baton-uninstall-*" } | Stop-Process -Force
+          if (-not (Test-Path "$dir\cli-baton.exe")) { throw "closing the question removed something" }
+          $p = Start-Process "$dir\cli-baton.exe" -ArgumentList "--uninstall", "--quiet" -PassThru; $null = $p.Handle; $null = $p.WaitForExit(120000)
+          for ($i = 0; $i -lt 360 -and (Get-Process | Where-Object { $_.Path -like "*\cli-baton-uninstall-*" }); $i++) { Start-Sleep -Milliseconds 250 }
       - uses: actions/upload-artifact@v4
         if: always()
         with:
