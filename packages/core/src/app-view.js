@@ -290,6 +290,9 @@ const SETTING_WORDS = {
   "keep-awake": { label: "Keep the computer awake", help: "While an agent works, the computer doesn't go to sleep by itself.", choices: { on: "Yes", "plugged-in": "When plugged in", off: "No" } }
 };
 /** The app's label, sentence and choice names for a setting, or null for one it doesn't show. */
+/** The Finished page with nothing on it. */
+export const NOTHING_FINISHED = "Nothing finished yet. Finished work shows here, ready to look at.";
+
 export function settingWords(name) { return SETTING_WORDS[name] ?? null; }
 
 // Where each agent comes from, for someone who never opens a terminal (D-334). The Claude and Codex desktop

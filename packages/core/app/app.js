@@ -3,7 +3,7 @@
 // Every text from a project or an agent goes into the page as text (textContent), never as markup.
 // Nothing moves by itself: the page redraws when the data changes, the minute turns or you drag the
 // lens, and it stops asking for data while the window is hidden.
-import { appView, momentAt, localClock, settingWords, firstStart } from "/app/lib/app-view.js";
+import { appView, momentAt, localClock, settingWords, firstStart, NOTHING_FINISHED } from "/app/lib/app-view.js";
 
 // The looks the app can wear (D-330): The night is the one it uses. A new look is a stylesheet and a sky painter in looks/.
 const LOOKS = { night: "The night" };
@@ -243,7 +243,7 @@ function needsPage() {
 }
 
 function finishedPage() {
-  if (!view.finished.length) return [h2("Finished"), el("p", { class: "lead", text: view.mood === "offline" ? "Unknown until cli-baton answers." : "Nothing finished in the last days yet. Finished work shows here, ready to look at." })];
+  if (!view.finished.length) return [h2("Finished"), el("p", { class: "lead", text: view.mood === "offline" ? "Unknown until cli-baton answers." : NOTHING_FINISHED })];
   return [h2("Finished"), el("p", { class: "lead", text: "Each one is on a branch of its own. Nothing was merged into your work." }), ...view.finished.map((f) => el("div", { class: "li" }, [
     el("div", {}, [
       el("b", {}, [f.title, el("span", { class: `chip ${f.verified ? "good" : "warn"}`, text: f.verified ? "checked" : "not fully checked" })]),
