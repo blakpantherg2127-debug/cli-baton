@@ -41,6 +41,14 @@ namespace CliBaton
         static int Main(string[] args)
         {
             if (Array.IndexOf(args, "--uninstall") >= 0) return Uninstaller.Run(args);
+            // For CI: the icon by the clock and its words for a mood, as a picture and a line (--icon-shot running out.png).
+            int shot = Array.IndexOf(args, "--icon-shot");
+            if (shot >= 0 && shot + 2 < args.Length)
+            {
+                using (var icon = Icons.Draw(32, args[shot + 1])) using (var bmp = icon.ToBitmap()) bmp.Save(args[shot + 2], System.Drawing.Imaging.ImageFormat.Png);
+                File.WriteAllText(args[shot + 2] + ".txt", Icons.Tip(args[shot + 1]));
+                return 0;
+            }
             var opts = Options.Parse(args);
             bool first;
             using (var mutex = new Mutex(true, MutexName, out first))
@@ -547,7 +555,7 @@ namespace CliBaton
         void SetState(string m, string h, bool p)
         {
             mood = m ?? "loading"; headline = h ?? ""; paused = mood == "paused";
-            var tip = mood == "needs-you" ? "cli-baton: needs you" : mood == "paused" ? "cli-baton: paused" : mood == "running" ? "cli-baton: working" : mood == "offline" ? "cli-baton: not answering" : "cli-baton";
+            var tip = Icons.Tip(mood);
             tray.Text = tip.Length > 63 ? tip.Substring(0, 63) : tip;
             var old = tray.Icon;
             tray.Icon = Icons.Tray(mood);
@@ -1140,7 +1148,14 @@ namespace CliBaton
         public static Icon App() { return Draw(32, "idle"); }
         public static Icon Tray(string mood) { return Draw(SystemInformation.SmallIconSize.Width, mood); }
 
-        static Icon Draw(int size, string mood)
+        /// <summary>The words that show when the pointer rests on the icon.</summary>
+        public static string Tip(string mood)
+        {
+            // Every mood that the icon marks has words: "cli-baton" alone said nothing while a task waited for a reset.
+            return mood == "needs-you" || mood == "failed" ? "cli-baton: needs you" : mood == "paused" ? "cli-baton: paused" : mood == "running" ? "cli-baton: working" : mood == "waiting" ? "cli-baton: waiting for a limit to reset" : mood == "finished" ? "cli-baton: done, ready to review" : mood == "offline" ? "cli-baton: not answering" : "cli-baton";
+        }
+
+        public static Icon Draw(int size, string mood)
         {
             using (var bmp = new Bitmap(size, size))
             {

@@ -527,6 +527,36 @@ jobs:
           for ($i = 0; $i -lt 360 -and (Get-Process | Where-Object { $_.Path -like "*\cli-baton-uninstall-*" }); $i++) { Start-Sleep -Milliseconds 250 }
           if (Test-Path "$dir\cli-baton.exe") { throw "it didn't uninstall" }
           if ($ok -ne 0) { throw "a first-time user would have been stuck (see above)" }
+      - name: A whole evening, with stand-in agents, two limits and a reset
+        shell: powershell
+        run: |
+          npm ci --prefix scripts/app-screens
+          $T = "$env:RUNNER_TEMP\evening"; New-Item -ItemType Directory -Force $T | Out-Null
+          $env:CLI_BATON_APP_DATA = "$T\data"; $env:CLI_BATON_STATE_DIR = "$T\state"; $env:CLI_BATON_CONFIG_DIR = "$T\config"; $env:CLI_BATON_HOME = "$T\no-install"
+          $dir = "$T\Programs\cli-baton"; $setup = "$env:RUNNER_TEMP\out\cli-baton-setup.exe"; $pics = "$env:RUNNER_TEMP\out\evening"
+          $p = Start-Process $setup -ArgumentList "--silent", "--dir", "`"$dir`"", "--no-start", "--no-autostart" -PassThru; $null = $p.Handle
+          if (-not $p.WaitForExit(300000) -or $p.ExitCode -ne 0) { throw "it didn't install" }
+          # What it says on stderr is read in the log, not taken for the step failing.
+          $ErrorActionPreference = "Continue"
+          node scripts/app-screens/evening.mjs "$dir" "$pics" --channel msedge 2>&1 | ForEach-Object { "$_" }
+          $ok = $LASTEXITCODE
+          $ErrorActionPreference = "Stop"
+          # The icon by the clock at each step, drawn by the app, with the words that show beside it.
+          $want = @{ running = "working"; waiting = "wait"; finished = "done" }
+          $wrong = @()
+          # Windows PowerShell hands a JSON list on as one object: kept in a variable, it is gone through item by item.
+          $moods = Get-Content "$pics\moods.json" -Raw | ConvertFrom-Json
+          foreach ($m in $moods) {
+            $png = "$pics\$($m.step)--icon.png"
+            $p = Start-Process "$dir\cli-baton.exe" -ArgumentList "--icon-shot", $m.mood, "`"$png`"" -PassThru; $null = $p.Handle; $null = $p.WaitForExit(30000)
+            $tip = Get-Content "$png.txt" -Raw
+            Write-Host ("{0,-30} icon: {1,-9} its words: {2}" -f $m.step, $m.mood, $tip)
+            if ($want.ContainsKey($m.mood) -and $tip -notmatch $want[$m.mood]) { $wrong += "$($m.step): the icon says `"$tip`"" }
+          }
+          $p = Start-Process "$dir\cli-baton.exe" -ArgumentList "--uninstall", "--quiet" -PassThru; $null = $p.Handle; $null = $p.WaitForExit(120000)
+          for ($i = 0; $i -lt 360 -and (Get-Process | Where-Object { $_.Path -like "*\cli-baton-uninstall-*" }); $i++) { Start-Sleep -Milliseconds 250 }
+          if ($ok -ne 0) { throw "the evening went wrong (see above)" }
+          if ($wrong.Count) { throw ("the icon's words don't say what is happening: " + ($wrong -join "; ")) }
       - uses: actions/upload-artifact@v4
         if: always()
         with:
