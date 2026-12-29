@@ -9,6 +9,7 @@
 // When the queue ends, every finished branch is checked against your branch and against each other
 // with `git merge-tree`, without touching any checkout, so you know which merges will conflict.
 import { many } from "./words.js";
+import { sleepUntil } from "./sleep-until.js";
 import { readFileSync, writeFileSync, existsSync, mkdirSync, renameSync } from "node:fs";
 import { FINAL_STATUSES } from "./relay-status.js";
 import { join, dirname } from "node:path";
@@ -68,7 +69,7 @@ export function loadTasks(text, { verify } = {}) {
 export async function runQueue(gw, o) {
   const info = o.info ?? ((s) => process.stderr.write(`${s}\n`));
   const now = o.now ?? Date.now;
-  const sleep = o.sleep ?? ((ms, signal) => new Promise((res) => { const t = setTimeout(res, ms); signal?.addEventListener("abort", () => { clearTimeout(t); res(); }, { once: true }); }));
+  const sleep = o.sleep ?? ((ms, signal) => sleepUntil(now() + ms, signal, { now, stepMs: o.wakeCheckMs })); // D-344
   const relayFn = o.relay ?? runOneRelay;
   const workers = Math.max(1, Math.floor(o.workers ?? 2));
   const prev = readQueue(gw);
