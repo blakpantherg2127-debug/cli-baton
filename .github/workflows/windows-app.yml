@@ -222,6 +222,23 @@ jobs:
           Start-Sleep -Seconds 3
           Check (-not (Test-Path $dir)) "the app is gone"
           Check ((Test-Path "$script\.cli-baton-install.json") -and (Test-Path "$script\packages\core\bin\cli-baton.js")) "the install script's copy is untouched"
+
+          # 7. With cli-baton installed elsewhere and found only on PATH (as npm installs it, or the install script
+          #    in another folder): uninstalling the app leaves that install's watcher at login, hooks and skills.
+          Remove-Item Env:\CLI_BATON_HOME
+          $npm = "$T\npm-global"; New-Item -ItemType Directory -Force "$npm\node_modules" | Out-Null
+          Copy-Item "$env:RUNNER_TEMP\dist\engine\packages\core" "$npm\node_modules\cli-baton" -Recurse
+          Set-Content "$npm\cli-baton.cmd" "@node `"%~dp0node_modules\cli-baton\bin\cli-baton.js`" %*"
+          $env:Path = "$npm;$env:Path"
+          $startup = "$env:APPDATA\Microsoft\Windows\Start Menu\Programs\Startup\cli-baton-watch.vbs"
+          Set-Content $startup "' cli-baton watch at login (the other install's)"
+          $p = Run $setup @("--silent", "--dir", "`"$dir`"", "--no-start")
+          $p = Run "$dir\cli-baton.exe" @("--uninstall", "--quiet")
+          Check (Wait-Gone "*\cli-baton-uninstall-*" 90) "the uninstaller finished"
+          Start-Sleep -Seconds 3
+          Check (-not (Test-Path $dir)) "the app is gone"
+          Check (Test-Path $startup) "the other install's watcher at login stayed"
+          Remove-Item $startup
       - name: Pictures of the setup window and the uninstall question
         shell: powershell
         run: |
