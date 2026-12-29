@@ -8,8 +8,9 @@
 // node scripts/app-screens/shoot.mjs <out folder> [--channel msedge|chrome] [--looks night]
 //
 // It also checks each Home picture for what was seen wrong once (D-330), and fails if any comes back:
-// the lens leaving the window, a card or the words over the moon or the sun, the bottom bar over the
-// timeline, a label cut off on the timeline, the house on the timeline.
+// the lens leaving the window or covering an hour, a card or the words over the moon or the sun, a card
+// under the glass bar, the bottom bar over the timeline, a label cut off on the timeline, the house on
+// the timeline.
 import { createServer } from "node:http";
 import { readFileSync, mkdirSync, mkdtempSync } from "node:fs";
 import { join, extname, dirname } from "node:path";
@@ -95,6 +96,21 @@ const check = () => {
   const h = drawn.house;
   if (h && hit({ left: h.x, right: h.x + h.w, top: h.y, bottom: h.y + h.h, width: h.w }, box(document.getElementById("track")))) out.push("8 the house is on the timeline");
   for (const s of document.querySelectorAll(".seg")) if (s.scrollWidth > s.clientWidth + 1) out.push(`7 cut off on the timeline: "${s.textContent}"`);
+  // The second review's numbers. 5: under the glass bar is the scene, never a card, so the page names
+  // and the pause button stay readable.
+  const nav = document.querySelector(".nav");
+  for (const g of [document.getElementById("bar"), document.getElementById("hold")]) {
+    const r = box(g);
+    if (!r) continue;
+    for (let i = 1; i < 8; i++) for (const y of [r.top + r.height * 0.3, r.top + r.height * 0.7]) {
+      const x = r.left + (r.width * i) / 8;
+      if (x < 0 || x >= W || y < 0 || y >= innerHeight) continue;
+      const under = document.elementsFromPoint(x, y).find((e) => !nav.contains(e));
+      if (under?.closest(".card")) { out.push(`review 2, 5: a card is under the glass bar at ${Math.round(x)},${Math.round(y)}`); i = 8; break; }
+    }
+  }
+  // 7: the lens never sits on an hour's label.
+  for (const t of document.querySelectorAll(".tlabel")) if (hit(lens, t.getBoundingClientRect())) out.push(`review 2, 7: the lens covers the label "${t.textContent}"`);
   return out;
 };
 const SIZES = { "": { width: 1120, height: 720, deviceScaleFactor: 1 } };
@@ -125,4 +141,4 @@ await browser.close();
 server.close();
 console.log(`${shots.length} screenshots in ${out}`);
 if (problems.length) { console.error(`What was seen wrong once is back:\n${problems.join("\n")}`); process.exit(1); }
-console.log("checked: the lens stays in the window, nothing covers the moon or the sun, the bar leaves the timeline free, no label is cut off, the house is off the line");
+console.log("checked: the lens stays in the window and off the hours, nothing covers the moon or the sun, the bar leaves the timeline free and has no card under it, no label is cut off, the house is off the line");

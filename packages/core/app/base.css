@@ -59,7 +59,8 @@ button { font: inherit; color: inherit; background: none; border: 0; cursor: poi
 .mark { position: absolute; top: 30px; width: 10px; height: 10px; margin-left: -5px; border-radius: 50%; background: currentColor; box-shadow: 0 0 0 3px #0006; }
 .nowline { position: absolute; top: -6px; bottom: 22px; width: 2px; margin-left: -1px; background: currentColor; opacity: 0.8; }
 .empty { position: absolute; left: 0; right: 0; top: 18px; text-align: center; font-size: 15px; font-weight: 500; }
-.lens { position: absolute; top: -22px; left: 0; width: 68px; height: 128px; margin-left: -34px; cursor: grab; touch-action: none; z-index: 4; }
+/* The lens covers the bars, the marks and the ticks, and ends above the hours, so every hour stays readable. */
+.lens { position: absolute; top: -22px; left: 0; width: 68px; height: 110px; margin-left: -34px; cursor: grab; touch-action: none; z-index: 4; }
 .lens:active { cursor: grabbing; }
 
 /* Glass: for what floats. The look sets --r; app.js adds the refraction where it can. */
@@ -101,6 +102,7 @@ button { font: inherit; color: inherit; background: none; border: 0; cursor: poi
 .sheet .foot { font-size: 13px; color: var(--ink-2); padding: 12px 0 6px; border-top: 1px solid var(--line); }
 .sheet .foot a { color: var(--ink); font-weight: 600; }
 
+.floor { display: none; }
 .toast { position: absolute; left: 50%; bottom: calc(var(--nav-h) + 40px); transform: translateX(-50%); background: var(--paper); color: var(--ink); padding: 10px 18px; border-radius: 18px; font-size: 14px; font-weight: 600; z-index: 20; box-shadow: 0 10px 30px #0006; max-width: calc(100vw - 32px); }
 .toast:empty { display: none; }
 
@@ -116,6 +118,8 @@ button { font: inherit; color: inherit; background: none; border: 0; cursor: poi
   .line { order: 2; height: 112px; margin: 8px max(0px, calc(48px - var(--pad))) 0; flex: none; }
   .cards { order: 3; }
   .nav { position: fixed; bottom: 12px; }
+  /* What scrolls goes under a solid floor, never under the glass bar, so its words stay readable. */
+  .floor { display: block; position: fixed; left: 0; right: 0; bottom: 0; height: calc(var(--nav-h) + 24px); background: var(--floor, #0b1030); z-index: 7; box-shadow: 0 -12px 18px -6px var(--floor, #0b1030); }
   .bar button { min-width: 0; padding: 0 12px; }
   .sheet { position: fixed; bottom: calc(var(--nav-h) + 24px); max-height: calc(100vh - var(--nav-h) - 40px); }
   .sheet-in { padding: 18px 18px 10px; }
@@ -145,7 +149,7 @@ button { font: inherit; color: inherit; background: none; border: 0; cursor: poi
 /* The panel by the clock (D-331): the essentials, small. */
 .app.panel { height: auto; min-height: 100vh; overflow: auto; display: flex; flex-direction: column; }
 body:has(.app.panel) { overflow: auto; }
-.app.panel .line, .app.panel .nav, .app.panel .sheet, .app.panel .skip, .app.panel .back-now { display: none !important; }
+.app.panel .line, .app.panel .nav, .app.panel .floor, .app.panel .sheet, .app.panel .skip, .app.panel .back-now { display: none !important; }
 .app.panel .sky { position: fixed; }
 .app.panel .home, .app.panel .cards { position: static; width: auto; }
 .app.panel .home { padding: 18px 20px 4px; }

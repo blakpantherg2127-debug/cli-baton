@@ -223,6 +223,29 @@ test("a stopped session offers another agent only when one can work", () => {
   assert.deepEqual(v.needs[0].actions.map((a) => a.label), ["Not now"], "no Finish it when nobody can");
 });
 
+test("an agent counts as ready when any of its models is, not only its first", () => {
+  // Codex with two models: the first at its limit, the second ready. Codex can take over.
+  const codex = [
+    { target: "gpt-5", adapter: "codex", provider: "openai-subscription", model: "gpt-5", state: "cooling", until: NOW + 2 * H, window: { name: "five_hour", usedPercent: 100, resetsAt: NOW + 2 * H } },
+    { target: "gpt-5-mini", adapter: "codex", provider: "openai-subscription", model: "gpt-5-mini", state: "ready", window: { name: "five_hour", usedPercent: 30, resetsAt: NOW + 4 * H } }
+  ];
+  const claude = { ...agents()[0], state: "cooling", until: NOW + H };
+  const stopped = [{ tool: "claude", sessionId: "q", cwd: "/p/api", at: NOW - 5 * M, ask: "t", busy: false }];
+  const v = appView(base({ stopped, agents: [claude, ...codex] }), opts);
+  assert.equal(v.headline, "Claude Code stopped at its limit in api. Another agent can finish it.");
+  assert.deepEqual(v.needs[0].actions.map((a) => a.label), ["Finish it", "Not now"]);
+  const row = v.agents.find((a) => a.name === "Codex");
+  assert.equal(row.state, "ready");
+  assert.equal(row.left, 70, "the bar is the ready model's");
+  assert.equal(row.line, "70% left of its 5-hour limit, resets +4h. One model is at its limit until +2h");
+  assert.equal(appView(base({ agents: [claude, ...codex] }), opts).headline, "Claude Code is at its limit until +1h. Codex is ready.");
+  // Every model at its limit: the agent is, until the first of them resets.
+  const both = codex.map((t) => ({ ...t, state: "cooling", until: t.target === "gpt-5" ? NOW + 2 * H : NOW + 3 * H }));
+  const w = appView(base({ stopped, agents: [claude, ...both] }), opts);
+  assert.equal(w.agents.find((a) => a.name === "Codex").line, "At its limit until +2h");
+  assert.deepEqual(w.needs[0].actions.map((a) => a.label), ["Not now"]);
+});
+
 test("the app's settings have short words of their own, with no command in them", () => {
   for (const name of ["takeover", "use-leftover", "screenshot", "hand-over", "permissions", "keep-awake"]) {
     const w = settingWords(name);
