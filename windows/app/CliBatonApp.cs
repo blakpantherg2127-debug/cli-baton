@@ -41,6 +41,31 @@ namespace CliBaton
         static int Main(string[] args)
         {
             if (Array.IndexOf(args, "--uninstall") >= 0) return Uninstaller.Run(args);
+            // For CI: what the app would offer from a release's description, and how it checks a download (D-345).
+            int rel = Array.IndexOf(args, "--check-release");
+            if (rel >= 0 && rel + 2 < args.Length)
+            {
+                string tag, setup, sum;
+                var no = Updates.Decide(File.ReadAllText(args[rel + 1]), rel + 3 < args.Length ? args[rel + 3] : Updates.Current, out tag, out setup, out sum);
+                File.WriteAllText(args[rel + 2], no == null ? "offer " + tag + " " + setup + " " + sum : "none: " + no);
+                return 0;
+            }
+            int ver = Array.IndexOf(args, "--verify-setup");
+            if (ver >= 0 && ver + 3 < args.Length)
+            {
+                var held = Updates.Verified(args[ver + 1], args[ver + 2]);
+                bool changeable = true;
+                string ran = "no";
+                if (held != null)
+                {
+                    try { using (File.Open(args[ver + 1], FileMode.Open, FileAccess.Write, FileShare.ReadWrite)) { } } catch (IOException) { changeable = false; }
+                    // It still starts while held, as the update starts the installer.
+                    try { using (var p = Process.Start(new ProcessStartInfo(args[ver + 1]) { UseShellExecute = false, CreateNoWindow = true })) { p.WaitForExit(30000); ran = "exit " + p.ExitCode; } } catch (Exception e) { ran = "failed: " + e.Message; }
+                    held.Dispose();
+                }
+                File.WriteAllText(args[ver + 3], "matches: " + (held != null) + "\r\nchangeable while held: " + (held != null && changeable) + "\r\nran while held: " + ran);
+                return 0;
+            }
             var opts = Options.Parse(args);
             bool first;
             using (var mutex = new Mutex(true, MutexName, out first))
@@ -967,6 +992,33 @@ namespace CliBaton
             req.Timeout = 20000;
             using (var res = (HttpWebResponse)req.GetResponse())
             using (var r = new StreamReader(res.GetResponseStream(), Encoding.UTF8)) return r.ReadToEnd();
+        }
+
+        /// <summary>What a release's description offers, by today's rules (for CI).</summary>
+        public static string Decide(string json, string current, out string tag, out string setup, out string sum)
+        {
+            setup = null; sum = null;
+            tag = (Json.Str(json, "tag_name") ?? "").TrimStart('v');
+            foreach (Match m in Regex.Matches(json, "\"browser_download_url\"\\s*:\\s*\"(https://github\\.com/[^\"]+)\""))
+            {
+                var u = m.Groups[1].Value;
+                if (u.EndsWith("/cli-baton-setup.exe")) setup = u;
+                else if (u.EndsWith("/cli-baton-setup.exe.sha256")) sum = u;
+            }
+            Version have, got;
+            if (!Version.TryParse(current, out have) || !Version.TryParse(tag, out got) || got <= have) return "You have the newest version (" + current + ").";
+            if (setup == null || sum == null) return "Version " + tag + " is out, but its release has no Windows installer with a checksum yet.";
+            return null;
+        }
+
+        /// <summary>The installer when it matches its checksum, by today's rules (for CI).</summary>
+        public static FileStream Verified(string file, string want)
+        {
+            string got;
+            using (var sha = System.Security.Cryptography.SHA256.Create())
+            using (var f = File.OpenRead(file)) got = BitConverter.ToString(sha.ComputeHash(f)).Replace("-", "").ToLowerInvariant();
+            if (want.Length != 64 || got != want.ToLowerInvariant()) return null;
+            return new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
         }
 
         static void Say(MainWindow w, string text, bool canInstall)

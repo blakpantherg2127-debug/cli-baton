@@ -46,6 +46,7 @@ namespace CliBaton.Setup
                 else if (args[i] == "--dir" && i + 1 < args.Length) o.Dir = Path.GetFullPath(args[++i]);
                 else if (args[i] == "--no-autostart") o.Autostart = false;
                 else if (args[i] == "--no-start") o.Start = false;
+                else if (args[i] == "--version-must-be" && i + 1 < args.Length) i++;
             }
             if (o.Silent)
             {
