@@ -35,10 +35,12 @@ namespace CliBaton
     {
         public const string ShowEventName = "Local\\cli-baton-app-show";
         public const string MutexName = "Local\\cli-baton-app";
+        public const string QuitEventName = "Local\\cli-baton-app-quit";
 
         [STAThread]
         static int Main(string[] args)
         {
+            if (Array.IndexOf(args, "--uninstall") >= 0) return Uninstaller.Run(args);
             var opts = Options.Parse(args);
             bool first;
             using (var mutex = new Mutex(true, MutexName, out first))
@@ -281,6 +283,7 @@ namespace CliBaton
         readonly NotifyIcon tray = new NotifyIcon();
         readonly System.Windows.Forms.Timer poll = new System.Windows.Forms.Timer();
         readonly EventWaitHandle showEvent;
+        readonly EventWaitHandle quitEvent;
         MainWindow window;
         PanelWindow panel;
         CoreWebView2Environment env;
@@ -295,6 +298,11 @@ namespace CliBaton
             var listen = new Thread(() => { while (true) { showEvent.WaitOne(); try { window.BeginInvoke((Action)(() => ShowWindow())); } catch (Exception) { } } });
             listen.IsBackground = true;
             listen.Start();
+            // The installer (an update) and the uninstaller ask the running app to quit through this.
+            quitEvent = new EventWaitHandle(false, EventResetMode.AutoReset, Program.QuitEventName);
+            var quit = new Thread(() => { quitEvent.WaitOne(); try { window.BeginInvoke((Action)(() => Quit())); } catch (Exception) { } });
+            quit.IsBackground = true;
+            quit.Start();
 
             tray.Text = "cli-baton";
             tray.Icon = Icons.Tray("loading");
@@ -381,6 +389,11 @@ namespace CliBaton
             else if (type == "open") ShowWindow();
             else if (type == "hide") HideWindow();
             else if (type == "external") OpenExternal(a);
+            else if (type == "autostart") { Autostart.Set(a == "on"); window.SendHost(); }
+            else if (type == "update-check") Updates.Check(window);
+            else if (type == "update-install") Updates.Install(window);
+            else if (type == "uninstall") { try { Process.Start(new ProcessStartInfo(Application.ExecutablePath, "--uninstall") { UseShellExecute = false }); } catch (Exception e) { Log.Write("uninstall: " + e.Message); } }
+            else if (type == "ready") window.SendHost();
         }
 
         void SetState(string m, string h, bool p)
@@ -522,6 +535,13 @@ namespace CliBaton
             engine = e;
             view.CoreWebView2.Navigate(e.BaseUrl + "/app#token=" + e.Token);
         }
+
+        /// <summary>Tells the page what only the window knows: its version, whether it starts with Windows, whether it was installed.</summary>
+        public void SendHost()
+        {
+            Post("{\"type\":\"host\",\"version\":" + Json.Quote(Updates.Current) + ",\"autostart\":" + (Autostart.On ? "true" : "false") + ",\"installed\":" + (Uninstaller.Installed ? "true" : "false") + "}");
+        }
+        public void Post(string json) { try { if (view != null && view.CoreWebView2 != null) view.CoreWebView2.PostWebMessageAsJson(json); } catch (Exception) { } }
 
         public void Reload() { if (view != null && view.CoreWebView2 != null && engine != null) view.CoreWebView2.PostWebMessageAsJson("{\"type\":\"refresh\"}"); }
 
@@ -667,7 +687,8 @@ namespace CliBaton
             var type = Json.Str(json, "type");
             if (type == "state") app.FromPage("state", Json.Str(json, "mood"), Json.Str(json, "headline"));
             else if (type == "external") app.FromPage("external", Json.Str(json, "url"), null);
-            else if (type == "open" || type == "hide") app.FromPage(type, null, null);
+            else if (type == "autostart") app.FromPage("autostart", Json.Str(json, "on"), null);
+            else if (type == "open" || type == "hide" || type == "update-check" || type == "update-install" || type == "uninstall" || type == "ready") app.FromPage(type, null, null);
         }
 
         /// <summary>When the dashboard can't start: the same calm screen, said plainly, with the way to the details.</summary>
@@ -675,6 +696,187 @@ namespace CliBaton
         {
             var p = WebUtility.HtmlEncode(problem ?? "It stopped.");
             return "<!doctype html><meta charset=utf-8><style>body{margin:0;height:100vh;display:grid;place-items:center;background:#0b1030;color:#fff;font:17px/1.5 'Segoe UI',system-ui,sans-serif}main{max-width:560px;padding:32px}h1{font-size:26px;font-weight:600;margin:0 0 12px}p{margin:0 0 10px;color:#dfe3ff}</style><main><h1>cli-baton isn't answering.</h1><p>" + p + "</p><p>Close this window and open cli-baton again from the Start menu. If it happens again, the details are in " + WebUtility.HtmlEncode(Log.Path) + ".</p></main>";
+        }
+    }
+
+    /// <summary>Start with Windows: one value under HKCU's Run key, pointing at this cli-baton.exe, started by the clock.</summary>
+    static class Autostart
+    {
+        const string Key = "Software\\Microsoft\\Windows\\CurrentVersion\\Run";
+        public static bool On
+        {
+            get { try { using (var k = Registry.CurrentUser.OpenSubKey(Key)) { var v = k == null ? null : k.GetValue("cli-baton") as string; return v != null && v.IndexOf(Application.ExecutablePath, StringComparison.OrdinalIgnoreCase) >= 0; } } catch (Exception) { return false; } }
+        }
+        public static void Set(bool on)
+        {
+            try
+            {
+                using (var k = Registry.CurrentUser.CreateSubKey(Key))
+                {
+                    if (on) k.SetValue("cli-baton", "\"" + Application.ExecutablePath + "\" --tray");
+                    else k.DeleteValue("cli-baton", false);
+                }
+            }
+            catch (Exception e) { Log.Write("autostart: " + e.Message); }
+        }
+    }
+
+    /// <summary>
+    /// Updates: the newest release on GitHub, if one is published with an installer and its checksum. The
+    /// installer is checked against that checksum, then run without a window: it closes this app, swaps the
+    /// folder and starts the new one. Nothing is downloaded until you choose to install.
+    /// </summary>
+    static class Updates
+    {
+        const string Latest = "https://api.github.com/repos/blakpantherg2127-debug/cli-baton/releases/latest";
+        static string setupUrl, sumUrl, newVersion;
+        public static string Current { get { var v = typeof(Updates).Assembly.GetName().Version; return v.Major + "." + v.Minor + "." + v.Build; } }
+
+        static string Fetch(string url)
+        {
+            var req = (HttpWebRequest)WebRequest.Create(url);
+            req.UserAgent = "cli-baton-app";
+            req.Accept = "application/vnd.github+json";
+            req.Timeout = 20000;
+            using (var res = (HttpWebResponse)req.GetResponse())
+            using (var r = new StreamReader(res.GetResponseStream(), Encoding.UTF8)) return r.ReadToEnd();
+        }
+
+        static void Say(MainWindow w, string text, bool canInstall)
+        {
+            try { w.BeginInvoke((Action)(() => w.Post("{\"type\":\"update\",\"text\":" + Json.Quote(text) + ",\"canInstall\":" + (canInstall ? "true" : "false") + "}"))); } catch (Exception) { }
+        }
+
+        public static void Check(MainWindow w)
+        {
+            var t = new Thread(() =>
+            {
+                ServicePointManager.SecurityProtocol |= SecurityProtocolType.Tls12;
+                string json;
+                try { json = Fetch(Latest); }
+                catch (WebException e)
+                {
+                    var r = e.Response as HttpWebResponse;
+                    Say(w, r != null && r.StatusCode == HttpStatusCode.NotFound ? "No release has been published yet, so there is nothing newer than " + Current + "." : "Couldn't reach GitHub to check: " + e.Message, false);
+                    return;
+                }
+                var tag = (Json.Str(json, "tag_name") ?? "").TrimStart('v');
+                setupUrl = null; sumUrl = null; newVersion = tag;
+                foreach (Match m in Regex.Matches(json, "\"browser_download_url\"\\s*:\\s*\"(https://github\\.com/[^\"]+)\""))
+                {
+                    var u = m.Groups[1].Value;
+                    if (u.EndsWith("/cli-baton-setup.exe")) setupUrl = u;
+                    else if (u.EndsWith("/cli-baton-setup.exe.sha256")) sumUrl = u;
+                }
+                Version have, got;
+                if (!Version.TryParse(Current, out have) || !Version.TryParse(tag, out got) || got <= have) { Say(w, "You have the newest version (" + Current + ").", false); return; }
+                if (setupUrl == null || sumUrl == null) { Say(w, "Version " + tag + " is out, but its release has no Windows installer with a checksum yet.", false); return; }
+                Say(w, "Version " + tag + " is out. Installing it closes cli-baton for a moment and opens the new one. Your settings and history stay.", true);
+            });
+            t.IsBackground = true;
+            t.Start();
+        }
+
+        public static void Install(MainWindow w)
+        {
+            if (setupUrl == null || sumUrl == null) return;
+            var t = new Thread(() =>
+            {
+                try
+                {
+                    Say(w, "Downloading " + newVersion + "…", false);
+                    var want = Regex.Match(Fetch(sumUrl), "[0-9a-fA-F]{64}").Value.ToLowerInvariant();
+                    var file = Path.Combine(Path.GetTempPath(), "cli-baton-setup-" + newVersion + ".exe");
+                    using (var c = new WebClient()) { c.Headers["User-Agent"] = "cli-baton-app"; c.DownloadFile(setupUrl, file); }
+                    string got;
+                    using (var sha = System.Security.Cryptography.SHA256.Create())
+                    using (var f = File.OpenRead(file)) got = BitConverter.ToString(sha.ComputeHash(f)).Replace("-", "").ToLowerInvariant();
+                    if (want.Length != 64 || got != want) { File.Delete(file); Say(w, "The download didn't match its checksum, so it wasn't installed.", false); return; }
+                    Say(w, "Installing " + newVersion + "…", false);
+                    Process.Start(new ProcessStartInfo(file, "--silent --dir \"" + Paths.AppDir.TrimEnd('\\') + "\"") { UseShellExecute = false });
+                }
+                catch (Exception e) { Say(w, "The update didn't install: " + e.Message, false); }
+            });
+            t.IsBackground = true;
+            t.Start();
+        }
+    }
+
+    /// <summary>
+    /// cli-baton.exe --uninstall [--quiet] [--purge]: removes everything the installer and the app added
+    /// (the app's folder, its Start menu entry, its start with Windows, its entry in Installed apps, its own
+    /// data), and, when the app's copy was the only cli-baton, what cli-baton added (`cli-baton uninstall`:
+    /// the watcher at login, hooks, skills; with --purge or your yes, its settings and history). Projects
+    /// are never touched. An install made with the install script stays as it was.
+    /// </summary>
+    static class Uninstaller
+    {
+        const string UninstallKey = "Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\cli-baton";
+        public static bool Installed { get { return File.Exists(Path.Combine(Paths.AppDir, "installed.json")); } }
+
+        public static int Run(string[] args)
+        {
+            bool quiet = Array.IndexOf(args, "--quiet") >= 0, purge = Array.IndexOf(args, "--purge") >= 0;
+            int i = Array.IndexOf(args, "--from");
+            var dir = (i >= 0 && i + 1 < args.Length ? args[i + 1] : Paths.AppDir).TrimEnd('\\');
+            if (!File.Exists(Path.Combine(dir, "installed.json")))
+            {
+                if (!quiet) MessageBox.Show("This copy of cli-baton wasn't installed by its installer, so there is nothing to uninstall here.", "cli-baton");
+                return 1;
+            }
+            // A folder can't delete itself: the work is done by a copy in the temp folder.
+            if (i < 0)
+            {
+                var tmp = Path.Combine(Path.GetTempPath(), "cli-baton-uninstall-" + Guid.NewGuid().ToString("n"));
+                Directory.CreateDirectory(tmp);
+                File.Copy(Application.ExecutablePath, Path.Combine(tmp, "cli-baton.exe"));
+                foreach (var f in new[] { "cli-baton.exe.config", "Microsoft.Web.WebView2.Core.dll", "Microsoft.Web.WebView2.WinForms.dll", "WebView2Loader.dll" })
+                    if (File.Exists(Path.Combine(dir, f))) File.Copy(Path.Combine(dir, f), Path.Combine(tmp, f));
+                // This copy leaves at once, so the folder it runs from can go.
+                Process.Start(new ProcessStartInfo(Path.Combine(tmp, "cli-baton.exe"), "--uninstall --from \"" + dir + "\"" + (quiet ? " --quiet" : "") + (purge ? " --purge" : "")) { UseShellExecute = false, WorkingDirectory = tmp });
+                return 0;
+            }
+            var engineEntry = Path.Combine(dir, "engine", "packages", "core", "bin", "cli-baton.js");
+            var home = Environment.GetEnvironmentVariable("CLI_BATON_HOME");
+            if (string.IsNullOrEmpty(home)) home = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".cli-baton", "app");
+            bool scriptInstall = File.Exists(Path.Combine(home, ".cli-baton-install.json"));
+            if (!quiet)
+            {
+                if (MessageBox.Show("Remove cli-baton from this computer?\n\nYour projects, and the work cli-baton did in them, stay as they are.", "Uninstall cli-baton", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return 0;
+                if (!scriptInstall) purge = MessageBox.Show("Also delete cli-baton's settings and history (its usage readings and the list of past relays)?\n\nChoose No to keep them for a later install. Projects aren't touched either way.", "Uninstall cli-baton", MessageBoxButtons.YesNo, MessageBoxIcon.Question) == DialogResult.Yes;
+            }
+            Log.Open();
+            Log.Write("uninstall " + dir + (purge ? " with --purge" : "") + (scriptInstall ? " (an install script copy stays)" : ""));
+            // 1. The running app quits, with its dashboard and watcher.
+            try { using (var e = EventWaitHandle.OpenExisting(Program.QuitEventName)) e.Set(); } catch (Exception) { }
+            for (int n = 0; n < 60; n++) { bool running = false; try { using (Mutex.OpenExisting(Program.MutexName)) running = true; } catch (Exception) { } if (!running) break; Thread.Sleep(250); }
+            // 2. What cli-baton added, through its own `uninstall` (only when no other cli-baton is installed).
+            var node = Path.Combine(dir, "node", "node.exe");
+            if (!scriptInstall && File.Exists(node) && File.Exists(engineEntry))
+            {
+                try
+                {
+                    var psi = new ProcessStartInfo(node, "\"" + engineEntry + "\" uninstall --yes" + (purge ? " --purge" : "")) { UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true };
+                    using (var p = Process.Start(psi)) { Log.Write("cli-baton uninstall: " + p.StandardOutput.ReadToEnd() + p.StandardError.ReadToEnd()); p.WaitForExit(120000); }
+                }
+                catch (Exception e) { Log.Write("cli-baton uninstall: " + e.Message); }
+            }
+            // 3. What the installer and the app added.
+            try { using (var k = Registry.CurrentUser.OpenSubKey("Software\\Microsoft\\Windows\\CurrentVersion\\Run", true)) { var v = k == null ? null : k.GetValue("cli-baton") as string; if (v != null && v.IndexOf(dir, StringComparison.OrdinalIgnoreCase) >= 0) k.DeleteValue("cli-baton", false); } } catch (Exception) { }
+            var shortcut = Json.Str(File.ReadAllText(Path.Combine(dir, "installed.json")), "shortcut");
+            try { if (shortcut != null && shortcut.EndsWith("cli-baton.lnk") && File.Exists(shortcut)) File.Delete(shortcut); } catch (Exception) { }
+            try { using (var k = Registry.CurrentUser.OpenSubKey(UninstallKey)) { var loc = k == null ? null : k.GetValue("InstallLocation") as string; if (loc != null && string.Equals(loc.TrimEnd('\\'), dir, StringComparison.OrdinalIgnoreCase)) Registry.CurrentUser.DeleteSubKeyTree(UninstallKey, false); } } catch (Exception) { }
+            var data = Paths.DataDir;
+            for (int n = 0; n < 40; n++)
+            {
+                try { if (Directory.Exists(dir)) Directory.Delete(dir, true); if (Directory.Exists(data)) Directory.Delete(data, true); break; }
+                catch (Exception) { Thread.Sleep(250); }
+            }
+            var left = Directory.Exists(dir);
+            if (!quiet) MessageBox.Show(left ? "cli-baton was removed, except some files in " + dir + " that were in use. They can be deleted by hand." : "cli-baton was removed." + (scriptInstall ? " The cli-baton you installed with the install script is still there." : ""), "cli-baton");
+            // This copy in the temp folder goes a moment after it exits.
+            try { Process.Start(new ProcessStartInfo("cmd.exe", "/d /c ping -n 3 127.0.0.1 >nul & rmdir /s /q \"" + Paths.AppDir.TrimEnd('\\') + "\"") { UseShellExecute = false, CreateNoWindow = true }); } catch (Exception) { }
+            return left ? 1 : 0;
         }
     }
 

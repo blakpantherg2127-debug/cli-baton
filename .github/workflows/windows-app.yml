@@ -82,6 +82,85 @@ jobs:
           Write-Host ("{0} processes, {1:N0} ms of processor in 120 s, {2:N3}% of this machine" -f $b.count, ($b.ms - $a.ms), $share)
           Stop-Process -Id $p.Id -Force
           if ($share -gt 0.5) { throw "hidden, it used more than 0.5% of the processor" }
+      - name: Package the one installer .exe
+        shell: powershell
+        run: powershell -ExecutionPolicy Bypass -File windows\package.ps1 -App "$env:RUNNER_TEMP\dist" -Out "$env:RUNNER_TEMP\out\cli-baton-setup.exe"
+      - name: Install, start, update and uninstall it, in temporary folders
+        shell: powershell
+        run: |
+          $T = "$env:RUNNER_TEMP\life"; New-Item -ItemType Directory -Force $T | Out-Null
+          $env:CLI_BATON_APP_DATA = "$T\data"; $env:CLI_BATON_STATE_DIR = "$T\state"; $env:CLI_BATON_CONFIG_DIR = "$T\config"; $env:CLI_BATON_HOME = "$T\no-install"
+          $dir = "$T\Programs\cli-baton"; $setup = "$env:RUNNER_TEMP\out\cli-baton-setup.exe"
+          New-Item -ItemType Directory -Force "$T\project" | Out-Null; Set-Content "$T\project\work.txt" "mine"
+          function Check($ok, $what) { if (-not $ok) { Get-Content "$T\data\app.log" -ErrorAction SilentlyContinue; throw "not so: $what" }; Write-Host "ok: $what" }
+          function RunKey { (Get-ItemProperty HKCU:\Software\Microsoft\Windows\CurrentVersion\Run -ErrorAction SilentlyContinue).'cli-baton' }
+          function Wait-Gone([string]$like, [int]$s = 30) { for ($i = 0; $i -lt $s * 4; $i++) { if (-not (Get-Process | Where-Object { $_.Path -like $like })) { return $true }; Start-Sleep -Milliseconds 250 }; return $false }
+
+          # 1. Install, for this user only, without admin rights.
+          $p = Start-Process $setup -ArgumentList "--silent", "--dir", "`"$dir`"", "--no-start" -PassThru -Wait
+          Check ($p.ExitCode -eq 0) "the installer finished"
+          Check (Test-Path "$dir\cli-baton.exe") "the app is in place"
+          Check (Test-Path "$dir\node\node.exe") "with its own Node"
+          $u = Get-ItemProperty HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\cli-baton
+          Check ($u.InstallLocation -eq $dir -and $u.UninstallString -like "*--uninstall*") "it is in Installed apps, with the app as its uninstaller"
+          Check (Test-Path "$env:APPDATA\Microsoft\Windows\Start Menu\Programs\cli-baton.lnk") "it is in the Start menu"
+          Check ((RunKey) -like "*$dir*--tray*") "it starts with Windows, by the clock"
+
+          # 2. Start it as installed, and see its first screen.
+          $p = Start-Process "$dir\cli-baton.exe" -ArgumentList "--smoke-test", "$T\smoke.json", "--smoke-shot", "$T\installed.png" -PassThru
+          Check ($p.WaitForExit(180000)) "it started and quit within 3 minutes"
+          $r = Get-Content "$T\smoke.json" -Raw | ConvertFrom-Json
+          Check ($r.ok -and $r.entry -like "$dir\engine\*") "the installed app showed its first screen with its own cli-baton ($($r.mood))"
+
+          # 3. Update over a running app: it closes, the folder is swapped, it starts again; your things stay.
+          $run = Start-Process "$dir\cli-baton.exe" -ArgumentList "--tray" -PassThru; Start-Sleep -Seconds 15
+          New-Item -ItemType Directory -Force "$T\state" | Out-Null; Set-Content "$T\state\keep.txt" "history"; Set-Content "$T\data\keep.txt" "app data"
+          $before = (Get-Content "$dir\installed.json" -Raw | ConvertFrom-Json).at
+          $p = Start-Process $setup -ArgumentList "--silent", "--dir", "`"$dir`"" -PassThru -Wait
+          Check ($p.ExitCode -eq 0) "the update finished"
+          Check ($run.WaitForExit(30000)) "the running app was closed for it"
+          Check ((Get-Content "$dir\installed.json" -Raw | ConvertFrom-Json).at -ne $before) "the folder was replaced"
+          Start-Sleep -Seconds 5
+          Check ((Get-Process cli-baton -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq "$dir\cli-baton.exe" }) -ne $null) "the new one started"
+          Check ((Test-Path "$T\state\keep.txt") -and (Test-Path "$T\data\keep.txt")) "settings, history and the app's data stayed"
+          Check (-not (Test-Path "$dir.old") -and -not (Test-Path "$dir.new")) "no half folder left behind"
+
+          # 4. Uninstall from the app, with nothing else installed: everything it added goes, the project stays.
+          $p = Start-Process "$dir\cli-baton.exe" -ArgumentList "--uninstall", "--quiet", "--purge" -PassThru -Wait
+          Check (Wait-Gone "$dir\*") "the app and its processes ended"
+          Check (Wait-Gone "*\cli-baton-uninstall-*" 90) "the uninstaller finished"
+          Start-Sleep -Seconds 3
+          Check (-not (Test-Path $dir)) "the app's folder is gone"
+          Check (-not (Test-Path HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\cli-baton)) "it left Installed apps"
+          Check (-not (Test-Path "$env:APPDATA\Microsoft\Windows\Start Menu\Programs\cli-baton.lnk")) "it left the Start menu"
+          Check (-not (RunKey)) "it no longer starts with Windows"
+          Check (-not (Test-Path "$T\data")) "its own data is gone"
+          Check (-not (Test-Path "$T\state")) "with --purge, cli-baton's history is gone too"
+          Check ((Get-Content "$T\project\work.txt") -eq "mine") "the project is untouched"
+
+          # 5. With an install made by the install script: the app uses it, and uninstalling the app leaves it.
+          $script = "$T\script-install"; New-Item -ItemType Directory -Force $script | Out-Null
+          Copy-Item "$env:RUNNER_TEMP\dist\engine\*" $script -Recurse; Remove-Item "$script\.cli-baton-app.json"
+          Set-Content "$script\.cli-baton-install.json" '{"installedAt":1}'
+          $env:CLI_BATON_HOME = $script
+          $p = Start-Process $setup -ArgumentList "--silent", "--dir", "`"$dir`"", "--no-start" -PassThru -Wait
+          $p = Start-Process "$dir\cli-baton.exe" -ArgumentList "--smoke-test", "$T\smoke2.json" -PassThru
+          Check ($p.WaitForExit(180000)) "it started beside the existing install"
+          $r = Get-Content "$T\smoke2.json" -Raw | ConvertFrom-Json
+          Check ($r.ok -and $r.entry -like "$script\*") "it used the existing install's cli-baton"
+          $p = Start-Process "$dir\cli-baton.exe" -ArgumentList "--uninstall", "--quiet" -PassThru -Wait
+          Check (Wait-Gone "$dir\*") "the app ended"
+          Check (Wait-Gone "*\cli-baton-uninstall-*" 90) "the uninstaller finished"
+          Start-Sleep -Seconds 3
+          Check (-not (Test-Path $dir)) "the app is gone"
+          Check ((Test-Path "$script\.cli-baton-install.json") -and (Test-Path "$script\packages\core\bin\cli-baton.js")) "the install script's copy is untouched"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: windows-installer
+          path: |
+            ${{ runner.temp }}\out
+            ${{ runner.temp }}\life\installed.png
       - uses: actions/upload-artifact@v4
         if: always()
         with:
