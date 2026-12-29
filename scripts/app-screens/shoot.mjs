@@ -169,6 +169,15 @@ async function shoot(look, name, sc, { size = SIZES[""], page: sheet = null, que
     if (ir.top - cr.top < curve || cr.bottom - ir.bottom < curve) out.push("the scrollbar reaches into the card's round corners");
     return out;
   })) problems.push(`${look}--${name}--${sheet}: ${p}`);
+  // The panel shows the window's sky and hills, not one flat colour: the top and the bottom differ.
+  if (query.includes("panel=1")) {
+    const flat = await page.evaluate(() => {
+      const c = document.querySelector("canvas.sky"), g = c.getContext("2d"), x = Math.round(c.width / 2);
+      const at = (f) => Array.from(g.getImageData(x, Math.round(c.height * f), 1, 1).data.slice(0, 3)).join(",");
+      return at(0.08) === at(0.92);
+    });
+    if (flat) problems.push(`${look}--${name}${suffix}: the panel is one flat colour, without the sky and hills`);
+  }
   shots.push(file);
   await ctx.close();
 }
