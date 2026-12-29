@@ -4,7 +4,7 @@
 import { existsSync, readdirSync, statSync, openSync, readSync, closeSync } from "node:fs";
 import { join } from "node:path";
 import { claudeProjectsDir, codexSessionsDir } from "./locate.js";
-import { claudeUserTurn } from "./spec.js";
+import { claudeUserTurn, claudeQueuedLine, claudeQueuedMessage } from "./spec.js";
 import { wallInLog } from "./watch.js";
 
 /** A session that went on after its wall (the limit reset and the user carried on) isn't stopped. */
@@ -64,8 +64,9 @@ function askIn(text, tool) {
   {
     let ask = null;
     for (const line of text.split("\n")) {
-      if (!line.includes(tool === "claude" ? '"type":"user"' : '"user_message"')) continue;
+      if (!line.includes(tool === "claude" ? '"type":"user"' : '"user_message"') && !(tool === "claude" && claudeQueuedLine(line))) continue;
       let r; try { r = JSON.parse(line); } catch { continue; }
+      if (tool === "claude") r = claudeQueuedMessage(r) ?? r; // typed while it worked, a "stop" among them (D-303)
       let t = null;
       if (tool === "claude" && r.type === "user" && !r.isMeta && !r.isSidechain) {
         const c = r.message?.content;

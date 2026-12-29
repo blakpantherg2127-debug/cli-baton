@@ -10,7 +10,7 @@ import { closeSync, fstatSync, openSync, readdirSync, readSync, rmSync, statSync
 import { join } from "node:path";
 import { readRequest, writeRequest, requestName } from "./hand-over-check.js";
 import { knownUsage } from "./relay.js";
-import { claudeUserTurn } from "./spec.js";
+import { claudeUserTurn, claudeQueuedMessage } from "./spec.js";
 import { wallInLog } from "./watch.js";
 
 export const handOverDir = (sharedDir) => join(sharedDir, "hand-over");
@@ -157,7 +157,7 @@ export function turnOver(file, tool) {
       if (t === "task_started" || t === "turn_aborted" || t === "user_message") return false;
     } else if (!r.isSidechain && !r.isMeta) {
       if (r.type === "assistant") return r.message?.stop_reason === "end_turn" && !r.isApiErrorMessage;
-      if (r.type === "user") return false;
+      if (r.type === "user" || claudeQueuedMessage(r)) return false;
     }
   }
   return false;
@@ -166,7 +166,8 @@ export function turnOver(file, tool) {
 /** Whether you typed in the session since `since` (ms), from the end of its log. */
 export function userTypedSince(file, tool, since) {
   if (!file) return false;
-  for (const r of tail(file)) {
+  for (const line of tail(file)) {
+    const r = tool === "claude" ? claudeQueuedMessage(line) ?? line : line; // typed while it worked, too (D-303)
     const at = Date.parse(r.timestamp);
     if (!(at > since)) { if (Number.isFinite(at)) return false; continue; }
     if (tool === "codex" && r.type === "event_msg" && r.payload?.type === "user_message") return true;

@@ -247,6 +247,20 @@ const CLAUDE_KEPT_RESULT = /"toolUseResult"\s*:\s*\{\s*"(?:questions"|task"\s*:\
 const claudeTurnLine = (l) => (CLAUDE_KEPT_RESULT.test(l) || l.includes('"type":"assistant"') || (l.includes('"type":"user"') && !l.includes('"toolUseResult"'))
   || (/"type"\s*:\s*"(?:assistant|user)"/.test(l) && !/"toolUseResult"\s*:/.test(l)));
 
+/**
+ * What the user typed while Claude Code was still working (D-303), as the user record it would have been, or
+ * null. It is logged only as a queued_command attachment, not as a user record (found for real: 48 of 54
+ * such messages in 200 logs never reached the next agent). The same queue carries notices of background
+ * tasks and messages from other sessions, which aren't the user's.
+ */
+export function claudeQueuedMessage(r) {
+  const a = r?.type === "attachment" && r.attachment?.type === "queued_command" ? r.attachment : null;
+  if (!a || a.prompt == null || (a.commandMode ?? "prompt") !== "prompt" || (a.origin?.kind ?? "human") !== "human") return null;
+  return { ...r, type: "user", attachment: undefined, message: { role: "user", content: a.prompt } };
+}
+/** Whether a line can hold one: cheap, before parsing. */
+export const claudeQueuedLine = (l) => l.includes('"queued_command"') && /"type"\s*:\s*"queued_command"/.test(l);
+
 /** The records, with the line numbers an import read past (a damaged stretch of the vendor's log). */
 function withDamage(records, damaged) {
   Object.defineProperty(records, "damagedLines", { value: damaged.lines, enumerable: false });
@@ -258,7 +272,7 @@ const clipTo = (s, n) => { const t = String(s ?? "").replace(/\s+/g, " ").trim()
 export function fromClaudeCode(text, { id } = {}) {
   const tasks = new Map(), newTasks = new Map(); // Claude's task list: number → task; call id → subject
   let tasksTs = null;
-  const out = [];
+  let out = [];
   let sessionId = null, created = null, cwd = null, branch = null, lastModel = null;
   // How it ended (D-215): "answer" (the agent's final reply), "work" (a tool call or its result: cut
   // off mid-work) or "asked" (the user's message, unanswered).
@@ -268,13 +282,15 @@ export function fromClaudeCode(text, { id } = {}) {
   // A line that isn't a turn is skipped unparsed when its kind is known; one of an unknown kind is
   // parsed to be sure, and counted. Claude writes the record's own type before its message.
   const keep = (l) => {
-    if (claudeTurnLine(l)) return true;
+    if (claudeTurnLine(l) || claudeQueuedLine(l)) return true;
     const first = /"type":"([\w-]+)"/.exec(l)?.[1];
     if (first && KNOWN_RECORDS.claude.has(first)) return false;
     try { const r = JSON.parse(l.replace(/\u0000+/g, "")); if (r && typeof r.type === "string" && !KNOWN_RECORDS.claude.has(r.type)) unknown.add(r.type); } catch { /* not a record: ignored, as before */ }
     return false;
   };
-  for (const m of jsonLines(text, keep, { damaged })) {
+  const queued = new Set(); // turns typed while it worked
+  for (const rec of jsonLines(text, keep, { damaged })) {
+    const typed = claudeQueuedMessage(rec), m = typed ?? rec;
     if (m.type !== "user" && m.type !== "assistant") { if (typeof m.type === "string" && !KNOWN_RECORDS.claude.has(m.type)) unknown.add(m.type); continue; }
     for (const c of Array.isArray(m.message?.content) ? m.message.content : []) if (c && typeof c.type === "string" && !KNOWN_RECORDS.claudeBlocks.has(c.type)) unknown.add(`${m.type} content ${c.type}`);
     const ts = m.timestamp ?? null;
@@ -302,7 +318,7 @@ export function fromClaudeCode(text, { id } = {}) {
     }
     if (m.type === "user" && m.message) {
       const u = claudeUserTurn(m, textOfBlocks(m.message.content));
-      if (u) out.push({ type: "turn", ts, ...u });
+      if (u) { out.push({ type: "turn", ts, ...u }); if (typed) queued.add(out.at(-1)); }
     } else if (m.type === "assistant" && m.message) {
       lastModel = m.message.model ?? lastModel;
       const t = textOfBlocks(m.message.content);
@@ -326,6 +342,11 @@ export function fromClaudeCode(text, { id } = {}) {
         }
       }
     }
+  }
+  // Sometimes Claude Code writes such a message down as an ordinary one too: that one is kept.
+  if (queued.size) {
+    const said = new Set(out.filter((x) => x.type === "turn" && x.role === "user" && !queued.has(x)).map((x) => x.text));
+    out = out.filter((x) => !queued.has(x) || !said.has(x.text));
   }
   if (tasksTs) out.push({ type: "workspace", ts: tasksTs, todos: [...tasks.values()] });
   const header = { type: "session", spec: SPEC_ID, id: id ?? sessionId ?? "imported-claude", created: created ?? new Date().toISOString(), producer: { ...PRODUCER, importedFrom: "claude" }, ...(cwd ? { cwd } : {}), ...(ended ? { ended } : {}) };
