@@ -13,7 +13,7 @@
 // On the first start, whose sheet covers the scene, it checks the sheet instead: its buttons show whole
 // and its title, focused for screen readers, draws no focus box.
 import { createServer } from "node:http";
-import { readFileSync, mkdirSync, mkdtempSync } from "node:fs";
+import { readFileSync, writeFileSync, mkdirSync, mkdtempSync } from "node:fs";
 import { join, extname, dirname } from "node:path";
 import { tmpdir } from "node:os";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -190,8 +190,104 @@ for (const look of looks) {
   // The panel by the clock, at the size the app opens it (380 by 460).
   for (const n of ["running-night", "needs-you-morning"]) await shoot(look, n, all[n], { size: { width: 380, height: 460, deviceScaleFactor: 1 }, query: "&panel=1", suffix: "--panel" });
 }
+// Keyboard, screen reader and Windows' high contrast (forced colours), for each look: every page, the first
+// start and the panel with the keyboard alone; what a screen reader reads, saved as text for each page.
+const focusInfo = () => {
+  const e = document.activeElement;
+  if (!e || e === document.body) return null;
+  const r = e.getBoundingClientRect(), cs = getComputedStyle(e);
+  const label = e.getAttribute("aria-label") || (e.getAttribute("aria-labelledby") && document.getElementById(e.getAttribute("aria-labelledby"))?.textContent) || e.textContent || e.getAttribute("title") || "";
+  const ring = (cs.outlineStyle !== "none" && parseFloat(cs.outlineWidth) > 0) || cs.boxShadow !== "none";
+  const id = e.id || e.dataset.page || `${e.tagName.toLowerCase()}:${label.trim().slice(0, 30)}`;
+  return { id, name: label.trim().replace(/\s+/g, " ").slice(0, 60), seen: r.width > 0 && r.height > 0 && r.bottom > 0 && r.top < innerHeight && r.right > 0 && r.left < innerWidth, ring };
+};
+const reachable = () => [...document.querySelectorAll("button, a[href], input, select, [role=slider], [role=switch], [tabindex='0']")]
+  .filter((e) => { if (e.disabled || e.closest("[hidden]")) return false; const r = e.getBoundingClientRect(), cs = getComputedStyle(e); return r.width > 0 && r.height > 0 && cs.visibility !== "hidden" && cs.display !== "none"; })
+  .map((e) => { const label = e.getAttribute("aria-label") || e.textContent || ""; return e.id || e.dataset.page || `${e.tagName.toLowerCase()}:${label.trim().slice(0, 30)}`; });
+async function walk(page, where, max = 60) {
+  const seen = new Map();
+  await page.evaluate(() => { document.activeElement?.blur(); window.scrollTo(0, 0); });
+  for (let i = 0; i < max; i++) {
+    await page.keyboard.press("Tab");
+    const f = await page.evaluate(focusInfo);
+    if (!f) continue;
+    if (seen.has(f.id)) break;
+    seen.set(f.id, f);
+    if (!f.name) problems.push(`${where}: a control the Tab key reaches has no name for a screen reader (${f.id})`);
+    if (!f.seen) problems.push(`${where}: the Tab key reaches "${f.name || f.id}", which is off the screen`);
+    if (!f.ring) problems.push(`${where}: "${f.name || f.id}" shows no focus ring`);
+  }
+  for (const id of await page.evaluate(reachable)) if (!seen.has(id)) problems.push(`${where}: the Tab key never reaches "${id}"`);
+  return seen;
+}
+async function access(look) {
+  const sc = scenarios(), size = SIZES[""];
+  for (const forced of [false, true]) {
+    const ctx = await browser.newContext({ viewport: { width: size.width, height: size.height }, timezoneId: "UTC", locale: "en-US", colorScheme: "dark", forcedColors: forced ? "active" : "none" });
+    const page = await ctx.newPage();
+    const open = async (name, query = "") => {
+      current = sc[name];
+      await page.clock.setFixedTime(current.now);
+      await page.goto(`${base}/app?look=${look}${query}#token=example-token`);
+      await page.waitForFunction(() => document.getElementById("say").textContent !== "Loading…");
+      await page.evaluate(() => document.fonts.ready);
+      await page.waitForTimeout(300);
+    };
+    const tag = forced ? "high contrast" : "keyboard";
+    if (!forced) {
+      // Every page, with the keyboard alone: Home, then each page from the bar and back with Escape.
+      await open("needs-you-morning");
+      await walk(page, `${look} ${tag}: Home`);
+      writeFileSync(join(out, `${look}--reader--home.txt`), await page.locator("body").ariaSnapshot());
+      for (const name of ["finished", "agents", "settings"]) {
+        await page.focus(`button[data-page="${name}"]`);
+        await page.keyboard.press("Enter");
+        await page.waitForTimeout(450);
+        const at = await page.evaluate(() => document.activeElement?.id || document.activeElement?.tagName);
+        if (at !== "sheet-h") problems.push(`${look} ${tag}: opening ${name} with Enter leaves the focus on ${at}, not on the page's title`);
+        await walk(page, `${look} ${tag}: ${name}`);
+        writeFileSync(join(out, `${look}--reader--${name}.txt`), await page.locator("body").ariaSnapshot());
+        await page.keyboard.press("Escape");
+        await page.waitForTimeout(350);
+        const back = await page.evaluate(() => ({ open: !document.getElementById("sheet").hidden, at: document.activeElement?.dataset?.page ?? document.activeElement?.id ?? null }));
+        if (back.open) problems.push(`${look} ${tag}: Escape doesn't close ${name}`);
+        else if (back.at !== name) problems.push(`${look} ${tag}: after Escape on ${name}, the focus is on ${back.at ?? "nothing"}, not on the button that opened it`);
+      }
+      await open("first-start");
+      await page.waitForSelector("#sheet-h", { timeout: 5000 });
+      await walk(page, `${look} ${tag}: first start`);
+      writeFileSync(join(out, `${look}--reader--first-start.txt`), await page.locator("body").ariaSnapshot());
+      await page.setViewportSize({ width: 380, height: 460 });
+      await open("running-night", "&panel=1");
+      await walk(page, `${look} ${tag}: panel`);
+      writeFileSync(join(out, `${look}--reader--panel.txt`), await page.locator("body").ariaSnapshot());
+    } else {
+      // Windows' high contrast: its colours replace the page's, so the scene can't sit behind the words, and
+      // every button needs an edge of its own.
+      for (const name of ["running-night", "needs-you-morning", "finished-morning"]) {
+        await open(name);
+        const found = await page.evaluate(() => {
+          const out = [], sky = document.getElementById("sky"), cs = getComputedStyle(sky);
+          if (cs.display !== "none" && cs.visibility !== "hidden" && parseFloat(cs.opacity) > 0) out.push("the painted scene still shows behind the words");
+          for (const b of document.querySelectorAll("button")) {
+            const r = b.getBoundingClientRect(), s = getComputedStyle(b);
+            if (!r.width || b.closest("[hidden]")) continue;
+            const edge = ["Top", "Right", "Bottom", "Left"].some((k) => parseFloat(s[`border${k}Width`]) > 0 && s[`border${k}Style`] !== "none");
+            if (!edge) out.push(`the button "${(b.getAttribute("aria-label") || b.textContent).trim().slice(0, 30)}" has no edge`);
+          }
+          return [...new Set(out)];
+        });
+        for (const f of found) problems.push(`${look} ${tag}: ${name}: ${f}`);
+        await page.screenshot({ path: join(out, `${look}--${name}--high-contrast.png`) });
+      }
+    }
+    await ctx.close();
+  }
+}
+for (const look of looks) await access(look);
+
 await browser.close();
 server.close();
 console.log(`${shots.length} screenshots in ${out}`);
 if (problems.length) { console.error(`Layout checks failed:\n${problems.join("\n")}`); process.exit(1); }
-console.log("checked: the lens stays in the window and off the hours, nothing covers the moon or the sun, the bar leaves the timeline free and has no card under it, no label is cut off, the house is off the line, the first start shows its buttons whole and no focus box on its title, the skip link shows only for the Tab key, and a page's card scrolls inside its round corners");
+console.log("checked: the lens stays in the window and off the hours, nothing covers the moon or the sun, the bar leaves the timeline free and has no card under it, no label is cut off, the house is off the line, the first start shows its buttons whole and no focus box on its title, the skip link shows only for the Tab key, and a page's card scrolls inside its round corners; every page, the first start and the panel work with the keyboard alone, and high contrast replaces the scene");
