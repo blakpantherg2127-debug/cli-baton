@@ -3,7 +3,7 @@
 // Every text from a project or an agent goes into the page as text (textContent), never as markup.
 // Nothing moves by itself: the page redraws when the data changes, the minute turns or you drag the
 // lens, and it stops asking for data while the window is hidden.
-import { appView, momentAt, localClock, settingWords, firstStart, NOTHING_FINISHED } from "/app/lib/app-view.js";
+import { appView, momentAt, localClock, settingWords, firstStart, NOTHING_FINISHED, plainError } from "/app/lib/app-view.js";
 
 // The looks the app can wear (D-330): The night is the one it uses. A new look is a stylesheet and a sky painter in looks/.
 const LOOKS = { night: "The night" };
@@ -50,7 +50,7 @@ async function api(path, body) {
   const r = await fetch(path, body === undefined ? { headers: { authorization: `Bearer ${token}` } } : { method: "POST", headers: { authorization: `Bearer ${token}`, "content-type": "application/json" }, body: JSON.stringify(body) });
   let data = null;
   try { data = await r.json(); } catch { data = null; }
-  if (!r.ok) throw Object.assign(new Error(data?.reason ?? data?.error ?? `cli-baton answered ${r.status}`), { status: r.status });
+  if (!r.ok) throw Object.assign(new Error(plainError(data?.reason ?? data?.error ?? `cli-baton answered ${r.status}`)), { status: r.status });
   return data;
 }
 
