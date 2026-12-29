@@ -873,7 +873,7 @@ export async function serveDashboard({ gateway, token, host = "127.0.0.1", port 
         const agents = await Promise.all(rows.map(async (d) => ({ adapter: d.adapter, found: Boolean(d.found), signedIn: d.found ? (await signInStatus(d.adapter, gateway.config?.targets?.[d.targets?.[0]]?.bin, env)).signedIn ?? null : null })));
         const dir = gateway.sharedDir ?? gateway.state?.dir ?? null;
         let takeover = false;
-        try { takeover = Boolean(st.settingValue("takeover", { env }).value); } catch { takeover = false; }
+        try { takeover = Boolean(st.settingValue("takeover", { env, startup: (await import("./autostart.js")).startsRelays(env) }).value); } catch { takeover = false; }
         return send(200, { agents, git: ins.hasGit(), seen: dir ? ins.setupDone(dir) : false, takeover });
       }
       if (req.method === "POST" && url.pathname === "/setup-done") {

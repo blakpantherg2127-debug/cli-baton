@@ -700,12 +700,15 @@ async function main() {
       const settingsLib = await import("../src/settings.js"), { findConfigFile } = await import("../src/config.js"), YAML = (await import("yaml")).default;
       // The startup entry's --relay is a choice made at install, below your settings; typed by hand, it is a
       // flag and wins (D-289). Only the startup entry logs to a file.
-      const atLogin = flag("--log") != null, how0 = { startup: Boolean(verify) && atLogin, flags: verify && !atLogin ? { takeover: "on" } : {} };
+      // Started without --relay (as the app starts it), it reads the start at login at every wall, so it does what
+      // the first start and Settings show (D-341).
+      const atLogin = flag("--log") != null, { startsRelays } = await import("../src/autostart.js");
+      const how0 = () => ({ startup: verify ? atLogin : startsRelays(), flags: verify && !atLogin ? { takeover: "on" } : {} });
       const relayFor = (wall) => {
         const proj = wall.cwd ? settingsLib.readProjectSettingsSync(wall.cwd, { yaml: YAML, findConfigFile }) : {};
         const broken = settingsLib.settingsBroken();
         if (broken) { console.log(`  no relay in ${wall.cwd}: ${broken}`); return null; }
-        const rows = settingsLib.resolveSettings({ ...how0, ...proj });
+        const rows = settingsLib.resolveSettings({ ...how0(), ...proj });
         const value = (n) => rows.find((r) => r.name === n).value;
         const nt = wall.cwd && settingsLib.insideNeverTouch(wall.cwd, settingsLib.neverTouch(value("never-touch")).folders);
         if (nt) { console.log(`  no relay in ${wall.cwd}: it is in ${nt}, which your never-touch setting keeps cli-baton out of`); return null; }
@@ -749,7 +752,7 @@ async function main() {
         // A relay's own agents switch by themselves: in its worktree, or in a folder a relay is working in.
         skip: (u) => Boolean(u.cwd) && (Boolean(settingsLib.insideNeverTouch(u.cwd, [join(defaultSharedDir(), "worktrees")])) || relayActive(readRelay({ stateDir: projectStateDir(u.cwd) }))),
         warn: (x) => {
-          const rows = settingsLib.resolveSettings({ ...how0, ...(x.cwd ? settingsLib.readProjectSettingsSync(x.cwd, { yaml: YAML, findConfigFile }) : {}) }), value = (n) => rows.find((r) => r.name === n).value;
+          const rows = settingsLib.resolveSettings({ ...how0(), ...(x.cwd ? settingsLib.readProjectSettingsSync(x.cwd, { yaml: YAML, findConfigFile }) : {}) }), value = (n) => rows.find((r) => r.name === n).value;
           const m = soonLib.soonMessage(x, { takeover: value("takeover") });
           desktopNotify(m);
           console.log(`${new Date().toLocaleTimeString()}  ${m.message}`);
@@ -764,7 +767,7 @@ async function main() {
       // The readings are filed under the Claude targets' provider: looking under "anthropic" found none.
       // Hand over before the limit (D-319): a second watch of the same readings, at your hand-over-at percent.
       const ho = await import("../src/hand-over.js"), hoDir = ho.handOverDir(defaultSharedDir());
-      const handSettings = (cwd) => { const rows = settingsLib.resolveSettings({ ...how0, ...(cwd ? settingsLib.readProjectSettingsSync(cwd, { yaml: YAML, findConfigFile }) : {}) }); return (n) => rows.find((r) => r.name === n).value; };
+      const handSettings = (cwd) => { const rows = settingsLib.resolveSettings({ ...how0(), ...(cwd ? settingsLib.readProjectSettingsSync(cwd, { yaml: YAML, findConfigFile }) : {}) }); return (n) => rows.find((r) => r.name === n).value; };
       const handSaid = new Set();
       // A relay's own agents aren't you: in its worktree, or in a folder a relay is working in.
       const skipOwn = (cwd) => Boolean(settingsLib.insideNeverTouch(cwd, [join(defaultSharedDir(), "worktrees")])) || relayActive(readRelay({ stateDir: projectStateDir(cwd) }));
@@ -927,7 +930,7 @@ async function main() {
         const channel = () => n.notifyChannels(process.env, gw.notifyConfig, n.readSavedChannels()).channels.find((c) => c.kind === "telegram") ?? null;
         return pb.startPolling({ dir: defaultSharedDir(), channel, act: pb.buttonActions({ sharedDir: defaultSharedDir(), resume: async ({ cwd, id }) => { const r = launchResume({ cwd, id: id ?? "" }); if (r?.pid) console.log(`  a phone button resumed the relay in ${cwd} (pid ${r.pid})`); return r; } }), onError: (e) => console.error(`watch: Telegram buttons: ${String(e?.message ?? e).replace(/bot\d+:[\w-]+/g, "bot<token>")}`) });
       })();
-      const how = verify && settingsLib.settingValue("takeover", how0).value ? `; a wall starts "relay --pickup${verify === "auto" ? "" : ` --verify ${JSON.stringify(verify)}`}" in that folder` : settingsLib.settingValue("takeover").value ? "; a wall starts a relay in that folder (your takeover setting)" : "";
+      const how = verify && settingsLib.settingValue("takeover", how0()).value ? `; a wall starts "relay --pickup${verify === "auto" ? "" : ` --verify ${JSON.stringify(verify)}`}" in that folder` : settingsLib.settingValue("takeover", how0()).value ? "; a wall starts a relay in that folder (your takeover setting)" : "";
       console.log(`Watching Claude Code and Codex for usage limits${how}. Ctrl-C to stop.`);
       // A computer where neither was used yet (found by a new user's first command, D-236): not an error.
       if (!w.watching) console.log("Neither has been used on this computer yet; watching starts with the first session.");
