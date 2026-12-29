@@ -293,6 +293,9 @@ const SETTING_WORDS = {
   permissions: { label: "What agents may do alone", help: "How much an agent may run on its own while nobody watches.", choices: { safe: "Edits and tests", auto: "Agent checks itself", full: "Anything" } },
   "keep-awake": { label: "Keep the computer awake", help: "While an agent works, the computer doesn't go to sleep by itself.", choices: { on: "Yes", "plugged-in": "When plugged in", off: "No" } }
 };
+/** The Finished page with nothing on it. */
+export const NOTHING_FINISHED = "Nothing finished yet. Finished work shows here, ready to look at.";
+
 /** The app's label, sentence and choice names for a setting, or null for one it doesn't show. */
 export function settingWords(name) { return SETTING_WORDS[name] ?? null; }
 

@@ -4,7 +4,7 @@
 // No agent, no model, no browser: the report is built by hand in the shape dashboardReport returns.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { appView, momentAt, testsWords, agentName, timeline, settingWords } from "../src/app-view.js";
+import { appView, momentAt, testsWords, agentName, timeline, settingWords, NOTHING_FINISHED } from "../src/app-view.js";
 
 const H = 3600000, M = 60000;
 const NOW = Date.UTC(2026, 11, 29, 9, 0);
@@ -294,4 +294,8 @@ test("the app's settings have short words of their own, with no command in them"
     assert.ok(w.help.split(/[.!?](\s|$)/).filter((x) => x && x.trim()).length === 1, `${name}: one sentence`);
   }
   assert.equal(settingWords("nothing-like-it"), null);
+});
+
+test("with nothing finished, the Finished page says so in three words, then what will show there", () => {
+  assert.equal(NOTHING_FINISHED, "Nothing finished yet. Finished work shows here, ready to look at.");
 });
