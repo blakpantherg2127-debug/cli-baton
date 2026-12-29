@@ -1,12 +1,13 @@
 name: packaging
 # The winget manifest and the Homebrew formula in packaging/, checked with winget's and Homebrew's own tools
-# (D-350). Nothing is submitted anywhere and nothing is published.
+# (D-350). Nothing is submitted anywhere and nothing is published. It runs only when they change, as Mac
+# computers are scarce; test/packaging.test.js keeps their version in step with the app on every run.
 on:
   pull_request:
-    paths: ["packaging/**", "windows/setup/**", "packages/core/package.json", ".github/workflows/packaging.yml"]
+    paths: ["packaging/**", ".github/workflows/packaging.yml"]
   push:
     branches: [main]
-    paths: ["packaging/**", "windows/setup/**", "packages/core/package.json", ".github/workflows/packaging.yml"]
+    paths: ["packaging/**", ".github/workflows/packaging.yml"]
 
 permissions:
   contents: read
