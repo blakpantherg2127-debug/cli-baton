@@ -10,13 +10,13 @@ import { createServer } from "node:http";
 import { readFileSync, mkdirSync, mkdtempSync } from "node:fs";
 import { join, extname, dirname } from "node:path";
 import { tmpdir } from "node:os";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { chromium } from "playwright-core";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const core = join(here, "..", "..", "packages", "core");
-const { appFileMap } = await import(join(core, "src", "dashboard.js"));
-const st = await import(join(core, "src", "settings.js"));
+const { appFileMap } = await import(pathToFileURL(join(core, "src", "dashboard.js")).href);
+const st = await import(pathToFileURL(join(core, "src", "settings.js")).href);
 
 const args = process.argv.slice(2);
 const out = args.find((a) => !a.startsWith("--")) ?? join(tmpdir(), "app-screens");
