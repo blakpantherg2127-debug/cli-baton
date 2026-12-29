@@ -150,7 +150,9 @@ async function shoot(look, name, sc, { size = SIZES[""], page: sheet = null, que
     const top = () => page.evaluate(() => document.querySelector(".skip").getBoundingClientRect().bottom);
     await page.evaluate(() => document.querySelector(".skip").focus());
     if (await top() > 0) problems.push(`${look}--${name}: "Skip to what is going on" shows when the page is focused without the Tab key`);
-    await page.evaluate(() => document.activeElement.blur());
+    // A fresh page, so that Tab starts from the top and lands on the link.
+    await page.reload();
+    await page.waitForFunction(() => document.getElementById("say").textContent !== "Loading…");
     await page.keyboard.press("Tab");
     if (await top() <= 0) problems.push(`${look}--${name}: "Skip to what is going on" doesn't show for the Tab key`);
   }
