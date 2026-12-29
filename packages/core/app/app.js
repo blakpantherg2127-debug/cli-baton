@@ -201,16 +201,32 @@ function go(p) {
   if (p === "settings") loadSettings();
 }
 $("bar").addEventListener("click", (e) => { const b = e.target.closest("button[data-page]"); if (b) go(b.dataset.page); });
-document.addEventListener("keydown", (e) => { if (e.key === "Escape" && page !== "home") go("home"); });
+// Escape closes a page and gives the focus back to the button that opened it, as a dialog does.
+document.addEventListener("keydown", (e) => {
+  if (e.key !== "Escape" || page === "home") return;
+  const from = page;
+  go("home");
+  $("bar").querySelector(`button[data-page="${from}"]`)?.focus({ preventScroll: true });
+});
 // The skip link shows only once the Tab key is used (base.css), not when the window focuses itself.
 document.addEventListener("keydown", (e) => { if (e.key === "Tab") document.documentElement.classList.add("tabbed"); }, true);
 document.addEventListener("pointerdown", () => document.documentElement.classList.remove("tabbed"), true);
 
+const FOCUSABLE = "button, a[href], input, select, [role=switch], [tabindex]";
 function renderSheet(focus = false) {
   const inner = $("sheet-in");
+  // A refresh redraws the page: the focus stays on the same control (same words, else the same place), so a
+  // keyboard or screen reader user isn't sent back to the top every few seconds.
+  const had = inner.contains(document.activeElement) ? document.activeElement : null;
+  const before = had ? [...inner.querySelectorAll(FOCUSABLE)] : [];
+  const at = had ? { i: before.indexOf(had), text: had.textContent, label: had.getAttribute("aria-label") } : null;
   const parts = { finished: finishedPage, agents: agentsPage, settings: settingsPage, needs: needsPage, first: firstPage }[page]?.() ?? [];
   inner.replaceChildren(...parts);
-  if (focus) $("sheet-h")?.focus({ preventScroll: true });
+  if (focus) { $("sheet-h")?.focus({ preventScroll: true }); return; }
+  if (!at) return;
+  const now = [...inner.querySelectorAll(FOCUSABLE)];
+  const same = now.find((e) => e.textContent === at.text && e.getAttribute("aria-label") === at.label) ?? now[at.i] ?? $("sheet-h");
+  same?.focus({ preventScroll: true });
 }
 
 const h2 = (text) => el("h2", { id: "sheet-h", tabindex: "-1", text });
@@ -229,7 +245,7 @@ function firstPage() {
   out.push(el("p", { class: "lead", text: v.summary }));
   const chip = { ready: ["good", "ready"], "signed-out": ["bad", "sign in"], missing: ["warn", "not installed"], unknown: ["", "installed"] };
   for (const a of v.agents) out.push(el("div", { class: "li" }, [el("div", {}, [el("b", {}, [a.name, el("span", { class: `chip ${chip[a.state][0]}`, text: chip[a.state][1] })]), el("small", { text: a.line })]),
-    a.link ? el("a", { class: "do quiet", href: a.link.url, target: "_blank", rel: "noopener noreferrer", text: a.link.label }) : null]));
+    a.link ? el("a", { class: "do quiet", href: a.link.url, target: "_blank", rel: "noopener noreferrer", "aria-label": `${a.link.label}: ${a.name}`, text: a.link.label }) : null]));
   if (v.git) out.push(el("div", { class: "li" }, [el("div", {}, [el("b", {}, ["Git", el("span", { class: "chip warn", text: "missing" })]), el("small", { text: v.git.line })]), el("a", { class: "do quiet", href: v.git.link.url, target: "_blank", rel: "noopener noreferrer", text: v.git.link.label })]));
   const w = settingWords("takeover");
   out.push(el("div", { class: "li" }, [el("div", {}, [el("b", { text: w.label }), el("small", { text: `${w.help} Off until you turn it on.` })]),

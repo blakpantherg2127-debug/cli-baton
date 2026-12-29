@@ -150,7 +150,8 @@ h1[tabindex="-1"]:focus, h2[tabindex="-1"]:focus { outline: none; }
 /* The lens shows what is under it: without transparency it is only an outline (D-330). */
 .app.solid .lens.glass { background: transparent !important; box-shadow: inset 0 0 0 2px #ffffff, 0 0 0 1px #0b103099 !important; }
 @media (forced-colors: active) {
-  .glass, .card, .sheet, .seg, .do, .bar button[aria-current="page"], .sw { forced-color-adjust: auto; border: 1px solid CanvasText; backdrop-filter: none; }
+  .glass, .card, .sheet, .seg, .do, .bar button, .sw { forced-color-adjust: auto; border: 1px solid CanvasText; backdrop-filter: none; }
+  .bar button[aria-current="page"] { border-width: 2px; }
   .sky { display: none; }
 }
 
