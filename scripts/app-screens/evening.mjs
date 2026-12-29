@@ -106,11 +106,11 @@ async function step(name, { mood, say, within }) {
     for (;;) {
       const t = await tray().catch(() => ({}));
       const w = await words(win).catch(() => ""), p = await words(panel).catch(() => "");
-      if (t.mood === mood && say.test(t.headline ?? "") && say.test(w) && say.test(p)) break;
+      if ([].concat(mood).includes(t.mood) && say.test(t.headline ?? "") && say.test(w) && say.test(p)) break;
       if (Date.now() > until) throw new Error(`after ${within / 1000} s the icon's mood is "${t.mood}", the window says "${w}", the panel says "${p}"`);
       await sleep(500);
     }
-    await shoot(name, mood);
+    await shoot(name, (await tray()).mood);
     console.log(`✓ ${name} (${clock()})`);
     return true;
   } catch (e) {
@@ -135,9 +135,9 @@ try {
   console.log(`  ${clock()}  the watcher took the task over`);
   // Codex's limit resets two and a half minutes from now.
   scenario(150000);
-  // Once taken over, nothing offers "Finish it" for long: the window says it is being finished.
-  await step("2-taken-over", { mood: "running", say: /working on .Show the delivery date/, within: 15000 })
-    || await step("2-taken-over-late", { mood: "running", say: /working on .Show the delivery date/, within: 60000 });
+  // Once taken over, nothing offers "Finish it" for long: the window says it is being finished, or, as Codex
+  // reaches its limit within seconds here, that it carries on after the reset.
+  await step("2-taken-over", { mood: ["running", "waiting"], say: /working on .Show the delivery date|carries on at/, within: 15000 });
   await step("3-every-agent-at-its-limit", { mood: "waiting", say: /Every agent is at its limit\..*carries on at/, within: 120000 });
   await step("4-done-after-the-reset", { mood: "finished", say: /is done and checked/, within: 360000 });
   try {

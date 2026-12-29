@@ -444,8 +444,11 @@ jobs:
           $dir = "$T\Programs\cli-baton"; $setup = "$env:RUNNER_TEMP\out\cli-baton-setup.exe"; $pics = "$env:RUNNER_TEMP\out\evening"
           $p = Start-Process $setup -ArgumentList "--silent", "--dir", "`"$dir`"", "--no-start", "--no-autostart" -PassThru; $null = $p.Handle
           if (-not $p.WaitForExit(300000) -or $p.ExitCode -ne 0) { throw "it didn't install" }
-          node scripts/app-screens/evening.mjs "$dir" "$pics" --channel msedge
+          # What it says on stderr is read in the log, not taken for the step failing.
+          $ErrorActionPreference = "Continue"
+          node scripts/app-screens/evening.mjs "$dir" "$pics" --channel msedge 2>&1 | ForEach-Object { "$_" }
           $ok = $LASTEXITCODE
+          $ErrorActionPreference = "Stop"
           # The icon by the clock at each step, drawn by the app, with the words that show beside it.
           $want = @{ running = "working"; waiting = "wait"; finished = "done" }
           $wrong = @()

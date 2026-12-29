@@ -1147,7 +1147,8 @@ namespace CliBaton
         /// <summary>The words that show when the pointer rests on the icon.</summary>
         public static string Tip(string mood)
         {
-            return mood == "needs-you" ? "cli-baton: needs you" : mood == "paused" ? "cli-baton: paused" : mood == "running" ? "cli-baton: working" : mood == "offline" ? "cli-baton: not answering" : "cli-baton";
+            // Every mood that the icon marks has words: "cli-baton" alone said nothing while a task waited for a reset.
+            return mood == "needs-you" || mood == "failed" ? "cli-baton: needs you" : mood == "paused" ? "cli-baton: paused" : mood == "running" ? "cli-baton: working" : mood == "waiting" ? "cli-baton: waiting for a limit to reset" : mood == "finished" ? "cli-baton: done, ready to review" : mood == "offline" ? "cli-baton: not answering" : "cli-baton";
         }
 
         public static Icon Draw(int size, string mood)
