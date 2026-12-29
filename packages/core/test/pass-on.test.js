@@ -7,10 +7,11 @@ import { dirname, join } from "node:path";
 import { createGateway } from "../src/index.js";
 import { pickUp } from "../src/continue.js";
 import { claudeSlug } from "../src/locate.js";
-import { isTempPath, passedOnText } from "../src/pass-on.js";
+import { claudeNotes, isTempPath, passedOnText } from "../src/pass-on.js";
 import { fromClaudeCode, fromCodexRollout, PICTURE_ONLY } from "../src/spec.js";
 import { setUserSetting } from "../src/settings.js";
 import { ask } from "../src/certify.js";
+import { runProcess } from "../src/process.js";
 import { newLedger } from "../src/requirements.js";
 import claude from "../src/adapters/claude.js";
 import codex from "../src/adapters/codex.js";
@@ -260,4 +261,22 @@ test("copies of a session picked up more than 30 days ago go at a later pickup, 
   p.user(say("Like this one please."), image());
   const r = await handedOver(p);
   assert.deepEqual(readdirSync(root).sort(), [r.id, "claude-new"].sort());
+});
+
+test("a session in a git worktree or a subfolder gets the notes Claude Code keeps under the main project", async () => {
+  const git = async (cwd, ...args) => { const r = await runProcess({ bin: "git", args: ["-c", "user.name=t", "-c", "user.email=t@example.com", ...args], cwd, timeoutMs: 30000 }); assert.equal(r.code, 0, r.stderr); };
+  const p = place(), main = join(p.home, "main"), sub = join(main, "packages", "web");
+  mkdirSync(sub, { recursive: true }); rmSync(p.cwd, { recursive: true });
+  await git(main, "init", "-q"); await git(main, "commit", "-q", "--allow-empty", "-m", "start"); await git(main, "worktree", "add", "-q", p.cwd);
+  const notes = join(p.home, ".claude", "projects", claudeSlug(main), "memory");
+  mkdirSync(notes, { recursive: true }); writeFileSync(join(notes, "MEMORY.md"), "- prices in euros\n");
+  mkdirSync(p.notes); // Claude Code leaves an empty one
+  p.user(say("Finish the shop page."));
+  assert.deepEqual(claudeNotes(p.log, { cwd: p.cwd }).index, ["- prices in euros"]);
+  assert.deepEqual(claudeNotes(p.log, { cwd: sub }).index, ["- prices in euros"]);
+  assert.deepEqual(claudeNotes(p.log, { cwd: p.cwd, off: [main] }).index, [], "a folder cli-baton stays out of");
+  assert.deepEqual(claudeNotes(p.log, { cwd: p.home }).index, [], "no repository there");
+  const { text } = await handedOver(p); assert.match(text, /prices in euros/);
+  writeFileSync(join(p.notes, "MEMORY.md"), "- its own\n");
+  assert.deepEqual(claudeNotes(p.log, { cwd: p.cwd }).index, ["- its own"]);
 });

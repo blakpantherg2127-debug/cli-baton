@@ -13,7 +13,7 @@ import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, rmSync, st
 import { tmpdir } from "node:os";
 import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { isAsk } from "./handoff.js";
-import { realPath } from "./locate.js";
+import { claudeSlug, realPath } from "./locate.js";
 import { insideNeverTouch, neverTouch, readProjectSettings, settingValue } from "./settings.js";
 import { claudeQueuedLine, claudeQueuedMessage, claudeTurnLine, claudeUserTurn, codexUserText, fromCodexRollout, jsonLines, textOfBlocks } from "./spec.js";
 import { many } from "./words.js";
@@ -141,8 +141,28 @@ function smallText(f, max) {
 
 const NOTE_LINK = /\]\(([^)\s]+\.md)\)/;
 /** Claude Code's notes for the project of this log: { files: [{ name, text }], index: [line] }. Notes about the user as a person stay out. */
-export function claudeNotes(log) {
-  const dir = join(dirname(log), "memory");
+export function claudeNotes(log, { cwd = null, off = [] } = {}) {
+  const own = notesIn(join(dirname(log), "memory"));
+  if (own.index.length || !cwd) return own;
+  // In a worktree or a subfolder, Claude Code keeps them under the main checkout (found in real sessions).
+  const main = mainCheckout(cwd);
+  return main && !insideNeverTouch(main, off) ? notesIn(join(dirname(dirname(log)), claudeSlug(main), "memory")) : own;
+}
+
+/** The main checkout of the repository `cwd` is in, from its .git, or null. */
+function mainCheckout(cwd) {
+  for (let d = resolve(cwd); ; d = dirname(d)) {
+    const g = join(d, ".git");
+    try {
+      if (statSync(g).isDirectory()) return d;
+      const dir = resolve(d, /^gitdir:\s*(.+)$/m.exec(readFileSync(g, "utf8"))[1].trim());
+      const common = resolve(dir, readFileSync(join(dir, "commondir"), "utf8").trim());
+      return basename(common) === ".git" ? dirname(common) : null;
+    } catch { if (existsSync(g) || dirname(d) === d) return null; }
+  }
+}
+
+function notesIn(dir) {
   let names; try { names = readdirSync(dir).filter((f) => /\.md$/i.test(f)).sort(); } catch { return { files: [], index: [] }; }
   const files = [];
   for (const name of names.filter((n) => n !== "MEMORY.md").slice(0, MAX.notes)) {
@@ -227,7 +247,7 @@ export async function passOn(gw, id, source, { cwd = null, env = process.env } =
   // Gone since the last pickup: the copy made then is all there is.
   for (const f of before?.files ?? []) if (files.length < MAX.files && !files.some((x) => x.was === f.was) && !existsSync(f.was) && existsSync(join(dir, f.file))) files.push(f);
 
-  const notes = mode === "all" && source.tool === "claude" ? claudeNotes(source.file) : { files: [], index: [] };
+  const notes = mode === "all" && source.tool === "claude" ? claudeNotes(source.file, { cwd, off }) : { files: [], index: [] };
   rmSync(join(dir, "notes"), { recursive: true, force: true }); // copies made here: a note removed since goes too
   for (const n of notes.files) write(`notes/${n.name}`, redact(n.text));
   const index = notes.index.map((l) => redact(l));
