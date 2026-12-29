@@ -202,6 +202,9 @@ function go(p) {
 }
 $("bar").addEventListener("click", (e) => { const b = e.target.closest("button[data-page]"); if (b) go(b.dataset.page); });
 document.addEventListener("keydown", (e) => { if (e.key === "Escape" && page !== "home") go("home"); });
+// The skip link shows only once the Tab key is used (base.css), not when the window focuses itself.
+document.addEventListener("keydown", (e) => { if (e.key === "Tab") document.documentElement.classList.add("tabbed"); }, true);
+document.addEventListener("pointerdown", () => document.documentElement.classList.remove("tabbed"), true);
 
 function renderSheet(focus = false) {
   const inner = $("sheet-in");
