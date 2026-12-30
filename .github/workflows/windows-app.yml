@@ -135,6 +135,36 @@ jobs:
           if ($engine) { throw "the dashboard or the watcher outlived the app" }
           if ($left.Count -ne 2) { throw "a relay started by the dashboard or the watcher ended with the app" }
           Write-Host "both relays still ran after the app was killed; its dashboard and watcher had ended"
+      - name: A slow first start says Starting at once, not an empty window
+        shell: powershell
+        run: |
+          # Found by hand: the first start was an empty dark window for about 6 seconds. Here the dashboard waits
+          # 10 seconds; within 2 seconds of the window showing, it must say "Starting…" (read with UI Automation).
+          $d = "$env:RUNNER_TEMP\app-slow"; New-Item -ItemType Directory -Force $d | Out-Null
+          $env:CLI_BATON_APP_DATA = "$d\data"; $env:CLI_BATON_STATE_DIR = "$d\state"; $env:CLI_BATON_CONFIG_DIR = "$d\config"; $env:CLI_BATON_HOME = "$d\no-install"
+          $env:CLI_BATON_APP_ENTRY = "$env:GITHUB_WORKSPACE\windows\test\stand-in-engine.mjs"
+          $env:CLI_BATON_STAND_IN_REAL = "$env:RUNNER_TEMP\dist\engine\packages\core\bin\cli-baton.js"
+          $env:CLI_BATON_STAND_IN_PIDS = "$d\pids"; $env:CLI_BATON_STAND_IN_DELAY_MS = "10000"
+          Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
+          $p = Start-Process "$env:RUNNER_TEMP\dist\cli-baton.exe" -PassThru
+          try {
+            $win = $null
+            for ($i = 0; $i -lt 120 -and -not $win; $i++) {
+              Start-Sleep -Milliseconds 250
+              $c = New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::ProcessIdProperty, $p.Id)
+              $win = [System.Windows.Automation.AutomationElement]::RootElement.FindFirst([System.Windows.Automation.TreeScope]::Children, $c)
+            }
+            if (-not $win) { throw "no window showed within 30 seconds" }
+            $said = $null
+            for ($i = 0; $i -lt 8 -and -not $said; $i++) {
+              # The ellipsis as a character code: Windows PowerShell reads this script in the ANSI code page.
+              $n = New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::NameProperty, "Starting$([char]0x2026)")
+              $said = $win.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $n)
+              if (-not $said) { Start-Sleep -Milliseconds 250 }
+            }
+            if (-not $said) { throw "the window didn't say Starting... within 2 seconds of showing" }
+            Write-Host "the window said Starting... while the dashboard was still starting"
+          } finally { Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue; Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -like "*stand-in-engine.mjs*" } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue } }
       - name: When its dashboard or watcher stops, it starts again
         shell: powershell
         run: |

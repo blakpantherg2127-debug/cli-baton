@@ -58,7 +58,7 @@ function scenarios() {
     // Only a dismissed task: Finished says where it is, and the timeline still shows what ran.
     "dismissed-noon": { now: day(12, 40), report: report(day(12, 40), { finished: [relay({ id: "r9", ref: "r9", goal: "Rename the settings page", phase: "finished", status: "done", agent: null, endedAt: day(12, 18), dismissed: true, tests: "0 failed, 7 passed", verification: { ok: true, full: true }, merged: true, spans: [{ agent: "sonnet", from: day(11, 58), to: day(12, 18) }] })] }) },
     "first-noon": { now: day(12, 0), report: report(day(12, 0), { firstVisit: true }) },
-    "idle-noon-short-job": { now: day(12, 30), report: report(day(12, 30), { finished: [relay({ id: "r9", ref: "r9", goal: "Rename the settings page", phase: "finished", status: "done", agent: null, endedAt: day(12, 18), tests: "0 failed, 7 passed", verification: { ok: true, full: true }, merged: true, spans: [{ agent: "sonnet", from: day(11, 58), to: day(12, 9) }, { agent: "codex", from: day(12, 9), to: day(12, 18) }] })] }) },
+    "idle-noon-short-job": { now: day(12, 30), report: report(day(12, 30), { finished: [relay({ id: "r9", ref: "r9", goal: "Rename the settings page", phase: "finished", status: "done", agent: null, endedAt: day(12, 18), tests: "0 failed, 7 passed", verification: { ok: true, full: true }, merged: true, spans: [{ agent: "sonnet", from: day(11, 58), to: day(12, 9) }, { agent: "codex", from: day(12, 9), to: day(12, 11) }] }), relay({ id: "r8", ref: "r8", goal: "Fix the sign-in page", phase: "finished", status: "done", agent: null, endedAt: day(8, 0), tests: "0 failed, 12 passed", verification: { ok: true, full: true }, merged: true, spans: [{ agent: "sonnet", from: day(6, 0), to: day(8, 0) }] })] }) },
     "two-days": { now: day(9, 0, 30), report: report(day(9, 0, 30), { relays: [relay({ goal: "Move the app to the new payments API", project: "billing", spans: [{ agent: "sonnet", from: day(10, 0), to: day(15, 0) }, { wait: true, from: day(15, 0), to: day(17, 30) }, { agent: "codex", from: day(17, 30), to: day(23, 50) }, { agent: "sonnet", from: day(23, 50), to: day(6, 0, 30) }, { agent: "codex", from: day(6, 0, 30), to: day(9, 0, 30), live: true }] })] }) },
     "offline": { now: day(19, 30), report: null },
     // The first start: Claude Code ready, Codex installed but not signed in, Git missing.
@@ -176,6 +176,38 @@ async function shoot(look, name, sc, { size = SIZES[""], page: sheet = null, que
     if (ir.top - cr.top < curve || cr.bottom - ir.bottom < curve) out.push("the scrollbar reaches into the card's round corners");
     return out;
   })) problems.push(`${look}--${name}--${sheet}: ${p}`);
+  // Short bars have a name, on hover and for the keyboard (found by hand: none at all), and "Check again" on the
+  // first start says when it looked.
+  if (!sheet && !query && name === "idle-noon-short-job") for (const p of await (async () => {
+    const out = [];
+    // Walked with the arrow key from now to the start, every bar is said once at least, the short one too.
+    await page.focus("#lens");
+    const said = new Set();
+    for (let i = 0; i < 160; i++) {
+      await page.keyboard.press("ArrowLeft");
+      said.add(await page.evaluate(() => document.getElementById("say").textContent));
+    }
+    for (const [agent, goal] of [["Codex", "Rename the settings page"], ["Claude Code", "Rename the settings page"], ["Claude Code", "Fix the sign-in page"]]) {
+      if (![...said].some((t) => t.startsWith(`${agent} was working on “${goal}”`))) out.push(`the keyboard skips the bar of ${agent} on "${goal}"`);
+    }
+    const seg = await page.evaluate(() => { const s = [...document.querySelectorAll(".seg")].find((x) => !x.textContent.trim()); if (!s) return null; const r = s.getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; });
+    if (seg) {
+      await page.mouse.move(seg.x, seg.y);
+      await page.waitForTimeout(150);
+      const tip = await page.evaluate(() => { const h = document.getElementById("hover"); return h && !h.hidden ? h.textContent : ""; });
+      if (!tip) out.push("a short bar shows no name on hover");
+      const cut = await page.evaluate(() => { const r = document.getElementById("hover").getBoundingClientRect(); return r.left < 0 || r.right > innerWidth; });
+      if (tip && cut) out.push("the name of a bar is cut off at the window's edge");
+      const unseen = await page.evaluate(() => { const s = document.createElement("div"); s.className = "seg a-gone"; document.getElementById("track").append(s); const c = getComputedStyle(s).backgroundColor; s.remove(); return c === "rgba(0, 0, 0, 0)"; });
+      if (unseen) out.push("the work of an agent that is no longer set up can't be seen on the timeline");
+    }
+    return out;
+  })()) problems.push(`${look}--${name}: ${p}`);
+  if (name === "first-start" && !sheet && !query && !suffix) {
+    await page.getByRole("button", { name: "Check again" }).click().catch(() => {});
+    await page.waitForTimeout(400);
+    if (!(await page.evaluate(() => /Looked at /.test(document.getElementById("sheet")?.textContent ?? "")))) problems.push(`${look}--${name}: "Check again" gives no sign that it looked`);
+  }
   // A message leaves what is on the open page free: with Undo it stays for 10 seconds, over "Show dismissed".
   if (sheet && await page.evaluate(() => {
     const t = document.getElementById("toast"), was = t.textContent;

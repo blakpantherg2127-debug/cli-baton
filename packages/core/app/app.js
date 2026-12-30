@@ -281,8 +281,9 @@ const h2 = (text) => el("h2", { id: "sheet-h", tabindex: "-1", text });
 
 // The first start (D-333): which agents were found and signed in, git, and the one switch. Shown until Done.
 let setupInfo = null;
+let setupLookedAt = null;
 async function loadSetup() {
-  try { setupInfo = await api("/setup.json"); } catch (e) { setupInfo = { error: e.message }; }
+  try { setupInfo = await api("/setup.json"); setupLookedAt = Date.now(); } catch (e) { setupInfo = { error: e.message }; }
   if (page === "first") renderSheet();
 }
 function firstPage() {
@@ -298,6 +299,8 @@ function firstPage() {
   const w = settingWords("takeover");
   out.push(el("div", { class: "li" }, [el("div", {}, [el("b", { text: w.label }), el("small", { text: v.takeoverLine })]),
     el("button", { type: "button", class: "sw", role: "switch", "aria-checked": String(v.takeover), "aria-label": w.label, onclick: async () => { try { await api("/settings", { name: "takeover", value: v.takeover ? "off" : "on" }); } catch (e) { toast(e.message); } setupInfo = null; renderSheet(); loadSetup(); } })]));
+  // When it last looked (found by hand: "Check again" gave no sign that it did anything).
+  if (setupLookedAt) out.push(el("p", { class: "looked", role: "status", text: `Looked at ${new Date(setupLookedAt).toLocaleTimeString([], { hour: "numeric", minute: "2-digit", second: "2-digit" })}.` }));
   out.push(el("div", { class: "acts first-acts" }, [
     el("button", { type: "button", class: "do quiet", onclick: () => { setupInfo = null; renderSheet(); loadSetup(); } }, "Check again"),
     el("button", { type: "button", class: "do", onclick: async () => { try { await api("/setup-done", {}); } catch (e) { toast(e.message); } go("home"); } }, v.ready ? "Done" : "Continue anyway")
@@ -406,13 +409,29 @@ async function saveSetting(name, value) {
 }
 
 // The lens: drag it, or click the line, or use the arrow keys. Near the right end it sticks to now.
-function setLens(t) {
+function setLens(t, { snap = true } = {}) {
   const l = view.timeline;
   t = Math.max(l.from, Math.min(Math.max(l.to, view.now), t));
-  lensAt = Math.abs(t - view.now) < (l.to - l.from) * 0.012 ? null : t;
+  // A drag near now snaps to now. The arrow keys don't: their step is smaller than that, so the first press
+  // was snapped straight back and the lens never left now (found by the screen check).
+  lensAt = t >= view.now || (snap && Math.abs(t - view.now) < (l.to - l.from) * 0.012) ? null : t;
   renderTime(); paint();
 }
 const fromX = (clientX) => { const r = $("track").getBoundingClientRect(), l = view.timeline; return l.from + ((clientX - r.left) / Math.max(1, r.width)) * (l.to - l.from); };
+// The name of the bar under the pointer, short ones too (found by hand: a short bar had no name at all).
+$("track").addEventListener("pointermove", (e) => {
+  const h = $("hover");
+  if (!view || e.buttons) { h.hidden = true; return; }
+  const r = $("track").getBoundingClientRect(), l = view.timeline, t = fromX(e.clientX), near = (8 / Math.max(1, r.width)) * (l.to - l.from);
+  const s = l.spans.filter((x) => t >= x.from - near && t <= x.to + near).sort((a, b) => (a.to - a.from) - (b.to - b.from))[0];
+  if (!s) { h.hidden = true; return; }
+  h.textContent = `${s.wait ? "Waiting for a reset" : s.ready ? "Getting ready" : s.name}, ${localClock.time(s.from)} to ${localClock.time(s.to)}`;
+  h.hidden = false;
+  // Whole inside the window, also for a bar at its edge.
+  const half = h.offsetWidth / 2 + 8;
+  h.style.left = `${Math.round(Math.max(half, Math.min(innerWidth - half, e.clientX)) - h.offsetParent.getBoundingClientRect().left)}px`;
+});
+$("track").addEventListener("pointerleave", () => { $("hover").hidden = true; });
 for (const target of [$("lens"), $("track")]) {
   target.addEventListener("pointerdown", (e) => {
     if (!view || view.timeline.empty) return;
@@ -425,8 +444,14 @@ for (const target of [$("lens"), $("track")]) {
 }
 $("lens").addEventListener("keydown", (e) => {
   const l = view.timeline, span = l.to - l.from, step = { ArrowLeft: -0.01, ArrowDown: -0.01, ArrowRight: 0.01, ArrowUp: 0.01, PageDown: -0.1, PageUp: 0.1 }[e.key];
-  if (step) { e.preventDefault(); setLens(at() + step * span); }
-  else if (e.key === "Home") { e.preventDefault(); setLens(l.from); }
+  if (step) {
+    e.preventDefault();
+    // A bar narrower than one step is stopped at, not skipped (found by hand: short bars had no name for the keyboard).
+    const from = at(), to = from + step * span, lo = Math.min(from, to), hi = Math.max(from, to);
+    const mids = l.spans.map((x) => (x.from + x.to) / 2).filter((m) => m > lo + 1 && m < hi - 1 && Math.abs(m - from) > 1000);
+    setLens(mids.length ? (step < 0 ? Math.max(...mids) : Math.min(...mids)) : to, { snap: false });
+  }
+  else if (e.key === "Home") { e.preventDefault(); setLens(l.from, { snap: false }); }
   else if (e.key === "End") { e.preventDefault(); setLens(view.now); }
 });
 $("now-btn").addEventListener("click", () => { lensAt = null; renderTime(); paint(); $("lens").focus(); });
