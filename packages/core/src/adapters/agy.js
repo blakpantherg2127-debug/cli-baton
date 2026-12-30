@@ -17,6 +17,8 @@ import { runAcpTurn, agentErrorFromText, acpTurnText } from "./acp.js";
 
 export const AGY_MAX_PROMPT_CHARS = process.platform === "win32" ? 30000 : 120000;
 const NO_TOOLS = "\n\nDo not use any tools: no files, no shell commands, no web search. Answer from your own knowledge.";
+// A check of a change too big for the command line (D-357): agy reads it in the project folder, in its sandbox.
+const READ_ONLY = "\n\nYou may read the files and run read-only commands (such as git diff) in this folder. Change nothing, and don't search the web.";
 const readiness = new Map(); // bin -> true | GatewayError, checked once per process
 
 export function agyBin(env) {
@@ -95,12 +97,12 @@ async function ensureReady(bin, ctx) {
 // No model configured: let agy use the account's default rather than passing a bogus id.
 const modelArgs = (target) => (target.model ? ["--model", target.model] : []);
 
-async function invokeJson(req, ctx, bin, prompt, secs) {
+async function invokeJson(req, ctx, bin, prompt, secs, where = ctx.workDir) {
   const args = ["--print-timeout", `${secs}s`, ...modelArgs(req.target), "--sandbox", "--output-format", "json"];
   if (req.schema) args.push("--json-schema", JSON.stringify(req.schema));
   if (req.native?.resumeId) args.push("--conversation", req.native.resumeId);
   args.push("-p", prompt);
-  const r = await ctx.spawn({ bin, args, cwd: ctx.workDir });
+  const r = await ctx.spawn({ bin, args, cwd: where });
   const j = parseAgyJson(r.stdout);
   if (!j) {
     if (r.code !== 0) throw new GatewayError(`agy exited with code ${r.code}: ${lastLines(`${r.stderr}\n${r.stdout}`)}`, r.code === 3 ? { code: "QUOTA_LIMIT" } : {});
@@ -182,7 +184,8 @@ export default defineAdapter({
     if (!bin) throw new GatewayError("agy CLI not found", { code: "CLI_NOT_FOUND" });
     const cap = req.target.driver ? { selected: req.target.driver, features: { structuredOutput: true } } : await probeAgy(bin, ctx.env);
     const json = cap.selected === "json";
-    let prompt = req.prompt + NO_TOOLS;
+    let prompt = req.prompt + (req.readHere ? READ_ONLY : NO_TOOLS);
+    const where = req.readHere ? req.cwd : ctx.workDir;
     // With the JSON driver the schema is enforced natively; the text driver needs it in the prompt.
     if (req.schema && !(json && cap.features.structuredOutput)) prompt += `\n${schemaInstructions(req.schema)}`;
     if (cap.selected === "acp") {
@@ -200,8 +203,8 @@ export default defineAdapter({
     }
     await ensureReady(bin, ctx);
     const secs = Math.max(1, Math.ceil(ctx.timeoutMs / 1000));
-    if (json) return invokeJson(req, ctx, bin, prompt, secs);
-    const r = await ctx.spawn({ bin, args: ["--print-timeout", `${secs}s`, ...modelArgs(req.target), "--sandbox", "-p", prompt], cwd: ctx.workDir });
+    if (json) return invokeJson(req, ctx, bin, prompt, secs, where);
+    const r = await ctx.spawn({ bin, args: ["--print-timeout", `${secs}s`, ...modelArgs(req.target), "--sandbox", "-p", prompt], cwd: where });
     if (r.code !== 0) {
       throw new GatewayError(`agy exited with code ${r.code}: ${lastLines(`${r.stderr}\n${r.stdout}`)}`, r.code === 3 ? { code: "QUOTA_LIMIT" } : {});
     }

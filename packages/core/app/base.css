@@ -62,6 +62,8 @@ h1[tabindex="-1"]:focus, h2[tabindex="-1"]:focus { outline: none; }
 .track { position: absolute; inset: 14px 0 0 0; touch-action: none; cursor: pointer; }
 .seg { position: absolute; top: 0; height: 24px; border-radius: 12px; font-size: 13px; font-weight: 600; padding: 3px 10px; white-space: nowrap; overflow: hidden; min-width: 6px; }
 .seg.wait { background: repeating-linear-gradient(-45deg, #ffffff30 0 6px, #ffffff12 6px 12px); color: var(--on-sky); }
+/* Getting ready: the project's tests run once before the first turn. Quiet, like a wait, but solid. */
+.seg.ready { background: #ffffff22; color: var(--on-sky); }
 .tick { position: absolute; bottom: 26px; width: 2px; margin-left: -1px; border-radius: 1px; background: currentColor; }
 .tick.minor { height: 14px; opacity: 0.55; }
 .tick.major { height: 30px; }

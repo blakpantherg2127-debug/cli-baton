@@ -135,8 +135,8 @@ function renderLine() {
   for (const s of l.spans) {
     const width = Math.max(0.4, (pos(s.to) - pos(s.from)) * 100);
     // The longest label that fits the bar whole: never a word cut off (D-330). The full words are in its title.
-    const label = fitLabel(s.wait ? ["Waiting for a reset", "Waiting", "Wait"] : [s.name, s.name.split(" ")[0]], (width / 100) * trackW - 22);
-    const seg = el("div", { class: `seg ${s.wait ? "wait" : `a-${String(adapterOf(s)).replace(/[^\w-]/g, "")}`}${s.live ? " live" : ""}`, title: s.wait ? "Waiting for a usage limit to reset" : `${s.name}${s.goal ? `: ${s.goal}` : ""}`, text: label });
+    const label = fitLabel(s.wait ? ["Waiting for a reset", "Waiting", "Wait"] : s.ready ? ["Getting ready", "Ready"] : [s.name, s.name.split(" ")[0]], (width / 100) * trackW - 22);
+    const seg = el("div", { class: `seg ${s.wait ? "wait" : s.ready ? "ready" : `a-${String(adapterOf(s)).replace(/[^\w-]/g, "")}`}${s.live ? " live" : ""}`, title: s.wait ? "Waiting for a usage limit to reset" : s.ready ? "Getting ready: the project's tests run once before the work starts" : `${s.name}${s.goal ? `: ${s.goal}` : ""}`, text: label });
     seg.style.left = `${(pos(s.from) * 100).toFixed(3)}%`;
     seg.style.width = `${width.toFixed(3)}%`;
     track.append(seg);

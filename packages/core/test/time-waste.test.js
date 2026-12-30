@@ -9,6 +9,9 @@ import { execFileSync } from "node:child_process";
 import { createGateway } from "../src/index.js";
 import { relay, readRelay } from "../src/relay.js";
 
+/** The agents a test names, plus the read-only checkers it set up: since D-356 a check stays with the named agents. */
+const withJudges = (gw, on) => [...on, ...gw.status().targets.filter((t) => !t.capabilities?.agentMode).map((t) => t.target)];
+
 const git = (cwd, ...args) => execFileSync("git", args, { cwd, encoding: "utf8" }).trim();
 const GOAL = "Add a multiply(a, b) function to math.js that returns the product of a and b, and export it.";
 const MULTIPLY = "function add(a, b) {\n  return a + b;\n}\n\nfunction multiply(a, b) {\n  return a * b;\n}\n\nmodule.exports = { add, multiply };\n";
@@ -40,7 +43,7 @@ async function relayed(dir, adapters, goal, extra = {}) {
   const gw = await createGateway({ adapters, detect: false, now: () => clock.t, stateDir: join(dir, ".clibaton"), sharedStateDir: false,
     config: { targets: Object.fromEntries(adapters.map((a) => [a.id, { adapter: a.id, provider: a.id }])) } });
   try {
-    const r = await relay(gw, { cwd: dir, goal, verify: "node test.js", on: ["aa"], stallTurns: 9, setup: "none", now: () => clock.t, sleep: async (ms) => { clock.t += ms; }, out: { write() {} }, info: process.env.RELAY_DEBUG ? (l) => console.error(l) : () => {}, ...extra });
+    const r = await relay(gw, { cwd: dir, goal, verify: "node test.js", on: withJudges(gw, ["aa"]), stallTurns: 9, setup: "none", now: () => clock.t, sleep: async (ms) => { clock.t += ms; }, out: { write() {} }, info: process.env.RELAY_DEBUG ? (l) => console.error(l) : () => {}, ...extra });
     return { r, st: readRelay(gw) };
   } finally { await gw.close(); }
 }
