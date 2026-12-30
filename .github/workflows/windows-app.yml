@@ -605,6 +605,67 @@ jobs:
           Copy-Item "$T\window.png" "$env:RUNNER_TEMP\out\second-user-window.png" -ErrorAction SilentlyContinue
           Remove-LocalUser -Name $name
           if ($fails.Count) { throw ("for two users: " + ($fails -join "; ")) }
+      - name: Updates come only from this project's own newer release, and the file that runs is the one checked
+        shell: powershell
+        run: |
+          $T = "$env:RUNNER_TEMP\update-safety"; New-Item -ItemType Directory -Force $T | Out-Null
+          $env:CLI_BATON_APP_DATA = "$T\data"; $env:CLI_BATON_STATE_DIR = "$T\state"; $env:CLI_BATON_CONFIG_DIR = "$T\config"; $env:CLI_BATON_HOME = "$T\no-install"
+          $app = "$env:RUNNER_TEMP\dist\cli-baton.exe"; $setup = "$env:RUNNER_TEMP\out\cli-baton-setup.exe"
+          $fails = @()
+          function Check($ok, $what) { if ($ok) { Write-Host "ok: $what" } else { Write-Host "NOT OK: $what"; $script:fails += $what } }
+          function Run([string]$exe, [string[]]$a) { $p = Start-Process $exe -ArgumentList $a -PassThru -RedirectStandardError "$T\err.txt"; $null = $p.Handle; if (-not $p.WaitForExit(300000)) { $p.Kill(); throw "$exe didn't finish" }; return @{ code = $p.ExitCode; said = (Get-Content "$T\err.txt" -Raw) } }
+          # What the app offers, from a release's description (as GitHub's API gives it), when it is 0.2.0.
+          function Offer([string]$tag, [string[]]$urls) {
+            $json = @{ tag_name = $tag; assets = @($urls | ForEach-Object { @{ browser_download_url = $_ } }) } | ConvertTo-Json -Depth 4
+            Set-Content "$T\release.json" $json -Encoding UTF8
+            $null = Run $app @("--check-release", "`"$T\release.json`"", "`"$T\offer.txt`"", "0.2.0")
+            $o = Get-Content "$T\offer.txt" -Raw; Write-Host "  $tag -> $o"; return $o
+          }
+          $mine = "https://github.com/blakpantherg2127-debug/cli-baton/releases/download"
+          $two = { param($base) @("$base/cli-baton-setup.exe", "$base/cli-baton-setup.exe.sha256") }
+          Check ((Offer "v0.3.0" (& $two "$mine/v0.3.0")) -match "^offer 0\.3\.0 ") "a newer release of this project is offered"
+          Check ((Offer "v0.1.9" (& $two "$mine/v0.1.9")) -match "^none") "an older release is never offered"
+          Check ((Offer "v0.2.0" (& $two "$mine/v0.2.0")) -match "^none") "the same version is not offered"
+          Check ((Offer "v0.3.0" (& $two "https://github.com/someone-else/cli-baton/releases/download/v0.3.0")) -match "^none") "files from another repository are not offered"
+          Check ((Offer "v0.3.0" (& $two "$mine/v0.1.9")) -match "^none") "files of another release are not offered"
+          Check ((Offer "v0.3.0" (& $two "http://github.com/blakpantherg2127-debug/cli-baton/releases/download/v0.3.0")) -match "^none") "plain http is not offered"
+          Check ((Offer "v0.3.0" @("$mine/v0.3.0/cli-baton-setup.exe")) -match "^none") "an installer without its checksum is not offered"
+          # The download: checked against its checksum, held so that nothing can change it, and run while held.
+          Copy-Item "$env:SystemRoot\System32\hostname.exe" "$T\cli-baton-setup.exe"
+          $sum = (Get-FileHash "$T\cli-baton-setup.exe" -Algorithm SHA256).Hash.ToLower()
+          $null = Run $app @("--verify-setup", "`"$T\cli-baton-setup.exe`"", $sum, "`"$T\verify.txt`"")
+          $v = Get-Content "$T\verify.txt" -Raw; Write-Host $v
+          Check ($v -match "matches: True") "the published file matches its checksum"
+          Check ($v -match "changeable while held: False") "nothing can change the file between the check and the start"
+          Check ($v -match "ran while held: exit 0") "it still starts while held"
+          $bytes = [IO.File]::ReadAllBytes("$T\cli-baton-setup.exe"); [IO.File]::WriteAllBytes("$T\cut-off.exe", $bytes[0..([int]($bytes.Length / 2))])
+          $null = Run $app @("--verify-setup", "`"$T\cut-off.exe`"", $sum, "`"$T\verify.txt`"")
+          Check ((Get-Content "$T\verify.txt" -Raw) -match "matches: False") "a cut-off download doesn't match"
+          # The installer: never older than what is installed, and never another version than the one offered.
+          $dir = "$T\Programs\cli-baton"
+          $r = Run $setup @("--silent", "--dir", "`"$dir`"", "--no-start", "--no-autostart")
+          Check ($r.code -eq 0) "it installs"
+          $was = Get-Content "$dir\installed.json" -Raw
+          Set-Content "$dir\installed.json" ($was -replace '"version":"[0-9.]+"', '"version":"9.9.9"') -Encoding ascii
+          $r = Run $setup @("--silent", "--dir", "`"$dir`"", "--no-start", "--no-autostart")
+          Write-Host "  over 9.9.9: $($r.said)"
+          Check ($r.code -ne 0 -and $r.said -match "newer" -and (Get-Content "$dir\installed.json" -Raw) -match "9\.9\.9") "an older installer leaves a newer install as it was, and says so"
+          Set-Content "$dir\installed.json" $was -Encoding ascii
+          $r = Run $setup @("--silent", "--dir", "`"$dir`"", "--no-start", "--no-autostart", "--version-must-be", "0.3.0")
+          Write-Host "  as 0.3.0: $($r.said)"
+          Check ($r.code -ne 0 -and $r.said -match "0\.3\.0") "an installer that isn't the version offered installs nothing"
+          $p = Start-Process "$dir\cli-baton.exe" -ArgumentList "--uninstall", "--quiet", "--purge" -PassThru; $null = $p.Handle; $null = $p.WaitForExit(120000)
+          for ($i = 0; $i -lt 360 -and (Get-Process | Where-Object { $_.Path -like "*\cli-baton-uninstall-*" }); $i++) { Start-Sleep -Milliseconds 250 }
+          # After an update that worked, its download's folder is left in the temp folder: the app removes it when it starts.
+          $tmp = [IO.Path]::GetTempPath()
+          $left = Join-Path $tmp ("cli-baton-update-" + [guid]::NewGuid().ToString("N")); New-Item -ItemType Directory -Force $left | Out-Null; Set-Content "$left\cli-baton-setup.exe" "left over"
+          $notOurs = Join-Path $tmp "cli-baton-update-notes"; New-Item -ItemType Directory -Force $notOurs | Out-Null
+          $p = Start-Process $app -ArgumentList "--smoke-test", "`"$T\smoke.json`"" -PassThru; $null = $p.Handle
+          if (-not $p.WaitForExit(180000)) { $p.Kill(); throw "the app didn't finish starting within 3 minutes" }
+          Check (-not (Test-Path $left)) "a finished update's download folder is gone once the app starts"
+          Check (Test-Path $notOurs) "other folders in the temp folder stay"
+          Remove-Item -Recurse -Force $notOurs, $left -ErrorAction SilentlyContinue
+          if ($fails.Count) { throw ("updates: " + ($fails -join "; ")) }
       - uses: actions/upload-artifact@v4
         if: always()
         with:
