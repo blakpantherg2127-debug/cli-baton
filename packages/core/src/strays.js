@@ -160,20 +160,28 @@ function listMarkedWindows(tag, skip) {
   return found;
 }
 
-function alive(pid) {
-  try { process.kill(pid, 0); } catch (e) { return e.code === "EPERM"; }
+/** Whether the process is still running: `s.pid`, and, where Linux tells when it started, the same process. */
+function alive(s, kill) {
+  try { kill(s.pid, 0); } catch (e) { return e.code === "EPERM"; }
   // A zombie has exited and only waits for its parent to collect it.
-  try { const st = readFileSync(`/proc/${pid}/stat`, "utf8"); return st[st.lastIndexOf(")") + 2] !== "Z"; } catch { return true; }
+  try { const f = readFileSync(`/proc/${s.pid}/stat`, "utf8"), st = f.slice(f.lastIndexOf(")") + 2).split(" "); return st[0] !== "Z" && (s.started == null || Number(st[19]) === s.started); } catch { return true; }
 }
 
-/** Asks each process to stop (SIGTERM), waits up to `graceMs`, then stops what is left (SIGKILL). */
-export async function stopStrays(strays, { graceMs = 2000 } = {}) {
-  for (const s of strays) { try { process.kill(s.pid, "SIGTERM"); } catch {} }
-  const until = Date.now() + graceMs;
-  while (strays.some((s) => alive(s.pid)) && Date.now() < until) await new Promise((r) => setTimeout(r, 50));
-  for (const s of strays) if (alive(s.pid)) { try { process.kill(s.pid, "SIGKILL"); } catch {} }
+/**
+ * Asks each process to stop (SIGTERM), waits up to `graceMs`, then stops what is left (SIGKILL).
+ * On Windows the first signal already ends the process, and its number can belong to a new one a moment later
+ * (seen on CI, D-369): there the number is never signalled a second time, since that could end a program of the
+ * person's, and a number still in use doesn't mean that the process is.
+ */
+export async function stopStrays(strays, { graceMs = 2000, platform = process.platform, kill = (pid, sig) => process.kill(pid, sig) } = {}) {
+  const windows = platform === "win32", refused = new Set();
+  for (const s of strays) { try { kill(s.pid, "SIGTERM"); } catch (e) { if (e.code !== "ESRCH") refused.add(s); } }
+  const until = Date.now() + (windows ? Math.min(graceMs, 500) : graceMs);
+  while (strays.some((s) => alive(s, kill)) && Date.now() < until) await new Promise((r) => setTimeout(r, 50));
+  if (windows) return strays.map((s) => ({ ...s, stopped: !refused.has(s) }));
+  for (const s of strays) if (alive(s, kill)) { try { kill(s.pid, "SIGKILL"); } catch {} }
   await new Promise((r) => setTimeout(r, 50));
-  return strays.map((s) => ({ ...s, stopped: !alive(s.pid) }));
+  return strays.map((s) => ({ ...s, stopped: !alive(s, kill) }));
 }
 
 /** "node server.js (pid 123), npm run dev (pid 456)", shortened for a note. */

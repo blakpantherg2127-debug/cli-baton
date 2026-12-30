@@ -69,3 +69,21 @@ test("strays: a process left alone since before the turn is known by when it sta
   assert.ok(sameProcess({ pid: 5, started: 1 }, { pid: 5, started: 1 }));
   assert.ok(!sameProcess({ pid: 5, started: 1 }, { pid: 5, started: 2 }));
 });
+
+test("strays: on Windows a number is signalled once, since it can be another program's a moment later", async () => {
+  const sent = [], kill = (pid, sig) => { if (sig) sent.push([pid, sig]); if (pid === 8 && sig) throw Object.assign(new Error("no"), { code: "EPERM" }); }; // both numbers stay in use
+  const done = await stopStrays([{ pid: 7, command: "a" }, { pid: 8, command: "b" }], { graceMs: 100, platform: "win32", kill });
+  assert.deepEqual(sent, [[7, "SIGTERM"], [8, "SIGTERM"]]);
+  assert.deepEqual(done.map((p) => p.stopped), [true, false]);
+});
+
+test("strays: on Linux a number that now belongs to another process is left alone", { skip: process.platform !== "linux" && "reads /proc" }, async () => {
+  const p = spawn(process.execPath, ["-e", "process.on('SIGTERM', () => {}); setInterval(() => {}, 1000)"], { stdio: "ignore" });
+  try {
+    await new Promise((r) => setTimeout(r, 300));
+    const sent = [];
+    const [r] = await stopStrays([{ pid: p.pid, started: 1, command: "one before it" }], { graceMs: 100, kill: (pid, sig) => { if (sig) sent.push(sig); else process.kill(pid, 0); } });
+    assert.equal(r.stopped, true);
+    assert.deepEqual(sent, ["SIGTERM"]);
+  } finally { p.kill("SIGKILL"); }
+});
