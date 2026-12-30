@@ -29,6 +29,7 @@ import { readCookie, deviceCookie, allowedOrigins, allowedHosts, isPrivateAddres
 import { qrSvg } from "./qr.js";
 import { readEvents as readEventLog } from "./events.js";
 import { projectStateDir, openRelayLog, inGit } from "./project-folder.js";
+import { NOT_THIS_WAY } from "./question.js";
 import { pausedSince } from "./pause.js";
 import { appView } from "./app-view.js";
 
@@ -55,7 +56,7 @@ export function appFileMap() {
   map.set("/app", join(APP_DIR, "index.html"));
   map.set("/app/", join(APP_DIR, "index.html"));
   const src = dirname(fileURLToPath(import.meta.url));
-  for (const f of ["app-view.js", "app-sky.js", "words.js"]) map.set(`/app/lib/${f}`, join(src, f));
+  for (const f of ["app-view.js", "app-sky.js", "words.js", "question.js"]) map.set(`/app/lib/${f}`, join(src, f));
   appFiles = map;
   return map;
 }
@@ -176,6 +177,8 @@ function relayRow(st, project, now, alive) {
       : st.pendingVerification?.length ? { ok: false, full: false, problems: st.pendingVerification, note: null, checks: [], clean: null, sha: null } : null,
     // Relays from before D-168 stored git's progress lines in their message; shown without them.
     summary: st.summary ? gitError(st.summary) : null,
+    // Ready, with a question (D-355): it changed what existing tests expect, each change old and new.
+    question: st.question?.kind === "test-changes" && FINISHED.has(st.status) ? { tests: st.question.tests ?? null, changes: (st.question.changes ?? []).slice(0, 20).map((c) => ({ file: String(c.file ?? ""), old: String(c.old ?? ""), new: String(c.new ?? "") })) } : null,
     dismissed: Boolean(st.dismissedAt),
     // An in-place relay from before D-216 has no merge check: its target is the branch it started from.
     merge: st.merge ? { into: st.merge.into, clean: st.merge.clean, conflicts: st.merge.conflicts ?? [] } : !st.worktree && st.startBranch && st.branch ? { into: st.startBranch, clean: null, conflicts: [] } : null,
@@ -575,10 +578,10 @@ export function launchCliCommand(args, { node = process.execPath, entry = proces
   return { pid: child.pid };
 }
 
-export function launchResume({ cwd, id, node = process.execPath, entry = process.argv[1] }) {
+export function launchResume({ cwd, id, extra = [], node = process.execPath, entry = process.argv[1] }) {
   const { fd: log, shown } = openRelayLog(cwd);
   try {
-    const child = spawn(node, [entry, "relay", "--resume", "--id", String(id)], { cwd, stdio: ["ignore", log, log], detached: true, windowsHide: true });
+    const child = spawn(node, [entry, "relay", "--resume", "--id", String(id), ...extra], { cwd, stdio: ["ignore", log, log], detached: true, windowsHide: true });
     child.on("error", () => {});
     child.unref();
     return { pid: child.pid, log: shown };
@@ -786,6 +789,33 @@ export async function serveDashboard({ gateway, token, host = "127.0.0.1", port 
         resumed.set(key, "starting"); // no await between the check and this: a second click can't slip in
         let started;
         try { started = await launch({ cwd: path, id }); } catch (e) { resumed.delete(key); throw e; }
+        if (!started?.pid) { resumed.delete(key); return send(500, { ok: false, reason: "the relay process did not start" }); }
+        resumed.set(key, started.pid);
+        return send(200, { ok: true, pid: started.pid, ...(started.log ? { log: started.log } : {}) });
+      }
+      // Answer a relay's question (D-355): accept the changed test expectations, or have the code changed instead.
+      // Only for a relay this dashboard's own report lists with a question; the answer resumes it.
+      if (req.method === "POST" && url.pathname === "/answer") {
+        const a = allow(req, { post: true });
+        if (!a.ok) return refuse(a);
+        let ask;
+        try { ask = JSON.parse(await readBody(req)); } catch (e) { return send(e.status ?? 400, { ok: false, reason: e.status ? e.message : "the request is not JSON" }); }
+        const project = typeof ask?.project === "string" ? ask.project : "", id = typeof ask?.id === "string" || typeof ask?.id === "number" ? String(ask.id) : "";
+        const extra = ask?.answer === "accept" ? ["--allow-test-changes"] : ask?.answer === "refuse" ? ["--correct", NOT_THIS_WAY] : null;
+        if (!project || !id || !extra) return send(400, { ok: false, reason: "a project folder, a relay id and an answer (accept or refuse) are needed" });
+        const folders = (typeof cwds === "function" ? cwds() : cwds).map((c) => resolve(c));
+        const path = resolve(project);
+        if (!folders.includes(path)) return send(404, { ok: false, reason: "not a project folder this dashboard knows" });
+        const d = await dashboardReport(gateway, { cwds: [path], quota: false, events: false, ...(alive ? { alive } : {}) });
+        const row = d.finished.find((r) => r.ref != null && String(r.ref) === id && r.path && resolve(r.path) === path);
+        if (!row) return send(404, { ok: false, reason: `no relay ${id} in ${path}` });
+        if (!row.question) return send(409, { ok: false, reason: `relay ${id} isn't asking anything` });
+        const key = `${path}|${id}`, prev = resumed.get(key);
+        if (prev === "starting" || (prev && isAlive(prev))) return send(409, { ok: false, reason: `already answered${prev === "starting" ? "" : ` (pid ${prev})`}; it is still running` });
+        if (pausedWhy(gateway)) return send(409, { ok: false, reason: pausedWhy(gateway) });
+        resumed.set(key, "starting");
+        let started;
+        try { started = await launch({ cwd: path, id, extra }); } catch (e) { resumed.delete(key); throw e; }
         if (!started?.pid) { resumed.delete(key); return send(500, { ok: false, reason: "the relay process did not start" }); }
         resumed.set(key, started.pid);
         return send(200, { ok: true, pid: started.pid, ...(started.log ? { log: started.log } : {}) });

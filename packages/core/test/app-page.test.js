@@ -70,7 +70,7 @@ test("/app serves the screen, its own files and the font, with no data and no in
     const html = await page.text();
     assert.doesNotMatch(html, /<script>(?!<\/script>)/, "scripts come from files");
     assert.match(html, /<script type="module" src="\/app\/app\.js"><\/script>/);
-    for (const [path, type] of [["/app/app.js", "text/javascript"], ["/app/lib/app-view.js", "text/javascript"], ["/app/lib/words.js", "text/javascript"], ["/app/looks/night.css", "text/css"], ["/app/fonts/lexend-latin-wght-normal.woff2", "font/woff2"], ["/app/fonts/OFL.txt", "text/plain"]]) {
+    for (const [path, type] of [["/app/app.js", "text/javascript"], ["/app/lib/app-view.js", "text/javascript"], ["/app/lib/words.js", "text/javascript"], ["/app/lib/question.js", "text/javascript"], ["/app/looks/night.css", "text/css"], ["/app/fonts/lexend-latin-wght-normal.woff2", "font/woff2"], ["/app/fonts/OFL.txt", "text/plain"]]) {
       const r = await fetch(s.url + path);
       assert.equal(r.status, 200, path);
       assert.match(r.headers.get("content-type"), new RegExp(type.replace("/", "\\/")), path);

@@ -7,6 +7,7 @@
 // projects and agents (goals, folder names, reasons) is passed on as data: the look escapes it.
 // No Node import here: the page loads this file as it is.
 import { windowLabel } from "./words.js";
+import { questionWords } from "./question.js";
 
 const M = 60000, H = 60 * M;
 const NAMES = { claude: "Claude Code", codex: "Codex", "gemini-cli": "Gemini CLI", gemini: "Gemini CLI", agy: "Antigravity", opencode: "OpenCode", pi: "Pi", "gemini-api": "Gemini API", deepseek: "DeepSeek", ollama: "Ollama", "openai-compatible": "OpenAI-compatible API" };
@@ -152,6 +153,13 @@ function needsList(report, now, clock, agents = []) {
   }
   for (const r of report.finished ?? []) {
     if (r.dismissed || r.status === "done" || now - (r.endedAt ?? 0) > 7 * 24 * H) continue;
+    if (r.question) { // ready, with a question (D-355): not a failure
+      const words = questionWords(r.question), at = { project: r.path, id: String(r.ref) };
+      out.push({ kind: "question", title: `${quoted(r.goal)} is ready, with a question`, line: `${words[0].toUpperCase()}${words.slice(1)}.`, changes: r.question.changes ?? [], at: r.endedAt ?? null,
+        headline: `${quoted(r.goal)} is ready, with a question: ${words}.`,
+        actions: [{ label: "Accept the changes", path: "/answer", body: { ...at, answer: "accept" } }, { label: "Not this way", path: "/answer", body: { ...at, answer: "refuse" } }] });
+      continue;
+    }
     const plain = plainWhy(r);
     const why = plain ?? (oneLine(r.unavailable ?? r.summary, 160) || oneLine(r.verification?.problems?.[0], 160) || "the reason wasn't recorded");
     const line = plain && r.branch ? "Its work so far is on a branch of its own. Nothing was merged." : why;
