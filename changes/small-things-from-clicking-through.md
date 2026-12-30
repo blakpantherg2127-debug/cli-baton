@@ -8,3 +8,6 @@
   - Short bars on the timeline had no name at all. The bar under the pointer now shows its agent and times, and
     the arrow keys stop at a bar narrower than one step instead of skipping it, so its name is read out.
   - Turns of the same agent on the same task that follow each other are one bar.
+- **The arrow keys move the lens away from now.** A drag near now snaps to now; the arrow key's step is smaller
+  than that, so the first press snapped straight back and the lens never left now. Found by the screen check
+  that walks every bar with the arrow key.
