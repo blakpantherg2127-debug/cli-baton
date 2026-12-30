@@ -74,6 +74,6 @@ export function removePhone(kind, env) {
 
 /** A test message to one service that is set up: { ok, error }. */
 export async function testPhone(kind, { env, config = null, fetch: fetchFn, run } = {}) {
-  const [r] = await sendNotification({ project: "cli-baton", status: "test", summary: "A test message from cli-baton. Relays tell you here when they are done, stuck, waiting for a usage reset or need a review." }, { env, config: config ?? {}, saved: readSavedChannels(env), only: kind, ...(fetchFn ? { fetch: fetchFn } : {}), ...(run ? { run } : {}) });
+  const [r] = await sendNotification({ project: "cli-baton", status: "test", summary: "A test message from cli-baton: you hear here when a task is done, stuck or needs you." }, { env, config: config ?? {}, saved: readSavedChannels(env), only: kind, ...(fetchFn ? { fetch: fetchFn } : {}), ...(run ? { run } : {}) });
   return r ? { ok: Boolean(r.ok), error: r.error ?? null } : { ok: false, error: "it isn't set up" };
 }

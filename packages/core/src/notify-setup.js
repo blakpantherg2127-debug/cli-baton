@@ -77,7 +77,7 @@ export async function setupService(kind, { ask, askSecret = ask, say = () => {},
   let value;
   if (kind === "ntfy") {
     const fresh = `https://ntfy.sh/cli-baton-${randomBytes(9).toString("base64url").toLowerCase().replace(/[^a-z0-9]/g, "")}`;
-    const typed = (await askSecret("Paste your ntfy topic URL, or press Enter for a new topic of your own: ", { optional: "a new topic of your own" })).trim();
+    const typed = (await askSecret("Paste your ntfy topic URL, or press Enter for a new topic of your own: ", { optional: "a new topic of your own", label: "Your topic's address", text: "Have a topic already? Paste its address. If not, press Next and cli-baton makes one." })).trim();
     if (typed && !isHttpUrl(typed)) return fail(say, "That isn't a topic URL: it looks like https://ntfy.sh/<topic>.");
     value = typed || fresh;
     // The one time an address is shown: you need it to subscribe, and nobody else has it.
@@ -114,7 +114,7 @@ export async function setupService(kind, { ask, askSecret = ask, say = () => {},
   } else return fail(say, `cli-baton can't message ${kind}. Choose one of: ${SERVICES.map((s) => s.kind).join(", ")}.`);
 
   const saved = { [kind]: value };
-  const [r] = await sendNotification({ project, status: "test", summary: "A test message from cli-baton notify setup. Relays will tell you here when they are done, stuck, waiting for a usage reset or need a review." }, { env: withoutChannels(env), saved, only: kind, fetch: fetchFn, ...(run ? { run } : {}) });
+  const [r] = await sendNotification({ project, status: "test", summary: "A test message from cli-baton: you hear here when a task is done, stuck or needs you." }, { env: withoutChannels(env), saved, only: kind, fetch: fetchFn, ...(run ? { run } : {}) });
   const name = r?.channel ?? channelName({ kind });
   if (r?.ok) say(`✓ Sent a test message to ${name}.`);
   else if (!(await confirm(`✗ The test message to ${name} failed: ${r?.error ?? "unknown"}. Save it anyway?`))) return { ok: false, saved: false };
