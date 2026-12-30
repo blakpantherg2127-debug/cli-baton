@@ -571,3 +571,15 @@ test("an Undo it finished at the next start leaves no old note about files behin
   assert.equal(await run(finishHalfway, p), "finished");
   assert.equal(p.box.st.stopped, undefined);
 });
+
+test("a stop before a folder became a file again, under a name in the other case: the folder is not the person's", async () => {
+  const p = project();
+  git(p.dir, "switch", "-q", "baton/relay-k1"); git(p.dir, "rm", "-q", "notes.txt"); mkdirSync(join(p.dir, "Notes.txt")); writeFileSync(join(p.dir, "Notes.txt", "one.md"), "one\n"); git(p.dir, "add", "-A"); git(p.dir, "commit", "-q", "-m", "relay: turn 2"); git(p.dir, "switch", "-q", "main");
+  assert.equal((await run(keepWork, p)).ok, true);
+  const k = p.box.st.kept;
+  p.box.st.undoing = { at: 1, how: "move back", head: k.after, commit: k.before, onInto: true };
+  assert.equal(await run(finishHalfway, p), "put back");
+  assert.equal(p.box.st.stopped, undefined, JSON.stringify(p.box.st.stopped));
+  assert.equal(readFileSync(join(p.dir, "Notes.txt", "one.md"), "utf8"), "one\n");
+  assert.equal(git(p.dir, "status", "--porcelain"), "");
+});
