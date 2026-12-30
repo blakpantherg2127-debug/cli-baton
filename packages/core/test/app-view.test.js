@@ -149,7 +149,7 @@ test("finished and checked: the work is ready to look at, with its real test cou
   assert.equal(v.headline, "“add CSV export to the reports page” is done and checked. 22 tests pass.");
   assert.equal(v.finished[0].title, "add CSV export to the reports page");
   assert.equal(v.finished[0].line, "reports-app, -1h, 22 tests pass");
-  assert.deepEqual(v.finished[0].actions.map((a) => a.label), ["Open a pull request", "Open the folder", "Dismiss"]);
+  assert.deepEqual(v.finished[0].actions.map((a) => a.label), ["Keep it", "Open a pull request", "Open the folder", "Dismiss"]);
 });
 
 test("done work already merged, or with a pull request, offers no second one", () => {
@@ -249,7 +249,8 @@ test("changed test expectations are a question, not a failure: each change, and 
   const more = appView(base({ finished: [relay({ ...r, question: { changed: 4, removed: 2, more: 10, command: "git diff abc HEAD -- .", changes: [{ kind: "removed", file: "a.test.js", old: "expect(refund).toBe(0);" }] } })] }), opts).needs[0];
   assert.equal(more.line, "It changed what 4 existing tests expect and removed 2 checks.");
   assert.deepEqual([more.more, more.command], [10, "git diff abc HEAD -- ."]);
-  assert.deepEqual(n.actions.map((a) => [a.label, a.path, a.body.answer]), [["Accept the changes", "/answer", "accept"], ["Not this way", "/answer", "refuse"]]);
+  assert.deepEqual(n.actions.map((a) => [a.label, a.path, a.body.answer]), [["Accept the changes", "/answer", "accept"]]);
+  assert.deepEqual([n.words.label, n.words.path, n.words.body.answer], ["Not this way", "/answer", "refuse"], "Not this way is a box for the person's words (D-365)");
   assert.ok(!v.needs.some((x) => x.kind === "failed"), "it isn't listed as a failure too");
 });
 

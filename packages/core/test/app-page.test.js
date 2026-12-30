@@ -101,8 +101,8 @@ test("a question is answered from the page: Accept resumes with the changes acce
     assert.equal((await post({ project: proj, id: "q1", answer: "accept" })).status, 200);
     assert.deepEqual(calls[0], { cwd: proj, id: "q1", extra: ["--allow-test-changes"] });
     assert.equal((await post({ project: proj, id: "q1", answer: "refuse" })).status, 200);
-    assert.equal(calls[1].extra[0], "--correct");
-    assert.match(calls[1].extra[1], /existing tests/);
+    assert.equal(calls[1].extra.length, 1, "the words as one argument");
+    assert.match(calls[1].extra[0], /^--correct=.*existing tests/s);
     assert.equal((await post({ project: proj, id: "s1", answer: "accept" })).status, 409, "only a relay that asks a question takes an answer");
     assert.equal((await post({ project: proj, id: "q1", answer: "maybe" })).status, 400);
   } finally { await s.close(); }

@@ -10,8 +10,13 @@ import { projectStateDir, openRelayLog, olderFolderCopies, olderFolderWords } fr
 import { splitArgumentProblem, unknownOptions, optionsIn, commandOptions, commandHelp, numberProblem, readNamedFile, unknownCommand } from "../src/cli-args.js";
 const SELF_SOURCE = readFileSync(new URL(import.meta.url), "utf8");
 
-const [cmd = "help", ...rest] = process.argv.slice(2);
+const [cmd = "help", ...given] = process.argv.slice(2);
+// A person's own words, as one argument --correct=<words> (D-365): taken out before any option is looked for, so
+// words that start with -- ("--help", "--full-access") are never read as one.
+const CORRECT_WORDS = given.filter((a) => a.startsWith("--correct=")).map((a) => a.slice("--correct=".length));
+const rest = given.filter((a) => !a.startsWith("--correct="));
 const flags = new Set(rest.filter((a) => a.startsWith("--")));
+if (process.env.CLI_BATON_WORDS_TEST) writeFileSync(process.env.CLI_BATON_WORDS_TEST, JSON.stringify({ correct: CORRECT_WORDS, fullAccess: flags.has("--full-access"), help: flags.has("--help") }));
 // How much editing agents may do without asking, for this command and any relay it starts:
 // auto by default (D-184); --permissions full|auto|safe, --full-access, --safe-permissions.
 let FLAG_PERMISSIONS = null; // for `settings`, which says where each value came from (D-266)
@@ -1087,7 +1092,7 @@ async function main() {
       let shots = { pictures: [] }; // of the result, once it is done (D-321)
       const common = { awake, ...(guard ? { turnGate: guard.gate, leftoverWhy: () => guard.why } : {}), pausedAll: () => pausedAll, keepGoing: flags.has("--keep-going"), on: flag("--on")?.split(",").map((x) => x.trim()).filter(Boolean), maxTurns: num("--max-turns"), maxHours: num("--max-hours"),
         review: flags.has("--review") || flags.has("--review-by"), reviewBy: flag("--review-by"), reviewRounds: num("--review-rounds"),
-        verifyRequirements: !flags.has("--no-verify-requirements"), verifyRounds: num("--verify-rounds"), correct: all("--correct"),
+        verifyRequirements: !flags.has("--no-verify-requirements"), verifyRounds: num("--verify-rounds"), correct: [...all("--correct"), ...CORRECT_WORDS],
         maxCost: num("--max-cost"), maxTokens: num("--max-tokens") ?? setting("token-limit") ?? undefined, maxCrashes: num("--max-crashes"), setup: flag("--setup"), verifyTimeoutMs: flag("--verify-timeout") != null ? Math.round(Number(flag("--verify-timeout")) * 60000) || undefined : undefined,
         check: all("--check"), hiddenCheck: all("--hidden-check"), protect: [...all("--protect"), ...untouchable.protect], cleanVerify: flags.has("--clean-verify"), allowTestChanges: flags.has("--allow-test-changes"), ignoreFailingBefore: flags.has("--ignore-failing-before"), projectChecks: !flags.has("--no-project-checks"), keepProcesses: flags.has("--keep-processes"), updateBranch: !flags.has("--no-update-branch"), baseline: !flags.has("--no-baseline"),
         switchAfter: flags.has("--no-switch") ? 0 : num("--switch-after"), switchAt: flags.has("--no-switch") ? 100 : switchAt, maxRollbacks: flags.has("--no-rollback") ? 0 : undefined, learn: !flags.has("--no-learn"),
