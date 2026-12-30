@@ -20,6 +20,18 @@ app.dataset.look = lookName;
 const host = window.chrome?.webview ?? null; // the Windows app's window, when the page runs inside it
 const panel = params.get("panel") === "1"; // the small panel by the clock (D-331)
 if (panel) { app.classList.add("panel"); $("panel-acts").hidden = false; }
+// The panel by the clock is as high as what is in it (found by hand: two scroll bars): the page says its height,
+// and the app sizes the window to it.
+if (panel && typeof ResizeObserver === "function") {
+  let said = 0;
+  new ResizeObserver(() => {
+    const h = Math.ceil(app.getBoundingClientRect().height);
+    if (!h || h === said) return;
+    said = h;
+    document.documentElement.dataset.panelHeight = String(h);
+    host?.postMessage({ type: "panel-size", height: String(h) });
+  }).observe(app);
+}
 
 // The token comes in the address's #fragment (it never reaches a server log); kept for this window only.
 const fromHash = new URLSearchParams(location.hash.slice(1)).get("token");
@@ -61,11 +73,13 @@ async function api(path, body) {
   return data;
 }
 
-function toast(text) {
+function toast(text, undo = null) {
   const t = $("toast");
   t.textContent = text;
+  // An Undo in the message (found by hand: a dismissed task couldn't be brought back).
+  if (undo) t.append(" ", el("button", { type: "button", class: "undo", onclick: async () => { t.textContent = ""; try { await api(undo.path, undo.body); } catch (e) { toast(e.message); return; } await load(); } }, "Undo"));
   clearTimeout(toast.t);
-  toast.t = setTimeout(() => { t.textContent = ""; }, 6000);
+  toast.t = setTimeout(() => { t.textContent = ""; }, undo ? 10000 : 6000);
 }
 
 async function load() {
@@ -110,6 +124,10 @@ function render() {
 function renderTime() {
   const t = at(), [hm, ap] = splitTime(t);
   $("time-hm").textContent = hm; $("time-ap").textContent = ap;
+  // A time in the past is marked as one (found by hand: the old time looked like now).
+  const past = lensAt != null && t < view.now - 30000, day = (x) => new Date(x).toDateString();
+  $("time").classList.toggle("past", past);
+  $("time-when").textContent = !past ? "" : day(t) === day(view.now) ? "Earlier today" : day(t) === day(view.now - 86400000) ? "Yesterday" : new Date(t).toLocaleDateString(undefined, { weekday: "long" });
   const said = lensAt == null ? { sentence: view.headline } : momentAt(view, t);
   const say = $("say");
   if (say.textContent !== said.sentence) say.textContent = said.sentence;
@@ -181,7 +199,8 @@ async function act(a, btn) {
   if (btn) btn.disabled = true;
   try {
     const r = await api(a.path, a.body);
-    toast({ "/pickup": "Started: another agent is finishing it on a branch of its own.", "/resume": "Resumed where it stopped.", "/pr": "Opening the pull request…", "/open-folder": "Opening the folder…", "/hand-over": "Asking the session to finish its step and hand over…", "/dismiss": "Left out of the list. Nothing was deleted.", "/settings": "Settings are back to the defaults. The old file is kept beside the new one." }[a.path] ?? "Done.");
+    const undo = a.path === "/dismiss" && !a.body?.undo && a.body?.id ? { path: "/dismiss", body: { ...a.body, undo: true } } : null;
+    toast({ "/pickup": "Started: another agent is finishing it on a branch of its own.", "/resume": "Resumed where it stopped.", "/pr": "Opening the pull request…", "/open-folder": "Opening the folder…", "/hand-over": "Asking the session to finish its step and hand over…", "/dismiss": a.body?.undo ? "Brought back." : "Left out of the list. Nothing was deleted.", "/settings": "Settings are back to the defaults. The old file is kept beside the new one." }[a.path] ?? "Done.", undo);
     if (r?.log) console.info("log:", r.log);
   } catch (e) { toast(e.message); if (btn) btn.disabled = false; return; }
   await load();
@@ -222,7 +241,8 @@ function go(p) {
   page = p;
   for (const b of $("bar").querySelectorAll("button")) { if (b.dataset.page === p) b.setAttribute("aria-current", "page"); else b.removeAttribute("aria-current"); }
   $("sheet").hidden = p === "home";
-  if (p === "home") { $("say").focus({ preventScroll: true }); return; }
+  // Home goes back to now (found by hand: the clock kept the time the lens was dragged to).
+  if (p === "home") { if (lensAt != null && view) { lensAt = null; renderTime(); paint(); } $("say").focus({ preventScroll: true }); return; }
   renderSheet(true);
   if (p === "settings") loadSettings();
 }
@@ -287,22 +307,29 @@ function needsPage() {
   return [h2("Needs you"), ...view.needs.map((n) => el("div", { class: "li" }, [el("div", {}, [el("b", { text: n.title }), n.why || n.line ? el("small", { text: n.why ?? n.line }) : null, changeList(n)]), el("div", { class: "acts" }, actionButtons(n.actions))]))];
 }
 
+function dismissedPart() {
+  if (!view.dismissed?.length) return [];
+  return [el("details", { class: "dismissed" }, [el("summary", { text: `Show dismissed (${view.dismissed.length})` }),
+    ...view.dismissed.map((d) => el("div", { class: "li" }, [el("div", {}, [el("b", { text: d.title }), el("small", { text: d.line })]), el("div", { class: "acts" }, actionButtons(d.actions))]))])];
+}
+
 function finishedPage() {
-  if (!view.finished.length) return [h2("Finished"), el("p", { class: "lead", text: view.mood === "offline" ? "Unknown until cli-baton answers." : NOTHING_FINISHED })];
-  return [h2("Finished"), el("p", { class: "lead", text: "Each one is on a branch of its own. Nothing was merged into your work." }), ...view.finished.map((f) => el("div", { class: "li" }, [
+  if (!view.finished.length) return [h2("Finished"), el("p", { class: "lead", text: view.mood === "offline" ? "Unknown until cli-baton answers." : view.finishedEmpty ?? NOTHING_FINISHED }), ...dismissedPart()];
+  // The title and the buttons on one row, then "What was checked" across the whole width (found by hand: under half).
+  return [h2("Finished"), el("p", { class: "lead", text: "Each one is on a branch of its own. Nothing was merged into your work." }), ...view.finished.map((f) => el("div", { class: "li done" }, [
     el("div", {}, [
       el("b", {}, [f.title, el("span", { class: `chip ${f.verified ? "good" : "warn"}`, text: f.verified ? "checked" : "not fully checked" })]),
-      el("small", { text: f.line }),
+      el("small", { text: f.line })
+    ]),
+    el("div", { class: "acts" }, actionButtons(f.actions)),
       el("details", {}, [el("summary", { text: "What was checked" }),
         f.asked.length ? el("ul", { class: "asked" }, f.asked.map((a) => el("li", {}, [el("span", { class: a.met ? "ok" : "no", text: a.met ? "✓ " : "✗ " }), el("span", { text: a.text }), el("small", { text: a.how })]))) : null,
         el("p", {}, ["Branch ", el("code", { text: f.branch ?? "unknown" }), ...(f.into ? [" from ", el("code", { text: f.into })] : []), f.merged ? ", already merged." : f.pr ? "." : ", not merged yet."]),
         f.pr ? el("p", {}, ["Pull request: ", el("a", { href: f.pr, target: "_blank", rel: "noopener noreferrer", text: f.pr })]) : null,
         ...f.checks.map((c) => el("p", {}, [c.ok ? "✓ " : "✗ ", el("code", { text: c.command })])),
         ...f.problems.map((p) => el("p", { text: `! ${p}` }))]),
-      reviewPart(f)
-    ]),
-    el("div", { class: "acts" }, actionButtons(f.actions))
-  ]))];
+    reviewPart(f)
+  ])), ...dismissedPart()];
 }
 
 /** What the work changed, how to look at it and keep it, and where the pull request stands (found by hand: nothing to review). */
