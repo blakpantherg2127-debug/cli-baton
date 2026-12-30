@@ -41,6 +41,7 @@ test("a long hand-over sends the newest turns whole, up to about 12,000 tokens, 
   const forced = raw.filter((s) => Number(s.id.slice(5)) < 380).reduce((a, s) => a + s.tokens, 0);
   assert.ok(rawTokens - forced <= 12000, `raw turns ${rawTokens} tokens`);
   assert.ok(c.tokens < before / 10, `sent ${c.tokens} of ${before} tokens`);
+  if (process.env.SHOW_TOKENS) console.log(`before ${before}, after ${c.tokens}`);
   // Nothing needed is lost: the request, the decision, the correction, the open failure, the last request
   // and the correction after it are each still in what is sent.
   for (const s of [/CSV export for the reports page/, /write the file as a stream/, /ISO 8601/, /handles empty rows/, /totals row at the bottom/, /separate sheet/]) assert.match(sent, s);
