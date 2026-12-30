@@ -157,12 +157,13 @@ jobs:
             if (-not $win) { throw "no window showed within 30 seconds" }
             $said = $null
             for ($i = 0; $i -lt 8 -and -not $said; $i++) {
-              $n = New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::NameProperty, "Starting…")
+              # The ellipsis as a character code: Windows PowerShell reads this script in the ANSI code page.
+              $n = New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::NameProperty, "Starting$([char]0x2026)")
               $said = $win.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $n)
               if (-not $said) { Start-Sleep -Milliseconds 250 }
             }
-            if (-not $said) { throw "the window didn't say Starting… within 2 seconds of showing" }
-            Write-Host "the window said Starting… while the dashboard was still starting"
+            if (-not $said) { throw "the window didn't say Starting... within 2 seconds of showing" }
+            Write-Host "the window said Starting... while the dashboard was still starting"
           } finally { Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue; Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -like "*stand-in-engine.mjs*" } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue } }
       - name: When its dashboard or watcher stops, it starts again
         shell: powershell

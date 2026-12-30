@@ -55,7 +55,7 @@ function scenarios() {
     "paused-evening": { now: day(21, 0), report: report(day(21, 0), { paused: day(20, 34), relays: [relay({ phase: "interrupted", status: "running", agent: null, spans: [{ agent: "codex", from: day(19, 50), to: day(20, 34) }] })] }) },
     "failed-midmorning": { now: day(10, 5), report: report(day(10, 5), { finished: [relay({ id: "r7", ref: "r7", project: "notes-sync", goal: "Sync notes when the laptop wakes", phase: "finished", status: "stuck", agent: null, endedAt: day(9, 20), summary: "No progress in 4 turns: the same 3 tests fail.", verification: { ok: false, full: true, problems: ["3 tests fail"] }, spans: [{ agent: "codex", from: day(7, 30), to: day(8, 40) }, { agent: "sonnet", from: day(8, 40), to: day(9, 20) }] })] }) },
     "first-noon": { now: day(12, 0), report: report(day(12, 0), { firstVisit: true }) },
-    "idle-noon-short-job": { now: day(12, 30), report: report(day(12, 30), { finished: [relay({ id: "r9", ref: "r9", goal: "Rename the settings page", phase: "finished", status: "done", agent: null, endedAt: day(12, 18), tests: "0 failed, 7 passed", verification: { ok: true, full: true }, merged: true, spans: [{ agent: "sonnet", from: day(11, 58), to: day(12, 9) }, { agent: "codex", from: day(12, 9), to: day(12, 18) }] })] }) },
+    "idle-noon-short-job": { now: day(12, 30), report: report(day(12, 30), { finished: [relay({ id: "r9", ref: "r9", goal: "Rename the settings page", phase: "finished", status: "done", agent: null, endedAt: day(12, 18), tests: "0 failed, 7 passed", verification: { ok: true, full: true }, merged: true, spans: [{ agent: "sonnet", from: day(11, 58), to: day(12, 9) }, { agent: "codex", from: day(12, 9), to: day(12, 11) }] }), relay({ id: "r8", ref: "r8", goal: "Fix the sign-in page", phase: "finished", status: "done", agent: null, endedAt: day(8, 0), tests: "0 failed, 12 passed", verification: { ok: true, full: true }, merged: true, spans: [{ agent: "sonnet", from: day(6, 0), to: day(8, 0) }] })] }) },
     "two-days": { now: day(9, 0, 30), report: report(day(9, 0, 30), { relays: [relay({ goal: "Move the app to the new payments API", project: "billing", spans: [{ agent: "sonnet", from: day(10, 0), to: day(15, 0) }, { wait: true, from: day(15, 0), to: day(17, 30) }, { agent: "codex", from: day(17, 30), to: day(23, 50) }, { agent: "sonnet", from: day(23, 50), to: day(6, 0, 30) }, { agent: "codex", from: day(6, 0, 30), to: day(9, 0, 30), live: true }] })] }) },
     "offline": { now: day(19, 30), report: null },
     // The first start: Claude Code ready, Codex installed but not signed in, Git missing.
@@ -177,13 +177,16 @@ async function shoot(look, name, sc, { size = SIZES[""], page: sheet = null, que
   // first start says when it looked.
   if (!sheet && !query && name === "idle-noon-short-job") for (const p of await (async () => {
     const out = [];
+    // Walked with the arrow key from now to the start, every bar is said once at least, the short one too.
     await page.focus("#lens");
-    await page.keyboard.press("ArrowLeft");
-    const first = await page.evaluate(() => document.getElementById("say").textContent);
-    if (!/^Codex was working/.test(first)) out.push(`the keyboard skips the short bar of Codex ("${first}")`);
-    await page.keyboard.press("ArrowLeft");
-    const second = await page.evaluate(() => document.getElementById("say").textContent);
-    if (!/^Claude Code was working/.test(second)) out.push(`the keyboard skips the short bar of Claude Code ("${second}")`);
+    const said = new Set();
+    for (let i = 0; i < 160; i++) {
+      await page.keyboard.press("ArrowLeft");
+      said.add(await page.evaluate(() => document.getElementById("say").textContent));
+    }
+    for (const [agent, goal] of [["Codex", "Rename the settings page"], ["Claude Code", "Rename the settings page"], ["Claude Code", "Fix the sign-in page"]]) {
+      if (![...said].some((t) => t.startsWith(`${agent} was working on “${goal}”`))) out.push(`the keyboard skips the bar of ${agent} on "${goal}"`);
+    }
     const seg = await page.evaluate(() => { const s = [...document.querySelectorAll(".seg")].find((x) => !x.textContent.trim()); if (!s) return null; const r = s.getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; });
     if (seg) {
       await page.mouse.move(seg.x, seg.y);
@@ -193,7 +196,7 @@ async function shoot(look, name, sc, { size = SIZES[""], page: sheet = null, que
     }
     return out;
   })()) problems.push(`${look}--${name}: ${p}`);
-  if (name === "first-noon") {
+  if (name === "first-start" && !sheet && !query && !suffix) {
     await page.getByRole("button", { name: "Check again" }).click().catch(() => {});
     await page.waitForTimeout(400);
     if (!(await page.evaluate(() => /Looked at /.test(document.getElementById("sheet")?.textContent ?? "")))) problems.push(`${look}--${name}: "Check again" gives no sign that it looked`);
