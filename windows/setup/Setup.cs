@@ -163,8 +163,6 @@ namespace CliBaton.Setup
                 update = update || wasRunning;
                 var fresh = o.Dir + ".new";
                 if (Directory.Exists(fresh)) Directory.Delete(fresh, true);
-                Directory.CreateDirectory(fresh);
-                File.WriteAllText(Path.Combine(fresh, Unpacking), "");
                 progress(15, "Unpacking…");
                 using (var s = Assembly.GetExecutingAssembly().GetManifestResourceStream("payload.zip"))
                 {
@@ -175,6 +173,8 @@ namespace CliBaton.Setup
                         long need = 0; foreach (var e in zip.Entries) need += e.Length;
                         var short_ = TooLittleSpace(o.Dir, need + need / 10);
                         if (short_ != null) { if (wasRunning) StartApp(o.Dir, "--tray"); return short_; }
+                        Directory.CreateDirectory(fresh);
+                        File.WriteAllText(Path.Combine(fresh, Unpacking), "");
                         int n = 0, all = zip.Entries.Count;
                         foreach (var e in zip.Entries)
                         {
