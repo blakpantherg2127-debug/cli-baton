@@ -127,13 +127,16 @@ function jestVitestFailures(s) {
   return out.map((f) => ({ name: f.name, message: "", raw: f.raw }));
 }
 
+/** A program's output without its colours: vitest prints in colour whenever CI is set, and none of its counts were read. */
+const plainText = (t) => String(t ?? "").replace(/\u001b\[[0-9;?]*[ -\/]*[@-~]/g, "");
+
 /**
  * Summarizes test output from common runners. Returns null when nothing recognizable is found.
  * @returns {{ passed:number, failed:number, summary:string, failures:Array<{name:string,message:string}> } | null}
  */
 export function parseTestOutput(text) {
   // Windows runners print CRLF line endings; the patterns below expect LF.
-  const s = String(text ?? "").replace(/\r\n/g, "\n");
+  const s = plainText(text).replace(/\r\n/g, "\n");
   let passed = null, failed = null, packages = 0;
   const failures = [];
   const num = (re) => { const m = s.match(re); return m ? Number(m[1]) : null; };
@@ -313,7 +316,7 @@ export async function runVerify(command, cwd, { signal, timeoutMs = 300000, env,
     return { command, exitCode: null, incomplete: e.code ?? "ERROR", durationMs: Date.now() - t0, passed: 0, failed: 0,
       summary: timedOut ? `did not finish within ${minutes(timeoutMs)} and was stopped (a test that never ends, or a command that waits for changes?)` : `did not finish: ${e.message}`, failures: [], output: "" };
   }
-  const out = `${r.stdout}\n${r.stderr}`;
+  const out = plainText(`${r.stdout}\n${r.stderr}`);
   const parsed = parseTestOutput(out);
   return {
     command,

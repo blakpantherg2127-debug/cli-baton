@@ -125,11 +125,14 @@ function phase(st, alive) {
 
 /**
  * Whether completion verification checked more than the relay's own test command: the test count
- * against the baseline, an acceptance check, or a fresh checkout. A relay run without it (an old
- * state, or the library's baseline: false) passed its tests and nothing else, and is shown so.
+ * against the baseline, an acceptance check, a fresh checkout, or an agent that showed everything
+ * asked for to hold. A relay run without it (an old state, or the library's baseline: false) passed
+ * its tests and nothing else, and is shown so.
  */
 function fullCheck(st, v) {
-  return Boolean((st.baseline?.tests?.passed > 0) || v.checks?.length || v.clean || st.protect?.length);
+  const shown = Boolean(st.ledger?.items?.length) && askedRows(st.ledger).every((r) => r.met)
+    && st.ledger.items.some((i) => (i.evidence ?? []).some((e) => e.ok && e.rev === st.ledger.rev && ["check", "verifier", "quote"].includes(e.kind)));
+  return Boolean(shown || (st.baseline?.tests?.passed > 0) || v.checks?.length || v.clean || st.protect?.length);
 }
 // Folders of cli-baton's own runs (its worktrees, the bench, test temp folders): never offered for pickup.
 const OWN_DIRS = /[\\/]cli-baton[\\/]worktrees[\\/]|cli-baton-real-repos-runs|[\\/]\.test-tmp[\\/]/i;

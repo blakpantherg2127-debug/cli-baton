@@ -126,6 +126,17 @@ test("dashboard: a relay whose process is gone shows as interrupted, and a faile
     assert.equal(t.verification.full, false);
     assert.equal(d2.counts.verified, 0);
     assert.match(renderDashboardText(d2), /Tidy up\. · tests pass, nothing more checked/);
+
+    // With no usable test count from before, an agent that showed every request to hold is a full check; one
+    // request it didn't show, or only the relay's own test run as evidence, isn't.
+    const item = (id, kind, ok) => ({ id, text: `Ask ${id}`, source: "ask", kind: "requirement", status: "open", evidence: [{ tree: "t", rev: 1, kind, by: kind === "relay" ? "relay" : "agy", ok, detail: "seen" }] });
+    const fullWith = async (items) => {
+      writeRelay(view, { version: 1, id: "t-1", worktree: join(dir, "wt2"), goal: "Tidy up.", status: "done", startedAt: 1, endedAt: 2, turns: [], baseline: { tests: { passed: 0, failed: 1 } }, ledger: { rev: 1, next: 3, items }, verification: { ok: true, problems: [], note: "", checks: [] } });
+      return (await dashboardReport(gw, { cwds: [dir], alive: () => false, quota: false })).finished.find((r) => r.id === "t-1").verification.full;
+    };
+    assert.equal(await fullWith([item("R1", "check", true), item("R2", "quote", true)]), true);
+    assert.equal(await fullWith([item("R1", "check", true), item("R2", "verifier", false)]), false);
+    assert.equal(await fullWith([item("R1", "relay", true)]), false);
   } finally { await gw.close(); }
 });
 
