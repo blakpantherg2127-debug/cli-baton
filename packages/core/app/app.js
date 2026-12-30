@@ -313,7 +313,7 @@ function reviewPart(f) {
     f.changed.more ? el("li", { text: `and ${f.changed.more} more files` }) : null
   ]) : null;
   const copyRow = (c) => el("div", { class: "cmd" }, [el("small", { text: c.label }), el("code", { text: c.command }),
-    el("button", { type: "button", class: "do quiet copy", onclick: (e) => copyText(c.command, e.currentTarget) }, "Copy")]);
+    el("button", { type: "button", class: "do quiet copy", "aria-label": `Copy the command: ${c.label}`, onclick: (e) => copyText(c.command, e.currentTarget) }, "Copy")]);
   return el("div", { class: "review" }, [
     f.changed ? el("p", { text: `${f.changed.files.length + (f.changed.more || 0)} file${f.changed.files.length + (f.changed.more || 0) === 1 ? "" : "s"} changed: ${f.changed.added} lines added, ${f.changed.removed} removed.` }) : null,
     files,
