@@ -60,11 +60,11 @@ test("sendNotification posts to each channel in its own format, with a fake fetc
   const [ntfy, tg, dc] = f.calls;
   assert.equal(ntfy.url, "https://ntfy.sh/my-relays");
   assert.equal(ntfy.init.body, "No progress in 4 turns.");
-  assert.equal(ntfy.init.headers.Title, "cli-baton - widget: stuck", "a header carries plain ASCII only");
+  assert.equal(ntfy.init.headers.Title, "cli-baton - widget: couldn't be finished", "a header carries plain ASCII only");
   assert.equal(tg.url, `https://api.telegram.org/bot${TOKEN}/sendMessage`);
-  assert.deepEqual(JSON.parse(tg.init.body), { chat_id: "-100777", text: "cli-baton · widget: stuck\nNo progress in 4 turns.", disable_web_page_preview: true });
+  assert.deepEqual(JSON.parse(tg.init.body), { chat_id: "-100777", text: "cli-baton · widget: couldn't be finished\nNo progress in 4 turns.", disable_web_page_preview: true });
   assert.equal(dc.url, HOOK);
-  assert.deepEqual(JSON.parse(dc.init.body), { content: "**cli-baton · widget: stuck**\nNo progress in 4 turns.", allowed_mentions: { parse: [] } });
+  assert.deepEqual(JSON.parse(dc.init.body), { content: "**cli-baton · widget: couldn't be finished**\nNo progress in 4 turns.", allowed_mentions: { parse: [] } });
 });
 
 test("a failed notification is a warning with no token in it, and the others still go", async () => {

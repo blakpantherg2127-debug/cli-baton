@@ -110,7 +110,7 @@ export function summaryLine(text) {
   return first.length > 160 ? `${first.slice(0, 157).trimEnd()}…` : first;
 }
 
-const STATUS_TEXT = { done: "done", stuck: "stuck", question: "ready, with a question", waiting: "waiting for a usage reset", "needs-review": "needs review", "limit-soon": "close to a usage limit", test: "test message" };
+const STATUS_TEXT = { done: "done", stuck: "couldn't be finished", question: "ready, with a question", waiting: "waiting for a usage reset", "needs-review": "needs review", "limit-soon": "close to a usage limit", test: "test message" };
 
 /** The text of a message: project, status, one line, and the pull request's link. Nothing else. */
 export function notifyMessage({ project, status, summary, pr } = {}) {

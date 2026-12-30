@@ -300,7 +300,7 @@ async function shoot(look, name, sc, { size = SIZES[""], page: sheet = null, que
     if (!card) return ["no card for the session stopped in a folder without git"];
     if (!/has to be a git project first/.test(card.textContent)) out.push("the card doesn't say why the folder has to be a git project");
     if (![...card.querySelectorAll("button")].some((b) => b.textContent === "Set it up")) out.push("no Set it up button");
-    if (!/first commit of 3 files/.test(card.textContent) || !/\.env: it looks like a secret/.test(card.textContent)) out.push("Set it up doesn't show what it commits and leaves out");
+    if (!/saves its 3 files/.test(card.textContent) || !/\.env: it looks like a secret/.test(card.textContent)) out.push("Set it up doesn't show what it commits and leaves out");
     // Something is left out, so `git add -A` wouldn't be the same: no commands to copy, only the button.
     if (card.querySelectorAll("button.copy").length) out.push("commands to copy, though they would commit what the button leaves out");
     return out;
