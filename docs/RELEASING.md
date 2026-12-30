@@ -23,9 +23,10 @@ update. Nothing here is automatic: every step that publishes something is done b
 1. `main` is green, including both Windows jobs (`windows-app.yml`) and the clean-room quickstart.
 2. Fold the change notes: `node scripts/fold-changes.mjs`, then give the `CHANGELOG.md` heading its date. For
    0.2.0 that is over 500 lines written for people who work on cli-baton, so it is not the release's notes.
-3. Write the release's notes for someone who has never seen cli-baton, in at most 15 lines: what it is, what
-   is new for them, how to install it, and what Windows will say about an unsigned installer (see Signing).
-   End with a link to `CHANGELOG.md` for the rest.
+3. Write the release's notes for someone who has never seen cli-baton, in at most one screen: what it is, what
+   is new for them, how to install it, then the known limits (what Windows will say about an unsigned
+   installer, see Signing; what isn't there or hasn't been tried by hand). End with a link to `CHANGELOG.md`
+   for the rest. Keep them in `docs/releases/X.Y.Z.md`; 0.2.0's are in `docs/releases/0.2.0.md`.
 4. Unless this release's version is already there, change it in the places above. Then run, from the
    repository root: `npm test`, `npm run typecheck`, `npm run pack:check` and
    `npm run scan-secrets -- --all` (without `--all` it looks only at staged changes, which are none here).
