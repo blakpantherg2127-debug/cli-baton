@@ -223,7 +223,7 @@ function needsList(report, now, clock, agents = []) {
     // A reason written for the app first (D-358); an older relay's log line only as its first sentence, cut at a word.
     const plain = plainWhy(r) ?? (r.why || null);
     const why = plain ?? (sentence(r.unavailable ?? r.summary, 160) || sentence(r.verification?.problems?.[0], 160) || "the reason wasn't recorded");
-    const line = plain && r.branch ? "What it did so far is kept apart from your work, and nothing of yours changed." : why;
+    const line = plain && r.branch ? "What it did so far is saved in git, separately from your own work." : why;
     out.push({ kind: "failed", title: `${quoted(r.goal)} couldn't be finished`, line, at: r.endedAt ?? null, headline: `${quoted(r.goal)} couldn't be finished: ${why}${/[….!?]$/.test(why) ? "" : "."}`, actions: [{ label: "Dismiss", path: "/dismiss", body: { project: r.path, id: String(r.ref) } }] });
   }
   return [...first, ...out];

@@ -2,8 +2,8 @@
   `notify.js`, D-368). Every screen and message was read once in order, as a newcomer meets it:
   - **Words nobody outside knows:** "relay messages" in the phone setup's last line is now "messages from
     cli-baton". "On a branch of its own" is said where a git user reads it (Review's details, "Do it by hand
-    instead") and plainly elsewhere: the work stays apart from yours until you keep it, and your own files stay
-    as they are. "A first commit of 3 files" is now "saves its 3 files in it as the first step".
+    instead") and plainly elsewhere: the work is saved separately until you keep it. After "Finish it"
+    the app says that the agent works in the same folder, so its files are best left to it until it is done. "A first commit of 3 files" is now "saves its 3 files in it as the first step".
   - **One name for one thing:** another agent finishing a stopped task was "Finish it" on the card and "Take
     over by itself" in Settings; the switch is now "Finish it by itself at a limit". A phone message said
     "stuck" where the app says "couldn't be finished"; now both say "couldn't be finished".

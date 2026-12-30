@@ -279,7 +279,7 @@ test("a stopped task says why in a sentence written for the app, never the relay
   const r = relay({ phase: "finished", status: "stuck", endedAt: NOW - H, why: "the agents made no progress in 4 turns", summary: "No progress in 4 turns (claude, codex): the same 3 tests fail: a > b, c > d, e > f. Work so far is on baton/relay-1." });
   const v = appView(base({ finished: [r] }), opts);
   assert.equal(v.headline, "“add CSV export to the reports page” couldn't be finished: the agents made no progress in 4 turns.");
-  assert.equal(v.needs[0].line, "What it did so far is kept apart from your work, and nothing of yours changed.");
+  assert.equal(v.needs[0].line, "What it did so far is saved in git, separately from your own work.");
   // An older relay with only its log line: the first sentence, cut at a word when it is long, and never "….".
   const long = "`npx vitest run` passes, but the task isn't verified after 2 tries on the same code: tests or the output they expect (snapshots, golden files) were changed, and the original tests fail. More.";
   const old = appView(base({ finished: [relay({ phase: "finished", status: "stuck", endedAt: NOW - H, summary: long })] }), opts);
@@ -294,7 +294,7 @@ test("an unfinished task says why in plain words, never the relay's own log line
   const r = relay({ goal: "Show the delivery date at checkout.", phase: "finished", status: "unverified", endedAt: NOW - H, tests: "0 failed, 1 passed", summary, verification: { ok: false, full: true, problems: ["R1 not shown"] } });
   const v = appView(base({ finished: [r] }), opts);
   assert.equal(v.headline, "“Show the delivery date at checkout.” couldn't be finished: its tests pass, but it couldn't be shown to do what was asked.");
-  assert.equal(v.needs[0].line, "What it did so far is kept apart from your work, and nothing of yours changed.");
+  assert.equal(v.needs[0].line, "What it did so far is saved in git, separately from your own work.");
   for (const text of [v.headline, v.needs[0].line, v.needs[0].title]) assert.doesNotMatch(text, /`|\bR\d+\b|verdict|\b[0-9a-f]{7,}\b/, text);
   const failing = appView(base({ finished: [{ ...r, tests: "2 failed, 1 passed" }] }), opts);
   assert.equal(failing.headline, "“Show the delivery date at checkout.” couldn't be finished: 2 of 3 tests still fail.");

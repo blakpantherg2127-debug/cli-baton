@@ -232,7 +232,7 @@ async function act(a, btn) {
       : a.path === "/keep" ? { path: "/undo", body: { project: a.body.project, id: a.body.id } } : null;
     // Keep it and Undo it say what they did, in the words cli-baton chose (D-362).
     if ((a.path === "/keep" || a.path === "/undo") && r?.text) { toast(r.text, undo); await load(); return; }
-    toast({ "/pickup": "Started: another agent is finishing it. Your own files stay as they are.", "/resume": "Resumed where it stopped.", "/pr": "Opening the pull request…", "/open-folder": "Opening the folder…", "/git-setup": "It is a git project now, with its files saved in it.", "/hand-over": "Asking the session to finish its step and hand over…", "/dismiss": a.body?.undo ? "Brought back." : "Left out of the list. Nothing was deleted.", "/settings": "Settings are back to the defaults. The old file is kept beside the new one." }[a.path] ?? "Done.", undo);
+    toast({ "/pickup": "Started: another agent carries on in the same folder. Leave the files there to it until it is done.", "/resume": "Resumed where it stopped.", "/pr": "Opening the pull request…", "/open-folder": "Opening the folder…", "/git-setup": "It is a git project now, with its files saved in it.", "/hand-over": "Asking the session to finish its step and hand over…", "/dismiss": a.body?.undo ? "Brought back." : "Left out of the list. Nothing was deleted.", "/settings": "Settings are back to the defaults. The old file is kept beside the new one." }[a.path] ?? "Done.", undo);
     if (r?.log) console.info("log:", r.log);
   } catch (e) {
     if ((a.path === "/keep" || a.path === "/undo") && e.status === 409) refusals.set(refusalKey(a.body), { why: e.message, path: a.path, body: a.body });
@@ -366,7 +366,7 @@ function dismissedPart() {
 function finishedPage() {
   if (!view.finished.length) return [h2("Finished"), el("p", { class: "lead", text: view.mood === "offline" ? "Unknown until cli-baton answers." : view.finishedEmpty ?? NOTHING_FINISHED }), ...dismissedPart()];
   // The title and the buttons on one row, then "What was checked" across the whole width (found by hand: under half).
-  return [h2("Finished"), el("p", { class: "lead", text: "Each one stays apart from your own work until you keep it." }), ...view.finished.map((f) => el("div", { class: "li done" }, [
+  return [h2("Finished"), el("p", { class: "lead", text: "Each one is saved separately until you keep it." }), ...view.finished.map((f) => el("div", { class: "li done" }, [
     el("div", {}, [
       el("b", {}, [f.title, el("span", { class: `chip ${f.verified ? "good" : "warn"}`, text: f.verified ? "checked" : "not fully checked" })]),
       el("small", { text: f.line })
