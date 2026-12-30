@@ -222,8 +222,16 @@ async function shoot(look, name, sc, { size = SIZES[""], page: sheet = null, que
   await page.screenshot({ path: file });
   // What is happening now (D-364): short lines, each on one line, at the normal size and in the panel.
   if (size === SIZES[""] || query.includes("panel=1")) {
-    const wraps = await page.evaluate(() => [...document.querySelectorAll("#detail .line")].filter((l) => { const r = l.getClientRects(); return r.length > 1 || (r[0] && r[0].height > parseFloat(getComputedStyle(l).lineHeight) * 1.5); }).map((l) => l.textContent));
+    // A line runs onto a second one when the box of its words is much higher than the box of its first letter.
+    const wraps = await page.evaluate(() => [...document.querySelectorAll("#detail .line:not(.para)")].filter((l) => {
+      const t = l.firstChild; if (!t || !t.length) return false;
+      const one = document.createRange(); one.setStart(t, 0); one.setEnd(t, 1);
+      const all = document.createRange(); all.selectNodeContents(l);
+      return all.getBoundingClientRect().height > one.getBoundingClientRect().height * 1.6;
+    }).map((l) => l.textContent));
     for (const w of wraps) problems.push(`${look}--${name}${suffix}: "${w}" under the sentence runs onto a second line`);
+    const cut = await page.evaluate(() => [...document.querySelectorAll("#detail .line:not(.para)")].filter((l) => l.scrollWidth > l.clientWidth + 1).map((l) => `${l.textContent} (${l.clientWidth}px wide)`));
+    for (const c of cut) problems.push(`${look}--${name}${suffix}: "${c}" under the sentence is cut off`);
   }
   // The first start's sheet covers the scene, so there only the sheet is checked.
   const firstStart = Boolean(sc.setup && !sc.setup.seen);
