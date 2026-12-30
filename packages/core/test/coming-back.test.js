@@ -67,3 +67,10 @@ test("cli: back", () => {
   assert.equal(r.status, 0, r.stderr);
   assert.match(r.stdout, /Codex and Claude Code worked on this task on branch baton\/relay-3: 2 turns, tests passing/);
 });
+
+test("coming back to a relay that asks a question: the question, and how to answer it (D-355)", () => {
+  const n = backNote({ branch: "baton/relay-9", status: "stuck", turns: [{ target: "claude", tests: { passed: 9, failed: 0 } }], question: { kind: "test-changes", tests: 4, changes: [] }, summary: "`npm test` passes, and the work is ready, with a question: it changed what 4 existing tests expect." });
+  assert.match(n, /It is ready, with a question: it changed what 4 existing tests expect\./);
+  assert.match(n, /cli-baton relay --resume --allow-test-changes/);
+  assert.doesNotMatch(n, /stopped before it was finished/);
+});
