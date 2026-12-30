@@ -204,7 +204,7 @@ async function act(a, btn) {
     const undo = a.path === "/dismiss" && !a.body?.undo && a.body?.id ? { path: "/dismiss", body: { ...a.body, undo: true } } : null;
     toast({ "/pickup": "Started: another agent is finishing it on a branch of its own.", "/resume": "Resumed where it stopped.", "/pr": "Opening the pull request…", "/open-folder": "Opening the folder…", "/git-setup": "It is a git project now, with a first commit of its files.", "/hand-over": "Asking the session to finish its step and hand over…", "/dismiss": a.body?.undo ? "Brought back." : "Left out of the list. Nothing was deleted.", "/settings": "Settings are back to the defaults. The old file is kept beside the new one." }[a.path] ?? "Done.", undo);
     if (r?.log) console.info("log:", r.log);
-  } catch (e) { toast(e.message); if (btn) btn.disabled = false; return; }
+  } catch (e) { toast(e.message); if (btn) btn.disabled = false; await load(); return; }
   await load();
 }
 
@@ -368,7 +368,7 @@ function gitSetupPart(n) {
     g.leftOut?.length ? el("p", { text: "Left out of it:" }) : null,
     g.leftOut?.length ? el("ul", { class: "files" }, g.leftOut.map((l) => el("li", { text: l }))) : null,
     g.gitignore ? el("p", { text: g.gitignore }) : null,
-    n.commands?.length ? el("p", { text: "Or do the same yourself, in a terminal (name files with keys or passwords in a .gitignore first):" }) : null,
+    n.commands?.length ? el("p", { text: "Or do the same yourself, in a terminal:" }) : null,
     ...(n.commands ?? []).map(copyRow)
   ]);
 }

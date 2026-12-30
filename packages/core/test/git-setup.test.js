@@ -8,7 +8,7 @@ import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, realpathSync, exis
 import { tmpdir } from "node:os";
 import { join, parse } from "node:path";
 import { execFileSync } from "node:child_process";
-import { gitSetupPlan, gitSetup } from "../src/git-setup.js";
+import { gitSetupPlan, gitSetup, summarize } from "../src/git-setup.js";
 
 const tmp = (p) => realpathSync(mkdtempSync(join(tmpdir(), p)));
 const put = (dir, files) => { for (const [f, body] of Object.entries(files)) { mkdirSync(join(dir, f, ".."), { recursive: true }); writeFileSync(join(dir, f), body); } };
@@ -97,3 +97,69 @@ test("without git on the computer: where to get it, and no button", async () => 
 });
 
 function spawnOk(cmd, args, cwd, env) { try { execFileSync(cmd, args, { cwd, env, stdio: "pipe" }); return true; } catch { return false; } }
+
+test("names git reads as patterns are escaped, so what is left out stays out of the next git add -A too", async () => {
+  // Found by the reviewer: a token in pages/[id].js was left out of the first commit, and the next `git add -A` took it.
+  const dir = tmp("git-setup-names-"), home = tmp("git-setup-home-"), env = bare(home);
+  put(dir, { "index.html": "x\n", "pages/[id].js": `const t = "${TOKEN}";\n`, "#notes.js": `const t = "${TOKEN}";\n`, "!keep.js": `const t = "${TOKEN}";\n`, "a*b?.js": `const t = "${TOKEN}";\n` });
+  await gitSetup(dir, { env });
+  const g = (...a) => execFileSync("git", a, { cwd: dir, env, encoding: "utf8" });
+  g("add", "-A");
+  assert.deepEqual(g("ls-files").trim().split("\n").sort(), [".gitignore", "index.html"]);
+});
+
+test("a folder inside with its own git is left out and said why; only such folders: open one of them", async () => {
+  const dir = tmp("git-setup-nested-");
+  put(dir, { "index.html": "x\n", "site/index.html": "y\n" });
+  execFileSync("git", ["init", "-q"], { cwd: join(dir, "site") });
+  const p = await gitSetupPlan(dir);
+  assert.deepEqual(p.files, ["index.html"]);
+  assert.deepEqual(p.leftOut.find((x) => x.path === "site/"), { path: "site/", why: "it is a git project of its own" });
+  const only = tmp("git-setup-only-");
+  put(only, { "a/x.js": "1\n", "b/y.js": "2\n" });
+  for (const d of ["a", "b"]) execFileSync("git", ["init", "-q"], { cwd: join(only, d) });
+  assert.match((await gitSetupPlan(only)).refuse, /only git projects of their own \(a\/, b\/\)\. Open one of them/);
+});
+
+test("a failed step takes away what the press made, and nothing else; the commit is never signed", async () => {
+  const dir = project(), home = tmp("git-setup-home-"), env = bare(home);
+  writeFileSync(env.GIT_CONFIG_GLOBAL, "[commit]\n\tgpgsign = true\n[gpg]\n\tprogram = false\n");
+  assert.equal((await gitSetup(dir, { env })).ok, true, "made without signing, though signing is on and can't work");
+  const broken = project();
+  await assert.rejects(gitSetup(broken, { env: { ...env, GIT_AUTHOR_DATE: "not a date" } }), /first commit/);
+  assert.ok(!existsSync(join(broken, ".git")) && !existsSync(join(broken, ".gitignore")), "no half-made project");
+  assert.ok(existsSync(join(broken, "index.html")) && existsSync(join(broken, ".env")), "their files are as they were");
+  // A .gitignore that was there before stays.
+  put(broken, { ".gitignore": "*.log\n" });
+  await assert.rejects(gitSetup(broken, { env: { ...env, GIT_AUTHOR_DATE: "not a date" } }), /first commit/);
+  assert.equal(readFileSync(join(broken, ".gitignore"), "utf8"), "*.log\n");
+});
+
+test("size: a file over the limit is left out and said why; over the total, set it up yourself", async () => {
+  const dir = tmp("git-setup-size-");
+  put(dir, { "small.txt": "x".repeat(10), "video.mp4": "y".repeat(500) });
+  const p = await gitSetupPlan(dir, { maxFile: 100, maxTotal: 1000 });
+  assert.deepEqual(p.files, ["small.txt"]);
+  assert.match(p.leftOut.find((x) => x.path === "video.mp4").why, /over 100 bytes, more than GitHub takes/, "100 MB unless asked for less");
+  put(dir, { "more.txt": "z".repeat(99), "more2.txt": "z".repeat(99) });
+  assert.match((await gitSetupPlan(dir, { maxFile: 1000, maxTotal: 300 })).refuse, /more than 300 bytes, .*yourself in a terminal/, "1 GB unless asked for less");
+});
+
+test("at the press, a folder that changed since it was shown is shown again, not committed", async () => {
+  const dir = project(), home = tmp("git-setup-home-"), env = bare(home);
+  const shown = await gitSetupPlan(dir, { env });
+  put(dir, { "new.js": "1\n" });
+  await assert.rejects(gitSetup(dir, { env, expect: { files: shown.files.length, leftOut: shown.leftOut.map((x) => x.path) } }), (e) => e.changed === true && /changed since it was shown/.test(e.message));
+  assert.ok(!existsSync(join(dir, ".git")));
+});
+
+test("what the page is sent: counts and at most 30 of what is left out, never the list of files", async () => {
+  const dir = project();
+  for (let i = 0; i < 40; i++) put(dir, { [`keys/k${i}.pem`]: "x\n" });
+  const s = summarize(await gitSetupPlan(dir));
+  assert.equal(s.files, 2);
+  assert.equal(s.leftOut.length, 30);
+  assert.equal(s.leftOutMore, (await gitSetupPlan(dir)).leftOut.length - 30);
+  assert.equal(s.gitignore, true);
+  assert.ok(!JSON.stringify(s).includes("index.html"));
+});

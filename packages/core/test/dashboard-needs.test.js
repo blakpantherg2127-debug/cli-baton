@@ -121,21 +121,32 @@ test("Needs you: a session stopped in a folder without git can be set up from th
   const post = (body, headers = { authorization: `Bearer ${token}` }) => fetch(s.url + "/git-setup", { method: "POST", headers: { "content-type": "application/json", ...headers }, body: JSON.stringify(body) });
   const report = async () => (await (await fetch(s.url + "/dashboard.json", { headers: { authorization: `Bearer ${token}` } })).json()).stopped.find((x) => x.sessionId === "cccc3333");
   try {
-    const row = await report();
-    assert.equal(row.noGit, true);
-    assert.deepEqual(row.gitSetup.files, ["parser.js"]);
+    // Looked at once, in the background: the first answer doesn't wait for it, and it is kept.
+    const first = await report();
+    assert.equal(first.noGit, true);
+    assert.equal(first.gitSetup, null, "the page doesn't wait while the folder is looked at");
+    let row = first;
+    for (let i = 0; i < 100 && !row.gitSetup; i++) { await new Promise((ok) => setTimeout(ok, 50)); row = await report(); }
+    assert.equal(row.gitSetup.files, 1, "a count, not the names");
     assert.ok(row.gitSetup.leftOut.some((x) => x.path === ".env"));
-    assert.equal((await post({ cwd: other }, {})).status, 401, "no token, no button");
-    assert.equal((await post({ cwd: other }, { authorization: `Bearer ${token}`, origin: "https://evil.example" })).status, 403, "another site's page can't press it");
-    assert.equal((await post({ cwd: tmp("needs-unlisted-") })).status, 404, "only a folder of a session the page lists");
-    assert.equal((await post({ cwd: project })).status, 404, "a folder already in git isn't offered");
-    const ok = await post({ cwd: other });
+    const shown = { files: row.gitSetup.files, leftOut: row.gitSetup.leftOut.map((x) => x.path) };
+    assert.equal((await post({ cwd: other, ...shown }, {})).status, 401, "no token, no button");
+    assert.equal((await post({ cwd: other, ...shown }, { authorization: `Bearer ${token}`, origin: "https://evil.example" })).status, 403, "another site's page can't press it");
+    assert.equal((await post({ cwd: tmp("needs-unlisted-"), ...shown })).status, 404, "only a folder of a session the page lists");
+    assert.equal((await post({ cwd: project, ...shown })).status, 404, "a folder already in git isn't offered");
+    // Changed since it was shown: shown again, not committed.
+    writeFileSync(join(other, "new.js"), "1\n");
+    const changed = await post({ cwd: other, ...shown });
+    assert.equal(changed.status, 409);
+    assert.equal((await changed.json()).changed, true);
+    assert.equal((await report()).gitSetup.files, 2, "the page now shows what is there");
+    const ok = await post({ cwd: other, files: 2, leftOut: shown.leftOut });
     assert.equal(ok.status, 200);
-    assert.deepEqual(await ok.json(), { ok: true, files: 2 });
-    assert.equal(git(other, "ls-files"), ".gitignore\nparser.js");
+    assert.deepEqual(await ok.json(), { ok: true, files: 3 });
+    assert.equal(git(other, "ls-files"), ".gitignore\nnew.js\nparser.js");
     const after = await report();
     assert.ok(!after.why && !after.noGit, "now a relay can finish it");
-    assert.equal((await post({ cwd: other })).status, 404, "never twice");
+    assert.equal((await post({ cwd: other, files: 3, leftOut: shown.leftOut })).status, 404, "never twice");
   } finally { await s.close(); }
 });
 

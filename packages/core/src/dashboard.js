@@ -4,7 +4,7 @@
 // page holds no data, and /dashboard.json needs the bearer token (passed in the URL fragment, which
 // never reaches a server log), like `quota --serve`.
 import { prReady, changedFiles, checkedOutBranch } from "./pr-ready.js";
-import { gitSetupPlan, gitSetup } from "./git-setup.js";
+import { gitSetupPlan, gitSetup, summarize } from "./git-setup.js";
 import { many, NEEDS_YOU, windowLabel, limitName } from "./words.js";
 import { createServer } from "node:http";
 import { randomBytes } from "node:crypto";
@@ -100,15 +100,18 @@ function noRelay(x, env = process.env) {
   return p.why ? { why: p.why, hint: p.hint, ...(p.noGit ? { noGit: true } : {}) } : { work: p.cwd };
 }
 
-// What setting up a folder would commit, read at most every 30 seconds for each folder.
+// What setting up a folder would commit: looked at once, in the background, when the folder first shows, and kept
+// until the button is pressed (found by the reviewer: looking at 3,000 files at every refresh held up the page).
+// The page gets counts and what is left out, never the list of files.
 const setupPlans = new Map();
-async function setupPlanFor(cwd) {
+function setupPlanFor(cwd) {
   const k = samePath(cwd), hit = setupPlans.get(k);
-  if (hit && Date.now() - hit.at < 30000) return hit.plan;
-  const plan = await gitSetupPlan(cwd).catch(() => null);
+  if (hit) return hit.plan ? summarize(hit.plan) : null;
   if (setupPlans.size > 100) setupPlans.clear();
-  setupPlans.set(k, { at: Date.now(), plan });
-  return plan;
+  const entry = { plan: null };
+  setupPlans.set(k, entry);
+  gitSetupPlan(cwd).then((p) => { entry.plan = p; }, () => setupPlans.delete(k));
+  return null;
 }
 
 /** Where a relay is now: running (a live process), waiting for a reset, paused, or finished. */
@@ -331,7 +334,7 @@ export async function dashboardReport(gw, { cwds = [], projects = null, now = Da
         .filter((x) => !OWN_DIRS.test(x.cwd)).map((x) => ({ ...x, busy: busy.has(samePath(x.cwd)), ...noRelay(x, gw.env) }));
     } catch { stopped = []; }
     // A folder that isn't a git project yet: what "Set it up" would commit, shown before it is pressed.
-    await Promise.all(stopped.filter((x) => x.noGit).map(async (x) => { x.gitSetup = await setupPlanFor(x.cwd); }));
+    for (const x of stopped) if (x.noGit) x.gitSetup = setupPlanFor(x.cwd);
   }
 
   // Agents: each target's state from the gateway, and its provider's official usage windows.
@@ -1070,9 +1073,13 @@ export async function serveDashboard({ gateway, token, host = "127.0.0.1", port 
         const d = await dashboardReport(gateway, { cwds: typeof cwds === "function" ? cwds() : cwds, quota: false, events: false, ...(alive ? { alive } : {}) });
         const s = d.stopped.find((x) => x.noGit && samePath(x.cwd) === samePath(cwd));
         if (!s) return send(404, { ok: false, reason: "not the folder of a stopped session this dashboard lists without git" });
-        setupPlans.delete(samePath(s.cwd));
-        try { const r = await gitSetup(s.cwd); places.clear(); return send(200, { ok: true, files: r.files }); }
-        catch (e) { return send(e.status ?? 500, { ok: false, reason: gateway.redact(String(e.message ?? e)) }); }
+        // What the page showed: a folder that changed since is shown again, not committed.
+        const expect = { files: Number(ask?.files), leftOut: Array.isArray(ask?.leftOut) ? ask.leftOut.map(String) : [] };
+        try { const r = await gitSetup(s.cwd, { expect }); setupPlans.delete(samePath(s.cwd)); places.clear(); return send(200, { ok: true, files: r.files }); }
+        catch (e) {
+          if (e.changed) setupPlans.set(samePath(s.cwd), { plan: e.plan });
+          return send(e.status ?? 500, { ok: false, ...(e.changed ? { changed: true } : {}), reason: gateway.redact(String(e.message ?? e)) });
+        }
       }
       // Finish a session that stopped at a usage limit: only one this dashboard's own report lists (D-174).
       if (req.method === "POST" && url.pathname === "/pickup") {
