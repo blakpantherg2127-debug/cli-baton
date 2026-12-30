@@ -4,6 +4,7 @@
 // page holds no data, and /dashboard.json needs the bearer token (passed in the URL fragment, which
 // never reaches a server log), like `quota --serve`.
 import { prReady, changedFiles, checkedOutBranch } from "./pr-ready.js";
+import { refsStamp } from "./git-stamp.js";
 import { gitSetupPlan, gitSetup, summarize } from "./git-setup.js";
 import { many, NEEDS_YOU, windowLabel, limitName } from "./words.js";
 import { createServer } from "node:http";
@@ -136,6 +137,22 @@ const samePath = (p) => { const r = resolve(String(p)).replace(/[\\/]+$/, ""); r
 /** Whether `branch` is already in `into` (true), not yet (false), or gone (null: deleted, or merged and deleted). */
 export function mergedInto(repo, branch, into) {
   return new Promise((ok) => execFile("git", ["-C", repo, "merge-base", "--is-ancestor", branch, into], { timeout: 10000, windowsHide: true }, (e) => ok(!e ? true : e.code === 1 ? false : null)));
+}
+// The same answer, asked again only when one of the two branches moved (found measuring the open app: 30 git
+// processes at every refresh, for 30 finished tasks, while nothing changed).
+const merges = new Map();
+async function mergedIntoKept(repo, branch, into) {
+  const key = `${repo}|${branch}|${into}`, stamp = refsStamp(repo, [branch, into]), hit = merges.get(key);
+  if (stamp && hit?.stamp === stamp) return hit.merged;
+  const merged = await mergedInto(repo, branch, into);
+  if (stamp) { if (merges.size > 2000) merges.clear(); merges.set(key, { stamp, merged }); }
+  return merged;
+}
+/** Runs `fn` over `list` two at a time, letting other requests through between each start (a process start holds the event loop a little). */
+async function inTurn(list, fn, n = 2) {
+  let next = 0;
+  const one = async () => { while (next < list.length) { const x = list[next++]; await new Promise((ok) => setImmediate(ok)); await fn(x); } };
+  await Promise.all(Array.from({ length: Math.min(n, list.length) }, one));
 }
 // Stopped sessions the user said not to finish, kept in the gateway's state folder (the last 200).
 // `cli-baton dashboard` has no project state folder, only the shared one: dismissing a stopped session there
@@ -277,14 +294,28 @@ async function handOversOffered(gw, now) {
  * Everything the page shows, as data. `cwds` are project folders (see projectFolders).
  * @returns {Promise<object>}
  */
-export async function dashboardReport(gw, { cwds = [], projects = null, now = Date.now(), quota = true, refresh = false, alive = pidAlive, sessions = true, learnMerges = true, events = true, readEvents = readEventLog } = {}) {
+// The event log and the settings file, read again only when they changed (found measuring the open app).
+const keptFiles = new Map();
+function keptBy(file, read) {
+  let stamp = "-";
+  try { const s = statSync(file); stamp = `${s.mtimeMs}|${s.size}|${s.ino}`; } catch { /* missing */ }
+  const hit = keptFiles.get(file);
+  if (hit?.stamp === stamp) return hit.v;
+  const v = read();
+  if (keptFiles.size > 50) keptFiles.clear();
+  keptFiles.set(file, { stamp, v });
+  return v;
+}
+const keptEvents = (dir) => (dir ? keptBy(join(dir, "events.jsonl"), () => readEventLog(dir)) : readEventLog(dir));
+
+export async function dashboardReport(gw, { cwds = [], projects = null, now = Date.now(), quota = true, refresh = false, alive = pidAlive, sessions = true, learnMerges = true, events = true, readEvents = keptEvents } = {}) {
   // A project is a folder with its state in .clibaton, or (for the bench and embedders) any state folder.
   const list = projects ?? cwds.map((cwd) => ({ name: projectName(cwd), path: cwd, stateDir: projectStateDir(cwd) }));
   const relays = [], queued = [], states = [];
   for (const { name: project, path, stateDir } of list) {
     const view = { stateDir };
     const byId = new Map();
-    for (const st of listRelays(view)) {
+    for (const st of listRelays(view, { kept: true })) {
       states.push(st);
       const row = relayRow(st, project, now, st.pid ? alive(st.pid, st.writtenAt) : false);
       row.path = path ?? null;
@@ -292,7 +323,7 @@ export async function dashboardReport(gw, { cwds = [], projects = null, now = Da
       relays.push(row);
       if (st.id) byId.set(st.id, row);
     }
-    const q = readQueue(view);
+    const q = readQueue(view, { kept: true });
     if (q?.tasks) {
       const running = q.status === "running" && q.pid && alive(q.pid, q.writtenAt);
       for (const t of q.tasks) {
@@ -309,19 +340,19 @@ export async function dashboardReport(gw, { cwds = [], projects = null, now = Da
   // Pictures of done work (D-321), as the done message took them.
   for (const r of finished) { if (!r.path || r.ref == null) continue; const dir = join(projectStateDir(r.path), "pictures", String(r.ref)); const have = PICTURES.filter((n) => existsSync(join(dir, `${n}.png`))); if (have.length) r.pictures = have; }
   // Done work still waiting to be merged (the last 7 days): its branch isn't in its target yet (D-174).
-  await Promise.all(finished.filter((r) => r.status === "done" && r.branch && r.merge?.into && r.repo && now - (r.endedAt ?? 0) < 7 * 86400000)
-    .map(async (r) => { r.merged = await mergedInto(r.repo, r.branch, r.merge.into); }));
+  await inTurn(finished.filter((r) => r.status === "done" && r.branch && r.merge?.into && r.repo && now - (r.endedAt ?? 0) < 7 * 86400000),
+    async (r) => { r.merged = await mergedIntoKept(r.repo, r.branch, r.merge.into); });
   // Done work not merged yet: what it changed, and whether a pull request can be opened here (found by hand:
   // "Review" showed nothing to review, and "Open a pull request" failed without a word).
   const onBranch = new Map();
-  await Promise.all(finished.filter((r) => r.merged === false && !r.pr).map(async (r) => {
+  await inTurn(finished.filter((r) => r.merged === false && !r.pr), async (r) => {
     r.changed = await changedFiles(r.repo, r.merge.into, r.branch, r.endedAt ?? null).catch(() => null);
     // Which branch the folder is on, so "Keep the work" can say where it goes (one read per folder).
     if (!onBranch.has(r.repo)) onBranch.set(r.repo, checkedOutBranch(r.repo).catch(() => null));
     r.checkedOut = await onBranch.get(r.repo);
-    const ready = await prReady(r.repo, gw.env ?? process.env, now).catch(() => ({ ok: false, why: null }));
+    const ready = await prReady(r.repo, gw.env ?? process.env).catch(() => ({ ok: false, why: null }));
     r.prReady = ready.ok; r.prWhy = ready.ok ? null : ready.why ?? null;
-  }));
+  });
   // Claude Code and Codex sessions that stopped at a usage limit and nothing finished: one click
   // starts `relay --pickup` there (D-174). Sessions cli-baton ran itself are never offered.
   let stopped = [];
@@ -396,7 +427,7 @@ export async function dashboardReport(gw, { cwds = [], projects = null, now = Da
     // Since when cli-baton is paused (D-256), or null: the app shows it first (D-330).
     paused: pausedSince(gw.sharedDir ?? gw.state?.dir ?? null),
     // A settings file that can't be read stops all work (D-266): the app says so, with a way to start over.
-    settingsUnreadable: await (async () => { try { const st = await import("./settings.js"), file = st.settingsFile(gw.env ?? process.env), why = st.whyUnreadable(file); return why ? { file, why } : null; } catch { return null; } })(),
+    settingsUnreadable: await (async () => { try { const st = await import("./settings.js"), file = st.settingsFile(gw.env ?? process.env), why = keptBy(file, () => st.whyUnreadable(file)); return why ? { file, why } : null; } catch { return null; } })(),
     // Nothing to show yet (D-206): the page shows how to start instead of empty sections.
     firstVisit: relays.length === 0 && queued.length === 0 && stopped.length === 0 && eventData.recent.length === 0,
     counts: { running: active.filter((r) => r.phase === "running").length, waiting: active.filter((r) => r.phase === "waiting").length, interrupted: active.filter((r) => r.phase === "interrupted" && !r.dismissed).length, queued: queued.length, finished: relays.length - active.length, verified: verified.filter(isVerified).length },
@@ -1141,24 +1172,37 @@ export { isVerified };
  * when it still holds: { window, resetsAt, seenAt }. Claude Code writes `quotaLimits` (and
  * `apiErrorParams.rate_limit_info`) only when a limit refuses a request; no percentage (D-168).
  */
+// Each log's latest limit, read again only when the log changed (found measuring the open app: the last 2 MB of the
+// five newest logs were read at every refresh, while nothing was written to them).
+const walls = new Map();
+function wallInTail(fp, size, mtime) {
+  const stamp = `${mtime}|${size}`, hit = walls.get(fp);
+  if (hit?.stamp === stamp) return hit.latest;
+  let latest = null;
+  const len = Math.min(size, 2 * 1024 * 1024), buf = Buffer.alloc(len);
+  const fd = openSync(fp, "r"); try { readSync(fd, buf, 0, len, size - len); } finally { closeSync(fd); }
+  for (const line of buf.toString("utf8").split("\n")) {
+    if (!line.includes('"rateLimitType"')) continue;
+    let r; try { r = JSON.parse(line); } catch { continue; }
+    const q = r.quotaLimits ?? r.message?.quotaLimits ?? r.apiErrorParams?.rate_limit_info ?? r.message?.apiErrorParams?.rate_limit_info;
+    const seenAt = Date.parse(r.timestamp ?? "");
+    if (!q?.rateLimitType || !Number.isFinite(seenAt) || (latest && latest.seenAt >= seenAt)) continue;
+    latest = { status: q.status ?? null, window: q.rateLimitType, resetsAt: Number(q.resetsAt) ? Number(q.resetsAt) * 1000 : null, seenAt };
+  }
+  if (walls.size > 500) walls.clear();
+  walls.set(fp, { stamp, latest });
+  return latest;
+}
 export function readClaudeWall(env = process.env, now = Date.now()) {
   let latest = null;
   try {
     const root = claudeProjectsDir(env);
     const files = [];
-    for (const d of readdirSync(root)) { try { for (const f of readdirSync(join(root, d))) if (f.endsWith(".jsonl")) { const fp = join(root, d, f); files.push([fp, statSync(fp).mtimeMs]); } } catch { /* not a folder */ } }
-    for (const [fp, mtime] of files.sort((a, b) => b[1] - a[1]).slice(0, 5)) {
+    for (const d of readdirSync(root)) { try { for (const f of readdirSync(join(root, d))) if (f.endsWith(".jsonl")) { const fp = join(root, d, f), st = statSync(fp); files.push([fp, st.mtimeMs, st.size]); } } catch { /* not a folder */ } }
+    for (const [fp, mtime, size] of files.sort((a, b) => b[1] - a[1]).slice(0, 5)) {
       if (now - mtime > 7 * 86400000) break;
-      const size = statSync(fp).size, len = Math.min(size, 2 * 1024 * 1024), buf = Buffer.alloc(len);
-      const fd = openSync(fp, "r"); try { readSync(fd, buf, 0, len, size - len); } finally { closeSync(fd); }
-      for (const line of buf.toString("utf8").split("\n")) {
-        if (!line.includes('"rateLimitType"')) continue;
-        let r; try { r = JSON.parse(line); } catch { continue; }
-        const q = r.quotaLimits ?? r.message?.quotaLimits ?? r.apiErrorParams?.rate_limit_info ?? r.message?.apiErrorParams?.rate_limit_info;
-        const seenAt = Date.parse(r.timestamp ?? "");
-        if (!q?.rateLimitType || !Number.isFinite(seenAt) || (latest && latest.seenAt >= seenAt)) continue;
-        latest = { status: q.status ?? null, window: q.rateLimitType, resetsAt: Number(q.resetsAt) ? Number(q.resetsAt) * 1000 : null, seenAt };
-      }
+      const w = wallInTail(fp, size, mtime);
+      if (w && (!latest || w.seenAt > latest.seenAt)) latest = w;
     }
   } catch { return null; }
   return latest && latest.status === "rejected" && latest.resetsAt && latest.resetsAt > now ? { window: latest.window, resetsAt: latest.resetsAt, seenAt: latest.seenAt } : null;

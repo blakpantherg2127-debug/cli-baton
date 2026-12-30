@@ -15,6 +15,10 @@
 import { readFileSync, writeFileSync, renameSync, mkdirSync, rmSync } from "node:fs";
 import { join, dirname } from "node:path";
 import { runProcess, findExecutable } from "./process.js";
+import { refsStamp } from "./git-stamp.js";
+import { statSync as statFile } from "node:fs";
+/** A file's time, size and id, or null when it is missing. */
+const fileStamp = (f) => { try { const s = statFile(f); return `${s.mtimeMs}|${s.size}|${s.ino}`; } catch { return null; } };
 
 export const MAX_OUTCOMES = 300;
 /** A record with no merge after this long counts as not merged. */
@@ -117,7 +121,10 @@ export class Learner {
   }
   read() {
     if (!this.file) return this.mem;
-    try { const d = JSON.parse(readFileSync(this.file, "utf8")); if (d?.version === 1) return { ...blankState(), ...d }; } catch { /* missing or unreadable */ }
+    // Read again only when the file changed: the open app asks at every refresh (found measuring it).
+    const stamp = fileStamp(this.file);
+    if (stamp && this.kept?.stamp === stamp) return structuredClone(this.kept.d);
+    try { const d = JSON.parse(readFileSync(this.file, "utf8")); if (d?.version === 1) { const v = { ...blankState(), ...d }; this.kept = { stamp, d: v }; return structuredClone(v); } } catch { /* missing or unreadable */ }
     return blankState();
   }
   write(d) {
@@ -363,7 +370,15 @@ export async function checkMerges(gw, { repo = null, env = gw.env ?? process.env
     if (!repo && gw._mergesCheckedAt && now - gw._mergesCheckedAt < everyMs) return 0;
     if (!repo) gw._mergesCheckedAt = now;
     const { git, gh } = mergeRunners(env, signal);
-    const found = await detectMerges(L.outcomes(), { git, gh, now, repo });
+    // Asked again only for a branch that moved since it was last asked about (found measuring the open app: every
+    // 10 minutes, git ran several times for each task still waiting to be merged, while nothing changed). A pull
+    // request's state is on GitHub, and a record past its window is settled once: those are always asked.
+    const stamps = (gw._mergeStamps ??= new Map());
+    const intoOf = (r) => (r.into && !/^[0-9a-f]{7,40}$/i.test(r.into) ? r.into : "main");
+    const stampOf = (r) => (r.repo && r.branch ? refsStamp(r.repo, [r.branch, intoOf(r)]) : null);
+    const ask = L.outcomes().filter((r) => repo || r.pr || now - (r.at ?? 0) > MERGE_WINDOW_MS || !stampOf(r) || stamps.get(r.id) !== stampOf(r));
+    const found = await detectMerges(ask, { git, gh, now, repo });
+    for (const r of ask) { const st = stampOf(r); if (st) stamps.set(r.id, st); }
     L.resolve(found);
     return found.length;
   } catch { return 0; }

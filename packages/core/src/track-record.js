@@ -15,6 +15,9 @@
 // no goals, paths or code.
 import { existsSync, readFileSync, writeFileSync, renameSync, mkdirSync, rmSync } from "node:fs";
 import { join, dirname } from "node:path";
+import { statSync as statFile } from "node:fs";
+/** A file's time, size and id, or null when it is missing. */
+const fileStamp = (f) => { try { const s = statFile(f); return `${s.mtimeMs}|${s.size}|${s.ino}`; } catch { return null; } };
 
 export const OUTCOMES = ["finish", "progress", "none", "limit", "error"];
 const MIN_TURNS = 3;     // turns of this kind before an agent's record for it counts
@@ -64,7 +67,10 @@ export class TrackRecord {
 
   read() {
     if (!this.file) return this.mem;
-    try { const d = JSON.parse(readFileSync(this.file, "utf8")); if (d?.version === 1 && d.kinds) return d; } catch { /* missing or unreadable: start over */ }
+    // Read again only when the file changed: the open app asks at every refresh (found measuring it).
+    const stamp = fileStamp(this.file);
+    if (stamp && this.kept?.stamp === stamp) return structuredClone(this.kept.d);
+    try { const d = JSON.parse(readFileSync(this.file, "utf8")); if (d?.version === 1 && d.kinds) { this.kept = { stamp, d }; return structuredClone(d); } } catch { /* missing or unreadable: start over */ }
     return { version: 1, kinds: {} };
   }
 

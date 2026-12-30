@@ -188,6 +188,20 @@ export function readStateFile(file) {
   return st;
 }
 
+// A state file read again only when it changed (its time, size or file id): the open app reads every relay of
+// every project at each refresh, and on a busy computer that was 30 files every 15 seconds while nothing changed.
+const kept = new Map();
+/** readStateFile, kept while the file stays the same; each caller gets its own copy. */
+export function readStateFileKept(file) {
+  const s = statSync(file), stamp = `${s.mtimeMs}|${s.size}|${s.ino}`, hit = kept.get(file);
+  let st = hit?.stamp === stamp ? hit.st : null;
+  if (!st) { st = readStateFile(file); if (kept.size > 4000) kept.clear(); kept.set(file, { stamp, st }); }
+  if (!st || typeof st !== "object") return st;
+  const copy = structuredClone(st);
+  Object.defineProperty(copy, "writtenAt", { value: st.writtenAt, enumerable: false, configurable: true });
+  return copy;
+}
+
 /** When a live process started (ms since 1970), or null when that can't be read. */
 export function processStartedAt(pid) {
   try {
