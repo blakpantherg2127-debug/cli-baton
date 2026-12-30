@@ -32,6 +32,9 @@ test("the release workflow starts only by hand, reads only, and publishes nothin
   // What someone types when starting it reaches a script only through an environment variable.
   for (const line of w.split("\n").filter((l) => /\$\{\{\s*(github\.event\.)?inputs\./.test(l))) assert.match(line, /^\s+VERSION: \$\{\{ inputs\.version \}\}$/, line);
   assert.match(w, /actions\/upload-artifact@/, "the installer is kept as an artifact");
+  // RELEASING.md says to run it from the version's tag; started from main it would build whatever main holds
+  // under that version's name (found reading the release steps as a newcomer).
+  assert.match(w, /\$env:GITHUB_REF -ne "refs\/tags\/v\$env:VERSION"/, "it checks that it runs from the tag vX.Y.Z");
 });
 
 // A disabled WinForms control draws its text in the system's grey, which is almost black on the setup

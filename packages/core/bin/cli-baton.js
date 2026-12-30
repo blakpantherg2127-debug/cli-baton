@@ -1354,9 +1354,14 @@ Then run \`${SELF} detect\` again. \`${SELF} doctor\` explains anything that loo
       const out = await signedOut(gw);
       // Nothing to list was printed as an empty line (D-281).
       if (!gw.status().targets.length) for (const l of (await import("../src/first-run.js")).firstRunLines([])) console.log(l);
-      for (const t of gw.status().targets) { const no = out.has(t.target); console.log(`${t.state === "ready" && !no ? "✓" : "✗"} ${t.target.padEnd(18)} ${String(t.model ?? "(default)").padEnd(26)} ${no ? "not signed in" : t.state}${t.until ? ` until ${when(t.until)}` : ""}${t.code ? ` [${t.code}]` : ""}`); }
+      for (const t of gw.status().targets) { const no = out.has(t.target); console.log(`${t.state === "ready" && !no ? "✓" : "✗"} ${t.target.padEnd(18)} ${String(t.model ?? "(default)").padEnd(26)} ${no ? "not signed in" : `${t.state}${t.until ? ` until ${when(t.until)}` : ""}${t.code ? ` [${t.code}]` : ""}`}`); }
       console.log("");
-      for (const a of gw.status().aliases) console.log(`  ${a.alias.padEnd(13)} ${a.available ? `ready: ${a.ready.join(", ")}` : `none ready; next at ${when(a.nextReadyAt)}`}`);
+      // A signed-out agent is never "ready", and its retry time is no time it becomes ready (found following the README).
+      for (const a of gw.status().aliases) {
+        const ready = (a.ready ?? []).filter((x) => !out.has(x)), waiting = (a.targets ?? []).filter((x) => !out.has(x));
+        const allOut = (a.targets ?? []).length > 0 && !waiting.length;
+        console.log(`  ${a.alias.padEnd(13)} ${ready.length ? `ready: ${ready.join(", ")}` : allOut ? "none ready: sign in to an agent first (cli-baton doctor says how)" : `none ready; next at ${when(a.nextReadyAt)}`}`);
+      }
       // Codex at its limit, with an unused limit reset (D-323): said, with where to use it; cli-baton never uses one.
       const cx = gw.status().targets.filter((t) => t.adapter === "codex");
       if (cx.length && cx.every((t) => t.state === "cooling" && t.cls === "quota")) {
