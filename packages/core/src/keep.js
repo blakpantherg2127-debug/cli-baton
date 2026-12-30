@@ -38,7 +38,7 @@ const PLAIN = /^(?!-)[\w./+@-]+$/;
  * as a crash or a power cut would.
  */
 let beforeChange = null;
-const CHANGES = new Set(["merge", "update-ref", "switch", "read-tree", "restore", "rm", "reset"]);
+const CHANGES = new Set(["merge", "update-ref", "switch", "read-tree", "restore", "update-index"]);
 export function stopsForTests(fn) { beforeChange = fn; }
 
 async function git(cwd, args, env = process.env) {
@@ -172,13 +172,13 @@ async function putBack(dir, top, from, to, env) {
   const ch = (await changes(dir, from, to, env)) ?? [];
   const left = [];
   const blob = async (rev, path) => { const r = await git(dir, ["rev-parse", "--verify", "--quiet", `${rev}:${path}`], env); return r.ok ? r.out.trim() : null; };
-  const goes = goesAway(ch);
+  const goes = goesAway(ch), comes = new Map(ch.filter((x) => x.s === "A").map((x) => [same(x.path), x.path]));
   // What the step wrote goes first, then what it took away comes back: a file that became a folder (or the other way)
   // has its new one taken out before the old one is put back.
   const order = [...ch.slice(0, 5000)].sort((a, b) => (a.s === "D") - (b.s === "D"));
   for (const c of order) {
     if (c.s === "A" && goes.has(same(c.path))) { // only the case of its name changed: the same file, put back under its old name
-      await git(top, ["rm", "--cached", "-q", "--ignore-unmatch", "--", c.path], env);
+      await git(top, ["update-index", "--force-remove", "--", c.path], env); // `rm` leaves names outside a sparse checkout
       continue;
     }
     const file = join(top, c.path);
@@ -186,6 +186,8 @@ async function putBack(dir, top, from, to, env) {
     if (c.s === "D" && there(file)?.isDirectory()) await emptyFolders(top, c.path, from, env);
     const s = there(file);
     const now = c.s === "D" ? null : await blob(to, c.path), was = c.s === "A" ? null : await blob(from, c.path);
+    // Where only the case of the name changed, the step's new file stands at the old one's place.
+    const wrote = c.s === "D" && comes.has(same(c.path)) ? await blob(to, comes.get(same(c.path))) : now;
     let disk = null;
     if (s && s.isFile()) { const h = await git(top, ["hash-object", `--path=${c.path}`, "--", file], env); disk = h.ok ? h.out.trim() : "?"; }
     else if (s?.isDirectory() && was === null && (await git(top, ["cat-file", "-t", `${from}:${c.path}`], env)).out.trim() === "tree") disk = null; // still the folder it was: the step didn't get here
@@ -196,7 +198,7 @@ async function putBack(dir, top, from, to, env) {
     const blocked = c.path.split("/").slice(0, -1).some((_, i, a) => { const p = there(join(top, ...a.slice(0, i + 1))); return p && !p.isDirectory(); });
     if (blocked && disk === null && was) left.push(c.path);
     else if (disk === was) { /* as it was */ }
-    else if (disk === now) {
+    else if (disk === now || disk === wrote) {
       // With the index too when it holds the same, so that git doesn't take the file for changed afterwards.
       if (was) { const i = await idx(); await git(top, ["restore", `--source=${from}`, ...(i === was || i === now ? ["--staged"] : []), "--worktree", "--", c.path], env); }
       else {
@@ -408,7 +410,7 @@ export async function finishHalfway(st, projectPath, { save, env = process.env, 
     const k = st.kept, u = st.undoing, dir = keepPlace(st, projectPath).dir;
     const intoNow = await sha(dir, k.into, env);
     if (intoNow && u.commit && (intoNow === u.commit || (u.how === "take out" && (await isAncestor(dir, u.commit, intoNow, env))))) {
-      save({ ...st, undoing: undefined, kept: undefined, undone: { at: u.at, how: u.how } });
+      save({ ...st, undoing: undefined, kept: undefined, stopped: undefined, undone: { at: u.at, how: u.how } });
       return "finished";
     }
     const top = (await git(dir, ["rev-parse", "--show-toplevel"], env)).out.trim() || dir;

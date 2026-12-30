@@ -549,3 +549,25 @@ test("with a sparse checkout, a stop while a folder becomes a file again leaves 
   await finishHalfway(p.box.st, p.dir, { save: p.box.save, env: env() });
   assert.equal(git(p.dir, "status", "--porcelain"), "");
 });
+
+test("a stop while a file changes both the case of its name and its content: put back, not taken for the person's", async () => {
+  const p = project();
+  git(p.dir, "switch", "-q", "baton/relay-k1"); git(p.dir, "mv", "-f", "notes.txt", "Notes.txt"); writeFileSync(join(p.dir, "Notes.txt"), "the work's\n"); git(p.dir, "commit", "-q", "-am", "relay: turn 2"); git(p.dir, "switch", "-q", "main");
+  const head = git(p.dir, "rev-parse", "main"), tip = git(p.dir, "rev-parse", "baton/relay-k1");
+  p.box.st.keeping = { at: 1, dir: p.dir, into: "main", branch: "baton/relay-k1", from: "main", tip, before: head, head, commit: tip, how: "fast-forward" };
+  writeFileSync(join(p.dir, "Notes.txt"), "the work's\n"); // as far as the step got
+  assert.equal(await run(finishHalfway, p), "put back");
+  assert.equal(p.box.st.stopped, undefined, JSON.stringify(p.box.st.stopped));
+  assert.equal(readFileSync(join(p.dir, "notes.txt"), "utf8"), "mine\n");
+  assert.equal(git(p.dir, "status", "--porcelain"), "");
+});
+
+test("an Undo it finished at the next start leaves no old note about files behind", async () => {
+  const p = project();
+  assert.equal((await run(keepWork, p)).ok, true);
+  const k = p.box.st.kept;
+  assert.equal((await run(undoKeep, p)).ok, true);
+  Object.assign(p.box.st, { kept: k, undone: undefined, undoing: { at: 1, how: "move back", head: k.after, commit: k.before, onInto: true }, stopped: { at: 1, what: "keep", left: ["cart.js"] } });
+  assert.equal(await run(finishHalfway, p), "finished");
+  assert.equal(p.box.st.stopped, undefined);
+});

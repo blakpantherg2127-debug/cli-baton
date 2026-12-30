@@ -6,7 +6,7 @@
   checkout; a project in a subfolder; work done in place; CRLF line endings; commits before and after; and work
   that was pushed or not. After every action, every byte the person hadn't saved is still there, git isn't in the
   middle of anything, nothing new is left in the folder, a refusal changed nothing, and the record matches the
-  branches. A failure prints the seed that repeats it. 31 cases run with the normal tests; CI runs as many as fit
+  branches. A failure prints the seed that repeats it. 35 cases run with the normal tests; CI runs as many as fit
   in 4 minutes on Linux, Windows and macOS. What it found, each fixed with a small test of its own:
   - A stop while a file became a folder: the next start left the old file's place as "the person's" and didn't
     put it back. What the step wrote now goes first, and empty folders it made are taken out.
@@ -17,6 +17,9 @@
   - A folder that was still as it was was named as the person's.
   - The index entry of a name that is both a file and, in the other commit, a folder was read wrongly, which left
     a sparse checkout half put back.
+  - On Windows and macOS, a file that changed both the case of its name and its content was named as the person's
+    after a stop, and a renamed file outside a sparse checkout stayed listed as new. Both are put back.
+  - An Undo it that the next start finished kept an old note about files from the stop before it.
 
 ## Decision
 - **D-367 Keep it and Undo it are tried against random repositories, with a stop at every step.** Each rule (never
