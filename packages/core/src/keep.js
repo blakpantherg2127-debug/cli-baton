@@ -12,7 +12,7 @@
 // The project's own git hooks don't run here: the work was already checked by the project's tests and checks, a hook
 // that edits files or waits for an answer would leave a half-done merge behind a window, and no terminal is there to
 // answer one. An editor never opens (GIT_EDITOR, --no-edit). Commits are signed as the person's git settings say.
-import { existsSync, mkdtempSync } from "node:fs";
+import { existsSync, mkdtempSync, openSync, closeSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve, relative, isAbsolute } from "node:path";
 import { runProcess } from "./process.js";
@@ -50,6 +50,8 @@ async function busyWhy(dir, { env, running = [], now = Date.now() }) {
   const dirty = await git(dir, ["status", "--porcelain", "--untracked-files=no", "--", ".", ":(exclude).clibaton"], env);
   if (!dirty.ok) return `Git can't read this folder: ${dirty.err.split("\n")[0].replace(/^fatal: /, "")}.`;
   const files = dirty.out ? dirty.out.split("\n").length : 0;
+  const held = files ? await heldFile(dir, env) : null;
+  if (held) return `Another program has ${held} open, so git can't tell whether it changed. Close it (an editor, a preview or a running app), then try again.`;
   if (files) return `${many(files, "file")} in this folder ${files === 1 ? "has" : "have"} changes not saved in git. Commit them or put them aside first, so nothing of yours gets mixed in, then try again.`;
   return null;
 }
@@ -218,6 +220,25 @@ export async function finishHalfway(st, projectPath, { save, env = process.env }
 const firstLine = (s) => String(s ?? "").split("\n").find((l) => l.trim())?.replace(/^(fatal|error): /, "").trim() || "it gave no reason";
 const oneLine = (s) => String(s ?? "").replace(/\s+/g, " ").trim().slice(0, 72);
 /** A file another program holds open (Windows): said plainly, with what to do. */
+/**
+ * On Windows a file another program holds open can't be read, so git lists it as changed: which one, if any, so the
+ * person is told what to close rather than to commit work they never changed.
+ */
+async function heldFile(dir, env) {
+  if (process.platform !== "win32") return null;
+  const top = await git(dir, ["rev-parse", "--show-toplevel"], env);
+  const st = await git(dir, ["status", "--porcelain=v2", "-z", "--untracked-files=no", "--", ".", ":(exclude).clibaton"], env);
+  if (!top.ok || !st.ok) return null;
+  const parts = st.out.split("\0");
+  for (let i = 0, n = 0; i < parts.length && n < 50; i++, n++) {
+    const e = parts[i], f = e.split(" ");
+    const path = e[0] === "1" ? f.slice(8).join(" ") : e[0] === "2" ? (i++, f.slice(9).join(" ")) : e[0] === "u" ? f.slice(10).join(" ") : null;
+    if (!path) continue;
+    try { closeSync(openSync(join(top.out, path), "r")); } catch (x) { if (/^(EBUSY|EPERM|EACCES)$/.test(x?.code ?? "")) return path; }
+  }
+  return null;
+}
+
 function heldWords(err) {
   const m = /(?:unable to unlink|unable to create file|cannot (?:unlink|open)|Permission denied|Invalid argument|Device or resource busy)[^']*'([^']+)'/i.exec(String(err));
   return m ? `Another program has ${m[1]} open, so git couldn't change it. Close it (an editor, a preview or a running app), then try again.` : null;
