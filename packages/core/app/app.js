@@ -190,7 +190,7 @@ function changeList(n) {
     ]);
   });
   if (n.more) items.push(el("li", { class: "more" }, [el("small", { text: `And ${n.more} more.${n.command ? " This shows them all:" : ""}` }), n.command ? el("code", { text: n.command }) : null]));
-  return el("ul", { class: "changes" }, items);
+  return el("ul", { class: "changes", "data-keep": `changes|${n.title}|${n.at}` }, items);
 }
 
 function actionButtons(actions, quietFrom = 1) {
@@ -208,16 +208,34 @@ async function act(a, btn) {
   await load();
 }
 
+const FOCUSABLE = "button, a[href], input, select, summary, [role=switch], [tabindex]";
+/**
+ * Draws `parts` in `box` again, as every refresh does, and keeps what the reader did: what they opened stays open,
+ * each list stays where they scrolled it, and the focus stays on the same control (same words, else the same place),
+ * so a keyboard or screen reader user isn't sent back to the top every few seconds.
+ */
+function redraw(box, parts) {
+  const had = box.contains(document.activeElement) ? document.activeElement : null;
+  const at = had ? { i: [...box.querySelectorAll(FOCUSABLE)].indexOf(had), text: had.textContent, label: had.getAttribute("aria-label") } : null;
+  const key = (e) => e.dataset.keep, kept = () => [...box.querySelectorAll("[data-keep]")];
+  const was = new Map(kept().map((e) => [key(e), { open: e.open === true, top: e.scrollTop }])), top = box.scrollTop;
+  box.replaceChildren(...parts);
+  for (const e of kept()) { const w = was.get(key(e)); if (w?.open) e.open = true; if (w?.top) e.scrollTop = w.top; }
+  box.scrollTop = top;
+  if (!at) return;
+  const now = [...box.querySelectorAll(FOCUSABLE)];
+  (now.find((e) => e.textContent === at.text && e.getAttribute("aria-label") === at.label) ?? now[at.i] ?? now[0])?.focus({ preventScroll: true });
+}
+
 function renderCards() {
   const box = $("cards");
-  box.replaceChildren();
   const cards = view.needs.slice(0, 2).map((n) => el("div", { class: "card" }, [el("b", { text: n.title }), n.why || n.line ? el("p", { class: "why", text: n.why ?? n.line }) : null, changeList(n), gitSetupPart(n), el("div", { class: "acts" }, actionButtons(n.actions))]));
   if (view.needs.length > 2) cards.push(el("p", { class: "more" }, [`${view.needs.length - 2} more need you. `, el("button", { type: "button", class: "do quiet", onclick: () => (panel ? $("panel-open").click() : go("needs")) }, "Show all")]));
   const done = view.finished[0];
   if (done && !view.needs.length && view.mood !== "offline") cards.push(el("div", { class: "card" }, [el("b", { text: done.card }), el("p", { class: "why", text: done.line }), el("div", { class: "acts" }, [el("button", { type: "button", class: "do", onclick: () => (panel ? $("panel-open").click() : go("finished")) }, "Review")])]));
   // Something went wrong in the Windows app: a report for asking for help, to the clipboard only (D-347).
   if (view.mood === "offline" && host && !panel) cards.push(el("div", { class: "card" }, [el("b", { text: "Asking for help?" }), el("p", { class: "why", text: "Copy a report: the version, Windows' version and the last lines of the log, without your names, folders, projects or keys. It only goes to your clipboard; you choose where to paste it." }), el("div", { class: "acts" }, [el("button", { type: "button", class: "do quiet", onclick: () => { host.postMessage({ type: "copy-report" }); toast("Copied. Paste it where you ask for help; nothing was sent."); } }, "Copy a report")])]));
-  box.append(...cards);
+  redraw(box, cards);
   box.hidden = !cards.length;
 }
 
@@ -260,21 +278,11 @@ document.addEventListener("keydown", (e) => {
 document.addEventListener("keydown", (e) => { if (e.key === "Tab") document.documentElement.classList.add("tabbed"); }, true);
 document.addEventListener("pointerdown", () => document.documentElement.classList.remove("tabbed"), true);
 
-const FOCUSABLE = "button, a[href], input, select, [role=switch], [tabindex]";
 function renderSheet(focus = false) {
   const inner = $("sheet-in");
-  // A refresh redraws the page: the focus stays on the same control (same words, else the same place), so a
-  // keyboard or screen reader user isn't sent back to the top every few seconds.
-  const had = inner.contains(document.activeElement) ? document.activeElement : null;
-  const before = had ? [...inner.querySelectorAll(FOCUSABLE)] : [];
-  const at = had ? { i: before.indexOf(had), text: had.textContent, label: had.getAttribute("aria-label") } : null;
   const parts = { finished: finishedPage, agents: agentsPage, settings: settingsPage, needs: needsPage, first: firstPage }[page]?.() ?? [];
-  inner.replaceChildren(...parts);
-  if (focus) { $("sheet-h")?.focus({ preventScroll: true }); return; }
-  if (!at) return;
-  const now = [...inner.querySelectorAll(FOCUSABLE)];
-  const same = now.find((e) => e.textContent === at.text && e.getAttribute("aria-label") === at.label) ?? now[at.i] ?? $("sheet-h");
-  same?.focus({ preventScroll: true });
+  if (focus) { inner.replaceChildren(...parts); inner.scrollTop = 0; $("sheet-h")?.focus({ preventScroll: true }); }
+  else redraw(inner, parts);
 }
 
 const h2 = (text) => el("h2", { id: "sheet-h", tabindex: "-1", text });
@@ -314,7 +322,7 @@ function needsPage() {
 
 function dismissedPart() {
   if (!view.dismissed?.length) return [];
-  return [el("details", { class: "dismissed" }, [el("summary", { text: `Show dismissed (${view.dismissed.length})` }),
+  return [el("details", { class: "dismissed", "data-keep": "dismissed" }, [el("summary", { text: `Show dismissed (${view.dismissed.length})` }),
     ...view.dismissed.map((d) => el("div", { class: "li" }, [el("div", {}, [el("b", { text: d.title }), el("small", { text: d.line })]), el("div", { class: "acts" }, actionButtons(d.actions))]))])];
 }
 
@@ -327,7 +335,7 @@ function finishedPage() {
       el("small", { text: f.line })
     ]),
     el("div", { class: "acts" }, actionButtons(f.actions)),
-      el("details", {}, [el("summary", { text: "What was checked" }),
+      el("details", { "data-keep": `checked|${f.project}|${f.branch}|${f.at}` }, [el("summary", { text: "What was checked" }),
         f.asked.length ? el("ul", { class: "asked" }, f.asked.map((a) => el("li", {}, [el("span", { class: a.met ? "ok" : "no", text: a.met ? "✓ " : "✗ " }), el("span", { text: a.text }), el("small", { text: a.how })]))) : null,
         el("p", {}, ["Branch ", el("code", { text: f.branch ?? "unknown" }), ...(f.into ? [" from ", el("code", { text: f.into })] : []), f.merged ? ", already merged." : f.pr ? "." : ", not merged yet."]),
         f.pr ? el("p", {}, ["Pull request: ", el("a", { href: f.pr, target: "_blank", rel: "noopener noreferrer", text: f.pr })]) : null,

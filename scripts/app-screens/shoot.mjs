@@ -62,6 +62,9 @@ function scenarios() {
     "first-noon": { now: day(12, 0), report: report(day(12, 0), { firstVisit: true }) },
     "idle-noon-short-job": { now: day(12, 30), report: report(day(12, 30), { finished: [relay({ id: "r9", ref: "r9", goal: "Rename the settings page", phase: "finished", status: "done", agent: null, endedAt: day(12, 18), tests: "0 failed, 7 passed", verification: { ok: true, full: true }, merged: true, spans: [{ agent: "sonnet", from: day(11, 58), to: day(12, 9) }, { agent: "codex", from: day(12, 9), to: day(12, 11) }] }), relay({ id: "r8", ref: "r8", goal: "Fix the sign-in page", phase: "finished", status: "done", agent: null, endedAt: day(8, 0), tests: "0 failed, 12 passed", verification: { ok: true, full: true }, merged: true, spans: [{ agent: "sonnet", from: day(6, 0), to: day(8, 0) }] })] }) },
     "two-days": { now: day(9, 0, 30), report: report(day(9, 0, 30), { relays: [relay({ goal: "Move the app to the new payments API", project: "billing", spans: [{ agent: "sonnet", from: day(10, 0), to: day(15, 0) }, { wait: true, from: day(15, 0), to: day(17, 30) }, { agent: "codex", from: day(17, 30), to: day(23, 50) }, { agent: "sonnet", from: day(23, 50), to: day(6, 0, 30) }, { agent: "codex", from: day(6, 0, 30), to: day(9, 0, 30), live: true }] })] }) },
+    // Finished, with a question: it changed what existing tests expect.
+    "tests-changed": { now: day(9, 20), report: report(day(9, 20), { finished: [relay({ id: "r8", ref: "r8", project: "shop", path: "C:\\work\\shop", goal: "Show zero without a sign", phase: "finished", status: "stuck", agent: null, endedAt: day(9, 2), tests: "0 failed, 48 passed", verification: { ok: false, full: true, problems: [] },
+      question: { tests: 4, changed: 4, removed: 0, skipped: 0, deleted: 0, more: 0, command: null, changes: ["cart", "refund", "discount", "shipping"].map((n) => ({ kind: "changed", file: `src/${n}.test.js`, name: `${n} total`, old: "+$0.00", new: "$0.00", oldMark: [0, 1], newMark: null })) } })] }) },
     "offline": { now: day(19, 30), report: null },
     // The first start: Claude Code ready, Codex installed but not signed in, Git missing.
     "first-start": { now: day(10, 0), report: report(day(10, 0), { firstVisit: true }), setup: { agents: [{ adapter: "claude", found: true, signedIn: true }, { adapter: "codex", found: true, signedIn: false }, { adapter: "gemini-cli", found: false }, { adapter: "agy", found: false }], git: false, seen: false, takeover: false } }
@@ -365,6 +368,29 @@ async function access(look) {
       await open("running-night", "&panel=1");
       await walk(page, `${look} ${tag}: panel`);
       writeFileSync(join(out, `${look}--reader--panel.txt`), await page.locator("body").ariaSnapshot());
+      // A refresh while someone reads: what they opened stays open, and a list stays where they scrolled it.
+      const refresh = async () => { await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange"))); await page.waitForTimeout(500); };
+      await page.setViewportSize({ width: size.width, height: size.height });
+      await open("finished-morning");
+      await page.click('button[data-page="finished"]');
+      await page.waitForTimeout(450);
+      await page.click("#sheet-in details summary");
+      await page.evaluate(() => { document.getElementById("sheet-in").scrollTop = 40; });
+      const read = () => page.evaluate(() => ({ open: document.querySelector("#sheet-in details").open, top: document.getElementById("sheet-in").scrollTop }));
+      const reading = await read();
+      await refresh();
+      const later = await read();
+      if (!reading.open || !later.open) problems.push(`${look} ${tag}: "What was checked" closes by itself at a refresh`);
+      if (later.top !== reading.top) problems.push(`${look} ${tag}: the page moves from ${reading.top}px to ${later.top}px at a refresh`);
+      await open("tests-changed");
+      const list = () => page.evaluate(() => { const c = document.querySelector("#cards .changes"); return c ? c.scrollTop : null; });
+      await page.addStyleTag({ content: ".changes { max-height: 60px !important; }" });
+      await page.evaluate(() => { const c = document.querySelector("#cards .changes"); if (c) c.scrollTop = 25; });
+      const listAt = await list(), first = "#cards .acts button";
+      await page.focus(first);
+      await refresh();
+      if (!(await page.evaluate((s) => document.activeElement === document.querySelector(s), first))) problems.push(`${look} ${tag}: a card's button loses the focus at a refresh`);
+      if (!listAt || (await list()) !== listAt) problems.push(`${look} ${tag}: the list of changed tests goes from ${listAt}px to ${await list()}px at a refresh`);
     } else {
       // Windows' high contrast: its colours replace the page's, so the scene can't sit behind the words, and
       // every button needs an edge of its own.
