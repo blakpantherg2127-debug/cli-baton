@@ -25,6 +25,7 @@ import { continuationTargets, resolveOn, pickUp } from "./continue.js";
 import { ignoreStateDir, scopeText, scopeLine } from "./interactive.js";
 import { unlinkOutsideLinks, brokenLinks } from "./links.js";
 import { runVerify, minutes, captureGit, workspaceRecord } from "./workspace.js";
+import { questionWords, expectationChanges } from "./question.js";
 import { dependencyChanges, describeDependencies } from "./deps.js";
 import { TEST_FILE, TEST_DATA, removedNames, describeRemoved } from "./names.js";
 import { addedSuppressions, describeSuppressions, addedLines } from "./suppressions.js";
@@ -803,6 +804,7 @@ async function runRelay(gw, o) {
   // Phone notifications (D-160): done, stuck, waiting for a reset and needs-review. A failure is a
   // warning, never the relay's failure. Only the folder's name, the status, one line and the PR link go.
   const phone = async (status, text, pr) => {
+    if (status === "stuck" && st?.question) status = "question"; // D-355
     if (!o.notifyPhone || !NOTIFY_STATUSES.has(status)) return;
     try {
       // Which relay, for the phone's buttons (D-268); never in the message's text.
@@ -981,6 +983,7 @@ async function runRelay(gw, o) {
     // A task that waited in a queue for a reset: the wait ends now, and is kept for the timeline (D-352).
     if (Number.isFinite(st.waitFrom)) { (st.waits ??= []).push({ from: st.waitFrom, to: now() }); delete st.waitFrom; }
     info(`Resuming the relay on ${st.branch} after ${many(st.turns.length, "turn")}${crashed ? ", after its process ended unexpectedly" : ""}.`);
+    delete st.question; // a resume is the answer
     writeRelay(gw, st);
     await recoverInFlight(gw, st, { ...o, byUser }, info, now);
   }
@@ -1173,7 +1176,7 @@ async function runRelay(gw, o) {
     // Stuck on tests that failed before the relay started, and nothing else (D-193): say so, and how to go on if they aren't the task.
     // Stuck because existing tests were changed and their originals fail (D-213): often the goal itself
     // changes what they check (found on RelayBench: "balance() must return integer cents").
-    if ((status === "stuck" || status === "limit") && !st.allowTestChanges && (st.pendingVerification ?? []).some((x) => String(x).startsWith(OLD_TESTS_FAIL))) summary += " If the goal itself changes what those tests check, `cli-baton relay --resume --allow-test-changes` accepts the work as it is.";
+    if ((status === "stuck" || status === "limit") && !st.question && !st.allowTestChanges && (st.pendingVerification ?? []).some((x) => String(x).startsWith(OLD_TESTS_FAIL))) summary += " If the goal itself changes what those tests check, `cli-baton relay --resume --allow-test-changes` accepts the work as it is.";
     if ((status === "stuck" || status === "limit") && onlyFailingBefore(st, lastTests) && !excusedTests(st).length) summary += ` Every test still failing already failed before the relay started (${listTests(failNames(lastTests), 5)}). If they aren't part of the task, \`cli-baton relay --resume --ignore-failing-before\` finishes without them.`;
     if (status === "stuck" || status === "limit") summary += outsideCodeWords(st);
     if (status === "done" && !passes(lastTests) && excusedTests(st).length) st.leftFailing = [...new Set(failNames(lastTests))].slice(0, 200);
@@ -1409,6 +1412,14 @@ async function runRelay(gw, o) {
       // Only the original tests fail, and an agent told so changed nothing: whether the goal changes what they
       // check is the user's call, so ask now (D-256, found for real: three more agents repeated that answer).
       const usersCall = st.verifyFailures >= 2 && ver.problems.every((p) => p.startsWith(OLD_TESTS_FAIL));
+      // Then it isn't a failure but a question (D-355): the work is ready if the goal changes those expectations.
+      if (usersCall && passesTask(st, lastTests) && ver.oldTests?.changes) {
+        const c = ver.oldTests.changes;
+        // Counted from what changed in them (imports, comments and spacing left out), not from the failing tests.
+        const changed = c.changed || (c.removed || c.skipped || c.deleted ? 0 : ver.oldTests.failures?.length || ver.oldTests.failed || ver.oldTests.files.length);
+        st.question = { kind: "test-changes", tests: changed, changed, removed: c.removed, skipped: c.skipped, deleted: c.deleted, more: c.more, command: c.command, changes: c.list };
+        return await finish("stuck", `${stands(st)}, and the work is ready, with a question: ${questionWords(st.question)}. If the goal changes what they check, accept the changes with \`cli-baton relay --resume --allow-test-changes\`; if not, \`cli-baton relay --resume --correct "keep what the existing tests expect"\` has the code changed instead. Work so far is on ${st.branch}.`);
+      }
       if (usersCall || st.verifyFailures >= stallWindow) return await finish("stuck", `${stands(st)}, but the task isn't verified after ${st.verifyFailures} tries on the same code: ${ver.problems.join("; ")}. Work so far is on ${st.branch}.`, { why: stuckWhy(ver, st.verifyFailures) });
       return null;
     }
@@ -2465,7 +2476,7 @@ export async function verifyCompletion(gw, st, o, info, tests) {
   if (!problems.length && st.verify && !st.allowTestChanges) {
     const old = await oldTestsStillPass(gw, st, o, info);
     if (old) {
-      result.oldTests = { files: old.files, ok: old.ok, ...(old.failures?.length ? { failures: old.failures } : {}) };
+      result.oldTests = { files: old.files, ok: old.ok, ...(old.failures?.length ? { failures: old.failures } : {}), ...(old.ok ? {} : { failed: old.failed, changes: old.changes }) };
       if (old.ok) notes.push(`the original ${old.files.length === 1 ? "version of the changed test file passes" : `versions of ${old.files.length} changed test files pass`}`);
       else problems.push(`${OLD_TESTS_FAIL} (${old.files.slice(0, 5).join(", ")})${old.failures?.length ? `; failing: ${old.failures.slice(0, 5).join("; ").slice(0, 400)}` : ""}. Fix the code so the original tests pass, and keep any tests you added. If the goal itself changes what those tests check, don't undo that work: say so in your final message (the user can accept it with --allow-test-changes)`);
     }
@@ -2577,7 +2588,17 @@ async function oldTestsStillPass(gw, st, o, info) {
   try {
     const once = () => timedVerify(st, st.verify, o.cwd, vopts(st, o, gw)).catch((e) => ({ exitCode: null, summary: e.message }));
     const r = await rerunIfFlaky(st, await once(), once, info, { always: true, twice: true });
-    return { files, ok: passes(r), failures: failNames(r) };
+    const ok = passes(r);
+    // What the work changed in them, old and new, for the user's question (D-355).
+    // Deleted test files are listed too, though there is nothing of them to run.
+    let changes = null;
+    if (!ok) {
+      const del = (await git(o.cwd, ["diff", "--name-only", "--diff-filter=D", ref, "HEAD"], o.signal)).out.split(/\r?\n/).filter((f) => f && (TEST_FILE.test(f) || TEST_DATA.test(f)));
+      changes = expectationChanges((await git(o.cwd, ["diff", "-U0", "--no-color", ref, "HEAD", "--", ...files, ...del], o.signal)).out);
+      const all = [...files, ...del];
+      changes.command = `git diff ${String(ref).slice(0, 12)} HEAD -- ${all.length <= 8 ? all.join(" ") : "."}`;
+    }
+    return { files, ok, failures: failNames(r), ...(ok ? {} : { failed: r?.failed ?? 0, changes }) };
   } finally {
     await git(o.cwd, ["checkout", "HEAD", "--", ...files], o.signal);
   }

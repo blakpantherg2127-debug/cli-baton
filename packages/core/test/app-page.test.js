@@ -82,6 +82,44 @@ test("Dismiss can be undone: the same request with undo brings the task back", a
   } finally { await s.close(); }
 });
 
+test("a question is answered from the page: Accept resumes with the changes accepted, Not this way with a correction", async () => {
+  const proj = tmp("app-proj-");
+  const question = { kind: "test-changes", tests: 1, changes: [{ file: "a.test.js", old: "expect(x).toBe(1)", new: "expect(x).toBe(2)" }] };
+  writeRelay({ stateDir: join(proj, ".clibaton") }, { version: 1, id: "q1", repo: proj, goal: "Change x", branch: "baton/relay-q1", status: "stuck", startedAt: 1, endedAt: 2, turns: [{ n: 1, target: "codex", at: 2 }], question });
+  writeRelay({ stateDir: join(proj, ".clibaton") }, { version: 1, id: "s1", worktree: true, repo: proj, goal: "Other", branch: "baton/relay-s1", status: "stuck", startedAt: 1, endedAt: 2, turns: [{ n: 1, target: "codex", at: 2 }] });
+  const calls = [];
+  const s = await serveDashboard({ gateway: fakeGw(), token: "app-page-token-0123456789abcd", port: 0, cwds: () => [proj], alive: () => false, launch: (x) => { calls.push(x); return { pid: 4242 }; } });
+  try {
+    const post = (body) => fetch(s.url + "/answer", { method: "POST", headers: { authorization: "Bearer app-page-token-0123456789abcd", "content-type": "application/json", origin: s.url }, body: JSON.stringify(body) });
+    const report = await (await fetch(s.url + "/dashboard.json", { headers: { authorization: "Bearer app-page-token-0123456789abcd" } })).json();
+    const q = report.finished.find((r) => r.ref === "q1").question;
+    assert.deepEqual([q.changed, q.removed, q.more], [1, 0, 0]);
+    assert.deepEqual(q.changes, [{ kind: "changed", file: "a.test.js", old: "expect(x).toBe(1)", new: "expect(x).toBe(2)", name: null }]);
+    assert.equal((await post({ project: proj, id: "q1", answer: "accept" })).status, 200);
+    assert.deepEqual(calls[0], { cwd: proj, id: "q1", extra: ["--allow-test-changes"] });
+    assert.equal((await post({ project: proj, id: "q1", answer: "refuse" })).status, 200);
+    assert.equal(calls[1].extra[0], "--correct");
+    assert.match(calls[1].extra[1], /existing tests/);
+    assert.equal((await post({ project: proj, id: "s1", answer: "accept" })).status, 409, "only a relay that asks a question takes an answer");
+    assert.equal((await post({ project: proj, id: "q1", answer: "maybe" })).status, 400);
+  } finally { await s.close(); }
+});
+
+test("the report lists what was asked of a finished task and how each was shown, from its requirements", async () => {
+  const proj = tmp("app-asked-");
+  const ledger = { rev: 1, next: 4, items: [
+    { id: "R1", text: "Show zero without a sign.", status: "open", kind: "behaviour", evidence: [{ tree: "t", rev: 1, kind: "quote", ok: true, detail: "shown at src/money.js:12", quotes: [{ file: "src/money.js", line: 12, quote: "x" }] }] },
+    { id: "R2", text: "Keep npm test passing.", status: "open", kind: "constraint", evidence: [{ tree: "t", rev: 1, kind: "check", ok: true, command: "npm test", detail: "`npm test` passes" }] },
+    { id: "R3", text: "Old wording.", status: "superseded", supersededBy: "R1", evidence: [] }
+  ] };
+  writeRelay({ stateDir: join(proj, ".clibaton") }, { version: 1, repo: proj, goal: "Zero", branch: "baton/relay-z", status: "done", startedAt: 1, endedAt: 2, turns: [{ n: 1, target: "codex", at: 2 }], ledger });
+  const d = await dashboardReport(fakeGw(), { cwds: [proj], quota: false, events: false, alive: () => false });
+  assert.deepEqual(d.finished[0].asked, [
+    { text: "Show zero without a sign.", met: true, how: "shown in src/money.js line 12" },
+    { text: "Keep npm test passing.", met: true, how: "npm test passes" }
+  ]);
+});
+
 test("/app serves the screen, its own files and the font, with no data and no inline script", async () => {
   const s = await serveDashboard({ gateway: fakeGw(), token: "app-page-token-0123456789abcd", port: 0, cwds: () => [] });
   try {
@@ -94,7 +132,7 @@ test("/app serves the screen, its own files and the font, with no data and no in
     const html = await page.text();
     assert.doesNotMatch(html, /<script>(?!<\/script>)/, "scripts come from files");
     assert.match(html, /<script type="module" src="\/app\/app\.js"><\/script>/);
-    for (const [path, type] of [["/app/app.js", "text/javascript"], ["/app/lib/app-view.js", "text/javascript"], ["/app/lib/words.js", "text/javascript"], ["/app/looks/night.css", "text/css"], ["/app/fonts/lexend-latin-wght-normal.woff2", "font/woff2"], ["/app/fonts/OFL.txt", "text/plain"]]) {
+    for (const [path, type] of [["/app/app.js", "text/javascript"], ["/app/lib/app-view.js", "text/javascript"], ["/app/lib/words.js", "text/javascript"], ["/app/lib/question.js", "text/javascript"], ["/app/looks/night.css", "text/css"], ["/app/fonts/lexend-latin-wght-normal.woff2", "font/woff2"], ["/app/fonts/OFL.txt", "text/plain"]]) {
       const r = await fetch(s.url + path);
       assert.equal(r.status, 200, path);
       assert.match(r.headers.get("content-type"), new RegExp(type.replace("/", "\\/")), path);

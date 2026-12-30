@@ -42,7 +42,8 @@ function el(tag, props = {}, kids = []) {
     else if (k === "text") e.textContent = v;
     else e.setAttribute(k, v === true ? "" : String(v));
   }
-  for (const c of [].concat(kids)) if (c != null && c !== false) e.append(c instanceof Node ? c : document.createTextNode(String(c)));
+  // Nested lists of children are flattened: a list inside the list was written out as "[object HTMLElement]".
+  for (const c of [].concat(kids).flat(Infinity)) if (c != null && c !== false) e.append(c instanceof Node ? c : document.createTextNode(String(c)));
   return e;
 }
 const svgIcon = (d) => { const s = document.createElementNS("http://www.w3.org/2000/svg", "svg"); s.setAttribute("viewBox", "0 0 24 24"); s.setAttribute("aria-hidden", "true"); const p = document.createElementNS("http://www.w3.org/2000/svg", "path"); p.setAttribute("d", d); s.append(p); return s; };
@@ -157,6 +158,23 @@ function fitLabel(labels, px) {
   return labels.find((t) => measure.measureText(t).width <= px) ?? "";
 }
 
+/** A question's changed test expectations (D-355): removed and skipped checks first, then each change old and new. All text from the project, set as text only. */
+const CHANGE_TAGS = { removed: ["Removed"], skipped: ["Was", "Now skipped"], deleted: [], changed: ["Was", "Now"] };
+function changeList(n) {
+  if (!n.changes?.length) return null;
+  const row = (cls, tag, text) => el("div", { class: cls }, [el("span", { class: "tag", text: tag }), el("code", { text })]);
+  const items = n.changes.map((c) => {
+    const [was, now] = CHANGE_TAGS[c.kind] ?? CHANGE_TAGS.changed;
+    return el("li", { class: c.kind === "changed" ? null : "gone" }, [
+      el("small", { class: "file", text: c.kind === "deleted" ? `Deleted test file: ${c.file}` : c.name ? `${c.file} · ${c.name}` : c.file }),
+      c.old != null && was ? row("was", was, c.old) : null,
+      c.new != null && now ? row("now", now, c.new) : null
+    ]);
+  });
+  if (n.more) items.push(el("li", { class: "more" }, [el("small", { text: `And ${n.more} more.${n.command ? " This shows them all:" : ""}` }), n.command ? el("code", { text: n.command }) : null]));
+  return el("ul", { class: "changes" }, items);
+}
+
 function actionButtons(actions, quietFrom = 1) {
   return actions.map((a, i) => el("button", { type: "button", class: i >= quietFrom ? "do quiet" : "do", onclick: (e) => act(a, e.currentTarget) }, a.label));
 }
@@ -175,7 +193,7 @@ async function act(a, btn) {
 function renderCards() {
   const box = $("cards");
   box.replaceChildren();
-  const cards = view.needs.slice(0, 2).map((n) => el("div", { class: "card" }, [el("b", { text: n.title }), n.why || n.line ? el("p", { class: "why", text: n.why ?? n.line }) : null, el("div", { class: "acts" }, actionButtons(n.actions))]));
+  const cards = view.needs.slice(0, 2).map((n) => el("div", { class: "card" }, [el("b", { text: n.title }), n.why || n.line ? el("p", { class: "why", text: n.why ?? n.line }) : null, changeList(n), el("div", { class: "acts" }, actionButtons(n.actions))]));
   if (view.needs.length > 2) cards.push(el("p", { class: "more" }, [`${view.needs.length - 2} more need you. `, el("button", { type: "button", class: "do quiet", onclick: () => (panel ? $("panel-open").click() : go("needs")) }, "Show all")]));
   const done = view.finished[0];
   if (done && !view.needs.length && view.mood !== "offline") cards.push(el("div", { class: "card" }, [el("b", { text: done.card }), el("p", { class: "why", text: done.line }), el("div", { class: "acts" }, [el("button", { type: "button", class: "do", onclick: () => (panel ? $("panel-open").click() : go("finished")) }, "Review")])]));
@@ -269,7 +287,7 @@ function firstPage() {
 }
 
 function needsPage() {
-  return [h2("Needs you"), ...view.needs.map((n) => el("div", { class: "li" }, [el("div", {}, [el("b", { text: n.title }), n.why || n.line ? el("small", { text: n.why ?? n.line }) : null]), el("div", { class: "acts" }, actionButtons(n.actions))]))];
+  return [h2("Needs you"), ...view.needs.map((n) => el("div", { class: "li" }, [el("div", {}, [el("b", { text: n.title }), n.why || n.line ? el("small", { text: n.why ?? n.line }) : null, changeList(n)]), el("div", { class: "acts" }, actionButtons(n.actions))]))];
 }
 
 function dismissedPart() {
@@ -285,7 +303,8 @@ function finishedPage() {
       el("b", {}, [f.title, el("span", { class: `chip ${f.verified ? "good" : "warn"}`, text: f.verified ? "checked" : "not fully checked" })]),
       el("small", { text: f.line }),
       el("details", {}, [el("summary", { text: "What was checked" }),
-        el("p", {}, ["Branch ", el("code", { text: f.branch ?? "unknown" }), f.into ? [" from ", el("code", { text: f.into })] : null, f.merged ? ", already merged." : f.pr ? ". " : ", not merged yet."]),
+        f.asked.length ? el("ul", { class: "asked" }, f.asked.map((a) => el("li", {}, [el("span", { class: a.met ? "ok" : "no", text: a.met ? "✓ " : "✗ " }), el("span", { text: a.text }), el("small", { text: a.how })]))) : null,
+        el("p", {}, ["Branch ", el("code", { text: f.branch ?? "unknown" }), ...(f.into ? [" from ", el("code", { text: f.into })] : []), f.merged ? ", already merged." : f.pr ? "." : ", not merged yet."]),
         f.pr ? el("p", {}, ["Pull request: ", el("a", { href: f.pr, target: "_blank", rel: "noopener noreferrer", text: f.pr })]) : null,
         ...f.checks.map((c) => el("p", {}, [c.ok ? "✓ " : "✗ ", el("code", { text: c.command })])),
         ...f.problems.map((p) => el("p", { text: `! ${p}` }))])

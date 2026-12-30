@@ -7,6 +7,7 @@
 // projects and agents (goals, folder names, reasons) is passed on as data: the look escapes it.
 // No Node import here: the page loads this file as it is.
 import { windowLabel } from "./words.js";
+import { questionWords } from "./question.js";
 
 const M = 60000, H = 60 * M;
 const NAMES = { claude: "Claude Code", codex: "Codex", "gemini-cli": "Gemini CLI", gemini: "Gemini CLI", agy: "Antigravity", opencode: "OpenCode", pi: "Pi", "gemini-api": "Gemini API", deepseek: "DeepSeek", ollama: "Ollama", "openai-compatible": "OpenAI-compatible API" };
@@ -167,6 +168,13 @@ function needsList(report, now, clock, agents = []) {
   }
   for (const r of report.finished ?? []) {
     if (r.dismissed || r.status === "done" || now - (r.endedAt ?? 0) > 7 * 24 * H) continue;
+    if (r.question) { // ready, with a question (D-355): not a failure
+      const words = questionWords(r.question), at = { project: r.path, id: String(r.ref) };
+      out.push({ kind: "question", title: `${quoted(r.goal)} is ready, with a question`, line: `${words[0].toUpperCase()}${words.slice(1)}.`, changes: r.question.changes ?? [], more: r.question.more || 0, command: r.question.command ?? null, at: r.endedAt ?? null,
+        headline: `${quoted(r.goal)} is ready, with a question: ${words}.`,
+        actions: [{ label: "Accept the changes", path: "/answer", body: { ...at, answer: "accept" } }, { label: "Not this way", path: "/answer", body: { ...at, answer: "refuse" } }] });
+      continue;
+    }
     // A reason written for the app first (D-358); an older relay's log line only as its first sentence, cut at a word.
     const plain = plainWhy(r) ?? (r.why || null);
     const why = plain ?? (sentence(r.unavailable ?? r.summary, 160) || sentence(r.verification?.problems?.[0], 160) || "the reason wasn't recorded");
@@ -185,7 +193,7 @@ function finishedList(report, now, clock) {
     actions.push({ label: "Dismiss", path: "/dismiss", body: { project: r.path, id: String(r.ref) } });
     return {
       title: oneLine(r.goal) || "A task", card: `${quoted(r.goal)} ${isVerified(r) ? "is ready" : "is done, not fully checked"}`, project: r.project ?? null, at: r.endedAt ?? null, tests, verified: isVerified(r), branch: r.branch ?? null, into: r.merge?.into ?? null,
-      merged: r.merged ?? null, pr: r.pr ?? null, checks: r.verification?.checks ?? [], problems: r.verification?.problems ?? [],
+      merged: r.merged ?? null, pr: r.pr ?? null, checks: r.verification?.checks ?? [], problems: r.verification?.problems ?? [], asked: r.asked ?? [],
       line: [r.project, r.endedAt ? when(r.endedAt) : null, tests].filter(Boolean).join(", "), actions
     };
   });

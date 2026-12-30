@@ -3,9 +3,9 @@
 // Grew out of an earlier single-user prototype's router, decoupled from HTTP.
 import { many } from "./words.js";
 import { createHash, randomUUID } from "node:crypto";
-import { mkdtempSync, mkdirSync, rmSync, appendFileSync, existsSync } from "node:fs";
+import { mkdtempSync, mkdirSync, rmSync, appendFileSync, existsSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, resolve, dirname } from "node:path";
+import { join, resolve, dirname, relative, isAbsolute } from "node:path";
 import { GatewayError, classifyError, coolsTarget, ERROR_CODES } from "./errors.js";
 import { createRedactor, redactDeep } from "./redact.js";
 import { runProcess } from "./process.js";
@@ -20,7 +20,7 @@ import { SessionStore, checkSessionId, NOTE_KINDS } from "./sessions.js";
 import { SPEC_ID, exportSession, validateSession, parseSessionText, upgradeRecord, fromClaudeCode, fromCodexRollout, unknownNote } from "./spec.js";
 import { fromPiSession, fromOpenCodeExport } from "./agent-logs.js";
 import { forgetPassedOn, passOnMode, passedOnText } from "./pass-on.js";
-import { buildSkeleton, renderHandoff, renderEarlier, handoffVariants, mergeHandoff, HANDOFF_SCHEMA, enrichmentPrompt, splitSentences, RE } from "./handoff.js";
+import { buildSkeleton, renderHandoff, renderEarlier, handoffVariants, mergeHandoff, HANDOFF_SCHEMA, enrichmentPrompt, splitSentences, RE, isAsk, isOwnPrompt } from "./handoff.js";
 import { buildCodeMap, rankFiles, codeMapTokens } from "./code-map.js";
 import { historyLine, hasBatonMcp } from "./history.js";
 // The handoff file an interactive agent reads has no input budget of its own: its code map gets 2% of this.
@@ -55,6 +55,28 @@ export async function createGateway(opts = {}) {
   const gw = new Gateway(opts);
   await gw.init();
   return gw;
+}
+
+/** About how many tokens of raw turns a hand-over sends whole (D-359): the newest, within this. */
+export const RAW_TURN_TOKENS = 12000;
+
+/**
+ * Which raw turns a hand-over sends (D-359): the newest whole, up to RAW_TURN_TOKENS, and always the person's
+ * last request and every message of theirs after it (a correction), wherever they are. `cut` is how many of
+ * the oldest turns are left out of the newest block.
+ */
+export function rawTurnsToKeep(turns, budget = RAW_TURN_TOKENS) {
+  const keep = new Set(), tok = (t) => t.tokens ?? estimateTokens(t.text);
+  let used = 0, cut = 0;
+  for (let i = turns.length - 1; i >= 0; i--) {
+    const n = tok(turns[i]);
+    if (used + n > budget && keep.size) { cut = i + 1; break; }
+    keep.add(i); used += n;
+  }
+  let ask = -1;
+  for (let i = turns.length - 1; i >= 0; i--) if (turns[i].role === "user" && isAsk(turns[i].text) && !isOwnPrompt(turns[i].text)) { ask = i; break; }
+  if (ask >= 0) for (let i = ask; i < turns.length; i++) if (turns[i].role === "user" && !isOwnPrompt(turns[i].text)) keep.add(i);
+  return { keep, cut };
 }
 
 export class Gateway {
@@ -621,6 +643,28 @@ export class Gateway {
     try { return await buildCodeMap({ cwd: dir, files, maxTokens: codeMapTokens(budget) }); } catch { return null; }
   }
 
+  /**
+   * The turns a hand-over leaves out (D-359), written whole to <state>/earlier/<session>.md beside it, and the one
+   * line that says where they are and what they hold. Without a state folder only the line, with the history
+   * command, is given.
+   */
+  earlierTurnsLine(session, cut, opts = {}) {
+    const turns = session.turns.slice(0, cut);
+    const tokens = turns.reduce((a, t) => a + (t.tokens ?? estimateTokens(t.text)), 0);
+    const what = `Turns 1 to ${cut} of this session (about ${tokens.toLocaleString("en-US")} tokens) are left out here to keep the hand-over short; the structured part above already says what they decided.`;
+    if (!this.stateDir || opts.mode !== "agent") return `${what} \`cli-baton hist ${session.id}\` shows each of them.`;
+    try {
+      const dir = join(this.stateDir, "earlier");
+      mkdirSync(dir, { recursive: true });
+      const safe = String(session.id).replace(/[^\w.-]/g, "_");
+      const file = join(dir, `${safe}.md`);
+      writeFileSync(file, turns.map((t, i) => `## Turn ${i + 1} (${t.role})\n${String(t.text ?? "").trim()}\n`).join("\n"));
+      const cwd = opts.cwd ?? this.cwd, rel = relative(cwd, file);
+      const shown = rel && !rel.startsWith("..") && !isAbsolute(rel) ? rel.split("\\").join("/") : file;
+      return `${what} Their full words are in ${shown}, to look something up.`;
+    } catch { return `${what} \`cli-baton hist ${session.id}\` shows each of them.`; }
+  }
+
   async compileFor({ target, caps, req, system, memory, session, native, opts }) {
     const window = caps.contextWindow;
     const reserve = Math.min(opts.maxTokens ?? this.settings.output_reserve_tokens, caps.maxOutput);
@@ -665,7 +709,14 @@ export class Gateway {
         for (const n of session.notes.filter((x) => x.pinned)) sources.push({ id: `note-${n.ts}`, kind: "note", text: `${n.kind}: ${n.text}`, pinned: true });
         const recent = this.settings.session.recent_turns;
         const said = session.turns.findIndex((t) => t.role === "user");
+        // The raw turns get a budget (D-359): measured for real, they were nearly all of a long hand-over.
+        const { keep, cut } = rawTurnsToKeep(session.turns);
+        if (cut > 0) {
+          const line = this.earlierTurnsLine(session, cut, opts);
+          if (line) sources.push({ id: "turns-earlier", kind: "handoff", text: line, priority: 92 });
+        }
         session.turns.forEach((t, i) => {
+          if (!keep.has(i)) return;
           // A stand-in for Codex's encrypted summary repeats turns the session already has when the
           // rollout held them: then it costs tokens and adds nothing (D-176).
           if (t.compaction && String(t.compaction).startsWith("codex") && said >= 0 && said < i) return;

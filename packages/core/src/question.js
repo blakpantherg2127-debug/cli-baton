@@ -1,0 +1,95 @@
+// A relay that stops with a question instead of a failure (D-355): the work passes its tests, and the only
+// thing in the way is that it changed what existing tests expect. Whether the goal changes those
+// expectations is the user's call, so the user is asked, with each change shown, old and new. Someone
+// presses "Accept" on the strength of this list, so it shows everything: a check that was taken out, a test
+// that is now skipped and a test file that was deleted come first.
+
+const many = (n, one, other = `${one}s`) => `${n} ${n === 1 ? one : other}`;
+
+/** "it changed what 4 existing tests expect and removed 2 checks" */
+export function questionWords(q) {
+  const changed = Number(q?.changed ?? q?.tests) || 0, removed = Number(q?.removed) || 0, skipped = Number(q?.skipped) || 0, deleted = Number(q?.deleted) || 0;
+  const parts = [];
+  if (changed || !(removed || skipped || deleted)) parts.push(`changed what ${many(Math.max(1, changed), "existing test")} expect${Math.max(1, changed) === 1 ? "s" : ""}`);
+  if (removed) parts.push(`removed ${many(removed, "check")}`);
+  if (skipped) parts.push(`skipped ${many(skipped, "test")}`);
+  if (deleted) parts.push(`deleted ${many(deleted, "test file")}`);
+  return `it ${parts.length === 1 ? parts[0] : `${parts.slice(0, -1).join(", ")} and ${parts.at(-1)}`}`;
+}
+
+/** The correction "Not this way" sends: keep the old expectations, change the code. */
+export const NOT_THIS_WAY = "Don't change what the existing tests expect: keep them as they were, and change the code so they pass.";
+
+// Lines that check nothing: imports, comments, blank lines.
+const NOISE = /^(?:import\b|export\s+\*\s+from\b|(?:const|let|var)\s+[\w{}\s,]+=\s*require\(|from\s+\S+\s+import\b|\/\/|\/\*|\*|#(?!\[)|$)/;
+const SKIP = /\b(?:(?:it|test|describe)\.(?:skip|todo)|xit|xtest|xdescribe)\s*\(|@pytest\.mark\.skip|@unittest\.skip|#\[ignore\]|\bt\.Skip\(/;
+const squash = (l) => l.replace(/\s+/g, "");
+const unskip = (l) => squash(l.replace(/\.(?:skip|todo)\b/, "").replace(/\bx(it|test|describe)\b/, "$1"));
+
+/** The part of two long lines that differs, with `around` characters on each side and "…" where text is left out. */
+export function differingPart(a, b, around = 40, max = 160) {
+  if (a.length <= max && b.length <= max) return [a, b];
+  let p = 0;
+  while (p < a.length && p < b.length && a[p] === b[p]) p++;
+  let s = 0;
+  while (s < a.length - p && s < b.length - p && a[a.length - 1 - s] === b[b.length - 1 - s]) s++;
+  const cut = (x) => {
+    const from = Math.max(0, p - around), to = Math.min(x.length, Math.max(x.length - s + around, from + 1));
+    const mid = x.slice(from, to);
+    const body = mid.length > max ? `${mid.slice(0, max - around)}…${mid.slice(-around)}` : mid;
+    return `${from > 0 ? "…" : ""}${body}${to < x.length ? "…" : ""}`;
+  };
+  return [cut(a), cut(b)];
+}
+
+const snapName = (s) => /exports\[`(.+?)`\]/.exec(String(s ?? ""))?.[1] ?? null;
+
+/**
+ * What the work changed in existing test files, from `git diff -U0 <from> HEAD -- <test files>`: each removed
+ * check, newly skipped test and deleted test file, then each changed expectation, old and new. Imports,
+ * comments and changes of spacing only are left out and not counted. At most `max` are listed; `more` says
+ * how many were left off.
+ * @returns {{ list: Array<{kind:"removed"|"skipped"|"deleted"|"changed", file:string, old?:string|null, new?:string, name?:string}>, changed:number, removed:number, skipped:number, deleted:number, more:number }}
+ */
+export function expectationChanges(diffText, { max = 20 } = {}) {
+  const found = [];
+  let file = null, gone = false, hunkName = null, old = [], neu = [];
+  const flush = () => {
+    const o = old.filter((l) => !NOISE.test(l)), n = neu.filter((l) => !NOISE.test(l));
+    old = []; neu = [];
+    if (!file || gone) return;
+    // A test that ran before and now is skipped: one skip, not a change and a removal.
+    const skipped = n.filter((l) => SKIP.test(l) && !o.some((x) => SKIP.test(x)));
+    let left = o, rest = n.filter((l) => !skipped.includes(l));
+    for (const l of skipped) {
+      const was = left.find((x) => unskip(x) === unskip(l));
+      if (was) left = left.filter((x) => x !== was);
+      found.push({ kind: "skipped", file, old: was ?? null, new: l });
+    }
+    // Paired line by line; what is left on the old side is a check that was taken out.
+    const pairs = Math.min(left.length, rest.length);
+    for (let i = 0; i < pairs; i++) {
+      if (squash(left[i]) === squash(rest[i])) continue; // spacing only
+      const [a, b] = differingPart(left[i], rest[i]);
+      const name = snapName(left[i]) ?? hunkName;
+      found.push({ kind: "changed", file, old: a, new: b, ...(name ? { name } : {}) });
+    }
+    for (const l of left.slice(pairs)) found.push({ kind: "removed", file, old: l.length > 160 ? `${l.slice(0, 159)}…` : l });
+  };
+  for (const l of String(diffText ?? "").split(/\r?\n/)) {
+    if (l.startsWith("diff --git ")) { flush(); file = null; gone = false; hunkName = null; continue; }
+    if (l.startsWith("deleted file mode")) { gone = true; continue; }
+    if (l.startsWith("--- ")) { if (gone) { file = l.slice(4).replace(/^a\//, ""); found.push({ kind: "deleted", file }); } continue; }
+    if (l.startsWith("+++ ")) { if (!gone) file = l.slice(4).replace(/^b\//, ""); continue; }
+    if (/^(?:index |new file mode|similarity |rename |old mode|new mode)/.test(l)) continue;
+    if (l.startsWith("@@")) { flush(); hunkName = snapName(l.replace(/^@@[^@]*@@/, "")); continue; }
+    if (l.startsWith("\\")) continue; // "\ No newline at end of file"
+    if (l.startsWith("-")) old.push(l.slice(1).trim());
+    else if (l.startsWith("+")) neu.push(l.slice(1).trim());
+  }
+  flush();
+  const order = { removed: 0, skipped: 1, deleted: 2, changed: 3 };
+  const all = found.map((f, i) => ({ f, i })).sort((x, y) => order[x.f.kind] - order[y.f.kind] || x.i - y.i).map((x) => x.f);
+  const count = (k) => all.filter((f) => f.kind === k).length;
+  return { list: all.slice(0, max), changed: count("changed"), removed: count("removed"), skipped: count("skipped"), deleted: count("deleted"), more: Math.max(0, all.length - max) };
+}

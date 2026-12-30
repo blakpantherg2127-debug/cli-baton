@@ -42,7 +42,8 @@ const report = (now, over = {}) => ({ at: now, firstVisit: false, paused: null, 
 /** Each state, at a time of day, with the report it shows. */
 function scenarios() {
   const night = day(3, 6);
-  const csv = relay({ id: "r0", ref: "r0", goal: "Add CSV export to the reports page", phase: "finished", status: "done", agent: null, endedAt: day(1, 12), tests: "0 failed, 22 passed", verification: { ok: true, full: true, checks: [{ command: "npm test", ok: true }] }, merged: false, spans: [{ agent: "sonnet", from: day(23, 14, 28), to: day(1, 12) }] });
+  const csv = relay({ id: "r0", ref: "r0", goal: "Add CSV export to the reports page", phase: "finished", status: "done", agent: null, endedAt: day(1, 12), tests: "0 failed, 22 passed", verification: { ok: true, full: true, checks: [{ command: "npm test", ok: true }] }, merged: false, spans: [{ agent: "sonnet", from: day(23, 14, 28), to: day(1, 12) }],
+    asked: [{ text: "Add a CSV export button to the reports page.", met: true, how: "shown in src/reports/page.js line 42" }, { text: "Each row is one order.", met: true, how: "checked by running node -e \"…\", which passes" }, { text: "Keep npm test passing.", met: true, how: "npm test passes" }] });
   const checkout = relay({ id: "r2", ref: "r2", project: "shop", path: "C:\\work\\shop", goal: "Show the delivery date at checkout", spans: [{ agent: "sonnet", from: day(1, 20), to: day(2, 41) }, { agent: "codex", from: day(2, 41), to: night, live: true }], startedAt: day(1, 20) });
   return {
     "running-night": { now: night, report: report(night, { relays: [checkout], finished: [csv], stopped: [{ tool: "claude", sessionId: "s1", cwd: "C:\\work\\shop", at: day(2, 41), ask: "Show the delivery date at checkout", busy: true }], agents: [claude({ state: "cooling", until: day(4, 20) }), codex({ window: { name: "five_hour", usedPercent: 38, resetsAt: day(6, 10) } }), agy()] }) },
@@ -147,6 +148,9 @@ async function shoot(look, name, sc, { size = SIZES[""], page: sheet = null, que
   // The first start's sheet covers the scene, so there only the sheet is checked.
   const firstStart = Boolean(sc.setup && !sc.setup.seen);
   if (!sheet) for (const p of await page.evaluate(check, firstStart)) problems.push(`${look}--${name}${suffix}: ${p}`);
+  // Text that is an object turned into words ("[object HTMLElement]", found by hand in "What was checked"),
+  // anywhere on the page, closed details included.
+  if (await page.evaluate(() => document.body.textContent.includes("[object "))) problems.push(`${look}--${name}${suffix}: the page shows "[object …]" where words belong`);
   // "Skip to what is going on" shows only for the Tab key, not when the window gets focus by itself.
   if (!sheet && !firstStart && !query && !suffix) {
     const top = () => page.evaluate(() => document.querySelector(".skip").getBoundingClientRect().bottom);
