@@ -184,7 +184,7 @@ export async function material(st, o, items) {
   const dirs = new Set(changed.map((f) => f.split("/").slice(0, -1).join("/")));
   const near = changed.length ? files.filter((f) => !f.includes("/") || dirs.has(f.split("/").slice(0, -1).join("/"))) : files;
   const max = changed.length ? 60 : 200, list = near.slice(0, max);
-  return { stat, diff, context: context.trim(), files: list.join("\n") + (files.length > list.length ? `\n… and ${files.length - list.length} more` : "") };
+  return { range: range[0], stat, diff, context: context.trim(), files: list.join("\n") + (files.length > list.length ? `\n… and ${files.length - list.length} more` : "") };
 }
 
 /**
@@ -281,15 +281,25 @@ export async function ask(gw, st, o, info, id, { review, strict, noChange, tree,
   // What the user showed belongs to what they asked (D-304).
   const came = await passedOnForCheck(gw, st.sessionId, { cwd: o.cwd }).catch(() => null), list = came?.pictures ?? [];
   const target = gw.config?.targets?.[id], seen = Boolean(list.length && target && gw.caps?.(target)?.images);
-  const prompt = verificationPrompt({ pictures: { list, seen }, came, items, review, verdicts, noChange, verify: st.verifyFrom === "none" ? null : st.verify, ...mat });
+  let prompt = verificationPrompt({ pictures: { list, seen }, came, items, review, verdicts, noChange, verify: st.verifyFrom === "none" ? null : st.verify, ...mat });
   info(`\n── ${review ? "review" : "requirements check"} by ${id}`);
+  // A checker whose prompt goes on a command line (Antigravity) can't take a middle-sized change (D-357, found for
+  // real: 7 files, 119 lines). It gets the work without the diff and the code, and reads them itself, in the worktree.
+  const limit = target && gw.caps?.(target)?.maxPromptChars;
+  const schema = !verdicts ? REVIEW_ONLY_SCHEMA : review ? REVIEW_VERIFY_SCHEMA : VERIFY_SCHEMA;
+  // The schema and the adapter's own lines go on the same command line.
+  const readHere = Boolean(limit && prompt.length + JSON.stringify(schema).length + 1000 > limit);
+  if (readHere) {
+    prompt = verificationPrompt({ pictures: { list, seen }, came, items, review, verdicts, noChange, verify: st.verifyFrom === "none" ? null : st.verify, ...mat, diff: null, context: null, files: null, readDiff: `git diff ${mat?.range ?? "HEAD~1..HEAD"}` });
+    info(`  the change is too big for ${id}'s command line: it reads the diff and the files itself`);
+  }
   if (list.length && !seen) info(`  ${id} can't see pictures here: what was asked about ${list.length === 1 ? "the picture you sent" : "the pictures you sent"} is judged by its words and the code`);
   let r;
   // In the worktree, so anything it reads is the work; it is read-only, and whatever it changes
   // anyway is undone before its answer is used.
   const before = await snapshot(o);
   const t0 = Date.now();
-  try { r = await gw.run(`@${id}`, prompt, { schema: !verdicts ? REVIEW_ONLY_SCHEMA : review ? REVIEW_VERIFY_SCHEMA : VERIFY_SCHEMA, ...(seen ? { images: list.map((p) => p.path) } : {}), cwd: o.cwd, signal: o.signal }); }
+  try { r = await gw.run(`@${id}`, prompt, { schema, ...(seen ? { images: list.map((p) => p.path) } : {}), cwd: o.cwd, ...(readHere ? { readHere: true } : {}), signal: o.signal }); }
   catch (e) { const code = e.attempts?.find((a) => a.outcome === "error")?.code ?? e.code; info(`  ${id} could not ${review ? "review" : "check"}: ${code}`); st.checkerFailed = { ...st.checkerFailed, [id]: code ?? "error" }; return { error: code ?? "error", by: id }; }
   finally { addTime(st, "check", Date.now() - t0); if ((await snapshot(o)).status !== before.status) { info(`  ${id} changed files while checking; they were put back`); await restore(o, before); } }
   addSpend?.(st, r, "checks");
