@@ -191,6 +191,8 @@ function relayRow(st, project, now, alive) {
       : st.pendingVerification?.length ? { ok: false, full: false, problems: st.pendingVerification, note: null, checks: [], clean: null, sha: null } : null,
     // Relays from before D-168 stored git's progress lines in their message; shown without them.
     summary: st.summary ? gitError(st.summary) : null,
+    // Why it stopped, written for the app (D-358); older relays have none.
+    why: FINISHED.has(st.status) && typeof st.why === "string" ? st.why.slice(0, 200) : null,
     dismissed: Boolean(st.dismissedAt),
     // An in-place relay from before D-216 has no merge check: its target is the branch it started from.
     merge: st.merge ? { into: st.merge.into, clean: st.merge.clean, conflicts: st.merge.conflicts ?? [] } : !st.worktree && st.startBranch && st.branch ? { into: st.startBranch, clean: null, conflicts: [] } : null,

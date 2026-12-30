@@ -42,7 +42,21 @@ export function testsWords(summary) {
 /** A text's first non-empty line, cut at `max` characters. */
 export function oneLine(text, max = 90) {
   const l = String(text ?? "").split(/\r?\n/).map((x) => x.trim()).find(Boolean) ?? "";
-  return l.length > max ? `${l.slice(0, max - 1).trimEnd()}…` : l;
+  if (l.length <= max) return l;
+  // Cut after a word, never in the middle of one (D-358).
+  const cut = l.slice(0, max - 1).replace(/\s+\S*$/, "").replace(/[\s,;:(–-]+$/, "");
+  return `${cut || l.slice(0, max - 1)}…`;
+}
+/**
+ * The first sentence of a log line, for the screen (D-358): without backticks, and when it is long, cut after a
+ * word with "…" and no full stop after it, never in the middle of a word.
+ */
+export function sentence(text, max = 160) {
+  const l = oneLine(String(text ?? "").replace(/`([^`]*)`/g, "$1"), 100000);
+  const first = (/^.*?[.!?](?=\s|$)/.exec(l)?.[0] ?? l).replace(/[.!?]$/, "");
+  if (first.length <= max) return first;
+  const cut = first.slice(0, max).replace(/\s+\S*$/, "").replace(/[\s,;:(–-]+$/, "");
+  return `${cut}…`;
 }
 const folder = (p) => String(p ?? "").split(/[\\/]/).filter(Boolean).pop() ?? String(p ?? "");
 // A goal's first line that leads into a list ends in a colon, which reads oddly in quotes: it is left out.
@@ -153,10 +167,11 @@ function needsList(report, now, clock, agents = []) {
   }
   for (const r of report.finished ?? []) {
     if (r.dismissed || r.status === "done" || now - (r.endedAt ?? 0) > 7 * 24 * H) continue;
-    const plain = plainWhy(r);
-    const why = plain ?? (oneLine(r.unavailable ?? r.summary, 160) || oneLine(r.verification?.problems?.[0], 160) || "the reason wasn't recorded");
+    // A reason written for the app first (D-358); an older relay's log line only as its first sentence, cut at a word.
+    const plain = plainWhy(r) ?? (r.why || null);
+    const why = plain ?? (sentence(r.unavailable ?? r.summary, 160) || sentence(r.verification?.problems?.[0], 160) || "the reason wasn't recorded");
     const line = plain && r.branch ? "Its work so far is on a branch of its own. Nothing was merged." : why;
-    out.push({ kind: "failed", title: `${quoted(r.goal)} couldn't be finished`, line, at: r.endedAt ?? null, headline: `${quoted(r.goal)} couldn't be finished: ${why}.`.replace(/\.\.$/, "."), actions: [{ label: "Dismiss", path: "/dismiss", body: { project: r.path, id: String(r.ref) } }] });
+    out.push({ kind: "failed", title: `${quoted(r.goal)} couldn't be finished`, line, at: r.endedAt ?? null, headline: `${quoted(r.goal)} couldn't be finished: ${why}${/[….!?]$/.test(why) ? "" : "."}`, actions: [{ label: "Dismiss", path: "/dismiss", body: { project: r.path, id: String(r.ref) } }] });
   }
   return [...first, ...out];
 }
