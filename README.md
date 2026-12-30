@@ -72,11 +72,12 @@ The Windows app does all of this from one window, with no commands to type.
    signed yet, so Windows says "Windows protected your PC": choose "More info", then "Run anyway". Windows 11's
    Smart App Control and some company computers don't allow that.
 2. **The first start** shows which agents it found and which need signing in, whether Git is there (with where
-   to get it), and one switch: take over by itself at a limit, off until you turn it on. Git has to be on the
+   to get it), and one switch, "Finish it by itself at a limit", off until you turn it on. Git has to be on the
    computer: cli-baton keeps every step of the work with it, on a branch of its own.
 3. **The first hand-over.** Work in Claude Code or Codex as you always do. The app waits by the clock; closing
    the window keeps it there. When an agent stops at its limit, the window says so, and "Finish it" hands the
-   task to another agent. If the folder isn't a git project yet, "Set it up" makes it one first, and shows
+   task to another agent. That agent carries on in the same folder, so leave the files there to it until it is
+   done. If the folder isn't a git project yet, "Set it up" makes it one first, and shows
    beforehand what it takes and what it leaves out (secrets, and built or downloaded folders). While the other
    agent works, the window says which file it is on, how many tests pass, and how long it has gone.
 4. **Look at the work.** Review lists what you asked for and how each part was checked, and each changed
