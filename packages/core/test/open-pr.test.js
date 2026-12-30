@@ -191,7 +191,7 @@ test("a project without GitHub isn't offered a pull request: the report says why
   assert.equal(row.prReady, false);
   assert.match(row.prWhy, /^This project has no GitHub remote/);
   // "Review" shows which files changed and by how much.
-  assert.deepEqual(row.changed, { files: [{ file: "b", added: 1, removed: 0 }], added: 1, removed: 0, more: 0 });
+  assert.deepEqual(row.changed, { files: [{ file: "b", added: 1, removed: 0 }], added: 1, removed: 0, more: 0, tip: git(r, "rev-parse", "baton/relay-x") });
   git(r, "remote", "add", "origin", "https://github.com/example/shop.git");
   const noGh = await dashboardReport({ ...fakeGw(), env: { ...fakeGw().env, PATH: tmp("nogh-") } }, { cwds: [r], quota: false, sessions: false });
   assert.match(noGh.finished[0].prWhy, /GitHub's command gh isn't installed/);
@@ -204,8 +204,10 @@ test("Review reads which branch the folder is on, and reads a task's changes onc
   const first = (await dashboardReport(fakeGw(), { cwds: [r], quota: false, sessions: false })).finished[0];
   assert.equal(first.checkedOut, "baton/relay-x", "the folder is still on the task's own branch");
   writeFileSync(join(r, "c"), "3"); git(r, "add", "-A"); git(r, "commit", "-qm", "c");
+  // The branch moved: read again, so the work Keep it puts in is the work shown (D-362).
   const again = (await dashboardReport(fakeGw(), { cwds: [r], quota: false, sessions: false })).finished[0];
-  assert.equal(again.changed.files.length, 1, "the same task, not read again");
+  assert.equal(again.changed.files.length, 2, "the branch moved, so it is read again");
+  assert.equal(again.changed.tip, git(r, "rev-parse", "baton/relay-x"));
   const relay = readRelay(gw, "x");
   writeRelay(gw, { ...relay, endedAt: relay.endedAt + 1000 });
   const ranAgain = (await dashboardReport(fakeGw(), { cwds: [r], quota: false, sessions: false })).finished[0];

@@ -209,3 +209,5 @@ body:has(.app.panel) { overflow-x: hidden; overflow-y: auto; }
 .li .review .cmd, .card .review .cmd { display: grid; grid-template-columns: 1fr auto; column-gap: 8px; align-items: center; }
 .li .review .cmd small, .card .review .cmd small { grid-column: 1 / -1; }
 .li .review .state { color: var(--ink); font-weight: 600; }
+/* A Keep it or Undo it that was refused (D-362): the reason stays beside the button until it no longer holds. */
+.li.done .refused { flex-basis: 100%; margin: 6px 0 0; padding: 8px 12px; border-radius: 10px; border: 1.5px solid var(--line); color: var(--ink); font-size: 14px; }
