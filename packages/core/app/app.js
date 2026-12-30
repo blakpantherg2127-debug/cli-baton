@@ -542,7 +542,19 @@ function paint() {
 /** Where an element is on the canvas: a look keeps its deep colours behind the words, and draws the line's time under it. */
 function box(e) { const c = canvas.getBoundingClientRect(), r = e.getBoundingClientRect(); return { left: r.left - c.left, right: r.right - c.left, top: r.top - c.top, bottom: r.bottom - c.top }; }
 let resizeT = 0;
-addEventListener("resize", () => { clearTimeout(resizeT); resizeT = setTimeout(() => { paint(); glass(); }, 120); });
+addEventListener("resize", () => { clearTimeout(resizeT); resizeT = setTimeout(() => { fitCards(); paint(); glass(); }, 120); });
+// The cards never reach under the glass bar (D-365): when what is open in them (the words being typed) is taller than
+// the room above the bar, they scroll instead. Only then, so the cards' shadows stay as they are otherwise.
+function fitCards() {
+  const c = $("cards"), nav = document.querySelector(".nav");
+  if (!c) return;
+  if (!nav || c.hidden || getComputedStyle(c).position !== "absolute") { c.classList.remove("tall"); c.style.removeProperty("max-height"); return; }
+  const room = Math.floor(nav.getBoundingClientRect().top - 16 - c.getBoundingClientRect().top);
+  const tall = room > 120 && c.scrollHeight > room;
+  c.classList.toggle("tall", tall);
+  if (tall) c.style.maxHeight = `${room}px`; else c.style.removeProperty("max-height");
+}
+if (typeof ResizeObserver === "function") new ResizeObserver(() => fitCards()).observe($("cards"));
 
 // Glass that bends what is behind it (the technique from the design): a displacement map
 // for each floating piece. Off with reduced transparency, where the pieces are solid instead.

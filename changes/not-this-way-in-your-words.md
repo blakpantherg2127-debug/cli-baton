@@ -9,3 +9,5 @@
 ## Decision
 - **D-365 A person's words go to the agent as one argument.** `--correct` already takes them and records them as
   what was asked; passed by `spawn` without a shell, nothing in them is read as a command on any system.
+- When the words being typed make the cards taller than the room above the glass bar, the cards scroll instead of
+  going under it. Only then, so their shadows stay as they are otherwise.
