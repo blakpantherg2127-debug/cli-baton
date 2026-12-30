@@ -159,7 +159,7 @@ export function relayPlace(cwd, o = {}) {
   try { const to = pickupFolder(cwd, o); if (to) return { cwd: to.cwd }; } catch (e) { return { why: e.message, hint: e.hint ?? null }; }
   const w = needsGitWords(cwd);
   // Told in a notification or on the dashboard: nothing was run that could be run again.
-  return { why: w.message, hint: w.hint.replace(" Then run this again.", "") };
+  return { why: w.message, hint: w.hint.replace(" Then run this again.", ""), noGit: true };
 }
 
 /**

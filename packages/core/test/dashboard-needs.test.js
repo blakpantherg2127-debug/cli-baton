@@ -108,6 +108,37 @@ test("Needs you: Finish it starts relay --pickup for a listed session only, once
   } finally { await s.close(); }
 });
 
+test("Needs you: a session stopped in a folder without git can be set up from the page, behind the token, only for a listed folder", async () => {
+  // Found reading the README as someone who only uses the desktop apps: the page could only say "run git init".
+  const now = Date.now();
+  const { env, project, other } = agentHome(now);
+  git(project, "init", "-q");
+  writeFileSync(join(other, "parser.js"), "export const parse = (s) => s;\n");
+  writeFileSync(join(other, ".env"), "KEY=1\n");
+  const gw = { env, stateDir: tmp("needs-state-"), status: () => ({ targets: [] }), sessionStore: { list: () => [] }, redact: (s) => s, config: { targets: {} } };
+  const token = "needs-token-0123456789abcdef";
+  const s = await serveDashboard({ gateway: gw, token, port: 0, cwds: () => [] });
+  const post = (body, headers = { authorization: `Bearer ${token}` }) => fetch(s.url + "/git-setup", { method: "POST", headers: { "content-type": "application/json", ...headers }, body: JSON.stringify(body) });
+  const report = async () => (await (await fetch(s.url + "/dashboard.json", { headers: { authorization: `Bearer ${token}` } })).json()).stopped.find((x) => x.sessionId === "cccc3333");
+  try {
+    const row = await report();
+    assert.equal(row.noGit, true);
+    assert.deepEqual(row.gitSetup.files, ["parser.js"]);
+    assert.ok(row.gitSetup.leftOut.some((x) => x.path === ".env"));
+    assert.equal((await post({ cwd: other }, {})).status, 401, "no token, no button");
+    assert.equal((await post({ cwd: other }, { authorization: `Bearer ${token}`, origin: "https://evil.example" })).status, 403, "another site's page can't press it");
+    assert.equal((await post({ cwd: tmp("needs-unlisted-") })).status, 404, "only a folder of a session the page lists");
+    assert.equal((await post({ cwd: project })).status, 404, "a folder already in git isn't offered");
+    const ok = await post({ cwd: other });
+    assert.equal(ok.status, 200);
+    assert.deepEqual(await ok.json(), { ok: true, files: 2 });
+    assert.equal(git(other, "ls-files"), ".gitignore\nparser.js");
+    const after = await report();
+    assert.ok(!after.why && !after.noGit, "now a relay can finish it");
+    assert.equal((await post({ cwd: other })).status, 404, "never twice");
+  } finally { await s.close(); }
+});
+
 test("Needs you: a done relay not merged yet offers review and merge commands, and Dismiss on it is written to its state (D-174)", async () => {
   const r = tmp("needs-repo-");
   git(r, "init", "-q", "-b", "main"); git(r, "config", "user.name", "T"); git(r, "config", "user.email", "t@example.invalid");

@@ -52,6 +52,8 @@ function scenarios() {
     "finished-morning": { now: day(8, 15), report: report(day(8, 15), { finished: [relay({ id: "r2", ref: "r2", project: "shop", goal: "Show the delivery date at checkout", phase: "finished", status: "done", agent: null, endedAt: day(5, 58), tests: "0 failed, 31 passed", verification: { ok: true, full: true, checks: [{ command: "npm test", ok: true }] }, merged: false, spans: [{ agent: "sonnet", from: day(1, 20), to: day(2, 41) }, { agent: "codex", from: day(2, 41), to: day(5, 58) }] }), csv] }) },
     "waiting-reset": { now: day(4, 10), report: report(day(4, 10), { relays: [relay({ phase: "waiting", status: "waiting", agent: null, waitingUntil: day(4, 50), spans: [{ agent: "sonnet", from: day(0, 30), to: day(2, 5) }, { agent: "codex", from: day(2, 5), to: day(3, 52) }, { wait: true, from: day(3, 52), to: day(4, 50) }] })], agents: [claude({ state: "cooling", until: day(4, 50) }), codex({ state: "cooling", until: day(5, 30) }), agy()] }) },
     // At a limit with nobody able to take over: Claude Code waits for its reset, Codex isn't signed in.
+    // A session stopped in a folder that isn't a git project yet: why, what Set it up commits and leaves out, and the commands.
+    "limit-no-git-afternoon": { now: day(15, 30), report: report(day(15, 30), { stopped: [{ tool: "claude", sessionId: "s6", cwd: "C:\\Users\\Sam\\shop-site", at: day(14, 2), ask: "Add our opening hours to the page", window: "five_hour", until: day(18, 0), busy: false, file: "x", why: "C:\\Users\\Sam\\shop-site isn't a git project", hint: "git init", noGit: true, gitSetup: { refuse: null, git: true, files: ["index.html", "hours.js", "style.css"], bytes: 48213, leftOut: [{ path: ".env", why: "it looks like a secret (keys or passwords)" }, { path: "node_modules/", why: "it is downloaded, not written" }], gitignore: [".env", "node_modules/"] } }] }) },
     "limit-nobody-afternoon": { now: day(15, 30), report: report(day(15, 30), { stopped: [{ tool: "claude", sessionId: "s5", cwd: "C:\\work\\reports-app", at: day(14, 2), ask: "Add a chart to the weekly report", window: "five_hour", until: day(18, 0), busy: false, file: "x" }], agents: [claude({ state: "cooling", until: day(18, 0), window: { name: "five_hour", usedPercent: 100, resetsAt: day(18, 0) } }), codex({ state: "unavailable", code: "AUTH_REQUIRED", window: null })] }) },
     "paused-evening": { now: day(21, 0), report: report(day(21, 0), { paused: day(20, 34), relays: [relay({ phase: "interrupted", status: "running", agent: null, spans: [{ agent: "codex", from: day(19, 50), to: day(20, 34) }] })] }) },
     "failed-midmorning": { now: day(10, 5), report: report(day(10, 5), { finished: [relay({ id: "r7", ref: "r7", project: "notes-sync", goal: "Sync notes when the laptop wakes", phase: "finished", status: "stuck", agent: null, endedAt: day(9, 20), summary: "No progress in 4 turns: the same 3 tests fail.", verification: { ok: false, full: true, problems: ["3 tests fail"] }, spans: [{ agent: "codex", from: day(7, 30), to: day(8, 40) }, { agent: "sonnet", from: day(8, 40), to: day(9, 20) }] })] }) },
@@ -203,6 +205,17 @@ async function shoot(look, name, sc, { size = SIZES[""], page: sheet = null, que
     }
     return out;
   })()) problems.push(`${look}--${name}: ${p}`);
+  // A folder without git (found reading the README as a desktop-app user): the card says why, what Set it up commits
+  // and leaves out, and gives the commands with Copy.
+  if (name === "limit-no-git-afternoon" && !sheet && !query && !suffix) for (const p of await page.evaluate(() => {
+    const out = [], card = [...document.querySelectorAll("#cards .card")].find((c) => /shop-site/.test(c.textContent));
+    if (!card) return ["no card for the session stopped in a folder without git"];
+    if (!/has to be a git project first/.test(card.textContent)) out.push("the card doesn't say why the folder has to be a git project");
+    if (![...card.querySelectorAll("button")].some((b) => b.textContent === "Set it up")) out.push("no Set it up button");
+    if (!/first commit of 3 files/.test(card.textContent) || !/\.env: it looks like a secret/.test(card.textContent)) out.push("Set it up doesn't show what it commits and leaves out");
+    if (card.querySelectorAll("button.copy").length !== 3) out.push(`${card.querySelectorAll("button.copy").length} Copy buttons, not 3`);
+    return out;
+  })) problems.push(`${look}--${name}: ${p}`);
   if (name === "first-start" && !sheet && !query && !suffix) {
     await page.getByRole("button", { name: "Check again" }).click().catch(() => {});
     await page.waitForTimeout(400);
