@@ -932,6 +932,8 @@ namespace CliBaton
         readonly AppContext app;
         WebView2 view;
         Engine engine;
+        // Said at once, until the first page is there (found by hand: the first start was an empty dark window for about 6 seconds).
+        readonly Label starting = new Label { Text = "Starting…", Dock = DockStyle.Fill, ForeColor = Color.White, TextAlign = ContentAlignment.MiddleCenter, AccessibleName = "Starting…" };
 
         public MainWindow(AppContext a)
         {
@@ -945,7 +947,12 @@ namespace CliBaton
             Size = new Size(Math.Min(1180, area.Width - 40), Math.Min(800, area.Height - 40));
             MinimumSize = new Size(420, 380);
             Shown += (s, e) => Native.DarkTitleBar(Handle);
+            starting.BackColor = BackColor;
+            starting.Font = new Font("Segoe UI", 16f);
+            Controls.Add(starting);
         }
+
+        void HideStarting() { if (starting.Parent != null) Controls.Remove(starting); }
 
         public async Task Attach(CoreWebView2Environment env)
         {
@@ -953,9 +960,11 @@ namespace CliBaton
             view.Dock = DockStyle.Fill;
             view.DefaultBackgroundColor = BackColor;
             Controls.Add(view);
+            starting.BringToFront();
             await view.EnsureCoreWebView2Async(env);
             Pages.Lock(view.CoreWebView2, () => engine);
             view.CoreWebView2.WebMessageReceived += (s, e) => { if (Pages.Own(e.Source, engine)) Pages.OnMessage(app, e); };
+            view.CoreWebView2.NavigationCompleted += (s, e) => HideStarting();
         }
 
         public bool HasView { get { return view != null && view.CoreWebView2 != null; } }
@@ -993,6 +1002,7 @@ namespace CliBaton
                 : "cli-baton draws its window with Microsoft Edge WebView2, and it didn't start (" + problem + "). If the drive is full, free some space; otherwise installing WebView2 again repairs it.";
             var text = what + "\n\nGet the WebView2 Runtime from Microsoft's page, then quit cli-baton from its icon by the clock (right-click it, then Quit cli-baton) and open it again from the Start menu."
                 + (browserUrl != null ? "\n\nMeanwhile the same screen is open in your browser." : "");
+            HideStarting();
             var box = new LinkLabel { Dock = DockStyle.Fill, ForeColor = Color.White, LinkColor = Color.FromArgb(168, 196, 255), ActiveLinkColor = Color.White, Font = new Font("Segoe UI", 13f), TextAlign = ContentAlignment.MiddleCenter, Padding = new Padding(32), Text = text };
             var at = text.IndexOf("Microsoft's page", StringComparison.Ordinal);
             box.Links.Add(at, "Microsoft's page".Length, Page);

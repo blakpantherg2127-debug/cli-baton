@@ -215,6 +215,12 @@ export function timeline(report, { now = report.at ?? Date.now(), clock = localC
     }
   }
   for (const x of report.stopped ?? []) if (Number.isFinite(x.at)) marks.push({ at: x.at, kind: "limit", text: `${agentName(x.tool)} stopped at its limit in ${folder(x.cwd)}.` });
+  // Turns of the same agent on the same task that follow each other are one bar (found by hand: short bars side by side).
+  spans.sort((a, b) => a.from - b.from);
+  for (let i = spans.length - 1; i > 0; i--) {
+    const a = spans[i - 1], b = spans[i];
+    if (!a.wait && !b.wait && !a.ready && !b.ready && !a.live && a.agent === b.agent && a.goal === b.goal && a.project === b.project && b.from - a.to <= 2 * M && b.from >= a.from) { a.to = Math.max(a.to, b.to); a.live = a.live || b.live; spans.splice(i, 1); }
+  }
   const back = now - 48 * H;
   const seen = spans.filter((s) => s.to >= back), ms = marks.filter((m) => m.at >= back && m.at <= now + H);
   const out = { now, spans: seen, marks: ms, ticks: [], empty: null };
