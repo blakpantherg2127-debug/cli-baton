@@ -2,7 +2,7 @@
 // Parsers are tested against sanitized recordings of the real CLIs (fixtures/<tool>/<version>/).
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync, mkdtempSync, existsSync } from "node:fs";
+import { readFileSync, mkdtempSync, existsSync, realpathSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -197,6 +197,24 @@ test("agy json driver: native resume with --conversation and native schema", asy
   assert.equal(typeof r.data.answer, "number");
   assert.ok(fake.calls().at(-1).args.includes("--json-schema"));
   await gw.close();
+});
+
+test("agy checking a change too big for its command line reads the project folder itself, read-only (D-357)", async () => {
+  clearProbeCache();
+  const fake = createFakeCli(), project = realpathSync(mkdtempSync(join(tmpdir(), "cligw-agy-read-")));
+  const gw = await createGateway({ config: { targets: { a: { adapter: "agy", model: "m", bin: fake.bin } } }, detect: false, stateDir: false, sharedStateDir: false, env: { PATH: process.env.PATH, SystemRoot: process.env.SystemRoot, ...fake.env, FAKE_CLI_KIND: "agy" } });
+  try {
+    await gw.run("@a", "Check the change.", { cwd: project });
+    const plain = fake.calls().filter((c) => c.args.includes("-p")).at(-1);
+    assert.notEqual(realpathSync(plain.cwd), project, "an ordinary question runs away from the project");
+    assert.match(plain.prompt, /Do not use any tools/);
+    await gw.run("@a", "Check the change. Run `git diff a..b` to read it.", { cwd: project, readHere: true });
+    const read = fake.calls().filter((c) => c.args.includes("-p")).at(-1);
+    assert.equal(realpathSync(read.cwd), project, "it runs in the project, to read the files and the diff");
+    assert.doesNotMatch(read.prompt, /Do not use any tools/);
+    assert.match(read.prompt, /read the files and run read-only commands/);
+    assert.ok(read.args.includes("--sandbox"), "still in its sandbox");
+  } finally { await gw.close(); }
 });
 
 test("agy without a configured model uses the account default (no --model undefined; found for real)", async () => {

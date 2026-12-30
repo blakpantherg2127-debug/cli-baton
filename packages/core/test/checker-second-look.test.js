@@ -25,7 +25,7 @@ function setup(answers, { maxPromptChars = null, bulk = 0 } = {}) {
     writeFileSync(join(dir, "cal.js"), Array.from({ length: bulk }, (_, i) => `// line ${i} of the change`).join("\n") + "\n");
     execFileSync("git", ["commit", "-qam", "more"], { cwd: dir });
   }
-  const gw = { config: { targets: { checker: { adapter: "x" } } }, caps: () => ({ maxPromptChars }), run: async (_, prompt) => { prompts.push(prompt); return { data: { requirements: answers(req.id)[prompts.length - 1] } }; } };
+  const gw = { config: { targets: { checker: { adapter: "x" } } }, caps: () => ({ maxPromptChars }), run: async (_, prompt, opts) => { prompts.push(prompt); (prompts.opts ??= []).push(opts); return { data: { requirements: answers(req.id)[prompts.length - 1] } }; } };
   const deps = { read: async () => null, run: async (cmd) => (cmd === WRONG ? { exitCode: 1, changed: false, output: "Error: Cannot find module './cal.cjs'\nRequire stack:\n- [eval]" } : { exitCode: 0, changed: false, output: "" }) };
   const o = { cwd: dir, signal: new AbortController().signal };
   return { L, req, prompts, run: async () => ask(gw, { ledger: L, learn: false }, o, () => {}, "checker", { tree: "t1", deps, at: 1, ...(bulk ? { mat: await material({}, o, live(L)) } : {}) }) };
@@ -63,7 +63,9 @@ test("a checker with a small command line gets the work without the diff, and re
   assert.ok(s.prompts[0].length <= 6000, `prompt is ${s.prompts[0].length} chars`);
   assert.doesNotMatch(s.prompts[0], /line 399 of the change/, "the diff is left out");
   assert.match(s.prompts[0], /git diff HEAD~1\.\.HEAD/, "and it is told how to read it");
+  assert.equal(s.prompts.opts[0].readHere, true, "and may read the project folder for it");
   const wide = setup((id) => [[{ id, met: true, check: RIGHT }]], { bulk: 400 });
   await wide.run();
   assert.match(wide.prompts[0], /line 399 of the change/, "a checker that takes it still gets the diff");
+  assert.ok(!wide.prompts.opts[0].readHere);
 });
