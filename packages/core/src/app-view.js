@@ -195,8 +195,8 @@ function finishedList(report, now, clock) {
 export function timeline(report, { now = report.at ?? Date.now(), clock = localClock } = {}) {
   const agents = report.agents ?? [];
   const spans = [], marks = [];
+  // A dismissed task leaves the lists, not the timeline: what ran, ran (found by hand).
   for (const r of [...(report.relays ?? []), ...(report.finished ?? [])]) {
-    if (r.dismissed) continue;
     for (const s of r.spans ?? []) {
       if (!Number.isFinite(s.from) || !Number.isFinite(s.to) || s.to < s.from) continue;
       spans.push({ from: s.from, to: s.to, wait: Boolean(s.wait), ready: Boolean(s.ready), noTests: Boolean(s.noTests), live: Boolean(s.live), agent: s.agent ?? null, name: s.wait ? "Waiting for a reset" : s.ready ? "Getting ready" : agentName(s.agent, agents), goal: r.goal ?? null, project: r.project ?? null });
@@ -241,7 +241,7 @@ function ticks(from, to, clock) {
  */
 export function appView(report, { now = report?.at ?? Date.now(), clock = localClock, offline = false } = {}) {
   if (offline || !report) {
-    return { mood: "offline", now, headline: "cli-baton isn't answering. It may still be starting, or it stopped.", detail: null, needs: [], finished: [], agents: [], paused: false, timeline: { now, from: now - 8 * H, to: now, spans: [], marks: [], ticks: ticks(now - 8 * H, now, clock), empty: "Nothing to show until cli-baton answers." } };
+    return { mood: "offline", now, headline: "cli-baton isn't answering. It may still be starting, or it stopped.", detail: null, needs: [], finished: [], dismissed: [], finishedEmpty: null, agents: [], paused: false, timeline: { now, from: now - 8 * H, to: now, spans: [], marks: [], ticks: ticks(now - 8 * H, now, clock), empty: "Nothing to show until cli-baton answers." } };
   }
   const running = (report.relays ?? []).filter((r) => r.phase === "running");
   const waiting = (report.relays ?? []).filter((r) => r.phase === "waiting");
@@ -250,7 +250,11 @@ export function appView(report, { now = report?.at ?? Date.now(), clock = localC
   const needs = needsList(report, now, clock, agents);
   const finished = finishedList(report, now, clock);
   const line = timeline(report, { now, clock });
-  const view = { now, needs, finished, agents, timeline: line, paused: Boolean(report.paused), detail: null };
+  // Dismissed tasks, to bring back (found by hand: Dismiss couldn't be undone, and the page then said "Nothing finished yet").
+  const dismissed = (report.finished ?? []).filter((r) => r.dismissed && r.ref != null && now - (r.endedAt ?? 0) < 7 * 24 * H)
+    .map((r) => ({ title: oneLine(r.goal) || "A task", line: [r.project, r.endedAt ? clock.time(r.endedAt) : null].filter(Boolean).join(", "), actions: [{ label: "Bring back", path: "/dismiss", body: { project: r.path, id: String(r.ref), undo: true } }] }));
+  const finishedEmpty = finished.length ? null : dismissed.length ? `Nothing new here. ${dismissed.length === 1 ? "1 task you dismissed is" : `${dismissed.length} tasks you dismissed are`} under Show dismissed.` : NOTHING_FINISHED;
+  const view = { now, needs, finished, dismissed, finishedEmpty, agents, timeline: line, paused: Boolean(report.paused), detail: null };
   const ready = agents.filter((a) => a.state === "ready" || a.state === "working").map((a) => a.name);
   const act = needs.find((n) => n.kind !== "failed"), failed = needs.find((n) => n.kind === "failed");
   const freshDone = (report.finished ?? []).filter((r) => r.status === "done" && !r.dismissed && now - (r.endedAt ?? 0) < 24 * H).sort((a, b) => (b.endedAt ?? 0) - (a.endedAt ?? 0))[0];

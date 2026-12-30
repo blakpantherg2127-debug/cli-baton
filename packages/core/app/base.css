@@ -115,6 +115,9 @@ h1[tabindex="-1"]:focus, h2[tabindex="-1"]:focus { outline: none; }
 .floor { display: none; }
 .toast { position: absolute; left: 50%; bottom: calc(var(--nav-h) + 40px); transform: translateX(-50%); background: var(--paper); color: var(--ink); padding: 10px 18px; border-radius: 18px; font-size: 14px; font-weight: 600; z-index: 20; box-shadow: 0 10px 30px #0006; max-width: calc(100vw - 32px); }
 .toast:empty { display: none; }
+.toast .undo { margin-left: 8px; padding: 4px 12px; border-radius: 14px; background: var(--act); color: var(--act-fg); font-weight: 600; font-size: 13px; }
+.dismissed { margin-top: 12px; }
+.dismissed > summary { cursor: pointer; font-weight: 600; color: var(--ink-2); padding: 6px 0; }
 
 /* Small windows, and 150 to 200% scaling: one column that scrolls, nothing cut off. */
 @media (max-width: 820px), (max-height: 600px) {

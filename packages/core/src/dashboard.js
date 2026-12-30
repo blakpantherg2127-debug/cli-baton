@@ -877,6 +877,8 @@ export async function serveDashboard({ gateway, token, host = "127.0.0.1", port 
         const view = { stateDir: projectStateDir(path) };
         const st = listRelays(view).find((x) => String(refOf(x)) === id);
         if (!st) return send(404, { ok: false, reason: `no relay ${id} in ${path}` });
+        // Undo (found by hand: a dismissed task couldn't be brought back).
+        if (ask.undo === true) { const { dismissedAt, ...back } = st; writeRelay(view, back); return send(200, { ok: true }); }
         writeRelay(view, { ...st, dismissedAt: Date.now() });
         return send(200, { ok: true });
       }
