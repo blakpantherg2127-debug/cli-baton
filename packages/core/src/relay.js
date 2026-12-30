@@ -1843,11 +1843,12 @@ async function runRelay(gw, o) {
       passed = passesTask(st, lastTests);
     }
     addSpend(st, result);
+    const turnStartedAt = Number.isFinite(st.inFlight?.startedAt) ? st.inFlight.startedAt : null;
     delete st.inFlight;
     st.crashes = 0;
     // An agent that says it's finished while the tests fail made a false done claim (D-178).
     const claimed = claimsDone(result.text);
-    st.turns.push({ n: st.turns.length + 1, target: result.target, ...(claimed ? { claimedDone: true, ...(passesTask(st, lastTests) ? {} : { falseDone: true }) } : {}), handoffFrom: result.handoff?.from ?? null, at: now(), tests: lastTests, commit: commit.sha, diffHash: commit.treeHash, head: (await git(o.cwd, ["rev-parse", "HEAD"], o.signal)).out || null, headBefore, ...(result.usage ? { usage: { input: result.usage.input ?? 0, output: result.usage.output ?? 0, usd: result.cost?.usd ?? 0, ...(Number.isFinite(result.cost?.apiUsd) ? { apiUsd: result.cost.apiUsd } : {}) } } : {}), ...(commit.ok ? {} : { uncommitted: true }) });
+    st.turns.push({ n: st.turns.length + 1, target: result.target, ...(turnStartedAt != null ? { startedAt: turnStartedAt } : {}), ...(claimed ? { claimedDone: true, ...(passesTask(st, lastTests) ? {} : { falseDone: true }) } : {}), handoffFrom: result.handoff?.from ?? null, at: now(), tests: lastTests, commit: commit.sha, diffHash: commit.treeHash, head: (await git(o.cwd, ["rev-parse", "HEAD"], o.signal)).out || null, headBefore, ...(result.usage ? { usage: { input: result.usage.input ?? 0, output: result.usage.output ?? 0, usd: result.cost?.usd ?? 0, ...(Number.isFinite(result.cost?.apiUsd) ? { apiUsd: result.cost.apiUsd } : {}) } } : {}), ...(commit.ok ? {} : { uncommitted: true }) });
     // What it says it left open: tests and the check of what was asked can't show that (D-258).
     st.stillOpen = stillOpen(result.text);
     if (!st.stillOpen.length) delete st.stillOpen;
