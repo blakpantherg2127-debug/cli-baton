@@ -119,7 +119,7 @@ export async function setupService(kind, { ask, askSecret = ask, say = () => {},
   if (r?.ok) say(`✓ Sent a test message to ${name}.`);
   else if (!(await confirm(`✗ The test message to ${name} failed: ${r?.error ?? "unknown"}. Save it anyway?`))) return { ok: false, saved: false };
   saveChannel(kind, value, env);
-  say(`Saved. ${name} gets relay messages from now on; ${stopWords}.`);
+  say(`Saved. ${name} gets messages from cli-baton from now on; ${stopWords}.`);
   return { ok: Boolean(r?.ok), saved: true };
 }
 

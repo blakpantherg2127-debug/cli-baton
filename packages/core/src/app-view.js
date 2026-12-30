@@ -223,7 +223,7 @@ function needsList(report, now, clock, agents = []) {
     // A reason written for the app first (D-358); an older relay's log line only as its first sentence, cut at a word.
     const plain = plainWhy(r) ?? (r.why || null);
     const why = plain ?? (sentence(r.unavailable ?? r.summary, 160) || sentence(r.verification?.problems?.[0], 160) || "the reason wasn't recorded");
-    const line = plain && r.branch ? "Its work so far is on a branch of its own. Nothing was merged." : why;
+    const line = plain && r.branch ? "What it did so far is kept apart from your work, and nothing of yours changed." : why;
     out.push({ kind: "failed", title: `${quoted(r.goal)} couldn't be finished`, line, at: r.endedAt ?? null, headline: `${quoted(r.goal)} couldn't be finished: ${why}${/[….!?]$/.test(why) ? "" : "."}`, actions: [{ label: "Dismiss", path: "/dismiss", body: { project: r.path, id: String(r.ref) } }] });
   }
   return [...first, ...out];
@@ -232,7 +232,7 @@ function needsList(report, now, clock, agents = []) {
 // A branch name with nothing a shell would act on: letters, digits and . _ / - + @ only, and not starting with -.
 const PLAIN_BRANCH = /^(?!-)[\w./+@-]+$/;
 
-const NEEDS_GIT = "cli-baton keeps the work on a branch of its own, so this folder has to be a git project first. Nothing leaves your computer.";
+const NEEDS_GIT = "cli-baton keeps each step of the work in git, apart from your own, so this folder has to be a git project first. Nothing leaves your computer.";
 const GET_GIT = { label: "Get Git for Windows", url: "https://git-scm.com/install/windows" };
 const sizeWords = (b) => (b >= 1048576 ? `${(b / 1048576).toFixed(1)} MB` : b >= 1024 ? `${Math.round(b / 1024)} KB` : `${b} bytes`);
 /** What "Set it up" would commit, and the commands that do it by hand: { can, part, commands }. */
@@ -243,7 +243,7 @@ function gitSetupPart(x) {
   const n = Number(p.files) || 0;
   const part = {
     refuse: p.refuse ?? null,
-    summary: p.refuse ? null : `Set it up makes it a git project with a first commit of ${n} file${n === 1 ? "" : "s"} (${sizeWords(p.bytes ?? 0)}).`,
+    summary: p.refuse ? null : `Set it up makes it a git project and saves its ${n} file${n === 1 ? "" : "s"} (${sizeWords(p.bytes ?? 0)}) in it as the first step.`,
     leftOut: p.refuse ? [] : [...(p.leftOut ?? []).map((l) => `${l.path}: ${l.why}`), ...(p.leftOutMore ? [`and ${p.leftOutMore} more`] : [])],
     gitignore: !p.refuse && p.gitignore ? "A .gitignore file is added that names what is left out." : null,
     link: p.git === false ? p.getGit ?? GET_GIT : null
@@ -350,7 +350,7 @@ function ticks(from, to, clock) {
  */
 export function appView(report, { now = report?.at ?? Date.now(), clock = localClock, offline = false } = {}) {
   if (offline || !report) {
-    return { mood: "offline", now, headline: "cli-baton isn't answering. It may still be starting, or it stopped.", detail: null, needs: [], finished: [], dismissed: [], finishedEmpty: null, agents: [], paused: false, timeline: { now, from: now - 8 * H, to: now, spans: [], marks: [], ticks: ticks(now - 8 * H, now, clock), empty: "Nothing to show until cli-baton answers." } };
+    return { mood: "offline", now, headline: "cli-baton isn't answering. It may still be starting, or it stopped. If this stays, close cli-baton and open it again.", detail: null, needs: [], finished: [], dismissed: [], finishedEmpty: null, agents: [], paused: false, timeline: { now, from: now - 8 * H, to: now, spans: [], marks: [], ticks: ticks(now - 8 * H, now, clock), empty: "Nothing to show until cli-baton answers." } };
   }
   const running = (report.relays ?? []).filter((r) => r.phase === "running");
   const waiting = (report.relays ?? []).filter((r) => r.phase === "waiting");
@@ -427,7 +427,7 @@ export function momentAt(view, t, { clock = localClock } = {}) {
  * The command line keeps its own, fuller help (settings.js); the values are the same.
  */
 const SETTING_WORDS = {
-  takeover: { label: "Take over by itself at a limit", help: "When Claude Code or Codex stops at its limit, another agent finishes the task." },
+  takeover: { label: "Finish it by itself at a limit", help: "When Claude Code or Codex stops at its limit, another agent finishes the task." },
   "use-leftover": { label: "Use leftover usage", help: "Tasks you saved for later run on usage that would otherwise go unused." },
   screenshot: { label: "Pictures when done", help: "A finished task comes with pictures of the page it changed." },
   "hand-over": { label: "Hand over before the limit", help: "When an agent is nearly out of usage, its task can move to another one before it is cut off.", choices: { off: "Off", ask: "Ask me", auto: "By itself" } },
@@ -474,10 +474,10 @@ export function firstStart(setup) {
     }
     if (d.signedIn === false) return { name, adapter: d.adapter, state: "signed-out", line: `Installed, not signed in. Open ${name} and sign in, then check again.`, link: null };
     if (d.signedIn === true) return { name, adapter: d.adapter, state: "ready", line: "Installed and signed in.", link: null };
-    return { name, adapter: d.adapter, state: "unknown", line: "Installed. Whether it is signed in couldn't be read.", link: null };
+    return { name, adapter: d.adapter, state: "unknown", line: "Installed. Whether it is signed in couldn't be read: open it and check that you are signed in.", link: null };
   });
   const ready = agents.filter((a) => a.state === "ready" || a.state === "unknown").length;
-  const git = setup?.git === false ? { line: "Git isn't on this computer. cli-baton keeps every step of the work with it, on a branch of its own, so it is needed.", link: { label: "Get Git for Windows", url: "https://git-scm.com/install/windows" } } : null;
+  const git = setup?.git === false ? { line: "Git isn't on this computer. cli-baton keeps every step of the work in it, apart from your own, so it is needed.", link: { label: "Get Git for Windows", url: "https://git-scm.com/install/windows" } } : null;
   const summary = !ready ? "No agent is ready yet. Install one of these and sign in, then check again."
     : ready === 1 ? "One agent is ready. With a second one, cli-baton can finish the work when the first is at its limit."
     : git ? "Your agents are ready. Install Git too, then cli-baton can start."

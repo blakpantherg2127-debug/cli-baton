@@ -232,7 +232,7 @@ async function act(a, btn) {
       : a.path === "/keep" ? { path: "/undo", body: { project: a.body.project, id: a.body.id } } : null;
     // Keep it and Undo it say what they did, in the words cli-baton chose (D-362).
     if ((a.path === "/keep" || a.path === "/undo") && r?.text) { toast(r.text, undo); await load(); return; }
-    toast({ "/pickup": "Started: another agent is finishing it on a branch of its own.", "/resume": "Resumed where it stopped.", "/pr": "Opening the pull request…", "/open-folder": "Opening the folder…", "/git-setup": "It is a git project now, with a first commit of its files.", "/hand-over": "Asking the session to finish its step and hand over…", "/dismiss": a.body?.undo ? "Brought back." : "Left out of the list. Nothing was deleted.", "/settings": "Settings are back to the defaults. The old file is kept beside the new one." }[a.path] ?? "Done.", undo);
+    toast({ "/pickup": "Started: another agent is finishing it. Your own files stay as they are.", "/resume": "Resumed where it stopped.", "/pr": "Opening the pull request…", "/open-folder": "Opening the folder…", "/git-setup": "It is a git project now, with its files saved in it.", "/hand-over": "Asking the session to finish its step and hand over…", "/dismiss": a.body?.undo ? "Brought back." : "Left out of the list. Nothing was deleted.", "/settings": "Settings are back to the defaults. The old file is kept beside the new one." }[a.path] ?? "Done.", undo);
     if (r?.log) console.info("log:", r.log);
   } catch (e) {
     if ((a.path === "/keep" || a.path === "/undo") && e.status === 409) refusals.set(refusalKey(a.body), { why: e.message, path: a.path, body: a.body });
@@ -366,7 +366,7 @@ function dismissedPart() {
 function finishedPage() {
   if (!view.finished.length) return [h2("Finished"), el("p", { class: "lead", text: view.mood === "offline" ? "Unknown until cli-baton answers." : view.finishedEmpty ?? NOTHING_FINISHED }), ...dismissedPart()];
   // The title and the buttons on one row, then "What was checked" across the whole width (found by hand: under half).
-  return [h2("Finished"), el("p", { class: "lead", text: "Each one stays on a branch of its own until you keep it." }), ...view.finished.map((f) => el("div", { class: "li done" }, [
+  return [h2("Finished"), el("p", { class: "lead", text: "Each one stays apart from your own work until you keep it." }), ...view.finished.map((f) => el("div", { class: "li done" }, [
     el("div", {}, [
       el("b", {}, [f.title, el("span", { class: `chip ${f.verified ? "good" : "warn"}`, text: f.verified ? "checked" : "not fully checked" })]),
       el("small", { text: f.line })
@@ -424,14 +424,14 @@ function wordsPart(item, where) {
     catch (err) { btn.disabled = false; toast(`Not sent, and your words are kept: ${err.message}`); return; }
     try { localStorage.removeItem(key); } catch { /* none kept */ }
     sentWords.set(key, { words, run: w.run });
-    toast("Received. It carries on from its branch with your words.");
+    toast("Received. It carries on with your words.");
     await load();
   } }, "Send");
   return el("details", { class: "words", "data-keep": `words|${where}|${key}` }, [
     el("summary", { text: w.label }),
     el("label", { for: id, text: `What should be different? Say it in your own words.` }),
     box,
-    el("p", { id: `${id}-hint`, class: "hint", text: w.path === "/answer" ? "It carries on from its branch with your words. With none, it keeps the tests as they were and changes the code." : "It carries on from its branch with your words." }),
+    el("p", { id: `${id}-hint`, class: "hint", text: w.path === "/answer" ? "It carries on from where it is, with your words. With none, it keeps the tests as they were and changes the code." : "It carries on from where it is, with your words." }),
     el("div", { class: "acts" }, [send]),
     sent != null ? el("p", { class: "state", role: "status", text: `Received: “${sent.length > 120 ? `${sent.slice(0, 119)}…` : sent}”` }) : null
   ]);
@@ -453,7 +453,7 @@ function fileChanges(f, x) {
     body.replaceChildren(el("p", { class: "muted", role: "status", text: "Reading the changes…" }));
     let d;
     try { d = await api(`/diff?project=${encodeURIComponent(f.source.project)}&id=${encodeURIComponent(f.source.id)}&file=${encodeURIComponent(x.file)}`); }
-    catch (err) { body.replaceChildren(el("p", { role: "status", text: `Couldn't read the changes: ${err.message}` })); return; }
+    catch (err) { body.replaceChildren(el("p", { role: "status", text: `Couldn't read the changes: ${err.message}. Close the file and open it again to try once more.` })); return; }
     diffs.set(key, d); fill(d);
   } }, [el("summary", {}, [el("code", { text: x.file }), el("span", { class: "count", text: ` +${x.added} −${x.removed}`, "aria-label": `, ${x.added} lines added, ${x.removed} removed` })]), body]);
   return box;
@@ -601,7 +601,7 @@ function phonePart() {
   if (s?.done) out.push(el("div", { class: "li phone" }, [el("div", {}, [el("p", { class: "lead", text: s.saved ? `${name(s.kind)} is set up.` : `${name(s.kind)} wasn't set up.` }), ...s.lines.map((l) => el("p", { text: l })),
     el("div", { class: "acts" }, [el("button", { type: "button", class: "do", onclick: () => phoneStep("/phone/clear") }, "Done")])])]));
   for (const c of phone.set) out.push(el("div", { class: "li" }, [el("div", {}, [el("b", { text: c.name }), el("small", { text: c.canRemove ? "Gets a message when a task is done, stuck, or needs you." : `Set in ${c.from}, so it is changed there.` })]),
-    el("div", { class: "acts" }, [el("button", { type: "button", class: "do quiet", onclick: async () => { await phoneStep("/phone/test", { kind: c.kind }); toast(phone?.ok === false ? `The test message didn't arrive: ${phone.reason ?? "no reason given"}.` : `A test message went to ${c.name}.`); } }, "Send a test"),
+    el("div", { class: "acts" }, [el("button", { type: "button", class: "do quiet", onclick: async () => { await phoneStep("/phone/test", { kind: c.kind }); toast(phone?.ok === false ? `The test message didn't arrive: ${String(phone.reason ?? "no reason given").replace(/[.\s]+$/, "")}. If it keeps happening, turn it off and set it up again.` : `A test message went to ${c.name}.`); } }, "Send a test"),
       c.canRemove ? el("button", { type: "button", class: "do quiet", onclick: () => phoneStep("/phone/remove", { kind: c.kind }) }, "Turn off") : null])]));
   const more = phone.services.filter((x) => !phone.set.some((c) => c.kind === x.kind));
   if (!s?.done && more.length) out.push(el("div", { class: "li" }, [el("div", {}, [el("b", { text: phone.set.length ? "Add another" : "Get a message on your phone" }), el("small", { text: "When a task is done, stuck, or needs you. Pick one; it shows each step and sends a test message." })]),
@@ -612,7 +612,7 @@ const SWITCHES = ["takeover", "use-leftover", "screenshot"], CHOICES = ["hand-ov
 function settingsPage() {
   const out = [h2("Settings")];
   if (!settings) return [...out, el("p", { class: "lead", text: "Loading…" })];
-  if (settings.error) return [...out, el("p", { class: "lead", text: `Settings can't be read right now: ${settings.error}` })];
+  if (settings.error) return [...out, el("p", { class: "lead", text: `Settings can't be read right now: ${settings.error}. Open Settings again in a moment.` })];
   out.push(...phonePart()); // near the top, where someone looks for it
   const by = new Map(settings.settings.map((s) => [s.name, s]));
   for (const name of SWITCHES) {
