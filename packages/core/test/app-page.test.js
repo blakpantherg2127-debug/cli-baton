@@ -84,7 +84,7 @@ test("Dismiss can be undone: the same request with undo brings the task back", a
 
 test("a question is answered from the page: Accept resumes with the changes accepted, Not this way with a correction", async () => {
   const proj = tmp("app-proj-");
-  const question = { kind: "test-changes", tests: 1, changes: [{ file: "a.test.js", old: "expect(x).toBe(1)", new: "expect(x).toBe(2)" }] };
+  const question = { kind: "test-changes", tests: 1, changes: [{ file: "a.test.js", old: "expect(x).toBe(1)", new: "expect(x).toBe(2)", oldMark: [15, 16], newMark: [15, 16] }, { file: "b.test.js", old: "a", new: "b", oldMark: [0, 9], newMark: ["0", 1] }] };
   writeRelay({ stateDir: join(proj, ".clibaton") }, { version: 1, id: "q1", repo: proj, goal: "Change x", branch: "baton/relay-q1", status: "stuck", startedAt: 1, endedAt: 2, turns: [{ n: 1, target: "codex", at: 2 }], question });
   writeRelay({ stateDir: join(proj, ".clibaton") }, { version: 1, id: "s1", worktree: true, repo: proj, goal: "Other", branch: "baton/relay-s1", status: "stuck", startedAt: 1, endedAt: 2, turns: [{ n: 1, target: "codex", at: 2 }] });
   const calls = [];
@@ -94,7 +94,10 @@ test("a question is answered from the page: Accept resumes with the changes acce
     const report = await (await fetch(s.url + "/dashboard.json", { headers: { authorization: "Bearer app-page-token-0123456789abcd" } })).json();
     const q = report.finished.find((r) => r.ref === "q1").question;
     assert.deepEqual([q.changed, q.removed, q.more], [1, 0, 0]);
-    assert.deepEqual(q.changes, [{ kind: "changed", file: "a.test.js", old: "expect(x).toBe(1)", new: "expect(x).toBe(2)", name: null }]);
+    assert.deepEqual(q.changes, [
+      { kind: "changed", file: "a.test.js", old: "expect(x).toBe(1)", new: "expect(x).toBe(2)", name: null, oldMark: [15, 16], newMark: [15, 16] },
+      { kind: "changed", file: "b.test.js", old: "a", new: "b", name: null, oldMark: null, newMark: null }
+    ], "the differing part is passed on only where it fits its line");
     assert.equal((await post({ project: proj, id: "q1", answer: "accept" })).status, 200);
     assert.deepEqual(calls[0], { cwd: proj, id: "q1", extra: ["--allow-test-changes"] });
     assert.equal((await post({ project: proj, id: "q1", answer: "refuse" })).status, 200);
