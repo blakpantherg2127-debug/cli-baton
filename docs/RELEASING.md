@@ -58,6 +58,14 @@ update. Nothing here is automatic: every step that publishes something is done b
 7. **Publish release** (not as a pre-release). From then on, installed apps that check for updates offer it.
 8. Optionally, publish to npm: `npm publish -w cli-baton` (needs an npm account with two-factor sign-in).
 9. Take the README's Windows section out of draft (#314) so it links to the release.
+10. Optionally, winget and Homebrew. `packaging/` holds a winget manifest and a Homebrew formula for this
+    version, checked by the `packaging` workflow with winget's and Homebrew's own tools, and submitted nowhere.
+    To offer them, put in the real checksums first: in `packaging/winget/cli-baton.installer.yaml` the
+    installer's (the first word of `cli-baton-setup.exe.sha256`, in quotes), and in
+    `packaging/homebrew/cli-baton.rb` the tag's source archive's
+    (`curl -sL https://github.com/blakpantherg2127-debug/cli-baton/archive/refs/tags/vX.Y.Z.tar.gz | shasum -a 256`).
+    Then submit the manifest to `microsoft/winget-pkgs` (with `wingetcreate submit`) and the formula to a tap
+    of your own or to `homebrew/core`, each under its own rules. Both need an account there.
 
 ## Signing the installer
 

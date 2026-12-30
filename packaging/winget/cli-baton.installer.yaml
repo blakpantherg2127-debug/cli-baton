@@ -1,0 +1,24 @@
+# yaml-language-server: $schema=https://aka.ms/winget-manifest.installer.1.9.0.schema.json
+# The Windows installer of a release, for winget. Submitted nowhere: docs/RELEASING.md says when and how.
+# InstallerSha256 is the release's own, from cli-baton-setup.exe.sha256; until a release exists it is zeros.
+PackageIdentifier: CliBaton.CliBaton
+PackageVersion: 0.2.0
+InstallerType: exe
+Scope: user
+InstallModes:
+  - silent
+  - silentWithProgress
+InstallerSwitches:
+  Silent: --silent
+  SilentWithProgress: --silent
+UpgradeBehavior: install
+# What the installer writes under Installed apps, so winget knows the install as this package.
+AppsAndFeaturesEntries:
+  - DisplayName: cli-baton
+    Publisher: cli-baton
+Installers:
+  - Architecture: x64
+    InstallerUrl: https://github.com/blakpantherg2127-debug/cli-baton/releases/download/v0.2.0/cli-baton-setup.exe
+    InstallerSha256: "0000000000000000000000000000000000000000000000000000000000000000"
+ManifestType: installer
+ManifestVersion: 1.9.0

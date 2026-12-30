@@ -1,0 +1,23 @@
+# yaml-language-server: $schema=https://aka.ms/winget-manifest.defaultLocale.1.9.0.schema.json
+PackageIdentifier: CliBaton.CliBaton
+PackageVersion: 0.2.0
+PackageLocale: en-US
+Publisher: cli-baton
+PublisherUrl: https://github.com/blakpantherg2127-debug/cli-baton
+PackageName: cli-baton
+PackageUrl: https://github.com/blakpantherg2127-debug/cli-baton
+License: MIT
+LicenseUrl: https://github.com/blakpantherg2127-debug/cli-baton/blob/main/LICENSE
+ShortDescription: When Claude Code or Codex stops at its usage limit, another of your agents finishes the task.
+Description: |-
+  Keep using Claude Code or Codex as you do now. When one stops at its usage limit, cli-baton hands the task to
+  another of your agents, on a git branch of its own, and your project's tests and a separate check decide when
+  it is done. When every agent is at its limit, it waits for the first reset. It runs on your computer.
+Tags:
+  - ai
+  - claude-code
+  - codex
+  - coding-agent
+ReleaseNotesUrl: https://github.com/blakpantherg2127-debug/cli-baton/blob/main/CHANGELOG.md
+ManifestType: defaultLocale
+ManifestVersion: 1.9.0
