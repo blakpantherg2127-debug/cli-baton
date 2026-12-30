@@ -12,3 +12,8 @@
 ## Decision
 - **D-359 The raw turns of a hand-over get a budget of about 12,000 tokens; the rest goes to a file beside it.**
   The structured part says what the older turns decided; their full words stay readable, not sent.
+- **Every request of the person reaches the next agent.** Measured on 11 real sessions after the budget: none
+  was above 20,300 tokens, and 139 of the person's 142 requests were still in what is sent. The other 3 were in
+  older turns that the structured part didn't hold. Each such request now goes in a list of its own, one line of
+  at most 200 characters each, checked against the shortest form of the structured part, and the list is never
+  cut.
