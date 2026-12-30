@@ -226,6 +226,18 @@ body:has(.app.panel) { overflow-x: hidden; overflow-y: auto; }
 .li .review .cmd, .card .review .cmd { display: grid; grid-template-columns: 1fr auto; column-gap: 8px; align-items: center; }
 .li .review .cmd small, .card .review .cmd small { grid-column: 1 / -1; }
 .li .review .state { color: var(--ink); font-weight: 600; }
+/* Phone messages, set up here (D-366): a row near the top of Settings that opens; one step at a time. */
+.li.phone-row { display: block; }
+.li.phone-row > summary { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; cursor: pointer; list-style: none; }
+.li.phone-row > summary::-webkit-details-marker { display: none; }
+.li.phone-row > summary small { color: var(--ink-2); }
+.li.phone-row > summary::after { content: "›"; transform: rotate(90deg); color: var(--ink-2); }
+.li.phone-row[open] > summary::after { transform: rotate(-90deg); }
+.li.phone-row .phone-in { margin-top: 10px; display: grid; gap: 8px; }
+.li.phone p { margin: 4px 0; overflow-wrap: anywhere; }
+.li.phone label { display: block; margin: 8px 0 4px; font-weight: 600; }
+.li.phone input { width: 100%; box-sizing: border-box; font: inherit; font-size: 15px; padding: 8px 10px; border-radius: 10px; border: 1.5px solid var(--line); background: var(--paper); color: var(--ink); }
+.li.phone .hint { font-size: 13px; color: var(--ink-2); }
 /* Not this way (D-365): a box for the person's own words, as wide as the item, in the app's own type. */
 details.words { margin-top: 8px; }
 details.words summary { cursor: pointer; font-weight: 600; }
