@@ -136,6 +136,14 @@ test("Keep it works right after the work is done: the relay's own agents, finish
   });
 });
 
+test("an agent at work in the folder above makes Keep it wait, and it says which folder", async () => {
+  const p = project(), h = home(), above = dirname(p.dir), logs = join(h, ".claude", "projects", "x");
+  mkdirSync(logs, { recursive: true }); writeFileSync(join(logs, "s.jsonl"), JSON.stringify({ type: "user", cwd: above }) + "\n");
+  const r = await keepWork(p.box.st, p.dir, { save: p.box.save, env: env(h) });
+  assert.equal(r.ok, false);
+  assert.ok(r.why.includes(`has been working in ${above} in the last two minutes`), r.why);
+});
+
 test("Keep it refuses work that changed since it was shown", async () => {
   const p = project();
   const shown = git(p.dir, "rev-parse", "baton/relay-k1");

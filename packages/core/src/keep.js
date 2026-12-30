@@ -86,7 +86,7 @@ export function keepPlace(st, projectPath) {
 async function busyWhy(dir, { env, running = [], now = Date.now(), ended = null }) {
   if (running.some((r) => r.path && (inside(dir, r.path) || inside(r.path, dir)))) return "A task is still running in this folder. Try again once it has finished.";
   const agents = agentsWorking({ env, now, ended }).filter((a) => a.cwd && (inside(dir, a.cwd) || inside(a.cwd, dir)));
-  if (agents.length) return `${agents[0].tool === "codex" ? "Codex" : "Claude Code"} has been working in this folder in the last two minutes. Try again once it has finished.`;
+  if (agents.length) return `${agents[0].tool === "codex" ? "Codex" : "Claude Code"} has been working in ${lockKey(agents[0].cwd) === lockKey(dir) ? "this folder" : agents[0].cwd} in the last two minutes. Try again once it has finished.`;
   for (const [file, what] of [["MERGE_HEAD", "a merge"], ["rebase-merge", "a rebase"], ["rebase-apply", "a rebase"], ["CHERRY_PICK_HEAD", "a cherry-pick"], ["REVERT_HEAD", "a revert"], ["BISECT_LOG", "a bisect"]]) {
     const p = await git(dir, ["rev-parse", "--git-path", file], env);
     if (p.ok && existsSync(resolve(dir, p.out.trim()))) return `Git is in the middle of ${what} in this folder. Finish it or call it off first (your editor's git panel can do that), then try again.`;
