@@ -6,6 +6,8 @@
   diff is in files the next agent opened, edited or named. `--shape` prints what OpenCode, Pi, Gemini CLI and
   Antigravity keep on disk: kinds of files, folder patterns, key names, types, sizes and database columns, with
   every value left out. A test feeds both made-up secrets and fails on any that come out.
+  `--shape` joins the same table of one kind of database into one line, with how many databases and their rows
+  (found for real: one block per database, 4,162 lines).
 
 ## Decision
 - **D-351 Measurements of real sessions are taken where the sessions are, and only numbers and the agents' own
