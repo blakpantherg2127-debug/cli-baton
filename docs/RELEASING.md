@@ -5,9 +5,11 @@ update. Nothing here is automatic: every step that publishes something is done b
 
 ## What a release is
 
-- A **git tag** `vX.Y.Z` on `main`, with the version in `packages/core/package.json` and in the
-  `AssemblyVersion` of `windows/app/CliBatonApp.cs` and `windows/setup/Setup.cs` (a test checks the three
-  agree: `packages/core/test/app-release.test.js`).
+- A **git tag** `vX.Y.Z` on `main` (exactly that form: the app's update check reads the version from it), with
+  the version in `packages/core/package.json` and in the `AssemblyVersion` and `AssemblyFileVersion` of
+  `windows/app/CliBatonApp.cs` and `windows/setup/Setup.cs` (a test checks they agree:
+  `packages/core/test/app-release.test.js`). The first release with the Windows app is 0.2.0, which is
+  already the version in all of them.
 - A **GitHub release** for that tag with two files, named exactly `cli-baton-setup.exe` and
   `cli-baton-setup.exe.sha256`. The Windows app's update check reads
   `https://api.github.com/repos/blakpantherg2127-debug/cli-baton/releases/latest` and looks for those two
@@ -19,24 +21,29 @@ update. Nothing here is automatic: every step that publishes something is done b
 ## Before: check
 
 1. `main` is green, including both Windows jobs (`windows-app.yml`) and the clean-room quickstart.
-2. Fold the change notes and read them once as a user would:
-   `node scripts/fold-changes.mjs`, then give the `CHANGELOG.md` heading its date.
-3. Bump the version in the three places above, and run, from the repository root:
-   `npm test`, `npm run typecheck`, `npm run pack:check`,
-   `npm run scan-secrets`.
-4. On a real Windows PC, with the installer from the step below (before it is published):
+2. Fold the change notes: `node scripts/fold-changes.mjs`, then give the `CHANGELOG.md` heading its date. For
+   0.2.0 that is over 500 lines written for people who work on cli-baton, so it is not the release's notes.
+3. Write the release's notes for someone who has never seen cli-baton, in at most 15 lines: what it is, what
+   is new for them, how to install it, and what Windows will say about an unsigned installer (see Signing).
+   End with a link to `CHANGELOG.md` for the rest.
+4. Unless this release's version is already there, change it in the places above. Then run, from the
+   repository root: `npm test`, `npm run typecheck`, `npm run pack:check` and
+   `npm run scan-secrets -- --all` (without `--all` it looks only at staged changes, which are none here).
+5. On a real Windows PC, with the installer from the step below (before it is published):
    install, first start, every page, the panel by the clock, pause and resume, a second start, close and
    reopen, and uninstall. Also install it over the previous release with the window open, and check that
    settings, "Start with Windows" and history are still there. Note what SmartScreen says when you open the
    downloaded file (see Signing).
-5. If an agent's CLI changed since the last release, run `scripts/real-agent-run.ps1` once with real sign-ins
+6. If an agent's CLI changed since the last release, run `scripts/real-agent-run.ps1` once with real sign-ins
    (see `docs/internal/REAL-AGENT-RUN.md`).
 
 ## The release
 
-1. Commit the version bump and the folded changes on `main`, then tag it:
+1. Land the folded changes (and the version, if it changed) on `main` through a pull request, then tag
+   that commit:
    `git tag -a vX.Y.Z -m "cli-baton X.Y.Z"` and `git push origin vX.Y.Z`.
-2. In GitHub: **Actions → windows-release → Run workflow**, on the tag, with the version `X.Y.Z`. It builds
+2. In GitHub: **Actions → windows-release → Run workflow**, choose the tag under "Use workflow from", and
+   give the version `X.Y.Z`. It builds
    the installer, installs it, starts it, uninstalls it on a clean runner, and keeps
    `cli-baton-setup-X.Y.Z` as the run's artifact. It can't write to the repository and publishes nothing.
 3. Download the artifact, unzip it, and check the file against its checksum (PowerShell):
@@ -44,9 +51,9 @@ update. Nothing here is automatic: every step that publishes something is done b
    `cli-baton-setup.exe.sha256`.
 4. If you sign (below), sign now, then write the checksum again, since signing changes the file:
    `"$((Get-FileHash cli-baton-setup.exe -Algorithm SHA256).Hash.ToLower())  cli-baton-setup.exe" | Set-Content cli-baton-setup.exe.sha256`.
-5. **Releases → Draft a new release**, choose the tag, paste that version's `CHANGELOG.md` section as the notes,
-   attach the two files under their exact names, and save it as a **draft**.
-6. Download the installer from the draft and run step 4 of "Before" with it.
+5. **Releases → Draft a new release**, choose the tag, paste the notes from step 3 of "Before", attach the two
+   files under their exact names, and save it as a **draft**.
+6. Download the installer from the draft and run step 5 of "Before" with it.
 7. **Publish release** (not as a pre-release). From then on, installed apps that check for updates offer it.
 8. Optionally, publish to npm: `npm publish -w cli-baton` (needs an npm account with two-factor sign-in).
 9. Take the README's Windows section out of draft (#314) so it links to the release.

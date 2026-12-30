@@ -10,6 +10,7 @@
 // State lives in <stateDir>/relay.json, so `cli-baton relay --resume` picks up after an
 // interruption (Ctrl-C, a closed terminal, a reboot).
 import { many, resetWords, times, windowLabel } from "./words.js";
+import { sleepUntil } from "./sleep-until.js";
 import { windowsFor } from "./usage-read.js";
 import { unusedResets } from "./quota.js";
 import { claudeSessions, codexSessions, realPath, realFile } from "./locate.js";
@@ -796,7 +797,8 @@ async function runRelay(gw, o) {
   const info = o.info ?? ((s) => process.stderr.write(`${s}\n`));
   const out = o.out ?? process.stdout;
   const now = o.now ?? Date.now;
-  const sleep = o.sleep ?? ((ms, signal) => new Promise((res) => { const t = setTimeout(res, ms); signal?.addEventListener("abort", () => { clearTimeout(t); res(); }, { once: true }); }));
+  // By the clock, not a timer alone: a computer that slept through the reset carries on once it wakes (D-344).
+  const sleep = o.sleep ?? ((ms, signal) => sleepUntil(now() + ms, signal, { now, stepMs: o.wakeCheckMs }));
   const notify = o.notify ?? (() => {});
   // Phone notifications (D-160): done, stuck, waiting for a reset and needs-review. A failure is a
   // warning, never the relay's failure. Only the folder's name, the status, one line and the PR link go.

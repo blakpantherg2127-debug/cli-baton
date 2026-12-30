@@ -24,6 +24,12 @@ if (panel) { app.classList.add("panel"); $("panel-acts").hidden = false; }
 // The token comes in the address's #fragment (it never reaches a server log); kept for this window only.
 const fromHash = new URLSearchParams(location.hash.slice(1)).get("token");
 if (fromHash) { sessionStorage.setItem("cli-baton-token", fromHash); history.replaceState(null, "", location.pathname + location.search); }
+// `cli-baton app` opens the browser with a one-time code, never the token (D-349): traded for it once.
+const once = new URLSearchParams(location.hash.slice(1)).get("once");
+if (once) {
+  history.replaceState(null, "", location.pathname + location.search);
+  try { const r = await fetch("/once", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ code: once }) }); if (r.ok) sessionStorage.setItem("cli-baton-token", (await r.json()).token); } catch { /* the page says it can't reach cli-baton */ }
+}
 const token = sessionStorage.getItem("cli-baton-token") ?? "";
 
 /** Builds an element: el("button", { class: "do", onclick }, "text" | [children]). Text is always text. */

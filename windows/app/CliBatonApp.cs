@@ -66,6 +66,14 @@ namespace CliBaton
                 File.WriteAllText(args[ver + 3], "matches: " + (held != null) + "\r\nchangeable while held: " + (held != null && changeable) + "\r\nran while held: " + ran);
                 return 0;
             }
+            // For CI: the icon by the clock and its words for a mood, as a picture and a line (--icon-shot running out.png).
+            int shot = Array.IndexOf(args, "--icon-shot");
+            if (shot >= 0 && shot + 2 < args.Length)
+            {
+                using (var icon = Icons.Draw(32, args[shot + 1])) using (var bmp = icon.ToBitmap()) bmp.Save(args[shot + 2], System.Drawing.Imaging.ImageFormat.Png);
+                File.WriteAllText(args[shot + 2] + ".txt", Icons.Tip(args[shot + 1]));
+                return 0;
+            }
             var opts = Options.Parse(args);
             bool first;
             using (var mutex = new Mutex(true, MutexName, out first))
@@ -485,6 +493,7 @@ namespace CliBaton
 
         void Started(bool ok)
         {
+            engineMs = (long)(DateTime.Now - Process.GetCurrentProcess().StartTime).TotalMilliseconds;
             engineOk = ok;
             if (!ok) Log.Write("engine: " + engine.Problem);
             // At login (--tray) nothing is drawn until you open it: no browser runs while the window is hidden.
@@ -572,7 +581,7 @@ namespace CliBaton
         void SetState(string m, string h, bool p)
         {
             mood = m ?? "loading"; headline = h ?? ""; paused = mood == "paused";
-            var tip = mood == "needs-you" ? "cli-baton: needs you" : mood == "paused" ? "cli-baton: paused" : mood == "running" ? "cli-baton: working" : mood == "offline" ? "cli-baton: not answering" : "cli-baton";
+            var tip = Icons.Tip(mood);
             tray.Text = tip.Length > 63 ? tip.Substring(0, 63) : tip;
             var old = tray.Icon;
             tray.Icon = Icons.Tray(mood);
@@ -680,16 +689,19 @@ namespace CliBaton
         {
             if (opts.SmokeOut == null || smoked) return;
             smoked = true;
+            shownMs = (long)(DateTime.Now - Process.GetCurrentProcess().StartTime).TotalMilliseconds;
             string shot = null;
             if (ok && opts.SmokeShot != null) { await Task.Delay(1500); shot = await window.CaptureTo(opts.SmokeShot) ? opts.SmokeShot : null; }
             // How big the page draws, for CI's check of Windows' text size (1 at 100% on a 100% screen).
             var dpr = ok ? await window.Script("window.devicePixelRatio") : null;
-            var json = "{\"ok\":" + (ok ? "true" : "false") + ",\"mood\":" + Json.Quote(mood) + ",\"headline\":" + Json.Quote(headline) + ",\"problem\":" + Json.Quote(problem) + ",\"node\":" + Json.Quote(engine.Node) + ",\"entry\":" + Json.Quote(engine.Entry) + ",\"webview\":" + Json.Quote(env != null ? env.BrowserVersionString : null) + ",\"shot\":" + Json.Quote(shot) + ",\"dpr\":" + (dpr ?? "null") + ",\"restarted\":" + (restartedOnce ? "true" : "false") + "}";
+            var json = "{\"ok\":" + (ok ? "true" : "false") + ",\"mood\":" + Json.Quote(mood) + ",\"headline\":" + Json.Quote(headline) + ",\"problem\":" + Json.Quote(problem) + ",\"node\":" + Json.Quote(engine.Node) + ",\"entry\":" + Json.Quote(engine.Entry) + ",\"webview\":" + Json.Quote(env != null ? env.BrowserVersionString : null) + ",\"shot\":" + Json.Quote(shot) + ",\"dpr\":" + (dpr ?? "null") + ",\"restarted\":" + (restartedOnce ? "true" : "false") + ",\"engineMs\":" + engineMs + ",\"shownMs\":" + shownMs + "}";
             File.WriteAllText(opts.SmokeOut, json);
             ExitCode = ok ? 0 : 1;
             Quit();
         }
         bool smoked;
+        // CI's timings, from the app's start: the dashboard answering, and the page showing its first state.
+        long engineMs = -1, shownMs = -1;
 
         /// <summary>
         /// CI: the memory of the app and every process it started (WebView2's, Node's), with the window open,
@@ -1238,7 +1250,14 @@ namespace CliBaton
         public static Icon App() { return Draw(32, "idle"); }
         public static Icon Tray(string mood) { return Draw(SystemInformation.SmallIconSize.Width, mood); }
 
-        static Icon Draw(int size, string mood)
+        /// <summary>The words that show when the pointer rests on the icon.</summary>
+        public static string Tip(string mood)
+        {
+            // Every mood that the icon marks has words: "cli-baton" alone said nothing while a task waited for a reset.
+            return mood == "needs-you" || mood == "failed" ? "cli-baton: needs you" : mood == "paused" ? "cli-baton: paused" : mood == "running" ? "cli-baton: working" : mood == "waiting" ? "cli-baton: waiting for a limit to reset" : mood == "finished" ? "cli-baton: done, ready to review" : mood == "offline" ? "cli-baton: not answering" : "cli-baton";
+        }
+
+        public static Icon Draw(int size, string mood)
         {
             using (var bmp = new Bitmap(size, size))
             {

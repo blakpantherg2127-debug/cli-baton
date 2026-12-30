@@ -40,6 +40,9 @@ your machine, the measurements in full and the other commands. Building on cli-b
   `.clibaton/lessons.json` and given to every later agent in that project, whichever tool it is.
   Only what cli-baton saw happen goes in, never an agent's own claims. `cli-baton lessons` shows
   it; `--add "<note>"` adds your own.
+- **The app's screen in your browser.** `cli-baton app` opens the screen the Windows app shows (what needs you,
+  what is working or waiting for a reset, finished work to review) in your browser, on macOS and Linux too. It
+  runs until Ctrl-C. The browser gets a link that works once, not your token.
 - **One page for all of it.** `cli-baton dashboard` serves a local page with every running,
   waiting and queued relay on this machine (which agent is on it now, how many turns, when it
   resumes), each agent's state, usage window and reset time, the tokens and dollars spent, and

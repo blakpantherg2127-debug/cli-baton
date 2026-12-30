@@ -1,5 +1,5 @@
 // Fake `codex app-server` for CI: newline-delimited JSON-RPC without a "jsonrpc" field, like the
-// real one. FAKE_AS_MODE: ok | approval | fail | hang. Logs every request to FAKE_AS_LOG.
+// real one. FAKE_AS_MODE: ok | approval | fail | hang | mute (answers nothing at all, as a stuck Codex). Logs every request to FAKE_AS_LOG.
 import { appendFileSync } from "node:fs";
 
 const mode = process.env.FAKE_AS_MODE ?? "ok";
@@ -21,6 +21,7 @@ process.stdin.on("data", (c) => {
 
 function handle(m) {
   log(m);
+  if (mode === "mute") return;
   if (m.id != null && m.method === undefined) { // response to our approval request
     const k = pendingApproval.get(m.id);
     if (k) { pendingApproval.delete(m.id); finishTurn(k.threadId, `approval answer: ${JSON.stringify(m.result)}`); }
