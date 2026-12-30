@@ -260,8 +260,8 @@ test("only the original tests fail and the agent, told so, changed nothing: the 
   assert.doesNotMatch(st.summary, /isn't verified/);
   const { command, ...q } = st.question;
   assert.deepEqual(q, { kind: "test-changes", tests: 2, changed: 2, removed: 0, skipped: 0, deleted: 0, more: 0, changes: [
-    { kind: "changed", file: "tests/a.js", old: ORIG_A.trim(), new: FIT_A.trim() },
-    { kind: "changed", file: "tests/b.js", old: ORIG_B.trim(), new: FIT_B.trim() }
+    { kind: "changed", file: "tests/a.js", old: ORIG_A.trim(), new: FIT_A.trim(), oldMark: [36, 37], newMark: [36, 37] },
+    { kind: "changed", file: "tests/b.js", old: ORIG_B.trim(), new: FIT_B.trim(), oldMark: [36, 37], newMark: [36, 38] }
   ] });
   assert.match(command, /^git diff [0-9a-f]{12} HEAD -- tests\/a\.js tests\/b\.js$/, "how to see every change");
   // A resume, whatever its answer, takes the question away.

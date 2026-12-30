@@ -170,13 +170,15 @@ export function turnSpans(st, now, alive) {
   return out;
 }
 /** A relay's question as the report gives it (D-355): counts, up to 20 changes as text, and how to see the rest. */
+// The part of a line that differs, as [start, end], only where it fits that line.
+const mark = (m, text) => (Array.isArray(m) && m.length === 2 && m.every(Number.isInteger) && typeof text === "string" && 0 <= m[0] && m[0] <= m[1] && m[1] <= text.length ? [m[0], m[1]] : null);
 function questionRow(q) {
   const n = (x) => (Number.isFinite(x) ? x : 0), str = (x) => (x == null ? null : String(x));
   const kinds = new Set(["changed", "removed", "skipped", "deleted"]);
   return {
     tests: q.tests ?? null, changed: n(q.changed ?? q.tests), removed: n(q.removed), skipped: n(q.skipped), deleted: n(q.deleted), more: n(q.more),
     command: typeof q.command === "string" ? q.command.slice(0, 400) : null,
-    changes: (q.changes ?? []).slice(0, 20).map((c) => ({ kind: kinds.has(c.kind) ? c.kind : "changed", file: String(c.file ?? ""), old: str(c.old), new: str(c.new), name: str(c.name) }))
+    changes: (q.changes ?? []).slice(0, 20).map((c) => ({ kind: kinds.has(c.kind) ? c.kind : "changed", file: String(c.file ?? ""), old: str(c.old), new: str(c.new), name: str(c.name), oldMark: mark(c.oldMark, c.old), newMark: mark(c.newMark, c.new) }))
   };
 }
 /** Each live requirement, whether its latest evidence held, and how it was shown, in words for the app. */

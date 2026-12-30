@@ -42,14 +42,33 @@ export function differingPart(a, b, around = 40, max = 160) {
   return [cut(a), cut(b)];
 }
 
-const snapName = (s) => /exports\[`(.+?)`\]/.exec(String(s ?? ""))?.[1] ?? null;
+// A snapshot's key is the test's name and a number; the number means nothing to the person (found by hand: "step 1 1").
+const snapName = (s) => /exports\[`(.+?)`\]/.exec(String(s ?? ""))?.[1]?.replace(/\s+\d+$/, "") ?? null;
+
+// A line of markup, as the words it shows (found by hand: a snapshot line read `…nowrap"><span>+$0.00</span></div>`).
+const TAG = /<\/?[a-z][^<>]*>/gi;
+const ENTITIES = { amp: "&", lt: "<", gt: ">", quot: '"', apos: "'", nbsp: " ", "#39": "'" };
+export function visibleWords(line) {
+  const l = String(line ?? "");
+  if (!/<\/?[a-z][^<>]*>/i.test(l)) return l;
+  return l.replace(/\\"/g, '"').replace(TAG, " ").replace(/&(amp|lt|gt|quot|apos|nbsp|#39);/g, (_, e) => ENTITIES[e]).replace(/\s+/g, " ").trim();
+}
+
+/** Where two lines start and stop differing, as [start, end] in each: the part the page marks. */
+export function differingMarks(a, b) {
+  let p = 0;
+  while (p < a.length && p < b.length && a[p] === b[p]) p++;
+  let s = 0;
+  while (s < a.length - p && s < b.length - p && a[a.length - 1 - s] === b[b.length - 1 - s]) s++;
+  return [[p, a.length - s], [p, b.length - s]];
+}
 
 /**
  * What the work changed in existing test files, from `git diff -U0 <from> HEAD -- <test files>`: each removed
  * check, newly skipped test and deleted test file, then each changed expectation, old and new. Imports,
  * comments and changes of spacing only are left out and not counted. At most `max` are listed; `more` says
  * how many were left off.
- * @returns {{ list: Array<{kind:"removed"|"skipped"|"deleted"|"changed", file:string, old?:string|null, new?:string, name?:string}>, changed:number, removed:number, skipped:number, deleted:number, more:number }}
+ * @returns {{ list: Array<{kind:"removed"|"skipped"|"deleted"|"changed", file:string, old?:string|null, new?:string, name?:string, oldMark?:number[], newMark?:number[]}>, changed:number, removed:number, skipped:number, deleted:number, more:number }}
  */
 export function expectationChanges(diffText, { max = 20 } = {}) {
   const found = [];
@@ -70,11 +89,15 @@ export function expectationChanges(diffText, { max = 20 } = {}) {
     const pairs = Math.min(left.length, rest.length);
     for (let i = 0; i < pairs; i++) {
       if (squash(left[i]) === squash(rest[i])) continue; // spacing only
-      const [a, b] = differingPart(left[i], rest[i]);
+      // Markup is shown as its words, unless only the markup changed.
+      let wasWords = visibleWords(left[i]), nowWords = visibleWords(rest[i]);
+      if (squash(wasWords) === squash(nowWords)) { wasWords = left[i]; nowWords = rest[i]; }
+      const [a, b] = differingPart(wasWords, nowWords);
+      const [oldMark, newMark] = differingMarks(a, b);
       const name = snapName(left[i]) ?? hunkName;
-      found.push({ kind: "changed", file, old: a, new: b, ...(name ? { name } : {}) });
+      found.push({ kind: "changed", file, old: a, new: b, oldMark, newMark, ...(name ? { name } : {}) });
     }
-    for (const l of left.slice(pairs)) found.push({ kind: "removed", file, old: l.length > 160 ? `${l.slice(0, 159)}…` : l });
+    for (const w of left.slice(pairs).map(visibleWords)) found.push({ kind: "removed", file, old: w.length > 160 ? `${w.slice(0, 159)}…` : w });
   };
   for (const l of String(diffText ?? "").split(/\r?\n/)) {
     if (l.startsWith("diff --git ")) { flush(); file = null; gone = false; hunkName = null; continue; }

@@ -43,13 +43,27 @@ test("every changed expectation is shown, removed and skipped checks first, with
   assert.deepEqual([zero.old, zero.new], ["expect(fmt(0)).toBe('+$0.00');", "expect(fmt(0)).toBe('$0.00');"]);
   // A long line: the part that differs, with some text around it, and the test's name from the snapshot's key.
   const snap = r.list.find((c) => c.file === "src/table.test.js.snap");
-  assert.equal(snap.name, "renders the totals 1");
-  assert.ok(snap.old.includes("<td>+$0.00</td>") && snap.new.includes("<td>$0.00</td>"), snap.old);
+  assert.equal(snap.name, "renders the totals", "without the snapshot's number");
+  assert.ok(snap.old.includes(" +$0.00 ") && snap.new.includes(" $0.00 ") && !/[<>]/.test(snap.old + snap.new), "the visible words: " + snap.old);
   assert.ok(snap.old.length < 200 && snap.old.startsWith("…") && snap.old.endsWith("…"), snap.old);
   assert.deepEqual([r.changed, r.removed, r.skipped, r.deleted, r.more], [2, 1, 1, 1, 0], "the import, the comment and the spacing don't count");
   assert.equal(questionWords(r), "it changed what 2 existing tests expect, removed 1 check, skipped 1 test and deleted 1 test file");
   assert.equal(questionWords({ changed: 1, removed: 2 }), "it changed what 1 existing test expects and removed 2 checks");
   assert.equal(questionWords({ tests: 4 }), "it changed what 4 existing tests expect", "a question recorded before these counts still reads");
+});
+
+test("a changed snapshot shows its visible words, with the part that differs marked (found by hand)", () => {
+  // Found by hand: a snapshot line showed as markup, `…nowrap"><span>+$0.00</span></div>`, and its name as "step 1 1".
+  const row = (amount) => `  <div class="row" style="white-space:nowrap"><span class="label">Refund</span> <span class="amount">${amount}</span></div>\n`;
+  const r = expectationChanges(repoWith(
+    { "src/__snapshots__/steps.test.js.snap": `exports[\`step 1 1\`] = \`\n${row("+$0.00")}\`;\n` },
+    { "src/__snapshots__/steps.test.js.snap": `exports[\`step 1 1\`] = \`\n${row("$0.00")}\`;\n` }));
+  const c = r.list[0];
+  assert.deepEqual([c.kind, c.name, c.old, c.new], ["changed", "step 1", "Refund +$0.00", "Refund $0.00"]);
+  assert.deepEqual([c.old.slice(...c.oldMark), c.new.slice(...c.newMark)], ["+", ""], "the part that differs");
+  // A line of code is shown as it is, its differing part marked too.
+  const code = expectationChanges(repoWith({ "a.test.js": "expect(fmt(0)).toBe('+$0.00');\n" }, { "a.test.js": "expect(fmt(0)).toBe('-$0.00');\n" })).list[0];
+  assert.deepEqual([code.old, code.old.slice(...code.oldMark), code.new.slice(...code.newMark)], ["expect(fmt(0)).toBe('+$0.00');", "+", "-"]);
 });
 
 test("more than 20 changes: the first 20, and how many more", () => {

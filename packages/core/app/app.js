@@ -160,13 +160,15 @@ function fitLabel(labels, px) {
 const CHANGE_TAGS = { removed: ["Removed"], skipped: ["Was", "Now skipped"], deleted: [], changed: ["Was", "Now"] };
 function changeList(n) {
   if (!n.changes?.length) return null;
-  const row = (cls, tag, text) => el("div", { class: cls }, [el("span", { class: "tag", text: tag }), el("code", { text })]);
+  // The part that differs is marked; text only, from the project.
+  const code = (text, m) => (m && m[1] > m[0] ? el("code", {}, [text.slice(0, m[0]), el("mark", { text: text.slice(m[0], m[1]) }), text.slice(m[1])]) : el("code", { text }));
+  const row = (cls, tag, text, m) => el("div", { class: cls }, [el("span", { class: "tag", text: tag }), code(text, m)]);
   const items = n.changes.map((c) => {
     const [was, now] = CHANGE_TAGS[c.kind] ?? CHANGE_TAGS.changed;
     return el("li", { class: c.kind === "changed" ? null : "gone" }, [
       el("small", { class: "file", text: c.kind === "deleted" ? `Deleted test file: ${c.file}` : c.name ? `${c.file} · ${c.name}` : c.file }),
-      c.old != null && was ? row("was", was, c.old) : null,
-      c.new != null && now ? row("now", now, c.new) : null
+      c.old != null && was ? row("was", was, c.old, c.oldMark) : null,
+      c.new != null && now ? row("now", now, c.new, c.newMark) : null
     ]);
   });
   if (n.more) items.push(el("li", { class: "more" }, [el("small", { text: `And ${n.more} more.${n.command ? " This shows them all:" : ""}` }), n.command ? el("code", { text: n.command }) : null]));
