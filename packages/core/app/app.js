@@ -397,7 +397,59 @@ function agentsPage() {
 
 async function loadSettings() {
   try { settings = await api("/settings.json"); } catch (e) { settings = { error: e.message }; }
+  // Phone messages (D-366): only this computer's own page can set them up; a phone reads none of it.
+  if (settings?.canChange) { try { phone = await api("/phone"); } catch { phone = null; } } else phone = null;
   if (page === "settings") renderSheet();
+}
+
+/**
+ * Phone messages, set up here (D-366): notify setup's own steps, one question at a time, a test message, and turning
+ * it off. What is typed is held only in this page until it is sent, and nothing typed comes back.
+ */
+let phone = null, phoneTyped = "", phoneBusy = false;
+async function phoneStep(path, body = {}) {
+  if (phoneBusy) return;
+  phoneBusy = true; renderSheet();
+  try { phone = await api(path, body); if (path === "/phone/answer" || path === "/phone/start") phoneTyped = ""; }
+  catch (e) { toast(e.message); try { phone = await api("/phone"); } catch { /* keep what is shown */ } }
+  finally { phoneBusy = false; renderSheet(); }
+  const f = document.querySelector("#sheet-in .phone input, #sheet-in .phone .do");
+  f?.focus({ preventScroll: true });
+}
+function phonePart() {
+  if (!phone) return [];
+  const out = [el("h3", { text: "Phone messages" })], s = phone.setup;
+  const name = (k) => phone.services.find((x) => x.kind === k)?.name ?? k;
+  if (s && !s.done) {
+    const box = [el("p", { class: "lead", text: `Setting up ${name(s.kind)}` }), ...s.lines.map((l) => el("p", { text: l }))];
+    if (s.confirm) box.push(el("p", { role: "status", text: s.confirm }), el("div", { class: "acts" }, [
+      el("button", { type: "button", class: "do", disabled: phoneBusy, onclick: () => phoneStep("/phone/answer", { yes: false }) }, "Don't save"),
+      el("button", { type: "button", class: "do quiet", disabled: phoneBusy, onclick: () => phoneStep("/phone/answer", { yes: true }) }, "Save anyway")]));
+    else if (s.ask?.done) box.push(el("p", { role: "status", text: s.ask.question }), el("div", { class: "acts" }, [
+      el("button", { type: "button", class: "do", disabled: phoneBusy, onclick: () => phoneStep("/phone/answer", { text: "" }) }, s.ask.done),
+      el("button", { type: "button", class: "do quiet", disabled: phoneBusy, onclick: () => phoneStep("/phone/cancel") }, "Call it off")]));
+    else if (s.ask) {
+      const id = "phone-in", label = s.ask.label ?? s.ask.question.replace(/:\s*$/, "");
+      const input = el("input", { id, type: s.ask.secret ? "password" : "text", "aria-label": label, autocomplete: "off", spellcheck: "false", "aria-describedby": "phone-q", oninput: (e) => { phoneTyped = e.currentTarget.value; },
+        onkeydown: (e) => { if (e.key === "Enter") phoneStep("/phone/answer", { text: e.currentTarget.value }); } });
+      input.value = phoneTyped;
+      box.push(el("p", { id: "phone-q", text: s.ask.question.replace(/:\s*$/, ".") }), el("label", { for: id, text: label }), input,
+        s.ask.optional ? el("p", { class: "hint", text: `Leave it empty for ${s.ask.optional}.` }) : null,
+        el("div", { class: "acts" }, [el("button", { type: "button", class: "do", disabled: phoneBusy, onclick: () => phoneStep("/phone/answer", { text: input.value }) }, "Next"),
+          el("button", { type: "button", class: "do quiet", disabled: phoneBusy, onclick: () => phoneStep("/phone/cancel") }, "Call it off")]));
+    } else box.push(el("p", { role: "status", text: "Working on it…" }));
+    out.push(el("div", { class: "li phone" }, [el("div", {}, box)]));
+    return out;
+  }
+  if (s?.done) out.push(el("div", { class: "li phone" }, [el("div", {}, [el("p", { class: "lead", text: s.saved ? `${name(s.kind)} is set up.` : `${name(s.kind)} wasn't set up.` }), ...s.lines.map((l) => el("p", { text: l })),
+    el("div", { class: "acts" }, [el("button", { type: "button", class: "do", onclick: () => phoneStep("/phone/clear") }, "Done")])])]));
+  for (const c of phone.set) out.push(el("div", { class: "li" }, [el("div", {}, [el("b", { text: c.name }), el("small", { text: c.canRemove ? "Gets a message when a task is done, stuck, or needs you." : `Set in ${c.from}, so it is changed there.` })]),
+    el("div", { class: "acts" }, [el("button", { type: "button", class: "do quiet", onclick: async () => { await phoneStep("/phone/test", { kind: c.kind }); toast(phone?.ok === false ? `The test message didn't arrive: ${phone.reason ?? "no reason given"}.` : `A test message went to ${c.name}.`); } }, "Send a test"),
+      c.canRemove ? el("button", { type: "button", class: "do quiet", onclick: () => phoneStep("/phone/remove", { kind: c.kind }) }, "Turn off") : null])]));
+  const more = phone.services.filter((x) => !phone.set.some((c) => c.kind === x.kind));
+  if (!s?.done && more.length) out.push(el("div", { class: "li" }, [el("div", {}, [el("b", { text: phone.set.length ? "Add another" : "Get a message on your phone" }), el("small", { text: "When a task is done, stuck, or needs you. Pick one; it shows each step and sends a test message." })]),
+    el("div", { class: "acts" }, more.map((x) => el("button", { type: "button", class: "do quiet", title: x.note, "aria-label": `Set up ${x.name}: ${x.note}`, onclick: () => phoneStep("/phone/start", { kind: x.kind }) }, x.name)))]));
+  return out;
 }
 const SWITCHES = ["takeover", "use-leftover", "screenshot"], CHOICES = ["hand-over", "permissions", "keep-awake"];
 function settingsPage() {
@@ -426,7 +478,8 @@ function settingsPage() {
     if (hostInfo.installed) out.push(el("div", { class: "li" }, [el("div", {}, [el("b", { text: "Uninstall cli-baton" }), el("small", { text: "Removes the app and what it added. Your projects stay as they are. It asks first." })]),
       el("button", { type: "button", class: "do quiet", onclick: () => host.postMessage({ type: "uninstall" }) }, "Uninstall…")]));
   }
-  out.push(el("p", { class: "foot" }, ["Every other setting, and phone messages: ", el("a", { href: `/#token=${encodeURIComponent(token)}`, target: "_blank", rel: "noopener", text: "the full dashboard" }), "."]));
+  out.push(...phonePart());
+  out.push(el("p", { class: "foot" }, ["Every other setting: ", el("a", { href: `/#token=${encodeURIComponent(token)}`, target: "_blank", rel: "noopener", text: "the full dashboard" }), "."]));
   return out;
 }
 async function saveSetting(name, value) {

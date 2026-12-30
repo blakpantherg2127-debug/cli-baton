@@ -73,12 +73,22 @@ function scenarios() {
 
 const TYPES = { ".html": "text/html; charset=utf-8", ".js": "text/javascript", ".css": "text/css", ".woff2": "font/woff2", ".txt": "text/plain" };
 const settingsDir = mkdtempSync(join(tmpdir(), "screens-settings-"));
+const SERVICES = [{ kind: "ntfy", name: "ntfy", note: "a free phone app" }, { kind: "telegram", name: "Telegram", note: "a bot of your own" }, { kind: "discord", name: "Discord", note: "a channel webhook" }, { kind: "slack", name: "Slack", note: "an incoming webhook" }];
+const PHONE = {
+  none: { services: SERVICES, set: [], setup: null },
+  telegram: { services: SERVICES, set: [{ kind: "telegram", name: "Telegram", from: "the app", canRemove: true }], setup: null },
+  asking: { services: SERVICES, set: [], setup: { kind: "telegram", lines: ["In Telegram, talk to @BotFather, send /newbot and follow its steps. It gives you a token."], ask: { question: "Paste the bot's token:", secret: true, label: "The bot's token", done: null, optional: null }, confirm: null, done: false } },
+  number: { services: SERVICES, set: [], setup: { kind: "telegram", lines: ["In Telegram, talk to @BotFather, send /newbot and follow its steps. It gives you a token."], ask: { question: "Now send this number to @baton_bot in Telegram: 482913", secret: false, label: null, done: "I sent 482913", optional: null }, confirm: null, done: false } },
+  failed: { services: SERVICES, set: [], setup: { kind: "ntfy", lines: [], ask: null, confirm: "✗ The test message to ntfy failed: HTTP 502. Save it anyway?", done: false } }
+};
 const settingsBody = { settings: st.settingsData(st.resolveSettings({ env: { CLI_BATON_CONFIG_DIR: settingsDir } })), canChange: true, broken: null, phone: [] };
 let current = null;
 const server = createServer((req, res) => {
   const url = new URL(req.url, "http://x");
   if (url.pathname === "/dashboard.json") { if (!current.report) { res.writeHead(503); return res.end("{}"); } res.writeHead(200, { "content-type": "application/json" }); return res.end(JSON.stringify(current.report)); }
   if (url.pathname === "/setup.json") { res.writeHead(200, { "content-type": "application/json" }); return res.end(JSON.stringify(current.setup ?? { agents: [], git: true, seen: true, takeover: false })); }
+  // Phone messages (D-366): what /phone answers in each state.
+  if (url.pathname === "/phone" || url.pathname.startsWith("/phone/")) { res.writeHead(200, { "content-type": "application/json" }); return res.end(JSON.stringify(current.phone ?? PHONE.none)); }
   if (url.pathname === "/settings.json") { res.writeHead(200, { "content-type": "application/json" }); return res.end(JSON.stringify(settingsBody)); }
   const f = appFileMap().get(url.pathname);
   if (!f) { res.writeHead(404); return res.end(); }
@@ -288,6 +298,9 @@ const all = scenarios();
 for (const look of looks) {
   for (const [name, sc] of Object.entries(all)) await shoot(look, name, sc);
   for (const p of ["finished", "agents", "settings"]) await shoot(look, "running-night", all["running-night"], { page: p, suffix: `--${p}` });
+  // Phone messages in Settings (D-366): set up, each step of a setup, and a test message that failed.
+  for (const k of ["telegram", "asking", "number", "failed"]) await shoot(look, "running-night", { ...all["running-night"], phone: PHONE[k] }, { page: "settings", suffix: `--settings--phone-${k}` });
+  await shoot(look, "running-night", { ...all["running-night"], phone: PHONE.asking }, { page: "settings", suffix: "--settings--phone-asking--200pc-small", size: { width: 560, height: 420, deviceScaleFactor: 2 } });
   await shoot(look, "dismissed-noon", all["dismissed-noon"], { page: "finished", suffix: "--finished" });
   await shoot(look, "running-night", all["running-night"], { size: { width: 560, height: 420, deviceScaleFactor: 2 }, suffix: "--200pc-small" });
   await shoot(look, "finished-morning", all["finished-morning"], { query: "&solid=1", suffix: "--solid" });

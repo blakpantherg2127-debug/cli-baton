@@ -759,6 +759,7 @@ export async function serveDashboard({ gateway, token, host = "127.0.0.1", port 
   const onceCodes = new Map();
   const resumed = new Map(); // `${path}|${id}` → pid of the process this dashboard started (or "starting")
   const prOpening = new Map(); // the same for Create PR (D-185): one at a time per relay
+  let phone = null; // phone messages being set up from the page (D-366)
   const isAlive = alive ?? pidAlive;
   let origins = new Set(), hosts = new Set();
   const loopbackPeer = (req) => LOOPBACK.has(String(req.socket.remoteAddress ?? "").replace(/^::ffff:/, ""));
@@ -843,6 +844,32 @@ export async function serveDashboard({ gateway, token, host = "127.0.0.1", port 
         const d = await dashboardReport(gateway, { cwds: typeof cwds === "function" ? cwds() : cwds, refresh: false, learnMerges: false, events: false, ...(alive ? { alive } : {}) });
         const v = appView(d, { now: Date.now() });
         return send(200, { mood: v.mood, headline: v.headline, needs: v.needs.length, paused: v.paused });
+      }
+      // Phone messages, set up from this computer's own page (D-366): notify setup's own steps, one question at a
+      // time. Never from a paired phone, and nothing typed is ever sent back.
+      if (url.pathname === "/phone" || url.pathname.startsWith("/phone/")) {
+        const post = req.method === "POST";
+        const a = allow(req, { post });
+        if (!a.ok) return refuse(a);
+        if (a.via !== "token") return send(403, { ok: false, reason: "phone messages are set up on the computer running cli-baton" });
+        const env = gateway.env ?? process.env, na = await import("./notify-app.js");
+        phone ??= na.phoneSetup({ env });
+        const state = () => ({ services: na.phoneServices(env), set: na.phoneChannels(env, gateway.notifyConfig), setup: phone.state() });
+        if (!post && url.pathname === "/phone") return send(200, state());
+        if (!post) { res.writeHead(404, sec); return res.end(); }
+        let ask = {};
+        try { ask = JSON.parse((await readBody(req, 4096)) || "{}"); } catch (e) { return send(e.status ?? 400, { ok: false, reason: "the request is not JSON" }); }
+        const kind = typeof ask?.kind === "string" ? ask.kind : "";
+        const step = url.pathname === "/phone/start" ? phone.start(kind) : url.pathname === "/phone/answer" ? phone.answer({ text: typeof ask?.text === "string" ? ask.text : undefined, yes: ask?.yes === true }) : url.pathname === "/phone/cancel" ? phone.cancel() : null;
+        if (step) {
+          if (!step.ok) return send(409, { ok: false, reason: step.why, ...state() });
+          await Promise.race([step.wait, new Promise((r) => setTimeout(r, 30000))]);
+          return send(200, { ok: true, ...state() });
+        }
+        if (url.pathname === "/phone/clear") { phone.clear(); return send(200, { ok: true, ...state() }); }
+        if (url.pathname === "/phone/remove") { const r = na.removePhone(kind, env); return send(r.ok ? 200 : 409, { ok: r.ok, ...(r.why ? { reason: r.why } : {}), ...state() }); }
+        if (url.pathname === "/phone/test") { const r = await na.testPhone(kind, { env, config: gateway.notifyConfig }); return send(200, { ok: r.ok, ...(r.error ? { reason: r.error } : {}), ...state() }); }
+        res.writeHead(404, sec); return res.end();
       }
       if (req.method === "POST" && url.pathname === "/once") {
         const a = allow(req, { post: true, auth: false });
