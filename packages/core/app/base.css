@@ -31,6 +31,8 @@ h1[tabindex="-1"]:focus, h2[tabindex="-1"]:focus { outline: none; }
 .home { position: absolute; left: var(--pad); top: clamp(14px, 6vh, 64px); width: min(640px, 58vw); }
 .time { font-size: clamp(54px, 10.5vw, 132px); line-height: 1.05; font-weight: 200; letter-spacing: -0.045em; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .time small { font-size: 0.3em; letter-spacing: 0; margin-left: 0.32em; font-weight: 400; }
+.time .when { display: block; font-size: 15px; line-height: 1.3; margin: 0 0 4px; letter-spacing: 0; font-weight: 600; white-space: normal; }
+.time .when:empty { display: none; }
 .say { margin-top: clamp(8px, 2.4vh, 26px); font-size: clamp(19px, 2.15vw, 26px); line-height: 1.4; font-weight: 500; text-wrap: pretty; overflow-wrap: anywhere; }
 .say:focus { outline: none; }
 .detail { margin-top: 8px; font-size: clamp(15px, 1.35vw, 17px); line-height: 1.45; font-weight: 400; overflow-wrap: anywhere; }
@@ -100,6 +102,9 @@ h1[tabindex="-1"]:focus, h2[tabindex="-1"]:focus { outline: none; }
 .li b { display: block; font-weight: 600; font-size: 16px; overflow-wrap: anywhere; }
 .li small { display: block; font-size: 14px; color: var(--ink-2); overflow-wrap: anywhere; }
 .li .acts { display: flex; gap: 8px; flex-wrap: wrap; justify-content: flex-end; }
+.li.done { flex-wrap: wrap; row-gap: 6px; }
+.li.done > .acts { flex: 0 1 auto; }
+.li.done > details { flex: 1 0 100%; margin-top: 0; }
 .li details { margin-top: 6px; font-size: 13px; color: var(--ink-2); }
 .li details summary { cursor: pointer; font-weight: 600; color: var(--ink); }
 .li details code { font-family: "Cascadia Mono", Consolas, monospace; font-size: 12px; overflow-wrap: anywhere; }
@@ -127,6 +132,11 @@ h1[tabindex="-1"]:focus, h2[tabindex="-1"]:focus { outline: none; }
 .floor { display: none; }
 .toast { position: absolute; left: 50%; bottom: calc(var(--nav-h) + 40px); transform: translateX(-50%); background: var(--paper); color: var(--ink); padding: 10px 18px; border-radius: 18px; font-size: 14px; font-weight: 600; z-index: 20; box-shadow: 0 10px 30px #0006; max-width: calc(100vw - 32px); }
 .toast:empty { display: none; }
+/* An open page leaves room for the message at its bottom: it covered "Show dismissed" for as long as it showed. */
+.app:has(.toast:not(:empty)) .sheet { padding-bottom: 60px; }
+.toast .undo { margin-left: 8px; padding: 4px 12px; border-radius: 14px; background: var(--act); color: var(--act-fg); font-weight: 600; font-size: 13px; }
+.dismissed { margin-top: 12px; }
+.dismissed > summary { cursor: pointer; font-weight: 600; color: var(--ink-2); padding: 6px 0; }
 
 /* Small windows, and 150 to 200% scaling: one column that scrolls, nothing cut off. */
 @media (max-width: 820px), (max-height: 600px) {
@@ -170,8 +180,9 @@ h1[tabindex="-1"]:focus, h2[tabindex="-1"]:focus { outline: none; }
 }
 
 /* The panel by the clock (D-331): the essentials, small. */
-.app.panel { height: auto; min-height: 100vh; overflow: auto; display: flex; flex-direction: column; }
-body:has(.app.panel) { overflow: auto; }
+/* As high as what is in it, with one scroll bar at most (the page's, up and down) when the screen is too small. */
+.app.panel { height: auto; min-height: 0; overflow: visible; display: flex; flex-direction: column; }
+body:has(.app.panel) { overflow-x: hidden; overflow-y: auto; }
 .app.panel .line, .app.panel .nav, .app.panel .floor, .app.panel .sheet, .app.panel .skip, .app.panel .back-now { display: none !important; }
 .app.panel .sky { position: fixed; }
 .app.panel .home, .app.panel .cards { position: static; width: auto; }
@@ -184,4 +195,6 @@ body:has(.app.panel) { overflow: auto; }
 .app.panel .card b { font-size: 15px; }
 .panel-acts { display: flex; gap: 8px; padding: 6px 16px 18px; margin-top: auto; }
 .panel-acts .do.quiet { color: var(--on-sky); box-shadow: inset 0 0 0 1.5px #ffffff66; }
+/* The main button in the light colour, so it stands out from the night sky (found by hand: dark on dark). */
+.panel-acts .do:not(.quiet) { background: var(--paper); color: var(--ink); }
 .app.panel .toast { position: fixed; bottom: 70px; }

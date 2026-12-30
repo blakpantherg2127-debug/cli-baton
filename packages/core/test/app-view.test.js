@@ -161,6 +161,17 @@ test("done work already merged, or with a pull request, offers no second one", (
   assert.deepEqual(v.finished[1].actions.map((a) => a.label), ["Dismiss"]);
 });
 
+test("a dismissed task leaves Finished but stays on the timeline, and can be brought back (found by hand)", () => {
+  const r = relay({ phase: "finished", status: "done", endedAt: NOW - H, dismissed: true, verification: { ok: true, full: true, checks: [] }, spans: [{ agent: "codex", from: NOW - 3 * H, to: NOW - H }] });
+  const v = appView(base({ finished: [r] }), opts);
+  assert.equal(v.finished.length, 0);
+  assert.deepEqual(v.timeline.spans.map((s) => s.name), ["Codex"], "the timeline is as it was");
+  assert.ok(v.timeline.marks.some((m) => m.kind === "done"));
+  assert.equal(v.dismissed.length, 1);
+  assert.deepEqual(v.dismissed[0].actions.map((a) => [a.label, a.path, a.body.undo]), [["Bring back", "/dismiss", true]]);
+  assert.equal(v.finishedEmpty, "Nothing new here. 1 task you dismissed is under Show dismissed.");
+});
+
 test("changed test expectations are a question, not a failure: each change, and Accept or Not this way (D-355)", () => {
   const q = { tests: 4, changes: [{ file: "src/money.test.js", old: "expect(fmt(0)).toBe('+$0.00')", new: "expect(fmt(0)).toBe('$0.00')" }] };
   const r = relay({ phase: "finished", status: "stuck", goal: "show zero without a sign, everywhere", endedAt: NOW - 5 * M, summary: "`npx vitest run` passes, and the work is ready, with a question: it changed what 4 existing tests expect.", question: q });
