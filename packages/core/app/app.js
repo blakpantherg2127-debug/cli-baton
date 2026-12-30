@@ -122,6 +122,10 @@ function render() {
 function renderTime() {
   const t = at(), [hm, ap] = splitTime(t);
   $("time-hm").textContent = hm; $("time-ap").textContent = ap;
+  // A time in the past is marked as one (found by hand: the old time looked like now).
+  const past = lensAt != null && t < view.now - 30000, day = (x) => new Date(x).toDateString();
+  $("time").classList.toggle("past", past);
+  $("time-when").textContent = !past ? "" : day(t) === day(view.now) ? "Earlier today" : day(t) === day(view.now - 86400000) ? "Yesterday" : new Date(t).toLocaleDateString(undefined, { weekday: "long" });
   const said = lensAt == null ? { sentence: view.headline } : momentAt(view, t);
   const say = $("say");
   if (say.textContent !== said.sentence) say.textContent = said.sentence;
@@ -234,7 +238,8 @@ function go(p) {
   page = p;
   for (const b of $("bar").querySelectorAll("button")) { if (b.dataset.page === p) b.setAttribute("aria-current", "page"); else b.removeAttribute("aria-current"); }
   $("sheet").hidden = p === "home";
-  if (p === "home") { $("say").focus({ preventScroll: true }); return; }
+  // Home goes back to now (found by hand: the clock kept the time the lens was dragged to).
+  if (p === "home") { if (lensAt != null && view) { lensAt = null; renderTime(); paint(); } $("say").focus({ preventScroll: true }); return; }
   renderSheet(true);
   if (p === "settings") loadSettings();
 }
