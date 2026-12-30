@@ -6,11 +6,12 @@ import { Writable } from "node:stream";
 import { channelName, findApprise, isDiscordWebhook, isHttpUrl, isSlackWebhook, saveChannel, sendNotification, telegramApi } from "./notify.js";
 
 export const SERVICES = [
-  { kind: "ntfy", name: "ntfy", note: "a free phone app; anyone who knows the topic name can read it, so no buttons there" },
-  { kind: "telegram", name: "Telegram", note: "a bot of your own; it can also take Stop, Keep going and Undo from your phone" },
-  { kind: "discord", name: "Discord", note: "a channel webhook" },
-  { kind: "slack", name: "Slack", note: "an incoming webhook" },
-  { kind: "apprise", name: "Apprise", note: "found on this computer: whatever your own Apprise setup sends to" }
+  // `need` is what someone who has never done it needs, and how long it takes; `page` the service's own help page.
+  { kind: "ntfy", name: "ntfy", note: "a free phone app; anyone who knows the topic name can read it, so no buttons there", need: "You need the free ntfy app on your phone. It takes about a minute: cli-baton makes a topic, and you subscribe to it in the app.", page: "https://docs.ntfy.sh/subscribe/phone/" },
+  { kind: "telegram", name: "Telegram", note: "a bot of your own; it can also take Stop, Keep going and Undo from your phone", need: "You need Telegram on your phone. It takes about 3 minutes: you make a bot of your own with @BotFather, paste the token it gives you here, then send the bot a number.", page: "https://core.telegram.org/bots/tutorial" },
+  { kind: "discord", name: "Discord", note: "a channel webhook", need: "You need a Discord server where you can manage a channel. It takes about 2 minutes: in the channel's settings, make a webhook and copy its address here.", page: "https://support.discord.com/hc/en-us/articles/228383668-Intro-to-Webhooks" },
+  { kind: "slack", name: "Slack", note: "an incoming webhook", need: "You need a Slack workspace where you can add apps. It takes about 3 minutes: make an incoming webhook for a channel and copy its address here.", page: "https://docs.slack.dev/messaging/sending-messages-using-incoming-webhooks/" },
+  { kind: "apprise", name: "Apprise", note: "found on this computer: whatever your own Apprise setup sends to", need: "Apprise is already on this computer. It takes about a minute: say where it should send, as you would to Apprise itself.", page: null }
 ];
 
 /** The services this computer can use: Apprise only when its command is installed. */
@@ -66,22 +67,24 @@ export async function terminalAsker({ input = process.stdin, output = process.st
 }
 
 /**
- * One service, set up. `ask(question)` and `askSecret(question)` give what was typed (a secret isn't shown
- * as you type); `say` prints. Returns { ok, saved }: saved only once the test message went through, or you
+ * One service, set up. `ask(question, how)` and `askSecret(question, how)` give what was typed (a secret isn't shown
+ * as you type); `say` prints. `how` is for a screen instead of a terminal (D-366): `done` names a button that answers
+ * with nothing (the terminal's Enter) and `text` is the question without "press Enter"; `label` names the field;
+ * `optional` says what leaving it empty does. Returns { ok, saved }: saved only once the test message went through, or you
  * said to keep it anyway.
  */
-export async function setupService(kind, { ask, askSecret = ask, say = () => {}, confirm = async () => false, env = process.env, fetch: fetchFn = globalThis.fetch, run, project = "setup" } = {}) {
+export async function setupService(kind, { ask, askSecret = ask, say = () => {}, confirm = async () => false, env = process.env, fetch: fetchFn = globalThis.fetch, run, project = "setup", stopWords = `\`cli-baton notify remove ${kind}\` stops them` } = {}) {
   let value;
   if (kind === "ntfy") {
     const fresh = `https://ntfy.sh/cli-baton-${randomBytes(9).toString("base64url").toLowerCase().replace(/[^a-z0-9]/g, "")}`;
-    const typed = (await askSecret("Paste your ntfy topic URL, or press Enter for a new topic of your own: ")).trim();
+    const typed = (await askSecret("Paste your ntfy topic URL, or press Enter for a new topic of your own: ", { optional: "a new topic of your own", label: "Your topic's address", text: "Have a topic already? Paste its address. If not, press Next and cli-baton makes one." })).trim();
     if (typed && !isHttpUrl(typed)) return fail(say, "That isn't a topic URL: it looks like https://ntfy.sh/<topic>.");
     value = typed || fresh;
     // The one time an address is shown: you need it to subscribe, and nobody else has it.
     if (!typed) say(`In the ntfy app, subscribe to this topic (its name is the only key: keep it to yourself):\n  ${fresh}`);
   } else if (kind === "telegram") {
     say("In Telegram, talk to @BotFather, send /newbot and follow its steps. It gives you a token.");
-    const token = (await askSecret("Paste the bot's token: ")).trim();
+    const token = (await askSecret("Paste the bot's token: ", { label: "The bot's token" })).trim();
     if (!TG_TOKEN.test(token)) return fail(say, "That doesn't look like a bot token (digits, a colon, then letters).");
     let me;
     try { me = await telegram(env, fetchFn, token, "getMe"); } catch (e) { return fail(say, `${e.message}.`); }
@@ -92,7 +95,7 @@ export async function setupService(kind, { ask, askSecret = ask, say = () => {},
     let chat = null;
     try { await telegram(env, fetchFn, token, "getUpdates", messages(0)); } catch (e) { return fail(say, `${e.message}.`); }
     for (let tries = 0; tries < 5 && !chat; tries++) {
-      await ask(`Now send this number to @${me?.username ?? "your bot"} in Telegram: ${code}\nThen press Enter here. `);
+      await ask(`Now send this number to @${me?.username ?? "your bot"} in Telegram: ${code}\nThen press Enter here. `, { done: `I sent ${code}`, text: `Now send this number to @${me?.username ?? "your bot"} in Telegram: ${code}` });
       try { chat = await chatThatSent(code, env, fetchFn, token); } catch (e) { return fail(say, `${e.message}.`); }
       if (!chat) say("That number hasn't reached the bot yet.");
     }
@@ -100,7 +103,7 @@ export async function setupService(kind, { ask, askSecret = ask, say = () => {},
     say(`Found your chat with the bot (${chat.name}). Only this chat will get messages, and only it can press buttons.`);
     value = { token, chat: chat.id };
   } else if (kind === "discord" || kind === "slack") {
-    const url = (await askSecret(kind === "discord" ? "Paste the webhook URL (channel settings, Integrations, Webhooks, Copy Webhook URL): " : "Paste the incoming webhook URL (Slack app settings, Incoming Webhooks): ")).trim();
+    const url = (await askSecret(kind === "discord" ? "Paste the webhook URL (channel settings, Integrations, Webhooks, Copy Webhook URL): " : "Paste the incoming webhook URL (Slack app settings, Incoming Webhooks): ", { label: "The webhook URL" })).trim();
     if (!(kind === "discord" ? isDiscordWebhook(url) : isSlackWebhook(url))) return fail(say, kind === "discord" ? "That isn't a Discord webhook URL (https://discord.com/api/webhooks/…)." : "That isn't a Slack incoming webhook URL (https://hooks.slack.com/services/…).");
     value = url;
   } else if (kind === "apprise") {
@@ -111,12 +114,12 @@ export async function setupService(kind, { ask, askSecret = ask, say = () => {},
   } else return fail(say, `cli-baton can't message ${kind}. Choose one of: ${SERVICES.map((s) => s.kind).join(", ")}.`);
 
   const saved = { [kind]: value };
-  const [r] = await sendNotification({ project, status: "test", summary: "A test message from cli-baton notify setup. Relays will tell you here when they are done, stuck, waiting for a usage reset or need a review." }, { env: withoutChannels(env), saved, only: kind, fetch: fetchFn, ...(run ? { run } : {}) });
+  const [r] = await sendNotification({ project, status: "test", summary: "A test message from cli-baton: you hear here when a task is done, stuck or needs you." }, { env: withoutChannels(env), saved, only: kind, fetch: fetchFn, ...(run ? { run } : {}) });
   const name = r?.channel ?? channelName({ kind });
   if (r?.ok) say(`✓ Sent a test message to ${name}.`);
   else if (!(await confirm(`✗ The test message to ${name} failed: ${r?.error ?? "unknown"}. Save it anyway?`))) return { ok: false, saved: false };
   saveChannel(kind, value, env);
-  say(`Saved. ${name} gets relay messages from now on; \`cli-baton notify remove ${kind}\` stops them.`);
+  say(`Saved. ${name} gets relay messages from now on; ${stopWords}.`);
   return { ok: Boolean(r?.ok), saved: true };
 }
 

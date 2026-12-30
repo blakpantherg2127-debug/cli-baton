@@ -1,0 +1,13 @@
+2026-12-29T10:00:00 engine: node C:\Users\Mira Østby\AppData\Local\Programs\cli-baton\node\node.exe, cli-baton from the app (C:\Users\Mira Østby\AppData\Local\Programs\cli-baton\engine\packages\core\bin\cli-baton.js)
+2026-12-29T10:00:01 dashboard: dashboard: http://127.0.0.1:51234/#token=Zm9vYmFyYmF6cXV4MTIzNDU2Nzg5
+2026-12-29T10:00:02 watch: 10:00 PM  Claude Code hit its limit (resets 1:20 AM). Starting a relay to finish the task on your other agents in C:\Users\Mira Østby\work here\secret-launch-project.
+2026-12-29T10:00:03 watch: “Make the checkout show the delivery date for the Globex summer sale” carries on at 1:21 AM
+2026-12-29T10:00:04 dashboard! Error: ENOENT: no such file or directory, open 'D:\Clients\Globex\plans.md'
+2026-12-29T10:00:05 watch! request failed: Authorization: Bearer cbt_EXAMPLE_0000
+2026-12-29T10:00:06 watch! sk-ant-EXAMPLE-0000 rejected; mail mira.ostby@example.com
+2026-12-29T10:00:07 open: https://github.com/mira-ostby/secret-launch-project/pull/12
+2026-12-29T10:00:08 watch: \\fileserver\home\mira\notes.txt and /Users/mira/dev/acme-web and ~/projects/acme-web
+2026-12-29T10:00:09 dashboard! ghp_EXAMPLEnotArealTOKEN0000 used on MIRA-DESKTOP by Mira Østby
+2026-12-29T10:00:10 dashboard started again
+2026-12-29T10:00:12 watch:   no relay: these files have uncommitted changes the Codex session didn't make: `launch-plan.md`, `budget/q3-numbers.xlsx`, `.globex-env`. The relay would commit them as the session's work.
+2026-12-29T10:00:13 watch:   hint: If they're yours, set them aside first (`git stash push -- launch-plan.md budget/q3-numbers.xlsx .globex-env`) or commit them, then run `cli-baton relay --pickup` again.

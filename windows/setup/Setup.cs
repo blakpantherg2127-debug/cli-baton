@@ -22,6 +22,7 @@ using System.IO;
 using System.IO.Compression;
 using System.Reflection;
 using System.Text;
+using System.Text.RegularExpressions;
 using System.Threading;
 using System.Windows.Forms;
 using Microsoft.Win32;
@@ -46,6 +47,7 @@ namespace CliBaton.Setup
                 else if (args[i] == "--dir" && i + 1 < args.Length) o.Dir = Path.GetFullPath(args[++i]);
                 else if (args[i] == "--no-autostart") o.Autostart = false;
                 else if (args[i] == "--no-start") o.Start = false;
+                else if (args[i] == "--version-must-be" && i + 1 < args.Length) o.MustBe = args[++i];
             }
             if (o.Silent)
             {
@@ -60,6 +62,36 @@ namespace CliBaton.Setup
         }
     }
 
+    /// <summary>Windows' shell link, its Unicode interface (shobjidl.h), for the Start menu shortcut.</summary>
+    static class ShellLink
+    {
+        [System.Runtime.InteropServices.ComImport, System.Runtime.InteropServices.Guid("00021401-0000-0000-C000-000000000046")]
+        public class CShellLink { }
+
+        [System.Runtime.InteropServices.ComImport, System.Runtime.InteropServices.InterfaceType(System.Runtime.InteropServices.ComInterfaceType.InterfaceIsIUnknown), System.Runtime.InteropServices.Guid("000214F9-0000-0000-C000-000000000046")]
+        public interface IShellLinkW
+        {
+            void GetPath([System.Runtime.InteropServices.Out, System.Runtime.InteropServices.MarshalAs(System.Runtime.InteropServices.UnmanagedType.LPWStr)] StringBuilder file, int cch, IntPtr data, uint flags);
+            void GetIDList(out IntPtr pidl);
+            void SetIDList(IntPtr pidl);
+            void GetDescription([System.Runtime.InteropServices.Out, System.Runtime.InteropServices.MarshalAs(System.Runtime.InteropServices.UnmanagedType.LPWStr)] StringBuilder name, int cch);
+            void SetDescription([System.Runtime.InteropServices.MarshalAs(System.Runtime.InteropServices.UnmanagedType.LPWStr)] string name);
+            void GetWorkingDirectory([System.Runtime.InteropServices.Out, System.Runtime.InteropServices.MarshalAs(System.Runtime.InteropServices.UnmanagedType.LPWStr)] StringBuilder dir, int cch);
+            void SetWorkingDirectory([System.Runtime.InteropServices.MarshalAs(System.Runtime.InteropServices.UnmanagedType.LPWStr)] string dir);
+            void GetArguments([System.Runtime.InteropServices.Out, System.Runtime.InteropServices.MarshalAs(System.Runtime.InteropServices.UnmanagedType.LPWStr)] StringBuilder args, int cch);
+            void SetArguments([System.Runtime.InteropServices.MarshalAs(System.Runtime.InteropServices.UnmanagedType.LPWStr)] string args);
+            void GetHotkey(out short key);
+            void SetHotkey(short key);
+            void GetShowCmd(out int cmd);
+            void SetShowCmd(int cmd);
+            void GetIconLocation([System.Runtime.InteropServices.Out, System.Runtime.InteropServices.MarshalAs(System.Runtime.InteropServices.UnmanagedType.LPWStr)] StringBuilder path, int cch, out int icon);
+            void SetIconLocation([System.Runtime.InteropServices.MarshalAs(System.Runtime.InteropServices.UnmanagedType.LPWStr)] string path, int icon);
+            void SetRelativePath([System.Runtime.InteropServices.MarshalAs(System.Runtime.InteropServices.UnmanagedType.LPWStr)] string path, uint reserved);
+            void Resolve(IntPtr hwnd, uint flags);
+            void SetPath([System.Runtime.InteropServices.MarshalAs(System.Runtime.InteropServices.UnmanagedType.LPWStr)] string file);
+        }
+    }
+
     static class Install
     {
         public class Options
@@ -68,6 +100,23 @@ namespace CliBaton.Setup
             public string Dir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Programs", "cli-baton");
             public bool Autostart = true;
             public bool Start = true;
+            /// <summary>The version the app offered as an update: any other is refused (D-346).</summary>
+            public string MustBe;
+        }
+
+        /// <summary>
+        /// Why this installer may not install here, or null: it is never another version than the one the app
+        /// offered, and never older than the cli-baton already installed in the folder (D-346).
+        /// </summary>
+        public static string WrongVersion(Options o)
+        {
+            if (o.MustBe != null && o.MustBe != Version) return "This installer is cli-baton " + Version + ", not " + o.MustBe + " as the update said. Nothing was changed.";
+            string have = null;
+            try { have = Regex.Match(File.ReadAllText(Path.Combine(o.Dir, "installed.json")), "\"version\"\\s*:\\s*\"([0-9.]+)\"").Groups[1].Value; } catch (Exception) { }
+            System.Version a, b;
+            if (!string.IsNullOrEmpty(have) && System.Version.TryParse(have, out a) && System.Version.TryParse(Version, out b) && a > b)
+                return "A newer cli-baton (" + have + ") is already installed in " + o.Dir + ". This installer is " + Version + ", so nothing was changed. To go back to an older version, uninstall cli-baton first.";
+            return null;
         }
 
         public const string UninstallKey = "Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\cli-baton";
@@ -82,16 +131,29 @@ namespace CliBaton.Setup
         public static string Run(Options o, Action<int, string> progress)
         {
             if (progress == null) progress = (p, s) => { };
+            var wasRunning = false;
+            var wrong = WrongVersion(o);
+            if (wrong != null) return wrong;
             try
             {
+                // An update that couldn't put the old copy back left it beside the folder: it goes back first.
+                var left = o.Dir + ".old";
+                if (!Directory.Exists(o.Dir) && File.Exists(Path.Combine(left, "installed.json")))
+                {
+                    progress(2, "Putting back the copy from the last update…");
+                    Retry(() => Directory.Move(left, o.Dir));
+                }
                 // A folder with other things in it is never taken over: it would be moved aside and lost.
                 var ours = File.Exists(Path.Combine(o.Dir, "installed.json")) || File.Exists(Path.Combine(o.Dir, "cli-baton.exe"));
                 if (Directory.Exists(o.Dir) && !ours && Directory.EnumerateFileSystemEntries(o.Dir).GetEnumerator().MoveNext())
                     return "That folder has other things in it and isn't a cli-baton install: " + o.Dir + ". Nothing was changed. Pick an empty folder, or leave out --dir.";
+                // Folders named like its own beside the chosen one are removed only when they are its own (D-361).
+                var theirs = NotOurs(o.Dir + ".new") ?? NotOurs(o.Dir + ".old");
+                if (theirs != null) return "There is a folder beside it with other things in it: " + theirs + ". The installer uses that name, so nothing was changed. Move or rename that folder, then run the installer again.";
                 // Whether this is an update is known only now: after the swap the folder is the new one.
-                var update = File.Exists(Path.Combine(o.Dir, "installed.json"));
+                var update = File.Exists(Path.Combine(o.Dir, "installed.json")) || File.Exists(Path.Combine(o.Dir, "cli-baton.exe"));
                 progress(5, "Closing cli-baton if it is open…");
-                var wasRunning = CloseApp(o.Dir);
+                wasRunning = CloseApp(o.Dir);
                 // A task still running on the app's own Node (a relay and its agent) would end with the folder.
                 if (Running(o.Dir) > 0)
                 {
@@ -107,6 +169,12 @@ namespace CliBaton.Setup
                     if (s == null) return "This installer holds no app (it was built without one).";
                     using (var zip = new ZipArchive(s, ZipArchiveMode.Read))
                     {
+                        // Enough room first: the new copy is unpacked beside the old one before they swap.
+                        long need = 0; foreach (var e in zip.Entries) need += e.Length;
+                        var short_ = TooLittleSpace(o.Dir, need + need / 10);
+                        if (short_ != null) { if (wasRunning) StartApp(o.Dir, "--tray"); return short_; }
+                        Directory.CreateDirectory(fresh);
+                        File.WriteAllText(Path.Combine(fresh, Unpacking), "");
                         int n = 0, all = zip.Entries.Count;
                         foreach (var e in zip.Entries)
                         {
@@ -115,6 +183,7 @@ namespace CliBaton.Setup
                             if (e.FullName.EndsWith("/")) { Directory.CreateDirectory(dest); continue; }
                             Directory.CreateDirectory(Path.GetDirectoryName(dest));
                             e.ExtractToFile(dest, true);
+                            if (n == 50 && Environment.GetEnvironmentVariable("CLI_BATON_SETUP_FAIL_UNPACK") == "1") throw new InvalidDataException("unpacking failed on purpose (a test)");
                             if (++n % 200 == 0) progress(15 + 65 * n / Math.Max(1, all), "Unpacking…");
                         }
                     }
@@ -129,47 +198,111 @@ namespace CliBaton.Setup
                     Directory.CreateDirectory(Path.GetDirectoryName(o.Dir));
                     if (Environment.GetEnvironmentVariable("CLI_BATON_SETUP_FAIL_SWAP") == "1") throw new IOException("the swap failed on purpose (a test)");
                     Retry(() => Directory.Move(fresh, o.Dir));
+                    try { File.Delete(Path.Combine(o.Dir, Unpacking)); } catch (Exception) { }
                 }
                 catch (Exception e)
                 {
                     // Never leave you without the app: the old folder goes back where it was.
-                    if (moved) { if (Directory.Exists(o.Dir)) TryDelete(o.Dir); Retry(() => Directory.Move(old, o.Dir)); }
+                    if (moved)
+                    {
+                        try
+                        {
+                            if (Directory.Exists(o.Dir)) TryDelete(o.Dir);
+                            if (Environment.GetEnvironmentVariable("CLI_BATON_SETUP_FAIL_RESTORE") == "1") throw new IOException("moving it back failed on purpose (a test)");
+                            Retry(() => Directory.Move(old, o.Dir));
+                        }
+                        catch (Exception back)
+                        {
+                            TryDelete(fresh);
+                            return "The new version couldn't be put in place (" + e.Message + "), and the copy you had couldn't be moved back either (" + back.Message + "). It is safe in " + old + ". Run the installer again: it puts that copy back first, then updates.";
+                        }
+                    }
                     TryDelete(fresh);
                     if (wasRunning) StartApp(o.Dir, "--tray");
-                    return "The new version couldn't be put in place (" + e.Message + "). The one you had is back as it was.";
+                    return Plain(e, o.Dir) ?? "The new version couldn't be put in place (" + e.Message + "). The one you had is back as it was.";
                 }
                 TryDelete(old);
 
                 progress(90, "Adding it to Windows…");
                 var exe = Path.Combine(o.Dir, "cli-baton.exe");
-                using (var k = Registry.CurrentUser.CreateSubKey(UninstallKey))
+                // The new version is in place from here: a step that fails now is said as such, with what is missing.
+                var missing = new List<string> { "its entry in Installed apps", "the Start menu shortcut", "the start with Windows choice", "the record of this install" };
+                try
                 {
-                    k.SetValue("DisplayName", "cli-baton");
-                    k.SetValue("DisplayVersion", Version);
-                    k.SetValue("Publisher", "cli-baton");
-                    k.SetValue("DisplayIcon", exe);
-                    k.SetValue("InstallLocation", o.Dir);
-                    k.SetValue("UninstallString", "\"" + exe + "\" --uninstall");
-                    k.SetValue("QuietUninstallString", "\"" + exe + "\" --uninstall --quiet");
-                    k.SetValue("URLInfoAbout", "https://github.com/blakpantherg2127-debug/cli-baton");
-                    k.SetValue("NoModify", 1, RegistryValueKind.DWord);
-                    k.SetValue("NoRepair", 1, RegistryValueKind.DWord);
-                    k.SetValue("EstimatedSize", (int)(FolderSize(o.Dir) / 1024), RegistryValueKind.DWord);
+                    if (Environment.GetEnvironmentVariable("CLI_BATON_SETUP_FAIL_AFTER") == "1") throw new IOException("a step after the swap failed on purpose (a test)");
+                    using (var k = Registry.CurrentUser.CreateSubKey(UninstallKey))
+                    {
+                        k.SetValue("DisplayName", "cli-baton");
+                        k.SetValue("DisplayVersion", Version);
+                        k.SetValue("Publisher", "cli-baton");
+                        k.SetValue("DisplayIcon", exe);
+                        k.SetValue("InstallLocation", o.Dir);
+                        k.SetValue("UninstallString", "\"" + exe + "\" --uninstall");
+                        k.SetValue("QuietUninstallString", "\"" + exe + "\" --uninstall --quiet");
+                        k.SetValue("URLInfoAbout", "https://github.com/blakpantherg2127-debug/cli-baton");
+                        k.SetValue("NoModify", 1, RegistryValueKind.DWord);
+                        k.SetValue("NoRepair", 1, RegistryValueKind.DWord);
+                        k.SetValue("EstimatedSize", (int)(FolderSize(o.Dir) / 1024), RegistryValueKind.DWord);
+                    }
+                    missing.RemoveAt(0);
+                    MakeShortcut(Shortcut, exe, o.Dir);
+                    missing.RemoveAt(0);
+                    // An update keeps the choice made before: the start with Windows is left as it is.
+                    using (var run = Registry.CurrentUser.CreateSubKey(RunKey))
+                    {
+                        var had = run.GetValue("cli-baton") != null;
+                        if (o.Autostart && (!update || had)) run.SetValue("cli-baton", "\"" + exe + "\" --tray");
+                        else if (!o.Autostart) run.DeleteValue("cli-baton", false);
+                    }
+                    missing.RemoveAt(0);
+                    File.WriteAllText(Path.Combine(o.Dir, "installed.json"), "{\"version\":\"" + Version + "\",\"at\":\"" + DateTime.UtcNow.ToString("o") + "\",\"dir\":" + JsonQuote(o.Dir) + ",\"shortcut\":" + JsonQuote(Shortcut) + "}\n");
+                    missing.RemoveAt(0);
                 }
-                MakeShortcut(Shortcut, exe, o.Dir);
-                // An update keeps the choice made before: the start with Windows is left as it is.
-                using (var run = Registry.CurrentUser.CreateSubKey(RunKey))
+                catch (Exception e)
                 {
-                    var had = run.GetValue("cli-baton") != null;
-                    if (o.Autostart && (!update || had)) run.SetValue("cli-baton", "\"" + exe + "\" --tray");
-                    else if (!o.Autostart) run.DeleteValue("cli-baton", false);
+                    if (wasRunning) StartApp(o.Dir, "--tray");
+                    return "cli-baton " + Version + " is in place in " + o.Dir + ", but adding it to Windows didn't finish (" + e.Message + "). Missing: " + string.Join(", ", missing) + ". Run the installer again to finish.";
                 }
-                File.WriteAllText(Path.Combine(o.Dir, "installed.json"), "{\"version\":\"" + Version + "\",\"at\":\"" + DateTime.UtcNow.ToString("o") + "\",\"dir\":" + JsonQuote(o.Dir) + ",\"shortcut\":" + JsonQuote(Shortcut) + "}\n");
                 progress(100, "Done.");
                 if (o.Start) Process.Start(new ProcessStartInfo(exe) { UseShellExecute = true, WorkingDirectory = o.Dir });
                 return null;
             }
-            catch (Exception e) { return e.Message; }
+            catch (Exception e)
+            {
+                if (NotOurs(o.Dir + ".new") == null) TryDelete(o.Dir + ".new");
+                // It was closed for the update: open it again, so something still watches for limits.
+                if (wasRunning && File.Exists(Path.Combine(o.Dir, "cli-baton.exe"))) StartApp(o.Dir, "--tray");
+                return Plain(e, o.Dir) ?? e.Message;
+            }
+        }
+
+        /// <summary>
+        /// The two causes people can act on, in plain words: a file held by another program (antivirus checking
+        /// new files, a window open in the folder), and a full drive. Null for anything else.
+        /// </summary>
+        static string Plain(Exception e, string dir)
+        {
+            int code = e.HResult & 0xFFFF;
+            if (code == 112 || code == 39) return TooLittleSpace(dir, -1);
+            if (e is UnauthorizedAccessException || code == 32 || code == 33 || code == 5)
+                return "Another program is using a file in " + dir + ", so the installer couldn't change it. Often that is antivirus checking the new files, or a window open in that folder. Wait a minute, close anything open there, and run the installer again. Nothing you had was changed.";
+            return null;
+        }
+
+        /// <summary>What to say when the drive has less than `need` bytes free (any amount: -1), or null.</summary>
+        static string TooLittleSpace(string dir, long need)
+        {
+            try
+            {
+                var drive = new DriveInfo(Path.GetPathRoot(Path.GetFullPath(dir)));
+                long free = drive.AvailableFreeSpace;
+                // A test can say how much is free, so CI can try a full drive.
+                long told; if (long.TryParse(Environment.GetEnvironmentVariable("CLI_BATON_SETUP_FREE_MB"), out told)) free = told << 20;
+                if (need >= 0 && free >= need) return null;
+                var needMb = need >= 0 ? (need >> 20) + 1 : 0;
+                return "There isn't enough free space on drive " + drive.Name.TrimEnd('\\') + (needMb > 0 ? ": cli-baton needs about " + needMb + " MB and " + (free >> 20) + " MB is free" : "") + ". Free some space, for example by emptying the Recycle Bin, and run the installer again. Nothing you had was changed.";
+            }
+            catch (Exception) { return need >= 0 ? null : "The drive is full. Free some space and run the installer again. Nothing you had was changed."; }
         }
 
         /// <summary>Asks a running app to quit (it listens for this), and waits for it. True if one was running.</summary>
@@ -220,20 +353,23 @@ namespace CliBaton.Setup
             try { Process.Start(new ProcessStartInfo(Path.Combine(dir, "cli-baton.exe"), args) { UseShellExecute = true, WorkingDirectory = dir }); } catch (Exception) { }
         }
 
+        /// <summary>
+        /// The Start menu shortcut, through Windows' own Unicode interface. WScript.Shell's took the path in the
+        /// computer's ANSI code page, so for a user named with letters outside it (Łódź on an English Windows) the
+        /// path changed and the shortcut, and so the install, failed (found by CI with such a user).
+        /// </summary>
         static void MakeShortcut(string lnk, string target, string dir)
         {
-            var t = Type.GetTypeFromProgID("WScript.Shell");
-            dynamic shell = Activator.CreateInstance(t);
+            var link = (ShellLink.IShellLinkW)new ShellLink.CShellLink();
             try
             {
-                var sc = shell.CreateShortcut(lnk);
-                sc.TargetPath = target;
-                sc.WorkingDirectory = dir;
-                sc.Description = "See what your agents did while you were away";
-                sc.IconLocation = target + ",0";
-                sc.Save();
+                link.SetPath(target);
+                link.SetWorkingDirectory(dir);
+                link.SetDescription("See what your agents did while you were away");
+                link.SetIconLocation(target, 0);
+                ((System.Runtime.InteropServices.ComTypes.IPersistFile)link).Save(lnk, true);
             }
-            finally { System.Runtime.InteropServices.Marshal.FinalReleaseComObject(shell); }
+            finally { System.Runtime.InteropServices.Marshal.FinalReleaseComObject(link); }
         }
 
         static long FolderSize(string d)
@@ -251,6 +387,17 @@ namespace CliBaton.Setup
                 catch (IOException) { if (i > 40) throw; Thread.Sleep(250); }
                 catch (UnauthorizedAccessException) { if (i > 40) throw; Thread.Sleep(250); }
             }
+        }
+
+        /// <summary>The mark in a folder the installer is still unpacking into: it may go, like a folder with the app in it.</summary>
+        const string Unpacking = ".cli-baton-unpacking";
+
+        /// <summary>The folder, when it exists and isn't one the installer made; else null.</summary>
+        static string NotOurs(string d)
+        {
+            if (!Directory.Exists(d)) return null;
+            foreach (var f in new[] { "installed.json", "cli-baton.exe", Unpacking }) if (File.Exists(Path.Combine(d, f))) return null;
+            return Directory.EnumerateFileSystemEntries(d).GetEnumerator().MoveNext() ? d : null;
         }
 
         static void TryDelete(string d) { try { Retry(() => Directory.Delete(d, true)); } catch (Exception) { } }
@@ -308,7 +455,8 @@ namespace CliBaton.Setup
 
         void Start()
         {
-            go.Enabled = false; autostart.Enabled = false; bar.Visible = true;
+            // The choice stays readable: a disabled check box draws its text almost black on this blue.
+            go.Enabled = false; autostart.AutoCheck = false; autostart.TabStop = false; bar.Visible = true;
             o.Autostart = autostart.Checked;
             var t = new Thread(() =>
             {
@@ -318,7 +466,7 @@ namespace CliBaton.Setup
                     if (r == null) { Close(); return; }
                     status.Text = "It didn't install.";
                     MessageBox.Show(this, "cli-baton didn't install: " + r + "\n\nNothing you had was changed.", "cli-baton", MessageBoxButtons.OK, MessageBoxIcon.Warning);
-                    go.Enabled = true; go.Text = "Try again";
+                    go.Enabled = true; go.Text = "Try again"; autostart.AutoCheck = true; autostart.TabStop = true;
                 }));
             });
             t.IsBackground = true;

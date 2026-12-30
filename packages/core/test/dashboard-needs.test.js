@@ -108,6 +108,48 @@ test("Needs you: Finish it starts relay --pickup for a listed session only, once
   } finally { await s.close(); }
 });
 
+test("Needs you: a session stopped in a folder without git can be set up from the page, behind the token, only for a listed folder", async () => {
+  // Found reading the README as someone who only uses the desktop apps: the page could only say "run git init".
+  const now = Date.now();
+  const { env, project, other } = agentHome(now);
+  git(project, "init", "-q");
+  writeFileSync(join(other, "parser.js"), "export const parse = (s) => s;\n");
+  writeFileSync(join(other, ".env"), "KEY=1\n");
+  const gw = { env, stateDir: tmp("needs-state-"), status: () => ({ targets: [] }), sessionStore: { list: () => [] }, redact: (s) => s, config: { targets: {} } };
+  const token = "needs-token-0123456789abcdef";
+  const s = await serveDashboard({ gateway: gw, token, port: 0, cwds: () => [] });
+  const post = (body, headers = { authorization: `Bearer ${token}` }) => fetch(s.url + "/git-setup", { method: "POST", headers: { "content-type": "application/json", ...headers }, body: JSON.stringify(body) });
+  const report = async () => (await (await fetch(s.url + "/dashboard.json", { headers: { authorization: `Bearer ${token}` } })).json()).stopped.find((x) => x.sessionId === "cccc3333");
+  try {
+    // Looked at once, in the background: the first answer doesn't wait for it, and it is kept.
+    const first = await report();
+    assert.equal(first.noGit, true);
+    assert.equal(first.gitSetup, null, "the page doesn't wait while the folder is looked at");
+    let row = first;
+    for (let i = 0; i < 100 && !row.gitSetup; i++) { await new Promise((ok) => setTimeout(ok, 50)); row = await report(); }
+    assert.equal(row.gitSetup.files, 1, "a count, not the names");
+    assert.ok(row.gitSetup.leftOut.some((x) => x.path === ".env"));
+    const shown = { files: row.gitSetup.files, leftOut: row.gitSetup.leftOut.map((x) => x.path) };
+    assert.equal((await post({ cwd: other, ...shown }, {})).status, 401, "no token, no button");
+    assert.equal((await post({ cwd: other, ...shown }, { authorization: `Bearer ${token}`, origin: "https://evil.example" })).status, 403, "another site's page can't press it");
+    assert.equal((await post({ cwd: tmp("needs-unlisted-"), ...shown })).status, 404, "only a folder of a session the page lists");
+    assert.equal((await post({ cwd: project, ...shown })).status, 404, "a folder already in git isn't offered");
+    // Changed since it was shown: shown again, not committed.
+    writeFileSync(join(other, "new.js"), "1\n");
+    const changed = await post({ cwd: other, ...shown });
+    assert.equal(changed.status, 409);
+    assert.equal((await changed.json()).changed, true);
+    assert.equal((await report()).gitSetup.files, 2, "the page now shows what is there");
+    const ok = await post({ cwd: other, files: 2, leftOut: shown.leftOut });
+    assert.equal(ok.status, 200);
+    assert.deepEqual(await ok.json(), { ok: true, files: 3 });
+    assert.equal(git(other, "ls-files"), ".gitignore\nnew.js\nparser.js");
+    const after = await report();
+    assert.ok(!after.why && !after.noGit, "now a relay can finish it");
+    assert.equal((await post({ cwd: other, files: 3, leftOut: shown.leftOut })).status, 404, "never twice");
+  } finally { await s.close(); }
+});
+
 test("Needs you: a done relay not merged yet offers review and merge commands, and Dismiss on it is written to its state (D-174)", async () => {
   const r = tmp("needs-repo-");
   git(r, "init", "-q", "-b", "main"); git(r, "config", "user.name", "T"); git(r, "config", "user.email", "t@example.invalid");

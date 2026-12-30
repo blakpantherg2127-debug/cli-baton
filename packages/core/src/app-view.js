@@ -6,10 +6,12 @@
 // from the report; what the report doesn't know is said to be unknown, never guessed. Text from
 // projects and agents (goals, folder names, reasons) is passed on as data: the look escapes it.
 // No Node import here: the page loads this file as it is.
+import { runsTests, commandSteps } from "./test-commands.js";
 import { windowLabel } from "./words.js";
+import { questionWords } from "./question.js";
 
 const M = 60000, H = 60 * M;
-const NAMES = { claude: "Claude Code", codex: "Codex", "gemini-cli": "Gemini CLI", gemini: "Gemini CLI", agy: "Antigravity", opencode: "OpenCode", pi: "Pi" };
+const NAMES = { claude: "Claude Code", codex: "Codex", "gemini-cli": "Gemini CLI", gemini: "Gemini CLI", agy: "Antigravity", opencode: "OpenCode", pi: "Pi", "gemini-api": "Gemini API", deepseek: "DeepSeek", ollama: "Ollama", "openai-compatible": "OpenAI-compatible API" };
 
 const pad2 = (n) => String(n).padStart(2, "0");
 /** The clock the words use. Tests pass their own, so nothing depends on the machine's time zone. */
@@ -39,17 +41,72 @@ export function testsWords(summary) {
   return all === failed ? (failed === 1 ? "1 test fails" : `${failed} tests fail`) : `${failed} of ${all} tests fail`;
 }
 
+/** How long, in words: "2 minutes", "1 hour 5 minutes". */
+function forHow(ms) {
+  const m = Math.max(1, Math.round(ms / 60000)), h = Math.floor(m / 60), r = m % 60;
+  const mm = (n) => (n === 1 ? "1 minute" : `${n} minutes`);
+  return h ? `${h === 1 ? "1 hour" : `${h} hours`}${r ? ` ${mm(r)}` : ""}` : mm(m);
+}
+/** Quiet for this long, a turn says so: thinking, or a long command (D-364). */
+export const QUIET_MS = 5 * 60000;
+
+/**
+ * What the agent is on right now, in short lines, the most useful first (D-364): its file or command, the latest
+ * test count, how long this turn has gone. When nothing has happened for a while, a quiet line takes the first one's
+ * place. A line can have a title with the whole of it (the file's path, the whole command). From the relay's notes.
+ */
+export function nowWords(live, now, { turn = 0 } = {}) {
+  if (!live) return null;
+  const lines = [];
+  const name = (f) => String(f).split(/[\\/]/).filter(Boolean).at(-1) ?? String(f);
+  const doing = live.file ? { text: `${{ changing: "Changing", writing: "Writing", reading: "Reading" }[live.doing] ?? "Working on"} ${name(live.file)}`, title: String(live.file) }
+    : live.command ? { text: runsTests(live.command) ? "Running the tests" : `Running ${shortCommand(live.command)}`, title: String(live.command) } : null;
+  const last = Number.isFinite(live.at) ? live.at : live.since;
+  if (Number.isFinite(last) && now - last >= QUIET_MS) lines.push({ text: `Nothing new for ${forHow(now - last)}`, title: `It may be thinking, or a long command may be running${live.command ? `: ${live.command}` : "."}` });
+  else if (doing) lines.push(doing);
+  const t = live.tests, all = t ? (t.passed ?? 0) + (t.failed ?? 0) : 0;
+  if (all) lines.push({ text: t.failed ? `${t.passed} of ${all} ${all === 1 ? "test passes" : "tests pass"}` : `All ${all === 1 ? "1 test passes" : `${all} tests pass`}` });
+  if (Number.isFinite(live.since)) lines.push({ text: `${turn > 1 ? `Turn ${turn}, ` : ""}${forHow(now - live.since)} so far` });
+  return { lines };
+}
+/** A long command, cut to what it does: its first step, at most a few words. */
+function shortCommand(command) {
+  const step = commandSteps(command).find((x) => !/^(?:cd|Set-Location|pushd)\s/i.test(x)) ?? String(command);
+  const words = step.replace(/\s+/g, " ").trim().split(" ");
+  let out = "";
+  for (const w of words) { if ((out ? `${out} ${w}` : w).length > 28) return `${out || w.slice(0, 27)}…`; out = out ? `${out} ${w}` : w; }
+  return out + (commandSteps(command).length > 1 ? " …" : "");
+}
+
 /** A text's first non-empty line, cut at `max` characters. */
 export function oneLine(text, max = 90) {
   const l = String(text ?? "").split(/\r?\n/).map((x) => x.trim()).find(Boolean) ?? "";
-  return l.length > max ? `${l.slice(0, max - 1).trimEnd()}…` : l;
+  if (l.length <= max) return l;
+  // Cut after a word, never in the middle of one (D-358).
+  const cut = l.slice(0, max - 1).replace(/\s+\S*$/, "").replace(/[\s,;:(–-]+$/, "");
+  return `${cut || l.slice(0, max - 1)}…`;
+}
+/**
+ * The first sentence of a log line, for the screen (D-358): without backticks, and when it is long, cut after a
+ * word with "…" and no full stop after it, never in the middle of a word.
+ */
+export function sentence(text, max = 160) {
+  const l = oneLine(String(text ?? "").replace(/`([^`]*)`/g, "$1"), 100000);
+  const first = (/^.*?[.!?](?=\s|$)/.exec(l)?.[0] ?? l).replace(/[.!?]$/, "");
+  if (first.length <= max) return first;
+  const cut = first.slice(0, max).replace(/\s+\S*$/, "").replace(/[\s,;:(–-]+$/, "");
+  return `${cut}…`;
 }
 const folder = (p) => String(p ?? "").split(/[\\/]/).filter(Boolean).pop() ?? String(p ?? "");
-const quoted = (goal) => (goal ? `“${oneLine(goal)}”` : "a task");
+// A goal's first line that leads into a list ends in a colon, which reads oddly in quotes: it is left out.
+const quoted = (goal) => (goal ? `“${oneLine(goal).replace(/\s*:$/, "")}”` : "a task");
 const where = (r) => (r.project ? ` in ${r.project}` : "");
 const isVerified = (r) => r.status === "done" && Boolean(r.verification?.ok && r.verification?.full);
 const andList = (xs) => (xs.length <= 1 ? xs.join("") : `${xs.slice(0, -1).join(", ")} and ${xs.at(-1)}`);
 const isAre = (xs) => (xs.length === 1 ? "is" : "are");
+
+/** A reset time, with its day when it isn't today: a 7-day limit can reset days from now. */
+const resetAt = (clock, t, now) => (clock.when ? clock.when(t, now) : clock.time(t));
 
 // Which of an agent's models speaks for it: the one that can work, before one that can't (D-330).
 const RANK = { working: 0, ready: 1, unknown: 2, limit: 3, unavailable: 4, "signed-out": 5 };
@@ -59,6 +116,7 @@ const RANK = { working: 0, ready: 1, unknown: 2, limit: 3, unavailable: 4, "sign
  * its limit only when every model is, until the first of them resets.
  */
 function agentRows(report, now, clock, busy) {
+  const at = (t) => resetAt(clock, t, now);
   const groups = new Map();
   for (const a of report.agents ?? []) {
     const key = a.adapter ?? a.target;
@@ -71,7 +129,7 @@ function agentRows(report, now, clock, busy) {
     const models = targets.map((a) => {
       const w = a.window;
       const left = w && Number.isFinite(w.usedPercent) ? Math.max(0, Math.round(100 - w.usedPercent)) : null;
-      const leftWords = left == null ? "Usage left unknown" : `${left}% left of its ${windowLabel(w.name)} limit${w.resetsAt ? `, resets ${clock.time(w.resetsAt)}` : ""}`;
+      const leftWords = left == null ? "Usage left unknown" : `${left}% left of its ${windowLabel(w.name)} limit${w.resetsAt ? `, resets ${at(w.resetsAt)}` : ""}`;
       let state, line;
       if (a.state === "unavailable" && a.code === "AUTH_REQUIRED") { state = "signed-out"; line = "Not signed in"; }
       else if (a.state === "unavailable") { state = "unavailable"; line = oneLine(a.reason, 80) || "Can't be used right now"; }
@@ -89,10 +147,10 @@ function agentRows(report, now, clock, busy) {
       // Over a spending cap only when every model is; otherwise it is a usage limit.
       const cap = limited.every((m) => m.a.state === "over-budget");
       until = first(limited);
-      line = cap ? `Over the spending cap you set${until ? ` until ${clock.time(until)}` : ""}` : until ? `At its limit until ${clock.time(until)}` : "At its limit; the reset time isn't known";
+      line = cap ? `Over the spending cap you set${until ? ` until ${at(until)}` : ""}` : until ? `At its limit until ${at(until)}` : "At its limit; the reset time isn't known";
     } else if ((state === "ready" || state === "working") && limited.length) {
-      const at = first(limited);
-      line += limited.length === 1 ? `. One model is at its limit${at ? ` until ${clock.time(at)}` : ""}` : `. ${limited.length} models are at their limit`;
+      const first0 = first(limited);
+      line += limited.length === 1 ? `. One model is at its limit${first0 ? ` until ${at(first0)}` : ""}` : `. ${limited.length} models are at their limit`;
     }
     // A bar says how much is left; at a limit nothing is, whatever an older reading says (D-330).
     rows.push({ name, adapter: targets[0].adapter ?? null, state, line, left: state === "ready" || state === "working" ? best.left : null, until });
@@ -123,14 +181,24 @@ function plainWhy(r) {
 
 /** What needs the person, most pressing first; each with the dashboard's own action for it. */
 function needsList(report, now, clock, agents = []) {
+  const first = [];
+  if (report.settingsUnreadable) {
+    const { file, why } = report.settingsUnreadable;
+    first.push({ kind: "settings", title: "Your settings file can't be read", line: `${file}: ${why}. Until it is fixed or replaced, cli-baton starts no work and agents only get safe permissions. Starting over puts the defaults in place and keeps the old file beside it, as settings.json.unreadable.`, at: null, headline: "Your settings file can't be read, so cli-baton starts no work until it is fixed.", actions: [{ label: "Start over with the defaults", path: "/settings", body: { resetAll: true } }] });
+  }
   const out = [];
   for (const x of report.stopped ?? []) {
     if (x.busy) continue;
     const name = agentName(x.tool), place = folder(x.cwd), nobody = agents.length ? nobodyElse(agents, x.tool) : null;
     const actions = [];
     if (!x.why && !nobody) actions.push({ label: "Finish it", path: "/pickup", body: { cwd: x.cwd, tool: x.tool, session: String(x.sessionId) } });
+    // A folder that isn't a git project yet (found reading the README as a desktop-app user): why, in one sentence,
+    // and two ways: Set it up, with what it commits shown first, or the same commands to copy.
+    const setup = x.noGit ? gitSetupPart(x) : null;
+    if (setup?.can) actions.push({ label: "Set it up", path: "/git-setup", body: { cwd: x.cwd, files: x.gitSetup.files, leftOut: (x.gitSetup.leftOut ?? []).map((l) => l.path) } });
     actions.push({ label: "Not now", path: "/dismiss", body: { session: `${x.tool}|${x.sessionId}` } });
-    out.push({ kind: "stopped", title: `${name} stopped at its limit in ${place}`, line: x.ask ? quoted(x.ask) : null, until: x.until ?? null, why: x.why ?? null, at: x.at ?? null, headline: x.why ? `${name} stopped at its limit in ${place}.` : nobody ? `${name} stopped at its limit in ${place}. No other agent can take over: ${nobody}.` : `${name} stopped at its limit in ${place}. Another agent can finish it.`, actions });
+    out.push({ kind: "stopped", title: `${name} stopped at its limit in ${place}`, line: x.ask ? quoted(x.ask) : null, until: x.until ?? null, why: setup ? NEEDS_GIT : x.why ?? null, at: x.at ?? null, headline: x.why ? `${name} stopped at its limit in ${place}.` : nobody ? `${name} stopped at its limit in ${place}. No other agent can take over: ${nobody}.` : `${name} stopped at its limit in ${place}. Another agent can finish it.`, actions,
+      ...(setup ? { gitSetup: setup.part, commands: setup.commands } : {}) });
   }
   for (const h of report.handOvers ?? []) {
     const name = agentName(h.tool);
@@ -143,12 +211,48 @@ function needsList(report, now, clock, agents = []) {
   }
   for (const r of report.finished ?? []) {
     if (r.dismissed || r.status === "done" || now - (r.endedAt ?? 0) > 7 * 24 * H) continue;
-    const plain = plainWhy(r);
-    const why = plain ?? (oneLine(r.unavailable ?? r.summary, 160) || oneLine(r.verification?.problems?.[0], 160) || "the reason wasn't recorded");
+    if (r.question) { // ready, with a question (D-355): not a failure
+      const words = questionWords(r.question), at = { project: r.path, id: String(r.ref) };
+      out.push({ kind: "question", title: `${quoted(r.goal)} is ready, with a question`, line: `${words[0].toUpperCase()}${words.slice(1)}.`, changes: r.question.changes ?? [], more: r.question.more || 0, command: r.question.command ?? null, at: r.endedAt ?? null,
+        headline: `${quoted(r.goal)} is ready, with a question: ${words}.`,
+        actions: [{ label: "Accept the changes", path: "/answer", body: { ...at, answer: "accept" } }],
+        // Not this way, in the person's own words (D-365): the box takes the button's place.
+        words: { path: "/answer", body: { ...at, answer: "refuse" }, label: "Not this way", about: quoted(r.goal), run: r.endedAt ?? null } });
+      continue;
+    }
+    // A reason written for the app first (D-358); an older relay's log line only as its first sentence, cut at a word.
+    const plain = plainWhy(r) ?? (r.why || null);
+    const why = plain ?? (sentence(r.unavailable ?? r.summary, 160) || sentence(r.verification?.problems?.[0], 160) || "the reason wasn't recorded");
     const line = plain && r.branch ? "Its work so far is on a branch of its own. Nothing was merged." : why;
-    out.push({ kind: "failed", title: `${quoted(r.goal)} couldn't be finished`, line, at: r.endedAt ?? null, headline: `${quoted(r.goal)} couldn't be finished: ${why}.`.replace(/\.\.$/, "."), actions: [{ label: "Dismiss", path: "/dismiss", body: { project: r.path, id: String(r.ref) } }] });
+    out.push({ kind: "failed", title: `${quoted(r.goal)} couldn't be finished`, line, at: r.endedAt ?? null, headline: `${quoted(r.goal)} couldn't be finished: ${why}${/[….!?]$/.test(why) ? "" : "."}`, actions: [{ label: "Dismiss", path: "/dismiss", body: { project: r.path, id: String(r.ref) } }] });
   }
-  return out;
+  return [...first, ...out];
+}
+
+// A branch name with nothing a shell would act on: letters, digits and . _ / - + @ only, and not starting with -.
+const PLAIN_BRANCH = /^(?!-)[\w./+@-]+$/;
+
+const NEEDS_GIT = "cli-baton keeps the work on a branch of its own, so this folder has to be a git project first. Nothing leaves your computer.";
+const GET_GIT = { label: "Get Git for Windows", url: "https://git-scm.com/install/windows" };
+const sizeWords = (b) => (b >= 1048576 ? `${(b / 1048576).toFixed(1)} MB` : b >= 1024 ? `${Math.round(b / 1024)} KB` : `${b} bytes`);
+/** What "Set it up" would commit, and the commands that do it by hand: { can, part, commands }. */
+function gitSetupPart(x) {
+  const p = x.gitSetup ?? null, dir = x.cwd;
+  // Looked at in the background: until then, the page says so.
+  if (!p) return { can: false, part: { refuse: null, summary: "Looking at what the folder holds…", leftOut: [], gitignore: null, link: null }, commands: [] };
+  const n = Number(p.files) || 0;
+  const part = {
+    refuse: p.refuse ?? null,
+    summary: p.refuse ? null : `Set it up makes it a git project with a first commit of ${n} file${n === 1 ? "" : "s"} (${sizeWords(p.bytes ?? 0)}).`,
+    leftOut: p.refuse ? [] : [...(p.leftOut ?? []).map((l) => `${l.path}: ${l.why}`), ...(p.leftOutMore ? [`and ${p.leftOutMore} more`] : [])],
+    gitignore: !p.refuse && p.gitignore ? "A .gitignore file is added that names what is left out." : null,
+    link: p.git === false ? p.getGit ?? GET_GIT : null
+  };
+  // The same by hand, only where it is the same: nothing left out (`git add -A` would take a secret the button leaves
+  // out), a folder name that can't do anything in a shell, and a folder that can be one project.
+  const plainDir = typeof dir === "string" && !/["$`%!;&|<>\r\n]/.test(dir);
+  const commands = !p.refuse && plainDir && !(p.leftOut ?? []).length && !p.leftOutMore ? ["init", "add -A", "commit -m start"].map((c, i) => ({ label: ["Make it a git project", "Take its files", "The first commit"][i], command: `git -C "${dir}" ${c}` })) : [];
+  return { can: !p.refuse && p.git !== false, part, commands };
 }
 
 function finishedList(report, now, clock) {
@@ -156,12 +260,34 @@ function finishedList(report, now, clock) {
   return (report.finished ?? []).filter((r) => r.status === "done" && !r.dismissed).map((r) => {
     const tests = testsWords(r.tests);
     const actions = [];
-    if (r.merged === false && !r.pr && r.branch) actions.push({ label: "Open a pull request", path: "/pr", body: { project: r.path, id: String(r.ref) } });
+    // Offered only where it can work, and followed: opening, then the link or the reason (found by hand).
+    const open = r.merged === false && !r.pr && r.branch;
+    // Keep it puts the work into the branch it was for, and Undo it takes exactly that back out (D-362).
+    if (r.merged === false && r.branch && r.merge?.into && r.path && !r.halfway) actions.push({ label: "Keep it", path: "/keep", body: { project: r.path, id: String(r.ref), ...(r.changed?.tip ? { tip: r.changed.tip } : {}) } });
+    // Once kept: the folder first, and Undo as the quiet one beside it.
+    if (r.kept && r.merged !== false && r.path && !r.halfway) actions.push({ label: "Open the folder", path: "/open-folder", body: { project: r.path } }, { label: "Undo it", path: "/undo", body: { project: r.path, id: String(r.ref) } });
+    if (open && r.prReady !== false && !r.prOpening) actions.push({ label: r.prProblem ? "Try the pull request again" : "Open a pull request", path: "/pr", body: { project: r.path, id: String(r.ref) } });
+    if (open && r.path) actions.push({ label: "Open the folder", path: "/open-folder", body: { project: r.path } });
     actions.push({ label: "Dismiss", path: "/dismiss", body: { project: r.path, id: String(r.ref) } });
+    const left = r.stopped?.left ?? [];
+    const prState = r.halfway ? `${r.kept ? "Undo it" : "Keep it"} is under way. If this stays, close cli-baton and start it again: it is finished or put back then, and nothing of yours is changed.`
+      : left.length ? `${r.stopped.what === "undo" ? "Undo it" : "Keep it"} stopped halfway. ${left.slice(0, 3).join(", ")}${left.length > 3 ? ` and ${left.length - 3} more` : ""} changed since, so ${left.length === 1 ? "it was" : "they were"} left as ${left.length === 1 ? "it is" : "they are"}. Look at ${left.length === 1 ? "it" : "them"} before you press ${r.stopped.what === "undo" ? "Undo it" : "Keep it"} again.`
+      : !open ? null : r.prOpening ? "Opening the pull request…" : r.prProblem ? `No pull request: ${String(r.prProblem).replace(/[.\s]+$/, "")}.` : null;
+    // How to look at the work and keep it, for copying (the branch and folder come from cli-baton's own record).
+    // Offered only when the names can't do anything in a shell, since they are copied and run as they are.
+    const dir = r.repo ?? r.path, into = r.merge?.into;
+    const plain = open && dir && into && PLAIN_BRANCH.test(r.branch) && PLAIN_BRANCH.test(into) && !/["$`%!;&|<>\r\n]/.test(dir);
+    const commands = plain ? [
+      { label: "Look at the changes", command: `git -C "${dir}" diff ${into}...${r.branch}` },
+      ...(r.checkedOut && r.checkedOut !== into ? [{ label: `Go to ${into} first`, command: `git -C "${dir}" switch ${into}` }] : []),
+      { label: `Keep the work, in ${into}`, command: `git -C "${dir}" merge ${r.branch}` }
+    ] : [];
     return {
-      title: oneLine(r.goal) || "A task", project: r.project ?? null, at: r.endedAt ?? null, tests, verified: isVerified(r), branch: r.branch ?? null, into: r.merge?.into ?? null,
-      merged: r.merged ?? null, pr: r.pr ?? null, checks: r.verification?.checks ?? [], problems: r.verification?.problems ?? [],
-      line: [r.project, r.endedAt ? when(r.endedAt) : null, tests].filter(Boolean).join(", "), actions
+      title: oneLine(r.goal) || "A task", card: r.kept && r.merged !== false ? `${quoted(r.goal)} is in ${r.kept.into}` : `${quoted(r.goal)} ${isVerified(r) ? "is ready" : "is done, not fully checked"}`, project: r.project ?? null, at: r.endedAt ?? null, tests, verified: isVerified(r), branch: r.branch ?? null, into: r.merge?.into ?? null,
+      words: r.path && r.ref != null ? { path: "/correct", body: { project: r.path, id: String(r.ref) }, label: "Not this way", about: quoted(r.goal), run: r.endedAt ?? null } : null,
+      source: r.path && r.ref != null ? { project: r.path, id: String(r.ref) } : null, merged: r.merged ?? null, kept: r.kept ? { into: r.kept.into, at: r.kept.at } : null, pr: /^https:\/\/[^\s"'<>]+$/.test(String(r.pr ?? "")) ? r.pr : null, checks: r.verification?.checks ?? [], problems: r.verification?.problems ?? [], asked: r.asked ?? [],
+      prWhy: open ? r.prWhy ?? null : null, prState, changed: open ? r.changed ?? null : null, commands,
+      line: r.kept && r.merged !== false ? [`In ${r.kept.into}${Number.isFinite(r.kept.at) ? ` since ${when(r.kept.at)}` : ""}`, r.project, tests].filter(Boolean).join(", ") : [r.project, r.endedAt ? when(r.endedAt) : null, tests].filter(Boolean).join(", "), actions
     };
   });
 }
@@ -170,11 +296,11 @@ function finishedList(report, now, clock) {
 export function timeline(report, { now = report.at ?? Date.now(), clock = localClock } = {}) {
   const agents = report.agents ?? [];
   const spans = [], marks = [];
+  // A dismissed task leaves the lists, not the timeline: what ran, ran (found by hand).
   for (const r of [...(report.relays ?? []), ...(report.finished ?? [])]) {
-    if (r.dismissed) continue;
     for (const s of r.spans ?? []) {
       if (!Number.isFinite(s.from) || !Number.isFinite(s.to) || s.to < s.from) continue;
-      spans.push({ from: s.from, to: s.to, wait: Boolean(s.wait), live: Boolean(s.live), agent: s.agent ?? null, name: s.wait ? "Waiting for a reset" : agentName(s.agent, agents), goal: r.goal ?? null, project: r.project ?? null });
+      spans.push({ from: s.from, to: s.to, wait: Boolean(s.wait), ready: Boolean(s.ready), noTests: Boolean(s.noTests), live: Boolean(s.live), agent: s.agent ?? null, name: s.wait ? "Waiting for a reset" : s.ready ? "Getting ready" : agentName(s.agent, agents), goal: r.goal ?? null, project: r.project ?? null });
     }
     if (r.phase === "finished" && Number.isFinite(r.endedAt)) {
       const tests = testsWords(r.tests);
@@ -182,6 +308,12 @@ export function timeline(report, { now = report.at ?? Date.now(), clock = localC
     }
   }
   for (const x of report.stopped ?? []) if (Number.isFinite(x.at)) marks.push({ at: x.at, kind: "limit", text: `${agentName(x.tool)} stopped at its limit in ${folder(x.cwd)}.` });
+  // Turns of the same agent on the same task that follow each other are one bar (found by hand: short bars side by side).
+  spans.sort((a, b) => a.from - b.from);
+  for (let i = spans.length - 1; i > 0; i--) {
+    const a = spans[i - 1], b = spans[i];
+    if (!a.wait && !b.wait && !a.ready && !b.ready && !a.live && a.agent === b.agent && a.goal === b.goal && a.project === b.project && b.from - a.to <= 2 * M && b.from >= a.from) { a.to = Math.max(a.to, b.to); a.live = a.live || b.live; spans.splice(i, 1); }
+  }
   const back = now - 48 * H;
   const seen = spans.filter((s) => s.to >= back), ms = marks.filter((m) => m.at >= back && m.at <= now + H);
   const out = { now, spans: seen, marks: ms, ticks: [], empty: null };
@@ -203,9 +335,11 @@ function ticks(from, to, clock) {
   const step = STEPS.find((s) => (to - from) / s <= 10) ?? 1440 * M;
   const midnight = new Date(from); midnight.setHours(0, 0, 0, 0);
   const out = [];
+  // Every tick of half an hour is named; of a longer time, those a round number of minutes apart, at most five or so.
+  const named = to - from <= 30 * M ? 1 : [15, 20, 30].find((n) => (n * M) % step === 0 && (to - from) / (n * M) <= 5) ?? 60;
   for (let t = midnight.getTime() + Math.ceil((from - midnight.getTime()) / step) * step; t <= to; t += step) {
     const d = new Date(t), atMidnight = d.getHours() === 0 && d.getMinutes() === 0;
-    out.push({ at: t, major: step >= H ? true : d.getMinutes() % 60 === 0 || (to - from) <= 30 * M, label: atMidnight && step >= H ? clock.day(t) : step >= H ? clock.hour(t) : clock.time(t) });
+    out.push({ at: t, major: step >= H || d.getMinutes() % named === 0, label: atMidnight && step >= H ? clock.day(t) : step >= H ? clock.hour(t) : clock.time(t) });
   }
   return out;
 }
@@ -216,7 +350,7 @@ function ticks(from, to, clock) {
  */
 export function appView(report, { now = report?.at ?? Date.now(), clock = localClock, offline = false } = {}) {
   if (offline || !report) {
-    return { mood: "offline", now, headline: "cli-baton isn't answering. It may still be starting, or it stopped.", detail: null, needs: [], finished: [], agents: [], paused: false, timeline: { now, from: now - 8 * H, to: now, spans: [], marks: [], ticks: ticks(now - 8 * H, now, clock), empty: "Nothing to show until cli-baton answers." } };
+    return { mood: "offline", now, headline: "cli-baton isn't answering. It may still be starting, or it stopped.", detail: null, needs: [], finished: [], dismissed: [], finishedEmpty: null, agents: [], paused: false, timeline: { now, from: now - 8 * H, to: now, spans: [], marks: [], ticks: ticks(now - 8 * H, now, clock), empty: "Nothing to show until cli-baton answers." } };
   }
   const running = (report.relays ?? []).filter((r) => r.phase === "running");
   const waiting = (report.relays ?? []).filter((r) => r.phase === "waiting");
@@ -225,7 +359,11 @@ export function appView(report, { now = report?.at ?? Date.now(), clock = localC
   const needs = needsList(report, now, clock, agents);
   const finished = finishedList(report, now, clock);
   const line = timeline(report, { now, clock });
-  const view = { now, needs, finished, agents, timeline: line, paused: Boolean(report.paused), detail: null };
+  // Dismissed tasks, to bring back (found by hand: Dismiss couldn't be undone, and the page then said "Nothing finished yet").
+  const dismissed = (report.finished ?? []).filter((r) => r.dismissed && r.ref != null && now - (r.endedAt ?? 0) < 7 * 24 * H)
+    .map((r) => ({ title: oneLine(r.goal) || "A task", line: [r.project, r.endedAt ? clock.time(r.endedAt) : null].filter(Boolean).join(", "), actions: [{ label: "Bring back", path: "/dismiss", body: { project: r.path, id: String(r.ref), undo: true } }] }));
+  const finishedEmpty = finished.length ? null : dismissed.length ? `Nothing new here. ${dismissed.length === 1 ? "1 task you dismissed is" : `${dismissed.length} tasks you dismissed are`} under Show dismissed.` : NOTHING_FINISHED;
+  const view = { now, needs, finished, dismissed, finishedEmpty, agents, timeline: line, paused: Boolean(report.paused), detail: null };
   const ready = agents.filter((a) => a.state === "ready" || a.state === "working").map((a) => a.name);
   const act = needs.find((n) => n.kind !== "failed"), failed = needs.find((n) => n.kind === "failed");
   const freshDone = (report.finished ?? []).filter((r) => r.status === "done" && !r.dismissed && now - (r.endedAt ?? 0) < 24 * H).sort((a, b) => (b.endedAt ?? 0) - (a.endedAt ?? 0))[0];
@@ -237,12 +375,18 @@ export function appView(report, { now = report?.at ?? Date.now(), clock = localC
   } else if (running.length) {
     const r = running[0], tests = testsWords(r.tests), turn = (r.turns ?? 0) + (r.agent ? 1 : 0);
     view.mood = "running";
-    view.headline = `${r.agent ? agentName(r.agent, report.agents) : "cli-baton"} is working on ${quoted(r.goal)}${where(r)}.`;
-    view.detail = [turn ? `Turn ${turn}.` : null, tests ? `${tests} so far.` : null, running.length > 1 ? `${running.length - 1} more ${running.length === 2 ? "task is" : "tasks are"} running too.` : null].filter(Boolean).join(" ") || null;
+    view.headline = r.checkingBy ? `${agentName(r.checkingBy, report.agents)} is checking the work on ${quoted(r.goal)}${where(r)}.` : `${r.agent ? agentName(r.agent, report.agents) : "cli-baton"} is working on ${quoted(r.goal)}${where(r)}.`;
+    const prep = r.preparing === "tests" ? "Getting ready: the project's tests run once before the work starts." : r.preparing ? "Getting ready." : null;
+    const live = r.checkingBy ? null : nowWords(r.live, now, { turn });
+    view.live = live;
+    // Short lines (D-364), each on its own: what it is on, the tests, the time; then the rest.
+    view.detailLines = [prep ? { text: prep } : null, ...(live?.lines ?? (turn && !r.checkingBy ? [{ text: `Turn ${turn}` }] : [])), !live?.lines?.some((l) => /tests? pass/.test(l.text)) && tests ? { text: `${tests} so far` } : null,
+      running.length > 1 ? { text: `${running.length - 1} more ${running.length === 2 ? "task is" : "tasks are"} running too` } : null].filter(Boolean);
+    view.detail = view.detailLines.map((l) => l.text.replace(/[.]?$/, ".")).join(" ") || null;
   } else if (waiting.length) {
     const r = waiting[0];
     view.mood = "waiting";
-    view.headline = `Every agent is at its limit. ${quoted(r.goal)} carries on ${r.waitingUntil ? `at ${clock.time(r.waitingUntil)}` : "when a limit resets; the time isn't known yet"}.`;
+    view.headline = `Every agent is at its limit. ${quoted(r.goal)} carries on ${r.waitingUntil ? `at ${resetAt(clock, r.waitingUntil, now)}` : "when a limit resets; the time isn't known yet"}.`;
   } else if (failed) {
     view.mood = "failed"; view.headline = failed.headline;
   } else if (freshDone) {
@@ -255,7 +399,7 @@ export function appView(report, { now = report?.at ?? Date.now(), clock = localC
     const limited = agents.filter((a) => a.state === "limit");
     view.mood = "limit";
     const nobody = limited.length === 1 ? nobodyElse(agents, limited[0].adapter) : null;
-    view.headline = limited.map((a) => `${a.name} is at its limit${a.until ? ` until ${clock.time(a.until)}` : ""}.`).join(" ") + (ready.length ? ` ${andList(ready)} ${isAre(ready)} ready.` : nobody ? ` No other agent can take over: ${nobody}.` : " No agent can work until a limit resets.");
+    view.headline = limited.map((a) => `${a.name} is at its limit${a.until ? ` until ${resetAt(clock, a.until, now)}` : ""}.`).join(" ") + (ready.length ? ` ${andList(ready)} ${isAre(ready)} ready.` : nobody ? ` No other agent can take over: ${nobody}.` : " No agent can work until a limit resets.");
   } else {
     view.mood = "idle";
     view.headline = agents.length ? `Nothing is running.${ready.length ? ` ${andList(ready)} ${isAre(ready)} ready.` : " No agent is ready to work."}` : "Nothing is running, and no coding agent was found.";
@@ -274,6 +418,7 @@ export function momentAt(view, t, { clock = localClock } = {}) {
   const on = (line.spans ?? []).filter((s) => s.from <= t && t <= s.to).sort((a, b) => Number(a.wait) - Number(b.wait) || b.from - a.from)[0];
   if (!on) return { at: t, time, sentence: t > now ? "This hasn't happened yet." : "Nothing was running." };
   if (on.wait) return { at: t, time, sentence: `Every agent was at its limit, waiting for the reset at ${clock.time(on.to)}.` };
+  if (on.ready) return { at: t, time, sentence: `cli-baton was getting ready for ${quoted(on.goal)}${on.project ? ` in ${on.project}` : ""}${on.noTests ? "." : ": the project's tests ran once first."}` };
   return { at: t, time, sentence: `${on.name} ${t > now ? "will be" : "was"} working on ${quoted(on.goal)}${on.project ? ` in ${on.project}` : ""}.` };
 }
 
@@ -289,6 +434,20 @@ const SETTING_WORDS = {
   permissions: { label: "What agents may do alone", help: "How much an agent may run on its own while nobody watches.", choices: { safe: "Edits and tests", auto: "Agent checks itself", full: "Anything" } },
   "keep-awake": { label: "Keep the computer awake", help: "While an agent works, the computer doesn't go to sleep by itself.", choices: { on: "Yes", "plugged-in": "When plugged in", off: "No" } }
 };
+/** The Finished page with nothing on it. */
+export const NOTHING_FINISHED = "Nothing finished yet. Finished work shows here, ready to look at.";
+
+/**
+ * What went wrong when cli-baton answered with an error, in plain words for the two causes people can act on:
+ * a full drive, and a file another program holds (often antivirus). Anything else is said as it came.
+ */
+export function plainError(message) {
+  const m = String(message ?? "");
+  if (/\bENOSPC\b/.test(m)) return "The drive is full, so cli-baton couldn't save that. Free some space, then try again.";
+  if (/\b(EBUSY|EPERM)\b/.test(m)) return "Another program is using one of cli-baton's files, often antivirus checking it. Try again in a moment.";
+  return m;
+}
+
 /** The app's label, sentence and choice names for a setting, or null for one it doesn't show. */
 export function settingWords(name) { return SETTING_WORDS[name] ?? null; }
 
@@ -323,5 +482,7 @@ export function firstStart(setup) {
     : ready === 1 ? "One agent is ready. With a second one, cli-baton can finish the work when the first is at its limit."
     : git ? "Your agents are ready. Install Git too, then cli-baton can start."
     : "You're ready. When an agent stops at its limit, cli-baton notices.";
-  return { agents, git, summary, ready: ready > 0 && !git, takeover: Boolean(setup?.takeover) };
+  const takeover = Boolean(setup?.takeover);
+  const takeoverLine = `${settingWords("takeover").help}${takeover ? "" : " Off until you turn it on."}`;
+  return { agents, git, summary, ready: ready > 0 && !git, takeover, takeoverLine };
 }

@@ -7,10 +7,13 @@ import { serve, resolveToken } from "../src/server.js";
 import { readFileSync, writeFileSync, existsSync as existsSyncSafe } from "node:fs";
 import { SELF } from "../src/self.js";
 import { projectStateDir, openRelayLog, olderFolderCopies, olderFolderWords } from "../src/project-folder.js";
-import { splitArgumentProblem, unknownOptions, optionsIn, commandOptions, commandHelp, numberProblem, readNamedFile, unknownCommand } from "../src/cli-args.js";
+import { splitArgumentProblem, unknownOptions, optionsIn, commandOptions, commandHelp, numberProblem, readNamedFile, unknownCommand, takeWords } from "../src/cli-args.js";
 const SELF_SOURCE = readFileSync(new URL(import.meta.url), "utf8");
 
-const [cmd = "help", ...rest] = process.argv.slice(2);
+const [cmd = "help", ...given] = process.argv.slice(2);
+// A person's own words, as one argument --correct=<words> (D-365): taken out before any option is looked for, so
+// words that start with -- ("--help", "--full-access") are never read as one.
+const { words: CORRECT_WORDS, rest } = takeWords(given);
 const flags = new Set(rest.filter((a) => a.startsWith("--")));
 // How much editing agents may do without asking, for this command and any relay it starts:
 // auto by default (D-184); --permissions full|auto|safe, --full-access, --safe-permissions.
@@ -337,6 +340,9 @@ Experimental: these work, but may change or go away before 1.0
   lessons [--add "<note>"] [--forget note|fix|command <n>] [--clear] [--json]
                          what this project has taught earlier agents (commands that work, conventions,
                          failures and their fixes, refused shortcuts); every later agent here gets it
+  app [--port 0] [--no-open]
+                         the app's page (what needs you, what is working or waiting, finished work)
+                         in your browser, for macOS and Linux; runs until Ctrl-C
   dashboard [--port 4120] [--once|--text] [--json]
                          one local page for everything on this machine: running, waiting and
                          queued relays, each agent's state, limit and reset, spending, and every
@@ -425,8 +431,8 @@ async function main() {
   }
   { const bad = numberProblem(rest); if (bad) { console.error(bad); return 2; } }
   // A misspelled option is an error, not ignored (D-218): `continue --shwo` ran a real agent turn.
-  // relay and dashboard check their own lists below.
-  if (!["relay", "dashboard", "help", "--help", "-h", "version", "--version", "-v", "__crash"].includes(cmd) && /^[a-z][\w-]*$/.test(cmd) && SELF_SOURCE.includes(`case "${cmd}":`)) {
+  // relay, dashboard and app check their own lists below.
+  if (!["relay", "dashboard", "app", "help", "--help", "-h", "version", "--version", "-v", "__crash"].includes(cmd) && /^[a-z][\w-]*$/.test(cmd) && SELF_SOURCE.includes(`case "${cmd}":`)) {
     // Options read outside the command's own block: hist's are parsed in history.js; `report --save`
     // goes on as `bug-report`.
     const extra = { hist: ["--grep", "--json"], report: [...commandOptions(SELF_SOURCE, HELP, "bug-report")] }[cmd] ?? [];
@@ -700,12 +706,15 @@ async function main() {
       const settingsLib = await import("../src/settings.js"), { findConfigFile } = await import("../src/config.js"), YAML = (await import("yaml")).default;
       // The startup entry's --relay is a choice made at install, below your settings; typed by hand, it is a
       // flag and wins (D-289). Only the startup entry logs to a file.
-      const atLogin = flag("--log") != null, how0 = { startup: Boolean(verify) && atLogin, flags: verify && !atLogin ? { takeover: "on" } : {} };
+      // Started without --relay (as the app starts it), it reads the start at login at every wall, so it does what
+      // the first start and Settings show (D-341).
+      const atLogin = flag("--log") != null, { startsRelays } = await import("../src/autostart.js");
+      const how0 = () => ({ startup: verify ? atLogin : startsRelays(), flags: verify && !atLogin ? { takeover: "on" } : {} });
       const relayFor = (wall) => {
         const proj = wall.cwd ? settingsLib.readProjectSettingsSync(wall.cwd, { yaml: YAML, findConfigFile }) : {};
         const broken = settingsLib.settingsBroken();
         if (broken) { console.log(`  no relay in ${wall.cwd}: ${broken}`); return null; }
-        const rows = settingsLib.resolveSettings({ ...how0, ...proj });
+        const rows = settingsLib.resolveSettings({ ...how0(), ...proj });
         const value = (n) => rows.find((r) => r.name === n).value;
         const nt = wall.cwd && settingsLib.insideNeverTouch(wall.cwd, settingsLib.neverTouch(value("never-touch")).folders);
         if (nt) { console.log(`  no relay in ${wall.cwd}: it is in ${nt}, which your never-touch setting keeps cli-baton out of`); return null; }
@@ -749,7 +758,7 @@ async function main() {
         // A relay's own agents switch by themselves: in its worktree, or in a folder a relay is working in.
         skip: (u) => Boolean(u.cwd) && (Boolean(settingsLib.insideNeverTouch(u.cwd, [join(defaultSharedDir(), "worktrees")])) || relayActive(readRelay({ stateDir: projectStateDir(u.cwd) }))),
         warn: (x) => {
-          const rows = settingsLib.resolveSettings({ ...how0, ...(x.cwd ? settingsLib.readProjectSettingsSync(x.cwd, { yaml: YAML, findConfigFile }) : {}) }), value = (n) => rows.find((r) => r.name === n).value;
+          const rows = settingsLib.resolveSettings({ ...how0(), ...(x.cwd ? settingsLib.readProjectSettingsSync(x.cwd, { yaml: YAML, findConfigFile }) : {}) }), value = (n) => rows.find((r) => r.name === n).value;
           const m = soonLib.soonMessage(x, { takeover: value("takeover") });
           desktopNotify(m);
           console.log(`${new Date().toLocaleTimeString()}  ${m.message}`);
@@ -764,7 +773,7 @@ async function main() {
       // The readings are filed under the Claude targets' provider: looking under "anthropic" found none.
       // Hand over before the limit (D-319): a second watch of the same readings, at your hand-over-at percent.
       const ho = await import("../src/hand-over.js"), hoDir = ho.handOverDir(defaultSharedDir());
-      const handSettings = (cwd) => { const rows = settingsLib.resolveSettings({ ...how0, ...(cwd ? settingsLib.readProjectSettingsSync(cwd, { yaml: YAML, findConfigFile }) : {}) }); return (n) => rows.find((r) => r.name === n).value; };
+      const handSettings = (cwd) => { const rows = settingsLib.resolveSettings({ ...how0(), ...(cwd ? settingsLib.readProjectSettingsSync(cwd, { yaml: YAML, findConfigFile }) : {}) }); return (n) => rows.find((r) => r.name === n).value; };
       const handSaid = new Set();
       // A relay's own agents aren't you: in its worktree, or in a folder a relay is working in.
       const skipOwn = (cwd) => Boolean(settingsLib.insideNeverTouch(cwd, [join(defaultSharedDir(), "worktrees")])) || relayActive(readRelay({ stateDir: projectStateDir(cwd) }));
@@ -927,7 +936,7 @@ async function main() {
         const channel = () => n.notifyChannels(process.env, gw.notifyConfig, n.readSavedChannels()).channels.find((c) => c.kind === "telegram") ?? null;
         return pb.startPolling({ dir: defaultSharedDir(), channel, act: pb.buttonActions({ sharedDir: defaultSharedDir(), resume: async ({ cwd, id }) => { const r = launchResume({ cwd, id: id ?? "" }); if (r?.pid) console.log(`  a phone button resumed the relay in ${cwd} (pid ${r.pid})`); return r; } }), onError: (e) => console.error(`watch: Telegram buttons: ${String(e?.message ?? e).replace(/bot\d+:[\w-]+/g, "bot<token>")}`) });
       })();
-      const how = verify && settingsLib.settingValue("takeover", how0).value ? `; a wall starts "relay --pickup${verify === "auto" ? "" : ` --verify ${JSON.stringify(verify)}`}" in that folder` : settingsLib.settingValue("takeover").value ? "; a wall starts a relay in that folder (your takeover setting)" : "";
+      const how = verify && settingsLib.settingValue("takeover", how0()).value ? `; a wall starts "relay --pickup${verify === "auto" ? "" : ` --verify ${JSON.stringify(verify)}`}" in that folder` : settingsLib.settingValue("takeover", how0()).value ? "; a wall starts a relay in that folder (your takeover setting)" : "";
       console.log(`Watching Claude Code and Codex for usage limits${how}. Ctrl-C to stop.`);
       // A computer where neither was used yet (found by a new user's first command, D-236): not an error.
       if (!w.watching) console.log("Neither has been used on this computer yet; watching starts with the first session.");
@@ -1081,7 +1090,7 @@ async function main() {
       let shots = { pictures: [] }; // of the result, once it is done (D-321)
       const common = { awake, ...(guard ? { turnGate: guard.gate, leftoverWhy: () => guard.why } : {}), pausedAll: () => pausedAll, keepGoing: flags.has("--keep-going"), on: flag("--on")?.split(",").map((x) => x.trim()).filter(Boolean), maxTurns: num("--max-turns"), maxHours: num("--max-hours"),
         review: flags.has("--review") || flags.has("--review-by"), reviewBy: flag("--review-by"), reviewRounds: num("--review-rounds"),
-        verifyRequirements: !flags.has("--no-verify-requirements"), verifyRounds: num("--verify-rounds"), correct: all("--correct"),
+        verifyRequirements: !flags.has("--no-verify-requirements"), verifyRounds: num("--verify-rounds"), correct: [...all("--correct"), ...CORRECT_WORDS],
         maxCost: num("--max-cost"), maxTokens: num("--max-tokens") ?? setting("token-limit") ?? undefined, maxCrashes: num("--max-crashes"), setup: flag("--setup"), verifyTimeoutMs: flag("--verify-timeout") != null ? Math.round(Number(flag("--verify-timeout")) * 60000) || undefined : undefined,
         check: all("--check"), hiddenCheck: all("--hidden-check"), protect: [...all("--protect"), ...untouchable.protect], cleanVerify: flags.has("--clean-verify"), allowTestChanges: flags.has("--allow-test-changes"), ignoreFailingBefore: flags.has("--ignore-failing-before"), projectChecks: !flags.has("--no-project-checks"), keepProcesses: flags.has("--keep-processes"), updateBranch: !flags.has("--no-update-branch"), baseline: !flags.has("--no-baseline"),
         switchAfter: flags.has("--no-switch") ? 0 : num("--switch-after"), switchAt: flags.has("--no-switch") ? 100 : switchAt, maxRollbacks: flags.has("--no-rollback") ? 0 : undefined, learn: !flags.has("--no-learn"),
@@ -1348,9 +1357,14 @@ Then run \`${SELF} detect\` again. \`${SELF} doctor\` explains anything that loo
       const out = await signedOut(gw);
       // Nothing to list was printed as an empty line (D-281).
       if (!gw.status().targets.length) for (const l of (await import("../src/first-run.js")).firstRunLines([])) console.log(l);
-      for (const t of gw.status().targets) { const no = out.has(t.target); console.log(`${t.state === "ready" && !no ? "✓" : "✗"} ${t.target.padEnd(18)} ${String(t.model ?? "(default)").padEnd(26)} ${no ? "not signed in" : t.state}${t.until ? ` until ${when(t.until)}` : ""}${t.code ? ` [${t.code}]` : ""}`); }
+      for (const t of gw.status().targets) { const no = out.has(t.target); console.log(`${t.state === "ready" && !no ? "✓" : "✗"} ${t.target.padEnd(18)} ${String(t.model ?? "(default)").padEnd(26)} ${no ? "not signed in" : `${t.state}${t.until ? ` until ${when(t.until)}` : ""}${t.code ? ` [${t.code}]` : ""}`}`); }
       console.log("");
-      for (const a of gw.status().aliases) console.log(`  ${a.alias.padEnd(13)} ${a.available ? `ready: ${a.ready.join(", ")}` : `none ready; next at ${when(a.nextReadyAt)}`}`);
+      // A signed-out agent is never "ready", and its retry time is no time it becomes ready (found following the README).
+      for (const a of gw.status().aliases) {
+        const ready = (a.ready ?? []).filter((x) => !out.has(x)), waiting = (a.targets ?? []).filter((x) => !out.has(x));
+        const allOut = (a.targets ?? []).length > 0 && !waiting.length;
+        console.log(`  ${a.alias.padEnd(13)} ${ready.length ? `ready: ${ready.join(", ")}` : allOut ? "none ready: sign in to an agent first (cli-baton doctor says how)" : `none ready; next at ${when(a.nextReadyAt)}`}`);
+      }
       // Codex at its limit, with an unused limit reset (D-323): said, with where to use it; cli-baton never uses one.
       const cx = gw.status().targets.filter((t) => t.adapter === "codex");
       if (cx.length && cx.every((t) => t.state === "cooling" && t.cls === "quota")) {
@@ -1364,6 +1378,20 @@ Then run \`${SELF} detect\` again. \`${SELF} doctor\` explains anything that loo
         console.log(`\n! ${cut.length === 1 ? "A relay was" : `${cut.length} relays were`} cut off before ${cut.length === 1 ? "it" : "they"} finished (a crash, a reboot or a kill):`);
         for (const r of cut.slice(0, 5)) console.log(`  ${r.cwd}${r.goal ? `: ${String(r.goal).slice(0, 100)}` : ""}`);
         console.log("  `cli-baton relay --resume-all` carries on where each was.");
+      }
+      // Relays that are ready, with a question (D-355): the same words as the app, the phone and `back`.
+      {
+        const { readRegistry } = await import("../src/supervise.js"), { defaultSharedDir } = await import("../src/state.js"), { questionWords } = await import("../src/question.js");
+        const read = await relayStates(), asked = [];
+        for (const e of Object.values(readRegistry(defaultSharedDir()).relays ?? {})) {
+          if (e.queue || !existsSyncSafe(e.cwd)) continue;
+          let st = null; try { st = read(e.cwd, e); } catch {}
+          if (st?.question && st.status === "stuck") asked.push({ cwd: e.cwd, id: e.id, st });
+        }
+        for (const { cwd, id, st } of asked.slice(0, 5)) {
+          console.log(`\n? "${String(st.goal ?? "The relay").slice(0, 100)}" is ready, with a question: ${questionWords(st.question)}. (${cwd})`);
+          console.log(`  If the goal changes what they check: \`${SELF} relay --resume${id ? ` --id ${id}` : ""} --allow-test-changes\`. If not: \`${SELF} relay --resume${id ? ` --id ${id}` : ""} --correct "keep what the existing tests expect"\`.`);
+        }
       }
       // Installed to start at login, and not running: after a restart where nothing starts it (no systemd, no
       // desktop session), `status` said nothing of it (D-317, found by a new user).
@@ -1484,6 +1512,32 @@ Then run \`${SELF} detect\` again. \`${SELF} doctor\` explains anything that loo
         if (!q.read().length) console.log('No queued prompts. `cli-baton queue add "<prompt>"` queues one to run when an agent is ready; for coding tasks, `cli-baton relay --queue <file>` runs several relays.');
       }
       await gw.close();
+      return 0;
+    }
+    case "app": {
+      // The app's page in the browser (D-349), for macOS and Linux, which have no window of their own: the
+      // dashboard on a free port, and the browser opened with a one-time code, never the token, since every
+      // user of the computer can read a command line.
+      { const bad = unknownOptions(rest, new Set(["--port", "--no-open", "--help"]), "app"); if (bad) { console.error(bad); return 2; } }
+      const gw = await createGateway({ ...gwOpts(), stateDir: false });
+      const { defaultSharedDir } = await import("../src/state.js");
+      const dash = await import("../src/dashboard.js");
+      const cwds = () => dash.projectFolders({ registryDir: defaultSharedDir(), cwd: process.cwd() });
+      const { token } = resolveToken();
+      const s = await dash.serveDashboard({ gateway: gw, token, port: Number(flag("--port", 0)), cwds });
+      const { spawn } = await import("node:child_process");
+      const open = (url) => {
+        if (process.env.CLI_BATON_APP_OPEN_TEST) return writeFileSync(process.env.CLI_BATON_APP_OPEN_TEST, url); // tests only
+        const [bin, args] = process.platform === "darwin" ? ["open", [url]] : process.platform === "win32" ? ["cmd", ["/c", "start", "", url]] : ["xdg-open", [url]];
+        const p = spawn(bin, args, { stdio: "ignore", detached: true, windowsHide: true });
+        p.on("error", () => console.log(`Couldn't open a browser here. Open ${s.url}/app and run \`cli-baton dashboard\` for the address with the token.`));
+        p.unref();
+      };
+      console.log(`cli-baton's app is at ${s.url}/app${flags.has("--no-open") ? "" : ", opening it in your browser"}. It runs until you press Ctrl-C.`);
+      if (process.platform === "win32") console.log("On Windows, the cli-baton app (its installer is on the releases page) shows the same page in a window of its own, with an icon by the clock.");
+      if (!flags.has("--no-open")) open(`${s.url}/app#once=${s.once()}`);
+      await new Promise((r) => { process.on("SIGINT", r); process.on("SIGTERM", r); });
+      await s.close(); await gw.close();
       return 0;
     }
     case "dashboard": {

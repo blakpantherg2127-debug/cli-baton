@@ -1,6 +1,7 @@
 // Codex CLI: `codex exec --json [-m M] ... -` with the prompt on stdin; JSONL events on stdout.
 // Native sessions: the `thread.started` event carries the thread id; `codex exec resume <id> -`
 // continues it. `exec resume` has no --sandbox flag, so the sandbox is set via `-c` everywhere.
+import { activityReader } from "../activity.js";
 import { codexSessionTotal, codexTurnUsage } from "./codex-usage.js";
 import { copyFileSync, mkdirSync, writeFileSync, readFileSync, existsSync } from "node:fs";
 import { extname, join } from "node:path";
@@ -131,10 +132,11 @@ export default defineAdapter({
     // default (model/list). A model the account doesn't have would fail every turn (seen for real
     // with an unavailable model), and ignoring a valid choice ran a costlier model than the user
     // picked (seen for real: gpt-6.1-terra instead of the configured gpt-6.1-sol, D-167). When the
-    // list can't be read, the CLI's own default is used.
+    // list can't be read, the CLI's own default is used. The read waits only as long as detection may
+    // (5 s): a Codex that doesn't answer held every start, the app's window too, for a minute (D-343).
     let model = null;
     try {
-      const list = await listCodexModels({ bin, env: ctx.env });
+      const list = await listCodexModels({ bin, env: ctx.env, timeoutMs: ctx.timeoutMs ?? 30000 });
       const chosen = configuredCodexModel(ctx.env);
       model = pickCodexModel(list, chosen);
     } catch { /* older CLI or signed out */ }
@@ -190,7 +192,7 @@ export default defineAdapter({
     const cwd = req.mode === "agent" ? req.cwd : ctx.workDir;
     mkdirSync(cwd, { recursive: true });
     const before = resume ? codexSessionTotal(resume, ctx.env) : null;
-    const r = await ctx.spawn({ bin, args, stdin: req.prompt, cwd, onStdout: networkWatch({ waitMs: Number(ctx.env?.CLI_BATON_NETWORK_WAIT_MS) || undefined }) });
+    const r = await ctx.spawn({ bin, args, stdin: req.prompt, cwd, onStdout: ctx.activity ? activityReader("codex", ctx.activity, networkWatch({ waitMs: Number(ctx.env?.CLI_BATON_NETWORK_WAIT_MS) || undefined })) : networkWatch({ waitMs: Number(ctx.env?.CLI_BATON_NETWORK_WAIT_MS) || undefined }) });
     const ev = parseCodexEvents(r.stdout);
     const combined = `${r.stderr}\n${ev.error ?? ""}`;
     if (r.code === 0 && !ev.error && ev.events > 0 && !ev.threadId && !ev.text) throw new GatewayError(`codex printed ${ev.events} JSON events but none this version of cli-baton recognizes: the exec --json format may have changed`, { code: "FORMAT_CHANGED" });

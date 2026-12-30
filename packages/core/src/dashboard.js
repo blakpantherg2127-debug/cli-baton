@@ -3,8 +3,12 @@
 // reset time, what the relays spent, and every task's verification result. Loopback only; the
 // page holds no data, and /dashboard.json needs the bearer token (passed in the URL fragment, which
 // never reaches a server log), like `quota --serve`.
+import { prReady, changedFiles, checkedOutBranch } from "./pr-ready.js";
+import { refsStamp } from "./git-stamp.js";
+import { gitSetupPlan, gitSetup, summarize } from "./git-setup.js";
 import { many, NEEDS_YOU, windowLabel, limitName } from "./words.js";
 import { createServer } from "node:http";
+import { randomBytes } from "node:crypto";
 import { FINAL_STATUSES } from "./relay-status.js";
 import { existsSync, realpathSync, readdirSync, statSync, openSync, readSync, closeSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { spawn, execFile } from "node:child_process";
@@ -17,6 +21,7 @@ import { join, resolve, basename, dirname, extname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { tokenMatches } from "./server.js";
 import { listRelays, writeRelay, gitError } from "./relay.js";
+import { keepWork, undoKeep, keepCheck, undoCheck, finishHalfway, keepPlace } from "./keep.js";
 import { readQueue } from "./relay-queue.js";
 import { readRegistry, pidAlive } from "./supervise.js";
 import { quotaReport } from "./quota-view.js";
@@ -24,10 +29,11 @@ import { refreshClaudeUsage } from "./claude-usage.js";
 import { trackRecordFor } from "./track-record.js";
 import { learnerFor, checkMerges } from "./learn.js";
 import { GatewayError } from "./errors.js";
-import { readCookie, deviceCookie, allowedOrigins, allowedHosts, isPrivateAddress, pairLink } from "./remote-access.js";
+import { readCookie, deviceCookie, allowedOrigins, allowedHosts, isPrivateAddress, pairLink, connectionOwner } from "./remote-access.js";
 import { qrSvg } from "./qr.js";
 import { readEvents as readEventLog } from "./events.js";
 import { projectStateDir, openRelayLog, inGit } from "./project-folder.js";
+import { NOT_THIS_WAY } from "./question.js";
 import { pausedSince } from "./pause.js";
 import { appView } from "./app-view.js";
 
@@ -54,7 +60,7 @@ export function appFileMap() {
   map.set("/app", join(APP_DIR, "index.html"));
   map.set("/app/", join(APP_DIR, "index.html"));
   const src = dirname(fileURLToPath(import.meta.url));
-  for (const f of ["app-view.js", "app-sky.js", "words.js"]) map.set(`/app/lib/${f}`, join(src, f));
+  for (const f of ["app-view.js", "app-sky.js", "words.js", "question.js", "test-commands.js"]) map.set(`/app/lib/${f}`, join(src, f));
   appFiles = map;
   return map;
 }
@@ -93,7 +99,21 @@ function noRelay(x, env = process.env) {
   const k = `${x.file}|${x.at}|${x.cwd}`;
   if (!places.has(k)) { if (places.size > 200) places.clear(); places.set(k, relayPlace(x.cwd, { from: x.tool, file: x.file ?? null, env })); }
   const p = places.get(k);
-  return p.why ? { why: p.why, hint: p.hint } : { work: p.cwd };
+  return p.why ? { why: p.why, hint: p.hint, ...(p.noGit ? { noGit: true } : {}) } : { work: p.cwd };
+}
+
+// What setting up a folder would commit: looked at once, in the background, when the folder first shows, and kept
+// until the button is pressed (found by trying it: looking at 3,000 files at every refresh held up the page).
+// The page gets counts and what is left out, never the list of files.
+const setupPlans = new Map();
+function setupPlanFor(cwd) {
+  const k = samePath(cwd), hit = setupPlans.get(k);
+  if (hit) return hit.plan ? summarize(hit.plan) : null;
+  if (setupPlans.size > 100) setupPlans.clear();
+  const entry = { plan: null };
+  setupPlans.set(k, entry);
+  gitSetupPlan(cwd).then((p) => { entry.plan = p; }, () => setupPlans.delete(k));
+  return null;
 }
 
 /** Where a relay is now: running (a live process), waiting for a reset, paused, or finished. */
@@ -106,11 +126,14 @@ function phase(st, alive) {
 
 /**
  * Whether completion verification checked more than the relay's own test command: the test count
- * against the baseline, an acceptance check, or a fresh checkout. A relay run without it (an old
- * state, or the library's baseline: false) passed its tests and nothing else, and is shown so.
+ * against the baseline, an acceptance check, a fresh checkout, or an agent that showed everything
+ * asked for to hold. A relay run without it (an old state, or the library's baseline: false) passed
+ * its tests and nothing else, and is shown so.
  */
 function fullCheck(st, v) {
-  return Boolean((st.baseline?.tests?.passed > 0) || v.checks?.length || v.clean || st.protect?.length);
+  const shown = Boolean(st.ledger?.items?.length) && askedRows(st.ledger).every((r) => r.met)
+    && st.ledger.items.some((i) => (i.evidence ?? []).some((e) => e.ok && e.rev === st.ledger.rev && ["check", "verifier", "quote"].includes(e.kind)));
+  return Boolean(shown || (st.baseline?.tests?.passed > 0) || v.checks?.length || v.clean || st.protect?.length);
 }
 // Folders of cli-baton's own runs (its worktrees, the bench, test temp folders): never offered for pickup.
 const OWN_DIRS = /[\\/]cli-baton[\\/]worktrees[\\/]|cli-baton-real-repos-runs|[\\/]\.test-tmp[\\/]/i;
@@ -118,6 +141,22 @@ const samePath = (p) => { const r = resolve(String(p)).replace(/[\\/]+$/, ""); r
 /** Whether `branch` is already in `into` (true), not yet (false), or gone (null: deleted, or merged and deleted). */
 export function mergedInto(repo, branch, into) {
   return new Promise((ok) => execFile("git", ["-C", repo, "merge-base", "--is-ancestor", branch, into], { timeout: 10000, windowsHide: true }, (e) => ok(!e ? true : e.code === 1 ? false : null)));
+}
+// The same answer, asked again only when one of the two branches moved (found measuring the open app: 30 git
+// processes at every refresh, for 30 finished tasks, while nothing changed).
+const merges = new Map();
+async function mergedIntoKept(repo, branch, into) {
+  const key = `${repo}|${branch}|${into}`, stamp = refsStamp(repo, [branch, into]), hit = merges.get(key);
+  if (stamp && hit?.stamp === stamp) return hit.merged;
+  const merged = await mergedInto(repo, branch, into);
+  if (stamp) { if (merges.size > 2000) merges.clear(); merges.set(key, { stamp, merged }); }
+  return merged;
+}
+/** Runs `fn` over `list` two at a time, letting other requests through between each start (a process start holds the event loop a little). */
+async function inTurn(list, fn, n = 2) {
+  let next = 0;
+  const one = async () => { while (next < list.length) { const x = list[next++]; await new Promise((ok) => setImmediate(ok)); await fn(x); } };
+  await Promise.all(Array.from({ length: Math.min(n, list.length) }, one));
 }
 // Stopped sessions the user said not to finish, kept in the gateway's state folder (the last 200).
 // `cli-baton dashboard` has no project state folder, only the shared one: dismissing a stopped session there
@@ -145,14 +184,51 @@ export function firstLine(text, max = 300) {
 export function turnSpans(st, now, alive) {
   const out = [];
   let from = Number.isFinite(st.startedAt) ? st.startedAt : null;
-  for (const t of st.turns ?? []) {
-    if (Number.isFinite(from) && Number.isFinite(t.at) && t.at >= from) out.push({ agent: t.target ?? null, from, to: t.at });
+  const turns = st.turns ?? [];
+  // Before the first turn the project's tests run once (and setup): getting ready, not nothing.
+  const firstStart = Number.isFinite(turns[0]?.startedAt) ? turns[0].startedAt : st.inFlight && Number.isFinite(st.inFlight.startedAt) && !turns.length ? st.inFlight.startedAt : null;
+  const noTests = st.verifyFrom === "none" ? { noTests: true } : {};
+  if (Number.isFinite(from) && Number.isFinite(firstStart) && firstStart > from) out.push({ ready: true, ...noTests, from, to: firstStart });
+  // Waits for a reset that ended, between the turns (D-352).
+  const waits = (st.waits ?? []).filter((w) => Number.isFinite(w.from) && Number.isFinite(w.to) && w.to > w.from);
+  const waitsBefore = (t) => { while (waits.length && waits[0].from < t) { const w = waits.shift(); out.push({ wait: true, from: w.from, to: w.to }); } };
+  for (const t of turns) {
+    // A turn runs from when it started (D-352); an older record has only its end, so it runs from the turn before.
+    const start = Number.isFinite(t.startedAt) ? t.startedAt : from;
+    if (Number.isFinite(start)) waitsBefore(start);
+    if (Number.isFinite(start) && Number.isFinite(t.at) && t.at >= start) out.push({ agent: t.target ?? null, from: start, to: t.at });
     if (Number.isFinite(t.at)) from = t.at;
   }
+  waitsBefore(Infinity);
   if (FINISHED.has(st.status) || !Number.isFinite(from)) return out;
   if (st.waitingUntil && st.waitingUntil > now && (st.status === "waiting" || alive)) out.push({ wait: true, from, to: st.waitingUntil });
   else if (alive && st.inFlight?.target) out.push({ agent: st.inFlight.target, from: Number.isFinite(st.inFlight.startedAt) ? st.inFlight.startedAt : from, to: now, live: true });
+  else if (alive && st.status === "running" && !turns.length) out.push({ ready: true, ...noTests, from, to: now, live: true });
   return out;
+}
+/** A relay's question as the report gives it (D-355): counts, up to 20 changes as text, and how to see the rest. */
+// The part of a line that differs, as [start, end], only where it fits that line.
+const mark = (m, text) => (Array.isArray(m) && m.length === 2 && m.every(Number.isInteger) && typeof text === "string" && 0 <= m[0] && m[0] <= m[1] && m[1] <= text.length ? [m[0], m[1]] : null);
+function questionRow(q) {
+  const n = (x) => (Number.isFinite(x) ? x : 0), str = (x) => (x == null ? null : String(x));
+  const kinds = new Set(["changed", "removed", "skipped", "deleted"]);
+  return {
+    tests: q.tests ?? null, changed: n(q.changed ?? q.tests), removed: n(q.removed), skipped: n(q.skipped), deleted: n(q.deleted), more: n(q.more),
+    command: typeof q.command === "string" ? q.command.slice(0, 400) : null,
+    changes: (q.changes ?? []).slice(0, 20).map((c) => ({ kind: kinds.has(c.kind) ? c.kind : "changed", file: String(c.file ?? ""), old: str(c.old), new: str(c.new), name: str(c.name), oldMark: mark(c.oldMark, c.old), newMark: mark(c.newMark, c.new) }))
+  };
+}
+/** Each live requirement, whether its latest evidence held, and how it was shown, in words for the app. */
+function askedRows(L) {
+  return (L.items ?? []).filter((i) => i.status !== "superseded" && i.source !== "review").slice(0, 30).map((i) => {
+    const ev = [...(i.evidence ?? [])].reverse().find((e) => e.rev === L.rev) ?? null;
+    const q = ev?.quotes?.[0];
+    const how = !ev ? "not shown yet"
+      : ev.ok && ev.kind === "check" && ev.command ? `${String(ev.command).slice(0, 120)} passes`
+      : ev.ok && q ? `shown in ${q.file} line ${q.line}${ev.quotes.length > 1 ? ` and ${ev.quotes.length - 1} more` : ""}`
+      : String(ev.detail ?? "").replace(/`/g, "").slice(0, 160);
+    return { text: String(i.text ?? "").slice(0, 300), met: Boolean(ev?.ok), how };
+  });
 }
 /** What a relay is called: its id, or its branch when it works in your checkout and has none (D-297). */
 const refOf = (st) => st.id ?? st.branch ?? null;
@@ -163,7 +239,18 @@ function relayRow(st, project, now, alive) {
   return {
     project, id: st.id ?? null, ref: refOf(st), goal: st.goal ?? st.pickedUp?.task ?? null, branch: st.branch ?? null, status: st.status, phase: p,
     agent: st.inFlight?.target ?? null, agents: used, turns: st.turns?.length ?? 0, switches: st.switches?.length ?? 0,
-    startedAt: st.startedAt ?? null, endedAt: st.endedAt ?? null, spans: turnSpans(st, now, alive), awaiting: st.pendingApproval && !FINISHED.has(st.status) ? (st.pendingApproval.kind === "review" ? "a review" : "a check of what was asked") : null, waitingUntil: st.waitingUntil && st.waitingUntil > now ? st.waitingUntil : null,
+    startedAt: st.startedAt ?? null, endedAt: st.endedAt ?? null, spans: turnSpans(st, now, alive),
+    // Before the first turn: "tests" while the project's tests run once first, "setup" with no test command.
+    // The agent checking the finished work right now, between turns.
+    checkingBy: alive && st.status === "running" && !st.inFlight ? st.checkingBy ?? null : null,
+    // What the agent is on right now (D-364): its file or command, the latest test count it saw, and when the turn
+    // started and anything last happened. Only while its process runs.
+    live: alive && st.status === "running" && st.inFlight ? (() => {
+      // Notes from before this turn began (a process that stopped and was started again) are left out (D-364).
+      const n = st.now && !(Number.isFinite(st.inFlight.startedAt) && Number.isFinite(st.now.at) && st.now.at < st.inFlight.startedAt) ? st.now : null;
+      return { since: st.inFlight.startedAt ?? null, target: st.inFlight.target ?? null, at: n?.at ?? null, doing: n?.doing ?? null, file: n?.file ?? null, command: n?.command ?? null, tests: n?.tests ?? null };
+    })() : null,
+    preparing: alive && st.status === "running" && !st.inFlight && !st.turns?.length && !st.waitingUntil ? (st.verify && st.verifyFrom !== "none" && !st.baseline ? "tests" : "setup") : null, awaiting: st.pendingApproval && !FINISHED.has(st.status) ? (st.pendingApproval.kind === "review" ? "a review" : "a check of what was asked") : null, waitingUntil: st.waitingUntil && st.waitingUntil > now ? st.waitingUntil : null,
     // With no test command nothing ran, and "passed" was only the empty command's exit code (D-282).
     tests: st.verifyFrom === "none" ? null : st.turns?.at(-1)?.tests?.summary ?? st.baseline?.tests?.summary ?? null,
     spent: st.spent ?? { input: 0, output: 0, usd: 0 },
@@ -175,7 +262,15 @@ function relayRow(st, project, now, alive) {
       : st.pendingVerification?.length ? { ok: false, full: false, problems: st.pendingVerification, note: null, checks: [], clean: null, sha: null } : null,
     // Relays from before D-168 stored git's progress lines in their message; shown without them.
     summary: st.summary ? gitError(st.summary) : null,
+    // Why it stopped, written for the app (D-358); older relays have none.
+    why: FINISHED.has(st.status) && typeof st.why === "string" ? st.why.slice(0, 200) : null,
+    // Ready, with a question (D-355): it changed what existing tests expect, each change old and new.
+    question: st.question?.kind === "test-changes" && FINISHED.has(st.status) ? questionRow(st.question) : null,
+    // What was asked, in the person's words, and how each was shown (found by hand: the page listed nothing).
+    asked: FINISHED.has(st.status) && st.ledger?.items?.length ? askedRows(st.ledger) : null,
     dismissed: Boolean(st.dismissedAt),
+    // Put into the person's branch from the app (D-362), and whether that is still being finished or put back.
+    kept: st.kept ? { into: st.kept.into, at: st.kept.at ?? null, how: st.kept.how } : null, halfway: Boolean(st.keeping || st.undoing), stopped: st.stopped?.left?.length ? { what: st.stopped.what === "undo" ? "undo" : "keep", left: st.stopped.left.slice(0, 20).map(String) } : null,
     // An in-place relay from before D-216 has no merge check: its target is the branch it started from.
     merge: st.merge ? { into: st.merge.into, clean: st.merge.clean, conflicts: st.merge.conflicts ?? [] } : !st.worktree && st.startBranch && st.branch ? { into: st.startBranch, clean: null, conflicts: [] } : null,
     // The draft pull request `relay --pr` or the Create PR button opened (D-185); https only.
@@ -214,14 +309,28 @@ async function handOversOffered(gw, now) {
  * Everything the page shows, as data. `cwds` are project folders (see projectFolders).
  * @returns {Promise<object>}
  */
-export async function dashboardReport(gw, { cwds = [], projects = null, now = Date.now(), quota = true, refresh = false, alive = pidAlive, sessions = true, learnMerges = true, events = true, readEvents = readEventLog } = {}) {
+// The event log and the settings file, read again only when they changed (found measuring the open app).
+const keptFiles = new Map();
+function keptBy(file, read) {
+  let stamp = "-";
+  try { const s = statSync(file); stamp = `${s.mtimeMs}|${s.size}|${s.ino}`; } catch { /* missing */ }
+  const hit = keptFiles.get(file);
+  if (hit?.stamp === stamp) return hit.v;
+  const v = read();
+  if (keptFiles.size > 50) keptFiles.clear();
+  keptFiles.set(file, { stamp, v });
+  return v;
+}
+const keptEvents = (dir) => (dir ? keptBy(join(dir, "events.jsonl"), () => readEventLog(dir)) : readEventLog(dir));
+
+export async function dashboardReport(gw, { cwds = [], projects = null, now = Date.now(), quota = true, refresh = false, alive = pidAlive, sessions = true, learnMerges = true, events = true, readEvents = keptEvents } = {}) {
   // A project is a folder with its state in .clibaton, or (for the bench and embedders) any state folder.
   const list = projects ?? cwds.map((cwd) => ({ name: projectName(cwd), path: cwd, stateDir: projectStateDir(cwd) }));
   const relays = [], queued = [], states = [];
   for (const { name: project, path, stateDir } of list) {
     const view = { stateDir };
     const byId = new Map();
-    for (const st of listRelays(view)) {
+    for (const st of listRelays(view, { kept: true })) {
       states.push(st);
       const row = relayRow(st, project, now, st.pid ? alive(st.pid, st.writtenAt) : false);
       row.path = path ?? null;
@@ -229,7 +338,7 @@ export async function dashboardReport(gw, { cwds = [], projects = null, now = Da
       relays.push(row);
       if (st.id) byId.set(st.id, row);
     }
-    const q = readQueue(view);
+    const q = readQueue(view, { kept: true });
     if (q?.tasks) {
       const running = q.status === "running" && q.pid && alive(q.pid, q.writtenAt);
       for (const t of q.tasks) {
@@ -246,8 +355,19 @@ export async function dashboardReport(gw, { cwds = [], projects = null, now = Da
   // Pictures of done work (D-321), as the done message took them.
   for (const r of finished) { if (!r.path || r.ref == null) continue; const dir = join(projectStateDir(r.path), "pictures", String(r.ref)); const have = PICTURES.filter((n) => existsSync(join(dir, `${n}.png`))); if (have.length) r.pictures = have; }
   // Done work still waiting to be merged (the last 7 days): its branch isn't in its target yet (D-174).
-  await Promise.all(finished.filter((r) => r.status === "done" && r.branch && r.merge?.into && r.repo && now - (r.endedAt ?? 0) < 7 * 86400000)
-    .map(async (r) => { r.merged = await mergedInto(r.repo, r.branch, r.merge.into); }));
+  await inTurn(finished.filter((r) => r.status === "done" && r.branch && r.merge?.into && r.repo && now - (r.endedAt ?? 0) < 7 * 86400000),
+    async (r) => { r.merged = await mergedIntoKept(r.repo, r.branch, r.merge.into); });
+  // Done work not merged yet: what it changed, and whether a pull request can be opened here (found by hand:
+  // "Review" showed nothing to review, and "Open a pull request" failed without a word).
+  const onBranch = new Map();
+  await inTurn(finished.filter((r) => r.merged === false && !r.pr), async (r) => {
+    r.changed = await changedFiles(r.repo, r.merge.into, r.branch, r.endedAt ?? null).catch(() => null);
+    // Which branch the folder is on, so "Keep the work" can say where it goes (one read per folder).
+    if (!onBranch.has(r.repo)) onBranch.set(r.repo, checkedOutBranch(r.repo).catch(() => null));
+    r.checkedOut = await onBranch.get(r.repo);
+    const ready = await prReady(r.repo, gw.env ?? process.env).catch(() => ({ ok: false, why: null }));
+    r.prReady = ready.ok; r.prWhy = ready.ok ? null : ready.why ?? null;
+  });
   // Claude Code and Codex sessions that stopped at a usage limit and nothing finished: one click
   // starts `relay --pickup` there (D-174). Sessions cli-baton ran itself are never offered.
   let stopped = [];
@@ -259,6 +379,8 @@ export async function dashboardReport(gw, { cwds = [], projects = null, now = Da
       stopped = stoppedSessions({ env: gw.env ?? process.env, now, handled: (tool, id) => picked.has(String(id)) || gone.has(`${tool}|${id}`) || Boolean(ownerSession(gw, id)) })
         .filter((x) => !OWN_DIRS.test(x.cwd)).map((x) => ({ ...x, busy: busy.has(samePath(x.cwd)), ...noRelay(x, gw.env) }));
     } catch { stopped = []; }
+    // A folder that isn't a git project yet: what "Set it up" would commit, shown before it is pressed.
+    for (const x of stopped) if (x.noGit) x.gitSetup = setupPlanFor(x.cwd);
   }
 
   // Agents: each target's state from the gateway, and its provider's official usage windows.
@@ -319,6 +441,8 @@ export async function dashboardReport(gw, { cwds = [], projects = null, now = Da
     at: now,
     // Since when cli-baton is paused (D-256), or null: the app shows it first (D-330).
     paused: pausedSince(gw.sharedDir ?? gw.state?.dir ?? null),
+    // A settings file that can't be read stops all work (D-266): the app says so, with a way to start over.
+    settingsUnreadable: await (async () => { try { const st = await import("./settings.js"), file = st.settingsFile(gw.env ?? process.env), why = keptBy(file, () => st.whyUnreadable(file)); return why ? { file, why } : null; } catch { return null; } })(),
     // Nothing to show yet (D-206): the page shows how to start instead of empty sections.
     firstVisit: relays.length === 0 && queued.length === 0 && stopped.length === 0 && eventData.recent.length === 0,
     counts: { running: active.filter((r) => r.phase === "running").length, waiting: active.filter((r) => r.phase === "waiting").length, interrupted: active.filter((r) => r.phase === "interrupted" && !r.dismissed).length, queued: queued.length, finished: relays.length - active.length, verified: verified.filter(isVerified).length },
@@ -481,6 +605,9 @@ const said={},asks={},since={};const line1=(s)=>{const l=String(s||"").split("\\
 const gl=(r)=>{const g=String(r.goal||"(picked up session)");return g.length>200?'<span title="'+esc(g)+'">'+esc(g.slice(0,197).trimEnd())+'…</span>':esc(g)};
 const dis=(r)=>r.ref&&r.path?' <button type="button" class="dismiss" data-path="'+esc(r.path)+'" data-id="'+esc(r.ref)+'" aria-label="Dismiss: leave it out of this list; nothing is deleted" title="leave it out of this list; nothing is deleted">Dismiss</button>':'';
 const copy=(text,label)=>'<button type="button" class="copy" data-copy="'+esc(text)+'">'+esc(label||"copy")+'</button>';
+// A command to paste is offered only when every name in it is plain (D-361): a branch, a relay's id and a folder come
+// from a project's files and an agent's work, and a shell would run what they say.
+const plainName=(s)=>/^(?!-)[\\w./+@-]+$/.test(String(s??"")),plainDir=(s)=>Boolean(s)&&!/["$\`%!;&|<>\\r\\n]/.test(String(s)),webLink=(u)=>/^https:\\/\\/[^\\s"'<>]+$/.test(String(u??""));
 function oc(r){return (r.outsideCode||[]).map((x)=>'<div class="muted outside">'+esc(x.agent||"An agent")+' says <code>'+esc(x.test)+'</code> fails because '+esc(x.reason)+'</div>').join("")}
 const NEXT={unavailable:1,stuck:1,unverified:1,"needs-review":1,"changes-requested":1,limit:1};
 const QUICKSTART="https://github.com/blakpantherg2127-debug/cli-baton/blob/main/docs/QUICKSTART.md";
@@ -497,8 +624,8 @@ function needs(d){const out=[],card=(k,h)=>out.push([k,h]);
   '<div class="muted">'+esc(s.cwd)+' · '+rel(s.at)+(s.until?' · its limit resets '+rel(s.until):'')+'</div><div class="act">'+(s.busy?'<span class="muted">a relay is already running in that folder</span>':(s.why?copy("cli-baton continue","copy: cli-baton continue"):'<button type="button" class="pickup" data-cwd="'+esc(s.cwd)+'" data-tool="'+esc(s.tool)+'" data-session="'+esc(s.sessionId)+'">Finish it unattended</button>')+' <button type="button" class="dismiss-session" data-key="'+esc(s.tool+"|"+s.sessionId)+'" aria-label="Dismiss: leave it out of this list; nothing is deleted" title="leave it out of this list; nothing is deleted">Dismiss</button> <span class="rs muted">'+esc(said[k]||(s.why?"cli-baton can't finish it by itself: "+s.why+". "+(s.hint||""):"another agent finishes it on a new branch in that folder, and checks it after every turn"))+'</span>')+'</div></div>')}
  for(const r of d.relays.filter((r)=>r.phase==="interrupted"&&!r.dismissed))card("i|"+r.path+"|"+r.ref,'<div class="card"><div class="row"><span class="goal">'+gl(r)+'</span><span class="st bad">interrupted</span></div><div class="muted">'+esc(r.project)+'</div><div class="act"><button type="button" class="resume" data-path="'+esc(r.path)+'" data-id="'+esc(r.ref)+'">Resume</button>'+dis(r)+' <span class="rs muted">'+esc(said[(r.path??"")+"|"+(r.ref??"")]||"")+'</span></div></div>');
  for(const r of d.finished.filter((r)=>r.merged===false&&!r.dismissed)){const k=prKey(r);if(k in since&&since[k]!==String(r.prAt||"")){delete said[k];delete since[k]}
-  card(k,'<div class="card"><div class="row"><span class="goal">'+gl(r)+'</span><span class="st ok">done'+(r.verification&&r.verification.ok&&r.verification.full?' and verified':'')+', not merged yet</span></div><div class="muted">'+esc(r.project)+' · <code>'+esc(r.branch)+'</code> → '+esc(r.merge.into)+(r.merge.clean===null?'':r.merge.clean?' · merges cleanly':' · conflicts in '+r.merge.conflicts.map(esc).join(", "))+'</div>'+pics(r)+'<div class="act">'+copy('git -C "'+r.repo+'" diff '+r.merge.into+'...'+r.branch,'copy review command')+copy('git -C "'+r.repo+'" merge '+r.branch,'copy merge command')+(r.pr?' <a class="prlink" href="'+esc(r.pr)+'" target="_blank" rel="noopener noreferrer">pull request</a>':(r.ref&&r.path?prButton(r):''))+dis(r)+' <span class="rs muted">'+esc(said["pr|"+(r.path??"")+"|"+(r.ref??"")]||"")+'</span></div>'+(r.prProblem&&!(k in since)?'<div class="muted prproblem">No pull request yet: '+esc(r.prProblem)+'</div>':'')+'</div>')}
- for(const r of d.finished.filter((r)=>NEXT[r.status]&&r.ref&&r.path&&!r.dismissed&&Date.now()-(r.endedAt||0)<7*86400000))card("f|"+r.path+"|"+r.ref,'<div class="card"><div class="row"><span class="goal">'+gl(r)+'</span><span class="st '+(ST[r.status]||[""])[0]+'">'+esc((ST[r.status]||["",r.status])[1])+'</span></div>'+(r.summary?'<div>'+esc(line1(r.summary))+'</div>':'')+'<div class="muted">'+esc(r.project)+(r.status==="unavailable"?' · <code>cli-baton doctor</code> shows what is missing; then resume it':' · say what you want, and it carries on from its branch')+'</div>'+oc(r)+'<div class="act">'+copy('cd "'+r.path+'"; cli-baton relay --resume --id '+r.ref+(r.status==="unavailable"?'':' --correct "<what you want>"'),'copy the command')+dis(r)+'</div></div>');
+  card(k,'<div class="card"><div class="row"><span class="goal">'+gl(r)+'</span><span class="st ok">done'+(r.verification&&r.verification.ok&&r.verification.full?' and verified':'')+', not merged yet</span></div><div class="muted">'+esc(r.project)+' · <code>'+esc(r.branch)+'</code> → '+esc(r.merge.into)+(r.merge.clean===null?'':r.merge.clean?' · merges cleanly':' · conflicts in '+r.merge.conflicts.map(esc).join(", "))+'</div>'+pics(r)+'<div class="act">'+(plainDir(r.repo)&&plainName(r.branch)&&plainName(r.merge.into)?copy('git -C "'+r.repo+'" diff '+r.merge.into+'...'+r.branch,'copy review command')+copy('git -C "'+r.repo+'" merge '+r.branch,'copy merge command'):'')+(r.pr?(webLink(r.pr)?' <a class="prlink" href="'+esc(r.pr)+'" target="_blank" rel="noopener noreferrer">pull request</a>':' <span class="muted">pull request: '+esc(r.pr)+'</span>'):(r.ref&&r.path?prButton(r):''))+dis(r)+' <span class="rs muted">'+esc(said["pr|"+(r.path??"")+"|"+(r.ref??"")]||"")+'</span></div>'+(r.prProblem&&!(k in since)?'<div class="muted prproblem">No pull request yet: '+esc(r.prProblem)+'</div>':'')+'</div>')}
+ for(const r of d.finished.filter((r)=>NEXT[r.status]&&r.ref&&r.path&&!r.dismissed&&Date.now()-(r.endedAt||0)<7*86400000))card("f|"+r.path+"|"+r.ref,'<div class="card"><div class="row"><span class="goal">'+gl(r)+'</span><span class="st '+(ST[r.status]||[""])[0]+'">'+esc((ST[r.status]||["",r.status])[1])+'</span></div>'+(r.summary?'<div>'+esc(line1(r.summary))+'</div>':'')+'<div class="muted">'+esc(r.project)+(r.status==="unavailable"?' · <code>cli-baton doctor</code> shows what is missing; then resume it':' · say what you want, and it carries on from its branch')+'</div>'+oc(r)+'<div class="act">'+(plainDir(r.path)&&plainName(r.ref)?copy('cd "'+r.path+'"; cli-baton relay --resume --id '+r.ref+(r.status==="unavailable"?'':' --correct "<what you want>"'),'copy the command'):'')+dis(r)+'</div></div>');
  return out}
 let last=null,shownCards=[],mouseAt=0;
 const over=()=>Date.now()-mouseAt<15000;
@@ -572,13 +699,28 @@ export function launchCliCommand(args, { node = process.execPath, entry = proces
   return { pid: child.pid };
 }
 
-export function launchResume({ cwd, id, node = process.execPath, entry = process.argv[1] }) {
-  const { fd: log, shown } = openRelayLog(cwd);
+export function launchResume({ cwd, id, extra = [], node = process.execPath, entry = process.argv[1], spawnFn = spawn, env = process.env, waitMs = 2500 }) {
+  const { fd: log, path, shown } = openRelayLog(cwd);
+  let from = 0;
+  try { from = statSync(path).size; } catch { /* a new log */ }
   try {
-    const child = spawn(node, [entry, "relay", "--resume", "--id", String(id)], { cwd, stdio: ["ignore", log, log], detached: true, windowsHide: true });
-    child.on("error", () => {});
+    // Never through a shell (D-365): a person's words in `extra` reach cli-baton as one argument each.
+    const child = spawnFn(node, [entry, "relay", "--resume", "--id", String(id), ...extra], { cwd, env, stdio: ["ignore", log, log], detached: true, windowsHide: true, shell: false });
+    // Whether it really started: one that ends at once with an error says why, so the words aren't called received.
+    const started = new Promise((done) => {
+      const t = setTimeout(() => done({ ok: true }), waitMs);
+      child.on("error", (e) => { clearTimeout(t); done({ ok: false, why: e?.message ?? "it couldn't start" }); });
+      child.on("exit", (code) => {
+        clearTimeout(t);
+        if (code === 0) return done({ ok: true });
+        let said = "";
+        try { said = readFileSync(path, "utf8").slice(from); } catch { /* no log */ }
+        const line = said.split(/\r?\n/).map((l) => l.replace(/^\[[A-Z_]+\]\s*/, "").trim()).filter((l) => l && !/^hint:|go to sleep|carries on/.test(l)).at(-1);
+        done({ ok: false, why: (line ?? `it ended at once (exit code ${code})`).slice(0, 200) });
+      });
+    });
     child.unref();
-    return { pid: child.pid, log: shown };
+    return { pid: child.pid, log: shown, started };
   } finally { closeSync(log); }
 }
 
@@ -610,6 +752,24 @@ export function launchPickupRelay({ cwd, tool, file, node = process.execPath, en
   } finally { closeSync(log); }
 }
 
+/** Opens a folder in the computer's own file manager, with no shell between. */
+export function openFolderHere(path) {
+  const [bin, args] = process.platform === "win32" ? ["explorer.exe", [path]] : process.platform === "darwin" ? ["open", [path]] : ["xdg-open", [path]];
+  const child = spawn(bin, args, { stdio: "ignore", detached: true, windowsHide: false });
+  child.on("error", () => {});
+  child.unref();
+}
+
+/** What a person typed for an agent (D-365): { words } trimmed, or { why } when it can't be passed on. */
+function personsWords(v) {
+  if (v == null) return { words: "" };
+  if (typeof v !== "string") return { why: "the words must be text" };
+  const words = v.replace(/\r\n/g, "\n").trim();
+  if (words.length > 4000) return { why: "That is more than 4,000 characters; say it shorter." };
+  if (/[\u0000-\u0008\u000b-\u001f\u007f]/.test(words)) return { why: "The words have characters that can't be passed on (control characters)." };
+  return { words };
+}
+
 function readBody(req, limit = 16384) {
   return new Promise((ok, fail) => {
     let size = 0; const parts = [];
@@ -620,7 +780,7 @@ function readBody(req, limit = 16384) {
 }
 
 /** Starts the dashboard. Returns { url, close }. `launch` starts a resumed relay (see launchResume); tests pass their own. */
-export async function serveDashboard({ gateway, token, host = "127.0.0.1", port = 4120, cwds = () => [], alive, launch = launchResume, launchPickup = launchPickupRelay, launchPr = launchOpenPr, launchCli = launchCliCommand, remote = null }) {
+export async function serveDashboard({ gateway, token, host = "127.0.0.1", port = 4120, cwds = () => [], alive, launch = launchResume, phoneWaitMs = 30000, launchPickup = launchPickupRelay, launchPr = launchOpenPr, launchCli = launchCliCommand, openFolder = openFolderHere, remote = null, now: clock = Date.now, peerOwner = (req) => connectionOwner(req.socket), me = typeof process.getuid === "function" ? process.getuid() : null }) {
   if (!LOOPBACK.has(host)) throw new GatewayError(`refusing to listen on ${host}: the dashboard is loopback only`, { code: "CONFIG_INVALID" });
   if (!token) throw new GatewayError("the dashboard needs a token", { code: "CONFIG_INVALID" });
   // Another device (D-186): only with remote set (dashboard --lan or --tailscale), only private LAN
@@ -628,9 +788,14 @@ export async function serveDashboard({ gateway, token, host = "127.0.0.1", port 
   const lanHosts = remote?.lanHosts ?? [];
   for (const h of lanHosts) if (!isPrivateAddress(h)) throw new GatewayError(`refusing to listen on ${h}: only a private LAN address (10.x, 172.16-31.x, 192.168.x or an IPv6 fd00::/8 address) can be used`, { code: "CONFIG_INVALID" });
   if (remote && !remote.pairing) throw new GatewayError("reaching the dashboard from another device needs pairing", { code: "CONFIG_INVALID" });
-  let lastLive = 0;
+  let lastLive = 0, reading = null;
+  // One-time codes (D-349): `cli-baton app` opens the browser with one, not the token, since a command line can be
+  // read by every user of the computer. The page trades it for the token once, within a minute.
+  const onceCodes = new Map();
   const resumed = new Map(); // `${path}|${id}` → pid of the process this dashboard started (or "starting")
   const prOpening = new Map(); // the same for Create PR (D-185): one at a time per relay
+  let phone = null; // phone messages being set up from the page (D-366)
+  const keeping = new Set(); // Keep it and Undo it, one at a time per folder (D-362)
   const isAlive = alive ?? pidAlive;
   let origins = new Set(), hosts = new Set();
   const loopbackPeer = (req) => LOOPBACK.has(String(req.socket.remoteAddress ?? "").replace(/^::ffff:/, ""));
@@ -646,7 +811,7 @@ export async function serveDashboard({ gateway, token, host = "127.0.0.1", port 
    * the token whenever an Origin is sent. With remote on, the Host must be one of ours too.
    */
   const allow = (req, { post = false, auth = true } = {}) => {
-    if (remote && !hosts.has(String(req.headers.host ?? "").toLowerCase())) return { status: 421, error: "unknown host" };
+    if (!hosts.has(String(req.headers.host ?? "").toLowerCase())) return { status: 421, error: "unknown host" };
     const w = auth ? who(req) : { via: "none" };
     if (!w) return { status: 401, error: "token required", pair: Boolean(remote) };
     if (post) {
@@ -661,7 +826,9 @@ export async function serveDashboard({ gateway, token, host = "127.0.0.1", port 
     const send = (status, body, extra = {}) => { res.writeHead(status, { ...sec, "content-type": "application/json", ...extra }); return res.end(JSON.stringify(body)); };
     const refuse = (a) => send(a.status, { error: a.error, ...(a.pair ? { pair: true } : {}) });
     try {
-      if (remote && !hosts.has(String(req.headers.host ?? "").toLowerCase())) return send(421, { error: "unknown host" });
+      // Only this computer's own names for it (and, with --lan or --tailscale, those), also on this computer: a web
+      // page renamed to 127.0.0.1 (DNS rebinding) got the page's files from it (D-345).
+      if (!hosts.has(String(req.headers.host ?? "").toLowerCase())) return send(421, { error: "unknown host" });
       if (req.method === "GET" && url.pathname === "/") { res.writeHead(200, { ...sec, "content-type": "text/html; charset=utf-8" }); return res.end(PAGE); }
       // The app's screen and its files (D-330): no data in them; the page reads /dashboard.json with the token.
       if (req.method === "GET" && (url.pathname === "/app" || url.pathname.startsWith("/app/"))) {
@@ -686,9 +853,21 @@ export async function serveDashboard({ gateway, token, host = "127.0.0.1", port 
       if (req.method === "GET" && url.pathname === "/dashboard.json") {
         const a = allow(req);
         if (!a.ok) return refuse(a);
-        const live = Date.now() - lastLive > 120000; // live quota reads at most every 2 minutes
-        if (live) lastLive = Date.now();
-        const body = await dashboardReport(gateway, { cwds: typeof cwds === "function" ? cwds() : cwds, refresh: live, ...(alive ? { alive } : {}) });
+        // Live usage reads at most every 2 minutes, one at a time, and never awaited: one that is slow
+        // (offline, a slow network, an agent that doesn't answer) held the window's first screen (D-343).
+        // This answer shows the last readings; the fresh ones come with a later answer.
+        if (Date.now() - lastLive > 120000 && !reading && typeof gateway.quota === "function") {
+          lastLive = Date.now();
+          reading = Promise.resolve().then(() => gateway.quota({ refresh: true })).catch(() => {}).finally(() => { reading = null; });
+        }
+        const body = await dashboardReport(gateway, { cwds: typeof cwds === "function" ? cwds() : cwds, refresh: false, ...(alive ? { alive } : {}) });
+        // A pull request being opened from the page: said while its process runs (found by hand: nothing followed).
+        for (const r of body.finished ?? []) {
+          const key = `${resolve(r.path ?? "")}|${r.ref}`, pid = prOpening.get(key);
+          if (pid == null) continue;
+          r.prOpening = pid === "starting" || isAlive(pid);
+          if (!r.prOpening) prOpening.delete(key);
+        }
         if (remote) body.access = { via: a.via, devices: remote.pairing.list(), urls: remote.urls ?? [], ...(a.device ? { you: a.device.id } : {}) };
         res.writeHead(200, { ...sec, "content-type": "application/json" });
         return res.end(JSON.stringify(body));
@@ -701,6 +880,64 @@ export async function serveDashboard({ gateway, token, host = "127.0.0.1", port 
         const d = await dashboardReport(gateway, { cwds: typeof cwds === "function" ? cwds() : cwds, refresh: false, learnMerges: false, events: false, ...(alive ? { alive } : {}) });
         const v = appView(d, { now: Date.now() });
         return send(200, { mood: v.mood, headline: v.headline, needs: v.needs.length, paused: v.paused });
+      }
+      // Phone messages, set up from this computer's own page (D-366): notify setup's own steps, one question at a
+      // time. Never from a paired phone, and nothing typed is ever sent back.
+      if (url.pathname === "/phone" || url.pathname.startsWith("/phone/")) {
+        const post = req.method === "POST";
+        const a = allow(req, { post });
+        if (!a.ok) return refuse(a);
+        if (a.via !== "token") return send(403, { ok: false, reason: "phone messages are set up on the computer running cli-baton" });
+        const env = gateway.env ?? process.env, na = await import("./notify-app.js");
+        phone ??= na.phoneSetup({ env });
+        const state = () => ({ services: na.phoneServices(env), set: na.phoneChannels(env, gateway.notifyConfig), setup: phone.state() });
+        if (!post && url.pathname === "/phone") return send(200, state());
+        if (!post) { res.writeHead(404, sec); return res.end(); }
+        let ask = {};
+        try { ask = JSON.parse((await readBody(req, 4096)) || "{}"); } catch (e) { return send(e.status ?? 400, { ok: false, reason: "the request is not JSON" }); }
+        const kind = typeof ask?.kind === "string" ? ask.kind : "";
+        const step = url.pathname === "/phone/start" ? phone.start(kind) : url.pathname === "/phone/answer" ? phone.answer({ text: typeof ask?.text === "string" ? ask.text : undefined, yes: ask?.yes === true }) : url.pathname === "/phone/cancel" ? phone.cancel() : null;
+        if (step) {
+          if (!step.ok) return send(409, { ok: false, reason: step.why, ...state() });
+          // A step that takes longer comes back as still working; the page asks again (GET /phone) until it is done.
+          await Promise.race([step.wait, new Promise((r) => setTimeout(r, phoneWaitMs))]);
+          return send(200, { ok: true, ...state() });
+        }
+        if (url.pathname === "/phone/clear") { phone.clear(); return send(200, { ok: true, ...state() }); }
+        if (url.pathname === "/phone/remove") { const r = na.removePhone(kind, env); return send(r.ok ? 200 : 409, { ok: r.ok, ...(r.why ? { reason: r.why } : {}), ...state() }); }
+        if (url.pathname === "/phone/test") { const r = await na.testPhone(kind, { env, config: gateway.notifyConfig }); return send(200, { ok: r.ok, ...(r.error ? { reason: r.error } : {}), ...state() }); }
+        res.writeHead(404, sec); return res.end();
+      }
+      // One file's changes in finished work (D-363), read when it is opened in Review: only a file the work
+      // changed, of a relay this dashboard's own report lists as done and not merged.
+      if (req.method === "GET" && url.pathname === "/diff") {
+        const a = allow(req);
+        if (!a.ok) return refuse(a);
+        const project = url.searchParams.get("project") ?? "", id = url.searchParams.get("id") ?? "", file = url.searchParams.get("file") ?? "";
+        if (!project || !id || !file) return send(400, { ok: false, reason: "a project folder, a relay id and a file are needed" });
+        const path = resolve(project);
+        if (!(typeof cwds === "function" ? cwds() : cwds).map((c) => resolve(c)).includes(path)) return send(404, { ok: false, reason: "not a project folder this dashboard knows" });
+        const d = await dashboardReport(gateway, { cwds: [path], quota: false, sessions: false, events: false, learnMerges: false, ...(alive ? { alive } : {}) });
+        const row = d.finished.find((r) => r.ref != null && String(r.ref) === id && r.path && resolve(r.path) === path);
+        if (!row || row.status !== "done" || !row.branch || !row.merge?.into || !row.repo) return send(404, { ok: false, reason: "no finished work with that id here" });
+        const { fileDiff } = await import("./file-diff.js");
+        const r = await fileDiff({ repo: row.repo, into: row.merge.into, branch: row.branch, file, redact: (t) => gateway.redact(t) });
+        return send(r.ok ? 200 : 404, r.ok ? r : { ok: false, reason: r.why });
+      }
+      if (req.method === "POST" && url.pathname === "/once") {
+        const a = allow(req, { post: true, auth: false });
+        if (!a.ok) return refuse(a);
+        if (!origins.has(String(req.headers.origin ?? "").toLowerCase())) return send(403, { error: "this request didn't come from a page of this dashboard" });
+        // Another user's program that read the code from the browser's command line (Linux) gets nothing, and the
+        // code still works for the browser (D-361).
+        const owner = peerOwner(req);
+        if (owner != null && me != null && owner !== me) return send(403, { ok: false, reason: "that link was opened by another user of this computer" });
+        let ask;
+        try { ask = JSON.parse(await readBody(req, 256)); } catch (e) { return send(e.status ?? 400, { ok: false, reason: "the request is not JSON" }); }
+        const code = String(ask?.code ?? ""), until = onceCodes.get(code);
+        onceCodes.delete(code);
+        if (!until || clock() > until) return send(403, { ok: false, reason: "that link was used or is too old: start cli-baton app again" });
+        return send(200, { ok: true, token });
       }
       // Pairing (D-186): a one-time code shown on this machine, then a device cookie.
       if (remote && req.method === "POST" && url.pathname === "/pair") {
@@ -763,6 +1000,82 @@ export async function serveDashboard({ gateway, token, host = "127.0.0.1", port 
         let started;
         try { started = await launch({ cwd: path, id }); } catch (e) { resumed.delete(key); throw e; }
         if (!started?.pid) { resumed.delete(key); return send(500, { ok: false, reason: "the relay process did not start" }); }
+        // Said to have started only once it runs: one that ended at once says why (D-365).
+        const ran = started.started ? await started.started : { ok: true };
+        if (!ran.ok) { resumed.delete(key); return send(502, { ok: false, reason: `It didn't start: ${String(ran.why ?? "no reason given").replace(/[.\s]+$/, "")}.` }); }
+        resumed.set(key, started.pid);
+        return send(200, { ok: true, pid: started.pid, ...(started.log ? { log: started.log } : {}) });
+      }
+      // Open a project's folder (found by hand: "Review" had no way to get to the work). Only a folder this
+      // dashboard knows, and only from this computer's own page.
+      if (req.method === "POST" && url.pathname === "/open-folder") {
+        const a = allow(req, { post: true });
+        if (!a.ok) return refuse(a);
+        if (a.via !== "token") return send(403, { ok: false, reason: "a folder is opened on the computer running cli-baton" });
+        let ask;
+        try { ask = JSON.parse(await readBody(req)); } catch (e) { return send(e.status ?? 400, { ok: false, reason: "the request is not JSON" }); }
+        const path = typeof ask?.project === "string" && ask.project ? resolve(ask.project) : "";
+        if (!path || !(typeof cwds === "function" ? cwds() : cwds).map((c) => resolve(c)).includes(path)) return send(404, { ok: false, reason: "not a project folder this dashboard knows" });
+        await openFolder(path);
+        return send(200, { ok: true });
+      }
+      // Answer a relay's question (D-355): accept the changed test expectations, or have the code changed instead.
+      // Only for a relay this dashboard's own report lists with a question; the answer resumes it.
+      if (req.method === "POST" && url.pathname === "/answer") {
+        const a = allow(req, { post: true });
+        if (!a.ok) return refuse(a);
+        let ask;
+        try { ask = JSON.parse(await readBody(req)); } catch (e) { return send(e.status ?? 400, { ok: false, reason: e.status ? e.message : "the request is not JSON" }); }
+        const project = typeof ask?.project === "string" ? ask.project : "", id = typeof ask?.id === "string" || typeof ask?.id === "number" ? String(ask.id) : "";
+        const said = personsWords(ask?.words);
+        if (said.why) return send(400, { ok: false, reason: said.why });
+        const extra = ask?.answer === "accept" ? ["--allow-test-changes"] : ask?.answer === "refuse" ? [`--correct=${said.words || NOT_THIS_WAY}`] : null;
+        if (!project || !id || !extra) return send(400, { ok: false, reason: "a project folder, a relay id and an answer (accept or refuse) are needed" });
+        const folders = (typeof cwds === "function" ? cwds() : cwds).map((c) => resolve(c));
+        const path = resolve(project);
+        if (!folders.includes(path)) return send(404, { ok: false, reason: "not a project folder this dashboard knows" });
+        const d = await dashboardReport(gateway, { cwds: [path], quota: false, events: false, ...(alive ? { alive } : {}) });
+        const row = d.finished.find((r) => r.ref != null && String(r.ref) === id && r.path && resolve(r.path) === path);
+        if (!row) return send(404, { ok: false, reason: `no relay ${id} in ${path}` });
+        if (!row.question) return send(409, { ok: false, reason: `relay ${id} isn't asking anything` });
+        const key = `${path}|${id}`, prev = resumed.get(key);
+        if (prev === "starting" || (prev && isAlive(prev))) return send(409, { ok: false, reason: `already answered${prev === "starting" ? "" : ` (pid ${prev})`}; it is still running` });
+        if (pausedWhy(gateway)) return send(409, { ok: false, reason: pausedWhy(gateway) });
+        resumed.set(key, "starting");
+        let started;
+        try { started = await launch({ cwd: path, id, extra }); } catch (e) { resumed.delete(key); throw e; }
+        if (!started?.pid) { resumed.delete(key); return send(500, { ok: false, reason: "the relay process did not start" }); }
+        // Said to have started only once it runs: one that ended at once says why (D-365).
+        const ran = started.started ? await started.started : { ok: true };
+        if (!ran.ok) { resumed.delete(key); return send(502, { ok: false, reason: `It didn't start: ${String(ran.why ?? "no reason given").replace(/[.\s]+$/, "")}.` }); }
+        resumed.set(key, started.pid);
+        return send(200, { ok: true, pid: started.pid, ...(started.log ? { log: started.log } : {}) });
+      }
+      // Not this way (D-365): finished work carries on from its branch with what the person wrote, as one argument.
+      if (req.method === "POST" && url.pathname === "/correct") {
+        const a = allow(req, { post: true });
+        if (!a.ok) return refuse(a);
+        let ask;
+        try { ask = JSON.parse(await readBody(req, 16384)); } catch (e) { return send(e.status ?? 400, { ok: false, reason: e.status ? e.message : "the request is not JSON" }); }
+        const project = typeof ask?.project === "string" ? ask.project : "", id = typeof ask?.id === "string" ? ask.id : "";
+        const said = personsWords(ask?.words);
+        if (said.why || !said.words) return send(400, { ok: false, reason: said.why ?? "Say what should be different first." });
+        if (!project || !id) return send(400, { ok: false, reason: "a project folder and a relay id are needed" });
+        const path = resolve(project);
+        if (!(typeof cwds === "function" ? cwds() : cwds).map((c) => resolve(c)).includes(path)) return send(404, { ok: false, reason: "not a project folder this dashboard knows" });
+        const d = await dashboardReport(gateway, { cwds: [path], quota: false, events: false, sessions: false, learnMerges: false, ...(alive ? { alive } : {}) });
+        const row = d.finished.find((r) => r.ref != null && String(r.ref) === id && r.path && resolve(r.path) === path);
+        if (!row) return send(404, { ok: false, reason: `no finished work ${id} in ${path}` });
+        const key = `${path}|${id}`, prev = resumed.get(key);
+        if (prev === "starting" || (prev && isAlive(prev))) return send(409, { ok: false, reason: "It is already carrying on; your words can be sent once it stops." });
+        if (pausedWhy(gateway)) return send(409, { ok: false, reason: pausedWhy(gateway) });
+        resumed.set(key, "starting");
+        let started;
+        try { started = await launch({ cwd: path, id, extra: [`--correct=${said.words}`] }); } catch (e) { resumed.delete(key); throw e; }
+        if (!started?.pid) { resumed.delete(key); return send(500, { ok: false, reason: "the relay process did not start" }); }
+        // Said to have started only once it runs: one that ended at once says why (D-365).
+        const ran = started.started ? await started.started : { ok: true };
+        if (!ran.ok) { resumed.delete(key); return send(502, { ok: false, reason: `It didn't start: ${String(ran.why ?? "no reason given").replace(/[.\s]+$/, "")}.` }); }
         resumed.set(key, started.pid);
         return send(200, { ok: true, pid: started.pid, ...(started.log ? { log: started.log } : {}) });
       }
@@ -819,6 +1132,41 @@ export async function serveDashboard({ gateway, token, host = "127.0.0.1", port 
         const ho = await import("./hand-over.js"), r = ho.askHandOver(ho.handOverDir(dir), ask.id);
         return send(r.ok ? 200 : 409, r.ok ? { ok: true } : { ok: false, reason: r.why });
       }
+      // Keep it and Undo it (D-362): finished work into the person's own branch, and back out. Only from this
+      // computer's own page, one at a time per relay, after a stop halfway is finished or put back.
+      if (req.method === "POST" && (url.pathname === "/keep" || url.pathname === "/undo" || url.pathname === "/keep/check")) {
+        const a = allow(req, { post: true });
+        if (!a.ok) return refuse(a);
+        if (a.via !== "token") return send(403, { ok: false, reason: "work is kept and taken back out on the computer running cli-baton" });
+        let ask;
+        try { ask = JSON.parse(await readBody(req, 2048)); } catch (e) { return send(e.status ?? 400, { ok: false, reason: "the request is not JSON" }); }
+        const project = typeof ask?.project === "string" ? ask.project : "", id = typeof ask?.id === "string" ? ask.id : "", tip = typeof ask?.tip === "string" && /^[0-9a-f]{40,64}$/.test(ask.tip) ? ask.tip : null;
+        if (!project || !id) return send(400, { ok: false, reason: "a project folder and a relay id are needed" });
+        const folders = (typeof cwds === "function" ? cwds() : cwds).map((c) => resolve(c)), path = resolve(project);
+        if (!folders.includes(path)) return send(404, { ok: false, reason: "not a project folder this dashboard knows" });
+        const view = { stateDir: projectStateDir(path) };
+        const st = listRelays(view).find((x) => String(refOf(x)) === id);
+        if (!st) return send(404, { ok: false, reason: `no relay ${id} in ${path}` });
+        const env = gateway.env ?? process.env;
+        const runningNow = async () => (await dashboardReport(gateway, { cwds: folders, quota: false, events: false, sessions: false, learnMerges: false, ...(alive ? { alive } : {}) })).relays.filter((r) => r.phase === "running" || r.phase === "waiting").map((r) => ({ path: r.repo ?? r.path }));
+        // Whether a refusal still holds, so the page can keep it beside the button until it doesn't. Changes nothing.
+        if (url.pathname === "/keep/check") {
+          const r = ask?.what === "undo" ? await undoCheck(st, path, { env, running: await runningNow() }) : await keepCheck(st, path, { env, running: await runningNow(), tip });
+          return send(200, r.ok ? { ok: true } : { ok: false, reason: r.why });
+        }
+        // One at a time in each folder, whichever task it is for (two finished tasks can share a folder).
+        const key = keepPlace(st, path).dir;
+        if (keeping.has(key)) return send(409, { ok: false, reason: "Something is already being kept or taken out in this folder. Try again in a moment." });
+        keeping.add(key);
+        try {
+          const save = (next) => writeRelay(view, next);
+          if (st.keeping || st.undoing) await finishHalfway(st, path, { save, env });
+          const fresh = listRelays(view).find((x) => String(refOf(x)) === id) ?? st;
+          const running = await runningNow();
+          const r = url.pathname === "/keep" ? await keepWork(fresh, path, { save, env, running, tip, now: clock }) : await undoKeep(fresh, path, { save, env, running, now: clock });
+          return send(r.ok ? 200 : 409, r.ok ? { ok: true, text: r.text } : { ok: false, reason: r.why });
+        } finally { keeping.delete(key); }
+      }
       if (req.method === "POST" && url.pathname === "/dismiss") {
         const a = allow(req, { post: true });
         if (!a.ok) return refuse(a);
@@ -836,6 +1184,8 @@ export async function serveDashboard({ gateway, token, host = "127.0.0.1", port 
         const view = { stateDir: projectStateDir(path) };
         const st = listRelays(view).find((x) => String(refOf(x)) === id);
         if (!st) return send(404, { ok: false, reason: `no relay ${id} in ${path}` });
+        // Undo (found by hand: a dismissed task couldn't be brought back).
+        if (ask.undo === true) { const { dismissedAt, ...back } = st; writeRelay(view, back); return send(200, { ok: true }); }
         writeRelay(view, { ...st, dismissedAt: Date.now() });
         return send(200, { ok: true });
       }
@@ -856,6 +1206,8 @@ export async function serveDashboard({ gateway, token, host = "127.0.0.1", port 
         let ask;
         try { ask = JSON.parse(await readBody(req)); } catch (e) { return send(e.status ?? 400, { ok: false, reason: e.status ? e.message : "the request is not JSON" }); }
         const st = await import("./settings.js"), env = gateway.env ?? process.env, s = st.settingNamed(ask?.name);
+        // Start over (the app, for a settings file that can't be read): the old file is kept beside it.
+        if (ask?.resetAll === true) { try { st.resetUserSetting(null, env); } catch (e) { return send(400, { ok: false, reason: e.message }); } return send(200, { ok: true, text: "Settings are back to the defaults. The old file is kept beside the new one." }); }
         if (!s) return send(400, { ok: false, reason: "no such setting" });
         try { if (ask.reset === true) st.resetUserSetting(s.name, env); else st.setUserSetting(s.name, ask.value, env); } catch (e) { return send(400, { ok: false, reason: e.message }); }
         const r = st.settingValue(s.name, { env });
@@ -873,7 +1225,7 @@ export async function serveDashboard({ gateway, token, host = "127.0.0.1", port 
         const agents = await Promise.all(rows.map(async (d) => ({ adapter: d.adapter, found: Boolean(d.found), signedIn: d.found ? (await signInStatus(d.adapter, gateway.config?.targets?.[d.targets?.[0]]?.bin, env)).signedIn ?? null : null })));
         const dir = gateway.sharedDir ?? gateway.state?.dir ?? null;
         let takeover = false;
-        try { takeover = Boolean(st.settingValue("takeover", { env }).value); } catch { takeover = false; }
+        try { takeover = Boolean(st.settingValue("takeover", { env, startup: (await import("./autostart.js")).startsRelays(env) }).value); } catch { takeover = false; }
         return send(200, { agents, git: ins.hasGit(), seen: dir ? ins.setupDone(dir) : false, takeover });
       }
       if (req.method === "POST" && url.pathname === "/setup-done") {
@@ -902,6 +1254,27 @@ export async function serveDashboard({ gateway, token, host = "127.0.0.1", port 
         if (!started?.pid) return send(500, { ok: false, reason: "cli-baton resume did not start" });
         return send(200, { ok: true, paused: null, pid: started.pid });
       }
+      // Make a stopped session's folder a git project (found reading the README as a desktop-app user): only from this
+      // computer's own page, only for a folder of a session this dashboard lists without git, and only on this press.
+      if (req.method === "POST" && url.pathname === "/git-setup") {
+        const a = allow(req, { post: true });
+        if (!a.ok) return refuse(a);
+        if (a.via !== "token") return send(403, { ok: false, reason: "a folder is set up from the computer running cli-baton" });
+        let ask;
+        try { ask = JSON.parse(await readBody(req)); } catch (e) { return send(e.status ?? 400, { ok: false, reason: "the request is not JSON" }); }
+        const cwd = typeof ask?.cwd === "string" ? ask.cwd : "";
+        if (!cwd) return send(400, { ok: false, reason: "a folder is needed" });
+        const d = await dashboardReport(gateway, { cwds: typeof cwds === "function" ? cwds() : cwds, quota: false, events: false, ...(alive ? { alive } : {}) });
+        const s = d.stopped.find((x) => x.noGit && samePath(x.cwd) === samePath(cwd));
+        if (!s) return send(404, { ok: false, reason: "not the folder of a stopped session this dashboard lists without git" });
+        // What the page showed: a folder that changed since is shown again, not committed.
+        const expect = { files: Number(ask?.files), leftOut: Array.isArray(ask?.leftOut) ? ask.leftOut.map(String) : [] };
+        try { const r = await gitSetup(s.cwd, { expect }); setupPlans.delete(samePath(s.cwd)); places.clear(); return send(200, { ok: true, files: r.files }); }
+        catch (e) {
+          if (e.changed) setupPlans.set(samePath(s.cwd), { plan: e.plan });
+          return send(e.status ?? 500, { ok: false, ...(e.changed ? { changed: true } : {}), reason: gateway.redact(String(e.message ?? e)) });
+        }
+      }
       // Finish a session that stopped at a usage limit: only one this dashboard's own report lists (D-174).
       if (req.method === "POST" && url.pathname === "/pickup") {
         const a = allow(req, { post: true });
@@ -923,6 +1296,9 @@ export async function serveDashboard({ gateway, token, host = "127.0.0.1", port 
         let started;
         try { started = await launchPickup({ cwd: s.work ?? s.cwd, tool: s.tool, file: s.file }); } catch (e) { resumed.delete(key); throw e; }
         if (!started?.pid) { resumed.delete(key); return send(500, { ok: false, reason: "the relay process did not start" }); }
+        // Said to have started only once it runs: one that ended at once says why (D-365).
+        const ran = started.started ? await started.started : { ok: true };
+        if (!ran.ok) { resumed.delete(key); return send(502, { ok: false, reason: `It didn't start: ${String(ran.why ?? "no reason given").replace(/[.\s]+$/, "")}.` }); }
         resumed.set(key, started.pid);
         return send(200, { ok: true, pid: started.pid, ...(started.log ? { log: started.log } : {}) });
       }
@@ -942,10 +1318,19 @@ export async function serveDashboard({ gateway, token, host = "127.0.0.1", port 
   } catch (e) { for (const s of extra) s.close(); await new Promise((r) => server.close(() => r())); throw e; }
   origins = allowedOrigins({ port: a.port, lanHosts, httpsOrigins: (remote?.httpsOrigins ?? []).map((o) => String(o).toLowerCase()) });
   hosts = allowedHosts(origins);
+  // A Keep it or Undo it that stopped halfway (the app or the computer stopped) is finished or put back now (D-362).
+  Promise.resolve().then(async () => {
+    for (const dir of (typeof cwds === "function" ? cwds() : cwds).map((c) => resolve(c))) {
+      const view = { stateDir: projectStateDir(dir) };
+      for (const st of listRelays(view).filter((x) => x.keeping || x.undoing)) await finishHalfway(st, dir, { save: (next) => writeRelay(view, next), env: gateway.env ?? process.env }).catch(() => null);
+    }
+  }).catch(() => {});
   const fmt = (h) => (h.includes(":") ? `[${h}]` : h);
   return {
     url: `http://${a.family === "IPv6" ? `[${a.address}]` : a.address}:${a.port}`, port: a.port,
     lanUrls: lanHosts.map((h) => `http://${fmt(h)}:${a.port}/`),
+    /** A one-time code that gets the page the token once, within a minute (D-349). */
+    once: () => { const c = randomBytes(24).toString("base64url"); onceCodes.set(c, clock() + 60000); return c; },
     /** Adds the https origin `tailscale serve` gives this page, once it is known. */
     addOrigin: (o) => { origins.add(String(o).toLowerCase()); hosts = allowedHosts(origins); },
     close: () => Promise.all([server, ...extra].map((s) => new Promise((r) => s.close(() => r())))).then(() => {})
@@ -960,24 +1345,37 @@ export { isVerified };
  * when it still holds: { window, resetsAt, seenAt }. Claude Code writes `quotaLimits` (and
  * `apiErrorParams.rate_limit_info`) only when a limit refuses a request; no percentage (D-168).
  */
+// Each log's latest limit, read again only when the log changed (found measuring the open app: the last 2 MB of the
+// five newest logs were read at every refresh, while nothing was written to them).
+const walls = new Map();
+function wallInTail(fp, size, mtime) {
+  const stamp = `${mtime}|${size}`, hit = walls.get(fp);
+  if (hit?.stamp === stamp) return hit.latest;
+  let latest = null;
+  const len = Math.min(size, 2 * 1024 * 1024), buf = Buffer.alloc(len);
+  const fd = openSync(fp, "r"); try { readSync(fd, buf, 0, len, size - len); } finally { closeSync(fd); }
+  for (const line of buf.toString("utf8").split("\n")) {
+    if (!line.includes('"rateLimitType"')) continue;
+    let r; try { r = JSON.parse(line); } catch { continue; }
+    const q = r.quotaLimits ?? r.message?.quotaLimits ?? r.apiErrorParams?.rate_limit_info ?? r.message?.apiErrorParams?.rate_limit_info;
+    const seenAt = Date.parse(r.timestamp ?? "");
+    if (!q?.rateLimitType || !Number.isFinite(seenAt) || (latest && latest.seenAt >= seenAt)) continue;
+    latest = { status: q.status ?? null, window: q.rateLimitType, resetsAt: Number(q.resetsAt) ? Number(q.resetsAt) * 1000 : null, seenAt };
+  }
+  if (walls.size > 500) walls.clear();
+  walls.set(fp, { stamp, latest });
+  return latest;
+}
 export function readClaudeWall(env = process.env, now = Date.now()) {
   let latest = null;
   try {
     const root = claudeProjectsDir(env);
     const files = [];
-    for (const d of readdirSync(root)) { try { for (const f of readdirSync(join(root, d))) if (f.endsWith(".jsonl")) { const fp = join(root, d, f); files.push([fp, statSync(fp).mtimeMs]); } } catch { /* not a folder */ } }
-    for (const [fp, mtime] of files.sort((a, b) => b[1] - a[1]).slice(0, 5)) {
+    for (const d of readdirSync(root)) { try { for (const f of readdirSync(join(root, d))) if (f.endsWith(".jsonl")) { const fp = join(root, d, f), st = statSync(fp); files.push([fp, st.mtimeMs, st.size]); } } catch { /* not a folder */ } }
+    for (const [fp, mtime, size] of files.sort((a, b) => b[1] - a[1]).slice(0, 5)) {
       if (now - mtime > 7 * 86400000) break;
-      const size = statSync(fp).size, len = Math.min(size, 2 * 1024 * 1024), buf = Buffer.alloc(len);
-      const fd = openSync(fp, "r"); try { readSync(fd, buf, 0, len, size - len); } finally { closeSync(fd); }
-      for (const line of buf.toString("utf8").split("\n")) {
-        if (!line.includes('"rateLimitType"')) continue;
-        let r; try { r = JSON.parse(line); } catch { continue; }
-        const q = r.quotaLimits ?? r.message?.quotaLimits ?? r.apiErrorParams?.rate_limit_info ?? r.message?.apiErrorParams?.rate_limit_info;
-        const seenAt = Date.parse(r.timestamp ?? "");
-        if (!q?.rateLimitType || !Number.isFinite(seenAt) || (latest && latest.seenAt >= seenAt)) continue;
-        latest = { status: q.status ?? null, window: q.rateLimitType, resetsAt: Number(q.resetsAt) ? Number(q.resetsAt) * 1000 : null, seenAt };
-      }
+      const w = wallInTail(fp, size, mtime);
+      if (w && (!latest || w.seenAt > latest.seenAt)) latest = w;
     }
   } catch { return null; }
   return latest && latest.status === "rejected" && latest.resetsAt && latest.resetsAt > now ? { window: latest.window, resetsAt: latest.resetsAt, seenAt: latest.seenAt } : null;

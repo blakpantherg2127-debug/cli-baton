@@ -41,4 +41,5 @@ folder of its own in your temp folder, so the tests never touch your own cli-bat
 
 ## Releases
 
-Semver. Update `CHANGELOG.md`, bump the versions, and run `npm run pack:check` before publishing.
+Semver. The steps, the checks and the choices for signing the Windows installer are in
+[docs/RELEASING.md](docs/RELEASING.md).

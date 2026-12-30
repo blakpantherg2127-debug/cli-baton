@@ -12,9 +12,12 @@ const read = (p) => readFileSync(root + p, "utf8");
 test("the app, its installer and cli-baton carry one version", () => {
   const version = JSON.parse(read("packages/core/package.json")).version;
   for (const f of ["windows/app/CliBatonApp.cs", "windows/setup/Setup.cs"]) {
-    const m = read(f).match(/AssemblyVersion\("(\d+\.\d+\.\d+)\.0"\)/);
-    assert.ok(m, `${f} has an AssemblyVersion`);
-    assert.equal(m[1], version, `${f} is ${m[1]}, cli-baton is ${version}`);
+    for (const what of ["AssemblyVersion", "AssemblyFileVersion"]) {
+      // The file version is what Windows shows in the file's properties: the release guide changes both.
+      const m = read(f).match(new RegExp(`${what}\\("(\\d+\\.\\d+\\.\\d+)\\.0"\\)`));
+      assert.ok(m, `${f} has an ${what}`);
+      assert.equal(m[1], version, `${f}'s ${what} is ${m[1]}, cli-baton is ${version}`);
+    }
   }
 });
 
@@ -29,4 +32,16 @@ test("the release workflow starts only by hand, reads only, and publishes nothin
   // What someone types when starting it reaches a script only through an environment variable.
   for (const line of w.split("\n").filter((l) => /\$\{\{\s*(github\.event\.)?inputs\./.test(l))) assert.match(line, /^\s+VERSION: \$\{\{ inputs\.version \}\}$/, line);
   assert.match(w, /actions\/upload-artifact@/, "the installer is kept as an artifact");
+  // RELEASING.md says to run it from the version's tag; started from main it would build whatever main holds
+  // under that version's name (found reading the release steps as a newcomer).
+  assert.match(w, /\$env:GITHUB_REF -ne "refs\/tags\/v\$env:VERSION"/, "it checks that it runs from the tag vX.Y.Z");
+});
+
+// A disabled WinForms control draws its text in the system's grey, which is almost black on the setup
+// window's dark blue. While it installs, the window keeps its text as it was and only stops the clicks.
+test("the setup window greys out no text while it installs", () => {
+  const src = read("windows/setup/Setup.cs");
+  const off = [...src.matchAll(/(\w+)\.Enabled\s*=\s*false/g)].map((m) => m[1]);
+  const kinds = Object.fromEntries([...src.matchAll(/readonly (\w+) (\w+(?:, \w+)*) =/g)].flatMap((m) => m[2].split(", ").map((n) => [n, m[1]])));
+  for (const name of off) assert.equal(kinds[name], "Button", `${name} (${kinds[name]}) is disabled, so its text turns grey on dark blue`);
 });

@@ -22,7 +22,8 @@ button { font: inherit; color: inherit; background: none; border: 0; cursor: poi
 h1[tabindex="-1"]:focus, h2[tabindex="-1"]:focus { outline: none; }
 .defs { position: absolute; }
 .skip { position: absolute; left: 12px; top: -60px; z-index: 50; background: var(--paper); color: var(--ink); padding: 10px 16px; border-radius: 12px; font-weight: 600; text-decoration: none; }
-.skip:focus { top: 12px; }
+/* Only for the Tab key: the window focusing itself (opened from the panel) leaves it hidden. */
+.tabbed .skip:focus { top: 12px; }
 
 .app { position: relative; width: 100vw; height: 100vh; overflow: hidden; isolation: isolate; }
 .sky { position: absolute; inset: 0; width: 100%; height: 100%; z-index: -1; display: block; }
@@ -30,20 +31,33 @@ h1[tabindex="-1"]:focus, h2[tabindex="-1"]:focus { outline: none; }
 .home { position: absolute; left: var(--pad); top: clamp(14px, 6vh, 64px); width: min(640px, 58vw); }
 .time { font-size: clamp(54px, 10.5vw, 132px); line-height: 1.05; font-weight: 200; letter-spacing: -0.045em; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .time small { font-size: 0.3em; letter-spacing: 0; margin-left: 0.32em; font-weight: 400; }
+.time .when { display: block; font-size: 15px; line-height: 1.3; margin: 0 0 4px; letter-spacing: 0; font-weight: 600; white-space: normal; }
+.time .when:empty { display: none; }
 .say { margin-top: clamp(8px, 2.4vh, 26px); font-size: clamp(19px, 2.15vw, 26px); line-height: 1.4; font-weight: 500; text-wrap: pretty; overflow-wrap: anywhere; }
 .say:focus { outline: none; }
 .detail { margin-top: 8px; font-size: clamp(15px, 1.35vw, 17px); line-height: 1.45; font-weight: 400; overflow-wrap: anywhere; }
 .detail:empty { display: none; }
+.detail .doing { display: block; }
+.detail .doing:not(.para) { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .back-now { margin-top: 14px; }
 .back-now button { padding: 8px 16px; border-radius: 18px; background: #ffffff26; box-shadow: inset 0 0 0 1px #ffffff55; font-size: 14px; font-weight: 600; }
 
 /* What needs you: solid cards, top right. Words people must read sit on paper, never on glass. */
 .cards { position: absolute; right: var(--pad); top: clamp(14px, 6vh, 64px); width: min(360px, 32vw); display: flex; flex-direction: column; gap: 12px; z-index: 3; }
+.cards.tall { overflow-y: auto; overscroll-behavior: contain; }
 .card { background: var(--paper); color: var(--ink); border-radius: 22px; padding: 16px 18px; box-shadow: 0 18px 46px #0005; font-size: 14px; line-height: 1.45; }
 .card b { display: block; font-size: 16px; font-weight: 600; line-height: 1.3; overflow-wrap: anywhere; }
 .card .why { color: var(--ink-2); margin-top: 4px; overflow-wrap: anywhere; }
 .card .acts { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 12px; }
 .card .more { color: var(--ink-2); font-size: 13px; }
+.changes { list-style: none; margin: 10px 0 0; padding: 0; display: grid; gap: 8px; max-height: 40vh; overflow: auto; scrollbar-width: thin; scrollbar-color: #1c203659 transparent; }
+.changes li { display: grid; gap: 2px; }
+.changes .file { color: var(--ink-2); font-size: 12px; overflow-wrap: anywhere; }
+.changes .was, .changes .now { display: flex; gap: 8px; align-items: baseline; min-width: 0; }
+.changes .tag { flex: none; min-width: 3em; color: var(--ink-2); font-size: 12px; }
+.changes .gone .tag { font-weight: 600; }
+.changes code { font-family: ui-monospace, Consolas, monospace; font-size: 12px; white-space: pre-wrap; overflow-wrap: anywhere; min-width: 0; }
+.changes mark { background: none; color: inherit; font-weight: 700; text-decoration: underline 2px; text-underline-offset: 2px; }
 .do { padding: 9px 16px; min-height: 40px; border-radius: 20px; background: var(--act); color: var(--act-fg); font-weight: 600; font-size: 14px; white-space: nowrap; }
 .do.quiet { background: transparent; color: var(--ink); box-shadow: inset 0 0 0 1.5px #1c20364d; }
 .do:disabled { opacity: 0.6; cursor: default; }
@@ -52,8 +66,13 @@ h1[tabindex="-1"]:focus, h2[tabindex="-1"]:focus { outline: none; }
 /* The line keeps half a lens of room at each end, so the lens never leaves the window (D-330). */
 .line { position: absolute; left: max(var(--pad), 48px); right: max(var(--pad), 48px); bottom: calc(var(--nav-h) + 48px); height: 112px; z-index: 2; }
 .track { position: absolute; inset: 14px 0 0 0; touch-action: none; cursor: pointer; }
-.seg { position: absolute; top: 0; height: 24px; border-radius: 12px; font-size: 13px; font-weight: 600; padding: 3px 10px; white-space: nowrap; overflow: hidden; min-width: 6px; }
+.hover { position: absolute; top: -18px; transform: translateX(-50%); background: var(--paper); color: var(--ink); font-size: 13px; font-weight: 600; padding: 4px 10px; border-radius: 12px; white-space: nowrap; pointer-events: none; z-index: 3; box-shadow: 0 6px 18px #0005; }
+.first-acts + .looked, .looked { font-size: 13px; color: var(--ink-2); margin: 8px 0 0; }
+/* The colour of an agent that has none of its own, or is no longer set up: its past work still shows. */
+.seg { background: #aab2e6; color: #171b3a; position: absolute; top: 0; height: 24px; border-radius: 12px; font-size: 13px; font-weight: 600; padding: 3px 10px; white-space: nowrap; overflow: hidden; min-width: 6px; }
 .seg.wait { background: repeating-linear-gradient(-45deg, #ffffff30 0 6px, #ffffff12 6px 12px); color: var(--on-sky); }
+/* Getting ready: the project's tests run once before the first turn. Quiet, like a wait, but solid. */
+.seg.ready { background: #ffffff22; color: var(--on-sky); }
 .tick { position: absolute; bottom: 26px; width: 2px; margin-left: -1px; border-radius: 1px; background: currentColor; }
 .tick.minor { height: 14px; opacity: 0.55; }
 .tick.major { height: 30px; }
@@ -76,8 +95,10 @@ h1[tabindex="-1"]:focus, h2[tabindex="-1"]:focus { outline: none; }
 .hold svg { width: 22px; height: 22px; fill: currentColor; }
 
 /* Pages other than Home: a solid sheet over the scene. */
-.sheet { position: absolute; left: 50%; bottom: calc(var(--nav-h) + 40px); width: min(660px, calc(100vw - 2 * var(--pad))); transform: translateX(-50%); max-height: calc(100vh - var(--nav-h) - 72px); overflow: auto; background: var(--paper); color: var(--ink); border-radius: 26px; z-index: 8; box-shadow: 0 26px 70px #0007; animation: up 0.26s cubic-bezier(.2, .8, .2, 1); }
-.sheet-in { padding: 24px 28px 14px; }
+.sheet { position: absolute; left: 50%; bottom: calc(var(--nav-h) + 40px); width: min(660px, calc(100vw - 2 * var(--pad))); transform: translateX(-50%); max-height: calc(100vh - var(--nav-h) - 72px); overflow: hidden; display: flex; flex-direction: column; background: var(--paper); color: var(--ink); border-radius: 26px; z-index: 8; box-shadow: 0 26px 70px #0007; animation: up 0.26s cubic-bezier(.2, .8, .2, 1); }
+/* The content scrolls, not the card: kept 12px from the top and bottom, its thin scrollbar stays clear of the
+   round corners, in the card's own colours. */
+.sheet-in { overflow: auto; min-height: 0; margin: 12px 4px 12px 0; padding: 12px 24px 2px 28px; scrollbar-width: thin; scrollbar-color: #1c203659 transparent; }
 .sheet h2 { font-size: 24px; font-weight: 600; margin-bottom: 6px; }
 .sheet .lead { color: var(--ink-2); font-size: 14px; margin-bottom: 8px; }
 @keyframes up { from { opacity: 0; transform: translate(-50%, 22px) scale(0.98); } }
@@ -87,9 +108,16 @@ h1[tabindex="-1"]:focus, h2[tabindex="-1"]:focus { outline: none; }
 .li b { display: block; font-weight: 600; font-size: 16px; overflow-wrap: anywhere; }
 .li small { display: block; font-size: 14px; color: var(--ink-2); overflow-wrap: anywhere; }
 .li .acts { display: flex; gap: 8px; flex-wrap: wrap; justify-content: flex-end; }
+.li.done { flex-wrap: wrap; row-gap: 6px; }
+.li.done > .acts { flex: 0 1 auto; }
+.li.done > details, .li.done > .review { flex: 1 0 100%; margin-top: 0; }
 .li details { margin-top: 6px; font-size: 13px; color: var(--ink-2); }
 .li details summary { cursor: pointer; font-weight: 600; color: var(--ink); }
 .li details code { font-family: "Cascadia Mono", Consolas, monospace; font-size: 12px; overflow-wrap: anywhere; }
+.li .asked { list-style: none; margin: 6px 0; padding: 0; display: grid; gap: 6px; }
+.li .asked li { display: grid; grid-template-columns: auto 1fr; column-gap: 4px; }
+.li .asked small { grid-column: 2; font-size: 12px; }
+.li .asked .ok { color: var(--good, inherit); }
 .chip { display: inline-block; font-size: 12px; font-weight: 600; border-radius: 10px; padding: 1px 8px; margin-left: 6px; vertical-align: 2px; background: var(--paper-2); color: var(--ink-2); }
 .chip.good { color: var(--good); } .chip.bad { color: var(--bad); } .chip.warn { color: var(--warn); }
 .meter { height: 6px; border-radius: 3px; background: #1c20361a; margin-top: 8px; overflow: hidden; }
@@ -105,11 +133,16 @@ h1[tabindex="-1"]:focus, h2[tabindex="-1"]:focus { outline: none; }
 /* The first start's buttons stay whole at the sheet's foot while its list scrolls above them. */
 .first-acts { display: flex; gap: 10px; justify-content: flex-end; padding: 14px 0 10px; border-top: 1px solid var(--line); position: sticky; bottom: 0; background: var(--paper); }
 .sheet .foot { font-size: 13px; color: var(--ink-2); padding: 12px 0 6px; border-top: 1px solid var(--line); }
-.sheet .foot a { color: var(--ink); font-weight: 600; }
+.sheet a:not(.do), .sheet .foot a { color: var(--ink); font-weight: 600; }
 
 .floor { display: none; }
 .toast { position: absolute; left: 50%; bottom: calc(var(--nav-h) + 40px); transform: translateX(-50%); background: var(--paper); color: var(--ink); padding: 10px 18px; border-radius: 18px; font-size: 14px; font-weight: 600; z-index: 20; box-shadow: 0 10px 30px #0006; max-width: calc(100vw - 32px); }
 .toast:empty { display: none; }
+/* An open page leaves room for the message at its bottom: it covered "Show dismissed" for as long as it showed. */
+.app:has(.toast:not(:empty)) .sheet { padding-bottom: 60px; }
+.toast .undo { margin-left: 8px; padding: 4px 12px; border-radius: 14px; background: var(--act); color: var(--act-fg); font-weight: 600; font-size: 13px; }
+.dismissed { margin-top: 12px; }
+.dismissed > summary { cursor: pointer; font-weight: 600; color: var(--ink-2); padding: 6px 0; }
 
 /* Small windows, and 150 to 200% scaling: one column that scrolls, nothing cut off. */
 @media (max-width: 820px), (max-height: 600px) {
@@ -127,7 +160,7 @@ h1[tabindex="-1"]:focus, h2[tabindex="-1"]:focus { outline: none; }
   .floor { display: block; position: fixed; left: 0; right: 0; bottom: 0; height: calc(var(--nav-h) + 24px); background: var(--floor, #0b1030); z-index: 7; box-shadow: 0 -12px 18px -6px var(--floor, #0b1030); }
   .bar button { min-width: 0; padding: 0 12px; }
   .sheet { position: fixed; bottom: calc(var(--nav-h) + 24px); max-height: calc(100vh - var(--nav-h) - 40px); }
-  .sheet-in { padding: 18px 18px 10px; }
+  .sheet-in { padding: 6px 14px 0 18px; }
   .li { flex-wrap: wrap; }
 }
 @media (max-width: 460px) {
@@ -147,13 +180,15 @@ h1[tabindex="-1"]:focus, h2[tabindex="-1"]:focus { outline: none; }
 /* The lens shows what is under it: without transparency it is only an outline (D-330). */
 .app.solid .lens.glass { background: transparent !important; box-shadow: inset 0 0 0 2px #ffffff, 0 0 0 1px #0b103099 !important; }
 @media (forced-colors: active) {
-  .glass, .card, .sheet, .seg, .do, .bar button[aria-current="page"], .sw { forced-color-adjust: auto; border: 1px solid CanvasText; backdrop-filter: none; }
+  .glass, .card, .sheet, .seg, .do, .bar button, .sw { forced-color-adjust: auto; border: 1px solid CanvasText; backdrop-filter: none; }
+  .bar button[aria-current="page"] { border-width: 2px; }
   .sky { display: none; }
 }
 
 /* The panel by the clock (D-331): the essentials, small. */
-.app.panel { height: auto; min-height: 100vh; overflow: auto; display: flex; flex-direction: column; }
-body:has(.app.panel) { overflow: auto; }
+/* As high as what is in it, with one scroll bar at most (the page's, up and down) when the screen is too small. */
+.app.panel { height: auto; min-height: 0; overflow: visible; display: flex; flex-direction: column; }
+body:has(.app.panel) { overflow-x: hidden; overflow-y: auto; }
 .app.panel .line, .app.panel .nav, .app.panel .floor, .app.panel .sheet, .app.panel .skip, .app.panel .back-now { display: none !important; }
 .app.panel .sky { position: fixed; }
 .app.panel .home, .app.panel .cards { position: static; width: auto; }
@@ -166,4 +201,52 @@ body:has(.app.panel) { overflow: auto; }
 .app.panel .card b { font-size: 15px; }
 .panel-acts { display: flex; gap: 8px; padding: 6px 16px 18px; margin-top: auto; }
 .panel-acts .do.quiet { color: var(--on-sky); box-shadow: inset 0 0 0 1.5px #ffffff66; }
+/* The main button in the light colour, so it stands out from the night sky (found by hand: dark on dark). */
+.panel-acts .do:not(.quiet) { background: var(--paper); color: var(--ink); }
 .app.panel .toast { position: fixed; bottom: 70px; }
+/* Review of done work: changed files and the commands to look at it and keep it. */
+.li .review, .card .review { margin-top: 8px; font-size: 13px; color: var(--ink-2); display: grid; gap: 6px; }
+.li .review .files, .card .review .files { list-style: none; margin: 0; padding: 0; }
+/* On a card the list scrolls; in Review it grows with the page, and only an opened file scrolls (one scroll at a time). */
+.card .review .files { max-height: 30vh; overflow: auto; }
+.li .review .files code, .li .review .cmd code, .card .review .files code, .card .review .cmd code { font-family: "Cascadia Mono", Consolas, monospace; font-size: 12px; overflow-wrap: anywhere; }
+.li .review .count { color: var(--ink-2); }
+/* One changed file's lines (D-363): a sign and words for added and removed, the colour only adds to them. */
+.li .review .files details.file summary { cursor: pointer; padding: 2px 0; }
+.li .review .diff { margin: 6px 0 10px; max-height: 50vh; overflow: auto; border: 1px solid var(--line); border-radius: 8px; padding: 6px 0; }
+.li .review .diff p { margin: 4px 10px; }
+.li .review .diff .at { color: var(--ink-2); font-size: 12px; }
+.li .review .diff ol.lines { list-style: none; margin: 0; padding: 0; font-family: "Cascadia Mono", Consolas, monospace; font-size: 12px; line-height: 1.45; }
+.li .review .diff ol.lines li { display: grid; grid-template-columns: 1.4em 1fr; padding: 0 10px 0 4px; }
+.li .review .diff ol.lines .text { white-space: pre-wrap; overflow-wrap: anywhere; color: var(--ink); }
+.li .review .diff ol.lines .sign { font-weight: 700; color: var(--ink); }
+.li .review .diff ol.lines li.add { background: color-mix(in srgb, var(--good) 16%, transparent); }
+.li .review .diff ol.lines li.del { background: color-mix(in srgb, var(--bad) 16%, transparent); }
+.sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.li .review .cmd, .card .review .cmd { display: grid; grid-template-columns: 1fr auto; column-gap: 8px; align-items: center; }
+.li .review .cmd small, .card .review .cmd small { grid-column: 1 / -1; }
+.li .review .state { color: var(--ink); font-weight: 600; }
+/* Phone messages, set up here (D-366): a row near the top of Settings that opens; one step at a time. */
+.li.phone-row { display: block; }
+.li.phone-row > summary { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; cursor: pointer; list-style: none; }
+.li.phone-row > summary::-webkit-details-marker { display: none; }
+.li.phone-row > summary small { color: var(--ink-2); margin-left: auto; }
+.li.phone-row > summary::after { content: "›"; transform: rotate(90deg); color: var(--ink-2); }
+.li.phone-row[open] > summary::after { transform: rotate(-90deg); }
+.li.phone-row .phone-in { margin-top: 10px; display: grid; gap: 8px; }
+.li.phone p { margin: 4px 0; overflow-wrap: anywhere; }
+.li.phone label { display: block; margin: 12px 0 10px; font-weight: 600; }
+.li.phone input { width: 100%; box-sizing: border-box; font: inherit; font-size: 15px; padding: 8px 10px; border-radius: 10px; border: 1.5px solid var(--line); background: var(--paper); color: var(--ink); }
+.li.phone .acts { margin-top: 12px; }
+.li.phone .hint { font-size: 13px; color: var(--ink-2); margin-top: 10px; }
+/* Not this way (D-365): a box for the person's own words, as wide as the item, in the app's own type. */
+details.words { margin-top: 8px; }
+details.words summary { cursor: pointer; font-weight: 600; }
+details.words label { display: block; margin: 8px 0 4px; }
+details.words textarea { width: 100%; box-sizing: border-box; min-height: 4.5em; font: inherit; font-size: 15px; line-height: 1.4; padding: 8px 10px; border-radius: 10px; border: 1.5px solid var(--line); background: var(--paper); color: var(--ink); resize: vertical; }
+details.words .hint { font-size: 13px; color: var(--ink-2); margin: 4px 0 6px; }
+details.words .state { color: var(--ink); font-weight: 600; }
+/* While the box is open on a card, the list above it gets small, so the answer, the box and Send fit in the window. */
+.card:has(details.words[open]) .changes { max-height: 4.6em; }
+/* A Keep it or Undo it that was refused (D-362): the reason stays beside the button until it no longer holds. */
+.li.done .refused { flex-basis: 100%; margin: 6px 0 0; padding: 8px 12px; border-radius: 10px; border: 1.5px solid var(--line); color: var(--ink); font-size: 14px; }

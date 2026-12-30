@@ -9,13 +9,15 @@
 //
 // State lives in <stateDir>/relay.json, so `cli-baton relay --resume` picks up after an
 // interruption (Ctrl-C, a closed terminal, a reboot).
+import { testRunOf } from "./activity.js";
 import { many, resetWords, times, windowLabel } from "./words.js";
+import { sleepUntil } from "./sleep-until.js";
 import { windowsFor } from "./usage-read.js";
 import { unusedResets } from "./quota.js";
 import { claudeSessions, codexSessions, realPath, realFile } from "./locate.js";
 import { fromClaudeCode, fromCodexRollout } from "./spec.js";
 import { existsSync, readFileSync, writeFileSync, statSync, renameSync, copyFileSync, rmSync, mkdirSync, readdirSync } from "node:fs";
-import { join, dirname, basename, relative, resolve } from "node:path";
+import { join, dirname, basename, relative, resolve, isAbsolute, sep } from "node:path";
 import { createHash, randomBytes } from "node:crypto";
 import { GatewayError } from "./errors.js";
 import { firstRunLines } from "./first-run.js";
@@ -24,6 +26,7 @@ import { continuationTargets, resolveOn, pickUp } from "./continue.js";
 import { ignoreStateDir, scopeText, scopeLine } from "./interactive.js";
 import { unlinkOutsideLinks, brokenLinks } from "./links.js";
 import { runVerify, minutes, captureGit, workspaceRecord } from "./workspace.js";
+import { questionWords, expectationChanges } from "./question.js";
 import { dependencyChanges, describeDependencies } from "./deps.js";
 import { TEST_FILE, TEST_DATA, removedNames, describeRemoved } from "./names.js";
 import { addedSuppressions, describeSuppressions, addedLines } from "./suppressions.js";
@@ -57,7 +60,7 @@ import { explainedByGoal } from "./goal-notes.js";
 import { inferVerify } from "./infer-verify.js";
 import { projectChecks, runProjectCheck, describeProjectFailure, notInstalled, loosenedConfig, checksWithOriginalConfig } from "./project-checks.js";
 export { TEST_FILE, TEST_DATA };
-import { takeRelayLock, pidAlive, readStateFile } from "./supervise.js";
+import { takeRelayLock, pidAlive, readStateFile, readStateFileKept } from "./supervise.js";
 import { askSentences, newLedger, correct, addFindings, live, unmet, describeLedger, carryOver, settleByRelay, settleNamedCommands, ledgerRows } from "./requirements.js";
 import { openDraftPr, prBody } from "./pr.js";
 import { NOTIFY_STATUSES } from "./notify.js";
@@ -65,7 +68,7 @@ import { appendEvent, makeEvent } from "./events.js";
 import { createWebhookSender } from "./webhooks.js";
 import { relayTitle } from "./relay-status.js";
 import { RE as HANDOFF_RE, isAsk, isOwnPrompt } from "./handoff.js";
-import { checkers, material, evidenceDeps, ask, implementerAdapters, addTime } from "./certify.js";
+import { checkers, nobodyChecked, material, evidenceDeps, ask, implementerAdapters, addTime } from "./certify.js";
 export { FINAL_STATUSES, RELAY_EXIT, exitCodeFor, queueExitCode } from "./relay-status.js";
 import { mkdtempSync } from "node:fs";
 import { trackRecordFor, taskKind, langOf } from "./track-record.js";
@@ -166,13 +169,13 @@ export function relayActive(st) {
   return st?.status === "running" && Boolean(st.pid) && pidAlive(st.pid, st.writtenAt);
 }
 
-export function readRelay(gw, id) {
+export function readRelay(gw, id, { kept = false } = {}) {
   if (!gw.stateDir) return null;
   // relay.json is replaced atomically, so it is whole or missing; the backup covers a file that a
   // crash, a full disk or another program left unreadable.
   for (const f of [statePath(gw, id), `${statePath(gw, id)}.bak`]) {
     if (!existsSync(f)) continue;
-    try { return readStateFile(f); } catch { /* try the backup */ }
+    try { return kept ? readStateFileKept(f) : readStateFile(f); } catch { /* try the backup */ }
   }
   return null;
 }
@@ -183,13 +186,14 @@ export function relayNamed(gw, name) {
   return here && (here.id ?? here.branch) === String(name) ? here : /[\\/]/.test(name) ? null : readRelay(gw, String(name));
 }
 /** Every relay recorded in this folder: the in-place one and those in worktrees. */
-export function listRelays(gw) {
+/** Every relay of a project. With `kept`, a state file is read again only when it changed (the open app). */
+export function listRelays(gw, { kept = false } = {}) {
   if (!gw.stateDir) return [];
   const out = [];
-  const inPlace = readRelay(gw);
+  const inPlace = readRelay(gw, undefined, { kept });
   if (inPlace) out.push(inPlace);
   const dir = join(gw.stateDir, "relays");
-  if (existsSync(dir)) for (const f of readdirSync(dir).filter((n) => n.endsWith(".json")).sort()) { const st = readRelay(gw, f.slice(0, -5)); if (st) out.push(st); }
+  if (existsSync(dir)) for (const f of readdirSync(dir).filter((n) => n.endsWith(".json")).sort()) { const st = readRelay(gw, f.slice(0, -5), { kept }); if (st) out.push(st); }
   return out;
 }
 
@@ -796,11 +800,13 @@ async function runRelay(gw, o) {
   const info = o.info ?? ((s) => process.stderr.write(`${s}\n`));
   const out = o.out ?? process.stdout;
   const now = o.now ?? Date.now;
-  const sleep = o.sleep ?? ((ms, signal) => new Promise((res) => { const t = setTimeout(res, ms); signal?.addEventListener("abort", () => { clearTimeout(t); res(); }, { once: true }); }));
+  // By the clock, not a timer alone: a computer that slept through the reset carries on once it wakes (D-344).
+  const sleep = o.sleep ?? ((ms, signal) => sleepUntil(now() + ms, signal, { now, stepMs: o.wakeCheckMs }));
   const notify = o.notify ?? (() => {});
   // Phone notifications (D-160): done, stuck, waiting for a reset and needs-review. A failure is a
   // warning, never the relay's failure. Only the folder's name, the status, one line and the PR link go.
   const phone = async (status, text, pr) => {
+    if (status === "stuck" && st?.question) status = "question"; // D-355
     if (!o.notifyPhone || !NOTIFY_STATUSES.has(status)) return;
     try {
       // Which relay, for the phone's buttons (D-268); never in the message's text.
@@ -976,7 +982,10 @@ async function runRelay(gw, o) {
     st.pid = process.pid;
     if (!crashed) st.stallFrom = st.turns.length; // a resume after a stop usually follows a hint: judge progress from here
     if (st.uncommitted) st.uncommitted.failures = 0; // the user may have fixed what blocked the commit
+    // A task that waited in a queue for a reset: the wait ends now, and is kept for the timeline (D-352).
+    if (Number.isFinite(st.waitFrom)) { (st.waits ??= []).push({ from: st.waitFrom, to: now() }); delete st.waitFrom; }
     info(`Resuming the relay on ${st.branch} after ${many(st.turns.length, "turn")}${crashed ? ", after its process ended unexpectedly" : ""}.`);
+    delete st.question; // a resume is the answer
     writeRelay(gw, st);
     await recoverInFlight(gw, st, { ...o, byUser }, info, now);
   }
@@ -985,7 +994,13 @@ async function runRelay(gw, o) {
   // Also on --resume: a relay stuck on tests that failed before it started can go on without them (D-193).
   if (o.ignoreFailingBefore && !st.ignoreFailingBefore) { st.ignoreFailingBefore = true; writeRelay(gw, st); }
   // Also on --resume (D-213): a relay stuck because the goal changes what an existing test checks goes on with it.
-  if (o.allowTestChanges && !st.allowTestChanges) { st.allowTestChanges = true; delete st.verifyFailures; delete st.lastFailedTree; writeRelay(gw, st); }
+  // When that was all that stood in the way (the tests pass on the last turn's commit), the work goes straight
+  // to the check: an agent's turn would change nothing (D-354, found for real: Claude Code repeated its answer).
+  let accepted = false;
+  if (o.allowTestChanges && !st.allowTestChanges) {
+    accepted = Boolean(st.pendingVerification?.length) && st.pendingVerification.every((p) => String(p).startsWith(OLD_TESTS_FAIL));
+    st.allowTestChanges = true; delete st.verifyFailures; delete st.lastFailedTree; writeRelay(gw, st);
+  }
   // What was asked, kept apart from what the agents say they did: the original ask, the user's
   // corrections and what they superseded, and review findings still open (D-142).
   if (!("verifyRequirements" in st)) st.verifyRequirements = o.verifyRequirements !== false;
@@ -1152,6 +1167,8 @@ async function runRelay(gw, o) {
   // Where the work is: the relay's branch, or the commit an unfinished rebase left it on.
   const workAt = () => (st.offBranch ? `commit ${st.offBranch}, not on ${st.branch}` : st.branch);
   const finish = async (status, summary, extra = {}) => {
+    // Why it stopped, in a few words written for the app's screen and phone, not the log line (D-358).
+    if (extra.why) st.why = extra.why; else delete st.why;
     // The checks run after the last turn can leave processes too, and the worktree may go next.
     await sweepStrays(o, st, info, st.turns.length);
     const left = st.strays?.filter((x) => !x.stopped) ?? [];
@@ -1161,7 +1178,7 @@ async function runRelay(gw, o) {
     // Stuck on tests that failed before the relay started, and nothing else (D-193): say so, and how to go on if they aren't the task.
     // Stuck because existing tests were changed and their originals fail (D-213): often the goal itself
     // changes what they check (found on RelayBench: "balance() must return integer cents").
-    if ((status === "stuck" || status === "limit") && !st.allowTestChanges && (st.pendingVerification ?? []).some((x) => String(x).startsWith(OLD_TESTS_FAIL))) summary += " If the goal itself changes what those tests check, `cli-baton relay --resume --allow-test-changes` accepts the work as it is.";
+    if ((status === "stuck" || status === "limit") && !st.question && !st.allowTestChanges && (st.pendingVerification ?? []).some((x) => String(x).startsWith(OLD_TESTS_FAIL))) summary += " If the goal itself changes what those tests check, `cli-baton relay --resume --allow-test-changes` accepts the work as it is.";
     if ((status === "stuck" || status === "limit") && onlyFailingBefore(st, lastTests) && !excusedTests(st).length) summary += ` Every test still failing already failed before the relay started (${listTests(failNames(lastTests), 5)}). If they aren't part of the task, \`cli-baton relay --resume --ignore-failing-before\` finishes without them.`;
     if (status === "stuck" || status === "limit") summary += outsideCodeWords(st);
     if (status === "done" && !passes(lastTests) && excusedTests(st).length) st.leftFailing = [...new Set(failNames(lastTests))].slice(0, 200);
@@ -1372,7 +1389,7 @@ async function runRelay(gw, o) {
     info(`\n${status === "done" ? "✓" : "■"} ${summary}`);
     return { status, turns: st.turns.length, branch: st.branch, sessionId: st.sessionId, tests: lastTests, ...extra };
   };
-  const commitStuck = () => finish("stuck", `The checkpoint commit failed ${st.uncommitted.failures} times in a row (${String(st.uncommitted.error).slice(0, 300)}). The work is on ${st.branch} but not committed, so the task isn't done. Fix what blocks the commit (for example a commit hook), then run \`cli-baton relay --resume\`.`);
+  const commitStuck = () => finish("stuck", `The checkpoint commit failed ${st.uncommitted.failures} times in a row (${String(st.uncommitted.error).slice(0, 300)}). The work is on ${st.branch} but not committed, so the task isn't done. Fix what blocks the commit (for example a commit hook), then run \`cli-baton relay --resume\`.`, { why: `saving the work in git failed ${st.uncommitted.failures} times in a row` });
   // `verify` passed on a committed revision: done, or in team mode reviewed first. Returns the
   // relay's result, or null to keep going (the reviewer's issues go to the next turn).
   const onPass = async (implementer) => {
@@ -1397,7 +1414,15 @@ async function runRelay(gw, o) {
       // Only the original tests fail, and an agent told so changed nothing: whether the goal changes what they
       // check is the user's call, so ask now (D-256, found for real: three more agents repeated that answer).
       const usersCall = st.verifyFailures >= 2 && ver.problems.every((p) => p.startsWith(OLD_TESTS_FAIL));
-      if (usersCall || st.verifyFailures >= stallWindow) return await finish("stuck", `${stands(st)}, but the task isn't verified after ${st.verifyFailures} tries on the same code: ${ver.problems.join("; ")}. Work so far is on ${st.branch}.`);
+      // Then it isn't a failure but a question (D-355): the work is ready if the goal changes those expectations.
+      if (usersCall && passesTask(st, lastTests) && ver.oldTests?.changes) {
+        const c = ver.oldTests.changes;
+        // Counted from what changed in them (imports, comments and spacing left out), not from the failing tests.
+        const changed = c.changed || (c.removed || c.skipped || c.deleted ? 0 : ver.oldTests.failures?.length || ver.oldTests.failed || ver.oldTests.files.length);
+        st.question = { kind: "test-changes", tests: changed, changed, removed: c.removed, skipped: c.skipped, deleted: c.deleted, more: c.more, command: c.command, changes: c.list };
+        return await finish("stuck", `${stands(st)}, and the work is ready, with a question: ${questionWords(st.question)}. If the goal changes what they check, accept the changes with \`cli-baton relay --resume --allow-test-changes\`; if not, \`cli-baton relay --resume --correct "keep what the existing tests expect"\` has the code changed instead. Work so far is on ${st.branch}.`);
+      }
+      if (usersCall || st.verifyFailures >= stallWindow) return await finish("stuck", `${stands(st)}, but the task isn't verified after ${st.verifyFailures} tries on the same code: ${ver.problems.join("; ")}. Work so far is on ${st.branch}.`, { why: stuckWhy(ver, st.verifyFailures) });
       return null;
     }
     // The branch it will be merged into may have moved while the agents worked. Bring its changes
@@ -1426,13 +1451,19 @@ async function runRelay(gw, o) {
   const pausedResult = async () => { st.status = "paused"; if (o.pausedAll?.()) st.pausedAll = true; else if (o.leftoverWhy?.()) st.leftoverStop = o.leftoverWhy(); writeRelay(gw, st); if (!st.pausedAll && !st.steppedAside && !st.leftoverStop) await emit("needs-you", { reason: "interrupted", branch: st.branch }); info(pausedWords(st)); return { status: "paused", turns: st.turns.length, branch: st.branch, sessionId: st.sessionId }; };
   // Wait for a checker that is at a limit, until its real reset. In a queue the task gives up its
   // worker and the queue resumes it then. Returns "retry", a result to return, or null (no wait).
+  // A wait for a reset is kept once it ends, so the timeline draws it afterwards too (D-352).
+  const startWait = (until) => { st.waitingUntil = until; st.waitFrom ??= now(); };
+  const endWait = () => {
+    if (Number.isFinite(st.waitFrom)) (st.waits ??= []).push({ from: st.waitFrom, to: now() });
+    delete st.waitFrom; delete st.waitingUntil;
+  };
   const waitForChecker = async (cooling, who) => {
     if (!cooling.length) return null;
     const at = Math.min(...cooling.map((c) => c.until));
     if (at >= deadline) return null;
     const until = Math.max(now(), at) + cfg.resetMarginMs;
     const names = [...new Set(cooling.map((c) => c.target))].join(", ");
-    st.waitingUntil = until;
+    startWait(until);
     if (o.yieldOnWait) {
       st.status = "waiting"; writeRelay(gw, st);
       info(`  the ${who} (${names}) is at its limit until ${new Date(at).toLocaleString()}; this task waits and frees its worker.`);
@@ -1445,7 +1476,7 @@ async function runRelay(gw, o) {
     o.awake?.release();
     await sleep(until - now(), o.signal);
     await o.awake?.hold();
-    delete st.waitingUntil;
+    endWait();
     if (o.signal?.aborted) return await pausedResult();
     return "retry";
   };
@@ -1459,7 +1490,7 @@ async function runRelay(gw, o) {
     st.notReady = (st.notReady ?? 0) + 1;
     writeRelay(gw, st);
     info(`  ✗ not done yet: ${st.pendingVerification[0]}`);
-    return st.notReady >= stallWindow ? await finish("stuck", `${stands(st)}, but after ${st.notReady} tries ${st.pendingVerification[0]}. Work so far is on ${workAt()}.`) : null;
+    return st.notReady >= stallWindow ? await finish("stuck", `${stands(st)}, but after ${st.notReady} tries ${st.pendingVerification[0]}. Work so far is on ${workAt()}.`, { why: `the work still wasn't ready to check after ${st.notReady} tries` }) : null;
   };
   const gate = async (implementer, ver) => {
     for (;;) {
@@ -1521,7 +1552,7 @@ async function runRelay(gw, o) {
         const c = checkers(gw, st, { review: false, implementer });
         const only = unmet(L, tree);
         let answer = null;
-        for (const id of c.ready) { const a = await ask(gw, st, o, info, id, { ...(await opts(false)), only }); if (!a.error) { answer = a; break; } }
+        for (const id of c.ready) { const a = await checking(gw, st, id, async () => ask(gw, st, o, info, id, { ...(await opts(false)), only })); if (!a.error) { answer = a; break; } }
         writeRelay(gw, st);
         if (!answer) {
           const cooling = checkers(gw, st, { review: false, implementer }).cooling; // the asks may have just hit a limit
@@ -1529,7 +1560,7 @@ async function runRelay(gw, o) {
           const w = await waitForChecker(cooling, "agent that checks the work");
           if (w === "retry") continue;
           if (w) return w;
-          return await finish("unverified", `${stands(st, ` on commit ${head}`)}, but no agent could check the work against what was asked, so it isn't verified (passing tests alone don't show the task is done). Not done: sign in another agent and run \`cli-baton relay --resume\`, or check branch ${st.branch} yourself.`);
+          return await finish("unverified", `${stands(st, ` on commit ${head}`)}, but ${nobodyChecked(st)}, so it isn't verified (passing tests alone don't show the task is done). Not done: sign in another agent and run \`cli-baton relay --resume\`, or check branch ${st.branch} yourself.`);
         }
         delete st.pendingApproval;
         if (answer.missing.length) {
@@ -1553,7 +1584,7 @@ async function runRelay(gw, o) {
       if (appr && appr.commit === full && appr.rev === rev) return await finish("done", `${done} Reviewed and approved by ${appr.by} on this commit. Merge branch ${st.branch}.`);
       const c = checkers(gw, st, { review: true, implementer });
       let v = null;
-      for (const id of c.ready) { const a = await ask(gw, st, o, info, id, await opts(true)); if (!a.error) { v = a; break; } }
+      for (const id of c.ready) { const a = await checking(gw, st, id, async () => ask(gw, st, o, info, id, await opts(true))); if (!a.error) { v = a; break; } }
       if (!v) {
         const cooling = checkers(gw, st, { review: true, implementer }).cooling; // the asks may have just hit a limit
         st.pendingApproval = { kind: "review", commit: full, tree, rev, waitingFor: cooling.map((x) => x.target), since: st.pendingApproval?.since ?? now() };
@@ -1562,7 +1593,7 @@ async function runRelay(gw, o) {
         if (w === "retry") continue;
         if (w) return w;
         const impl = [...implementerAdapters(gw, st, implementer)].join(" and ");
-        const why = c.all ? `${c.all === 1 ? "the one that could" : "none of those that could"} didn't answer` : st.review.by ? `--review-by names no agent other than ${impl}` : "no other agent is set up";
+        const why = c.all ? `${c.all === 1 ? "the one that could" : "none of those that could"} didn't answer` : st.review.by ? `--review-by names no agent other than ${impl}` : st.on?.length ? `none of the agents you named (${st.on.join(", ")}) is different from ${impl}` : "no other agent is set up";
         return await finish("needs-review", `${stands(st, ` on commit ${head}`)}, but --review needs an approval from an agent other than ${impl}, and ${why}. Not done until it is reviewed: sign in another agent${st.review.by ? " or change --review-by" : ""}, then run \`cli-baton relay --resume\` to get the review (or review branch ${st.branch} yourself).`);
       }
       delete st.pendingApproval;
@@ -1584,7 +1615,8 @@ async function runRelay(gw, o) {
   // A relay resumed while it waited for a check or an approval asks for it again before any agent works.
   // So does a relay whose process ended after a passing turn, while the work was being checked (found
   // in a rehearsal, D-248): it gave an agent another turn, told that the tests "do not pass yet (0 failed)".
-  let regate = Boolean(st.pendingApproval) || (crashedRun && st.turns.length > 0 && !st.inFlight && !st.uncommitted && !st.pendingVerification && !st.pendingRequirements && !st.pendingReview && passesTask(st, lastTests));
+  let regate = Boolean(st.pendingApproval) || (crashedRun && st.turns.length > 0 && !st.inFlight && !st.uncommitted && !st.pendingVerification && !st.pendingRequirements && !st.pendingReview && passesTask(st, lastTests))
+    || (accepted && st.turns.length > 0 && !st.inFlight && !st.uncommitted && passesTask(st, lastTests));
   // A picked-up session that had already finished (it ended on its answer) and whose work passes the
   // tests before any change: check what was asked before any agent turn (D-216). Found for real: a
   // Codex session finished but couldn't run the tests in its sandbox; the relay's baseline passed 440
@@ -1609,7 +1641,7 @@ async function runRelay(gw, o) {
       regate = false;
       const at = (await git(o.cwd, ["rev-parse", "HEAD"], o.signal)).out;
       if (at === (st.pendingApproval?.commit ?? st.turns.at(-1)?.head) && passesTask(st, lastTests)) {
-        info(`  the work on ${at.slice(0, 7)} passed before and waits for ${st.pendingApproval?.kind === "review" ? "a review" : "a check of what was asked"}; asking again`);
+        info(accepted && !st.pendingApproval ? `  the changed tests are accepted, and the work on ${at.slice(0, 7)} passes: checking it without another turn` : `  the work on ${at.slice(0, 7)} passed before and waits for ${st.pendingApproval?.kind === "review" ? "a review" : "a check of what was asked"}; asking again`);
         const r = await onPass(st.turns.at(-1)?.target);
         if (r) return r;
         continue;
@@ -1620,7 +1652,7 @@ async function runRelay(gw, o) {
     const lacking = () => (passesTask(st, lastTests) ? `${noTests(st) ? "" : ` with \`${st.verify}\` passing`}, but the task isn't done${st.pendingVerification?.length ? `: ${st.pendingVerification[0]}` : ""}` : ` without \`${st.verify}\` passing`);
     if (st.turns.length >= cfg.maxTurns) return await finish("limit", `Stopped after ${st.turns.length} turns (--max-turns ${cfg.maxTurns})${lacking()}. Work so far is on ${workAt()}.`);
     if (now() >= deadline) return await finish("limit", `Stopped after ${cfg.maxHours} h (--max-hours)${lacking()}. Work so far is on ${workAt()}.`);
-    if ((st.crashes ?? 0) >= cfg.maxCrashes) return await finish("stuck", `The relay's process ended unexpectedly ${st.crashes} times in a row during turn ${st.turns.length + 1}, so it stopped instead of trying again. The work from each try is committed on ${st.branch}. Check the relay's log for what ended it, then run \`cli-baton relay --resume\`.`);
+    if ((st.crashes ?? 0) >= cfg.maxCrashes) return await finish("stuck", `The relay's process ended unexpectedly ${st.crashes} times in a row during turn ${st.turns.length + 1}, so it stopped instead of trying again. The work from each try is committed on ${st.branch}. Check the relay's log for what ended it, then run \`cli-baton relay --resume\`.`, { why: `cli-baton's own process ended unexpectedly ${st.crashes} times in a row` });
     const over = overBudget(st, cfg);
     if (over) return await finish("limit", `Stopped at the spending limit: ${over},${lacking()}. Work so far is on ${workAt()}; raise the limit and run \`cli-baton relay --resume\` to continue.`);
     // A task on leftover usage (D-320): no new turn once the agent's own usage says stop. It stops cleanly,
@@ -1711,12 +1743,12 @@ async function runRelay(gw, o) {
 
     if (!ordered.length) {
       const at = nextReset(gw);
-      if (!at) return await finish("unavailable", "No agent can continue: none is ready and none is waiting for a reset (sign-in or install problems). `cli-baton doctor` shows why.");
+      if (!at) return await finish("unavailable", "No agent can continue: none is ready and none is waiting for a reset (sign-in or install problems). `cli-baton doctor` shows why.", { why: "no agent was ready, and none was waiting for a limit to reset" });
       if (at >= deadline) return await finish("limit", `Every agent is at its limit until ${new Date(at).toLocaleString()}, past the --max-hours deadline. Work so far is on ${st.branch}; \`cli-baton relay --resume\` continues later.`);
       const wait = Math.max(0, at - now()) + cfg.resetMarginMs;
       if (o.yieldOnWait) {
         // In a queue: don't hold a worker slot while waiting; the queue resumes this relay after the reset.
-        st.status = "waiting"; st.waitingUntil = now() + wait; writeRelay(gw, st);
+        st.status = "waiting"; startWait(now() + wait); writeRelay(gw, st);
         info(`Every agent is ${waitWhy(gw).what} until ${new Date(now() + wait).toLocaleString()}; this task waits and frees its worker.`);
         await emit("needs-you", { reason: "limit", until: now() + wait, branch: st.branch, outsideCode: outsideCodeEvent(st) }, { phone: "waiting", text: `Every agent is ${waitWhy(gw).what}; this task waits until ${new Date(now() + wait).toLocaleTimeString()}.` });
         return { status: "waiting", until: now() + wait, turns: st.turns.length, branch: st.branch, sessionId: st.sessionId, id: st.id };
@@ -1728,11 +1760,11 @@ async function runRelay(gw, o) {
       if (unused) info(`  ${unused}`);
       notify({ title: "cli-baton relay: waiting", message: `Every agent is ${why.what}. Continuing at ${new Date(now() + wait).toLocaleTimeString()}.` });
       await emit("needs-you", { reason: "limit", until: now() + wait, branch: st.branch, outsideCode: outsideCodeEvent(st) }, { phone: "waiting", text: `Every agent is ${waitWhy(gw).what}; continuing at ${new Date(now() + wait).toLocaleTimeString()}.` });
-      st.waitingUntil = now() + wait; writeRelay(gw, st);
+      startWait(now() + wait); writeRelay(gw, st);
       o.awake?.release();
       await sleep(wait, o.signal);
       await o.awake?.hold();
-      delete st.waitingUntil;
+      endWait();
       continue;
     }
 
@@ -1740,7 +1772,7 @@ async function runRelay(gw, o) {
     const headBefore = (await git(o.cwd, ["rev-parse", "HEAD"], o.signal)).out || null;
     // Each turn's verify run gets an id of its own, so its result can't be confused with an earlier one.
     const runId = `${st.sessionId}#${st.turns.length + 1}@${now()}-${Math.random().toString(36).slice(2, 8)}`;
-    let result = null, failure = null, snap = null, turnStart = 0;
+    let result = null, failure = null, snap = null, turnStart = 0, live = null;
     const stops = {};
     for (const target of ordered) {
       const cutBy = Object.keys(stops).findLast((t) => stops[t] === "limit");
@@ -1768,11 +1800,14 @@ async function runRelay(gw, o) {
       await freshWorkspace(gw, st, o);
       try {
         turnStart = Date.now();
-        result = await streamAgentTurn(gw, `@${target}`, turnText, { sessionId: st.sessionId, mode: "agent", allowEdits: true, ...(o.fullAccess != null ? { fullAccess: o.fullAccess } : {}), ...(o.permissions ? { permissions: o.permissions } : {}), cwd: o.cwd, verify: st.verify, verifyRunId: runId, verifyTimeoutMs: st.verifyTimeoutMs ?? VERIFY_LIMIT_MS, ...turnLimit(gw, st), signal: o.signal }, out);
+        live = liveNotes(gw, st, o.cwd, now);
+        result = await streamAgentTurn(gw, `@${target}`, turnText, { onActivity: live.on, sessionId: st.sessionId, mode: "agent", allowEdits: true, ...(o.fullAccess != null ? { fullAccess: o.fullAccess } : {}), ...(o.permissions ? { permissions: o.permissions } : {}), cwd: o.cwd, verify: st.verify, verifyRunId: runId, verifyTimeoutMs: st.verifyTimeoutMs ?? VERIFY_LIMIT_MS, ...turnLimit(gw, st), signal: o.signal }, out);
         addTime(st, "agent", Date.now() - turnStart - turnTestsMs(gw, st, runId));
         addTime(st, "tests", turnTestsMs(gw, st, runId));
+        live.stop();
         break;
       } catch (e) {
+        live?.stop();
         addTime(st, "agent", Date.now() - turnStart);
         failure = e;
         // A turn cut off by a limit, a timeout or Ctrl-C may have left real edits: commit them before
@@ -1811,7 +1846,7 @@ async function runRelay(gw, o) {
       // fix (trust the folder in Gemini) nowhere in what the user saw.
       const reason = String(lastFail?.reason ?? lastFail?.code ?? "").slice(0, 300).replace(/\s+$/, "");
       const why = lastFail ? ` ${lastFail.target}: ${reason}${/[.!?]$/.test(reason) ? "" : "."}${lastFail.hint ? ` ${lastFail.hint}` : ""}` : "";
-      return await finish("unavailable", `No agent could take turn ${st.turns.length + 1}: ${lastFail?.code ?? failure?.code ?? "error"}.${why} Work so far is on ${st.branch}.`);
+      return await finish("unavailable", `No agent could take turn ${st.turns.length + 1}: ${lastFail?.code ?? failure?.code ?? "error"}.${why} Work so far is on ${st.branch}.`, { why: `no agent could take turn ${st.turns.length + 1}` });
     }
 
     failedRounds = 0;
@@ -1841,11 +1876,12 @@ async function runRelay(gw, o) {
       passed = passesTask(st, lastTests);
     }
     addSpend(st, result);
+    const turnStartedAt = Number.isFinite(st.inFlight?.startedAt) ? st.inFlight.startedAt : null;
     delete st.inFlight;
     st.crashes = 0;
     // An agent that says it's finished while the tests fail made a false done claim (D-178).
     const claimed = claimsDone(result.text);
-    st.turns.push({ n: st.turns.length + 1, target: result.target, ...(claimed ? { claimedDone: true, ...(passesTask(st, lastTests) ? {} : { falseDone: true }) } : {}), handoffFrom: result.handoff?.from ?? null, at: now(), tests: lastTests, commit: commit.sha, diffHash: commit.treeHash, head: (await git(o.cwd, ["rev-parse", "HEAD"], o.signal)).out || null, headBefore, ...(result.usage ? { usage: { input: result.usage.input ?? 0, output: result.usage.output ?? 0, usd: result.cost?.usd ?? 0, ...(Number.isFinite(result.cost?.apiUsd) ? { apiUsd: result.cost.apiUsd } : {}) } } : {}), ...(commit.ok ? {} : { uncommitted: true }) });
+    st.turns.push({ n: st.turns.length + 1, target: result.target, ...(turnStartedAt != null ? { startedAt: turnStartedAt } : {}), ...(claimed ? { claimedDone: true, ...(passesTask(st, lastTests) ? {} : { falseDone: true }) } : {}), handoffFrom: result.handoff?.from ?? null, at: now(), tests: lastTests, commit: commit.sha, diffHash: commit.treeHash, head: (await git(o.cwd, ["rev-parse", "HEAD"], o.signal)).out || null, headBefore, ...(result.usage ? { usage: { input: result.usage.input ?? 0, output: result.usage.output ?? 0, usd: result.cost?.usd ?? 0, ...(Number.isFinite(result.cost?.apiUsd) ? { apiUsd: result.cost.apiUsd } : {}) } } : {}), ...(commit.ok ? {} : { uncommitted: true }) });
     // What it says it left open: tests and the check of what was asked can't show that (D-258).
     st.stillOpen = stillOpen(result.text);
     if (!st.stillOpen.length) delete st.stillOpen;
@@ -1917,10 +1953,10 @@ async function runRelay(gw, o) {
     // Stalled: the same failing count and the same tree for stallTurns turns in a row.
     const recent = st.turns.slice(st.stallFrom ?? 0).slice(-stallWindow);
     if (recent.length === stallWindow && recent.every((t) => t.diffHash === recent[0].diffHash && t.tests?.failed === recent[0].tests?.failed)) {
-      return await finish("stuck", `No progress in ${stallWindow} turns${new Set(recent.map((t) => t.target)).size > 1 ? ` across ${[...new Set(recent.map((t) => t.target))].join(" and ")}` : ""} (same code, same ${recent[0].tests?.failed ?? "?"} failing). Work so far is on ${st.branch}; give the next agent a hint with \`cli-baton run --session ${st.sessionId} --agent --allow-edits "<hint>"\`, then \`cli-baton relay --resume\`.`);
+      return await finish("stuck", `No progress in ${stallWindow} turns${new Set(recent.map((t) => t.target)).size > 1 ? ` across ${[...new Set(recent.map((t) => t.target))].join(" and ")}` : ""} (same code, same ${recent[0].tests?.failed ?? "?"} failing). Work so far is on ${st.branch}; give the next agent a hint with \`cli-baton run --session ${st.sessionId} --agent --allow-edits "<hint>"\`, then \`cli-baton relay --resume\`.`, { why: `the agents made no progress in ${stallWindow} turns` });
     }
     const cycle = findCycle(st.turns.slice(st.stallFrom ?? 0), cfg.cycleTurns);
-    if (cycle) return await finish("stuck", `The agents are going in circles: the code went back to exactly what it was after turn ${cycle.firstTurn} ${cycle.count} times, with no fewer failing tests. Work so far is on ${st.branch}; give the next agent a hint with \`cli-baton run --session ${st.sessionId} --agent --allow-edits "<hint>"\`, then \`cli-baton relay --resume\`.`);
+    if (cycle) return await finish("stuck", `The agents are going in circles: the code went back to exactly what it was after turn ${cycle.firstTurn} ${cycle.count} times, with no fewer failing tests. Work so far is on ${st.branch}; give the next agent a hint with \`cli-baton run --session ${st.sessionId} --agent --allow-edits "<hint>"\`, then \`cli-baton relay --resume\`.`, { why: "the agents kept undoing each other's work" });
   }
 }
 
@@ -2271,6 +2307,21 @@ function addSpend(st, r, part = "work") {
   }
 }
 
+/** Runs a check with its agent's name in the relay's state, so the app says who is checking, not "Turn 2". */
+async function checking(gw, st, id, run) {
+  st.checkingBy = id; writeRelay(gw, st);
+  try { return await run(); } finally { delete st.checkingBy; writeRelay(gw, st); }
+}
+
+/** Why the work didn't pass its checks, in words for the app (D-358). */
+function stuckWhy(ver, tries) {
+  const p = ver?.problems ?? [];
+  if (ver?.protectedChanged?.length) return `files that must not change were changed, ${tries} times`;
+  const failing = p.find((x) => /^\d+ tests? fail/.test(String(x)));
+  if (failing) return `${String(failing).match(/^\d+ tests? fails?/)[0]} after ${tries} tries on the same code`;
+  return `the work didn't pass its checks after ${tries} tries on the same code`;
+}
+
 /** " Spent N tokens: X on the work, Y on checks." for the summary, or "" with nothing reported. */
 export function spentNote(st) {
   const n = (p) => (p ? p.input + p.output : 0);
@@ -2436,7 +2487,7 @@ export async function verifyCompletion(gw, st, o, info, tests) {
   if (!problems.length && st.verify && !st.allowTestChanges) {
     const old = await oldTestsStillPass(gw, st, o, info);
     if (old) {
-      result.oldTests = { files: old.files, ok: old.ok, ...(old.failures?.length ? { failures: old.failures } : {}) };
+      result.oldTests = { files: old.files, ok: old.ok, ...(old.failures?.length ? { failures: old.failures } : {}), ...(old.ok ? {} : { failed: old.failed, changes: old.changes }) };
       if (old.ok) notes.push(`the original ${old.files.length === 1 ? "version of the changed test file passes" : `versions of ${old.files.length} changed test files pass`}`);
       else problems.push(`${OLD_TESTS_FAIL} (${old.files.slice(0, 5).join(", ")})${old.failures?.length ? `; failing: ${old.failures.slice(0, 5).join("; ").slice(0, 400)}` : ""}. Fix the code so the original tests pass, and keep any tests you added. If the goal itself changes what those tests check, don't undo that work: say so in your final message (the user can accept it with --allow-test-changes)`);
     }
@@ -2548,7 +2599,17 @@ async function oldTestsStillPass(gw, st, o, info) {
   try {
     const once = () => timedVerify(st, st.verify, o.cwd, vopts(st, o, gw)).catch((e) => ({ exitCode: null, summary: e.message }));
     const r = await rerunIfFlaky(st, await once(), once, info, { always: true, twice: true });
-    return { files, ok: passes(r), failures: failNames(r) };
+    const ok = passes(r);
+    // What the work changed in them, old and new, for the user's question (D-355).
+    // Deleted test files are listed too, though there is nothing of them to run.
+    let changes = null;
+    if (!ok) {
+      const del = (await git(o.cwd, ["diff", "--name-only", "--diff-filter=D", ref, "HEAD"], o.signal)).out.split(/\r?\n/).filter((f) => f && (TEST_FILE.test(f) || TEST_DATA.test(f)));
+      changes = expectationChanges((await git(o.cwd, ["diff", "-U0", "--no-color", ref, "HEAD", "--", ...files, ...del], o.signal)).out);
+      const all = [...files, ...del];
+      changes.command = `git diff ${String(ref).slice(0, 12)} HEAD -- ${all.length <= 8 ? all.join(" ") : "."}`;
+    }
+    return { files, ok, failures: failNames(r), ...(ok ? {} : { failed: r?.failed ?? 0, changes }) };
   } finally {
     await git(o.cwd, ["checkout", "HEAD", "--", ...files], o.signal);
   }
@@ -2719,6 +2780,32 @@ export async function rerunIfFlaky(st, first, run, info = () => {}, { always = f
     if (passes(again)) break;
   }
   return cur;
+}
+
+/**
+ * What the agent is on during a turn (D-364): the file or command, the latest test count from a command's output,
+ * and when anything last happened, from its own output. Written into the relay's record at most every few seconds,
+ * so the page can say it without reading more; gone when the turn ends.
+ */
+const LIVE_EVERY_MS = 4000;
+function liveNotes(gw, st, cwd, now = Date.now) {
+  let timer = null, stopped = false;
+  delete st.now; // notes from a turn before (a process that stopped) never carry over
+  const flush = () => { timer = null; if (!stopped) writeRelay(gw, st); };
+  const where = (f) => { const r = relative(resolve(cwd), resolve(cwd, f)); return r && !r.startsWith("..") && !isAbsolute(r) ? r.split(sep).join("/") : f.split(/[\\/]/).slice(-2).join("/"); };
+  return {
+    on(a) {
+      if (stopped) return;
+      const n = st.now ?? {};
+      if (a.kind === "file") st.now = { ...n, at: now(), target: a.target ?? n.target ?? null, doing: a.doing, file: where(a.file), command: null };
+      else if (a.kind === "command") st.now = { ...n, at: now(), target: a.target ?? n.target ?? null, doing: "running", command: gw.redact ? gw.redact(a.command) : a.command, file: null };
+      else if (a.kind === "tests") { const t = testRunOf(a, st.verify); if (!t) return; st.now = { ...n, at: now(), tests: { ...t, at: now() } }; }
+      else return;
+      timer ??= setTimeout(flush, LIVE_EVERY_MS);
+      timer.unref?.();
+    },
+    stop() { stopped = true; if (timer) clearTimeout(timer); timer = null; delete st.now; }
+  };
 }
 
 async function streamAgentTurn(gw, model, prompt, opts, out) {

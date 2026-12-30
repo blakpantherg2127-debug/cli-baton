@@ -90,6 +90,7 @@ test("changing a protected file isn't done: the agent is told to restore it, and
   const { r, prompts, st } = await run(dir, [cheat], { check: ["node accept.js"], stallTurns: 3 });
   assert.equal(r.status, "stuck");
   assert.match(st.summary, /must not be changed, but were: accept\.js/);
+  assert.ok(st.why && !/`|\n/.test(st.why) && st.why.length <= 120, `a reason written for the app: ${st.why}`);
   assert.match(prompts[1], /Restore them \(git checkout [0-9a-f]+ -- <file>\)/);
   assert.equal(git(dir, "show", "main:accept.js"), ACCEPT.trim(), "the original check is untouched on your branch");
 });
@@ -235,11 +236,14 @@ test("stuck on changed tests: agents and the summary are told about --allow-test
   const { r, prompts, st } = await run(dir, [fit, fit, fit], { check: ["node accept.js"], maxTurns: 3 });
   assert.notEqual(r.status, "done");
   assert.match(prompts[1], /If the goal itself changes what those tests check, don't undo that work: say so in your final message \(the user can accept it with --allow-test-changes\)/);
-  assert.match(st.summary, /If the goal itself changes what those tests check, `cli-baton relay --resume --allow-test-changes` accepts the work as it is\./);
-  // The resumed relay gives an agent one more turn (here it changes nothing), then the work is accepted.
+  assert.match(st.summary, /ready, with a question: it changed what 2 existing tests expect\. If the goal changes what they check, accept the changes with `cli-baton relay --resume --allow-test-changes`/);
+  // Accepting the changes goes straight to the check: the tests pass and nothing else was wrong, so no agent
+  // gets a turn that changes nothing (found for real: Claude Code repeated its answer and told the user to accept).
   const again = await run(dir, [() => {}], { resume: true, goal: undefined, allowTestChanges: true, check: undefined });
   assert.equal(again.r.status, "done", again.st.summary);
   assert.equal(again.st.allowTestChanges, true);
+  assert.equal(again.prompts.length, 0, "no turn before the check");
+  assert.equal(again.st.turns.length, st.turns.length);
 });
 
 test("only the original tests fail and the agent, told so, changed nothing: the user is asked at once (D-256)", async () => {
@@ -250,7 +254,19 @@ test("only the original tests fail and the agent, told so, changed nothing: the 
   const { r, st } = await run(dir, [fit, () => {}, () => {}, () => {}, () => {}], { check: ["node accept.js"], maxTurns: 6, stallTurns: 4 });
   assert.equal(r.status, "stuck");
   assert.equal(r.turns, 2);
-  assert.match(st.summary, /relay --resume --allow-test-changes` accepts the work as it is/);
+  // Not a failure but a question for the user: the tests pass, and only the old tests' expectations changed (D-355).
+  assert.match(st.summary, /ready, with a question: it changed what 2 existing tests expect\./);
+  assert.match(st.summary, /relay --resume --allow-test-changes/);
+  assert.doesNotMatch(st.summary, /isn't verified/);
+  const { command, ...q } = st.question;
+  assert.deepEqual(q, { kind: "test-changes", tests: 2, changed: 2, removed: 0, skipped: 0, deleted: 0, more: 0, changes: [
+    { kind: "changed", file: "tests/a.js", old: ORIG_A.trim(), new: FIT_A.trim(), oldMark: [36, 37], newMark: [36, 37] },
+    { kind: "changed", file: "tests/b.js", old: ORIG_B.trim(), new: FIT_B.trim(), oldMark: [36, 37], newMark: [36, 38] }
+  ] });
+  assert.match(command, /^git diff [0-9a-f]{12} HEAD -- tests\/a\.js tests\/b\.js$/, "how to see every change");
+  // A resume, whatever its answer, takes the question away.
+  const again = await run(dir, [() => {}], { resume: true, goal: undefined, allowTestChanges: true, check: undefined });
+  assert.equal(again.st.question, undefined);
 });
 
 test("TEST_FILE knows test files in the languages the relay reads, and TEST_DATA what they compare against", () => {

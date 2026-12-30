@@ -4,6 +4,7 @@
 // whether those "relays" still run, as a real relay must.
 //   CLI_BATON_STAND_IN_REAL  the real bin/cli-baton.js
 //   CLI_BATON_STAND_IN_PIDS  a folder for <command>.pid
+//   CLI_BATON_STAND_IN_DELAY_MS  how long the dashboard waits before it starts (a slow first start)
 import { spawn } from "node:child_process";
 import { writeFileSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
@@ -18,6 +19,8 @@ if (command === "--relay") {
   const relay = spawn(process.execPath, [self, "--relay"], { stdio: "ignore", detached: true, windowsHide: true });
   relay.unref();
   writeFileSync(join(pids, `${command}.pid`), String(relay.pid));
+  // A slow first start (found by hand: an empty dark window for about 6 seconds): the dashboard waits first.
+  if (command === "dashboard" && process.env.CLI_BATON_STAND_IN_DELAY_MS) await new Promise((r) => setTimeout(r, Number(process.env.CLI_BATON_STAND_IN_DELAY_MS)));
   if (command === "dashboard") await import(pathToFileURL(process.env.CLI_BATON_STAND_IN_REAL).href);
   else setInterval(() => {}, 60_000);
 }

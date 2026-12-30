@@ -41,6 +41,45 @@ namespace CliBaton
         static int Main(string[] args)
         {
             if (Array.IndexOf(args, "--uninstall") >= 0) return Uninstaller.Run(args);
+            // For CI: the icon by the clock and its words for a mood, as a picture and a line (--icon-shot running out.png).
+            int shot = Array.IndexOf(args, "--icon-shot");
+            if (shot >= 0 && shot + 2 < args.Length)
+            {
+                using (var icon = Icons.Draw(32, args[shot + 1])) using (var bmp = icon.ToBitmap()) bmp.Save(args[shot + 2], System.Drawing.Imaging.ImageFormat.Png);
+                File.WriteAllText(args[shot + 2] + ".txt", Icons.Tip(args[shot + 1]));
+                return 0;
+            }
+            // For CI: what the app would offer from a release's description, and how it checks a download (D-346).
+            int rel = Array.IndexOf(args, "--check-release");
+            if (rel >= 0 && rel + 2 < args.Length)
+            {
+                string tag, setup, sum;
+                var no = Updates.Decide(File.ReadAllText(args[rel + 1]), rel + 3 < args.Length ? args[rel + 3] : Updates.Current, out tag, out setup, out sum);
+                File.WriteAllText(args[rel + 2], no == null ? "offer " + tag + " " + setup + " " + sum : "none: " + no);
+                return 0;
+            }
+            int ver = Array.IndexOf(args, "--verify-setup");
+            if (ver >= 0 && ver + 3 < args.Length)
+            {
+                var held = Updates.Verified(args[ver + 1], args[ver + 2]);
+                bool changeable = true;
+                string ran = "no";
+                if (held != null)
+                {
+                    try { using (File.Open(args[ver + 1], FileMode.Open, FileAccess.Write, FileShare.ReadWrite)) { } } catch (IOException) { changeable = false; }
+                    // It still starts while held, as the update starts the installer.
+                    try { using (var p = Process.Start(new ProcessStartInfo(args[ver + 1]) { UseShellExecute = false, CreateNoWindow = true })) { p.WaitForExit(30000); ran = "exit " + p.ExitCode; } } catch (Exception e) { ran = "failed: " + e.Message; }
+                    held.Dispose();
+                }
+                File.WriteAllText(args[ver + 3], "matches: " + (held != null) + "\r\nchangeable while held: " + (held != null && changeable) + "\r\nran while held: " + ran);
+                return 0;
+            }
+            // For CI: the report "Copy a report" makes, from a given log (--report-test app.log out.txt).
+            int rt = Array.IndexOf(args, "--report-test");
+            if (rt >= 0 && rt + 2 < args.Length) { File.WriteAllText(args[rt + 2], Report.Build(args[rt + 1]), Encoding.UTF8); return 0; }
+            // For CI: each line of a file as the report would show it (--clean-test lines.txt out.txt).
+            int ct = Array.IndexOf(args, "--clean-test");
+            if (ct >= 0 && ct + 2 < args.Length) { File.WriteAllLines(args[ct + 2], Array.ConvertAll(File.ReadAllLines(args[ct + 1], Encoding.UTF8), Report.Clean), Encoding.UTF8); return 0; }
             var opts = Options.Parse(args);
             bool first;
             using (var mutex = new Mutex(true, MutexName, out first))
@@ -54,6 +93,7 @@ namespace CliBaton
                 Application.EnableVisualStyles();
                 Application.SetCompatibleTextRenderingDefault(false);
                 Log.Open();
+                Updates.ClearOldDownloads();
                 try
                 {
                     var app = new AppContext(opts);
@@ -70,12 +110,14 @@ namespace CliBaton
         }
     }
 
-    /// <summary>Command line: --tray (start hidden, as at login), --smoke-test out.json (CI: start, check, picture, quit).</summary>
+    /// <summary>Command line: --tray (start hidden, as at login), --smoke-test out.json (CI: start, check, picture, quit),
+    /// --memory-test out.json (CI: the memory of the app and everything it started, open and hidden).</summary>
     class Options
     {
         public bool Tray;
         public string SmokeOut;
         public string SmokeShot;
+        public string MemoryOut;
         public static Options Parse(string[] args)
         {
             var o = new Options();
@@ -84,6 +126,7 @@ namespace CliBaton
                 if (args[i] == "--tray") o.Tray = true;
                 else if (args[i] == "--smoke-test" && i + 1 < args.Length) o.SmokeOut = args[++i];
                 else if (args[i] == "--smoke-shot" && i + 1 < args.Length) o.SmokeShot = args[++i];
+                else if (args[i] == "--memory-test" && i + 1 < args.Length) o.MemoryOut = args[++i];
             }
             return o;
         }
@@ -124,6 +167,224 @@ namespace CliBaton
     }
 
     /// <summary>
+    /// "Copy a report", on the screens that say something went wrong: the version, Windows' version and the last
+    /// lines of the log, without names, folders, project names, prompts or keys. It goes to the clipboard only:
+    /// you choose where to paste it. Nothing is sent anywhere.
+    /// </summary>
+    static class Report
+    {
+        public static string Build(string logPath)
+        {
+            var sb = new StringBuilder();
+            sb.AppendLine("cli-baton " + Updates.Current + ", the Windows app");
+            sb.AppendLine("Windows: " + WindowsName());
+            string wv = null;
+            try { wv = CoreWebView2Environment.GetAvailableBrowserVersionString(); } catch (Exception) { }
+            sb.AppendLine("WebView2: " + (wv ?? "not found"));
+            var lines = new string[0];
+            try { if (logPath != null && File.Exists(logPath)) lines = File.ReadAllLines(logPath); } catch (Exception) { }
+            sb.AppendLine("The last lines of its log (names, folders, quoted words and keys taken out):");
+            for (int i = Math.Max(0, lines.Length - 40); i < lines.Length; i++) sb.AppendLine(Clean(lines[i]));
+            return sb.ToString();
+        }
+
+        static string WindowsName()
+        {
+            try
+            {
+                using (var k = Registry.LocalMachine.OpenSubKey("SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion"))
+                {
+                    var build = Convert.ToString(k.GetValue("CurrentBuild"));
+                    var name = Convert.ToString(k.GetValue("ProductName"));
+                    // Windows 11 still calls itself Windows 10 here; its builds start at 22000.
+                    int b; if (int.TryParse(build, out b) && b >= 22000) name = name.Replace("Windows 10", "Windows 11");
+                    return name + " " + Convert.ToString(k.GetValue("DisplayVersion")) + " (build " + build + "." + Convert.ToString(k.GetValue("UBR")) + ")";
+                }
+            }
+            catch (Exception) { return Environment.OSVersion.VersionString; }
+        }
+
+        /// <summary>
+        /// One log line without what could say who you are or what you work on: addresses beyond their site,
+        /// emails, quoted words (goals, prompts, project names), folders, keys and long codes, your user name and
+        /// the computer's name. What is left says what happened.
+        /// </summary>
+        public static string Clean(string line)
+        {
+            var s = line ?? "";
+            // A line of cli-baton's own: its fixed words, and in each gap only what can't say who you are or what
+            // you work on. Anything else goes through the rules below.
+            var own = Regex.Match(s, "^(\\S+ (?:watch|dashboard)[:!] )(\\d{1,2}:\\d{2}(?::\\d{2})?(?:\\s?[AaPp]\\.?[Mm]\\.?)?\\s+)?(.*)$");
+            if (own.Success)
+            {
+                var known = Messages.Render(own.Groups[3].Value, 0);
+                if (known != null) return own.Groups[1].Value + own.Groups[2].Value + known;
+            }
+            return Rules(s);
+        }
+
+        static string Rules(string line)
+        {
+            var s = line;
+            s = Regex.Replace(s, "https?://(127\\.0\\.0\\.1|localhost)(:\\d+)?[^\\s\"'<>]*", "[the local page]", RegexOptions.IgnoreCase);
+            s = Regex.Replace(s, "https?://([^/\\s\"'<>:]+)[^\\s\"'<>]*", m => "[an address at " + m.Groups[1].Value.ToLowerInvariant() + "]", RegexOptions.IgnoreCase);
+            s = Regex.Replace(s, "[\\w.+-]+@[\\w-]+(\\.[\\w-]+)+", "[an email]");
+            s = Regex.Replace(s, "\u201c[^\u201d]*\u201d|\"[^\"]*\"|(?<=^|[\\s(:=\\[])'[^'\\r\\n]{1,300}'(?=$|[\\s),.;:\\]])", "[quoted words]");
+            s = Regex.Replace(s, "(?i)\\b[a-z]:[\\\\/][^\"'<>|\\r\\n]*|\\\\\\\\[^\\s\\\\]+\\\\[^\"'<>|\\r\\n]*|~[\\\\/][^\"'<>|\\r\\n]*|(?<![\\w.])/(users|home|tmp|var|mnt|private|opt|root|srv)/[^\"'<>|\\r\\n]*", "[a folder]");
+            s = Regex.Replace(s, "(?i)token=[^\\s&\"']+", "token=[hidden]");
+            s = Regex.Replace(s, "(?i)\\bbearer\\s+\\S+", "Bearer [hidden]");
+            s = Regex.Replace(s, "(?i)\\b(sk|pk|rk|ghp|gho|ghs|ghu|github_pat|xox[abpr]|glpat|AKIA)[-_]?[A-Za-z0-9_-]{8,}", "[a key]");
+            s = Regex.Replace(s, "[A-Za-z0-9+/_=-]{24,}", "[a long code]");
+            // Between backticks: a file, a branch, a command with them in it. Only cli-baton's own commands stay.
+            s = Regex.Replace(s, "`([^`\\r\\n]*)`", m => Regex.IsMatch(m.Groups[1].Value, "^cli-baton( [a-z-]+)*( --?[a-z-]+)*$") ? m.Value : "[words between backticks]");
+            // Files: a relative path, a name with a file ending, a dotfile.
+            s = Regex.Replace(s, "(?<![\\w.\\[\\]/\\\\-])[\\w@.+-]*[A-Za-z_][\\w@.+-]*(?:[\\\\/][\\w@.+-]+)+[\\\\/]?", "[a file]");
+            s = Regex.Replace(s, "(?<!\\[an address at )(?<![\\w.\\[/\\\\-])[\\w@+-][\\w@.+-]*\\.[A-Za-z][A-Za-z0-9]{0,7}\\b(?![\\w(])", m => OwnFile(m.Value) ? m.Value : "[a file]");
+            s = Regex.Replace(s, "(?<![\\w.\\]])\\.[A-Za-z_][\\w.-]*", "[a file]");
+            foreach (var name in Names())
+                s = Regex.Replace(s, "(?i)(?<![\\w])" + Regex.Escape(name) + "(?![\\w])", "[a name]");
+            return s;
+        }
+
+        /// <summary>Your user name, the folder of your profile and the computer's name: never in a report.</summary>
+        static IEnumerable<string> Names()
+        {
+            var all = new List<string> { Environment.UserName, Environment.MachineName, Path.GetFileName((Environment.GetFolderPath(Environment.SpecialFolder.UserProfile) ?? "").TrimEnd('\\')) };
+            var extra = Environment.GetEnvironmentVariable("CLI_BATON_REPORT_TEST_NAMES"); // CI: made-up names, as yours would be
+            if (!string.IsNullOrEmpty(extra)) all.AddRange(extra.Split('|'));
+            foreach (var n in all) if (!string.IsNullOrEmpty(n) && n.Trim().Length >= 3) yield return n.Trim();
+        }
+
+        /// <summary>cli-baton's and Node's own files, which say nothing about you.</summary>
+        static bool OwnFile(string name)
+        {
+            var n = name.ToLowerInvariant();
+            return n.StartsWith("cli-baton") || n == "node.exe" || n == "node.js" || n == "app.log" || n == "msedgewebview2.exe";
+        }
+    }
+
+    /// <summary>
+    /// cli-baton's own messages, as the build lists them from its source in report-lines.txt (windows/report-lines.mjs):
+    /// fixed words around gaps. A line that is one of them keeps its words; a gap keeps only a time, a number, an
+    /// agent's name or words cli-baton itself wrote, else it is "…" (or, when it holds another message, that one).
+    /// </summary>
+    static class Messages
+    {
+        class One { public string[] Words; public string Key; public int Weight; public Regex Match; }
+        static List<One> all;
+        static HashSet<string> fixedWords;
+        static readonly string[] Agents = { "Claude Code", "Gemini CLI", "OpenCode", "Antigravity", "Codex", "Cursor", "Copilot", "Qwen Code", "Pi" };
+        static readonly HashSet<string> SafeWords = new HashSet<string>(("am pm a.m. p.m. in at about ago until from to on off and or of tomorrow today yesterday " +
+            "ms s sec secs second seconds min mins minute minutes h hr hrs hour hours day days week weeks no yes none one two three").Split(' '));
+
+        static void Load()
+        {
+            if (all != null) return;
+            all = new List<One>();
+            fixedWords = new HashSet<string>(StringComparer.Ordinal);
+            try
+            {
+                var file = Environment.GetEnvironmentVariable("CLI_BATON_REPORT_LINES"); // CI: the list from this checkout
+                if (string.IsNullOrEmpty(file)) file = Path.Combine(Paths.AppDir, "report-lines.txt");
+                if (!File.Exists(file)) return;
+                foreach (var l in File.ReadAllLines(file, Encoding.UTF8))
+                {
+                    if (l.StartsWith("F\t")) { fixedWords.Add(l.Substring(2)); continue; }
+                    if (!l.StartsWith("T\t")) continue;
+                    var w = l.Substring(2).Split('\u001f');
+                    var key = ""; int weight = 0;
+                    foreach (var x in w) { weight += x.Length; if (x.Length > key.Length) key = x; }
+                    var re = new StringBuilder("^");
+                    for (int i = 0; i < w.Length; i++) { if (i > 0) re.Append("(.*?)"); re.Append(Regex.Escape(i == 0 ? w[i].TrimStart() : w[i])); }
+                    re.Append("$");
+                    all.Add(new One { Words = w, Key = key.Trim(), Weight = weight, Match = new Regex(re.ToString(), RegexOptions.CultureInvariant) });
+                }
+            }
+            catch (Exception) { }
+        }
+
+        /// <summary>The line with its gaps filled safely, or null when it isn't one of cli-baton's messages.</summary>
+        public static string Render(string text, int depth)
+        {
+            Load();
+            if (depth > 3 || text.Length == 0) return null;
+            var lead = text.Substring(0, text.Length - text.TrimStart().Length);
+            var body = text.Substring(lead.Length);
+            One best = null; Match got = null;
+            foreach (var m in all)
+            {
+                if (best != null && m.Weight <= best.Weight) continue;
+                if (m.Key.Length > 0 && body.IndexOf(m.Key, StringComparison.Ordinal) < 0) continue;
+                var r = m.Match.Match(body);
+                if (r.Success) { best = m; got = r; }
+            }
+            if (best == null) return null;
+            var sb = new StringBuilder(lead);
+            sb.Append(best.Words[0].TrimStart());
+            for (int i = 1; i < best.Words.Length; i++)
+            {
+                var gap = got.Groups[i].Value;
+                if (gap.Length == 0 || Safe(gap)) sb.Append(gap);
+                else sb.Append(Render(gap, depth + 1) ?? "…");
+                sb.Append(best.Words[i]);
+            }
+            return sb.ToString();
+        }
+
+        static bool Safe(string gap)
+        {
+            var t = gap.Trim();
+            if (fixedWords.Contains(t)) return true;
+            foreach (var a in Agents) t = Regex.Replace(t, "(?<![\\w])" + Regex.Escape(a) + "(?![\\w])", " ");
+            foreach (var w in Regex.Split(t.Trim(), "\\s+"))
+            {
+                if (w.Length == 0) continue;
+                if (Regex.IsMatch(w, "^[(\\[]?[\\d:.,%+-]*\\d[\\d:.,%+-]*(ms|s|m|h|d|k|x)?[)\\],.;]?$")) continue;
+                if (SafeWords.Contains(w.ToLowerInvariant().Trim('(', ')', ',', '.', ';'))) continue;
+                return false;
+            }
+            return true;
+        }
+    }
+
+    /// <summary>
+    /// Another cli-baton than the app's own (D-340): the install script's (CLI_BATON_HOME, else
+    /// %USERPROFILE%\.cli-baton\app, with its marker), or a `cli-baton` command on PATH that isn't the app's,
+    /// as npm or the install script in another folder leaves it.
+    /// </summary>
+    static class OtherInstall
+    {
+        /// <summary>Where it is, or null. Entry is its cli-baton.js, or null when it can't be told.</summary>
+        public static string Find(out string entry)
+        {
+            entry = null;
+            var home = Environment.GetEnvironmentVariable("CLI_BATON_HOME");
+            if (string.IsNullOrEmpty(home)) home = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".cli-baton", "app");
+            if (File.Exists(Path.Combine(home, ".cli-baton-install.json")))
+            {
+                var e = Path.Combine(home, "packages", "core", "bin", "cli-baton.js");
+                entry = File.Exists(e) ? e : null;
+                return home;
+            }
+            foreach (var d in (Environment.GetEnvironmentVariable("PATH") ?? "").Split(';'))
+            {
+                try
+                {
+                    var dir = d.Trim().TrimEnd('\\');
+                    if (dir.Length == 0 || dir.StartsWith(Paths.AppDir.TrimEnd('\\'), StringComparison.OrdinalIgnoreCase)) continue;
+                    if (!File.Exists(Path.Combine(dir, "cli-baton.cmd")) && !File.Exists(Path.Combine(dir, "cli-baton.ps1")) && !File.Exists(Path.Combine(dir, "cli-baton.exe"))) continue;
+                    // npm's shim sits beside node_modules\cli-baton (a link to the install script's copy, too).
+                    var e = Path.Combine(dir, "node_modules", "cli-baton", "bin", "cli-baton.js");
+                    entry = File.Exists(e) ? e : null;
+                    return dir;
+                }
+                catch (Exception) { }
+            }
+            return null;
+        }
+    }
+
+    /// <summary>
     /// The engine: `cli-baton dashboard --port 0` (the page and its data) and `cli-baton watch` (which notices
     /// limits), each in a job object, so they end with the app even when it is killed. A relay either of them
     /// starts is not in it: a task carries on when the app quits, crashes or updates.
@@ -137,6 +398,10 @@ namespace CliBaton
         public string Problem;
         Process dashboard, watcher;
         readonly IntPtr job;
+        bool quitting;
+        /// <summary>The dashboard (after it had answered) or the watcher ended while the app runs: "dashboard" or "watch".</summary>
+        public event Action<string> Stopped;
+        void Tell(string which) { var h = Stopped; if (h != null && !quitting) h(which); }
 
         public Engine()
         {
@@ -165,12 +430,11 @@ namespace CliBaton
         {
             var env = Environment.GetEnvironmentVariable("CLI_BATON_APP_ENTRY");
             if (!string.IsNullOrEmpty(env) && File.Exists(env)) { from = "CLI_BATON_APP_ENTRY"; return env; }
-            var home = Environment.GetEnvironmentVariable("CLI_BATON_HOME");
-            if (string.IsNullOrEmpty(home)) home = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".cli-baton", "app");
-            var script = Path.Combine(home, "packages", "core", "bin", "cli-baton.js");
-            if (File.Exists(script) && File.Exists(Path.Combine(home, ".cli-baton-install.json"))) { from = "the existing install"; return script; }
+            string script;
+            var where = OtherInstall.Find(out script);
+            if (script != null && File.Exists(Path.Combine(Path.GetDirectoryName(Path.GetDirectoryName(script)), "app", "index.html"))) { from = "the existing install in " + where; return script; }
             var own = Path.Combine(Paths.AppDir, "engine", "packages", "core", "bin", "cli-baton.js");
-            from = "the app";
+            from = where == null ? "the app" : "the app (the cli-baton in " + where + " has no page for the window)";
             return File.Exists(own) ? own : null;
         }
 
@@ -197,6 +461,7 @@ namespace CliBaton
         public bool Start(int timeoutMs)
         {
             string from;
+            BaseUrl = null; Token = null; Problem = null;
             Node = FindNode();
             Entry = FindEntry(out from);
             if (Node == null) { Problem = "Node wasn't found: the app's own copy is missing. Reinstalling cli-baton puts it back."; return false; }
@@ -204,9 +469,11 @@ namespace CliBaton
             Log.Write("engine: node " + Node + ", cli-baton from " + from + " (" + Entry + ")");
             var ready = new ManualResetEvent(false);
             var url = new Regex("^dashboard: (http://127\\.0\\.0\\.1:\\d+)/#token=([A-Za-z0-9_\\-]+)\\s*$");
+            var answered = false;
             try
             {
-                dashboard = new Process { StartInfo = Info("dashboard", "--port", "0"), EnableRaisingEvents = true };
+                var d = new Process { StartInfo = Info("dashboard", "--port", "0"), EnableRaisingEvents = true };
+                dashboard = d;
                 dashboard.OutputDataReceived += (s, e) =>
                 {
                     if (e.Data == null) return;
@@ -215,7 +482,7 @@ namespace CliBaton
                     else Log.Write("dashboard: " + e.Data);
                 };
                 dashboard.ErrorDataReceived += (s, e) => { if (e.Data != null) Log.Write("dashboard! " + e.Data); };
-                dashboard.Exited += (s, e) => { ready.Set(); };
+                d.Exited += (s, e) => { ready.Set(); if (answered) Tell("dashboard"); };
                 dashboard.Start();
                 Native.AddToJob(job, dashboard);
                 dashboard.BeginOutputReadLine();
@@ -223,6 +490,7 @@ namespace CliBaton
             }
             catch (Exception e) { Problem = "The dashboard didn't start: " + e.Message; return false; }
             ready.WaitOne(timeoutMs);
+            answered = BaseUrl != null && !dashboard.HasExited;
             if (BaseUrl == null) { Problem = dashboard.HasExited ? "The dashboard stopped as it started. The details are in " + Log.Path : "The dashboard didn't answer within " + (timeoutMs / 1000) + " seconds."; return false; }
             return true;
         }
@@ -236,7 +504,10 @@ namespace CliBaton
             if (Node == null || Entry == null) return;
             try
             {
-                watcher = new Process { StartInfo = Info("watch"), EnableRaisingEvents = true };
+                var w = new Process { StartInfo = Info("watch"), EnableRaisingEvents = true };
+                watcher = w;
+                // Ended by itself with 0: done, or another watcher already runs (an install's own). Anything else: it stopped.
+                w.Exited += (s, e) => { int code = 0; try { code = w.ExitCode; } catch (Exception) { } if (code != 0) Tell("watch"); };
                 watcher.OutputDataReceived += (s, e) => { if (e.Data != null) Log.Write("watch: " + e.Data); };
                 watcher.ErrorDataReceived += (s, e) => { if (e.Data != null) Log.Write("watch! " + e.Data); };
                 watcher.Start();
@@ -275,6 +546,7 @@ namespace CliBaton
 
         public void Dispose()
         {
+            quitting = true;
             foreach (var p in new[] { dashboard, watcher })
             {
                 try { if (p != null && !p.HasExited) p.Kill(); } catch (Exception) { }
@@ -291,6 +563,9 @@ namespace CliBaton
         readonly Engine engine = new Engine();
         readonly NotifyIcon tray = new NotifyIcon();
         readonly System.Windows.Forms.Timer poll = new System.Windows.Forms.Timer();
+        // Hidden for a minute or more, the page is let go: WebView2's processes end, as at login (--tray).
+        readonly System.Windows.Forms.Timer letGo = new System.Windows.Forms.Timer();
+        int hiddenTicks;
         readonly EventWaitHandle showEvent;
         readonly EventWaitHandle quitEvent;
         MainWindow window;
@@ -333,6 +608,7 @@ namespace CliBaton
             {
                 if (e.CloseReason == CloseReason.UserClosing && opts.SmokeOut == null) { e.Cancel = true; HideWindow(); }
             };
+            engine.Stopped += which => { try { window.BeginInvoke((Action)(() => EngineStopped(which))); } catch (Exception) { } };
             var start = new Thread(() =>
             {
                 var ok = engine.Start(60000);
@@ -345,12 +621,66 @@ namespace CliBaton
 
             poll.Interval = 45000; // the icon by the clock: once in 45 seconds, a small read
             poll.Tick += (s, e) => RefreshTray();
+            letGo.Interval = o.MemoryOut != null ? 5000 : 60000;
+            letGo.Tick += (s, e) =>
+            {
+                var shown = window.Visible || (panel != null && panel.Visible);
+                hiddenTicks = shown || viewTask == null ? 0 : hiddenTicks + 1;
+                if (hiddenTicks >= 2) LetPageGo();
+            };
+            letGo.Start();
         }
 
         bool engineOk;
+        readonly List<DateTime> restarts = new List<DateTime>();
+
+        /// <summary>
+        /// The dashboard or the watcher stopped (it crashed, or something ended it): it starts again, and the window
+        /// follows the new dashboard. Three times in ten minutes, and it is left stopped, with what to do.
+        /// </summary>
+        void EngineStopped(string which)
+        {
+            restarts.RemoveAll(t => (DateTime.UtcNow - t).TotalMinutes > 10);
+            if (restarts.Count >= 3)
+            {
+                Log.Write(which + " stopped again; left stopped after 3 starts in 10 minutes");
+                if (which == "watch") return;
+                engineOk = false;
+                engine.Problem = "Its background part stopped three times in a few minutes, so it was left stopped.";
+                SetState("offline", engine.Problem, false);
+                window.ShowOffline(engine.Problem);
+                return;
+            }
+            restarts.Add(DateTime.UtcNow);
+            Log.Write(which + " stopped; starting it again");
+            if (which == "watch") { engine.StartWatcher(); return; }
+            SetState("offline", "cli-baton's background part stopped. It is starting again.", false);
+            var again = new Thread(() =>
+            {
+                var ok = engine.Start(60000);
+                try { window.BeginInvoke((Action)(() => Restarted(ok))); } catch (Exception) { }
+            });
+            again.IsBackground = true;
+            again.Start();
+        }
+
+        void Restarted(bool ok)
+        {
+            engineOk = ok;
+            if (!ok) { Log.Write("engine: " + engine.Problem); SetState("offline", engine.Problem, false); window.ShowOffline(engine.Problem); return; }
+            Log.Write("dashboard started again");
+            restartedOnce = true;
+            // The panel showed the old address: it is made again when it opens.
+            if (panel != null) { panel.Close(); panel.Dispose(); panel = null; }
+            if (window.HasView) { window.Open(engine); viewTask = Task.FromResult(true); }
+            else if (window.Visible) { viewTask = null; EnsureView(); }
+            RefreshTray();
+        }
+        bool restartedOnce;
 
         void Started(bool ok)
         {
+            engineMs = (long)(DateTime.Now - Process.GetCurrentProcess().StartTime).TotalMilliseconds;
             engineOk = ok;
             if (!ok) Log.Write("engine: " + engine.Problem);
             // At login (--tray) nothing is drawn until you open it: no browser runs while the window is hidden.
@@ -376,11 +706,26 @@ namespace CliBaton
             catch (WebView2RuntimeNotFoundException)
             {
                 Log.Write("WebView2 runtime not found");
-                window.ShowNoWebView(engineOk ? engine.BaseUrl + "/app#token=" + engine.Token : null);
+                window.ShowNoWebView(null, engineOk ? engine.BaseUrl + "/app#token=" + engine.Token : null);
                 Smoke(false, "WebView2 runtime not found");
                 return false;
             }
-            await window.Attach(env);
+            catch (Exception e)
+            {
+                // Installed but broken, or its folder can't be written (a full drive, a folder without access).
+                Log.Write("WebView2 didn't start: " + e.Message);
+                window.ShowNoWebView(e.Message, engineOk ? engine.BaseUrl + "/app#token=" + engine.Token : null);
+                Smoke(false, "WebView2 didn't start: " + e.Message);
+                return false;
+            }
+            try { await window.Attach(env); }
+            catch (Exception e)
+            {
+                Log.Write("WebView2 didn't start: " + e.Message);
+                window.ShowNoWebView(e.Message, engineOk ? engine.BaseUrl + "/app#token=" + engine.Token : null);
+                Smoke(false, "WebView2 didn't start: " + e.Message);
+                return false;
+            }
             if (!engineOk)
             {
                 window.ShowOffline(engine.Problem);
@@ -391,11 +736,27 @@ namespace CliBaton
             return true;
         }
 
+        /// <summary>
+        /// Hidden by the clock, the page and the panel are closed and WebView2's processes end; the window and the
+        /// panel make them again when they open, which takes about a second. The tray keeps its own small read.
+        /// </summary>
+        void LetPageGo()
+        {
+            hiddenTicks = 0;
+            if (viewTask == null || !viewTask.IsCompleted) return;
+            if (panel != null) { panel.Close(); panel.Dispose(); panel = null; }
+            window.DropView();
+            env = null;
+            viewTask = null;
+            Log.Write("hidden: the page was let go; it opens again with the window");
+        }
+
         /// <summary>The page says what it shows (mood, headline): the tray follows it at once.</summary>
         public void FromPage(string type, string a, string b)
         {
-            if (type == "state") { SetState(a, b, b != null && a == "paused"); if (opts.SmokeOut != null && a != "loading") Smoke(true, null); }
+            if (type == "state") { SetState(a, b, b != null && a == "paused"); if (opts.SmokeOut != null && a != "loading" && a != "offline") SmokeState(); if (opts.MemoryOut != null && a != "loading" && a != "offline") MemoryStep(); }
             else if (type == "open") ShowWindow();
+            else if (type == "panel-size") { int h; if (panel != null && int.TryParse(a, out h)) panel.FitHeight(h); }
             else if (type == "hide") HideWindow();
             else if (type == "external") OpenExternal(a);
             else if (type == "autostart") { Autostart.Set(a == "on"); window.SendHost(); }
@@ -403,12 +764,19 @@ namespace CliBaton
             else if (type == "update-install") Updates.Install(window, engine.OwnIds());
             else if (type == "uninstall") { try { Process.Start(new ProcessStartInfo(Application.ExecutablePath, "--uninstall") { UseShellExecute = false }); } catch (Exception e) { Log.Write("uninstall: " + e.Message); } }
             else if (type == "ready") window.SendHost();
+            else if (type == "copy-report") CopyReport();
+        }
+
+        /// <summary>The report, to the clipboard only.</summary>
+        public static void CopyReport()
+        {
+            try { Clipboard.SetText(Report.Build(Log.Path)); Log.Write("a report was copied to the clipboard"); } catch (Exception e) { Log.Write("copy a report: " + e.Message); }
         }
 
         void SetState(string m, string h, bool p)
         {
             mood = m ?? "loading"; headline = h ?? ""; paused = mood == "paused";
-            var tip = mood == "needs-you" ? "cli-baton: needs you" : mood == "paused" ? "cli-baton: paused" : mood == "running" ? "cli-baton: working" : mood == "offline" ? "cli-baton: not answering" : "cli-baton";
+            var tip = Icons.Tip(mood);
             tray.Text = tip.Length > 63 ? tip.Substring(0, 63) : tip;
             var old = tray.Icon;
             tray.Icon = Icons.Tray(mood);
@@ -492,19 +860,71 @@ namespace CliBaton
             ExitThread();
         }
 
+        /// <summary>
+        /// CI: the first state shown ends the smoke test. With CLI_BATON_APP_TEST_KILL=dashboard, the dashboard is
+        /// ended there instead, and the test ends once the page shows a state from the dashboard started again.
+        /// </summary>
+        void SmokeState()
+        {
+            if (Environment.GetEnvironmentVariable("CLI_BATON_APP_TEST_KILL") == "dashboard" && !restartedOnce)
+            {
+                if (killedForTest) return;
+                killedForTest = true;
+                var ids = engine.OwnIds();
+                Log.Write("test: ending the dashboard");
+                try { Process.GetProcessById(ids[0]).Kill(); } catch (Exception e) { Log.Write("test: " + e.Message); }
+                return;
+            }
+            Smoke(true, null);
+        }
+        bool killedForTest;
+
         /// <summary>CI: once the page has shown its first state (or failed), write the result and a picture, then quit.</summary>
         async void Smoke(bool ok, string problem)
         {
             if (opts.SmokeOut == null || smoked) return;
             smoked = true;
+            shownMs = (long)(DateTime.Now - Process.GetCurrentProcess().StartTime).TotalMilliseconds;
             string shot = null;
             if (ok && opts.SmokeShot != null) { await Task.Delay(1500); shot = await window.CaptureTo(opts.SmokeShot) ? opts.SmokeShot : null; }
-            var json = "{\"ok\":" + (ok ? "true" : "false") + ",\"mood\":" + Json.Quote(mood) + ",\"headline\":" + Json.Quote(headline) + ",\"problem\":" + Json.Quote(problem) + ",\"node\":" + Json.Quote(engine.Node) + ",\"entry\":" + Json.Quote(engine.Entry) + ",\"webview\":" + Json.Quote(env != null ? env.BrowserVersionString : null) + ",\"shot\":" + Json.Quote(shot) + "}";
+            // How big the page draws, for CI's check of Windows' text size (1 at 100% on a 100% screen).
+            var dpr = ok ? await window.Script("window.devicePixelRatio") : null;
+            var json = "{\"ok\":" + (ok ? "true" : "false") + ",\"mood\":" + Json.Quote(mood) + ",\"headline\":" + Json.Quote(headline) + ",\"problem\":" + Json.Quote(problem) + ",\"node\":" + Json.Quote(engine.Node) + ",\"entry\":" + Json.Quote(engine.Entry) + ",\"webview\":" + Json.Quote(env != null ? env.BrowserVersionString : null) + ",\"shot\":" + Json.Quote(shot) + ",\"dpr\":" + (dpr ?? "null") + ",\"restarted\":" + (restartedOnce ? "true" : "false") + ",\"engineMs\":" + engineMs + ",\"shownMs\":" + shownMs + "}";
             File.WriteAllText(opts.SmokeOut, json);
             ExitCode = ok ? 0 : 1;
             Quit();
         }
         bool smoked;
+        // CI's timings, from the app's start: the dashboard answering, and the page showing its first state.
+        long engineMs = -1, shownMs = -1;
+
+        /// <summary>
+        /// CI: the memory of the app and every process it started (WebView2's, Node's), with the window open,
+        /// hidden by the clock, and how long the page takes to show again. Written to the file, then it quits.
+        /// </summary>
+        async void MemoryStep()
+        {
+            if (memoryState == 1) { memoryBack.Stop(); memoryState = 2; return; }
+            if (memoryState != 0) return;
+            memoryState = -1;
+            var me = Process.GetCurrentProcess().Id;
+            await Task.Delay(10000);
+            var open = Native.TreeMemory(me);
+            HideWindow();
+            await Task.Delay(20000);
+            var hidden = Native.TreeMemory(me);
+            memoryBack.Restart();
+            memoryState = 1;
+            ShowWindow();
+            for (int i = 0; i < 300 && memoryState != 2; i++) await Task.Delay(100);
+            var back = memoryState == 2 ? memoryBack.ElapsedMilliseconds : -1;
+            await Task.Delay(5000);
+            var again = Native.TreeMemory(me);
+            File.WriteAllText(opts.MemoryOut, "{\"open\":" + open + ",\"hidden\":" + hidden + ",\"backMs\":" + back + ",\"openAgain\":" + again + "}");
+            Quit();
+        }
+        int memoryState;
+        readonly Stopwatch memoryBack = new Stopwatch();
     }
 
     /// <summary>The main window: the page, full size, with Windows' own title bar in the dark.</summary>
@@ -513,6 +933,8 @@ namespace CliBaton
         readonly AppContext app;
         WebView2 view;
         Engine engine;
+        // Said at once, until the first page is there (found by hand: the first start was an empty dark window for about 6 seconds).
+        readonly Label starting = new Label { Text = "Starting…", Dock = DockStyle.Fill, ForeColor = Color.White, TextAlign = ContentAlignment.MiddleCenter, AccessibleName = "Starting…" };
 
         public MainWindow(AppContext a)
         {
@@ -526,7 +948,12 @@ namespace CliBaton
             Size = new Size(Math.Min(1180, area.Width - 40), Math.Min(800, area.Height - 40));
             MinimumSize = new Size(420, 380);
             Shown += (s, e) => Native.DarkTitleBar(Handle);
+            starting.BackColor = BackColor;
+            starting.Font = new Font("Segoe UI", 16f);
+            Controls.Add(starting);
         }
+
+        void HideStarting() { if (starting.Parent != null) Controls.Remove(starting); }
 
         public async Task Attach(CoreWebView2Environment env)
         {
@@ -534,10 +961,14 @@ namespace CliBaton
             view.Dock = DockStyle.Fill;
             view.DefaultBackgroundColor = BackColor;
             Controls.Add(view);
+            starting.BringToFront();
             await view.EnsureCoreWebView2Async(env);
             Pages.Lock(view.CoreWebView2, () => engine);
-            view.CoreWebView2.WebMessageReceived += (s, e) => Pages.OnMessage(app, e);
+            view.CoreWebView2.WebMessageReceived += (s, e) => { if (Pages.Own(e.Source, engine)) Pages.OnMessage(app, e); };
+            view.CoreWebView2.NavigationCompleted += (s, e) => HideStarting();
         }
+
+        public bool HasView { get { return view != null && view.CoreWebView2 != null; } }
 
         public void Open(Engine e)
         {
@@ -560,29 +991,57 @@ namespace CliBaton
             view.CoreWebView2.NavigateToString(Pages.Offline(problem));
         }
 
-        public void ShowNoWebView(string browserUrl)
+        /// <summary>
+        /// Without WebView2 (missing: problem null; broken or its folder not writable: what it said): what happened,
+        /// the one page that fixes it, and how to open cli-baton again. Meanwhile the screen opens in the browser.
+        /// </summary>
+        public void ShowNoWebView(string problem, string browserUrl)
         {
-            var box = new Label { Dock = DockStyle.Fill, ForeColor = Color.White, Font = new Font("Segoe UI", 13f), TextAlign = ContentAlignment.MiddleCenter, Text = "cli-baton shows its window with Microsoft Edge WebView2, which Windows 11 includes and Windows 10 gets with Edge. It isn't on this computer.\n\nGet it from Microsoft (developer.microsoft.com/microsoft-edge/webview2), then open cli-baton again." + (browserUrl != null ? "\n\nMeanwhile the same screen opens in your browser." : "") };
+            const string Page = "https://developer.microsoft.com/microsoft-edge/webview2/";
+            var what = problem == null
+                ? "cli-baton draws its window with Microsoft Edge WebView2, which Windows 11 includes and Windows 10 gets with Edge. It isn't on this computer."
+                : "cli-baton draws its window with Microsoft Edge WebView2, and it didn't start (" + problem + "). If the drive is full, free some space; otherwise installing WebView2 again repairs it.";
+            var text = what + "\n\nGet the WebView2 Runtime from Microsoft's page, then quit cli-baton from its icon by the clock (right-click it, then Quit cli-baton) and open it again from the Start menu."
+                + (browserUrl != null ? "\n\nMeanwhile the same screen is open in your browser." : "");
+            HideStarting();
+            var box = new LinkLabel { Dock = DockStyle.Fill, ForeColor = Color.White, LinkColor = Color.FromArgb(168, 196, 255), ActiveLinkColor = Color.White, Font = new Font("Segoe UI", 13f), TextAlign = ContentAlignment.MiddleCenter, Padding = new Padding(32), Text = text };
+            var at = text.IndexOf("Microsoft's page", StringComparison.Ordinal);
+            box.Links.Add(at, "Microsoft's page".Length, Page);
+            box.LinkClicked += (s, e) => AppContext.OpenExternal((string)e.Link.LinkData);
+            box.AccessibleName = text;
+            var copy = new Button { Text = "Copy a report", Dock = DockStyle.Bottom, Height = 48, FlatStyle = FlatStyle.Flat, ForeColor = Color.White, Font = new Font("Segoe UI", 12f), AccessibleDescription = "The version, Windows' version and the last lines of the log, without your names, folders, projects or keys, to your clipboard only." };
+            copy.Click += (s, e) => { AppContext.CopyReport(); copy.Text = "Copied. Paste it where you ask for help; nothing was sent."; };
             Controls.Add(box);
+            Controls.Add(copy);
             if (browserUrl != null) try { Process.Start(new ProcessStartInfo(browserUrl) { UseShellExecute = true }); } catch (Exception) { }
         }
 
         public void ShowAndResume()
         {
-            if (view != null && view.CoreWebView2 != null) { view.Visible = true; try { view.CoreWebView2.Resume(); } catch (Exception) { } }
+            if (view != null && view.CoreWebView2 != null) { view.Visible = true; try { view.CoreWebView2.MemoryUsageTargetLevel = CoreWebView2MemoryUsageTargetLevel.Normal; view.CoreWebView2.Resume(); } catch (Exception) { } }
             Show();
             if (WindowState == FormWindowState.Minimized) WindowState = FormWindowState.Normal;
             Activate();
             Reload();
         }
 
-        /// <summary>Hidden: the page is suspended, so it draws nothing and uses no processor.</summary>
+        /// <summary>Hidden: the page is suspended, so it draws nothing and uses no processor, and holds less memory.</summary>
         public async void HideAndSuspend()
         {
             Hide();
             if (view == null || view.CoreWebView2 == null) return;
             view.Visible = false;
+            try { view.CoreWebView2.MemoryUsageTargetLevel = CoreWebView2MemoryUsageTargetLevel.Low; } catch (Exception) { }
             try { await view.CoreWebView2.TrySuspendAsync(); } catch (Exception) { }
+        }
+
+        /// <summary>The page goes; Attach makes a new one when the window opens again.</summary>
+        public void DropView()
+        {
+            if (view == null) return;
+            Controls.Remove(view);
+            view.Dispose();
+            view = null;
         }
 
         protected override void OnResize(EventArgs e)
@@ -590,6 +1049,11 @@ namespace CliBaton
             base.OnResize(e);
             if (WindowState == FormWindowState.Minimized && view != null && view.CoreWebView2 != null) { view.Visible = false; view.CoreWebView2.TrySuspendAsync(); }
             else if (view != null && !view.Visible && Visible) { view.Visible = true; try { view.CoreWebView2.Resume(); } catch (Exception) { } }
+        }
+
+        public async Task<string> Script(string js)
+        {
+            try { return view != null && view.CoreWebView2 != null ? await view.CoreWebView2.ExecuteScriptAsync(js) : null; } catch (Exception) { return null; }
         }
 
         public async Task<bool> CaptureTo(string file)
@@ -635,12 +1099,33 @@ namespace CliBaton
         {
             await view.EnsureCoreWebView2Async(env);
             Pages.Lock(view.CoreWebView2, () => engine);
-            view.CoreWebView2.WebMessageReceived += (s, e) => Pages.OnMessage(app, e);
+            view.CoreWebView2.WebMessageReceived += (s, e) => { if (Pages.Own(e.Source, engine)) Pages.OnMessage(app, e); };
             view.CoreWebView2.Navigate(engine.BaseUrl + "/app?panel=1#token=" + engine.Token);
             ready = true;
         }
 
         public void Refresh(Engine e) { if (ready && Visible) view.CoreWebView2.PostWebMessageAsJson("{\"type\":\"refresh\"}"); }
+
+        /// <summary>
+        /// As high as what is in it (found by hand: two scroll bars): the page says its height in CSS pixels; never more
+        /// than most of the screen, where the page scrolls once, up and down only. By the clock at the bottom, it grows upward.
+        /// </summary>
+        public void FitHeight(int cssPixels)
+        {
+            if (cssPixels <= 0) return;
+            var area = Screen.FromControl(this).WorkingArea;
+            double zoom = 1;
+            try { if (ready) zoom = view.ZoomFactor; } catch (Exception) { }
+            float dpi = 96;
+            try { using (var g = CreateGraphics()) dpi = g.DpiY; } catch (Exception) { }
+            var h = (int)Math.Ceiling(cssPixels * zoom * dpi / 96.0);
+            h = Math.Max(160, Math.Min(h, (int)(area.Height * 0.85)));
+            if (Math.Abs(h - Height) <= 1) return;
+            var atBottom = Top + Height >= area.Bottom - 16;
+            Height = h;
+            if (atBottom) Top = area.Bottom - Height - 8;
+            else if (Top + Height > area.Bottom - 8) Top = Math.Max(area.Top + 8, area.Bottom - Height - 8);
+        }
 
         public void ShowNearTray()
         {
@@ -689,6 +1174,12 @@ namespace CliBaton
             core.PermissionRequested += (s, e) => { e.State = CoreWebView2PermissionState.Deny; };
         }
 
+        /// <summary>Whether an address is one of the dashboard's own pages: only they may ask the app to update or uninstall.</summary>
+        public static bool Own(string uri, Engine en)
+        {
+            return uri != null && en != null && en.BaseUrl != null && (uri == en.BaseUrl || uri.StartsWith(en.BaseUrl + "/"));
+        }
+
         public static void OnMessage(AppContext app, CoreWebView2WebMessageReceivedEventArgs e)
         {
             string json;
@@ -697,14 +1188,18 @@ namespace CliBaton
             if (type == "state") app.FromPage("state", Json.Str(json, "mood"), Json.Str(json, "headline"));
             else if (type == "external") app.FromPage("external", Json.Str(json, "url"), null);
             else if (type == "autostart") app.FromPage("autostart", Json.Str(json, "on"), null);
-            else if (type == "open" || type == "hide" || type == "update-check" || type == "update-install" || type == "uninstall" || type == "ready") app.FromPage(type, null, null);
+            else if (type == "panel-size") app.FromPage("panel-size", Json.Str(json, "height"), null);
+            else if (type == "open" || type == "hide" || type == "update-check" || type == "update-install" || type == "uninstall" || type == "ready" || type == "copy-report") app.FromPage(type, null, null);
         }
+
+        /// <summary>"Copy a report" on a screen of the app's own: it asks the app, which puts the report on the clipboard.</summary>
+        const string ReportButton = "<p style='margin-top:22px'><button id=r style='font:inherit;padding:10px 18px;border-radius:10px;border:1px solid #a8c4ff;background:#1a2466;color:#fff;cursor:pointer'>Copy a report</button></p><p id=rs style='font-size:15px'>For asking for help: the version, Windows' version and the last lines of the log, without your names, folders, projects or keys. It only goes to your clipboard; you choose where to paste it.</p><script>document.getElementById('r').onclick=function(){window.chrome.webview.postMessage({type:'copy-report'});document.getElementById('rs').textContent='Copied. Paste it where you ask for help; nothing was sent.';};</script>";
 
         /// <summary>When the dashboard can't start: the same calm screen, said plainly, with the way to the details.</summary>
         public static string Offline(string problem)
         {
             var p = WebUtility.HtmlEncode(problem ?? "It stopped.");
-            return "<!doctype html><meta charset=utf-8><style>body{margin:0;height:100vh;display:grid;place-items:center;background:#0b1030;color:#fff;font:17px/1.5 'Segoe UI',system-ui,sans-serif}main{max-width:560px;padding:32px}h1{font-size:26px;font-weight:600;margin:0 0 12px}p{margin:0 0 10px;color:#dfe3ff}</style><main><h1>cli-baton isn't answering.</h1><p>" + p + "</p><p>Close this window and open cli-baton again from the Start menu. If it happens again, the details are in " + WebUtility.HtmlEncode(Log.Path) + ".</p></main>";
+            return "<!doctype html><meta charset=utf-8><style>body{margin:0;height:100vh;display:grid;place-items:center;background:#0b1030;color:#fff;font:17px/1.5 'Segoe UI',system-ui,sans-serif}main{max-width:560px;padding:32px}h1{font-size:26px;font-weight:600;margin:0 0 12px}p{margin:0 0 10px;color:#dfe3ff}</style><main><h1>cli-baton isn't answering.</h1><p>" + p + "</p><p>To start it again, quit cli-baton from its icon by the clock (right-click the icon, then Quit cli-baton), and open it again from the Start menu. Closing this window isn't enough: it keeps running by the clock.</p><p>If it happens again, the details are in " + WebUtility.HtmlEncode(Log.Path) + ".</p>" + ReportButton + "</main>";
         }
     }
 
@@ -751,6 +1246,51 @@ namespace CliBaton
             using (var r = new StreamReader(res.GetResponseStream(), Encoding.UTF8)) return r.ReadToEnd();
         }
 
+        const string Downloads = "https://github.com/blakpantherg2127-debug/cli-baton/releases/download/";
+
+        /// <summary>
+        /// What a release's description offers: null and the version with its installer and checksum, or why
+        /// nothing is offered. Only a newer version, and only files of this project's own release of that
+        /// version: not another repository's, another release's or a plain http address (D-346).
+        /// </summary>
+        public static string Decide(string json, string current, out string tag, out string setup, out string sum)
+        {
+            setup = null; sum = null;
+            var raw = Json.Str(json, "tag_name") ?? "";
+            tag = raw.TrimStart('v');
+            Version have, got;
+            if (!Regex.IsMatch(raw, "^v?\\d{1,4}\\.\\d{1,4}\\.\\d{1,4}$") || !Version.TryParse(current, out have) || !Version.TryParse(tag, out got) || got <= have) { tag = null; return "You have the newest version (" + current + ")."; }
+            var mine = Downloads + raw + "/";
+            foreach (Match m in Regex.Matches(json, "\"browser_download_url\"\\s*:\\s*\"([^\"]+)\""))
+            {
+                var u = m.Groups[1].Value;
+                if (u == mine + "cli-baton-setup.exe") setup = u;
+                else if (u == mine + "cli-baton-setup.exe.sha256") sum = u;
+            }
+            if (setup == null || sum == null) { setup = null; sum = null; return "Version " + tag + " is out, but its release has no Windows installer with a checksum yet."; }
+            return null;
+        }
+
+        /// <summary>
+        /// The installer, open so that nothing can change it, when it matches its checksum; else null. Kept open
+        /// from the check until it has started: a file checked, closed and then run could be swapped between.
+        /// </summary>
+        public static FileStream Verified(string file, string want)
+        {
+            want = (want ?? "").Trim().ToLowerInvariant();
+            if (!Regex.IsMatch(want, "^[0-9a-f]{64}$")) return null;
+            var f = new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.Read);
+            try
+            {
+                string got;
+                using (var sha = System.Security.Cryptography.SHA256.Create()) got = BitConverter.ToString(sha.ComputeHash(f)).Replace("-", "").ToLowerInvariant();
+                if (got == want) return f;
+            }
+            catch (Exception) { }
+            f.Dispose();
+            return null;
+        }
+
         static void Say(MainWindow w, string text, bool canInstall)
         {
             try { w.BeginInvoke((Action)(() => w.Post("{\"type\":\"update\",\"text\":" + Json.Quote(text) + ",\"canInstall\":" + (canInstall ? "true" : "false") + "}"))); } catch (Exception) { }
@@ -769,17 +1309,10 @@ namespace CliBaton
                     Say(w, r != null && r.StatusCode == HttpStatusCode.NotFound ? "No release has been published yet, so there is nothing newer than " + Current + "." : "Couldn't reach GitHub to check: " + e.Message, false);
                     return;
                 }
-                var tag = (Json.Str(json, "tag_name") ?? "").TrimStart('v');
-                setupUrl = null; sumUrl = null; newVersion = tag;
-                foreach (Match m in Regex.Matches(json, "\"browser_download_url\"\\s*:\\s*\"(https://github\\.com/[^\"]+)\""))
-                {
-                    var u = m.Groups[1].Value;
-                    if (u.EndsWith("/cli-baton-setup.exe")) setupUrl = u;
-                    else if (u.EndsWith("/cli-baton-setup.exe.sha256")) sumUrl = u;
-                }
-                Version have, got;
-                if (!Version.TryParse(Current, out have) || !Version.TryParse(tag, out got) || got <= have) { Say(w, "You have the newest version (" + Current + ").", false); return; }
-                if (setupUrl == null || sumUrl == null) { Say(w, "Version " + tag + " is out, but its release has no Windows installer with a checksum yet.", false); return; }
+                string tag, setup, sum;
+                var no = Decide(json, Current, out tag, out setup, out sum);
+                setupUrl = setup; sumUrl = sum; newVersion = tag;
+                if (no != null) { Say(w, no, false); return; }
                 Say(w, "Version " + tag + " is out. Installing it closes cli-baton for a moment and opens the new one. Your settings and history stay.", true);
             });
             t.IsBackground = true;
@@ -805,26 +1338,58 @@ namespace CliBaton
             return n;
         }
 
+        static void Gone(string folder) { try { if (Directory.Exists(folder)) Directory.Delete(folder, true); } catch (Exception) { } }
+
+        /// <summary>Each update downloads into a folder of its own. When the app starts again the update is over, so
+        /// those folders go; one still in use (an installer that hasn't quite finished) goes a minute later.</summary>
+        public static void ClearOldDownloads()
+        {
+            if (ClearDownloadsOnce()) return;
+            var t = new Thread(() => { Thread.Sleep(60000); ClearDownloadsOnce(); });
+            t.IsBackground = true;
+            t.Start();
+        }
+
+        static bool ClearDownloadsOnce()
+        {
+            bool all = true;
+            try
+            {
+                foreach (var d in Directory.GetDirectories(Path.GetTempPath(), "cli-baton-update-*"))
+                {
+                    if (!Regex.IsMatch(Path.GetFileName(d), "^cli-baton-update-[0-9a-fA-F]{32}$")) continue;
+                    Gone(d);
+                    if (Directory.Exists(d)) all = false;
+                }
+            }
+            catch (Exception) { }
+            return all;
+        }
+
         public static void Install(MainWindow w, int[] own)
         {
             if (setupUrl == null || sumUrl == null) return;
             if (Tasks(own) > 0) { Say(w, "A task is running with cli-baton right now. The update waits for it: install it once the task is done.", true); return; }
             var t = new Thread(() =>
             {
+                // A folder of its own for each download: nothing waiting there under a name it could guess.
+                var folder = Path.Combine(Path.GetTempPath(), "cli-baton-update-" + Guid.NewGuid().ToString("N"));
                 try
                 {
                     Say(w, "Downloading " + newVersion + "…", false);
-                    var want = Regex.Match(Fetch(sumUrl), "[0-9a-fA-F]{64}").Value.ToLowerInvariant();
-                    var file = Path.Combine(Path.GetTempPath(), "cli-baton-setup-" + newVersion + ".exe");
+                    var want = Regex.Match(Fetch(sumUrl), "[0-9a-fA-F]{64}").Value;
+                    Directory.CreateDirectory(folder);
+                    var file = Path.Combine(folder, "cli-baton-setup.exe");
                     using (var c = new WebClient()) { c.Headers["User-Agent"] = "cli-baton-app"; c.DownloadFile(setupUrl, file); }
-                    string got;
-                    using (var sha = System.Security.Cryptography.SHA256.Create())
-                    using (var f = File.OpenRead(file)) got = BitConverter.ToString(sha.ComputeHash(f)).Replace("-", "").ToLowerInvariant();
-                    if (want.Length != 64 || got != want) { File.Delete(file); Say(w, "The download didn't match its checksum, so it wasn't installed.", false); return; }
-                    Say(w, "Installing " + newVersion + "…", false);
-                    Process.Start(new ProcessStartInfo(file, "--silent --dir \"" + Paths.AppDir.TrimEnd('\\') + "\"") { UseShellExecute = false });
+                    using (var held = Verified(file, want))
+                    {
+                        if (held == null) { Gone(folder); Say(w, "The download was cut off or isn't the published file (it doesn't match its checksum), so nothing was installed.", false); return; }
+                        Say(w, "Installing " + newVersion + "…", false);
+                        // The installer refuses to be anything but the version offered, and never an older one.
+                        Process.Start(new ProcessStartInfo(file, "--silent --dir \"" + Paths.AppDir.TrimEnd('\\') + "\" --version-must-be " + newVersion) { UseShellExecute = false });
+                    }
                 }
-                catch (Exception e) { Say(w, "The update didn't install: " + e.Message, false); }
+                catch (Exception e) { Gone(folder); Say(w, "The update didn't install: " + e.Message, false); }
             });
             t.IsBackground = true;
             t.Start();
@@ -862,20 +1427,22 @@ namespace CliBaton
                 foreach (var f in new[] { "cli-baton.exe.config", "Microsoft.Web.WebView2.Core.dll", "Microsoft.Web.WebView2.WinForms.dll", "WebView2Loader.dll" })
                     if (File.Exists(Path.Combine(dir, f))) File.Copy(Path.Combine(dir, f), Path.Combine(tmp, f));
                 // This copy leaves at once, so the folder it runs from can go.
-                Process.Start(new ProcessStartInfo(Path.Combine(tmp, "cli-baton.exe"), "--uninstall --from \"" + dir + "\"" + (quiet ? " --quiet" : "") + (purge ? " --purge" : "")) { UseShellExecute = false, WorkingDirectory = tmp });
+                Process.Start(new ProcessStartInfo(Path.Combine(tmp, "cli-baton.exe"), "--uninstall --from \"" + dir + "\"" + (quiet ? " --quiet" : "") + (purge ? " --purge" : "")) { UseShellExecute = false, WorkingDirectory = Path.GetTempPath() });
                 return 0;
             }
             var engineEntry = Path.Combine(dir, "engine", "packages", "core", "bin", "cli-baton.js");
-            var home = Environment.GetEnvironmentVariable("CLI_BATON_HOME");
-            if (string.IsNullOrEmpty(home)) home = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".cli-baton", "app");
-            bool scriptInstall = File.Exists(Path.Combine(home, ".cli-baton-install.json"));
+            // Another cli-baton keeps what it added (hooks, skills, its watcher at login): only the app's own
+            // things go. When unsure whether one is there, the same holds (D-340).
+            string otherEntry;
+            var other = OtherInstall.Find(out otherEntry);
+            bool scriptInstall = other != null;
             if (!quiet)
             {
                 if (MessageBox.Show("Remove cli-baton from this computer?\n\nYour projects, and the work cli-baton did in them, stay as they are.", "Uninstall cli-baton", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return 0;
                 if (!scriptInstall) purge = MessageBox.Show("Also delete cli-baton's settings and history (its usage readings and the list of past relays)?\n\nChoose No to keep them for a later install. Projects aren't touched either way.", "Uninstall cli-baton", MessageBoxButtons.YesNo, MessageBoxIcon.Question) == DialogResult.Yes;
             }
             Log.Open();
-            Log.Write("uninstall " + dir + (purge ? " with --purge" : "") + (scriptInstall ? " (an install script copy stays)" : ""));
+            Log.Write("uninstall " + dir + (purge ? " with --purge" : "") + (scriptInstall ? " (the cli-baton in " + other + " stays, with what it added)" : ""));
             // 1. The running app quits, with its dashboard and watcher.
             try { using (var e = EventWaitHandle.OpenExisting(Program.QuitEventName)) e.Set(); } catch (Exception) { }
             for (int n = 0; n < 60; n++) { bool running = false; try { using (Mutex.OpenExisting(Program.MutexName)) running = true; } catch (Exception) { } if (!running) break; Thread.Sleep(250); }
@@ -902,9 +1469,10 @@ namespace CliBaton
                 catch (Exception) { Thread.Sleep(250); }
             }
             var left = Directory.Exists(dir);
-            if (!quiet) MessageBox.Show(left ? "cli-baton was removed, except some files in " + dir + " that were in use. They can be deleted by hand." : "cli-baton was removed." + (scriptInstall ? " The cli-baton you installed with the install script is still there." : ""), "cli-baton");
-            // This copy in the temp folder goes a moment after it exits.
-            try { Process.Start(new ProcessStartInfo("cmd.exe", "/d /c ping -n 3 127.0.0.1 >nul & rmdir /s /q \"" + Paths.AppDir.TrimEnd('\\') + "\"") { UseShellExecute = false, CreateNoWindow = true }); } catch (Exception) { }
+            if (!quiet) MessageBox.Show(left ? "cli-baton was removed, except some files in " + dir + " that were in use. They can be deleted by hand." : "cli-baton was removed." + (scriptInstall ? " The cli-baton installed in " + other + " is still there, with its hooks, skills and start at login." : ""), "cli-baton");
+            // This copy in the temp folder goes a moment after it exits. The command runs from the temp folder
+            // itself: a folder that is a program's working directory can be emptied but not removed.
+            try { Process.Start(new ProcessStartInfo("cmd.exe", "/d /c ping -n 3 127.0.0.1 >nul & rmdir /s /q \"" + Paths.AppDir.TrimEnd('\\') + "\"") { UseShellExecute = false, CreateNoWindow = true, WorkingDirectory = Path.GetTempPath() }); } catch (Exception) { }
             return left ? 1 : 0;
         }
     }
@@ -915,7 +1483,14 @@ namespace CliBaton
         public static Icon App() { return Draw(32, "idle"); }
         public static Icon Tray(string mood) { return Draw(SystemInformation.SmallIconSize.Width, mood); }
 
-        static Icon Draw(int size, string mood)
+        /// <summary>The words that show when the pointer rests on the icon.</summary>
+        public static string Tip(string mood)
+        {
+            // Every mood that the icon marks has words: "cli-baton" alone said nothing while a task waited for a reset.
+            return mood == "needs-you" || mood == "failed" ? "cli-baton: needs you" : mood == "paused" ? "cli-baton: paused" : mood == "running" ? "cli-baton: working" : mood == "waiting" ? "cli-baton: waiting for a limit to reset" : mood == "finished" ? "cli-baton: done, ready to review" : mood == "offline" ? "cli-baton: not answering" : "cli-baton";
+        }
+
+        public static Icon Draw(int size, string mood)
         {
             using (var bmp = new Bitmap(size, size))
             {
@@ -997,6 +1572,39 @@ namespace CliBaton
         [DllImport("kernel32.dll")] static extern bool SetInformationJobObject(IntPtr job, int infoClass, ref ExtendedLimits info, int size);
         [DllImport("kernel32.dll")] static extern bool AssignProcessToJobObject(IntPtr job, IntPtr process);
         [DllImport("kernel32.dll")] public static extern bool CloseHandle(IntPtr handle);
+        [DllImport("kernel32.dll")] static extern IntPtr CreateToolhelp32Snapshot(uint flags, uint pid);
+        [DllImport("kernel32.dll", CharSet = CharSet.Unicode)] static extern bool Process32FirstW(IntPtr snap, ref ProcessEntry e);
+        [DllImport("kernel32.dll", CharSet = CharSet.Unicode)] static extern bool Process32NextW(IntPtr snap, ref ProcessEntry e);
+        [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+        struct ProcessEntry { public uint Size, Usage, Pid; public IntPtr HeapId; public uint ModuleId, Threads, ParentPid; public int PriorityBase; public uint Flags; [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 260)] public string ExeFile; }
+
+        /// <summary>
+        /// The memory of a process and all it started, as JSON: processes, private megabytes (what they hold) and
+        /// working-set megabytes (what is in RAM now, which Task Manager shows).
+        /// </summary>
+        public static string TreeMemory(int root)
+        {
+            var parent = new Dictionary<int, int>();
+            var snap = CreateToolhelp32Snapshot(2, 0); // TH32CS_SNAPPROCESS
+            try
+            {
+                var e = new ProcessEntry(); e.Size = (uint)Marshal.SizeOf(typeof(ProcessEntry));
+                for (var ok = Process32FirstW(snap, ref e); ok; ok = Process32NextW(snap, ref e)) parent[(int)e.Pid] = (int)e.ParentPid;
+            }
+            finally { CloseHandle(snap); }
+            var tree = new HashSet<int> { root };
+            for (bool more = true; more; )
+            {
+                more = false;
+                foreach (var kv in parent) if (!tree.Contains(kv.Key) && tree.Contains(kv.Value) && kv.Key != kv.Value) { tree.Add(kv.Key); more = true; }
+            }
+            long priv = 0, ws = 0; int n = 0;
+            foreach (var pid in tree)
+            {
+                try { using (var p = Process.GetProcessById(pid)) { p.Refresh(); priv += p.PrivateMemorySize64; ws += p.WorkingSet64; n++; } } catch (Exception) { }
+            }
+            return "{\"processes\":" + n + ",\"privateMB\":" + (priv >> 20) + ",\"workingSetMB\":" + (ws >> 20) + "}";
+        }
 
         [StructLayout(LayoutKind.Sequential)]
         struct BasicLimits { public long PerProcessUserTimeLimit, PerJobUserTimeLimit; public uint LimitFlags; public UIntPtr MinimumWorkingSetSize, MaximumWorkingSetSize; public uint ActiveProcessLimit; public UIntPtr Affinity; public uint PriorityClass, SchedulingClass; }

@@ -64,6 +64,56 @@ jobs:
           if ($r.entry -notlike "$env:RUNNER_TEMP\dist\engine\*") { throw "it didn't use its own cli-baton: $($r.entry)" }
           Start-Sleep -Seconds 3
           if (Get-Process node -ErrorAction SilentlyContinue | Where-Object { $_.Path -like "$env:RUNNER_TEMP\dist\*" }) { throw "its node processes outlived it" }
+      - name: Without a working WebView2, it says so and what to do
+        shell: powershell
+        run: |
+          $d = "$env:RUNNER_TEMP\app-nowv"; New-Item -ItemType Directory -Force "$d\data" | Out-Null
+          $env:CLI_BATON_APP_DATA = "$d\data"; $env:CLI_BATON_STATE_DIR = "$d\state"; $env:CLI_BATON_CONFIG_DIR = "$d\config"; $env:CLI_BATON_HOME = "$d\no-install"
+          # WebView2 can't use its folder (a file is where its folder goes), as when it is broken or can't write.
+          Set-Content "$d\data\webview" "not a folder"
+          $p = Start-Process "$env:RUNNER_TEMP\dist\cli-baton.exe" -ArgumentList "--smoke-test", "$d\smoke.json" -PassThru
+          $done = $p.WaitForExit(120000)
+          Get-Content "$d\data\app.log" -ErrorAction SilentlyContinue
+          if (-not $done) { $p.Kill(); throw "it showed nothing and didn't say why within 2 minutes" }
+          $r = Get-Content "$d\smoke.json" -Raw | ConvertFrom-Json
+          Write-Host "said: $($r.problem)"
+          if ($r.ok -or $r.problem -notmatch "WebView2") { throw "it didn't say that WebView2 is missing or broken" }
+      - name: Windows' text size makes its text bigger
+        shell: powershell
+        run: |
+          $d = "$env:RUNNER_TEMP\app-text"; New-Item -ItemType Directory -Force $d | Out-Null
+          $env:CLI_BATON_APP_DATA = "$d\data"; $env:CLI_BATON_STATE_DIR = "$d\state"; $env:CLI_BATON_CONFIG_DIR = "$d\config"; $env:CLI_BATON_HOME = "$d\no-install"
+          # Settings > Accessibility > Text size at 200%, as Windows keeps it.
+          New-Item -Force HKCU:\Software\Microsoft\Accessibility | Out-Null
+          Set-ItemProperty HKCU:\Software\Microsoft\Accessibility TextScaleFactor 200 -Type DWord
+          $p = Start-Process "$env:RUNNER_TEMP\dist\cli-baton.exe" -ArgumentList "--smoke-test", "$d\smoke.json", "--smoke-shot", "$d\text-200.png" -PassThru
+          $done = $p.WaitForExit(180000)
+          Set-ItemProperty HKCU:\Software\Microsoft\Accessibility TextScaleFactor 100 -Type DWord
+          if (-not $done) { $p.Kill(); throw "it didn't finish within 3 minutes" }
+          $r = Get-Content "$d\smoke.json" -Raw | ConvertFrom-Json
+          Write-Host "with text at 200%, the page draws at $($r.dpr)x"
+          if (-not ($r.dpr -ge 1.9)) { throw "with Windows' text size at 200%, the app's text didn't get bigger" }
+      - name: With 200 projects and 1,000 finished tasks, the window opens about as fast as with nothing
+        shell: powershell
+        run: |
+          $d = "$env:RUNNER_TEMP\app-many"; New-Item -ItemType Directory -Force $d | Out-Null
+          $env:CLI_BATON_APP_DATA = "$d\data"; $env:CLI_BATON_STATE_DIR = "$d\state"; $env:CLI_BATON_CONFIG_DIR = "$d\config"; $env:CLI_BATON_HOME = "$d\no-install"
+          function Open-Once($tag) {
+            Remove-Item "$d\smoke.json" -ErrorAction SilentlyContinue
+            $p = Start-Process "$env:RUNNER_TEMP\dist\cli-baton.exe" -ArgumentList "--smoke-test", "$d\smoke.json" -PassThru
+            if (-not $p.WaitForExit(180000)) { $p.Kill(); Get-Content "$d\data\app.log" -ErrorAction SilentlyContinue; throw "it didn't finish within 3 minutes" }
+            $r = Get-Content "$d\smoke.json" -Raw | ConvertFrom-Json
+            Write-Host ("{0,-28} dashboard answered after {1,5} ms, first screen after {2,5} ms" -f $tag, $r.engineMs, $r.shownMs)
+            if (-not $r.ok) { throw "the first screen wasn't shown" }
+            return $r
+          }
+          $empty = Open-Once "with nothing:"
+          $empty = Open-Once "with nothing, again:"
+          & "$env:RUNNER_TEMP\dist\node\node.exe" "$env:GITHUB_WORKSPACE\windows\test\many-projects.mjs" "$env:RUNNER_TEMP\dist\engine\packages\core" "$d\projects" 200 1000
+          $many = Open-Once "with 200 projects:"
+          $many = Open-Once "with 200 projects, again:"
+          # GitHub's Windows computers vary a lot: it fails only when clearly slow.
+          if ($many.shownMs -gt 5000 -or ($many.shownMs -gt 2 * $empty.shownMs -and $many.shownMs -gt $empty.shownMs + 1000)) { throw "with 200 projects and 1,000 finished tasks, the first screen took $($many.shownMs) ms (with nothing: $($empty.shownMs) ms)" }
       - name: A task that is running carries on when the app ends or crashes
         shell: powershell
         run: |
@@ -85,6 +135,69 @@ jobs:
           if ($engine) { throw "the dashboard or the watcher outlived the app" }
           if ($left.Count -ne 2) { throw "a relay started by the dashboard or the watcher ended with the app" }
           Write-Host "both relays still ran after the app was killed; its dashboard and watcher had ended"
+      - name: A slow first start says Starting at once, not an empty window
+        shell: powershell
+        run: |
+          # Found by hand: the first start was an empty dark window for about 6 seconds. Here the dashboard waits
+          # 10 seconds; within 2 seconds of the window showing, it must say "Starting…" (read with UI Automation).
+          $d = "$env:RUNNER_TEMP\app-slow"; New-Item -ItemType Directory -Force $d | Out-Null
+          $env:CLI_BATON_APP_DATA = "$d\data"; $env:CLI_BATON_STATE_DIR = "$d\state"; $env:CLI_BATON_CONFIG_DIR = "$d\config"; $env:CLI_BATON_HOME = "$d\no-install"
+          $env:CLI_BATON_APP_ENTRY = "$env:GITHUB_WORKSPACE\windows\test\stand-in-engine.mjs"
+          $env:CLI_BATON_STAND_IN_REAL = "$env:RUNNER_TEMP\dist\engine\packages\core\bin\cli-baton.js"
+          $env:CLI_BATON_STAND_IN_PIDS = "$d\pids"; $env:CLI_BATON_STAND_IN_DELAY_MS = "10000"
+          Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
+          $p = Start-Process "$env:RUNNER_TEMP\dist\cli-baton.exe" -PassThru
+          try {
+            $win = $null
+            for ($i = 0; $i -lt 120 -and -not $win; $i++) {
+              Start-Sleep -Milliseconds 250
+              $c = New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::ProcessIdProperty, $p.Id)
+              $win = [System.Windows.Automation.AutomationElement]::RootElement.FindFirst([System.Windows.Automation.TreeScope]::Children, $c)
+            }
+            if (-not $win) { throw "no window showed within 30 seconds" }
+            $said = $null
+            for ($i = 0; $i -lt 8 -and -not $said; $i++) {
+              # The ellipsis as a character code: Windows PowerShell reads this script in the ANSI code page.
+              $n = New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::NameProperty, "Starting$([char]0x2026)")
+              $said = $win.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $n)
+              if (-not $said) { Start-Sleep -Milliseconds 250 }
+            }
+            if (-not $said) { throw "the window didn't say Starting... within 2 seconds of showing" }
+            Write-Host "the window said Starting... while the dashboard was still starting"
+          } finally { Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue; Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -like "*stand-in-engine.mjs*" } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue } }
+      - name: When its dashboard or watcher stops, it starts again
+        shell: powershell
+        run: |
+          $d = "$env:RUNNER_TEMP\app-again"; New-Item -ItemType Directory -Force $d | Out-Null
+          $env:CLI_BATON_APP_DATA = "$d\data"; $env:CLI_BATON_STATE_DIR = "$d\state"; $env:CLI_BATON_CONFIG_DIR = "$d\config"; $env:CLI_BATON_HOME = "$d\no-install"
+          # The dashboard ended once the first screen shows: the window follows the one started again.
+          $env:CLI_BATON_APP_TEST_KILL = "dashboard"
+          $p = Start-Process "$env:RUNNER_TEMP\dist\cli-baton.exe" -ArgumentList "--smoke-test", "$d\smoke.json" -PassThru
+          $done = $p.WaitForExit(180000)
+          Remove-Item Env:\CLI_BATON_APP_TEST_KILL
+          Get-Content "$d\data\app.log" -ErrorAction SilentlyContinue
+          if (-not $done) { $p.Kill(); throw "it didn't show a screen again within 3 minutes" }
+          $r = Get-Content "$d\smoke.json" -Raw | ConvertFrom-Json
+          if (-not ($r.ok -and $r.restarted -eq $true -and $r.mood -ne "offline")) { throw "after its dashboard stopped, it didn't start it again and show the screen" }
+          Write-Host "the dashboard was ended; it started again and the window showed: $($r.headline)"
+          # The watcher killed: a new one starts.
+          $p = Start-Process "$env:RUNNER_TEMP\dist\cli-baton.exe" -ArgumentList "--tray" -PassThru
+          # Its watcher: node from the app's folder, running `watch`. A function's one result comes back bare, so @() around each call.
+          function Watchers { Get-CimInstance Win32_Process -Filter "Name = 'node.exe'" | Where-Object { $_.CommandLine -match '"watch"\s*$' -and $_.ExecutablePath -like "$env:RUNNER_TEMP\dist\*" } }
+          for ($i = 0; $i -lt 120 -and @(Watchers).Count -eq 0; $i++) { Start-Sleep -Milliseconds 500 }
+          $first = @(Watchers)
+          if ($first.Count -ne 1) {
+            Get-CimInstance Win32_Process -Filter "Name = 'node.exe'" | ForEach-Object { Write-Host "node $($_.ProcessId): $($_.CommandLine)" }
+            Get-Content "$d\data\app.log" -Tail 20 -ErrorAction SilentlyContinue
+            Stop-Process -Id $p.Id -Force; throw "its watcher didn't start ($($first.Count) found)"
+          }
+          Stop-Process -Id $first[0].ProcessId -Force
+          for ($i = 0; $i -lt 60 -and -not (Watchers | Where-Object { $_.ProcessId -ne $first[0].ProcessId }); $i++) { Start-Sleep -Milliseconds 500 }
+          $again = @(Watchers | Where-Object { $_.ProcessId -ne $first[0].ProcessId })
+          Stop-Process -Id $p.Id -Force
+          Get-Content "$d\data\app.log" -Tail 5 -ErrorAction SilentlyContinue
+          if ($again.Count -eq 0) { throw "after its watcher was ended, no new one started" }
+          Write-Host "the watcher was ended; a new one started"
       - name: Hidden by the clock, it uses close to no processor
         shell: powershell
         run: |
@@ -104,6 +217,20 @@ jobs:
           Write-Host ("{0} processes, {1:N0} ms of processor in 120 s, {2:N3}% of this machine" -f $b.count, ($b.ms - $a.ms), $share)
           Stop-Process -Id $p.Id -Force
           if ($share -gt 0.5) { throw "hidden, it used more than 0.5% of the processor" }
+      - name: Memory, with the window open and hidden by the clock
+        shell: powershell
+        run: |
+          $d = "$env:RUNNER_TEMP\app-memory"; New-Item -ItemType Directory -Force $d | Out-Null
+          $env:CLI_BATON_APP_DATA = "$d\data"; $env:CLI_BATON_STATE_DIR = "$d\state"; $env:CLI_BATON_CONFIG_DIR = "$d\config"; $env:CLI_BATON_HOME = "$d\no-install"
+          $p = Start-Process "$env:RUNNER_TEMP\dist\cli-baton.exe" -ArgumentList "--memory-test", "$d\memory.json" -PassThru
+          if (-not $p.WaitForExit(240000)) { $p.Kill(); Get-Content "$d\data\app.log" -ErrorAction SilentlyContinue; throw "the memory test didn't finish within 4 minutes" }
+          $m = Get-Content "$d\memory.json" -Raw | ConvertFrom-Json
+          foreach ($k in "open", "hidden", "openAgain") { Write-Host ("{0,-10} {1,3} processes, {2,5} MB private, {3,5} MB in RAM" -f $k, $m.$k.processes, $m.$k.privateMB, $m.$k.workingSetMB) }
+          Write-Host ("shown again: the page answered after {0} ms" -f $m.backMs)
+          if ($m.backMs -lt 0) { throw "the page didn't come back after the window was shown again" }
+          # Hidden for a while, the page is let go (WebView2's processes end), and it comes back within a few seconds.
+          if ($m.hidden.privateMB -gt $m.open.privateMB * 0.6) { throw "hidden, it still held more than 60% of the memory it used open" }
+          if ($m.backMs -gt 5000) { throw "the page took more than 5 seconds to come back" }
       - name: Package the one installer .exe
         shell: powershell
         run: powershell -ExecutionPolicy Bypass -File windows\package.ps1 -App "$env:RUNNER_TEMP\dist" -Out "$env:RUNNER_TEMP\out\cli-baton-setup.exe"
@@ -184,6 +311,15 @@ jobs:
           Check ($p.ExitCode -ne 0) "a folder with other files in it was refused"
           Check ((Get-Content "$other\letter.txt") -eq "mine" -and -not (Test-Path "$other\cli-baton.exe") -and -not (Test-Path "$other.old")) "and left as it was"
 
+          # 3d2. Folders named like the installer's own, beside the chosen one, that hold someone's things (D-361):
+          # left as they are, and nothing is installed.
+          $near = "$T\Tools"; New-Item -ItemType Directory -Force $near, "$near.old", "$near.new" | Out-Null
+          Set-Content "$near.old\notes.txt" "mine"; Set-Content "$near.new\notes.txt" "mine too"
+          $p = Run $setup @("--silent", "--dir", "`"$near`"", "--no-start") 300 "$T\near.txt"
+          Write-Host ("it said: " + (Get-Content "$T\near.txt" -Raw -ErrorAction SilentlyContinue))
+          Check ((Get-Content "$near.old\notes.txt") -eq "mine" -and (Get-Content "$near.new\notes.txt") -eq "mine too") "folders named like its own, with someone's things, are left as they were"
+          Check ($p.ExitCode -ne 0 -and -not (Test-Path "$near\cli-baton.exe")) "and nothing was installed beside them"
+
           # 3e. If the new folder can't go in, the old one is put back.
           $before = (Get-Content "$dir\installed.json" -Raw | ConvertFrom-Json).at
           $env:CLI_BATON_SETUP_FAIL_SWAP = "1"
@@ -199,6 +335,8 @@ jobs:
           Check (Wait-Gone "*\cli-baton-uninstall-*" 90) "the uninstaller finished"
           Start-Sleep -Seconds 3
           Check (-not (Test-Path $dir)) "the app's folder is gone"
+          for ($i = 0; $i -lt 40 -and (Get-ChildItem ([IO.Path]::GetTempPath()) -Directory -Filter "cli-baton-uninstall-*"); $i++) { Start-Sleep -Milliseconds 250 }
+          Check (-not (Get-ChildItem ([IO.Path]::GetTempPath()) -Directory -Filter "cli-baton-uninstall-*")) "nothing is left in the temp folder"
           Check (-not (Test-Path HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\cli-baton)) "it left Installed apps"
           Check (-not (Test-Path "$env:APPDATA\Microsoft\Windows\Start Menu\Programs\cli-baton.lnk")) "it left the Start menu"
           Check (-not (RunKey)) "it no longer starts with Windows"
@@ -222,6 +360,177 @@ jobs:
           Start-Sleep -Seconds 3
           Check (-not (Test-Path $dir)) "the app is gone"
           Check ((Test-Path "$script\.cli-baton-install.json") -and (Test-Path "$script\packages\core\bin\cli-baton.js")) "the install script's copy is untouched"
+
+          # 6. With an older install from before the app (0.2.0 at 06fa2ee, no /app page): the app uses its own
+          #    copy, with the same settings and state, and leaves the older one as it was.
+          $old = "$T\old-install"
+          # Through cmd, so that git's and npm's notes on stderr don't stop PowerShell.
+          cmd /c "git fetch -q --depth=1 origin 06fa2ee83db3c947b40c504b94eaa5a69fd623bd 2>&1 && git worktree add -q --detach `"$old`" FETCH_HEAD 2>&1"
+          Check ($LASTEXITCODE -eq 0) "the older cli-baton was checked out"
+          cmd /c "cd /d `"$old`" && npm ci --omit=dev --ignore-scripts --no-audit --no-fund >nul 2>&1"
+          Check ($LASTEXITCODE -eq 0) "its packages were installed"
+          Set-Content "$old\.cli-baton-install.json" '{"installedAt":1}'
+          $env:CLI_BATON_HOME = $old
+          $p = Run $setup @("--silent", "--dir", "`"$dir`"", "--no-start")
+          $p = Start-Process "$dir\cli-baton.exe" -ArgumentList "--smoke-test", "$T\smoke3.json" -PassThru
+          Check ($p.WaitForExit(180000)) "it started beside the older install"
+          $r = Get-Content "$T\smoke3.json" -Raw | ConvertFrom-Json
+          Write-Host "entry: $($r.entry), mood: $($r.mood)"
+          Check ($r.ok -and $r.mood -ne "offline" -and $r.entry -like "$dir\engine\*") "it used its own cli-baton, which has the app's page, and showed it"
+          $p = Run "$dir\cli-baton.exe" @("--uninstall", "--quiet")
+          Check (Wait-Gone "*\cli-baton-uninstall-*" 90) "the uninstaller finished"
+          Check ((Test-Path "$old\.cli-baton-install.json") -and (Test-Path "$old\packages\core\bin\cli-baton.js")) "the older install is untouched"
+
+          # 7. With cli-baton installed elsewhere and found only on PATH (as npm installs it, or the install script
+          #    in another folder): uninstalling the app leaves that install's watcher at login, hooks and skills.
+          Remove-Item Env:\CLI_BATON_HOME
+          $npm = "$T\npm-global"; New-Item -ItemType Directory -Force "$npm\node_modules" | Out-Null
+          Copy-Item "$env:RUNNER_TEMP\dist\engine\packages\core" "$npm\node_modules\cli-baton" -Recurse
+          Set-Content "$npm\cli-baton.cmd" "@node `"%~dp0node_modules\cli-baton\bin\cli-baton.js`" %*"
+          $env:Path = "$npm;$env:Path"
+          $startup = "$env:APPDATA\Microsoft\Windows\Start Menu\Programs\Startup\cli-baton-watch.vbs"
+          Set-Content $startup "' cli-baton watch at login (the other install's)"
+          $p = Run $setup @("--silent", "--dir", "`"$dir`"", "--no-start")
+          $p = Run "$dir\cli-baton.exe" @("--uninstall", "--quiet")
+          Check (Wait-Gone "*\cli-baton-uninstall-*" 90) "the uninstaller finished"
+          Start-Sleep -Seconds 3
+          Check (-not (Test-Path $dir)) "the app is gone"
+          Check (Test-Path $startup) "the other install's watcher at login stayed"
+          Remove-Item $startup
+      - name: The installer says why it can't install, and what to do
+        shell: powershell
+        run: |
+          $T = "$env:RUNNER_TEMP\why"; New-Item -ItemType Directory -Force $T | Out-Null
+          $env:CLI_BATON_APP_DATA = "$T\data"; $env:CLI_BATON_STATE_DIR = "$T\state"; $env:CLI_BATON_CONFIG_DIR = "$T\config"; $env:CLI_BATON_HOME = "$T\no-install"
+          $dir = "$T\Programs\cli-baton"; $setup = "$env:RUNNER_TEMP\out\cli-baton-setup.exe"
+          function Setup { $p = Start-Process $setup -ArgumentList @("--silent", "--dir", "`"$dir`"", "--no-start", "--no-autostart") -PassThru -RedirectStandardError "$T\said.txt"; $null = $p.Handle; if (-not $p.WaitForExit(300000)) { $p.Kill(); throw "the installer didn't finish" }; return @{ code = $p.ExitCode; said = (Get-Content "$T\said.txt" -Raw) } }
+          function Check($ok, $what) { if (-not $ok) { throw "not so: $what" }; Write-Host "ok: $what" }
+          $r = Setup
+          Check ($r.code -eq 0) "it installed"
+          $at = (Get-Content "$dir\installed.json" -Raw | ConvertFrom-Json).at
+
+          # A file in the app's folder held by another program (as antivirus does while it checks new files).
+          $held = [IO.File]::Open("$dir\cli-baton.exe.config", "Open", "Read", "None")
+          $r = Setup
+          $held.Close()
+          Write-Host "said: $($r.said)"
+          Check ($r.code -ne 0) "the update said it didn't install"
+          Check ($r.said -match "another program" -and $r.said -match "antivirus" -and $r.said -match "run the installer again") "it says another program holds a file, and what to do"
+          Check ($r.said -match "Nothing you had was changed") "it says nothing was changed"
+          Check ((Get-Content "$dir\installed.json" -Raw | ConvertFrom-Json).at -eq $at -and -not (Test-Path "$dir.old") -and -not (Test-Path "$dir.new")) "and nothing was"
+
+          # Not enough free space (the installer is told the drive has 5 MB free).
+          $env:CLI_BATON_SETUP_FREE_MB = "5"
+          $r = Setup
+          Remove-Item Env:\CLI_BATON_SETUP_FREE_MB
+          Write-Host "said: $($r.said)"
+          Check ($r.code -ne 0) "with too little space, it didn't install"
+          Check ($r.said -match "free space" -and $r.said -match "MB" -and $r.said -match "run the installer again") "it says how much space it needs, and what to do"
+          Check ((Get-Content "$dir\installed.json" -Raw | ConvertFrom-Json).at -eq $at -and -not (Test-Path "$dir.new")) "nothing was changed"
+
+          # Unpacking fails while the app is open: the app is opened again, so something still watches for limits.
+          function App { Get-Process cli-baton -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq "$dir\cli-baton.exe" } }
+          Start-Process "$dir\cli-baton.exe" -ArgumentList "--tray" | Out-Null
+          for ($i = 0; $i -lt 60 -and -not (App); $i++) { Start-Sleep -Milliseconds 500 }
+          Check ([bool](App)) "the app is open"
+          $env:CLI_BATON_SETUP_FAIL_UNPACK = "1"
+          $r = Setup
+          Remove-Item Env:\CLI_BATON_SETUP_FAIL_UNPACK
+          Write-Host "said: $($r.said)"
+          Check ($r.code -ne 0) "with unpacking failing, it didn't install"
+          for ($i = 0; $i -lt 60 -and -not (App); $i++) { Start-Sleep -Milliseconds 500 }
+          Check ([bool](App)) "the app it closed for the update is open again"
+          App | Stop-Process -Force; Start-Sleep -Seconds 2
+
+          # Putting the old copy back fails too: it says where the old copy is, and the next run puts it back first.
+          $env:CLI_BATON_SETUP_FAIL_SWAP = "1"; $env:CLI_BATON_SETUP_FAIL_RESTORE = "1"
+          $r = Setup
+          Remove-Item Env:\CLI_BATON_SETUP_FAIL_SWAP, Env:\CLI_BATON_SETUP_FAIL_RESTORE
+          Write-Host "said: $($r.said)"
+          Check ($r.code -ne 0) "with the swap and the way back failing, it didn't install"
+          Check ($r.said -notmatch "Nothing you had was changed" -and $r.said -notmatch "back as it was") "it doesn't say that nothing changed"
+          Check ($r.said -match [regex]::Escape("$dir.old")) "it says where the old copy is"
+          Check ((Test-Path "$dir.old\installed.json") -and -not (Test-Path $dir)) "the old copy is there"
+          $r = Setup
+          Write-Host "said: $($r.said)"
+          Check ($r.code -eq 0) "the next run installed"
+          Check ((Test-Path "$dir\installed.json") -and -not (Test-Path "$dir.old")) "with the app in place and no old copy left"
+
+          # A step after the swap fails: it says the new version is in place, and what is missing.
+          $env:CLI_BATON_SETUP_FAIL_AFTER = "1"
+          $r = Setup
+          Remove-Item Env:\CLI_BATON_SETUP_FAIL_AFTER
+          Write-Host "said: $($r.said)"
+          Check ($r.code -ne 0) "with a step after the swap failing, it said so"
+          Check ($r.said -match "is in place" -and $r.said -match "Start menu" -and $r.said -match "run the installer again") "it says the new version is in place, what is missing, and what to do"
+          Check (Test-Path "$dir\cli-baton.exe") "the new version is there"
+          $r = Setup
+          Check ($r.code -eq 0) "running it again finishes"
+          $p = Start-Process "$dir\cli-baton.exe" -ArgumentList "--uninstall", "--quiet", "--purge" -PassThru; $null = $p.WaitForExit(120000)
+          for ($i = 0; $i -lt 360 -and (Get-Process | Where-Object { $_.Path -like "*\cli-baton-uninstall-*" }); $i++) { Start-Sleep -Milliseconds 250 }
+      - name: Updating for real, from the build of 134901f, with the window open and with a task running
+        shell: powershell
+        run: |
+          $T = "$env:RUNNER_TEMP\update"; New-Item -ItemType Directory -Force $T | Out-Null
+          $env:CLI_BATON_APP_DATA = "$T\data"; $env:CLI_BATON_STATE_DIR = "$T\state"; $env:CLI_BATON_CONFIG_DIR = "$T\config"; $env:CLI_BATON_HOME = "$T\no-install"
+          $dir = "$T\Programs\cli-baton"; $setup = "$env:RUNNER_TEMP\out\cli-baton-setup.exe"
+          function Run([string]$exe, [string[]]$a, [int]$s = 300) { $p = Start-Process $exe -ArgumentList $a -PassThru; $null = $p.Handle; if (-not $p.WaitForExit($s * 1000)) { $p.Kill(); throw "$exe didn't finish" }; return $p }
+          function Check($ok, $what) { if (-not $ok) { Get-Content "$T\data\app.log" -ErrorAction SilentlyContinue; throw "not so: $what" }; Write-Host "ok: $what" }
+          function App { Get-Process cli-baton -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq "$dir\cli-baton.exe" } }
+          function Wait-App { for ($i = 0; $i -lt 120 -and -not (App); $i++) { Start-Sleep -Milliseconds 500 }; return [bool](App) }
+          function Setting { (cmd /c "`"$dir\node\node.exe`" `"$dir\engine\packages\core\bin\cli-baton.js`" settings 2>&1") -match "^\s*switch-at\s+70%" }
+          function RunKey { (Get-ItemProperty HKCU:\Software\Microsoft\Windows\CurrentVersion\Run -ErrorAction SilentlyContinue)."cli-baton" }
+          function Leftovers { @(Get-ChildItem (Split-Path $dir) -Directory | Where-Object { $_.Name -ne "cli-baton" }) + @(Get-ChildItem ([IO.Path]::GetTempPath()) -Directory -Filter "cli-baton-*" | Where-Object { $_.Name -notlike "cli-baton-build-cache*" -and $_.Name -notlike "cli-baton-engine-*" }) }
+
+          # The installer of 134901f, built from that commit with its own scripts.
+          $src = "$T\src-134901f"
+          cmd /c "git fetch -q --depth=1 origin 134901f95ff66737fd90207ae9375f6c2df9918f 2>&1 && git worktree add -q --detach `"$src`" FETCH_HEAD 2>&1"
+          Check ($LASTEXITCODE -eq 0) "134901f was checked out"
+          powershell -ExecutionPolicy Bypass -File "$src\windows\build.ps1" -Out "$T\old-dist" | Out-Null
+          powershell -ExecutionPolicy Bypass -File "$src\windows\package.ps1" -App "$T\old-dist" -Out "$T\old\cli-baton-setup.exe" | Out-Null
+          Check (Test-Path "$T\old\cli-baton-setup.exe") "the installer of 134901f was built"
+
+          # 1. Install it without the start with Windows, open its window, and change a setting.
+          $p = Run "$T\old\cli-baton-setup.exe" @("--silent", "--dir", "`"$dir`"", "--no-start", "--no-autostart")
+          Check ($p.ExitCode -eq 0) "134901f installed"
+          $oldExe = (Get-FileHash "$dir\cli-baton.exe").Hash
+          Start-Process "$dir\cli-baton.exe" | Out-Null
+          Check (Wait-App) "its window is open"
+          Start-Sleep -Seconds 15
+          cmd /c "`"$dir\node\node.exe`" `"$dir\engine\packages\core\bin\cli-baton.js`" settings set switch-at 70 2>&1" | Out-Null
+          Check (Setting) "a setting was changed: switch-at 70%"
+          Check (-not (RunKey)) "it doesn't start with Windows, as chosen"
+          $before = @(Leftovers).Count
+
+          # 2. The new installer over it, with the window open: the app closes, updates and opens again.
+          $p = Run $setup @("--silent", "--dir", "`"$dir`"")
+          Check ($p.ExitCode -eq 0) "the update installed over the open window"
+          Check ((Get-FileHash "$dir\cli-baton.exe").Hash -ne $oldExe) "the app is the new one"
+          Check (Wait-App) "the app is open again"
+          Check (Setting) "the setting survived"
+          Check (-not (RunKey)) "the choice not to start with Windows survived"
+          Check (@(Leftovers).Count -eq $before) "nothing is left behind (no .old or .new folder, nothing in the temp folder)"
+
+          # 3. Again, with a task running on the app's own Node (a stand-in for a relay): the update waits.
+          $task = Start-Process "$dir\node\node.exe" -ArgumentList "-e", "setTimeout(()=>{},300000)" -PassThru
+          $at = (Get-Content "$dir\installed.json" -Raw | ConvertFrom-Json).at
+          $p = Run $setup @("--silent", "--dir", "`"$dir`"")
+          Check ($p.ExitCode -ne 0) "the update said it was put off"
+          Check (-not $task.HasExited) "the task is still running"
+          Check ((Get-Content "$dir\installed.json" -Raw | ConvertFrom-Json).at -eq $at) "nothing was changed"
+          Check (Wait-App) "the app is running again"
+          Check ((Setting) -and -not (RunKey)) "the setting and the start with Windows choice are as they were"
+          Check (@(Leftovers).Count -eq $before) "nothing is left behind"
+
+          # 4. Once the task is done, the same update goes through.
+          Stop-Process -Id $task.Id -Force
+          $p = Run $setup @("--silent", "--dir", "`"$dir`"", "--no-start")
+          Check ($p.ExitCode -eq 0) "the update went through once the task was done"
+          Check ((Setting) -and -not (RunKey)) "the setting and the start with Windows choice survived"
+          Check (@(Leftovers).Count -eq $before) "nothing is left behind"
+          App | Stop-Process -Force
+          $p = Run "$dir\cli-baton.exe" @("--uninstall", "--quiet", "--purge")
+          for ($i = 0; $i -lt 360 -and (Get-Process | Where-Object { $_.Path -like "*\cli-baton-uninstall-*" }); $i++) { Start-Sleep -Milliseconds 250 }
       - name: Pictures of the setup window and the uninstall question
         shell: powershell
         run: |
@@ -257,6 +566,174 @@ jobs:
           for ($i = 0; $i -lt 360 -and (Get-Process | Where-Object { $_.Path -like "*\cli-baton-uninstall-*" }); $i++) { Start-Sleep -Milliseconds 250 }
           if (Test-Path "$dir\cli-baton.exe") { throw "it didn't uninstall" }
           if ($ok -ne 0) { throw "a first-time user would have been stuck (see above)" }
+      - name: A whole evening, with stand-in agents, two limits and a reset
+        shell: powershell
+        run: |
+          npm ci --prefix scripts/app-screens
+          $T = "$env:RUNNER_TEMP\evening"; New-Item -ItemType Directory -Force $T | Out-Null
+          $env:CLI_BATON_APP_DATA = "$T\data"; $env:CLI_BATON_STATE_DIR = "$T\state"; $env:CLI_BATON_CONFIG_DIR = "$T\config"; $env:CLI_BATON_HOME = "$T\no-install"
+          $dir = "$T\Programs\cli-baton"; $setup = "$env:RUNNER_TEMP\out\cli-baton-setup.exe"; $pics = "$env:RUNNER_TEMP\out\evening"
+          $p = Start-Process $setup -ArgumentList "--silent", "--dir", "`"$dir`"", "--no-start", "--no-autostart" -PassThru; $null = $p.Handle
+          if (-not $p.WaitForExit(300000) -or $p.ExitCode -ne 0) { throw "it didn't install" }
+          # What it says on stderr is read in the log, not taken for the step failing.
+          $ErrorActionPreference = "Continue"
+          node scripts/app-screens/evening.mjs "$dir" "$pics" --channel msedge 2>&1 | ForEach-Object { "$_" }
+          $ok = $LASTEXITCODE
+          $ErrorActionPreference = "Stop"
+          # The icon by the clock at each step, drawn by the app, with the words that show beside it.
+          $want = @{ running = "working"; waiting = "wait"; finished = "done" }
+          $wrong = @()
+          # Windows PowerShell hands a JSON list on as one object: kept in a variable, it is gone through item by item.
+          $moods = Get-Content "$pics\moods.json" -Raw | ConvertFrom-Json
+          foreach ($m in $moods) {
+            $png = "$pics\$($m.step)--icon.png"
+            $p = Start-Process "$dir\cli-baton.exe" -ArgumentList "--icon-shot", $m.mood, "`"$png`"" -PassThru; $null = $p.Handle; $null = $p.WaitForExit(30000)
+            $tip = Get-Content "$png.txt" -Raw
+            Write-Host ("{0,-30} icon: {1,-9} its words: {2}" -f $m.step, $m.mood, $tip)
+            if ($want.ContainsKey($m.mood) -and $tip -notmatch $want[$m.mood]) { $wrong += "$($m.step): the icon says `"$tip`"" }
+          }
+          $p = Start-Process "$dir\cli-baton.exe" -ArgumentList "--uninstall", "--quiet" -PassThru; $null = $p.Handle; $null = $p.WaitForExit(120000)
+          for ($i = 0; $i -lt 360 -and (Get-Process | Where-Object { $_.Path -like "*\cli-baton-uninstall-*" }); $i++) { Start-Sleep -Milliseconds 250 }
+          if ($ok -ne 0) { throw "the evening went wrong (see above)" }
+          if ($wrong.Count) { throw ("the icon's words don't say what is happening: " + ($wrong -join "; ")) }
+      - name: Two users on one computer, one with a space and non-English letters in their name
+        shell: powershell
+        run: |
+          # The name is built from character codes: this script file isn't read as UTF-8 by Windows PowerShell.
+          $name = "Zo" + [char]0xEB + " " + [char]0xD1 + "u" + [char]0xF1 + "ez-" + [char]0x141 + [char]0xF3 + "d" + [char]0x17A
+          $pw = "Cb1!" + [guid]::NewGuid().ToString("N")
+          $secure = ConvertTo-SecureString $pw -AsPlainText -Force
+          New-LocalUser -Name $name -Password $secure -PasswordNeverExpires | Out-Null
+          $cred = New-Object System.Management.Automation.PSCredential (".\$name", $secure)
+          Start-Service seclogon -ErrorAction SilentlyContinue
+          $T = "C:\cb-two-users"; New-Item -ItemType Directory -Force $T | Out-Null
+          Copy-Item "$env:RUNNER_TEMP\out\cli-baton-setup.exe", "$env:GITHUB_WORKSPACE\windows\test\as-user.ps1" $T
+          icacls $T /grant "*S-1-1-0:(OI)(CI)M" | Out-Null
+          function As-Them([string]$step, [int]$s = 600) {
+            $p = Start-Process powershell.exe -Credential $cred -LoadUserProfile -WorkingDirectory $T -ArgumentList "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", "$T\as-user.ps1", "-Step", $step, "-Setup", "$T\cli-baton-setup.exe", "-Out", $T -PassThru -WindowStyle Hidden
+            $null = $p.Handle; if (-not $p.WaitForExit($s * 1000)) { $p.Kill(); throw "$step as the second user didn't finish" }
+            $said = Get-Content "$T\$step.txt" -Encoding UTF8
+            Write-Host "--- $step, as the second user"; $said | ForEach-Object { Write-Host "  $_" }
+            return ($said -join "`n")
+          }
+          $fails = @()
+          function Check($ok, $what) { if ($ok) { Write-Host "ok: $what" } else { Write-Host "NOT OK: $what"; $script:fails += $what } }
+          # The runner's own user installs too, where Windows puts a per-user install.
+          $mine = "$env:LOCALAPPDATA\Programs\cli-baton"
+          $p = Start-Process "$env:RUNNER_TEMP\out\cli-baton-setup.exe" -ArgumentList "--silent", "--no-start", "--no-autostart" -PassThru; $null = $p.Handle; $null = $p.WaitForExit(300000)
+          Check (Test-Path "$mine\cli-baton.exe") "the first user's install"
+          $s = As-Them "install"
+          Check ($s -match "exit: 0" -and $s -match "app: True" -and $s -match "start menu: True" -and $s -match "installed apps entry: True") "the second user installs it, with a Start menu entry and an Installed apps entry of their own"
+          Check ($s -match [regex]::Escape($name)) "in their own folder, under their name"
+          $s = As-Them "start"
+          Check ($s -match '"ok":true') "the window starts for the second user and shows its first screen"
+          $s = As-Them "relay"
+          Check ($s -match "relay status: done") "a relay with stand-in agents finishes in a folder under their name"
+          $s = As-Them "update"
+          Check ($s -match "exit: 0" -and $s -match "app: True") "the installer run again over it, as an update does"
+          $s = As-Them "start"
+          Check ($s -match '"ok":true') "the window starts again after the update"
+          $s = As-Them "uninstall"
+          Check ($s -match "gone: True" -and $s -match "installed apps entry gone: True") "the second user uninstalls it"
+          Check (Test-Path "$mine\cli-baton.exe") "the first user's install is untouched"
+          $d = "$env:RUNNER_TEMP\two-users"; New-Item -ItemType Directory -Force $d | Out-Null
+          $p = Start-Process "$mine\cli-baton.exe" -ArgumentList "--smoke-test", "$d\smoke.json" -PassThru; $null = $p.Handle; $null = $p.WaitForExit(180000)
+          Check ((Get-Content "$d\smoke.json" -Raw | ConvertFrom-Json).ok) "the first user's window still starts"
+          $p = Start-Process "$mine\cli-baton.exe" -ArgumentList "--uninstall", "--quiet", "--purge" -PassThru; $null = $p.Handle; $null = $p.WaitForExit(120000)
+          for ($i = 0; $i -lt 360 -and (Get-Process | Where-Object { $_.Path -like "*\cli-baton-uninstall-*" }); $i++) { Start-Sleep -Milliseconds 250 }
+          Copy-Item "$T\window.png" "$env:RUNNER_TEMP\out\second-user-window.png" -ErrorAction SilentlyContinue
+          Remove-LocalUser -Name $name
+          if ($fails.Count) { throw ("for two users: " + ($fails -join "; ")) }
+      - name: Updates come only from this project's own newer release, and the file that runs is the one checked
+        shell: powershell
+        run: |
+          $T = "$env:RUNNER_TEMP\update-safety"; New-Item -ItemType Directory -Force $T | Out-Null
+          $env:CLI_BATON_APP_DATA = "$T\data"; $env:CLI_BATON_STATE_DIR = "$T\state"; $env:CLI_BATON_CONFIG_DIR = "$T\config"; $env:CLI_BATON_HOME = "$T\no-install"
+          $app = "$env:RUNNER_TEMP\dist\cli-baton.exe"; $setup = "$env:RUNNER_TEMP\out\cli-baton-setup.exe"
+          $fails = @()
+          function Check($ok, $what) { if ($ok) { Write-Host "ok: $what" } else { Write-Host "NOT OK: $what"; $script:fails += $what } }
+          function Run([string]$exe, [string[]]$a) { $p = Start-Process $exe -ArgumentList $a -PassThru -RedirectStandardError "$T\err.txt"; $null = $p.Handle; if (-not $p.WaitForExit(300000)) { $p.Kill(); throw "$exe didn't finish" }; return @{ code = $p.ExitCode; said = (Get-Content "$T\err.txt" -Raw) } }
+          # What the app offers, from a release's description (as GitHub's API gives it), when it is 0.2.0.
+          function Offer([string]$tag, [string[]]$urls) {
+            $json = @{ tag_name = $tag; assets = @($urls | ForEach-Object { @{ browser_download_url = $_ } }) } | ConvertTo-Json -Depth 4
+            Set-Content "$T\release.json" $json -Encoding UTF8
+            $null = Run $app @("--check-release", "`"$T\release.json`"", "`"$T\offer.txt`"", "0.2.0")
+            $o = Get-Content "$T\offer.txt" -Raw; Write-Host "  $tag -> $o"; return $o
+          }
+          $mine = "https://github.com/blakpantherg2127-debug/cli-baton/releases/download"
+          $two = { param($base) @("$base/cli-baton-setup.exe", "$base/cli-baton-setup.exe.sha256") }
+          Check ((Offer "v0.3.0" (& $two "$mine/v0.3.0")) -match "^offer 0\.3\.0 ") "a newer release of this project is offered"
+          Check ((Offer "v0.1.9" (& $two "$mine/v0.1.9")) -match "^none") "an older release is never offered"
+          Check ((Offer "v0.2.0" (& $two "$mine/v0.2.0")) -match "^none") "the same version is not offered"
+          Check ((Offer "v0.3.0" (& $two "https://github.com/someone-else/cli-baton/releases/download/v0.3.0")) -match "^none") "files from another repository are not offered"
+          Check ((Offer "v0.3.0" (& $two "$mine/v0.1.9")) -match "^none") "files of another release are not offered"
+          Check ((Offer "v0.3.0" (& $two "http://github.com/blakpantherg2127-debug/cli-baton/releases/download/v0.3.0")) -match "^none") "plain http is not offered"
+          Check ((Offer "v0.3.0" @("$mine/v0.3.0/cli-baton-setup.exe")) -match "^none") "an installer without its checksum is not offered"
+          # The download: checked against its checksum, held so that nothing can change it, and run while held.
+          Copy-Item "$env:SystemRoot\System32\hostname.exe" "$T\cli-baton-setup.exe"
+          $sum = (Get-FileHash "$T\cli-baton-setup.exe" -Algorithm SHA256).Hash.ToLower()
+          $null = Run $app @("--verify-setup", "`"$T\cli-baton-setup.exe`"", $sum, "`"$T\verify.txt`"")
+          $v = Get-Content "$T\verify.txt" -Raw; Write-Host $v
+          Check ($v -match "matches: True") "the published file matches its checksum"
+          Check ($v -match "changeable while held: False") "nothing can change the file between the check and the start"
+          Check ($v -match "ran while held: exit 0") "it still starts while held"
+          $bytes = [IO.File]::ReadAllBytes("$T\cli-baton-setup.exe"); [IO.File]::WriteAllBytes("$T\cut-off.exe", $bytes[0..([int]($bytes.Length / 2))])
+          $null = Run $app @("--verify-setup", "`"$T\cut-off.exe`"", $sum, "`"$T\verify.txt`"")
+          Check ((Get-Content "$T\verify.txt" -Raw) -match "matches: False") "a cut-off download doesn't match"
+          # The installer: never older than what is installed, and never another version than the one offered.
+          $dir = "$T\Programs\cli-baton"
+          $r = Run $setup @("--silent", "--dir", "`"$dir`"", "--no-start", "--no-autostart")
+          Check ($r.code -eq 0) "it installs"
+          $was = Get-Content "$dir\installed.json" -Raw
+          Set-Content "$dir\installed.json" ($was -replace '"version":"[0-9.]+"', '"version":"9.9.9"') -Encoding ascii
+          $r = Run $setup @("--silent", "--dir", "`"$dir`"", "--no-start", "--no-autostart")
+          Write-Host "  over 9.9.9: $($r.said)"
+          Check ($r.code -ne 0 -and $r.said -match "newer" -and (Get-Content "$dir\installed.json" -Raw) -match "9\.9\.9") "an older installer leaves a newer install as it was, and says so"
+          Set-Content "$dir\installed.json" $was -Encoding ascii
+          $r = Run $setup @("--silent", "--dir", "`"$dir`"", "--no-start", "--no-autostart", "--version-must-be", "0.3.0")
+          Write-Host "  as 0.3.0: $($r.said)"
+          Check ($r.code -ne 0 -and $r.said -match "0\.3\.0") "an installer that isn't the version offered installs nothing"
+          $p = Start-Process "$dir\cli-baton.exe" -ArgumentList "--uninstall", "--quiet", "--purge" -PassThru; $null = $p.Handle; $null = $p.WaitForExit(120000)
+          for ($i = 0; $i -lt 360 -and (Get-Process | Where-Object { $_.Path -like "*\cli-baton-uninstall-*" }); $i++) { Start-Sleep -Milliseconds 250 }
+          # After an update that worked, its download's folder is left in the temp folder: the app removes it when it starts.
+          $tmp = [IO.Path]::GetTempPath()
+          $left = Join-Path $tmp ("cli-baton-update-" + [guid]::NewGuid().ToString("N")); New-Item -ItemType Directory -Force $left | Out-Null; Set-Content "$left\cli-baton-setup.exe" "left over"
+          $notOurs = Join-Path $tmp "cli-baton-update-notes"; New-Item -ItemType Directory -Force $notOurs | Out-Null
+          $p = Start-Process $app -ArgumentList "--smoke-test", "`"$T\smoke.json`"" -PassThru; $null = $p.Handle
+          if (-not $p.WaitForExit(180000)) { $p.Kill(); throw "the app didn't finish starting within 3 minutes" }
+          Check (-not (Test-Path $left)) "a finished update's download folder is gone once the app starts"
+          Check (Test-Path $notOurs) "other folders in the temp folder stay"
+          Remove-Item -Recurse -Force $notOurs, $left -ErrorAction SilentlyContinue
+          if ($fails.Count) { throw ("updates: " + ($fails -join "; ")) }
+      - name: Copy a report keeps names, folders, projects, prompts and keys out
+        shell: powershell
+        run: |
+          $T = "$env:RUNNER_TEMP\report"; New-Item -ItemType Directory -Force $T | Out-Null
+          # A made-up log full of made-up secrets, and this computer's own user and computer names in it too.
+          $log = "$T\app.log"
+          Copy-Item "$env:GITHUB_WORKSPACE\windows\test\made-up-log.txt" $log
+          Add-Content $log "2026-12-29T10:00:11 watch! signed in as $env:USERNAME on $env:COMPUTERNAME" -Encoding UTF8
+          $env:CLI_BATON_REPORT_TEST_NAMES = "MIRA-DESKTOP|Mira " + [char]0xD8 + "stby|Mira"
+          $p = Start-Process "$env:RUNNER_TEMP\dist\cli-baton.exe" -ArgumentList "--report-test", "`"$log`"", "`"$T\report.txt`"" -PassThru; $null = $p.Handle; $null = $p.WaitForExit(60000)
+          $r = Get-Content "$T\report.txt" -Raw -Encoding UTF8
+          Write-Host $r
+          $secrets = @("Mira", "stby", "MIRA-DESKTOP", $env:USERNAME, $env:COMPUTERNAME, "secret-launch-project", "Globex", "acme-web", "delivery date", "plans.md", "notes.txt", "fileserver", "Zm9vYmFy", "cbt_EXAMPLE", "sk-ant-EXAMPLE", "mira.ostby", "example.com", "ghp_EXAMPLE", "Clients", "work here", "AppData", "launch-plan", "q3-numbers", "globex-env", "budget")
+          $leaks = @($secrets | Where-Object { $_ -and $r -match [regex]::Escape($_) })
+          $fails = @()
+          if ($leaks.Count) { $fails += "it holds: $($leaks -join ', ')" }
+          if ($r -notmatch "cli-baton \d+\.\d+\.\d+") { $fails += "no version" }
+          if ($r -notmatch "Windows.*build \d+") { $fails += "no Windows version" }
+          if ($r -notmatch "dashboard started again" -or $r -notmatch "hit its limit" -or $r -notmatch "uncommitted changes the Codex session") { $fails += "what happened was taken out too" }
+          # Every line watch and the dashboard can print, with a made-up file, project, branch and goal in it,
+          # quoted and not: none of them is left.
+          node windows\report-lines.mjs --made-up "$T\every.txt"
+          $p = Start-Process "$env:RUNNER_TEMP\dist\cli-baton.exe" -ArgumentList "--clean-test", "`"$T\every.txt`"", "`"$T\every-clean.txt`"" -PassThru; $null = $p.Handle; $null = $p.WaitForExit(120000)
+          $clean = Get-Content "$T\every-clean.txt" -Encoding UTF8; $secrets = Get-Content "$T\every.txt.secrets" -Encoding UTF8
+          $left = @(for ($i = 0; $i -lt $clean.Count; $i++) { if ($secrets[$i] -and $clean[$i].Contains($secrets[$i])) { $clean[$i] } })
+          Write-Host "$($clean.Count) lines, $($left.Count) still with a made-up name in them"
+          $left | Select-Object -First 30 | ForEach-Object { Write-Host "  $_" }
+          if ($left.Count) { $fails += "$($left.Count) of watch's and the dashboard's lines keep a file, project, branch or goal" }
+          if ($fails.Count) { throw ("the report: " + ($fails -join "; ")) }
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -271,4 +748,5 @@ jobs:
           path: |
             ${{ runner.temp }}\dist
             ${{ runner.temp }}\app-run\window.png
+            ${{ runner.temp }}\app-text\text-200.png
             ${{ runner.temp }}\app-run\smoke.json

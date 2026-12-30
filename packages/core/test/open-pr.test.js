@@ -182,3 +182,60 @@ test("Create PR on the dashboard: when opening one failed, the card says why (fo
     assert.equal((els.needs.innerHTML.match(/prproblem/g) ?? []).length, 1);
   } finally { await s.close(); }
 });
+
+test("a project without GitHub isn't offered a pull request: the report says why, and lists the changed files", async () => {
+  // Found by hand: in a project without GitHub, "Open a pull request" said "Opening the pull request…" and nothing more.
+  const { r } = unmerged();
+  const d = await dashboardReport(fakeGw(), { cwds: [r], quota: false, sessions: false });
+  const row = d.finished[0];
+  assert.equal(row.prReady, false);
+  assert.match(row.prWhy, /^This project has no GitHub remote/);
+  // "Review" shows which files changed and by how much.
+  assert.deepEqual(row.changed, { files: [{ file: "b", added: 1, removed: 0 }], added: 1, removed: 0, more: 0, tip: git(r, "rev-parse", "baton/relay-x") });
+  git(r, "remote", "add", "origin", "https://github.com/example/shop.git");
+  const noGh = await dashboardReport({ ...fakeGw(), env: { ...fakeGw().env, PATH: tmp("nogh-") } }, { cwds: [r], quota: false, sessions: false });
+  assert.match(noGh.finished[0].prWhy, /GitHub's command gh isn't installed/);
+});
+
+test("Review reads which branch the folder is on, and reads a task's changes once until it runs again (found by hand)", async () => {
+  // Every 15 seconds `git diff` ran again for every unmerged task; and "Keep the work" merged into whatever was checked out.
+  const { r, gw } = unmerged();
+  git(r, "switch", "-q", "baton/relay-x");
+  const first = (await dashboardReport(fakeGw(), { cwds: [r], quota: false, sessions: false })).finished[0];
+  assert.equal(first.checkedOut, "baton/relay-x", "the folder is still on the task's own branch");
+  writeFileSync(join(r, "c"), "3"); git(r, "add", "-A"); git(r, "commit", "-qm", "c");
+  // The branch moved: read again, so the work Keep it puts in is the work shown (D-362).
+  const again = (await dashboardReport(fakeGw(), { cwds: [r], quota: false, sessions: false })).finished[0];
+  assert.equal(again.changed.files.length, 2, "the branch moved, so it is read again");
+  assert.equal(again.changed.tip, git(r, "rev-parse", "baton/relay-x"));
+  const relay = readRelay(gw, "x");
+  writeRelay(gw, { ...relay, endedAt: relay.endedAt + 1000 });
+  const ranAgain = (await dashboardReport(fakeGw(), { cwds: [r], quota: false, sessions: false })).finished[0];
+  assert.equal(ranAgain.changed.files.length, 2, "the task ran again, so it is read again");
+});
+
+test("the button follows what it started: opening while it runs, and the reason once it stopped without one", async () => {
+  const { r } = unmerged();
+  const live = new Set();
+  const s = await serveDashboard({ gateway: fakeGw(), token: TOKEN, port: 0, cwds: () => [r], alive: (pid) => live.has(pid), launchPr: async () => { live.add(6161); return { pid: 6161 }; } });
+  const get = async () => (await (await fetch(s.url + "/dashboard.json", { headers: { authorization: `Bearer ${TOKEN}` } })).json()).finished[0];
+  try {
+    await fetch(s.url + "/pr", { method: "POST", headers: { authorization: `Bearer ${TOKEN}`, "content-type": "application/json", origin: s.url }, body: JSON.stringify({ project: r, id: "x" }) });
+    assert.equal((await get()).prOpening, true);
+    live.delete(6161);
+    assert.equal((await get()).prOpening, false, "it stopped");
+  } finally { await s.close(); }
+});
+
+test("Open the folder: only a project folder this dashboard knows, from this computer's own page", async () => {
+  const { r } = unmerged();
+  const opened = [];
+  const s = await serveDashboard({ gateway: fakeGw(), token: TOKEN, port: 0, cwds: () => [r], openFolder: async (p) => { opened.push(p); } });
+  const post = (body, headers = { authorization: `Bearer ${TOKEN}` }) => fetch(s.url + "/open-folder", { method: "POST", headers: { ...headers, "content-type": "application/json", origin: s.url }, body: JSON.stringify(body) });
+  try {
+    assert.equal((await post({ project: r }, {})).status, 401);
+    assert.equal((await post({ project: tmp("other-") })).status, 404);
+    assert.equal((await post({ project: r })).status, 200);
+    assert.deepEqual(opened, [r]);
+  } finally { await s.close(); }
+});
