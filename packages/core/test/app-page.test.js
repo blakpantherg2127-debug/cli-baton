@@ -37,6 +37,21 @@ test("the report carries spans on each relay, and the pause", async () => {
   assert.equal(after.paused, at);
 });
 
+test("the report lists what was asked of a finished task and how each was shown, from its requirements", async () => {
+  const proj = tmp("app-asked-");
+  const ledger = { rev: 1, next: 4, items: [
+    { id: "R1", text: "Show zero without a sign.", status: "open", kind: "behaviour", evidence: [{ tree: "t", rev: 1, kind: "quote", ok: true, detail: "shown at src/money.js:12", quotes: [{ file: "src/money.js", line: 12, quote: "x" }] }] },
+    { id: "R2", text: "Keep npm test passing.", status: "open", kind: "constraint", evidence: [{ tree: "t", rev: 1, kind: "check", ok: true, command: "npm test", detail: "`npm test` passes" }] },
+    { id: "R3", text: "Old wording.", status: "superseded", supersededBy: "R1", evidence: [] }
+  ] };
+  writeRelay({ stateDir: join(proj, ".clibaton") }, { version: 1, repo: proj, goal: "Zero", branch: "baton/relay-z", status: "done", startedAt: 1, endedAt: 2, turns: [{ n: 1, target: "codex", at: 2 }], ledger });
+  const d = await dashboardReport(fakeGw(), { cwds: [proj], quota: false, events: false, alive: () => false });
+  assert.deepEqual(d.finished[0].asked, [
+    { text: "Show zero without a sign.", met: true, how: "shown in src/money.js line 12" },
+    { text: "Keep npm test passing.", met: true, how: "npm test passes" }
+  ]);
+});
+
 test("/app serves the screen, its own files and the font, with no data and no inline script", async () => {
   const s = await serveDashboard({ gateway: fakeGw(), token: "app-page-token-0123456789abcd", port: 0, cwds: () => [] });
   try {
