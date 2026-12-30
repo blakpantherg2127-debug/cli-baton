@@ -978,6 +978,8 @@ async function runRelay(gw, o) {
     st.pid = process.pid;
     if (!crashed) st.stallFrom = st.turns.length; // a resume after a stop usually follows a hint: judge progress from here
     if (st.uncommitted) st.uncommitted.failures = 0; // the user may have fixed what blocked the commit
+    // A task that waited in a queue for a reset: the wait ends now, and is kept for the timeline (D-352).
+    if (Number.isFinite(st.waitFrom)) { (st.waits ??= []).push({ from: st.waitFrom, to: now() }); delete st.waitFrom; }
     info(`Resuming the relay on ${st.branch} after ${many(st.turns.length, "turn")}${crashed ? ", after its process ended unexpectedly" : ""}.`);
     writeRelay(gw, st);
     await recoverInFlight(gw, st, { ...o, byUser }, info, now);
@@ -1428,13 +1430,19 @@ async function runRelay(gw, o) {
   const pausedResult = async () => { st.status = "paused"; if (o.pausedAll?.()) st.pausedAll = true; else if (o.leftoverWhy?.()) st.leftoverStop = o.leftoverWhy(); writeRelay(gw, st); if (!st.pausedAll && !st.steppedAside && !st.leftoverStop) await emit("needs-you", { reason: "interrupted", branch: st.branch }); info(pausedWords(st)); return { status: "paused", turns: st.turns.length, branch: st.branch, sessionId: st.sessionId }; };
   // Wait for a checker that is at a limit, until its real reset. In a queue the task gives up its
   // worker and the queue resumes it then. Returns "retry", a result to return, or null (no wait).
+  // A wait for a reset is kept once it ends, so the timeline draws it afterwards too (D-352).
+  const startWait = (until) => { st.waitingUntil = until; st.waitFrom ??= now(); };
+  const endWait = () => {
+    if (Number.isFinite(st.waitFrom)) (st.waits ??= []).push({ from: st.waitFrom, to: now() });
+    delete st.waitFrom; delete st.waitingUntil;
+  };
   const waitForChecker = async (cooling, who) => {
     if (!cooling.length) return null;
     const at = Math.min(...cooling.map((c) => c.until));
     if (at >= deadline) return null;
     const until = Math.max(now(), at) + cfg.resetMarginMs;
     const names = [...new Set(cooling.map((c) => c.target))].join(", ");
-    st.waitingUntil = until;
+    startWait(until);
     if (o.yieldOnWait) {
       st.status = "waiting"; writeRelay(gw, st);
       info(`  the ${who} (${names}) is at its limit until ${new Date(at).toLocaleString()}; this task waits and frees its worker.`);
@@ -1447,7 +1455,7 @@ async function runRelay(gw, o) {
     o.awake?.release();
     await sleep(until - now(), o.signal);
     await o.awake?.hold();
-    delete st.waitingUntil;
+    endWait();
     if (o.signal?.aborted) return await pausedResult();
     return "retry";
   };
@@ -1718,7 +1726,7 @@ async function runRelay(gw, o) {
       const wait = Math.max(0, at - now()) + cfg.resetMarginMs;
       if (o.yieldOnWait) {
         // In a queue: don't hold a worker slot while waiting; the queue resumes this relay after the reset.
-        st.status = "waiting"; st.waitingUntil = now() + wait; writeRelay(gw, st);
+        st.status = "waiting"; startWait(now() + wait); writeRelay(gw, st);
         info(`Every agent is ${waitWhy(gw).what} until ${new Date(now() + wait).toLocaleString()}; this task waits and frees its worker.`);
         await emit("needs-you", { reason: "limit", until: now() + wait, branch: st.branch, outsideCode: outsideCodeEvent(st) }, { phone: "waiting", text: `Every agent is ${waitWhy(gw).what}; this task waits until ${new Date(now() + wait).toLocaleTimeString()}.` });
         return { status: "waiting", until: now() + wait, turns: st.turns.length, branch: st.branch, sessionId: st.sessionId, id: st.id };
@@ -1730,11 +1738,11 @@ async function runRelay(gw, o) {
       if (unused) info(`  ${unused}`);
       notify({ title: "cli-baton relay: waiting", message: `Every agent is ${why.what}. Continuing at ${new Date(now() + wait).toLocaleTimeString()}.` });
       await emit("needs-you", { reason: "limit", until: now() + wait, branch: st.branch, outsideCode: outsideCodeEvent(st) }, { phone: "waiting", text: `Every agent is ${waitWhy(gw).what}; continuing at ${new Date(now() + wait).toLocaleTimeString()}.` });
-      st.waitingUntil = now() + wait; writeRelay(gw, st);
+      startWait(now() + wait); writeRelay(gw, st);
       o.awake?.release();
       await sleep(wait, o.signal);
       await o.awake?.hold();
-      delete st.waitingUntil;
+      endWait();
       continue;
     }
 
@@ -1843,11 +1851,12 @@ async function runRelay(gw, o) {
       passed = passesTask(st, lastTests);
     }
     addSpend(st, result);
+    const turnStartedAt = Number.isFinite(st.inFlight?.startedAt) ? st.inFlight.startedAt : null;
     delete st.inFlight;
     st.crashes = 0;
     // An agent that says it's finished while the tests fail made a false done claim (D-178).
     const claimed = claimsDone(result.text);
-    st.turns.push({ n: st.turns.length + 1, target: result.target, ...(claimed ? { claimedDone: true, ...(passesTask(st, lastTests) ? {} : { falseDone: true }) } : {}), handoffFrom: result.handoff?.from ?? null, at: now(), tests: lastTests, commit: commit.sha, diffHash: commit.treeHash, head: (await git(o.cwd, ["rev-parse", "HEAD"], o.signal)).out || null, headBefore, ...(result.usage ? { usage: { input: result.usage.input ?? 0, output: result.usage.output ?? 0, usd: result.cost?.usd ?? 0, ...(Number.isFinite(result.cost?.apiUsd) ? { apiUsd: result.cost.apiUsd } : {}) } } : {}), ...(commit.ok ? {} : { uncommitted: true }) });
+    st.turns.push({ n: st.turns.length + 1, target: result.target, ...(turnStartedAt != null ? { startedAt: turnStartedAt } : {}), ...(claimed ? { claimedDone: true, ...(passesTask(st, lastTests) ? {} : { falseDone: true }) } : {}), handoffFrom: result.handoff?.from ?? null, at: now(), tests: lastTests, commit: commit.sha, diffHash: commit.treeHash, head: (await git(o.cwd, ["rev-parse", "HEAD"], o.signal)).out || null, headBefore, ...(result.usage ? { usage: { input: result.usage.input ?? 0, output: result.usage.output ?? 0, usd: result.cost?.usd ?? 0, ...(Number.isFinite(result.cost?.apiUsd) ? { apiUsd: result.cost.apiUsd } : {}) } } : {}), ...(commit.ok ? {} : { uncommitted: true }) });
     // What it says it left open: tests and the check of what was asked can't show that (D-258).
     st.stillOpen = stillOpen(result.text);
     if (!st.stillOpen.length) delete st.stillOpen;

@@ -87,6 +87,26 @@ test("a long goal is cut on one line, and its words are kept as they are", () =>
   assert.doesNotMatch(v.headline, /second line/);
 });
 
+test("getting ready: the project's tests run once before the work starts, and the line says so", () => {
+  const r = relay({ agent: null, turns: 0, tests: null, preparing: "tests", spans: [{ ready: true, from: NOW - M, to: NOW, live: true }] });
+  const v = appView(base({ relays: [r] }), opts);
+  assert.equal(v.detail, "Getting ready: the project's tests run once before the work starts.");
+  assert.deepEqual(v.timeline.spans.map((s) => s.name), ["Getting ready"]);
+  assert.equal(v.timeline.empty, null, "not \"Nothing ran\" while it gets ready");
+  assert.equal(momentAt(v, NOW - 30000).sentence, v.headline);
+  const noTests = appView(base({ relays: [relay({ agent: null, turns: 0, tests: null, preparing: "setup", spans: [] })] }), opts);
+  assert.equal(noTests.detail, "Getting ready.");
+  // Under the lens, after the fact: the tests ran first only when the project has tests.
+  const done = (noTests) => appView(base({ finished: [relay({ phase: "finished", status: "done", endedAt: NOW - H, spans: [{ ready: true, ...(noTests ? { noTests } : {}), from: NOW - 3 * H, to: NOW - 2 * H }, { agent: "codex", from: NOW - 2 * H, to: NOW - H }] })] }), opts);
+  assert.match(momentAt(done(false), NOW - 2.5 * H).sentence, /: the project's tests ran once first\.$/);
+  assert.equal(momentAt(done(true), NOW - 2.5 * H).sentence, "cli-baton was getting ready for “add CSV export to the reports page” in reports-app.");
+});
+
+test("a goal whose first line ends in a colon is quoted without it", () => {
+  const v = appView(base({ relays: [relay({ goal: "Fix these two bugs, both from our list:\n- the login\n- the export" })] }), opts);
+  assert.equal(v.headline, "Codex is working on “Fix these two bugs, both from our list” in reports-app.");
+});
+
 test("waiting for a reset: when it carries on, from the report's own reset time", () => {
   const v = appView(base({ relays: [relay({ phase: "waiting", status: "waiting", agent: null, waitingUntil: NOW + 80 * M })], agents: agents({ claude: { state: "cooling", until: NOW + 80 * M }, codex: { state: "cooling", until: NOW + 3 * H } }) }), opts);
   assert.equal(v.mood, "waiting");
