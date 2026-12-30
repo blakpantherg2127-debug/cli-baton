@@ -99,6 +99,60 @@ jobs:
       - name: Every command in the beta guide, in order, in an empty home
         run: node scripts/beta-check.mjs /tmp/stranger/node_modules/cli-baton/bin/cli-baton.js
 
+  install-line:
+    # The install line in README.md and docs/QUICKSTART.md, run as written on a clean runner of each system
+    # (the script from this commit, installing this commit), then what the README says comes next: doctor,
+    # upgrade and uninstall. Found reading them as a newcomer: nothing ran install.ps1 on Windows.
+    name: the README's install line on ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    env:
+      CLI_BATON_REPO: ${{ github.event.pull_request.head.repo.clone_url || format('https://github.com/{0}.git', github.repository) }}
+      CLI_BATON_REF: ${{ github.head_ref || github.ref_name }}
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+      - name: Install, check, upgrade and uninstall (macOS and Linux)
+        if: runner.os != 'Windows'
+        shell: bash
+        run: |
+          set -eu
+          export HOME="$RUNNER_TEMP/home"; mkdir -p "$HOME"
+          sh < scripts/install.sh
+          cli-baton version
+          cli-baton doctor | tee "$RUNNER_TEMP/doctor.txt"
+          grep -q "state" "$RUNNER_TEMP/doctor.txt"
+          cli-baton upgrade
+          cli-baton uninstall --yes
+          sleep 3
+          if command -v cli-baton >/dev/null 2>&1; then echo "the command is still there after uninstall"; exit 1; fi
+          if [ -e "$HOME/.cli-baton/app" ]; then echo "the app folder is still there after uninstall"; exit 1; fi
+          echo "installed, checked, upgraded and uninstalled as the README says"
+      - name: Install, check, upgrade and uninstall (Windows PowerShell)
+        if: runner.os == 'Windows'
+        shell: powershell
+        run: |
+          $env:USERPROFILE = "$env:RUNNER_TEMP\home"; New-Item -ItemType Directory -Force $env:USERPROFILE | Out-Null
+          # As `irm ... | iex` runs it: the script's text, run in this session.
+          Get-Content scripts\install.ps1 -Raw | Invoke-Expression
+          cli-baton version; if ($LASTEXITCODE -ne 0) { throw "cli-baton version failed" }
+          $doc = cli-baton doctor | Out-String; Write-Host $doc
+          if ($doc -notmatch "state") { throw "doctor didn't say where the state is" }
+          cli-baton upgrade; if ($LASTEXITCODE -ne 0) { throw "cli-baton upgrade failed" }
+          cli-baton uninstall --yes; if ($LASTEXITCODE -ne 0) { throw "cli-baton uninstall failed" }
+          for ($i = 0; $i -lt 40 -and (Test-Path "$env:USERPROFILE\.cli-baton\app"); $i++) { Start-Sleep -Milliseconds 500 }
+          if (Get-Command cli-baton -ErrorAction SilentlyContinue) { throw "the command is still there after uninstall" }
+          if (Test-Path "$env:USERPROFILE\.cli-baton\app") { throw "the app folder is still there after uninstall" }
+          Write-Host "installed, checked, upgraded and uninstalled as the README says"
+
   real-agent-kit-windows:
     # scripts\real-agent-run.ps1, the command the maintainer runs with signed-in Claude Code, run here in
     # Windows PowerShell with a stand-in `claude` (bench/stand-in-claude.mjs, behind a .cmd shim

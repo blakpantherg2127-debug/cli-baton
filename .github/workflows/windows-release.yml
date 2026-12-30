@@ -31,6 +31,7 @@ jobs:
           if ($env:VERSION -notmatch '^\d+\.\d+\.\d+$') { throw "a version looks like 0.2.0, not '$env:VERSION'" }
           $have = (Get-Content packages\core\package.json -Raw | ConvertFrom-Json).version
           if ($have -ne $env:VERSION) { throw "cli-baton here is $have, not $env:VERSION: the app's update check would offer the wrong one" }
+          if ($env:GITHUB_REF -ne "refs/tags/v$env:VERSION") { throw "this run is from $env:GITHUB_REF; start it from the tag v$env:VERSION (Use workflow from, then Tags), so the installer is built from what was released" }
           node packages\core\scripts\run-tests.mjs packages\core\test\app-release.test.js
       - name: Build (Windows' own C# compiler; Node and WebView2 checked against windows/pins.json)
         shell: powershell
