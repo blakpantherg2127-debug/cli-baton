@@ -155,6 +155,18 @@ export function turnSpans(st, now, alive) {
   else if (alive && st.inFlight?.target) out.push({ agent: st.inFlight.target, from: Number.isFinite(st.inFlight.startedAt) ? st.inFlight.startedAt : from, to: now, live: true });
   return out;
 }
+/** Each live requirement, whether its latest evidence held, and how it was shown, in words for the app. */
+function askedRows(L) {
+  return (L.items ?? []).filter((i) => i.status !== "superseded" && i.source !== "review").slice(0, 30).map((i) => {
+    const ev = [...(i.evidence ?? [])].reverse().find((e) => e.rev === L.rev) ?? null;
+    const q = ev?.quotes?.[0];
+    const how = !ev ? "not shown yet"
+      : ev.ok && ev.kind === "check" && ev.command ? `${String(ev.command).slice(0, 120)} passes`
+      : ev.ok && q ? `shown in ${q.file} line ${q.line}${ev.quotes.length > 1 ? ` and ${ev.quotes.length - 1} more` : ""}`
+      : String(ev.detail ?? "").replace(/`/g, "").slice(0, 160);
+    return { text: String(i.text ?? "").slice(0, 300), met: Boolean(ev?.ok), how };
+  });
+}
 /** What a relay is called: its id, or its branch when it works in your checkout and has none (D-297). */
 const refOf = (st) => st.id ?? st.branch ?? null;
 function relayRow(st, project, now, alive) {
@@ -176,6 +188,8 @@ function relayRow(st, project, now, alive) {
       : st.pendingVerification?.length ? { ok: false, full: false, problems: st.pendingVerification, note: null, checks: [], clean: null, sha: null } : null,
     // Relays from before D-168 stored git's progress lines in their message; shown without them.
     summary: st.summary ? gitError(st.summary) : null,
+    // What was asked, in the person's words, and how each was shown (found by hand: the page listed nothing).
+    asked: FINISHED.has(st.status) && st.ledger?.items?.length ? askedRows(st.ledger) : null,
     dismissed: Boolean(st.dismissedAt),
     // An in-place relay from before D-216 has no merge check: its target is the branch it started from.
     merge: st.merge ? { into: st.merge.into, clean: st.merge.clean, conflicts: st.merge.conflicts ?? [] } : !st.worktree && st.startBranch && st.branch ? { into: st.startBranch, clean: null, conflicts: [] } : null,
