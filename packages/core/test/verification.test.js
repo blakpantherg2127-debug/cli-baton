@@ -90,6 +90,7 @@ test("changing a protected file isn't done: the agent is told to restore it, and
   const { r, prompts, st } = await run(dir, [cheat], { check: ["node accept.js"], stallTurns: 3 });
   assert.equal(r.status, "stuck");
   assert.match(st.summary, /must not be changed, but were: accept\.js/);
+  assert.ok(st.why && !/`|\n/.test(st.why) && st.why.length <= 120, `a reason written for the app: ${st.why}`);
   assert.match(prompts[1], /Restore them \(git checkout [0-9a-f]+ -- <file>\)/);
   assert.equal(git(dir, "show", "main:accept.js"), ACCEPT.trim(), "the original check is untouched on your branch");
 });

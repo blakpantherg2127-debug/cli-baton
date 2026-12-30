@@ -37,6 +37,13 @@ test("the report carries spans on each relay, and the pause", async () => {
   assert.equal(after.paused, at);
 });
 
+test("the report carries a stopped relay's reason written for the app (D-358)", async () => {
+  const proj = tmp("app-why-");
+  writeRelay({ stateDir: join(proj, ".clibaton") }, { version: 1, repo: proj, goal: "Change x", branch: "baton/relay-w", status: "stuck", startedAt: 1, endedAt: 2, turns: [{ n: 1, target: "codex", at: 2 }], summary: "No progress in 4 turns.", why: "the agents made no progress in 4 turns" });
+  const d = await dashboardReport(fakeGw(), { cwds: [proj], quota: false, events: false, alive: () => false });
+  assert.equal(d.finished[0].why, "the agents made no progress in 4 turns");
+});
+
 test("/app serves the screen, its own files and the font, with no data and no inline script", async () => {
   const s = await serveDashboard({ gateway: fakeGw(), token: "app-page-token-0123456789abcd", port: 0, cwds: () => [] });
   try {

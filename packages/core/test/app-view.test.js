@@ -149,6 +149,20 @@ test("failed: what couldn't be finished, and its own first line of why", () => {
   assert.equal(v.needs[0].kind, "failed");
 });
 
+test("a stopped task says why in a sentence written for the app, never the relay's line cut in a word (D-358)", () => {
+  // Found for real: "… tests or the output they expect (snapshots, golden files) w…." on the app's screen.
+  const r = relay({ phase: "finished", status: "stuck", endedAt: NOW - H, why: "the agents made no progress in 4 turns", summary: "No progress in 4 turns (claude, codex): the same 3 tests fail: a > b, c > d, e > f. Work so far is on baton/relay-1." });
+  const v = appView(base({ finished: [r] }), opts);
+  assert.equal(v.headline, "“add CSV export to the reports page” couldn't be finished: the agents made no progress in 4 turns.");
+  assert.equal(v.needs[0].line, "Its work so far is on a branch of its own. Nothing was merged.");
+  // An older relay with only its log line: the first sentence, cut at a word when it is long, and never "….".
+  const long = "`npx vitest run` passes, but the task isn't verified after 2 tries on the same code: tests or the output they expect (snapshots, golden files) were changed, and the original tests fail. More.";
+  const old = appView(base({ finished: [relay({ phase: "finished", status: "stuck", endedAt: NOW - H, summary: long })] }), opts);
+  assert.doesNotMatch(old.headline, /…\./);
+  assert.doesNotMatch(old.headline, /\b[a-z]…/, "not cut in the middle of a word");
+  assert.doesNotMatch(old.needs[0].line, /`/, "no backticks from the log line");
+});
+
 test("an unfinished task says why in plain words, never the relay's own log line", () => {
   // Seen in a first-time run: the summary of a relay whose work couldn't be shown to do what was asked.
   const summary = "`npm test` passes on commit 540ee84, but after 3 checks the work still isn't shown to do what was asked: R1 \"Show the delivery date at checkout.\" (no verdict).";
