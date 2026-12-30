@@ -66,7 +66,7 @@ import { appendEvent, makeEvent } from "./events.js";
 import { createWebhookSender } from "./webhooks.js";
 import { relayTitle } from "./relay-status.js";
 import { RE as HANDOFF_RE, isAsk, isOwnPrompt } from "./handoff.js";
-import { checkers, material, evidenceDeps, ask, implementerAdapters, addTime } from "./certify.js";
+import { checkers, nobodyChecked, material, evidenceDeps, ask, implementerAdapters, addTime } from "./certify.js";
 export { FINAL_STATUSES, RELAY_EXIT, exitCodeFor, queueExitCode } from "./relay-status.js";
 import { mkdtempSync } from "node:fs";
 import { trackRecordFor, taskKind, langOf } from "./track-record.js";
@@ -1531,7 +1531,7 @@ async function runRelay(gw, o) {
           const w = await waitForChecker(cooling, "agent that checks the work");
           if (w === "retry") continue;
           if (w) return w;
-          return await finish("unverified", `${stands(st, ` on commit ${head}`)}, but no agent could check the work against what was asked, so it isn't verified (passing tests alone don't show the task is done). Not done: sign in another agent and run \`cli-baton relay --resume\`, or check branch ${st.branch} yourself.`);
+          return await finish("unverified", `${stands(st, ` on commit ${head}`)}, but ${nobodyChecked(st)}, so it isn't verified (passing tests alone don't show the task is done). Not done: sign in another agent and run \`cli-baton relay --resume\`, or check branch ${st.branch} yourself.`);
         }
         delete st.pendingApproval;
         if (answer.missing.length) {
@@ -1564,7 +1564,7 @@ async function runRelay(gw, o) {
         if (w === "retry") continue;
         if (w) return w;
         const impl = [...implementerAdapters(gw, st, implementer)].join(" and ");
-        const why = c.all ? `${c.all === 1 ? "the one that could" : "none of those that could"} didn't answer` : st.review.by ? `--review-by names no agent other than ${impl}` : "no other agent is set up";
+        const why = c.all ? `${c.all === 1 ? "the one that could" : "none of those that could"} didn't answer` : st.review.by ? `--review-by names no agent other than ${impl}` : st.on?.length ? `none of the agents you named (${st.on.join(", ")}) is different from ${impl}` : "no other agent is set up";
         return await finish("needs-review", `${stands(st, ` on commit ${head}`)}, but --review needs an approval from an agent other than ${impl}, and ${why}. Not done until it is reviewed: sign in another agent${st.review.by ? " or change --review-by" : ""}, then run \`cli-baton relay --resume\` to get the review (or review branch ${st.branch} yourself).`);
       }
       delete st.pendingApproval;

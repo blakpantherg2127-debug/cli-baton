@@ -13,6 +13,9 @@ import { sameEnding } from "../src/relay.js";
 import { createGateway } from "../src/index.js";
 import { relay, readRelay } from "../src/relay.js";
 
+/** The agents a test names, plus the read-only checkers it set up: since D-356 a check stays with the named agents. */
+const withJudges = (gw, on) => [...on, ...gw.status().targets.filter((t) => !t.capabilities?.agentMode).map((t) => t.target)];
+
 const quote = [{ file: "test.js", line: 1, quote: "const { add } = require('./math');" }];
 const files = { "test.js": ["const { add } = require('./math');"] };
 
@@ -163,7 +166,7 @@ async function relayed(dir, answer, goal) {
   const gw = await createGateway({ adapters, detect: false, now: () => clock.t, stateDir: join(dir, ".clibaton"), sharedStateDir: false,
     config: { targets: Object.fromEntries(adapters.map((a) => [a.id, { adapter: a.id, provider: a.id }])) } });
   try {
-    const r = await relay(gw, { cwd: dir, goal, verify: "node test.js", on: ["aa"], verifyRounds: 1, stallTurns: 9, setup: "none", now: () => clock.t, sleep: async (ms) => { clock.t += ms; }, out: { write() {} }, info: process.env.RELAY_DEBUG ? (s) => console.error(s) : () => {} });
+    const r = await relay(gw, { cwd: dir, goal, verify: "node test.js", on: withJudges(gw, ["aa"]), verifyRounds: 1, stallTurns: 9, setup: "none", now: () => clock.t, sleep: async (ms) => { clock.t += ms; }, out: { write() {} }, info: process.env.RELAY_DEBUG ? (s) => console.error(s) : () => {} });
     return { r, st: readRelay(gw), work, checks };
   } finally { await gw.close(); }
 }

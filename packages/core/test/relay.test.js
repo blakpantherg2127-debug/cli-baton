@@ -184,7 +184,7 @@ test("relay --review: a different agent reviews the diff when tests pass; its is
   try {
     writeFileSync(join(dir, "SPEC.md"), "Each step line ends with the word step.\n");
     git(dir, "add", "-A"); git(dir, "commit", "-q", "-m", "spec");
-    const r = await relay(gw, { ...quiet, cwd: dir, goal: "Write three steps. See SPEC.md.", verify: "node check.js", on: ["aa"], review: true, now: () => clock.t });
+    const r = await relay(gw, { ...quiet, cwd: dir, goal: "Write three steps. See SPEC.md.", verify: "node check.js", on: ["aa"], review: true, reviewBy: "rev", now: () => clock.t });
     assert.equal(r.status, "done");
     const st = readRelay(gw);
     assert.deepEqual(st.reviews.map((x) => [x.by, x.approve]), [["rev", false], ["rev", true]]);
@@ -203,7 +203,7 @@ test("relay --review: rejected after the last round is changes-requested, and wi
   const gw = await createGateway({ adapters: [agent("aa", { clock, log }), picky], detect: false, now: () => clock.t, stateDir: join(dir, ".clibaton"), sharedStateDir: false,
     config: { targets: { aa: { adapter: "aa", provider: "a" }, rev: { adapter: "rev", provider: "r" } } } });
   try {
-    const r = await relay(gw, { ...quiet, cwd: dir, goal: "Write three steps.", verify: "node check.js", on: ["aa"], review: true, reviewRounds: 2, now: () => clock.t });
+    const r = await relay(gw, { ...quiet, cwd: dir, goal: "Write three steps.", verify: "node check.js", on: ["aa"], review: true, reviewBy: "rev", reviewRounds: 2, now: () => clock.t });
     assert.equal(r.status, "changes-requested");
     assert.deepEqual(r.reviewOpen, ["never happy"]);
     assert.equal(readRelay(gw).reviews.length, 2);
@@ -367,7 +367,7 @@ test("relay: a check that doesn't finish this turn (output over its limit) never
   const gw = await createGateway({ adapters: [worker, reviewer], detect: false, now: () => clock.t, stateDir: join(dir, ".clibaton"), sharedStateDir: false,
     config: { targets: { aa: { adapter: "aa", provider: "a" }, rev: { adapter: "rev", provider: "r" } } } });
   try {
-    const r = await relay(gw, { ...quiet, cwd: dir, goal: "Write three steps.", verify: "node check.js", on: ["aa"], review: true, now: () => clock.t });
+    const r = await relay(gw, { ...quiet, cwd: dir, goal: "Write three steps.", verify: "node check.js", on: ["aa"], review: true, reviewBy: "rev", now: () => clock.t });
     assert.equal(r.status, "done");
     const st = readRelay(gw);
     assert.equal(st.turns[1].tests.incomplete, "OUTPUT_TOO_LARGE");
