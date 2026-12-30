@@ -3,6 +3,7 @@
 // reset time, what the relays spent, and every task's verification result. Loopback only; the
 // page holds no data, and /dashboard.json needs the bearer token (passed in the URL fragment, which
 // never reaches a server log), like `quota --serve`.
+import { prReady, changedFiles } from "./pr-ready.js";
 import { many, NEEDS_YOU, windowLabel, limitName } from "./words.js";
 import { createServer } from "node:http";
 import { randomBytes } from "node:crypto";
@@ -249,6 +250,13 @@ export async function dashboardReport(gw, { cwds = [], projects = null, now = Da
   // Done work still waiting to be merged (the last 7 days): its branch isn't in its target yet (D-174).
   await Promise.all(finished.filter((r) => r.status === "done" && r.branch && r.merge?.into && r.repo && now - (r.endedAt ?? 0) < 7 * 86400000)
     .map(async (r) => { r.merged = await mergedInto(r.repo, r.branch, r.merge.into); }));
+  // Done work not merged yet: what it changed, and whether a pull request can be opened here (found by hand:
+  // "Review" showed nothing to review, and "Open a pull request" failed without a word).
+  await Promise.all(finished.filter((r) => r.merged === false && !r.pr).map(async (r) => {
+    r.changed = await changedFiles(r.repo, r.merge.into, r.branch).catch(() => null);
+    const ready = await prReady(r.repo, gw.env ?? process.env, now).catch(() => ({ ok: false, why: null }));
+    r.prReady = ready.ok; r.prWhy = ready.ok ? null : ready.why ?? null;
+  }));
   // Claude Code and Codex sessions that stopped at a usage limit and nothing finished: one click
   // starts `relay --pickup` there (D-174). Sessions cli-baton ran itself are never offered.
   let stopped = [];
@@ -613,6 +621,14 @@ export function launchPickupRelay({ cwd, tool, file, node = process.execPath, en
   } finally { closeSync(log); }
 }
 
+/** Opens a folder in the computer's own file manager, with no shell between. */
+export function openFolderHere(path) {
+  const [bin, args] = process.platform === "win32" ? ["explorer.exe", [path]] : process.platform === "darwin" ? ["open", [path]] : ["xdg-open", [path]];
+  const child = spawn(bin, args, { stdio: "ignore", detached: true, windowsHide: false });
+  child.on("error", () => {});
+  child.unref();
+}
+
 function readBody(req, limit = 16384) {
   return new Promise((ok, fail) => {
     let size = 0; const parts = [];
@@ -623,7 +639,7 @@ function readBody(req, limit = 16384) {
 }
 
 /** Starts the dashboard. Returns { url, close }. `launch` starts a resumed relay (see launchResume); tests pass their own. */
-export async function serveDashboard({ gateway, token, host = "127.0.0.1", port = 4120, cwds = () => [], alive, launch = launchResume, launchPickup = launchPickupRelay, launchPr = launchOpenPr, launchCli = launchCliCommand, remote = null, now: clock = Date.now }) {
+export async function serveDashboard({ gateway, token, host = "127.0.0.1", port = 4120, cwds = () => [], alive, launch = launchResume, launchPickup = launchPickupRelay, launchPr = launchOpenPr, launchCli = launchCliCommand, openFolder = openFolderHere, remote = null, now: clock = Date.now }) {
   if (!LOOPBACK.has(host)) throw new GatewayError(`refusing to listen on ${host}: the dashboard is loopback only`, { code: "CONFIG_INVALID" });
   if (!token) throw new GatewayError("the dashboard needs a token", { code: "CONFIG_INVALID" });
   // Another device (D-186): only with remote set (dashboard --lan or --tailscale), only private LAN
@@ -702,6 +718,13 @@ export async function serveDashboard({ gateway, token, host = "127.0.0.1", port 
           reading = Promise.resolve().then(() => gateway.quota({ refresh: true })).catch(() => {}).finally(() => { reading = null; });
         }
         const body = await dashboardReport(gateway, { cwds: typeof cwds === "function" ? cwds() : cwds, refresh: false, ...(alive ? { alive } : {}) });
+        // A pull request being opened from the page: said while its process runs (found by hand: nothing followed).
+        for (const r of body.finished ?? []) {
+          const key = `${resolve(r.path ?? "")}|${r.ref}`, pid = prOpening.get(key);
+          if (pid == null) continue;
+          r.prOpening = pid === "starting" || isAlive(pid);
+          if (!r.prOpening) prOpening.delete(key);
+        }
         if (remote) body.access = { via: a.via, devices: remote.pairing.list(), urls: remote.urls ?? [], ...(a.device ? { you: a.device.id } : {}) };
         res.writeHead(200, { ...sec, "content-type": "application/json" });
         return res.end(JSON.stringify(body));
@@ -789,6 +812,19 @@ export async function serveDashboard({ gateway, token, host = "127.0.0.1", port 
         if (!started?.pid) { resumed.delete(key); return send(500, { ok: false, reason: "the relay process did not start" }); }
         resumed.set(key, started.pid);
         return send(200, { ok: true, pid: started.pid, ...(started.log ? { log: started.log } : {}) });
+      }
+      // Open a project's folder (found by hand: "Review" had no way to get to the work). Only a folder this
+      // dashboard knows, and only from this computer's own page.
+      if (req.method === "POST" && url.pathname === "/open-folder") {
+        const a = allow(req, { post: true });
+        if (!a.ok) return refuse(a);
+        if (a.via !== "token") return send(403, { ok: false, reason: "a folder is opened on the computer running cli-baton" });
+        let ask;
+        try { ask = JSON.parse(await readBody(req)); } catch (e) { return send(e.status ?? 400, { ok: false, reason: "the request is not JSON" }); }
+        const path = typeof ask?.project === "string" && ask.project ? resolve(ask.project) : "";
+        if (!path || !(typeof cwds === "function" ? cwds() : cwds).map((c) => resolve(c)).includes(path)) return send(404, { ok: false, reason: "not a project folder this dashboard knows" });
+        await openFolder(path);
+        return send(200, { ok: true });
       }
       // Create PR (D-185): open the draft pull request for done work that isn't merged, only for a
       // relay this dashboard's own report lists as done, not merged, with turns. One at a time per relay.

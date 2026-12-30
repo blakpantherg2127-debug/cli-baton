@@ -42,7 +42,8 @@ const report = (now, over = {}) => ({ at: now, firstVisit: false, paused: null, 
 /** Each state, at a time of day, with the report it shows. */
 function scenarios() {
   const night = day(3, 6);
-  const csv = relay({ id: "r0", ref: "r0", goal: "Add CSV export to the reports page", phase: "finished", status: "done", agent: null, endedAt: day(1, 12), tests: "0 failed, 22 passed", verification: { ok: true, full: true, checks: [{ command: "npm test", ok: true }] }, merged: false, spans: [{ agent: "sonnet", from: day(23, 14, 28), to: day(1, 12) }] });
+  const csv = relay({ id: "r0", ref: "r0", goal: "Add CSV export to the reports page", phase: "finished", status: "done", agent: null, endedAt: day(1, 12), tests: "0 failed, 22 passed", verification: { ok: true, full: true, checks: [{ command: "npm test", ok: true }] }, merged: false, spans: [{ agent: "sonnet", from: day(23, 14, 28), to: day(1, 12) }],
+    repo: "C:\\work\\reports-app", prReady: false, prWhy: "This project has no GitHub remote, so there is no pull request to open.", changed: { files: [{ file: "src/reports/export.js", added: 64, removed: 3 }, { file: "src/reports/page.js", added: 9, removed: 1 }, { file: "test/export.test.js", added: 41, removed: 0 }], added: 114, removed: 4, more: 0 } });
   const checkout = relay({ id: "r2", ref: "r2", project: "shop", path: "C:\\work\\shop", goal: "Show the delivery date at checkout", spans: [{ agent: "sonnet", from: day(1, 20), to: day(2, 41) }, { agent: "codex", from: day(2, 41), to: night, live: true }], startedAt: day(1, 20) });
   return {
     "running-night": { now: night, report: report(night, { relays: [checkout], finished: [csv], stopped: [{ tool: "claude", sessionId: "s1", cwd: "C:\\work\\shop", at: day(2, 41), ask: "Show the delivery date at checkout", busy: true }], agents: [claude({ state: "cooling", until: day(4, 20) }), codex({ window: { name: "five_hour", usedPercent: 38, resetsAt: day(6, 10) } }), agy()] }) },

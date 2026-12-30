@@ -171,3 +171,11 @@ body:has(.app.panel) { overflow: auto; }
 .panel-acts { display: flex; gap: 8px; padding: 6px 16px 18px; margin-top: auto; }
 .panel-acts .do.quiet { color: var(--on-sky); box-shadow: inset 0 0 0 1.5px #ffffff66; }
 .app.panel .toast { position: fixed; bottom: 70px; }
+/* Review of done work: changed files and the commands to look at it and keep it. */
+.li .review { margin-top: 8px; font-size: 13px; color: var(--ink-2); display: grid; gap: 6px; }
+.li .review .files { list-style: none; margin: 0; padding: 0; max-height: 30vh; overflow: auto; }
+.li .review .files code, .li .review .cmd code { font-family: "Cascadia Mono", Consolas, monospace; font-size: 12px; overflow-wrap: anywhere; }
+.li .review .count { color: var(--ink-2); }
+.li .review .cmd { display: grid; grid-template-columns: 1fr auto; column-gap: 8px; align-items: center; }
+.li .review .cmd small { grid-column: 1 / -1; }
+.li .review .state { color: var(--ink); font-weight: 600; }

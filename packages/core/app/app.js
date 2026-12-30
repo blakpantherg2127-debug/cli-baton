@@ -163,7 +163,7 @@ async function act(a, btn) {
   if (btn) btn.disabled = true;
   try {
     const r = await api(a.path, a.body);
-    toast({ "/pickup": "Started: another agent is finishing it on a branch of its own.", "/resume": "Resumed where it stopped.", "/pr": "Opening the pull request…", "/hand-over": "Asking the session to finish its step and hand over…", "/dismiss": "Left out of the list. Nothing was deleted.", "/settings": "Settings are back to the defaults. The old file is kept beside the new one." }[a.path] ?? "Done.");
+    toast({ "/pickup": "Started: another agent is finishing it on a branch of its own.", "/resume": "Resumed where it stopped.", "/pr": "Opening the pull request…", "/open-folder": "Opening the folder…", "/hand-over": "Asking the session to finish its step and hand over…", "/dismiss": "Left out of the list. Nothing was deleted.", "/settings": "Settings are back to the defaults. The old file is kept beside the new one." }[a.path] ?? "Done.");
     if (r?.log) console.info("log:", r.log);
   } catch (e) { toast(e.message); if (btn) btn.disabled = false; return; }
   await load();
@@ -279,10 +279,34 @@ function finishedPage() {
         el("p", {}, ["Branch ", el("code", { text: f.branch ?? "unknown" }), f.into ? [" from ", el("code", { text: f.into })] : null, f.merged ? ", already merged." : f.pr ? ". " : ", not merged yet."]),
         f.pr ? el("p", {}, ["Pull request: ", el("a", { href: f.pr, target: "_blank", rel: "noopener noreferrer", text: f.pr })]) : null,
         ...f.checks.map((c) => el("p", {}, [c.ok ? "✓ " : "✗ ", el("code", { text: c.command })])),
-        ...f.problems.map((p) => el("p", { text: `! ${p}` }))])
+        ...f.problems.map((p) => el("p", { text: `! ${p}` }))]),
+      reviewPart(f)
     ]),
     el("div", { class: "acts" }, actionButtons(f.actions))
   ]))];
+}
+
+/** What the work changed, how to look at it and keep it, and where the pull request stands (found by hand: nothing to review). */
+function reviewPart(f) {
+  if (!f.changed && !f.commands?.length && !f.prWhy && !f.prState) return null;
+  const files = f.changed?.files?.length ? el("ul", { class: "files" }, [
+    ...f.changed.files.map((x) => el("li", {}, [el("code", { text: x.file }), el("span", { class: "count", text: ` +${x.added} −${x.removed}` })])),
+    f.changed.more ? el("li", { text: `and ${f.changed.more} more files` }) : null
+  ]) : null;
+  const copyRow = (c) => el("div", { class: "cmd" }, [el("small", { text: c.label }), el("code", { text: c.command }),
+    el("button", { type: "button", class: "do quiet copy", onclick: (e) => copyText(c.command, e.currentTarget) }, "Copy")]);
+  return el("div", { class: "review" }, [
+    f.changed ? el("p", { text: `${f.changed.files.length + (f.changed.more || 0)} file${f.changed.files.length + (f.changed.more || 0) === 1 ? "" : "s"} changed: ${f.changed.added} lines added, ${f.changed.removed} removed.` }) : null,
+    files,
+    f.prState ? el("p", { class: "state", role: "status", text: f.prState }) : null,
+    f.prWhy ? el("p", { text: `${f.prWhy} To look at the work and keep it, copy these:` }) : null,
+    ...(f.commands ?? []).map(copyRow)
+  ]);
+}
+
+async function copyText(text, btn) {
+  try { await navigator.clipboard.writeText(text); btn.textContent = "Copied"; } catch { btn.textContent = "Copy failed"; }
+  setTimeout(() => { btn.textContent = "Copy"; }, 2000);
 }
 
 function agentsPage() {
