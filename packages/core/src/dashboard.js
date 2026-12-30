@@ -21,7 +21,7 @@ import { join, resolve, basename, dirname, extname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { tokenMatches } from "./server.js";
 import { listRelays, writeRelay, gitError } from "./relay.js";
-import { keepWork, undoKeep, undoCheck, finishHalfway } from "./keep.js";
+import { keepWork, undoKeep, keepCheck, undoCheck, finishHalfway, keepPlace } from "./keep.js";
 import { readQueue } from "./relay-queue.js";
 import { readRegistry, pidAlive } from "./supervise.js";
 import { quotaReport } from "./quota-view.js";
@@ -263,7 +263,7 @@ function relayRow(st, project, now, alive) {
     asked: FINISHED.has(st.status) && st.ledger?.items?.length ? askedRows(st.ledger) : null,
     dismissed: Boolean(st.dismissedAt),
     // Put into the person's branch from the app (D-362), and whether that is still being finished or put back.
-    kept: st.kept ? { into: st.kept.into, at: st.kept.at ?? null, how: st.kept.how } : null, halfway: Boolean(st.keeping || st.undoing),
+    kept: st.kept ? { into: st.kept.into, at: st.kept.at ?? null, how: st.kept.how } : null, halfway: Boolean(st.keeping || st.undoing), stopped: st.stopped?.left?.length ? { what: st.stopped.what === "undo" ? "undo" : "keep", left: st.stopped.left.slice(0, 20).map(String) } : null,
     // An in-place relay from before D-216 has no merge check: its target is the branch it started from.
     merge: st.merge ? { into: st.merge.into, clean: st.merge.clean, conflicts: st.merge.conflicts ?? [] } : !st.worktree && st.startBranch && st.branch ? { into: st.startBranch, clean: null, conflicts: [] } : null,
     // The draft pull request `relay --pr` or the Create PR button opened (D-185); https only.
@@ -762,7 +762,7 @@ export async function serveDashboard({ gateway, token, host = "127.0.0.1", port 
   const onceCodes = new Map();
   const resumed = new Map(); // `${path}|${id}` → pid of the process this dashboard started (or "starting")
   const prOpening = new Map(); // the same for Create PR (D-185): one at a time per relay
-  const keeping = new Set(); // Keep it and Undo it, one at a time per relay (D-362)
+  const keeping = new Set(); // Keep it and Undo it, one at a time per folder (D-362)
   const isAlive = alive ?? pidAlive;
   let origins = new Set(), hosts = new Set();
   const loopbackPeer = (req) => LOOPBACK.has(String(req.socket.remoteAddress ?? "").replace(/^::ffff:/, ""));
@@ -1022,7 +1022,7 @@ export async function serveDashboard({ gateway, token, host = "127.0.0.1", port 
       }
       // Keep it and Undo it (D-362): finished work into the person's own branch, and back out. Only from this
       // computer's own page, one at a time per relay, after a stop halfway is finished or put back.
-      if (req.method === "POST" && (url.pathname === "/keep" || url.pathname === "/undo")) {
+      if (req.method === "POST" && (url.pathname === "/keep" || url.pathname === "/undo" || url.pathname === "/keep/check")) {
         const a = allow(req, { post: true });
         if (!a.ok) return refuse(a);
         if (a.via !== "token") return send(403, { ok: false, reason: "work is kept and taken back out on the computer running cli-baton" });
@@ -1035,16 +1035,22 @@ export async function serveDashboard({ gateway, token, host = "127.0.0.1", port 
         const view = { stateDir: projectStateDir(path) };
         const st = listRelays(view).find((x) => String(refOf(x)) === id);
         if (!st) return send(404, { ok: false, reason: `no relay ${id} in ${path}` });
-        const key = `${path}|${id}`;
-        if (keeping.has(key)) return send(409, { ok: false, reason: "This is already being done." });
+        const env = gateway.env ?? process.env;
+        const runningNow = async () => (await dashboardReport(gateway, { cwds: folders, quota: false, events: false, sessions: false, learnMerges: false, ...(alive ? { alive } : {}) })).relays.filter((r) => r.phase === "running" || r.phase === "waiting").map((r) => ({ path: r.repo ?? r.path }));
+        // Whether a refusal still holds, so the page can keep it beside the button until it doesn't. Changes nothing.
+        if (url.pathname === "/keep/check") {
+          const r = ask?.what === "undo" ? await undoCheck(st, path, { env, running: await runningNow() }) : await keepCheck(st, path, { env, running: await runningNow(), tip });
+          return send(200, r.ok ? { ok: true } : { ok: false, reason: r.why });
+        }
+        // One at a time in each folder, whichever task it is for (two finished tasks can share a folder).
+        const key = keepPlace(st, path).dir;
+        if (keeping.has(key)) return send(409, { ok: false, reason: "Something is already being kept or taken out in this folder. Try again in a moment." });
         keeping.add(key);
         try {
           const save = (next) => writeRelay(view, next);
-          if (st.keeping || st.undoing) await finishHalfway(st, path, { save, env: gateway.env ?? process.env });
+          if (st.keeping || st.undoing) await finishHalfway(st, path, { save, env });
           const fresh = listRelays(view).find((x) => String(refOf(x)) === id) ?? st;
-          const d = await dashboardReport(gateway, { cwds: folders, quota: false, events: false, sessions: false, learnMerges: false, ...(alive ? { alive } : {}) });
-          const running = d.relays.filter((r) => r.phase === "running" || r.phase === "waiting").map((r) => ({ path: r.repo ?? r.path }));
-          const env = gateway.env ?? process.env;
+          const running = await runningNow();
           const r = url.pathname === "/keep" ? await keepWork(fresh, path, { save, env, running, tip, now: clock }) : await undoKeep(fresh, path, { save, env, running, now: clock });
           return send(r.ok ? 200 : 409, r.ok ? { ok: true, text: r.text } : { ok: false, reason: r.why });
         } finally { keeping.delete(key); }

@@ -86,7 +86,7 @@ test("when the branch moved on, Keep it makes one merge commit with no editor an
 
 test("Keep it changes nothing, and says why, when the folder isn't ready", async (t) => {
   const cases = [
-    ["changes not saved in git", (p) => writeFileSync(join(p.dir, "notes.txt"), "unsaved\n"), /not saved in git/],
+    ["their own unsaved changes in a file the work changes", (p) => writeFileSync(join(p.dir, "cart.js"), "unsaved\n"), /Your own changes to cart\.js/],
     ["another branch checked out", (p) => git(p.dir, "switch", "-q", "-c", "other"), /on the branch other/],
     ["a merge under way", (p) => { git(p.dir, "switch", "-q", "-c", "side"); writeFileSync(join(p.dir, "notes.txt"), "side\n"); git(p.dir, "commit", "-q", "-am", "side"); git(p.dir, "switch", "-q", "main"); writeFileSync(join(p.dir, "notes.txt"), "main\n"); git(p.dir, "commit", "-q", "-am", "main"); try { git(p.dir, "merge", "side"); } catch { /* conflict: the merge stays under way */ } }, /middle of a merge/],
     ["conflicts with the branch", (p) => { writeFileSync(join(p.dir, "cart.js"), "let items = [1];\nexport default items;\n"); git(p.dir, "commit", "-q", "-am", "my change"); }, /changed in both \(cart\.js\)/],
@@ -159,33 +159,33 @@ test("Undo it never drops work made after Keep it, and never moves back what was
 });
 
 test("a Keep it stopped halfway is finished or put back at the next look", async () => {
-  // Stopped after the merge, before the record said so: finished.
+  // Stopped after the step, before the record said so: finished.
   const p = project();
   const before = git(p.dir, "rev-parse", "main"), tip = git(p.dir, "rev-parse", "baton/relay-k1");
   git(p.dir, "merge", "-q", "--ff-only", tip);
-  p.box.st = { ...p.box.st, keeping: { at: 1, dir: p.dir, into: "main", branch: "baton/relay-k1", from: "main", tip, before, how: "fast-forward" } };
+  p.box.st = { ...p.box.st, keeping: { at: 1, dir: p.dir, into: "main", branch: "baton/relay-k1", from: "main", tip, before, head: before, commit: tip, how: "fast-forward" } };
   assert.equal(await finishHalfway(p.box.st, p.dir, { save: p.box.save, env: env() }), "finished");
   assert.equal(p.box.st.kept.after, tip);
   assert.equal(p.box.st.keeping, undefined);
 
-  // Work done in place, stopped after going back to main, before the merge: put back on the relay's branch.
+  // Stopped before the step: nothing of it is in git, and nothing in the folder is touched.
   const q = project({ inPlace: true });
   const qtip = git(q.dir, "rev-parse", "baton/relay-k1"), qbefore = git(q.dir, "rev-parse", "main");
-  git(q.dir, "switch", "-q", "main");
-  q.box.st = { ...q.box.st, keeping: { at: 1, dir: q.dir, into: "main", branch: "baton/relay-k1", from: "baton/relay-k1", tip: qtip, before: qbefore, how: "fast-forward" } };
+  q.box.st = { ...q.box.st, keeping: { at: 1, dir: q.dir, into: "main", branch: "baton/relay-k1", from: "baton/relay-k1", tip: qtip, before: qbefore, head: qtip, commit: qtip, how: "fast-forward" } };
   assert.equal(await finishHalfway(q.box.st, q.dir, { save: q.box.save, env: env() }), "put back");
   assert.equal(git(q.dir, "branch", "--show-current"), "baton/relay-k1");
   assert.equal(git(q.dir, "rev-parse", "main"), qbefore);
   assert.equal(git(q.dir, "status", "--porcelain"), "");
 
-  // A merge commit left under way: called off, and nothing of the person's changed.
+  // Stopped while writing the files of a merge: what the step wrote is put back, and only that.
   const r = project();
   writeFileSync(join(r.dir, "notes.txt"), "mine, later\n"); git(r.dir, "commit", "-q", "-am", "later");
-  const rbefore = git(r.dir, "rev-parse", "main"), rtip = git(r.dir, "rev-parse", "baton/relay-k1");
-  git(r.dir, "merge", "--no-commit", "--no-ff", rtip);
-  r.box.st = { ...r.box.st, keeping: { at: 1, dir: r.dir, into: "main", branch: "baton/relay-k1", from: "main", tip: rtip, before: rbefore, how: "merge" } };
+  const rc = await run(keepCheck, r);
+  const rtip = rc.tip, rhead = rc.head;
+  writeFileSync(join(r.dir, "cart.js"), git(r.dir, "show", `${rtip}:cart.js`) + "\n"); // as the step writes it
+  r.box.st = { ...r.box.st, keeping: { at: 1, dir: r.dir, into: "main", branch: "baton/relay-k1", from: "main", tip: rtip, before: rhead, head: rhead, commit: rtip, how: "fast-forward" } };
   assert.equal(await finishHalfway(r.box.st, r.dir, { save: r.box.save, env: env() }), "put back");
-  assert.equal(git(r.dir, "rev-parse", "main"), rbefore);
+  assert.equal(git(r.dir, "rev-parse", "main"), rhead);
   assert.equal(git(r.dir, "status", "--porcelain"), "");
   assert.equal(readFileSync(join(r.dir, "notes.txt"), "utf8"), "mine, later\n");
 });
@@ -224,10 +224,11 @@ test("a folder that is itself a git worktree: kept and taken out there, the main
   assert.equal(k.ok, true, k.why);
   assert.match(readFileSync(join(linked, "cart.js"), "utf8"), /add/);
   assert.equal(git(p.dir, "rev-parse", "main"), mainBefore, "the main checkout's branch is as it was");
-  writeFileSync(join(linked, "notes.txt"), "unsaved\n");
+  writeFileSync(join(linked, "cart.js"), "unsaved\n");
   const u = await undoKeep(box.st, linked, { save: box.save, env: env() });
-  assert.equal(u.ok, false, "unsaved work there: nothing changed");
-  assert.match(u.why, /not saved in git/);
+  assert.equal(u.ok, false, "unsaved work in a file it would take out: nothing changed");
+  assert.match(u.why, /cart\.js/);
+  assert.equal(readFileSync(join(linked, "cart.js"), "utf8"), "unsaved\n");
 });
 
 test("the app's page offers Keep it on finished work and Undo it after, and folds the commands away; only this computer's own page can press them", async () => {
@@ -236,9 +237,13 @@ test("the app's page offers Keep it on finished work and Undo it after, and fold
   const view = (r) => appView({ at: Date.now(), relays: [], agents: [], finished: [r] }, { now: Date.now() }).finished[0];
   assert.deepEqual(view(row).actions[0], { label: "Keep it", path: "/keep", body: { project: "/p", id: "k1", tip: "a".repeat(40) } });
   assert.ok(!view({ ...row, merged: true, kept: { into: "main", at: 1 } }).actions.some((a) => a.label === "Keep it"));
-  assert.equal(view({ ...row, merged: true, kept: { into: "main", at: 1 } }).actions[0].label, "Undo it");
-  assert.ok(!view({ ...row, halfway: true }).actions.some((a) => /Keep|Undo/.test(a.label)), "nothing to press while it is being finished");
-  assert.match(view({ ...row, halfway: true }).prState, /stopped halfway/);
+  const kept = view({ ...row, merged: true, kept: { into: "main", at: new Date(2026, 11, 30, 8, 10).getTime() } });
+  assert.deepEqual(kept.actions.map((a) => a.label).slice(0, 2), ["Open the folder", "Undo it"], "once kept: the folder first, Undo the quiet one");
+  assert.match(kept.card, /is in main/, "Home says where it is, not that it is ready");
+  assert.match(kept.line, /^In main since 8:10/);
+  assert.ok(!view({ ...row, halfway: true }).actions.some((a) => /Keep|Undo/.test(a.label)), "nothing to press while it is being done");
+  assert.match(view({ ...row, halfway: true }).prState, /close cli-baton and start it again/, "says what to do when it stays");
+  assert.match(view({ ...row, stopped: { what: "keep", left: ["cart.js"] } }).prState, /Keep it stopped halfway\. cart\.js changed since, so it was left as it is/);
   const app = readFileSync(new URL("../app/app.js", import.meta.url), "utf8");
   assert.match(app, /el\("details", \{ class: "byhand"/, "the commands stay, folded away");
 
@@ -254,6 +259,15 @@ test("the app's page offers Keep it on finished work and Undo it after, and fold
   try {
     assert.equal((await post("/keep", {})).status, 401, "no token");
     assert.equal((await post("/keep", { authorization: `Bearer ${token}`, origin: "https://evil.example" })).status, 403, "another site");
+    // A refusal is asked again, and holds until it doesn't: the page keeps it beside the button till then.
+    writeFileSync(join(p.dir, "cart.js"), "mine\n");
+    const refused = await post("/keep", { authorization: `Bearer ${token}`, origin: s.url });
+    assert.equal(refused.status, 409);
+    assert.match((await refused.json()).reason, /cart\.js/);
+    assert.equal((await (await post("/keep/check", { authorization: `Bearer ${token}`, origin: s.url })).json()).ok, false, "still holds");
+    git(p.dir, "checkout", "--", "cart.js");
+    assert.equal((await (await post("/keep/check", { authorization: `Bearer ${token}`, origin: s.url })).json()).ok, true, "no longer holds");
+    assert.match(readFileSync(new URL("../app/app.js", import.meta.url), "utf8"), /class: "refused", role: "status"/, "shown beside the button");
     const k = await post("/keep", { authorization: `Bearer ${token}`, origin: s.url });
     const kj = await k.json();
     assert.equal(k.status, 200, JSON.stringify(kj));
@@ -279,7 +293,7 @@ test("a paired phone can see the work but can't keep it or take it out", async (
     const paired = await fetch(`${s.url}/pair`, { method: "POST", headers: { origin: s.url, "content-type": "application/json" }, body: JSON.stringify({ code, name: "Android" }) });
     const cookie = paired.headers.get("set-cookie").split(";")[0];
     assert.equal((await fetch(`${s.url}/dashboard.json`, { headers: { cookie } })).status, 200, "the phone reads the page");
-    for (const path of ["/keep", "/undo"]) {
+    for (const path of ["/keep", "/undo", "/keep/check"]) {
       const r = await fetch(s.url + path, { method: "POST", headers: { cookie, origin: s.url, "content-type": "application/json" }, body: JSON.stringify({ project: p.dir, id: "k1" }) });
       assert.equal(r.status, 403, path);
     }
@@ -287,3 +301,124 @@ test("a paired phone can see the work but can't keep it or take it out", async (
   } finally { await s.close(); }
 });
 
+
+// ---- What the reviewer found on real repositories (each failed before the change) ----
+
+/** Adds a commit to the relay's branch, as the agent would: `files` is { path: content or null to delete }. */
+function onRelay(p, files, msg = "relay: turn 2") {
+  const wt = join(p.dir, "..", `wt-${Math.random().toString(36).slice(2, 8)}`);
+  git(p.dir, "worktree", "add", "-q", wt, "baton/relay-k1");
+  for (const [f, c] of Object.entries(files)) { if (c === null) git(wt, "rm", "-q", f); else { mkdirSync(join(wt, f, ".."), { recursive: true }); writeFileSync(join(wt, f), c); } }
+  git(wt, "add", "-A"); git(wt, "commit", "-q", "-m", msg);
+  git(p.dir, "worktree", "remove", "--force", wt);
+}
+
+test("an untracked file of the person's where the work adds one: refused, named, and theirs is untouched", async () => {
+  const p = project();
+  onRelay(p, { "notes.md": "the agent's notes\n" });
+  writeFileSync(join(p.dir, "notes.md"), "my own notes\n");
+  const r = await run(keepWork, p);
+  assert.equal(r.ok, false);
+  assert.match(r.why, /notes\.md/);
+  assert.equal(readFileSync(join(p.dir, "notes.md"), "utf8"), "my own notes\n");
+  assert.equal(p.box.st.keeping, undefined);
+});
+
+test("an ignored file of the person's where the work adds one: refused, named, and theirs is untouched", async () => {
+  const p = project();
+  writeFileSync(join(p.dir, ".gitignore"), "local.env\n"); git(p.dir, "add", ".gitignore"); git(p.dir, "commit", "-q", "-m", "ignore");
+  onRelay(p, { "local.env": "FROM=agent\n" });
+  writeFileSync(join(p.dir, "local.env"), "MINE=1\n");
+  const r = await run(keepWork, p);
+  assert.equal(r.ok, false);
+  assert.match(r.why, /local\.env/);
+  assert.equal(readFileSync(join(p.dir, "local.env"), "utf8"), "MINE=1\n");
+});
+
+test("unsaved changes in other files come through Keep it and Undo it byte for byte; in the same file, it refuses and names it", async () => {
+  const p = project();
+  writeFileSync(join(p.dir, "notes.txt"), "staged by me\n"); git(p.dir, "add", "notes.txt");
+  writeFileSync(join(p.dir, "notes.txt"), "staged by me, then more\r\n");
+  writeFileSync(join(p.dir, "draft.md"), "untracked of mine\n");
+  const status = git(p.dir, "status", "--porcelain");
+  const k = await run(keepWork, p);
+  assert.equal(k.ok, true, k.why);
+  assert.equal(readFileSync(join(p.dir, "notes.txt"), "utf8"), "staged by me, then more\r\n");
+  assert.equal(git(p.dir, "show", ":notes.txt"), "staged by me", "what was staged is still staged");
+  assert.equal(readFileSync(join(p.dir, "draft.md"), "utf8"), "untracked of mine\n");
+  const u = await run(undoKeep, p);
+  assert.equal(u.ok, true, u.why);
+  assert.equal(git(p.dir, "status", "--porcelain"), status, "exactly as it was");
+  assert.equal(readFileSync(join(p.dir, "notes.txt"), "utf8"), "staged by me, then more\r\n");
+
+  const q = project();
+  writeFileSync(join(q.dir, "cart.js"), "my own edit\n");
+  const r = await run(keepWork, q);
+  assert.equal(r.ok, false);
+  assert.match(r.why, /cart\.js/);
+  assert.equal(readFileSync(join(q.dir, "cart.js"), "utf8"), "my own edit\n");
+});
+
+test("a stop halfway: the person's edits made since are never put back, and a merge or a branch of theirs is left alone", async () => {
+  // keeping saved, nothing done yet; then the person edits two files the work also touches.
+  const p = project();
+  onRelay(p, { "notes.txt": "the agent's notes\n" });
+  const c = await run(keepCheck, p);
+  p.box.st = { ...p.box.st, keeping: { at: 1, dir: p.dir, into: "main", branch: "baton/relay-k1", from: "main", tip: c.tip, before: c.before, head: c.before, commit: c.tip, how: c.how } };
+  writeFileSync(join(p.dir, "cart.js"), "mine, after the stop\n");
+  writeFileSync(join(p.dir, "notes.txt"), "mine too\n");
+  await finishHalfway(p.box.st, p.dir, { save: p.box.save, env: env() });
+  assert.equal(readFileSync(join(p.dir, "cart.js"), "utf8"), "mine, after the stop\n");
+  assert.equal(readFileSync(join(p.dir, "notes.txt"), "utf8"), "mine too\n");
+  assert.equal(p.box.st.keeping, undefined);
+
+  // A merge of their own under way, on a branch they switched to since: called off by nobody, and they stay there.
+  const q = project();
+  const qc = await run(keepCheck, q);
+  q.box.st = { ...q.box.st, keeping: { at: 1, dir: q.dir, into: "main", branch: "baton/relay-k1", from: "main", tip: qc.tip, before: qc.before, head: qc.before, commit: qc.tip, how: qc.how } };
+  git(q.dir, "switch", "-q", "-c", "mine"); writeFileSync(join(q.dir, "notes.txt"), "a\n"); git(q.dir, "commit", "-q", "-am", "a");
+  git(q.dir, "switch", "-q", "-c", "side", "main"); writeFileSync(join(q.dir, "notes.txt"), "b\n"); git(q.dir, "commit", "-q", "-am", "b");
+  git(q.dir, "switch", "-q", "mine");
+  try { git(q.dir, "merge", "-q", "side"); } catch { /* a conflict: their merge is under way */ }
+  await finishHalfway(q.box.st, q.dir, { save: q.box.save, env: env() });
+  assert.equal(git(q.dir, "branch", "--show-current"), "mine");
+  assert.ok(existsSync(join(q.dir, ".git", "MERGE_HEAD")), "their merge is still under way");
+});
+
+test("Undo it takes out work that has a merge commit in it, with work of the person's after it", async () => {
+  const p = project();
+  writeFileSync(join(p.dir, "notes.txt"), "main moved\n"); git(p.dir, "commit", "-q", "-am", "main moved");
+  // The relay merged main in, then went on.
+  const wt = join(p.dir, "..", "wt-m"); git(p.dir, "worktree", "add", "-q", wt, "baton/relay-k1");
+  git(wt, "merge", "-q", "--no-edit", "main"); writeFileSync(join(wt, "more.js"), "more\n"); git(wt, "add", "-A"); git(wt, "commit", "-q", "-m", "relay: turn 2");
+  git(p.dir, "worktree", "remove", "--force", wt);
+  assert.equal((await run(keepWork, p)).ok, true);
+  writeFileSync(join(p.dir, "later.txt"), "later\n"); git(p.dir, "add", "-A"); git(p.dir, "commit", "-q", "-m", "mine after");
+  const u = await run(undoKeep, p);
+  assert.equal(u.ok, true, u.why);
+  assert.ok(!existsSync(join(p.dir, "more.js")) && !readFileSync(join(p.dir, "cart.js"), "utf8").includes("add"), "the work is out");
+  assert.equal(readFileSync(join(p.dir, "later.txt"), "utf8"), "later\n");
+  assert.equal(readFileSync(join(p.dir, "notes.txt"), "utf8"), "main moved\n");
+  assert.equal(git(p.dir, "status", "--porcelain"), "");
+});
+
+test("two finished tasks for one folder, kept at the same moment: one goes in, the other waits its turn", async () => {
+  const p = project();
+  const second = { ...p.box.st, id: "k2", branch: "baton/relay-k2" };
+  git(p.dir, "branch", "baton/relay-k2", "main");
+  const wt = join(p.dir, "..", "wt-2"); git(p.dir, "worktree", "add", "-q", wt, "baton/relay-k2");
+  writeFileSync(join(wt, "other.js"), "other\n"); git(wt, "add", "-A"); git(wt, "commit", "-q", "-m", "relay: other"); git(p.dir, "worktree", "remove", "--force", wt);
+  const box2 = { st: second, save: (n) => { box2.st = n; } };
+  const [a, b] = await Promise.all([run(keepWork, p), keepWork(box2.st, p.dir, { save: box2.save, env: env() })]);
+  assert.equal([a, b].filter((r) => r.ok).length, 1, JSON.stringify([a, b]));
+  assert.match([a, b].find((r) => !r.ok).why, /already being/);
+  assert.equal(git(p.dir, "status", "--porcelain"), "");
+});
+
+test("Undo after a hand-over in place says that the person's own unsaved work from before goes out too, and where it still is", async () => {
+  const p = project({ inPlace: true });
+  assert.equal((await run(keepWork, p)).ok, true);
+  const c = await run(undoCheck, p);
+  assert.match(c.text, /your own unsaved changes from before the hand-over/);
+  assert.match(c.text, /baton\/relay-k1/);
+});

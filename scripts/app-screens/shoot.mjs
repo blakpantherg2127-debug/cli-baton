@@ -69,7 +69,8 @@ function scenarios() {
     // Keep it (D-362): kept, with Undo it; stopped halfway and being finished; and refused, with why.
     "kept-morning": { now: day(8, 15), report: report(day(8, 15), { finished: [{ ...csv, merged: true, kept: { into: "main", at: day(8, 10), how: "fast-forward" }, changed: null }] }) },
     "keep-halfway": { now: day(8, 15), report: report(day(8, 15), { finished: [{ ...csv, halfway: true }] }) },
-    "keep-refused": { now: day(8, 15), report: report(day(8, 15), { finished: [csv] }), answer: { status: 409, body: { ok: false, reason: "2 files in this folder have changes not saved in git. Commit them or put them aside first, so nothing of yours gets mixed in, then try again." } } },
+    "keep-refused": { now: day(8, 15), report: report(day(8, 15), { finished: [csv] }), answer: { status: 409, body: { ok: false, reason: "Your own changes to src/reports/export.js aren't in git yet, and the work changes that file too. Nothing was changed, so yours are safe. Finish with that file in your editor, or use \"Do it by hand instead\", then try again." } } },
+    "keep-stopped": { now: day(8, 15), report: report(day(8, 15), { finished: [{ ...csv, stopped: { what: "keep", left: ["src/reports/export.js"] } }] }) },
     "keep-done": { now: day(8, 15), report: report(day(8, 15), { finished: [csv] }), answer: { status: 200, body: { ok: true, text: "The work is in main." } } },
     // The first start: Claude Code ready, Codex installed but not signed in, Git missing.
     "first-start": { now: day(10, 0), report: report(day(10, 0), { firstVisit: true }), setup: { agents: [{ adapter: "claude", found: true, signedIn: true }, { adapter: "codex", found: true, signedIn: false }, { adapter: "gemini-cli", found: false }, { adapter: "agy", found: false }], git: false, seen: false, takeover: false } }
@@ -84,6 +85,8 @@ const server = createServer((req, res) => {
   const url = new URL(req.url, "http://x");
   if (url.pathname === "/dashboard.json") { if (!current.report) { res.writeHead(503); return res.end("{}"); } res.writeHead(200, { "content-type": "application/json" }); return res.end(JSON.stringify(current.report)); }
   if (url.pathname === "/setup.json") { res.writeHead(200, { "content-type": "application/json" }); return res.end(JSON.stringify(current.setup ?? { agents: [], git: true, seen: true, takeover: false })); }
+  // Whether a refusal still holds: here it does, so it stays beside the button.
+  if (req.method === "POST" && url.pathname === "/keep/check") { res.writeHead(200, { "content-type": "application/json" }); return res.end(JSON.stringify(current.answer?.status === 409 ? { ok: false, reason: current.answer.body.reason } : { ok: true })); }
   if (req.method === "POST" && (url.pathname === "/keep" || url.pathname === "/undo")) { const a = current.answer ?? { status: 200, body: { ok: true, text: "Done." } }; res.writeHead(a.status, { "content-type": "application/json" }); return res.end(JSON.stringify(a.body)); }
   if (url.pathname === "/settings.json") { res.writeHead(200, { "content-type": "application/json" }); return res.end(JSON.stringify(settingsBody)); }
   const f = appFileMap().get(url.pathname);
@@ -296,7 +299,7 @@ for (const look of looks) {
   for (const [name, sc] of Object.entries(all)) await shoot(look, name, sc);
   for (const p of ["finished", "agents", "settings"]) await shoot(look, "running-night", all["running-night"], { page: p, suffix: `--${p}` });
   await shoot(look, "dismissed-noon", all["dismissed-noon"], { page: "finished", suffix: "--finished" });
-  for (const n of ["kept-morning", "keep-halfway"]) await shoot(look, n, all[n], { page: "finished", suffix: "--finished" });
+  for (const n of ["kept-morning", "keep-halfway", "keep-stopped"]) await shoot(look, n, all[n], { page: "finished", suffix: "--finished" });
   for (const n of ["keep-refused", "keep-done"]) await shoot(look, n, all[n], { page: "finished", suffix: "--finished--pressed", press: "Keep it" });
   await shoot(look, "running-night", all["running-night"], { size: { width: 560, height: 420, deviceScaleFactor: 2 }, suffix: "--200pc-small" });
   await shoot(look, "finished-morning", all["finished-morning"], { query: "&solid=1", suffix: "--solid" });
@@ -403,6 +406,16 @@ async function access(look) {
       await refresh();
       if (!(await page.evaluate(() => document.querySelector("#sheet-in details.byhand")?.open))) problems.push(`${look} ${tag}: "Do it by hand" closes by itself at a refresh`);
       if (keepAt !== "Keep it" || (await page.evaluate(() => document.activeElement?.textContent)) !== "Keep it") problems.push(`${look} ${tag}: Keep it ${keepAt !== "Keep it" ? "isn't the first button of finished work" : "loses the focus at a refresh"}`);
+      // A refusal stays beside the button, through refreshes, while it holds.
+      await open("keep-refused");
+      await page.click('button[data-page="finished"]');
+      await page.waitForTimeout(450);
+      await page.getByRole("button", { name: "Keep it", exact: true }).first().click();
+      await page.waitForTimeout(400);
+      const said = () => page.evaluate(() => document.querySelector("#sheet-in .refused")?.textContent ?? null);
+      const refusedText = await said();
+      await refresh(); await refresh();
+      if (!refusedText || (await said()) !== refusedText) problems.push(`${look} ${tag}: a refused Keep it ${refusedText ? "loses its reason at a refresh" : "doesn't say why beside the button"}`);
       await open("tests-changed");
       const list = () => page.evaluate(() => { const c = document.querySelector("#cards .changes"); return c ? c.scrollTop : null; });
       await page.addStyleTag({ content: ".changes { max-height: 60px !important; }" });

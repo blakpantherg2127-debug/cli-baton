@@ -89,6 +89,7 @@ async function load() {
   catch (e) { offline = true; if (e.status === 401) report = null; }
   finally { busy = false; }
   render();
+  if (refusals.size && !offline) checkRefusals();
 }
 
 function schedule() {
@@ -197,17 +198,44 @@ function actionButtons(actions, quietFrom = 1) {
   return actions.map((a, i) => el("button", { type: "button", class: i >= quietFrom ? "do quiet" : "do", onclick: (e) => act(a, e.currentTarget) }, a.label));
 }
 
+// A Keep it or Undo it that was refused (D-362): the reason stays beside the button, not in a message that fades,
+// until it no longer holds. Asked again at each refresh, which changes nothing.
+const refusals = new Map();
+const refusalKey = (body) => `${body?.project}|${body?.id}`;
+let checkingRefusals = false;
+async function checkRefusals() {
+  if (checkingRefusals || !refusals.size) return;
+  checkingRefusals = true;
+  try {
+    const here = new Set(view.finished.flatMap((f) => f.actions.filter((a) => a.path === "/keep" || a.path === "/undo").map((a) => refusalKey(a.body))));
+    for (const [k, r] of refusals) {
+      if (!here.has(k)) { refusals.delete(k); continue; }
+      try { const c = await api("/keep/check", { ...r.body, what: r.path === "/undo" ? "undo" : "keep" }); if (c?.ok) refusals.delete(k); else if (c?.reason) r.why = plainError(c.reason); } catch { /* keep what is shown */ }
+    }
+  } finally { checkingRefusals = false; }
+  if (page === "finished") renderSheet();
+}
+const refusalPart = (f) => {
+  const a = f.actions.find((x) => x.path === "/keep" || x.path === "/undo"), r = a && refusals.get(refusalKey(a.body));
+  return r ? el("p", { class: "refused", role: "status", text: r.why }) : null;
+};
+
 async function act(a, btn) {
   if (btn) btn.disabled = true;
   try {
     const r = await api(a.path, a.body);
+    if (a.path === "/keep" || a.path === "/undo") refusals.delete(refusalKey(a.body));
     const undo = a.path === "/dismiss" && !a.body?.undo && a.body?.id ? { path: "/dismiss", body: { ...a.body, undo: true } }
       : a.path === "/keep" ? { path: "/undo", body: { project: a.body.project, id: a.body.id } } : null;
     // Keep it and Undo it say what they did, in the words cli-baton chose (D-362).
     if ((a.path === "/keep" || a.path === "/undo") && r?.text) { toast(r.text, undo); await load(); return; }
     toast({ "/pickup": "Started: another agent is finishing it on a branch of its own.", "/resume": "Resumed where it stopped.", "/pr": "Opening the pull request…", "/open-folder": "Opening the folder…", "/git-setup": "It is a git project now, with a first commit of its files.", "/hand-over": "Asking the session to finish its step and hand over…", "/dismiss": a.body?.undo ? "Brought back." : "Left out of the list. Nothing was deleted.", "/settings": "Settings are back to the defaults. The old file is kept beside the new one." }[a.path] ?? "Done.", undo);
     if (r?.log) console.info("log:", r.log);
-  } catch (e) { toast(e.message); if (btn) btn.disabled = false; await load(); return; }
+  } catch (e) {
+    if ((a.path === "/keep" || a.path === "/undo") && e.status === 409) refusals.set(refusalKey(a.body), { why: e.message, path: a.path, body: a.body });
+    else toast(e.message);
+    if (btn) btn.disabled = false; await load(); return;
+  }
   await load();
 }
 
@@ -332,12 +360,13 @@ function dismissedPart() {
 function finishedPage() {
   if (!view.finished.length) return [h2("Finished"), el("p", { class: "lead", text: view.mood === "offline" ? "Unknown until cli-baton answers." : view.finishedEmpty ?? NOTHING_FINISHED }), ...dismissedPart()];
   // The title and the buttons on one row, then "What was checked" across the whole width (found by hand: under half).
-  return [h2("Finished"), el("p", { class: "lead", text: "Each one is on a branch of its own. Nothing was merged into your work." }), ...view.finished.map((f) => el("div", { class: "li done" }, [
+  return [h2("Finished"), el("p", { class: "lead", text: "Each one stays on a branch of its own until you keep it." }), ...view.finished.map((f) => el("div", { class: "li done" }, [
     el("div", {}, [
       el("b", {}, [f.title, el("span", { class: `chip ${f.verified ? "good" : "warn"}`, text: f.verified ? "checked" : "not fully checked" })]),
       el("small", { text: f.line })
     ]),
     el("div", { class: "acts" }, actionButtons(f.actions)),
+    refusalPart(f),
       el("details", { "data-keep": `checked|${f.project}|${f.branch}|${f.at}` }, [el("summary", { text: "What was checked" }),
         f.asked.length ? el("ul", { class: "asked" }, f.asked.map((a) => el("li", {}, [el("span", { class: a.met ? "ok" : "no", text: a.met ? "✓ " : "✗ " }), el("span", { text: a.text }), el("small", { text: a.how })]))) : null,
         el("p", {}, ["Branch ", el("code", { text: f.branch ?? "unknown" }), ...(f.into ? [" from ", el("code", { text: f.into })] : []), f.merged ? ", already merged." : f.pr ? "." : ", not merged yet."]),
