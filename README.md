@@ -66,11 +66,14 @@ relay is already running. Want it on your phone too? `cli-baton notify setup`.
 <img src="docs/assets/windows-app.jpg" alt="The cli-baton window at night: the time, one sentence saying Codex is working on a task, a card saying another task is ready to review, and a timeline of which agent worked when" width="100%">
 
 Download [cli-baton-setup.exe](https://github.com/blakpantherg2127-debug/cli-baton/releases/latest/download/cli-baton-setup.exe)
-and open it. It installs for you only, with no admin rights, and brings its own Node. The first start shows
-which agents it found and which need signing in, and one switch: take over by itself at a limit, off until
-you turn it on. Then it sits by the clock: closing the window keeps it there, and its icon opens a small
-panel or quits it. When an agent stops at its limit, the window says so, and "Finish it" hands the task to
-another agent. Finished work waits on its own branch for you to look at.
+and open it. It installs for you only, with no admin rights, and brings its own Node. Git has to be on the
+computer too: cli-baton keeps every step of the work with it, on a branch of its own. The first start shows
+which agents it found and which need signing in, whether Git is there (with where to get it), and one switch:
+take over by itself at a limit, off until you turn it on. Then it sits by the clock: closing the window keeps
+it there, and its icon opens a small panel or quits it. When an agent stops at its limit, the window says so,
+and "Finish it" hands the task to another agent. If that folder isn't a git project yet, the window offers
+"Set it up" first: one first commit, showing beforehand how many files it takes and what it leaves out
+(secrets, and built or downloaded folders). Finished work waits on its own branch for you to look at.
 
 Windows may warn that the download isn't signed yet: choose "More info", then "Run anyway". Settings has
 Update and Uninstall. An update keeps your settings and waits while a task is still running; uninstalling
