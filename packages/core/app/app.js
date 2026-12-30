@@ -73,11 +73,13 @@ async function api(path, body) {
   return data;
 }
 
-function toast(text) {
+function toast(text, undo = null) {
   const t = $("toast");
   t.textContent = text;
+  // An Undo in the message (found by hand: a dismissed task couldn't be brought back).
+  if (undo) t.append(" ", el("button", { type: "button", class: "undo", onclick: async () => { t.textContent = ""; try { await api(undo.path, undo.body); } catch (e) { toast(e.message); return; } await load(); } }, "Undo"));
   clearTimeout(toast.t);
-  toast.t = setTimeout(() => { t.textContent = ""; }, 6000);
+  toast.t = setTimeout(() => { t.textContent = ""; }, undo ? 10000 : 6000);
 }
 
 async function load() {
@@ -197,7 +199,8 @@ async function act(a, btn) {
   if (btn) btn.disabled = true;
   try {
     const r = await api(a.path, a.body);
-    toast({ "/pickup": "Started: another agent is finishing it on a branch of its own.", "/resume": "Resumed where it stopped.", "/pr": "Opening the pull request…", "/hand-over": "Asking the session to finish its step and hand over…", "/dismiss": "Left out of the list. Nothing was deleted.", "/settings": "Settings are back to the defaults. The old file is kept beside the new one." }[a.path] ?? "Done.");
+    const undo = a.path === "/dismiss" && !a.body?.undo && a.body?.id ? { path: "/dismiss", body: { ...a.body, undo: true } } : null;
+    toast({ "/pickup": "Started: another agent is finishing it on a branch of its own.", "/resume": "Resumed where it stopped.", "/pr": "Opening the pull request…", "/hand-over": "Asking the session to finish its step and hand over…", "/dismiss": a.body?.undo ? "Brought back." : "Left out of the list. Nothing was deleted.", "/settings": "Settings are back to the defaults. The old file is kept beside the new one." }[a.path] ?? "Done.", undo);
     if (r?.log) console.info("log:", r.log);
   } catch (e) { toast(e.message); if (btn) btn.disabled = false; return; }
   await load();
@@ -304,8 +307,14 @@ function needsPage() {
   return [h2("Needs you"), ...view.needs.map((n) => el("div", { class: "li" }, [el("div", {}, [el("b", { text: n.title }), n.why || n.line ? el("small", { text: n.why ?? n.line }) : null, changeList(n)]), el("div", { class: "acts" }, actionButtons(n.actions))]))];
 }
 
+function dismissedPart() {
+  if (!view.dismissed?.length) return [];
+  return [el("details", { class: "dismissed" }, [el("summary", { text: `Show dismissed (${view.dismissed.length})` }),
+    ...view.dismissed.map((d) => el("div", { class: "li" }, [el("div", {}, [el("b", { text: d.title }), el("small", { text: d.line })]), el("div", { class: "acts" }, actionButtons(d.actions))]))])];
+}
+
 function finishedPage() {
-  if (!view.finished.length) return [h2("Finished"), el("p", { class: "lead", text: view.mood === "offline" ? "Unknown until cli-baton answers." : NOTHING_FINISHED })];
+  if (!view.finished.length) return [h2("Finished"), el("p", { class: "lead", text: view.mood === "offline" ? "Unknown until cli-baton answers." : view.finishedEmpty ?? NOTHING_FINISHED }), ...dismissedPart()];
   // The title and the buttons on one row, then "What was checked" across the whole width (found by hand: under half).
   return [h2("Finished"), el("p", { class: "lead", text: "Each one is on a branch of its own. Nothing was merged into your work." }), ...view.finished.map((f) => el("div", { class: "li done" }, [
     el("div", {}, [
@@ -319,7 +328,7 @@ function finishedPage() {
         f.pr ? el("p", {}, ["Pull request: ", el("a", { href: f.pr, target: "_blank", rel: "noopener noreferrer", text: f.pr })]) : null,
         ...f.checks.map((c) => el("p", {}, [c.ok ? "✓ " : "✗ ", el("code", { text: c.command })])),
         ...f.problems.map((p) => el("p", { text: `! ${p}` }))])
-  ]))];
+  ])), ...dismissedPart()];
 }
 
 function agentsPage() {

@@ -54,6 +54,8 @@ function scenarios() {
     "limit-nobody-afternoon": { now: day(15, 30), report: report(day(15, 30), { stopped: [{ tool: "claude", sessionId: "s5", cwd: "C:\\work\\reports-app", at: day(14, 2), ask: "Add a chart to the weekly report", window: "five_hour", until: day(18, 0), busy: false, file: "x" }], agents: [claude({ state: "cooling", until: day(18, 0), window: { name: "five_hour", usedPercent: 100, resetsAt: day(18, 0) } }), codex({ state: "unavailable", code: "AUTH_REQUIRED", window: null })] }) },
     "paused-evening": { now: day(21, 0), report: report(day(21, 0), { paused: day(20, 34), relays: [relay({ phase: "interrupted", status: "running", agent: null, spans: [{ agent: "codex", from: day(19, 50), to: day(20, 34) }] })] }) },
     "failed-midmorning": { now: day(10, 5), report: report(day(10, 5), { finished: [relay({ id: "r7", ref: "r7", project: "notes-sync", goal: "Sync notes when the laptop wakes", phase: "finished", status: "stuck", agent: null, endedAt: day(9, 20), summary: "No progress in 4 turns: the same 3 tests fail.", verification: { ok: false, full: true, problems: ["3 tests fail"] }, spans: [{ agent: "codex", from: day(7, 30), to: day(8, 40) }, { agent: "sonnet", from: day(8, 40), to: day(9, 20) }] })] }) },
+    // Only a dismissed task: Finished says where it is, and the timeline still shows what ran.
+    "dismissed-noon": { now: day(12, 40), report: report(day(12, 40), { finished: [relay({ id: "r9", ref: "r9", goal: "Rename the settings page", phase: "finished", status: "done", agent: null, endedAt: day(12, 18), dismissed: true, tests: "0 failed, 7 passed", verification: { ok: true, full: true }, merged: true, spans: [{ agent: "sonnet", from: day(11, 58), to: day(12, 18) }] })] }) },
     "first-noon": { now: day(12, 0), report: report(day(12, 0), { firstVisit: true }) },
     "idle-noon-short-job": { now: day(12, 30), report: report(day(12, 30), { finished: [relay({ id: "r9", ref: "r9", goal: "Rename the settings page", phase: "finished", status: "done", agent: null, endedAt: day(12, 18), tests: "0 failed, 7 passed", verification: { ok: true, full: true }, merged: true, spans: [{ agent: "sonnet", from: day(11, 58), to: day(12, 9) }, { agent: "codex", from: day(12, 9), to: day(12, 18) }] })] }) },
     "two-days": { now: day(9, 0, 30), report: report(day(9, 0, 30), { relays: [relay({ goal: "Move the app to the new payments API", project: "billing", spans: [{ agent: "sonnet", from: day(10, 0), to: day(15, 0) }, { wait: true, from: day(15, 0), to: day(17, 30) }, { agent: "codex", from: day(17, 30), to: day(23, 50) }, { agent: "sonnet", from: day(23, 50), to: day(6, 0, 30) }, { agent: "codex", from: day(6, 0, 30), to: day(9, 0, 30), live: true }] })] }) },
@@ -173,6 +175,14 @@ async function shoot(look, name, sc, { size = SIZES[""], page: sheet = null, que
     if (ir.top - cr.top < curve || cr.bottom - ir.bottom < curve) out.push("the scrollbar reaches into the card's round corners");
     return out;
   })) problems.push(`${look}--${name}--${sheet}: ${p}`);
+  // A message leaves what is on the open page free: with Undo it stays for 10 seconds, over "Show dismissed".
+  if (sheet && await page.evaluate(() => {
+    const t = document.getElementById("toast"), was = t.textContent;
+    t.textContent = "Left out of the list. Nothing was deleted.";
+    const covers = t.getBoundingClientRect().top < document.querySelector("#sheet .sheet-in").getBoundingClientRect().bottom;
+    t.textContent = was;
+    return covers;
+  })) problems.push(`${look}--${name}--${sheet}: a message covers the bottom of the page`);
   // "What was checked" uses the whole width of its row, with the buttons above it (found by hand: under half).
   if (sheet === "finished") for (const p of await page.evaluate(() => {
     const out = [];
@@ -228,6 +238,7 @@ const all = scenarios();
 for (const look of looks) {
   for (const [name, sc] of Object.entries(all)) await shoot(look, name, sc);
   for (const p of ["finished", "agents", "settings"]) await shoot(look, "running-night", all["running-night"], { page: p, suffix: `--${p}` });
+  await shoot(look, "dismissed-noon", all["dismissed-noon"], { page: "finished", suffix: "--finished" });
   await shoot(look, "running-night", all["running-night"], { size: { width: 560, height: 420, deviceScaleFactor: 2 }, suffix: "--200pc-small" });
   await shoot(look, "finished-morning", all["finished-morning"], { query: "&solid=1", suffix: "--solid" });
   // The panel by the clock, at the size the app opens it (380 by 460).
