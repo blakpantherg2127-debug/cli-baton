@@ -32,6 +32,12 @@ export function unknownOptions(rest, known, command) {
   return bad.map((b) => { const n = near(b); return `unknown option ${b} for ${command}${n && n.d <= 3 ? ` (did you mean ${n.k}?)` : ""}`; }).join("\n") + `\n\`cli-baton help ${command}\` lists every option. Nothing was started.`;
 }
 
+/** A person's own words, given as --correct=<words>, apart from the options: { words, rest } (D-365). */
+export function takeWords(args) {
+  const own = (a) => a.startsWith("--correct=");
+  return { words: args.filter(own).map((a) => a.slice("--correct=".length)), rest: args.filter((a) => !own(a)) };
+}
+
 /** What to say to a command that doesn't exist (D-299): one line, with the nearest real one. */
 export function unknownCommand(cmd, help) {
   const names = [...new Set([...String(help).matchAll(/^  ([a-z][\w-]*)\b/gm)].map((m) => m[1]))];

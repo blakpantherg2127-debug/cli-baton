@@ -2,7 +2,7 @@
 // The work carries on from its branch with those words, passed to cli-baton as one argument, never through a shell.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, existsSync } from "node:fs";
+import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { tmpdir } from "node:os";
@@ -11,6 +11,7 @@ import { serveDashboard, launchResume } from "../src/dashboard.js";
 import { writeRelay } from "../src/relay.js";
 import { appView } from "../src/app-view.js";
 import { NOT_THIS_WAY } from "../src/question.js";
+import { takeWords } from "../src/cli-args.js";
 
 const tmp = (p) => mkdtempSync(join(tmpdir(), p));
 const token = "words-token-0123456789abcdef";
@@ -75,19 +76,20 @@ test("the app's page offers the box on finished work and on a question", () => {
 });
 
 test("words that look like options stay words, on every system: one --correct=… argument, taken before any option is looked for", async () => {
-  const cli = fileURLToPath(new URL("../bin/cli-baton.js", import.meta.url));
+  const cli = fileURLToPath(new URL("../bin/cli-baton.js", import.meta.url)), dir = tmp("words-real-"), home = tmp("words-home-");
+  execFileSync("git", ["init", "-q"], { cwd: dir });
+  const env = { ...process.env, HOME: home, USERPROFILE: home, CLI_BATON_STATE_DIR: join(home, "state"), CLI_BATON_CONFIG_DIR: join(home, "cfg"), CLI_BATON_NO_TIP: "1" };
+  // What a started program is really given, written down by a small one of our own.
+  const seen = join(home, "seen.json"), echo = join(home, "echo.mjs");
+  writeFileSync(echo, `import { writeFileSync } from "node:fs"; writeFileSync(${JSON.stringify(seen)}, JSON.stringify(process.argv.slice(2)));`);
   for (const words of ["--help", "--full-access", "-- like this", "two\nlines", `say "this" and 'that' \\ "\\"`, `${"long ".repeat(799)}end.`]) {
-    const dir = tmp("words-real-"), home = tmp("words-home-");
-    execFileSync("git", ["init", "-q"], { cwd: dir });
-    const seen = join(dir, "seen.json");
-    const env = { ...process.env, HOME: home, USERPROFILE: home, CLI_BATON_STATE_DIR: join(home, "state"), CLI_BATON_CONFIG_DIR: join(home, "cfg"), CLI_BATON_NO_TIP: "1", CLI_BATON_WORDS_TEST: seen };
-    const r = launchResume({ cwd: dir, id: "nope", extra: [`--correct=${words}`], entry: cli, env, waitMs: 20000 });
-    const started = await r.started;
-    assert.equal(started.ok, false, "there is no relay here, and it says so");
-    assert.match(started.why, /no relay to resume/, JSON.stringify(started));
-    assert.ok(existsSync(seen), "the words reached cli-baton");
-    assert.deepEqual(JSON.parse(readFileSync(seen, "utf8")), { correct: [words], fullAccess: false, help: false }, JSON.stringify(words.slice(0, 20)));
+    assert.deepEqual(await launchResume({ cwd: dir, id: "nope", extra: [`--correct=${words}`], entry: echo, env, waitMs: 20000 }).started, { ok: true });
+    assert.deepEqual(takeWords(JSON.parse(readFileSync(seen, "utf8"))), { words: [words], rest: ["relay", "--resume", "--id", "nope"] }, JSON.stringify(words.slice(0, 20)));
   }
+  // The real cli-baton: --help as words is no option, so it looks for the work, and says that there is none.
+  const r = await launchResume({ cwd: dir, id: "nope", extra: ["--correct=--help"], entry: cli, env, waitMs: 20000 }).started;
+  assert.equal(r.ok, false);
+  assert.match(r.why, /no relay to resume/, JSON.stringify(r));
 });
 
 test("a resume that ends at once with an error is said so, and the words come back; Received only once it runs", async () => {

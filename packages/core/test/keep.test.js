@@ -437,3 +437,41 @@ test("work that was kept and then corrected offers Keep it again, for the new pa
   assert.equal(v.actions[0].label, "Keep it", "the new part can be kept");
   assert.doesNotMatch(v.card, /is in main/, "and it doesn't say it is all in");
 });
+
+test("a name that only changes its case, and a file that becomes a folder, are the work's own: kept, and taken back out", async () => {
+  for (const change of [(d) => git(d, "mv", "-f", "notes.txt", "Notes.txt"), (d) => { git(d, "rm", "-q", "notes.txt"); mkdirSync(join(d, "notes.txt")); writeFileSync(join(d, "notes.txt", "one.md"), "one\n"); }]) {
+    const p = project();
+    git(p.dir, "switch", "-q", "baton/relay-k1"); change(p.dir); git(p.dir, "add", "-A"); git(p.dir, "commit", "-q", "-m", "relay: turn 2"); git(p.dir, "switch", "-q", "main");
+    const before = git(p.dir, "rev-parse", "main");
+    const k = await run(keepWork, p); assert.equal(k.ok, true, k.why);
+    assert.equal(git(p.dir, "status", "--porcelain"), "");
+    const u = await run(undoKeep, p); assert.equal(u.ok, true, u.why);
+    assert.equal(git(p.dir, "rev-parse", "main"), before);
+    assert.equal(readFileSync(join(p.dir, "notes.txt"), "utf8"), "mine\n");
+    assert.equal(git(p.dir, "status", "--porcelain"), "");
+  }
+});
+
+test("a stop halfway while the case of a name changes never leaves the file gone", async () => {
+  for (const [from, to] of [["notes.txt", "Notes.txt"], ["Read.txt", "read.txt"]]) {
+    const p = project();
+    if (from !== "notes.txt") { git(p.dir, "mv", "notes.txt", from); git(p.dir, "commit", "-q", "-m", "name"); git(p.dir, "switch", "-q", "baton/relay-k1"); git(p.dir, "merge", "-q", "--no-edit", "main"); } else git(p.dir, "switch", "-q", "baton/relay-k1");
+    git(p.dir, "mv", "-f", from, to); git(p.dir, "commit", "-q", "-m", "case"); git(p.dir, "switch", "-q", "main");
+    const head = git(p.dir, "rev-parse", "main"), tip = git(p.dir, "rev-parse", "baton/relay-k1");
+    p.box.st.keeping = { at: 1, dir: p.dir, into: "main", branch: "baton/relay-k1", from: "main", tip, before: head, head, commit: tip, how: "fast-forward" };
+    assert.equal(await run(finishHalfway, p), "put back");
+    assert.equal(readFileSync(join(p.dir, from), "utf8"), "mine\n");
+    assert.equal(git(p.dir, "status", "--porcelain"), "");
+  }
+});
+
+test("a folder that becomes a file again is left alone while something of the person's is in it", async () => {
+  const p = project();
+  git(p.dir, "switch", "-q", "baton/relay-k1"); git(p.dir, "rm", "-q", "notes.txt"); mkdirSync(join(p.dir, "notes.txt")); writeFileSync(join(p.dir, "notes.txt", "one.md"), "one\n");
+  writeFileSync(join(p.dir, ".gitignore"), "*.env\n"); git(p.dir, "add", "-A"); git(p.dir, "commit", "-q", "-m", "relay: turn 2"); git(p.dir, "switch", "-q", "main");
+  assert.equal((await run(keepWork, p)).ok, true);
+  writeFileSync(join(p.dir, "notes.txt", "my.env"), "KEY\n");
+  const u = await run(undoKeep, p);
+  assert.equal(u.ok, false); assert.match(u.why, /notes\.txt/);
+  assert.equal(readFileSync(join(p.dir, "notes.txt", "my.env"), "utf8"), "KEY\n");
+});

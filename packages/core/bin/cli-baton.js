@@ -7,16 +7,14 @@ import { serve, resolveToken } from "../src/server.js";
 import { readFileSync, writeFileSync, existsSync as existsSyncSafe } from "node:fs";
 import { SELF } from "../src/self.js";
 import { projectStateDir, openRelayLog, olderFolderCopies, olderFolderWords } from "../src/project-folder.js";
-import { splitArgumentProblem, unknownOptions, optionsIn, commandOptions, commandHelp, numberProblem, readNamedFile, unknownCommand } from "../src/cli-args.js";
+import { splitArgumentProblem, unknownOptions, optionsIn, commandOptions, commandHelp, numberProblem, readNamedFile, unknownCommand, takeWords } from "../src/cli-args.js";
 const SELF_SOURCE = readFileSync(new URL(import.meta.url), "utf8");
 
 const [cmd = "help", ...given] = process.argv.slice(2);
 // A person's own words, as one argument --correct=<words> (D-365): taken out before any option is looked for, so
 // words that start with -- ("--help", "--full-access") are never read as one.
-const CORRECT_WORDS = given.filter((a) => a.startsWith("--correct=")).map((a) => a.slice("--correct=".length));
-const rest = given.filter((a) => !a.startsWith("--correct="));
+const { words: CORRECT_WORDS, rest } = takeWords(given);
 const flags = new Set(rest.filter((a) => a.startsWith("--")));
-if (process.env.CLI_BATON_WORDS_TEST) writeFileSync(process.env.CLI_BATON_WORDS_TEST, JSON.stringify({ correct: CORRECT_WORDS, fullAccess: flags.has("--full-access"), help: flags.has("--help") }));
 // How much editing agents may do without asking, for this command and any relay it starts:
 // auto by default (D-184); --permissions full|auto|safe, --full-access, --safe-permissions.
 let FLAG_PERMISSIONS = null; // for `settings`, which says where each value came from (D-266)

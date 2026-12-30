@@ -135,7 +135,7 @@ function renderTime() {
   // What is happening now (D-364), as short lines, each on its own, the whole of it in its title.
   const lines = lensAt != null ? [] : view.detailLines ?? (view.detail ? [{ text: view.detail, para: true }] : []);
   const detail = $("detail"), shown = JSON.stringify(lines);
-  if (detail.dataset.shown !== shown) { detail.dataset.shown = shown; detail.replaceChildren(...lines.map((l) => el("span", { class: l.para ? "line para" : "line", text: l.text, ...(l.title ? { title: l.title } : {}) }))); }
+  if (detail.dataset.shown !== shown) { detail.dataset.shown = shown; detail.replaceChildren(...lines.map((l) => el("span", { class: l.para ? "doing para" : "doing", text: l.text, ...(l.title ? { title: l.title } : {}) }))); }
   $("back-now").hidden = lensAt == null;
   const lens = $("lens"), x = pos(t);
   lens.style.left = `${(x * 100).toFixed(3)}%`;

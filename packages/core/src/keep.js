@@ -21,7 +21,7 @@
 // The project's own git hooks don't run here: the work was already checked by the project's tests and checks, a hook
 // that edits files or waits for an answer would leave a half-done step behind a window, and no terminal is there to
 // answer one. An editor never opens (GIT_EDITOR, -m).
-import { existsSync, mkdtempSync, openSync, closeSync, lstatSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, openSync, closeSync, lstatSync, readdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve, relative, isAbsolute } from "node:path";
 import { runProcess } from "./process.js";
@@ -114,6 +114,15 @@ function held(file) {
 }
 const there = (file) => { try { return lstatSync(file); } catch { return null; } };
 
+/** One name for a file, however it is written, where the system doesn't tell upper and lower case apart. */
+const same = (p) => (process.platform === "win32" || process.platform === "darwin" ? p.toLowerCase() : p);
+const goesAway = (ch) => new Set(ch.filter((x) => x.s === "D").map((x) => same(x.path)));
+
+/** Whether everything in a folder goes away with the step: nothing of the person's is in it, ignored files included. */
+function allGoes(top, dir, goes) {
+  try { return readdirSync(join(top, dir), { withFileTypes: true }).every((e) => (e.isDirectory() ? allGoes(top, `${dir}/${e.name}`, goes) : goes.has(same(`${dir}/${e.name}`)))); } catch { return false; }
+}
+
 /**
  * Whether the step from `from` to `to` can be taken in this folder without touching anything of the person's:
  * { ok: true, changes } or { ok: false, why }. Anything of theirs it would touch is named.
@@ -129,12 +138,15 @@ async function stepCheck(dir, top, from, to, env, what) {
   if (clash.length) return { ok: false, why: `Your own changes to ${names(clash)} aren't in git yet, and ${what} ${clash.length === 1 ? "changes that file" : "changes those files"} too. Nothing was changed, so yours are safe. Finish with ${clash.length === 1 ? "that file" : "them"} in your editor, or use "Do it by hand instead", then try again.` };
   // A file of theirs that git doesn't keep (untracked or ignored) where the step adds one: git would refuse or,
   // for an ignored file, write over it.
+  // What the step itself takes away is not in the way: a name that only changes its case, a file that becomes a folder.
+  const goes = goesAway(ch);
   const inTheWay = [];
   for (const c of ch.filter((x) => x.s === "A")) {
     const segs = c.path.split("/");
     for (let i = 1; i <= segs.length; i++) {
       const p = segs.slice(0, i).join("/"), s = there(join(top, p));
-      if (!s) break;
+      if (!s || goes.has(same(p))) break;
+      if (i === segs.length && s.isDirectory() && allGoes(top, p, goes)) break; // a folder that becomes a file
       if (i === segs.length || !s.isDirectory()) { inTheWay.push(p); break; }
     }
   }
@@ -150,7 +162,12 @@ async function putBack(dir, top, from, to, env) {
   const ch = (await changes(dir, from, to, env)) ?? [];
   const left = [];
   const blob = async (rev, path) => { const r = await git(dir, ["rev-parse", "--verify", "--quiet", `${rev}:${path}`], env); return r.ok ? r.out.trim() : null; };
+  const goes = goesAway(ch);
   for (const c of ch.slice(0, 5000)) {
+    if (c.s === "A" && goes.has(same(c.path))) { // only the case of its name changed: the same file, put back under its old name
+      await git(top, ["rm", "--cached", "-q", "--ignore-unmatch", "--", c.path], env);
+      continue;
+    }
     const file = join(top, c.path), s = there(file);
     const now = c.s === "D" ? null : await blob(to, c.path), was = c.s === "A" ? null : await blob(from, c.path);
     let disk = null;
