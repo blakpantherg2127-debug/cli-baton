@@ -317,6 +317,7 @@ test("relay: passing tests on work that isn't committed are not done; the commit
     assert.equal(git(dir, "status", "--porcelain"), "");
     const st = readRelay(gw);
     assert.equal(st.turns[0].commit, git(dir, "rev-parse", "HEAD"));
+    assert.ok(Number.isFinite(st.turns[0].startedAt) && st.turns[0].startedAt <= st.turns[0].at, "a turn records when it started, for the timeline");
     assert.equal(st.uncommitted, undefined);
     assert.match(st.summary, new RegExp(`passes on commit ${git(dir, "rev-parse", "--short", "HEAD")}`));
   } finally { await gw.close(); }
