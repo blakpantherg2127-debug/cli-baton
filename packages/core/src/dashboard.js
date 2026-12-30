@@ -60,7 +60,7 @@ export function appFileMap() {
   map.set("/app", join(APP_DIR, "index.html"));
   map.set("/app/", join(APP_DIR, "index.html"));
   const src = dirname(fileURLToPath(import.meta.url));
-  for (const f of ["app-view.js", "app-sky.js", "words.js", "question.js"]) map.set(`/app/lib/${f}`, join(src, f));
+  for (const f of ["app-view.js", "app-sky.js", "words.js", "question.js", "test-commands.js"]) map.set(`/app/lib/${f}`, join(src, f));
   appFiles = map;
   return map;
 }
@@ -243,6 +243,13 @@ function relayRow(st, project, now, alive) {
     // Before the first turn: "tests" while the project's tests run once first, "setup" with no test command.
     // The agent checking the finished work right now, between turns.
     checkingBy: alive && st.status === "running" && !st.inFlight ? st.checkingBy ?? null : null,
+    // What the agent is on right now (D-364): its file or command, the latest test count it saw, and when the turn
+    // started and anything last happened. Only while its process runs.
+    live: alive && st.status === "running" && st.inFlight ? (() => {
+      // Notes from before this turn began (a process that stopped and was started again) are left out (D-364).
+      const n = st.now && !(Number.isFinite(st.inFlight.startedAt) && Number.isFinite(st.now.at) && st.now.at < st.inFlight.startedAt) ? st.now : null;
+      return { since: st.inFlight.startedAt ?? null, target: st.inFlight.target ?? null, at: n?.at ?? null, doing: n?.doing ?? null, file: n?.file ?? null, command: n?.command ?? null, tests: n?.tests ?? null };
+    })() : null,
     preparing: alive && st.status === "running" && !st.inFlight && !st.turns?.length && !st.waitingUntil ? (st.verify && st.verifyFrom !== "none" && !st.baseline ? "tests" : "setup") : null, awaiting: st.pendingApproval && !FINISHED.has(st.status) ? (st.pendingApproval.kind === "review" ? "a review" : "a check of what was asked") : null, waitingUntil: st.waitingUntil && st.waitingUntil > now ? st.waitingUntil : null,
     // With no test command nothing ran, and "passed" was only the empty command's exit code (D-282).
     tests: st.verifyFrom === "none" ? null : st.turns?.at(-1)?.tests?.summary ?? st.baseline?.tests?.summary ?? null,

@@ -6,6 +6,7 @@
 // from the report; what the report doesn't know is said to be unknown, never guessed. Text from
 // projects and agents (goals, folder names, reasons) is passed on as data: the look escapes it.
 // No Node import here: the page loads this file as it is.
+import { runsTests, commandSteps } from "./test-commands.js";
 import { windowLabel } from "./words.js";
 import { questionWords } from "./question.js";
 
@@ -38,6 +39,43 @@ export function testsWords(summary) {
   if (!all) return null;
   if (!failed) return passed === 1 ? "1 test passes" : `${passed} tests pass`;
   return all === failed ? (failed === 1 ? "1 test fails" : `${failed} tests fail`) : `${failed} of ${all} tests fail`;
+}
+
+/** How long, in words: "2 minutes", "1 hour 5 minutes". */
+function forHow(ms) {
+  const m = Math.max(1, Math.round(ms / 60000)), h = Math.floor(m / 60), r = m % 60;
+  const mm = (n) => (n === 1 ? "1 minute" : `${n} minutes`);
+  return h ? `${h === 1 ? "1 hour" : `${h} hours`}${r ? ` ${mm(r)}` : ""}` : mm(m);
+}
+/** Quiet for this long, a turn says so: thinking, or a long command (D-364). */
+export const QUIET_MS = 5 * 60000;
+
+/**
+ * What the agent is on right now, in short lines, the most useful first (D-364): its file or command, the latest
+ * test count, how long this turn has gone. When nothing has happened for a while, a quiet line takes the first one's
+ * place. A line can have a title with the whole of it (the file's path, the whole command). From the relay's notes.
+ */
+export function nowWords(live, now, { turn = 0 } = {}) {
+  if (!live) return null;
+  const lines = [];
+  const name = (f) => String(f).split(/[\\/]/).filter(Boolean).at(-1) ?? String(f);
+  const doing = live.file ? { text: `${{ changing: "Changing", writing: "Writing", reading: "Reading" }[live.doing] ?? "Working on"} ${name(live.file)}`, title: String(live.file) }
+    : live.command ? { text: runsTests(live.command) ? "Running the tests" : `Running ${shortCommand(live.command)}`, title: String(live.command) } : null;
+  const last = Number.isFinite(live.at) ? live.at : live.since;
+  if (Number.isFinite(last) && now - last >= QUIET_MS) lines.push({ text: `Nothing new for ${forHow(now - last)}`, title: `It may be thinking, or a long command may be running${live.command ? `: ${live.command}` : "."}` });
+  else if (doing) lines.push(doing);
+  const t = live.tests, all = t ? (t.passed ?? 0) + (t.failed ?? 0) : 0;
+  if (all) lines.push({ text: t.failed ? `${t.passed} of ${all} ${all === 1 ? "test passes" : "tests pass"}` : `All ${all === 1 ? "1 test passes" : `${all} tests pass`}` });
+  if (Number.isFinite(live.since)) lines.push({ text: `${turn > 1 ? `Turn ${turn}, ` : ""}${forHow(now - live.since)} so far` });
+  return { lines };
+}
+/** A long command, cut to what it does: its first step, at most a few words. */
+function shortCommand(command) {
+  const step = commandSteps(command).find((x) => !/^(?:cd|Set-Location|pushd)\s/i.test(x)) ?? String(command);
+  const words = step.replace(/\s+/g, " ").trim().split(" ");
+  let out = "";
+  for (const w of words) { if ((out ? `${out} ${w}` : w).length > 28) return `${out || w.slice(0, 27)}…`; out = out ? `${out} ${w}` : w; }
+  return out + (commandSteps(command).length > 1 ? " …" : "");
 }
 
 /** A text's first non-empty line, cut at `max` characters. */
@@ -339,7 +377,12 @@ export function appView(report, { now = report?.at ?? Date.now(), clock = localC
     view.mood = "running";
     view.headline = r.checkingBy ? `${agentName(r.checkingBy, report.agents)} is checking the work on ${quoted(r.goal)}${where(r)}.` : `${r.agent ? agentName(r.agent, report.agents) : "cli-baton"} is working on ${quoted(r.goal)}${where(r)}.`;
     const prep = r.preparing === "tests" ? "Getting ready: the project's tests run once before the work starts." : r.preparing ? "Getting ready." : null;
-    view.detail = [prep, turn && !r.checkingBy ? `Turn ${turn}.` : null, tests ? `${tests} so far.` : null, running.length > 1 ? `${running.length - 1} more ${running.length === 2 ? "task is" : "tasks are"} running too.` : null].filter(Boolean).join(" ") || null;
+    const live = r.checkingBy ? null : nowWords(r.live, now, { turn });
+    view.live = live;
+    // Short lines (D-364), each on its own: what it is on, the tests, the time; then the rest.
+    view.detailLines = [prep ? { text: prep } : null, ...(live?.lines ?? (turn && !r.checkingBy ? [{ text: `Turn ${turn}` }] : [])), !live?.lines?.some((l) => /tests? pass/.test(l.text)) && tests ? { text: `${tests} so far` } : null,
+      running.length > 1 ? { text: `${running.length - 1} more ${running.length === 2 ? "task is" : "tasks are"} running too` } : null].filter(Boolean);
+    view.detail = view.detailLines.map((l) => l.text.replace(/[.]?$/, ".")).join(" ") || null;
   } else if (waiting.length) {
     const r = waiting[0];
     view.mood = "waiting";
