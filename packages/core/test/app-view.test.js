@@ -186,6 +186,12 @@ test("a finished task lists what was asked, in the person's words, each with how
   assert.deepEqual(v.finished[0].asked, asked);
 });
 
+test("turns of the same agent that follow each other are one bar on the timeline (found by hand)", () => {
+  const r = relay({ phase: "finished", status: "done", endedAt: NOW - H, spans: [{ agent: "codex", from: NOW - 4 * H, to: NOW - 3 * H }, { agent: "codex", from: NOW - 3 * H + 20000, to: NOW - 2 * H }, { agent: "sonnet", from: NOW - 2 * H, to: NOW - H }] });
+  const v = appView(base({ finished: [r] }), opts);
+  assert.deepEqual(v.timeline.spans.map((s) => [s.name, s.from, s.to]), [["Codex", NOW - 4 * H, NOW - 2 * H], ["Claude Code", NOW - 2 * H, NOW - H]]);
+});
+
 test("failed: what couldn't be finished, and its own first line of why", () => {
   const stuck = relay({ phase: "finished", status: "stuck", endedAt: NOW - 2 * H, summary: "No progress in 4 turns: the same 3 tests fail.\nmore", verification: { ok: false, full: true, problems: ["3 tests fail"] } });
   const v = appView(base({ finished: [stuck] }), opts);

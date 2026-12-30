@@ -173,6 +173,31 @@ async function shoot(look, name, sc, { size = SIZES[""], page: sheet = null, que
     if (ir.top - cr.top < curve || cr.bottom - ir.bottom < curve) out.push("the scrollbar reaches into the card's round corners");
     return out;
   })) problems.push(`${look}--${name}--${sheet}: ${p}`);
+  // Short bars have a name, on hover and for the keyboard (found by hand: none at all), and "Check again" on the
+  // first start says when it looked.
+  if (!sheet && !query && name === "idle-noon-short-job") for (const p of await (async () => {
+    const out = [];
+    await page.focus("#lens");
+    await page.keyboard.press("ArrowLeft");
+    const first = await page.evaluate(() => document.getElementById("say").textContent);
+    if (!/^Codex was working/.test(first)) out.push(`the keyboard skips the short bar of Codex ("${first}")`);
+    await page.keyboard.press("ArrowLeft");
+    const second = await page.evaluate(() => document.getElementById("say").textContent);
+    if (!/^Claude Code was working/.test(second)) out.push(`the keyboard skips the short bar of Claude Code ("${second}")`);
+    const seg = await page.evaluate(() => { const s = [...document.querySelectorAll(".seg")].find((x) => !x.textContent.trim()); if (!s) return null; const r = s.getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; });
+    if (seg) {
+      await page.mouse.move(seg.x, seg.y);
+      await page.waitForTimeout(150);
+      const tip = await page.evaluate(() => { const h = document.getElementById("hover"); return h && !h.hidden ? h.textContent : ""; });
+      if (!tip) out.push("a short bar shows no name on hover");
+    }
+    return out;
+  })()) problems.push(`${look}--${name}: ${p}`);
+  if (name === "first-noon") {
+    await page.getByRole("button", { name: "Check again" }).click().catch(() => {});
+    await page.waitForTimeout(400);
+    if (!(await page.evaluate(() => /Looked at /.test(document.getElementById("sheet")?.textContent ?? "")))) problems.push(`${look}--${name}: "Check again" gives no sign that it looked`);
+  }
   // The panel shows the window's sky and hills, not one flat colour: the top and the bottom differ.
   if (query.includes("panel=1")) {
     const flat = await page.evaluate(() => {
