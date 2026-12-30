@@ -7,7 +7,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { execFileSync } from "node:child_process";
 import { newLedger, live } from "../src/requirements.js";
-import { ask } from "../src/certify.js";
+import { ask, material } from "../src/certify.js";
 
 function repo() {
   const dir = mkdtempSync(join(tmpdir(), "cb-second-look-"));
@@ -19,12 +19,16 @@ function repo() {
 }
 const WRONG = "node -e \"require('./cal.cjs')\"", RIGHT = "node -e \"process.exit(0)\"";
 /** A checker that answers from a list, one answer per question, and remembers what it was asked. */
-function setup(answers) {
+function setup(answers, { maxPromptChars = null, bulk = 0 } = {}) {
   const dir = repo(), L = newLedger("Add weekday(date) to cal.js."), [req] = live(L), prompts = [];
-  const gw = { config: { targets: { checker: { adapter: "x" } } }, caps: () => ({}), run: async (_, prompt) => { prompts.push(prompt); return { data: { requirements: answers(req.id)[prompts.length - 1] } }; } };
+  if (bulk) { // a middle-sized change on top
+    writeFileSync(join(dir, "cal.js"), Array.from({ length: bulk }, (_, i) => `// line ${i} of the change`).join("\n") + "\n");
+    execFileSync("git", ["commit", "-qam", "more"], { cwd: dir });
+  }
+  const gw = { config: { targets: { checker: { adapter: "x" } } }, caps: () => ({ maxPromptChars }), run: async (_, prompt) => { prompts.push(prompt); return { data: { requirements: answers(req.id)[prompts.length - 1] } }; } };
   const deps = { read: async () => null, run: async (cmd) => (cmd === WRONG ? { exitCode: 1, changed: false, output: "Error: Cannot find module './cal.cjs'\nRequire stack:\n- [eval]" } : { exitCode: 0, changed: false, output: "" }) };
   const o = { cwd: dir, signal: new AbortController().signal };
-  return { L, req, prompts, run: () => ask(gw, { ledger: L, learn: false }, o, () => {}, "checker", { tree: "t1", deps, at: 1 }) };
+  return { L, req, prompts, run: async () => ask(gw, { ledger: L, learn: false }, o, () => {}, "checker", { tree: "t1", deps, at: 1, ...(bulk ? { mat: await material({}, o, live(L)) } : {}) }) };
 }
 
 test("a checker whose own command was wrong sees its output once, and its corrected check counts", async () => {
@@ -49,4 +53,17 @@ test("the second look is once: a command that fails again sends the work back", 
   assert.equal(s.prompts.length, 2, "no third question");
   assert.equal(r.approve, false);
   assert.match(r.missing[0].why, /failed/);
+});
+
+test("a checker with a small command line gets the work without the diff, and reads it itself (D-357)", async () => {
+  // Found for real: Antigravity couldn't check 7 files and 119 lines because everything goes on its command line.
+  const s = setup((id) => [[{ id, met: true, check: RIGHT }]], { maxPromptChars: 6000, bulk: 400 });
+  await s.run();
+  assert.equal(s.prompts.length, 1);
+  assert.ok(s.prompts[0].length <= 6000, `prompt is ${s.prompts[0].length} chars`);
+  assert.doesNotMatch(s.prompts[0], /line 399 of the change/, "the diff is left out");
+  assert.match(s.prompts[0], /git diff HEAD~1\.\.HEAD/, "and it is told how to read it");
+  const wide = setup((id) => [[{ id, met: true, check: RIGHT }]], { bulk: 400 });
+  await wide.run();
+  assert.match(wide.prompts[0], /line 399 of the change/, "a checker that takes it still gets the diff");
 });
