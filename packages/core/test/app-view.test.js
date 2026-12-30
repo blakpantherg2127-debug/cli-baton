@@ -457,3 +457,18 @@ test("a full drive or a file held by another program is said plainly, with what 
   assert.equal(plainError("no such setting"), "no such setting");
   assert.equal(plainError(""), "");
 });
+
+test("the timeline always names some of its times, whatever length and minute it starts at", () => {
+  for (const length of [12, 28, 34, 45, 55, 70, 100, 130, 200, 400]) for (let start = 0; start < 60; start += 7) {
+    const now = NOW + start * M;
+    const l = timeline(base({ at: now, relays: [relay({ spans: [{ agent: "sonnet", from: now - length * M, to: now - 1 * M }] })] }), { ...opts, now });
+    const named = l.ticks.filter((t) => t.major).length;
+    assert.ok(named >= 2 && named <= 12, `${length} minutes from ${start} past: ${named} of ${l.ticks.length} ticks have a name`);
+  }
+});
+
+test("while an agent checks the finished work, the app says who is checking", () => {
+  const v = appView(base({ relays: [relay({ agent: null, turns: 2, checkingBy: "agy-best" })], agents: [{ target: "agy-best", adapter: "agy", state: "ready" }] }), opts);
+  assert.match(v.headline, /^Antigravity is checking the work on “/);
+  assert.doesNotMatch(v.detail ?? "", /Turn/);
+});

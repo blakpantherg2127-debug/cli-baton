@@ -1551,7 +1551,7 @@ async function runRelay(gw, o) {
         const c = checkers(gw, st, { review: false, implementer });
         const only = unmet(L, tree);
         let answer = null;
-        for (const id of c.ready) { const a = await ask(gw, st, o, info, id, { ...(await opts(false)), only }); if (!a.error) { answer = a; break; } }
+        for (const id of c.ready) { const a = await checking(gw, st, id, async () => ask(gw, st, o, info, id, { ...(await opts(false)), only })); if (!a.error) { answer = a; break; } }
         writeRelay(gw, st);
         if (!answer) {
           const cooling = checkers(gw, st, { review: false, implementer }).cooling; // the asks may have just hit a limit
@@ -1583,7 +1583,7 @@ async function runRelay(gw, o) {
       if (appr && appr.commit === full && appr.rev === rev) return await finish("done", `${done} Reviewed and approved by ${appr.by} on this commit. Merge branch ${st.branch}.`);
       const c = checkers(gw, st, { review: true, implementer });
       let v = null;
-      for (const id of c.ready) { const a = await ask(gw, st, o, info, id, await opts(true)); if (!a.error) { v = a; break; } }
+      for (const id of c.ready) { const a = await checking(gw, st, id, async () => ask(gw, st, o, info, id, await opts(true))); if (!a.error) { v = a; break; } }
       if (!v) {
         const cooling = checkers(gw, st, { review: true, implementer }).cooling; // the asks may have just hit a limit
         st.pendingApproval = { kind: "review", commit: full, tree, rev, waitingFor: cooling.map((x) => x.target), since: st.pendingApproval?.since ?? now() };
@@ -2301,6 +2301,12 @@ function addSpend(st, r, part = "work") {
     if (Number.isFinite(api)) s.apiUsd = (s.apiUsd ?? 0) + api;
     else if (r) s.apiUnknown = (s.apiUnknown ?? 0) + 1;
   }
+}
+
+/** Runs a check with its agent's name in the relay's state, so the app says who is checking, not "Turn 2". */
+async function checking(gw, st, id, run) {
+  st.checkingBy = id; writeRelay(gw, st);
+  try { return await run(); } finally { delete st.checkingBy; writeRelay(gw, st); }
 }
 
 /** Why the work didn't pass its checks, in words for the app (D-358). */

@@ -287,9 +287,11 @@ function ticks(from, to, clock) {
   const step = STEPS.find((s) => (to - from) / s <= 10) ?? 1440 * M;
   const midnight = new Date(from); midnight.setHours(0, 0, 0, 0);
   const out = [];
+  // Every tick of half an hour is named; of a longer time, those a round number of minutes apart, at most five or so.
+  const named = to - from <= 30 * M ? 1 : [15, 20, 30].find((n) => (n * M) % step === 0 && (to - from) / (n * M) <= 5) ?? 60;
   for (let t = midnight.getTime() + Math.ceil((from - midnight.getTime()) / step) * step; t <= to; t += step) {
     const d = new Date(t), atMidnight = d.getHours() === 0 && d.getMinutes() === 0;
-    out.push({ at: t, major: step >= H ? true : d.getMinutes() % 60 === 0 || (to - from) <= 30 * M, label: atMidnight && step >= H ? clock.day(t) : step >= H ? clock.hour(t) : clock.time(t) });
+    out.push({ at: t, major: step >= H || d.getMinutes() % named === 0, label: atMidnight && step >= H ? clock.day(t) : step >= H ? clock.hour(t) : clock.time(t) });
   }
   return out;
 }
@@ -325,9 +327,9 @@ export function appView(report, { now = report?.at ?? Date.now(), clock = localC
   } else if (running.length) {
     const r = running[0], tests = testsWords(r.tests), turn = (r.turns ?? 0) + (r.agent ? 1 : 0);
     view.mood = "running";
-    view.headline = `${r.agent ? agentName(r.agent, report.agents) : "cli-baton"} is working on ${quoted(r.goal)}${where(r)}.`;
+    view.headline = r.checkingBy ? `${agentName(r.checkingBy, report.agents)} is checking the work on ${quoted(r.goal)}${where(r)}.` : `${r.agent ? agentName(r.agent, report.agents) : "cli-baton"} is working on ${quoted(r.goal)}${where(r)}.`;
     const prep = r.preparing === "tests" ? "Getting ready: the project's tests run once before the work starts." : r.preparing ? "Getting ready." : null;
-    view.detail = [prep, turn ? `Turn ${turn}.` : null, tests ? `${tests} so far.` : null, running.length > 1 ? `${running.length - 1} more ${running.length === 2 ? "task is" : "tasks are"} running too.` : null].filter(Boolean).join(" ") || null;
+    view.detail = [prep, turn && !r.checkingBy ? `Turn ${turn}.` : null, tests ? `${tests} so far.` : null, running.length > 1 ? `${running.length - 1} more ${running.length === 2 ? "task is" : "tasks are"} running too.` : null].filter(Boolean).join(" ") || null;
   } else if (waiting.length) {
     const r = waiting[0];
     view.mood = "waiting";
