@@ -11,8 +11,20 @@ import { wallInLog } from "./watch.js";
 const STOPPED_WITHIN_MS = 10 * 60000;
 
 function newest(files, since, max) {
-  return files.map((file) => { try { return { file, mtime: statSync(file).mtimeMs }; } catch { return null; } })
+  return files.map((file) => { try { const s = statSync(file); return { file, mtime: s.mtimeMs, size: s.size }; } catch { return null; } })
     .filter((x) => x && x.mtime >= since).sort((a, b) => b.mtime - a.mtime).slice(0, max);
+}
+
+// What a log says, read again only when the log changed (found measuring the open app: the same 30 logs were read
+// at every refresh while nothing was written to them).
+const said = new Map();
+function logSays(file, tool, mtime, size, since) {
+  const stamp = `${mtime}|${size}`, hit = said.get(file);
+  if (hit?.stamp === stamp) return hit.v;
+  const v = { wall: wallInLog(file, tool, since), meta: undefined, ask: undefined };
+  if (said.size > 2000) said.clear();
+  said.set(file, { stamp, v });
+  return v;
 }
 
 function claudeLogs(env) {
@@ -88,16 +100,17 @@ function askIn(text, tool) {
 export function stoppedSessions({ env = process.env, now = Date.now(), hours = 24, perTool = 12, handled = () => false } = {}) {
   const since = now - hours * 3600000, out = [];
   for (const [tool, files] of [["claude", claudeLogs(env)], ["codex", codexLogs(env, now)]]) {
-    for (const { file, mtime } of newest(files, since, perTool)) {
-      const w = wallInLog(file, tool, since);
+    for (const { file, mtime, size } of newest(files, since, perTool)) {
+      const v = logSays(file, tool, mtime, size, since), w = v.wall;
       if (!w?.ts || mtime - w.ts > STOPPED_WITHIN_MS) continue;
       // Codex writes its folder and thread id only in the log's first line.
-      const meta = tool === "codex" ? codexMeta(file) : null;
+      const meta = tool === "codex" ? (v.meta === undefined ? (v.meta = codexMeta(file)) : v.meta) : null;
       const cwd = w.cwd ?? meta?.cwd ?? null;
       if (!cwd || !existsSync(cwd)) continue;
       const sessionId = w.sessionId ?? meta?.id ?? file.replace(/^.*[\\/]/, "").replace(/\.jsonl$/, "");
       if (handled(tool, sessionId)) continue;
-      out.push({ tool, file, sessionId, cwd, window: w.window ?? null, until: w.until ?? null, at: w.ts, ask: lastAsk(file, tool) });
+      if (v.ask === undefined) v.ask = lastAsk(file, tool);
+      out.push({ tool, file, sessionId, cwd, window: w.window ?? null, until: w.until ?? null, at: w.ts, ask: v.ask });
     }
   }
   return out.sort((a, b) => b.at - a.at);

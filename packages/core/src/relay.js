@@ -59,7 +59,7 @@ import { explainedByGoal } from "./goal-notes.js";
 import { inferVerify } from "./infer-verify.js";
 import { projectChecks, runProjectCheck, describeProjectFailure, notInstalled, loosenedConfig, checksWithOriginalConfig } from "./project-checks.js";
 export { TEST_FILE, TEST_DATA };
-import { takeRelayLock, pidAlive, readStateFile } from "./supervise.js";
+import { takeRelayLock, pidAlive, readStateFile, readStateFileKept } from "./supervise.js";
 import { askSentences, newLedger, correct, addFindings, live, unmet, describeLedger, carryOver, settleByRelay, settleNamedCommands, ledgerRows } from "./requirements.js";
 import { openDraftPr, prBody } from "./pr.js";
 import { NOTIFY_STATUSES } from "./notify.js";
@@ -168,13 +168,13 @@ export function relayActive(st) {
   return st?.status === "running" && Boolean(st.pid) && pidAlive(st.pid, st.writtenAt);
 }
 
-export function readRelay(gw, id) {
+export function readRelay(gw, id, { kept = false } = {}) {
   if (!gw.stateDir) return null;
   // relay.json is replaced atomically, so it is whole or missing; the backup covers a file that a
   // crash, a full disk or another program left unreadable.
   for (const f of [statePath(gw, id), `${statePath(gw, id)}.bak`]) {
     if (!existsSync(f)) continue;
-    try { return readStateFile(f); } catch { /* try the backup */ }
+    try { return kept ? readStateFileKept(f) : readStateFile(f); } catch { /* try the backup */ }
   }
   return null;
 }
@@ -185,13 +185,14 @@ export function relayNamed(gw, name) {
   return here && (here.id ?? here.branch) === String(name) ? here : /[\\/]/.test(name) ? null : readRelay(gw, String(name));
 }
 /** Every relay recorded in this folder: the in-place one and those in worktrees. */
-export function listRelays(gw) {
+/** Every relay of a project. With `kept`, a state file is read again only when it changed (the open app). */
+export function listRelays(gw, { kept = false } = {}) {
   if (!gw.stateDir) return [];
   const out = [];
-  const inPlace = readRelay(gw);
+  const inPlace = readRelay(gw, undefined, { kept });
   if (inPlace) out.push(inPlace);
   const dir = join(gw.stateDir, "relays");
-  if (existsSync(dir)) for (const f of readdirSync(dir).filter((n) => n.endsWith(".json")).sort()) { const st = readRelay(gw, f.slice(0, -5)); if (st) out.push(st); }
+  if (existsSync(dir)) for (const f of readdirSync(dir).filter((n) => n.endsWith(".json")).sort()) { const st = readRelay(gw, f.slice(0, -5), { kept }); if (st) out.push(st); }
   return out;
 }
 

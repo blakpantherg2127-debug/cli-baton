@@ -1,17 +1,27 @@
 // Whether a project can get a pull request from cli-baton: a GitHub remote, and GitHub's command `gh`, installed
 // and signed in. Found by hand: in a project without GitHub, "Open a pull request" said "Opening the pull
 // request…" and nothing more. A project that can't get one isn't offered the button; it is told why, and how
-// to get the work instead. Read at most every 5 minutes for each folder.
+// to get the work instead. Read again only when the repository's remotes, gh or its sign-in can have changed: the
+// open app asks at every refresh, and the answer started processes every few minutes while nothing changed.
+import { statSync } from "node:fs";
+import { join } from "node:path";
+import { homedir } from "node:os";
 import { runProcess, findExecutable } from "./process.js";
+import { configStamp, headStamp } from "./git-stamp.js";
 
 const seen = new Map();
+/** Where gh keeps its sign-in: a stamp that changes when someone signs in or out. */
+function ghStamp(env) {
+  const dir = env.GH_CONFIG_DIR || (process.platform === "win32" && env.APPDATA ? join(env.APPDATA, "GitHub CLI") : join(env.XDG_CONFIG_HOME || join(env.HOME || env.USERPROFILE || homedir(), ".config"), "gh"));
+  try { const s = statSync(join(dir, "hosts.yml")); return `${s.mtimeMs}:${s.size}`; } catch { return "-"; }
+}
 
 /** { ok: true } or { ok: false, why: "<one sentence>" } */
-export async function prReady(repo, env = process.env, now = Date.now()) {
-  const key = `${repo}|${env?.PATH ?? ""}`, hit = seen.get(key);
-  if (hit && now - hit.at < 300000) return hit.r;
+export async function prReady(repo, env = process.env) {
+  const key = `${repo}|${env?.PATH ?? ""}`, stamp = `${configStamp(repo)}|${findExecutable("gh", env) ?? ""}|${ghStamp(env)}`, hit = seen.get(key);
+  if (hit && hit.stamp === stamp) return hit.r;
   const r = await read(repo, env);
-  seen.set(key, { at: now, r });
+  seen.set(key, { stamp, r });
   return r;
 }
 
@@ -26,8 +36,12 @@ async function read(repo, env) {
 }
 
 /** The branch a folder has checked out, or null (a detached head, or no repository). */
+const heads = new Map();
 export async function checkedOutBranch(repo) {
+  const stamp = headStamp(repo), hit = heads.get(repo);
+  if (stamp && hit?.stamp === stamp) return hit.branch;
   const out = await runProcess({ bin: "git", args: ["symbolic-ref", "--quiet", "--short", "HEAD"], cwd: repo, timeoutMs: 15000 }).then((x) => (x.code === 0 ? String(x.stdout).trim() : null), () => null);
+  if (stamp) heads.set(repo, { stamp, branch: out || null });
   return out || null;
 }
 
