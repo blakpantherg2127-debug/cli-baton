@@ -411,7 +411,8 @@ function wordsPart(item, where) {
   const box = el("textarea", { id, rows: 3, maxlength: 4000, class: "words-in", "aria-label": `What should be different about ${w.about}?`, "aria-describedby": `${id}-hint`,
     oninput: (e) => { try { localStorage.setItem(key, e.currentTarget.value); } catch { /* private mode: kept until the page closes */ } } });
   try { box.value = localStorage.getItem(key) ?? ""; } catch { /* none kept */ }
-  const sent = sentWords.get(key);
+  // "Received" belongs to the run the words started: a later run of the same work doesn't show it.
+  const sent = sentWords.get(key)?.run === w.run ? sentWords.get(key).words : null;
   const send = el("button", { type: "button", class: "do", onclick: async (e) => {
     const btn = e.currentTarget, words = box.value.trim();
     if (!words && w.path === "/correct") { toast("Say what should be different first."); box.focus(); return; }
@@ -419,7 +420,7 @@ function wordsPart(item, where) {
     try { await api(w.path, { ...w.body, words }); }
     catch (err) { btn.disabled = false; toast(`Not sent, and your words are kept: ${err.message}`); return; }
     try { localStorage.removeItem(key); } catch { /* none kept */ }
-    sentWords.set(key, words);
+    sentWords.set(key, { words, run: w.run });
     toast("Received. It carries on from its branch with your words.");
     await load();
   } }, "Send");

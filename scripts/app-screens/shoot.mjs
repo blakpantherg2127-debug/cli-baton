@@ -164,7 +164,22 @@ async function shoot(look, name, sc, { size = SIZES[""], page: sheet = null, que
   await page.evaluate(() => document.fonts.ready);
   if (sheet) { await page.click(`button[data-page="${sheet}"]`); await page.waitForTimeout(450); }
   if (sc.setup && !sc.setup.seen) await page.waitForSelector("#sheet-h", { timeout: 5000 });
-  if (words) { await page.locator("details.words summary").first().click(); await page.locator("details.words[open] textarea").first().fill(words); }
+  if (words) {
+    await page.locator("details.words summary").first().click(); await page.locator("details.words[open] textarea").first().fill(words);
+    // The answer, the box and Send fit in the window, above the glass bar, without scrolling inside the card.
+    await page.waitForTimeout(200);
+    const fit = await page.evaluate(() => {
+      const send = [...document.querySelectorAll("details.words[open] button")].find((b) => b.textContent === "Send");
+      if (!send) return "there is no Send";
+      const item = send.closest(".card, .li"), first = item?.querySelector(".acts button") ?? send, bar = document.querySelector(".nav");
+      const wide = getComputedStyle(document.querySelector(".cards")).position === "absolute" && !send.closest(".sheet");
+      const s = send.getBoundingClientRect(), a = first.getBoundingClientRect();
+      const room = wide && bar ? bar.getBoundingClientRect().top : innerHeight - (wide ? 0 : 88);
+      if (wide && (s.bottom > room || a.top < 0)) return `Send is out of view (it ends at ${Math.round(s.bottom)}, the room at ${Math.round(room)})`;
+      return s.bottom - a.top > room ? `the answer, the box and Send don't fit in the window together (${Math.round(s.bottom - a.top)}px for ${Math.round(room)}px)` : null;
+    });
+    if (fit) problems.push(`${look}--${name}${suffix}: ${fit}`);
+  }
   if (openFile) {
     await page.locator("details.file summary", { hasText: openFile }).first().click(); await page.waitForSelector("details.file[open] ol.lines");
     // One scroll at a time: the list of files grows with the page, and only the opened file scrolls.
@@ -315,6 +330,7 @@ for (const look of looks) {
   await shoot(look, "dismissed-noon", all["dismissed-noon"], { page: "finished", suffix: "--finished" });
   // Not this way (D-365), open with words typed: on a question, and on finished work in the small window at 200%.
   await shoot(look, "tests-changed", all["tests-changed"], { suffix: "--words", words: "Keep the plus sign on refunds only; zero has no sign." });
+  await shoot(look, "tests-changed", all["tests-changed"], { suffix: "--words--200pc-small", size: { width: 560, height: 420, deviceScaleFactor: 2 }, words: "Keep the plus sign on refunds only; zero has no sign." });
   await shoot(look, "finished-morning", all["finished-morning"], { page: "finished", suffix: "--finished--words--200pc-small", size: { width: 560, height: 420, deviceScaleFactor: 2 }, words: "Put the date under the price, not beside it." });
   // A changed file opened in Review (D-363): at the normal size, in the small window and at 200%.
   await shoot(look, "needs-you-morning", all["needs-you-morning"], { page: "finished", suffix: "--finished--file", openFile: "src/reports/export.js" });

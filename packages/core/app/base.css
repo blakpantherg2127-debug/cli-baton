@@ -231,5 +231,7 @@ details.words label { display: block; margin: 8px 0 4px; }
 details.words textarea { width: 100%; box-sizing: border-box; min-height: 4.5em; font: inherit; font-size: 15px; line-height: 1.4; padding: 8px 10px; border-radius: 10px; border: 1.5px solid var(--line); background: var(--paper); color: var(--ink); resize: vertical; }
 details.words .hint { font-size: 13px; color: var(--ink-2); margin: 4px 0 6px; }
 details.words .state { color: var(--ink); font-weight: 600; }
+/* While the box is open on a card, the list above it gets small, so the answer, the box and Send fit in the window. */
+.card:has(details.words[open]) .changes { max-height: 4.6em; }
 /* A Keep it or Undo it that was refused (D-362): the reason stays beside the button until it no longer holds. */
 .li.done .refused { flex-basis: 100%; margin: 6px 0 0; padding: 8px 12px; border-radius: 10px; border: 1.5px solid var(--line); color: var(--ink); font-size: 14px; }
