@@ -173,6 +173,18 @@ async function shoot(look, name, sc, { size = SIZES[""], page: sheet = null, que
     if (ir.top - cr.top < curve || cr.bottom - ir.bottom < curve) out.push("the scrollbar reaches into the card's round corners");
     return out;
   })) problems.push(`${look}--${name}--${sheet}: ${p}`);
+  // "What was checked" uses the whole width of its row, with the buttons above it (found by hand: under half).
+  if (sheet === "finished") for (const p of await page.evaluate(() => {
+    const out = [];
+    for (const d of document.querySelectorAll("#sheet .li details")) {
+      d.open = true;
+      const li = d.closest(".li").getBoundingClientRect(), r = d.getBoundingClientRect(), acts = d.closest(".li").querySelector(".acts")?.getBoundingClientRect();
+      if (r.width < li.width * 0.9) out.push(`"What was checked" uses ${Math.round((100 * r.width) / li.width)}% of its row's width`);
+      if (acts && acts.top > r.top) out.push(`the buttons of a finished task are below "What was checked"`);
+      d.open = false;
+    }
+    return out;
+  })) problems.push(`${look}--${name}--finished: ${p}`);
   // The panel shows the window's sky and hills, not one flat colour: the top and the bottom differ.
   if (query.includes("panel=1")) {
     const flat = await page.evaluate(() => {
