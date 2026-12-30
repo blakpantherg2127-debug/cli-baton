@@ -383,10 +383,12 @@ async function saveSetting(name, value) {
 }
 
 // The lens: drag it, or click the line, or use the arrow keys. Near the right end it sticks to now.
-function setLens(t) {
+function setLens(t, { snap = true } = {}) {
   const l = view.timeline;
   t = Math.max(l.from, Math.min(Math.max(l.to, view.now), t));
-  lensAt = Math.abs(t - view.now) < (l.to - l.from) * 0.012 ? null : t;
+  // A drag near now snaps to now. The arrow keys don't: their step is smaller than that, so the first press
+  // was snapped straight back and the lens never left now (found by the screen check).
+  lensAt = t >= view.now || (snap && Math.abs(t - view.now) < (l.to - l.from) * 0.012) ? null : t;
   renderTime(); paint();
 }
 const fromX = (clientX) => { const r = $("track").getBoundingClientRect(), l = view.timeline; return l.from + ((clientX - r.left) / Math.max(1, r.width)) * (l.to - l.from); };
@@ -419,9 +421,9 @@ $("lens").addEventListener("keydown", (e) => {
     // A bar narrower than one step is stopped at, not skipped (found by hand: short bars had no name for the keyboard).
     const from = at(), to = from + step * span, lo = Math.min(from, to), hi = Math.max(from, to);
     const mids = l.spans.map((x) => (x.from + x.to) / 2).filter((m) => m > lo + 1 && m < hi - 1 && Math.abs(m - from) > 1000);
-    setLens(mids.length ? (step < 0 ? Math.max(...mids) : Math.min(...mids)) : to);
+    setLens(mids.length ? (step < 0 ? Math.max(...mids) : Math.min(...mids)) : to, { snap: false });
   }
-  else if (e.key === "Home") { e.preventDefault(); setLens(l.from); }
+  else if (e.key === "Home") { e.preventDefault(); setLens(l.from, { snap: false }); }
   else if (e.key === "End") { e.preventDefault(); setLens(view.now); }
 });
 $("now-btn").addEventListener("click", () => { lensAt = null; renderTime(); paint(); $("lens").focus(); });
