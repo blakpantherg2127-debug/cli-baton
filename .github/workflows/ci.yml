@@ -75,6 +75,29 @@ jobs:
       - name: Publish dry run
         run: npm publish --dry-run --tag next -w cli-baton
 
+  keep-fuzz:
+    # Trying to make Keep it and Undo it lose something (D-367): random small repositories and situations, a stop at
+    # every step, for a few minutes on each system. A failure prints the seed that repeats it.
+    name: Keep it and Undo it lose nothing (random) on ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    permissions:
+      contents: read
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - name: As many cases as fit in 4 minutes, from a fixed seed
+        working-directory: packages/core
+        run: node scripts/keep-fuzz.mjs --seed 1 --minutes 4
+
   clean-room:
     # The library quickstart in docs/GUIDE.md, followed literally in a fresh container from the packed tarball, then
     # every command docs/BETA.md asks a tester to try (scripts/beta-check.mjs).
