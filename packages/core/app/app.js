@@ -517,7 +517,7 @@ async function loadSettings() {
   // Phone messages (D-366): only this computer's own page can set them up; a phone reads none of it.
   if (settings?.canChange) { try { phone = await api("/phone"); } catch { phone = null; } } else phone = null;
   phoneAgain();
-  if (page === "settings") renderSheet();
+  if (page === "settings") { renderSheet(); phoneInView(); }
 }
 
 /**
@@ -531,11 +531,27 @@ async function phoneStep(path, body = {}) {
   try { phone = await api(path, body); if (path === "/phone/answer" || path === "/phone/start") phoneTyped = ""; }
   catch (e) { toast(e.message); try { phone = await api("/phone"); } catch { /* keep what is shown */ } }
   finally { phoneBusy = false; renderSheet(); }
-  // The step in progress is in view and has the focus.
-  const f = document.querySelector("#sheet-in .phone input, #sheet-in .phone .do");
-  f?.focus({ preventScroll: true });
-  f?.closest(".phone")?.scrollIntoView({ block: "nearest" });
+  // The step in progress has the focus, and is in view.
+  document.querySelector("#sheet-in .phone input, #sheet-in .phone .do")?.focus({ preventScroll: true });
+  phoneInView(true);
   phoneAgain();
+}
+/**
+ * Brings the step in progress into view, its field and buttons first: when the step is new, or when asked. A refresh
+ * of the same step leaves the page where the reader put it.
+ */
+let phoneShown = null;
+function phoneInView(force = false) {
+  const st = phone?.setup, key = st && !st.done ? JSON.stringify([st.kind, st.ask?.question ?? null, st.confirm, st.working]) : null;
+  if (!key || (!force && key === phoneShown)) { phoneShown = key; return; }
+  phoneShown = key;
+  requestAnimationFrame(() => {
+    const box = document.querySelector("#sheet-in .phone"), acts = box?.querySelector(".acts");
+    acts?.scrollIntoView({ block: "end" });
+    // When the whole step fits, show it whole, from its first line.
+    const sheet = $("sheet-in");
+    if (box && sheet && box.getBoundingClientRect().height <= sheet.clientHeight) box.scrollIntoView({ block: "nearest" });
+  });
 }
 // A step that takes longer than the server waits comes back still working: ask again until it isn't.
 let phoneTimer = null;
@@ -545,7 +561,7 @@ function phoneAgain() {
   phoneTimer = setTimeout(async () => {
     if (phoneBusy) return phoneAgain();
     try { phone = await api("/phone"); } catch { /* ask again */ }
-    if (page === "settings") renderSheet();
+    if (page === "settings") { renderSheet(); phoneInView(); }
     if (!phone?.setup?.working) document.querySelector("#sheet-in .phone input, #sheet-in .phone .do")?.focus({ preventScroll: true });
     phoneAgain();
   }, 1500);
