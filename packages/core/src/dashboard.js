@@ -147,13 +147,26 @@ export function firstLine(text, max = 300) {
 export function turnSpans(st, now, alive) {
   const out = [];
   let from = Number.isFinite(st.startedAt) ? st.startedAt : null;
-  for (const t of st.turns ?? []) {
-    if (Number.isFinite(from) && Number.isFinite(t.at) && t.at >= from) out.push({ agent: t.target ?? null, from, to: t.at });
+  const turns = st.turns ?? [];
+  // Before the first turn the project's tests run once (and setup): getting ready, not nothing.
+  const firstStart = Number.isFinite(turns[0]?.startedAt) ? turns[0].startedAt : st.inFlight && Number.isFinite(st.inFlight.startedAt) && !turns.length ? st.inFlight.startedAt : null;
+  const noTests = st.verifyFrom === "none" ? { noTests: true } : {};
+  if (Number.isFinite(from) && Number.isFinite(firstStart) && firstStart > from) out.push({ ready: true, ...noTests, from, to: firstStart });
+  // Waits for a reset that ended, between the turns (D-352).
+  const waits = (st.waits ?? []).filter((w) => Number.isFinite(w.from) && Number.isFinite(w.to) && w.to > w.from);
+  const waitsBefore = (t) => { while (waits.length && waits[0].from < t) { const w = waits.shift(); out.push({ wait: true, from: w.from, to: w.to }); } };
+  for (const t of turns) {
+    // A turn runs from when it started (D-352); an older record has only its end, so it runs from the turn before.
+    const start = Number.isFinite(t.startedAt) ? t.startedAt : from;
+    if (Number.isFinite(start)) waitsBefore(start);
+    if (Number.isFinite(start) && Number.isFinite(t.at) && t.at >= start) out.push({ agent: t.target ?? null, from: start, to: t.at });
     if (Number.isFinite(t.at)) from = t.at;
   }
+  waitsBefore(Infinity);
   if (FINISHED.has(st.status) || !Number.isFinite(from)) return out;
   if (st.waitingUntil && st.waitingUntil > now && (st.status === "waiting" || alive)) out.push({ wait: true, from, to: st.waitingUntil });
   else if (alive && st.inFlight?.target) out.push({ agent: st.inFlight.target, from: Number.isFinite(st.inFlight.startedAt) ? st.inFlight.startedAt : from, to: now, live: true });
+  else if (alive && st.status === "running" && !turns.length) out.push({ ready: true, ...noTests, from, to: now, live: true });
   return out;
 }
 /** What a relay is called: its id, or its branch when it works in your checkout and has none (D-297). */
@@ -165,7 +178,9 @@ function relayRow(st, project, now, alive) {
   return {
     project, id: st.id ?? null, ref: refOf(st), goal: st.goal ?? st.pickedUp?.task ?? null, branch: st.branch ?? null, status: st.status, phase: p,
     agent: st.inFlight?.target ?? null, agents: used, turns: st.turns?.length ?? 0, switches: st.switches?.length ?? 0,
-    startedAt: st.startedAt ?? null, endedAt: st.endedAt ?? null, spans: turnSpans(st, now, alive), awaiting: st.pendingApproval && !FINISHED.has(st.status) ? (st.pendingApproval.kind === "review" ? "a review" : "a check of what was asked") : null, waitingUntil: st.waitingUntil && st.waitingUntil > now ? st.waitingUntil : null,
+    startedAt: st.startedAt ?? null, endedAt: st.endedAt ?? null, spans: turnSpans(st, now, alive),
+    // Before the first turn: "tests" while the project's tests run once first, "setup" with no test command.
+    preparing: alive && st.status === "running" && !st.inFlight && !st.turns?.length && !st.waitingUntil ? (st.verify && st.verifyFrom !== "none" && !st.baseline ? "tests" : "setup") : null, awaiting: st.pendingApproval && !FINISHED.has(st.status) ? (st.pendingApproval.kind === "review" ? "a review" : "a check of what was asked") : null, waitingUntil: st.waitingUntil && st.waitingUntil > now ? st.waitingUntil : null,
     // With no test command nothing ran, and "passed" was only the empty command's exit code (D-282).
     tests: st.verifyFrom === "none" ? null : st.turns?.at(-1)?.tests?.summary ?? st.baseline?.tests?.summary ?? null,
     spent: st.spent ?? { input: 0, output: 0, usd: 0 },
@@ -177,6 +192,8 @@ function relayRow(st, project, now, alive) {
       : st.pendingVerification?.length ? { ok: false, full: false, problems: st.pendingVerification, note: null, checks: [], clean: null, sha: null } : null,
     // Relays from before D-168 stored git's progress lines in their message; shown without them.
     summary: st.summary ? gitError(st.summary) : null,
+    // Why it stopped, written for the app (D-358); older relays have none.
+    why: FINISHED.has(st.status) && typeof st.why === "string" ? st.why.slice(0, 200) : null,
     dismissed: Boolean(st.dismissedAt),
     // An in-place relay from before D-216 has no merge check: its target is the branch it started from.
     merge: st.merge ? { into: st.merge.into, clean: st.merge.clean, conflicts: st.merge.conflicts ?? [] } : !st.worktree && st.startBranch && st.branch ? { into: st.startBranch, clean: null, conflicts: [] } : null,

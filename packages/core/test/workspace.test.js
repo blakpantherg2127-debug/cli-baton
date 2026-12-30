@@ -38,6 +38,37 @@ test("test output parsers: node:test, jest/vitest, pytest, cargo, go", () => {
   assert.deepEqual(parsePorcelain(" M src/a.js\n?? src/new.js\nR  old.js -> new2.js\n"), [{ path: "src/a.js", status: "M" }, { path: "src/new.js", status: "??" }, { path: "new2.js", status: "R" }]);
 });
 
+test("a test whose own name ends in a time keeps it: `waits 50ms` and `waits 100ms` stay two tests", () => {
+  // Real output of vitest 3.2 and jest 30 (paths shortened); the "no times" file is the same run with vitest's
+  // times taken off the × and ✓ lines, as a run that doesn't show them prints.
+  const read = (f) => parseTestOutput(readFileSync(new URL(`./fixtures/runners/${f}`, import.meta.url), "utf8"));
+  const names = (f) => read(f).failures.map((x) => x.name);
+  const two = ["time.test.js > waits 50ms", "time.test.js > waits 100ms"];
+  assert.deepEqual(names("vitest-fail-names-with-times.txt"), two);
+  assert.deepEqual(names("vitest-fail-names-no-times.txt"), two);
+  assert.deepEqual(names("jest-fail-names-with-times.txt"), ["./time.test.js › waits 50ms", "./time.test.js › waits 100ms"]);
+  // Only the × lines, with times: the last time is vitest's, the rest is the name.
+  assert.deepEqual(parseTestOutput("   × waits 50ms 68ms\n   × waits 100ms 112ms\n      Tests  2 failed (2)\n").failures.map((x) => x.name), ["waits 50ms", "waits 100ms"]);
+});
+
+test("a failing vitest or jest test keeps one name from run to run, and is listed once", () => {
+  // Real output (paths shortened): vitest 3.2 and jest 30, the same tests run twice, with and without times.
+  const read = (f) => parseTestOutput(readFileSync(new URL(`./fixtures/runners/${f}`, import.meta.url), "utf8"));
+  const names = (f) => read(f).failures.map((x) => x.name);
+  const vitest = ["math.test.js > math > adds two numbers", "math.test.js > formats zero without a sign"];
+  assert.deepEqual(names("vitest-fail.txt"), vitest, "the time vitest prints after a name isn't part of it, and × and FAIL are one test");
+  assert.deepEqual(names("vitest-fail-again.txt"), vitest, "the next run, with other times: the same names");
+  assert.deepEqual(names("vitest-fail-verbose.txt"), vitest);
+  assert.deepEqual(names("vitest-fail-two-files.txt"), [...vitest, "other.test.js > math > adds two numbers", "other.test.js > formats zero without a sign"]);
+  assert.deepEqual([read("vitest-fail.txt").failed, read("vitest-fail.txt").passed], [2, 1]);
+  assert.match(read("vitest-fail.txt").failures[1].message, /expected '\+\$0\.00' to be '\$0\.00'/);
+  assert.deepEqual(names("jest-fail.txt"), ["j/math.test.js › math › adds two numbers", "j/math.test.js › formats zero without a sign"], "a file's name isn't a test of its own");
+  const jest = (f) => names(f).sort();
+  const four = ["j/math.test.js › formats zero without a sign", "j/math.test.js › math › adds two numbers", "j/other.test.js › formats zero without a sign", "j/other.test.js › math › adds two numbers"];
+  assert.deepEqual(jest("jest-fail-verbose.txt"), four, "✕ with its time and ● are one test; the same test in two files is two");
+  assert.deepEqual(jest("jest-fail-verbose-again.txt"), four);
+});
+
 test("parseTestOutput reads real output from cargo, go, unittest, minitest, test-unit and bun", () => {
   // Each fixture is the unedited output of a real run (paths shortened), with known totals.
   const read = (f) => parseTestOutput(readFileSync(new URL(`./fixtures/runners/${f}`, import.meta.url), "utf8"));
@@ -262,4 +293,22 @@ test("a command in a Python project imports that checkout's code, not an editabl
   assert.equal(pythonPathFirst(mine, env), env, "not a Python project (no pyproject.toml, setup.py or setup.cfg): unchanged");
   assert.match(shellNote("win32"), /cmd\.exe[^]*double quotes only[^]*no PowerShell/);
   assert.match(shellNote("linux"), /\/bin\/sh/);
+});
+
+test("a failing vitest test keeps one name when only some of the lines show a time", () => {
+  const out = [
+    " ❯ src/a.test.js (3 tests | 2 failed) 40ms",
+    "     × adds 31ms",
+    "     × takes away",
+    "",
+    " FAIL  src/a.test.js > adds",
+    "AssertionError: expected 1 to be 2",
+    "",
+    " FAIL  src/a.test.js > takes away",
+    "AssertionError: expected 3 to be 4",
+    "",
+    " Test Files  1 failed (1)",
+    "      Tests  2 failed | 1 passed (3)"
+  ].join("\n");
+  assert.deepEqual(parseTestOutput(out, 1).failures.map((f) => f.name), ["src/a.test.js > adds", "src/a.test.js > takes away"]);
 });

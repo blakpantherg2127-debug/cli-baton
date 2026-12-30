@@ -86,6 +86,48 @@ export async function captureGit(cwd, { signal } = {}) {
 function sumOf(s, re) { return [...s.matchAll(re)].reduce((a, m) => a + Number(m[1]), 0); }
 
 /**
+ * The failing tests in jest's or vitest's output, each once, by a name that stays the same from run to
+ * run (D-353). vitest prints `× suite > name 27ms` and later `FAIL  file > suite > name`; jest prints
+ * `✕ name (21 ms)` with --verbose and `● suite › name` under `FAIL file`. A name never keeps the time,
+ * which differs on every run, and a file alone isn't a test. The full names (with their file) win; a short
+ * one counts only when no full name ends with it.
+ */
+function jestVitestFailures(s) {
+  // vitest prints its time after a name on the × and ✓ lines only, and only when it shows times: then every such
+  // line ends in one. A name may end in a time of its own (`waits 50ms`), so only that last time comes off, and
+  // the FAIL and ● lines, which never carry vitest's time, are kept whole. jest's time is in brackets.
+  const marks = s.split("\n").filter((l) => /^\s*(?:×|✕|✓|√)\s/.test(l));
+  const timed = marks.length > 0 && marks.every((l) => /\s\d+(?:\.\d+)?\s?m?s\s*$|\(\d+(?:\.\d+)?\s?m?s\)\s*$/.test(l));
+  const keep = (n) => n.trim().slice(0, 200);
+  const strip = (n) => keep(n.trim().replace(/\s+\(\d+(?:\.\d+)?\s?m?s\)$/, "").replace(timed ? /\s+\d+(?:\.\d+)?\s?m?s$/ : /$^/, ""));
+  const full = [], short = [];
+  let file = null;
+  for (const line of s.split("\n")) {
+    let m;
+    if ((m = line.match(/^\s*FAIL\s+(.+?)\s*$/))) {
+      const t = m[1];
+      if (/ > /.test(t) || /\[ .+ \]$/.test(t)) full.push({ name: keep(t), raw: t.trim() }); // vitest: a test, or a file that failed to load
+      else file = t.replace(/\s+\([\d.]+\s?m?s\)$/, ""); // jest: the file whose failures follow
+      continue;
+    }
+    if ((m = line.match(/^\s*●\s+(.+)$/))) {
+      const n = m[1].trim();
+      if (n !== "Console") full.push({ name: keep(file ? `${file} › ${n}` : n), raw: n });
+      continue;
+    }
+    if ((m = line.match(/^\s*(?:×|✕)\s+(.+)$/))) short.push({ name: strip(m[1]), raw: keep(m[1]) });
+  }
+  const out = [];
+  for (const f of full) if (!out.some((x) => x.name === f.name)) out.push(f);
+  for (const f of short) {
+    // The same test as a full name, with or without the last time, also when only some of the lines show one.
+    const same = (n) => [f.name, f.raw, f.raw.replace(/\s+\d+(?:\.\d+)?\s?m?s$/, "")].some((v) => n === v || n.endsWith(` > ${v}`) || n.endsWith(` › ${v}`));
+    if (!out.some((x) => same(x.name))) out.push(f);
+  }
+  return out.map((f) => ({ name: f.name, message: "", raw: f.raw }));
+}
+
+/**
  * Summarizes test output from common runners. Returns null when nothing recognizable is found.
  * @returns {{ passed:number, failed:number, summary:string, failures:Array<{name:string,message:string}> } | null}
  */
@@ -107,11 +149,12 @@ export function parseTestOutput(text) {
     for (const m of s.matchAll(/^✖ (.+?)(?: \([\d.]+ms\))?$/gm)) if (!failures.some((f) => f.name === m[1].trim())) failures.push({ name: m[1].trim(), message: "" });
   }
   // jest / vitest: "Tests:  2 failed, 10 passed, 12 total" | "Tests  2 failed | 10 passed (12)"
-  else if (/Tests:?\s+.*(passed|failed)/.test(s)) {
-    const line = s.match(/Tests:?\s+([^\n]*)/)[1];
+  else if (/^\s*Tests:?\s+.*(passed|failed)/m.test(s)) {
+    // The summary line, not vitest's "⎯⎯ Failed Tests 2 ⎯⎯" heading above it (which read as 0 failed, 0 passed).
+    const line = s.match(/^\s*Tests:?\s+([^\n]*(?:passed|failed)[^\n]*)/m)[1];
     passed = Number(line.match(/(\d+) passed/)?.[1] ?? 0);
     failed = Number(line.match(/(\d+) failed/)?.[1] ?? 0);
-    for (const m of s.matchAll(/^\s*(?:●|FAIL|×|✕)\s+(.+)$/gm)) failures.push({ name: m[1].trim().slice(0, 200), message: "" });
+    for (const f of jestVitestFailures(s)) failures.push(f);
   }
   // cargo: "test result: FAILED. 10 passed; 2 failed;", one line per test binary (unit tests, each
   // file in tests/, doc-tests), so they are summed (found on a real crate: only the first was counted).
@@ -222,9 +265,11 @@ export function parseTestOutput(text) {
   // Attach a short message to each failure from the lines after its name.
   for (const f of failures.slice(0, 10)) {
     if (f.message) continue;
-    const i = s.indexOf(f.name);
+    const key = f.raw ?? f.name;
+    // jest and vitest name a failure again where they explain it, below its first mention.
+    const i = f.raw ? s.lastIndexOf(key) : s.indexOf(key);
     if (i >= 0) {
-      const after = s.slice(i + f.name.length, i + f.name.length + 900).split(/\r?\n/).map((l) => l.trim())
+      const after = s.slice(i + key.length, i + key.length + 900).split(/\r?\n/).map((l) => l.trim())
         .filter((l) => /error|expected|assert|actual|≠|!==|Error/i.test(l))
         .filter((l) => !/^(error|stack):\s*\|-?$/.test(l) && !/^(code|name|failureType|operator|stack):/.test(l))
         .map((l) => l.replace(/^error:\s*/, "").replace(/^'(.*)'$/, "$1"));
@@ -232,7 +277,7 @@ export function parseTestOutput(text) {
     }
   }
   const whole = packages ? ` (${packages === 1 ? "a package counted as one test" : `${packages} packages counted as one test each`}; \`go test -v\` counts each test)` : "";
-  return { passed: passed ?? 0, failed: failed ?? 0, summary: `${failed ?? 0} failed, ${passed ?? 0} passed${whole}`, failures: failures.slice(0, 20) };
+  return { passed: passed ?? 0, failed: failed ?? 0, summary: `${failed ?? 0} failed, ${passed ?? 0} passed${whole}`, failures: failures.slice(0, 20).map(({ raw, ...f }) => f) };
 }
 
 /**
