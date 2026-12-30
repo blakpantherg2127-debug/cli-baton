@@ -93,28 +93,35 @@ function sumOf(s, re) { return [...s.matchAll(re)].reduce((a, m) => a + Number(m
  * one counts only when no full name ends with it.
  */
 function jestVitestFailures(s) {
-  const strip = (n) => n.trim().replace(/\s+\(\d+(?:\.\d+)?\s?m?s\)$/, "").replace(/\s+\d+(?:\.\d+)?\s?m?s$/, "").slice(0, 200);
+  // vitest prints its time after a name on the × and ✓ lines only, and only when it shows times: then every such
+  // line ends in one. A name may end in a time of its own (`waits 50ms`), so only that last time comes off, and
+  // the FAIL and ● lines, which never carry vitest's time, are kept whole. jest's time is in brackets.
+  const marks = s.split("\n").filter((l) => /^\s*(?:×|✕|✓|√)\s/.test(l));
+  const timed = marks.length > 0 && marks.every((l) => /\s\d+(?:\.\d+)?\s?m?s\s*$|\(\d+(?:\.\d+)?\s?m?s\)\s*$/.test(l));
+  const keep = (n) => n.trim().slice(0, 200);
+  const strip = (n) => keep(n.trim().replace(/\s+\(\d+(?:\.\d+)?\s?m?s\)$/, "").replace(timed ? /\s+\d+(?:\.\d+)?\s?m?s$/ : /$^/, ""));
   const full = [], short = [];
   let file = null;
   for (const line of s.split("\n")) {
     let m;
     if ((m = line.match(/^\s*FAIL\s+(.+?)\s*$/))) {
       const t = m[1];
-      if (/ > /.test(t) || /\[ .+ \]$/.test(t)) full.push({ name: strip(t), raw: t.trim() }); // vitest: a test, or a file that failed to load
+      if (/ > /.test(t) || /\[ .+ \]$/.test(t)) full.push({ name: keep(t), raw: t.trim() }); // vitest: a test, or a file that failed to load
       else file = t.replace(/\s+\([\d.]+\s?m?s\)$/, ""); // jest: the file whose failures follow
       continue;
     }
     if ((m = line.match(/^\s*●\s+(.+)$/))) {
       const n = m[1].trim();
-      if (n !== "Console") full.push({ name: strip(file ? `${file} › ${n}` : n), raw: n });
+      if (n !== "Console") full.push({ name: keep(file ? `${file} › ${n}` : n), raw: n });
       continue;
     }
-    if ((m = line.match(/^\s*(?:×|✕)\s+(.+)$/))) short.push({ name: strip(m[1]), raw: strip(m[1]) });
+    if ((m = line.match(/^\s*(?:×|✕)\s+(.+)$/))) short.push({ name: strip(m[1]), raw: keep(m[1]) });
   }
   const out = [];
   for (const f of full) if (!out.some((x) => x.name === f.name)) out.push(f);
   for (const f of short) {
-    const same = (n) => n === f.name || n.endsWith(` > ${f.name}`) || n.endsWith(` › ${f.name}`);
+    // The same test as a full name, with or without the last time.
+    const same = (n) => [f.name, f.raw].some((v) => n === v || n.endsWith(` > ${v}`) || n.endsWith(` › ${v}`));
     if (!out.some((x) => same(x.name))) out.push(f);
   }
   return out.map((f) => ({ name: f.name, message: "", raw: f.raw }));
