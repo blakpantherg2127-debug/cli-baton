@@ -1,0 +1,81 @@
+FAIL j/other.test.js
+  ✕ formats zero without a sign (21 ms)
+  math
+    ✕ adds two numbers (23 ms)
+    ✓ subtracts (1 ms)
+
+  ● math › adds two numbers
+
+    expect(received).toBe(expected) // Object.is equality
+
+    Expected: 3
+    Received: 2
+
+      1 | const slow = () => { const t = Date.now(); while (Date.now() - t < 20) {} };
+      2 | describe("math", () => {
+    > 3 |   test("adds two numbers", () => { slow(); expect(1 + 1).toBe(3); });
+        |                                                          ^
+      4 |   test("subtracts", () => { expect(2 - 1).toBe(1); });
+      5 | });
+      6 | test("formats zero without a sign", () => { slow(); expect("+$0.00").toBe("$0.00"); });
+
+      at Object.toBe (other.test.js:3:58)
+
+  ● formats zero without a sign
+
+    expect(received).toBe(expected) // Object.is equality
+
+    Expected: "$0.00"
+    Received: "+$0.00"
+
+      4 |   test("subtracts", () => { expect(2 - 1).toBe(1); });
+      5 | });
+    > 6 | test("formats zero without a sign", () => { slow(); expect("+$0.00").toBe("$0.00"); });
+        |                                                                      ^
+      7 |
+
+      at Object.toBe (other.test.js:6:70)
+
+FAIL j/math.test.js
+  ✕ formats zero without a sign (21 ms)
+  math
+    ✕ adds two numbers (21 ms)
+    ✓ subtracts
+
+  ● math › adds two numbers
+
+    expect(received).toBe(expected) // Object.is equality
+
+    Expected: 3
+    Received: 2
+
+      1 | const slow = () => { const t = Date.now(); while (Date.now() - t < 20) {} };
+      2 | describe("math", () => {
+    > 3 |   test("adds two numbers", () => { slow(); expect(1 + 1).toBe(3); });
+        |                                                          ^
+      4 |   test("subtracts", () => { expect(2 - 1).toBe(1); });
+      5 | });
+      6 | test("formats zero without a sign", () => { slow(); expect("+$0.00").toBe("$0.00"); });
+
+      at Object.toBe (math.test.js:3:58)
+
+  ● formats zero without a sign
+
+    expect(received).toBe(expected) // Object.is equality
+
+    Expected: "$0.00"
+    Received: "+$0.00"
+
+      4 |   test("subtracts", () => { expect(2 - 1).toBe(1); });
+      5 | });
+    > 6 | test("formats zero without a sign", () => { slow(); expect("+$0.00").toBe("$0.00"); });
+        |                                                                      ^
+      7 |
+
+      at Object.toBe (math.test.js:6:70)
+
+Test Suites: 2 failed, 2 total
+Tests:       4 failed, 2 passed, 6 total
+Snapshots:   0 total
+Time:        0.345 s, estimated 1 s
+Ran all test suites.

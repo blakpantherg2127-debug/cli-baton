@@ -38,6 +38,24 @@ test("test output parsers: node:test, jest/vitest, pytest, cargo, go", () => {
   assert.deepEqual(parsePorcelain(" M src/a.js\n?? src/new.js\nR  old.js -> new2.js\n"), [{ path: "src/a.js", status: "M" }, { path: "src/new.js", status: "??" }, { path: "new2.js", status: "R" }]);
 });
 
+test("a failing vitest or jest test keeps one name from run to run, and is listed once", () => {
+  // Real output (paths shortened): vitest 3.2 and jest 30, the same tests run twice, with and without times.
+  const read = (f) => parseTestOutput(readFileSync(new URL(`./fixtures/runners/${f}`, import.meta.url), "utf8"));
+  const names = (f) => read(f).failures.map((x) => x.name);
+  const vitest = ["math.test.js > math > adds two numbers", "math.test.js > formats zero without a sign"];
+  assert.deepEqual(names("vitest-fail.txt"), vitest, "the time vitest prints after a name isn't part of it, and × and FAIL are one test");
+  assert.deepEqual(names("vitest-fail-again.txt"), vitest, "the next run, with other times: the same names");
+  assert.deepEqual(names("vitest-fail-verbose.txt"), vitest);
+  assert.deepEqual(names("vitest-fail-two-files.txt"), [...vitest, "other.test.js > math > adds two numbers", "other.test.js > formats zero without a sign"]);
+  assert.deepEqual([read("vitest-fail.txt").failed, read("vitest-fail.txt").passed], [2, 1]);
+  assert.match(read("vitest-fail.txt").failures[1].message, /expected '\+\$0\.00' to be '\$0\.00'/);
+  assert.deepEqual(names("jest-fail.txt"), ["j/math.test.js › math › adds two numbers", "j/math.test.js › formats zero without a sign"], "a file's name isn't a test of its own");
+  const jest = (f) => names(f).sort();
+  const four = ["j/math.test.js › formats zero without a sign", "j/math.test.js › math › adds two numbers", "j/other.test.js › formats zero without a sign", "j/other.test.js › math › adds two numbers"];
+  assert.deepEqual(jest("jest-fail-verbose.txt"), four, "✕ with its time and ● are one test; the same test in two files is two");
+  assert.deepEqual(jest("jest-fail-verbose-again.txt"), four);
+});
+
 test("parseTestOutput reads real output from cargo, go, unittest, minitest, test-unit and bun", () => {
   // Each fixture is the unedited output of a real run (paths shortened), with known totals.
   const read = (f) => parseTestOutput(readFileSync(new URL(`./fixtures/runners/${f}`, import.meta.url), "utf8"));
