@@ -133,6 +133,7 @@ jobs:
           cli-baton upgrade
           cli-baton uninstall --yes
           sleep 3
+          hash -r  # the shell remembers where it found the command; look again
           if command -v cli-baton >/dev/null 2>&1; then echo "the command is still there after uninstall"; exit 1; fi
           if [ -e "$HOME/.cli-baton/app" ]; then echo "the app folder is still there after uninstall"; exit 1; fi
           echo "installed, checked, upgraded and uninstalled as the README says"
