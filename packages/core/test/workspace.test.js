@@ -38,6 +38,19 @@ test("test output parsers: node:test, jest/vitest, pytest, cargo, go", () => {
   assert.deepEqual(parsePorcelain(" M src/a.js\n?? src/new.js\nR  old.js -> new2.js\n"), [{ path: "src/a.js", status: "M" }, { path: "src/new.js", status: "??" }, { path: "new2.js", status: "R" }]);
 });
 
+test("a test whose own name ends in a time keeps it: `waits 50ms` and `waits 100ms` stay two tests", () => {
+  // Real output of vitest 3.2 and jest 30 (paths shortened); the "no times" file is the same run with vitest's
+  // times taken off the × and ✓ lines, as a run that doesn't show them prints.
+  const read = (f) => parseTestOutput(readFileSync(new URL(`./fixtures/runners/${f}`, import.meta.url), "utf8"));
+  const names = (f) => read(f).failures.map((x) => x.name);
+  const two = ["time.test.js > waits 50ms", "time.test.js > waits 100ms"];
+  assert.deepEqual(names("vitest-fail-names-with-times.txt"), two);
+  assert.deepEqual(names("vitest-fail-names-no-times.txt"), two);
+  assert.deepEqual(names("jest-fail-names-with-times.txt"), ["./time.test.js › waits 50ms", "./time.test.js › waits 100ms"]);
+  // Only the × lines, with times: the last time is vitest's, the rest is the name.
+  assert.deepEqual(parseTestOutput("   × waits 50ms 68ms\n   × waits 100ms 112ms\n      Tests  2 failed (2)\n").failures.map((x) => x.name), ["waits 50ms", "waits 100ms"]);
+});
+
 test("a failing vitest or jest test keeps one name from run to run, and is listed once", () => {
   // Real output (paths shortened): vitest 3.2 and jest 30, the same tests run twice, with and without times.
   const read = (f) => parseTestOutput(readFileSync(new URL(`./fixtures/runners/${f}`, import.meta.url), "utf8"));
