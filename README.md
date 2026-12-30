@@ -40,7 +40,7 @@ macOS or Linux:
 curl -fsSL https://raw.githubusercontent.com/blakpantherg2127-debug/cli-baton/main/scripts/install.sh | sh
 ```
 
-Windows (PowerShell):
+Windows (PowerShell), or without a terminal: [the Windows app](#on-windows-without-a-terminal).
 
 ```powershell
 irm https://raw.githubusercontent.com/blakpantherg2127-debug/cli-baton/main/scripts/install.ps1 | iex
@@ -63,19 +63,36 @@ relay is already running. Want it on your phone too? `cli-baton notify setup`.
 
 ## On Windows, without a terminal
 
-<img src="docs/assets/windows-app.jpg" alt="The cli-baton window at night: the time, one sentence saying Codex is working on a task, a card saying another task is ready to review, and a timeline of which agent worked when" width="100%">
+<img src="docs/assets/app/home-working.png" alt="The cli-baton window at night: the time, one sentence saying Codex is working on a task, three short lines under it (the file it is changing, how many tests pass, how long it has gone), and a timeline of which agent worked when" width="100%">
 
-Download [cli-baton-setup.exe](https://github.com/blakpantherg2127-debug/cli-baton/releases/latest/download/cli-baton-setup.exe)
-and open it. It installs for you only, with no admin rights, and brings its own Node. The first start shows
-which agents it found and which need signing in, and one switch: take over by itself at a limit, off until
-you turn it on. Then it sits by the clock: closing the window keeps it there, and its icon opens a small
-panel or quits it. When an agent stops at its limit, the window says so, and "Finish it" hands the task to
-another agent. Finished work waits on its own branch for you to look at.
+The Windows app does all of this from one window, with no commands to type.
 
-Windows may warn that the download isn't signed yet: choose "More info", then "Run anyway". Settings has
-Update and Uninstall. An update keeps your settings and waits while a task is still running; uninstalling
+1. **Install.** Download [cli-baton-setup.exe](https://github.com/blakpantherg2127-debug/cli-baton/releases/latest/download/cli-baton-setup.exe)
+   and open it. It installs for you only, with no admin rights, and brings its own Node. The installer isn't
+   signed yet, so Windows says "Windows protected your PC": choose "More info", then "Run anyway". Windows 11's
+   Smart App Control and some company computers don't allow that.
+2. **The first start** shows which agents it found and which need signing in, whether Git is there (with where
+   to get it), and one switch: take over by itself at a limit, off until you turn it on. Git has to be on the
+   computer: cli-baton keeps every step of the work with it, on a branch of its own.
+3. **The first hand-over.** Work in Claude Code or Codex as you always do. The app waits by the clock; closing
+   the window keeps it there. When an agent stops at its limit, the window says so, and "Finish it" hands the
+   task to another agent. If the folder isn't a git project yet, "Set it up" makes it one first, and shows
+   beforehand what it takes and what it leaves out (secrets, and built or downloaded folders). While the other
+   agent works, the window says which file it is on, how many tests pass, and how long it has gone.
+4. **Look at the work.** Review lists what you asked for and how each part was checked, and each changed
+   file opens to show its lines, marked with + and − and read out by a screen reader. Keys and passwords are
+   hidden.
+5. **Keep it, or say what's wrong.** "Keep it" puts the work into your branch. It never touches a file of yours
+   that isn't saved in git: when the work would, it says which file and changes nothing. "Undo it" takes the work
+   back out and keeps what came after. "Not this way" takes your own words, and the work carries on from its
+   branch with them.
+
+<img src="docs/assets/app/review-file.png" alt="Review: a finished task with Keep it as the first button, the list of changed files, and one file opened to show its added and removed lines" width="100%">
+
+Settings has **Phone messages**: Telegram, Discord, ntfy or Slack, step by step, with a test message. It also
+has Update and Uninstall. An update keeps your settings and waits while a task is still running; uninstalling
 leaves your projects as they are. A cli-baton you already installed (with the PowerShell line above, or with
-npm) is used with its settings if it is new enough to have the app's page, and uninstalling the app leaves it.
+npm) is used with its settings if it is new enough, and uninstalling the app leaves it.
 
 ## The commands you'll use
 
