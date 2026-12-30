@@ -42,10 +42,25 @@ export function testsWords(summary) {
 /** A text's first non-empty line, cut at `max` characters. */
 export function oneLine(text, max = 90) {
   const l = String(text ?? "").split(/\r?\n/).map((x) => x.trim()).find(Boolean) ?? "";
-  return l.length > max ? `${l.slice(0, max - 1).trimEnd()}…` : l;
+  if (l.length <= max) return l;
+  // Cut after a word, never in the middle of one (D-358).
+  const cut = l.slice(0, max - 1).replace(/\s+\S*$/, "").replace(/[\s,;:(–-]+$/, "");
+  return `${cut || l.slice(0, max - 1)}…`;
+}
+/**
+ * The first sentence of a log line, for the screen (D-358): without backticks, and when it is long, cut after a
+ * word with "…" and no full stop after it, never in the middle of a word.
+ */
+export function sentence(text, max = 160) {
+  const l = oneLine(String(text ?? "").replace(/`([^`]*)`/g, "$1"), 100000);
+  const first = (/^.*?[.!?](?=\s|$)/.exec(l)?.[0] ?? l).replace(/[.!?]$/, "");
+  if (first.length <= max) return first;
+  const cut = first.slice(0, max).replace(/\s+\S*$/, "").replace(/[\s,;:(–-]+$/, "");
+  return `${cut}…`;
 }
 const folder = (p) => String(p ?? "").split(/[\\/]/).filter(Boolean).pop() ?? String(p ?? "");
-const quoted = (goal) => (goal ? `“${oneLine(goal)}”` : "a task");
+// A goal's first line that leads into a list ends in a colon, which reads oddly in quotes: it is left out.
+const quoted = (goal) => (goal ? `“${oneLine(goal).replace(/\s*:$/, "")}”` : "a task");
 const where = (r) => (r.project ? ` in ${r.project}` : "");
 const isVerified = (r) => r.status === "done" && Boolean(r.verification?.ok && r.verification?.full);
 const andList = (xs) => (xs.length <= 1 ? xs.join("") : `${xs.slice(0, -1).join(", ")} and ${xs.at(-1)}`);
@@ -152,10 +167,11 @@ function needsList(report, now, clock, agents = []) {
   }
   for (const r of report.finished ?? []) {
     if (r.dismissed || r.status === "done" || now - (r.endedAt ?? 0) > 7 * 24 * H) continue;
-    const plain = plainWhy(r);
-    const why = plain ?? (oneLine(r.unavailable ?? r.summary, 160) || oneLine(r.verification?.problems?.[0], 160) || "the reason wasn't recorded");
+    // A reason written for the app first (D-358); an older relay's log line only as its first sentence, cut at a word.
+    const plain = plainWhy(r) ?? (r.why || null);
+    const why = plain ?? (sentence(r.unavailable ?? r.summary, 160) || sentence(r.verification?.problems?.[0], 160) || "the reason wasn't recorded");
     const line = plain && r.branch ? "Its work so far is on a branch of its own. Nothing was merged." : why;
-    out.push({ kind: "failed", title: `${quoted(r.goal)} couldn't be finished`, line, at: r.endedAt ?? null, headline: `${quoted(r.goal)} couldn't be finished: ${why}.`.replace(/\.\.$/, "."), actions: [{ label: "Dismiss", path: "/dismiss", body: { project: r.path, id: String(r.ref) } }] });
+    out.push({ kind: "failed", title: `${quoted(r.goal)} couldn't be finished`, line, at: r.endedAt ?? null, headline: `${quoted(r.goal)} couldn't be finished: ${why}${/[….!?]$/.test(why) ? "" : "."}`, actions: [{ label: "Dismiss", path: "/dismiss", body: { project: r.path, id: String(r.ref) } }] });
   }
   return [...first, ...out];
 }
@@ -183,7 +199,7 @@ export function timeline(report, { now = report.at ?? Date.now(), clock = localC
     if (r.dismissed) continue;
     for (const s of r.spans ?? []) {
       if (!Number.isFinite(s.from) || !Number.isFinite(s.to) || s.to < s.from) continue;
-      spans.push({ from: s.from, to: s.to, wait: Boolean(s.wait), live: Boolean(s.live), agent: s.agent ?? null, name: s.wait ? "Waiting for a reset" : agentName(s.agent, agents), goal: r.goal ?? null, project: r.project ?? null });
+      spans.push({ from: s.from, to: s.to, wait: Boolean(s.wait), ready: Boolean(s.ready), noTests: Boolean(s.noTests), live: Boolean(s.live), agent: s.agent ?? null, name: s.wait ? "Waiting for a reset" : s.ready ? "Getting ready" : agentName(s.agent, agents), goal: r.goal ?? null, project: r.project ?? null });
     }
     if (r.phase === "finished" && Number.isFinite(r.endedAt)) {
       const tests = testsWords(r.tests);
@@ -247,7 +263,8 @@ export function appView(report, { now = report?.at ?? Date.now(), clock = localC
     const r = running[0], tests = testsWords(r.tests), turn = (r.turns ?? 0) + (r.agent ? 1 : 0);
     view.mood = "running";
     view.headline = `${r.agent ? agentName(r.agent, report.agents) : "cli-baton"} is working on ${quoted(r.goal)}${where(r)}.`;
-    view.detail = [turn ? `Turn ${turn}.` : null, tests ? `${tests} so far.` : null, running.length > 1 ? `${running.length - 1} more ${running.length === 2 ? "task is" : "tasks are"} running too.` : null].filter(Boolean).join(" ") || null;
+    const prep = r.preparing === "tests" ? "Getting ready: the project's tests run once before the work starts." : r.preparing ? "Getting ready." : null;
+    view.detail = [prep, turn ? `Turn ${turn}.` : null, tests ? `${tests} so far.` : null, running.length > 1 ? `${running.length - 1} more ${running.length === 2 ? "task is" : "tasks are"} running too.` : null].filter(Boolean).join(" ") || null;
   } else if (waiting.length) {
     const r = waiting[0];
     view.mood = "waiting";
@@ -283,6 +300,7 @@ export function momentAt(view, t, { clock = localClock } = {}) {
   const on = (line.spans ?? []).filter((s) => s.from <= t && t <= s.to).sort((a, b) => Number(a.wait) - Number(b.wait) || b.from - a.from)[0];
   if (!on) return { at: t, time, sentence: t > now ? "This hasn't happened yet." : "Nothing was running." };
   if (on.wait) return { at: t, time, sentence: `Every agent was at its limit, waiting for the reset at ${clock.time(on.to)}.` };
+  if (on.ready) return { at: t, time, sentence: `cli-baton was getting ready for ${quoted(on.goal)}${on.project ? ` in ${on.project}` : ""}${on.noTests ? "." : ": the project's tests ran once first."}` };
   return { at: t, time, sentence: `${on.name} ${t > now ? "will be" : "was"} working on ${quoted(on.goal)}${on.project ? ` in ${on.project}` : ""}.` };
 }
 

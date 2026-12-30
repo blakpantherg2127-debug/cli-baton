@@ -50,7 +50,7 @@ function nextStep(prompt) {
       writeFileSync(cp, JSON.stringify(counters));
       if (Array.isArray(spec.sequence) && n < spec.sequence.length) step = spec.sequence[n];
       const mode = typeof step === "string" ? step : step.mode;
-      appendFileSync(join(dir, "calls.jsonl"), JSON.stringify({ kind, n, mode, args, prompt, pid: process.pid, ts: Date.now() }) + "\n");
+      appendFileSync(join(dir, "calls.jsonl"), JSON.stringify({ kind, n, mode, args, prompt, cwd: process.cwd(), pid: process.pid, ts: Date.now() }) + "\n");
     } finally { unlock(); }
   }
   return typeof step === "string" ? { mode: step } : step;

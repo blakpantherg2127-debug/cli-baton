@@ -1,0 +1,55 @@
+
+ RUN  v3.2.7 /project
+
+ ❯ time.test.js (3 tests | 2 failed) 181ms
+   × waits 50ms 68ms
+     → expected 1 to be 2 // Object.is equality
+   × waits 100ms 112ms
+     → expected 1 to be 2 // Object.is equality
+   ✓ passes 0ms
+
+⎯⎯⎯⎯⎯⎯⎯ Failed Tests 2 ⎯⎯⎯⎯⎯⎯⎯
+
+ FAIL  time.test.js > waits 50ms
+AssertionError: expected 1 to be 2 // Object.is equality
+
+[32m- Expected[39m
+[31m+ Received[39m
+
+[32m- 2[39m
+[31m+ 1[39m
+
+ ❯ time.test.js:2:89
+      1| import { test, expect } from "vitest";
+      2| test("waits 50ms", async () => { await new Promise((r) => setTimeout(r…
+       |                                                                                         ^
+      3| test("waits 100ms", async () => { await new Promise((r) => setTimeout(…
+      4| test("passes", () => { expect(1).toBe(1); });
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[1/2]⎯
+
+ FAIL  time.test.js > waits 100ms
+AssertionError: expected 1 to be 2 // Object.is equality
+
+[32m- Expected[39m
+[31m+ Received[39m
+
+[32m- 2[39m
+[31m+ 1[39m
+
+ ❯ time.test.js:3:91
+      1| import { test, expect } from "vitest";
+      2| test("waits 50ms", async () => { await new Promise((r) => setTimeout(r…
+      3| test("waits 100ms", async () => { await new Promise((r) => setTimeout(…
+       |                                                                                           ^
+      4| test("passes", () => { expect(1).toBe(1); });
+      5| 
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[2/2]⎯
+
+
+ Test Files  1 failed (1)
+      Tests  2 failed | 1 passed (3)
+   Start at  03:45:43
+   Duration  442ms (transform 22ms, setup 0ms, collect 12ms, tests 181ms, environment 0ms, prepare 60ms)
+

@@ -117,6 +117,9 @@ test("relay: when every agent is at its limit it waits for the earliest reset, t
     assert.ok(waits[0] >= 3600000 && waits[0] <= 3600000 + 120000, `waited ${waits[0]} ms`);
     assert.equal(r.status, "done");
     assert.deepEqual(readRelay(gw).turns.map((t) => t.target), ["aa", "bb", "bb"]);
+    // The wait is kept, so the timeline draws it once the task is done (D-352).
+    const [w] = readRelay(gw).waits;
+    assert.equal(w.to - w.from, waits[0]);
   } finally { await gw.close(); }
 });
 
@@ -184,7 +187,7 @@ test("relay --review: a different agent reviews the diff when tests pass; its is
   try {
     writeFileSync(join(dir, "SPEC.md"), "Each step line ends with the word step.\n");
     git(dir, "add", "-A"); git(dir, "commit", "-q", "-m", "spec");
-    const r = await relay(gw, { ...quiet, cwd: dir, goal: "Write three steps. See SPEC.md.", verify: "node check.js", on: ["aa"], review: true, now: () => clock.t });
+    const r = await relay(gw, { ...quiet, cwd: dir, goal: "Write three steps. See SPEC.md.", verify: "node check.js", on: ["aa"], review: true, reviewBy: "rev", now: () => clock.t });
     assert.equal(r.status, "done");
     const st = readRelay(gw);
     assert.deepEqual(st.reviews.map((x) => [x.by, x.approve]), [["rev", false], ["rev", true]]);
@@ -203,7 +206,7 @@ test("relay --review: rejected after the last round is changes-requested, and wi
   const gw = await createGateway({ adapters: [agent("aa", { clock, log }), picky], detect: false, now: () => clock.t, stateDir: join(dir, ".clibaton"), sharedStateDir: false,
     config: { targets: { aa: { adapter: "aa", provider: "a" }, rev: { adapter: "rev", provider: "r" } } } });
   try {
-    const r = await relay(gw, { ...quiet, cwd: dir, goal: "Write three steps.", verify: "node check.js", on: ["aa"], review: true, reviewRounds: 2, now: () => clock.t });
+    const r = await relay(gw, { ...quiet, cwd: dir, goal: "Write three steps.", verify: "node check.js", on: ["aa"], review: true, reviewBy: "rev", reviewRounds: 2, now: () => clock.t });
     assert.equal(r.status, "changes-requested");
     assert.deepEqual(r.reviewOpen, ["never happy"]);
     assert.equal(readRelay(gw).reviews.length, 2);
@@ -317,6 +320,7 @@ test("relay: passing tests on work that isn't committed are not done; the commit
     assert.equal(git(dir, "status", "--porcelain"), "");
     const st = readRelay(gw);
     assert.equal(st.turns[0].commit, git(dir, "rev-parse", "HEAD"));
+    assert.ok(Number.isFinite(st.turns[0].startedAt) && st.turns[0].startedAt <= st.turns[0].at, "a turn records when it started, for the timeline");
     assert.equal(st.uncommitted, undefined);
     assert.match(st.summary, new RegExp(`passes on commit ${git(dir, "rev-parse", "--short", "HEAD")}`));
   } finally { await gw.close(); }
@@ -367,7 +371,7 @@ test("relay: a check that doesn't finish this turn (output over its limit) never
   const gw = await createGateway({ adapters: [worker, reviewer], detect: false, now: () => clock.t, stateDir: join(dir, ".clibaton"), sharedStateDir: false,
     config: { targets: { aa: { adapter: "aa", provider: "a" }, rev: { adapter: "rev", provider: "r" } } } });
   try {
-    const r = await relay(gw, { ...quiet, cwd: dir, goal: "Write three steps.", verify: "node check.js", on: ["aa"], review: true, now: () => clock.t });
+    const r = await relay(gw, { ...quiet, cwd: dir, goal: "Write three steps.", verify: "node check.js", on: ["aa"], review: true, reviewBy: "rev", now: () => clock.t });
     assert.equal(r.status, "done");
     const st = readRelay(gw);
     assert.equal(st.turns[1].tests.incomplete, "OUTPUT_TOO_LARGE");
