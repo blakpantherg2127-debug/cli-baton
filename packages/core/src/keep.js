@@ -21,7 +21,7 @@
 // The project's own git hooks don't run here: the work was already checked by the project's tests and checks, a hook
 // that edits files or waits for an answer would leave a half-done step behind a window, and no terminal is there to
 // answer one. An editor never opens (GIT_EDITOR, -m).
-import { existsSync, mkdtempSync, openSync, closeSync, lstatSync, readdirSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, openSync, closeSync, lstatSync, readdirSync, rmSync, rmdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve, relative, isAbsolute } from "node:path";
 import { runProcess } from "./process.js";
@@ -32,7 +32,17 @@ const hooksOff = () => (noHooks ??= mkdtempSync(join(tmpdir(), "cli-baton-no-hoo
 const QUIET = { GIT_TERMINAL_PROMPT: "0", GIT_EDITOR: "true", GIT_SEQUENCE_EDITOR: "true", GIT_MERGE_AUTOEDIT: "no", GIT_ASKPASS: "", SSH_ASKPASS: "", GIT_LITERAL_PATHSPECS: "1", LC_ALL: "C" };
 const PLAIN = /^(?!-)[\w./+@-]+$/;
 
+/**
+ * For the test that tries to make Keep it and Undo it lose something (D-367): called before each git command that
+ * changes the folder, its index or a branch, and before a file is removed. A hook that throws stops the step there,
+ * as a crash or a power cut would.
+ */
+let beforeChange = null;
+const CHANGES = new Set(["merge", "update-ref", "switch", "read-tree", "restore", "rm", "reset"]);
+export function stopsForTests(fn) { beforeChange = fn; }
+
 async function git(cwd, args, env = process.env) {
+  if (beforeChange && CHANGES.has(args[0])) await beforeChange({ cwd, args });
   const r = await runProcess({ bin: "git", args: ["-c", `core.hooksPath=${hooksOff()}`, "-c", "core.quotepath=false", ...args], cwd, env: { ...env, ...QUIET }, timeoutMs: 120000 }).catch((e) => ({ code: 1, stdout: "", stderr: String(e?.message ?? e) }));
   // Only the end is trimmed: a status line can start with a space that is part of it.
   return { ok: r.code === 0, out: `${r.stdout ?? ""}`.trimEnd(), err: `${r.stderr ?? ""}`.trim() };
@@ -163,25 +173,57 @@ async function putBack(dir, top, from, to, env) {
   const left = [];
   const blob = async (rev, path) => { const r = await git(dir, ["rev-parse", "--verify", "--quiet", `${rev}:${path}`], env); return r.ok ? r.out.trim() : null; };
   const goes = goesAway(ch);
-  for (const c of ch.slice(0, 5000)) {
+  // What the step wrote goes first, then what it took away comes back: a file that became a folder (or the other way)
+  // has its new one taken out before the old one is put back.
+  const order = [...ch.slice(0, 5000)].sort((a, b) => (a.s === "D") - (b.s === "D"));
+  for (const c of order) {
     if (c.s === "A" && goes.has(same(c.path))) { // only the case of its name changed: the same file, put back under its old name
       await git(top, ["rm", "--cached", "-q", "--ignore-unmatch", "--", c.path], env);
       continue;
     }
-    const file = join(top, c.path), s = there(file);
+    const file = join(top, c.path);
+    // A folder where the step took a file away: the folders the step made, left empty above, go first.
+    if (c.s === "D" && there(file)?.isDirectory()) await emptyFolders(top, c.path, from, env);
+    const s = there(file);
     const now = c.s === "D" ? null : await blob(to, c.path), was = c.s === "A" ? null : await blob(from, c.path);
     let disk = null;
     if (s && s.isFile()) { const h = await git(top, ["hash-object", `--path=${c.path}`, "--", file], env); disk = h.ok ? h.out.trim() : "?"; }
+    else if (s?.isDirectory() && was === null && (await git(top, ["cat-file", "-t", `${from}:${c.path}`], env)).out.trim() === "tree") disk = null; // still the folder it was: the step didn't get here
     else if (s) disk = "?";
-    if (disk === was) { /* as it was */ }
+    // The index's entry for this very path (a folder's name would also match what is inside it).
+    const idx = async () => { const e = (await git(top, ["ls-files", "-s", "-z", "--", c.path], env)).out.split("\0").find((l) => l.slice(l.indexOf("\t") + 1) === c.path); return e ? e.split(" ")[1] : null; };
+    // A file of the person's where a folder of the step would go back (they wrote it after a stop): never replaced.
+    const blocked = c.path.split("/").slice(0, -1).some((_, i, a) => { const p = there(join(top, ...a.slice(0, i + 1))); return p && !p.isDirectory(); });
+    if (blocked && disk === null && was) left.push(c.path);
+    else if (disk === was) { /* as it was */ }
     else if (disk === now) {
-      if (was) await git(top, ["restore", `--source=${from}`, "--worktree", "--", c.path], env);
-      else rmSync(file, { force: true });
+      // With the index too when it holds the same, so that git doesn't take the file for changed afterwards.
+      if (was) { const i = await idx(); await git(top, ["restore", `--source=${from}`, ...(i === was || i === now ? ["--staged"] : []), "--worktree", "--", c.path], env); }
+      else {
+        if (beforeChange) await beforeChange({ cwd: top, args: ["unlink", c.path] });
+        rmSync(file, { force: true });
+        await emptyFolders(top, c.path.split("/").slice(0, -1).join("/"), from, env, true);
+      }
     } else left.push(c.path);
-    const idx = (await git(top, ["ls-files", "-s", "--", c.path], env)).out.split(" ")[1] ?? null;
-    if (idx && idx === now && now !== was) await git(top, ["restore", `--source=${from}`, "--staged", "--", c.path], env);
+    // The index too, where it holds what the step wrote (also a file the step took out of it).
+    if ((await idx()) === now && now !== was) await git(top, ["restore", `--source=${from}`, "--staged", "--", c.path], env);
   }
   return left;
+}
+
+/**
+ * Takes out folders the step made that are empty now: `rel` and what is below it, or, with `up`, `rel` and the
+ * folders above it. Never a folder git had before the step, and never one with anything in it.
+ */
+async function emptyFolders(top, rel, from, env, up = false) {
+  const had = async (p) => (await git(top, ["cat-file", "-t", `${from}:${p}`], env)).out.trim() === "tree";
+  const down = (p) => { for (const e of (() => { try { return readdirSync(join(top, p), { withFileTypes: true }); } catch { return []; } })()) if (e.isDirectory()) down(`${p}/${e.name}`); try { rmdirSync(join(top, p)); } catch { /* not empty: it holds something */ } };
+  if (!rel) return;
+  if (!up) { down(rel); return; }
+  for (let p = rel; p; p = p.split("/").slice(0, -1).join("/")) {
+    if (await had(p)) return;
+    try { rmdirSync(join(top, p)); } catch { return; }
+  }
 }
 
 const identity = async (dir, env) => ((await git(dir, ["config", "user.email"], env)).out && (await git(dir, ["config", "user.name"], env)).out ? [] : ["-c", "user.name=cli-baton", "-c", "user.email=cli-baton@localhost"]);

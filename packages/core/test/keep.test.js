@@ -2,11 +2,11 @@
 // and whenever that can't be done cleanly nothing of theirs changes.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, writeFileSync, readFileSync, mkdirSync, existsSync, chmodSync, utimesSync } from "node:fs";
+import { mkdtempSync, writeFileSync, readFileSync, mkdirSync, existsSync, chmodSync, utimesSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { execFileSync, spawn } from "node:child_process";
-import { keepWork, undoKeep, keepCheck, undoCheck, finishHalfway } from "../src/keep.js";
+import { keepWork, undoKeep, keepCheck, undoCheck, finishHalfway, stopsForTests } from "../src/keep.js";
 
 const git = (cwd, ...args) => execFileSync("git", args, { cwd, encoding: "utf8", env: { ...process.env, GIT_AUTHOR_NAME: "T", GIT_AUTHOR_EMAIL: "t@example.invalid", GIT_COMMITTER_NAME: "T", GIT_COMMITTER_EMAIL: "t@example.invalid" } }).trim();
 const home = () => mkdtempSync(join(tmpdir(), "keep-home-"));
@@ -474,4 +474,78 @@ test("a folder that becomes a file again is left alone while something of the pe
   const u = await run(undoKeep, p);
   assert.equal(u.ok, false); assert.match(u.why, /notes\.txt/);
   assert.equal(readFileSync(join(p.dir, "notes.txt", "my.env"), "utf8"), "KEY\n");
+});
+
+// ---- Found by trying to make it lose something (test/keep-fuzz.test.js, D-367) ----
+
+/** Runs `fn` with a stop just before the first git step whose name is `at`; `wrote` is what the stop left written. */
+async function stopped(at, fn, wrote = () => {}) {
+  let done = false;
+  stopsForTests(async ({ cwd, args }) => { if (!done && args[0] === at) { done = true; wrote(cwd, args); throw new Error("the computer stopped"); } });
+  try { await fn(); } catch (e) { if (!/computer stopped/.test(e.message)) throw e; } finally { stopsForTests(null); }
+  assert.ok(done, `it stopped at ${at}`);
+}
+
+test("a stop while the work turns a file into a folder: the next start puts the file back, and nothing is called the person's", async () => {
+  const p = project();
+  onRelay(p, { "notes.txt": null, "notes.txt/inner.txt": "inside\n" });
+  await stopped("merge", () => run(keepWork, p), (cwd) => { rmSync(join(cwd, "notes.txt")); mkdirSync(join(cwd, "notes.txt")); writeFileSync(join(cwd, "notes.txt", "inner.txt"), "inside\n"); });
+  assert.equal(await finishHalfway(p.box.st, p.dir, { save: p.box.save, env: env() }), "put back");
+  assert.equal(readFileSync(join(p.dir, "notes.txt"), "utf8"), "mine\n");
+  assert.equal(p.box.st.stopped, undefined);
+  assert.equal(git(p.dir, "status", "--porcelain"), "");
+});
+
+test("a stop after Undo wrote the files but before it moved the branch: the next start leaves git with nothing to show", async () => {
+  const p = project();
+  onRelay(p, { "notes.txt": null, "notes.txt/inner.txt": "inside\n" });
+  assert.equal((await run(keepWork, p)).ok, true);
+  await stopped("update-ref", () => run(undoKeep, p));
+  assert.equal(await finishHalfway(p.box.st, p.dir, { save: p.box.save, env: env() }), "put back");
+  assert.equal(git(p.dir, "status", "--porcelain"), "", "no file staged as taken out, and none left over");
+  assert.ok(existsSync(join(p.dir, "notes.txt", "inner.txt")));
+});
+
+test("a file put back where git changes line endings isn't shown as changed afterwards", async () => {
+  const p = project();
+  writeFileSync(join(p.dir, ".gitattributes"), "*.txt text eol=crlf\n"); git(p.dir, "add", "-A"); git(p.dir, "commit", "-q", "-m", "crlf");
+  git(p.dir, "rm", "-q", "--cached", "notes.txt"); git(p.dir, "add", "notes.txt"); git(p.dir, "checkout", "--", "notes.txt");
+  onRelay(p, { "notes.txt": "the agent's\n" });
+  await stopped("merge", () => run(keepWork, p), (cwd) => { writeFileSync(join(cwd, "notes.txt"), "the agent's\r\n"); }); // as the step writes it
+  assert.equal(await finishHalfway(p.box.st, p.dir, { save: p.box.save, env: env() }), "put back");
+  assert.equal(readFileSync(join(p.dir, "notes.txt"), "utf8"), "mine\r\n");
+  assert.equal(git(p.dir, "status", "--porcelain"), "");
+});
+
+test("a stop before Undo of a file that became a folder: the folder is as it was, and isn't called the person's", async () => {
+  const p = project();
+  onRelay(p, { "notes.txt": null, "notes.txt/inner.txt": "inside\n" });
+  assert.equal((await run(keepWork, p)).ok, true);
+  await stopped("read-tree", () => run(undoKeep, p));
+  assert.equal(await finishHalfway(p.box.st, p.dir, { save: p.box.save, env: env() }), "put back");
+  assert.equal(p.box.st.stopped, undefined, "nothing named as the person's");
+  assert.equal(git(p.dir, "status", "--porcelain"), "");
+});
+
+test("after a stop, a file the person wrote where a folder of the work would go back is never replaced", async () => {
+  const p = project();
+  onRelay(p, { "notes.txt": null, "notes.txt/inner.txt": "inside\n" });
+  assert.equal((await run(keepWork, p)).ok, true);
+  await stopped("update-ref", () => run(undoKeep, p)); // the files are back as before (notes.txt a file), the branch not yet
+  writeFileSync(join(p.dir, "notes.txt"), "mine, written after the stop\n");
+  assert.equal(await finishHalfway(p.box.st, p.dir, { save: p.box.save, env: env() }), "put back");
+  assert.equal(readFileSync(join(p.dir, "notes.txt"), "utf8"), "mine, written after the stop\n");
+  assert.ok(p.box.st.stopped.left.includes("notes.txt"), "and it is named as theirs");
+});
+
+test("with a sparse checkout, a stop while a folder becomes a file again leaves git with nothing to show", async () => {
+  const p = project();
+  mkdirSync(join(p.dir, "docs")); writeFileSync(join(p.dir, "docs", "guide.md"), "guide\n"); git(p.dir, "add", "-A"); git(p.dir, "commit", "-q", "-m", "docs");
+  git(p.dir, "branch", "-f", "baton/relay-k1", "main");
+  onRelay(p, { "docs/guide.md": null, docs: "docs as one file\n" });
+  git(p.dir, "sparse-checkout", "set", "--no-cone", "/*", "!/docs/");
+  assert.equal((await run(keepWork, p)).ok, true);
+  await stopped("update-ref", () => run(undoKeep, p));
+  await finishHalfway(p.box.st, p.dir, { save: p.box.save, env: env() });
+  assert.equal(git(p.dir, "status", "--porcelain"), "");
 });
