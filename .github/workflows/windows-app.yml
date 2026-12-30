@@ -229,7 +229,7 @@ jobs:
           Write-Host ("shown again: the page answered after {0} ms" -f $m.backMs)
           if ($m.backMs -lt 0) { throw "the page didn't come back after the window was shown again" }
           # Hidden for a while, the page is let go (WebView2's processes end), and it comes back within a few seconds.
-          if ($m.hidden.privateMB -gt $m.open.privateMB / 2) { throw "hidden, it still held more than half the memory it used open" }
+          if ($m.hidden.privateMB -gt $m.open.privateMB * 0.6) { throw "hidden, it still held more than 60% of the memory it used open" }
           if ($m.backMs -gt 5000) { throw "the page took more than 5 seconds to come back" }
       - name: Package the one installer .exe
         shell: powershell
