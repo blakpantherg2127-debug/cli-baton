@@ -9,6 +9,7 @@
 //
 // State lives in <stateDir>/relay.json, so `cli-baton relay --resume` picks up after an
 // interruption (Ctrl-C, a closed terminal, a reboot).
+import { testRunOf } from "./activity.js";
 import { many, resetWords, times, windowLabel } from "./words.js";
 import { sleepUntil } from "./sleep-until.js";
 import { windowsFor } from "./usage-read.js";
@@ -2789,6 +2790,7 @@ export async function rerunIfFlaky(st, first, run, info = () => {}, { always = f
 const LIVE_EVERY_MS = 4000;
 function liveNotes(gw, st, cwd, now = Date.now) {
   let timer = null, stopped = false;
+  delete st.now; // notes from a turn before (a process that stopped) never carry over
   const flush = () => { timer = null; if (!stopped) writeRelay(gw, st); };
   const where = (f) => { const r = relative(resolve(cwd), resolve(cwd, f)); return r && !r.startsWith("..") && !isAbsolute(r) ? r.split(sep).join("/") : f.split(/[\\/]/).slice(-2).join("/"); };
   return {
@@ -2797,7 +2799,7 @@ function liveNotes(gw, st, cwd, now = Date.now) {
       const n = st.now ?? {};
       if (a.kind === "file") st.now = { ...n, at: now(), target: a.target ?? n.target ?? null, doing: a.doing, file: where(a.file), command: null };
       else if (a.kind === "command") st.now = { ...n, at: now(), target: a.target ?? n.target ?? null, doing: "running", command: gw.redact ? gw.redact(a.command) : a.command, file: null };
-      else if (a.kind === "tests") st.now = { ...n, at: now(), tests: { passed: a.passed, failed: a.failed, at: now() } };
+      else if (a.kind === "tests") { const t = testRunOf(a, st.verify); if (!t) return; st.now = { ...n, at: now(), tests: { ...t, at: now() } }; }
       else return;
       timer ??= setTimeout(flush, LIVE_EVERY_MS);
       timer.unref?.();

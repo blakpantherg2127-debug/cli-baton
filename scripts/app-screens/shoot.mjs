@@ -194,6 +194,11 @@ async function shoot(look, name, sc, { size = SIZES[""], page: sheet = null, que
   await page.waitForTimeout(400);
   const file = join(out, `${look}--${name}${suffix}.png`);
   await page.screenshot({ path: file });
+  // What is happening now (D-364): short lines, each on one line, at the normal size and in the panel.
+  if (size === SIZES[""] || query.includes("panel=1")) {
+    const wraps = await page.evaluate(() => [...document.querySelectorAll("#detail .line")].filter((l) => { const r = l.getClientRects(); return r.length > 1 || (r[0] && r[0].height > parseFloat(getComputedStyle(l).lineHeight) * 1.5); }).map((l) => l.textContent));
+    for (const w of wraps) problems.push(`${look}--${name}${suffix}: "${w}" under the sentence runs onto a second line`);
+  }
   // The first start's sheet covers the scene, so there only the sheet is checked.
   const firstStart = Boolean(sc.setup && !sc.setup.seen);
   if (!sheet) for (const p of await page.evaluate(check, firstStart)) problems.push(`${look}--${name}${suffix}: ${p}`);
