@@ -56,7 +56,7 @@ test("only the agents whose app brings them say so; the others say where to get 
 test("an agent whose sign-in can't be read isn't called signed in", () => {
   const v = firstStart({ agents: [row("claude", true, null)], git: true });
   assert.equal(v.agents[0].state, "unknown");
-  assert.equal(v.agents[0].line, "Installed. Whether it is signed in couldn't be read.");
+  assert.equal(v.agents[0].line, "Installed. Whether it is signed in couldn't be read: open it and check that you are signed in.");
 });
 
 test("the takeover switch says it is off until you turn it on only while it is off", () => {

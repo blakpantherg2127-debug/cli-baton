@@ -688,7 +688,8 @@ test("relay: a process a turn leaves running is stopped and reported; one you st
     const r = await relay(gw, { ...quiet, info: (s) => lines.push(s), cwd: dir, goal: "three steps", verify: "node check.js", setup: "none", now: () => clock.t, sleep: async () => assert.fail("no wait") });
     const stray = Number(readFileSync(pidFile, "utf8"));
     assert.equal(r.status, "done", lines.join("\n"));
-    assert.equal(isAlive(stray), false, "the agent's process was stopped");
+    // Windows gives its number to a new process at once, so there its silent log (below) shows that it stopped.
+    if (process.platform !== "win32") assert.equal(isAlive(stray), false, `the agent's process was stopped; the relay said:\n${lines.join("\n")}`);
     assert.ok(isAlive(mine.pid), "your own process is left alone");
     assert.ok(lines.some((l) => /note: stopped a process left running after turn 1: .*setInterval.*\(pid \d+\)/.test(l)), lines.join("\n"));
     assert.match(readRelay(gw).summary, /Note: stopped a process left running after a turn/);
@@ -700,6 +701,20 @@ test("relay: a process a turn leaves running is stopped and reported; one you st
     await new Promise((r) => setTimeout(r, 300));
     assert.equal(logSize(), size, "and nothing writes to its log any more");
   } finally { mine.kill(); await gw.close(); }
+});
+
+test("relay: where processes left running can't be looked for, it says so once", async () => {
+  const clock = { t: Date.parse("2026-12-17T10:00:00Z") };
+  const pidFile = join(mkdtempSync(join(tmpdir(), "stray-")), "pid");
+  const { dir, gw } = await setup([leavesProcess(pidFile, "setInterval(() => {}, 1000)")], clock);
+  const lines = [];
+  let stray = null;
+  try {
+    const r = await relay(gw, { ...quiet, info: (s) => lines.push(s), cwd: dir, goal: "three steps", verify: "node check.js", setup: "none", strayPlatform: "aix", now: () => clock.t, sleep: async () => assert.fail("no wait") });
+    stray = Number(readFileSync(pidFile, "utf8"));
+    assert.equal(r.status, "done", lines.join("\n"));
+    assert.equal(lines.filter((l) => /couldn't look for processes the agents leave running/.test(l)).length, 1, lines.join("\n"));
+  } finally { if (stray) { try { process.kill(stray); } catch {} } await gw.close(); }
 });
 
 test("relay --keep-processes: a process a turn leaves running is reported, not stopped", async () => {

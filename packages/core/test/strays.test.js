@@ -2,7 +2,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
-import { findStrays, stopStrays, describeStrays, MARKER_VAR } from "../src/strays.js";
+import { findStrays, orphans, stopStrays, describeStrays, MARKER_VAR, sameProcess } from "../src/strays.js";
 
 const checked = ["linux", "darwin", "win32"].includes(process.platform);
 
@@ -35,6 +35,21 @@ test("strays: an orphan with the marker is found and stopped; cli-baton's own ch
   } finally { for (const p of [orphan, own.pid, other.pid]) { try { process.kill(p, "SIGKILL"); } catch {} } }
 });
 
+test("strays: an orphan whose ended parent's number went to one of cli-baton's own processes is still an orphan", () => {
+  const self = 10;
+  // The agent's shell (number 20) started the dev server (30) and ended. Windows then gave 20 to a
+  // process cli-baton started itself, later than the dev server.
+  const listed = [
+    { pid: 30, ppid: 20, started: 1000, command: "npm run dev" },
+    { pid: 20, ppid: self, started: 2000, command: "codex app-server" },
+  ];
+  assert.deepEqual(orphans(listed, self).map((p) => p.pid), [30]);
+  // A real parent started first, so its child is cli-baton's own.
+  assert.deepEqual(orphans([{ ...listed[0], started: 3000 }, listed[1]], self).map((p) => p.pid), []);
+  // Where start times aren't known, the parent's number is taken as it is.
+  assert.deepEqual(orphans(listed.map(({ started, ...p }) => p), self).map((p) => p.pid), []);
+});
+
 test("strays: a process that ignores SIGTERM is stopped with SIGKILL", { skip: !checked && "not checked on this platform" }, async () => {
   const p = spawn(process.execPath, ["-e", "process.on('SIGTERM', () => {}); setInterval(() => {}, 1000)"], { stdio: "ignore", detached: true });
   await new Promise((r) => setTimeout(r, 300));
@@ -47,4 +62,28 @@ test("strays: a short description for a note", () => {
   assert.equal(describeStrays([{ pid: 1, command: "npm  run\ndev" }]), "npm run dev (pid 1)");
   assert.match(describeStrays([{ pid: 2, command: long }]), /^node x+… \(pid 2\)$/);
   assert.equal(describeStrays([1, 2, 3, 4, 5].map((pid) => ({ pid, command: "a" })), 2), "a (pid 1), a (pid 2), and 3 more");
+});
+
+test("strays: a process left alone since before the turn is known by when it started too, not only by its number", () => {
+  assert.ok(sameProcess({ pid: 5 }, { pid: 5, started: 1 }), "a number alone is enough where the start time isn't known");
+  assert.ok(sameProcess({ pid: 5, started: 1 }, { pid: 5, started: 1 }));
+  assert.ok(!sameProcess({ pid: 5, started: 1 }, { pid: 5, started: 2 }));
+});
+
+test("strays: on Windows a number is signalled once, since it can be another program's a moment later", async () => {
+  const sent = [], kill = (pid, sig) => { if (sig) sent.push([pid, sig]); if (pid === 8 && sig) throw Object.assign(new Error("no"), { code: "EPERM" }); }; // both numbers stay in use
+  const done = await stopStrays([{ pid: 7, command: "a" }, { pid: 8, command: "b" }], { graceMs: 100, platform: "win32", kill });
+  assert.deepEqual(sent, [[7, "SIGTERM"], [8, "SIGTERM"]]);
+  assert.deepEqual(done.map((p) => p.stopped), [true, false]);
+});
+
+test("strays: on Linux a number that now belongs to another process is left alone", { skip: process.platform !== "linux" && "reads /proc" }, async () => {
+  const p = spawn(process.execPath, ["-e", "process.on('SIGTERM', () => {}); setInterval(() => {}, 1000)"], { stdio: "ignore" });
+  try {
+    await new Promise((r) => setTimeout(r, 300));
+    const sent = [];
+    const [r] = await stopStrays([{ pid: p.pid, started: 1, command: "one before it" }], { graceMs: 100, kill: (pid, sig) => { if (sig) sent.push(sig); else process.kill(pid, 0); } });
+    assert.equal(r.stopped, true);
+    assert.deepEqual(sent, ["SIGTERM"]);
+  } finally { p.kill("SIGKILL"); }
 });

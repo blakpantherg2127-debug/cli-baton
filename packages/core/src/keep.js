@@ -173,6 +173,8 @@ async function putBack(dir, top, from, to, env) {
   const left = [];
   const blob = async (rev, path) => { const r = await git(dir, ["rev-parse", "--verify", "--quiet", `${rev}:${path}`], env); return r.ok ? r.out.trim() : null; };
   const goes = goesAway(ch), comes = new Map(ch.filter((x) => x.s === "A").map((x) => [same(x.path), x.path]));
+  // Folders the step takes files out of: one still standing where the step puts a file is the folder it was.
+  const folders = new Set(ch.filter((x) => x.s === "D").flatMap((x) => x.path.split("/").slice(0, -1).map((_, i, a) => same(a.slice(0, i + 1).join("/")))));
   // What the step wrote goes first, then what it took away comes back: a file that became a folder (or the other way)
   // has its new one taken out before the old one is put back.
   const order = [...ch.slice(0, 5000)].sort((a, b) => (a.s === "D") - (b.s === "D"));
@@ -190,7 +192,7 @@ async function putBack(dir, top, from, to, env) {
     const wrote = c.s === "D" && comes.has(same(c.path)) ? await blob(to, comes.get(same(c.path))) : now;
     let disk = null;
     if (s && s.isFile()) { const h = await git(top, ["hash-object", `--path=${c.path}`, "--", file], env); disk = h.ok ? h.out.trim() : "?"; }
-    else if (s?.isDirectory() && was === null && (await git(top, ["cat-file", "-t", `${from}:${c.path}`], env)).out.trim() === "tree") disk = null; // still the folder it was: the step didn't get here
+    else if (s?.isDirectory() && was === null && folders.has(same(c.path))) disk = null; // still the folder it was: the step didn't get here
     else if (s) disk = "?";
     // The index's entry for this very path (a folder's name would also match what is inside it).
     const idx = async () => { const e = (await git(top, ["ls-files", "-s", "-z", "--", c.path], env)).out.split("\0").find((l) => l.slice(l.indexOf("\t") + 1) === c.path); return e ? e.split(" ")[1] : null; };

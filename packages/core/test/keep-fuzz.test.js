@@ -6,7 +6,7 @@ import assert from "node:assert/strict";
 import { runCase } from "./support/keep-fuzz.js";
 
 // Seeds that found something once, and then a run of fresh ones.
-const FOUND = [28, 37, 40, 57, 63, 177, 499, 543, 500027, 500080, 900022];
+const FOUND = [28, 37, 40, 57, 63, 136, 177, 499, 543, 500027, 500080, 900022];
 const FRESH = Array.from({ length: process.platform === "linux" ? 24 : 6 }, (_, i) => 20261230 + i);
 
 for (const seed of [...FOUND, ...FRESH]) {
