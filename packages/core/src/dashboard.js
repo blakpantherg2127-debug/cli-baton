@@ -689,10 +689,11 @@ export function launchCliCommand(args, { node = process.execPath, entry = proces
   return { pid: child.pid };
 }
 
-export function launchResume({ cwd, id, extra = [], node = process.execPath, entry = process.argv[1] }) {
+export function launchResume({ cwd, id, extra = [], node = process.execPath, entry = process.argv[1], spawnFn = spawn }) {
   const { fd: log, shown } = openRelayLog(cwd);
   try {
-    const child = spawn(node, [entry, "relay", "--resume", "--id", String(id), ...extra], { cwd, stdio: ["ignore", log, log], detached: true, windowsHide: true });
+    // Never through a shell (D-365): a person's words in `extra` reach cli-baton as one argument each.
+    const child = spawnFn(node, [entry, "relay", "--resume", "--id", String(id), ...extra], { cwd, stdio: ["ignore", log, log], detached: true, windowsHide: true, shell: false });
     child.on("error", () => {});
     child.unref();
     return { pid: child.pid, log: shown };
@@ -733,6 +734,16 @@ export function openFolderHere(path) {
   const child = spawn(bin, args, { stdio: "ignore", detached: true, windowsHide: false });
   child.on("error", () => {});
   child.unref();
+}
+
+/** What a person typed for an agent (D-365): { words } trimmed, or { why } when it can't be passed on. */
+function personsWords(v) {
+  if (v == null) return { words: "" };
+  if (typeof v !== "string") return { why: "the words must be text" };
+  const words = v.replace(/\r\n/g, "\n").trim();
+  if (words.length > 4000) return { why: "That is more than 4,000 characters; say it shorter." };
+  if (/[\u0000-\u0008\u000b-\u001f\u007f]/.test(words)) return { why: "The words have characters that can't be passed on (control characters)." };
+  return { words };
 }
 
 function readBody(req, limit = 16384) {
@@ -944,7 +955,9 @@ export async function serveDashboard({ gateway, token, host = "127.0.0.1", port 
         let ask;
         try { ask = JSON.parse(await readBody(req)); } catch (e) { return send(e.status ?? 400, { ok: false, reason: e.status ? e.message : "the request is not JSON" }); }
         const project = typeof ask?.project === "string" ? ask.project : "", id = typeof ask?.id === "string" || typeof ask?.id === "number" ? String(ask.id) : "";
-        const extra = ask?.answer === "accept" ? ["--allow-test-changes"] : ask?.answer === "refuse" ? ["--correct", NOT_THIS_WAY] : null;
+        const said = personsWords(ask?.words);
+        if (said.why) return send(400, { ok: false, reason: said.why });
+        const extra = ask?.answer === "accept" ? ["--allow-test-changes"] : ask?.answer === "refuse" ? ["--correct", said.words || NOT_THIS_WAY] : null;
         if (!project || !id || !extra) return send(400, { ok: false, reason: "a project folder, a relay id and an answer (accept or refuse) are needed" });
         const folders = (typeof cwds === "function" ? cwds() : cwds).map((c) => resolve(c));
         const path = resolve(project);
@@ -959,6 +972,31 @@ export async function serveDashboard({ gateway, token, host = "127.0.0.1", port 
         resumed.set(key, "starting");
         let started;
         try { started = await launch({ cwd: path, id, extra }); } catch (e) { resumed.delete(key); throw e; }
+        if (!started?.pid) { resumed.delete(key); return send(500, { ok: false, reason: "the relay process did not start" }); }
+        resumed.set(key, started.pid);
+        return send(200, { ok: true, pid: started.pid, ...(started.log ? { log: started.log } : {}) });
+      }
+      // Not this way (D-365): finished work carries on from its branch with what the person wrote, as one argument.
+      if (req.method === "POST" && url.pathname === "/correct") {
+        const a = allow(req, { post: true });
+        if (!a.ok) return refuse(a);
+        let ask;
+        try { ask = JSON.parse(await readBody(req, 16384)); } catch (e) { return send(e.status ?? 400, { ok: false, reason: e.status ? e.message : "the request is not JSON" }); }
+        const project = typeof ask?.project === "string" ? ask.project : "", id = typeof ask?.id === "string" ? ask.id : "";
+        const said = personsWords(ask?.words);
+        if (said.why || !said.words) return send(400, { ok: false, reason: said.why ?? "Say what should be different first." });
+        if (!project || !id) return send(400, { ok: false, reason: "a project folder and a relay id are needed" });
+        const path = resolve(project);
+        if (!(typeof cwds === "function" ? cwds() : cwds).map((c) => resolve(c)).includes(path)) return send(404, { ok: false, reason: "not a project folder this dashboard knows" });
+        const d = await dashboardReport(gateway, { cwds: [path], quota: false, events: false, sessions: false, learnMerges: false, ...(alive ? { alive } : {}) });
+        const row = d.finished.find((r) => r.ref != null && String(r.ref) === id && r.path && resolve(r.path) === path);
+        if (!row) return send(404, { ok: false, reason: `no finished work ${id} in ${path}` });
+        const key = `${path}|${id}`, prev = resumed.get(key);
+        if (prev === "starting" || (prev && isAlive(prev))) return send(409, { ok: false, reason: "It is already carrying on; your words can be sent once it stops." });
+        if (pausedWhy(gateway)) return send(409, { ok: false, reason: pausedWhy(gateway) });
+        resumed.set(key, "starting");
+        let started;
+        try { started = await launch({ cwd: path, id, extra: ["--correct", said.words] }); } catch (e) { resumed.delete(key); throw e; }
         if (!started?.pid) { resumed.delete(key); return send(500, { ok: false, reason: "the relay process did not start" }); }
         resumed.set(key, started.pid);
         return send(200, { ok: true, pid: started.pid, ...(started.log ? { log: started.log } : {}) });

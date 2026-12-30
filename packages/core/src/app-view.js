@@ -177,7 +177,9 @@ function needsList(report, now, clock, agents = []) {
       const words = questionWords(r.question), at = { project: r.path, id: String(r.ref) };
       out.push({ kind: "question", title: `${quoted(r.goal)} is ready, with a question`, line: `${words[0].toUpperCase()}${words.slice(1)}.`, changes: r.question.changes ?? [], more: r.question.more || 0, command: r.question.command ?? null, at: r.endedAt ?? null,
         headline: `${quoted(r.goal)} is ready, with a question: ${words}.`,
-        actions: [{ label: "Accept the changes", path: "/answer", body: { ...at, answer: "accept" } }, { label: "Not this way", path: "/answer", body: { ...at, answer: "refuse" } }] });
+        actions: [{ label: "Accept the changes", path: "/answer", body: { ...at, answer: "accept" } }],
+        // Not this way, in the person's own words (D-365): the box takes the button's place.
+        words: { path: "/answer", body: { ...at, answer: "refuse" }, label: "Not this way", about: quoted(r.goal) } });
       continue;
     }
     // A reason written for the app first (D-358); an older relay's log line only as its first sentence, cut at a word.
@@ -237,6 +239,7 @@ function finishedList(report, now, clock) {
     ] : [];
     return {
       title: oneLine(r.goal) || "A task", card: `${quoted(r.goal)} ${isVerified(r) ? "is ready" : "is done, not fully checked"}`, project: r.project ?? null, at: r.endedAt ?? null, tests, verified: isVerified(r), branch: r.branch ?? null, into: r.merge?.into ?? null,
+      words: r.path && r.ref != null ? { path: "/correct", body: { project: r.path, id: String(r.ref) }, label: "Not this way", about: quoted(r.goal) } : null,
       merged: r.merged ?? null, pr: /^https:\/\/[^\s"'<>]+$/.test(String(r.pr ?? "")) ? r.pr : null, checks: r.verification?.checks ?? [], problems: r.verification?.problems ?? [], asked: r.asked ?? [],
       prWhy: open ? r.prWhy ?? null : null, prState, changed: open ? r.changed ?? null : null, commands,
       line: [r.project, r.endedAt ? when(r.endedAt) : null, tests].filter(Boolean).join(", "), actions

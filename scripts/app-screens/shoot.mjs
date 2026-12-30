@@ -79,6 +79,8 @@ const server = createServer((req, res) => {
   const url = new URL(req.url, "http://x");
   if (url.pathname === "/dashboard.json") { if (!current.report) { res.writeHead(503); return res.end("{}"); } res.writeHead(200, { "content-type": "application/json" }); return res.end(JSON.stringify(current.report)); }
   if (url.pathname === "/setup.json") { res.writeHead(200, { "content-type": "application/json" }); return res.end(JSON.stringify(current.setup ?? { agents: [], git: true, seen: true, takeover: false })); }
+  // Not this way (D-365): sending fails here, so the page must keep what was typed.
+  if (req.method === "POST" && url.pathname === "/correct") { res.writeHead(500, { "content-type": "application/json" }); return res.end(JSON.stringify({ ok: false, reason: "cli-baton isn't answering" })); }
   if (url.pathname === "/settings.json") { res.writeHead(200, { "content-type": "application/json" }); return res.end(JSON.stringify(settingsBody)); }
   const f = appFileMap().get(url.pathname);
   if (!f) { res.writeHead(404); return res.end(); }
@@ -138,7 +140,7 @@ const check = (onlySheet) => {
   return onlySheet ? sheetOut : [...out, ...sheetOut];
 };
 const SIZES = { "": { width: 1120, height: 720, deviceScaleFactor: 1 } };
-async function shoot(look, name, sc, { size = SIZES[""], page: sheet = null, query = "", suffix = "" } = {}) {
+async function shoot(look, name, sc, { size = SIZES[""], page: sheet = null, query = "", suffix = "", words = null } = {}) {
   current = sc;
   const ctx = await browser.newContext({ viewport: { width: size.width, height: size.height }, deviceScaleFactor: size.deviceScaleFactor, timezoneId: "UTC", locale: "en-US", colorScheme: "dark" });
   const page = await ctx.newPage();
@@ -148,6 +150,7 @@ async function shoot(look, name, sc, { size = SIZES[""], page: sheet = null, que
   await page.evaluate(() => document.fonts.ready);
   if (sheet) { await page.click(`button[data-page="${sheet}"]`); await page.waitForTimeout(450); }
   if (sc.setup && !sc.setup.seen) await page.waitForSelector("#sheet-h", { timeout: 5000 });
+  if (words) { await page.locator("details.words summary").first().click(); await page.locator("details.words[open] textarea").first().fill(words); }
   await page.waitForTimeout(400);
   const file = join(out, `${look}--${name}${suffix}.png`);
   await page.screenshot({ path: file });
@@ -289,6 +292,9 @@ for (const look of looks) {
   for (const [name, sc] of Object.entries(all)) await shoot(look, name, sc);
   for (const p of ["finished", "agents", "settings"]) await shoot(look, "running-night", all["running-night"], { page: p, suffix: `--${p}` });
   await shoot(look, "dismissed-noon", all["dismissed-noon"], { page: "finished", suffix: "--finished" });
+  // Not this way (D-365), open with words typed: on a question, and on finished work in the small window at 200%.
+  await shoot(look, "tests-changed", all["tests-changed"], { suffix: "--words", words: "Keep the plus sign on refunds only; zero has no sign." });
+  await shoot(look, "finished-morning", all["finished-morning"], { page: "finished", suffix: "--finished--words--200pc-small", size: { width: 560, height: 420, deviceScaleFactor: 2 }, words: "Put the date under the price, not beside it." });
   await shoot(look, "running-night", all["running-night"], { size: { width: 560, height: 420, deviceScaleFactor: 2 }, suffix: "--200pc-small" });
   await shoot(look, "finished-morning", all["finished-morning"], { query: "&solid=1", suffix: "--solid" });
   // The panel by the clock, at the size the app opens it (380 by 460).
@@ -382,6 +388,24 @@ async function access(look) {
       const later = await read();
       if (!reading.open || !later.open) problems.push(`${look} ${tag}: "What was checked" closes by itself at a refresh`);
       if (later.top !== reading.top) problems.push(`${look} ${tag}: the page moves from ${reading.top}px to ${later.top}px at a refresh`);
+      // Not this way (D-365): typing goes on through a refresh (the words, the focus and the caret stay), and a send
+      // that fails keeps the words.
+      await open("finished-morning");
+      await page.click('button[data-page="finished"]');
+      await page.waitForTimeout(450);
+      await page.locator("#sheet-in details.words summary").first().click();
+      const box = "#sheet-in details.words[open] textarea";
+      await page.locator(box).first().fill("Put the date under the price");
+      await page.evaluate((b) => { const t = document.querySelector(b); t.focus(); t.setSelectionRange(8, 12); }, box);
+      await refresh();
+      const typed = await page.evaluate((b) => { const t = document.querySelector(b); return t && { value: t.value, focused: document.activeElement === t, caret: [t.selectionStart, t.selectionEnd] }; }, box);
+      if (!typed || typed.value !== "Put the date under the price") problems.push(`${look} ${tag}: what was typed in "Not this way" is gone after a refresh (${typed?.value ?? "the box closed"})`);
+      else if (!typed.focused || typed.caret.join() !== "8,12") problems.push(`${look} ${tag}: typing in "Not this way" loses ${typed.focused ? `the caret (${typed.caret.join("-")})` : "the focus"} at a refresh`);
+      await page.locator("#sheet-in details.words[open] button", { hasText: "Send" }).first().click();
+      await page.waitForTimeout(400);
+      if ((await page.evaluate((b) => document.querySelector(b)?.value, box)) !== "Put the date under the price") problems.push(`${look} ${tag}: a send that failed lost the words in "Not this way"`);
+      await page.keyboard.press("Escape");
+      await page.waitForTimeout(350);
       await open("tests-changed");
       const list = () => page.evaluate(() => { const c = document.querySelector("#cards .changes"); return c ? c.scrollTop : null; });
       await page.addStyleTag({ content: ".changes { max-height: 60px !important; }" });
