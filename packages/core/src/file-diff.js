@@ -23,6 +23,21 @@ function gitOut(cwd, args, max) {
  * "text"|"binary"|"generated", hunks: [{ old, new, lines: [{ t: "+"|"-"|" ", text }] }], shown, left, hidden } or
  * { ok: false, why }. `left` counts the lines not shown; `hidden` the lines a secret was hidden in.
  */
+const BEGIN = /-----BEGIN [A-Z0-9 ]*PRIVATE KEY(?: BLOCK)?-----/, END = /-----END [A-Z0-9 ]*PRIVATE KEY(?: BLOCK)?-----/;
+/** The line numbers (from 1) of one side of a file that are inside a private key; "?" when the file couldn't be read whole. */
+async function keyLines(repo, rev) {
+  const r = await gitOut(repo, ["show", "--no-textconv", rev], 2 * 1024 * 1024);
+  if (r.cut) return "?";
+  if (r.code !== 0) return null;
+  const out = new Set(), lines = r.out.split("\n");
+  for (let i = 0, open = false; i < lines.length; i++) {
+    if (!open && BEGIN.test(lines[i])) open = true;
+    if (open) out.add(i + 1);
+    if (open && END.test(lines[i])) open = false;
+  }
+  return out;
+}
+
 export async function fileDiff({ repo, into, branch, file, redact = (s) => s, maxLines = 1200, maxBytes = 400 * 1024, maxLine = 600 }) {
   if (typeof file !== "string" || !file || file.length > 1000 || /[\0\r\n]/.test(file)) return { ok: false, why: "That isn't a file name." };
   const names = await gitOut(repo, ["diff", "--name-only", "-z", "--no-renames", `${into}...${branch}`, "--", "."], 8 * 1024 * 1024);
@@ -37,6 +52,12 @@ export async function fileDiff({ repo, into, branch, file, redact = (s) => s, ma
   const head = r.out.slice(0, r.out.indexOf("\n@@") + 1 || r.out.length);
   const status = /^new file mode/m.test(head) ? "added" : /^deleted file mode/m.test(head) ? "removed" : "changed";
   if (/^Binary files .* differ$/m.test(head) || total == null) return { ok: true, file, status, kind: "binary", hunks: [], shown: 0, left: 0, hidden: 0 };
+  // A private key is hidden as a whole: which lines of each side are inside one, from the whole file, since the
+  // changes can start in the middle of a key, where no line shows what it is part of.
+  const base = (await gitOut(repo, ["merge-base", into, branch], 4096)).out.trim();
+  const [oldKey, newKey] = await Promise.all([status === "added" ? null : keyLines(repo, `${base}:${file}`), status === "removed" ? null : keyLines(repo, `${branch}:${file}`)]);
+  // Too big to read whole: a line that looks like a key's body is hidden.
+  const inKey = (t, at, text) => { const k = t === "-" ? oldKey : newKey; return k === "?" ? BEGIN.test(text) || END.test(text) || /^[A-Za-z0-9+/=]{40,}$/.test(text) : Boolean(k?.has(at)); };
   const hunks = []; let shown = 0, hidden = 0, cur = null, full = !r.cut, oldAt = 0, newAt = 0;
   for (const raw of r.out.slice(head.length).split("\n")) {
     const at = /^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@/.exec(raw);
@@ -46,7 +67,7 @@ export async function fileDiff({ repo, into, branch, file, redact = (s) => s, ma
     if (t !== "+" && t !== "-" && t !== " ") continue;
     if (shown >= maxLines) { full = false; break; }
     let text = raw.slice(1).replace(/\r$/, "");
-    const clean = redact(text);
+    const clean = inKey(t, t === "-" ? oldAt : newAt, text) ? "<a private key, hidden>" : redact(text);
     if (clean !== text) { hidden++; text = clean; }
     if (text.length > maxLine) text = `${text.slice(0, maxLine)} …`;
     cur.lines.push({ t, text, at: t === "-" ? oldAt : newAt });

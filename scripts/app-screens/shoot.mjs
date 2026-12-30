@@ -162,7 +162,12 @@ async function shoot(look, name, sc, { size = SIZES[""], page: sheet = null, que
   await page.evaluate(() => document.fonts.ready);
   if (sheet) { await page.click(`button[data-page="${sheet}"]`); await page.waitForTimeout(450); }
   if (sc.setup && !sc.setup.seen) await page.waitForSelector("#sheet-h", { timeout: 5000 });
-  if (openFile) { await page.locator("details.file summary", { hasText: openFile }).first().click(); await page.waitForSelector("details.file[open] ol.lines"); }
+  if (openFile) {
+    await page.locator("details.file summary", { hasText: openFile }).first().click(); await page.waitForSelector("details.file[open] ol.lines");
+    // One scroll at a time: the list of files grows with the page, and only the opened file scrolls.
+    const nested = await page.evaluate(() => [...document.querySelectorAll("#sheet-in .review .files")].filter((e) => e.scrollHeight > e.clientHeight + 1 && getComputedStyle(e).overflowY !== "visible").length);
+    if (nested) problems.push(`${look}--${name}${suffix}: the list of changed files scrolls inside the page, around the opened file`);
+  }
   if (press) { await page.getByRole("button", { name: press, exact: true }).first().click(); await page.waitForTimeout(300); }
   await page.waitForTimeout(400);
   const file = join(out, `${look}--${name}${suffix}.png`);

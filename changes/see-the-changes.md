@@ -4,7 +4,10 @@
   wrap at the app's width. The lines come from the dashboard's new `/diff`, read when the file is first opened:
   only a file the work changed, of finished work the page lists, as text the page sets as text, with keys and
   passwords hidden as everywhere else. A file that isn't text, or that a tool makes (a lock file, built output),
-  says so instead; a large one shows its first 1,200 lines and how many more there are. An opened file stays open
+  says so instead; a large one shows its first 1,200 lines and how many more there are. A private key is hidden as a whole:
+  the redactor now knows such blocks, for everything that uses it (a block cut off before its end is hidden to the
+  end), and Review finds them in the whole file, so a change in the middle of a key shows none of it either. In
+  Review the list of files grows with the page and only an opened file scrolls. An opened file stays open
   and where it was scrolled when the page refreshes. `test/file-diff.test.js` keeps this.
 
 ## Decision

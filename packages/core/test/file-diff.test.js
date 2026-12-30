@@ -85,3 +85,35 @@ test("/diff answers with the token, only for finished work it lists, and hides k
     assert.equal((await ask("../x")).status, 404);
   } finally { await s.close(); }
 });
+
+// A private key is many lines, and each line alone looks like nothing: the whole block is hidden, also when the
+// changes start in the middle of it.
+const PEM = (kind, body) => [`-----${["BEG", "IN"].join("")} ${kind} ${["PRIV", "ATE"].join("")} KEY-----`, ...body, `-----END ${kind} ${["PRIV", "ATE"].join("")} KEY-----`].join("\n");
+const bodyLine = (i) => `MIIE${String(i).repeat(4)}vQIBADANBgkqhkiG9w0BAQEFAASCBKcwggSjAgEAAoIBAQC7${String(i).padStart(4, "x")}`;
+
+test("a private key in a changed file is hidden as a whole, by the redactor too", async () => {
+  const redact = createRedactor({ env: {} });
+  const text = `before\n${PEM("RSA", [1, 2, 3, 4, 5, 6].map(bodyLine))}\nafter`;
+  const out = redact(text);
+  for (const i of [1, 2, 3, 4, 5, 6]) assert.ok(!out.includes(bodyLine(i)), `line ${i} of the key is hidden by the redactor`);
+  assert.match(out, /^before\n/); assert.match(out, /\nafter$/);
+  assert.ok(!redact(`${PEM("OPENSSH", [1, 2].map(bodyLine)).split("\n").slice(0, 2).join("\n")}`).includes(bodyLine(1)), "a block cut off before its end is hidden to the end");
+
+  const dir = mkdtempSync(join(tmpdir(), "file diff key "));
+  git(dir, "init", "-q", "-b", "main"); git(dir, "config", "user.name", "T"); git(dir, "config", "user.email", "t@example.invalid");
+  const old = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12].map(bodyLine);
+  writeFileSync(join(dir, "deploy.pem"), `${PEM("RSA", old)}\n`);
+  writeFileSync(join(dir, "id.txt"), "x\n");
+  git(dir, "add", "-A"); git(dir, "commit", "-q", "-m", "start");
+  git(dir, "switch", "-q", "-c", "baton/relay-k");
+  writeFileSync(join(dir, "deploy.pem"), `${PEM("RSA", old.map((l, i) => (i === 7 ? bodyLine(99) : l)))}\n`); // a change in the middle
+  writeFileSync(join(dir, "id.txt"), `x\n${PEM("EC", [21, 22, 23, 24, 25, 26].map(bodyLine))}\n`);
+  git(dir, "add", "-A"); git(dir, "commit", "-q", "-m", "work");
+  for (const file of ["deploy.pem", "id.txt"]) {
+    const d = await fileDiff({ repo: dir, into: "main", branch: "baton/relay-k", file, redact });
+    assert.equal(d.ok, true);
+    const all = JSON.stringify(d);
+    for (const i of [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 21, 22, 23, 24, 25, 26, 99]) assert.ok(!all.includes(bodyLine(i)), `${file}: line ${i} of a key is not shown`);
+    assert.ok(d.hidden > 0, "and it says that something was hidden");
+  }
+});
