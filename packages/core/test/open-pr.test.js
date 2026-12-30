@@ -182,3 +182,43 @@ test("Create PR on the dashboard: when opening one failed, the card says why (fo
     assert.equal((els.needs.innerHTML.match(/prproblem/g) ?? []).length, 1);
   } finally { await s.close(); }
 });
+
+test("a project without GitHub isn't offered a pull request: the report says why, and lists the changed files", async () => {
+  // Found by hand: in a project without GitHub, "Open a pull request" said "Opening the pull request…" and nothing more.
+  const { r } = unmerged();
+  const d = await dashboardReport(fakeGw(), { cwds: [r], quota: false, sessions: false });
+  const row = d.finished[0];
+  assert.equal(row.prReady, false);
+  assert.match(row.prWhy, /^This project has no GitHub remote/);
+  // "Review" shows which files changed and by how much.
+  assert.deepEqual(row.changed, { files: [{ file: "b", added: 1, removed: 0 }], added: 1, removed: 0, more: 0 });
+  git(r, "remote", "add", "origin", "https://github.com/example/shop.git");
+  const noGh = await dashboardReport({ ...fakeGw(), env: { ...fakeGw().env, PATH: tmp("nogh-") } }, { cwds: [r], quota: false, sessions: false });
+  assert.match(noGh.finished[0].prWhy, /GitHub's command gh isn't installed/);
+});
+
+test("the button follows what it started: opening while it runs, and the reason once it stopped without one", async () => {
+  const { r } = unmerged();
+  const live = new Set();
+  const s = await serveDashboard({ gateway: fakeGw(), token: TOKEN, port: 0, cwds: () => [r], alive: (pid) => live.has(pid), launchPr: async () => { live.add(6161); return { pid: 6161 }; } });
+  const get = async () => (await (await fetch(s.url + "/dashboard.json", { headers: { authorization: `Bearer ${TOKEN}` } })).json()).finished[0];
+  try {
+    await fetch(s.url + "/pr", { method: "POST", headers: { authorization: `Bearer ${TOKEN}`, "content-type": "application/json", origin: s.url }, body: JSON.stringify({ project: r, id: "x" }) });
+    assert.equal((await get()).prOpening, true);
+    live.delete(6161);
+    assert.equal((await get()).prOpening, false, "it stopped");
+  } finally { await s.close(); }
+});
+
+test("Open the folder: only a project folder this dashboard knows, from this computer's own page", async () => {
+  const { r } = unmerged();
+  const opened = [];
+  const s = await serveDashboard({ gateway: fakeGw(), token: TOKEN, port: 0, cwds: () => [r], openFolder: async (p) => { opened.push(p); } });
+  const post = (body, headers = { authorization: `Bearer ${TOKEN}` }) => fetch(s.url + "/open-folder", { method: "POST", headers: { ...headers, "content-type": "application/json", origin: s.url }, body: JSON.stringify(body) });
+  try {
+    assert.equal((await post({ project: r }, {})).status, 401);
+    assert.equal((await post({ project: tmp("other-") })).status, 404);
+    assert.equal((await post({ project: r })).status, 200);
+    assert.deepEqual(opened, [r]);
+  } finally { await s.close(); }
+});

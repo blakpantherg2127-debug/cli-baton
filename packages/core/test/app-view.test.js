@@ -141,6 +141,26 @@ test("done work already merged, or with a pull request, offers no second one", (
   assert.deepEqual(v.finished[1].actions.map((a) => a.label), ["Dismiss"]);
 });
 
+test("a finished task without GitHub: no pull request button, and how to get the work instead (found by hand)", () => {
+  const changed = { files: [{ file: "src/money.js", added: 4, removed: 1 }], added: 4, removed: 1, more: 0 };
+  const r = relay({ phase: "finished", status: "done", endedAt: NOW - H, merged: false, branch: "baton/relay-7", merge: { into: "main" }, repo: "C:\\work\\shop", prReady: false, prWhy: "This project has no GitHub remote, so there is no pull request to open.", changed });
+  const f = appView(base({ finished: [r] }), opts).finished[0];
+  assert.ok(!f.actions.some((a) => a.path === "/pr"), "no button that can't work");
+  assert.equal(f.prWhy, "This project has no GitHub remote, so there is no pull request to open.");
+  assert.deepEqual(f.changed, changed);
+  assert.deepEqual(f.commands.map((c) => [c.label, c.command]), [
+    ["Look at the changes", 'git -C "C:\\work\\shop" diff main...baton/relay-7'],
+    ["Keep the work", 'git -C "C:\\work\\shop" merge baton/relay-7']
+  ]);
+  assert.ok(f.actions.some((a) => a.label === "Open the folder" && a.path === "/open-folder"));
+  // While a pull request is being opened, and once opening it failed.
+  const opening = appView(base({ finished: [relay({ ...r, prReady: true, prWhy: null, prOpening: true })] }), opts).finished[0];
+  assert.equal(opening.prState, "Opening the pull request…");
+  assert.ok(!opening.actions.some((a) => a.path === "/pr"));
+  const failed = appView(base({ finished: [relay({ ...r, prReady: true, prWhy: null, prProblem: "gh isn't signed in: run gh auth login" })] }), opts).finished[0];
+  assert.equal(failed.prState, "No pull request: gh isn't signed in: run gh auth login.");
+});
+
 test("failed: what couldn't be finished, and its own first line of why", () => {
   const stuck = relay({ phase: "finished", status: "stuck", endedAt: NOW - 2 * H, summary: "No progress in 4 turns: the same 3 tests fail.\nmore", verification: { ok: false, full: true, problems: ["3 tests fail"] } });
   const v = appView(base({ finished: [stuck] }), opts);
