@@ -184,16 +184,33 @@ function needsList(report, now, clock, agents = []) {
   return [...first, ...out];
 }
 
+// A branch name with nothing a shell would act on: letters, digits and . _ / - + @ only, and not starting with -.
+const PLAIN_BRANCH = /^(?!-)[\w./+@-]+$/;
+
 function finishedList(report, now, clock) {
   const when = (t) => (clock.when ? clock.when(t, now) : clock.time(t));
   return (report.finished ?? []).filter((r) => r.status === "done" && !r.dismissed).map((r) => {
     const tests = testsWords(r.tests);
     const actions = [];
-    if (r.merged === false && !r.pr && r.branch) actions.push({ label: "Open a pull request", path: "/pr", body: { project: r.path, id: String(r.ref) } });
+    // Offered only where it can work, and followed: opening, then the link or the reason (found by hand).
+    const open = r.merged === false && !r.pr && r.branch;
+    if (open && r.prReady !== false && !r.prOpening) actions.push({ label: r.prProblem ? "Try the pull request again" : "Open a pull request", path: "/pr", body: { project: r.path, id: String(r.ref) } });
+    if (open && r.path) actions.push({ label: "Open the folder", path: "/open-folder", body: { project: r.path } });
     actions.push({ label: "Dismiss", path: "/dismiss", body: { project: r.path, id: String(r.ref) } });
+    const prState = !open ? null : r.prOpening ? "Opening the pull request…" : r.prProblem ? `No pull request: ${String(r.prProblem).replace(/[.\s]+$/, "")}.` : null;
+    // How to look at the work and keep it, for copying (the branch and folder come from cli-baton's own record).
+    // Offered only when the names can't do anything in a shell, since they are copied and run as they are.
+    const dir = r.repo ?? r.path, into = r.merge?.into;
+    const plain = open && dir && into && PLAIN_BRANCH.test(r.branch) && PLAIN_BRANCH.test(into) && !/["$`%!;&|<>\r\n]/.test(dir);
+    const commands = plain ? [
+      { label: "Look at the changes", command: `git -C "${dir}" diff ${into}...${r.branch}` },
+      ...(r.checkedOut && r.checkedOut !== into ? [{ label: `Go to ${into} first`, command: `git -C "${dir}" switch ${into}` }] : []),
+      { label: `Keep the work, in ${into}`, command: `git -C "${dir}" merge ${r.branch}` }
+    ] : [];
     return {
       title: oneLine(r.goal) || "A task", card: `${quoted(r.goal)} ${isVerified(r) ? "is ready" : "is done, not fully checked"}`, project: r.project ?? null, at: r.endedAt ?? null, tests, verified: isVerified(r), branch: r.branch ?? null, into: r.merge?.into ?? null,
       merged: r.merged ?? null, pr: r.pr ?? null, checks: r.verification?.checks ?? [], problems: r.verification?.problems ?? [], asked: r.asked ?? [],
+      prWhy: open ? r.prWhy ?? null : null, prState, changed: open ? r.changed ?? null : null, commands,
       line: [r.project, r.endedAt ? when(r.endedAt) : null, tests].filter(Boolean).join(", "), actions
     };
   });

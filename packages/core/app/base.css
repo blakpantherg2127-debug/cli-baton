@@ -104,7 +104,7 @@ h1[tabindex="-1"]:focus, h2[tabindex="-1"]:focus { outline: none; }
 .li .acts { display: flex; gap: 8px; flex-wrap: wrap; justify-content: flex-end; }
 .li.done { flex-wrap: wrap; row-gap: 6px; }
 .li.done > .acts { flex: 0 1 auto; }
-.li.done > details { flex: 1 0 100%; margin-top: 0; }
+.li.done > details, .li.done > .review { flex: 1 0 100%; margin-top: 0; }
 .li details { margin-top: 6px; font-size: 13px; color: var(--ink-2); }
 .li details summary { cursor: pointer; font-weight: 600; color: var(--ink); }
 .li details code { font-family: "Cascadia Mono", Consolas, monospace; font-size: 12px; overflow-wrap: anywhere; }
@@ -198,3 +198,11 @@ body:has(.app.panel) { overflow-x: hidden; overflow-y: auto; }
 /* The main button in the light colour, so it stands out from the night sky (found by hand: dark on dark). */
 .panel-acts .do:not(.quiet) { background: var(--paper); color: var(--ink); }
 .app.panel .toast { position: fixed; bottom: 70px; }
+/* Review of done work: changed files and the commands to look at it and keep it. */
+.li .review { margin-top: 8px; font-size: 13px; color: var(--ink-2); display: grid; gap: 6px; }
+.li .review .files { list-style: none; margin: 0; padding: 0; max-height: 30vh; overflow: auto; }
+.li .review .files code, .li .review .cmd code { font-family: "Cascadia Mono", Consolas, monospace; font-size: 12px; overflow-wrap: anywhere; }
+.li .review .count { color: var(--ink-2); }
+.li .review .cmd { display: grid; grid-template-columns: 1fr auto; column-gap: 8px; align-items: center; }
+.li .review .cmd small { grid-column: 1 / -1; }
+.li .review .state { color: var(--ink); font-weight: 600; }
