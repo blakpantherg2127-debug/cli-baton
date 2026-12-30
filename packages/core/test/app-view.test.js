@@ -87,6 +87,26 @@ test("a long goal is cut on one line, and its words are kept as they are", () =>
   assert.doesNotMatch(v.headline, /second line/);
 });
 
+test("getting ready: the project's tests run once before the work starts, and the line says so", () => {
+  const r = relay({ agent: null, turns: 0, tests: null, preparing: "tests", spans: [{ ready: true, from: NOW - M, to: NOW, live: true }] });
+  const v = appView(base({ relays: [r] }), opts);
+  assert.equal(v.detail, "Getting ready: the project's tests run once before the work starts.");
+  assert.deepEqual(v.timeline.spans.map((s) => s.name), ["Getting ready"]);
+  assert.equal(v.timeline.empty, null, "not \"Nothing ran\" while it gets ready");
+  assert.equal(momentAt(v, NOW - 30000).sentence, v.headline);
+  const noTests = appView(base({ relays: [relay({ agent: null, turns: 0, tests: null, preparing: "setup", spans: [] })] }), opts);
+  assert.equal(noTests.detail, "Getting ready.");
+  // Under the lens, after the fact: the tests ran first only when the project has tests.
+  const done = (noTests) => appView(base({ finished: [relay({ phase: "finished", status: "done", endedAt: NOW - H, spans: [{ ready: true, ...(noTests ? { noTests } : {}), from: NOW - 3 * H, to: NOW - 2 * H }, { agent: "codex", from: NOW - 2 * H, to: NOW - H }] })] }), opts);
+  assert.match(momentAt(done(false), NOW - 2.5 * H).sentence, /: the project's tests ran once first\.$/);
+  assert.equal(momentAt(done(true), NOW - 2.5 * H).sentence, "cli-baton was getting ready for “add CSV export to the reports page” in reports-app.");
+});
+
+test("a goal whose first line ends in a colon is quoted without it", () => {
+  const v = appView(base({ relays: [relay({ goal: "Fix these two bugs, both from our list:\n- the login\n- the export" })] }), opts);
+  assert.equal(v.headline, "Codex is working on “Fix these two bugs, both from our list” in reports-app.");
+});
+
 test("waiting for a reset: when it carries on, from the report's own reset time", () => {
   const v = appView(base({ relays: [relay({ phase: "waiting", status: "waiting", agent: null, waitingUntil: NOW + 80 * M })], agents: agents({ claude: { state: "cooling", until: NOW + 80 * M }, codex: { state: "cooling", until: NOW + 3 * H } }) }), opts);
   assert.equal(v.mood, "waiting");
@@ -147,6 +167,20 @@ test("failed: what couldn't be finished, and its own first line of why", () => {
   assert.equal(v.mood, "failed");
   assert.equal(v.headline, "“add CSV export to the reports page” couldn't be finished: No progress in 4 turns: the same 3 tests fail.");
   assert.equal(v.needs[0].kind, "failed");
+});
+
+test("a stopped task says why in a sentence written for the app, never the relay's line cut in a word (D-358)", () => {
+  // Found for real: "… tests or the output they expect (snapshots, golden files) w…." on the app's screen.
+  const r = relay({ phase: "finished", status: "stuck", endedAt: NOW - H, why: "the agents made no progress in 4 turns", summary: "No progress in 4 turns (claude, codex): the same 3 tests fail: a > b, c > d, e > f. Work so far is on baton/relay-1." });
+  const v = appView(base({ finished: [r] }), opts);
+  assert.equal(v.headline, "“add CSV export to the reports page” couldn't be finished: the agents made no progress in 4 turns.");
+  assert.equal(v.needs[0].line, "Its work so far is on a branch of its own. Nothing was merged.");
+  // An older relay with only its log line: the first sentence, cut at a word when it is long, and never "….".
+  const long = "`npx vitest run` passes, but the task isn't verified after 2 tries on the same code: tests or the output they expect (snapshots, golden files) were changed, and the original tests fail. More.";
+  const old = appView(base({ finished: [relay({ phase: "finished", status: "stuck", endedAt: NOW - H, summary: long })] }), opts);
+  assert.doesNotMatch(old.headline, /…\./);
+  assert.doesNotMatch(old.headline, /\b[a-z]…/, "not cut in the middle of a word");
+  assert.doesNotMatch(old.needs[0].line, /`/, "no backticks from the log line");
 });
 
 test("an unfinished task says why in plain words, never the relay's own log line", () => {

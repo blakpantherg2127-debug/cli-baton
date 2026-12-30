@@ -25,6 +25,30 @@ test("a relay's turns become spans: each from the end of the one before, the liv
   assert.deepEqual(turnSpans({ startedAt: null, turns: [] }, now, false), []);
 });
 
+test("before the first turn the time is getting ready, and a turn runs from when it started", () => {
+  const now = 10 * H;
+  // The project's tests run once before any agent works (here for a minute): that is getting ready, not nothing.
+  assert.deepEqual(turnSpans({ startedAt: 9 * H, status: "running", turns: [] }, now, true), [{ ready: true, from: 9 * H, to: now, live: true }]);
+  assert.deepEqual(turnSpans({ startedAt: 9 * H, status: "running", turns: [] }, now, false), [], "a dead process isn't drawn to now");
+  // A turn that started after a wait is drawn from its own start, not from the end of the turn before.
+  const st = { startedAt: 1 * H, status: "done", turns: [{ n: 1, target: "sonnet", startedAt: 1.5 * H, at: 3 * H }, { n: 2, target: "codex", startedAt: 7 * H, at: 8 * H }] };
+  assert.deepEqual(turnSpans(st, now, false), [{ ready: true, from: 1 * H, to: 1.5 * H }, { agent: "sonnet", from: 1.5 * H, to: 3 * H }, { agent: "codex", from: 7 * H, to: 8 * H }]);
+  // A wait for a reset is recorded, so once the task is done it is still drawn as a wait, not an empty gap.
+  const waited = { ...st, waits: [{ from: 3 * H, to: 7 * H }] };
+  assert.deepEqual(turnSpans(waited, now, false), [{ ready: true, from: 1 * H, to: 1.5 * H }, { agent: "sonnet", from: 1.5 * H, to: 3 * H }, { wait: true, from: 3 * H, to: 7 * H }, { agent: "codex", from: 7 * H, to: 8 * H }]);
+  // With no tests in the project, getting ready says so.
+  assert.deepEqual(turnSpans({ ...st, verifyFrom: "none" }, now, false)[0], { ready: true, noTests: true, from: 1 * H, to: 1.5 * H });
+});
+
+test("the report says a relay is getting ready, and whether the project's tests run first", async () => {
+  const proj = tmp("app-proj-"), shared = tmp("app-shared-");
+  const t0 = Date.now() - 60000;
+  writeRelay({ stateDir: join(proj, ".clibaton") }, { version: 1, id: "r2", repo: proj, goal: "Add retries", branch: "baton/relay-r2", status: "running", pid: process.pid, startedAt: t0, verify: "npm test", turns: [] });
+  const r = await dashboardReport(fakeGw(shared), { cwds: [proj], quota: false, sessions: false, learnMerges: false, events: false, alive: () => true });
+  assert.equal(r.relays[0].preparing, "tests");
+  assert.equal(r.relays[0].spans[0].ready, true);
+});
+
 test("the report carries spans on each relay, and the pause", async () => {
   const proj = tmp("app-proj-"), shared = tmp("app-shared-");
   const t0 = Date.now() - 4 * H;
@@ -35,6 +59,13 @@ test("the report carries spans on each relay, and the pause", async () => {
   const at = pause(shared);
   const after = await dashboardReport(fakeGw(shared), { cwds: [proj], quota: false, sessions: false, learnMerges: false, events: false, alive: () => false });
   assert.equal(after.paused, at);
+});
+
+test("the report carries a stopped relay's reason written for the app (D-358)", async () => {
+  const proj = tmp("app-why-");
+  writeRelay({ stateDir: join(proj, ".clibaton") }, { version: 1, repo: proj, goal: "Change x", branch: "baton/relay-w", status: "stuck", startedAt: 1, endedAt: 2, turns: [{ n: 1, target: "codex", at: 2 }], summary: "No progress in 4 turns.", why: "the agents made no progress in 4 turns" });
+  const d = await dashboardReport(fakeGw(), { cwds: [proj], quota: false, events: false, alive: () => false });
+  assert.equal(d.finished[0].why, "the agents made no progress in 4 turns");
 });
 
 test("/app serves the screen, its own files and the font, with no data and no inline script", async () => {
