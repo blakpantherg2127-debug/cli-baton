@@ -45,11 +45,19 @@ export function implementerAdapters(gw, st, extra) {
  * implementer), limited to --review-by when given. Verification: others first, then the same tools
  * in a fresh read-only session. `cooling` lists the independent candidates waiting for a reset.
  */
+/** Why the work isn't checked when no checker answered (D-356): the agents named with --on, when there are. */
+export function nobodyChecked(st) {
+  return st?.on?.length ? `no agent among the ones you named (${st.on.join(", ")}) could check the work against what was asked` : "no agent could check the work against what was asked";
+}
+
 export function checkers(gw, st, { review, implementer }) {
   const impl = implementerAdapters(gw, st, implementer);
   const status = gw.status().targets;
   const adapter = (id) => gw.config.targets[id]?.adapter ?? id;
   let pool = review && st.review?.by ? resolveOn(gw, st.review.by) : status.map((t) => t.target);
+  // Agents named with --on: the check stays with them (D-356, found for real: with `--on claude,agy` the check
+  // went to OpenCode). Someone who names agents may not want the code sent anywhere else.
+  if (st.on?.length && !(review && st.review?.by)) { const named = new Set(st.on.flatMap((n) => { try { return resolveOn(gw, n); } catch { return []; } })); pool = pool.filter((id) => named.has(id)); }
   pool = pool.filter((id) => gw.config.targets[id]);
   const independent = pool.filter((id) => !impl.has(adapter(id)));
   const candidates = review ? independent : [...independent, ...pool.filter((id) => impl.has(adapter(id)))];

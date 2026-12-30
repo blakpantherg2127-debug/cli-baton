@@ -89,3 +89,18 @@ test("models: an experimental agent (OpenCode, Pi) is used when the user puts it
   writeModelOrder(gw, { order: ["opencode", "codex"] });
   assert.equal(continuationTargets(gw, null)[0], "opencode", "named in the user's order");
 });
+
+test("checkers: with agents named (--on claude,agy), the check stays with them: never another vendor's agent (D-356)", async () => {
+  const { nobodyChecked } = await import("../src/certify.js");
+  const gw = gateway();
+  // Found for real: Antigravity couldn't check, and the check went to an agent that wasn't named.
+  const st = { on: ["claude", "agy"], turns: [{ target: "claude-opus" }], checkerFailed: { "agy-best": "PROMPT_TOO_LARGE" } };
+  const c = checkers(gw, st, { review: false }).ready;
+  assert.ok(!c.includes("codex"), c.join());
+  assert.equal(c[0], "agy-best", "another of the named vendors first");
+  assert.ok(c.includes("claude-sonnet"), "then a fresh session of the named agent that did the work");
+  assert.ok(!checkers(gw, st, { review: true }).ready.includes("codex"), "a review stays with them too");
+  assert.ok(checkers(gw, { turns: [{ target: "claude-opus" }] }, { review: false }).ready.includes("codex"), "with none named, any agent checks");
+  assert.equal(nobodyChecked(st), "no agent among the ones you named (claude, agy) could check the work against what was asked");
+  assert.equal(nobodyChecked({}), "no agent could check the work against what was asked");
+});

@@ -54,7 +54,7 @@ test("carry-over: a requirement a check showed earlier isn't asked about again; 
   const gw = await createGateway({ adapters: [stepper("aa"), judge("chk", [first, second], log)], detect: false, now: () => clock.t, stateDir: join(dir, ".clibaton"), sharedStateDir: false,
     config: { targets: { aa: { adapter: "aa", provider: "aa" }, chk: { adapter: "chk", provider: "chk" } } } });
   try {
-    const r = await relay(gw, { ...quiet, cwd: dir, goal: GOAL, verify: "node test.js", on: ["aa"], now: () => clock.t, sleep: async (ms) => { clock.t += ms; } });
+    const r = await relay(gw, { ...quiet, cwd: dir, goal: GOAL, verify: "node test.js", on: ["aa", "chk"], now: () => clock.t, sleep: async (ms) => { clock.t += ms; } });
     assert.equal(r.status, "done", readRelay(gw).summary);
     assert.equal(log.length, 2, "two checker calls: one per commit");
     assert.match(log[0], /R1 \(requirement\)[\s\S]*R2 \(requirement\)/);
