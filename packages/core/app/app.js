@@ -202,16 +202,16 @@ async function act(a, btn) {
   try {
     const r = await api(a.path, a.body);
     const undo = a.path === "/dismiss" && !a.body?.undo && a.body?.id ? { path: "/dismiss", body: { ...a.body, undo: true } } : null;
-    toast({ "/pickup": "Started: another agent is finishing it on a branch of its own.", "/resume": "Resumed where it stopped.", "/pr": "Opening the pull request…", "/open-folder": "Opening the folder…", "/hand-over": "Asking the session to finish its step and hand over…", "/dismiss": a.body?.undo ? "Brought back." : "Left out of the list. Nothing was deleted.", "/settings": "Settings are back to the defaults. The old file is kept beside the new one." }[a.path] ?? "Done.", undo);
+    toast({ "/pickup": "Started: another agent is finishing it on a branch of its own.", "/resume": "Resumed where it stopped.", "/pr": "Opening the pull request…", "/open-folder": "Opening the folder…", "/git-setup": "It is a git project now, with a first commit of its files.", "/hand-over": "Asking the session to finish its step and hand over…", "/dismiss": a.body?.undo ? "Brought back." : "Left out of the list. Nothing was deleted.", "/settings": "Settings are back to the defaults. The old file is kept beside the new one." }[a.path] ?? "Done.", undo);
     if (r?.log) console.info("log:", r.log);
-  } catch (e) { toast(e.message); if (btn) btn.disabled = false; return; }
+  } catch (e) { toast(e.message); if (btn) btn.disabled = false; await load(); return; }
   await load();
 }
 
 function renderCards() {
   const box = $("cards");
   box.replaceChildren();
-  const cards = view.needs.slice(0, 2).map((n) => el("div", { class: "card" }, [el("b", { text: n.title }), n.why || n.line ? el("p", { class: "why", text: n.why ?? n.line }) : null, changeList(n), el("div", { class: "acts" }, actionButtons(n.actions))]));
+  const cards = view.needs.slice(0, 2).map((n) => el("div", { class: "card" }, [el("b", { text: n.title }), n.why || n.line ? el("p", { class: "why", text: n.why ?? n.line }) : null, changeList(n), gitSetupPart(n), el("div", { class: "acts" }, actionButtons(n.actions))]));
   if (view.needs.length > 2) cards.push(el("p", { class: "more" }, [`${view.needs.length - 2} more need you. `, el("button", { type: "button", class: "do quiet", onclick: () => (panel ? $("panel-open").click() : go("needs")) }, "Show all")]));
   const done = view.finished[0];
   if (done && !view.needs.length && view.mood !== "offline") cards.push(el("div", { class: "card" }, [el("b", { text: done.card }), el("p", { class: "why", text: done.line }), el("div", { class: "acts" }, [el("button", { type: "button", class: "do", onclick: () => (panel ? $("panel-open").click() : go("finished")) }, "Review")])]));
@@ -309,7 +309,7 @@ function firstPage() {
 }
 
 function needsPage() {
-  return [h2("Needs you"), ...view.needs.map((n) => el("div", { class: "li" }, [el("div", {}, [el("b", { text: n.title }), n.why || n.line ? el("small", { text: n.why ?? n.line }) : null, changeList(n)]), el("div", { class: "acts" }, actionButtons(n.actions))]))];
+  return [h2("Needs you"), ...view.needs.map((n) => el("div", { class: "li" }, [el("div", {}, [el("b", { text: n.title }), n.why || n.line ? el("small", { text: n.why ?? n.line }) : null, changeList(n), gitSetupPart(n)]), el("div", { class: "acts" }, actionButtons(n.actions))]))];
 }
 
 function dismissedPart() {
@@ -344,14 +344,32 @@ function reviewPart(f) {
     ...f.changed.files.map((x) => el("li", {}, [el("code", { text: x.file }), el("span", { class: "count", text: ` +${x.added} −${x.removed}` })])),
     f.changed.more ? el("li", { text: `and ${f.changed.more} more files` }) : null
   ]) : null;
-  const copyRow = (c) => el("div", { class: "cmd" }, [el("small", { text: c.label }), el("code", { text: c.command }),
-    el("button", { type: "button", class: "do quiet copy", "aria-label": `Copy the command: ${c.label}`, onclick: (e) => copyText(c.command, e.currentTarget) }, "Copy")]);
   return el("div", { class: "review" }, [
     f.changed ? el("p", { text: `${f.changed.files.length + (f.changed.more || 0)} file${f.changed.files.length + (f.changed.more || 0) === 1 ? "" : "s"} changed: ${f.changed.added} lines added, ${f.changed.removed} removed.` }) : null,
     files,
     f.prState ? el("p", { class: "state", role: "status", text: f.prState }) : null,
     f.prWhy ? el("p", { text: `${f.prWhy} To look at the work and keep it, copy these:` }) : null,
     ...(f.commands ?? []).map(copyRow)
+  ]);
+}
+
+/** A command to copy, with its own Copy button named by what it does. */
+const copyRow = (c) => el("div", { class: "cmd" }, [el("small", { text: c.label }), el("code", { text: c.command }),
+  el("button", { type: "button", class: "do quiet copy", "aria-label": `Copy the command: ${c.label}`, onclick: (e) => copyText(c.command, e.currentTarget) }, "Copy")]);
+
+/** A folder that isn't a git project yet: what Set it up commits and leaves out, or why it can't, and the commands. All text set as text only. */
+function gitSetupPart(n) {
+  const g = n.gitSetup;
+  if (!g) return null;
+  return el("div", { class: "review git-setup" }, [
+    g.refuse ? el("p", { text: g.refuse }) : null,
+    g.link ? el("a", { class: "do quiet", href: g.link.url, target: "_blank", rel: "noopener noreferrer", text: g.link.label }) : null,
+    g.summary ? el("p", { text: g.summary }) : null,
+    g.leftOut?.length ? el("p", { text: "Left out of it:" }) : null,
+    g.leftOut?.length ? el("ul", { class: "files" }, g.leftOut.map((l) => el("li", { text: l }))) : null,
+    g.gitignore ? el("p", { text: g.gitignore }) : null,
+    n.commands?.length ? el("p", { text: "Or do the same yourself, in a terminal:" }) : null,
+    ...(n.commands ?? []).map(copyRow)
   ]);
 }
 

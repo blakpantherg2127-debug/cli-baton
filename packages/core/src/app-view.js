@@ -154,8 +154,13 @@ function needsList(report, now, clock, agents = []) {
     const name = agentName(x.tool), place = folder(x.cwd), nobody = agents.length ? nobodyElse(agents, x.tool) : null;
     const actions = [];
     if (!x.why && !nobody) actions.push({ label: "Finish it", path: "/pickup", body: { cwd: x.cwd, tool: x.tool, session: String(x.sessionId) } });
+    // A folder that isn't a git project yet (found reading the README as a desktop-app user): why, in one sentence,
+    // and two ways: Set it up, with what it commits shown first, or the same commands to copy.
+    const setup = x.noGit ? gitSetupPart(x) : null;
+    if (setup?.can) actions.push({ label: "Set it up", path: "/git-setup", body: { cwd: x.cwd, files: x.gitSetup.files, leftOut: (x.gitSetup.leftOut ?? []).map((l) => l.path) } });
     actions.push({ label: "Not now", path: "/dismiss", body: { session: `${x.tool}|${x.sessionId}` } });
-    out.push({ kind: "stopped", title: `${name} stopped at its limit in ${place}`, line: x.ask ? quoted(x.ask) : null, until: x.until ?? null, why: x.why ?? null, at: x.at ?? null, headline: x.why ? `${name} stopped at its limit in ${place}.` : nobody ? `${name} stopped at its limit in ${place}. No other agent can take over: ${nobody}.` : `${name} stopped at its limit in ${place}. Another agent can finish it.`, actions });
+    out.push({ kind: "stopped", title: `${name} stopped at its limit in ${place}`, line: x.ask ? quoted(x.ask) : null, until: x.until ?? null, why: setup ? NEEDS_GIT : x.why ?? null, at: x.at ?? null, headline: x.why ? `${name} stopped at its limit in ${place}.` : nobody ? `${name} stopped at its limit in ${place}. No other agent can take over: ${nobody}.` : `${name} stopped at its limit in ${place}. Another agent can finish it.`, actions,
+      ...(setup ? { gitSetup: setup.part, commands: setup.commands } : {}) });
   }
   for (const h of report.handOvers ?? []) {
     const name = agentName(h.tool);
@@ -186,6 +191,29 @@ function needsList(report, now, clock, agents = []) {
 
 // A branch name with nothing a shell would act on: letters, digits and . _ / - + @ only, and not starting with -.
 const PLAIN_BRANCH = /^(?!-)[\w./+@-]+$/;
+
+const NEEDS_GIT = "cli-baton keeps the work on a branch of its own, so this folder has to be a git project first. Nothing leaves your computer.";
+const GET_GIT = { label: "Get Git for Windows", url: "https://git-scm.com/install/windows" };
+const sizeWords = (b) => (b >= 1048576 ? `${(b / 1048576).toFixed(1)} MB` : b >= 1024 ? `${Math.round(b / 1024)} KB` : `${b} bytes`);
+/** What "Set it up" would commit, and the commands that do it by hand: { can, part, commands }. */
+function gitSetupPart(x) {
+  const p = x.gitSetup ?? null, dir = x.cwd;
+  // Looked at in the background: until then, the page says so.
+  if (!p) return { can: false, part: { refuse: null, summary: "Looking at what the folder holds…", leftOut: [], gitignore: null, link: null }, commands: [] };
+  const n = Number(p.files) || 0;
+  const part = {
+    refuse: p.refuse ?? null,
+    summary: p.refuse ? null : `Set it up makes it a git project with a first commit of ${n} file${n === 1 ? "" : "s"} (${sizeWords(p.bytes ?? 0)}).`,
+    leftOut: p.refuse ? [] : [...(p.leftOut ?? []).map((l) => `${l.path}: ${l.why}`), ...(p.leftOutMore ? [`and ${p.leftOutMore} more`] : [])],
+    gitignore: !p.refuse && p.gitignore ? "A .gitignore file is added that names what is left out." : null,
+    link: p.git === false ? p.getGit ?? GET_GIT : null
+  };
+  // The same by hand, only where it is the same: nothing left out (`git add -A` would take a secret the button leaves
+  // out), a folder name that can't do anything in a shell, and a folder that can be one project.
+  const plainDir = typeof dir === "string" && !/["$`%!;&|<>\r\n]/.test(dir);
+  const commands = !p.refuse && plainDir && !(p.leftOut ?? []).length && !p.leftOutMore ? ["init", "add -A", "commit -m start"].map((c, i) => ({ label: ["Make it a git project", "Take its files", "The first commit"][i], command: `git -C "${dir}" ${c}` })) : [];
+  return { can: !p.refuse && p.git !== false, part, commands };
+}
 
 function finishedList(report, now, clock) {
   const when = (t) => (clock.when ? clock.when(t, now) : clock.time(t));

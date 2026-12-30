@@ -208,6 +208,32 @@ test("a dismissed task leaves Finished but stays on the timeline, and can be bro
   assert.equal(v.finishedEmpty, "Nothing new here. 1 task you dismissed is under Show dismissed.");
 });
 
+test("a session stopped in a folder without git: why, Set it up with what it commits, or the commands to copy", () => {
+  const plan = { refuse: null, git: true, files: 2, bytes: 2400000, leftOut: [{ path: ".env", why: "it looks like a secret" }, { path: "node_modules/", why: "it is downloaded" }], leftOutMore: 0, gitignore: true };
+  const stopped = [{ tool: "claude", sessionId: "x", cwd: "C:\\work\\shop", at: NOW - 5 * M, ask: "add hours", why: "C:\\work\\shop isn't a git project", hint: "git init", noGit: true, gitSetup: plan, busy: false }];
+  const n = appView(base({ stopped }), opts).needs[0];
+  assert.equal(n.why, "cli-baton keeps the work on a branch of its own, so this folder has to be a git project first. Nothing leaves your computer.");
+  assert.deepEqual(n.actions.map((a) => [a.label, a.path]), [["Set it up", "/git-setup"], ["Not now", "/dismiss"]]);
+  assert.deepEqual(n.actions[0].body, { cwd: "C:\\work\\shop", files: 2, leftOut: [".env", "node_modules/"] }, "what was shown goes with the press");
+  assert.equal(n.gitSetup.summary, "Set it up makes it a git project with a first commit of 2 files (2.3 MB).");
+  assert.deepEqual(n.gitSetup.leftOut, [".env: it looks like a secret", "node_modules/: it is downloaded"]);
+  assert.equal(n.gitSetup.gitignore, "A .gitignore file is added that names what is left out.");
+  // With something left out, `git add -A` isn't the same as the button: only the button (found by trying it).
+  assert.deepEqual(n.commands, []);
+  const clean = appView(base({ stopped: [{ ...stopped[0], gitSetup: { ...plan, leftOut: [], gitignore: false } }] }), opts).needs[0];
+  assert.deepEqual(clean.commands.map((c) => c.command), ['git -C "C:\\work\\shop" init', 'git -C "C:\\work\\shop" add -A', 'git -C "C:\\work\\shop" commit -m start']);
+  const looking = appView(base({ stopped: [{ ...stopped[0], gitSetup: null }] }), opts).needs[0];
+  assert.equal(looking.gitSetup.summary, "Looking at what the folder holds…");
+  assert.deepEqual(looking.actions.map((a) => a.label), ["Not now"], "no button before it is shown what the button does");
+  // A home folder: no button, and why; without git: where to get it.
+  const home = appView(base({ stopped: [{ ...stopped[0], gitSetup: { ...plan, refuse: "This folder can't be one project: it is your home folder." } }] }), opts).needs[0];
+  assert.deepEqual(home.actions.map((a) => a.label), ["Not now"]);
+  assert.equal(home.gitSetup.refuse, "This folder can't be one project: it is your home folder.");
+  assert.deepEqual(home.commands, []);
+  const noGit = appView(base({ stopped: [{ ...stopped[0], gitSetup: { ...plan, git: false, refuse: "Git isn't on this computer." } }] }), opts).needs[0];
+  assert.deepEqual(noGit.gitSetup.link, { label: "Get Git for Windows", url: "https://git-scm.com/install/windows" });
+});
+
 test("changed test expectations are a question, not a failure: each change, and Accept or Not this way (D-355)", () => {
   const q = { tests: 4, changes: [{ file: "src/money.test.js", old: "expect(fmt(0)).toBe('+$0.00')", new: "expect(fmt(0)).toBe('$0.00')" }] };
   const r = relay({ phase: "finished", status: "stuck", goal: "show zero without a sign, everywhere", endedAt: NOW - 5 * M, summary: "`npx vitest run` passes, and the work is ready, with a question: it changed what 4 existing tests expect.", question: q });

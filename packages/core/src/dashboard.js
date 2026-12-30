@@ -4,6 +4,7 @@
 // page holds no data, and /dashboard.json needs the bearer token (passed in the URL fragment, which
 // never reaches a server log), like `quota --serve`.
 import { prReady, changedFiles, checkedOutBranch } from "./pr-ready.js";
+import { gitSetupPlan, gitSetup, summarize } from "./git-setup.js";
 import { many, NEEDS_YOU, windowLabel, limitName } from "./words.js";
 import { createServer } from "node:http";
 import { randomBytes } from "node:crypto";
@@ -96,7 +97,21 @@ function noRelay(x, env = process.env) {
   const k = `${x.file}|${x.at}|${x.cwd}`;
   if (!places.has(k)) { if (places.size > 200) places.clear(); places.set(k, relayPlace(x.cwd, { from: x.tool, file: x.file ?? null, env })); }
   const p = places.get(k);
-  return p.why ? { why: p.why, hint: p.hint } : { work: p.cwd };
+  return p.why ? { why: p.why, hint: p.hint, ...(p.noGit ? { noGit: true } : {}) } : { work: p.cwd };
+}
+
+// What setting up a folder would commit: looked at once, in the background, when the folder first shows, and kept
+// until the button is pressed (found by trying it: looking at 3,000 files at every refresh held up the page).
+// The page gets counts and what is left out, never the list of files.
+const setupPlans = new Map();
+function setupPlanFor(cwd) {
+  const k = samePath(cwd), hit = setupPlans.get(k);
+  if (hit) return hit.plan ? summarize(hit.plan) : null;
+  if (setupPlans.size > 100) setupPlans.clear();
+  const entry = { plan: null };
+  setupPlans.set(k, entry);
+  gitSetupPlan(cwd).then((p) => { entry.plan = p; }, () => setupPlans.delete(k));
+  return null;
 }
 
 /** Where a relay is now: running (a live process), waiting for a reset, paused, or finished. */
@@ -318,6 +333,8 @@ export async function dashboardReport(gw, { cwds = [], projects = null, now = Da
       stopped = stoppedSessions({ env: gw.env ?? process.env, now, handled: (tool, id) => picked.has(String(id)) || gone.has(`${tool}|${id}`) || Boolean(ownerSession(gw, id)) })
         .filter((x) => !OWN_DIRS.test(x.cwd)).map((x) => ({ ...x, busy: busy.has(samePath(x.cwd)), ...noRelay(x, gw.env) }));
     } catch { stopped = []; }
+    // A folder that isn't a git project yet: what "Set it up" would commit, shown before it is pressed.
+    for (const x of stopped) if (x.noGit) x.gitSetup = setupPlanFor(x.cwd);
   }
 
   // Agents: each target's state from the gateway, and its provider's official usage windows.
@@ -1042,6 +1059,27 @@ export async function serveDashboard({ gateway, token, host = "127.0.0.1", port 
         const started = launchCli(["resume"]);
         if (!started?.pid) return send(500, { ok: false, reason: "cli-baton resume did not start" });
         return send(200, { ok: true, paused: null, pid: started.pid });
+      }
+      // Make a stopped session's folder a git project (found reading the README as a desktop-app user): only from this
+      // computer's own page, only for a folder of a session this dashboard lists without git, and only on this press.
+      if (req.method === "POST" && url.pathname === "/git-setup") {
+        const a = allow(req, { post: true });
+        if (!a.ok) return refuse(a);
+        if (a.via !== "token") return send(403, { ok: false, reason: "a folder is set up from the computer running cli-baton" });
+        let ask;
+        try { ask = JSON.parse(await readBody(req)); } catch (e) { return send(e.status ?? 400, { ok: false, reason: "the request is not JSON" }); }
+        const cwd = typeof ask?.cwd === "string" ? ask.cwd : "";
+        if (!cwd) return send(400, { ok: false, reason: "a folder is needed" });
+        const d = await dashboardReport(gateway, { cwds: typeof cwds === "function" ? cwds() : cwds, quota: false, events: false, ...(alive ? { alive } : {}) });
+        const s = d.stopped.find((x) => x.noGit && samePath(x.cwd) === samePath(cwd));
+        if (!s) return send(404, { ok: false, reason: "not the folder of a stopped session this dashboard lists without git" });
+        // What the page showed: a folder that changed since is shown again, not committed.
+        const expect = { files: Number(ask?.files), leftOut: Array.isArray(ask?.leftOut) ? ask.leftOut.map(String) : [] };
+        try { const r = await gitSetup(s.cwd, { expect }); setupPlans.delete(samePath(s.cwd)); places.clear(); return send(200, { ok: true, files: r.files }); }
+        catch (e) {
+          if (e.changed) setupPlans.set(samePath(s.cwd), { plan: e.plan });
+          return send(e.status ?? 500, { ok: false, ...(e.changed ? { changed: true } : {}), reason: gateway.redact(String(e.message ?? e)) });
+        }
       }
       // Finish a session that stopped at a usage limit: only one this dashboard's own report lists (D-174).
       if (req.method === "POST" && url.pathname === "/pickup") {
