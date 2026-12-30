@@ -147,6 +147,9 @@ namespace CliBaton.Setup
                 var ours = File.Exists(Path.Combine(o.Dir, "installed.json")) || File.Exists(Path.Combine(o.Dir, "cli-baton.exe"));
                 if (Directory.Exists(o.Dir) && !ours && Directory.EnumerateFileSystemEntries(o.Dir).GetEnumerator().MoveNext())
                     return "That folder has other things in it and isn't a cli-baton install: " + o.Dir + ". Nothing was changed. Pick an empty folder, or leave out --dir.";
+                // Folders named like its own beside the chosen one are removed only when they are its own (D-361).
+                var theirs = NotOurs(o.Dir + ".new") ?? NotOurs(o.Dir + ".old");
+                if (theirs != null) return "There is a folder beside it with other things in it: " + theirs + ". The installer uses that name, so nothing was changed. Move or rename that folder, then run the installer again.";
                 // Whether this is an update is known only now: after the swap the folder is the new one.
                 var update = File.Exists(Path.Combine(o.Dir, "installed.json")) || File.Exists(Path.Combine(o.Dir, "cli-baton.exe"));
                 progress(5, "Closing cli-baton if it is open…");
@@ -170,6 +173,8 @@ namespace CliBaton.Setup
                         long need = 0; foreach (var e in zip.Entries) need += e.Length;
                         var short_ = TooLittleSpace(o.Dir, need + need / 10);
                         if (short_ != null) { if (wasRunning) StartApp(o.Dir, "--tray"); return short_; }
+                        Directory.CreateDirectory(fresh);
+                        File.WriteAllText(Path.Combine(fresh, Unpacking), "");
                         int n = 0, all = zip.Entries.Count;
                         foreach (var e in zip.Entries)
                         {
@@ -193,6 +198,7 @@ namespace CliBaton.Setup
                     Directory.CreateDirectory(Path.GetDirectoryName(o.Dir));
                     if (Environment.GetEnvironmentVariable("CLI_BATON_SETUP_FAIL_SWAP") == "1") throw new IOException("the swap failed on purpose (a test)");
                     Retry(() => Directory.Move(fresh, o.Dir));
+                    try { File.Delete(Path.Combine(o.Dir, Unpacking)); } catch (Exception) { }
                 }
                 catch (Exception e)
                 {
@@ -263,7 +269,7 @@ namespace CliBaton.Setup
             }
             catch (Exception e)
             {
-                TryDelete(o.Dir + ".new");
+                if (NotOurs(o.Dir + ".new") == null) TryDelete(o.Dir + ".new");
                 // It was closed for the update: open it again, so something still watches for limits.
                 if (wasRunning && File.Exists(Path.Combine(o.Dir, "cli-baton.exe"))) StartApp(o.Dir, "--tray");
                 return Plain(e, o.Dir) ?? e.Message;
@@ -381,6 +387,17 @@ namespace CliBaton.Setup
                 catch (IOException) { if (i > 40) throw; Thread.Sleep(250); }
                 catch (UnauthorizedAccessException) { if (i > 40) throw; Thread.Sleep(250); }
             }
+        }
+
+        /// <summary>The mark in a folder the installer is still unpacking into: it may go, like a folder with the app in it.</summary>
+        const string Unpacking = ".cli-baton-unpacking";
+
+        /// <summary>The folder, when it exists and isn't one the installer made; else null.</summary>
+        static string NotOurs(string d)
+        {
+            if (!Directory.Exists(d)) return null;
+            foreach (var f in new[] { "installed.json", "cli-baton.exe", Unpacking }) if (File.Exists(Path.Combine(d, f))) return null;
+            return Directory.EnumerateFileSystemEntries(d).GetEnumerator().MoveNext() ? d : null;
         }
 
         static void TryDelete(string d) { try { Retry(() => Directory.Delete(d, true)); } catch (Exception) { } }
