@@ -17,11 +17,12 @@ function ghStamp(env) {
 }
 
 /** { ok: true } or { ok: false, why: "<one sentence>" } */
-export async function prReady(repo, env = process.env) {
+export async function prReady(repo, env = process.env, now = Date.now()) {
   const key = `${repo}|${env?.PATH ?? ""}`, stamp = `${configStamp(repo)}|${findExecutable("gh", env) ?? ""}|${ghStamp(env)}`, hit = seen.get(key);
-  if (hit && hit.stamp === stamp) return hit.r;
+  // A no is asked again after 5 minutes: gh also says no when the computer is offline.
+  if (hit && hit.stamp === stamp && (hit.r.ok || now - hit.at < 300000)) return hit.r;
   const r = await read(repo, env);
-  seen.set(key, { stamp, r });
+  seen.set(key, { stamp, r, at: now });
   return r;
 }
 
