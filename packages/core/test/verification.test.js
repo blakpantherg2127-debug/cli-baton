@@ -236,10 +236,13 @@ test("stuck on changed tests: agents and the summary are told about --allow-test
   assert.notEqual(r.status, "done");
   assert.match(prompts[1], /If the goal itself changes what those tests check, don't undo that work: say so in your final message \(the user can accept it with --allow-test-changes\)/);
   assert.match(st.summary, /If the goal itself changes what those tests check, `cli-baton relay --resume --allow-test-changes` accepts the work as it is\./);
-  // The resumed relay gives an agent one more turn (here it changes nothing), then the work is accepted.
+  // Accepting the changes goes straight to the check: the tests pass and nothing else was wrong, so no agent
+  // gets a turn that changes nothing (found for real: Claude Code repeated its answer and told the user to accept).
   const again = await run(dir, [() => {}], { resume: true, goal: undefined, allowTestChanges: true, check: undefined });
   assert.equal(again.r.status, "done", again.st.summary);
   assert.equal(again.st.allowTestChanges, true);
+  assert.equal(again.prompts.length, 0, "no turn before the check");
+  assert.equal(again.st.turns.length, st.turns.length);
 });
 
 test("only the original tests fail and the agent, told so, changed nothing: the user is asked at once (D-256)", async () => {
