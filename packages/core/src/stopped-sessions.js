@@ -115,3 +115,26 @@ export function stoppedSessions({ env = process.env, now = Date.now(), hours = 2
   }
   return out.sort((a, b) => b.at - a.at);
 }
+
+/** The folder in a Claude Code log's first lines, or null. */
+function claudeCwd(file) {
+  let fd;
+  try {
+    fd = openSync(file, "r");
+    const buf = Buffer.alloc(64 * 1024), n = readSync(fd, buf, 0, buf.length, 0);
+    for (const line of buf.subarray(0, n).toString("utf8").split(/\r?\n/)) { try { const r = JSON.parse(line); if (typeof r.cwd === "string") return r.cwd; } catch { /* cut off, or not JSON */ } }
+    return null;
+  } catch { return null; } finally { if (fd != null) closeSync(fd); }
+}
+
+/**
+ * The folders Claude Code and Codex wrote a session's log for in the last `within` ms: [{ tool, cwd }]. An agent
+ * working there now; Keep it and Undo it wait for it (D-362).
+ */
+export function agentsWorking({ env = process.env, now = Date.now(), within = 120000 } = {}) {
+  const since = now - within, out = [];
+  for (const { file } of newest(claudeLogs(env), since, 50)) { const cwd = claudeCwd(file); if (cwd) out.push({ tool: "claude", cwd }); }
+  for (const { file } of newest(codexLogs(env, now, 1), since, 50)) { const m = codexMeta(file); if (m?.cwd) out.push({ tool: "codex", cwd: m.cwd }); }
+  return out;
+}
+
