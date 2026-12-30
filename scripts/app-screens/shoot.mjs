@@ -173,14 +173,26 @@ async function shoot(look, name, sc, { size = SIZES[""], page: sheet = null, que
     if (ir.top - cr.top < curve || cr.bottom - ir.bottom < curve) out.push("the scrollbar reaches into the card's round corners");
     return out;
   })) problems.push(`${look}--${name}--${sheet}: ${p}`);
-  // The panel shows the window's sky and hills, not one flat colour: the top and the bottom differ.
+  // The panel by the clock (found by hand: two scroll bars, and "Open cli-baton" dark on dark): it asks to be as
+  // high as what is in it, and at that height nothing scrolls; its main button stands out from the sky.
   if (query.includes("panel=1")) {
-    const flat = await page.evaluate(() => {
-      const c = document.querySelector("canvas.sky"), g = c.getContext("2d"), x = Math.round(c.width / 2);
-      const at = (f) => Array.from(g.getImageData(x, Math.round(c.height * f), 1, 1).data.slice(0, 3)).join(",");
-      return at(0.08) === at(0.92);
-    });
-    if (flat) problems.push(`${look}--${name}${suffix}: the panel is one flat colour, without the sky and hills`);
+    const want = await page.evaluate(() => Number(document.documentElement.dataset.panelHeight || 0));
+    if (!want) problems.push(`${look}--${name}${suffix}: the panel doesn't say how high it wants to be`);
+    else {
+      await page.setViewportSize({ width: size.width, height: want });
+      await page.waitForTimeout(200);
+      for (const p of await page.evaluate(() => {
+        const out = [], el = document.scrollingElement, app = document.querySelector(".app");
+        if (el.scrollHeight > el.clientHeight + 1) out.push(`at the height it asks for, the panel still scrolls (${el.scrollHeight} > ${el.clientHeight})`);
+        if (el.scrollWidth > el.clientWidth + 1) out.push("the panel scrolls sideways");
+        if (/auto|scroll/.test(getComputedStyle(app).overflowY)) out.push("the panel has a scroll bar of its own inside the page's");
+        const lum = (c) => { const [r, g, b] = c.match(/\d+(\.\d+)?/g).slice(0, 3).map((x) => { const v = Number(x) / 255; return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; }); return 0.2126 * r + 0.7152 * g + 0.0722 * b; };
+        const btn = getComputedStyle(document.getElementById("panel-open")).backgroundColor, sky = getComputedStyle(document.body).backgroundColor;
+        const [a, b] = [lum(btn), lum(sky)].sort((x, y) => y - x), ratio = (a + 0.05) / (b + 0.05);
+        if (ratio < 3) out.push(`"Open cli-baton" stands out from the sky by ${ratio.toFixed(1)}:1, under 3:1`);
+        return out;
+      })) problems.push(`${look}--${name}${suffix}: ${p}`);
+    }
   }
   shots.push(file);
   await ctx.close();
