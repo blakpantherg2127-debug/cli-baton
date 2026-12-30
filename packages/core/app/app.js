@@ -20,6 +20,18 @@ app.dataset.look = lookName;
 const host = window.chrome?.webview ?? null; // the Windows app's window, when the page runs inside it
 const panel = params.get("panel") === "1"; // the small panel by the clock (D-331)
 if (panel) { app.classList.add("panel"); $("panel-acts").hidden = false; }
+// The panel by the clock is as high as what is in it (found by hand: two scroll bars): the page says its height,
+// and the app sizes the window to it.
+if (panel && typeof ResizeObserver === "function") {
+  let said = 0;
+  new ResizeObserver(() => {
+    const h = Math.ceil(app.getBoundingClientRect().height);
+    if (!h || h === said) return;
+    said = h;
+    document.documentElement.dataset.panelHeight = String(h);
+    host?.postMessage({ type: "panel-size", height: String(h) });
+  }).observe(app);
+}
 
 // The token comes in the address's #fragment (it never reaches a server log); kept for this window only.
 const fromHash = new URLSearchParams(location.hash.slice(1)).get("token");
