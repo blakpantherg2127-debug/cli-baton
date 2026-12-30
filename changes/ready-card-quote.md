@@ -1,1 +1,0 @@
-- **A finished task's card quotes the request** (`test/app-view.test.js`): "Show the delivery date at checkout. is ready" now reads "“Show the delivery date at checkout.” is ready", as the headline does; work that wasn't fully checked says so on the card too.

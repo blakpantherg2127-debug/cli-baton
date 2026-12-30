@@ -2293,3 +2293,782 @@ and why. P-entries were provisional choices made while the design awaited approv
   was "not ready". It counts now. Tested in `test/first-run.test.js` with the real CLI on a PATH
   holding only node and git, then one fake Claude Code, and a temp HOME. `scripts/beta-check.mjs`
   expects doctor's exit 0 now.
+
+- **D-201 Pull requests stop conflicting in the docs, and CI on a pull request is shorter.** Two
+  sessions (local and cloud) now work in parallel. Every merge made the other open pull requests
+  conflict in CHANGELOG.md and DECISIONS.md, because each appends to both, and each conflict cost a
+  20-minute CI run: 4 extra runs for 5 pull requests on 2026-12-22. GitHub also cancelled macOS jobs
+  for runner capacity on most pull requests, each a re-run.
+  - **Per-PR files.** A pull request writes `changes/<D-number or name>.md`: its CHANGELOG line(s),
+    then `## Decision` and its decision entry. `scripts/fold-changes.mjs` puts the lines at the top of
+    CHANGELOG.md's newest section and the decisions at the end of DECISIONS.md in D-number order, then
+    deletes the files. It runs once a day, or before a release, in one pull request. Two new files
+    never conflict.
+  - **Four CI jobs on a pull request.** Both Linux jobs, and node 24 on macOS and Windows. Node 22 on
+    macOS and Windows still runs on main after every merge, so a problem specific to them shows within
+    the hour, on main, where it's fixed in its own pull request.
+  - Kept: every test runs on every operating system on each pull request; nothing is skipped on main.
+
+- **D-202 `cli-baton beta-check`: is this machine ready, and what will a tester see?** CI checks the
+  install in temp folders, but no single command told a tester "your machine is ready". It runs six
+  steps and prints one line each, ✓ or ✗ with the fix, and exits 1 if any fails:
+  - git is installed;
+  - `doctor`, on the machine as it is: exit 0 and at least one coding agent found;
+  - then, sealed in a temp home and a temp git project with the fake Claude Code as the only agent
+    it uses: `continue --show` on a session that stopped, a one-turn relay (`--on claude --brief off
+    --no-verify-requirements`), the dashboard served and its page fetched once, and `report`.
+
+  No model call, and nothing on the machine changes: the temp folder is removed at the end
+  (`--keep` keeps it). It is the command form of `scripts/beta-check.mjs`, which stays the CI check of
+  every command in docs/BETA.md. Tested in `test/beta-check.test.js` with the fake agent (every step
+  passes) and with no git on PATH (the git step and the steps that need a project fail with their
+  fix, and the command exits 1). Not run on Windows with real CLIs yet.
+
+- **D-203 `relay --plan`: what a relay would do, before it does anything.** A tester hands their repo
+  to agents running unattended in auto mode, and the only way to learn the test command, the setup
+  step, the agent order and where the worktree goes was to start a relay. `cli-baton relay "<goal>"
+  --plan` (also with `--pickup`) prints, with no model call, no branch, no worktree and no change to
+  the repo:
+  - the goal (or the picked-up session's), the test command and where it came from;
+  - the setup command (from `--setup`, or the lock file);
+  - the permission mode, and per agent CLI (with D-188's fallback to safe on an old CLI);
+  - the agents in the order the first turn would try them, and why (`--on`, your own order, the
+    track record, what earlier relays taught);
+  - the branch, what it comes from, and the worktree path (or "in place");
+  - the turn, hour, cost and token limits and the early-switch percent, and what `--pr` would do;
+  - anything that would stop it starting (no test command, uncommitted changes in place, no agent).
+
+  `--json` gives the same as data. Each field comes from the function the relay itself uses
+  (`inferVerify`, `detectSetup`, `worktreeRoot`, `continuationTargets`, the track record's `rank` and
+  the learner's `route`), so the plan can't drift from what it does. The branch and worktree show
+  `<id>` unless `--id` is given. With `--pickup` the session is read the way `--show-brief` reads it.
+  Tested in `test/relay-plan.test.js`: on a temp repo with stand-in agents, the plan matches what a
+  relay then records for the same options, the plan invokes no agent and changes no branch, file or
+  state; and the CLI's `--plan` and `--plan --json` with the fake Claude Code.
+
+- **D-204 The errors a new user hits in the first hour each carry one line saying what to do.** Ten
+  errors were triggered through the real CLI on temporary folders, with the fake Claude Code standing
+  in for an agent: not a git repository, no commits yet, no test command, uncommitted changes in the
+  way, no agent ready, every agent at its limit, a `--verify` that never exits, a pull request that
+  can't be opened, a relay already running, and an unknown option or command. Six already said what to
+  do. Four didn't: no commits yet (git's worktree error), an unknown relay option (ignored, so a typo
+  like `--verfy` ran with the inferred test command instead), an unknown command (help with no message)
+  and a branch that can't be created. Unknown options are found by collecting the quoted `--x`
+  literals in the CLI's own source, so a new option is known the moment its parsing is written; a
+  test checks every option the help names is accepted. A static test fails when `relay.js` gains an
+  `INVALID_REQUEST` error without a hint. Weighed: a schema of options per command (more exact, but a
+  second list to keep in step with the parser, which is how the help and the parser drifted before).
+
+- **D-205 One folder, two spellings.** Found on CI by item 6's beta check (#199): on GitHub's Windows
+  runner the temp folder is `C:\Users\RUNNER~1\…`, the 8.3 short name of `C:\Users\runneradmin\…`. A
+  Claude Code session filed under one spelling wasn't found from the other, because Claude Code names its
+  folder after the path as its process saw it, and Codex and Pi sessions were matched by comparing paths
+  as text. A user whose Windows user folder has a long name or a space reaches folders by short names
+  too (from some shortcuts, old tools, `%TEMP%`), and a link to a project does the same on any system.
+  - Every lookup now tries the folder as given and the filesystem's own spelling
+    (`realpathSync.native`: long names, links resolved), and two paths are the same folder when any
+    spellings match.
+  - Tested with a link (every system) and a real 8.3 short name (Windows, skipped where a drive has
+    none); all three tests fail on the code before this change.
+
+- **D-206 An empty dashboard says how to start.** A beta tester who opens the dashboard before running
+  anything saw seven empty sections ("No relay is running.", "Nothing queued." and so on), which reads
+  as broken. The data now carries `firstVisit` (no relay, nothing queued, no stopped session and no
+  event), and the page swaps the empty sections and the all-zero counts for three steps. The Agents
+  table stays, since it shows what doctor would. The steps link to the quickstart on GitHub, the one
+  copy of it that stays current, rather than shipping it in the package. Weighed: keeping the sections
+  and adding the steps above them (the empty sections still read as broken), and a first-visit flag in
+  the state folder (the page would never come back for a new project; deriving it from what exists
+  needs no state).
+
+- **D-207 One folder is one project, however it's spelled.** D-205 found that a folder reached by a
+  link or a Windows 8.3 short name broke `continue`. A whole relay in spaced folders (setup, baseline,
+  worktree, turn, checkpoint, verify, done, dashboard, report) passed on Linux with no change: commands
+  are run through the shell as written and paths are passed as arguments, never pasted into a command.
+  Windows CI then found the real one: run from the short name, `report` keyed each relay by the folder's name as typed (`AREPOW~1`) while its events used the repository's (`a repo with spaces`), so one relay counted as two. A relay's row now takes its name from the relay's own repository, and a project's name is its real folder's. The other problem found was in the dashboard's list of projects: the current folder and the folder each
+  relay registered were compared as written, so one project spelled two ways became two projects. They
+  are now compared by their real path (links and short names resolved, case folded on Windows), keeping
+  the first spelling seen so every other comparison stays as it was. The 8.3 part runs only on a
+  Windows drive with short names, and skips elsewhere, as test/short-paths.test.js does.
+
+- **D-208 D-201's shorter pull-request CI didn't take effect.** After #196, pull requests still showed
+  `macos-latest / node 22` and `windows-latest / node 22`. The matrix had a `pr` value from an expression
+  and excluded `pr: "true"`; the two never matched. The matrix is now
+  `include: ${{ fromJSON(<4 jobs for a pull request> || <all 6 for main>) }}`, which GitHub evaluates
+  before it expands the matrix. Checked by this pull request's own run, which starts 4 test jobs.
+
+- **D-209 No test reaches a real agent.** #204's first-hour-errors test pointed only `CLAUDE_BIN` at the
+  fake and kept the developer's environment, so on a Windows machine with the real CLIs installed it ran
+  real Codex and Gemini turns (about 4 and 2, over two runs). CI never shows this: it has no agent CLIs.
+  Fixing that one test isn't enough, since any test that spawns the CLI with the developer's environment
+  can do the same, spending their quota and leaving sessions in their accounts.
+  - `scripts/run-tests.mjs`, which every `npm test` goes through, now takes each PATH folder holding an
+    agent CLI (claude, codex, gemini, agy, opencode, pi, with Windows extensions) off PATH, drops
+    `*_BIN` overrides the developer set, and drops `*_API_KEY` variables. It prints how many folders it
+    took off. Tests that need an agent point an override at the fakes, as before.
+  - On the maintainer's machine it took 3 folders off PATH (agy's, npm's global folder, ~/.local/bin),
+    none holding git, node, npm, gh or python; the whole suite passes there.
+  - Tested: a stand-in "real" codex on PATH, a CODEX_BIN and an API key go in; the test sees none of them.
+
+- **D-210 A bug in cli-baton gets a line for the tester and a record for us.** A beta tester who hit an
+  unexpected exception saw a stack trace and nothing else, and the issue they filed lacked the command,
+  the versions and the stack. Every error cli-baton expects is a GatewayError with a hint; anything else
+  is our bug, so the one top-level handler sorts on that. The record is redacted when it's saved (known
+  secret values from the environment, the usual token shapes, home folders), so it's safe to sit in the
+  state folder, and the 5 newest are kept so a crash that repeats doesn't grow the file. Exit 70 is
+  EX_SOFTWARE, an internal error, distinct from 1 (a known failure) and 2 (a usage error). The crash used
+  by the test is a command that exists only when an environment variable that only tests set is 1.
+  Weighed: printing the stack under the line (it's what the tester would paste, but it holds paths and
+  pushes the one useful line off the screen) and sending the crash somewhere (never: nothing leaves the
+  machine).
+
+- **D-211 Feedback that holds what we need, without the tester assembling it.** Beta reports so far
+  needed a round trip for versions, which agents, and what the relay did. One command now gathers
+  those from what cli-baton already records. It leaves out the relay's goal and anything past the first
+  line of its summary, since those can hold code, paths or private wording; the failing test names stay,
+  since they're what we debug from. It reuses the crash scrubber (D-210), which is bug-report's redactor
+  plus the home-folder scrub, so there's one definition of "redacted". Printing it instead of opening an
+  issue keeps the tester in charge of what leaves their machine. Weighed: attaching the bug-report JSON
+  (complete, but long and hard to read before sending) and a GitHub link with the body filled in (the
+  URL would carry it through the browser's history).
+
+- **D-212 A tester who leaves can remove all of it.** A test installs everything into a temporary home
+  through the real CLI (setup --yes, watch --install, install-skill, the Claude Code hook), runs
+  `uninstall --purge --yes` and lists every file and folder left that wasn't there before. The first
+  run listed the skill and the /baton command in Claude Code, the skill in Codex, and the folders made
+  for them: uninstall never removed what install-skill wrote. It now does, by the list install-skill
+  keeps in the state folder, before the state is deleted; an edited file is kept, as `install-skill
+  --uninstall` already did. The old Windows state is deleted only when its marker shows cli-baton
+  copied it, and never when it holds the install script's app folder. The test asks no service manager
+  to start or stop anything (`CLIBATON_NO_SERVICE_START`, tests only); the files launchctl and systemd
+  read are what it checks. A project's `.clibaton/` stays: it holds that project's sessions and
+  lessons, and uninstall can't know every project.
+
+- **D-213 Stuck on changed tests: a way on.** Found on RelayBench (ledger-chat, Claude Haiku → Codex): the
+  goal said "balance() must return integer cents", the agents changed the test that expected floats,
+  and the hidden tests passed 4/4. The relay refused the work four times ("the original versions fail on
+  the new code"), told every agent to "fix the code so the original tests pass", which the goal ruled
+  out, and stopped as stuck without mentioning `--allow-test-changes`. That flag also only took effect
+  when a relay started, so adding it on `--resume` did nothing.
+  - Agents told about this problem are also told: if the goal itself changes what those tests check,
+    don't undo the work, say so in the final message.
+  - A stuck or limit summary with this problem ends with the `--resume --allow-test-changes` command.
+  - `--allow-test-changes` on `--resume` is applied, and the stall count restarts.
+  - Kept: by default the original tests still must pass (D-103). Deciding from the goal alone whether a
+    test's change was asked for would let real cheats through.
+
+- **D-214 A relay's pull request looks like the project's own.** A tester's first cli-baton PR lands on
+  their real project, and a title that's just the goal text looks foreign there; a repository that
+  enforces Conventional Commits with commitlint can reject it. The style comes from what the target
+  branch already does, so nothing is configured: Conventional Commits when at least half the recent
+  subjects use it (scopes only when most of those have one), "Area: summary" when half start with a
+  short lower-case word and a colon, plain sentences otherwise. The type comes from the relay's kind of
+  task when it has one, else from the files (all docs: docs; all tests: test), else from the goal's
+  verbs. A scope or area is one the history already uses when a changed file's path names it, so the
+  title uses the project's own vocabulary; otherwise the files' shared folder. The length is the
+  history's 75th percentile, between 50 and 100. Weighed: a cheap model writing the summary part (the
+  item allows it, but a free, deterministic title from the goal was good enough on every fixture, and a
+  model call would add cost and a failure mode to every PR; it can come later behind a flag).
+
+- **D-215 A normal user on a real project.** A real Claude Code session on one of the maintainer's Python projects
+  ("add a stats command…") was cut off after 100 s with two files half-edited, and picked up the way a
+  user would: `cli-baton`, then `cli-baton relay --pickup`, no flags. It worked (Codex finished in one
+  turn, 124 → 129 tests, the command right on the real data). Five things got in the way:
+  - **The checkout was left on the relay's branch without a word.** The done line said "review and
+    merge branch X". It now says the checkout is on X with the finished work, which branch it was on,
+    and the two commands to keep or drop it. Switching back automatically was tried and dropped: the
+    user then sees the old files and none of the finished work.
+  - **`continue --show` left `.clibaton/` in `git status`.** An import created the folder without the
+    `.gitignore` relays write. The session store now writes it, only in a folder named `.clibaton`.
+  - **A finished session read as cut off.** Its handoff said "In progress when the session stopped
+    (finish this first)" about a session that had ended on a complete answer. The Claude Code and Codex
+    importers now record how a session ended (`ended`: answer, work or asked: the last thing was the
+    agent's reply, a tool call or its result, or the user's message), and a finished answer is handed
+    over as its last words, not as work to finish. With no record, as before.
+  - **A one-time order became a standing fact.** "Commit these changes to main and push to origin." was
+    handed over under Facts, where it reads as permission to push again. A user's order to do something
+    once (commit, push, merge, deploy, publish, release, tag, delete, send) is no longer a fact; a
+    prohibition ("never push to main") still is.
+  - **`make lint` "can't run here".** The user's `make` is `~/bin/make`, a `#!/bin/sh` script calling
+    mingw32-make, which cmd.exe can't run. On Windows a command whose program is a "#!" script on PATH
+    (with no .exe or .cmd of that name) runs through Git's sh, found on PATH or next to git.
+  Not fixed: the benchmark's real runs leave entries in Claude Code's own project history; removing
+  them would mean editing the user's Claude Code data.
+
+- **D-216 Found on a second real project (Dry Run, a Codex session).** Codex finished but couldn't run
+  vitest in its sandbox. `relay --pickup`'s baseline passed 440/440 on its work, yet an Opus turn (94K
+  tokens) ran them again, chosen as "learned: claude:best did best (0 relays)". Now: such a session is
+  checked as found before any agent turn; an untried best-tier model is never moved first by learning;
+  the reason names the first choice's poor record instead; picked-up relays carry their task for display.
+  On the dashboard, seen as a user would: a done pickup never reached "Needs you" (only worktree relays
+  had a merge check), and a paragraph-long goal filled a whole card. An in-place relay is now checked
+  against the branch it started from, and a goal over 200 characters is cut, the whole of it on hover.
+  A third real run (a web app, `relay "<goal>"` in a worktree while a worker kept committing to the target
+  branch) ended done and merging cleanly, with a feature that worked on the real data.
+  A fourth real run killed a relay's process mid-turn on Dry Run. `cli-baton status`, the command a
+  returning user types, said nothing about it, and the text dashboard listed "interrupted" without saying
+  how to go on. Both now name the cut-off relays and `cli-baton relay --resume-all`, which resumed it and
+  recovered the cut-off turn's edits. And a relay cut off more than 3 days ago (a test relay in a temp
+  folder was listed) or one the user dismissed is no longer resumed by --resume-all or listed.
+  A fifth real run: a session cut off before it edited anything, and the user's own README edit in the
+  checkout. `relay --pickup` committed the README edit as "work in progress from the claude session".
+  The Claude Code and Codex importers now record the files a session edited (any tool that names a file
+  and doesn't only read it; Codex's patches, also when newer Codex wraps them in an `exec` call's code,
+  found for real), and `--pickup` refuses, naming the files and the `git stash push -- <files>` to set
+  them aside, when an uncommitted file isn't one the session edited and the session either edited
+  files or only ran commands that read (`git log`, `find`, `grep` …). A log with no tool activity, or
+  a session that ran a command that writes, proceeds as before; lockfiles never count.
+  A sixth look, at a real 380-turn session's handoff (read only): the same test-run report ("the full
+  suite passed (215 passed, 1 skipped)") appeared 18 times, under Facts, Done and the condensed turns.
+  A test-run report is now a status, never a fact; Done keeps only the latest; the condensed turns keep
+  one only from the session's last turn that reported one. The precision eval is unchanged (98.2%
+  precise, 95.2% recall).
+  A seventh path, through the agent: a real Claude Code session asked to "use cli-baton to show my
+  sessions in this folder" ran it and showed ids, kilobytes and times. `cli-baton sessions` and the
+  MCP tool baton_sessions now list, newest first, each session's turns, how it ended (an answer, cut off
+  mid-work, the user's message) and its first request; a run cli-baton made says "(a cli-baton run)".
+  An Antigravity session on a web app handed its own limit message over as the work to finish ("In progress
+  …: Please upgrade your subscription to increase your limits. Resets in 108h51m28s."). Antigravity's
+  wording now counts as a limit message. Not fixed: there, the newest agy session was the project's own
+  worker calling agy as a translation engine, not a person's session; telling those apart reliably is
+  open.
+  The morning `report` left out a done, unmerged relay (a web app): the relay registry, which is how the
+  dashboard and `report` find projects, dropped every finished relay whenever cut-off relays were looked
+  up, and `status` now looks them up. A finished relay now stays registered until a month after it
+  ended; only an entry whose folder or state is gone is dropped earlier.
+  On a project with no tests (a C++/CMake one), `relay` said to pass --verify "npm test". The hint now
+  suggests a check that fits the project (`cmake --build build`, `cargo test`, `go test ./...`, `make`,
+  `dotnet test` …), and says that --verify "exit 0" leaves done to the check of what was asked; with
+  that, the done line says so instead of "1 tests pass, 1 before". Two relays at once in one project ran
+  side by side and both ended done.
+  `doctor` said "opencode: not installed" on a machine with OpenCode Desktop, whose sessions cli-baton
+  continues from its database (D-183); it now says OpenCode Desktop was found and what that allows. And
+  an agent override (OPENCODE_BIN, CODEX_BIN …) naming a file that doesn't exist no longer counts as
+  installed; a bare name is looked up on PATH.
+  The dashboard's Resume button resumed a relay killed mid-turn, and an interrupted relay's card now
+  says which agent it was on when it stopped, not "on X now".
+  `continue` run without a terminal started a headless Claude turn; stopped from outside (exit 143), it
+  was taken for a backend error and the next try went to Opus. An agent whose process exits with a
+  stop signal's code (130, 143, Windows' Ctrl-C) is now CANCELLED: no other agent is tried.
+  Without a terminal (an IDE task, a script), `continue` runs the next agent headless in the folder, as
+  designed; it now says so first, and that --show only previews.
+  `relay --queue` with a plain list of goals, the way a person writes one, crashed (JSON.parse); the
+  crash report (D-210) showed where. A queue file can now be plain text, one task per line (blank lines
+  and # comments skipped); broken JSON is a clear error; the help says what the file holds. A real
+  two-task queue then ran both relays side by side to done.
+  Gemini CLI as a relay's agent refused every turn: a relay's worktree is a new folder, and Gemini runs
+  only in folders the user trusted. A worktree of a repository the user trusted in Gemini (itself, a
+  folder above it, or TRUST_PARENT; DO_NOT_TRUST wins) now inherits that trust; cli-baton never trusts
+  a folder the user hasn't. An untrusted one stops after one round, not three, and the relay's summary
+  now carries the agent's own reason and fix ("trust C:/PS5 in Gemini once"), where it used to say only
+  "No agent could take turn 1: ALL_TARGETS_COOLING". A sign-in or setup error no longer waits for rounds.
+  A worktree relay that couldn't run a single turn (no agent available) left its worktree and an empty
+  branch behind and said "Work so far is on …". It now removes both and says "Nothing was done, so its
+  worktree and branch were removed"; `--resume` rebuilds them from the same commit.
+  A relay in a project path with spaces ran cleanly end to end. Its output showed two smaller problems,
+  both fixed: Claude's separate messages were glued together on screen ("…run the demo.I added…"),
+  and the learner's exploring choice read "learned: claude:balanced tried for this kind of task (0
+  relays)"; it now says "trying claude:balanced on docs to learn how it does (no relays yet)".
+
+  `continue` (and `relay --pickup`) run from a subfolder of the project found no session: agent logs are
+  filed under the folder the agent started in. The folders above are now looked in too, up to the
+  repository root and never past it, and the message says where the session was started.
+  Installing the limit hook rewrote Claude Code's settings.json in place: no copy of the original, and
+  a crash mid-write would have left Claude Code with broken settings. Now (prompted by Bifrost's restore
+  receipts) the original is kept once as settings.json.before-cli-baton, writes are atomic, a file that
+  isn't valid JSON is left alone with a clear error, an already-installed hook doesn't rewrite the file,
+  and removing the hook puts the original back byte for byte when nothing else changed (otherwise your
+  later edits stay and so does the backup).
+
+- **D-265 The first save: `core.bigFileThreshold=1` for the one update-index call, from git 2.37.** git's
+  update-index wrote every saved file as an object file of its own, and creating thousands of small files
+  is what is slow on Windows. Files above core.bigFileThreshold go straight into a pack; at 1 byte, that is
+  all of them, in one pack per call. It is passed with `-c` on that command only. In the history's settings it
+  would also make git treat every file as binary in `changes --diff`. A later save adds only the files that
+  changed, so a small pack, and a save with nothing changed adds nothing. Before git 2.37 update-index made a
+  pack per file ("update-index: use the bulk-checkin infrastructure", in 2.37), which would be slower to read
+  than what it saves, so an older git saves as before.
+
+  Tested with stand-ins: undo restores every byte (text, CRLF, mixed endings, no final newline, empty,
+  binary, 5 MB, accents and brackets in names) and takes the undo back; `changes --diff` shows text files
+  as text, CR included, and a binary file as binary; 200 files and six later saves stay at one pack per
+  save; the setting is not in the history's config. Here (Linux, git 2.43), 3,000 files: 0.19 s before, 0.16 s
+  after. Linux writes small files fast, so the Windows figures come from the prototype and are not
+  measured on this change: `node packages/core/bench/first-save.mjs --files 3000`.
+
+Measured on Windows 11 before merging (git 2.51, whole first save, fresh folders, both orders, a game running): 1,000 files 6.6 → 2.5 s, 200 files 2.5 → 1.7 s. `bench/first-save.mjs` compares bare git calls, where the first read of each new file by the virus scanner hides the gain.
+
+- **D-266 One list of settings, and a project file that can only tighten.** People want to set cli-baton up once. Until now every choice was a flag, an environment variable or a key in the project's config file, and only the last could be written down, in a file that ships with the repository. Your own settings now live in a config folder (`%USERPROFILE%\.cli-baton\config`, `~/Library/Application Support/cli-baton`, `$XDG_CONFIG_HOME/cli-baton`), not the state folder, which macOS may empty. The order is the one git uses for its config, with the flag first: flag, environment, project, user, default, and `settings` shows where each came from, as `git config --show-origin` does. The agents setting is the list `cli-baton models` already kept, so there is one list. A project file is someone else's text: it may tighten (safe permissions, takeover off, a lower token limit, more never-touch folders) and nothing else; a looser value is left out and named. The settings that are about you (agents, notify-on, quiet hours) aren't read from a project at all. The dashboard changes settings only with the token, never from a paired device, because a phone that could choose `full` would be a way around the computer's owner. Weighed: a separate per-project file of yours; left out, since `--config` and the environment already cover it.
+
+- **D-267 Notification keys in a private file, Apprise for the rest.** Setting a token as an environment variable is a step most people can't take, and putting it in the project's config file shipped it with the repository. `notify setup` now saves what you paste to `notify.json` in your settings folder (mode 0600; on Windows under your own profile), never into a project, and never prints it back; errors have the token and a webhook's secret path taken out, as before. ntfy's topic is the one thing shown, once, when cli-baton made it, because you need it to subscribe. Telegram's chat id is read from the private message that holds the number setup shows (the last message to the bot could be anyone's, and this chat may later press Stop and Undo; an idea from OpenClaw's pairing: never open a bot up to find out who you are), so nobody has to look one up. Rather than write a channel for every service, cli-baton runs Apprise (BSD-2-Clause; its command line, not its code) when it is installed, with your own Apprise setup: exit 0 is sent, anything else is a warning. Slack's incoming webhooks were asked for by name and need no dependency. Repeats: a message identical to one sent in the last 30 minutes is left out, kept as hashes in the shared state, so a relay resumed over and over doesn't say the same thing each time; the test message always goes.
+
+- **D-268 Telegram buttons over outgoing polling only.** People asked to stop or undo from their phone. A button needs something to answer it, and the watcher already runs all day, so it does, by asking Telegram for button presses (`getUpdates` with long polling, `allowed_updates: ["callback_query"]`), and only while a button waits: no open port, no webhook, nothing to forward. The update offset is saved before a press is answered, so a press is never acted on twice. Each button is a random 128-bit token in the callback data (Telegram allows 64 bytes), kept with its action, relay and chat in the shared state (mode 0600); pressing one takes every button of that message away, and all expire after 24 hours. A press counts only when both the sender and the chat are the private chat `notify setup` saved (numeric ids, never usernames, as OpenClaw's Telegram access control does). The relay and the watcher both write that file, so each change is made under a short lock (without it, a new button could get lost and a pressed one come back). What an undo did is told in numbers, never file names (D-160). Typed text is ignored: a command parser would be a way to drive cli-baton for anyone who learns the bot's name. Undo answers with a second question and new buttons; only "Yes, undo" changes files, through the same undo as `cli-baton undo`. Stop and Keep going reuse `pause`/`resume` and the dashboard's resume launcher. ntfy topics are readable by anyone with the name, and Discord and Slack webhooks only send, so they get the text without buttons. With no watcher running, messages carry no buttons, since nobody would answer them.
+
+- **D-269 Warn from what the logs already say, and touch nothing.** The watcher already reads Codex's `token_count` records for walls; the same records carry each window's `used_percent` and `resets_at`, so warning at a percent costs nothing more. The time left is `predictWall` (quota.js) on two readings of the same window in the same reset period, over the last three hours; with one reading, or a pace that resets first, it gives the reset time instead. Claude Code writes no percentage in its logs (D-168), so for Claude it uses cli-baton's own last reading of Claude's usage when it is under 15 minutes old, checked at most once a minute while a Claude Code session writes its log; without a fresh reading, no warning, never a guess. The threshold is the switch-at setting, so one number means "this is close" for relays and for you, and 100 turns both off. The handover offered is to let the session finish its step and run `cli-baton continue`: stopping or editing a session the user is in would be the one thing worse than the wall. The desktop warning is on (it comes from a watcher the user turned on to hear about limits); the phone message is opt-in through `notify-on`, so someone who changed nothing gets no new phone messages.
+
+- **D-270 Tell the returning agent what happened; let undo stop at any turn.** The restart hook already stood between Claude Code and its own restart of work a relay took over. Your own prompt there used to go through with nothing added, so Claude didn't know what Codex had done and could redo or undo it. Now the first one after the relay ended carries `additionalContext`: only what the relay recorded (turn targets, the last test result, its summary's first sentence, up to three still-open items, the branch or folder), never the agent's own claims about the code, in at most six lines. A marker file beside the relay's record makes it once per relay, and a prompt is never blocked. Codex has no such hook, so `cli-baton back` prints the same note. For undo: each turn of a relay in a folder without git is already a commit in the hidden history, and the relay's record holds each turn's commit, so a checkpoint is that commit's tree. Going to one works like `undo` (files you changed since cli-baton last left the folder are kept), keeps the job's start and end, and records where it left the folder, so a later full undo still reaches the start and a change you make afterwards is still told apart from cli-baton's. In a git repository the relay's turns are commits on its own branch, where `git` already does this.
+
+- **D-271 Three small things a first-time user tripped on.** Walking through parts D-266 to D-270 as someone who has never used a terminal: the new features exist only if you already know their names; setup turned the watcher on but not the takeover it is for, so the first limit only showed a notification; and the dashboard, the one page such a person uses, said nothing about phone messages. Each fix is a line of text or one question. Left for later, because each is more than a small change: installing still needs a terminal (the one-line script), phone messages can't be set up from the dashboard, the dashboard itself is opened by a command, words like relay, branch and checkpoint stay in messages, and the watcher's own errors go to a log file nobody reads.
+
+- **D-272 The project's own Playwright, or no picture.** Off by default: a message has never held anything from your project but its name and one line (D-160), and a page can show anything. Used only where Playwright is already there, so cli-baton never installs a browser. A screenshot needs the app running and its address; the project's Playwright config already has both (`webServer`, `baseURL`), so cli-baton runs `playwright test` with a throwaway config that extends the project's and one test that opens "/" and saves a screenshot. Both files go in `.clibaton/screenshot/` on the relay's own worktree, which is never committed, and are removed. Only Telegram gets it: the chat is private, an ntfy topic isn't, and Slack's incoming webhooks can't carry a file. It runs at most three minutes before the done message; any failure is a line in the relay's log and the message goes without a picture.
+
+- **D-273 Good work sent back: sorted, and the causes on cli-baton's side fixed.** In the hard tasks cut off
+  halfway, all seven results were right, but the final check sent three back; checking the real solution
+  alone, it approved 5 of 10 (whole files) and 6 of 10 (smaller). Every wrong refusal in
+  `bench/hard-relay-results/2026-12-26-*.json`, sorted (a run can have more than one):
+  - **The task's own "right" answer misses what its request says** (werkzeug-plain-int, semver-whitespace-redos
+    and markdownit-reference-budget, refused in both check runs): the real Werkzeug change still accepts `0x10`
+    as a chunk size, the real node-semver change only switches SemVer and coerce to the whitespace-safe regexes
+    without collapsing their input, and the real markdown-it change sets the budget only when the document has
+    reference definitions. The checker read the request right. The three requests now say what the real
+    changes do; the incomplete solutions still miss what they missed. Check runs before this aren't comparable
+    on those three.
+  - **The checker asked for more than the request says** (markdownit-reference-token, twice): "Keep `npm test`
+    passing" refused for want of "evidence that the complete npm test pipeline passes", with no command. The
+    relay now runs a project command that such a sentence names itself, with no model call; it holds when it
+    passes, or fails exactly as before any change (D-263's test), and is not run twice when it is the relay's
+    own test command. The checker is also told to give the project's own command for such a sentence.
+  - **The checker's own test was no fair test**: in the cut-off runs, its own script for "keep lint, the tests
+    and the type tests passing" (pino) failed where `npm test` passed, and a tap command with a glob Windows
+    doesn't expand (node-semver); in a check run, its own Python script (markdownit-reference-token). For a
+    sentence that only asks to keep the project's suite passing, a checker's own command that fails now counts
+    only if it didn't fail exactly the same way before any change: same exit code, same failing tests, and the
+    same last five lines of output with numbers set aside. A check whose own script never parsed (Node's
+    `[eval]` SyntaxError with no frame of the eval in its stack, Python's SyntaxError with no traceback) checked
+    nothing, like D-258's refused option, and the quotes decide. node-semver's own `node -e` for R5 can't be
+    sorted: the saved results cut the command at 80 characters and kept no output.
+  - **A project command already failing** (markdownit-reference-budget and node-semver `npm test`): fixed by D-263.
+
+  Never easier for unfinished work: only a sentence that asks nothing but to keep the suite passing is
+  affected ("Add X and keep the tests passing", "Keep add(2, 3) returning 5" and "Make `npm test` pass" are not),
+  a checker's own test of something to build counts when it failed before too, as it always did, and a script
+  that ran and threw (a missing function, a broken file, bad output) still counts. Each saved case has a test
+  for both sides.
+
+  Judged and not done: a second model call on a doubtful point would give another sampled "met", which no
+  test here can show doesn't pass unfinished work; and making a refusal quote the request's words wouldn't
+  have stopped any refusal above (each could quote the sentence it was about), while a refusal without a
+  quote can't be turned into an approval. Failed checks now keep their whole command and the end of their
+  output, and the bench saves every refusal whole, so the next run can be sorted without guessing.
+
+  **Not measured with real agents.** To measure: `BENCH_CODEX_MODEL=gpt-6.1-sol node packages/core/bench/hard-relay.mjs --agent codex --arms check,cut`.
+
+Review before merging: "Make sure `npm test` passes" is not met by a suite that fails as it did before (only "keep" and "still" are), and a sentence that names a new case ("passes with the new date format") is left to the checker, since the old tests say nothing about it.
+
+- **D-274 Unfinished git operations: explained when they are yours, put aside when the relay's agent left them.**
+  A relay that started in, or ended up in, an unfinished rebase, merge or cherry-pick ended stuck. When the user's
+  folder was in one, "uncommitted changes" asked for a stash that git refuses in the middle of a merge, or
+  `git switch -c` failed, or the relay ran on the rebase's detached HEAD. When the relay's agent left one, the
+  next checkpoints landed on the detached HEAD, and every later turn was told to finish it, until the relay
+  stopped as stuck (D-249, D-253).
+  - Before the first turn, a new relay, `--pickup`, a worktree relay and `--resume` look at what git is in the
+    middle of (the files git keeps for a rebase, `git am`, a merge, a cherry-pick or a revert). If anything, the
+    relay stops with what is going on (which operation, which branch, the files with conflicts, or the commit a
+    rebase stopped at) and the one command that finishes it. Nothing is touched. The exceptions are the
+    relay's own catch-up merge (the latest of the branch the work goes into, left for an agent to resolve), and an operation on the relay's
+    branch that its agent was in when the relay's process ended (`--resume` after a crash).
+  - After each turn (and on such a resume), an operation the agent left is put aside: every file as it is,
+    committed or not, tracked or new, goes into a commit on top of where git stopped, kept at
+    `refs/cli-baton/rescued/<time>` so no clean-up removes it; only then is the operation cancelled with
+    `git <op> --abort`, which puts the relay's branch back where it was before it started, with every commit
+    on it. If saving fails, nothing is cancelled and the relay goes on as before. The agent's own edits
+    made while git was stopped (files that differ from git's index, and new files) go back in the folder as
+    uncommitted changes when the branch has that file as git had it then, so a whole-file copy can't undo
+    anything else; a file with a conflict, or that git itself staged (the other side of a merge, a picked
+    commit), stays only in the saved commit. The next agent is told, with that commit's hash, the commands to
+    see and take back files, and which files are only there. The summary names the commit.
+  - The relay's own catch-up merge is never cancelled.
+  - In review: in a project that ignores `.clibaton` nothing could be saved, so nothing was ever put aside, and
+    from a subfolder only that folder was saved before the whole operation was cancelled. Both are tested now.
+
+  Three tests that expected a relay to end stuck or at its limit over a rebase its agent left (D-249, D-251,
+  D-253) now expect it to finish with the work on its branch; what they were for still holds and is still
+  asserted: done only when the relay's branch holds the work, never "the tests fail" when they pass, and no
+  relay that turns again and again on the same rebase.
+
+- **D-275 Where the time goes: measured where the saved results allow, and only certain waste cut.** A job
+  cut off halfway took 601 s on average against 118 s for a plain prompt. From the seven saved runs: Claude ran
+  91 s before it was stopped (15%); the checks, at the 72 s a check took on its own, about 113 s (19%); the rest,
+  397 s (66%), is Codex's turns, the relay's test runs, setup and project checks, which the results don't split.
+  Tokens: 84% work, 16% checks. The runs sent back cost most (839 s against 423 s).
+  Three repeats, found in the code and the saved runs, now run once:
+  - a checker's command that is the relay's own test command, on the commit where it just passed with exit 0
+    (every check round in the saved runs, and again on every later commit; a pass that only counted because
+    of tests that failed before isn't reused);
+  - the same command for several requirements on one commit (cached while it changes no file);
+  - a project command run on the code from before any change (D-263): kept with the relay, keyed by that
+    commit, instead of a fresh copy, setup and run in every check round.
+  Not touched: anything that would need a guess, or one check fewer. A relay now keeps `timing` (milliseconds and
+  counts for agent turns, test runs, checks, check commands and copies of the code from before), and the bench
+  saves it, so the next run measures the 66%. Real effect not measured:
+  `BENCH_CODEX_MODEL=gpt-6.1-sol node packages/core/bench/hard-relay.mjs --agent codex --arms cut`.
+
+- **D-280 A process that is gone by the second look isn't running.** When a start time can't be read the answer stays yes, because refusing is safer than two relays at once (D-225, D-231). But reading it takes up to a second on Windows, long enough for a short-lived program to end, so the number is looked at once more. Seen as one failed Windows run on main ("killed in the middle, resumed in a new process"); that this was its cause is likely, not proven.
+
+- **D-281 With nobody to do the work, nothing starts.** Found by installing with the README's one line into an empty home. The next step was already written for `setup` and `doctor` (D-200); now every first command that needs an agent gives the same one.
+
+- **D-282 Old numbers must not pass for live ones.** Every error while refreshing was swallowed, so a closed terminal looked like a quiet day. The page keeps what it last knew, says when that was, and goes on trying, so it recovers by itself when the dashboard is started again.
+
+- **D-283 Try again after a connection problem or a busy server, not after a refusal.** Found with the first real message, to ntfy.sh from a home connection: one try in four ended in ECONNRESET. A message that did arrive but whose answer was cut off can come twice; a missing "stuck" is worse.
+
+- **D-301 Every full window has to reset before a call goes through.** Noticed while reading how another tool picks the
+  time to continue, then confirmed here: 2 hours was the answer where 50 was right.
+
+- **D-302 A name in Codex's /hooks, without asking anyone twice.** Codex titles a hook with its `statusMessage` (read
+  in its source at 0.180.0; there is no separate name field) and also shows that text while the hook runs, if it takes
+  over 300 ms. The text counts in the hash Codex trusts, so a hook that is already there keeps its old form: adding the
+  name would switch it off until you trusted it again. It gets the name when its command changes, which asks again anyway.
+
+- **D-303 Queued messages are the user's.** Claude Code writes them as an `attachment` record of type `queued_command`,
+  not as a `user` record. In the 200 newest logs of one computer, 48 of 54 such messages were nowhere in the imported session.
+  The import, the "last request" (which decides whether you said stop) and the hand-over's "did you type again" now read
+  them. The same queue carries notices of background tasks and messages from other sessions (`commandMode`, `origin.kind`):
+  those are left out. One that Claude Code also wrote down as an ordinary message counts once.
+  A message typed mid-work adds to the request under way, however it is worded: the session keeps that (`whileWorking` on
+  the turn), so a relay finishes both and the handoff says so.
+
+- **D-304 What the words point at goes along.** In 150 real sessions, 22 had pictures and 34 temp files, and 219 of 241 temp files
+  were gone later, so they are copied at the pickup, or put together from the log. Real relays showed that the checker needs
+  the same: without the picture it sent right work back, and the agent then committed the picture to the project; without the
+  agent's list of products it called the right prices made up, and they were replaced with placeholders. Claude Code takes
+  a picture with a prompt only as stream-json input, Codex as `--image`. Notes marked as being about the user stay out, and so do
+  files named like a store of keys; text goes through the redactor. A project's settings file can only make it stricter.
+
+- **D-305 Codex patches in a string.** Codex runs a patch from the code of an `exec` call, where a Windows path has doubled
+  backslashes. 33 of 367 patches in real logs were written like that. The reader now takes a doubled backslash as part of the
+  path and only a written-out `\n` or `\r` as the end of it.
+
+- **D-306 No `npx cli-baton` until the package is on npm.** `npx` fetches a name it can't find locally from the registry, and
+  whoever publishes that name decides what runs. A test keeps such commands out of the docs, the skill and the
+  dashboard. After publishing, they can come back.
+
+- **D-307 A limit isn't an error.** It is the moment a relay is for, so it is said in words, without a code. An agent named with
+  `--on` that isn't installed or signed in was left out without a word.
+
+- **D-308 Remember what can't change, ask the rest at once.** A traced relay ran 127 git commands, 14 seconds on Windows, and the
+  same `git diff` between two commits 17 times. Such a read is kept while HEAD stays the same; HEAD is read from git's own
+  files each time, so a commit, a reset or a switch of branch is never missed. Reads of the working tree, the index or a
+  branch name always run. Signing out of Antigravity can go unnoticed in `status` for up to an hour; a turn still checks before it starts.
+- The acceptance check of the bench task denque-from wanted `capacity` to trim what a deque starts with, which neither the
+  request nor the constructor says. It now looks at what a later push does, as docs/bench/PLAIN-RELAY.md describes.
+
+- **D-310 npm's executable mark is not a change of the user's.** Found by installing with the README's line as a
+  new Linux user and upgrading installs from 17 to 27 December: every one stopped at the merge, because
+  `npm ci` and `npm install -g ./packages/core` mark `bin/cli-baton.js` and `bin/cli-baton-jobs.js` executable
+  while git had them as plain files. `install-check.mjs` didn't see it because its newer commit never touched
+  the command's file; it does now. Three parts: the files are 100755 in git, so a fresh app folder is clean; the
+  install script sets `core.fileMode false` in the app folder, also on an update, which heals a folder an older
+  script made (the install line fetches the newest script every time); `upgrade` sets it too, quietly. An older
+  `cli-baton upgrade` runs its own old steps and still stops; TROUBLESHOOTING says to run the install line again.
+
+- **D-311 Stop what the dead relay left before anything goes on.** Found by killing a relay mid-turn as a new user would
+  (the terminal gone, the computer out of memory): the agent went on for its whole turn, and its edit landed in the
+  resumed relay's next checkpoint, as that turn's work. No exit hook can run on SIGKILL, so the list has to be written
+  while the agents run: `process.js` keeps `relay-<id>.agents.json` (or `relay.agents.json` in a checkout) next to the
+  relay's lock with each live child's pid and program name, and the relay that takes the lock stops each group still
+  alive whose command line still names that program and which started when the list says (TERM, then KILL after two seconds), so a number another program got
+  since is left alone, and so is the user's own Claude Code that got the number after a restart. POSIX only: on Windows agents aren't in groups of their own. A full disk only skips the list.
+
+- **D-312 The computer's state is not a bug.** Found by testing as a new Linux user: a relay in a read-only project crashed
+  taking its lock, `status` crashed with a read-only state folder, and a full disk crashed a relay at its start, at
+  `registerRelay`, and mid-relay while writing the track record. After space was freed, `relay --resume` finished and kept
+  the partial work, so nothing was lost; only the message was wrong. One place handles it, where the CLI turns an error it
+  didn't expect into a crash report, as it already did for a port in use: ENOSPC, EDQUOT and EROFS always, EACCES and EPERM
+  when the error names a file. Nothing is saved to crash.json for them, and the exit code is 1, not 70.
+
+- **D-313 The page says what the relay would say.** Found by pressing every button in a real browser at desktop and phone
+  width as a new user. Dismiss wrote its list to the project state folder, which the gateway `cli-baton dashboard` builds
+  doesn't have, so the server answered 500; the list now goes to the shared state folder when there is no project one, and
+  the page reads it from the same place. A pause is checked before a relay is launched, as the relay checks it itself,
+  so the answer comes back to the page instead of only to `.clibaton/relay.log`.
+
+- **D-314 Upgrading is tested with the user's own relays in place.** `install-check.mjs` upgrades an empty install
+  to a commit that only adds a file, which is how D-310 got through. The new check runs the stand-in agent, so no model
+  is called, in temporary folders only, and kills a relay with its agent the way a closed terminal does. It runs in the
+  Linux jobs of the test matrix, after the install check, so the number of checks stays the same. Found while testing as
+  a new user: `cli-baton resume` carries on every relay that was stopped or cut off, so the check looks at the dashboard
+  before it, and pauses the resumed relays again before it ends.
+
+- **D-315 Submodules come from your own checkout.** Found testing as a new user on a repository whose `npm test` reads a
+  file in a submodule: it passed in the checkout and failed in the relay's worktree with "exit code 1", 30 turns. `git
+  worktree add` doesn't fill submodules, and `git submodule update --init` there would fetch from the submodule's URL,
+  which needs the network and maybe a login. So the URL is overridden for that one command (`-c submodule.<name>.url=`
+  the checkout's own copy), with `protocol.file.allow=always`: nothing is fetched, the commit is the one the project
+  names, and the shared `.git/config` keeps its real URL. A submodule empty in your checkout stays empty in the worktree,
+  so both run the tests the same way. Nested submodules are not filled.
+  Two more places in review. The fresh checkout of the final check is a second new worktree, so it is filled as well,
+  from the relay's own copy first (it can hold newer commits); before, tests that passed in the relay's worktree failed
+  there on every turn. And a commit the agent makes inside a submodule is only in the relay's worktree: that worktree is
+  now kept and named when the relay is done, where it used to be removed with the commit in it.
+
+- **D-316 Name what an older version left; read nothing else of it.** Found upgrading installs from Dec 17 and Dec 20
+  that had a relay in a folder without git. D-295 keeps those copies in the state folder and works in such folders no
+  more, which stays so: the only thing read is each copy's `folder.json`, to see whether it belongs to the folder you are
+  in. Nothing is shown, restored or undone from the copies.
+
+- **D-317 One line in `status`, only when it was installed.** Found testing as a new user: a restart (all processes
+  gone, no systemd) left takeover on and the watcher down, and nothing told the user. Someone who never installed the
+  watcher hears nothing new. The line names `watch --install`, the same command setup's note gives, and `watch --status`
+  for the end of its log.
+
+- **D-318 Ask the agents, not the model.** Claude Code answers the control request `get_usage` (after `initialize`)
+  with rate_limits.five_hour and seven_day, at no cost: tried on Windows with 2.1.358, 1.5 s. It is experimental in
+  Claude Code, so any failure, an older version or no answer within 15 s means the reading is unknown; the paid
+  Haiku call stays only behind the user's own refresh. The request runs with no session saved, no MCP servers and
+  the user's hooks off, and cli-baton never reads the login token. Only the 5-hour and weekly windows count: a limit
+  of one model (Opus's week) isn't the agent's. Antigravity's `agy usage --json` (1.5.22+) costs no tokens; an older
+  agy isn't asked, since it might take the word for a prompt. Its groups are separate limits, so a model is judged
+  by the group that lists it (or whose name it carries); a model in no group has no known reading. The watcher read
+  Claude's reading under "anthropic" while the Claude targets file it under "anthropic-subscription": fixed by
+  asking the targets which provider they use.
+- Checked with the real programs on Windows (Claude Code 2.1.358, agy 1.6.4): both answer, Claude in 1.1 s. agy calls
+  its group "Gemini Models", so a model is matched by the maker's name when the whole name doesn't fit. A full Claude
+  limit counts as refused until its reset, unless paid extra usage is on.
+
+- **D-319 Ask through the agent's own hook, never stop it.** Both Claude Code and Codex document a PostToolUse hook
+  whose `hookSpecificOutput.additionalContext` reaches the model after a tool call, so the note arrives between steps,
+  not mid-edit, and only the agent decides when its step is done. The hook script imports nothing of cli-baton's and
+  reads one small file, since it runs after every tool call. The note is written as plain facts and the user's own
+  choice, as Claude Code's documentation asks. A relay starts only when the session's own log says its
+  turn is over (Claude Code: `end_turn`; Codex: `task_complete`), the log has been unwritten for a minute and no other
+  session works in that folder. Quiet alone is not enough: a long test run writes nothing for minutes, and a relay would
+  have worked beside it. If it reaches its real limit instead, the usual takeover has it. If it hasn't stopped after 30 minutes, or a prompt of the user's appears after the
+  note, nothing is started. The nearly full agent is cooled until its reset exactly as at a real limit, so the relay
+  starts elsewhere. "Room" needs a reading under `hand-over-at` no older than 15 minutes (read for free where the
+  agent allows): an unknown reading is no room. Found on the way: the watcher gave Claude Code sessions no id, which a
+  hand-over needs; it is now the log's own name.
+  Tried in review with the real agents on Windows: Opus and Sonnet stopped after the file they were on and listed what
+  was left; Haiku, told to "do nothing else", took the note for someone else's words and worked on, which is harmless;
+  Codex failed the hook on every call, since it runs hooks in PowerShell there, so its hook has a `commandWindows` of
+  its own, and then it stopped too. The hook goes when the setting is turned off or cli-baton is uninstalled, and isn't
+  added for an agent that isn't there. A limit of one Claude model alone doesn't start a hand-over (D-301).
+
+- **D-320 Leftover usage: only the user's tasks, only that agent, never ahead of the week.** Every rule is a separate,
+  tested check (src/later.js), and the first that says no is what `status` shows. An unknown reading never starts
+  anything, and stops a running task before its next turn. The relay's gateway keeps only the chosen agent's targets
+  (so a brief, a check or a review can't reach another agent or an API), also when the watcher resumes it after a crash, and a
+  pay-per-use key for that agent refuses it. "You are back" is any Claude Code or Codex session outside a relay's
+  folder writing its log; the watcher keeps the time in the state folder so the relay can see it between turns. After a
+  watcher start the 30 quiet minutes count from the start. What it used is the difference between the readings at its
+  first and last turn of that run.
+  Corrected in review: a turn can take an hour, so the rules are looked at every 30 seconds while it runs too, and it
+  stops as `cli-baton pause` stops one. A relay that got stuck or never started was started again every 5 minutes, and
+  a finished one too when the watcher had restarted meanwhile; where a task is now comes from its relay's own state.
+  The relay asks the starting rules itself at its first turn, since after a restart of the computer nobody had. Resumed
+  by you, it is an ordinary relay. Tried with the real watcher and Codex: it started once this computer's sessions were
+  quiet, stopped in mid-turn when one went on, kept the file it had written, and went on at the next look.
+
+- **D-321 The browser the user has, on 127.0.0.1, and only what cli-baton started is stopped.** Chrome, Edge and
+  Chromium all take `--headless=new --screenshot`, so one way covers all three on every system, with nothing installed
+  and the user's own profile untouched. A static page is served by a small server inside cli-baton that only answers on
+  127.0.0.1 and only with files under that folder; a dev script runs only when it plainly starts a web server, with
+  HOST=127.0.0.1, and its process tree is ended. "Before" comes from a temporary worktree at the relay's base, and only
+  for a static page (a dev server would need an install). Telegram gets an album and then the text with its buttons;
+  Discord gets files on one message. ntfy gets neither the pictures nor the check's lines, since a topic is public.
+  The pictures are kept under .clibaton/pictures/<relay> for the dashboard, which fetches them with its token.
+  The pictures are taken just before the relay's worktree is removed: with the done message, after that, there was never
+  one. The phone picture is the page in a frame of 390 pixels, since Chrome and Edge give a page at least 500 and cut the
+  rest off (both seen for real). A page its dev script builds is never served as it is, which shows nothing. The dev
+  script runs only in the relay's own worktree. A new page gets no before picture, and one that didn't change isn't sent
+  twice.
+  On the dashboard they are on the "Needs you" card, where merging is decided, and open at full size with a click.
+
+- **D-322 One helper process that ends with the relay.** Windows: a hidden PowerShell holds
+  SetThreadExecutionState(ES_CONTINUOUS | ES_SYSTEM_REQUIRED) and waits for the relay's process (Wait-Process), so the
+  hold ends with it even after a kill. macOS: `caffeinate -i -w <pid>`, idle sleep only. Linux: `systemd-inhibit
+  --what=idle:sleep` around a small wait for the relay's process. None asks for the display, so the screen may turn
+  off. The relay lets go before a wait for a usage reset and takes it again after, so a computer isn't kept awake
+  for hours of waiting. "plugged-in" reads mains power from the system (Linux's power_supply files, `pmset -g batt`,
+  .NET's PowerStatus). If the helper can't start or is refused (no systemd-inhibit, no session bus), the relay says
+  so once and carries on. The test suite turns it off with CLI_BATON_KEEP_AWAKE=off, so a test run never holds the
+  developer's computer awake.
+  Tried for real on Windows: the state is held, the helper (about 80 MB) is gone within seconds of the relay being
+  killed, and one that can't hold (Add-Type blocked by a policy) ends with an error, which is told.
+
+- **D-323 Tell, never spend.** A banked reset is the user's to spend, at a moment they choose, so cli-baton only counts
+  them from the read it already makes and never calls the method that uses one (a test checks the stand-in
+  app-server never sees it). The watcher says it with the limit when the last reading knows, and otherwise reads once
+  more right after and says it in a second notice. Where to use one comes from OpenAI's community forum (the Codex
+  app's profile menu, then the usage summary): not documented elsewhere that we found, so the wording names the
+  place and nothing more. Claude Code's real answer
+  to get_usage was looked at and holds no such count, so nothing is said for it. A reading older than half an hour isn't
+  used: the reset may be spent by then.
+
+- **D-330 The Windows app is a small native window around the dashboard's own page.** Tauri would bring a Rust
+  toolchain and Electron a bundled Chromium and hundreds of build packages, for a window and a tray icon. A small
+  C# host on .NET Framework 4.8 (built by the compiler inside Windows) showing the page in WebView2 needs neither,
+  and WebView2 is Chromium, so the glass refracts as designed. The page's words come from one tested function
+  (`src/app-view.js`) over the dashboard's report, and every button is a dashboard action, so nothing is written
+  twice. The look (The night) is a stylesheet and a sky painter in `app/looks/`, kept apart from the words; the
+  sky keeps white text at 4.5:1 or more at every hour, and `scripts/app-screens/shoot.mjs` photographs every state
+  in Edge and checks the layout (lens in the window and off the hours, nothing over the moon or sun, no card under
+  the glass bar, no label cut off). The page has its own CSP (`script-src 'self'`) and puts project text in as
+  text only. An agent is read from all of its models. Known limits: the glass needs Chromium (a WebKit window
+  would get plain blur), and the look was checked in pictures, not on real screens at every scaling.
+
+- **D-331 The window is built by Windows itself and stays quiet when hidden.** About 700 lines of C# 5 for .NET
+  Framework 4.8, compiled by the `csc.exe` inside Windows, around WebView2. Its two downloads, Node 22.24.0 and
+  the WebView2 SDK 1.0.4443.33, are pinned by SHA-256 in `windows/pins.json`. An install made by the install
+  script is used first, so its settings and watcher stay as they are. The dashboard listens on 127.0.0.1 only and
+  its token is hidden in the log; the page can't navigate away, and https links open in the browser. The dashboard
+  and watcher are in a job object that ends them with the app, even when it is killed; what they start (a relay
+  and its agent) leaves the job and carries on. At login no browser starts until the window or the panel opens,
+  and a hidden page is suspended; CI checks it uses under 0.5% of the processor hidden, and that relays outlive a
+  killed app. Known limits: the tray, the panel and high-DPI screens were not tried on a real desktop, nor
+  Windows 10 without WebView2.
+
+- **D-332 The installer and the uninstaller are the app's own, built by Windows.** Inno Setup and NSIS couldn't be
+  pinned by checksum from the build environment, so the installer is about 300 lines of C# compiled like the window,
+  with the app's folder inside it as a zip. Everything goes under the user's profile and `HKCU`. An update closes
+  the app, unpacks beside it and swaps the folder; it keeps the start-with-Windows choice, waits while a task runs
+  on the app's own Node, puts the old folder back if the swap fails, and refuses a `--dir` holding other files.
+  Updates come only when asked, from the latest GitHub release, checked against its `.sha256`. The uninstaller is
+  `cli-baton.exe --uninstall`: it removes what the installer and the app added, runs cli-baton's own `uninstall`
+  when the app's copy was the only cli-baton, leaves a script install alone, and never touches projects. CI
+  installs, updates, refuses, rolls back and uninstalls on windows-latest in temporary folders. Known limits: the
+  .exe is unsigned, so SmartScreen warns; no real release has been updated from yet.
+
+- **D-333 The first start asks for nothing it can't explain without a terminal.** `cli-baton setup` ends with
+  commands to paste; the app's first start checks the same things (`/setup.json`, behind the token: each agent's
+  own sign-in status, git, the takeover setting) and says them as things to do in an app, such as "open Codex and
+  sign in". A sign-in that can't be read is said to be unknown, not ready. Done writes the same mark as
+  `cli-baton setup`, so a computer set up from the terminal isn't asked again. Its buttons stay whole at the foot
+  of the sheet while the list scrolls, and the screenshot script checks that. Known limits: it was tried with
+  stand-in agents only, and the download links go to each maker's page, which may move.
+
+- **D-334 A missing agent's line says only what its maker's page says.** Every link was opened on 2026-12-29:
+  the Claude and Codex download pages, Gemini CLI's installation page (Node.js 20 or later; work accounts with
+  Gemini Code Assist, since personal accounts moved to Antigravity CLI), Antigravity's install page (the CLI is
+  a separate install from the app) and Git's Windows page. Known limit: these pages can move; the app shows the
+  link and nothing it can check.
+
+- **D-335 The setup window and the uninstall question are photographed by Windows itself.** They are plain
+  Windows windows, so `windows/test/window-picture.ps1` waits for the window by its title and draws it with
+  PrintWindow, which leaves out the rest of the screen. The uninstall question is closed, not answered, so
+  nothing is removed. The panel is the page at `/app?panel=1` at its window's size, photographed in Edge like
+  every other state. Known limit: the panel's picture is the page, not the panel beside a real taskbar.
+
+- **D-336 The release workflow builds; a person publishes.** It has only read access and no step that creates
+  or edits a release, so nothing goes public from CI; the two files are attached to a draft release by hand.
+  It refuses a version other than the one in `packages/core/package.json`, and a test checks that the app and
+  the installer carry that same version, because the app's update check compares the release's tag with its
+  own. The version typed in reaches scripts only through an environment variable. Known limit: the installer is
+  unsigned, so SmartScreen warns until it is signed.
+
+- **D-337 The first-time run drives the real page in Edge against the installed engine.** It runs the installed
+  Node and cli-baton, not the checkout, so it tries what a person downloads. It presses buttons by their words,
+  so a renamed or missing button fails it, and each step's failure says where a person would have been stuck.
+  Known limit: the agents are stand-ins, so it shows the flow, not a real agent's work or sign-in.
+
+- **D-338 The app words an unfinished task by how it ended, not by its log.** Seen in the first-time run on a
+  clean runner (D-337). Endings whose summary is already a sentence (no progress, no agent could start) keep
+  it; the others get one plain clause from the relay's status and test count. The dashboard page and the
+  report still show the full summary.
+
+- **D-339 The app checks that an existing install can serve it before using it.** It looks for the app's page in
+  that install's files rather than asking its dashboard, so the check costs nothing at start. Settings and state
+  live in the same folders for both copies, so nothing moves. CI tries it with a checkout of 06fa2ee as the
+  existing install. Known limit: the older install's own watcher at login keeps running, and the app's watcher
+  defers to it through the usual lock.
+
+- **D-340 When unsure whether another cli-baton is installed, the uninstaller leaves cli-baton's own things.**
+  Its hooks, skills and watcher at login can't be told apart by who added them, so they go only when the app's
+  copy is the only cli-baton found. A `cli-baton` command on PATH counts even when its files can't be followed.
+  Known limit: an install that is neither on PATH nor in the usual folders isn't seen.
+
+- **D-341 Every reader of the takeover setting counts the start at login's `--relay`.** It stays below your
+  own setting (D-289), so turning the switch off still wins. A watcher started without `--relay` reads the
+  start at login at every limit, as it reads your settings.
+
+- **D-342 The uninstaller's copy and its last clean-up run from the temp folder, not from the copy's folder.**
+
+- **D-343 No answer the window waits for depends on an agent answering: live usage reads run beside it, and
+  detection gives each agent its own 5 seconds.**
+
+- **D-344 A wait for a reset ends by the clock: it looks at least every 30 seconds, so sleep and clock changes
+  end it on time.** A clock set back by hand makes it wait longer, as the reset is said in clock time.
+
+- **D-345 The dashboard checks the Host header on every request, not only when reachable from other devices.**
+
+- **D-346 An update is only this project's own newer release, held from its checksum check to its start, and the
+  installer never goes backwards.** Uninstalling first is the way back to an older version.
+
+- **D-347 A report for asking for help is built on the computer, cleaned of anything that names a person,
+  place, project or secret, and only ever copied to the clipboard.**
+
+- **D-348 A checker's failed proof is shown to it once before an agent's turn is spent on it; never twice.**
+
+- **D-349 A browser is opened with a one-time code, never the token.**
+
+- **D-351 Measurements of real sessions are taken where the sessions are, and only numbers and the agents' own
+  field names leave the computer.** Folder and file names an agent didn't choose read `<dir>` and `<file>`; a
+  key that isn't a field name, or belongs to a map from names to things, reads `<key>`.
+
+- **D-352 The timeline draws only what happened when it happened: getting ready before the first turn, and
+  each turn from its recorded start.** A turn recorded before D-352 has only its end and is drawn as before.
+
+- **D-353 A failing test's name is what identifies it across runs: its file and title, never its duration.**
+
+- **D-354 Accepting changed tests is the user's answer, not a task: it costs no turn when nothing else was wrong.**
+
+- **D-355 When only the original tests' expectations stand in the way, the user is asked, not told it failed.**
+  Whether the goal changes what those tests check is the user's call; the relay shows what changed and offers
+  both answers.
+
+- **D-356 Naming agents with `--on` also names who may see the code to check it.** Someone who names agents
+  may not want their code sent anywhere else.
+
+- **D-357 A check that doesn't fit a checker's command line is read by the checker, not cut.** Leaving out the
+  diff keeps the requirements and the tests whole; the checker reads the change itself, read-only.
+
+- **D-358 The app's texts are written for the app, not cut from the relay's log.** The log line stays for the
+  terminal and the summary; the screen gets a reason of a few words.
+
+- **D-359 The raw turns of a hand-over get a budget of about 12,000 tokens; the rest goes to a file beside it.**
+  The structured part says what the older turns decided; their full words stay readable, not sent.
+
+- **D-360 The app may make a folder a git project, on one press, and shows what it commits first.** The other
+  answer, telling a desktop-app user to open a terminal, stopped the person the app is for at the first limit.
+  The commit takes only files that aren't left out, so nothing secret or built goes into the history.
+
+- **D-361 Text from a project or an agent is shown, never run.** A branch, a relay's id, a folder or a link
+  read from a project's files goes into a command to paste only when it is a plain name, and is a link only
+  when it is an https address; otherwise it is shown as text. Those files can come with a cloned repository,
+  so they are treated like anything else a project says.
+
+- **D-362 Keep it runs no git hooks and opens no editor.** The work was already checked by the project's tests and
+  checks. A hook that edits files or waits for an answer would leave a half-done step behind a window with no
+  terminal to answer it, and a failing one would stop Keep it with a message the person can't act on. Git runs with
+  an empty hooks folder and `GIT_EDITOR=true`, and every message is given with `-m`.
+
+- **D-363 The changes are read one file at a time, when it is opened.** Reading every file's lines with the report
+  would make every refresh of the open app as heavy as the work is large; one file on a press costs one git
+  process, only for the person looking.
+
+- **D-364 What an agent is on comes from its own output, and is written at most every 4 seconds.** Asking an agent
+  costs a turn's worth of usage, and its log is already being read line by line. Writing on every line would make
+  the page read the relay's record again at every refresh of a busy turn, for no gain.
+
+- **D-365 A person's words go to the agent as one argument, `--correct=<words>`.** `--correct` already takes them
+  and records them as what was asked. As one argument that cli-baton takes out before it reads options, and passed
+  by `spawn` without a shell, nothing in them is read as an option or a command on any system. (`--correct <words>`
+  as two arguments still works from a terminal, where the person chooses the words themselves.)
+
+- **D-366 The app asks notify setup's own questions.** One setup code for the command and the page: each question
+  carries how a screen shows it (a button where a terminal waits for Enter, a label, what an empty answer means),
+  each service what it needs and its own help page, and the page answers one question at a time over the
+  token-only `/phone` endpoints.
+
+- **D-367 Keep it and Undo it are tried against random repositories, with a stop at every step.** Each rule (never
+  lose an unsaved byte, never leave git in the middle of something, a refusal changes nothing) is checked after
+  every action, rather than in a list of cases someone thought of, since what it found was in none of them. Cases
+  are fixed by a seed, so each one can be repeated, and the ones that found something stay in the normal tests.
+
+- **D-368 The app speaks to someone who doesn't use git.** "Branch", "commit" and "merge" appear only where the
+  person chose the git view (the details and the commands to copy). Everywhere else the words say what happens to
+  their own work.
+
+- **D-369 A process is its number and when it started.** `relay: a process a turn leaves running is stopped` failed
+  now and then on Windows. Under load on CI it failed in about 2 of 100 runs, and each time the relay had stopped the
+  process: its number was in use again when the test looked. The test now looks at the process's log on Windows. No
+  case of a wrong program being stopped was seen; the code allowed it.

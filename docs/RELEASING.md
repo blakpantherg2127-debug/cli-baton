@@ -57,7 +57,7 @@ update. Nothing here is automatic: every step that publishes something is done b
 6. Download the installer from the draft and run step 5 of "Before" with it.
 7. **Publish release** (not as a pre-release). From then on, installed apps that check for updates offer it.
 8. Optionally, publish to npm: `npm publish -w cli-baton` (needs an npm account with two-factor sign-in).
-9. Take the README's Windows section out of draft (#314) so it links to the release.
+9. Check that the download link in the README gets the new installer.
 
 ## Signing the installer
 
