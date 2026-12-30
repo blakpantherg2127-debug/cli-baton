@@ -56,9 +56,9 @@ test("cli-baton app serves the app's page and opens it with a one-time code; the
 });
 
 test("on Linux a one-time code works only for a program of the same user: another user who read it from the browser's command line gets nothing", async () => {
-  const me = typeof process.getuid === "function" ? process.getuid() : 1000;
+  const me = 1000;
   let owner = me + 1;
-  const s = await serveDashboard({ gateway: gw(), token, port: 0, cwds: () => [], peerOwner: () => owner });
+  const s = await serveDashboard({ gateway: gw(), token, port: 0, cwds: () => [], peerOwner: () => owner, me });
   try {
     const code = s.once();
     const r = await exchange(s, code);

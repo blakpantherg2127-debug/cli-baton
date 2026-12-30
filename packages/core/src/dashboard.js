@@ -740,7 +740,7 @@ function readBody(req, limit = 16384) {
 }
 
 /** Starts the dashboard. Returns { url, close }. `launch` starts a resumed relay (see launchResume); tests pass their own. */
-export async function serveDashboard({ gateway, token, host = "127.0.0.1", port = 4120, cwds = () => [], alive, launch = launchResume, launchPickup = launchPickupRelay, launchPr = launchOpenPr, launchCli = launchCliCommand, openFolder = openFolderHere, remote = null, now: clock = Date.now, peerOwner = (req) => connectionOwner(req.socket) }) {
+export async function serveDashboard({ gateway, token, host = "127.0.0.1", port = 4120, cwds = () => [], alive, launch = launchResume, launchPickup = launchPickupRelay, launchPr = launchOpenPr, launchCli = launchCliCommand, openFolder = openFolderHere, remote = null, now: clock = Date.now, peerOwner = (req) => connectionOwner(req.socket), me = typeof process.getuid === "function" ? process.getuid() : null }) {
   if (!LOOPBACK.has(host)) throw new GatewayError(`refusing to listen on ${host}: the dashboard is loopback only`, { code: "CONFIG_INVALID" });
   if (!token) throw new GatewayError("the dashboard needs a token", { code: "CONFIG_INVALID" });
   // Another device (D-186): only with remote set (dashboard --lan or --tailscale), only private LAN
@@ -846,7 +846,7 @@ export async function serveDashboard({ gateway, token, host = "127.0.0.1", port 
         // Another user's program that read the code from the browser's command line (Linux) gets nothing, and the
         // code still works for the browser (D-361).
         const owner = peerOwner(req);
-        if (owner != null && typeof process.getuid === "function" && owner !== process.getuid()) return send(403, { ok: false, reason: "that link was opened by another user of this computer" });
+        if (owner != null && me != null && owner !== me) return send(403, { ok: false, reason: "that link was opened by another user of this computer" });
         let ask;
         try { ask = JSON.parse(await readBody(req, 256)); } catch (e) { return send(e.status ?? 400, { ok: false, reason: "the request is not JSON" }); }
         const code = String(ask?.code ?? ""), until = onceCodes.get(code);
