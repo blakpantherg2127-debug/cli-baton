@@ -8,6 +8,12 @@
   as `/resume`, only for a relay the dashboard lists with a question). `status`, `back` and the phone message
   say the same; the phone sends it under the same setting as stuck. A resume, whatever its answer, takes the
   question away. Found for real: correct work was shown as a failure.
+  The list is what "Accept" is pressed on, so it shows everything: a check that was taken out ("Removed"), a test
+  that is now skipped and a deleted test file come first, and the sentence says them too ("it changed what 1
+  existing test expects and removed 2 checks"). A long line (a snapshot of several thousand characters) shows the
+  part that differs with some text around it, and the test's name from the snapshot's key. Imports, comments and
+  changes of spacing only are left out and not counted. Past 20, the list says how many more and gives the
+  `git diff` that shows them all.
 
 ## Decision
 - **D-355 When only the original tests' expectations stand in the way, the user is asked, not told it failed.**

@@ -47,7 +47,9 @@ test("a question is answered from the page: Accept resumes with the changes acce
   try {
     const post = (body) => fetch(s.url + "/answer", { method: "POST", headers: { authorization: "Bearer app-page-token-0123456789abcd", "content-type": "application/json", origin: s.url }, body: JSON.stringify(body) });
     const report = await (await fetch(s.url + "/dashboard.json", { headers: { authorization: "Bearer app-page-token-0123456789abcd" } })).json();
-    assert.deepEqual(report.finished.find((r) => r.ref === "q1").question, { tests: 1, changes: question.changes });
+    const q = report.finished.find((r) => r.ref === "q1").question;
+    assert.deepEqual([q.changed, q.removed, q.more], [1, 0, 0]);
+    assert.deepEqual(q.changes, [{ kind: "changed", file: "a.test.js", old: "expect(x).toBe(1)", new: "expect(x).toBe(2)", name: null }]);
     assert.equal((await post({ project: proj, id: "q1", answer: "accept" })).status, 200);
     assert.deepEqual(calls[0], { cwd: proj, id: "q1", extra: ["--allow-test-changes"] });
     assert.equal((await post({ project: proj, id: "q1", answer: "refuse" })).status, 200);

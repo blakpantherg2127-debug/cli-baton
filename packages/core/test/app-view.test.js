@@ -152,6 +152,10 @@ test("changed test expectations are a question, not a failure: each change, and 
   assert.equal(n.title, "“show zero without a sign, everywhere” is ready, with a question");
   assert.equal(n.line, "It changed what 4 existing tests expect.");
   assert.deepEqual(n.changes, q.changes);
+  // A removed check is said in the sentence, and a list cut at 20 says how many more and how to see them.
+  const more = appView(base({ finished: [relay({ ...r, question: { changed: 4, removed: 2, more: 10, command: "git diff abc HEAD -- .", changes: [{ kind: "removed", file: "a.test.js", old: "expect(refund).toBe(0);" }] } })] }), opts).needs[0];
+  assert.equal(more.line, "It changed what 4 existing tests expect and removed 2 checks.");
+  assert.deepEqual([more.more, more.command], [10, "git diff abc HEAD -- ."]);
   assert.deepEqual(n.actions.map((a) => [a.label, a.path, a.body.answer]), [["Accept the changes", "/answer", "accept"], ["Not this way", "/answer", "refuse"]]);
   assert.ok(!v.needs.some((x) => x.kind === "failed"), "it isn't listed as a failure too");
 });

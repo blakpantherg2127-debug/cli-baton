@@ -155,7 +155,7 @@ function needsList(report, now, clock, agents = []) {
     if (r.dismissed || r.status === "done" || now - (r.endedAt ?? 0) > 7 * 24 * H) continue;
     if (r.question) { // ready, with a question (D-355): not a failure
       const words = questionWords(r.question), at = { project: r.path, id: String(r.ref) };
-      out.push({ kind: "question", title: `${quoted(r.goal)} is ready, with a question`, line: `${words[0].toUpperCase()}${words.slice(1)}.`, changes: r.question.changes ?? [], at: r.endedAt ?? null,
+      out.push({ kind: "question", title: `${quoted(r.goal)} is ready, with a question`, line: `${words[0].toUpperCase()}${words.slice(1)}.`, changes: r.question.changes ?? [], more: r.question.more || 0, command: r.question.command ?? null, at: r.endedAt ?? null,
         headline: `${quoted(r.goal)} is ready, with a question: ${words}.`,
         actions: [{ label: "Accept the changes", path: "/answer", body: { ...at, answer: "accept" } }, { label: "Not this way", path: "/answer", body: { ...at, answer: "refuse" } }] });
       continue;

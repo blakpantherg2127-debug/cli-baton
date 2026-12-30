@@ -156,6 +156,16 @@ export function turnSpans(st, now, alive) {
   else if (alive && st.inFlight?.target) out.push({ agent: st.inFlight.target, from: Number.isFinite(st.inFlight.startedAt) ? st.inFlight.startedAt : from, to: now, live: true });
   return out;
 }
+/** A relay's question as the report gives it (D-355): counts, up to 20 changes as text, and how to see the rest. */
+function questionRow(q) {
+  const n = (x) => (Number.isFinite(x) ? x : 0), str = (x) => (x == null ? null : String(x));
+  const kinds = new Set(["changed", "removed", "skipped", "deleted"]);
+  return {
+    tests: q.tests ?? null, changed: n(q.changed ?? q.tests), removed: n(q.removed), skipped: n(q.skipped), deleted: n(q.deleted), more: n(q.more),
+    command: typeof q.command === "string" ? q.command.slice(0, 400) : null,
+    changes: (q.changes ?? []).slice(0, 20).map((c) => ({ kind: kinds.has(c.kind) ? c.kind : "changed", file: String(c.file ?? ""), old: str(c.old), new: str(c.new), name: str(c.name) }))
+  };
+}
 /** What a relay is called: its id, or its branch when it works in your checkout and has none (D-297). */
 const refOf = (st) => st.id ?? st.branch ?? null;
 function relayRow(st, project, now, alive) {
@@ -178,7 +188,7 @@ function relayRow(st, project, now, alive) {
     // Relays from before D-168 stored git's progress lines in their message; shown without them.
     summary: st.summary ? gitError(st.summary) : null,
     // Ready, with a question (D-355): it changed what existing tests expect, each change old and new.
-    question: st.question?.kind === "test-changes" && FINISHED.has(st.status) ? { tests: st.question.tests ?? null, changes: (st.question.changes ?? []).slice(0, 20).map((c) => ({ file: String(c.file ?? ""), old: String(c.old ?? ""), new: String(c.new ?? "") })) } : null,
+    question: st.question?.kind === "test-changes" && FINISHED.has(st.status) ? questionRow(st.question) : null,
     dismissed: Boolean(st.dismissedAt),
     // An in-place relay from before D-216 has no merge check: its target is the branch it started from.
     merge: st.merge ? { into: st.merge.into, clean: st.merge.clean, conflicts: st.merge.conflicts ?? [] } : !st.worktree && st.startBranch && st.branch ? { into: st.startBranch, clean: null, conflicts: [] } : null,

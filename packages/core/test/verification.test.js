@@ -254,10 +254,12 @@ test("only the original tests fail and the agent, told so, changed nothing: the 
   assert.match(st.summary, /ready, with a question: it changed what 2 existing tests expect\./);
   assert.match(st.summary, /relay --resume --allow-test-changes/);
   assert.doesNotMatch(st.summary, /isn't verified/);
-  assert.deepEqual(st.question, { kind: "test-changes", tests: 2, changes: [
-    { file: "tests/a.js", old: ORIG_A.trim(), new: FIT_A.trim() },
-    { file: "tests/b.js", old: ORIG_B.trim(), new: FIT_B.trim() }
+  const { command, ...q } = st.question;
+  assert.deepEqual(q, { kind: "test-changes", tests: 2, changed: 2, removed: 0, skipped: 0, deleted: 0, more: 0, changes: [
+    { kind: "changed", file: "tests/a.js", old: ORIG_A.trim(), new: FIT_A.trim() },
+    { kind: "changed", file: "tests/b.js", old: ORIG_B.trim(), new: FIT_B.trim() }
   ] });
+  assert.match(command, /^git diff [0-9a-f]{12} HEAD -- tests\/a\.js tests\/b\.js$/, "how to see every change");
   // A resume, whatever its answer, takes the question away.
   const again = await run(dir, [() => {}], { resume: true, goal: undefined, allowTestChanges: true, check: undefined });
   assert.equal(again.st.question, undefined);

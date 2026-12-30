@@ -1404,8 +1404,10 @@ async function runRelay(gw, o) {
       const usersCall = st.verifyFailures >= 2 && ver.problems.every((p) => p.startsWith(OLD_TESTS_FAIL));
       // Then it isn't a failure but a question (D-355): the work is ready if the goal changes those expectations.
       if (usersCall && passesTask(st, lastTests) && ver.oldTests?.changes) {
-        const changes = ver.oldTests.changes, tests = ver.oldTests.failures?.length || ver.oldTests.failed || changes.length || ver.oldTests.files.length;
-        st.question = { kind: "test-changes", tests, changes };
+        const c = ver.oldTests.changes;
+        // Counted from what changed in them (imports, comments and spacing left out), not from the failing tests.
+        const changed = c.changed || (c.removed || c.skipped || c.deleted ? 0 : ver.oldTests.failures?.length || ver.oldTests.failed || ver.oldTests.files.length);
+        st.question = { kind: "test-changes", tests: changed, changed, removed: c.removed, skipped: c.skipped, deleted: c.deleted, more: c.more, command: c.command, changes: c.list };
         return await finish("stuck", `${stands(st)}, and the work is ready, with a question: ${questionWords(st.question)}. If the goal changes what they check, accept the changes with \`cli-baton relay --resume --allow-test-changes\`; if not, \`cli-baton relay --resume --correct "keep what the existing tests expect"\` has the code changed instead. Work so far is on ${st.branch}.`);
       }
       if (usersCall || st.verifyFailures >= stallWindow) return await finish("stuck", `${stands(st)}, but the task isn't verified after ${st.verifyFailures} tries on the same code: ${ver.problems.join("; ")}. Work so far is on ${st.branch}.`);
@@ -2561,7 +2563,14 @@ async function oldTestsStillPass(gw, st, o, info) {
     const r = await rerunIfFlaky(st, await once(), once, info, { always: true, twice: true });
     const ok = passes(r);
     // What the work changed in them, old and new, for the user's question (D-355).
-    const changes = ok ? [] : expectationChanges((await git(o.cwd, ["diff", "-U0", "--no-color", ref, "HEAD", "--", ...files], o.signal)).out);
+    // Deleted test files are listed too, though there is nothing of them to run.
+    let changes = null;
+    if (!ok) {
+      const del = (await git(o.cwd, ["diff", "--name-only", "--diff-filter=D", ref, "HEAD"], o.signal)).out.split(/\r?\n/).filter((f) => f && (TEST_FILE.test(f) || TEST_DATA.test(f)));
+      changes = expectationChanges((await git(o.cwd, ["diff", "-U0", "--no-color", ref, "HEAD", "--", ...files, ...del], o.signal)).out);
+      const all = [...files, ...del];
+      changes.command = `git diff ${String(ref).slice(0, 12)} HEAD -- ${all.length <= 8 ? all.join(" ") : "."}`;
+    }
     return { files, ok, failures: failNames(r), ...(ok ? {} : { failed: r?.failed ?? 0, changes }) };
   } finally {
     await git(o.cwd, ["checkout", "HEAD", "--", ...files], o.signal);

@@ -155,14 +155,21 @@ function fitLabel(labels, px) {
   return labels.find((t) => measure.measureText(t).width <= px) ?? "";
 }
 
-/** A question's changed test expectations (D-355), each old and new; all text from the project, set as text only. */
+/** A question's changed test expectations (D-355): removed and skipped checks first, then each change old and new. All text from the project, set as text only. */
+const CHANGE_TAGS = { removed: ["Removed"], skipped: ["Was", "Now skipped"], deleted: [], changed: ["Was", "Now"] };
 function changeList(n) {
   if (!n.changes?.length) return null;
-  return el("ul", { class: "changes" }, n.changes.map((c) => el("li", {}, [
-    el("small", { class: "file", text: c.file }),
-    el("div", { class: "was" }, [el("span", { class: "tag", text: "Was" }), el("code", { text: c.old })]),
-    el("div", { class: "now" }, [el("span", { class: "tag", text: "Now" }), el("code", { text: c.new })])
-  ])));
+  const row = (cls, tag, text) => el("div", { class: cls }, [el("span", { class: "tag", text: tag }), el("code", { text })]);
+  const items = n.changes.map((c) => {
+    const [was, now] = CHANGE_TAGS[c.kind] ?? CHANGE_TAGS.changed;
+    return el("li", { class: c.kind === "changed" ? null : "gone" }, [
+      el("small", { class: "file", text: c.kind === "deleted" ? `Deleted test file: ${c.file}` : c.name ? `${c.file} · ${c.name}` : c.file }),
+      c.old != null && was ? row("was", was, c.old) : null,
+      c.new != null && now ? row("now", now, c.new) : null
+    ]);
+  });
+  if (n.more) items.push(el("li", { class: "more" }, [el("small", { text: `And ${n.more} more.${n.command ? " This shows them all:" : ""}` }), n.command ? el("code", { text: n.command }) : null]));
+  return el("ul", { class: "changes" }, items);
 }
 
 function actionButtons(actions, quietFrom = 1) {
