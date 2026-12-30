@@ -170,7 +170,7 @@ test("a finished task without GitHub: no pull request button, and how to get the
   assert.deepEqual(f.changed, changed);
   assert.deepEqual(f.commands.map((c) => [c.label, c.command]), [
     ["Look at the changes", 'git -C "C:\\work\\shop" diff main...baton/relay-7'],
-    ["Keep the work", 'git -C "C:\\work\\shop" merge baton/relay-7']
+    ["Keep the work, in main", 'git -C "C:\\work\\shop" merge baton/relay-7']
   ]);
   assert.ok(f.actions.some((a) => a.label === "Open the folder" && a.path === "/open-folder"));
   // While a pull request is being opened, and once opening it failed.
@@ -179,6 +179,22 @@ test("a finished task without GitHub: no pull request button, and how to get the
   assert.ok(!opening.actions.some((a) => a.path === "/pr"));
   const failed = appView(base({ finished: [relay({ ...r, prReady: true, prWhy: null, prProblem: "gh isn't signed in: run gh auth login" })] }), opts).finished[0];
   assert.equal(failed.prState, "No pull request: gh isn't signed in: run gh auth login.");
+});
+
+test("Keep the work says which branch it goes into, switches there first when needed, and is offered only for plain names (found by hand)", () => {
+  const changed = { files: [{ file: "a", added: 1, removed: 0 }], added: 1, removed: 0, more: 0 };
+  const r = relay({ phase: "finished", status: "done", endedAt: NOW - H, merged: false, branch: "baton/relay-7", merge: { into: "main" }, repo: "C:\\work\\shop", prReady: false, changed, checkedOut: "baton/relay-7" });
+  const f = appView(base({ finished: [r] }), opts).finished[0];
+  assert.deepEqual(f.commands.map((c) => [c.label, c.command]), [
+    ["Look at the changes", 'git -C "C:\\work\\shop" diff main...baton/relay-7'],
+    ["Go to main first", 'git -C "C:\\work\\shop" switch main'],
+    ["Keep the work, in main", 'git -C "C:\\work\\shop" merge baton/relay-7']
+  ]);
+  const onMain = appView(base({ finished: [relay({ ...r, checkedOut: "main" })] }), opts).finished[0];
+  assert.deepEqual(onMain.commands.map((c) => c.label), ["Look at the changes", "Keep the work, in main"]);
+  for (const bad of [{ branch: "x;rm -rf ~" }, { branch: "x&calc" }, { branch: "x$(id)" }, { merge: { into: "m`id`" } }, { repo: 'C:\\a"&calc&"' }, { repo: "/tmp/$(id)" }]) {
+    assert.deepEqual(appView(base({ finished: [relay({ ...r, ...bad })] }), opts).finished[0].commands, [], JSON.stringify(bad));
+  }
 });
 
 test("changed test expectations are a question, not a failure: each change, and Accept or Not this way (D-355)", () => {

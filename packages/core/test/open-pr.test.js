@@ -197,6 +197,21 @@ test("a project without GitHub isn't offered a pull request: the report says why
   assert.match(noGh.finished[0].prWhy, /GitHub's command gh isn't installed/);
 });
 
+test("Review reads which branch the folder is on, and reads a task's changes once until it runs again (found by hand)", async () => {
+  // Every 15 seconds `git diff` ran again for every unmerged task; and "Keep the work" merged into whatever was checked out.
+  const { r, gw } = unmerged();
+  git(r, "switch", "-q", "baton/relay-x");
+  const first = (await dashboardReport(fakeGw(), { cwds: [r], quota: false, sessions: false })).finished[0];
+  assert.equal(first.checkedOut, "baton/relay-x", "the folder is still on the task's own branch");
+  writeFileSync(join(r, "c"), "3"); git(r, "add", "-A"); git(r, "commit", "-qm", "c");
+  const again = (await dashboardReport(fakeGw(), { cwds: [r], quota: false, sessions: false })).finished[0];
+  assert.equal(again.changed.files.length, 1, "the same task, not read again");
+  const relay = readRelay(gw, "x");
+  writeRelay(gw, { ...relay, endedAt: relay.endedAt + 1000 });
+  const ranAgain = (await dashboardReport(fakeGw(), { cwds: [r], quota: false, sessions: false })).finished[0];
+  assert.equal(ranAgain.changed.files.length, 2, "the task ran again, so it is read again");
+});
+
 test("the button follows what it started: opening while it runs, and the reason once it stopped without one", async () => {
   const { r } = unmerged();
   const live = new Set();

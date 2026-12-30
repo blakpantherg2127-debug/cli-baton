@@ -3,7 +3,7 @@
 // reset time, what the relays spent, and every task's verification result. Loopback only; the
 // page holds no data, and /dashboard.json needs the bearer token (passed in the URL fragment, which
 // never reaches a server log), like `quota --serve`.
-import { prReady, changedFiles } from "./pr-ready.js";
+import { prReady, changedFiles, checkedOutBranch } from "./pr-ready.js";
 import { many, NEEDS_YOU, windowLabel, limitName } from "./words.js";
 import { createServer } from "node:http";
 import { randomBytes } from "node:crypto";
@@ -296,8 +296,12 @@ export async function dashboardReport(gw, { cwds = [], projects = null, now = Da
     .map(async (r) => { r.merged = await mergedInto(r.repo, r.branch, r.merge.into); }));
   // Done work not merged yet: what it changed, and whether a pull request can be opened here (found by hand:
   // "Review" showed nothing to review, and "Open a pull request" failed without a word).
+  const onBranch = new Map();
   await Promise.all(finished.filter((r) => r.merged === false && !r.pr).map(async (r) => {
-    r.changed = await changedFiles(r.repo, r.merge.into, r.branch).catch(() => null);
+    r.changed = await changedFiles(r.repo, r.merge.into, r.branch, r.endedAt ?? null).catch(() => null);
+    // Which branch the folder is on, so "Keep the work" can say where it goes (one read per folder).
+    if (!onBranch.has(r.repo)) onBranch.set(r.repo, checkedOutBranch(r.repo).catch(() => null));
+    r.checkedOut = await onBranch.get(r.repo);
     const ready = await prReady(r.repo, gw.env ?? process.env, now).catch(() => ({ ok: false, why: null }));
     r.prReady = ready.ok; r.prWhy = ready.ok ? null : ready.why ?? null;
   }));

@@ -25,8 +25,28 @@ async function read(repo, env) {
   return { ok: true };
 }
 
-/** The files a branch changed against its target, with lines added and removed: at most 30, and how many more. */
-export async function changedFiles(repo, into, branch) {
+/** The branch a folder has checked out, or null (a detached head, or no repository). */
+export async function checkedOutBranch(repo) {
+  const out = await runProcess({ bin: "git", args: ["symbolic-ref", "--quiet", "--short", "HEAD"], cwd: repo, timeoutMs: 15000 }).then((x) => (x.code === 0 ? String(x.stdout).trim() : null), () => null);
+  return out || null;
+}
+
+const diffs = new Map();
+
+/**
+ * The files a branch changed against its target, with lines added and removed: at most 30, and how many more.
+ * Read once for each task and kept: `ran` (the task's end time) is part of the key, so a task that ran again
+ * is read again. Found by hand: it ran for every unmerged task at each refresh, every 15 seconds.
+ */
+export async function changedFiles(repo, into, branch, ran = null) {
+  const key = ran == null ? null : JSON.stringify([repo, into, branch, ran]);
+  if (key && diffs.has(key)) return diffs.get(key);
+  const r = await readChanged(repo, into, branch);
+  if (key && r) { if (diffs.size > 200) diffs.clear(); diffs.set(key, r); }
+  return r;
+}
+
+async function readChanged(repo, into, branch) {
   const out = await runProcess({ bin: "git", args: ["diff", "--numstat", "--no-renames", `${into}...${branch}`, "--", ".", ":(exclude).clibaton"], cwd: repo, timeoutMs: 20000 }).then((x) => (x.code === 0 ? String(x.stdout) : null), () => null);
   if (out == null) return null;
   const all = out.split(/\r?\n/).filter(Boolean).map((l) => { const [a, d, ...f] = l.split("\t"); return { file: f.join("\t"), added: Number(a) || 0, removed: Number(d) || 0 }; });
