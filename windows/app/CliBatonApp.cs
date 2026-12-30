@@ -756,6 +756,7 @@ namespace CliBaton
         {
             if (type == "state") { SetState(a, b, b != null && a == "paused"); if (opts.SmokeOut != null && a != "loading" && a != "offline") SmokeState(); if (opts.MemoryOut != null && a != "loading" && a != "offline") MemoryStep(); }
             else if (type == "open") ShowWindow();
+            else if (type == "panel-size") { int h; if (panel != null && int.TryParse(a, out h)) panel.FitHeight(h); }
             else if (type == "hide") HideWindow();
             else if (type == "external") OpenExternal(a);
             else if (type == "autostart") { Autostart.Set(a == "on"); window.SendHost(); }
@@ -1105,6 +1106,27 @@ namespace CliBaton
 
         public void Refresh(Engine e) { if (ready && Visible) view.CoreWebView2.PostWebMessageAsJson("{\"type\":\"refresh\"}"); }
 
+        /// <summary>
+        /// As high as what is in it (found by hand: two scroll bars): the page says its height in CSS pixels; never more
+        /// than most of the screen, where the page scrolls once, up and down only. By the clock at the bottom, it grows upward.
+        /// </summary>
+        public void FitHeight(int cssPixels)
+        {
+            if (cssPixels <= 0) return;
+            var area = Screen.FromControl(this).WorkingArea;
+            double zoom = 1;
+            try { if (ready) zoom = view.ZoomFactor; } catch (Exception) { }
+            float dpi = 96;
+            try { using (var g = CreateGraphics()) dpi = g.DpiY; } catch (Exception) { }
+            var h = (int)Math.Ceiling(cssPixels * zoom * dpi / 96.0);
+            h = Math.Max(160, Math.Min(h, (int)(area.Height * 0.85)));
+            if (Math.Abs(h - Height) <= 1) return;
+            var atBottom = Top + Height >= area.Bottom - 16;
+            Height = h;
+            if (atBottom) Top = area.Bottom - Height - 8;
+            else if (Top + Height > area.Bottom - 8) Top = Math.Max(area.Top + 8, area.Bottom - Height - 8);
+        }
+
         public void ShowNearTray()
         {
             var area = Screen.FromPoint(Cursor.Position).WorkingArea;
@@ -1166,6 +1188,7 @@ namespace CliBaton
             if (type == "state") app.FromPage("state", Json.Str(json, "mood"), Json.Str(json, "headline"));
             else if (type == "external") app.FromPage("external", Json.Str(json, "url"), null);
             else if (type == "autostart") app.FromPage("autostart", Json.Str(json, "on"), null);
+            else if (type == "panel-size") app.FromPage("panel-size", Json.Str(json, "height"), null);
             else if (type == "open" || type == "hide" || type == "update-check" || type == "update-install" || type == "uninstall" || type == "ready" || type == "copy-report") app.FromPage(type, null, null);
         }
 

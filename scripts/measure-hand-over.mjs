@@ -209,7 +209,24 @@ async function shapes() {
       const merged = values.reduce((m, v) => merge(m, shapeOf(v, keyCounts)), null);
       out(`  shape of ${p} (${values.length} records): ${render(merged)}`);
     }
-    for (const db of files.filter((f) => /\.(db|sqlite|sqlite3)$/i.test(f))) await tables(db, maskPath(db.slice(root.length + 1)));
+    // The same table of one kind of database, in many databases, is one line (found for real: 4,162 lines).
+    const joined = new Map();
+    for (const db of files.filter((f) => /\.(db|sqlite|sqlite3)$/i.test(f))) {
+      const label = maskPath(db.slice(root.length + 1));
+      const found = await tables(db);
+      if (!found) { const j = joined.get(`${label}|unreadable`) ?? { label, unreadable: true, dbs: 0 }; j.dbs++; joined.set(`${label}|unreadable`, j); continue; }
+      for (const t of found) {
+        const key = `${label}|${t.name}|${t.cols.join(",")}`;
+        const j = joined.get(key) ?? { label, name: t.name, cols: t.cols, dbs: 0, min: Infinity, max: 0, all: 0 };
+        j.dbs++; j.min = Math.min(j.min, t.rows); j.max = Math.max(j.max, t.rows); j.all += t.rows; joined.set(key, j);
+      }
+    }
+    for (const j of joined.values()) {
+      const where = j.dbs === 1 ? "" : `in ${j.dbs} databases, `;
+      if (j.unreadable) { out(`  table ${j.label}: ${where}unreadable`); continue; }
+      const rows = j.dbs === 1 ? `${j.all} rows` : `${j.min === j.max ? j.min : `${j.min}-${j.max}`} rows (${j.all} in all)`;
+      out(`  table ${j.label} ${j.name}: ${where}${rows}, columns ${j.cols.join(", ")}`);
+    }
   }
 }
 
@@ -285,21 +302,22 @@ function render(s, depth = 0) {
   return s.t;
 }
 
-/** A database's tables: their columns and types as the agent defined them, and how many rows. */
-async function tables(file, label) {
+/** A database's tables: their columns and types as the agent defined them, and how many rows; null when unreadable. */
+async function tables(file) {
   const emit = process.emitWarning;
   process.emitWarning = (w, ...rest) => (/SQLite/i.test(String(w?.message ?? w)) ? undefined : emit.call(process, w, ...rest));
   let db;
   try {
     const { DatabaseSync } = await import("node:sqlite");
     db = new DatabaseSync(file, { readOnly: true });
+    const found = [];
     for (const { name } of db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name").all()) {
       if (!SAFE_KEY.test(name)) continue;
       const cols = db.prepare(`PRAGMA table_info("${name}")`).all().filter((c) => SAFE_KEY.test(c.name)).map((c) => `${c.name} ${String(c.type || "any").toLowerCase().replace(/[^a-z0-9 ]/g, "")}`);
-      const rows = db.prepare(`SELECT count(*) AS n FROM "${name}"`).get().n;
-      out(`  table ${label} ${name}: ${rows} rows, columns ${cols.join(", ")}`);
+      found.push({ name, cols, rows: db.prepare(`SELECT count(*) AS n FROM "${name}"`).get().n });
     }
-  } catch { out(`  table ${label}: unreadable`); } finally { try { db?.close(); } catch { /* closed */ } process.emitWarning = emit; }
+    return found;
+  } catch { return null; } finally { try { db?.close(); } catch { /* closed */ } process.emitWarning = emit; }
 }
 
 // ---------------------------------------------------------------------------------------------- files
