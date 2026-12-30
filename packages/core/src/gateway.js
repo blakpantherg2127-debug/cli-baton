@@ -492,6 +492,8 @@ export class Gateway {
         fullAccess: opts.allowEdits === true && opts.mode === "agent" && this.fullAccess(opts)
       };
       const ctx = this.baseCtx(attemptSignal, timeoutMs, invokeReq.mode === "agent" ? pythonPathFirst(invokeReq.cwd, this.env) : this.env);
+      // What the agent is doing right now (D-364), from its own output, for whoever asked to hear it.
+      if (typeof opts.onActivity === "function") ctx.activity = (a) => opts.onActivity({ ...a, target: id });
       const t0 = this.now();
       this.emit("attempt", { requestId, target: id, alias, native: native.resumeId ? "resume" : native.newId ? "new" : "none", contextTokens: compiled.tokens, sessionId: session?.id });
       let result;

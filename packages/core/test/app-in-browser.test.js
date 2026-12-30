@@ -41,9 +41,11 @@ test("cli-baton app serves the app's page and opens it with a one-time code; the
   let out = "";
   p.stdout.on("data", (d) => (out += d)); p.stderr.on("data", (d) => (out += d));
   try {
-    for (let i = 0; i < 120 && !existsSync(opened); i++) await new Promise((r) => setTimeout(r, 250));
-    assert.ok(existsSync(opened), `it opened nothing: ${out}`);
-    const url = readFileSync(opened, "utf8").trim();
+    // The file can be there a moment before what is written in it (seen on macOS): wait for the address itself.
+    const written = () => existsSync(opened) && readFileSync(opened, "utf8").trim();
+    for (let i = 0; i < 120 && !written(); i++) await new Promise((r) => setTimeout(r, 250));
+    assert.ok(written(), `it opened nothing: ${out}`);
+    const url = written();
     const m = url.match(/^(http:\/\/127\.0\.0\.1:\d+)\/app#once=([\w-]+)$/);
     assert.ok(m, `it opened ${url}`);
     const token = readFileSync(join(home, "state", "server.token"), "utf8").trim();

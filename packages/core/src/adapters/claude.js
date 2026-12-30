@@ -6,6 +6,7 @@
 // Native sessions: `--session-id <uuid>` starts one under our id, `--resume <id>` continues it.
 // Claude Code keys sessions by working directory, so completion-mode calls use one stable
 // neutral directory (ctx.workDir) rather than a fresh temp dir per call.
+import { activityReader } from "../activity.js";
 import { defineAdapter, envOf } from "../adapter.js";
 import { GatewayError } from "../errors.js";
 import { findCli } from "../process.js";
@@ -197,7 +198,7 @@ async function invokeStreamJson(req, ctx, bin, onDelta) {
   let pending = "", streamed = false;
   const r = await ctx.spawn({
     bin, args, stdin: req.images?.length ? withImages(req) : req.prompt, cwd: req.mode === "agent" ? req.cwd : ctx.workDir,
-    onStdout: onDelta ? (chunk) => {
+    onStdout: onDelta || ctx.activity ? activityReader("claude", (a) => ctx.activity?.(a), onDelta ? (chunk) => {
       pending += chunk;
       let i;
       while ((i = pending.indexOf("\n")) >= 0) {
@@ -210,7 +211,7 @@ async function invokeStreamJson(req, ctx, bin, onDelta) {
           if (e?.type === "content_block_delta" && e.delta?.type === "text_delta" && e.delta.text) { onDelta(e.delta.text); streamed = true; }
         } catch { /* partial noise */ }
       }
-    } : undefined
+    } : null) : undefined
   });
   const parsed = parseClaudeStream(r.stdout, { now: ctx.now() });
   if (parsed.isError) {

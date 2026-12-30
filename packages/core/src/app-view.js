@@ -6,6 +6,7 @@
 // from the report; what the report doesn't know is said to be unknown, never guessed. Text from
 // projects and agents (goals, folder names, reasons) is passed on as data: the look escapes it.
 // No Node import here: the page loads this file as it is.
+import { runsTests, commandSteps } from "./test-commands.js";
 import { windowLabel } from "./words.js";
 import { questionWords } from "./question.js";
 
@@ -38,6 +39,43 @@ export function testsWords(summary) {
   if (!all) return null;
   if (!failed) return passed === 1 ? "1 test passes" : `${passed} tests pass`;
   return all === failed ? (failed === 1 ? "1 test fails" : `${failed} tests fail`) : `${failed} of ${all} tests fail`;
+}
+
+/** How long, in words: "2 minutes", "1 hour 5 minutes". */
+function forHow(ms) {
+  const m = Math.max(1, Math.round(ms / 60000)), h = Math.floor(m / 60), r = m % 60;
+  const mm = (n) => (n === 1 ? "1 minute" : `${n} minutes`);
+  return h ? `${h === 1 ? "1 hour" : `${h} hours`}${r ? ` ${mm(r)}` : ""}` : mm(m);
+}
+/** Quiet for this long, a turn says so: thinking, or a long command (D-364). */
+export const QUIET_MS = 5 * 60000;
+
+/**
+ * What the agent is on right now, in short lines, the most useful first (D-364): its file or command, the latest
+ * test count, how long this turn has gone. When nothing has happened for a while, a quiet line takes the first one's
+ * place. A line can have a title with the whole of it (the file's path, the whole command). From the relay's notes.
+ */
+export function nowWords(live, now, { turn = 0 } = {}) {
+  if (!live) return null;
+  const lines = [];
+  const name = (f) => String(f).split(/[\\/]/).filter(Boolean).at(-1) ?? String(f);
+  const doing = live.file ? { text: `${{ changing: "Changing", writing: "Writing", reading: "Reading" }[live.doing] ?? "Working on"} ${name(live.file)}`, title: String(live.file) }
+    : live.command ? { text: runsTests(live.command) ? "Running the tests" : `Running ${shortCommand(live.command)}`, title: String(live.command) } : null;
+  const last = Number.isFinite(live.at) ? live.at : live.since;
+  if (Number.isFinite(last) && now - last >= QUIET_MS) lines.push({ text: `Nothing new for ${forHow(now - last)}`, title: `It may be thinking, or a long command may be running${live.command ? `: ${live.command}` : "."}` });
+  else if (doing) lines.push(doing);
+  const t = live.tests, all = t ? (t.passed ?? 0) + (t.failed ?? 0) : 0;
+  if (all) lines.push({ text: t.failed ? `${t.passed} of ${all} ${all === 1 ? "test passes" : "tests pass"}` : `All ${all === 1 ? "1 test passes" : `${all} tests pass`}` });
+  if (Number.isFinite(live.since)) lines.push({ text: `${turn > 1 ? `Turn ${turn}, ` : ""}${forHow(now - live.since)} so far` });
+  return { lines };
+}
+/** A long command, cut to what it does: its first step, at most a few words. */
+function shortCommand(command) {
+  const step = commandSteps(command).find((x) => !/^(?:cd|Set-Location|pushd)\s/i.test(x)) ?? String(command);
+  const words = step.replace(/\s+/g, " ").trim().split(" ");
+  let out = "";
+  for (const w of words) { if ((out ? `${out} ${w}` : w).length > 28) return `${out || w.slice(0, 27)}…`; out = out ? `${out} ${w}` : w; }
+  return out + (commandSteps(command).length > 1 ? " …" : "");
 }
 
 /** A text's first non-empty line, cut at `max` characters. */
@@ -177,7 +215,9 @@ function needsList(report, now, clock, agents = []) {
       const words = questionWords(r.question), at = { project: r.path, id: String(r.ref) };
       out.push({ kind: "question", title: `${quoted(r.goal)} is ready, with a question`, line: `${words[0].toUpperCase()}${words.slice(1)}.`, changes: r.question.changes ?? [], more: r.question.more || 0, command: r.question.command ?? null, at: r.endedAt ?? null,
         headline: `${quoted(r.goal)} is ready, with a question: ${words}.`,
-        actions: [{ label: "Accept the changes", path: "/answer", body: { ...at, answer: "accept" } }, { label: "Not this way", path: "/answer", body: { ...at, answer: "refuse" } }] });
+        actions: [{ label: "Accept the changes", path: "/answer", body: { ...at, answer: "accept" } }],
+        // Not this way, in the person's own words (D-365): the box takes the button's place.
+        words: { path: "/answer", body: { ...at, answer: "refuse" }, label: "Not this way", about: quoted(r.goal), run: r.endedAt ?? null } });
       continue;
     }
     // A reason written for the app first (D-358); an older relay's log line only as its first sentence, cut at a word.
@@ -222,10 +262,17 @@ function finishedList(report, now, clock) {
     const actions = [];
     // Offered only where it can work, and followed: opening, then the link or the reason (found by hand).
     const open = r.merged === false && !r.pr && r.branch;
+    // Keep it puts the work into the branch it was for, and Undo it takes exactly that back out (D-362).
+    if (r.merged === false && r.branch && r.merge?.into && r.path && !r.halfway) actions.push({ label: "Keep it", path: "/keep", body: { project: r.path, id: String(r.ref), ...(r.changed?.tip ? { tip: r.changed.tip } : {}) } });
+    // Once kept: the folder first, and Undo as the quiet one beside it.
+    if (r.kept && r.merged !== false && r.path && !r.halfway) actions.push({ label: "Open the folder", path: "/open-folder", body: { project: r.path } }, { label: "Undo it", path: "/undo", body: { project: r.path, id: String(r.ref) } });
     if (open && r.prReady !== false && !r.prOpening) actions.push({ label: r.prProblem ? "Try the pull request again" : "Open a pull request", path: "/pr", body: { project: r.path, id: String(r.ref) } });
     if (open && r.path) actions.push({ label: "Open the folder", path: "/open-folder", body: { project: r.path } });
     actions.push({ label: "Dismiss", path: "/dismiss", body: { project: r.path, id: String(r.ref) } });
-    const prState = !open ? null : r.prOpening ? "Opening the pull request…" : r.prProblem ? `No pull request: ${String(r.prProblem).replace(/[.\s]+$/, "")}.` : null;
+    const left = r.stopped?.left ?? [];
+    const prState = r.halfway ? `${r.kept ? "Undo it" : "Keep it"} is under way. If this stays, close cli-baton and start it again: it is finished or put back then, and nothing of yours is changed.`
+      : left.length ? `${r.stopped.what === "undo" ? "Undo it" : "Keep it"} stopped halfway. ${left.slice(0, 3).join(", ")}${left.length > 3 ? ` and ${left.length - 3} more` : ""} changed since, so ${left.length === 1 ? "it was" : "they were"} left as ${left.length === 1 ? "it is" : "they are"}. Look at ${left.length === 1 ? "it" : "them"} before you press ${r.stopped.what === "undo" ? "Undo it" : "Keep it"} again.`
+      : !open ? null : r.prOpening ? "Opening the pull request…" : r.prProblem ? `No pull request: ${String(r.prProblem).replace(/[.\s]+$/, "")}.` : null;
     // How to look at the work and keep it, for copying (the branch and folder come from cli-baton's own record).
     // Offered only when the names can't do anything in a shell, since they are copied and run as they are.
     const dir = r.repo ?? r.path, into = r.merge?.into;
@@ -236,10 +283,11 @@ function finishedList(report, now, clock) {
       { label: `Keep the work, in ${into}`, command: `git -C "${dir}" merge ${r.branch}` }
     ] : [];
     return {
-      title: oneLine(r.goal) || "A task", card: `${quoted(r.goal)} ${isVerified(r) ? "is ready" : "is done, not fully checked"}`, project: r.project ?? null, at: r.endedAt ?? null, tests, verified: isVerified(r), branch: r.branch ?? null, into: r.merge?.into ?? null,
-      merged: r.merged ?? null, pr: /^https:\/\/[^\s"'<>]+$/.test(String(r.pr ?? "")) ? r.pr : null, checks: r.verification?.checks ?? [], problems: r.verification?.problems ?? [], asked: r.asked ?? [],
+      title: oneLine(r.goal) || "A task", card: r.kept && r.merged !== false ? `${quoted(r.goal)} is in ${r.kept.into}` : `${quoted(r.goal)} ${isVerified(r) ? "is ready" : "is done, not fully checked"}`, project: r.project ?? null, at: r.endedAt ?? null, tests, verified: isVerified(r), branch: r.branch ?? null, into: r.merge?.into ?? null,
+      words: r.path && r.ref != null ? { path: "/correct", body: { project: r.path, id: String(r.ref) }, label: "Not this way", about: quoted(r.goal), run: r.endedAt ?? null } : null,
+      source: r.path && r.ref != null ? { project: r.path, id: String(r.ref) } : null, merged: r.merged ?? null, kept: r.kept ? { into: r.kept.into, at: r.kept.at } : null, pr: /^https:\/\/[^\s"'<>]+$/.test(String(r.pr ?? "")) ? r.pr : null, checks: r.verification?.checks ?? [], problems: r.verification?.problems ?? [], asked: r.asked ?? [],
       prWhy: open ? r.prWhy ?? null : null, prState, changed: open ? r.changed ?? null : null, commands,
-      line: [r.project, r.endedAt ? when(r.endedAt) : null, tests].filter(Boolean).join(", "), actions
+      line: r.kept && r.merged !== false ? [`In ${r.kept.into}${Number.isFinite(r.kept.at) ? ` since ${when(r.kept.at)}` : ""}`, r.project, tests].filter(Boolean).join(", ") : [r.project, r.endedAt ? when(r.endedAt) : null, tests].filter(Boolean).join(", "), actions
     };
   });
 }
@@ -329,7 +377,12 @@ export function appView(report, { now = report?.at ?? Date.now(), clock = localC
     view.mood = "running";
     view.headline = r.checkingBy ? `${agentName(r.checkingBy, report.agents)} is checking the work on ${quoted(r.goal)}${where(r)}.` : `${r.agent ? agentName(r.agent, report.agents) : "cli-baton"} is working on ${quoted(r.goal)}${where(r)}.`;
     const prep = r.preparing === "tests" ? "Getting ready: the project's tests run once before the work starts." : r.preparing ? "Getting ready." : null;
-    view.detail = [prep, turn && !r.checkingBy ? `Turn ${turn}.` : null, tests ? `${tests} so far.` : null, running.length > 1 ? `${running.length - 1} more ${running.length === 2 ? "task is" : "tasks are"} running too.` : null].filter(Boolean).join(" ") || null;
+    const live = r.checkingBy ? null : nowWords(r.live, now, { turn });
+    view.live = live;
+    // Short lines (D-364), each on its own: what it is on, the tests, the time; then the rest.
+    view.detailLines = [prep ? { text: prep } : null, ...(live?.lines ?? (turn && !r.checkingBy ? [{ text: `Turn ${turn}` }] : [])), !live?.lines?.some((l) => /tests? pass/.test(l.text)) && tests ? { text: `${tests} so far` } : null,
+      running.length > 1 ? { text: `${running.length - 1} more ${running.length === 2 ? "task is" : "tasks are"} running too` } : null].filter(Boolean);
+    view.detail = view.detailLines.map((l) => l.text.replace(/[.]?$/, ".")).join(" ") || null;
   } else if (waiting.length) {
     const r = waiting[0];
     view.mood = "waiting";
