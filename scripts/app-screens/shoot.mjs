@@ -173,6 +173,21 @@ async function shoot(look, name, sc, { size = SIZES[""], page: sheet = null, que
     if (ir.top - cr.top < curve || cr.bottom - ir.bottom < curve) out.push("the scrollbar reaches into the card's round corners");
     return out;
   })) problems.push(`${look}--${name}--${sheet}: ${p}`);
+  // Home goes back to now (found by hand: after the lens was dragged, the big clock kept the old time, also after
+  // another page and Home), and a time in the past is marked as one.
+  if (!sheet && !query && name === "running-night") for (const p of await (async () => {
+    const out = [], now = await page.evaluate(() => document.getElementById("time-hm").textContent);
+    await page.focus("#lens");
+    for (let i = 0; i < 3; i++) await page.keyboard.press("PageDown");
+    const past = await page.evaluate(() => ({ hm: document.getElementById("time-hm").textContent, marked: document.getElementById("time").classList.contains("past"), when: document.getElementById("time-when")?.textContent ?? "" }));
+    if (past.hm === now) out.push("the lens didn't move to an earlier time");
+    else if (!past.marked || !past.when) out.push("a time in the past isn't marked as one");
+    await page.click('button[data-page="finished"]'); await page.waitForTimeout(300);
+    await page.click('button[data-page="home"]'); await page.waitForTimeout(300);
+    const back = await page.evaluate(() => ({ hm: document.getElementById("time-hm").textContent, marked: document.getElementById("time").classList.contains("past") }));
+    if (back.hm !== now || back.marked) out.push(`Home didn't bring the clock back to now (${back.hm}, not ${now})`);
+    return out;
+  })()) problems.push(`${look}--${name}: ${p}`);
   // The panel shows the window's sky and hills, not one flat colour: the top and the bottom differ.
   if (query.includes("panel=1")) {
     const flat = await page.evaluate(() => {
