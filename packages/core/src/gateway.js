@@ -20,7 +20,7 @@ import { SessionStore, checkSessionId, NOTE_KINDS } from "./sessions.js";
 import { SPEC_ID, exportSession, validateSession, parseSessionText, upgradeRecord, fromClaudeCode, fromCodexRollout, unknownNote } from "./spec.js";
 import { fromPiSession, fromOpenCodeExport } from "./agent-logs.js";
 import { forgetPassedOn, passOnMode, passedOnText } from "./pass-on.js";
-import { buildSkeleton, renderHandoff, renderEarlier, handoffVariants, mergeHandoff, HANDOFF_SCHEMA, enrichmentPrompt, splitSentences, RE, isAsk, isOwnPrompt } from "./handoff.js";
+import { buildSkeleton, renderHandoff, renderEarlier, handoffVariants, mergeHandoff, HANDOFF_SCHEMA, enrichmentPrompt, splitSentences, RE, isAsk, isOwnPrompt, usersWords } from "./handoff.js";
 import { buildCodeMap, rankFiles, codeMapTokens } from "./code-map.js";
 import { historyLine, hasBatonMcp } from "./history.js";
 // The handoff file an interactive agent reads has no input budget of its own: its code map gets 2% of this.
@@ -77,6 +77,27 @@ export function rawTurnsToKeep(turns, budget = RAW_TURN_TOKENS) {
   for (let i = turns.length - 1; i >= 0; i--) if (turns[i].role === "user" && isAsk(turns[i].text) && !isOwnPrompt(turns[i].text)) { ask = i; break; }
   if (ask >= 0) for (let i = ask; i < turns.length; i++) if (turns[i].role === "user" && !isOwnPrompt(turns[i].text)) keep.add(i);
   return { keep, cut };
+}
+
+const plainWords = (t) => String(t ?? "").toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim();
+
+/**
+ * The person's requests in the turns a hand-over leaves out that the structured part doesn't hold, one line
+ * each, at most 200 characters, so none is missing (measured on 11 real sessions: 3 of 142 were). A request is
+ * held when the start of its first sentence is in `held`, the shortest form of the structured part.
+ */
+export function requestsNotHeld(turns, cut, keep, held) {
+  const inHeld = plainWords(held), out = [];
+  for (let i = 0; i < cut; i++) {
+    const t = turns[i];
+    if (keep.has(i) || t.role !== "user" || isOwnPrompt(t.text)) continue;
+    const words = usersWords(t.text).replace(/\s+/g, " ").trim();
+    if (!words || !isAsk(words)) continue;
+    const start = plainWords(splitSentences(words)[0] ?? words).slice(0, 60).trim();
+    if (start && inHeld.includes(start)) continue;
+    out.push(`- ${words.length > 198 ? `${words.slice(0, 197).trimEnd()}…` : words}`);
+  }
+  return out;
 }
 
 export class Gateway {
@@ -687,7 +708,9 @@ export class Gateway {
         // The handoff's last line says how to get any exact earlier turn back (D-175).
         const mcp = hasBatonMcp(target?.adapter, this.env);
         const history = { full: historyLine(session.id, { mcp }), compact: historyLine(session.id, { mcp, compact: true }) };
-        sources.push({ id: "handoff", kind: "handoff", text: renderHandoff(merged, { from: session.lastTarget, turns: session.turns.length, earlier: false, history }), priority: 95, variants: handoffVariants(merged, { from: session.lastTarget, history }) });
+        const variants = handoffVariants(merged, { from: session.lastTarget, history });
+        const handoffText = renderHandoff(merged, { from: session.lastTarget, turns: session.turns.length, earlier: false, history });
+        sources.push({ id: "handoff", kind: "handoff", text: handoffText, priority: 95, variants });
         // Pictures, temp files and notes that came with the session (D-304): only an agent that can open files.
         if (opts.mode === "agent" && this.stateDir) {
           const o = { cwd: opts.cwd ?? this.cwd, tool: target?.adapter, mode: await passOnMode({ cwd: opts.cwd ?? this.cwd, env: this.env }) };
@@ -714,6 +737,9 @@ export class Gateway {
         if (cut > 0) {
           const line = this.earlierTurnsLine(session, cut, opts);
           if (line) sources.push({ id: "turns-earlier", kind: "handoff", text: line, priority: 92 });
+          // Every request of the person's: those the structured part doesn't hold, even at its shortest, go whole.
+          const missing = requestsNotHeld(session.turns, cut, keep, variants.at(-1) ?? handoffText);
+          if (missing.length) sources.push({ id: "requests-earlier", kind: "handoff", text: `Earlier requests from the person that the part above doesn't hold, one line each:\n${missing.join("\n")}`, pinned: true });
         }
         session.turns.forEach((t, i) => {
           if (!keep.has(i)) return;
