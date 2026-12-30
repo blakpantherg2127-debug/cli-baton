@@ -169,8 +169,9 @@ h1[tabindex="-1"]:focus, h2[tabindex="-1"]:focus { outline: none; }
 }
 
 /* The panel by the clock (D-331): the essentials, small. */
-.app.panel { height: auto; min-height: 100vh; overflow: auto; display: flex; flex-direction: column; }
-body:has(.app.panel) { overflow: auto; }
+/* As high as what is in it, with one scroll bar at most (the page's, up and down) when the screen is too small. */
+.app.panel { height: auto; min-height: 0; overflow: visible; display: flex; flex-direction: column; }
+body:has(.app.panel) { overflow-x: hidden; overflow-y: auto; }
 .app.panel .line, .app.panel .nav, .app.panel .floor, .app.panel .sheet, .app.panel .skip, .app.panel .back-now { display: none !important; }
 .app.panel .sky { position: fixed; }
 .app.panel .home, .app.panel .cards { position: static; width: auto; }
@@ -183,4 +184,6 @@ body:has(.app.panel) { overflow: auto; }
 .app.panel .card b { font-size: 15px; }
 .panel-acts { display: flex; gap: 8px; padding: 6px 16px 18px; margin-top: auto; }
 .panel-acts .do.quiet { color: var(--on-sky); box-shadow: inset 0 0 0 1.5px #ffffff66; }
+/* The main button in the light colour, so it stands out from the night sky (found by hand: dark on dark). */
+.panel-acts .do:not(.quiet) { background: var(--paper); color: var(--ink); }
 .app.panel .toast { position: fixed; bottom: 70px; }
