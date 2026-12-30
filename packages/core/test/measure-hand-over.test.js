@@ -94,3 +94,24 @@ test("the shape of what OpenCode, Pi, Gemini CLI and Antigravity keep: kinds, ke
   assert.match(r.stdout, /\.jsonl/);
   assert.match(r.stdout, /\.pb/);
 });
+
+test("--shape joins the same table of many databases into one line, with how many databases", async () => {
+  const { DatabaseSync } = await import("node:sqlite");
+  const home = mkdtempSync(join(tmpdir(), "measure-"));
+  const { state } = made(home);
+  // Found for real: one block per database, 4,162 lines.
+  for (let i = 0; i < 3; i++) {
+    const dir = join(home, ".gemini", "antigravity", "workspaces", `globex-${i}`);
+    mkdirSync(dir, { recursive: true });
+    const db = new DatabaseSync(join(dir, "state.db"));
+    db.exec("CREATE TABLE items (key TEXT, value BLOB)");
+    for (let n = 0; n <= i; n++) db.prepare("INSERT INTO items VALUES (?, ?)").run(`Globex-${n}`, "MiraOstby");
+    db.close();
+  }
+  const r = run(home, state, ["--shape", "antigravity"]);
+  assert.equal(r.status, 0, r.stderr);
+  noneOf(r.stdout + r.stderr);
+  const lines = r.stdout.split("\n").filter((l) => /\btable\b.* items\b/.test(l));
+  assert.equal(lines.length, 1, r.stdout);
+  assert.match(lines[0], /in 3 databases, 1-3 rows \(6 in all\), columns key text, value blob/);
+});
