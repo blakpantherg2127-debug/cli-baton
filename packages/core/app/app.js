@@ -201,7 +201,10 @@ async function act(a, btn) {
   if (btn) btn.disabled = true;
   try {
     const r = await api(a.path, a.body);
-    const undo = a.path === "/dismiss" && !a.body?.undo && a.body?.id ? { path: "/dismiss", body: { ...a.body, undo: true } } : null;
+    const undo = a.path === "/dismiss" && !a.body?.undo && a.body?.id ? { path: "/dismiss", body: { ...a.body, undo: true } }
+      : a.path === "/keep" ? { path: "/undo", body: { project: a.body.project, id: a.body.id } } : null;
+    // Keep it and Undo it say what they did, in the words cli-baton chose (D-362).
+    if ((a.path === "/keep" || a.path === "/undo") && r?.text) { toast(r.text, undo); await load(); return; }
     toast({ "/pickup": "Started: another agent is finishing it on a branch of its own.", "/resume": "Resumed where it stopped.", "/pr": "Opening the pull request…", "/open-folder": "Opening the folder…", "/git-setup": "It is a git project now, with a first commit of its files.", "/hand-over": "Asking the session to finish its step and hand over…", "/dismiss": a.body?.undo ? "Brought back." : "Left out of the list. Nothing was deleted.", "/settings": "Settings are back to the defaults. The old file is kept beside the new one." }[a.path] ?? "Done.", undo);
     if (r?.log) console.info("log:", r.log);
   } catch (e) { toast(e.message); if (btn) btn.disabled = false; await load(); return; }
@@ -356,8 +359,9 @@ function reviewPart(f) {
     f.changed ? el("p", { text: `${f.changed.files.length + (f.changed.more || 0)} file${f.changed.files.length + (f.changed.more || 0) === 1 ? "" : "s"} changed: ${f.changed.added} lines added, ${f.changed.removed} removed.` }) : null,
     files,
     f.prState ? el("p", { class: "state", role: "status", text: f.prState }) : null,
-    f.prWhy ? el("p", { text: `${f.prWhy} To look at the work and keep it, copy these:` }) : null,
-    ...(f.commands ?? []).map(copyRow)
+    f.prWhy ? el("p", { text: f.prWhy }) : null,
+    // The same by hand, folded away (D-362): Keep it does this for you.
+    f.commands?.length ? el("details", { class: "byhand", "data-keep": `byhand|${f.project}|${f.branch}|${f.at}` }, [el("summary", { text: "Do it by hand instead" }), ...f.commands.map(copyRow)]) : null
   ]);
 }
 

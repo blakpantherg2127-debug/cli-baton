@@ -7,7 +7,7 @@ import { statSync } from "node:fs";
 import { join } from "node:path";
 import { homedir } from "node:os";
 import { runProcess, findExecutable } from "./process.js";
-import { configStamp, headStamp } from "./git-stamp.js";
+import { configStamp, headStamp, refsStamp } from "./git-stamp.js";
 
 const seen = new Map();
 /** Where gh keeps its sign-in: a stamp that changes when someone signs in or out. */
@@ -54,7 +54,8 @@ const diffs = new Map();
  * is read again. Found by hand: it ran for every unmerged task at each refresh, every 15 seconds.
  */
 export async function changedFiles(repo, into, branch, ran = null) {
-  const key = ran == null ? null : JSON.stringify([repo, into, branch, ran]);
+  // Asked again when either branch moved (D-362: the tip shown is the one Keep it puts in).
+  const key = ran == null ? null : JSON.stringify([repo, into, branch, ran, refsStamp(repo, [into, branch])]);
   if (key && diffs.has(key)) return diffs.get(key);
   const r = await readChanged(repo, into, branch);
   if (key && r) { if (diffs.size > 200) diffs.clear(); diffs.set(key, r); }
@@ -65,5 +66,6 @@ async function readChanged(repo, into, branch) {
   const out = await runProcess({ bin: "git", args: ["diff", "--numstat", "--no-renames", `${into}...${branch}`, "--", ".", ":(exclude).clibaton"], cwd: repo, timeoutMs: 20000 }).then((x) => (x.code === 0 ? String(x.stdout) : null), () => null);
   if (out == null) return null;
   const all = out.split(/\r?\n/).filter(Boolean).map((l) => { const [a, d, ...f] = l.split("\t"); return { file: f.join("\t"), added: Number(a) || 0, removed: Number(d) || 0 }; });
-  return { files: all.slice(0, 30), added: all.reduce((s, f) => s + f.added, 0), removed: all.reduce((s, f) => s + f.removed, 0), more: Math.max(0, all.length - 30) };
+  const tip = await runProcess({ bin: "git", args: ["rev-parse", "--verify", "--quiet", `${branch}^{commit}`], cwd: repo, timeoutMs: 20000 }).then((x) => (x.code === 0 ? String(x.stdout).trim() : null), () => null);
+  return { files: all.slice(0, 30), added: all.reduce((s, f) => s + f.added, 0), removed: all.reduce((s, f) => s + f.removed, 0), more: Math.max(0, all.length - 30), tip };
 }
