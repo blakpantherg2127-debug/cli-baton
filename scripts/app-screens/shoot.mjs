@@ -305,8 +305,8 @@ const focusInfo = () => {
   const id = e.id || e.dataset.page || `${e.tagName.toLowerCase()}:${label.trim().slice(0, 30)}${e.getAttribute("href") ? ` (${e.getAttribute("href")})` : ""}`;
   return { id, name: label.trim().replace(/\s+/g, " ").slice(0, 60), seen: r.width > 0 && r.height > 0 && r.bottom > 0 && r.top < innerHeight && r.right > 0 && r.left < innerWidth, ring };
 };
-const reachable = () => [...document.querySelectorAll("button, a[href], input, select, [role=slider], [role=switch], [tabindex='0']")]
-  .filter((e) => { if (e.disabled || e.closest("[hidden]")) return false; const r = e.getBoundingClientRect(), cs = getComputedStyle(e); return r.width > 0 && r.height > 0 && cs.visibility !== "hidden" && cs.display !== "none"; })
+const reachable = () => [...document.querySelectorAll("button, a[href], input, textarea, select, summary, [role=slider], [role=switch], [tabindex='0']")]
+  .filter((e) => { if (e.disabled || e.closest("[hidden]") || !e.checkVisibility()) return false; const r = e.getBoundingClientRect(), cs = getComputedStyle(e); return r.width > 0 && r.height > 0 && cs.visibility !== "hidden" && cs.display !== "none"; })
   .map((e) => { const label = e.getAttribute("aria-label") || e.textContent || ""; return e.id || e.dataset.page || `${e.tagName.toLowerCase()}:${label.trim().slice(0, 30)}${e.getAttribute("href") ? ` (${e.getAttribute("href")})` : ""}`; });
 async function walk(page, where, max = 60) {
   const seen = new Map();
@@ -353,6 +353,11 @@ async function access(look) {
         const at = await page.evaluate(() => document.activeElement?.id || document.activeElement?.tagName);
         if (at !== "sheet-h") problems.push(`${look} ${tag}: opening ${name} with Enter leaves the focus on ${at}, not on the page's title`);
         await walk(page, `${look} ${tag}: ${name}`);
+        // And with everything on the page that unfolds unfolded: what a fold hides isn't reached, so it is walked open too.
+        if (await page.evaluate(() => { const all = [...document.querySelectorAll("#sheet-in details")]; for (const d of all) d.open = true; return all.length > 0; })) {
+          await page.waitForTimeout(150);
+          await walk(page, `${look} ${tag}: ${name}, unfolded`, 120);
+        }
         writeFileSync(join(out, `${look}--reader--${name}.txt`), await page.locator("body").ariaSnapshot());
         await page.keyboard.press("Escape");
         await page.waitForTimeout(350);
