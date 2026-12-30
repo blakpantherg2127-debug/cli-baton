@@ -1154,6 +1154,8 @@ async function runRelay(gw, o) {
   // Where the work is: the relay's branch, or the commit an unfinished rebase left it on.
   const workAt = () => (st.offBranch ? `commit ${st.offBranch}, not on ${st.branch}` : st.branch);
   const finish = async (status, summary, extra = {}) => {
+    // Why it stopped, in a few words written for the app's screen and phone, not the log line (D-358).
+    if (extra.why) st.why = extra.why; else delete st.why;
     // The checks run after the last turn can leave processes too, and the worktree may go next.
     await sweepStrays(o, st, info, st.turns.length);
     const left = st.strays?.filter((x) => !x.stopped) ?? [];
@@ -1374,7 +1376,7 @@ async function runRelay(gw, o) {
     info(`\n${status === "done" ? "✓" : "■"} ${summary}`);
     return { status, turns: st.turns.length, branch: st.branch, sessionId: st.sessionId, tests: lastTests, ...extra };
   };
-  const commitStuck = () => finish("stuck", `The checkpoint commit failed ${st.uncommitted.failures} times in a row (${String(st.uncommitted.error).slice(0, 300)}). The work is on ${st.branch} but not committed, so the task isn't done. Fix what blocks the commit (for example a commit hook), then run \`cli-baton relay --resume\`.`);
+  const commitStuck = () => finish("stuck", `The checkpoint commit failed ${st.uncommitted.failures} times in a row (${String(st.uncommitted.error).slice(0, 300)}). The work is on ${st.branch} but not committed, so the task isn't done. Fix what blocks the commit (for example a commit hook), then run \`cli-baton relay --resume\`.`, { why: `saving the work in git failed ${st.uncommitted.failures} times in a row` });
   // `verify` passed on a committed revision: done, or in team mode reviewed first. Returns the
   // relay's result, or null to keep going (the reviewer's issues go to the next turn).
   const onPass = async (implementer) => {
@@ -1399,7 +1401,7 @@ async function runRelay(gw, o) {
       // Only the original tests fail, and an agent told so changed nothing: whether the goal changes what they
       // check is the user's call, so ask now (D-256, found for real: three more agents repeated that answer).
       const usersCall = st.verifyFailures >= 2 && ver.problems.every((p) => p.startsWith(OLD_TESTS_FAIL));
-      if (usersCall || st.verifyFailures >= stallWindow) return await finish("stuck", `${stands(st)}, but the task isn't verified after ${st.verifyFailures} tries on the same code: ${ver.problems.join("; ")}. Work so far is on ${st.branch}.`);
+      if (usersCall || st.verifyFailures >= stallWindow) return await finish("stuck", `${stands(st)}, but the task isn't verified after ${st.verifyFailures} tries on the same code: ${ver.problems.join("; ")}. Work so far is on ${st.branch}.`, { why: stuckWhy(ver, st.verifyFailures) });
       return null;
     }
     // The branch it will be merged into may have moved while the agents worked. Bring its changes
@@ -1461,7 +1463,7 @@ async function runRelay(gw, o) {
     st.notReady = (st.notReady ?? 0) + 1;
     writeRelay(gw, st);
     info(`  ✗ not done yet: ${st.pendingVerification[0]}`);
-    return st.notReady >= stallWindow ? await finish("stuck", `${stands(st)}, but after ${st.notReady} tries ${st.pendingVerification[0]}. Work so far is on ${workAt()}.`) : null;
+    return st.notReady >= stallWindow ? await finish("stuck", `${stands(st)}, but after ${st.notReady} tries ${st.pendingVerification[0]}. Work so far is on ${workAt()}.`, { why: `the work still wasn't ready to check after ${st.notReady} tries` }) : null;
   };
   const gate = async (implementer, ver) => {
     for (;;) {
@@ -1622,7 +1624,7 @@ async function runRelay(gw, o) {
     const lacking = () => (passesTask(st, lastTests) ? `${noTests(st) ? "" : ` with \`${st.verify}\` passing`}, but the task isn't done${st.pendingVerification?.length ? `: ${st.pendingVerification[0]}` : ""}` : ` without \`${st.verify}\` passing`);
     if (st.turns.length >= cfg.maxTurns) return await finish("limit", `Stopped after ${st.turns.length} turns (--max-turns ${cfg.maxTurns})${lacking()}. Work so far is on ${workAt()}.`);
     if (now() >= deadline) return await finish("limit", `Stopped after ${cfg.maxHours} h (--max-hours)${lacking()}. Work so far is on ${workAt()}.`);
-    if ((st.crashes ?? 0) >= cfg.maxCrashes) return await finish("stuck", `The relay's process ended unexpectedly ${st.crashes} times in a row during turn ${st.turns.length + 1}, so it stopped instead of trying again. The work from each try is committed on ${st.branch}. Check the relay's log for what ended it, then run \`cli-baton relay --resume\`.`);
+    if ((st.crashes ?? 0) >= cfg.maxCrashes) return await finish("stuck", `The relay's process ended unexpectedly ${st.crashes} times in a row during turn ${st.turns.length + 1}, so it stopped instead of trying again. The work from each try is committed on ${st.branch}. Check the relay's log for what ended it, then run \`cli-baton relay --resume\`.`, { why: `cli-baton's own process ended unexpectedly ${st.crashes} times in a row` });
     const over = overBudget(st, cfg);
     if (over) return await finish("limit", `Stopped at the spending limit: ${over},${lacking()}. Work so far is on ${workAt()}; raise the limit and run \`cli-baton relay --resume\` to continue.`);
     // A task on leftover usage (D-320): no new turn once the agent's own usage says stop. It stops cleanly,
@@ -1713,7 +1715,7 @@ async function runRelay(gw, o) {
 
     if (!ordered.length) {
       const at = nextReset(gw);
-      if (!at) return await finish("unavailable", "No agent can continue: none is ready and none is waiting for a reset (sign-in or install problems). `cli-baton doctor` shows why.");
+      if (!at) return await finish("unavailable", "No agent can continue: none is ready and none is waiting for a reset (sign-in or install problems). `cli-baton doctor` shows why.", { why: "no agent was ready, and none was waiting for a limit to reset" });
       if (at >= deadline) return await finish("limit", `Every agent is at its limit until ${new Date(at).toLocaleString()}, past the --max-hours deadline. Work so far is on ${st.branch}; \`cli-baton relay --resume\` continues later.`);
       const wait = Math.max(0, at - now()) + cfg.resetMarginMs;
       if (o.yieldOnWait) {
@@ -1813,7 +1815,7 @@ async function runRelay(gw, o) {
       // fix (trust the folder in Gemini) nowhere in what the user saw.
       const reason = String(lastFail?.reason ?? lastFail?.code ?? "").slice(0, 300).replace(/\s+$/, "");
       const why = lastFail ? ` ${lastFail.target}: ${reason}${/[.!?]$/.test(reason) ? "" : "."}${lastFail.hint ? ` ${lastFail.hint}` : ""}` : "";
-      return await finish("unavailable", `No agent could take turn ${st.turns.length + 1}: ${lastFail?.code ?? failure?.code ?? "error"}.${why} Work so far is on ${st.branch}.`);
+      return await finish("unavailable", `No agent could take turn ${st.turns.length + 1}: ${lastFail?.code ?? failure?.code ?? "error"}.${why} Work so far is on ${st.branch}.`, { why: `no agent could take turn ${st.turns.length + 1}` });
     }
 
     failedRounds = 0;
@@ -1919,10 +1921,10 @@ async function runRelay(gw, o) {
     // Stalled: the same failing count and the same tree for stallTurns turns in a row.
     const recent = st.turns.slice(st.stallFrom ?? 0).slice(-stallWindow);
     if (recent.length === stallWindow && recent.every((t) => t.diffHash === recent[0].diffHash && t.tests?.failed === recent[0].tests?.failed)) {
-      return await finish("stuck", `No progress in ${stallWindow} turns${new Set(recent.map((t) => t.target)).size > 1 ? ` across ${[...new Set(recent.map((t) => t.target))].join(" and ")}` : ""} (same code, same ${recent[0].tests?.failed ?? "?"} failing). Work so far is on ${st.branch}; give the next agent a hint with \`cli-baton run --session ${st.sessionId} --agent --allow-edits "<hint>"\`, then \`cli-baton relay --resume\`.`);
+      return await finish("stuck", `No progress in ${stallWindow} turns${new Set(recent.map((t) => t.target)).size > 1 ? ` across ${[...new Set(recent.map((t) => t.target))].join(" and ")}` : ""} (same code, same ${recent[0].tests?.failed ?? "?"} failing). Work so far is on ${st.branch}; give the next agent a hint with \`cli-baton run --session ${st.sessionId} --agent --allow-edits "<hint>"\`, then \`cli-baton relay --resume\`.`, { why: `the agents made no progress in ${stallWindow} turns` });
     }
     const cycle = findCycle(st.turns.slice(st.stallFrom ?? 0), cfg.cycleTurns);
-    if (cycle) return await finish("stuck", `The agents are going in circles: the code went back to exactly what it was after turn ${cycle.firstTurn} ${cycle.count} times, with no fewer failing tests. Work so far is on ${st.branch}; give the next agent a hint with \`cli-baton run --session ${st.sessionId} --agent --allow-edits "<hint>"\`, then \`cli-baton relay --resume\`.`);
+    if (cycle) return await finish("stuck", `The agents are going in circles: the code went back to exactly what it was after turn ${cycle.firstTurn} ${cycle.count} times, with no fewer failing tests. Work so far is on ${st.branch}; give the next agent a hint with \`cli-baton run --session ${st.sessionId} --agent --allow-edits "<hint>"\`, then \`cli-baton relay --resume\`.`, { why: "the agents kept undoing each other's work" });
   }
 }
 
@@ -2271,6 +2273,15 @@ function addSpend(st, r, part = "work") {
     if (Number.isFinite(api)) s.apiUsd = (s.apiUsd ?? 0) + api;
     else if (r) s.apiUnknown = (s.apiUnknown ?? 0) + 1;
   }
+}
+
+/** Why the work didn't pass its checks, in words for the app (D-358). */
+function stuckWhy(ver, tries) {
+  const p = ver?.problems ?? [];
+  if (ver?.protectedChanged?.length) return `files that must not change were changed, ${tries} times`;
+  const failing = p.find((x) => /^\d+ tests? fail/.test(String(x)));
+  if (failing) return `${String(failing).match(/^\d+ tests? fails?/)[0]} after ${tries} tries on the same code`;
+  return `the work didn't pass its checks after ${tries} tries on the same code`;
 }
 
 /** " Spent N tokens: X on the work, Y on checks." for the summary, or "" with nothing reported. */
