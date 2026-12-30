@@ -43,12 +43,15 @@ jobs:
           brew style local/check/cli-baton
           brew audit --strict --formula local/check/cli-baton
       - name: Install it from this commit's source, as from a release's archive, and run its test
+        # Install and test both read Homebrew's formulae from the same place, so the test sees what was installed.
+        env:
+          HOMEBREW_NO_INSTALL_FROM_API: "1"
         run: |
           git archive --format=tar.gz --prefix=cli-baton-0.2.0/ -o "$RUNNER_TEMP/cli-baton-0.2.0.tar.gz" HEAD
           sum=$(shasum -a 256 "$RUNNER_TEMP/cli-baton-0.2.0.tar.gz" | cut -d' ' -f1)
           f="$(brew --repository local/check)/Formula/cli-baton.rb"
           sed -i '' -e "s#url \".*\"#url \"file://$RUNNER_TEMP/cli-baton-0.2.0.tar.gz\"#" -e "s#sha256 \".*\"#sha256 \"$sum\"#" "$f"
-          HOMEBREW_NO_INSTALL_FROM_API=1 brew install --build-from-source local/check/cli-baton
+          brew install --build-from-source local/check/cli-baton
           brew test local/check/cli-baton
           cli-baton --version
           brew uninstall cli-baton
