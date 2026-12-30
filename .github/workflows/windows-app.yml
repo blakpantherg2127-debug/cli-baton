@@ -311,6 +311,15 @@ jobs:
           Check ($p.ExitCode -ne 0) "a folder with other files in it was refused"
           Check ((Get-Content "$other\letter.txt") -eq "mine" -and -not (Test-Path "$other\cli-baton.exe") -and -not (Test-Path "$other.old")) "and left as it was"
 
+          # 3d2. Folders named like the installer's own, beside the chosen one, that hold someone's things (D-361):
+          # left as they are, and nothing is installed.
+          $near = "$T\Tools"; New-Item -ItemType Directory -Force $near, "$near.old", "$near.new" | Out-Null
+          Set-Content "$near.old\notes.txt" "mine"; Set-Content "$near.new\notes.txt" "mine too"
+          $p = Run $setup @("--silent", "--dir", "`"$near`"", "--no-start") 300 "$T\near.txt"
+          Write-Host ("it said: " + (Get-Content "$T\near.txt" -Raw -ErrorAction SilentlyContinue))
+          Check ((Get-Content "$near.old\notes.txt") -eq "mine" -and (Get-Content "$near.new\notes.txt") -eq "mine too") "folders named like its own, with someone's things, are left as they were"
+          Check ($p.ExitCode -ne 0 -and -not (Test-Path "$near\cli-baton.exe")) "and nothing was installed beside them"
+
           # 3e. If the new folder can't go in, the old one is put back.
           $before = (Get-Content "$dir\installed.json" -Raw | ConvertFrom-Json).at
           $env:CLI_BATON_SETUP_FAIL_SWAP = "1"

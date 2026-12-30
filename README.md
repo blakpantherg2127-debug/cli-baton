@@ -151,6 +151,25 @@ system. On Windows, cli-baton before 0.2.0 kept its state in `%LOCALAPPDATA%\cli
 run of 0.2.0 copies it to the new folder once and changes nothing in the old one. `cli-baton doctor`
 says which folder is in use.
 
+## What leaves your computer
+
+cli-baton has no server of its own and sends nothing to the people who make it. It reaches these, and only these:
+
+- **Your agents' companies**, through the agents themselves (Claude Code, Codex, Antigravity, Gemini CLI and the
+  others): the work they do, as always. While the app or the dashboard is open, it also asks Claude Code and
+  Antigravity how much of their limits is used, at most every 2 minutes, without a prompt.
+- **GitHub**, through `git` and `gh`, for a project on GitHub: whether `gh` is signed in (when the app first looks,
+  and again after something changed), whether a pull request it opened was merged (every 10 minutes while one
+  waits), and the branch and draft pull request when you ask for one.
+- **Phone messages you set up** (`cli-baton notify setup`, a webhook): what the task was and how it ended, and with
+  Telegram or Discord the pictures of finished work. With Telegram's buttons, the watcher asks Telegram for presses.
+- **Tailscale**, only with `cli-baton dashboard --tailscale`.
+- **The Windows app's updates**: GitHub's releases, only when you press Check for updates, and the installer only
+  when you press Install it.
+- **Installing and upgrading**: GitHub for the code, and npm's registry for the packages its lock file names.
+
+Links on the page (an agent's download page, Git, a pull request) open in your browser only when you click them.
+
 ## Docs
 
 **Using it**

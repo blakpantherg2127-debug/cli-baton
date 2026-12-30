@@ -158,3 +158,22 @@ export function allowedHosts(origins) {
   return new Set([...origins].map((o) => new URL(o).host));
 }
 
+/**
+ * Which user's program opened a connection to this computer's own address, on Linux, read from /proc/net/tcp (the
+ * line whose local port is the caller's and whose far end is this server); null where that can't be told (D-361).
+ * A one-time code is on the browser's command line, which every user of a Linux computer can read.
+ */
+export function connectionOwner(socket, { read = (f) => readFileSync(f, "utf8"), platform = process.platform } = {}) {
+  if (platform !== "linux" || !socket?.remotePort || !socket?.localPort) return null;
+  const port = (a) => parseInt(String(a).split(":").pop(), 16);
+  for (const f of ["/proc/net/tcp", "/proc/net/tcp6"]) {
+    let text;
+    try { text = read(f); } catch { continue; }
+    for (const line of String(text).split("\n").slice(1)) {
+      const c = line.trim().split(/\s+/);
+      if (c.length >= 8 && port(c[1]) === socket.remotePort && port(c[2]) === socket.localPort) { const uid = Number(c[7]); return Number.isInteger(uid) ? uid : null; }
+    }
+  }
+  return null;
+}
+

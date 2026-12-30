@@ -168,7 +168,7 @@ async function sendOne(ch, msg, fetchFn, { run, env, keyboard = null, photo = nu
   } else if (ch.kind === "discord") {
     res = await fetchFn(ch.url, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ content: `**${msg.title}**\n${msg.body}`.slice(0, 1900), allowed_mentions: { parse: [] } }), signal });
   } else if (ch.kind === "slack") {
-    res = await fetchFn(ch.url, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ text: `*${msg.title}*\n${msg.body}`.slice(0, 3000) }), signal });
+    res = await fetchFn(ch.url, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ text: slackText(`*${msg.title}*\n${msg.body}`).slice(0, 3000) }), signal });
   } else if (ch.kind === "apprise") {
     // Your own Apprise setup decides where it goes; cli-baton keeps no address or key for it.
     const bin = ch.bin ?? findApprise(env);
@@ -179,6 +179,12 @@ async function sendOne(ch, msg, fetchFn, { run, env, keyboard = null, photo = nu
   } else throw new Error(`unknown channel ${ch.kind}`);
   if (!res || !res.ok) throw new Error(`HTTP ${res?.status ?? "no response"}`);
 }
+
+/**
+ * Slack acts on <!channel>, <!here>, <@someone> and <url|words> in a message's text (D-361): what a task or an agent
+ * wrote could ping a whole channel or hide where a link goes. Escaped as Slack asks, it is shown as written.
+ */
+const slackText = (s) => String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 
 /** Telegram's Bot API: api.telegram.org, or your own Bot API server (CLI_BATON_TELEGRAM_API), which tests use too. */
 export const telegramApi = (env = process.env) => String(env?.CLI_BATON_TELEGRAM_API ?? "").replace(/\/+$/, "") || "https://api.telegram.org";

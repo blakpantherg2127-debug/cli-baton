@@ -28,7 +28,7 @@ import { refreshClaudeUsage } from "./claude-usage.js";
 import { trackRecordFor } from "./track-record.js";
 import { learnerFor, checkMerges } from "./learn.js";
 import { GatewayError } from "./errors.js";
-import { readCookie, deviceCookie, allowedOrigins, allowedHosts, isPrivateAddress, pairLink } from "./remote-access.js";
+import { readCookie, deviceCookie, allowedOrigins, allowedHosts, isPrivateAddress, pairLink, connectionOwner } from "./remote-access.js";
 import { qrSvg } from "./qr.js";
 import { readEvents as readEventLog } from "./events.js";
 import { projectStateDir, openRelayLog, inGit } from "./project-folder.js";
@@ -590,6 +590,9 @@ const said={},asks={},since={};const line1=(s)=>{const l=String(s||"").split("\\
 const gl=(r)=>{const g=String(r.goal||"(picked up session)");return g.length>200?'<span title="'+esc(g)+'">'+esc(g.slice(0,197).trimEnd())+'…</span>':esc(g)};
 const dis=(r)=>r.ref&&r.path?' <button type="button" class="dismiss" data-path="'+esc(r.path)+'" data-id="'+esc(r.ref)+'" aria-label="Dismiss: leave it out of this list; nothing is deleted" title="leave it out of this list; nothing is deleted">Dismiss</button>':'';
 const copy=(text,label)=>'<button type="button" class="copy" data-copy="'+esc(text)+'">'+esc(label||"copy")+'</button>';
+// A command to paste is offered only when every name in it is plain (D-361): a branch, a relay's id and a folder come
+// from a project's files and an agent's work, and a shell would run what they say.
+const plainName=(s)=>/^(?!-)[\\w./+@-]+$/.test(String(s??"")),plainDir=(s)=>Boolean(s)&&!/["$\`%!;&|<>\\r\\n]/.test(String(s)),webLink=(u)=>/^https:\\/\\/[^\\s"'<>]+$/.test(String(u??""));
 function oc(r){return (r.outsideCode||[]).map((x)=>'<div class="muted outside">'+esc(x.agent||"An agent")+' says <code>'+esc(x.test)+'</code> fails because '+esc(x.reason)+'</div>').join("")}
 const NEXT={unavailable:1,stuck:1,unverified:1,"needs-review":1,"changes-requested":1,limit:1};
 const QUICKSTART="https://github.com/blakpantherg2127-debug/cli-baton/blob/main/docs/QUICKSTART.md";
@@ -606,8 +609,8 @@ function needs(d){const out=[],card=(k,h)=>out.push([k,h]);
   '<div class="muted">'+esc(s.cwd)+' · '+rel(s.at)+(s.until?' · its limit resets '+rel(s.until):'')+'</div><div class="act">'+(s.busy?'<span class="muted">a relay is already running in that folder</span>':(s.why?copy("cli-baton continue","copy: cli-baton continue"):'<button type="button" class="pickup" data-cwd="'+esc(s.cwd)+'" data-tool="'+esc(s.tool)+'" data-session="'+esc(s.sessionId)+'">Finish it unattended</button>')+' <button type="button" class="dismiss-session" data-key="'+esc(s.tool+"|"+s.sessionId)+'" aria-label="Dismiss: leave it out of this list; nothing is deleted" title="leave it out of this list; nothing is deleted">Dismiss</button> <span class="rs muted">'+esc(said[k]||(s.why?"cli-baton can't finish it by itself: "+s.why+". "+(s.hint||""):"another agent finishes it on a new branch in that folder, and checks it after every turn"))+'</span>')+'</div></div>')}
  for(const r of d.relays.filter((r)=>r.phase==="interrupted"&&!r.dismissed))card("i|"+r.path+"|"+r.ref,'<div class="card"><div class="row"><span class="goal">'+gl(r)+'</span><span class="st bad">interrupted</span></div><div class="muted">'+esc(r.project)+'</div><div class="act"><button type="button" class="resume" data-path="'+esc(r.path)+'" data-id="'+esc(r.ref)+'">Resume</button>'+dis(r)+' <span class="rs muted">'+esc(said[(r.path??"")+"|"+(r.ref??"")]||"")+'</span></div></div>');
  for(const r of d.finished.filter((r)=>r.merged===false&&!r.dismissed)){const k=prKey(r);if(k in since&&since[k]!==String(r.prAt||"")){delete said[k];delete since[k]}
-  card(k,'<div class="card"><div class="row"><span class="goal">'+gl(r)+'</span><span class="st ok">done'+(r.verification&&r.verification.ok&&r.verification.full?' and verified':'')+', not merged yet</span></div><div class="muted">'+esc(r.project)+' · <code>'+esc(r.branch)+'</code> → '+esc(r.merge.into)+(r.merge.clean===null?'':r.merge.clean?' · merges cleanly':' · conflicts in '+r.merge.conflicts.map(esc).join(", "))+'</div>'+pics(r)+'<div class="act">'+copy('git -C "'+r.repo+'" diff '+r.merge.into+'...'+r.branch,'copy review command')+copy('git -C "'+r.repo+'" merge '+r.branch,'copy merge command')+(r.pr?' <a class="prlink" href="'+esc(r.pr)+'" target="_blank" rel="noopener noreferrer">pull request</a>':(r.ref&&r.path?prButton(r):''))+dis(r)+' <span class="rs muted">'+esc(said["pr|"+(r.path??"")+"|"+(r.ref??"")]||"")+'</span></div>'+(r.prProblem&&!(k in since)?'<div class="muted prproblem">No pull request yet: '+esc(r.prProblem)+'</div>':'')+'</div>')}
- for(const r of d.finished.filter((r)=>NEXT[r.status]&&r.ref&&r.path&&!r.dismissed&&Date.now()-(r.endedAt||0)<7*86400000))card("f|"+r.path+"|"+r.ref,'<div class="card"><div class="row"><span class="goal">'+gl(r)+'</span><span class="st '+(ST[r.status]||[""])[0]+'">'+esc((ST[r.status]||["",r.status])[1])+'</span></div>'+(r.summary?'<div>'+esc(line1(r.summary))+'</div>':'')+'<div class="muted">'+esc(r.project)+(r.status==="unavailable"?' · <code>cli-baton doctor</code> shows what is missing; then resume it':' · say what you want, and it carries on from its branch')+'</div>'+oc(r)+'<div class="act">'+copy('cd "'+r.path+'"; cli-baton relay --resume --id '+r.ref+(r.status==="unavailable"?'':' --correct "<what you want>"'),'copy the command')+dis(r)+'</div></div>');
+  card(k,'<div class="card"><div class="row"><span class="goal">'+gl(r)+'</span><span class="st ok">done'+(r.verification&&r.verification.ok&&r.verification.full?' and verified':'')+', not merged yet</span></div><div class="muted">'+esc(r.project)+' · <code>'+esc(r.branch)+'</code> → '+esc(r.merge.into)+(r.merge.clean===null?'':r.merge.clean?' · merges cleanly':' · conflicts in '+r.merge.conflicts.map(esc).join(", "))+'</div>'+pics(r)+'<div class="act">'+(plainDir(r.repo)&&plainName(r.branch)&&plainName(r.merge.into)?copy('git -C "'+r.repo+'" diff '+r.merge.into+'...'+r.branch,'copy review command')+copy('git -C "'+r.repo+'" merge '+r.branch,'copy merge command'):'')+(r.pr?(webLink(r.pr)?' <a class="prlink" href="'+esc(r.pr)+'" target="_blank" rel="noopener noreferrer">pull request</a>':' <span class="muted">pull request: '+esc(r.pr)+'</span>'):(r.ref&&r.path?prButton(r):''))+dis(r)+' <span class="rs muted">'+esc(said["pr|"+(r.path??"")+"|"+(r.ref??"")]||"")+'</span></div>'+(r.prProblem&&!(k in since)?'<div class="muted prproblem">No pull request yet: '+esc(r.prProblem)+'</div>':'')+'</div>')}
+ for(const r of d.finished.filter((r)=>NEXT[r.status]&&r.ref&&r.path&&!r.dismissed&&Date.now()-(r.endedAt||0)<7*86400000))card("f|"+r.path+"|"+r.ref,'<div class="card"><div class="row"><span class="goal">'+gl(r)+'</span><span class="st '+(ST[r.status]||[""])[0]+'">'+esc((ST[r.status]||["",r.status])[1])+'</span></div>'+(r.summary?'<div>'+esc(line1(r.summary))+'</div>':'')+'<div class="muted">'+esc(r.project)+(r.status==="unavailable"?' · <code>cli-baton doctor</code> shows what is missing; then resume it':' · say what you want, and it carries on from its branch')+'</div>'+oc(r)+'<div class="act">'+(plainDir(r.path)&&plainName(r.ref)?copy('cd "'+r.path+'"; cli-baton relay --resume --id '+r.ref+(r.status==="unavailable"?'':' --correct "<what you want>"'),'copy the command'):'')+dis(r)+'</div></div>');
  return out}
 let last=null,shownCards=[],mouseAt=0;
 const over=()=>Date.now()-mouseAt<15000;
@@ -737,7 +740,7 @@ function readBody(req, limit = 16384) {
 }
 
 /** Starts the dashboard. Returns { url, close }. `launch` starts a resumed relay (see launchResume); tests pass their own. */
-export async function serveDashboard({ gateway, token, host = "127.0.0.1", port = 4120, cwds = () => [], alive, launch = launchResume, launchPickup = launchPickupRelay, launchPr = launchOpenPr, launchCli = launchCliCommand, openFolder = openFolderHere, remote = null, now: clock = Date.now }) {
+export async function serveDashboard({ gateway, token, host = "127.0.0.1", port = 4120, cwds = () => [], alive, launch = launchResume, launchPickup = launchPickupRelay, launchPr = launchOpenPr, launchCli = launchCliCommand, openFolder = openFolderHere, remote = null, now: clock = Date.now, peerOwner = (req) => connectionOwner(req.socket) }) {
   if (!LOOPBACK.has(host)) throw new GatewayError(`refusing to listen on ${host}: the dashboard is loopback only`, { code: "CONFIG_INVALID" });
   if (!token) throw new GatewayError("the dashboard needs a token", { code: "CONFIG_INVALID" });
   // Another device (D-186): only with remote set (dashboard --lan or --tailscale), only private LAN
@@ -840,6 +843,10 @@ export async function serveDashboard({ gateway, token, host = "127.0.0.1", port 
         const a = allow(req, { post: true, auth: false });
         if (!a.ok) return refuse(a);
         if (!origins.has(String(req.headers.origin ?? "").toLowerCase())) return send(403, { error: "this request didn't come from a page of this dashboard" });
+        // Another user's program that read the code from the browser's command line (Linux) gets nothing, and the
+        // code still works for the browser (D-361).
+        const owner = peerOwner(req);
+        if (owner != null && typeof process.getuid === "function" && owner !== process.getuid()) return send(403, { ok: false, reason: "that link was opened by another user of this computer" });
         let ask;
         try { ask = JSON.parse(await readBody(req, 256)); } catch (e) { return send(e.status ?? 400, { ok: false, reason: "the request is not JSON" }); }
         const code = String(ask?.code ?? ""), until = onceCodes.get(code);
