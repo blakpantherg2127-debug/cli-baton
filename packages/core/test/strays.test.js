@@ -2,7 +2,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
-import { findStrays, stopStrays, describeStrays, MARKER_VAR } from "../src/strays.js";
+import { findStrays, orphans, stopStrays, describeStrays, MARKER_VAR } from "../src/strays.js";
 
 const checked = ["linux", "darwin", "win32"].includes(process.platform);
 
@@ -33,6 +33,21 @@ test("strays: an orphan with the marker is found and stopped; cli-baton's own ch
     assert.equal(r.stopped, true);
     assert.deepEqual(findStrays(marker), []);
   } finally { for (const p of [orphan, own.pid, other.pid]) { try { process.kill(p, "SIGKILL"); } catch {} } }
+});
+
+test("strays: an orphan whose ended parent's number went to one of cli-baton's own processes is still an orphan", () => {
+  const self = 10;
+  // The agent's shell (number 20) started the dev server (30) and ended. Windows then gave 20 to a
+  // process cli-baton started itself, later than the dev server.
+  const listed = [
+    { pid: 30, ppid: 20, started: 1000, command: "npm run dev" },
+    { pid: 20, ppid: self, started: 2000, command: "codex app-server" },
+  ];
+  assert.deepEqual(orphans(listed, self).map((p) => p.pid), [30]);
+  // A real parent started first, so its child is cli-baton's own.
+  assert.deepEqual(orphans([{ ...listed[0], started: 3000 }, listed[1]], self).map((p) => p.pid), []);
+  // Where start times aren't known, the parent's number is taken as it is.
+  assert.deepEqual(orphans(listed.map(({ started, ...p }) => p), self).map((p) => p.pid), []);
 });
 
 test("strays: a process that ignores SIGTERM is stopped with SIGKILL", { skip: !checked && "not checked on this platform" }, async () => {

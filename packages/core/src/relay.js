@@ -828,7 +828,8 @@ async function runRelay(gw, o) {
   const cfg = { ...RELAY_DEFAULTS, ...Object.fromEntries(Object.entries(o).filter(([k, v]) => k in RELAY_DEFAULTS && v != null)) };
   // Everything this relay starts (agents, tests, checks, and what they start) carries a marker in
   // its environment, so a process a turn leaves running can be told from anything else.
-  const strays = { marker: randomBytes(8).toString("hex"), setup: new Set() };
+  // (strayPlatform is for tests: a platform where processes can't be looked for.)
+  const strays = { marker: randomBytes(8).toString("hex"), setup: new Set(), platform: o.strayPlatform };
   gw.env[MARKER_VAR] = strays.marker;
   o = { ...o, strays };
 
@@ -1113,7 +1114,9 @@ async function runRelay(gw, o) {
   }
   // What setup and the baseline left running is the project's (a database, a server the tests
   // use), not an agent's: it is left alone.
-  for (const p of findStrays(strays.marker) ?? []) strays.setup.add(p.pid);
+  const before = findStrays(strays.marker, { platform: strays.platform });
+  for (const p of before ?? []) strays.setup.add(p.pid);
+  if (!before) unchecked(strays, info);
   if (strays.setup.size) info(`  note: setup or the baseline test run left ${strays.setup.size === 1 ? "a process" : `${strays.setup.size} processes`} running; the relay leaves ${strays.setup.size === 1 ? "it" : "them"} alone`);
   const deadline = st.startedAt + cfg.maxHours * 3600000;
   let lastTests = st.turns.at(-1)?.tests ?? null;
@@ -2954,9 +2957,17 @@ async function afterTurn(o, st, info, snap, signal) {
  * keep writing to the work, hold ports and keep running after the relay ends, with no one to stop
  * them. With --keep-processes they are only reported. How each platform finds them: strays.js.
  */
+// Said once: where processes can't be looked for, one an agent left would run on unnoticed.
+function unchecked(strays, info) {
+  if (strays.unchecked) return;
+  strays.unchecked = true;
+  info("  note: cli-baton couldn't look for processes the agents leave running on this computer, so any they leave keep running after their turn");
+}
+
 async function sweepStrays(o, st, info, n) {
   if (!o.strays) return;
-  const found = findStrays(o.strays.marker, { exclude: [...o.strays.setup] });
+  const found = findStrays(o.strays.marker, { exclude: [...o.strays.setup], platform: o.strays.platform });
+  if (!found) unchecked(o.strays, info);
   if (!found?.length) return;
   const known = new Set((st.strays ?? []).filter((x) => !x.stopped).map((x) => x.pid));
   if (o.keepProcesses) {
