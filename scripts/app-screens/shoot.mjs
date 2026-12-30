@@ -45,7 +45,9 @@ function scenarios() {
   const csv = relay({ id: "r0", ref: "r0", goal: "Add CSV export to the reports page", phase: "finished", status: "done", agent: null, endedAt: day(1, 12), tests: "0 failed, 22 passed", verification: { ok: true, full: true, checks: [{ command: "npm test", ok: true }] }, merged: false, spans: [{ agent: "sonnet", from: day(23, 14, 28), to: day(1, 12) }],
     repo: "C:\\work\\reports-app", prReady: false, prWhy: "This project has no GitHub remote, so there is no pull request to open.", changed: { files: [{ file: "src/reports/export.js", added: 64, removed: 3 }, { file: "src/reports/page.js", added: 9, removed: 1 }, { file: "test/export.test.js", added: 41, removed: 0 }], added: 114, removed: 4, more: 0 },
     asked: [{ text: "Add a CSV export button to the reports page.", met: true, how: "shown in src/reports/page.js line 42" }, { text: "Each row is one order.", met: true, how: "checked by running node -e \"…\", which passes" }, { text: "Keep npm test passing.", met: true, how: "npm test passes" }] });
-  const checkout = relay({ id: "r2", ref: "r2", project: "shop", path: "C:\\work\\shop", goal: "Show the delivery date at checkout", spans: [{ agent: "sonnet", from: day(1, 20), to: day(2, 41) }, { agent: "codex", from: day(2, 41), to: night, live: true }], startedAt: day(1, 20) });
+  const checkout = relay({ id: "r2", ref: "r2", project: "shop", path: "C:\\work\\shop", goal: "Show the delivery date at checkout", spans: [{ agent: "sonnet", from: day(1, 20), to: day(2, 41) }, { agent: "codex", from: day(2, 41), to: night, live: true }], startedAt: day(1, 20),
+    // What the agent is on (D-364): its file, its last test run, how long this turn has gone.
+    live: { since: day(2, 41), at: night - 40000, target: "codex", doing: "changing", file: "src/checkout/delivery-date.js", command: null, tests: { passed: 31, failed: 2, at: night - 5 * 60000 } } });
   return {
     "running-night": { now: night, report: report(night, { relays: [checkout], finished: [csv], stopped: [{ tool: "claude", sessionId: "s1", cwd: "C:\\work\\shop", at: day(2, 41), ask: "Show the delivery date at checkout", busy: true }], agents: [claude({ state: "cooling", until: day(4, 20) }), codex({ window: { name: "five_hour", usedPercent: 38, resetsAt: day(6, 10) } }), agy()] }) },
     "needs-you-morning": { now: day(7, 40), report: report(day(7, 40), { finished: [csv], stopped: [{ tool: "claude", sessionId: "s2", cwd: "C:\\work\\booking-api", at: day(6, 55), ask: "Fix the login redirect after a password reset", window: "five_hour", until: day(11, 0), busy: false, file: "x" }], agents: [claude({ state: "cooling", until: day(11, 0) }), codex(), agy()] }) },
@@ -66,6 +68,8 @@ function scenarios() {
     "tests-changed": { now: day(9, 20), report: report(day(9, 20), { finished: [relay({ id: "r8", ref: "r8", project: "shop", path: "C:\\work\\shop", goal: "Show zero without a sign", phase: "finished", status: "stuck", agent: null, endedAt: day(9, 2), tests: "0 failed, 48 passed", verification: { ok: false, full: true, problems: [] },
       question: { tests: 4, changed: 4, removed: 0, skipped: 0, deleted: 0, more: 0, command: null, changes: ["cart", "refund", "discount", "shipping"].map((n) => ({ kind: "changed", file: `src/${n}.test.js`, name: `${n} total`, old: "+$0.00", new: "$0.00", oldMark: [0, 1], newMark: null })) } })] }) },
     "offline": { now: day(19, 30), report: null },
+    // Nothing new from the agent for a while (D-364): a quiet line, not an alarm.
+    "running-quiet": { now: night, report: report(night, { relays: [{ ...checkout, live: { ...checkout.live, at: night - 9 * 60000, doing: "running", file: null, command: "npm run build && npm test" } }], agents: [claude(), codex(), agy()] }) },
     // The first start: Claude Code ready, Codex installed but not signed in, Git missing.
     "first-start": { now: day(10, 0), report: report(day(10, 0), { firstVisit: true }), setup: { agents: [{ adapter: "claude", found: true, signedIn: true }, { adapter: "codex", found: true, signedIn: false }, { adapter: "gemini-cli", found: false }, { adapter: "agy", found: false }], git: false, seen: false, takeover: false } }
   };
@@ -292,7 +296,7 @@ for (const look of looks) {
   await shoot(look, "running-night", all["running-night"], { size: { width: 560, height: 420, deviceScaleFactor: 2 }, suffix: "--200pc-small" });
   await shoot(look, "finished-morning", all["finished-morning"], { query: "&solid=1", suffix: "--solid" });
   // The panel by the clock, at the size the app opens it (380 by 460).
-  for (const n of ["running-night", "needs-you-morning"]) await shoot(look, n, all[n], { size: { width: 380, height: 460, deviceScaleFactor: 1 }, query: "&panel=1", suffix: "--panel" });
+  for (const n of ["running-night", "running-quiet", "needs-you-morning"]) await shoot(look, n, all[n], { size: { width: 380, height: 460, deviceScaleFactor: 1 }, query: "&panel=1", suffix: "--panel" });
 }
 // Keyboard, screen reader and Windows' high contrast (forced colours), for each look: every page, the first
 // start and the panel with the keyboard alone; what a screen reader reads, saved as text for each page.

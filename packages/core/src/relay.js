@@ -16,7 +16,7 @@ import { unusedResets } from "./quota.js";
 import { claudeSessions, codexSessions, realPath, realFile } from "./locate.js";
 import { fromClaudeCode, fromCodexRollout } from "./spec.js";
 import { existsSync, readFileSync, writeFileSync, statSync, renameSync, copyFileSync, rmSync, mkdirSync, readdirSync } from "node:fs";
-import { join, dirname, basename, relative, resolve } from "node:path";
+import { join, dirname, basename, relative, resolve, isAbsolute, sep } from "node:path";
 import { createHash, randomBytes } from "node:crypto";
 import { GatewayError } from "./errors.js";
 import { firstRunLines } from "./first-run.js";
@@ -1771,7 +1771,7 @@ async function runRelay(gw, o) {
     const headBefore = (await git(o.cwd, ["rev-parse", "HEAD"], o.signal)).out || null;
     // Each turn's verify run gets an id of its own, so its result can't be confused with an earlier one.
     const runId = `${st.sessionId}#${st.turns.length + 1}@${now()}-${Math.random().toString(36).slice(2, 8)}`;
-    let result = null, failure = null, snap = null, turnStart = 0;
+    let result = null, failure = null, snap = null, turnStart = 0, live = null;
     const stops = {};
     for (const target of ordered) {
       const cutBy = Object.keys(stops).findLast((t) => stops[t] === "limit");
@@ -1799,11 +1799,14 @@ async function runRelay(gw, o) {
       await freshWorkspace(gw, st, o);
       try {
         turnStart = Date.now();
-        result = await streamAgentTurn(gw, `@${target}`, turnText, { sessionId: st.sessionId, mode: "agent", allowEdits: true, ...(o.fullAccess != null ? { fullAccess: o.fullAccess } : {}), ...(o.permissions ? { permissions: o.permissions } : {}), cwd: o.cwd, verify: st.verify, verifyRunId: runId, verifyTimeoutMs: st.verifyTimeoutMs ?? VERIFY_LIMIT_MS, ...turnLimit(gw, st), signal: o.signal }, out);
+        live = liveNotes(gw, st, o.cwd, now);
+        result = await streamAgentTurn(gw, `@${target}`, turnText, { onActivity: live.on, sessionId: st.sessionId, mode: "agent", allowEdits: true, ...(o.fullAccess != null ? { fullAccess: o.fullAccess } : {}), ...(o.permissions ? { permissions: o.permissions } : {}), cwd: o.cwd, verify: st.verify, verifyRunId: runId, verifyTimeoutMs: st.verifyTimeoutMs ?? VERIFY_LIMIT_MS, ...turnLimit(gw, st), signal: o.signal }, out);
         addTime(st, "agent", Date.now() - turnStart - turnTestsMs(gw, st, runId));
         addTime(st, "tests", turnTestsMs(gw, st, runId));
+        live.stop();
         break;
       } catch (e) {
+        live?.stop();
         addTime(st, "agent", Date.now() - turnStart);
         failure = e;
         // A turn cut off by a limit, a timeout or Ctrl-C may have left real edits: commit them before
@@ -2776,6 +2779,31 @@ export async function rerunIfFlaky(st, first, run, info = () => {}, { always = f
     if (passes(again)) break;
   }
   return cur;
+}
+
+/**
+ * What the agent is on during a turn (D-364): the file or command, the latest test count from a command's output,
+ * and when anything last happened, from its own output. Written into the relay's record at most every few seconds,
+ * so the page can say it without reading more; gone when the turn ends.
+ */
+const LIVE_EVERY_MS = 4000;
+function liveNotes(gw, st, cwd, now = Date.now) {
+  let timer = null, stopped = false;
+  const flush = () => { timer = null; if (!stopped) writeRelay(gw, st); };
+  const where = (f) => { const r = relative(resolve(cwd), resolve(cwd, f)); return r && !r.startsWith("..") && !isAbsolute(r) ? r.split(sep).join("/") : f.split(/[\\/]/).slice(-2).join("/"); };
+  return {
+    on(a) {
+      if (stopped) return;
+      const n = st.now ?? {};
+      if (a.kind === "file") st.now = { ...n, at: now(), target: a.target ?? n.target ?? null, doing: a.doing, file: where(a.file), command: null };
+      else if (a.kind === "command") st.now = { ...n, at: now(), target: a.target ?? n.target ?? null, doing: "running", command: gw.redact ? gw.redact(a.command) : a.command, file: null };
+      else if (a.kind === "tests") st.now = { ...n, at: now(), tests: { passed: a.passed, failed: a.failed, at: now() } };
+      else return;
+      timer ??= setTimeout(flush, LIVE_EVERY_MS);
+      timer.unref?.();
+    },
+    stop() { stopped = true; if (timer) clearTimeout(timer); timer = null; delete st.now; }
+  };
 }
 
 async function streamAgentTurn(gw, model, prompt, opts, out) {

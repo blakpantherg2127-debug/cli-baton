@@ -40,6 +40,29 @@ export function testsWords(summary) {
   return all === failed ? (failed === 1 ? "1 test fails" : `${failed} tests fail`) : `${failed} of ${all} tests fail`;
 }
 
+/** How long, in words: "2 minutes", "1 hour 5 minutes". */
+function forHow(ms) {
+  const m = Math.max(1, Math.round(ms / 60000)), h = Math.floor(m / 60), r = m % 60;
+  const mm = (n) => (n === 1 ? "1 minute" : `${n} minutes`);
+  return h ? `${h === 1 ? "1 hour" : `${h} hours`}${r ? ` ${mm(r)}` : ""}` : mm(m);
+}
+/** Quiet for this long, a turn says so: thinking, or a long command (D-364). */
+export const QUIET_MS = 5 * 60000;
+
+/**
+ * What the agent is on right now, in sentences (D-364): how long this turn has gone, its file or command, the latest
+ * test count it saw, and a quiet line when nothing has happened for a while. From the relay's own notes; null if none.
+ */
+export function nowWords(live, now) {
+  if (!live) return null;
+  const doing = live.file ? `${{ changing: "Changing", writing: "Writing", reading: "Reading" }[live.doing] ?? "Working on"} ${live.file}.` : live.command ? `Running ${live.command}` : null;
+  const t = live.tests, tests = t && t.passed + t.failed ? `Its last test run: ${testsWords(`${t.failed} failed, ${t.passed} passed`)}.` : null;
+  const since = Number.isFinite(live.since) ? `This turn has gone ${forHow(now - live.since)}.` : null;
+  const last = Number.isFinite(live.at) ? live.at : live.since;
+  const quiet = Number.isFinite(last) && now - last >= QUIET_MS ? `Nothing new for ${forHow(now - last)}: it may be thinking, or a long command may be running.` : null;
+  return { doing: doing && !/[.…]$/.test(doing) ? `${doing}.` : doing, tests, since, quiet };
+}
+
 /** A text's first non-empty line, cut at `max` characters. */
 export function oneLine(text, max = 90) {
   const l = String(text ?? "").split(/\r?\n/).map((x) => x.trim()).find(Boolean) ?? "";
@@ -329,7 +352,9 @@ export function appView(report, { now = report?.at ?? Date.now(), clock = localC
     view.mood = "running";
     view.headline = r.checkingBy ? `${agentName(r.checkingBy, report.agents)} is checking the work on ${quoted(r.goal)}${where(r)}.` : `${r.agent ? agentName(r.agent, report.agents) : "cli-baton"} is working on ${quoted(r.goal)}${where(r)}.`;
     const prep = r.preparing === "tests" ? "Getting ready: the project's tests run once before the work starts." : r.preparing ? "Getting ready." : null;
-    view.detail = [prep, turn && !r.checkingBy ? `Turn ${turn}.` : null, tests ? `${tests} so far.` : null, running.length > 1 ? `${running.length - 1} more ${running.length === 2 ? "task is" : "tasks are"} running too.` : null].filter(Boolean).join(" ") || null;
+    const live = r.checkingBy ? null : nowWords(r.live, now);
+    view.live = live;
+    view.detail = [prep, turn && !r.checkingBy ? `Turn ${turn}.` : null, live?.since, live?.doing, live?.tests ?? (tests ? `${tests} so far.` : null), live?.quiet, running.length > 1 ? `${running.length - 1} more ${running.length === 2 ? "task is" : "tasks are"} running too.` : null].filter(Boolean).join(" ") || null;
   } else if (waiting.length) {
     const r = waiting[0];
     view.mood = "waiting";

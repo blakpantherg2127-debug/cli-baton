@@ -242,6 +242,9 @@ function relayRow(st, project, now, alive) {
     // Before the first turn: "tests" while the project's tests run once first, "setup" with no test command.
     // The agent checking the finished work right now, between turns.
     checkingBy: alive && st.status === "running" && !st.inFlight ? st.checkingBy ?? null : null,
+    // What the agent is on right now (D-364): its file or command, the latest test count it saw, and when the turn
+    // started and anything last happened. Only while its process runs.
+    live: alive && st.status === "running" && st.inFlight ? { since: st.inFlight.startedAt ?? null, target: st.inFlight.target ?? null, at: st.now?.at ?? null, doing: st.now?.doing ?? null, file: st.now?.file ?? null, command: st.now?.command ?? null, tests: st.now?.tests ?? null } : null,
     preparing: alive && st.status === "running" && !st.inFlight && !st.turns?.length && !st.waitingUntil ? (st.verify && st.verifyFrom !== "none" && !st.baseline ? "tests" : "setup") : null, awaiting: st.pendingApproval && !FINISHED.has(st.status) ? (st.pendingApproval.kind === "review" ? "a review" : "a check of what was asked") : null, waitingUntil: st.waitingUntil && st.waitingUntil > now ? st.waitingUntil : null,
     // With no test command nothing ran, and "passed" was only the empty command's exit code (D-282).
     tests: st.verifyFrom === "none" ? null : st.turns?.at(-1)?.tests?.summary ?? st.baseline?.tests?.summary ?? null,
