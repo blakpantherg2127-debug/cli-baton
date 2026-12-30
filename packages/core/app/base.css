@@ -101,6 +101,9 @@ h1[tabindex="-1"]:focus, h2[tabindex="-1"]:focus { outline: none; }
 .li b { display: block; font-weight: 600; font-size: 16px; overflow-wrap: anywhere; }
 .li small { display: block; font-size: 14px; color: var(--ink-2); overflow-wrap: anywhere; }
 .li .acts { display: flex; gap: 8px; flex-wrap: wrap; justify-content: flex-end; }
+.li.done { flex-wrap: wrap; row-gap: 6px; }
+.li.done > .acts { flex: 0 1 auto; }
+.li.done > details { flex: 1 0 100%; margin-top: 0; }
 .li details { margin-top: 6px; font-size: 13px; color: var(--ink-2); }
 .li details summary { cursor: pointer; font-weight: 600; color: var(--ink); }
 .li details code { font-family: "Cascadia Mono", Consolas, monospace; font-size: 12px; overflow-wrap: anywhere; }

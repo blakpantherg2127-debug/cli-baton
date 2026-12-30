@@ -173,6 +173,18 @@ async function shoot(look, name, sc, { size = SIZES[""], page: sheet = null, que
     if (ir.top - cr.top < curve || cr.bottom - ir.bottom < curve) out.push("the scrollbar reaches into the card's round corners");
     return out;
   })) problems.push(`${look}--${name}--${sheet}: ${p}`);
+  // "What was checked" uses the whole width of its row, with the buttons above it (found by hand: under half).
+  if (sheet === "finished") for (const p of await page.evaluate(() => {
+    const out = [];
+    for (const d of document.querySelectorAll("#sheet .li details")) {
+      d.open = true;
+      const li = d.closest(".li").getBoundingClientRect(), r = d.getBoundingClientRect(), acts = d.closest(".li").querySelector(".acts")?.getBoundingClientRect();
+      if (r.width < li.width * 0.9) out.push(`"What was checked" uses ${Math.round((100 * r.width) / li.width)}% of its row's width`);
+      if (acts && acts.top > r.top) out.push(`the buttons of a finished task are below "What was checked"`);
+      d.open = false;
+    }
+    return out;
+  })) problems.push(`${look}--${name}--finished: ${p}`);
   // Home goes back to now (found by hand: after the lens was dragged, the big clock kept the old time, also after
   // another page and Home), and a time in the past is marked as one.
   if (!sheet && !query && name === "running-night") for (const p of await (async () => {
