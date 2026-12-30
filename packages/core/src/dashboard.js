@@ -692,13 +692,28 @@ export function launchCliCommand(args, { node = process.execPath, entry = proces
   return { pid: child.pid };
 }
 
-export function launchResume({ cwd, id, extra = [], node = process.execPath, entry = process.argv[1] }) {
-  const { fd: log, shown } = openRelayLog(cwd);
+export function launchResume({ cwd, id, extra = [], node = process.execPath, entry = process.argv[1], spawnFn = spawn, env = process.env, waitMs = 2500 }) {
+  const { fd: log, path, shown } = openRelayLog(cwd);
+  let from = 0;
+  try { from = statSync(path).size; } catch { /* a new log */ }
   try {
-    const child = spawn(node, [entry, "relay", "--resume", "--id", String(id), ...extra], { cwd, stdio: ["ignore", log, log], detached: true, windowsHide: true });
-    child.on("error", () => {});
+    // Never through a shell (D-365): a person's words in `extra` reach cli-baton as one argument each.
+    const child = spawnFn(node, [entry, "relay", "--resume", "--id", String(id), ...extra], { cwd, env, stdio: ["ignore", log, log], detached: true, windowsHide: true, shell: false });
+    // Whether it really started: one that ends at once with an error says why, so the words aren't called received.
+    const started = new Promise((done) => {
+      const t = setTimeout(() => done({ ok: true }), waitMs);
+      child.on("error", (e) => { clearTimeout(t); done({ ok: false, why: e?.message ?? "it couldn't start" }); });
+      child.on("exit", (code) => {
+        clearTimeout(t);
+        if (code === 0) return done({ ok: true });
+        let said = "";
+        try { said = readFileSync(path, "utf8").slice(from); } catch { /* no log */ }
+        const line = said.split(/\r?\n/).map((l) => l.replace(/^\[[A-Z_]+\]\s*/, "").trim()).filter((l) => l && !/^hint:|go to sleep|carries on/.test(l)).at(-1);
+        done({ ok: false, why: (line ?? `it ended at once (exit code ${code})`).slice(0, 200) });
+      });
+    });
     child.unref();
-    return { pid: child.pid, log: shown };
+    return { pid: child.pid, log: shown, started };
   } finally { closeSync(log); }
 }
 
@@ -736,6 +751,16 @@ export function openFolderHere(path) {
   const child = spawn(bin, args, { stdio: "ignore", detached: true, windowsHide: false });
   child.on("error", () => {});
   child.unref();
+}
+
+/** What a person typed for an agent (D-365): { words } trimmed, or { why } when it can't be passed on. */
+function personsWords(v) {
+  if (v == null) return { words: "" };
+  if (typeof v !== "string") return { why: "the words must be text" };
+  const words = v.replace(/\r\n/g, "\n").trim();
+  if (words.length > 4000) return { why: "That is more than 4,000 characters; say it shorter." };
+  if (/[\u0000-\u0008\u000b-\u001f\u007f]/.test(words)) return { why: "The words have characters that can't be passed on (control characters)." };
+  return { words };
 }
 
 function readBody(req, limit = 16384) {
@@ -940,6 +965,9 @@ export async function serveDashboard({ gateway, token, host = "127.0.0.1", port 
         let started;
         try { started = await launch({ cwd: path, id }); } catch (e) { resumed.delete(key); throw e; }
         if (!started?.pid) { resumed.delete(key); return send(500, { ok: false, reason: "the relay process did not start" }); }
+        // Said to have started only once it runs: one that ended at once says why (D-365).
+        const ran = started.started ? await started.started : { ok: true };
+        if (!ran.ok) { resumed.delete(key); return send(502, { ok: false, reason: `It didn't start: ${String(ran.why ?? "no reason given").replace(/[.\s]+$/, "")}.` }); }
         resumed.set(key, started.pid);
         return send(200, { ok: true, pid: started.pid, ...(started.log ? { log: started.log } : {}) });
       }
@@ -964,7 +992,9 @@ export async function serveDashboard({ gateway, token, host = "127.0.0.1", port 
         let ask;
         try { ask = JSON.parse(await readBody(req)); } catch (e) { return send(e.status ?? 400, { ok: false, reason: e.status ? e.message : "the request is not JSON" }); }
         const project = typeof ask?.project === "string" ? ask.project : "", id = typeof ask?.id === "string" || typeof ask?.id === "number" ? String(ask.id) : "";
-        const extra = ask?.answer === "accept" ? ["--allow-test-changes"] : ask?.answer === "refuse" ? ["--correct", NOT_THIS_WAY] : null;
+        const said = personsWords(ask?.words);
+        if (said.why) return send(400, { ok: false, reason: said.why });
+        const extra = ask?.answer === "accept" ? ["--allow-test-changes"] : ask?.answer === "refuse" ? [`--correct=${said.words || NOT_THIS_WAY}`] : null;
         if (!project || !id || !extra) return send(400, { ok: false, reason: "a project folder, a relay id and an answer (accept or refuse) are needed" });
         const folders = (typeof cwds === "function" ? cwds() : cwds).map((c) => resolve(c));
         const path = resolve(project);
@@ -980,6 +1010,37 @@ export async function serveDashboard({ gateway, token, host = "127.0.0.1", port 
         let started;
         try { started = await launch({ cwd: path, id, extra }); } catch (e) { resumed.delete(key); throw e; }
         if (!started?.pid) { resumed.delete(key); return send(500, { ok: false, reason: "the relay process did not start" }); }
+        // Said to have started only once it runs: one that ended at once says why (D-365).
+        const ran = started.started ? await started.started : { ok: true };
+        if (!ran.ok) { resumed.delete(key); return send(502, { ok: false, reason: `It didn't start: ${String(ran.why ?? "no reason given").replace(/[.\s]+$/, "")}.` }); }
+        resumed.set(key, started.pid);
+        return send(200, { ok: true, pid: started.pid, ...(started.log ? { log: started.log } : {}) });
+      }
+      // Not this way (D-365): finished work carries on from its branch with what the person wrote, as one argument.
+      if (req.method === "POST" && url.pathname === "/correct") {
+        const a = allow(req, { post: true });
+        if (!a.ok) return refuse(a);
+        let ask;
+        try { ask = JSON.parse(await readBody(req, 16384)); } catch (e) { return send(e.status ?? 400, { ok: false, reason: e.status ? e.message : "the request is not JSON" }); }
+        const project = typeof ask?.project === "string" ? ask.project : "", id = typeof ask?.id === "string" ? ask.id : "";
+        const said = personsWords(ask?.words);
+        if (said.why || !said.words) return send(400, { ok: false, reason: said.why ?? "Say what should be different first." });
+        if (!project || !id) return send(400, { ok: false, reason: "a project folder and a relay id are needed" });
+        const path = resolve(project);
+        if (!(typeof cwds === "function" ? cwds() : cwds).map((c) => resolve(c)).includes(path)) return send(404, { ok: false, reason: "not a project folder this dashboard knows" });
+        const d = await dashboardReport(gateway, { cwds: [path], quota: false, events: false, sessions: false, learnMerges: false, ...(alive ? { alive } : {}) });
+        const row = d.finished.find((r) => r.ref != null && String(r.ref) === id && r.path && resolve(r.path) === path);
+        if (!row) return send(404, { ok: false, reason: `no finished work ${id} in ${path}` });
+        const key = `${path}|${id}`, prev = resumed.get(key);
+        if (prev === "starting" || (prev && isAlive(prev))) return send(409, { ok: false, reason: "It is already carrying on; your words can be sent once it stops." });
+        if (pausedWhy(gateway)) return send(409, { ok: false, reason: pausedWhy(gateway) });
+        resumed.set(key, "starting");
+        let started;
+        try { started = await launch({ cwd: path, id, extra: [`--correct=${said.words}`] }); } catch (e) { resumed.delete(key); throw e; }
+        if (!started?.pid) { resumed.delete(key); return send(500, { ok: false, reason: "the relay process did not start" }); }
+        // Said to have started only once it runs: one that ended at once says why (D-365).
+        const ran = started.started ? await started.started : { ok: true };
+        if (!ran.ok) { resumed.delete(key); return send(502, { ok: false, reason: `It didn't start: ${String(ran.why ?? "no reason given").replace(/[.\s]+$/, "")}.` }); }
         resumed.set(key, started.pid);
         return send(200, { ok: true, pid: started.pid, ...(started.log ? { log: started.log } : {}) });
       }
@@ -1200,6 +1261,9 @@ export async function serveDashboard({ gateway, token, host = "127.0.0.1", port 
         let started;
         try { started = await launchPickup({ cwd: s.work ?? s.cwd, tool: s.tool, file: s.file }); } catch (e) { resumed.delete(key); throw e; }
         if (!started?.pid) { resumed.delete(key); return send(500, { ok: false, reason: "the relay process did not start" }); }
+        // Said to have started only once it runs: one that ended at once says why (D-365).
+        const ran = started.started ? await started.started : { ok: true };
+        if (!ran.ok) { resumed.delete(key); return send(502, { ok: false, reason: `It didn't start: ${String(ran.why ?? "no reason given").replace(/[.\s]+$/, "")}.` }); }
         resumed.set(key, started.pid);
         return send(200, { ok: true, pid: started.pid, ...(started.log ? { log: started.log } : {}) });
       }

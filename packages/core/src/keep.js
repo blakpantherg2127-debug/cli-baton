@@ -181,7 +181,7 @@ async function commitTree(dir, tree, parents, message, env) {
 export async function keepCheck(st, projectPath, { env = process.env, running = [], tip = null, now = Date.now() } = {}) {
   const { dir, into, branch, inPlace } = keepPlace(st, projectPath);
   if (st.status !== "done") return { ok: false, why: "Only finished work can be kept." };
-  if (st.kept) return { ok: false, why: "This work is already in your branch." };
+  // Kept before and then corrected: the new part can be kept too. Work that is all in is said so below.
   if (!into || !branch || !PLAIN.test(into) || !PLAIN.test(branch)) return { ok: false, why: "cli-baton doesn't know which branch this work is for, so it can't put it in for you." };
   const busy = await busyWhy(dir, { env, running, now });
   if (busy) return { ok: false, why: busy };

@@ -42,6 +42,7 @@ h1[tabindex="-1"]:focus, h2[tabindex="-1"]:focus { outline: none; }
 
 /* What needs you: solid cards, top right. Words people must read sit on paper, never on glass. */
 .cards { position: absolute; right: var(--pad); top: clamp(14px, 6vh, 64px); width: min(360px, 32vw); display: flex; flex-direction: column; gap: 12px; z-index: 3; }
+.cards.tall { overflow-y: auto; overscroll-behavior: contain; }
 .card { background: var(--paper); color: var(--ink); border-radius: 22px; padding: 16px 18px; box-shadow: 0 18px 46px #0005; font-size: 14px; line-height: 1.45; }
 .card b { display: block; font-size: 16px; font-weight: 600; line-height: 1.3; overflow-wrap: anywhere; }
 .card .why { color: var(--ink-2); margin-top: 4px; overflow-wrap: anywhere; }
@@ -223,5 +224,14 @@ body:has(.app.panel) { overflow-x: hidden; overflow-y: auto; }
 .li .review .cmd, .card .review .cmd { display: grid; grid-template-columns: 1fr auto; column-gap: 8px; align-items: center; }
 .li .review .cmd small, .card .review .cmd small { grid-column: 1 / -1; }
 .li .review .state { color: var(--ink); font-weight: 600; }
+/* Not this way (D-365): a box for the person's own words, as wide as the item, in the app's own type. */
+details.words { margin-top: 8px; }
+details.words summary { cursor: pointer; font-weight: 600; }
+details.words label { display: block; margin: 8px 0 4px; }
+details.words textarea { width: 100%; box-sizing: border-box; min-height: 4.5em; font: inherit; font-size: 15px; line-height: 1.4; padding: 8px 10px; border-radius: 10px; border: 1.5px solid var(--line); background: var(--paper); color: var(--ink); resize: vertical; }
+details.words .hint { font-size: 13px; color: var(--ink-2); margin: 4px 0 6px; }
+details.words .state { color: var(--ink); font-weight: 600; }
+/* While the box is open on a card, the list above it gets small, so the answer, the box and Send fit in the window. */
+.card:has(details.words[open]) .changes { max-height: 4.6em; }
 /* A Keep it or Undo it that was refused (D-362): the reason stays beside the button until it no longer holds. */
 .li.done .refused { flex-basis: 100%; margin: 6px 0 0; padding: 8px 12px; border-radius: 10px; border: 1.5px solid var(--line); color: var(--ink); font-size: 14px; }

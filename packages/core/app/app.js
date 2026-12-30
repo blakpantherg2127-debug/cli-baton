@@ -239,7 +239,7 @@ async function act(a, btn) {
   await load();
 }
 
-const FOCUSABLE = "button, a[href], input, select, summary, [role=switch], [tabindex]";
+const FOCUSABLE = "button, a[href], input, textarea, select, summary, [role=switch], [tabindex]";
 /**
  * Draws `parts` in `box` again, as every refresh does, and keeps what the reader did: what they opened stays open,
  * each list stays where they scrolled it, and the focus stays on the same control (same words, else the same place),
@@ -247,7 +247,7 @@ const FOCUSABLE = "button, a[href], input, select, summary, [role=switch], [tabi
  */
 function redraw(box, parts) {
   const had = box.contains(document.activeElement) ? document.activeElement : null;
-  const at = had ? { i: [...box.querySelectorAll(FOCUSABLE)].indexOf(had), text: had.textContent, label: had.getAttribute("aria-label") } : null;
+  const at = had ? { i: [...box.querySelectorAll(FOCUSABLE)].indexOf(had), text: had.textContent, label: had.getAttribute("aria-label"), caret: typeof had.selectionStart === "number" ? [had.selectionStart, had.selectionEnd, had.scrollTop] : null } : null;
   const key = (e) => e.dataset.keep, kept = () => [...box.querySelectorAll("[data-keep]")];
   const was = new Map(kept().map((e) => [key(e), { open: e.open === true, top: e.scrollTop }])), top = box.scrollTop;
   box.replaceChildren(...parts);
@@ -255,12 +255,15 @@ function redraw(box, parts) {
   box.scrollTop = top;
   if (!at) return;
   const now = [...box.querySelectorAll(FOCUSABLE)];
-  (now.find((e) => e.textContent === at.text && e.getAttribute("aria-label") === at.label) ?? now[at.i] ?? now[0])?.focus({ preventScroll: true });
+  const to = now.find((e) => e.textContent === at.text && e.getAttribute("aria-label") === at.label) ?? now[at.i] ?? now[0];
+  to?.focus({ preventScroll: true });
+  // Typing in a box (D-365): the caret stays where it was, not at the start.
+  if (to && at.caret && typeof to.setSelectionRange === "function") { try { to.setSelectionRange(at.caret[0], at.caret[1]); to.scrollTop = at.caret[2]; } catch { /* not a text box */ } }
 }
 
 function renderCards() {
   const box = $("cards");
-  const cards = view.needs.slice(0, 2).map((n) => el("div", { class: "card" }, [el("b", { text: n.title }), n.why || n.line ? el("p", { class: "why", text: n.why ?? n.line }) : null, changeList(n), gitSetupPart(n), el("div", { class: "acts" }, actionButtons(n.actions))]));
+  const cards = view.needs.slice(0, 2).map((n) => el("div", { class: "card" }, [el("b", { text: n.title }), n.why || n.line ? el("p", { class: "why", text: n.why ?? n.line }) : null, changeList(n), gitSetupPart(n), el("div", { class: "acts" }, actionButtons(n.actions)), wordsPart(n, "card")]));
   if (view.needs.length > 2) cards.push(el("p", { class: "more" }, [`${view.needs.length - 2} more need you. `, el("button", { type: "button", class: "do quiet", onclick: () => (panel ? $("panel-open").click() : go("needs")) }, "Show all")]));
   const done = view.finished[0];
   if (done && !view.needs.length && view.mood !== "offline") cards.push(el("div", { class: "card" }, [el("b", { text: done.card }), el("p", { class: "why", text: done.line }), el("div", { class: "acts" }, [el("button", { type: "button", class: "do", onclick: () => (panel ? $("panel-open").click() : go("finished")) }, "Review")])]));
@@ -348,7 +351,7 @@ function firstPage() {
 }
 
 function needsPage() {
-  return [h2("Needs you"), ...view.needs.map((n) => el("div", { class: "li" }, [el("div", {}, [el("b", { text: n.title }), n.why || n.line ? el("small", { text: n.why ?? n.line }) : null, changeList(n), gitSetupPart(n)]), el("div", { class: "acts" }, actionButtons(n.actions))]))];
+  return [h2("Needs you"), ...view.needs.map((n) => el("div", { class: "li" }, [el("div", {}, [el("b", { text: n.title }), n.why || n.line ? el("small", { text: n.why ?? n.line }) : null, changeList(n), gitSetupPart(n)]), el("div", { class: "acts" }, actionButtons(n.actions)), wordsPart(n, "list")]))];
 }
 
 function dismissedPart() {
@@ -367,6 +370,7 @@ function finishedPage() {
     ]),
     el("div", { class: "acts" }, actionButtons(f.actions)),
     refusalPart(f),
+    wordsPart(f, "done"),
       el("details", { "data-keep": `checked|${f.project}|${f.branch}|${f.at}` }, [el("summary", { text: "What was checked" }),
         f.asked.length ? el("ul", { class: "asked" }, f.asked.map((a) => el("li", {}, [el("span", { class: a.met ? "ok" : "no", text: a.met ? "✓ " : "✗ " }), el("span", { text: a.text }), el("small", { text: a.how })]))) : null,
         el("p", {}, ["Branch ", el("code", { text: f.branch ?? "unknown" }), ...(f.into ? [" from ", el("code", { text: f.into })] : []), f.merged ? ", already merged." : f.pr ? "." : ", not merged yet."]),
@@ -391,6 +395,42 @@ function reviewPart(f) {
     f.prWhy ? el("p", { text: f.prWhy }) : null,
     // The same by hand, folded away (D-362): Keep it does this for you.
     f.commands?.length ? el("details", { class: "byhand", "data-keep": `byhand|${f.project}|${f.branch}|${f.at}` }, [el("summary", { text: "Do it by hand instead" }), ...f.commands.map(copyRow)]) : null
+  ]);
+}
+
+/**
+ * Not this way (D-365): what should be different, in the person's own words. What they type is kept on this computer
+ * until it is sent, through a refresh and a failed send; once cli-baton has it, the box says so.
+ */
+const draftKey = (w) => `cli-baton-words|${w.body.project}|${w.body.id}`;
+const sentWords = new Map();
+function wordsPart(item, where) {
+  const w = item.words;
+  if (!w) return null;
+  const key = draftKey(w), id = `words-${where}-${[...key].reduce((h, c) => (h * 31 + c.codePointAt(0)) >>> 0, 7).toString(36)}`;
+  const box = el("textarea", { id, rows: 3, maxlength: 4000, class: "words-in", "aria-label": `What should be different about ${w.about}?`, "aria-describedby": `${id}-hint`,
+    oninput: (e) => { try { localStorage.setItem(key, e.currentTarget.value); } catch { /* private mode: kept until the page closes */ } } });
+  try { box.value = localStorage.getItem(key) ?? ""; } catch { /* none kept */ }
+  // "Received" belongs to the run the words started: a later run of the same work doesn't show it.
+  const sent = sentWords.get(key)?.run === w.run ? sentWords.get(key).words : null;
+  const send = el("button", { type: "button", class: "do", onclick: async (e) => {
+    const btn = e.currentTarget, words = box.value.trim();
+    if (!words && w.path === "/correct") { toast("Say what should be different first."); box.focus(); return; }
+    btn.disabled = true;
+    try { await api(w.path, { ...w.body, words }); }
+    catch (err) { btn.disabled = false; toast(`Not sent, and your words are kept: ${err.message}`); return; }
+    try { localStorage.removeItem(key); } catch { /* none kept */ }
+    sentWords.set(key, { words, run: w.run });
+    toast("Received. It carries on from its branch with your words.");
+    await load();
+  } }, "Send");
+  return el("details", { class: "words", "data-keep": `words|${where}|${key}` }, [
+    el("summary", { text: w.label }),
+    el("label", { for: id, text: `What should be different? Say it in your own words.` }),
+    box,
+    el("p", { id: `${id}-hint`, class: "hint", text: w.path === "/answer" ? "It carries on from its branch with your words. With none, it keeps the tests as they were and changes the code." : "It carries on from its branch with your words." }),
+    el("div", { class: "acts" }, [send]),
+    sent != null ? el("p", { class: "state", role: "status", text: `Received: “${sent.length > 120 ? `${sent.slice(0, 119)}…` : sent}”` }) : null
   ]);
 }
 
@@ -577,7 +617,19 @@ function paint() {
 /** Where an element is on the canvas: a look keeps its deep colours behind the words, and draws the line's time under it. */
 function box(e) { const c = canvas.getBoundingClientRect(), r = e.getBoundingClientRect(); return { left: r.left - c.left, right: r.right - c.left, top: r.top - c.top, bottom: r.bottom - c.top }; }
 let resizeT = 0;
-addEventListener("resize", () => { clearTimeout(resizeT); resizeT = setTimeout(() => { paint(); glass(); }, 120); });
+addEventListener("resize", () => { clearTimeout(resizeT); resizeT = setTimeout(() => { fitCards(); paint(); glass(); }, 120); });
+// The cards never reach under the glass bar (D-365): when what is open in them (the words being typed) is taller than
+// the room above the bar, they scroll instead. Only then, so the cards' shadows stay as they are otherwise.
+function fitCards() {
+  const c = $("cards"), nav = document.querySelector(".nav");
+  if (!c) return;
+  if (!nav || c.hidden || getComputedStyle(c).position !== "absolute") { c.classList.remove("tall"); c.style.removeProperty("max-height"); return; }
+  const room = Math.floor(nav.getBoundingClientRect().top - 16 - c.getBoundingClientRect().top);
+  const tall = room > 120 && c.scrollHeight > room;
+  c.classList.toggle("tall", tall);
+  if (tall) c.style.maxHeight = `${room}px`; else c.style.removeProperty("max-height");
+}
+if (typeof ResizeObserver === "function") new ResizeObserver(() => fitCards()).observe($("cards"));
 
 // Glass that bends what is behind it (the technique from the design): a displacement map
 // for each floating piece. Off with reduced transparency, where the pieces are solid instead.

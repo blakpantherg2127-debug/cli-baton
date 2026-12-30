@@ -177,7 +177,9 @@ function needsList(report, now, clock, agents = []) {
       const words = questionWords(r.question), at = { project: r.path, id: String(r.ref) };
       out.push({ kind: "question", title: `${quoted(r.goal)} is ready, with a question`, line: `${words[0].toUpperCase()}${words.slice(1)}.`, changes: r.question.changes ?? [], more: r.question.more || 0, command: r.question.command ?? null, at: r.endedAt ?? null,
         headline: `${quoted(r.goal)} is ready, with a question: ${words}.`,
-        actions: [{ label: "Accept the changes", path: "/answer", body: { ...at, answer: "accept" } }, { label: "Not this way", path: "/answer", body: { ...at, answer: "refuse" } }] });
+        actions: [{ label: "Accept the changes", path: "/answer", body: { ...at, answer: "accept" } }],
+        // Not this way, in the person's own words (D-365): the box takes the button's place.
+        words: { path: "/answer", body: { ...at, answer: "refuse" }, label: "Not this way", about: quoted(r.goal), run: r.endedAt ?? null } });
       continue;
     }
     // A reason written for the app first (D-358); an older relay's log line only as its first sentence, cut at a word.
@@ -243,10 +245,11 @@ function finishedList(report, now, clock) {
       { label: `Keep the work, in ${into}`, command: `git -C "${dir}" merge ${r.branch}` }
     ] : [];
     return {
-      title: oneLine(r.goal) || "A task", card: r.kept ? `${quoted(r.goal)} is in ${r.kept.into}` : `${quoted(r.goal)} ${isVerified(r) ? "is ready" : "is done, not fully checked"}`, project: r.project ?? null, at: r.endedAt ?? null, tests, verified: isVerified(r), branch: r.branch ?? null, into: r.merge?.into ?? null,
+      title: oneLine(r.goal) || "A task", card: r.kept && r.merged !== false ? `${quoted(r.goal)} is in ${r.kept.into}` : `${quoted(r.goal)} ${isVerified(r) ? "is ready" : "is done, not fully checked"}`, project: r.project ?? null, at: r.endedAt ?? null, tests, verified: isVerified(r), branch: r.branch ?? null, into: r.merge?.into ?? null,
+      words: r.path && r.ref != null ? { path: "/correct", body: { project: r.path, id: String(r.ref) }, label: "Not this way", about: quoted(r.goal), run: r.endedAt ?? null } : null,
       source: r.path && r.ref != null ? { project: r.path, id: String(r.ref) } : null, merged: r.merged ?? null, kept: r.kept ? { into: r.kept.into, at: r.kept.at } : null, pr: /^https:\/\/[^\s"'<>]+$/.test(String(r.pr ?? "")) ? r.pr : null, checks: r.verification?.checks ?? [], problems: r.verification?.problems ?? [], asked: r.asked ?? [],
       prWhy: open ? r.prWhy ?? null : null, prState, changed: open ? r.changed ?? null : null, commands,
-      line: r.kept ? [`In ${r.kept.into}${Number.isFinite(r.kept.at) ? ` since ${when(r.kept.at)}` : ""}`, r.project, tests].filter(Boolean).join(", ") : [r.project, r.endedAt ? when(r.endedAt) : null, tests].filter(Boolean).join(", "), actions
+      line: r.kept && r.merged !== false ? [`In ${r.kept.into}${Number.isFinite(r.kept.at) ? ` since ${when(r.kept.at)}` : ""}`, r.project, tests].filter(Boolean).join(", ") : [r.project, r.endedAt ? when(r.endedAt) : null, tests].filter(Boolean).join(", "), actions
     };
   });
 }

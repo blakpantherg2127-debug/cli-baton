@@ -422,3 +422,18 @@ test("Undo after a hand-over in place says that the person's own unsaved work fr
   assert.match(c.text, /your own unsaved changes from before the hand-over/);
   assert.match(c.text, /baton\/relay-k1/);
 });
+
+test("work that was kept and then corrected offers Keep it again, for the new part", async () => {
+  const p = project();
+  assert.equal((await run(keepWork, p)).ok, true);
+  onRelay(p, { "cart.js": "let items = [];\nexport const add = (x) => items.push(x);\nexport const clear = () => (items.length = 0);\nexport default items;\n" }, "relay: corrected");
+  const c = await run(keepCheck, p);
+  assert.equal(c.ok, true, c.why);
+  assert.equal((await run(keepWork, p)).ok, true);
+  assert.match(readFileSync(join(p.dir, "cart.js"), "utf8"), /clear/);
+  const { appView } = await import("../src/app-view.js");
+  const row = { ref: "k1", path: "/p", repo: "/p", project: "p", goal: "Add to the cart", status: "done", phase: "finished", branch: "baton/relay-k1", merge: { into: "main", clean: true, conflicts: [] }, merged: false, kept: { into: "main", at: 1 }, endedAt: Date.now(), turns: 2 };
+  const v = appView({ at: Date.now(), relays: [], agents: [], finished: [row] }, { now: Date.now() }).finished[0];
+  assert.equal(v.actions[0].label, "Keep it", "the new part can be kept");
+  assert.doesNotMatch(v.card, /is in main/, "and it doesn't say it is all in");
+});
