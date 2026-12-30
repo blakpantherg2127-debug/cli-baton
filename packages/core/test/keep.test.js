@@ -4,7 +4,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { mkdtempSync, writeFileSync, readFileSync, mkdirSync, existsSync, chmodSync, utimesSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, dirname } from "node:path";
 import { execFileSync, spawn } from "node:child_process";
 import { keepWork, undoKeep, keepCheck, undoCheck, finishHalfway, stopsForTests } from "../src/keep.js";
 
@@ -111,6 +111,29 @@ test("Keep it changes nothing, and says why, when the folder isn't ready", async
       assert.equal(p.box.st.keeping, undefined);
     });
   }
+});
+
+test("Keep it works right after the work is done: the relay's own agents, finished with it, aren't someone working there", async (t) => {
+  const claude = (cwd, text) => ["projects/x/s.jsonl", [{ type: "queue-operation" }, { type: "user", cwd, message: { role: "user", content: text } }]];
+  const codex = (cwd, text) => { const d = new Date(), z = (n) => String(n).padStart(2, "0"); return [`sessions/${d.getFullYear()}/${z(d.getMonth() + 1)}/${z(d.getDate())}/rollout-a.jsonl`, [{ type: "session_meta", payload: { id: "a", cwd, base_instructions: { text: "x".repeat(20000) } } }, { type: "response_item", payload: { type: "message", role: "developer", content: [{ type: "input_text", text: "x".repeat(110000) }] } }, { type: "response_item", payload: { type: "message", role: "user", content: [{ type: "input_text", text: "# AGENTS.md instructions" }] } }, { type: "response_item", payload: { type: "message", role: "user", content: [{ type: "input_text", text }] } }]]; };
+  const own = "### System\n## Project memory\nWhat this project has taught earlier agents", mine = "Add a search box to the shop page please", ago = (ms) => Date.now() - ms;
+  for (const [name, tool, text, endedAt, ok] of [
+    ["its own Claude Code", claude, own, () => ago(0), true],
+    ["its own Codex", codex, own, () => ago(0), true],
+    ["what checked its Codex's commands", codex, "The following is the Codex agent history whose request action you are assessing.", () => ago(0), true],
+    ["the person's own Claude Code", claude, mine, () => ago(0), false],
+    ["the person's own Codex", codex, mine, () => ago(0), false],
+    ["its own Claude Code, taken further by the person since", claude, own, () => ago(60000), false],
+    ["its own Claude Code, no end written down", claude, own, () => undefined, false]
+  ]) await t.test(name, async () => {
+    const p = project({ inPlace: true }), h = home(), [file, rows] = tool(p.dir, text);
+    const log = join(h, tool === claude ? ".claude" : ".codex", file); mkdirSync(dirname(log), { recursive: true });
+    writeFileSync(log, rows.map((r) => JSON.stringify(r)).join("\n") + "\n");
+    p.box.st.endedAt = endedAt();
+    const r = await keepWork(p.box.st, p.dir, { save: p.box.save, env: env(h) });
+    assert.equal(r.ok, ok, r.why);
+    if (!ok) assert.match(r.why, /has been working in this folder/);
+  });
 });
 
 test("Keep it refuses work that changed since it was shown", async () => {

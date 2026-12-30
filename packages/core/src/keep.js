@@ -83,9 +83,9 @@ export function keepPlace(st, projectPath) {
 }
 
 /** Why nothing should be changed in that folder now, in one sentence with what to do, or null. */
-async function busyWhy(dir, { env, running = [], now = Date.now() }) {
+async function busyWhy(dir, { env, running = [], now = Date.now(), ended = null }) {
   if (running.some((r) => r.path && (inside(dir, r.path) || inside(r.path, dir)))) return "A task is still running in this folder. Try again once it has finished.";
-  const agents = agentsWorking({ env, now }).filter((a) => a.cwd && (inside(dir, a.cwd) || inside(a.cwd, dir)));
+  const agents = agentsWorking({ env, now, ended }).filter((a) => a.cwd && (inside(dir, a.cwd) || inside(a.cwd, dir)));
   if (agents.length) return `${agents[0].tool === "codex" ? "Codex" : "Claude Code"} has been working in this folder in the last two minutes. Try again once it has finished.`;
   for (const [file, what] of [["MERGE_HEAD", "a merge"], ["rebase-merge", "a rebase"], ["rebase-apply", "a rebase"], ["CHERRY_PICK_HEAD", "a cherry-pick"], ["REVERT_HEAD", "a revert"], ["BISECT_LOG", "a bisect"]]) {
     const p = await git(dir, ["rev-parse", "--git-path", file], env);
@@ -246,7 +246,7 @@ export async function keepCheck(st, projectPath, { env = process.env, running = 
   if (st.status !== "done") return { ok: false, why: "Only finished work can be kept." };
   // Kept before and then corrected: the new part can be kept too. Work that is all in is said so below.
   if (!into || !branch || !PLAIN.test(into) || !PLAIN.test(branch)) return { ok: false, why: "cli-baton doesn't know which branch this work is for, so it can't put it in for you." };
-  const busy = await busyWhy(dir, { env, running, now });
+  const busy = await busyWhy(dir, { env, running, now, ended: st.endedAt });
   if (busy) return { ok: false, why: busy };
   const cur = (await git(dir, ["branch", "--show-current"], env)).out.trim();
   if (inPlace ? cur !== branch && cur !== into : cur !== into) return { ok: false, why: `This folder is on the branch ${cur || "(none: a detached checkout)"}, and the work is for ${into}. Go back to ${into} first, then try again.` };
@@ -319,7 +319,7 @@ export async function undoCheck(st, projectPath, { env = process.env, running = 
   const k = st.kept;
   if (!k) return { ok: false, why: "This work wasn't put in from here, so there is nothing to take back out." };
   const dir = keepPlace(st, projectPath).dir;
-  const busy = await busyWhy(dir, { env, running, now });
+  const busy = await busyWhy(dir, { env, running, now, ended: st.endedAt });
   if (busy) return { ok: false, why: busy };
   const cur = (await git(dir, ["branch", "--show-current"], env)).out.trim(), onInto = cur === k.into;
   const head = await sha(dir, k.into, env);

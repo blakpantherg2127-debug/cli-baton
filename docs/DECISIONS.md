@@ -3072,3 +3072,7 @@ Review before merging: "Make sure `npm test` passes" is not met by a suite that 
   now and then on Windows. Under load on CI it failed in about 2 of 100 runs, and each time the relay had stopped the
   process: its number was in use again when the test looked. The test now looks at the process's log on Windows. No
   case of a wrong program being stopped was seen; the code allowed it.
+
+- **D-370 The relay's own agents are done when the relay is.** Keep it and Undo it wait while an agent's log in that
+  folder is under two minutes old (D-362). A session that cli-baton started, and that wrote nothing after the relay
+  ended, no longer counts. When the person has carried on in it since, it does. Found in the install test of 0.2.0.

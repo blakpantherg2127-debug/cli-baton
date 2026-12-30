@@ -6,6 +6,9 @@ before 1.0, minor versions may change the API.
 ## 0.2.0 (2026-12-30)
 
 ### cli-baton
+- **Keep it works as soon as the work is done** (`src/stopped-sessions.js`, `test/keep.test.js`, D-370). For two
+  minutes after a task was finished, Keep it said that Claude Code had been working in the folder. That was the agent
+  that had just finished the task. Undo it goes by the same rule. An agent of the person's own still makes both wait.
 - **Faster merges** (`test/fold-changes.test.js`, D-201): each pull request writes its CHANGELOG line and decision to `changes/<name>.md` instead of editing CHANGELOG.md and docs/DECISIONS.md, and `node scripts/fold-changes.mjs` folds them in once a day, so open pull requests no longer conflict in those files. A pull request's CI runs 4 jobs instead of 6 (node 22 on macOS and Windows run on main after the merge).
 - **`cli-baton beta-check`** (`test/beta-check.test.js`, D-202): is this machine ready for the beta? git, `doctor`, then `continue --show`, a one-turn relay, the dashboard and `report` in a temp folder with a fake agent, one line each with the fix for any that fails. No model call; exit 1 if a step fails.
 - **`relay --plan`** (`test/relay-plan.test.js`, D-203): what a relay would do before it does anything: the test command and where it came from, setup, permissions per agent, the agent order and why, the branch and worktree, limits and what `--pr` would do. No model call, no change to the repo; `--json` for data.

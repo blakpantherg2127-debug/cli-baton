@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { claudeProjectsDir, codexSessionsDir } from "./locate.js";
 import { claudeUserTurn, claudeQueuedLine, claudeQueuedMessage } from "./spec.js";
 import { wallInLog } from "./watch.js";
+import { isOwnPrompt } from "./handoff.js";
 
 /** A session that went on after its wall (the limit reset and the user carried on) isn't stopped. */
 const STOPPED_WITHIN_MS = 10 * 60000;
@@ -127,14 +128,34 @@ function claudeCwd(file) {
   } catch { return null; } finally { if (fd != null) closeSync(fd); }
 }
 
+// What Codex sends its own check of a command ("Agent checks itself"): a log of its own, never a person's words.
+const CODEX_CHECK = /^The following is the Codex agent history/;
+/** Whether cli-baton started the session in this log: one of the messages at its start is cli-baton's own prompt. */
+function startedByUs(file) {
+  let fd;
+  try {
+    fd = openSync(file, "r");
+    const buf = Buffer.alloc(512 * 1024), n = readSync(fd, buf, 0, buf.length, 0); // Codex: 130 KB of instructions come first
+    for (const line of buf.subarray(0, n).toString("utf8").split(/\r?\n/)) {
+      let r; try { r = JSON.parse(line); } catch { continue; }
+      const m = r.type === "user" ? r.message : r.payload?.type === "message" && r.payload.role === "user" ? r.payload : null;
+      const text = typeof m?.content === "string" ? m.content : Array.isArray(m?.content) ? m.content.map((c) => c?.text ?? "").join("\n") : "";
+      if (isOwnPrompt(text) || CODEX_CHECK.test(text)) return true;
+    }
+    return false;
+  } catch { return false; } finally { if (fd != null) closeSync(fd); }
+}
+
 /**
  * The folders Claude Code and Codex wrote a session's log for in the last `within` ms: [{ tool, cwd }]. An agent
- * working there now; Keep it and Undo it wait for it (D-362).
+ * working there now; Keep it and Undo it wait for it (D-362). A session of cli-baton's own that wrote nothing after
+ * its relay ended (`ended`) is finished, not working (D-370); one written to since was taken further by the person.
  */
-export function agentsWorking({ env = process.env, now = Date.now(), within = 120000 } = {}) {
+export function agentsWorking({ env = process.env, now = Date.now(), within = 120000, ended = null } = {}) {
   const since = now - within, out = [];
-  for (const { file } of newest(claudeLogs(env), since, 50)) { const cwd = claudeCwd(file); if (cwd) out.push({ tool: "claude", cwd }); }
-  for (const { file } of newest(codexLogs(env, now, 1), since, 50)) { const m = codexMeta(file); if (m?.cwd) out.push({ tool: "codex", cwd: m.cwd }); }
+  const finished = ({ file, mtime }) => Number.isFinite(ended) && mtime <= ended + 15000 && startedByUs(file);
+  for (const l of newest(claudeLogs(env), since, 50)) { const cwd = claudeCwd(l.file); if (cwd && !finished(l)) out.push({ tool: "claude", cwd }); }
+  for (const l of newest(codexLogs(env, now, 1), since, 50)) { const m = codexMeta(l.file); if (m?.cwd && !finished(l)) out.push({ tool: "codex", cwd: m.cwd }); }
   return out;
 }
 
