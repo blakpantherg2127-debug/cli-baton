@@ -91,5 +91,14 @@ $ver = (Get-Content (Join-Path $repo "packages\core\package.json") -Raw | Conver
 Set-Content -Path (Join-Path $engine ".cli-baton-app.json") -Value ("{`"app`":`"windows`",`"version`":`"$ver`"}") -Encoding ASCII
 Copy-Item (Join-Path $repo "LICENSE") (Join-Path $Out "licenses\cli-baton-LICENSE.txt")
 
+# What cli-baton's own messages look like, read from its source, for Copy a report (D-347). The list needs the
+# TypeScript parser, pinned in the lock file with the repository's other tools.
+if (-not (Test-Path (Join-Path $repo "node_modules\typescript"))) {
+  Push-Location $repo
+  try { npm ci --ignore-scripts --no-audit --no-fund; if ($LASTEXITCODE -ne 0) { throw "npm ci failed" } } finally { Pop-Location }
+}
+node (Join-Path $PSScriptRoot "report-lines.mjs") (Join-Path $Out "report-lines.txt")
+if ($LASTEXITCODE -ne 0) { throw "cli-baton's messages weren't listed" }
+
 $size = (Get-ChildItem $Out -Recurse -File | Measure-Object Length -Sum).Sum
 Write-Host ("built {0} ({1:N1} MB)" -f $Out, ($size / 1MB))

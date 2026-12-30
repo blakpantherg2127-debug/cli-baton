@@ -666,6 +666,35 @@ jobs:
           Check (Test-Path $notOurs) "other folders in the temp folder stay"
           Remove-Item -Recurse -Force $notOurs, $left -ErrorAction SilentlyContinue
           if ($fails.Count) { throw ("updates: " + ($fails -join "; ")) }
+      - name: Copy a report keeps names, folders, projects, prompts and keys out
+        shell: powershell
+        run: |
+          $T = "$env:RUNNER_TEMP\report"; New-Item -ItemType Directory -Force $T | Out-Null
+          # A made-up log full of made-up secrets, and this computer's own user and computer names in it too.
+          $log = "$T\app.log"
+          Copy-Item "$env:GITHUB_WORKSPACE\windows\test\made-up-log.txt" $log
+          Add-Content $log "2026-12-29T10:00:11 watch! signed in as $env:USERNAME on $env:COMPUTERNAME" -Encoding UTF8
+          $env:CLI_BATON_REPORT_TEST_NAMES = "MIRA-DESKTOP|Mira " + [char]0xD8 + "stby|Mira"
+          $p = Start-Process "$env:RUNNER_TEMP\dist\cli-baton.exe" -ArgumentList "--report-test", "`"$log`"", "`"$T\report.txt`"" -PassThru; $null = $p.Handle; $null = $p.WaitForExit(60000)
+          $r = Get-Content "$T\report.txt" -Raw -Encoding UTF8
+          Write-Host $r
+          $secrets = @("Mira", "stby", "MIRA-DESKTOP", $env:USERNAME, $env:COMPUTERNAME, "secret-launch-project", "Globex", "acme-web", "delivery date", "plans.md", "notes.txt", "fileserver", "Zm9vYmFy", "cbt_EXAMPLE", "sk-ant-EXAMPLE", "mira.ostby", "example.com", "ghp_EXAMPLE", "Clients", "work here", "AppData", "launch-plan", "q3-numbers", "globex-env", "budget")
+          $leaks = @($secrets | Where-Object { $_ -and $r -match [regex]::Escape($_) })
+          $fails = @()
+          if ($leaks.Count) { $fails += "it holds: $($leaks -join ', ')" }
+          if ($r -notmatch "cli-baton \d+\.\d+\.\d+") { $fails += "no version" }
+          if ($r -notmatch "Windows.*build \d+") { $fails += "no Windows version" }
+          if ($r -notmatch "dashboard started again" -or $r -notmatch "hit its limit" -or $r -notmatch "uncommitted changes the Codex session") { $fails += "what happened was taken out too" }
+          # Every line watch and the dashboard can print, with a made-up file, project, branch and goal in it,
+          # quoted and not: none of them is left.
+          node windows\report-lines.mjs --made-up "$T\every.txt"
+          $p = Start-Process "$env:RUNNER_TEMP\dist\cli-baton.exe" -ArgumentList "--clean-test", "`"$T\every.txt`"", "`"$T\every-clean.txt`"" -PassThru; $null = $p.Handle; $null = $p.WaitForExit(120000)
+          $clean = Get-Content "$T\every-clean.txt" -Encoding UTF8; $secrets = Get-Content "$T\every.txt.secrets" -Encoding UTF8
+          $left = @(for ($i = 0; $i -lt $clean.Count; $i++) { if ($secrets[$i] -and $clean[$i].Contains($secrets[$i])) { $clean[$i] } })
+          Write-Host "$($clean.Count) lines, $($left.Count) still with a made-up name in them"
+          $left | Select-Object -First 30 | ForEach-Object { Write-Host "  $_" }
+          if ($left.Count) { $fails += "$($left.Count) of watch's and the dashboard's lines keep a file, project, branch or goal" }
+          if ($fails.Count) { throw ("the report: " + ($fails -join "; ")) }
       - uses: actions/upload-artifact@v4
         if: always()
         with:

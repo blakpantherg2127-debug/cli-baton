@@ -74,6 +74,12 @@ namespace CliBaton
                 File.WriteAllText(args[ver + 3], "matches: " + (held != null) + "\r\nchangeable while held: " + (held != null && changeable) + "\r\nran while held: " + ran);
                 return 0;
             }
+            // For CI: the report "Copy a report" makes, from a given log (--report-test app.log out.txt).
+            int rt = Array.IndexOf(args, "--report-test");
+            if (rt >= 0 && rt + 2 < args.Length) { File.WriteAllText(args[rt + 2], Report.Build(args[rt + 1]), Encoding.UTF8); return 0; }
+            // For CI: each line of a file as the report would show it (--clean-test lines.txt out.txt).
+            int ct = Array.IndexOf(args, "--clean-test");
+            if (ct >= 0 && ct + 2 < args.Length) { File.WriteAllLines(args[ct + 2], Array.ConvertAll(File.ReadAllLines(args[ct + 1], Encoding.UTF8), Report.Clean), Encoding.UTF8); return 0; }
             var opts = Options.Parse(args);
             bool first;
             using (var mutex = new Mutex(true, MutexName, out first))
@@ -157,6 +163,187 @@ namespace CliBaton
             if (Path == null) return;
             line = Regex.Replace(line ?? "", "token=[^\\s&\"']+", "token=[hidden]");
             lock (Gate) { try { File.AppendAllText(Path, DateTime.Now.ToString("s") + " " + line + Environment.NewLine); } catch (Exception) { } }
+        }
+    }
+
+    /// <summary>
+    /// "Copy a report", on the screens that say something went wrong: the version, Windows' version and the last
+    /// lines of the log, without names, folders, project names, prompts or keys. It goes to the clipboard only:
+    /// you choose where to paste it. Nothing is sent anywhere.
+    /// </summary>
+    static class Report
+    {
+        public static string Build(string logPath)
+        {
+            var sb = new StringBuilder();
+            sb.AppendLine("cli-baton " + Updates.Current + ", the Windows app");
+            sb.AppendLine("Windows: " + WindowsName());
+            string wv = null;
+            try { wv = CoreWebView2Environment.GetAvailableBrowserVersionString(); } catch (Exception) { }
+            sb.AppendLine("WebView2: " + (wv ?? "not found"));
+            var lines = new string[0];
+            try { if (logPath != null && File.Exists(logPath)) lines = File.ReadAllLines(logPath); } catch (Exception) { }
+            sb.AppendLine("The last lines of its log (names, folders, quoted words and keys taken out):");
+            for (int i = Math.Max(0, lines.Length - 40); i < lines.Length; i++) sb.AppendLine(Clean(lines[i]));
+            return sb.ToString();
+        }
+
+        static string WindowsName()
+        {
+            try
+            {
+                using (var k = Registry.LocalMachine.OpenSubKey("SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion"))
+                {
+                    var build = Convert.ToString(k.GetValue("CurrentBuild"));
+                    var name = Convert.ToString(k.GetValue("ProductName"));
+                    // Windows 11 still calls itself Windows 10 here; its builds start at 22000.
+                    int b; if (int.TryParse(build, out b) && b >= 22000) name = name.Replace("Windows 10", "Windows 11");
+                    return name + " " + Convert.ToString(k.GetValue("DisplayVersion")) + " (build " + build + "." + Convert.ToString(k.GetValue("UBR")) + ")";
+                }
+            }
+            catch (Exception) { return Environment.OSVersion.VersionString; }
+        }
+
+        /// <summary>
+        /// One log line without what could say who you are or what you work on: addresses beyond their site,
+        /// emails, quoted words (goals, prompts, project names), folders, keys and long codes, your user name and
+        /// the computer's name. What is left says what happened.
+        /// </summary>
+        public static string Clean(string line)
+        {
+            var s = line ?? "";
+            // A line of cli-baton's own: its fixed words, and in each gap only what can't say who you are or what
+            // you work on. Anything else goes through the rules below.
+            var own = Regex.Match(s, "^(\\S+ (?:watch|dashboard)[:!] )(\\d{1,2}:\\d{2}(?::\\d{2})?(?:\\s?[AaPp]\\.?[Mm]\\.?)?\\s+)?(.*)$");
+            if (own.Success)
+            {
+                var known = Messages.Render(own.Groups[3].Value, 0);
+                if (known != null) return own.Groups[1].Value + own.Groups[2].Value + known;
+            }
+            return Rules(s);
+        }
+
+        static string Rules(string line)
+        {
+            var s = line;
+            s = Regex.Replace(s, "https?://(127\\.0\\.0\\.1|localhost)(:\\d+)?[^\\s\"'<>]*", "[the local page]", RegexOptions.IgnoreCase);
+            s = Regex.Replace(s, "https?://([^/\\s\"'<>:]+)[^\\s\"'<>]*", m => "[an address at " + m.Groups[1].Value.ToLowerInvariant() + "]", RegexOptions.IgnoreCase);
+            s = Regex.Replace(s, "[\\w.+-]+@[\\w-]+(\\.[\\w-]+)+", "[an email]");
+            s = Regex.Replace(s, "\u201c[^\u201d]*\u201d|\"[^\"]*\"|(?<=^|[\\s(:=\\[])'[^'\\r\\n]{1,300}'(?=$|[\\s),.;:\\]])", "[quoted words]");
+            s = Regex.Replace(s, "(?i)\\b[a-z]:[\\\\/][^\"'<>|\\r\\n]*|\\\\\\\\[^\\s\\\\]+\\\\[^\"'<>|\\r\\n]*|~[\\\\/][^\"'<>|\\r\\n]*|(?<![\\w.])/(users|home|tmp|var|mnt|private|opt|root|srv)/[^\"'<>|\\r\\n]*", "[a folder]");
+            s = Regex.Replace(s, "(?i)token=[^\\s&\"']+", "token=[hidden]");
+            s = Regex.Replace(s, "(?i)\\bbearer\\s+\\S+", "Bearer [hidden]");
+            s = Regex.Replace(s, "(?i)\\b(sk|pk|rk|ghp|gho|ghs|ghu|github_pat|xox[abpr]|glpat|AKIA)[-_]?[A-Za-z0-9_-]{8,}", "[a key]");
+            s = Regex.Replace(s, "[A-Za-z0-9+/_=-]{24,}", "[a long code]");
+            // Between backticks: a file, a branch, a command with them in it. Only cli-baton's own commands stay.
+            s = Regex.Replace(s, "`([^`\\r\\n]*)`", m => Regex.IsMatch(m.Groups[1].Value, "^cli-baton( [a-z-]+)*( --?[a-z-]+)*$") ? m.Value : "[words between backticks]");
+            // Files: a relative path, a name with a file ending, a dotfile.
+            s = Regex.Replace(s, "(?<![\\w.\\[\\]/\\\\-])[\\w@.+-]*[A-Za-z_][\\w@.+-]*(?:[\\\\/][\\w@.+-]+)+[\\\\/]?", "[a file]");
+            s = Regex.Replace(s, "(?<!\\[an address at )(?<![\\w.\\[/\\\\-])[\\w@+-][\\w@.+-]*\\.[A-Za-z][A-Za-z0-9]{0,7}\\b(?![\\w(])", m => OwnFile(m.Value) ? m.Value : "[a file]");
+            s = Regex.Replace(s, "(?<![\\w.\\]])\\.[A-Za-z_][\\w.-]*", "[a file]");
+            foreach (var name in Names())
+                s = Regex.Replace(s, "(?i)(?<![\\w])" + Regex.Escape(name) + "(?![\\w])", "[a name]");
+            return s;
+        }
+
+        /// <summary>Your user name, the folder of your profile and the computer's name: never in a report.</summary>
+        static IEnumerable<string> Names()
+        {
+            var all = new List<string> { Environment.UserName, Environment.MachineName, Path.GetFileName((Environment.GetFolderPath(Environment.SpecialFolder.UserProfile) ?? "").TrimEnd('\\')) };
+            var extra = Environment.GetEnvironmentVariable("CLI_BATON_REPORT_TEST_NAMES"); // CI: made-up names, as yours would be
+            if (!string.IsNullOrEmpty(extra)) all.AddRange(extra.Split('|'));
+            foreach (var n in all) if (!string.IsNullOrEmpty(n) && n.Trim().Length >= 3) yield return n.Trim();
+        }
+
+        /// <summary>cli-baton's and Node's own files, which say nothing about you.</summary>
+        static bool OwnFile(string name)
+        {
+            var n = name.ToLowerInvariant();
+            return n.StartsWith("cli-baton") || n == "node.exe" || n == "node.js" || n == "app.log" || n == "msedgewebview2.exe";
+        }
+    }
+
+    /// <summary>
+    /// cli-baton's own messages, as the build lists them from its source in report-lines.txt (windows/report-lines.mjs):
+    /// fixed words around gaps. A line that is one of them keeps its words; a gap keeps only a time, a number, an
+    /// agent's name or words cli-baton itself wrote, else it is "…" (or, when it holds another message, that one).
+    /// </summary>
+    static class Messages
+    {
+        class One { public string[] Words; public string Key; public int Weight; public Regex Match; }
+        static List<One> all;
+        static HashSet<string> fixedWords;
+        static readonly string[] Agents = { "Claude Code", "Gemini CLI", "OpenCode", "Antigravity", "Codex", "Cursor", "Copilot", "Qwen Code", "Pi" };
+        static readonly HashSet<string> SafeWords = new HashSet<string>(("am pm a.m. p.m. in at about ago until from to on off and or of tomorrow today yesterday " +
+            "ms s sec secs second seconds min mins minute minutes h hr hrs hour hours day days week weeks no yes none one two three").Split(' '));
+
+        static void Load()
+        {
+            if (all != null) return;
+            all = new List<One>();
+            fixedWords = new HashSet<string>(StringComparer.Ordinal);
+            try
+            {
+                var file = Environment.GetEnvironmentVariable("CLI_BATON_REPORT_LINES"); // CI: the list from this checkout
+                if (string.IsNullOrEmpty(file)) file = Path.Combine(Paths.AppDir, "report-lines.txt");
+                if (!File.Exists(file)) return;
+                foreach (var l in File.ReadAllLines(file, Encoding.UTF8))
+                {
+                    if (l.StartsWith("F\t")) { fixedWords.Add(l.Substring(2)); continue; }
+                    if (!l.StartsWith("T\t")) continue;
+                    var w = l.Substring(2).Split('\u001f');
+                    var key = ""; int weight = 0;
+                    foreach (var x in w) { weight += x.Length; if (x.Length > key.Length) key = x; }
+                    var re = new StringBuilder("^");
+                    for (int i = 0; i < w.Length; i++) { if (i > 0) re.Append("(.*?)"); re.Append(Regex.Escape(i == 0 ? w[i].TrimStart() : w[i])); }
+                    re.Append("$");
+                    all.Add(new One { Words = w, Key = key.Trim(), Weight = weight, Match = new Regex(re.ToString(), RegexOptions.CultureInvariant) });
+                }
+            }
+            catch (Exception) { }
+        }
+
+        /// <summary>The line with its gaps filled safely, or null when it isn't one of cli-baton's messages.</summary>
+        public static string Render(string text, int depth)
+        {
+            Load();
+            if (depth > 3 || text.Length == 0) return null;
+            var lead = text.Substring(0, text.Length - text.TrimStart().Length);
+            var body = text.Substring(lead.Length);
+            One best = null; Match got = null;
+            foreach (var m in all)
+            {
+                if (best != null && m.Weight <= best.Weight) continue;
+                if (m.Key.Length > 0 && body.IndexOf(m.Key, StringComparison.Ordinal) < 0) continue;
+                var r = m.Match.Match(body);
+                if (r.Success) { best = m; got = r; }
+            }
+            if (best == null) return null;
+            var sb = new StringBuilder(lead);
+            sb.Append(best.Words[0].TrimStart());
+            for (int i = 1; i < best.Words.Length; i++)
+            {
+                var gap = got.Groups[i].Value;
+                if (gap.Length == 0 || Safe(gap)) sb.Append(gap);
+                else sb.Append(Render(gap, depth + 1) ?? "…");
+                sb.Append(best.Words[i]);
+            }
+            return sb.ToString();
+        }
+
+        static bool Safe(string gap)
+        {
+            var t = gap.Trim();
+            if (fixedWords.Contains(t)) return true;
+            foreach (var a in Agents) t = Regex.Replace(t, "(?<![\\w])" + Regex.Escape(a) + "(?![\\w])", " ");
+            foreach (var w in Regex.Split(t.Trim(), "\\s+"))
+            {
+                if (w.Length == 0) continue;
+                if (Regex.IsMatch(w, "^[(\\[]?[\\d:.,%+-]*\\d[\\d:.,%+-]*(ms|s|m|h|d|k|x)?[)\\],.;]?$")) continue;
+                if (SafeWords.Contains(w.ToLowerInvariant().Trim('(', ')', ',', '.', ';'))) continue;
+                return false;
+            }
+            return true;
         }
     }
 
@@ -576,6 +763,13 @@ namespace CliBaton
             else if (type == "update-install") Updates.Install(window, engine.OwnIds());
             else if (type == "uninstall") { try { Process.Start(new ProcessStartInfo(Application.ExecutablePath, "--uninstall") { UseShellExecute = false }); } catch (Exception e) { Log.Write("uninstall: " + e.Message); } }
             else if (type == "ready") window.SendHost();
+            else if (type == "copy-report") CopyReport();
+        }
+
+        /// <summary>The report, to the clipboard only.</summary>
+        public static void CopyReport()
+        {
+            try { Clipboard.SetText(Report.Build(Log.Path)); Log.Write("a report was copied to the clipboard"); } catch (Exception e) { Log.Write("copy a report: " + e.Message); }
         }
 
         void SetState(string m, string h, bool p)
@@ -804,7 +998,10 @@ namespace CliBaton
             box.Links.Add(at, "Microsoft's page".Length, Page);
             box.LinkClicked += (s, e) => AppContext.OpenExternal((string)e.Link.LinkData);
             box.AccessibleName = text;
+            var copy = new Button { Text = "Copy a report", Dock = DockStyle.Bottom, Height = 48, FlatStyle = FlatStyle.Flat, ForeColor = Color.White, Font = new Font("Segoe UI", 12f), AccessibleDescription = "The version, Windows' version and the last lines of the log, without your names, folders, projects or keys, to your clipboard only." };
+            copy.Click += (s, e) => { AppContext.CopyReport(); copy.Text = "Copied. Paste it where you ask for help; nothing was sent."; };
             Controls.Add(box);
+            Controls.Add(copy);
             if (browserUrl != null) try { Process.Start(new ProcessStartInfo(browserUrl) { UseShellExecute = true }); } catch (Exception) { }
         }
 
@@ -959,14 +1156,17 @@ namespace CliBaton
             if (type == "state") app.FromPage("state", Json.Str(json, "mood"), Json.Str(json, "headline"));
             else if (type == "external") app.FromPage("external", Json.Str(json, "url"), null);
             else if (type == "autostart") app.FromPage("autostart", Json.Str(json, "on"), null);
-            else if (type == "open" || type == "hide" || type == "update-check" || type == "update-install" || type == "uninstall" || type == "ready") app.FromPage(type, null, null);
+            else if (type == "open" || type == "hide" || type == "update-check" || type == "update-install" || type == "uninstall" || type == "ready" || type == "copy-report") app.FromPage(type, null, null);
         }
+
+        /// <summary>"Copy a report" on a screen of the app's own: it asks the app, which puts the report on the clipboard.</summary>
+        const string ReportButton = "<p style='margin-top:22px'><button id=r style='font:inherit;padding:10px 18px;border-radius:10px;border:1px solid #a8c4ff;background:#1a2466;color:#fff;cursor:pointer'>Copy a report</button></p><p id=rs style='font-size:15px'>For asking for help: the version, Windows' version and the last lines of the log, without your names, folders, projects or keys. It only goes to your clipboard; you choose where to paste it.</p><script>document.getElementById('r').onclick=function(){window.chrome.webview.postMessage({type:'copy-report'});document.getElementById('rs').textContent='Copied. Paste it where you ask for help; nothing was sent.';};</script>";
 
         /// <summary>When the dashboard can't start: the same calm screen, said plainly, with the way to the details.</summary>
         public static string Offline(string problem)
         {
             var p = WebUtility.HtmlEncode(problem ?? "It stopped.");
-            return "<!doctype html><meta charset=utf-8><style>body{margin:0;height:100vh;display:grid;place-items:center;background:#0b1030;color:#fff;font:17px/1.5 'Segoe UI',system-ui,sans-serif}main{max-width:560px;padding:32px}h1{font-size:26px;font-weight:600;margin:0 0 12px}p{margin:0 0 10px;color:#dfe3ff}</style><main><h1>cli-baton isn't answering.</h1><p>" + p + "</p><p>To start it again, quit cli-baton from its icon by the clock (right-click the icon, then Quit cli-baton), and open it again from the Start menu. Closing this window isn't enough: it keeps running by the clock.</p><p>If it happens again, the details are in " + WebUtility.HtmlEncode(Log.Path) + ".</p></main>";
+            return "<!doctype html><meta charset=utf-8><style>body{margin:0;height:100vh;display:grid;place-items:center;background:#0b1030;color:#fff;font:17px/1.5 'Segoe UI',system-ui,sans-serif}main{max-width:560px;padding:32px}h1{font-size:26px;font-weight:600;margin:0 0 12px}p{margin:0 0 10px;color:#dfe3ff}</style><main><h1>cli-baton isn't answering.</h1><p>" + p + "</p><p>To start it again, quit cli-baton from its icon by the clock (right-click the icon, then Quit cli-baton), and open it again from the Start menu. Closing this window isn't enough: it keeps running by the clock.</p><p>If it happens again, the details are in " + WebUtility.HtmlEncode(Log.Path) + ".</p>" + ReportButton + "</main>";
         }
     }
 
