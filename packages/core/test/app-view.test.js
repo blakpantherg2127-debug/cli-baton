@@ -180,6 +180,12 @@ test("changed test expectations are a question, not a failure: each change, and 
   assert.ok(!v.needs.some((x) => x.kind === "failed"), "it isn't listed as a failure too");
 });
 
+test("a finished task lists what was asked, in the person's words, each with how it was shown", () => {
+  const asked = [{ text: "Show zero without a sign.", met: true, how: "shown in src/money.js line 12" }, { text: "Keep npm test passing.", met: true, how: "npm test passes" }];
+  const v = appView(base({ finished: [relay({ phase: "finished", status: "done", endedAt: NOW - H, verification: { ok: true, full: true, checks: [] }, asked })] }), opts);
+  assert.deepEqual(v.finished[0].asked, asked);
+});
+
 test("failed: what couldn't be finished, and its own first line of why", () => {
   const stuck = relay({ phase: "finished", status: "stuck", endedAt: NOW - 2 * H, summary: "No progress in 4 turns: the same 3 tests fail.\nmore", verification: { ok: false, full: true, problems: ["3 tests fail"] } });
   const v = appView(base({ finished: [stuck] }), opts);

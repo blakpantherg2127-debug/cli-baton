@@ -42,7 +42,8 @@ function el(tag, props = {}, kids = []) {
     else if (k === "text") e.textContent = v;
     else e.setAttribute(k, v === true ? "" : String(v));
   }
-  for (const c of [].concat(kids)) if (c != null && c !== false) e.append(c instanceof Node ? c : document.createTextNode(String(c)));
+  // Nested lists of children are flattened: a list inside the list was written out as "[object HTMLElement]".
+  for (const c of [].concat(kids).flat(Infinity)) if (c != null && c !== false) e.append(c instanceof Node ? c : document.createTextNode(String(c)));
   return e;
 }
 const svgIcon = (d) => { const s = document.createElementNS("http://www.w3.org/2000/svg", "svg"); s.setAttribute("viewBox", "0 0 24 24"); s.setAttribute("aria-hidden", "true"); const p = document.createElementNS("http://www.w3.org/2000/svg", "path"); p.setAttribute("d", d); s.append(p); return s; };
@@ -293,7 +294,8 @@ function finishedPage() {
       el("b", {}, [f.title, el("span", { class: `chip ${f.verified ? "good" : "warn"}`, text: f.verified ? "checked" : "not fully checked" })]),
       el("small", { text: f.line }),
       el("details", {}, [el("summary", { text: "What was checked" }),
-        el("p", {}, ["Branch ", el("code", { text: f.branch ?? "unknown" }), f.into ? [" from ", el("code", { text: f.into })] : null, f.merged ? ", already merged." : f.pr ? ". " : ", not merged yet."]),
+        f.asked.length ? el("ul", { class: "asked" }, f.asked.map((a) => el("li", {}, [el("span", { class: a.met ? "ok" : "no", text: a.met ? "✓ " : "✗ " }), el("span", { text: a.text }), el("small", { text: a.how })]))) : null,
+        el("p", {}, ["Branch ", el("code", { text: f.branch ?? "unknown" }), ...(f.into ? [" from ", el("code", { text: f.into })] : []), f.merged ? ", already merged." : f.pr ? "." : ", not merged yet."]),
         f.pr ? el("p", {}, ["Pull request: ", el("a", { href: f.pr, target: "_blank", rel: "noopener noreferrer", text: f.pr })]) : null,
         ...f.checks.map((c) => el("p", {}, [c.ok ? "✓ " : "✗ ", el("code", { text: c.command })])),
         ...f.problems.map((p) => el("p", { text: `! ${p}` }))])

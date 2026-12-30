@@ -102,6 +102,10 @@ h1[tabindex="-1"]:focus, h2[tabindex="-1"]:focus { outline: none; }
 .li details { margin-top: 6px; font-size: 13px; color: var(--ink-2); }
 .li details summary { cursor: pointer; font-weight: 600; color: var(--ink); }
 .li details code { font-family: "Cascadia Mono", Consolas, monospace; font-size: 12px; overflow-wrap: anywhere; }
+.li .asked { list-style: none; margin: 6px 0; padding: 0; display: grid; gap: 6px; }
+.li .asked li { display: grid; grid-template-columns: auto 1fr; column-gap: 4px; }
+.li .asked small { grid-column: 2; font-size: 12px; }
+.li .asked .ok { color: var(--good, inherit); }
 .chip { display: inline-block; font-size: 12px; font-weight: 600; border-radius: 10px; padding: 1px 8px; margin-left: 6px; vertical-align: 2px; background: var(--paper-2); color: var(--ink-2); }
 .chip.good { color: var(--good); } .chip.bad { color: var(--bad); } .chip.warn { color: var(--warn); }
 .meter { height: 6px; border-radius: 3px; background: #1c20361a; margin-top: 8px; overflow: hidden; }
