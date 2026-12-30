@@ -516,6 +516,7 @@ async function loadSettings() {
   try { settings = await api("/settings.json"); } catch (e) { settings = { error: e.message }; }
   // Phone messages (D-366): only this computer's own page can set them up; a phone reads none of it.
   if (settings?.canChange) { try { phone = await api("/phone"); } catch { phone = null; } } else phone = null;
+  phoneAgain();
   if (page === "settings") renderSheet();
 }
 
@@ -530,15 +531,38 @@ async function phoneStep(path, body = {}) {
   try { phone = await api(path, body); if (path === "/phone/answer" || path === "/phone/start") phoneTyped = ""; }
   catch (e) { toast(e.message); try { phone = await api("/phone"); } catch { /* keep what is shown */ } }
   finally { phoneBusy = false; renderSheet(); }
+  // The step in progress is in view and has the focus.
   const f = document.querySelector("#sheet-in .phone input, #sheet-in .phone .do");
   f?.focus({ preventScroll: true });
+  f?.closest(".phone")?.scrollIntoView({ block: "nearest" });
+  phoneAgain();
 }
+// A step that takes longer than the server waits comes back still working: ask again until it isn't.
+let phoneTimer = null;
+function phoneAgain() {
+  clearTimeout(phoneTimer);
+  if (!phone?.setup?.working) return;
+  phoneTimer = setTimeout(async () => {
+    if (phoneBusy) return phoneAgain();
+    try { phone = await api("/phone"); } catch { /* ask again */ }
+    if (page === "settings") renderSheet();
+    if (!phone?.setup?.working) document.querySelector("#sheet-in .phone input, #sheet-in .phone .do")?.focus({ preventScroll: true });
+    phoneAgain();
+  }, 1500);
+}
+/** A row near the top of Settings that says what is on, and opens to set it up (D-366). */
 function phonePart() {
   if (!phone) return [];
-  const out = [el("h3", { text: "Phone messages" })], s = phone.setup;
+  const s = phone.setup, on = phone.set.map((c) => c.name);
+  const row = (inner) => [el("details", { class: "li phone-row", "data-keep": "phone-row", ...(s ? { open: true } : {}) }, [
+    el("summary", {}, [el("b", { text: "Phone messages" }), el("small", { text: on.length ? on.join(" and ") : "Off" })]),
+    el("div", { class: "phone-in" }, inner)])];
+  const out = [];
   const name = (k) => phone.services.find((x) => x.kind === k)?.name ?? k;
+  const page = (k) => phone.services.find((x) => x.kind === k)?.page;
   if (s && !s.done) {
-    const box = [el("p", { class: "lead", text: `Setting up ${name(s.kind)}` }), ...s.lines.map((l) => el("p", { text: l }))];
+    const box = [el("p", { class: "lead", text: `Setting up ${name(s.kind)}` }), ...s.lines.map((l) => el("p", { text: l })),
+      page(s.kind) ? el("p", {}, [el("a", { href: page(s.kind), target: "_blank", rel: "noopener noreferrer", text: `How it is done, on ${name(s.kind)}'s own page` })]) : null];
     if (s.confirm) box.push(el("p", { role: "status", text: s.confirm }), el("div", { class: "acts" }, [
       el("button", { type: "button", class: "do", disabled: phoneBusy, onclick: () => phoneStep("/phone/answer", { yes: false }) }, "Don't save"),
       el("button", { type: "button", class: "do quiet", disabled: phoneBusy, onclick: () => phoneStep("/phone/answer", { yes: true }) }, "Save anyway")]));
@@ -554,9 +578,9 @@ function phonePart() {
         s.ask.optional ? el("p", { class: "hint", text: `Leave it empty for ${s.ask.optional}.` }) : null,
         el("div", { class: "acts" }, [el("button", { type: "button", class: "do", disabled: phoneBusy, onclick: () => phoneStep("/phone/answer", { text: input.value }) }, "Next"),
           el("button", { type: "button", class: "do quiet", disabled: phoneBusy, onclick: () => phoneStep("/phone/cancel") }, "Call it off")]));
-    } else box.push(el("p", { role: "status", text: "Working on it…" }));
+    } else box.push(el("p", { role: "status", text: "Working on it…" }), el("div", { class: "acts" }, [el("button", { type: "button", class: "do quiet", onclick: () => phoneStep("/phone/cancel") }, "Call it off")]));
     out.push(el("div", { class: "li phone" }, [el("div", {}, box)]));
-    return out;
+    return row(out);
   }
   if (s?.done) out.push(el("div", { class: "li phone" }, [el("div", {}, [el("p", { class: "lead", text: s.saved ? `${name(s.kind)} is set up.` : `${name(s.kind)} wasn't set up.` }), ...s.lines.map((l) => el("p", { text: l })),
     el("div", { class: "acts" }, [el("button", { type: "button", class: "do", onclick: () => phoneStep("/phone/clear") }, "Done")])])]));
@@ -565,14 +589,15 @@ function phonePart() {
       c.canRemove ? el("button", { type: "button", class: "do quiet", onclick: () => phoneStep("/phone/remove", { kind: c.kind }) }, "Turn off") : null])]));
   const more = phone.services.filter((x) => !phone.set.some((c) => c.kind === x.kind));
   if (!s?.done && more.length) out.push(el("div", { class: "li" }, [el("div", {}, [el("b", { text: phone.set.length ? "Add another" : "Get a message on your phone" }), el("small", { text: "When a task is done, stuck, or needs you. Pick one; it shows each step and sends a test message." })]),
-    el("div", { class: "acts" }, more.map((x) => el("button", { type: "button", class: "do quiet", title: x.note, "aria-label": `Set up ${x.name}: ${x.note}`, onclick: () => phoneStep("/phone/start", { kind: x.kind }) }, x.name)))]));
-  return out;
+    el("div", { class: "acts" }, more.map((x) => el("button", { type: "button", class: "do quiet", title: x.need ?? x.note, "aria-label": `Set up ${x.name}: ${x.note}`, onclick: () => phoneStep("/phone/start", { kind: x.kind }) }, x.name)))]));
+  return row(out);
 }
 const SWITCHES = ["takeover", "use-leftover", "screenshot"], CHOICES = ["hand-over", "permissions", "keep-awake"];
 function settingsPage() {
   const out = [h2("Settings")];
   if (!settings) return [...out, el("p", { class: "lead", text: "Loading…" })];
   if (settings.error) return [...out, el("p", { class: "lead", text: `Settings can't be read right now: ${settings.error}` })];
+  out.push(...phonePart()); // near the top, where someone looks for it
   const by = new Map(settings.settings.map((s) => [s.name, s]));
   for (const name of SWITCHES) {
     const s = by.get(name); if (!s) continue;
@@ -595,7 +620,6 @@ function settingsPage() {
     if (hostInfo.installed) out.push(el("div", { class: "li" }, [el("div", {}, [el("b", { text: "Uninstall cli-baton" }), el("small", { text: "Removes the app and what it added. Your projects stay as they are. It asks first." })]),
       el("button", { type: "button", class: "do quiet", onclick: () => host.postMessage({ type: "uninstall" }) }, "Uninstall…")]));
   }
-  out.push(...phonePart());
   out.push(el("p", { class: "foot" }, ["Every other setting: ", el("a", { href: `/#token=${encodeURIComponent(token)}`, target: "_blank", rel: "noopener", text: "the full dashboard" }), "."]));
   return out;
 }

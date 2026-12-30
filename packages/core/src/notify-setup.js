@@ -6,11 +6,12 @@ import { Writable } from "node:stream";
 import { channelName, findApprise, isDiscordWebhook, isHttpUrl, isSlackWebhook, saveChannel, sendNotification, telegramApi } from "./notify.js";
 
 export const SERVICES = [
-  { kind: "ntfy", name: "ntfy", note: "a free phone app; anyone who knows the topic name can read it, so no buttons there" },
-  { kind: "telegram", name: "Telegram", note: "a bot of your own; it can also take Stop, Keep going and Undo from your phone" },
-  { kind: "discord", name: "Discord", note: "a channel webhook" },
-  { kind: "slack", name: "Slack", note: "an incoming webhook" },
-  { kind: "apprise", name: "Apprise", note: "found on this computer: whatever your own Apprise setup sends to" }
+  // `need` is what someone who has never done it needs, and how long it takes; `page` the service's own help page.
+  { kind: "ntfy", name: "ntfy", note: "a free phone app; anyone who knows the topic name can read it, so no buttons there", need: "You need the free ntfy app on your phone. It takes about a minute: cli-baton makes a topic, and you subscribe to it in the app.", page: "https://docs.ntfy.sh/subscribe/phone/" },
+  { kind: "telegram", name: "Telegram", note: "a bot of your own; it can also take Stop, Keep going and Undo from your phone", need: "You need Telegram on your phone. It takes about 3 minutes: you make a bot of your own with @BotFather, paste the token it gives you here, then send the bot a number.", page: "https://core.telegram.org/bots/tutorial" },
+  { kind: "discord", name: "Discord", note: "a channel webhook", need: "You need a Discord server where you can manage a channel. It takes about 2 minutes: in the channel's settings, make a webhook and copy its address here.", page: "https://support.discord.com/hc/en-us/articles/228383668-Intro-to-Webhooks" },
+  { kind: "slack", name: "Slack", note: "an incoming webhook", need: "You need a Slack workspace where you can add apps. It takes about 3 minutes: make an incoming webhook for a channel and copy its address here.", page: "https://docs.slack.dev/messaging/sending-messages-using-incoming-webhooks/" },
+  { kind: "apprise", name: "Apprise", note: "found on this computer: whatever your own Apprise setup sends to", need: "Apprise is already on this computer. It takes about a minute: say where it should send, as you would to Apprise itself.", page: null }
 ];
 
 /** The services this computer can use: Apprise only when its command is installed. */

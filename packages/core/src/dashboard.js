@@ -780,7 +780,7 @@ function readBody(req, limit = 16384) {
 }
 
 /** Starts the dashboard. Returns { url, close }. `launch` starts a resumed relay (see launchResume); tests pass their own. */
-export async function serveDashboard({ gateway, token, host = "127.0.0.1", port = 4120, cwds = () => [], alive, launch = launchResume, launchPickup = launchPickupRelay, launchPr = launchOpenPr, launchCli = launchCliCommand, openFolder = openFolderHere, remote = null, now: clock = Date.now, peerOwner = (req) => connectionOwner(req.socket), me = typeof process.getuid === "function" ? process.getuid() : null }) {
+export async function serveDashboard({ gateway, token, host = "127.0.0.1", port = 4120, cwds = () => [], alive, launch = launchResume, phoneWaitMs = 30000, launchPickup = launchPickupRelay, launchPr = launchOpenPr, launchCli = launchCliCommand, openFolder = openFolderHere, remote = null, now: clock = Date.now, peerOwner = (req) => connectionOwner(req.socket), me = typeof process.getuid === "function" ? process.getuid() : null }) {
   if (!LOOPBACK.has(host)) throw new GatewayError(`refusing to listen on ${host}: the dashboard is loopback only`, { code: "CONFIG_INVALID" });
   if (!token) throw new GatewayError("the dashboard needs a token", { code: "CONFIG_INVALID" });
   // Another device (D-186): only with remote set (dashboard --lan or --tailscale), only private LAN
@@ -899,7 +899,8 @@ export async function serveDashboard({ gateway, token, host = "127.0.0.1", port 
         const step = url.pathname === "/phone/start" ? phone.start(kind) : url.pathname === "/phone/answer" ? phone.answer({ text: typeof ask?.text === "string" ? ask.text : undefined, yes: ask?.yes === true }) : url.pathname === "/phone/cancel" ? phone.cancel() : null;
         if (step) {
           if (!step.ok) return send(409, { ok: false, reason: step.why, ...state() });
-          await Promise.race([step.wait, new Promise((r) => setTimeout(r, 30000))]);
+          // A step that takes longer comes back as still working; the page asks again (GET /phone) until it is done.
+          await Promise.race([step.wait, new Promise((r) => setTimeout(r, phoneWaitMs))]);
           return send(200, { ok: true, ...state() });
         }
         if (url.pathname === "/phone/clear") { phone.clear(); return send(200, { ok: true, ...state() }); }

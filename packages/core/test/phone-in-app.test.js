@@ -15,14 +15,14 @@ const BOT = ["123456789", "AAHk-not-a-real-token-but-long-enough"].join(":");
 
 /** A stand-in for Telegram's Bot API and an ntfy server, on this computer. */
 async function fakeServices() {
-  const seen = { code: null, sent: [], ntfyStatus: 200 };
+  const seen = { code: null, sent: [], ntfyStatus: 200, slow: 0 };
   const srv = createServer((req, res) => {
     let body = ""; req.on("data", (c) => (body += c)); req.on("end", () => {
       const u = new URL(req.url, "http://x"), json = (o, s = 200) => { res.writeHead(s, { "content-type": "application/json" }); res.end(JSON.stringify(o)); };
       if (u.pathname.startsWith("/topic")) { seen.sent.push({ ntfy: body }); res.writeHead(seen.ntfyStatus); return res.end("x"); }
       const m = /^\/bot([^/]+)\/(\w+)$/.exec(u.pathname);
       if (!m || m[1] !== BOT) return json({ ok: false }, 401);
-      if (m[2] === "getMe") return json({ ok: true, result: { username: "baton_bot" } });
+      if (m[2] === "getMe") return void setTimeout(() => json({ ok: true, result: { username: "baton_bot" } }), seen.slow);
       if (m[2] === "getUpdates") return json({ ok: true, result: seen.code ? [{ update_id: 1, message: { chat: { id: 42, type: "private", first_name: "Sam" }, text: seen.code } }] : [] });
       if (m[2] === "sendMessage") { seen.sent.push(JSON.parse(body)); return json({ ok: true, result: {} }); }
       json({ ok: false }, 404);
@@ -32,11 +32,11 @@ async function fakeServices() {
   return { seen, url: `http://127.0.0.1:${srv.address().port}`, close: () => new Promise((r) => srv.close(r)) };
 }
 
-async function app(extraEnv = {}) {
+async function app(extraEnv = {}, opts = {}) {
   const fake = await fakeServices(), home = tmp("ph-home-");
   const env = { PATH: process.env.PATH, HOME: home, USERPROFILE: home, CLI_BATON_CONFIG_DIR: join(home, "cfg"), CLI_BATON_TELEGRAM_API: fake.url, ...extraEnv };
   const gw = { env, stateDir: null, sharedDir: tmp("ph-s-"), status: () => ({ targets: [] }), sessionStore: { list: () => [] }, redact: (s) => s, config: { targets: {} }, detected: [], notifyConfig: null };
-  const s = await serveDashboard({ gateway: gw, token, port: 0, cwds: () => [] });
+  const s = await serveDashboard({ gateway: gw, token, port: 0, cwds: () => [], ...opts });
   const call = async (path, body, headers = { authorization: `Bearer ${token}`, origin: s.url }) => {
     const r = await fetch(s.url + path, body === undefined ? { headers } : { method: "POST", headers: { ...headers, "content-type": "application/json" }, body: JSON.stringify(body) });
     const text = await r.text();
@@ -120,4 +120,33 @@ test("only this computer's own page: no token, another site or a phone can't set
     assert.equal((await post({ cookie, origin: s.url })).status, 403, "a paired phone");
     assert.equal((await fetch(`${s.url}/phone`, { headers: { cookie } })).status, 403, "a paired phone can't read it either");
   } finally { await s.close(); await fake.close(); }
+});
+
+test("the first step says what is needed, how long it takes, and links to the service's own page", async () => {
+  const a = await app();
+  try {
+    const all = await a.call("/phone");
+    for (const x of all.services) {
+      assert.match(x.need, /minute/, `${x.name}: how long it takes`);
+      if (x.kind !== "apprise") assert.match(x.page, /^https:\/\/(?:docs\.ntfy\.sh|core\.telegram\.org|support\.discord\.com|docs\.slack\.dev)\//, `${x.name}: the service's own page`);
+    }
+    const r = await a.call("/phone/start", { kind: "telegram" });
+    assert.equal(r.setup.lines[0], all.services.find((x) => x.kind === "telegram").need, "said first");
+  } finally { await a.close(); }
+});
+
+test("a step that takes longer than the page waits says it is still working, and the page can ask again until it is done", async () => {
+  const a = await app({}, { phoneWaitMs: 150 });
+  try {
+    a.fake.seen.slow = 1200;
+    await a.call("/phone/start", { kind: "telegram" });
+    let r = await a.call("/phone/answer", { text: BOT });
+    assert.equal(r.setup.working, true, "answered while it works");
+    assert.equal(r.setup.ask, null);
+    for (let i = 0; i < 40 && r.setup.working; i++) { await new Promise((ok) => setTimeout(ok, 100)); r = await a.call("/phone"); }
+    assert.equal(r.setup.working, false);
+    assert.match(r.setup.ask?.done ?? "", /^I sent \d{6}$/, "the next step, once it is there");
+    const app = readFileSync(new URL("../app/app.js", import.meta.url), "utf8");
+    assert.match(app, /setup\?\.working/, "the page asks again while it works");
+  } finally { await a.close(); }
 });

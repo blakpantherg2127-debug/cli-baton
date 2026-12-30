@@ -13,7 +13,7 @@ export function phoneChannels(env, config = null) {
 }
 
 /** The services that can be set up here, by name, with what each is. */
-export const phoneServices = (env) => servicesHere(env).map((s) => ({ kind: s.kind, name: s.name, note: s.note }));
+export const phoneServices = (env) => servicesHere(env).map((s) => ({ kind: s.kind, name: s.name, note: s.note, need: s.need, page: s.page }));
 
 /**
  * One setup at a time: start(kind), then answer() each question until it is done. Each call resolves once the setup
@@ -21,7 +21,7 @@ export const phoneServices = (env) => servicesHere(env).map((s) => ({ kind: s.ki
  */
 export function phoneSetup({ env = process.env, fetch: fetchFn = globalThis.fetch, run, now = Date.now } = {}) {
   let cur = null;
-  const view = () => cur && { kind: cur.kind, lines: [...cur.lines], ask: cur.ask ? { question: cur.ask.question, secret: cur.ask.secret, label: cur.ask.label, done: cur.ask.done, optional: cur.ask.optional } : null, confirm: cur.confirm?.question ?? null, done: cur.done, ok: cur.ok, saved: cur.saved };
+  const view = () => cur && { kind: cur.kind, lines: [...cur.lines], ask: cur.ask ? { question: cur.ask.question, secret: cur.ask.secret, label: cur.ask.label, done: cur.ask.done, optional: cur.ask.optional } : null, confirm: cur.confirm?.question ?? null, done: cur.done, ok: cur.ok, saved: cur.saved, working: !cur.done && !cur.ask && !cur.confirm };
   const settled = () => new Promise((ok) => { if (!cur || cur.ask || cur.confirm || cur.done) return ok(view()); cur.wake = () => ok(view()); });
   const wake = () => { const w = cur?.wake; if (w) { cur.wake = null; w(); } };
   const asker = (secret) => (question, how = {}) => new Promise((resolve, reject) => {
@@ -34,7 +34,7 @@ export function phoneSetup({ env = process.env, fetch: fetchFn = globalThis.fetc
     start(kind) {
       if (cur && !cur.done) return { ok: false, why: `Setting up ${cur.kind} isn't finished: finish it or call it off first.` };
       if (!phoneServices(env).some((s) => s.kind === kind)) return { ok: false, why: "cli-baton can't send messages there from this computer." };
-      cur = { kind, lines: [], ask: null, confirm: null, done: false, ok: false, saved: false, at: now(), wake: null };
+      cur = { kind, lines: [phoneServices(env).find((s) => s.kind === kind).need].filter(Boolean), ask: null, confirm: null, done: false, ok: false, saved: false, at: now(), wake: null };
       const mine = cur;
       setupService(kind, { ask: asker(false), askSecret: asker(true), say: (l) => { mine.lines.push(String(l)); }, confirm: (question) => new Promise((resolve, reject) => { mine.confirm = { question, resolve, reject }; mine.at = now(); wake(); }), env, fetch: fetchFn, run, project: "setup", stopWords: "turn it off in Settings any time" })
         .then((r) => { mine.ok = Boolean(r?.ok); mine.saved = Boolean(r?.saved); }, (e) => { mine.lines.push(mine.cancelled ? "Called off. Nothing was saved." : `It stopped: ${String(e?.message ?? e).split("\n")[0]}`); })

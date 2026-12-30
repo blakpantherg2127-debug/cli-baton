@@ -83,14 +83,18 @@ function scenarios() {
 
 const TYPES = { ".html": "text/html; charset=utf-8", ".js": "text/javascript", ".css": "text/css", ".woff2": "font/woff2", ".txt": "text/plain" };
 const settingsDir = mkdtempSync(join(tmpdir(), "screens-settings-"));
-const SERVICES = [{ kind: "ntfy", name: "ntfy", note: "a free phone app" }, { kind: "telegram", name: "Telegram", note: "a bot of your own" }, { kind: "discord", name: "Discord", note: "a channel webhook" }, { kind: "slack", name: "Slack", note: "an incoming webhook" }];
+// Phone messages (D-366): the services as notify setup knows them, and what /phone answers in each state.
+const SERVICES = (await import(pathToFileURL(join(core, "src", "notify-setup.js")).href)).SERVICES.filter((x) => x.kind !== "apprise").map(({ kind, name, note, need, page }) => ({ kind, name, note, need, page }));
+const tg = SERVICES.find((x) => x.kind === "telegram");
 const PHONE = {
   none: { services: SERVICES, set: [], setup: null },
   telegram: { services: SERVICES, set: [{ kind: "telegram", name: "Telegram", from: "the app", canRemove: true }], setup: null },
-  asking: { services: SERVICES, set: [], setup: { kind: "telegram", lines: ["In Telegram, talk to @BotFather, send /newbot and follow its steps. It gives you a token."], ask: { question: "Paste the bot's token:", secret: true, label: "The bot's token", done: null, optional: null }, confirm: null, done: false } },
-  number: { services: SERVICES, set: [], setup: { kind: "telegram", lines: ["In Telegram, talk to @BotFather, send /newbot and follow its steps. It gives you a token."], ask: { question: "Now send this number to @baton_bot in Telegram: 482913", secret: false, label: null, done: "I sent 482913", optional: null }, confirm: null, done: false } },
-  failed: { services: SERVICES, set: [], setup: { kind: "ntfy", lines: [], ask: null, confirm: "✗ The test message to ntfy failed: HTTP 502. Save it anyway?", done: false } }
+  asking: { services: SERVICES, set: [], setup: { kind: "telegram", lines: [tg.need, "In Telegram, talk to @BotFather, send /newbot and follow its steps. It gives you a token."], ask: { question: "Paste the bot's token:", secret: true, label: "The bot's token", done: null, optional: null }, confirm: null, done: false, working: false } },
+  working: { services: SERVICES, set: [], setup: { kind: "telegram", lines: [tg.need, "In Telegram, talk to @BotFather, send /newbot and follow its steps. It gives you a token."], ask: null, confirm: null, done: false, working: true } },
+  number: { services: SERVICES, set: [], setup: { kind: "telegram", lines: [tg.need, "In Telegram, talk to @BotFather, send /newbot and follow its steps. It gives you a token."], ask: { question: "Now send this number to @baton_bot in Telegram: 482913", secret: false, label: null, done: "I sent 482913", optional: null }, confirm: null, done: false, working: false } },
+  failed: { services: SERVICES, set: [], setup: { kind: "ntfy", lines: [SERVICES.find((x) => x.kind === "ntfy").need], ask: null, confirm: "✗ The test message to ntfy failed: HTTP 502. Save it anyway?", done: false, working: false } }
 };
+let phoneAsked = 0;
 const settingsBody = { settings: st.settingsData(st.resolveSettings({ env: { CLI_BATON_CONFIG_DIR: settingsDir } })), canChange: true, broken: null, phone: [] };
 let current = null;
 const server = createServer((req, res) => {
@@ -98,7 +102,7 @@ const server = createServer((req, res) => {
   if (url.pathname === "/dashboard.json") { if (!current.report) { res.writeHead(503); return res.end("{}"); } res.writeHead(200, { "content-type": "application/json" }); return res.end(JSON.stringify(current.report)); }
   if (url.pathname === "/setup.json") { res.writeHead(200, { "content-type": "application/json" }); return res.end(JSON.stringify(current.setup ?? { agents: [], git: true, seen: true, takeover: false })); }
   // Phone messages (D-366): what /phone answers in each state.
-  if (url.pathname === "/phone" || url.pathname.startsWith("/phone/")) { res.writeHead(200, { "content-type": "application/json" }); return res.end(JSON.stringify(current.phone ?? PHONE.none)); }
+  if (url.pathname === "/phone" || url.pathname.startsWith("/phone/")) { phoneAsked++; res.writeHead(200, { "content-type": "application/json" }); return res.end(JSON.stringify(current.phone ?? PHONE.none)); }
   // Not this way (D-365): sending fails here, so the page must keep what was typed.
   if (req.method === "POST" && url.pathname === "/correct") { res.writeHead(500, { "content-type": "application/json" }); return res.end(JSON.stringify({ ok: false, reason: "cli-baton isn't answering" })); }
   // One file's changes (D-363), as /diff answers: added, removed and unchanged lines, and what is left out.
@@ -168,7 +172,7 @@ const check = (onlySheet) => {
   return onlySheet ? sheetOut : [...out, ...sheetOut];
 };
 const SIZES = { "": { width: 1120, height: 720, deviceScaleFactor: 1 } };
-async function shoot(look, name, sc, { size = SIZES[""], page: sheet = null, query = "", suffix = "", openFile = null, press = null, words = null } = {}) {
+async function shoot(look, name, sc, { size = SIZES[""], page: sheet = null, query = "", suffix = "", phoneStep = null, openFile = null, press = null, words = null } = {}) {
   current = sc;
   const ctx = await browser.newContext({ viewport: { width: size.width, height: size.height }, deviceScaleFactor: size.deviceScaleFactor, timezoneId: "UTC", locale: "en-US", colorScheme: "dark" });
   const page = await ctx.newPage();
@@ -203,6 +207,18 @@ async function shoot(look, name, sc, { size = SIZES[""], page: sheet = null, que
   if (press) { await page.getByRole("button", { name: press, exact: true }).first().click(); await page.waitForTimeout(300); }
   await page.waitForTimeout(400);
   const file = join(out, `${look}--${name}${suffix}.png`);
+  if (phoneStep) {
+    // The step in progress is in view: its question or words, its field and its buttons, none cut off.
+    const out = await page.evaluate(() => {
+      const box = document.querySelector("#sheet-in .phone"), sheet = document.getElementById("sheet-in");
+      if (!box) return ["the setup isn't shown"];
+      const view = sheet.getBoundingClientRect(), bad = [];
+      for (const e of box.querySelectorAll("input, button, [role=status]")) { const r = e.getBoundingClientRect(); if (r.top < view.top - 1 || r.bottom > view.bottom + 1) bad.push(`"${e.textContent || e.getAttribute("aria-label") || e.tagName}" is out of view`); }
+      return bad;
+    });
+    for (const o of out) problems.push(`${look}--${name}${suffix}: ${o}`);
+    if (phoneStep === "working") { const before = phoneAsked; await page.waitForTimeout(3500); if (phoneAsked <= before) problems.push(`${look}--${name}${suffix}: while a step is working, the page doesn't ask again`); }
+  }
   await page.screenshot({ path: file });
   // What is happening now (D-364): short lines, each on one line, at the normal size and in the panel.
   if (size === SIZES[""] || query.includes("panel=1")) {
@@ -347,8 +363,11 @@ for (const look of looks) {
   for (const [name, sc] of Object.entries(all)) await shoot(look, name, sc);
   for (const p of ["finished", "agents", "settings"]) await shoot(look, "running-night", all["running-night"], { page: p, suffix: `--${p}` });
   // Phone messages in Settings (D-366): set up, each step of a setup, and a test message that failed.
-  for (const k of ["telegram", "asking", "number", "failed"]) await shoot(look, "running-night", { ...all["running-night"], phone: PHONE[k] }, { page: "settings", suffix: `--settings--phone-${k}` });
-  await shoot(look, "running-night", { ...all["running-night"], phone: PHONE.asking }, { page: "settings", suffix: "--settings--phone-asking--200pc-small", size: { width: 560, height: 420, deviceScaleFactor: 2 } });
+  // Phone messages in Settings (D-366): off, set up, each step of a setup, still working, and a failed test message;
+  // the step is in view (question, field and buttons), at the normal size and in the small window at 200%.
+  for (const size of [SIZES[""], { width: 560, height: 420, deviceScaleFactor: 2 }]) for (const k of ["none", "telegram", "asking", "working", "number", "failed"]) {
+    await shoot(look, "running-night", { ...all["running-night"], phone: PHONE[k] }, { page: "settings", suffix: `--settings--phone-${k}${size === SIZES[""] ? "" : "--200pc-small"}`, size, phoneStep: PHONE[k].setup ? k : null });
+  }
   await shoot(look, "dismissed-noon", all["dismissed-noon"], { page: "finished", suffix: "--finished" });
   // Not this way (D-365), open with words typed: on a question, and on finished work in the small window at 200%.
   await shoot(look, "tests-changed", all["tests-changed"], { suffix: "--words", words: "Keep the plus sign on refunds only; zero has no sign." });
