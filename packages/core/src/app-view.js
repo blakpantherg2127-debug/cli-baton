@@ -224,10 +224,17 @@ function finishedList(report, now, clock) {
     const actions = [];
     // Offered only where it can work, and followed: opening, then the link or the reason (found by hand).
     const open = r.merged === false && !r.pr && r.branch;
+    // Keep it puts the work into the branch it was for, and Undo it takes exactly that back out (D-362).
+    if (r.merged === false && r.branch && r.merge?.into && r.path && !r.halfway) actions.push({ label: "Keep it", path: "/keep", body: { project: r.path, id: String(r.ref), ...(r.changed?.tip ? { tip: r.changed.tip } : {}) } });
+    // Once kept: the folder first, and Undo as the quiet one beside it.
+    if (r.kept && r.merged !== false && r.path && !r.halfway) actions.push({ label: "Open the folder", path: "/open-folder", body: { project: r.path } }, { label: "Undo it", path: "/undo", body: { project: r.path, id: String(r.ref) } });
     if (open && r.prReady !== false && !r.prOpening) actions.push({ label: r.prProblem ? "Try the pull request again" : "Open a pull request", path: "/pr", body: { project: r.path, id: String(r.ref) } });
     if (open && r.path) actions.push({ label: "Open the folder", path: "/open-folder", body: { project: r.path } });
     actions.push({ label: "Dismiss", path: "/dismiss", body: { project: r.path, id: String(r.ref) } });
-    const prState = !open ? null : r.prOpening ? "Opening the pull request…" : r.prProblem ? `No pull request: ${String(r.prProblem).replace(/[.\s]+$/, "")}.` : null;
+    const left = r.stopped?.left ?? [];
+    const prState = r.halfway ? `${r.kept ? "Undo it" : "Keep it"} is under way. If this stays, close cli-baton and start it again: it is finished or put back then, and nothing of yours is changed.`
+      : left.length ? `${r.stopped.what === "undo" ? "Undo it" : "Keep it"} stopped halfway. ${left.slice(0, 3).join(", ")}${left.length > 3 ? ` and ${left.length - 3} more` : ""} changed since, so ${left.length === 1 ? "it was" : "they were"} left as ${left.length === 1 ? "it is" : "they are"}. Look at ${left.length === 1 ? "it" : "them"} before you press ${r.stopped.what === "undo" ? "Undo it" : "Keep it"} again.`
+      : !open ? null : r.prOpening ? "Opening the pull request…" : r.prProblem ? `No pull request: ${String(r.prProblem).replace(/[.\s]+$/, "")}.` : null;
     // How to look at the work and keep it, for copying (the branch and folder come from cli-baton's own record).
     // Offered only when the names can't do anything in a shell, since they are copied and run as they are.
     const dir = r.repo ?? r.path, into = r.merge?.into;
@@ -238,11 +245,11 @@ function finishedList(report, now, clock) {
       { label: `Keep the work, in ${into}`, command: `git -C "${dir}" merge ${r.branch}` }
     ] : [];
     return {
-      title: oneLine(r.goal) || "A task", card: `${quoted(r.goal)} ${isVerified(r) ? "is ready" : "is done, not fully checked"}`, project: r.project ?? null, at: r.endedAt ?? null, tests, verified: isVerified(r), branch: r.branch ?? null, into: r.merge?.into ?? null,
+      title: oneLine(r.goal) || "A task", card: r.kept ? `${quoted(r.goal)} is in ${r.kept.into}` : `${quoted(r.goal)} ${isVerified(r) ? "is ready" : "is done, not fully checked"}`, project: r.project ?? null, at: r.endedAt ?? null, tests, verified: isVerified(r), branch: r.branch ?? null, into: r.merge?.into ?? null,
       words: r.path && r.ref != null ? { path: "/correct", body: { project: r.path, id: String(r.ref) }, label: "Not this way", about: quoted(r.goal) } : null,
-      merged: r.merged ?? null, pr: /^https:\/\/[^\s"'<>]+$/.test(String(r.pr ?? "")) ? r.pr : null, checks: r.verification?.checks ?? [], problems: r.verification?.problems ?? [], asked: r.asked ?? [],
+      source: r.path && r.ref != null ? { project: r.path, id: String(r.ref) } : null, merged: r.merged ?? null, kept: r.kept ? { into: r.kept.into, at: r.kept.at } : null, pr: /^https:\/\/[^\s"'<>]+$/.test(String(r.pr ?? "")) ? r.pr : null, checks: r.verification?.checks ?? [], problems: r.verification?.problems ?? [], asked: r.asked ?? [],
       prWhy: open ? r.prWhy ?? null : null, prState, changed: open ? r.changed ?? null : null, commands,
-      line: [r.project, r.endedAt ? when(r.endedAt) : null, tests].filter(Boolean).join(", "), actions
+      line: r.kept ? [`In ${r.kept.into}${Number.isFinite(r.kept.at) ? ` since ${when(r.kept.at)}` : ""}`, r.project, tests].filter(Boolean).join(", ") : [r.project, r.endedAt ? when(r.endedAt) : null, tests].filter(Boolean).join(", "), actions
     };
   });
 }

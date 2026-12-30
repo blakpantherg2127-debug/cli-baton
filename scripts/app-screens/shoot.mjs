@@ -66,6 +66,12 @@ function scenarios() {
     "tests-changed": { now: day(9, 20), report: report(day(9, 20), { finished: [relay({ id: "r8", ref: "r8", project: "shop", path: "C:\\work\\shop", goal: "Show zero without a sign", phase: "finished", status: "stuck", agent: null, endedAt: day(9, 2), tests: "0 failed, 48 passed", verification: { ok: false, full: true, problems: [] },
       question: { tests: 4, changed: 4, removed: 0, skipped: 0, deleted: 0, more: 0, command: null, changes: ["cart", "refund", "discount", "shipping"].map((n) => ({ kind: "changed", file: `src/${n}.test.js`, name: `${n} total`, old: "+$0.00", new: "$0.00", oldMark: [0, 1], newMark: null })) } })] }) },
     "offline": { now: day(19, 30), report: null },
+    // Keep it (D-362): kept, with Undo it; stopped halfway and being finished; and refused, with why.
+    "kept-morning": { now: day(8, 15), report: report(day(8, 15), { finished: [{ ...csv, merged: true, kept: { into: "main", at: day(8, 10), how: "fast-forward" }, changed: null }] }) },
+    "keep-halfway": { now: day(8, 15), report: report(day(8, 15), { finished: [{ ...csv, halfway: true }] }) },
+    "keep-refused": { now: day(8, 15), report: report(day(8, 15), { finished: [csv] }), answer: { status: 409, body: { ok: false, reason: "Your own changes to src/reports/export.js aren't in git yet, and the work changes that file too. Nothing was changed, so yours are safe. Finish with that file in your editor, or use \"Do it by hand instead\", then try again." } } },
+    "keep-stopped": { now: day(8, 15), report: report(day(8, 15), { finished: [{ ...csv, stopped: { what: "keep", left: ["src/reports/export.js"] } }] }) },
+    "keep-done": { now: day(8, 15), report: report(day(8, 15), { finished: [csv] }), answer: { status: 200, body: { ok: true, text: "The work is in main." } } },
     // The first start: Claude Code ready, Codex installed but not signed in, Git missing.
     "first-start": { now: day(10, 0), report: report(day(10, 0), { firstVisit: true }), setup: { agents: [{ adapter: "claude", found: true, signedIn: true }, { adapter: "codex", found: true, signedIn: false }, { adapter: "gemini-cli", found: false }, { adapter: "agy", found: false }], git: false, seen: false, takeover: false } }
   };
@@ -81,6 +87,14 @@ const server = createServer((req, res) => {
   if (url.pathname === "/setup.json") { res.writeHead(200, { "content-type": "application/json" }); return res.end(JSON.stringify(current.setup ?? { agents: [], git: true, seen: true, takeover: false })); }
   // Not this way (D-365): sending fails here, so the page must keep what was typed.
   if (req.method === "POST" && url.pathname === "/correct") { res.writeHead(500, { "content-type": "application/json" }); return res.end(JSON.stringify({ ok: false, reason: "cli-baton isn't answering" })); }
+  // One file's changes (D-363), as /diff answers: added, removed and unchanged lines, and what is left out.
+  if (url.pathname === "/diff") { res.writeHead(200, { "content-type": "application/json" }); return res.end(JSON.stringify({ ok: true, file: url.searchParams.get("file"), status: "changed", kind: "text", shown: 9, left: 52, hidden: 0, hunks: [{ old: 12, new: 12, lines: [
+    { t: " ", text: "export function exportRows(orders) {", at: 12 }, { t: "-", text: "  return orders.map((o) => [o.id, o.total]);", at: 13 }, { t: "+", text: "  // One row per order, with the date the customer sees.", at: 13 },
+    { t: "+", text: "  return orders.map((o) => [o.id, o.placedAt.toISOString().slice(0, 10), o.total.toFixed(2)]);", at: 14 }, { t: " ", text: "}", at: 15 }, { t: " ", text: "", at: 16 },
+    { t: "+", text: "export const header = [\"Order\", \"Date\", \"Total\"];", at: 17 }, { t: "+", text: "export const toCsv = (rows) => [header, ...rows].map((r) => r.join(\",\")).join(\"\\n\");", at: 18 }, { t: " ", text: "", at: 19 }] }] })); }
+  // Whether a refusal still holds: here it does, so it stays beside the button.
+  if (req.method === "POST" && url.pathname === "/keep/check") { res.writeHead(200, { "content-type": "application/json" }); return res.end(JSON.stringify(current.answer?.status === 409 ? { ok: false, reason: current.answer.body.reason } : { ok: true })); }
+  if (req.method === "POST" && (url.pathname === "/keep" || url.pathname === "/undo")) { const a = current.answer ?? { status: 200, body: { ok: true, text: "Done." } }; res.writeHead(a.status, { "content-type": "application/json" }); return res.end(JSON.stringify(a.body)); }
   if (url.pathname === "/settings.json") { res.writeHead(200, { "content-type": "application/json" }); return res.end(JSON.stringify(settingsBody)); }
   const f = appFileMap().get(url.pathname);
   if (!f) { res.writeHead(404); return res.end(); }
@@ -140,7 +154,7 @@ const check = (onlySheet) => {
   return onlySheet ? sheetOut : [...out, ...sheetOut];
 };
 const SIZES = { "": { width: 1120, height: 720, deviceScaleFactor: 1 } };
-async function shoot(look, name, sc, { size = SIZES[""], page: sheet = null, query = "", suffix = "", words = null } = {}) {
+async function shoot(look, name, sc, { size = SIZES[""], page: sheet = null, query = "", suffix = "", openFile = null, press = null, words = null } = {}) {
   current = sc;
   const ctx = await browser.newContext({ viewport: { width: size.width, height: size.height }, deviceScaleFactor: size.deviceScaleFactor, timezoneId: "UTC", locale: "en-US", colorScheme: "dark" });
   const page = await ctx.newPage();
@@ -151,6 +165,13 @@ async function shoot(look, name, sc, { size = SIZES[""], page: sheet = null, que
   if (sheet) { await page.click(`button[data-page="${sheet}"]`); await page.waitForTimeout(450); }
   if (sc.setup && !sc.setup.seen) await page.waitForSelector("#sheet-h", { timeout: 5000 });
   if (words) { await page.locator("details.words summary").first().click(); await page.locator("details.words[open] textarea").first().fill(words); }
+  if (openFile) {
+    await page.locator("details.file summary", { hasText: openFile }).first().click(); await page.waitForSelector("details.file[open] ol.lines");
+    // One scroll at a time: the list of files grows with the page, and only the opened file scrolls.
+    const nested = await page.evaluate(() => [...document.querySelectorAll("#sheet-in .review .files")].filter((e) => e.scrollHeight > e.clientHeight + 1 && getComputedStyle(e).overflowY !== "visible").length);
+    if (nested) problems.push(`${look}--${name}${suffix}: the list of changed files scrolls inside the page, around the opened file`);
+  }
+  if (press) { await page.getByRole("button", { name: press, exact: true }).first().click(); await page.waitForTimeout(300); }
   await page.waitForTimeout(400);
   const file = join(out, `${look}--${name}${suffix}.png`);
   await page.screenshot({ path: file });
@@ -295,6 +316,11 @@ for (const look of looks) {
   // Not this way (D-365), open with words typed: on a question, and on finished work in the small window at 200%.
   await shoot(look, "tests-changed", all["tests-changed"], { suffix: "--words", words: "Keep the plus sign on refunds only; zero has no sign." });
   await shoot(look, "finished-morning", all["finished-morning"], { page: "finished", suffix: "--finished--words--200pc-small", size: { width: 560, height: 420, deviceScaleFactor: 2 }, words: "Put the date under the price, not beside it." });
+  // A changed file opened in Review (D-363): at the normal size, in the small window and at 200%.
+  await shoot(look, "needs-you-morning", all["needs-you-morning"], { page: "finished", suffix: "--finished--file", openFile: "src/reports/export.js" });
+  await shoot(look, "needs-you-morning", all["needs-you-morning"], { page: "finished", suffix: "--finished--file--200pc-small", size: { width: 560, height: 420, deviceScaleFactor: 2 }, openFile: "src/reports/export.js" });
+  for (const n of ["kept-morning", "keep-halfway", "keep-stopped"]) await shoot(look, n, all[n], { page: "finished", suffix: "--finished" });
+  for (const n of ["keep-refused", "keep-done"]) await shoot(look, n, all[n], { page: "finished", suffix: "--finished--pressed", press: "Keep it" });
   await shoot(look, "running-night", all["running-night"], { size: { width: 560, height: 420, deviceScaleFactor: 2 }, suffix: "--200pc-small" });
   await shoot(look, "finished-morning", all["finished-morning"], { query: "&solid=1", suffix: "--solid" });
   // The panel by the clock, at the size the app opens it (380 by 460).
@@ -311,8 +337,8 @@ const focusInfo = () => {
   const id = e.id || e.dataset.page || `${e.tagName.toLowerCase()}:${label.trim().slice(0, 30)}${e.getAttribute("href") ? ` (${e.getAttribute("href")})` : ""}`;
   return { id, name: label.trim().replace(/\s+/g, " ").slice(0, 60), seen: r.width > 0 && r.height > 0 && r.bottom > 0 && r.top < innerHeight && r.right > 0 && r.left < innerWidth, ring };
 };
-const reachable = () => [...document.querySelectorAll("button, a[href], input, select, [role=slider], [role=switch], [tabindex='0']")]
-  .filter((e) => { if (e.disabled || e.closest("[hidden]")) return false; const r = e.getBoundingClientRect(), cs = getComputedStyle(e); return r.width > 0 && r.height > 0 && cs.visibility !== "hidden" && cs.display !== "none"; })
+const reachable = () => [...document.querySelectorAll("button, a[href], input, textarea, select, summary, [role=slider], [role=switch], [tabindex='0']")]
+  .filter((e) => { if (e.disabled || e.closest("[hidden]") || !e.checkVisibility()) return false; const r = e.getBoundingClientRect(), cs = getComputedStyle(e); return r.width > 0 && r.height > 0 && cs.visibility !== "hidden" && cs.display !== "none"; })
   .map((e) => { const label = e.getAttribute("aria-label") || e.textContent || ""; return e.id || e.dataset.page || `${e.tagName.toLowerCase()}:${label.trim().slice(0, 30)}${e.getAttribute("href") ? ` (${e.getAttribute("href")})` : ""}`; });
 async function walk(page, where, max = 60) {
   const seen = new Map();
@@ -359,6 +385,11 @@ async function access(look) {
         const at = await page.evaluate(() => document.activeElement?.id || document.activeElement?.tagName);
         if (at !== "sheet-h") problems.push(`${look} ${tag}: opening ${name} with Enter leaves the focus on ${at}, not on the page's title`);
         await walk(page, `${look} ${tag}: ${name}`);
+        // And with everything on the page that unfolds unfolded: what a fold hides isn't reached, so it is walked open too.
+        if (await page.evaluate(() => { const all = [...document.querySelectorAll("#sheet-in details")]; for (const d of all) d.open = true; return all.length > 0; })) {
+          await page.waitForTimeout(150);
+          await walk(page, `${look} ${tag}: ${name}, unfolded`, 120);
+        }
         writeFileSync(join(out, `${look}--reader--${name}.txt`), await page.locator("body").ariaSnapshot());
         await page.keyboard.press("Escape");
         await page.waitForTimeout(350);
@@ -388,6 +419,33 @@ async function access(look) {
       const later = await read();
       if (!reading.open || !later.open) problems.push(`${look} ${tag}: "What was checked" closes by itself at a refresh`);
       if (later.top !== reading.top) problems.push(`${look} ${tag}: the page moves from ${reading.top}px to ${later.top}px at a refresh`);
+      // An opened file stays open at a refresh, scrolled where it was (D-363).
+      await page.locator("details.file summary", { hasText: "src/reports/export.js" }).first().click();
+      await page.waitForSelector("details.file[open] ol.lines");
+      await page.addStyleTag({ content: ".li .review .diff { max-height: 80px !important; }" });
+      await page.evaluate(() => { document.querySelector("details.file[open] .diff").scrollTop = 30; });
+      const fileAt = await page.evaluate(() => document.querySelector("details.file[open] .diff")?.scrollTop);
+      await refresh();
+      const fileNow = await page.evaluate(() => ({ open: Boolean(document.querySelector("details.file[open] ol.lines")), top: document.querySelector("details.file[open] .diff")?.scrollTop }));
+      if (!fileNow.open) problems.push(`${look} ${tag}: an opened file closes or empties at a refresh`);
+      else if (fileAt && fileNow.top !== fileAt) problems.push(`${look} ${tag}: an opened file's lines move from ${fileAt}px to ${fileNow.top}px at a refresh`);
+      // Keep it (D-362): "Do it by hand" stays open, and the focus stays on Keep it, at a refresh.
+      await page.click("#sheet-in details.byhand summary");
+      await page.focus("#sheet-in .acts button");
+      const keepAt = await page.evaluate(() => document.activeElement?.textContent);
+      await refresh();
+      if (!(await page.evaluate(() => document.querySelector("#sheet-in details.byhand")?.open))) problems.push(`${look} ${tag}: "Do it by hand" closes by itself at a refresh`);
+      if (keepAt !== "Keep it" || (await page.evaluate(() => document.activeElement?.textContent)) !== "Keep it") problems.push(`${look} ${tag}: Keep it ${keepAt !== "Keep it" ? "isn't the first button of finished work" : "loses the focus at a refresh"}`);
+      // A refusal stays beside the button, through refreshes, while it holds.
+      await open("keep-refused");
+      await page.click('button[data-page="finished"]');
+      await page.waitForTimeout(450);
+      await page.getByRole("button", { name: "Keep it", exact: true }).first().click();
+      await page.waitForTimeout(400);
+      const said = () => page.evaluate(() => document.querySelector("#sheet-in .refused")?.textContent ?? null);
+      const refusedText = await said();
+      await refresh(); await refresh();
+      if (!refusedText || (await said()) !== refusedText) problems.push(`${look} ${tag}: a refused Keep it ${refusedText ? "loses its reason at a refresh" : "doesn't say why beside the button"}`);
       // Not this way (D-365): typing goes on through a refresh (the words, the focus and the caret stay), and a send
       // that fails keeps the words.
       await open("finished-morning");

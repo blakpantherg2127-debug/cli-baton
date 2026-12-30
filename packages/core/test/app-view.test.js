@@ -149,7 +149,7 @@ test("finished and checked: the work is ready to look at, with its real test cou
   assert.equal(v.headline, "“add CSV export to the reports page” is done and checked. 22 tests pass.");
   assert.equal(v.finished[0].title, "add CSV export to the reports page");
   assert.equal(v.finished[0].line, "reports-app, -1h, 22 tests pass");
-  assert.deepEqual(v.finished[0].actions.map((a) => a.label), ["Open a pull request", "Open the folder", "Dismiss"]);
+  assert.deepEqual(v.finished[0].actions.map((a) => a.label), ["Keep it", "Open a pull request", "Open the folder", "Dismiss"]);
 });
 
 test("done work already merged, or with a pull request, offers no second one", () => {

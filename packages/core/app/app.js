@@ -89,6 +89,7 @@ async function load() {
   catch (e) { offline = true; if (e.status === 401) report = null; }
   finally { busy = false; }
   render();
+  if (refusals.size && !offline) checkRefusals();
 }
 
 function schedule() {
@@ -197,14 +198,44 @@ function actionButtons(actions, quietFrom = 1) {
   return actions.map((a, i) => el("button", { type: "button", class: i >= quietFrom ? "do quiet" : "do", onclick: (e) => act(a, e.currentTarget) }, a.label));
 }
 
+// A Keep it or Undo it that was refused (D-362): the reason stays beside the button, not in a message that fades,
+// until it no longer holds. Asked again at each refresh, which changes nothing.
+const refusals = new Map();
+const refusalKey = (body) => `${body?.project}|${body?.id}`;
+let checkingRefusals = false;
+async function checkRefusals() {
+  if (checkingRefusals || !refusals.size) return;
+  checkingRefusals = true;
+  try {
+    const here = new Set(view.finished.flatMap((f) => f.actions.filter((a) => a.path === "/keep" || a.path === "/undo").map((a) => refusalKey(a.body))));
+    for (const [k, r] of refusals) {
+      if (!here.has(k)) { refusals.delete(k); continue; }
+      try { const c = await api("/keep/check", { ...r.body, what: r.path === "/undo" ? "undo" : "keep" }); if (c?.ok) refusals.delete(k); else if (c?.reason) r.why = plainError(c.reason); } catch { /* keep what is shown */ }
+    }
+  } finally { checkingRefusals = false; }
+  if (page === "finished") renderSheet();
+}
+const refusalPart = (f) => {
+  const a = f.actions.find((x) => x.path === "/keep" || x.path === "/undo"), r = a && refusals.get(refusalKey(a.body));
+  return r ? el("p", { class: "refused", role: "status", text: r.why }) : null;
+};
+
 async function act(a, btn) {
   if (btn) btn.disabled = true;
   try {
     const r = await api(a.path, a.body);
-    const undo = a.path === "/dismiss" && !a.body?.undo && a.body?.id ? { path: "/dismiss", body: { ...a.body, undo: true } } : null;
+    if (a.path === "/keep" || a.path === "/undo") refusals.delete(refusalKey(a.body));
+    const undo = a.path === "/dismiss" && !a.body?.undo && a.body?.id ? { path: "/dismiss", body: { ...a.body, undo: true } }
+      : a.path === "/keep" ? { path: "/undo", body: { project: a.body.project, id: a.body.id } } : null;
+    // Keep it and Undo it say what they did, in the words cli-baton chose (D-362).
+    if ((a.path === "/keep" || a.path === "/undo") && r?.text) { toast(r.text, undo); await load(); return; }
     toast({ "/pickup": "Started: another agent is finishing it on a branch of its own.", "/resume": "Resumed where it stopped.", "/pr": "Opening the pull request…", "/open-folder": "Opening the folder…", "/git-setup": "It is a git project now, with a first commit of its files.", "/hand-over": "Asking the session to finish its step and hand over…", "/dismiss": a.body?.undo ? "Brought back." : "Left out of the list. Nothing was deleted.", "/settings": "Settings are back to the defaults. The old file is kept beside the new one." }[a.path] ?? "Done.", undo);
     if (r?.log) console.info("log:", r.log);
-  } catch (e) { toast(e.message); if (btn) btn.disabled = false; await load(); return; }
+  } catch (e) {
+    if ((a.path === "/keep" || a.path === "/undo") && e.status === 409) refusals.set(refusalKey(a.body), { why: e.message, path: a.path, body: a.body });
+    else toast(e.message);
+    if (btn) btn.disabled = false; await load(); return;
+  }
   await load();
 }
 
@@ -332,12 +363,13 @@ function dismissedPart() {
 function finishedPage() {
   if (!view.finished.length) return [h2("Finished"), el("p", { class: "lead", text: view.mood === "offline" ? "Unknown until cli-baton answers." : view.finishedEmpty ?? NOTHING_FINISHED }), ...dismissedPart()];
   // The title and the buttons on one row, then "What was checked" across the whole width (found by hand: under half).
-  return [h2("Finished"), el("p", { class: "lead", text: "Each one is on a branch of its own. Nothing was merged into your work." }), ...view.finished.map((f) => el("div", { class: "li done" }, [
+  return [h2("Finished"), el("p", { class: "lead", text: "Each one stays on a branch of its own until you keep it." }), ...view.finished.map((f) => el("div", { class: "li done" }, [
     el("div", {}, [
       el("b", {}, [f.title, el("span", { class: `chip ${f.verified ? "good" : "warn"}`, text: f.verified ? "checked" : "not fully checked" })]),
       el("small", { text: f.line })
     ]),
     el("div", { class: "acts" }, actionButtons(f.actions)),
+    refusalPart(f),
     wordsPart(f, "done"),
       el("details", { "data-keep": `checked|${f.project}|${f.branch}|${f.at}` }, [el("summary", { text: "What was checked" }),
         f.asked.length ? el("ul", { class: "asked" }, f.asked.map((a) => el("li", {}, [el("span", { class: a.met ? "ok" : "no", text: a.met ? "✓ " : "✗ " }), el("span", { text: a.text }), el("small", { text: a.how })]))) : null,
@@ -353,15 +385,16 @@ function finishedPage() {
 function reviewPart(f) {
   if (!f.changed && !f.commands?.length && !f.prWhy && !f.prState) return null;
   const files = f.changed?.files?.length ? el("ul", { class: "files" }, [
-    ...f.changed.files.map((x) => el("li", {}, [el("code", { text: x.file }), el("span", { class: "count", text: ` +${x.added} −${x.removed}` })])),
+    ...f.changed.files.map((x) => el("li", {}, [f.source ? fileChanges(f, x) : el("span", {}, [el("code", { text: x.file }), el("span", { class: "count", text: ` +${x.added} −${x.removed}` })])])),
     f.changed.more ? el("li", { text: `and ${f.changed.more} more files` }) : null
   ]) : null;
   return el("div", { class: "review" }, [
     f.changed ? el("p", { text: `${f.changed.files.length + (f.changed.more || 0)} file${f.changed.files.length + (f.changed.more || 0) === 1 ? "" : "s"} changed: ${f.changed.added} lines added, ${f.changed.removed} removed.` }) : null,
     files,
     f.prState ? el("p", { class: "state", role: "status", text: f.prState }) : null,
-    f.prWhy ? el("p", { text: `${f.prWhy} To look at the work and keep it, copy these:` }) : null,
-    ...(f.commands ?? []).map(copyRow)
+    f.prWhy ? el("p", { text: f.prWhy }) : null,
+    // The same by hand, folded away (D-362): Keep it does this for you.
+    f.commands?.length ? el("details", { class: "byhand", "data-keep": `byhand|${f.project}|${f.branch}|${f.at}` }, [el("summary", { text: "Do it by hand instead" }), ...f.commands.map(copyRow)]) : null
   ]);
 }
 
@@ -398,6 +431,47 @@ function wordsPart(item, where) {
     el("div", { class: "acts" }, [send]),
     sent != null ? el("p", { class: "state", role: "status", text: `Received: “${sent.length > 120 ? `${sent.slice(0, 119)}…` : sent}”` }) : null
   ]);
+}
+
+/**
+ * One changed file that opens to show its changes (D-363), read from cli-baton when it is first opened and kept until
+ * the work changes. Every line is text; added and removed lines say so in words for a screen reader and with a sign
+ * on the screen, not by colour alone.
+ */
+const diffs = new Map();
+function fileChanges(f, x) {
+  const key = `${f.source.project}|${f.source.id}|${x.file}|${f.at}|${x.added}|${x.removed}`;
+  const body = el("div", { class: "diff", "data-keep": `diffbox|${key}`, tabindex: "0", role: "region", "aria-label": `Changes in ${x.file}` });
+  const fill = (d) => body.replaceChildren(...diffLines(d));
+  if (diffs.has(key)) fill(diffs.get(key));
+  const box = el("details", { class: "file", "data-keep": `diff|${key}`, ontoggle: async (e) => {
+    if (!e.currentTarget.open || diffs.has(key)) return;
+    body.replaceChildren(el("p", { class: "muted", role: "status", text: "Reading the changes…" }));
+    let d;
+    try { d = await api(`/diff?project=${encodeURIComponent(f.source.project)}&id=${encodeURIComponent(f.source.id)}&file=${encodeURIComponent(x.file)}`); }
+    catch (err) { body.replaceChildren(el("p", { role: "status", text: `Couldn't read the changes: ${err.message}` })); return; }
+    diffs.set(key, d); fill(d);
+  } }, [el("summary", {}, [el("code", { text: x.file }), el("span", { class: "count", text: ` +${x.added} −${x.removed}`, "aria-label": `, ${x.added} lines added, ${x.removed} removed` })]), body]);
+  return box;
+}
+
+/** The lines of one file's changes, as text. */
+function diffLines(d) {
+  if (d.kind === "binary") return [el("p", { text: d.status === "added" ? "A new file that isn't text (a picture or another binary file), so there are no lines to show." : "Not text (a picture or another binary file), so there are no lines to show." })];
+  if (d.kind === "generated") return [el("p", { text: `Made by a tool (a lock file or built output), not shown: ${d.left} lines changed.` })];
+  const out = [];
+  if (d.status !== "changed") out.push(el("p", { class: "muted", text: d.status === "added" ? "A new file." : "This file was removed." }));
+  for (const h of d.hunks) {
+    out.push(el("p", { class: "at", text: `From line ${h.new}` }));
+    out.push(el("ol", { class: "lines" }, h.lines.map((l) => el("li", { class: l.t === "+" ? "add" : l.t === "-" ? "del" : "same" }, [
+      el("span", { class: "sign", "aria-hidden": "true", text: l.t === "+" ? "+" : l.t === "-" ? "−" : " " }),
+      l.t === " " ? null : el("span", { class: "sr", text: l.t === "+" ? "Added: " : "Removed: " }),
+      el("span", { class: "text", text: l.text || " " })]))));
+  }
+  if (d.left) out.push(el("p", { class: "muted", text: `${d.left} more changed lines aren't shown here. The commands below show all of it.` }));
+  if (d.hidden) out.push(el("p", { class: "muted", text: `Something that looks like a key or a password was hidden in ${d.hidden === 1 ? "1 line" : `${d.hidden} lines`}.` }));
+  if (!d.hunks.length && !d.left) out.push(el("p", { class: "muted", text: "Only the file's mode or name changed." }));
+  return out;
 }
 
 /** A command to copy, with its own Copy button named by what it does. */
