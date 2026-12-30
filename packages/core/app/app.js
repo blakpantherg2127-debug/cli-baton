@@ -381,7 +381,7 @@ function finishedPage() {
 function reviewPart(f) {
   if (!f.changed && !f.commands?.length && !f.prWhy && !f.prState) return null;
   const files = f.changed?.files?.length ? el("ul", { class: "files" }, [
-    ...f.changed.files.map((x) => el("li", {}, [el("code", { text: x.file }), el("span", { class: "count", text: ` +${x.added} −${x.removed}` })])),
+    ...f.changed.files.map((x) => el("li", {}, [f.source ? fileChanges(f, x) : el("span", {}, [el("code", { text: x.file }), el("span", { class: "count", text: ` +${x.added} −${x.removed}` })])])),
     f.changed.more ? el("li", { text: `and ${f.changed.more} more files` }) : null
   ]) : null;
   return el("div", { class: "review" }, [
@@ -392,6 +392,47 @@ function reviewPart(f) {
     // The same by hand, folded away (D-362): Keep it does this for you.
     f.commands?.length ? el("details", { class: "byhand", "data-keep": `byhand|${f.project}|${f.branch}|${f.at}` }, [el("summary", { text: "Do it by hand instead" }), ...f.commands.map(copyRow)]) : null
   ]);
+}
+
+/**
+ * One changed file that opens to show its changes (D-363), read from cli-baton when it is first opened and kept until
+ * the work changes. Every line is text; added and removed lines say so in words for a screen reader and with a sign
+ * on the screen, not by colour alone.
+ */
+const diffs = new Map();
+function fileChanges(f, x) {
+  const key = `${f.source.project}|${f.source.id}|${x.file}|${f.at}|${x.added}|${x.removed}`;
+  const body = el("div", { class: "diff", "data-keep": `diffbox|${key}`, tabindex: "0", role: "region", "aria-label": `Changes in ${x.file}` });
+  const fill = (d) => body.replaceChildren(...diffLines(d));
+  if (diffs.has(key)) fill(diffs.get(key));
+  const box = el("details", { class: "file", "data-keep": `diff|${key}`, ontoggle: async (e) => {
+    if (!e.currentTarget.open || diffs.has(key)) return;
+    body.replaceChildren(el("p", { class: "muted", role: "status", text: "Reading the changes…" }));
+    let d;
+    try { d = await api(`/diff?project=${encodeURIComponent(f.source.project)}&id=${encodeURIComponent(f.source.id)}&file=${encodeURIComponent(x.file)}`); }
+    catch (err) { body.replaceChildren(el("p", { role: "status", text: `Couldn't read the changes: ${err.message}` })); return; }
+    diffs.set(key, d); fill(d);
+  } }, [el("summary", {}, [el("code", { text: x.file }), el("span", { class: "count", text: ` +${x.added} −${x.removed}`, "aria-label": `, ${x.added} lines added, ${x.removed} removed` })]), body]);
+  return box;
+}
+
+/** The lines of one file's changes, as text. */
+function diffLines(d) {
+  if (d.kind === "binary") return [el("p", { text: d.status === "added" ? "A new file that isn't text (a picture or another binary file), so there are no lines to show." : "Not text (a picture or another binary file), so there are no lines to show." })];
+  if (d.kind === "generated") return [el("p", { text: `Made by a tool (a lock file or built output), not shown: ${d.left} lines changed.` })];
+  const out = [];
+  if (d.status !== "changed") out.push(el("p", { class: "muted", text: d.status === "added" ? "A new file." : "This file was removed." }));
+  for (const h of d.hunks) {
+    out.push(el("p", { class: "at", text: `From line ${h.new}` }));
+    out.push(el("ol", { class: "lines" }, h.lines.map((l) => el("li", { class: l.t === "+" ? "add" : l.t === "-" ? "del" : "same" }, [
+      el("span", { class: "sign", "aria-hidden": "true", text: l.t === "+" ? "+" : l.t === "-" ? "−" : " " }),
+      l.t === " " ? null : el("span", { class: "sr", text: l.t === "+" ? "Added: " : "Removed: " }),
+      el("span", { class: "text", text: l.text || " " })]))));
+  }
+  if (d.left) out.push(el("p", { class: "muted", text: `${d.left} more changed lines aren't shown here. The commands below show all of it.` }));
+  if (d.hidden) out.push(el("p", { class: "muted", text: `Something that looks like a key or a password was hidden in ${d.hidden === 1 ? "1 line" : `${d.hidden} lines`}.` }));
+  if (!d.hunks.length && !d.left) out.push(el("p", { class: "muted", text: "Only the file's mode or name changed." }));
+  return out;
 }
 
 /** A command to copy, with its own Copy button named by what it does. */

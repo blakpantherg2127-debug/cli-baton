@@ -4,6 +4,9 @@
 const SECRET_NAME_RE = /KEY|TOKEN|SECRET|PASSWORD|PASSWD|CREDENTIAL|AUTH/i;
 
 const PATTERNS = [
+  // A private key is many lines that each look like nothing alone: the whole block goes, and a block cut off before
+  // its end goes to the end of the text.
+  [/-----BEGIN ([A-Z0-9 ]*PRIVATE KEY(?: BLOCK)?)-----[\s\S]*?(?:-----END \1-----|$(?![\s\S]))/g, "-----BEGIN $1-----\n<redacted>\n-----END $1-----"],
   [/AIza[0-9A-Za-z_-]{20,}/g, "<redacted>"],                                   // Google API keys
   [/\bsk-(?:ant-|proj-)?[A-Za-z0-9_-]{16,}/g, "<redacted>"],                    // OpenAI / Anthropic / DeepSeek style
   [/\b(?:ghp|gho|ghu|ghs|ghr|github_pat)_[A-Za-z0-9_]{20,}/g, "<redacted>"],    // GitHub tokens

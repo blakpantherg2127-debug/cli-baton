@@ -244,7 +244,7 @@ function finishedList(report, now, clock) {
     ] : [];
     return {
       title: oneLine(r.goal) || "A task", card: r.kept ? `${quoted(r.goal)} is in ${r.kept.into}` : `${quoted(r.goal)} ${isVerified(r) ? "is ready" : "is done, not fully checked"}`, project: r.project ?? null, at: r.endedAt ?? null, tests, verified: isVerified(r), branch: r.branch ?? null, into: r.merge?.into ?? null,
-      merged: r.merged ?? null, kept: r.kept ? { into: r.kept.into, at: r.kept.at } : null, pr: /^https:\/\/[^\s"'<>]+$/.test(String(r.pr ?? "")) ? r.pr : null, checks: r.verification?.checks ?? [], problems: r.verification?.problems ?? [], asked: r.asked ?? [],
+      source: r.path && r.ref != null ? { project: r.path, id: String(r.ref) } : null, merged: r.merged ?? null, kept: r.kept ? { into: r.kept.into, at: r.kept.at } : null, pr: /^https:\/\/[^\s"'<>]+$/.test(String(r.pr ?? "")) ? r.pr : null, checks: r.verification?.checks ?? [], problems: r.verification?.problems ?? [], asked: r.asked ?? [],
       prWhy: open ? r.prWhy ?? null : null, prState, changed: open ? r.changed ?? null : null, commands,
       line: r.kept ? [`In ${r.kept.into}${Number.isFinite(r.kept.at) ? ` since ${when(r.kept.at)}` : ""}`, r.project, tests].filter(Boolean).join(", ") : [r.project, r.endedAt ? when(r.endedAt) : null, tests].filter(Boolean).join(", "), actions
     };

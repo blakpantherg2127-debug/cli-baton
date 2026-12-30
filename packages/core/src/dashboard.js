@@ -848,6 +848,22 @@ export async function serveDashboard({ gateway, token, host = "127.0.0.1", port 
         const v = appView(d, { now: Date.now() });
         return send(200, { mood: v.mood, headline: v.headline, needs: v.needs.length, paused: v.paused });
       }
+      // One file's changes in finished work (D-363), read when it is opened in Review: only a file the work
+      // changed, of a relay this dashboard's own report lists as done and not merged.
+      if (req.method === "GET" && url.pathname === "/diff") {
+        const a = allow(req);
+        if (!a.ok) return refuse(a);
+        const project = url.searchParams.get("project") ?? "", id = url.searchParams.get("id") ?? "", file = url.searchParams.get("file") ?? "";
+        if (!project || !id || !file) return send(400, { ok: false, reason: "a project folder, a relay id and a file are needed" });
+        const path = resolve(project);
+        if (!(typeof cwds === "function" ? cwds() : cwds).map((c) => resolve(c)).includes(path)) return send(404, { ok: false, reason: "not a project folder this dashboard knows" });
+        const d = await dashboardReport(gateway, { cwds: [path], quota: false, sessions: false, events: false, learnMerges: false, ...(alive ? { alive } : {}) });
+        const row = d.finished.find((r) => r.ref != null && String(r.ref) === id && r.path && resolve(r.path) === path);
+        if (!row || row.status !== "done" || !row.branch || !row.merge?.into || !row.repo) return send(404, { ok: false, reason: "no finished work with that id here" });
+        const { fileDiff } = await import("./file-diff.js");
+        const r = await fileDiff({ repo: row.repo, into: row.merge.into, branch: row.branch, file, redact: (t) => gateway.redact(t) });
+        return send(r.ok ? 200 : 404, r.ok ? r : { ok: false, reason: r.why });
+      }
       if (req.method === "POST" && url.pathname === "/once") {
         const a = allow(req, { post: true, auth: false });
         if (!a.ok) return refuse(a);
