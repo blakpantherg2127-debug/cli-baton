@@ -74,3 +74,16 @@ test("coming back to a relay that asks a question: the question, and how to answ
   assert.match(n, /cli-baton relay --resume --allow-test-changes/);
   assert.doesNotMatch(n, /stopped before it was finished/);
 });
+
+test("cli: status names a relay that is ready, with a question, and how to answer it (D-355)", async () => {
+  const { registerRelay } = await import("../src/supervise.js");
+  const root = tmp("status-q-"), sh = tmp("status-q-shared-"), h = tmp("status-q-home-");
+  writeRelay({ stateDir: join(root, ".clibaton") }, { version: 1, status: "stuck", startedAt: Date.now() - 60000, endedAt: Date.now(), goal: "Show zero without a sign", branch: "baton/relay-4", turns: [{ n: 1, target: "codex" }], question: { kind: "test-changes", tests: 4, changes: [] } });
+  registerRelay(sh, root);
+  const env = { ...Object.fromEntries(Object.entries(process.env).filter(([k]) => !/_API_KEY$|^OPENAI_|^ANTHROPIC_|^CLI_BATON|^CLIBATON/.test(k))), HOME: h, USERPROFILE: h, APPDATA: join(h, "a"), LOCALAPPDATA: join(h, "l"), XDG_CONFIG_HOME: join(h, "c"), XDG_STATE_HOME: join(h, "s"),
+    CLI_BATON_STATE_DIR: sh, CODEX_HOME: join(h, ".codex"), CLAUDE_CONFIG_DIR: join(h, ".claude"), CLAUDE_BIN: join(h, "none"), CODEX_BIN: join(h, "none"), CLI_BATON_NO_TIP: "1", CLIBATON_NO_SERVICE_START: "1", CLIBATON_NO_SYSTEMD: "1" };
+  const r = spawnSync(process.execPath, [CLI, "status"], { cwd: h, env, encoding: "utf8", timeout: 60000 });
+  assert.match(r.stdout, /"Show zero without a sign" is ready, with a question: it changed what 4 existing tests expect\./);
+  assert.match(r.stdout, /cli-baton relay --resume --allow-test-changes/);
+  assert.ok(r.stdout.includes(root), "it says in which folder");
+});
