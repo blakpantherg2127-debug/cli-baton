@@ -184,7 +184,7 @@ export function timeline(report, { now = report.at ?? Date.now(), clock = localC
     if (r.dismissed) continue;
     for (const s of r.spans ?? []) {
       if (!Number.isFinite(s.from) || !Number.isFinite(s.to) || s.to < s.from) continue;
-      spans.push({ from: s.from, to: s.to, wait: Boolean(s.wait), ready: Boolean(s.ready), live: Boolean(s.live), agent: s.agent ?? null, name: s.wait ? "Waiting for a reset" : s.ready ? "Getting ready" : agentName(s.agent, agents), goal: r.goal ?? null, project: r.project ?? null });
+      spans.push({ from: s.from, to: s.to, wait: Boolean(s.wait), ready: Boolean(s.ready), noTests: Boolean(s.noTests), live: Boolean(s.live), agent: s.agent ?? null, name: s.wait ? "Waiting for a reset" : s.ready ? "Getting ready" : agentName(s.agent, agents), goal: r.goal ?? null, project: r.project ?? null });
     }
     if (r.phase === "finished" && Number.isFinite(r.endedAt)) {
       const tests = testsWords(r.tests);
@@ -285,7 +285,7 @@ export function momentAt(view, t, { clock = localClock } = {}) {
   const on = (line.spans ?? []).filter((s) => s.from <= t && t <= s.to).sort((a, b) => Number(a.wait) - Number(b.wait) || b.from - a.from)[0];
   if (!on) return { at: t, time, sentence: t > now ? "This hasn't happened yet." : "Nothing was running." };
   if (on.wait) return { at: t, time, sentence: `Every agent was at its limit, waiting for the reset at ${clock.time(on.to)}.` };
-  if (on.ready) return { at: t, time, sentence: `cli-baton was getting ready for ${quoted(on.goal)}${on.project ? ` in ${on.project}` : ""}: the project's tests ran once first.` };
+  if (on.ready) return { at: t, time, sentence: `cli-baton was getting ready for ${quoted(on.goal)}${on.project ? ` in ${on.project}` : ""}${on.noTests ? "." : ": the project's tests ran once first."}` };
   return { at: t, time, sentence: `${on.name} ${t > now ? "will be" : "was"} working on ${quoted(on.goal)}${on.project ? ` in ${on.project}` : ""}.` };
 }
 

@@ -5,6 +5,9 @@
   once first. A finished turn ran on the line from the end of the turn before it, so a wait read as work; a turn
   now records when it started and is drawn from there. A goal whose first line ends in a colon is quoted
   without it.
+  A wait for a limit is kept once it ends (`waits`, from and to), so after the task is done the timeline still
+  draws it as a wait, not an empty gap. In a project with no tests, the moment under the lens says only that
+  cli-baton was getting ready.
 
 ## Decision
 - **D-352 The timeline draws only what happened when it happened: getting ready before the first turn, and

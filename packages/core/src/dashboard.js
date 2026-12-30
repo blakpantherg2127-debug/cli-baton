@@ -149,17 +149,23 @@ export function turnSpans(st, now, alive) {
   const turns = st.turns ?? [];
   // Before the first turn the project's tests run once (and setup): getting ready, not nothing.
   const firstStart = Number.isFinite(turns[0]?.startedAt) ? turns[0].startedAt : st.inFlight && Number.isFinite(st.inFlight.startedAt) && !turns.length ? st.inFlight.startedAt : null;
-  if (Number.isFinite(from) && Number.isFinite(firstStart) && firstStart > from) out.push({ ready: true, from, to: firstStart });
+  const noTests = st.verifyFrom === "none" ? { noTests: true } : {};
+  if (Number.isFinite(from) && Number.isFinite(firstStart) && firstStart > from) out.push({ ready: true, ...noTests, from, to: firstStart });
+  // Waits for a reset that ended, between the turns (D-352).
+  const waits = (st.waits ?? []).filter((w) => Number.isFinite(w.from) && Number.isFinite(w.to) && w.to > w.from);
+  const waitsBefore = (t) => { while (waits.length && waits[0].from < t) { const w = waits.shift(); out.push({ wait: true, from: w.from, to: w.to }); } };
   for (const t of turns) {
     // A turn runs from when it started (D-352); an older record has only its end, so it runs from the turn before.
     const start = Number.isFinite(t.startedAt) ? t.startedAt : from;
+    if (Number.isFinite(start)) waitsBefore(start);
     if (Number.isFinite(start) && Number.isFinite(t.at) && t.at >= start) out.push({ agent: t.target ?? null, from: start, to: t.at });
     if (Number.isFinite(t.at)) from = t.at;
   }
+  waitsBefore(Infinity);
   if (FINISHED.has(st.status) || !Number.isFinite(from)) return out;
   if (st.waitingUntil && st.waitingUntil > now && (st.status === "waiting" || alive)) out.push({ wait: true, from, to: st.waitingUntil });
   else if (alive && st.inFlight?.target) out.push({ agent: st.inFlight.target, from: Number.isFinite(st.inFlight.startedAt) ? st.inFlight.startedAt : from, to: now, live: true });
-  else if (alive && st.status === "running" && !turns.length) out.push({ ready: true, from, to: now, live: true });
+  else if (alive && st.status === "running" && !turns.length) out.push({ ready: true, ...noTests, from, to: now, live: true });
   return out;
 }
 /** What a relay is called: its id, or its branch when it works in your checkout and has none (D-297). */
