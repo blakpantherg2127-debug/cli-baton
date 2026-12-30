@@ -25,7 +25,7 @@ function work() {
   writeFileSync(join(dir, "logo.png"), Buffer.from([0x89, 0x50, 0x4e, 0x47, 0, 1, 2, 3, 0, 0, 255]));
   writeFileSync(join(dir, "package-lock.json"), "{\n  \"lockfileVersion\": 3\n}\n");
   writeFileSync(join(dir, "big.txt"), Array.from({ length: 5000 }, (_, i) => `new line ${i}`).join("\n") + "\n");
-  mkdirSync(join(dir, "a dir")); writeFileSync(join(dir, "a dir", "*.js"), "star\n");
+  mkdirSync(join(dir, "a dir")); writeFileSync(join(dir, "a dir", "[ab].js"), "star\n"); writeFileSync(join(dir, "a dir", "a.js"), "plain a\n");
   git(dir, "add", "-A"); git(dir, "commit", "-q", "-m", "work");
   return { repo: dir, into: "main", branch: "baton/relay-d1" };
 }
@@ -53,7 +53,7 @@ test("added, removed, binary and generated files, and a large one cut with what 
   assert.ok(Date.now() - t < 5000);
   assert.equal(big.shown, 300);
   assert.ok(big.left > 4000, `says what is left out: ${big.left}`);
-  assert.equal((await fileDiff({ ...w, file: "a dir/*.js" })).hunks[0].lines[0].text, "star", "a name with a * is one file, not a pattern");
+  assert.equal((await fileDiff({ ...w, file: "a dir/[ab].js" })).hunks[0].lines[0].text, "star", "a name with [ ] in it is one file, not a pattern (Windows allows [ ], not *)");
 });
 
 test("only a file the work changed: no other file, path or pattern", async () => {
