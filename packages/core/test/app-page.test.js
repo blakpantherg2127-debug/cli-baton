@@ -68,6 +68,20 @@ test("the report carries a stopped relay's reason written for the app (D-358)", 
   assert.equal(d.finished[0].why, "the agents made no progress in 4 turns");
 });
 
+test("Dismiss can be undone: the same request with undo brings the task back", async () => {
+  const proj = tmp("app-undo-");
+  writeRelay({ stateDir: join(proj, ".clibaton") }, { version: 1, id: "u1", worktree: true, repo: proj, goal: "Undo me", branch: "baton/relay-u1", status: "done", startedAt: 1, endedAt: 2, turns: [{ n: 1, target: "codex", at: 2 }] });
+  const s = await serveDashboard({ gateway: fakeGw(), token: "app-page-token-0123456789abcd", port: 0, cwds: () => [proj], alive: () => false });
+  const post = (body) => fetch(s.url + "/dismiss", { method: "POST", headers: { authorization: "Bearer app-page-token-0123456789abcd", "content-type": "application/json", origin: s.url }, body: JSON.stringify(body) });
+  const row = async () => (await dashboardReport(fakeGw(), { cwds: [proj], quota: false, events: false, alive: () => false })).finished[0];
+  try {
+    assert.equal((await post({ project: proj, id: "u1" })).status, 200);
+    assert.equal((await row()).dismissed, true);
+    assert.equal((await post({ project: proj, id: "u1", undo: true })).status, 200);
+    assert.equal((await row()).dismissed, false);
+  } finally { await s.close(); }
+});
+
 test("/app serves the screen, its own files and the font, with no data and no inline script", async () => {
   const s = await serveDashboard({ gateway: fakeGw(), token: "app-page-token-0123456789abcd", port: 0, cwds: () => [] });
   try {

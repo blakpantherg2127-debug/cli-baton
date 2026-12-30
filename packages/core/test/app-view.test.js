@@ -161,6 +161,17 @@ test("done work already merged, or with a pull request, offers no second one", (
   assert.deepEqual(v.finished[1].actions.map((a) => a.label), ["Dismiss"]);
 });
 
+test("a dismissed task leaves Finished but stays on the timeline, and can be brought back (found by hand)", () => {
+  const r = relay({ phase: "finished", status: "done", endedAt: NOW - H, dismissed: true, verification: { ok: true, full: true, checks: [] }, spans: [{ agent: "codex", from: NOW - 3 * H, to: NOW - H }] });
+  const v = appView(base({ finished: [r] }), opts);
+  assert.equal(v.finished.length, 0);
+  assert.deepEqual(v.timeline.spans.map((s) => s.name), ["Codex"], "the timeline is as it was");
+  assert.ok(v.timeline.marks.some((m) => m.kind === "done"));
+  assert.equal(v.dismissed.length, 1);
+  assert.deepEqual(v.dismissed[0].actions.map((a) => [a.label, a.path, a.body.undo]), [["Bring back", "/dismiss", true]]);
+  assert.equal(v.finishedEmpty, "Nothing new here. 1 task you dismissed is under Show dismissed.");
+});
+
 test("failed: what couldn't be finished, and its own first line of why", () => {
   const stuck = relay({ phase: "finished", status: "stuck", endedAt: NOW - 2 * H, summary: "No progress in 4 turns: the same 3 tests fail.\nmore", verification: { ok: false, full: true, problems: ["3 tests fail"] } });
   const v = appView(base({ finished: [stuck] }), opts);
