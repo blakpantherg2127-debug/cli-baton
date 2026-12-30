@@ -435,6 +435,8 @@ export class Gateway {
         ...(opts.images?.length && caps.images ? { images: opts.images } : {}),
         schema: opts.schema ?? null, temperature: opts.temperature, maxTokens: opts.maxTokens,
         mode: opts.mode ?? "completion", cwd: opts.cwd ? resolve(opts.cwd) : this.cwd, native,
+        // A checker that reads the work itself, read-only, in this folder (D-357): only CLIs that support it.
+        readHere: opts.readHere === true && Boolean(opts.cwd),
         // Opt-in, agent mode only: the vendor's official "edit files in this folder" mode. Never
         // a bypass of command approvals (D-59).
         allowEdits: opts.allowEdits === true && opts.mode === "agent",
