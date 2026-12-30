@@ -989,7 +989,13 @@ async function runRelay(gw, o) {
   // Also on --resume: a relay stuck on tests that failed before it started can go on without them (D-193).
   if (o.ignoreFailingBefore && !st.ignoreFailingBefore) { st.ignoreFailingBefore = true; writeRelay(gw, st); }
   // Also on --resume (D-213): a relay stuck because the goal changes what an existing test checks goes on with it.
-  if (o.allowTestChanges && !st.allowTestChanges) { st.allowTestChanges = true; delete st.verifyFailures; delete st.lastFailedTree; writeRelay(gw, st); }
+  // When that was all that stood in the way (the tests pass on the last turn's commit), the work goes straight
+  // to the check: an agent's turn would change nothing (D-354, found for real: Claude Code repeated its answer).
+  let accepted = false;
+  if (o.allowTestChanges && !st.allowTestChanges) {
+    accepted = Boolean(st.pendingVerification?.length) && st.pendingVerification.every((p) => String(p).startsWith(OLD_TESTS_FAIL));
+    st.allowTestChanges = true; delete st.verifyFailures; delete st.lastFailedTree; writeRelay(gw, st);
+  }
   // What was asked, kept apart from what the agents say they did: the original ask, the user's
   // corrections and what they superseded, and review findings still open (D-142).
   if (!("verifyRequirements" in st)) st.verifyRequirements = o.verifyRequirements !== false;
@@ -1594,7 +1600,8 @@ async function runRelay(gw, o) {
   // A relay resumed while it waited for a check or an approval asks for it again before any agent works.
   // So does a relay whose process ended after a passing turn, while the work was being checked (found
   // in a rehearsal, D-248): it gave an agent another turn, told that the tests "do not pass yet (0 failed)".
-  let regate = Boolean(st.pendingApproval) || (crashedRun && st.turns.length > 0 && !st.inFlight && !st.uncommitted && !st.pendingVerification && !st.pendingRequirements && !st.pendingReview && passesTask(st, lastTests));
+  let regate = Boolean(st.pendingApproval) || (crashedRun && st.turns.length > 0 && !st.inFlight && !st.uncommitted && !st.pendingVerification && !st.pendingRequirements && !st.pendingReview && passesTask(st, lastTests))
+    || (accepted && st.turns.length > 0 && !st.inFlight && !st.uncommitted && passesTask(st, lastTests));
   // A picked-up session that had already finished (it ended on its answer) and whose work passes the
   // tests before any change: check what was asked before any agent turn (D-216). Found for real: a
   // Codex session finished but couldn't run the tests in its sandbox; the relay's baseline passed 440
@@ -1619,7 +1626,7 @@ async function runRelay(gw, o) {
       regate = false;
       const at = (await git(o.cwd, ["rev-parse", "HEAD"], o.signal)).out;
       if (at === (st.pendingApproval?.commit ?? st.turns.at(-1)?.head) && passesTask(st, lastTests)) {
-        info(`  the work on ${at.slice(0, 7)} passed before and waits for ${st.pendingApproval?.kind === "review" ? "a review" : "a check of what was asked"}; asking again`);
+        info(accepted && !st.pendingApproval ? `  the changed tests are accepted, and the work on ${at.slice(0, 7)} passes: checking it without another turn` : `  the work on ${at.slice(0, 7)} passed before and waits for ${st.pendingApproval?.kind === "review" ? "a review" : "a check of what was asked"}; asking again`);
         const r = await onPass(st.turns.at(-1)?.target);
         if (r) return r;
         continue;
