@@ -96,6 +96,10 @@ test("getting ready: the project's tests run once before the work starts, and th
   assert.equal(momentAt(v, NOW - 30000).sentence, v.headline);
   const noTests = appView(base({ relays: [relay({ agent: null, turns: 0, tests: null, preparing: "setup", spans: [] })] }), opts);
   assert.equal(noTests.detail, "Getting ready.");
+  // Under the lens, after the fact: the tests ran first only when the project has tests.
+  const done = (noTests) => appView(base({ finished: [relay({ phase: "finished", status: "done", endedAt: NOW - H, spans: [{ ready: true, ...(noTests ? { noTests } : {}), from: NOW - 3 * H, to: NOW - 2 * H }, { agent: "codex", from: NOW - 2 * H, to: NOW - H }] })] }), opts);
+  assert.match(momentAt(done(false), NOW - 2.5 * H).sentence, /: the project's tests ran once first\.$/);
+  assert.equal(momentAt(done(true), NOW - 2.5 * H).sentence, "cli-baton was getting ready for “add CSV export to the reports page” in reports-app.");
 });
 
 test("a goal whose first line ends in a colon is quoted without it", () => {

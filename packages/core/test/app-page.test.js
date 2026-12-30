@@ -33,6 +33,11 @@ test("before the first turn the time is getting ready, and a turn runs from when
   // A turn that started after a wait is drawn from its own start, not from the end of the turn before.
   const st = { startedAt: 1 * H, status: "done", turns: [{ n: 1, target: "sonnet", startedAt: 1.5 * H, at: 3 * H }, { n: 2, target: "codex", startedAt: 7 * H, at: 8 * H }] };
   assert.deepEqual(turnSpans(st, now, false), [{ ready: true, from: 1 * H, to: 1.5 * H }, { agent: "sonnet", from: 1.5 * H, to: 3 * H }, { agent: "codex", from: 7 * H, to: 8 * H }]);
+  // A wait for a reset is recorded, so once the task is done it is still drawn as a wait, not an empty gap.
+  const waited = { ...st, waits: [{ from: 3 * H, to: 7 * H }] };
+  assert.deepEqual(turnSpans(waited, now, false), [{ ready: true, from: 1 * H, to: 1.5 * H }, { agent: "sonnet", from: 1.5 * H, to: 3 * H }, { wait: true, from: 3 * H, to: 7 * H }, { agent: "codex", from: 7 * H, to: 8 * H }]);
+  // With no tests in the project, getting ready says so.
+  assert.deepEqual(turnSpans({ ...st, verifyFrom: "none" }, now, false)[0], { ready: true, noTests: true, from: 1 * H, to: 1.5 * H });
 });
 
 test("the report says a relay is getting ready, and whether the project's tests run first", async () => {

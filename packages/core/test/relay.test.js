@@ -117,6 +117,9 @@ test("relay: when every agent is at its limit it waits for the earliest reset, t
     assert.ok(waits[0] >= 3600000 && waits[0] <= 3600000 + 120000, `waited ${waits[0]} ms`);
     assert.equal(r.status, "done");
     assert.deepEqual(readRelay(gw).turns.map((t) => t.target), ["aa", "bb", "bb"]);
+    // The wait is kept, so the timeline draws it once the task is done (D-352).
+    const [w] = readRelay(gw).waits;
+    assert.equal(w.to - w.from, waits[0]);
   } finally { await gw.close(); }
 });
 
