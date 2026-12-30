@@ -45,6 +45,13 @@ h1[tabindex="-1"]:focus, h2[tabindex="-1"]:focus { outline: none; }
 .card .why { color: var(--ink-2); margin-top: 4px; overflow-wrap: anywhere; }
 .card .acts { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 12px; }
 .card .more { color: var(--ink-2); font-size: 13px; }
+.changes { list-style: none; margin: 10px 0 0; padding: 0; display: grid; gap: 8px; max-height: 40vh; overflow: auto; }
+.changes li { display: grid; gap: 2px; }
+.changes .file { color: var(--ink-2); font-size: 12px; overflow-wrap: anywhere; }
+.changes .was, .changes .now { display: flex; gap: 8px; align-items: baseline; min-width: 0; }
+.changes .tag { flex: none; min-width: 3em; color: var(--ink-2); font-size: 12px; }
+.changes .gone .tag { font-weight: 600; }
+.changes code { font-family: ui-monospace, Consolas, monospace; font-size: 12px; white-space: pre-wrap; overflow-wrap: anywhere; min-width: 0; }
 .do { padding: 9px 16px; min-height: 40px; border-radius: 20px; background: var(--act); color: var(--act-fg); font-weight: 600; font-size: 14px; white-space: nowrap; }
 .do.quiet { background: transparent; color: var(--ink); box-shadow: inset 0 0 0 1.5px #1c20364d; }
 .do:disabled { opacity: 0.6; cursor: default; }

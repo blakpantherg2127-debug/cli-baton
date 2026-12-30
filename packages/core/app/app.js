@@ -155,6 +155,23 @@ function fitLabel(labels, px) {
   return labels.find((t) => measure.measureText(t).width <= px) ?? "";
 }
 
+/** A question's changed test expectations (D-355): removed and skipped checks first, then each change old and new. All text from the project, set as text only. */
+const CHANGE_TAGS = { removed: ["Removed"], skipped: ["Was", "Now skipped"], deleted: [], changed: ["Was", "Now"] };
+function changeList(n) {
+  if (!n.changes?.length) return null;
+  const row = (cls, tag, text) => el("div", { class: cls }, [el("span", { class: "tag", text: tag }), el("code", { text })]);
+  const items = n.changes.map((c) => {
+    const [was, now] = CHANGE_TAGS[c.kind] ?? CHANGE_TAGS.changed;
+    return el("li", { class: c.kind === "changed" ? null : "gone" }, [
+      el("small", { class: "file", text: c.kind === "deleted" ? `Deleted test file: ${c.file}` : c.name ? `${c.file} · ${c.name}` : c.file }),
+      c.old != null && was ? row("was", was, c.old) : null,
+      c.new != null && now ? row("now", now, c.new) : null
+    ]);
+  });
+  if (n.more) items.push(el("li", { class: "more" }, [el("small", { text: `And ${n.more} more.${n.command ? " This shows them all:" : ""}` }), n.command ? el("code", { text: n.command }) : null]));
+  return el("ul", { class: "changes" }, items);
+}
+
 function actionButtons(actions, quietFrom = 1) {
   return actions.map((a, i) => el("button", { type: "button", class: i >= quietFrom ? "do quiet" : "do", onclick: (e) => act(a, e.currentTarget) }, a.label));
 }
@@ -172,7 +189,7 @@ async function act(a, btn) {
 function renderCards() {
   const box = $("cards");
   box.replaceChildren();
-  const cards = view.needs.slice(0, 2).map((n) => el("div", { class: "card" }, [el("b", { text: n.title }), n.why || n.line ? el("p", { class: "why", text: n.why ?? n.line }) : null, el("div", { class: "acts" }, actionButtons(n.actions))]));
+  const cards = view.needs.slice(0, 2).map((n) => el("div", { class: "card" }, [el("b", { text: n.title }), n.why || n.line ? el("p", { class: "why", text: n.why ?? n.line }) : null, changeList(n), el("div", { class: "acts" }, actionButtons(n.actions))]));
   if (view.needs.length > 2) cards.push(el("p", { class: "more" }, [`${view.needs.length - 2} more need you. `, el("button", { type: "button", class: "do quiet", onclick: () => (panel ? $("panel-open").click() : go("needs")) }, "Show all")]));
   const done = view.finished[0];
   if (done && !view.needs.length && view.mood !== "offline") cards.push(el("div", { class: "card" }, [el("b", { text: done.card }), el("p", { class: "why", text: done.line }), el("div", { class: "acts" }, [el("button", { type: "button", class: "do", onclick: () => (panel ? $("panel-open").click() : go("finished")) }, "Review")])]));
@@ -266,7 +283,7 @@ function firstPage() {
 }
 
 function needsPage() {
-  return [h2("Needs you"), ...view.needs.map((n) => el("div", { class: "li" }, [el("div", {}, [el("b", { text: n.title }), n.why || n.line ? el("small", { text: n.why ?? n.line }) : null]), el("div", { class: "acts" }, actionButtons(n.actions))]))];
+  return [h2("Needs you"), ...view.needs.map((n) => el("div", { class: "li" }, [el("div", {}, [el("b", { text: n.title }), n.why || n.line ? el("small", { text: n.why ?? n.line }) : null, changeList(n)]), el("div", { class: "acts" }, actionButtons(n.actions))]))];
 }
 
 function finishedPage() {

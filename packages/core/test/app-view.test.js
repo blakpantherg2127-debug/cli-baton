@@ -161,6 +161,25 @@ test("done work already merged, or with a pull request, offers no second one", (
   assert.deepEqual(v.finished[1].actions.map((a) => a.label), ["Dismiss"]);
 });
 
+test("changed test expectations are a question, not a failure: each change, and Accept or Not this way (D-355)", () => {
+  const q = { tests: 4, changes: [{ file: "src/money.test.js", old: "expect(fmt(0)).toBe('+$0.00')", new: "expect(fmt(0)).toBe('$0.00')" }] };
+  const r = relay({ phase: "finished", status: "stuck", goal: "show zero without a sign, everywhere", endedAt: NOW - 5 * M, summary: "`npx vitest run` passes, and the work is ready, with a question: it changed what 4 existing tests expect.", question: q });
+  const v = appView(base({ finished: [r] }), opts);
+  assert.equal(v.mood, "needs-you");
+  assert.equal(v.headline, "“show zero without a sign, everywhere” is ready, with a question: it changed what 4 existing tests expect.");
+  const n = v.needs[0];
+  assert.equal(n.kind, "question");
+  assert.equal(n.title, "“show zero without a sign, everywhere” is ready, with a question");
+  assert.equal(n.line, "It changed what 4 existing tests expect.");
+  assert.deepEqual(n.changes, q.changes);
+  // A removed check is said in the sentence, and a list cut at 20 says how many more and how to see them.
+  const more = appView(base({ finished: [relay({ ...r, question: { changed: 4, removed: 2, more: 10, command: "git diff abc HEAD -- .", changes: [{ kind: "removed", file: "a.test.js", old: "expect(refund).toBe(0);" }] } })] }), opts).needs[0];
+  assert.equal(more.line, "It changed what 4 existing tests expect and removed 2 checks.");
+  assert.deepEqual([more.more, more.command], [10, "git diff abc HEAD -- ."]);
+  assert.deepEqual(n.actions.map((a) => [a.label, a.path, a.body.answer]), [["Accept the changes", "/answer", "accept"], ["Not this way", "/answer", "refuse"]]);
+  assert.ok(!v.needs.some((x) => x.kind === "failed"), "it isn't listed as a failure too");
+});
+
 test("failed: what couldn't be finished, and its own first line of why", () => {
   const stuck = relay({ phase: "finished", status: "stuck", endedAt: NOW - 2 * H, summary: "No progress in 4 turns: the same 3 tests fail.\nmore", verification: { ok: false, full: true, problems: ["3 tests fail"] } });
   const v = appView(base({ finished: [stuck] }), opts);

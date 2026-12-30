@@ -160,3 +160,12 @@ test("cli: notify --test sends one test message to a channel set in the config f
     assert.match(got[0].body, /^A test message from cli-baton notify --test\./);
   } finally { server.close(); }
 });
+
+test("a relay that asks a question says so on the phone, under the same setting as stuck (D-355)", async () => {
+  const { allowedNow } = await import("../src/notify.js");
+  const m = notifyMessage({ project: "shop", status: "question", summary: "`npx vitest run` passes, and the work is ready, with a question: it changed what 4 existing tests expect. Accept the changes with x." });
+  assert.equal(m.title, "cli-baton · shop: ready, with a question");
+  assert.match(m.body, /ready, with a question: it changed what 4 existing tests expect\./);
+  assert.equal(allowedNow("question", { notifyOn: new Set(["stuck"]) }), true);
+  assert.equal(allowedNow("question", { notifyOn: new Set(["done"]) }), false);
+});
