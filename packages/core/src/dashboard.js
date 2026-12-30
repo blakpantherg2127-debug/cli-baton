@@ -30,6 +30,7 @@ import { readCookie, deviceCookie, allowedOrigins, allowedHosts, isPrivateAddres
 import { qrSvg } from "./qr.js";
 import { readEvents as readEventLog } from "./events.js";
 import { projectStateDir, openRelayLog, inGit } from "./project-folder.js";
+import { NOT_THIS_WAY } from "./question.js";
 import { pausedSince } from "./pause.js";
 import { appView } from "./app-view.js";
 
@@ -56,7 +57,7 @@ export function appFileMap() {
   map.set("/app", join(APP_DIR, "index.html"));
   map.set("/app/", join(APP_DIR, "index.html"));
   const src = dirname(fileURLToPath(import.meta.url));
-  for (const f of ["app-view.js", "app-sky.js", "words.js"]) map.set(`/app/lib/${f}`, join(src, f));
+  for (const f of ["app-view.js", "app-sky.js", "words.js", "question.js"]) map.set(`/app/lib/${f}`, join(src, f));
   appFiles = map;
   return map;
 }
@@ -169,6 +170,28 @@ export function turnSpans(st, now, alive) {
   else if (alive && st.status === "running" && !turns.length) out.push({ ready: true, ...noTests, from, to: now, live: true });
   return out;
 }
+/** A relay's question as the report gives it (D-355): counts, up to 20 changes as text, and how to see the rest. */
+function questionRow(q) {
+  const n = (x) => (Number.isFinite(x) ? x : 0), str = (x) => (x == null ? null : String(x));
+  const kinds = new Set(["changed", "removed", "skipped", "deleted"]);
+  return {
+    tests: q.tests ?? null, changed: n(q.changed ?? q.tests), removed: n(q.removed), skipped: n(q.skipped), deleted: n(q.deleted), more: n(q.more),
+    command: typeof q.command === "string" ? q.command.slice(0, 400) : null,
+    changes: (q.changes ?? []).slice(0, 20).map((c) => ({ kind: kinds.has(c.kind) ? c.kind : "changed", file: String(c.file ?? ""), old: str(c.old), new: str(c.new), name: str(c.name) }))
+  };
+}
+/** Each live requirement, whether its latest evidence held, and how it was shown, in words for the app. */
+function askedRows(L) {
+  return (L.items ?? []).filter((i) => i.status !== "superseded" && i.source !== "review").slice(0, 30).map((i) => {
+    const ev = [...(i.evidence ?? [])].reverse().find((e) => e.rev === L.rev) ?? null;
+    const q = ev?.quotes?.[0];
+    const how = !ev ? "not shown yet"
+      : ev.ok && ev.kind === "check" && ev.command ? `${String(ev.command).slice(0, 120)} passes`
+      : ev.ok && q ? `shown in ${q.file} line ${q.line}${ev.quotes.length > 1 ? ` and ${ev.quotes.length - 1} more` : ""}`
+      : String(ev.detail ?? "").replace(/`/g, "").slice(0, 160);
+    return { text: String(i.text ?? "").slice(0, 300), met: Boolean(ev?.ok), how };
+  });
+}
 /** What a relay is called: its id, or its branch when it works in your checkout and has none (D-297). */
 const refOf = (st) => st.id ?? st.branch ?? null;
 function relayRow(st, project, now, alive) {
@@ -194,6 +217,10 @@ function relayRow(st, project, now, alive) {
     summary: st.summary ? gitError(st.summary) : null,
     // Why it stopped, written for the app (D-358); older relays have none.
     why: FINISHED.has(st.status) && typeof st.why === "string" ? st.why.slice(0, 200) : null,
+    // Ready, with a question (D-355): it changed what existing tests expect, each change old and new.
+    question: st.question?.kind === "test-changes" && FINISHED.has(st.status) ? questionRow(st.question) : null,
+    // What was asked, in the person's words, and how each was shown (found by hand: the page listed nothing).
+    asked: FINISHED.has(st.status) && st.ledger?.items?.length ? askedRows(st.ledger) : null,
     dismissed: Boolean(st.dismissedAt),
     // An in-place relay from before D-216 has no merge check: its target is the branch it started from.
     merge: st.merge ? { into: st.merge.into, clean: st.merge.clean, conflicts: st.merge.conflicts ?? [] } : !st.worktree && st.startBranch && st.branch ? { into: st.startBranch, clean: null, conflicts: [] } : null,
@@ -600,10 +627,10 @@ export function launchCliCommand(args, { node = process.execPath, entry = proces
   return { pid: child.pid };
 }
 
-export function launchResume({ cwd, id, node = process.execPath, entry = process.argv[1] }) {
+export function launchResume({ cwd, id, extra = [], node = process.execPath, entry = process.argv[1] }) {
   const { fd: log, shown } = openRelayLog(cwd);
   try {
-    const child = spawn(node, [entry, "relay", "--resume", "--id", String(id)], { cwd, stdio: ["ignore", log, log], detached: true, windowsHide: true });
+    const child = spawn(node, [entry, "relay", "--resume", "--id", String(id), ...extra], { cwd, stdio: ["ignore", log, log], detached: true, windowsHide: true });
     child.on("error", () => {});
     child.unref();
     return { pid: child.pid, log: shown };
@@ -842,6 +869,33 @@ export async function serveDashboard({ gateway, token, host = "127.0.0.1", port 
         if (!path || !(typeof cwds === "function" ? cwds() : cwds).map((c) => resolve(c)).includes(path)) return send(404, { ok: false, reason: "not a project folder this dashboard knows" });
         await openFolder(path);
         return send(200, { ok: true });
+      }
+      // Answer a relay's question (D-355): accept the changed test expectations, or have the code changed instead.
+      // Only for a relay this dashboard's own report lists with a question; the answer resumes it.
+      if (req.method === "POST" && url.pathname === "/answer") {
+        const a = allow(req, { post: true });
+        if (!a.ok) return refuse(a);
+        let ask;
+        try { ask = JSON.parse(await readBody(req)); } catch (e) { return send(e.status ?? 400, { ok: false, reason: e.status ? e.message : "the request is not JSON" }); }
+        const project = typeof ask?.project === "string" ? ask.project : "", id = typeof ask?.id === "string" || typeof ask?.id === "number" ? String(ask.id) : "";
+        const extra = ask?.answer === "accept" ? ["--allow-test-changes"] : ask?.answer === "refuse" ? ["--correct", NOT_THIS_WAY] : null;
+        if (!project || !id || !extra) return send(400, { ok: false, reason: "a project folder, a relay id and an answer (accept or refuse) are needed" });
+        const folders = (typeof cwds === "function" ? cwds() : cwds).map((c) => resolve(c));
+        const path = resolve(project);
+        if (!folders.includes(path)) return send(404, { ok: false, reason: "not a project folder this dashboard knows" });
+        const d = await dashboardReport(gateway, { cwds: [path], quota: false, events: false, ...(alive ? { alive } : {}) });
+        const row = d.finished.find((r) => r.ref != null && String(r.ref) === id && r.path && resolve(r.path) === path);
+        if (!row) return send(404, { ok: false, reason: `no relay ${id} in ${path}` });
+        if (!row.question) return send(409, { ok: false, reason: `relay ${id} isn't asking anything` });
+        const key = `${path}|${id}`, prev = resumed.get(key);
+        if (prev === "starting" || (prev && isAlive(prev))) return send(409, { ok: false, reason: `already answered${prev === "starting" ? "" : ` (pid ${prev})`}; it is still running` });
+        if (pausedWhy(gateway)) return send(409, { ok: false, reason: pausedWhy(gateway) });
+        resumed.set(key, "starting");
+        let started;
+        try { started = await launch({ cwd: path, id, extra }); } catch (e) { resumed.delete(key); throw e; }
+        if (!started?.pid) { resumed.delete(key); return send(500, { ok: false, reason: "the relay process did not start" }); }
+        resumed.set(key, started.pid);
+        return send(200, { ok: true, pid: started.pid, ...(started.log ? { log: started.log } : {}) });
       }
       // Create PR (D-185): open the draft pull request for done work that isn't merged, only for a
       // relay this dashboard's own report lists as done, not merged, with turns. One at a time per relay.

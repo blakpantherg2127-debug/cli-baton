@@ -1371,6 +1371,20 @@ Then run \`${SELF} detect\` again. \`${SELF} doctor\` explains anything that loo
         for (const r of cut.slice(0, 5)) console.log(`  ${r.cwd}${r.goal ? `: ${String(r.goal).slice(0, 100)}` : ""}`);
         console.log("  `cli-baton relay --resume-all` carries on where each was.");
       }
+      // Relays that are ready, with a question (D-355): the same words as the app, the phone and `back`.
+      {
+        const { readRegistry } = await import("../src/supervise.js"), { defaultSharedDir } = await import("../src/state.js"), { questionWords } = await import("../src/question.js");
+        const read = await relayStates(), asked = [];
+        for (const e of Object.values(readRegistry(defaultSharedDir()).relays ?? {})) {
+          if (e.queue || !existsSyncSafe(e.cwd)) continue;
+          let st = null; try { st = read(e.cwd, e); } catch {}
+          if (st?.question && st.status === "stuck") asked.push({ cwd: e.cwd, id: e.id, st });
+        }
+        for (const { cwd, id, st } of asked.slice(0, 5)) {
+          console.log(`\n? "${String(st.goal ?? "The relay").slice(0, 100)}" is ready, with a question: ${questionWords(st.question)}. (${cwd})`);
+          console.log(`  If the goal changes what they check: \`${SELF} relay --resume${id ? ` --id ${id}` : ""} --allow-test-changes\`. If not: \`${SELF} relay --resume${id ? ` --id ${id}` : ""} --correct "keep what the existing tests expect"\`.`);
+        }
+      }
       // Installed to start at login, and not running: after a restart where nothing starts it (no systemd, no
       // desktop session), `status` said nothing of it (D-317, found by a new user).
       {

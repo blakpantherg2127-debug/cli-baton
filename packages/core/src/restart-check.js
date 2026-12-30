@@ -3,6 +3,7 @@
 // the same folder: seen for real on 2026-12-24, 63 minutes after a relay had finished it (D-230).
 // The watcher's relays therefore come with a UserPromptSubmit hook that answers only that one prompt.
 // It runs on every prompt you send, so this file imports nothing of cli-baton's: about 0.1 s.
+import { questionWords } from "./question.js";
 import { closeSync, existsSync, fstatSync, openSync, readFileSync, readSync, readdirSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 
@@ -55,9 +56,9 @@ export function backNote(st, { busy = false } = {}) {
   const last = [...turns].reverse().find((t) => t.tests)?.tests;
   // With no test command only the stand-in ran: "passing" would be a claim nobody checked (D-296).
   const tests = st.verifyFrom === "none" ? "" : last ? (last.failed === 0 && last.passed ? ", tests passing" : last.passed != null ? `, ${last.failed} test${last.failed === 1 ? "" : "s"} failing` : "") : "";
-  const ended = st.status === "done" ? (st.verification?.ok ? "It finished, and the check found everything you asked for." : "It finished.") : busy ? "It is still working on it." : "It stopped before it was finished.";
+  const ended = st.status === "done" ? (st.verification?.ok ? "It finished, and the check found everything you asked for." : "It finished.") : busy ? "It is still working on it." : st.question ? `It is ready, with a question: ${questionWords(st.question)}. If the goal changes what they check, \`cli-baton relay --resume --allow-test-changes\` accepts the changes; if not, \`cli-baton relay --resume --correct "keep what the existing tests expect"\` has the code changed instead.` : "It stopped before it was finished.";
   const lines = [`${st.pickedUp ? "While you were at your usage limit, " : "The last relay here: "}${agents.length ? agents.join(" and ") : "another agent"} worked on this task ${on}: ${turns.length} turn${turns.length === 1 ? "" : "s"}${tests}. ${ended}`];
-  if (st.summary) lines.push(`Its last word: ${firstSentence(st.summary)}`);
+  if (st.summary && !st.question) lines.push(`Its last word: ${firstSentence(st.summary)}`);
   const open = (st.stillOpen ?? []).slice(0, 3);
   if (open.length) lines.push(`Still open: ${open.map((x) => firstSentence(x, 120)).join("; ")}${(st.stillOpen ?? []).length > 3 ? "; …" : ""}`);
   lines.push(`Its commits are on ${st.branch}: \`git log --oneline -${Math.min(Math.max(turns.length, 1), 20)} ${st.branch}\` shows them.`);

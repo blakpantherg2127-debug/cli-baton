@@ -110,7 +110,7 @@ export function summaryLine(text) {
   return first.length > 160 ? `${first.slice(0, 157).trimEnd()}…` : first;
 }
 
-const STATUS_TEXT = { done: "done", stuck: "stuck", waiting: "waiting for a usage reset", "needs-review": "needs review", "limit-soon": "close to a usage limit", test: "test message" };
+const STATUS_TEXT = { done: "done", stuck: "stuck", question: "ready, with a question", waiting: "waiting for a usage reset", "needs-review": "needs review", "limit-soon": "close to a usage limit", test: "test message" };
 
 /** The text of a message: project, status, one line, and the pull request's link. Nothing else. */
 export function notifyMessage({ project, status, summary, pr } = {}) {
@@ -238,9 +238,10 @@ export function inQuietHours(quiet, at = new Date()) {
  */
 export function allowedNow(status, { notifyOn = null, quiet = null, now = new Date() } = {}) {
   if (status === "test") return true;
-  if (notifyOn && !notifyOn.has(status)) return false;
+  // A question (D-355) comes where a stuck relay would: the same setting covers both.
+  if (notifyOn && !notifyOn.has(status === "question" ? "stuck" : status)) return false;
   return !inQuietHours(quiet, now);
 }
 
 /** The statuses that send a phone notification. */
-export const NOTIFY_STATUSES = new Set(["done", "stuck", "waiting", "needs-review"]);
+export const NOTIFY_STATUSES = new Set(["done", "stuck", "question", "waiting", "needs-review"]);
