@@ -13,7 +13,7 @@ import { passedOnForCheck } from "./pass-on.js";
 import { existsSync } from "node:fs";
 import { join, isAbsolute } from "node:path";
 import { runVerify } from "./workspace.js";
-import { live, namedIdentifiers, verificationPrompt, judgeVerdicts, VERIFY_SCHEMA, REVIEW_VERIFY_SCHEMA } from "./requirements.js";
+import { live, namedIdentifiers, verificationPrompt, judgeVerdicts, secondLookPrompt, VERIFY_SCHEMA, REVIEW_VERIFY_SCHEMA } from "./requirements.js";
 
 /** A review with requirement verification off (--no-verify-requirements): an approval and its issues only. */
 const REVIEW_ONLY_SCHEMA = { type: "object", required: ["approve", "issues"], properties: { approve: { type: "boolean" }, issues: { type: "array", maxItems: 10, items: { type: "string" } } } };
@@ -286,7 +286,26 @@ export async function ask(gw, st, o, info, id, { review, strict, noChange, tree,
   finally { addTime(st, "check", Date.now() - t0); if ((await snapshot(o)).status !== before.status) { info(`  ${id} changed files while checking; they were put back`); await restore(o, before); } }
   addSpend?.(st, r, "checks");
   const data = r.data ?? {};
-  const missing = !verdicts ? [] : await judgeVerdicts(L, data.requirements, { tree, by: id, noChange, deps, at, items });
+  let missing = !verdicts ? [] : await judgeVerdicts(L, data.requirements, { tree, by: id, noChange, deps, at, items });
+  // Its own command failed: it sees that command's output once, before an agent's turn is spent on it (D-348).
+  const failed = missing.filter((m) => m.failedCheck);
+  if (failed.length) {
+    info(`  ${failed.map((m) => m.id).join(", ")}: ${id}'s own check failed; it sees what the command printed before the work goes back`);
+    const before2 = await snapshot(o), t1 = Date.now();
+    let again = null;
+    try { again = await gw.run(`@${id}`, secondLookPrompt(failed), { schema: VERIFY_SCHEMA, cwd: o.cwd, signal: o.signal }); }
+    catch (e) { info(`  ${id} could not look again: ${e.code ?? "error"}`); }
+    finally { addTime(st, "check", Date.now() - t1); if ((await snapshot(o)).status !== before2.status) { info(`  ${id} changed files while checking; they were put back`); await restore(o, before2); } }
+    if (again) {
+      addSpend?.(st, again, "checks");
+      const ids = new Set(failed.map((m) => m.id));
+      const now = await judgeVerdicts(L, (again.data?.requirements ?? []).filter((v) => ids.has(String(v.id).trim())), { tree, by: id, noChange, deps, at, items: items.filter((i) => ids.has(i.id)) });
+      // Once only: what fails again goes back with the work.
+      const byId = new Map(now.map((m) => [m.id, m]));
+      missing = missing.flatMap((m) => (!ids.has(m.id) ? [m] : byId.has(m.id) ? [byId.get(m.id)] : []));
+    }
+  }
+  missing = missing.map(({ failedCheck, ...m }) => m);
   if (verdicts && st.learn !== false) await calibrate(gw, st, o, { id, tree, items, missing, verdicts: data.requirements ?? [] }).catch(() => {});
   const issues = (data.issues ?? []).map((x) => String(x).trim()).filter(Boolean).slice(0, 10);
   const approve = review ? data.approve === true && !missing.length : !missing.length;

@@ -12,9 +12,12 @@ const read = (p) => readFileSync(root + p, "utf8");
 test("the app, its installer and cli-baton carry one version", () => {
   const version = JSON.parse(read("packages/core/package.json")).version;
   for (const f of ["windows/app/CliBatonApp.cs", "windows/setup/Setup.cs"]) {
-    const m = read(f).match(/AssemblyVersion\("(\d+\.\d+\.\d+)\.0"\)/);
-    assert.ok(m, `${f} has an AssemblyVersion`);
-    assert.equal(m[1], version, `${f} is ${m[1]}, cli-baton is ${version}`);
+    for (const what of ["AssemblyVersion", "AssemblyFileVersion"]) {
+      // The file version is what Windows shows in the file's properties: the release guide changes both.
+      const m = read(f).match(new RegExp(`${what}\\("(\\d+\\.\\d+\\.\\d+)\\.0"\\)`));
+      assert.ok(m, `${f} has an ${what}`);
+      assert.equal(m[1], version, `${f}'s ${what} is ${m[1]}, cli-baton is ${version}`);
+    }
   }
 });
 

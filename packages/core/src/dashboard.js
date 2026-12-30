@@ -5,6 +5,7 @@
 // never reaches a server log), like `quota --serve`.
 import { many, NEEDS_YOU, windowLabel, limitName } from "./words.js";
 import { createServer } from "node:http";
+import { randomBytes } from "node:crypto";
 import { FINAL_STATUSES } from "./relay-status.js";
 import { existsSync, realpathSync, readdirSync, statSync, openSync, readSync, closeSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { spawn, execFile } from "node:child_process";
@@ -622,7 +623,7 @@ function readBody(req, limit = 16384) {
 }
 
 /** Starts the dashboard. Returns { url, close }. `launch` starts a resumed relay (see launchResume); tests pass their own. */
-export async function serveDashboard({ gateway, token, host = "127.0.0.1", port = 4120, cwds = () => [], alive, launch = launchResume, launchPickup = launchPickupRelay, launchPr = launchOpenPr, launchCli = launchCliCommand, remote = null }) {
+export async function serveDashboard({ gateway, token, host = "127.0.0.1", port = 4120, cwds = () => [], alive, launch = launchResume, launchPickup = launchPickupRelay, launchPr = launchOpenPr, launchCli = launchCliCommand, remote = null, now: clock = Date.now }) {
   if (!LOOPBACK.has(host)) throw new GatewayError(`refusing to listen on ${host}: the dashboard is loopback only`, { code: "CONFIG_INVALID" });
   if (!token) throw new GatewayError("the dashboard needs a token", { code: "CONFIG_INVALID" });
   // Another device (D-186): only with remote set (dashboard --lan or --tailscale), only private LAN
@@ -630,7 +631,10 @@ export async function serveDashboard({ gateway, token, host = "127.0.0.1", port 
   const lanHosts = remote?.lanHosts ?? [];
   for (const h of lanHosts) if (!isPrivateAddress(h)) throw new GatewayError(`refusing to listen on ${h}: only a private LAN address (10.x, 172.16-31.x, 192.168.x or an IPv6 fd00::/8 address) can be used`, { code: "CONFIG_INVALID" });
   if (remote && !remote.pairing) throw new GatewayError("reaching the dashboard from another device needs pairing", { code: "CONFIG_INVALID" });
-  let lastLive = 0;
+  let lastLive = 0, reading = null;
+  // One-time codes (D-349): `cli-baton app` opens the browser with one, not the token, since a command line can be
+  // read by every user of the computer. The page trades it for the token once, within a minute.
+  const onceCodes = new Map();
   const resumed = new Map(); // `${path}|${id}` → pid of the process this dashboard started (or "starting")
   const prOpening = new Map(); // the same for Create PR (D-185): one at a time per relay
   const isAlive = alive ?? pidAlive;
@@ -648,7 +652,7 @@ export async function serveDashboard({ gateway, token, host = "127.0.0.1", port 
    * the token whenever an Origin is sent. With remote on, the Host must be one of ours too.
    */
   const allow = (req, { post = false, auth = true } = {}) => {
-    if (remote && !hosts.has(String(req.headers.host ?? "").toLowerCase())) return { status: 421, error: "unknown host" };
+    if (!hosts.has(String(req.headers.host ?? "").toLowerCase())) return { status: 421, error: "unknown host" };
     const w = auth ? who(req) : { via: "none" };
     if (!w) return { status: 401, error: "token required", pair: Boolean(remote) };
     if (post) {
@@ -663,7 +667,9 @@ export async function serveDashboard({ gateway, token, host = "127.0.0.1", port 
     const send = (status, body, extra = {}) => { res.writeHead(status, { ...sec, "content-type": "application/json", ...extra }); return res.end(JSON.stringify(body)); };
     const refuse = (a) => send(a.status, { error: a.error, ...(a.pair ? { pair: true } : {}) });
     try {
-      if (remote && !hosts.has(String(req.headers.host ?? "").toLowerCase())) return send(421, { error: "unknown host" });
+      // Only this computer's own names for it (and, with --lan or --tailscale, those), also on this computer: a web
+      // page renamed to 127.0.0.1 (DNS rebinding) got the page's files from it (D-345).
+      if (!hosts.has(String(req.headers.host ?? "").toLowerCase())) return send(421, { error: "unknown host" });
       if (req.method === "GET" && url.pathname === "/") { res.writeHead(200, { ...sec, "content-type": "text/html; charset=utf-8" }); return res.end(PAGE); }
       // The app's screen and its files (D-330): no data in them; the page reads /dashboard.json with the token.
       if (req.method === "GET" && (url.pathname === "/app" || url.pathname.startsWith("/app/"))) {
@@ -688,9 +694,14 @@ export async function serveDashboard({ gateway, token, host = "127.0.0.1", port 
       if (req.method === "GET" && url.pathname === "/dashboard.json") {
         const a = allow(req);
         if (!a.ok) return refuse(a);
-        const live = Date.now() - lastLive > 120000; // live quota reads at most every 2 minutes
-        if (live) lastLive = Date.now();
-        const body = await dashboardReport(gateway, { cwds: typeof cwds === "function" ? cwds() : cwds, refresh: live, ...(alive ? { alive } : {}) });
+        // Live usage reads at most every 2 minutes, one at a time, and never awaited: one that is slow
+        // (offline, a slow network, an agent that doesn't answer) held the window's first screen (D-343).
+        // This answer shows the last readings; the fresh ones come with a later answer.
+        if (Date.now() - lastLive > 120000 && !reading && typeof gateway.quota === "function") {
+          lastLive = Date.now();
+          reading = Promise.resolve().then(() => gateway.quota({ refresh: true })).catch(() => {}).finally(() => { reading = null; });
+        }
+        const body = await dashboardReport(gateway, { cwds: typeof cwds === "function" ? cwds() : cwds, refresh: false, ...(alive ? { alive } : {}) });
         if (remote) body.access = { via: a.via, devices: remote.pairing.list(), urls: remote.urls ?? [], ...(a.device ? { you: a.device.id } : {}) };
         res.writeHead(200, { ...sec, "content-type": "application/json" });
         return res.end(JSON.stringify(body));
@@ -703,6 +714,17 @@ export async function serveDashboard({ gateway, token, host = "127.0.0.1", port 
         const d = await dashboardReport(gateway, { cwds: typeof cwds === "function" ? cwds() : cwds, refresh: false, learnMerges: false, events: false, ...(alive ? { alive } : {}) });
         const v = appView(d, { now: Date.now() });
         return send(200, { mood: v.mood, headline: v.headline, needs: v.needs.length, paused: v.paused });
+      }
+      if (req.method === "POST" && url.pathname === "/once") {
+        const a = allow(req, { post: true, auth: false });
+        if (!a.ok) return refuse(a);
+        if (!origins.has(String(req.headers.origin ?? "").toLowerCase())) return send(403, { error: "this request didn't come from a page of this dashboard" });
+        let ask;
+        try { ask = JSON.parse(await readBody(req, 256)); } catch (e) { return send(e.status ?? 400, { ok: false, reason: "the request is not JSON" }); }
+        const code = String(ask?.code ?? ""), until = onceCodes.get(code);
+        onceCodes.delete(code);
+        if (!until || clock() > until) return send(403, { ok: false, reason: "that link was used or is too old: start cli-baton app again" });
+        return send(200, { ok: true, token });
       }
       // Pairing (D-186): a one-time code shown on this machine, then a device cookie.
       if (remote && req.method === "POST" && url.pathname === "/pair") {
@@ -950,6 +972,8 @@ export async function serveDashboard({ gateway, token, host = "127.0.0.1", port 
   return {
     url: `http://${a.family === "IPv6" ? `[${a.address}]` : a.address}:${a.port}`, port: a.port,
     lanUrls: lanHosts.map((h) => `http://${fmt(h)}:${a.port}/`),
+    /** A one-time code that gets the page the token once, within a minute (D-349). */
+    once: () => { const c = randomBytes(24).toString("base64url"); onceCodes.set(c, clock() + 60000); return c; },
     /** Adds the https origin `tailscale serve` gives this page, once it is known. */
     addOrigin: (o) => { origins.add(String(o).toLowerCase()); hosts = allowedHosts(origins); },
     close: () => Promise.all([server, ...extra].map((s) => new Promise((r) => s.close(() => r())))).then(() => {})

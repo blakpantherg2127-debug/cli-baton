@@ -131,10 +131,11 @@ export default defineAdapter({
     // default (model/list). A model the account doesn't have would fail every turn (seen for real
     // with an unavailable model), and ignoring a valid choice ran a costlier model than the user
     // picked (seen for real: gpt-6.1-terra instead of the configured gpt-6.1-sol, D-167). When the
-    // list can't be read, the CLI's own default is used.
+    // list can't be read, the CLI's own default is used. The read waits only as long as detection may
+    // (5 s): a Codex that doesn't answer held every start, the app's window too, for a minute (D-343).
     let model = null;
     try {
-      const list = await listCodexModels({ bin, env: ctx.env });
+      const list = await listCodexModels({ bin, env: ctx.env, timeoutMs: ctx.timeoutMs ?? 30000 });
       const chosen = configuredCodexModel(ctx.env);
       model = pickCodexModel(list, chosen);
     } catch { /* older CLI or signed out */ }

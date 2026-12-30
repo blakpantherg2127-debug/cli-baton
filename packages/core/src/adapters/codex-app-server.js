@@ -18,7 +18,7 @@ export function declineRequest(method) {
   return Promise.reject(new Error(`cli-baton does not handle ${method}; configure Codex's own approval policy for unattended work`));
 }
 
-export async function openAppServer({ bin, env, cwd, onNotification }) {
+export async function openAppServer({ bin, env, cwd, onNotification, timeoutMs = 30000 }) {
   const rpc = new RpcClient({
     bin, args: ["app-server"], env, cwd, jsonrpc: false, label: "codex app-server",
     onNotification,
@@ -28,7 +28,7 @@ export async function openAppServer({ bin, env, cwd, onNotification }) {
   const request = rpc.request.bind(rpc);
   rpc.request = (method, params, o) => (FORBIDDEN.test(method) ? Promise.reject(new GatewayError(`cli-baton never calls ${method}`, { code: "INVALID_REQUEST" })) : request(method, params, o));
   try {
-    await rpc.request("initialize", { clientInfo: CLIENT_INFO }, { timeoutMs: 30000 });
+    await rpc.request("initialize", { clientInfo: CLIENT_INFO }, { timeoutMs });
     rpc.notify("initialized");
   } catch (e) { await rpc.close(); throw e; }
   return rpc;
@@ -40,10 +40,12 @@ export async function openAppServer({ bin, env, cwd, onNotification }) {
  * pins the account's own default instead of trusting the config.
  * @returns {Promise<Array<{ id: string, isDefault: boolean }>>}
  */
-export async function listCodexModels({ bin, env }) {
-  const rpc = await openAppServer({ bin, env });
+export async function listCodexModels({ bin, env, timeoutMs = 30000 }) {
+  // One wait for the whole read: a Codex that doesn't answer holds whoever asked for at most that long.
+  const until = Date.now() + timeoutMs;
+  const rpc = await openAppServer({ bin, env, timeoutMs });
   try {
-    const r = await rpc.request("model/list", {}, { timeoutMs: 30000 });
+    const r = await rpc.request("model/list", {}, { timeoutMs: Math.max(1, until - Date.now()) });
     const list = (r?.data ?? r?.models ?? []).map((m) => ({ id: m.id ?? m.model, isDefault: Boolean(m.isDefault) })).filter((m) => m.id);
     return list.sort((a, b) => Number(b.isDefault) - Number(a.isDefault));
   } finally { await rpc.close(); }
