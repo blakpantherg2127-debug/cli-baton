@@ -16,9 +16,11 @@
 import { readFileSync, readdirSync, statSync, existsSync, mkdtempSync, rmSync, openSync, readSync, closeSync } from "node:fs";
 import { tmpdir, homedir } from "node:os";
 import { join, dirname, extname, basename, sep } from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 
 const core = join(dirname(fileURLToPath(import.meta.url)), "..", "packages", "core");
+// Windows needs a file URL to import a path.
+const load = (...p) => import(pathToFileURL(join(core, ...p)).href);
 const args = process.argv.slice(2);
 const has = (f) => args.includes(f);
 const num = (f, d) => { const i = args.indexOf(f); const n = i >= 0 ? Number(args[i + 1]) : NaN; return Number.isFinite(n) ? n : d; };
@@ -32,11 +34,11 @@ process.on("uncaughtException", (e) => { process.stderr.write(`stopped: ${e?.cod
 // ---------------------------------------------------------------------------------------------- hand-overs
 
 async function hand() {
-  const { createGateway } = await import(join(core, "src", "index.js"));
-  const spec = await import(join(core, "src", "spec.js"));
-  const { estimateTokens } = await import(join(core, "src", "tokens.js"));
-  const { claudeProjectsDir, codexSessionsDir } = await import(join(core, "src", "locate.js"));
-  const { defaultSharedDir } = await import(join(core, "src", "state.js"));
+  const { createGateway } = await load("src", "index.js");
+  const spec = await load("src", "spec.js");
+  const { estimateTokens } = await load("src", "tokens.js");
+  const { claudeProjectsDir, codexSessionsDir } = await load("src", "locate.js");
+  const { defaultSharedDir } = await load("src", "state.js");
   const all = !has("--relays") && !has("--claude") && !has("--codex");
   const scratch = mkdtempSync(join(tmpdir(), "measure-hand-over-"));
   const gw = await createGateway({ detect: false, stateDir: scratch, sharedStateDir: false, env: { PATH: env.PATH ?? "" }, config: { targets: { next: { adapter: "codex", provider: "measure" } } } });
