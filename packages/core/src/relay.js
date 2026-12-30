@@ -1115,7 +1115,7 @@ async function runRelay(gw, o) {
   // What setup and the baseline left running is the project's (a database, a server the tests
   // use), not an agent's: it is left alone.
   const before = findStrays(strays.marker, { platform: strays.platform });
-  for (const p of before ?? []) strays.setup.add(p.pid);
+  for (const p of before ?? []) strays.setup.add(p);
   if (!before) unchecked(strays, info);
   if (strays.setup.size) info(`  note: setup or the baseline test run left ${strays.setup.size === 1 ? "a process" : `${strays.setup.size} processes`} running; the relay leaves ${strays.setup.size === 1 ? "it" : "them"} alone`);
   const deadline = st.startedAt + cfg.maxHours * 3600000;

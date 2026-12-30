@@ -2,7 +2,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
-import { findStrays, orphans, stopStrays, describeStrays, MARKER_VAR } from "../src/strays.js";
+import { findStrays, orphans, stopStrays, describeStrays, MARKER_VAR, sameProcess } from "../src/strays.js";
 
 const checked = ["linux", "darwin", "win32"].includes(process.platform);
 
@@ -62,4 +62,10 @@ test("strays: a short description for a note", () => {
   assert.equal(describeStrays([{ pid: 1, command: "npm  run\ndev" }]), "npm run dev (pid 1)");
   assert.match(describeStrays([{ pid: 2, command: long }]), /^node x+… \(pid 2\)$/);
   assert.equal(describeStrays([1, 2, 3, 4, 5].map((pid) => ({ pid, command: "a" })), 2), "a (pid 1), a (pid 2), and 3 more");
+});
+
+test("strays: a process left alone since before the turn is known by when it started too, not only by its number", () => {
+  assert.ok(sameProcess({ pid: 5 }, { pid: 5, started: 1 }), "a number alone is enough where the start time isn't known");
+  assert.ok(sameProcess({ pid: 5, started: 1 }, { pid: 5, started: 1 }));
+  assert.ok(!sameProcess({ pid: 5, started: 1 }, { pid: 5, started: 2 }));
 });

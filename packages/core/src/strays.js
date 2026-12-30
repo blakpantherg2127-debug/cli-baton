@@ -20,13 +20,20 @@ import { spawnSync } from "node:child_process";
 
 export const MARKER_VAR = "CLI_BATON_RELAY";
 
-/** @returns {{ pid: number, command: string }[] | null} null where this platform can't be checked. */
+/**
+ * `exclude`: processes to leave out, as numbers or as an earlier findStrays gave them.
+ * @returns {{ pid: number, command: string, started?: number }[] | null} null where this platform can't be checked.
+ */
 export function findStrays(marker, { platform = process.platform, exclude = [], self = process.pid } = {}) {
   if (!marker) return [];
-  const listed = listMarked(marker, platform, new Set([self, process.ppid, ...exclude]));
+  const listed = listMarked(marker, platform, new Set([self, process.ppid]));
   if (!listed) return null;
-  return orphans(listed, self).map(({ pid, command }) => ({ pid, command }));
+  const known = exclude.map((x) => (typeof x === "number" ? { pid: x } : x));
+  return orphans(listed, self).filter((p) => !known.some((k) => sameProcess(k, p))).map(({ pid, command, started }) => ({ pid, command, ...(started != null ? { started } : {}) }));
 }
+
+/** Whether two records are one process, and not two that had the same number one after the other. */
+export const sameProcess = (a, b) => a.pid === b.pid && (a.started == null || b.started == null || a.started === b.started);
 
 /**
  * The listed processes whose parents don't lead back to `self`. A parent is older than its child,
