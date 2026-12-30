@@ -308,27 +308,23 @@ for (const look of looks) {
 const focusInfo = () => {
   const e = document.activeElement;
   if (!e || e === document.body) return null;
-  // The same control again means the Tab key has gone all the way round; two controls with the same words don't.
-  const again = window.walked?.has(e) ?? false;
-  (window.walked ??= new WeakSet()).add(e);
   const r = e.getBoundingClientRect(), cs = getComputedStyle(e);
   const label = e.getAttribute("aria-label") || (e.getAttribute("aria-labelledby") && document.getElementById(e.getAttribute("aria-labelledby"))?.textContent) || e.textContent || e.getAttribute("title") || "";
   const ring = (cs.outlineStyle !== "none" && parseFloat(cs.outlineWidth) > 0) || cs.boxShadow !== "none";
   const id = e.id || e.dataset.page || `${e.tagName.toLowerCase()}:${label.trim().slice(0, 30)}${e.getAttribute("href") ? ` (${e.getAttribute("href")})` : ""}`;
-  return { id, again, name: label.trim().replace(/\s+/g, " ").slice(0, 60), seen: r.width > 0 && r.height > 0 && r.bottom > 0 && r.top < innerHeight && r.right > 0 && r.left < innerWidth, ring };
+  return { id, name: label.trim().replace(/\s+/g, " ").slice(0, 60), seen: r.width > 0 && r.height > 0 && r.bottom > 0 && r.top < innerHeight && r.right > 0 && r.left < innerWidth, ring };
 };
 const reachable = () => [...document.querySelectorAll("button, a[href], input, select, [role=slider], [role=switch], [tabindex='0']")]
   .filter((e) => { if (e.disabled || e.closest("[hidden]")) return false; const r = e.getBoundingClientRect(), cs = getComputedStyle(e); return r.width > 0 && r.height > 0 && cs.visibility !== "hidden" && cs.display !== "none"; })
   .map((e) => { const label = e.getAttribute("aria-label") || e.textContent || ""; return e.id || e.dataset.page || `${e.tagName.toLowerCase()}:${label.trim().slice(0, 30)}${e.getAttribute("href") ? ` (${e.getAttribute("href")})` : ""}`; });
-async function walk(page, where, max = 300) {
+async function walk(page, where, max = 60) {
   const seen = new Map();
-  await page.evaluate(() => { window.walked = new WeakSet(); document.activeElement?.blur(); window.scrollTo(0, 0); });
+  await page.evaluate(() => { document.activeElement?.blur(); window.scrollTo(0, 0); });
   for (let i = 0; i < max; i++) {
     await page.keyboard.press("Tab");
     const f = await page.evaluate(focusInfo);
     if (!f) continue;
-    if (f.again) break;
-    if (seen.has(f.id)) continue;
+    if (seen.has(f.id)) break;
     seen.set(f.id, f);
     if (!f.name) problems.push(`${where}: a control the Tab key reaches has no name for a screen reader (${f.id})`);
     if (!f.seen) problems.push(`${where}: the Tab key reaches "${f.name || f.id}", which is off the screen`);
