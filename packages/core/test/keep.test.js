@@ -264,8 +264,9 @@ test("a folder that is itself a git worktree: kept and taken out there, the main
 
 test("the app's page offers Keep it on finished work and Undo it after, and folds the commands away; only this computer's own page can press them", async () => {
   const { appView } = await import("../src/app-view.js");
-  const row = { ref: "k1", path: "/p", repo: "/p", project: "p", goal: "Add to the cart", status: "done", phase: "finished", branch: "baton/relay-k1", merge: { into: "main", clean: true, conflicts: [] }, merged: false, changed: { files: [], added: 1, removed: 0, more: 0, tip: "a".repeat(40) }, checkedOut: "main", endedAt: Date.now(), turns: 1 };
-  const view = (r) => appView({ at: Date.now(), relays: [], agents: [], finished: [r] }, { now: Date.now() }).finished[0];
+  const now = new Date(2026, 11, 30, 9, 0).getTime();
+  const row = { ref: "k1", path: "/p", repo: "/p", project: "p", goal: "Add to the cart", status: "done", phase: "finished", branch: "baton/relay-k1", merge: { into: "main", clean: true, conflicts: [] }, merged: false, changed: { files: [], added: 1, removed: 0, more: 0, tip: "a".repeat(40) }, checkedOut: "main", endedAt: now, turns: 1 };
+  const view = (r) => appView({ at: now, relays: [], agents: [], finished: [r] }, { now }).finished[0];
   assert.deepEqual(view(row).actions[0], { label: "Keep it", path: "/keep", body: { project: "/p", id: "k1", tip: "a".repeat(40) } });
   assert.ok(!view({ ...row, merged: true, kept: { into: "main", at: 1 } }).actions.some((a) => a.label === "Keep it"));
   const kept = view({ ...row, merged: true, kept: { into: "main", at: new Date(2026, 11, 30, 8, 10).getTime() } });
