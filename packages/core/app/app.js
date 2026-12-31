@@ -155,13 +155,19 @@ function renderLine() {
     if (k.major) { const lab = el("span", { class: "tlabel", "aria-hidden": "true", text: k.label }); lab.style.left = x; track.append(lab); }
   }
   const trackW = track.getBoundingClientRect().width || 1000;
+  // Where the lens rests, at now (it is 68px wide): a name shows before it or after it, never half under it.
+  const lensL = pos(view.now) * trackW - 36, lensR = lensL + 72;
   for (const s of l.spans) {
-    const width = Math.max(0.4, (pos(s.to) - pos(s.from)) * 100);
+    const width = Math.max(0.4, (pos(s.to) - pos(s.from)) * 100), left = pos(s.from) * trackW;
     // The longest label that fits the bar whole: never a word cut off (D-330). The full words are in its title.
-    const label = fitLabel(s.wait ? ["Waiting for a reset", "Waiting", "Wait"] : s.ready ? ["Getting ready", "Ready"] : [s.name, s.name.split(" ")[0]], (width / 100) * trackW - 22);
+    const names = s.wait ? ["Waiting for a reset", "Waiting", "Wait"] : s.ready ? ["Getting ready", "Ready"] : [s.name, s.name.split(" ")[0]];
+    const start = left + 10, end = left + (width / 100) * trackW - 12, clear = end < lensL || start > lensR;
+    const before = fitLabel(names, (clear ? end : lensL) - start), after = clear ? "" : fitLabel(names, end - lensR);
+    const label = after.length > before.length ? after : before;
     const seg = el("div", { class: `seg ${s.wait ? "wait" : s.ready ? "ready" : `a-${String(adapterOf(s)).replace(/[^\w-]/g, "")}`}${s.live ? " live" : ""}`, title: s.wait ? "Waiting for a usage limit to reset" : s.ready ? "Getting ready: the project's tests run once before the work starts" : `${s.name}${s.goal ? `: ${s.goal}` : ""}`, text: label });
     seg.style.left = `${(pos(s.from) * 100).toFixed(3)}%`;
     seg.style.width = `${width.toFixed(3)}%`;
+    if (label !== before) seg.style.paddingLeft = `${Math.round(lensR - left)}px`;
     track.append(seg);
   }
   for (const m of l.marks) { const d = el("i", { class: `mark m-${m.kind}`, title: m.text, "aria-hidden": "true" }); d.style.left = `${(pos(m.at) * 100).toFixed(3)}%`; track.append(d); }
@@ -298,11 +304,20 @@ function go(p) {
   page = p;
   for (const b of $("bar").querySelectorAll("button")) { if (b.dataset.page === p) b.setAttribute("aria-current", "page"); else b.removeAttribute("aria-current"); }
   $("sheet").hidden = p === "home";
+  stepBack();
   // Home goes back to now (found by hand: the clock kept the time the lens was dragged to).
   if (p === "home") { if (lensAt != null && view) { lensAt = null; renderTime(); paint(); } $("say").focus({ preventScroll: true }); return; }
   renderSheet(true);
   if (p === "settings") loadSettings();
 }
+// In a small window an open page is as wide as the window: words it reaches step back, so none show cut in half.
+const smallWindow = matchMedia("(max-width: 820px), (max-height: 600px)");
+function stepBack() {
+  const s = $("sheet"), top = s.hidden || !smallWindow.matches ? Infinity : innerHeight - parseFloat(getComputedStyle(s).bottom) - s.offsetHeight;
+  for (const e of $("home").children) e.classList.toggle("behind", e.getBoundingClientRect().bottom > top + 1);
+}
+if (typeof ResizeObserver === "function") for (const id of ["sheet", "home"]) new ResizeObserver(stepBack).observe($(id));
+for (const what of ["resize", "scroll"]) addEventListener(what, stepBack, { passive: true });
 $("bar").addEventListener("click", (e) => { const b = e.target.closest("button[data-page]"); if (b) go(b.dataset.page); });
 // Escape closes a page and gives the focus back to the button that opened it, as a dialog does.
 document.addEventListener("keydown", (e) => {

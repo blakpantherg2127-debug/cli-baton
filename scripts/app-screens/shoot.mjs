@@ -5,7 +5,8 @@
 // The data is EXAMPLE data, built here in the shape of the dashboard's report: these pictures show the
 // states, not anyone's work. The app itself only ever shows the report cli-baton gives it.
 //
-// node scripts/app-screens/shoot.mjs <out folder> [--channel msedge|chrome] [--looks night]
+// node scripts/app-screens/shoot.mjs <out folder> [--channel msedge|chrome] [--looks night] [--only narrow]
+// --only takes the pictures whose name has that text, for a quick look: CI takes them all, with the keyboard checks.
 //
 // It also checks the layout of each Home screen and fails if any check fails: the lens stays inside the
 // window and off the hour labels, no card or words cover the moon or the sun, no card sits under the
@@ -29,6 +30,7 @@ const out = args.find((a) => !a.startsWith("--")) ?? join(tmpdir(), "app-screens
 const opt = (k, d) => { const i = args.indexOf(k); return i >= 0 ? args[i + 1] : d; };
 const channel = opt("--channel", process.platform === "win32" ? "msedge" : "chrome");
 const looks = opt("--looks", "night").split(",");
+const only = opt("--only", null);
 mkdirSync(out, { recursive: true });
 
 const M = 60000, H = 60 * M;
@@ -70,6 +72,8 @@ function scenarios() {
     "offline": { now: day(19, 30), report: null },
     // Nothing new from the agent for a while (D-364): a quiet line, not an alarm.
     "running-quiet": { now: night, report: report(night, { relays: [{ ...checkout, live: { ...checkout.live, at: night - 9 * 60000, doing: "running", file: null, command: "npm run build && npm test" } }], agents: [claude(), codex(), agy()] }) },
+    // Just finished, in a project without pull requests: the last agent's short bar ends where the lens rests.
+    "finished-just-now": { now: day(4, 38), report: report(day(4, 38), { finished: [relay({ id: "r4", ref: "r4", phase: "finished", status: "done", agent: null, endedAt: day(4, 37), tests: "0 failed, 443 passed", verification: { ok: true, full: true, checks: [{ command: "npm test", ok: true }] }, merged: false, prReady: false, changed: { files: [{ file: "src/reports/export.js", added: 64, removed: 3 }, { file: "src/reports/page.js", added: 9, removed: 1 }, { file: "test/export.test.js", added: 41, removed: 0 }], added: 114, removed: 4, more: 0 }, spans: [{ agent: "sonnet", from: day(3, 52), to: day(4, 29) }, { agent: "codex", from: day(4, 29), to: day(4, 37) }] })] }) },
     // Keep it (D-362): kept, with Undo it; stopped halfway and being finished; and refused, with why.
     "kept-morning": { now: day(8, 15), report: report(day(8, 15), { finished: [{ ...csv, merged: true, kept: { into: "main", at: day(8, 10), how: "fast-forward" }, changed: null }] }) },
     "keep-halfway": { now: day(8, 15), report: report(day(8, 15), { finished: [{ ...csv, halfway: true }] }) },
@@ -157,6 +161,12 @@ const check = (onlySheet) => {
   }
   // The lens never sits on an hour's label.
   for (const t of document.querySelectorAll(".tlabel")) if (hit(lens, t.getBoundingClientRect())) out.push(`the lens covers the label "${t.textContent}"`);
+  // Where the lens rests it never covers part of a bar's name.
+  for (const s of document.querySelectorAll(".seg")) {
+    if (!s.textContent) continue;
+    const r = document.createRange(); r.selectNodeContents(s); const n = r.getBoundingClientRect();
+    if (lens && n.left < lens.right && n.right > lens.left) out.push(`the lens covers part of "${s.textContent}" on the timeline`);
+  }
   // An open sheet: its buttons at the foot show whole, and a focused heading (focused so a screen reader
   // starts there; it isn't something to press) draws no focus box.
   const sheetOut = [], sh = box(document.getElementById("sheet"));
@@ -173,6 +183,7 @@ const check = (onlySheet) => {
 };
 const SIZES = { "": { width: 1120, height: 720, deviceScaleFactor: 1 } };
 async function shoot(look, name, sc, { size = SIZES[""], page: sheet = null, query = "", suffix = "", phoneStep = null, openFile = null, press = null, words = null } = {}) {
+  if (only && !`${look}--${name}${suffix}`.includes(only)) return;
   current = sc;
   const ctx = await browser.newContext({ viewport: { width: size.width, height: size.height }, deviceScaleFactor: size.deviceScaleFactor, timezoneId: "UTC", locale: "en-US", colorScheme: "dark" });
   const page = await ctx.newPage();
@@ -318,6 +329,18 @@ async function shoot(look, name, sc, { size = SIZES[""], page: sheet = null, que
     t.textContent = was;
     return covers;
   })) problems.push(`${look}--${name}--${sheet}: a message covers the bottom of the page`);
+  // In a small window an open page is as wide as the window: what it reaches over it steps back, never cut in half.
+  if (sheet && (size.width <= 820 || size.height <= 600)) for (const p of await page.evaluate(() => {
+    const out = [], sh = document.getElementById("sheet").getBoundingClientRect();
+    for (const e of document.querySelectorAll("#home > *")) {
+      if (e.hidden || !e.textContent.trim() || getComputedStyle(e).visibility === "hidden") continue;
+      const r = document.createRange(); r.selectNodeContents(e); const w = r.getBoundingClientRect();
+      if (w.bottom > sh.top + 1 && w.top < sh.bottom) out.push(`the open page covers part of "${e.textContent.trim().slice(0, 40)}"`);
+    }
+    return out;
+  })) problems.push(`${look}--${name}${suffix}: ${p}`);
+  // In a narrow window the name of a finished task has its row to itself (beside the buttons it had one word a line).
+  if (sheet === "finished" && size.width <= 620) for (const p of await page.evaluate(() => [...document.querySelectorAll("#sheet .li.done")].filter((li) => li.querySelector("b") && li.querySelector("b").getBoundingClientRect().width < li.getBoundingClientRect().width * 0.9).map((li) => `the name "${li.querySelector("b").firstChild.textContent}" uses ${Math.round((100 * li.querySelector("b").getBoundingClientRect().width) / li.getBoundingClientRect().width)}% of its row`))) problems.push(`${look}--${name}${suffix}: ${p}`);
   // "What was checked" uses the whole width of its row, with the buttons above it (found by hand: under half).
   if (sheet === "finished") for (const p of await page.evaluate(() => {
     const out = [];
@@ -390,6 +413,8 @@ for (const look of looks) {
   for (const n of ["kept-morning", "keep-halfway", "keep-stopped"]) await shoot(look, n, all[n], { page: "finished", suffix: "--finished" });
   for (const n of ["keep-refused", "keep-done"]) await shoot(look, n, all[n], { page: "finished", suffix: "--finished--pressed", press: "Keep it" });
   await shoot(look, "running-night", all["running-night"], { size: { width: 560, height: 420, deviceScaleFactor: 2 }, suffix: "--200pc-small" });
+  // A narrow window, as wide as half of a small screen.
+  for (const page of [null, "finished"]) await shoot(look, "finished-just-now", all["finished-just-now"], { page, size: { width: 470, height: 560, deviceScaleFactor: 2 }, suffix: `${page ? "--finished" : ""}--narrow` });
   await shoot(look, "finished-morning", all["finished-morning"], { query: "&solid=1", suffix: "--solid" });
   // The panel by the clock, at the size the app opens it (380 by 460).
   for (const n of ["running-night", "running-quiet", "needs-you-morning"]) await shoot(look, n, all[n], { size: { width: 380, height: 460, deviceScaleFactor: 1 }, query: "&panel=1", suffix: "--panel" });
@@ -568,7 +593,7 @@ async function access(look) {
     await ctx.close();
   }
 }
-for (const look of looks) await access(look);
+if (!only) for (const look of looks) await access(look);
 
 await browser.close();
 server.close();

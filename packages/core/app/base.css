@@ -162,6 +162,14 @@ h1[tabindex="-1"]:focus, h2[tabindex="-1"]:focus { outline: none; }
   .sheet { position: fixed; bottom: calc(var(--nav-h) + 24px); max-height: calc(100vh - var(--nav-h) - 40px); }
   .sheet-in { padding: 6px 14px 0 18px; }
   .li { flex-wrap: wrap; }
+  /* Words an open page reaches step back until it closes (app.js, stepBack). */
+  .home > * { transition: opacity 0.18s; }
+  .home > .behind { opacity: 0; visibility: hidden; transition: opacity 0.18s, visibility 0s 0.18s; }
+}
+/* In a narrow window the name of a finished task has its row to itself, with the buttons under it. */
+@media (max-width: 620px) {
+  .li.done > div:first-child { flex: 1 0 100%; }
+  .li.done > .acts { justify-content: flex-start; }
 }
 @media (max-width: 460px) {
   .bar button { font-size: 13px; padding: 0 9px; }
