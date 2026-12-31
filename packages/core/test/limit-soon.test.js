@@ -26,6 +26,17 @@ test("Codex's own records give how full each window is", () => {
   assert.equal(codexUsage("not json \"rate_limits\""), null);
 });
 
+test("a reading from before the reset that is read after it gives no warning (found for real: Codex copies old records into a new log)", () => {
+  const warned = [], t0 = Date.now(), old = { ...codexUsage(tok(99, t0)), cwd: "/work/shop" };
+  let clock = t0 + 60000;
+  const s = soonWatcher({ threshold: () => 85, warn: (w) => warned.push(w), now: () => clock });
+  assert.ok(s.feed(old), "before the reset it warns");
+  clock = RESET * 1000 + 27 * 60000;
+  s.sweep();
+  assert.equal(s.feed(old), null, "the window has reset since");
+  assert.equal(warned.length, 1);
+});
+
 test("one warning per window, at the switch-at percent, with the time left from the pace", () => {
   const warned = [], t0 = Date.now();
   const s = soonWatcher({ threshold: () => 85, warn: (w) => warned.push(w) });

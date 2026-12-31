@@ -49,7 +49,8 @@ export function soonWatcher({ threshold = () => 85, warn, skip = () => false, no
       readings.set(place, list.slice(-50));
       // The fullest window still filling that hasn't been warned about: a nearly used-up week must not
       // hide the 5-hour window that stops the session today.
-      const w = u.windows.filter((x) => x.usedPercent >= t && x.usedPercent < 100 && (!x.resetsAt || x.resetsAt > at)).sort((a, b) => b.usedPercent - a.usedPercent).find((x) => !warned.some((k) => k.place === place && sameWindow(k, x)));
+      // A window that has reset by now is over, however old the reading is.
+      const w = u.windows.filter((x) => x.usedPercent >= t && x.usedPercent < 100 && (!x.resetsAt || x.resetsAt > Math.max(at, now()))).sort((a, b) => b.usedPercent - a.usedPercent).find((x) => !warned.some((k) => k.place === place && sameWindow(k, x)));
       if (!w || skip(u)) return null;
       warned.push({ place, name: w.name, resetsAt: w.resetsAt ?? null });
       // The pace: the oldest reading of the same window in this reset period, and this one.
