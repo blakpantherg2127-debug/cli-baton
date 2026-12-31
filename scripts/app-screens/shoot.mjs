@@ -79,7 +79,7 @@ function scenarios() {
     "keep-halfway": { now: day(8, 15), report: report(day(8, 15), { finished: [{ ...csv, halfway: true }] }) },
     "keep-refused": { now: day(8, 15), report: report(day(8, 15), { finished: [csv] }), answer: { status: 409, body: { ok: false, reason: "Your own changes to src/reports/export.js aren't in git yet, and the work changes that file too. Nothing was changed, so yours are safe. Finish with that file in your editor, or use \"Do it by hand instead\", then try again." } } },
     "keep-stopped": { now: day(8, 15), report: report(day(8, 15), { finished: [{ ...csv, stopped: { what: "keep", left: ["src/reports/export.js"] } }] }) },
-    "keep-done": { now: day(8, 15), report: report(day(8, 15), { finished: [csv] }), answer: { status: 200, body: { ok: true, text: "The work is in main." } } },
+    "keep-done": { now: day(8, 15), report: report(day(8, 15), { finished: [csv] }), answer: { status: 200, body: { ok: true, text: "The work is in main, and the folder is back on main." } } },
     // The first start: Claude Code ready, Codex installed but not signed in, Git missing.
     "first-start": { now: day(10, 0), report: report(day(10, 0), { firstVisit: true }), setup: { agents: [{ adapter: "claude", found: true, signedIn: true }, { adapter: "codex", found: true, signedIn: false }, { adapter: "gemini-cli", found: false }, { adapter: "agy", found: false }], git: false, seen: false, takeover: false } }
   };
@@ -231,6 +231,9 @@ async function shoot(look, name, sc, { size = SIZES[""], page: sheet = null, que
     if (phoneStep === "working") { const before = phoneAsked; await page.waitForTimeout(3500); if (phoneAsked <= before) problems.push(`${look}--${name}${suffix}: while a step is working, the page doesn't ask again`); }
   }
   await page.screenshot({ path: file });
+  // A message with Undo is one row: the button beside the words, not under them.
+  const under = await page.evaluate(() => { const t = document.getElementById("toast"), u = t?.querySelector(".undo"); if (!u) return null; const a = t.getBoundingClientRect(), b = u.getBoundingClientRect(); return Math.abs((a.top + a.bottom - b.top - b.bottom) / 2) > 2 ? t.textContent : null; });
+  if (under) problems.push(`${look}--${name}${suffix}: Undo is not beside the words of "${under}"`);
   // What is happening now (D-364): short lines, each on one line, at the normal size and in the panel.
   if (size === SIZES[""] || query.includes("panel=1")) {
     // A line runs onto a second one when the box of its words is much higher than the box of its first letter.
@@ -412,6 +415,7 @@ for (const look of looks) {
   await shoot(look, "needs-you-morning", all["needs-you-morning"], { page: "finished", suffix: "--finished--file--200pc-small", size: { width: 560, height: 420, deviceScaleFactor: 2 }, openFile: "src/reports/export.js" });
   for (const n of ["kept-morning", "keep-halfway", "keep-stopped"]) await shoot(look, n, all[n], { page: "finished", suffix: "--finished" });
   for (const n of ["keep-refused", "keep-done"]) await shoot(look, n, all[n], { page: "finished", suffix: "--finished--pressed", press: "Keep it" });
+  await shoot(look, "keep-done", all["keep-done"], { page: "finished", suffix: "--finished--pressed--narrow", press: "Keep it", size: { width: 470, height: 560, deviceScaleFactor: 2 } });
   await shoot(look, "running-night", all["running-night"], { size: { width: 560, height: 420, deviceScaleFactor: 2 }, suffix: "--200pc-small" });
   // A narrow window, as wide as half of a small screen.
   for (const page of [null, "finished"]) await shoot(look, "finished-just-now", all["finished-just-now"], { page, size: { width: 470, height: 560, deviceScaleFactor: 2 }, suffix: `${page ? "--finished" : ""}--narrow` });

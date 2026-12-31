@@ -22,7 +22,7 @@ import { createHash, randomBytes } from "node:crypto";
 import { GatewayError } from "./errors.js";
 import { firstRunLines } from "./first-run.js";
 import { runProcess, recordChildrenIn, stopLeftoverChildren } from "./process.js";
-import { continuationTargets, resolveOn, pickUp } from "./continue.js";
+import { continuationTargets, resolveOn, pickUp, lastStretch } from "./continue.js";
 import { ignoreStateDir, scopeText, scopeLine } from "./interactive.js";
 import { unlinkOutsideLinks, brokenLinks } from "./links.js";
 import { runVerify, minutes, captureGit, workspaceRecord } from "./workspace.js";
@@ -948,11 +948,14 @@ async function runRelay(gw, o) {
     // ones it added, renamed or deleted (found in a rehearsal, D-252).
     const kept = picked && dirty.out ? (await checkpoint(o.cwd, info, `relay: work in progress from the ${picked.source.tool} session`, o.signal)).sha : null;
     const left = kept ? { commit: kept, files: (await git(o.cwd, ["show", "-M", "--stat=100", "--summary", "--format=", kept], o.signal)).out.slice(0, 2000) } : null;
+    // When the session that stopped was at work, so the app's timeline starts with it.
+    let worked = null;
+    if (picked && ["claude", "codex"].includes(picked.source.tool) && picked.source.file) try { worked = lastStretch(readFileSync(picked.source.file, "utf8")); } catch { /* the timeline starts with the relay then */ }
     st = { version: 1, pid: process.pid, goal: o.goal ?? null, verify: o.verify, ...(o.verifyFrom ? { verifyFrom: o.verifyFrom } : {}), branch, base, ...(startBranch ? { startBranch } : {}),
       // Kept with the relay, so --resume goes as far as you said (D-226).
       ...(picked && o.keepGoing ? { keepGoing: true } : {}), review: o.review ? { by: o.reviewBy ?? null } : null, reviews: [], sessionId: picked ? picked.id : `relay-${stamp}`, startedAt: now(), status: "running", turns: [],
       // What the picked-up session was asked, for the dashboard and the report only (D-216): they showed "(picked up)".
-      ...(picked ? { pickedUp: { tool: picked.source.tool, nativeId: String(picked.source.id), ...(picked.source.tool === "claude" && picked.source.file ? { file: resolve(picked.source.file) } : {}), ...(left ? { left } : {}), ...(requestText(gw, picked.id) ? { task: String(requestText(gw, picked.id)).slice(0, 300) } : {}) }, avoidFirst: picked.switchFrom } : {}) };
+      ...(picked ? { pickedUp: { tool: picked.source.tool, nativeId: String(picked.source.id), ...(picked.source.tool === "claude" && picked.source.file ? { file: resolve(picked.source.file) } : {}), ...(worked ? { worked } : {}), ...(left ? { left } : {}), ...(requestText(gw, picked.id) ? { task: String(requestText(gw, picked.id)).slice(0, 300) } : {}) }, avoidFirst: picked.switchFrom } : {}) };
     o.locks.at(-1).st = st;
     writeRelay(gw, st);
     await emit("relay-started", { goal: st.goal ?? st.pickedUp?.task ?? null, branch }); // a pickup's task (D-221)

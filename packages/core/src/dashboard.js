@@ -185,6 +185,9 @@ export function turnSpans(st, now, alive) {
   const out = [];
   let from = Number.isFinite(st.startedAt) ? st.startedAt : null;
   const turns = st.turns ?? [];
+  // A relay that took over a session: the agent that stopped comes first, up to where the relay begins.
+  const w = st.pickedUp?.worked, end = Number.isFinite(from) ? Math.min(w?.to, from) : w?.to;
+  if (Number.isFinite(w?.from) && end > w.from) out.push({ agent: st.pickedUp.tool, from: w.from, to: end });
   // Before the first turn the project's tests run once (and setup): getting ready, not nothing.
   const firstStart = Number.isFinite(turns[0]?.startedAt) ? turns[0].startedAt : st.inFlight && Number.isFinite(st.inFlight.startedAt) && !turns.length ? st.inFlight.startedAt : null;
   const noTests = st.verifyFrom === "none" ? { noTests: true } : {};

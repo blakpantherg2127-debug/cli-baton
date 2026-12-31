@@ -162,6 +162,16 @@ export function relayPlace(cwd, o = {}) {
   return { why: w.message, hint: w.hint.replace(" Then run this again.", ""), noGit: true };
 }
 
+const PAUSE_MS = 30 * 60000;
+/** When a session was at work, by the times in its log: back from its last record to the last pause of half an hour, or null. */
+export function lastStretch(text) {
+  const at = [...String(text).matchAll(/"timestamp":\s*"([^"]{10,40})"/g)].map((m) => Date.parse(m[1])).filter(Number.isFinite).sort((a, b) => a - b);
+  if (!at.length) return null;
+  let i = at.length - 1;
+  while (i > 0 && at[i] - at[i - 1] < PAUSE_MS) i--;
+  return { from: at[i], to: at.at(-1) };
+}
+
 /**
  * Imports the latest Claude Code / Codex session for a folder, or finds the cli-baton session it
  * belongs to. Returns { id, source, owner, session, message, switchFrom }.

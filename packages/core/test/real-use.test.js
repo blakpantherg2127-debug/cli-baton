@@ -146,6 +146,7 @@ test("D-216: a picked-up session that had finished and passes the tests is check
     assert.equal(st.checkedAsFound, true);
     assert.match(st.summary, /^Done with no agent turn: the picked-up session had already finished the work/);
     assert.equal(st.pickedUp.task, "write three steps into steps.txt", "the dashboard shows the session's task");
+    assert.deepEqual(st.pickedUp.worked, { from: Date.parse(at), to: Date.parse(at) }, "and when the session was at work, for the timeline");
   } finally { await gw.close(); }
 });
 

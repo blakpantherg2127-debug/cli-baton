@@ -136,11 +136,11 @@ h1[tabindex="-1"]:focus, h2[tabindex="-1"]:focus { outline: none; }
 .sheet a:not(.do), .sheet .foot a { color: var(--ink); font-weight: 600; }
 
 .floor { display: none; }
-.toast { position: absolute; left: 50%; bottom: calc(var(--nav-h) + 40px); transform: translateX(-50%); background: var(--paper); color: var(--ink); padding: 10px 18px; border-radius: 18px; font-size: 14px; font-weight: 600; z-index: 20; box-shadow: 0 10px 30px #0006; max-width: calc(100vw - 32px); }
+.toast { position: absolute; left: 50%; bottom: calc(var(--nav-h) + 40px); transform: translateX(-50%); display: flex; align-items: center; gap: 12px; width: max-content; text-wrap: balance; background: var(--paper); color: var(--ink); padding: 10px 18px; border-radius: 18px; font-size: 14px; font-weight: 600; z-index: 20; box-shadow: 0 10px 30px #0006; max-width: calc(100vw - 32px); }
 .toast:empty { display: none; }
 /* An open page leaves room for the message at its bottom: it covered "Show dismissed" for as long as it showed. */
 .app:has(.toast:not(:empty)) .sheet { padding-bottom: 60px; }
-.toast .undo { margin-left: 8px; padding: 4px 12px; border-radius: 14px; background: var(--act); color: var(--act-fg); font-weight: 600; font-size: 13px; }
+.toast .undo { flex: none; padding: 4px 12px; border-radius: 14px; background: var(--act); color: var(--act-fg); font-weight: 600; font-size: 13px; }
 .dismissed { margin-top: 12px; }
 .dismissed > summary { cursor: pointer; font-weight: 600; color: var(--ink-2); padding: 6px 0; }
 
@@ -171,6 +171,7 @@ h1[tabindex="-1"]:focus, h2[tabindex="-1"]:focus { outline: none; }
   .li.done > div:first-child { flex: 1 0 100%; }
   .li.done > .acts { justify-content: flex-start; }
 }
+@media (max-width: 480px) { .toast { max-width: 336px; } }
 @media (max-width: 460px) {
   .bar button { font-size: 13px; padding: 0 9px; }
   .nav { gap: 8px; }

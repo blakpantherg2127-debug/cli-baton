@@ -9,6 +9,7 @@ import { join } from "node:path";
 import { writeRelay } from "../src/relay.js";
 import { dashboardReport, serveDashboard, turnSpans } from "../src/dashboard.js";
 import { pause } from "../src/pause.js";
+import { lastStretch } from "../src/continue.js";
 
 const tmp = (p) => realpathSync(mkdtempSync(join(tmpdir(), p)));
 const fakeGw = (sharedDir = null) => ({ env: { HOME: tmp("app-home-") }, stateDir: null, sharedDir, status: () => ({ targets: [] }), sessionStore: { list: () => [] }, redact: (s) => s, config: { targets: {} } });
@@ -23,6 +24,18 @@ test("a relay's turns become spans: each from the end of the one before, the liv
   // A dead process's turn isn't drawn to now: nobody knows when it stopped.
   assert.deepEqual(turnSpans({ ...st, status: "running" }, now, false).at(-1), { agent: "codex", from: 3 * H, to: 5 * H });
   assert.deepEqual(turnSpans({ startedAt: null, turns: [] }, now, false), []);
+});
+
+test("a relay that took over a session shows the agent that stopped first, up to where the relay begins", () => {
+  const now = 10 * H, st = { startedAt: 3 * H, status: "done", turns: [{ n: 1, target: "codex", startedAt: 3 * H, at: 4 * H }], pickedUp: { tool: "claude", worked: { from: 1 * H, to: 3 * H + 5000 } } };
+  assert.deepEqual(turnSpans(st, now, false), [{ agent: "claude", from: 1 * H, to: 3 * H }, { agent: "codex", from: 3 * H, to: 4 * H }]);
+  assert.deepEqual(turnSpans({ ...st, pickedUp: { tool: "claude" } }, now, false), [{ agent: "codex", from: 3 * H, to: 4 * H }], "an older record knows no times");
+});
+
+test("how long a session was at work: back from its last record to the last pause of half an hour", () => {
+  const line = (min) => JSON.stringify({ type: "user", timestamp: new Date(min * 60000).toISOString() });
+  assert.deepEqual(lastStretch([line(0), line(5), line(100), "not a record", line(120), line(149)].join("\n")), { from: 100 * 60000, to: 149 * 60000 });
+  assert.equal(lastStretch("no times here"), null);
 });
 
 test("before the first turn the time is getting ready, and a turn runs from when it started", () => {
