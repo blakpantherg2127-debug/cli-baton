@@ -4,10 +4,10 @@ name: mac
 # runs only when what it checks changes, on main after a merge, and by hand.
 on:
   pull_request:
-    paths: ["scripts/install.sh", "scripts/mac-first-time.sh", "scripts/first-hand-over.mjs", "packages/core/src/app-copies.js", "packages/core/src/install.js", "packages/core/src/autostart.js", ".github/workflows/mac.yml"]
+    paths: ["scripts/install.sh", "scripts/mac-first-time.sh", "scripts/first-hand-over.mjs", "scripts/mac-agent-apps.sh", "mac/agent-apps.json", "packages/core/src/app-copies.js", "packages/core/src/install.js", "packages/core/src/autostart.js", ".github/workflows/mac.yml"]
   push:
     branches: [main]
-    paths: ["scripts/install.sh", "scripts/mac-first-time.sh", "scripts/first-hand-over.mjs", "packages/core/src/app-copies.js", "packages/core/src/install.js", "packages/core/src/autostart.js", ".github/workflows/mac.yml"]
+    paths: ["scripts/install.sh", "scripts/mac-first-time.sh", "scripts/first-hand-over.mjs", "scripts/mac-agent-apps.sh", "mac/agent-apps.json", "packages/core/src/app-copies.js", "packages/core/src/install.js", "packages/core/src/autostart.js", ".github/workflows/mac.yml"]
   workflow_dispatch:
 
 permissions:
@@ -40,3 +40,27 @@ jobs:
         run: sw_vers; uname -m; node -v; git --version
       - name: The install line without Node, without git and before Apple's tools; then install, setup, doctor, a first hand-over, upgrade and uninstall in a home named "Zoë Ann"
         run: bash scripts/mac-first-time.sh
+
+  agent-apps:
+    name: where the Claude and Codex apps keep their command-line programs (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, macos-26-intel]
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+      - name: Download each app from its maker (pinned in mac/agent-apps.json), look inside, run only --version
+        run: bash scripts/mac-agent-apps.sh "$RUNNER_TEMP/agent-apps"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: agent-apps-${{ matrix.os }}
+          path: ${{ runner.temp }}/agent-apps
+          if-no-files-found: ignore

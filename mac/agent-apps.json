@@ -1,0 +1,16 @@
+{
+  "_why": "The Claude and Codex apps for Mac, from their makers' own download hosts, pinned to a version and its SHA-256 (D-381). scripts/mac-agent-apps.sh looks where each keeps its command-line program; it never signs in and starts nothing in them but --version. The versions and checksums are the ones Homebrew's casks listed on 2027-01-01.",
+  "claude": {
+    "version": "20.12914.0",
+    "url": "https://downloads.claude.ai/releases/darwin/universal/20.12914.0/Claude-c0a659259ee1fa5e00247be63d1a97ab0588ab31.zip",
+    "sha256": "d96a2f6ca50aa10a2ebdb256f4d3b0de1b1e66a35552de24b405daafa516d5ba",
+    "app": "Claude.app"
+  },
+  "codex": {
+    "version": "26.623.141536",
+    "url": "https://persistent.oaistatic.com/codex-app-prod/Codex-darwin-arm64-26.623.141536.zip",
+    "sha256": "d948dc36b8358f5a2924b033fbf08398eea7860dc9e97cb5ab9b354490283a0a",
+    "app": "Codex.app",
+    "arm64Only": true
+  }
+}
