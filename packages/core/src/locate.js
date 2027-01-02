@@ -7,7 +7,7 @@
 //                (experimental, D-181: from Pi's docs and source; looked at only with --from pi)
 import { existsSync, readdirSync, statSync, openSync, readSync, closeSync, realpathSync } from "node:fs";
 import { homedir } from "node:os";
-import { basename, dirname, join, resolve } from "node:path";
+import { basename, dirname, join, posix, resolve } from "node:path";
 
 const home = (env) => env.HOME || env.USERPROFILE || homedir();
 export const claudeProjectsDir = (env = process.env) => join(env.CLAUDE_CONFIG_DIR || join(home(env), ".claude"), "projects");
@@ -32,12 +32,29 @@ export function realPath(p) {
 }
 /** The same for a file: its folder's own name, and the file's as it is (it may be a link itself). */
 export const realFile = (p) => join(realPath(dirname(resolve(String(p)))), basename(String(p)));
-/** The spellings of a folder to look for: as given, and the filesystem's own (long names, links resolved). */
-export const pathSpellings = (cwd) => [...new Set([resolve(String(cwd)), real(cwd)])];
-const samePath = (a, b) => {
+// A Mac writes one folder more ways still (found on GitHub's Mac machines, D-385): a name's accents composed
+// (é) or not (e and its accent), which the disk takes for the same name, and /var, /tmp and /etc, which are
+// links into /private. Claude Code names its log folder after the spelling it had, and each spelling gives
+// another folder name, so each is tried.
+function macSpellings(p) {
+  const out = new Set([p, p.normalize("NFC"), p.normalize("NFD")]);
+  for (const x of [...out]) {
+    const m = /^\/private(\/(?:var|tmp|etc)(?:\/.*)?)$/.exec(x);
+    if (m) out.add(m[1]); else if (/^\/(?:var|tmp|etc)(?:\/|$)/.test(x)) out.add(`/private${x}`);
+  }
+  return [...out];
+}
+/** The spellings of a folder to look for: as given, and the filesystem's own (long names, links resolved); on a Mac, also the other ways the same folder is written. */
+export function pathSpellings(cwd, platform = process.platform) {
+  const base = [...new Set([resolve(String(cwd)), real(cwd)])];
+  // A Mac's paths are POSIX paths: read as such also when this runs elsewhere (the tests, on Windows).
+  return platform === "darwin" ? [...new Set([posix.resolve(String(cwd)), ...base].flatMap(macSpellings))] : base;
+}
+const samePath = (a, b, platform = process.platform) => {
   const norm = (p) => String(p).replace(/[\\/]+$/, "");
-  const eq = (x, y) => (process.platform === "win32" ? norm(x).toLowerCase() === norm(y).toLowerCase() : norm(x) === norm(y));
-  return pathSpellings(a).some((x) => pathSpellings(b).some((y) => eq(x, y)));
+  // Windows' and a Mac's disks don't tell case apart (a Mac's doesn't by default).
+  const key = (p) => (platform === "win32" || platform === "darwin" ? norm(p).normalize("NFC").toLowerCase() : norm(p));
+  return pathSpellings(a, platform).some((x) => pathSpellings(b, platform).some((y) => key(x) === key(y)));
 };
 
 function firstLine(file, max = 64 * 1024) {
@@ -63,8 +80,8 @@ export function sessionLog(file) {
 }
 
 /** Claude Code sessions for a folder, newest first: [{ tool, file, mtime, id }] */
-export function claudeSessions(cwd, env = process.env) {
-  const files = [...new Set(pathSpellings(cwd).flatMap((p) => listFiles(join(claudeProjectsDir(env), claudeSlug(p)), /\.jsonl$/)))];
+export function claudeSessions(cwd, env = process.env, platform = process.platform) {
+  const files = [...new Set(pathSpellings(cwd, platform).flatMap((p) => listFiles(join(claudeProjectsDir(env), claudeSlug(p)), /\.jsonl$/)))];
   return newestFirst(files).map((x) => ({ tool: "claude", ...x, id: x.file.replace(/^.*[\\/]/, "").replace(/\.jsonl$/, "") }));
 }
 
@@ -74,7 +91,7 @@ export function codexSubSession(p) {
   return Boolean(p && (p.source?.subagent || p.parent_thread_id || /review|subagent|guardian/i.test(String(p.thread_source ?? ""))));
 }
 
-export function codexSessions(cwd, env = process.env, { days = 30, now = Date.now() } = {}) {
+export function codexSessions(cwd, env = process.env, { days = 30, now = Date.now(), platform = process.platform } = {}) {
   const root = codexSessionsDir(env);
   if (!existsSync(root)) return [];
   const files = [];
@@ -92,7 +109,7 @@ export function codexSessions(cwd, env = process.env, { days = 30, now = Date.no
       // "The following is the Codex agent history whose request action you are assessing…", was picked up
       // as the user's latest session and its prompt became the relay's goal) is never what you mean.
       if (codexSubSession(p)) continue;
-      if (p?.cwd && samePath(p.cwd, cwd)) out.push({ tool: "codex", ...x, id: p.id ?? x.file.replace(/^.*[\\/]/, "").replace(/\.jsonl$/, "") });
+      if (p?.cwd && samePath(p.cwd, cwd, platform)) out.push({ tool: "codex", ...x, id: p.id ?? x.file.replace(/^.*[\\/]/, "").replace(/\.jsonl$/, "") });
     } catch { /* not a rollout we understand; skip */ }
   }
   return out;

@@ -119,6 +119,20 @@ in the app once, update the app, and run `cli-baton doctor` again.
 `*_BIN` variable to the full path (for example `CLAUDE_BIN`), or make sure the folder is on
 the PATH that your Node process inherits.
 
+## On a Mac
+
+Three things a Mac does by itself:
+
+- **Sleep and a closed lid.** While an agent works, cli-baton keeps the Mac from going to sleep by itself, and lets
+  go when the relay ends. Closing the lid puts a Mac to sleep all the same, unless it is on power with an outside
+  display. Nothing runs while it sleeps, the agent included, so keep the lid open, or the Mac on power with a
+  display, while a task runs.
+- **At login.** The watcher (`cli-baton watch --install`) is a login item. macOS
+  says "Background Items Added" once, under the name of the Node it runs on; it is in System Settings → General →
+  Login Items, and `cli-baton uninstall` takes it away.
+- **Notifications** from the command line go through `osascript`, so they show as Script Editor's, and only if
+  Script Editor may show notifications (System Settings → Notifications).
+
 ## Relay: why it stopped, and what its notes mean
 
 [How cli-baton decides a task is done](DONE.md) has the full list of checks.
