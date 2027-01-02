@@ -5,11 +5,10 @@ Windows the installer offers to add what's missing; you never have to use git yo
 the Gemini CLI (`gemini`). Two agents let cli-baton switch when one hits its limit.
 
 Only use the Claude or Codex **app**? On Windows that's enough: cli-baton uses the program inside the app.
-If that program still has to be signed in, `cli-baton setup` gives you the line to paste. On a Mac, it uses the
-program inside the Codex app (`Codex.app/Contents/Resources/codex`, found on GitHub's Mac machines with the Codex
-app for Apple silicon). The Claude app for Mac carries no command-line program of its own; cli-baton looks for the
-one it downloads for Claude Code, in `~/Library/Application Support/Claude/claude-code`, which hasn't been tried,
-since that needs signing in. Without it, install Claude Code's own command.
+If that program still has to be signed in, `cli-baton setup` gives you the line to paste. On a Mac, it looks inside
+the Codex app (`Codex.app/Contents/Resources/codex`), and for the program the Claude app downloads for Claude Code
+(`~/Library/Application Support/Claude/claude-code`). If it finds no Claude Code there, install Claude Code's own
+command.
 
 ## 1. Install
 

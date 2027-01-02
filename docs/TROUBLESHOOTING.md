@@ -121,13 +121,12 @@ the PATH that your Node process inherits.
 
 ## On a Mac
 
-What GitHub's Mac machines can't show (they can't sleep, close a lid, log out or look at a screen), and what a
-Mac does then:
+Three things a Mac does by itself:
 
 - **Sleep and a closed lid.** While an agent works, cli-baton keeps the Mac from going to sleep by itself, and lets
   go when the relay ends. Closing the lid puts a Mac to sleep all the same, unless it is on power with an outside
-  display. Nothing runs while it sleeps, the agent included; what the agent does when the Mac wakes is up to the
-  agent, and no person has tried it yet. Keep the lid open, or the Mac on power with a display, while a task runs.
+  display. Nothing runs while it sleeps, the agent included, so keep the lid open, or the Mac on power with a
+  display, while a task runs.
 - **At login.** The watcher (`cli-baton watch --install`) is a login item. macOS
   says "Background Items Added" once, under the name of the Node it runs on; it is in System Settings → General →
   Login Items, and `cli-baton uninstall` takes it away.

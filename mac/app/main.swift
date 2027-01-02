@@ -706,7 +706,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     static func takeLock() -> Bool {
         let dir = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Caches/io.github.cli-baton.app", isDirectory: true)
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        let fd = open(dir.appendingPathComponent("app.lock").path, O_CREAT | O_RDWR, 0o600)
+        // Closed in what the app starts, so the script of an update can't still hold it when it opens the new version.
+        let fd = open(dir.appendingPathComponent("app.lock").path, O_CREAT | O_RDWR | O_CLOEXEC, 0o600)
         guard fd >= 0 else { return true }
         if flock(fd, LOCK_EX | LOCK_NB) != 0 { close(fd); return false }
         lockFD = fd

@@ -7,7 +7,7 @@
   made in the background and says Copied once it is. An install from before the app, which can't serve the page,
   isn't used. Each is checked on GitHub's Mac machines.
 
-- **Second look, on a person's own Mac.** Install it and Uninstall, started from the app, close it (the script is the
+- **Updating, uninstalling and everyday use on a person's own Mac.** Install it and Uninstall, started from the app, close it (the script is the
   app's own child, which `pgrep` and `pkill` leave out unless given `-a`), and are checked that way. The page is let
   go only when the window is closed to the menu bar; a minimized or hidden window keeps it, and the icon reads its
   mood itself every 45 seconds. A final stop's reason stays on the window. A full disk no longer ends the app at start.

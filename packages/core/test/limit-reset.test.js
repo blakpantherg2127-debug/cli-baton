@@ -3,12 +3,12 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { appendFileSync, chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { restartAnswer } from "../src/restart-check.js";
-import { hookStatus, installHook, restartHookCommand, uninstallHook } from "../src/wall.js";
+import { handOverHookCommand, hookCommand, hookStatus, installHook, restartHookCommand, uninstallHook } from "../src/wall.js";
 import { startWhenQuiet, watchWalls } from "../src/watch.js";
 import { pickUp } from "../src/continue.js";
 import { createGateway } from "../src/index.js";
@@ -100,6 +100,33 @@ test("the restart hook goes in once, follows cli-baton when it moves, and comes 
 });
 
 // The night's real order: this folder's first session stopped at 10:29:11, the second worked on until 10:30:06.
+test("with the Mac app in the Trash, the hooks it left behind end quietly instead of failing at every prompt", () => {
+  const app = (root) => ({ node: `${root}/cli-baton.app/Contents/Resources/node/bin/node`, dir: `${root}/cli-baton.app/Contents/Resources/engine/packages/core/bin` });
+  const all = ({ node, dir }) => [
+    restartHookCommand({ node, script: `${dir}/cli-baton-restart.js` }),
+    handOverHookCommand("claude", "/tmp/d", { node, script: `${dir}/cli-baton-handover.js` }),
+    hookCommand({ node, entry: `${dir}/cli-baton.js` })
+  ];
+  // Any other install's hooks stay as they are, to the letter: Codex asks again whether you trust a changed one.
+  assert.equal(restartHookCommand({ node: "/usr/local/bin/node", script: "/Users/u/.cli-baton/app/packages/core/bin/cli-baton-restart.js" }), '"/usr/local/bin/node" "/Users/u/.cli-baton/app/packages/core/bin/cli-baton-restart.js"');
+  // Still found as cli-baton's own, so they go in once and come out again.
+  const file = join(mkdtempSync(join(tmpdir(), "trash-")), "settings.json"), [restart, handover, wall] = all(app("/Applications"));
+  for (const command of [restart, handover, wall]) assert.ok(command.startsWith('[ ! -x "/Applications/cli-baton.app/Contents/Resources/node/bin/node" ] || exec "/Applications/'), command);
+  for (const [command, kind] of [[restart, { restart: true }], [handover, { handover: true }], [wall, {}]]) {
+    assert.equal(installHook({ file, command, ...kind }).added, true);
+    assert.equal(installHook({ file, command, ...kind }).added, false, "once");
+    assert.equal(uninstallHook({ file, ...kind }).removed, 1);
+  }
+  if (process.platform === "win32") return; // Claude Code runs them with sh on a Mac
+  const sh = (c) => spawnSync("sh", ["-c", c], { encoding: "utf8" });
+  for (const command of all(app("/nowhere"))) { const r = sh(command); assert.deepEqual([r.status, r.stdout, r.stderr], [0, "", ""], command); }
+  // With the app there, the hook's own answer and exit code come through.
+  const there = app(mkdtempSync(join(tmpdir(), "there-")));
+  mkdirSync(there.dir, { recursive: true }); mkdirSync(dirname(there.node), { recursive: true });
+  writeFileSync(there.node, "#!/bin/sh\necho answered\nexit 2\n"); chmodSync(there.node, 0o755);
+  for (const command of all(there)) { const r = sh(command); assert.deepEqual([r.status, r.stdout], [2, "answered\n"], command); }
+});
+
 test("two sessions in one folder: the relay waits for the second, then takes over the one that stopped last", async () => {
   const root = mkdtempSync(join(tmpdir(), "two-")), claude = join(root, "claude"), cwd = join(root, "launch"), other = join(root, "elsewhere");
   for (const d of ["a", "b"]) mkdirSync(join(claude, d), { recursive: true });
