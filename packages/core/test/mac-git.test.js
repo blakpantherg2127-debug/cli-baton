@@ -31,7 +31,9 @@ test("its own git goes first on the PATH, opens nothing, says what to do, and fa
   // findExecutable found /usr/bin/git only on a real Mac; here the guard is tried through its parts.
   if (proc.findExecutable("git", { PATH: "/usr/bin:/bin" }) !== "/usr/bin/git") { assert.equal(at, null); return; }
   assert.ok(env.PATH.startsWith(at + ":"));
-  const r = spawnSync("git", ["--version"], { env, encoding: "utf8" });
+  // The tools missing, as xcode-select says (a real Mac runner has them, and the stand-in would run their git).
+  const no = join(root, "xcode-no"); writeFileSync(no, "#!/bin/sh\nexit 2\n"); chmodSync(no, 0o755);
+  const r = spawnSync("git", ["--version"], { env: { ...env, CLI_BATON_TEST_XCODE_SELECT: no }, encoding: "utf8" });
   assert.equal(r.status, 127);
   assert.match(r.stderr, /xcode-select --install/);
   assert.equal(guardAppleGit({ env: { PATH: "/usr/bin:/bin" }, platform: "darwin", run: xcode(0), dir: join(root, "x") }), null, "with the tools there, nothing changes");
