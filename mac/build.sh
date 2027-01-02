@@ -67,6 +67,8 @@ rm -rf "$engine/node_modules/cli-baton" "$engine/node_modules/cli-baton-jobs" "$
 version=$(node -p 'require(process.argv[1]).version' "$ROOT/packages/core/package.json")
 printf '{"app":"mac","version":"%s"}\n' "$version" > "$engine/.cli-baton-app.json"
 cp "$ROOT/LICENSE" "$APP/Contents/Resources/licenses/cli-baton-LICENSE.txt"
+# The install line's script, which the app runs to update and to uninstall itself (D-384).
+cp "$ROOT/scripts/install-app.sh" "$APP/Contents/Resources/install-app.sh"
 
 # 5. Info.plist, then an ad hoc signature over the whole app. Node keeps the signature it came with.
 sed "s/@VERSION@/$version/g" "$ROOT/mac/app/Info.plist" > "$APP/Contents/Info.plist"
