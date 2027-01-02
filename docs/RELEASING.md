@@ -6,10 +6,10 @@ update. Nothing here is automatic: every step that publishes something is done b
 ## What a release is
 
 - A **git tag** `vX.Y.Z` on `main` (exactly that form: the app's update check reads the version from it), with
-  the version in `packages/core/package.json` and in the `AssemblyVersion` and `AssemblyFileVersion` of
-  `windows/app/CliBatonApp.cs` and `windows/setup/Setup.cs` (a test checks they agree:
-  `packages/core/test/app-release.test.js`). The first release with the Windows app is 0.2.0, which is
-  already the version in all of them.
+  the version in `packages/core/package.json` and `package-lock.json`, in the `AssemblyVersion` and
+  `AssemblyFileVersion` of `windows/app/CliBatonApp.cs` and `windows/setup/Setup.cs`, and in the two
+  `.manifest` files beside them. A test names any that is left behind
+  (`packages/core/test/app-release.test.js`); everything else reads `package.json`.
 - A **GitHub release** for that tag with two files, named exactly `cli-baton-setup.exe` and
   `cli-baton-setup.exe.sha256`. The Windows app's update check reads
   `https://api.github.com/repos/blakpantherg2127-debug/cli-baton/releases/latest` and looks for those two
@@ -21,13 +21,15 @@ update. Nothing here is automatic: every step that publishes something is done b
 ## Before: check
 
 1. `main` is green, including both Windows jobs (`windows-app.yml`) and the clean-room quickstart.
-2. Fold the change notes: `node scripts/fold-changes.mjs`, then give the `CHANGELOG.md` heading its date. For
-   0.2.0 that is over 500 lines written for people who work on cli-baton, so it is not the release's notes.
+2. Put a heading for the version and its date at the top of `CHANGELOG.md`, with `### cli-baton` under it, then
+   fold the change notes into it: `node scripts/fold-changes.mjs`. The changelog is written for people who work
+   on cli-baton, so it is not the release's notes.
 3. Write the release's notes for someone who has never seen cli-baton, in at most one screen: what it is, what
    is new for them, how to install it, then the known limits (what Windows will say about an unsigned
    installer, see Signing; what isn't there or hasn't been tried by hand). End with a link to `CHANGELOG.md`
-   for the rest. Keep them in `docs/releases/X.Y.Z.md`; 0.2.0's are in `docs/releases/0.2.0.md`.
-4. Unless this release's version is already there, change it in the places above. Then run, from the
+   for the rest. Keep them in `docs/releases/X.Y.Z.md`. The newest release is the page people land on, so it says
+   what cli-baton is even when little is new.
+4. Change the version in the places above. Then run, from the
    repository root: `npm test`, `npm run typecheck`, `npm run pack:check` and
    `npm run scan-secrets -- --all` (without `--all` it looks only at staged changes, which are none here).
 5. On a real Windows PC, with the installer from the step below (before it is published):
