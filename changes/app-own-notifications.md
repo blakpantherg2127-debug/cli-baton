@@ -11,4 +11,6 @@
   handed on) does cli-baton show it the old way. An answer that doesn't come in time counts as shown, so one
   notification is never shown twice. On Windows the app's name and icon come from its entry under
   `HKCU\Software\Classes\AppUserModelId`, and a click opens `cli-baton:home` or `cli-baton:finished`. Any web page can
-  ask for such an address, so with one the app takes nothing else from its command line.
+  ask for such an address, so with one the app takes nothing else from its command line. On GitHub's Macs nobody can answer macOS's
+  question, so the check gives the answer by a switch (`CLI_BATON_TEST_NOTIFICATIONS`: yes, no or waiting) and checks
+  each: asked once, the app goes on while it waits, and each notification is shown once.
