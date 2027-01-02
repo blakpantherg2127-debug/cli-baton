@@ -988,11 +988,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         NSApp.mainMenu = main
     }
 
-    @objc func openSettings() { open(page: "settings") }
+    @objc func openSettings() { show(page: "settings") }
 
     /// The window on a page of the bar: now if its page is ready, else as soon as it says so, once.
     var pageReady = false
-    func open(page to: String) {
+    func show(page to: String) {
         pendingGo = to
         showWindow()
         if pageReady, let p = page { p.send(["type": "go", "page": to]); pendingGo = nil }
@@ -1249,7 +1249,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
                     self.smokeFacts["askedFlag"] = UserDefaults.standard.bool(forKey: "askedNotifications")
                     self.page?.send(["type": "go", "page": "agents"])
                     after(1.5) {
-                        self.open(page: "finished")
+                        self.show(page: "finished")
                         after(1.5) {
                             self.page?.view.evaluateJavaScript(ask) { r, _ in
                                 self.smokeFacts["pageAfterClick"] = r as? String ?? ""
@@ -1469,7 +1469,7 @@ extension AppDelegate: UNUserNotificationCenterDelegate {
         let to = Notes.pages.contains(said) ? said : "home"
         DispatchQueue.main.async {
             Log.write("notification clicked: \(to)")
-            self.open(page: to)
+            self.show(page: to)
             done()
         }
     }
