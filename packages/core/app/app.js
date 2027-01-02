@@ -319,6 +319,7 @@ function go(p) {
   if (p === "home") { if (lensAt != null && view) { lensAt = null; renderTime(); paint(); } $("say").focus({ preventScroll: true }); return; }
   renderSheet(true);
   if (p === "settings") loadSettings();
+  if (p === "agents") { agentsFound = null; loadAgents(); }
 }
 // In a small window an open page is as wide as the window: words it reaches step back, so none show cut in half.
 const smallWindow = matchMedia("(max-width: 820px), (max-height: 600px)");
@@ -534,13 +535,80 @@ async function copyText(text, btn) {
   setTimeout(() => { btn.textContent = "Copy"; }, 2000);
 }
 
+// Who finishes your tasks, first to last (D-399): the same list as `cli-baton models`, saved in the same file.
+// Move one up or down, leave one out, add one; each change is saved at once, one at a time.
+let agentsList = null, agentsBusy = false, agentsSaid = [], agentsFound = null, agentsQuery = "";
+async function agentsCall(path, body) {
+  const r = await fetch(path, body === undefined ? { headers: { authorization: `Bearer ${token}` } } : { method: "POST", headers: { authorization: `Bearer ${token}`, "content-type": "application/json" }, body: JSON.stringify(body) });
+  let data = null;
+  try { data = await r.json(); } catch { data = null; }
+  if (!data) throw new Error(`cli-baton answered ${r.status}`);
+  return data;
+}
+async function loadAgents() {
+  try { agentsList = await agentsCall("/agents-order.json"); } catch (e) { agentsList = { error: e.message }; }
+  if (page === "agents") renderSheet();
+}
+async function saveAgents(order, skip = [], busyText = "Saving…") {
+  if (agentsBusy || !agentsList?.order) return;
+  agentsBusy = busyText; agentsSaid = []; renderSheet();
+  let r;
+  try { r = await agentsCall("/agents-order", { order, skip, stamp: agentsList.stamp }); } catch (e) { r = { ok: false, why: e.message }; }
+  agentsSaid = r.said ?? [];
+  if (r.ok) agentsList = r;
+  else { toast(r.why ?? "It couldn't be saved."); if (r.changed) { try { agentsList = await agentsCall("/agents-order.json"); } catch { /* keep what is shown */ } } }
+  agentsBusy = false;
+  if (page === "agents") renderSheet();
+}
+async function findAgentModels() {
+  const q = agentsQuery.trim();
+  if (!q) return;
+  agentsFound = "looking"; renderSheet();
+  try { agentsFound = (await agentsCall(`/agents-find.json?q=${encodeURIComponent(q)}`)).found ?? []; } catch (e) { agentsFound = { error: e.message }; }
+  if (page === "agents") renderSheet();
+}
+
 function agentsPage() {
-  if (!view.agents.length) return [h2("Agents"), el("p", { class: "lead", text: view.mood === "offline" ? "Unknown until cli-baton answers." : "No coding agent was found on this computer. Install one (Claude Code, Codex, Antigravity, Gemini CLI, OpenCode or Pi) and sign in, then it shows here." })];
-  return [h2("Agents"), ...view.agents.map((a) => el("div", { class: "li" }, [el("div", {}, [
-    el("b", {}, [a.name, a.state === "signed-out" ? el("span", { class: "chip bad", text: "sign in" }) : a.state === "limit" ? el("span", { class: "chip warn", text: "at its limit" }) : a.state === "working" ? el("span", { class: "chip good", text: "working" }) : null]),
-    el("small", { text: a.line }),
-    a.left != null ? (() => { const m = el("div", { class: "meter", role: "img", "aria-label": `${a.left}% left` }), i = el("i"); i.style.width = `${a.left}%`; m.append(i); return m; })() : null
-  ])]))];
+  const out = [h2("Agents")];
+  const state = new Map((view.agents ?? []).map((a) => [a.adapter, a]));
+  const chipOf = (a) => a?.state === "signed-out" ? el("span", { class: "chip bad", text: "sign in" }) : a?.state === "limit" ? el("span", { class: "chip warn", text: "at its limit" }) : a?.state === "working" ? el("span", { class: "chip good", text: "working" }) : null;
+  const meterOf = (a) => a?.left != null ? (() => { const m = el("div", { class: "meter", role: "img", "aria-label": `${a.left}% left` }), i = el("i"); i.style.width = `${a.left}%`; m.append(i); return m; })() : null;
+  if (!agentsList) return [...out, el("p", { class: "lead", text: view.mood === "offline" ? "Unknown until cli-baton answers." : "Looking at who finishes your tasks…" })];
+  if (agentsList.error) return [...out, el("p", { class: "lead", text: `It couldn't look just now: ${agentsList.error}` }), el("div", { class: "acts" }, [el("button", { type: "button", class: "do", onclick: () => { agentsList = null; loadAgents(); } }, "Try again")])];
+  const v = agentsList, refs = v.order.map((r) => r.ref), busy = Boolean(agentsBusy);
+  const move = (i, by) => { const o = [...refs]; [o[i], o[i + by]] = [o[i + by], o[i]]; saveAgents(o); };
+  out.push(el("p", { class: "lead", text: v.order.length ? "Who finishes your tasks, first to last. When one is at its limit, the next one carries on." : "Nobody finishes your tasks yet: add one below." }));
+  if (v.order.length > 1 && !v.yours) out.push(el("p", { class: "looked", text: "Without an order of your own, a task may start with another of these: the one that did best on that kind of task here. An order you set is always kept." }));
+  out.push(el("ol", { class: "order", "aria-label": "Who finishes your tasks, first to last" }, v.order.map((r, i) => {
+    const a = state.get(r.adapter);
+    return el("li", { class: "li" }, [
+      el("div", {}, [el("b", {}, [`${i + 1}. ${r.name}`, chipOf(a)]), el("small", { text: [r.doesLine, r.note, a?.line].filter(Boolean).join(". ") }), el("small", { class: "limit", text: r.limitLine }), meterOf(a)]),
+      el("div", { class: "acts tight" }, [
+        el("button", { type: "button", class: "do quiet", disabled: busy || i === 0, "aria-label": `Move ${r.name} up`, onclick: () => move(i, -1) }, "Up"),
+        el("button", { type: "button", class: "do quiet", disabled: busy || i === v.order.length - 1, "aria-label": `Move ${r.name} down`, onclick: () => move(i, 1) }, "Down"),
+        el("button", { type: "button", class: "do quiet", disabled: busy || v.order.length === 1, "aria-label": `Leave ${r.name} out`, title: v.order.length === 1 ? "Keep at least one to finish your tasks" : null, onclick: () => saveAgents(refs.filter((x) => x !== r.ref), [r.ref]) }, "Leave out")
+      ])
+    ]);
+  })));
+  if (agentsBusy) out.push(el("p", { class: "looked", role: "status", text: agentsBusy }));
+  if (agentsSaid.length) out.push(el("div", { class: "said", role: "status" }, agentsSaid.map((t) => el("p", { text: t }))));
+  const addRow = (r) => el("div", { class: "li" }, [
+    el("div", {}, [el("b", { text: r.name }), el("small", { text: [r.doesLine, r.note].filter(Boolean).join(". ") }), r.warning ? el("small", { class: "warn", text: r.warning }) : null, r.asks ? el("small", { text: r.asks }) : null, r.limitLine ? el("small", { class: "limit", text: r.limitLine }) : null]),
+    el("button", { type: "button", class: "do", disabled: busy || refs.includes(r.ref), "aria-label": `Add ${r.name}`, onclick: () => saveAgents([...refs, r.ref], [], r.asks ? `Asking ${r.model} one short question…` : "Saving…") }, refs.includes(r.ref) ? "Added" : "Add")
+  ]);
+  if (v.more.length) out.push(el("h3", { text: "Not used yet" }), ...v.more.map(addRow));
+  if (v.opencode) {
+    out.push(el("h3", { text: "Another model from OpenCode" }), el("form", { class: "find", onsubmit: (e) => { e.preventDefault(); findAgentModels(); } }, [
+      el("label", { for: "agents-q", text: "Part of its name" }),
+      (() => { const q = el("input", { id: "agents-q", type: "search", value: agentsQuery, autocomplete: "off", spellcheck: "false", maxlength: "100" }); q.addEventListener("input", () => { agentsQuery = q.value; }); return q; })(),
+      el("button", { type: "submit", class: "do quiet", disabled: busy }, "Find")
+    ]));
+    if (agentsFound === "looking") out.push(el("p", { class: "looked", role: "status", text: "Looking in OpenCode…" }));
+    else if (agentsFound?.error) out.push(el("p", { class: "looked", role: "status", text: `It couldn't look just now: ${agentsFound.error}` }));
+    else if (Array.isArray(agentsFound)) out.push(...(agentsFound.length ? agentsFound.map(addRow) : [el("p", { class: "looked", role: "status", text: `Nothing called “${agentsQuery.trim()}” in OpenCode.` })]));
+  }
+  if (v.checkOnly.length) out.push(el("h3", { text: "Only checks finished work" }), ...v.checkOnly.map((r) => el("div", { class: "li" }, [el("div", {}, [el("b", { text: r.name }), el("small", { text: r.doesLine })])])));
+  return out;
 }
 
 async function loadSettings() {
