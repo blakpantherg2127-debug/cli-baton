@@ -28,7 +28,9 @@ update. Nothing here is automatic: every step that publishes something is done b
    is new for them, how to install it, then the known limits (what Windows will say about an unsigned
    installer, see Signing; what isn't there or hasn't been tried by hand). End with a link to `CHANGELOG.md`
    for the rest. Keep them in `docs/releases/X.Y.Z.md`. The newest release is the page people land on, so it says
-   what cli-baton is even when little is new.
+   what cli-baton is and how to start, even when little is new. Give pictures their full address at the tag
+   (`https://raw.githubusercontent.com/blakpantherg2127-debug/cli-baton/vX.Y.Z/docs/assets/…`): one relative to
+   the file doesn't show on the release's page.
 4. Change the version in the places above. Then run, from the
    repository root: `npm test`, `npm run typecheck`, `npm run pack:check` and
    `npm run scan-secrets -- --all` (without `--all` it looks only at staged changes, which are none here).
