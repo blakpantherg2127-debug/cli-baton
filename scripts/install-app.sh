@@ -27,14 +27,18 @@ DIR="${CLI_BATON_APP_DIR:-$HOME/Applications}"
 APP="$DIR/cli-baton.app"
 ID="io.github.cli-baton.app"
 say() { printf '%s\n' "$*"; }
-fail() { printf 'cli-baton: %s\n' "$*" >&2; exit 1; }
+# The last line of a failed run says why, after "cli-baton-update: failed:", so the app can show it (update.log).
+fail() { printf 'cli-baton: %s\n' "$*" >&2; WHY="$*"; exit 1; }
 
 # Ask a running cli-baton app to quit (it keeps a task running), and wait up to 15 seconds.
 quit_app() {
   pgrep -f "$APP/Contents/MacOS/cli-baton" >/dev/null 2>&1 || return 0
-  osascript -e "tell application id \"$ID\" to quit" >/dev/null 2>&1 || pkill -TERM -f "$APP/Contents/MacOS/cli-baton" 2>/dev/null || true
+  # TERM, which the app takes as Quit: asking it through osascript could make macOS ask first whether this terminal
+  # may control cli-baton, and wait for the answer.
+  pkill -TERM -f "$APP/Contents/MacOS/cli-baton" 2>/dev/null || true
   i=0; while pgrep -f "$APP/Contents/MacOS/cli-baton" >/dev/null 2>&1 && [ $i -lt 30 ]; do sleep 0.5; i=$((i + 1)); done
   pkill -KILL -f "$APP/Contents/MacOS/cli-baton" 2>/dev/null || true
+  QUIT=1
 }
 
 # Tasks started from this app: processes that run its own Node or files, other than its dashboard and watcher
@@ -87,7 +91,7 @@ install() {
   T=$(mktemp -d)
   OLD="$DIR/.cli-baton-old-$$.app"
   # Whatever ends the script (an error, Ctrl-C, a closed terminal) before the new app is in place puts the old one back.
-  trap 'restore; rm -rf "$T"' EXIT
+  trap 'ended $?' EXIT
   trap 'exit 130' INT TERM HUP
   ZIP="$T/cli-baton.zip"
 
@@ -123,14 +127,27 @@ install() {
   fi
 
   # 4. In place of the old one. The old app waits beside it, in the same folder, until the new one is there.
-  mkdir -p "$DIR"
+  mkdir -p "$DIR" 2>/dev/null || true
+  [ -w "$DIR" ] || fail "cli-baton can't write to $DIR, so it can't put the new version there. Nothing was changed."
   quit_app
+  [ -z "${CLI_BATON_TEST_FAIL_AFTER_QUIT:-}" ] || fail "a test stop, after the app was quit"
   [ -d "$APP" ] && mv "$APP" "$OLD"
   [ -z "${CLI_BATON_TEST_STOP_BETWEEN:-}" ] || kill -INT $$
   mv "$NEW" "$APP" || fail "couldn't put the app in $DIR."
   rm -rf "$OLD"
   say "✓ cli-baton $NEWV is in $DIR"
   [ "${CLI_BATON_NO_OPEN:-}" = 1 ] || open "$APP"
+}
+
+# At the end, whatever ended the run: the old app back if the new one isn't in place; a failure said on the last line;
+# and the app opened again if this run had quit it, so a failed update doesn't leave cli-baton closed.
+ended() {
+  code=$1
+  restore; rm -rf "$T"
+  if [ "$code" != 0 ]; then
+    printf 'cli-baton-update: failed: %s\n' "${WHY:-it stopped before it finished}"
+    [ "${QUIT:-}" = 1 ] && [ -d "$APP" ] && [ "${CLI_BATON_NO_OPEN:-}" != 1 ] && open "$APP"
+  fi
 }
 
 restore() {

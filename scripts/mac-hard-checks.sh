@@ -7,6 +7,7 @@
 # again     when its dashboard or watcher stops, it starts again
 # idle      at login, hidden, it uses close to no processor
 # memory    memory open, hidden (the page let go) and open again, and the page comes back
+# term      TERM (as the install line sends it) is Quit: the app ends with its dashboard and watcher
 # shell     agents set up in ~/.zshrc (nvm, fnm, bun, pnpm) are found, past a greeting, and a .zshrc that hangs doesn't
 # icon      hidden for ten minutes, then an agent stops at its limit: the menu bar icon changes within a minute
 set -u
@@ -155,6 +156,18 @@ icon)
   tail -n +"$((before + 1))" "$LOG" | grep "icon:" | head -5
   [ -n "$changed" ] && [ $took -le 60 ] || { tail -20 "$D/relay.log"; fail "hidden for $wait_for seconds, the icon didn't change within a minute of the agent stopping (${changed:-no change} after $took s)"; }
   ok "hidden for $wait_for seconds, the icon showed '${changed#icon: }' $took seconds after the relay started" ;;
+term)
+  # TERM, as the install line sends it to quit the app for an update, is Quit: the app ends, and its dashboard and watcher with it.
+  "$EXE" --tray & app=$!
+  for i in $(seq 120); do [ -n "$(pids_of ' watch$')" ] && break; sleep 0.5; done
+  [ -n "$(pids_of ' watch$')" ] || { kill -9 $app; fail "its watcher didn't start"; }
+  kill -TERM $app
+  for i in $(seq 20); do kill -0 $app 2>/dev/null || break; sleep 0.5; done
+  kill -0 $app 2>/dev/null && { kill -9 $app; fail "the app didn't quit on TERM within 10 seconds"; }
+  sleep 1
+  left="$(pids_of ' watch$') $(pids_of 'dashboard --port 0$')"
+  [ -z "$(echo $left)" ] || fail "after TERM, its dashboard or watcher still ran: $left"
+  grep -q "watcher ended\|dashboard ended" "$LOG" && ok "on TERM the app quit and stopped its dashboard and watcher" || ok "on TERM the app quit, and its dashboard and watcher ended" ;;
 shell)
   # The person's own zsh files, in a folder of their own (ZDOTDIR): one that greets and adds a folder with a stand-in codex.
   mkdir -p "$D/z" "$D/bin"

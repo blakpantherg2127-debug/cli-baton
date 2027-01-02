@@ -489,20 +489,48 @@ enum Updates {
     }
 
     /// Runs the bundled install script apart from this app, so it carries on when it quits the app.
-    static func run(_ args: [String]) {
+    static var log: URL { Log.url.deletingLastPathComponent().appendingPathComponent("update.log") }
+
+    /// Runs the script the app carries, not one it downloads. Its words go to update.log; when it fails while the app
+    /// still runs, `failed` gets the reason from its last line. (When it had quit the app, it opens it again, and the
+    /// app finds the reason at its next start: `lastFailure`.)
+    static func run(_ args: [String], failed: ((String) -> Void)? = nil) {
         let script = Bundle.main.resourceURL!.appendingPathComponent("install-app.sh").path
         let dir = Bundle.main.bundleURL.deletingLastPathComponent().path
-        let log = Log.url.deletingLastPathComponent().appendingPathComponent("update.log").path
+        if args.isEmpty, !FileManager.default.isWritableFile(atPath: dir) {
+            failed?("cli-baton can't write to \(dir), so it can't put the new version there. Move cli-baton to your Applications folder, or update with the install line.")
+            return
+        }
+        FileManager.default.createFile(atPath: log.path, contents: nil)
+        guard let h = try? FileHandle(forWritingTo: log) else { failed?("cli-baton couldn't write its update log."); return }
         let p = Process()
         p.executableURL = URL(fileURLWithPath: "/bin/sh")
-        p.arguments = ["-c", "nohup /bin/sh \"$0\" \"$@\" >>\"$LOG\" 2>&1 &", script] + args
+        p.arguments = [script] + args
         var env = ProcessInfo.processInfo.environment
         env["CLI_BATON_APP_DIR"] = dir
-        env["LOG"] = log
+        env.removeValue(forKey: "CLI_BATON_PARENT_PID")
         p.environment = env
-        do { try p.run(); Log.write("started install-app.sh \(args.joined(separator: " "))") } catch { Log.write("install-app.sh: \(error.localizedDescription)") }
+        p.standardOutput = h; p.standardError = h; p.standardInput = FileHandle.nullDevice
+        p.terminationHandler = { q in
+            try? h.close()
+            guard q.terminationStatus != 0 else { return }
+            let why = lastFailure(consume: true) ?? "the update stopped before it finished (exit \(q.terminationStatus))."
+            Log.write("install-app.sh failed: \(why)")
+            DispatchQueue.main.async { failed?(why) }
+        }
+        do { try p.run(); Log.write("started install-app.sh \(args.joined(separator: " "))") } catch { failed?("cli-baton couldn't start its update: \(error.localizedDescription)") }
     }
-}
+
+    /// The reason of the last update that failed, from update.log, if it is from the last 15 minutes and not yet shown.
+    static func lastFailure(consume: Bool = false) -> String? {
+        guard let text = try? String(contentsOf: log, encoding: .utf8),
+              let at = (try? FileManager.default.attributesOfItem(atPath: log.path))?[.modificationDate] as? Date,
+              Date().timeIntervalSince(at) < 900 else { return nil }
+        let lines = text.split(separator: "\n").map(String.init)
+        guard let last = lines.last, last.hasPrefix("cli-baton-update: failed: ") else { return nil }
+        if consume { try? (text + "cli-baton-update: shown\n").write(to: log, atomically: true, encoding: .utf8) }
+        return String(last.dropFirst("cli-baton-update: failed: ".count))
+    }}
 
 // MARK: - Copy a report
 
@@ -568,6 +596,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     var ticks = 0
     var timer: Timer?
     var pendingGo: String?
+    let termSource = DispatchSource.makeSignalSource(signal: SIGTERM, queue: .main)
     var pageBox: NSView!
     var starting: NSTextField!
 
@@ -582,6 +611,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         }
         DistributedNotificationCenter.default().addObserver(forName: AppDelegate.showNote, object: nil, queue: .main) { [weak self] _ in self?.showWindow() }
         Log.write("cli-baton app \(AppDelegate.version) starting on macOS \(ProcessInfo.processInfo.operatingSystemVersionString)")
+        if let why = Updates.lastFailure(consume: true) { updateFailed = why; pendingGo = "settings"; Log.write("the last update failed: \(why)") }
+        // TERM is Quit, as the install line sends it, so the dashboard and the watcher end properly (D-390).
+        signal(SIGTERM, SIG_IGN)
+        termSource.setEventHandler { NSApp.terminate(nil) }
+        termSource.resume()
         buildMenu()
         buildWindow()
         buildStatusItem()
@@ -925,6 +959,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         switch type {
         case "ready":
             sendHost(from)
+            if !from.panel, let why = updateFailed { updateFailed = nil; from.send(["type": "update", "text": "The update didn't go through: \(why)", "canInstall": true, "failed": true]) }
             if !from.panel, let g = pendingGo { pendingGo = nil; from.send(["type": "go", "page": g]) }
         case "autostart":
             Login.set((m["on"] as? String) == "on")
@@ -935,7 +970,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             let busy = engine?.tasks() ?? 0
             if busy > 0 { from.send(["type": "update", "text": "A task is still running. The update waits until it is done; try again then.", "canInstall": true]); break }
             from.send(["type": "update", "text": "Installing… cli-baton closes for a moment and opens the new version.", "canInstall": false])
-            Updates.run([])
+            Updates.run([]) { [weak self] why in
+                self?.updateFailed = why
+                from.send(["type": "update", "text": "The update didn't go through: \(why)", "canInstall": true, "failed": true])
+            }
         case "uninstall":
             askUninstall()
         case "install-git":
@@ -966,6 +1004,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             Log.write("the page asked for \(type), which this app doesn't do yet")
         }
     }
+
+    /// An update that failed after the app had quit: its reason, shown on Settings once the page is there.
+    var updateFailed: String?
 
     func sendHost(_ to: Page) {
         to.send(["type": "host", "version": AppDelegate.version, "autostart": Login.on, "installed": AppDelegate.installed, "system": "mac",

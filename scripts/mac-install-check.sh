@@ -71,6 +71,22 @@ done
 out=$(CLI_BATON_TEST_STOP_BETWEEN=1 CLI_BATON_APP_ZIP="$T/newest.zip" CLI_BATON_APP_SHA256="$NSUM" sh "$ROOT/scripts/install-app.sh" 2>&1); code=$?
 [ $code -ne 0 ] && [ "$(version)" = "99.0.0" ] && [ -z "$(ls -A "$CLI_BATON_APP_DIR" | grep -v '^cli-baton.app$')" ] && ok "stopped halfway through the update, the old app is back and nothing is left over" || bad "stopped halfway through the update" "$out$(ls -la "$CLI_BATON_APP_DIR")"
 
+# A folder it can't write to: it says so before it quits anything.
+chmod a-w "$CLI_BATON_APP_DIR"
+out=$(install "$T/newest.zip" "$NSUM"); code=$?
+chmod u+w "$CLI_BATON_APP_DIR"
+[ $code -ne 0 ] && [ "$(version)" = "99.0.0" ] && printf '%s' "$out" | grep -q "can't write to" && printf '%s' "$out" | tail -1 | grep -q "^cli-baton-update: failed: " && ok "an Applications folder it can't write to: it says so, last, and changes nothing" || bad "an Applications folder it can't write to" "$out"
+
+# Failing after it quit the app: the old app is opened again, and the log's last line says why.
+unset CLI_BATON_NO_OPEN
+open -n "$APP" --args --tray; sleep 8
+out=$(CLI_BATON_TEST_FAIL_AFTER_QUIT=1 CLI_BATON_APP_ZIP="$T/newest.zip" CLI_BATON_APP_SHA256="$NSUM" sh "$ROOT/scripts/install-app.sh" 2>&1); code=$?
+sleep 6
+again=$(pgrep -f "$APP/Contents/MacOS/cli-baton" | wc -l | tr -d ' ')
+[ $code -ne 0 ] && [ "$(version)" = "99.0.0" ] && [ "$again" -ge 1 ] && printf '%s' "$out" | tail -1 | grep -q "failed: a test stop" && ok "failing after it quit the app, it opens the old one again and says why" || bad "failing after it quit the app ($again running)" "$out"
+pkill -TERM -f "$APP/Contents/MacOS/cli-baton"; sleep 3
+export CLI_BATON_NO_OPEN=1
+
 # A task started from the app runs on its Node and files: the update and uninstalling wait, and change nothing.
 "$APP/Contents/Resources/node/bin/node" -e 'setTimeout(() => {}, 120000)' "$APP/Contents/Resources/engine/packages/core/bin/cli-baton.js" relay >/dev/null 2>&1 &
 task=$!; sleep 1

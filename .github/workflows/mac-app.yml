@@ -104,6 +104,8 @@ jobs:
         run: bash mac/package.sh --app "$RUNNER_TEMP/out/cli-baton.app" --arch ${{ matrix.arch }} --out "$RUNNER_TEMP/release"
       - name: The install line and the .dmg from a browser, as a newcomer meets them
         run: bash scripts/mac-install-check.sh "$RUNNER_TEMP/release" ${{ matrix.arch }} "$RUNNER_TEMP/pics"
+      - name: TERM, as the install line sends it, quits the app with its dashboard and watcher
+        run: bash scripts/mac-hard-checks.sh term "$RUNNER_TEMP/out/cli-baton.app" "$RUNNER_TEMP/hard-term"
       - name: Agents set up in ~/.zshrc (nvm, fnm, bun, pnpm) are found, past a greeting, and a .zshrc that hangs doesn't stop it
         run: bash scripts/mac-hard-checks.sh shell "$RUNNER_TEMP/out/cli-baton.app" "$RUNNER_TEMP/hard-shell"
       - name: With 200 projects and 1,000 finished tasks, the window opens about as fast as with nothing
