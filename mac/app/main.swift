@@ -98,8 +98,11 @@ final class Engine {
         let home = env["CLI_BATON_HOME"].map { URL(fileURLWithPath: $0) }
             ?? FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".cli-baton/app")
         let script = home.appendingPathComponent("packages/core/bin/cli-baton.js")
+        // Only an install new enough to serve the window's page (app/index.html), as on Windows: an older one would
+        // leave the window empty. Its settings and state are the same folders either way.
         if FileManager.default.fileExists(atPath: home.appendingPathComponent(".cli-baton-install.json").path),
-           FileManager.default.fileExists(atPath: script.path) { return (script.path, "install") }
+           FileManager.default.fileExists(atPath: script.path),
+           FileManager.default.fileExists(atPath: home.appendingPathComponent("packages/core/app/index.html").path) { return (script.path, "install") }
         return (res.appendingPathComponent("engine/packages/core/bin/cli-baton.js").path, "app")
     }
 
@@ -784,7 +787,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         var r = URLRequest(url: url, timeoutInterval: 20)
         r.setValue("Bearer \(t)", forHTTPHeaderField: "Authorization")
         Engine.local.dataTask(with: r) { [weak self] data, _, _ in
-            var mood = "offline", headline = "cli-baton isn't answering."
+            var mood = "offline", headline = ""
             if let d = data, let j = (try? JSONSerialization.jsonObject(with: d)) as? [String: Any], let m = j["mood"] as? String { mood = m; headline = j["headline"] as? String ?? "" }
             DispatchQueue.main.async { self?.setMood(mood, headline) }
         }.resume()
@@ -794,7 +797,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         if mood != self.mood { Log.write("icon: \(mood)") }
         self.mood = mood
         status.button?.image = Icon.image(mood)
-        let words = headline.isEmpty ? Icon.words(mood) : "cli-baton: \(headline)"
+        // The page's sentence, once: many already start with "cli-baton" ("cli-baton is paused since…").
+        let words = headline.isEmpty ? Icon.words(mood) : headline.hasPrefix("cli-baton") ? headline : "cli-baton: \(headline)"
         status.button?.toolTip = words
         status.button?.setAccessibilityLabel(words)
     }

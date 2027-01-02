@@ -7,6 +7,7 @@
 # again     when its dashboard or watcher stops, it starts again
 # idle      at login, hidden, it uses close to no processor
 # memory    memory open, hidden (the page let go) and open again, and the page comes back
+# install   a cli-baton installed from the terminal is used only when it can serve the window's page, as on Windows
 # term      TERM (as the install line sends it) is Quit: the app ends with its dashboard and watcher
 # shell     agents set up in ~/.zshrc (nvm, fnm, bun, pnpm) are found, past a greeting, and a .zshrc that hangs doesn't
 # icon      hidden for ten minutes, then an agent stops at its limit: the menu bar icon changes within a minute
@@ -156,6 +157,21 @@ icon)
   tail -n +"$((before + 1))" "$LOG" | grep "icon:" | head -5
   [ -n "$changed" ] && [ $took -le 60 ] || { tail -20 "$D/relay.log"; fail "hidden for $wait_for seconds, the icon didn't change within a minute of the agent stopping (${changed:-no change} after $took s)"; }
   ok "hidden for $wait_for seconds, the icon showed '${changed#icon: }' $took seconds after the relay started" ;;
+install)
+  # A copy of cli-baton installed with the terminal line, new enough: the app uses it, with its settings.
+  mkdir -p "$D/new" "$D/old"
+  cp -R "$APP/Contents/Resources/engine/." "$D/new/"; echo '{"method":"script"}' > "$D/new/.cli-baton-install.json"
+  # One from before the app: no page to serve.
+  cp -R "$APP/Contents/Resources/engine/." "$D/old/"; echo '{"method":"script"}' > "$D/old/.cli-baton-install.json"; rm -rf "$D/old/packages/core/app"
+  for which in new old; do
+    CLI_BATON_HOME="$D/$which" "$EXE" --smoke-test "$D/$which.json" & p=$!
+    for i in $(seq 120); do kill -0 $p 2>/dev/null || break; sleep 1; done; kill $p 2>/dev/null
+  done
+  from_new=$(node -p 'JSON.parse(require("fs").readFileSync(process.argv[1],"utf8")).cliBatonFrom' "$D/new.json")
+  from_old=$(node -p 'JSON.parse(require("fs").readFileSync(process.argv[1],"utf8")).cliBatonFrom' "$D/old.json")
+  ok_old=$(node -p 'JSON.parse(require("fs").readFileSync(process.argv[1],"utf8")).ok' "$D/old.json")
+  [ "$from_new" = install ] && ok "an install that serves the page is used" || fail "an install that serves the page wasn't used ($from_new)"
+  [ "$from_old" = app ] && [ "$ok_old" = true ] && ok "an install from before the app isn't; the app's own copy shows the page" || fail "with an install from before the app: $from_old, first screen $ok_old" ;;
 term)
   # TERM, as the install line sends it to quit the app for an update, is Quit: the app ends, and its dashboard and watcher with it.
   "$EXE" --tray & app=$!
