@@ -6,11 +6,12 @@ import { homedir, tmpdir } from "node:os";
 import { compileSchema } from "./schema.js";
 import { GatewayError } from "./errors.js";
 import { estimateTokens } from "./tokens.js";
+import { VERSION } from "./version.js";
 
 export const SPEC_ID = "cli-baton/session/1";
 export const RECORD_TYPES = ["session", "turn", "native", "note", "handoff", "checkpoint", "workspace", "command", "quota"];
 export const SCHEMA = JSON.parse(readFileSync(fileURLToPath(new URL("../spec/session-v1.schema.json", import.meta.url)), "utf8"));
-export const PRODUCER = { name: "cli-baton", version: "0.2.0" };
+export const PRODUCER = { name: "cli-baton", version: VERSION };
 
 const validators = new Map();
 function validatorFor(type) {
