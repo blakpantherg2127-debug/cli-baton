@@ -4,10 +4,10 @@ name: mac-app
 # scarce, so this runs only when the Mac app or the app's page changes, on main after a merge, and by hand.
 on:
   pull_request:
-    paths: ["mac/**", "packages/core/app/**", "packages/core/src/app-*.js", "packages/core/src/dashboard.js", "packages/core/src/words.js", "windows/make-icon.mjs", "scripts/mac-picture.sh", "scripts/mac-smoke-check.mjs", ".github/workflows/mac-app.yml"]
+    paths: ["mac/**", "packages/core/app/**", "packages/core/src/app-*.js", "packages/core/src/dashboard.js", "packages/core/src/words.js", "windows/make-icon.mjs", "scripts/mac-picture.sh", "scripts/mac-smoke-check.mjs", "scripts/mac-hard-checks.sh", "windows/test/stand-in-engine.mjs", "windows/test/many-projects.mjs", ".github/workflows/mac-app.yml"]
   push:
     branches: [main]
-    paths: ["mac/**", "packages/core/app/**", "packages/core/src/app-*.js", "packages/core/src/dashboard.js", "packages/core/src/words.js", "windows/make-icon.mjs", "scripts/mac-picture.sh", "scripts/mac-smoke-check.mjs", ".github/workflows/mac-app.yml"]
+    paths: ["mac/**", "packages/core/app/**", "packages/core/src/app-*.js", "packages/core/src/dashboard.js", "packages/core/src/words.js", "windows/make-icon.mjs", "scripts/mac-picture.sh", "scripts/mac-smoke-check.mjs", "scripts/mac-hard-checks.sh", "windows/test/stand-in-engine.mjs", "windows/test/many-projects.mjs", ".github/workflows/mac-app.yml"]
   workflow_dispatch:
 
 permissions:
@@ -21,7 +21,7 @@ jobs:
   window:
     name: the Mac app, built and started (${{ matrix.arch }})
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 25
+    timeout-minutes: 45
     permissions:
       contents: read
     strategy:
@@ -71,7 +71,8 @@ jobs:
           printf '{"name":"shop","private":true,"scripts":{"test":"node test.js"}}\n' > package.json
           printf "console.log('# pass 1'); console.log('# fail 0');\n" > test.js
           git init -q && git add -A && git -c user.name=s -c user.email=s@example.invalid commit -qm start
-          node "$GITHUB_WORKSPACE/packages/core/bin/cli-baton.js" relay "show the delivery date at checkout" --verify "npm test" --on codex --no-verify-requirements > "$T/relay.log" 2>&1 &
+          # The app's own Node and engine: this checkout's packages aren't installed on this machine.
+          "$RUNNER_TEMP/out/cli-baton.app/Contents/Resources/node/bin/node" "$RUNNER_TEMP/out/cli-baton.app/Contents/Resources/engine/packages/core/bin/cli-baton.js" relay "show the delivery date at checkout" --verify "npm test" --on codex --no-verify-requirements > "$T/relay.log" 2>&1 &
           cd "$GITHUB_WORKSPACE"
           APP="$RUNNER_TEMP/out/cli-baton.app/Contents/MacOS/cli-baton"
           for size in 380x480 1280x800; do
@@ -88,10 +89,26 @@ jobs:
             "$RUNNER_TEMP/out/cli-baton.app/Contents/MacOS/cli-baton" --icon-shot $mood "$RUNNER_TEMP/pics/icon-$mood.png"
             echo "$mood: $(cat "$RUNNER_TEMP/pics/icon-$mood.png.txt")"
           done
+      - name: With 200 projects and 1,000 finished tasks, the window opens about as fast as with nothing
+        run: bash scripts/mac-hard-checks.sh many "$RUNNER_TEMP/out/cli-baton.app" "$RUNNER_TEMP/hard-many"
+      - name: A task that is running carries on when the app is killed; its dashboard and watcher end with it
+        run: bash scripts/mac-hard-checks.sh crash "$RUNNER_TEMP/out/cli-baton.app" "$RUNNER_TEMP/hard-crash"
+      - name: A slow first start says Starting at once, not an empty window
+        run: |
+          bash scripts/mac-hard-checks.sh slow "$RUNNER_TEMP/out/cli-baton.app" "$RUNNER_TEMP/hard-slow"
+          cp "$RUNNER_TEMP/hard-slow/smoke.json.starting.png" "$RUNNER_TEMP/pics/slow-start.png" 2>/dev/null || true
+      - name: When its dashboard or watcher stops, it starts again
+        run: bash scripts/mac-hard-checks.sh again "$RUNNER_TEMP/out/cli-baton.app" "$RUNNER_TEMP/hard-again"
+      - name: Hidden at login, it uses close to no processor
+        run: bash scripts/mac-hard-checks.sh idle "$RUNNER_TEMP/out/cli-baton.app" "$RUNNER_TEMP/hard-idle"
+      - name: Memory, with the window open, hidden (the page let go) and open again
+        run: bash scripts/mac-hard-checks.sh memory "$RUNNER_TEMP/out/cli-baton.app" "$RUNNER_TEMP/hard-memory"
+      - name: Hidden for ten minutes, the menu bar icon still shows within a minute that an agent stopped at its limit
+        run: bash scripts/mac-hard-checks.sh icon "$RUNNER_TEMP/out/cli-baton.app" "$RUNNER_TEMP/hard-icon"
       - name: The pictures, in the log (artifacts can't always be opened where they're looked at)
         if: always()
         run: |
-          for f in "$RUNNER_TEMP/out/window.png" "$RUNNER_TEMP/out/page.png"; do
+          for f in "$RUNNER_TEMP"/pics/*.png; do
             [ -f "$f" ] || continue
             echo "picture $(basename "$f") $(wc -c < "$f") bytes"
             echo "-----BEGIN $(basename "$f")-----"; base64 -i "$f" | fold -w 76; echo "-----END $(basename "$f")-----"

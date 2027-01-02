@@ -16,6 +16,7 @@ struct Options {
     var size: NSSize?         // CI: the window's size (--size 1024x642)
     var waitFor: String?      // CI: the smoke test waits for this state (--wait-for running)
     var reopenTest = false    // CI: close the window, open it from the menu bar and the Dock, and say where the page is
+    var memoryTest: String?   // CI: open, hidden and let go, open again: the phases written to a file for CI to measure
     static func parse(_ args: [String]) -> Options {
         var o = Options()
         var i = 1
@@ -27,6 +28,7 @@ struct Options {
                 if i + 1 < args.count { let wh = args[i + 1].split(separator: "x").compactMap { Double($0) }; if wh.count == 2 { o.size = NSSize(width: wh[0], height: wh[1]) }; i += 1 }
             case "--wait-for": if i + 1 < args.count { o.waitFor = args[i + 1]; i += 1 }
             case "--reopen-test": o.reopenTest = true
+            case "--memory-test": if i + 1 < args.count { o.memoryTest = args[i + 1]; i += 1 }
             default: break
             }
             i += 1
@@ -69,6 +71,16 @@ final class Engine {
     var base: URL?        // http://127.0.0.1:<port>
     var token: String?
     var problem: String?
+    var stopping = false              // the app is quitting: nothing it started is started again
+    var onEnded: ((String) -> Void)?  // the dashboard ("dashboard") or the watcher ("watch") stopped by itself
+    var watcherStarted = Date()
+
+    /// For the app's own reads of its dashboard: no proxy, no cookies, nothing kept.
+    static let local: URLSession = {
+        let c = URLSessionConfiguration.ephemeral
+        c.connectionProxyDictionary = [:]
+        return URLSession(configuration: c)
+    }()
 
     init() {
         let env = ProcessInfo.processInfo.environment
@@ -111,8 +123,11 @@ final class Engine {
         return parts.filter { !$0.isEmpty && seen.insert($0).inserted }.joined(separator: ":")
     }()
 
-    func environment() -> [String: String] {
+    /// `owned`: the dashboard and the watcher the app starts end with the app, also when it is killed (D-390); they
+    /// take the number out before they start anything, so a relay carries on.
+    func environment(owned: Bool = false) -> [String: String] {
         var env = ProcessInfo.processInfo.environment
+        if owned { env["CLI_BATON_PARENT_PID"] = String(getpid()) } else { env.removeValue(forKey: "CLI_BATON_PARENT_PID") }
         env["PATH"] = Engine.path
         env["CLI_BATON_FROM_APP"] = "1"
         env["NO_COLOR"] = "1"
@@ -125,7 +140,7 @@ final class Engine {
         let p = Process()
         p.executableURL = URL(fileURLWithPath: node)
         p.arguments = [entry, "dashboard", "--port", "0"]
-        p.environment = environment()
+        p.environment = environment(owned: true)
         p.currentDirectoryURL = FileManager.default.homeDirectoryForCurrentUser
         let out = Pipe(), err = Pipe()
         p.standardOutput = out; p.standardError = err; p.standardInput = FileHandle.nullDevice
@@ -152,8 +167,11 @@ final class Engine {
         }
         p.terminationHandler = { [weak self] q in
             Log.write("dashboard ended (\(q.terminationStatus))")
-            if !answered { self?.problem = "cli-baton's dashboard ended as it started (exit \(q.terminationStatus)). The log is in ~/Library/Logs/cli-baton." }
+            lock.lock(); let wasUp = answered; lock.unlock()
+            if !wasUp { self?.problem = "cli-baton's dashboard ended as it started (exit \(q.terminationStatus)). The log is in ~/Library/Logs/cli-baton." }
             finish(false)
+            // It had started and stopped by itself: the app starts it again, as on Windows.
+            if wasUp, let s = self, !s.stopping { DispatchQueue.main.async { s.onEnded?("dashboard") } }
         }
         do { try p.run() } catch { problem = "cli-baton couldn't start: \(error.localizedDescription)"; done(false); return }
         dashboard = p
@@ -169,14 +187,22 @@ final class Engine {
         let p = Process()
         p.executableURL = URL(fileURLWithPath: node)
         p.arguments = [entry, "watch"]
-        p.environment = environment()
+        p.environment = environment(owned: true)
         p.currentDirectoryURL = FileManager.default.homeDirectoryForCurrentUser
         p.standardOutput = FileHandle.nullDevice; p.standardError = FileHandle.nullDevice; p.standardInput = FileHandle.nullDevice
-        p.terminationHandler = { q in Log.write("watcher ended (\(q.terminationStatus))") }
+        p.terminationHandler = { [weak self] q in
+            Log.write("watcher ended (\(q.terminationStatus))")
+            guard let s = self, !s.stopping else { return }
+            // Ended at once and well: another watcher runs (an install's own, started at login), and this one left it be.
+            if q.terminationStatus == 0 && Date().timeIntervalSince(s.watcherStarted) < 15 { return }
+            DispatchQueue.main.async { s.onEnded?("watch") }
+        }
+        watcherStarted = Date()
         do { try p.run(); watcher = p } catch { Log.write("the watcher couldn't start: \(error.localizedDescription)") }
     }
 
     func stop() {
+        stopping = true
         for p in [dashboard, watcher].compactMap({ $0 }) where p.isRunning { p.terminate() }
     }
 
@@ -363,6 +389,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     var mood = "idle"
     var started = Date()
     var timings: [String: Double] = [:]
+    var restarts: [Date] = []
+    var restartedOnce = false
+    var killedOnce = false
+    var hiddenTicks = 0
+    var ticks = 0
+    var timer: Timer?
+    var pendingGo: String?
+    var pageBox: NSView!
+    var starting: NSTextField!
 
     init(options: Options) { self.options = options }
 
@@ -374,12 +409,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         if options.tray { NSApp.setActivationPolicy(.accessory) } else { showWindow() }
         let e = Engine()
         engine = e
+        e.onEnded = { [weak self] which in self?.engineStopped(which) }
         e.start { [weak self] ok in
             guard let self = self else { return }
             self.timings["dashboard"] = Date().timeIntervalSince(self.started) * 1000
             if ok {
                 e.startWatcher()
-                if let u = e.page(panel: false) { self.page?.load(u) }
+                // At login (--tray) no page is made until the window or the panel opens: no WebKit runs while hidden.
+                if self.window.isVisible { self.loadPage() }
+                self.refreshIcon()
+                self.startTimer()
             } else {
                 Log.write("couldn't start: \(e.problem ?? "?")")
                 self.showProblem(e.problem ?? "cli-baton couldn't start.")
@@ -387,7 +426,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         }
         if let out = options.smokeTest {
             DispatchQueue.main.asyncAfter(deadline: .now() + 120) { [weak self] in self?.smokeDone(out, ok: false, note: "no screen within 120 seconds") }
+            // A slow first start: 2 seconds after the window shows, it says Starting…, not an empty window.
+            if !options.tray {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [weak self] in
+                    guard let self = self, let v = self.window.contentView else { return }
+                    self.smokeFacts["startingAt2s"] = self.page?.view.url == nil && !self.starting.isHidden
+                    if let rep = v.bitmapImageRepForCachingDisplay(in: v.bounds) {
+                        v.cacheDisplay(in: v.bounds, to: rep)
+                        if let png = rep.representation(using: .png, properties: [:]) { try? png.write(to: URL(fileURLWithPath: out + ".starting.png")) }
+                    }
+                }
+            }
         }
+        if let out = options.memoryTest { memoryTest(out) }
     }
 
     static var version: String { Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0" }
@@ -416,28 +467,136 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         window.setFrameAutosaveName("cli-baton main window")
         if !window.setFrameUsingName("cli-baton main window") { window.center() }
         if let size = options.size { window.setContentSize(size); window.center() }
-        let p = Page(app: self, panel: false)
-        page = p
         let starting = NSTextField(labelWithString: "Starting…")
+        self.starting = starting
         starting.textColor = NSColor(calibratedWhite: 0.85, alpha: 1)
         starting.font = NSFont.systemFont(ofSize: 15)
         starting.translatesAutoresizingMaskIntoConstraints = false
         let box = NSView()
+        pageBox = box
         box.addSubview(starting)
-        p.view.translatesAutoresizingMaskIntoConstraints = false
-        box.addSubview(p.view)
         strip.translatesAutoresizingMaskIntoConstraints = false
         box.addSubview(strip)
         stripHeight = strip.heightAnchor.constraint(equalToConstant: 28)
         NSLayoutConstraint.activate([
             starting.centerXAnchor.constraint(equalTo: box.centerXAnchor), starting.centerYAnchor.constraint(equalTo: box.centerYAnchor),
-            p.view.leadingAnchor.constraint(equalTo: box.leadingAnchor), p.view.trailingAnchor.constraint(equalTo: box.trailingAnchor),
-            p.view.topAnchor.constraint(equalTo: box.topAnchor), p.view.bottomAnchor.constraint(equalTo: box.bottomAnchor),
             strip.leadingAnchor.constraint(equalTo: box.leadingAnchor), strip.trailingAnchor.constraint(equalTo: box.trailingAnchor),
             strip.topAnchor.constraint(equalTo: box.topAnchor), stripHeight!
         ])
         window.contentView = box
         stripHeight?.constant = titleBarHeight
+    }
+
+    /// The window's page, made when it is first needed and let go after a minute hidden (see tick).
+    @discardableResult
+    func ensurePage() -> Page {
+        if let p = page { return p }
+        let p = Page(app: self, panel: false)
+        page = p
+        p.view.translatesAutoresizingMaskIntoConstraints = false
+        pageBox.addSubview(p.view, positioned: .below, relativeTo: strip)
+        NSLayoutConstraint.activate([
+            p.view.leadingAnchor.constraint(equalTo: pageBox.leadingAnchor), p.view.trailingAnchor.constraint(equalTo: pageBox.trailingAnchor),
+            p.view.topAnchor.constraint(equalTo: pageBox.topAnchor), p.view.bottomAnchor.constraint(equalTo: pageBox.bottomAnchor)
+        ])
+        return p
+    }
+
+    func loadPage() {
+        guard let u = engine?.page(panel: false) else { return }
+        ensurePage().load(u)
+    }
+
+    /// Hidden for a minute, the page and the panel are let go and WebKit's processes for them end; they are made
+    /// again, where the page was, when the window or the panel opens. The icon keeps its own small read.
+    func letPageGo() {
+        hiddenTicks = 0
+        guard let p = page else { dropPanel(); return }
+        p.view.evaluateJavaScript("document.querySelector('#bar [aria-current]')?.dataset.page ?? ''") { [weak self] r, _ in
+            guard let self = self, self.page === p, !self.window.isVisible else { return }
+            if let where_ = r as? String, !where_.isEmpty, where_ != "home" { self.pendingGo = where_ }
+            p.view.removeFromSuperview()
+            self.page = nil
+            self.dropPanel()
+            Log.write("hidden: the page was let go; it opens again with the window")
+        }
+    }
+
+    func dropPanel() {
+        popover?.performClose(nil)
+        panelPage = nil
+        popover = nil
+    }
+
+    var letGoAfter: Double { Double(ProcessInfo.processInfo.environment["CLI_BATON_APP_LET_GO_AFTER"] ?? "") ?? 60 }
+
+    func startTimer() {
+        guard timer == nil else { return }
+        let every = min(15, max(1, letGoAfter / 2))
+        let t = Timer(timeInterval: every, repeats: true) { [weak self] _ in self?.tick(every) }
+        t.tolerance = every / 3
+        RunLoop.main.add(t, forMode: .common)
+        timer = t
+    }
+
+    func tick(_ every: Double) {
+        ticks += 1
+        let hidden = !window.isVisible && popover?.isShown != true
+        hiddenTicks = hidden ? hiddenTicks + 1 : 0
+        if hidden, page != nil || panelPage != nil, Double(hiddenTicks) * every >= letGoAfter { letPageGo() }
+        // With no page to say it, the icon reads the mood itself, about every 45 seconds.
+        if page == nil, Double(ticks) * every >= 45 { ticks = 0; refreshIcon() }
+    }
+
+    func refreshIcon() {
+        guard let e = engine, let b = e.base, let t = e.token, let url = URL(string: b.absoluteString + "/tray.json") else { return }
+        var r = URLRequest(url: url, timeoutInterval: 20)
+        r.setValue("Bearer \(t)", forHTTPHeaderField: "Authorization")
+        Engine.local.dataTask(with: r) { [weak self] data, _, _ in
+            var mood = "offline", headline = "cli-baton isn't answering."
+            if let d = data, let j = (try? JSONSerialization.jsonObject(with: d)) as? [String: Any], let m = j["mood"] as? String { mood = m; headline = j["headline"] as? String ?? "" }
+            DispatchQueue.main.async { self?.setMood(mood, headline) }
+        }.resume()
+    }
+
+    func setMood(_ mood: String, _ headline: String) {
+        if mood != self.mood { Log.write("icon: \(mood)") }
+        self.mood = mood
+        status.button?.image = Icon.image(mood)
+        let words = headline.isEmpty ? Icon.words(mood) : "cli-baton: \(headline)"
+        status.button?.toolTip = words
+        status.button?.setAccessibilityLabel(words)
+    }
+
+    /// The dashboard or the watcher stopped by itself: started again, at most three times in ten minutes, as on Windows.
+    func engineStopped(_ which: String) {
+        guard let e = engine, !e.stopping else { return }
+        restarts.removeAll { Date().timeIntervalSince($0) > 600 }
+        if restarts.count >= 3 {
+            Log.write("\(which) stopped again; left stopped after 3 starts in 10 minutes")
+            if which == "watch" { return }
+            let why = "Its background part stopped three times in a few minutes, so it was left stopped."
+            e.problem = why
+            setMood("offline", why)
+            showProblem(why)
+            return
+        }
+        restarts.append(Date())
+        Log.write("\(which) stopped; starting it again")
+        if which == "watch" { DispatchQueue.main.asyncAfter(deadline: .now() + 2) { if !e.stopping { e.startWatcher() } }; return }
+        setMood("offline", "cli-baton's background part stopped. It is starting again.")
+        e.base = nil
+        e.token = nil
+        e.start { [weak self] ok in
+            guard let self = self else { return }
+            if !ok { self.setMood("offline", e.problem ?? ""); self.showProblem(e.problem ?? "cli-baton couldn't start again."); return }
+            Log.write("dashboard started again")
+            self.restartedOnce = true
+            // The panel and the page showed the old address: they are made again.
+            self.dropPanel()
+            if self.page != nil || self.window.isVisible { self.loadPage() }
+            self.refreshIcon()
+        }
     }
 
     let strip = DragStrip()
@@ -463,7 +622,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         NSApp.setActivationPolicy(.regular)
         window.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
-        page?.send(["type": "refresh"])
+        if page == nil { loadPage() } else { page?.send(["type": "refresh"]) }
     }
 
     func windowShouldClose(_ sender: NSWindow) -> Bool {
@@ -474,7 +633,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
 
     func showProblem(_ text: String) {
         let html = "<!doctype html><meta charset=utf-8><body style='margin:0;display:grid;place-items:center;height:100vh;background:#0e1221;color:#e8ecf6;font:15px -apple-system,sans-serif'><div style='max-width:32em;padding:24px'><h1 style='font-size:20px;font-weight:600'>cli-baton couldn't start</h1><p>\(AppDelegate.escape(text))</p><p>Quit cli-baton and open it again. If it stays like this, the log is in ~/Library/Logs/cli-baton.</p></div>"
-        page?.view.loadHTMLString(html, baseURL: nil)
+        ensurePage().view.loadHTMLString(html, baseURL: nil)
         if let out = options.smokeTest { smokeDone(out, ok: false, note: text) }
     }
 
@@ -518,7 +677,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         NSApp.mainMenu = main
     }
 
-    @objc func openSettings() { showWindow(); page?.send(["type": "go", "page": "settings"]) }
+    @objc func openSettings() {
+        if page == nil { pendingGo = "settings" }
+        showWindow()
+        page?.send(["type": "go", "page": "settings"])
+    }
 
     // MARK: Menu bar icon and its panel
 
@@ -569,14 +732,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         switch type {
         case "ready":
             sendHost(from)
+            if !from.panel, let g = pendingGo { pendingGo = nil; from.send(["type": "go", "page": g]) }
         case "state":
             let mood = m["mood"] as? String ?? "idle", headline = m["headline"] as? String ?? ""
-            self.mood = mood
-            status.button?.image = Icon.image(mood)
-            let words = headline.isEmpty ? Icon.words(mood) : "cli-baton: \(headline)"
-            status.button?.toolTip = words
-            status.button?.setAccessibilityLabel(words)
+            setMood(mood, headline)
             if timings["firstState"] == nil { timings["firstState"] = Date().timeIntervalSince(started) * 1000 }
+            if !from.panel { memoryHeard(mood) }
+            // CI: the dashboard is ended once the first screen shows; the window must follow the one started again.
+            if options.smokeTest != nil, !from.panel, ProcessInfo.processInfo.environment["CLI_BATON_APP_TEST_KILL"] == "dashboard" {
+                if !killedOnce, mood != "offline" { killedOnce = true; Log.write("CI: ending the dashboard"); engine?.dashboard?.terminate(); return }
+                if !restartedOnce || mood == "offline" { return }
+            }
             if let out = options.smokeTest, !from.panel, options.waitFor == nil || options.waitFor == mood { smokeDone(out, ok: true, note: mood, headline: headline) }
         case "open":
             popover?.performClose(nil); showWindow()
@@ -611,7 +777,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         smokeWritten = true
         let finish = { [weak self] (picture: Bool) in
             guard let self = self else { return }
-            var report: [String: Any] = ["ok": ok, "mood": note, "headline": headline, "windowNumber": self.window.windowNumber,
+            var report: [String: Any] = ["ok": ok, "mood": note, "restarted": self.restartedOnce, "headline": headline, "windowNumber": self.window.windowNumber,
                                          "cliBatonFrom": self.engine?.from ?? "", "timings": self.timings, "picture": picture,
                                          "scale": self.window.backingScaleFactor, "macOS": ProcessInfo.processInfo.operatingSystemVersionString,
                                          "titleBar": self.titleBarHeight, "size": [self.window.contentLayoutRect.width, self.window.frame.height]]
@@ -659,6 +825,45 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
                 }
             }
         }
+    }
+
+    /// CI, --memory-test: writes each phase to the file (open, hidden, back <ms>, done) and holds it for 20 seconds,
+    /// while CI measures the app and everything it started. Hidden, the page is let go; shown again, it must come back.
+    var memoryPhase = ""
+    var memoryBackFrom: Date?
+    func memoryTest(_ out: String) {
+        func write(_ line: String) { memoryPhase = line; try? (line + "\n").write(toFile: out, atomically: true, encoding: .utf8); Log.write("memory test: \(line)") }
+        write("starting")
+        memoryStep = { [weak self] in
+            guard let self = self else { return }
+            write("open")
+            DispatchQueue.main.asyncAfter(deadline: .now() + 20) {
+                self.window.performClose(nil)
+                DispatchQueue.main.asyncAfter(deadline: .now() + 2) {
+                    self.letPageGo()
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 6) {
+                        write(self.page == nil ? "hidden" : "hidden-but-kept")
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 20) {
+                            self.memoryBackFrom = Date()
+                            self.showWindow()
+                            DispatchQueue.main.asyncAfter(deadline: .now() + 30) { if self.memoryBackFrom != nil { write("back -1"); write("done"); NSApp.terminate(nil) } }
+                        }
+                    }
+                }
+            }
+        }
+        memoryBack = { [weak self] in
+            guard let self = self, let from = self.memoryBackFrom else { return }
+            self.memoryBackFrom = nil
+            write("back \(Int(Date().timeIntervalSince(from) * 1000))")
+            DispatchQueue.main.asyncAfter(deadline: .now() + 20) { write("done"); DispatchQueue.main.asyncAfter(deadline: .now() + 1) { NSApp.terminate(nil) } }
+        }
+    }
+    var memoryStep: (() -> Void)?
+    var memoryBack: (() -> Void)?
+    func memoryHeard(_ mood: String) {
+        guard options.memoryTest != nil, mood != "offline", mood != "loading" else { return }
+        if let step = memoryStep { memoryStep = nil; step() } else if memoryBackFrom != nil, let back = memoryBack { memoryBack = nil; back() }
     }
 
     /// CI: Settings open, the window closed; opened from the menu bar's menu item, then closed and opened from the Dock.
