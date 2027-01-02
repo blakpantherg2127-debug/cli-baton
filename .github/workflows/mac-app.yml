@@ -111,7 +111,10 @@ jobs:
         run: bash scripts/mac-hard-checks.sh idle "$RUNNER_TEMP/out/cli-baton.app" "$RUNNER_TEMP/hard-idle"
       - name: Memory, with the window open, hidden (the page let go) and open again
         run: bash scripts/mac-hard-checks.sh memory "$RUNNER_TEMP/out/cli-baton.app" "$RUNNER_TEMP/hard-memory"
-      - name: Hidden for ten minutes, the menu bar icon still shows within a minute that an agent stopped at its limit
+      - name: Hidden for a while, the menu bar icon still shows within a minute that an agent stopped at its limit
+        # Two minutes on a pull request, the full ten on main and by hand: Mac machines are few.
+        env:
+          CLI_BATON_CHECK_HIDDEN_SECONDS: ${{ github.event_name == 'pull_request' && '120' || '600' }}
         run: bash scripts/mac-hard-checks.sh icon "$RUNNER_TEMP/out/cli-baton.app" "$RUNNER_TEMP/hard-icon"
       - name: The pictures, in the log (artifacts can't always be opened where they're looked at)
         if: always()

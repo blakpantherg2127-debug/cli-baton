@@ -23,7 +23,13 @@ for tool in claude codex; do
   echo "== $app $ver"
   if [ "$(pin "$tool" arm64Only)" = true ] && [ "$ARCH" != arm64 ]; then echo "   made for Apple silicon only; left out on $ARCH"; continue; fi
   zip="$T/$tool.zip"
-  curl -fsSL --retry 3 -o "$zip" "$url" || { echo "✗ could not download $url"; failed=$((failed + 1)); continue; }
+  # A maker takes old versions down: that is news (a notice in the run's summary, to pin a newer one), not a failure.
+  code=$(curl -sSL --retry 3 -o "$zip" -w '%{http_code}' "$url" || echo 000)
+  case "$code" in
+    200) ;;
+    403|404|410) echo "::notice title=$app $ver is gone from its maker::$url answered $code. Pin a newer version in mac/agent-apps.json."; continue ;;
+    *) echo "✗ could not download $url (HTTP $code)"; failed=$((failed + 1)); continue ;;
+  esac
   got=$(shasum -a 256 "$zip" | cut -d' ' -f1)
   [ "$got" = "$sum" ] || { echo "✗ $app: SHA-256 $got, not the pinned $sum"; failed=$((failed + 1)); continue; }
   ditto -x -k "$zip" "$APPS" || { echo "✗ could not unpack $app"; failed=$((failed + 1)); continue; }
