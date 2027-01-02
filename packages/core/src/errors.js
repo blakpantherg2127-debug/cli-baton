@@ -155,7 +155,7 @@ export function parseResetTime(text, now = new Date()) {
   const base = now.getTime();
 
   // agy: "Resets in 163h20m53s"; also "try again in 2h 5m", "retry in 37.5s"
-  const dur = s.match(/(?:resets?|try again|retry|available)\s+in\s+((?:\d+(?:\.\d+)?\s*(?:d|days?|h|hours?|hrs?|m|min(?:ute)?s?|s|sec(?:ond)?s?)\s*,?\s*(?:and\s+)?)+)/i);
+  const dur = s.match(/(?:resets?|try again|retry|available)\s+in\s+((?:\d+(?:\.\d+)?\s*(?:days?|d|hours?|hrs?|h|min(?:ute)?s?|m|sec(?:ond)?s?|s)(?![a-z])\s*,?\s*(?:and\s+)?)+)/i);
   if (dur) {
     const ms = parseDuration(dur[1]);
     if (ms > 0) return base + ms;

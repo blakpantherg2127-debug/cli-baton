@@ -116,6 +116,12 @@ folder.
 **Antigravity only checks work and never finishes it.** Working on a task needs an Antigravity with `agy acp`;
 `cli-baton doctor` says if yours has it. `agy update` gets the newest.
 
+**OpenCode hit its limit and no other agent took over.** When the limit says when to come back, OpenCode waits for that
+by itself and then goes on in the same folder, so cli-baton tells you and starts nothing beside it. To let another
+agent finish it now, press Esc in OpenCode, then Finish it on the page or `cli-baton relay --pickup --from opencode`.
+When OpenCode gave up, another agent takes over as usual. A limit counts after a minute without a sign of life: until
+then OpenCode may be trying again. Sessions begun with `opencode run` are a program's and don't count.
+
 **Antigravity stopped at its limit and cli-baton didn't notice.** It notices sessions you typed in, in Antigravity's app
 or in `agy` in a terminal, in a folder you had open. A one-off `agy -p` call isn't one of them. cli-baton reads
 Antigravity's own files (in `~/.gemini`), which an update of Antigravity can change: the "Antigravity log" line of

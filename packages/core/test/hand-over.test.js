@@ -280,7 +280,7 @@ test("the running watcher, auto: at 95% it asks through the hook, and once the s
   const read = () => { try { return readFileSync(log, "utf8"); } catch { return ""; } };
   const waitFor = async (re, ms = 40000) => { const end = Date.now() + ms; while (Date.now() < end) { if (re.test(read())) return true; await new Promise((r) => setTimeout(r, 200)); } return false; };
   try {
-    assert.ok(await waitFor(/Watching Claude Code, Codex and Antigravity/), read());
+    assert.ok(await waitFor(/Watching Claude Code, Codex, Antigravity and OpenCode/), read());
     writeFileSync(session, JSON.stringify({ type: "user", cwd: work, sessionId: "s-9", timestamp: new Date().toISOString(), message: { role: "user", content: "build the shop" } }) + "\n");
     assert.ok(await waitFor(/so it is asked to finish its step/), read());
     const dir = join(home, "state", "hand-over");
@@ -317,7 +317,7 @@ test("the running watcher: with takeover off it only warns, and says why there i
   const read = () => { try { return readFileSync(log, "utf8"); } catch { return ""; } };
   const waitFor = async (re, ms = 40000) => { const end = Date.now() + ms; while (Date.now() < end) { if (re.test(read())) return true; await new Promise((r) => setTimeout(r, 200)); } return false; };
   try {
-    assert.ok(await waitFor(/Watching Claude Code, Codex and Antigravity/), read());
+    assert.ok(await waitFor(/Watching Claude Code, Codex, Antigravity and OpenCode/), read());
     writeFileSync(join(projects, "s-1.jsonl"), JSON.stringify({ type: "user", cwd: home, sessionId: "s-1", timestamp: new Date().toISOString(), message: { role: "user", content: "go" } }) + "\n");
     assert.ok(await waitFor(/no hand-over from claude.*takeover is off/), read());
     assert.match(read(), /Claude Code has used 97%/, "the warning stands");

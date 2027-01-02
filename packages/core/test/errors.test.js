@@ -113,3 +113,7 @@ test("a limit in other companies' words is a limit, and a busy moment isn't", ()
     ["RATE_LIMITED", "Rate limit exceeded: free-models-per-min."], ["RATE_LIMITED", "Too Many Requests"], ["BACKEND_UNAVAILABLE", "Overloaded"], ["BACKEND_ERROR", "prompt is too long: 210000 tokens > 200000 maximum"], ["BACKEND_ERROR", "maximum context length exceeded"]
   ]) assert.equal(classifyText(t).code, code, t);
 });
+
+test("a reset in written-out units counts all of them", () => {
+  for (const [minutes, t] of [[130, "It will reset in 2 hours 10 minutes."], [130, "resets in 2 hours and 10 minutes"], [1620, "Resets in 1 day 3 hours"], [120, "resets in 2 hours"], [130, "resets in 2h 10m"]]) assert.equal((parseResetTime(t, NOW) - NOW.getTime()) / 60000, minutes, t);
+});

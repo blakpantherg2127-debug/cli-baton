@@ -246,7 +246,7 @@ export function shellChanges(cmd) {
 }
 
 export function notTheSessions(cwd, dirtyFiles, records, tool) {
-  if (!["claude", "codex", "agy"].includes(tool) || !dirtyFiles.length) return [];
+  if (!["claude", "codex", "agy", "opencode"].includes(tool) || !dirtyFiles.length) return [];
   const norm = (p) => { const r = relative(cwd, resolve(cwd, String(p))).replace(/\\/g, "/"); return process.platform === "win32" ? r.toLowerCase() : r; };
   // Under both of its names: the session may have reached the folder through a link (D-260).
   const root = realPath(cwd), edited = new Set((records ?? []).filter((r) => r.type === "file" && r.path).flatMap((r) => [norm(r.path), norm(join(cwd, relative(root, realFile(resolve(cwd, String(r.path))))))]));
@@ -871,7 +871,7 @@ async function runRelay(gw, o) {
   // Last of the checks: what you typed, or an empty session, is said first.
   const someoneToWork = () => { if (gw.config?.targets && !Object.keys(gw.config.targets).length) throw new GatewayError(`nothing was started. ${firstRunLines([]).join("\n")}`, { code: "NO_TARGETS", hint: "`cli-baton doctor` shows what cli-baton looked for." }); };
   if (!st) {
-    if (!o.goal && !o.pickup) throw new GatewayError('usage: cli-baton relay "<goal>" --verify "<test command>"   (or --pickup to finish your latest Claude Code, Codex or Antigravity session)', { code: "INVALID_REQUEST", hint: 'Say what you want done, like: cli-baton relay "add a search box to the page". Your tests are found by themselves; without any, add --verify auto.' });
+    if (!o.goal && !o.pickup) throw new GatewayError('usage: cli-baton relay "<goal>" --verify "<test command>"   (or --pickup to finish your latest Claude Code, Codex, Antigravity or OpenCode session)', { code: "INVALID_REQUEST", hint: 'Say what you want done, like: cli-baton relay "add a search box to the page". Your tests are found by themselves; without any, add --verify auto.' });
     // No --verify: the project's own test command (D-170). A pickup looks at its session first, below.
     if (!o.verify && !o.pickup) ({ command: o.verify, from: o.verifyFrom } = chosenVerify(inferVerify({ cwd: o.cwd }), info, o.cwd));
     if (!o.pickup) someoneToWork();
@@ -916,7 +916,7 @@ async function runRelay(gw, o) {
     // A session with no request in it gives a relay nothing to finish: found for real (D-217), a log
     // read as 0 turns, the agent asked "what should I continue?", and the relay still said Done.
     if (picked && !o.goal && !String(requestText(gw, picked.id) ?? "").trim()) {
-      throw new GatewayError(`the ${({ claude: "Claude Code", codex: "Codex", agy: "Antigravity" })[picked.source.tool] ?? picked.source.tool} session has no request in it, so there is nothing to finish`, { code: "INVALID_REQUEST", hint: 'Say what to do: `cli-baton relay --pickup "<what the session was doing>"` adds it as the goal, or `cli-baton relay "<goal>"` starts fresh.' });
+      throw new GatewayError(`the ${({ claude: "Claude Code", codex: "Codex", agy: "Antigravity", opencode: "OpenCode" })[picked.source.tool] ?? picked.source.tool} session has no request in it, so there is nothing to finish`, { code: "INVALID_REQUEST", hint: 'Say what to do: `cli-baton relay --pickup "<what the session was doing>"` adds it as the goal, or `cli-baton relay "<goal>"` starts fresh.' });
     }
     if (!o.verify) ({ command: o.verify, from: o.verifyFrom } = chosenVerify(inferVerify({ cwd: o.cwd, records: picked ? gw.sessionStore.records(picked.id) : null, tool: picked?.source?.tool }), info, o.cwd));
     someoneToWork();
@@ -931,7 +931,7 @@ async function runRelay(gw, o) {
       // with spaces or accents in quotes and escapes, so the session's own new files were refused).
       const listed = await git(o.cwd, ["-c", "core.quotepath=false", "status", "--porcelain", "-z", "--untracked-files=all", "--", ".", ":(exclude).clibaton", ...(await untrackedExclusions(o.cwd, info, o.signal))], o.signal);
       const mine = notTheSessions(o.cwd, zPaths(listed.out), gw.sessionStore.records(picked.id), picked.source.tool);
-      if (mine.length) throw new GatewayError(`${mine.length === 1 ? "this file has" : "these files have"} uncommitted changes the ${({ codex: "Codex", agy: "Antigravity" })[picked.source.tool] ?? "Claude Code"} session didn't make: ${mine.slice(0, 8).join(", ")}${mine.length > 8 ? ` and ${mine.length - 8} more` : ""}. The relay would commit them as the session's work.`, { code: "INVALID_REQUEST", hint: `If they're yours, set them aside first (\`git stash push -- ${mine.slice(0, 3).map((f) => (/\s/.test(f) ? `"${f}"` : f)).join(" ")}${mine.length > 3 ? " …" : ""}\`) or commit them, then run \`cli-baton relay --pickup\` again.` });
+      if (mine.length) throw new GatewayError(`${mine.length === 1 ? "this file has" : "these files have"} uncommitted changes the ${({ codex: "Codex", agy: "Antigravity", opencode: "OpenCode" })[picked.source.tool] ?? "Claude Code"} session didn't make: ${mine.slice(0, 8).join(", ")}${mine.length > 8 ? ` and ${mine.length - 8} more` : ""}. The relay would commit them as the session's work.`, { code: "INVALID_REQUEST", hint: `If they're yours, set them aside first (\`git stash push -- ${mine.slice(0, 3).map((f) => (/\s/.test(f) ? `"${f}"` : f)).join(" ")}${mine.length > 3 ? " …" : ""}\`) or commit them, then run \`cli-baton relay --pickup\` again.` });
     }
     if (dirty.out && !picked) throw new GatewayError("the working tree has uncommitted changes", { code: "INVALID_REQUEST", hint: "Commit or stash them first: the relay commits a checkpoint after every turn on a branch of its own, and must not sweep your own edits into it. (With --pickup, uncommitted work is taken to be the agent session's, and becomes the first checkpoint.)" });
     const stamp = new Date(now()).toISOString().replace(/[-:]/g, "").replace(/\..*$/, "").replace("T", "-");

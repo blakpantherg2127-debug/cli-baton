@@ -40,7 +40,7 @@ const when = (ms) => (ms ? new Date(ms).toLocaleString() : "");
 const HELP = `cli-baton: when your coding agent hits its usage limit, the task keeps going on your other agents.
 
 The main path
-  watch --install        once: from now on, notice when Claude Code, Codex or Antigravity hits its usage limit
+  watch --install        once: from now on, notice when Claude Code, Codex, Antigravity or OpenCode hits its limit
   continue               carry on yourself in the next agent, with the handoff loaded (--show: preview it)
   relay --pickup [--verify "npm test"]
                          finish the session that just stopped, unattended, on a branch of its own
@@ -73,7 +73,7 @@ const HELP_RELAY = `cli-baton relay: start a long task once, or finish a walled 
 
   relay "<goal>" [--verify "npm test"] [--on codex,claude] [--max-turns 30] [--max-hours 24]
   relay --pickup [--verify "npm test"] [--from claude|codex|agy|opencode]
-                         finish your latest Claude Code, Codex or Antigravity session for this folder unattended
+                         finish your latest session for this folder unattended, whichever agent it was in
                          (the task that was interrupted; --keep-going: then the rest you asked for)
                          start a long task once and let it finish across your agents: each turn goes
                          to the best ready agent (edits allowed) on a new branch, with a checkpoint
@@ -166,7 +166,7 @@ const HELP_ALL = `cli-baton <command>
 
 The main path: watch, continue, relay
   watch [--relay auto|"npm test"] [--log file]
-                         notice when Claude Code, Codex or Antigravity hits its usage limit, even used directly
+                         notice when Claude Code, Codex, Antigravity or OpenCode hits its limit, even used directly
                          (from their own log records): cli-baton routes around it until the reset
                          and notifies you. --relay also starts \`relay --pickup\` in that folder (auto: the check the session
                          or project shows; with none, the work is checked against what you asked).
@@ -181,7 +181,7 @@ The main path: watch, continue, relay
                          tasks for this project done on usage that would otherwise go unused (use-leftover
                          setting); with no task, the list and why nothing started
   continue [--on codex|claude|agy|gemini] [--from claude|codex|agy|opencode] [--prompt "next step"]
-                         pick up your latest Claude Code, Codex or Antigravity session for this folder: opens the
+                         pick up your latest session for this folder, whichever agent it was in: opens the
                          next agent in this terminal with the handoff loaded; run it again later to
                          carry on elsewhere (the history follows). --show: print the handoff only.
            --keep-going          don't stop after the interrupted task: go on with the rest of what
@@ -195,7 +195,7 @@ The main path: watch, continue, relay
                          the session touched or named, with their top-level symbols (on in a git repo)
   relay "<goal>" [--verify "npm test"] [--on codex,claude] [--max-turns 30] [--max-hours 24]
   relay --pickup [--verify "npm test"] [--from claude|codex|agy|opencode]
-                         finish your latest Claude Code, Codex or Antigravity session for this folder unattended
+                         finish your latest session for this folder unattended, whichever agent it was in
                          (the task that was interrupted; --keep-going: then the rest you asked for)
                          start a long task once and let it finish across your agents: each turn goes
                          to the best ready agent (edits allowed) on a new branch, with a checkpoint
@@ -293,7 +293,7 @@ Setting up and checking
                          the dashboard and report in a temp folder with a fake agent; no model call
   doctor [--live]        environment checks and what each installed CLI version supports;
                          --live also makes one tiny real call per backend (uses quota); it also
-                         reads the newest Claude Code, Codex and Antigravity logs (never changing them) and names
+                         reads the newest logs of Claude Code, Codex, Antigravity and OpenCode, unchanged, and names
                          any kind of record cli-baton doesn't know yet, with the CLI version
   status                 target states (ready / cooling until … / unavailable) and aliases
   detect                 list the CLIs and API keys found on this machine, and the aliases built from them
@@ -483,7 +483,7 @@ async function main() {
       if (watcher && !flags.has("--yes") && process.stdin.isTTY && process.stdout.isTTY) {
         const st = await import("../src/settings.js");
         if (st.settingsBroken()) console.log(`\n! ${st.settingsBroken()}`);
-        else if (!st.settingValue("takeover", { startup: (await import("../src/autostart.js")).startsRelays() }).value && await ask("\nWhen Claude Code, Codex or Antigravity stops at its usage limit, should cli-baton finish the task by itself on your other agents? (you can change it later: cli-baton settings)")) {
+        else if (!st.settingValue("takeover", { startup: (await import("../src/autostart.js")).startsRelays() }).value && await ask("\nWhen Claude Code, Codex, Antigravity or OpenCode stops at its usage limit, should cli-baton finish the task by itself on your other agents? (you can change it later: cli-baton settings)")) {
           st.setUserSetting("takeover", "on");
           console.log("✓ takeover is on: at a limit, the watcher starts a relay to finish the task.");
           await takeoverTurnedOn();
@@ -949,7 +949,7 @@ async function main() {
         return pb.startPolling({ dir: defaultSharedDir(), channel, act: pb.buttonActions({ sharedDir: defaultSharedDir(), resume: async ({ cwd, id }) => { const r = launchResume({ cwd, id: id ?? "" }); if (r?.pid) console.log(`  a phone button resumed the relay in ${cwd} (pid ${r.pid})`); return r; } }), onError: (e) => console.error(`watch: Telegram buttons: ${String(e?.message ?? e).replace(/bot\d+:[\w-]+/g, "bot<token>")}`) });
       })();
       const how = verify && settingsLib.settingValue("takeover", how0()).value ? `; a wall starts "relay --pickup${verify === "auto" ? "" : ` --verify ${JSON.stringify(verify)}`}" in that folder` : settingsLib.settingValue("takeover", how0()).value ? "; a wall starts a relay in that folder (your takeover setting)" : "";
-      console.log(`Watching Claude Code, Codex and Antigravity for usage limits${how}. Ctrl-C to stop.`);
+      console.log(`Watching Claude Code, Codex, Antigravity and OpenCode for usage limits${how}. Ctrl-C to stop.`);
       // A computer where none was used yet (found by a new user's first command, D-236): not an error.
       if (!w.watching) console.log("None of them has been used on this computer yet; watching starts with the first session.");
       const alive = setInterval(() => {}, 3600000); // with no folder to watch, nothing else keeps this running
@@ -1909,7 +1909,7 @@ Then run \`${SELF} detect\` again. \`${SELF} doctor\` explains anything that loo
         };
         try {
           console.log("A few questions; press Enter to keep what is in brackets.\n");
-          await askFor("takeover", "When Claude Code, Codex or Antigravity stops at its usage limit, should cli-baton finish the task by itself? (on/off)");
+          await askFor("takeover", "When Claude Code, Codex, Antigravity or OpenCode stops at its usage limit, should cli-baton finish the task by itself? (on/off)");
           await askFor("hand-over", "Near the limit (95%), may a session you use hand its task over before it is cut off? off (only a warning), ask (a Hand over now button) or auto");
           await askFor("permissions", "What may agents do without asking? auto (they check risky commands themselves), safe (edits and tests only) or full (anything)");
           await askFor("quiet-hours", "Hours with no phone messages, like 22:00-07:00 (none for any time)");

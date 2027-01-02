@@ -1,10 +1,11 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, mkdirSync, realpathSync } from "node:fs";
+import { mkdtempSync, mkdirSync, readdirSync, realpathSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { openCodeDbPath, openCodeDbSessions, exportFromDb } from "../src/opencode-db.js";
+import { exportFileFromDb, exportFromDb, openCodeDbPath, openCodeDbSessions } from "../src/opencode-db.js";
 import { fromOpenCodeExport } from "../src/agent-logs.js";
+import { addSession } from "./fakes/opencode-store.mjs";
 
 /** An OpenCode Desktop database in the real tables' shape (columns cli-baton reads), with one session. */
 async function desktopDb(project) {
@@ -48,4 +49,27 @@ test("OpenCode Desktop: its sessions for a folder are found in its database and 
   assert.equal(turns[1].actor.model, "opencode/big-pickle");
   // No database: no sessions, no error.
   assert.deepEqual(await openCodeDbSessions(project, { XDG_DATA_HOME: mkdtempSync(join(tmpdir(), "oc-none-")) }), []);
+});
+
+test("its database is looked for where OpenCode keeps it: on Windows under USERPROFILE, whatever HOME says", () => {
+  const at = join(".local", "share", "opencode", "opencode.db"), env = { HOME: "/home/a", USERPROFILE: "/users/b" };
+  assert.equal(openCodeDbPath(env, "win32"), join("/users/b", at));
+  assert.equal(openCodeDbPath(env, "linux"), join("/home/a", at));
+  assert.equal(openCodeDbPath({ ...env, XDG_DATA_HOME: "/data" }, "win32"), join("/data", "opencode", "opencode.db"));
+});
+
+test("a session's copy is the newest one, and old copies don't pile up", async () => {
+  const root = mkdtempSync(join(tmpdir(), "oc-copies-")), env = { XDG_DATA_HOME: join(root, "data"), CLI_BATON_STATE_DIR: join(root, "state") }, dir = join(root, "state", "work", "opencode");
+  mkdirSync(dir, { recursive: true });
+  for (const [name, days] of [["ses_old.json", 40], ["ses_lately.json", 2]]) { writeFileSync(join(dir, name), "{}"); const at = Date.now() / 1000 - days * 86400; utimesSync(join(dir, name), at, at); }
+  addSession(root, { id: "ses_1", cwd: root, steps: [{ at: Date.now(), asked: "Hello" }] });
+  assert.equal(await exportFileFromDb("ses_1", env), join(dir, "ses_1.json"));
+  assert.deepEqual(readdirSync(dir).sort(), ["ses_1.json", "ses_lately.json"]);
+});
+
+test("the newest session of a folder is the one that last did something, not the one last asked something", async () => {
+  const root = realpathSync.native(mkdtempSync(join(tmpdir(), "oc-newest-"))), env = { XDG_DATA_HOME: join(root, "data") }, now = Date.now(), MIN = 60000;
+  addSession(root, { id: "ses_long", cwd: root, steps: [{ at: now - 90 * MIN, asked: "The whole shop" }, { at: now - 5 * MIN, edited: join(root, "a.js") }] });
+  addSession(root, { id: "ses_short", cwd: root, steps: [{ at: now - 30 * MIN, asked: "A question" }, { at: now - 29 * MIN, said: "An answer" }] });
+  assert.deepEqual((await openCodeDbSessions(root, env)).map((s) => [s.id, now - s.mtime]), [["ses_long", 5 * MIN], ["ses_short", 29 * MIN]]);
 });

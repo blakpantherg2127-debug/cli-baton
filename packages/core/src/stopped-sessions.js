@@ -1,4 +1,4 @@
-// Claude Code, Codex and Antigravity sessions that stopped at a usage limit and weren't finished: what the
+// Claude Code, Codex, Antigravity and OpenCode sessions that stopped at a usage limit and weren't finished: what the
 // dashboard offers to finish with one click (`relay --pickup`). Read only, from the agents' own logs,
 // the same way `watch` finds walls; nothing is written.
 import { existsSync, readdirSync, statSync, openSync, readSync, closeSync } from "node:fs";
@@ -8,6 +8,7 @@ import { claudeUserTurn, claudeQueuedLine, claudeQueuedMessage } from "./spec.js
 import { wallInLog } from "./watch.js";
 import { isOwnPrompt } from "./handoff.js";
 import { agyAsk, agySessions, agyWall } from "./agy-store.js";
+import { openCodeAsk, openCodeWalls } from "./opencode-db.js";
 
 /** A session that went on after its wall (the limit reset and the user carried on) isn't stopped. */
 const STOPPED_WITHIN_MS = 10 * 60000;
@@ -58,7 +59,7 @@ function codexMeta(file) {
 
 /** The last thing the user asked in a log's tail (up to 160 characters), so the session is recognizable. */
 export function lastAsk(file, tool) {
-  if (tool === "agy") return clipAsk(agyAsk(file)?.replace(/\s+/g, " ").trim() || null);
+  if (tool === "agy" || tool === "opencode") return clipAsk((tool === "agy" ? agyAsk(file) : openCodeAsk(file))?.replace(/\s+/g, " ").trim() || null);
   let fd;
   try { fd = openSync(file, "r"); } catch { return null; }
   try {
@@ -121,6 +122,10 @@ export function stoppedSessions({ env = process.env, now = Date.now(), hours = 2
     const w = agyWall(s);
     if (!w || !s.cwd || !existsSync(s.cwd) || handled("agy", s.id)) continue;
     out.push({ tool: "agy", file: s.file, sessionId: s.id, cwd: s.cwd, window: null, until: w.until, at: w.ts, ask: lastAsk(s.file, "agy") });
+  }
+  for (const w of openCodeWalls(env, { since, now }).slice(0, perTool)) {
+    if (!existsSync(w.cwd) || handled("opencode", w.sessionId)) continue;
+    out.push({ tool: "opencode", file: w.file, sessionId: w.sessionId, cwd: w.cwd, window: null, until: w.until, at: w.ts, ask: lastAsk(w.file, "opencode"), ...(w.waits ? { note: "If OpenCode is still open, it goes on by itself when the limit resets: press Esc there first." } : {}) });
   }
   return out.sort((a, b) => b.at - a.at);
 }

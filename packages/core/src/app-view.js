@@ -197,7 +197,7 @@ function needsList(report, now, clock, agents = []) {
     const setup = x.noGit ? gitSetupPart(x) : null;
     if (setup?.can) actions.push({ label: "Set it up", path: "/git-setup", body: { cwd: x.cwd, files: x.gitSetup.files, leftOut: (x.gitSetup.leftOut ?? []).map((l) => l.path) } });
     actions.push({ label: "Not now", path: "/dismiss", body: { session: `${x.tool}|${x.sessionId}` } });
-    out.push({ kind: "stopped", title: `${name} stopped at its limit in ${place}`, line: x.ask ? quoted(x.ask) : null, until: x.until ?? null, why: setup ? NEEDS_GIT : x.why ?? null, at: x.at ?? null, headline: x.why ? `${name} stopped at its limit in ${place}.` : nobody ? `${name} stopped at its limit in ${place}. No other agent can take over: ${nobody}.` : `${name} stopped at its limit in ${place}. Another agent can finish it.`, actions,
+    out.push({ kind: "stopped", title: `${name} stopped at its limit in ${place}`, line: [x.ask ? quoted(x.ask) : null, x.note].filter(Boolean).join(" ") || null, until: x.until ?? null, why: setup ? NEEDS_GIT : x.why ?? null, at: x.at ?? null, headline: x.why ? `${name} stopped at its limit in ${place}.` : nobody ? `${name} stopped at its limit in ${place}. No other agent can take over: ${nobody}.` : `${name} stopped at its limit in ${place}. Another agent can finish it.`, actions,
       ...(setup ? { gitSetup: setup.part, commands: setup.commands } : {}) });
   }
   for (const h of report.handOvers ?? []) {
