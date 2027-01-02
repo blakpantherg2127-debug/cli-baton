@@ -85,6 +85,7 @@ test("Gemini quota messages seen for real are QUOTA_LIMIT, not generic errors", 
   assert.equal(classifyText("acp agent session/prompt failed: You have exhausted your daily quota on this model.").code, "QUOTA_LIMIT");
   // What Google's work accounts get most, and an API key without credit (from the real Gemini CLI 0.74.0).
   assert.equal(classifyText("You have exhausted your capacity on this model. Your quota will reset after 3h12m5s.").code, "QUOTA_LIMIT");
+  for (const t of ["Connection reset after 30 seconds of inactivity", "Stream reset after 3 retries"]) assert.notEqual(classifyText(t).code, "QUOTA_LIMIT", t);
   assert.equal(parseResetTime("You have exhausted your capacity on this model. Your quota will reset after 3h12m5s.", new Date(0)), (3 * 3600 + 12 * 60 + 5) * 1000);
   assert.equal(classifyText("Your prepayment credits are depleted. Please go to AI Studio to manage your project and billing.").code, "INSUFFICIENT_BALANCE");
   assert.equal(classifyText("No capacity available for model gemini-3-pro on the server").cls, "transient");

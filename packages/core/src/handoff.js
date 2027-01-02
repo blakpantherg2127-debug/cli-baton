@@ -467,6 +467,8 @@ const isStep = (t) => BARE.test(t.trim()) || (RE.step.test(t) && t.split(/\s+/).
  */
 const OWN_PROMPT = /^(?:#{1,3} (?:System|Brief from cli-baton|Project memory|Handoff)\b|Continue the task\.(?:\s|$))/;
 export const isOwnPrompt = (text) => OWN_PROMPT.test(String(text ?? "").trimStart());
+/** What `cli-baton continue` opens an agent with: a person is in that session, though they typed nothing yet. */
+export const opensHandoff = (text) => /^Read \.clibaton\/handoff\.md first/.test(String(text ?? ""));
 
 /** A message that asks for something: at least three words, and not a bare step order. */
 export const isAsk = (text) => { const t = String(text ?? "").trim(); return t !== PICTURE_ONLY && t.split(/\s+/).filter((w) => /\w/.test(w)).length >= 3 && !isStep(t); };

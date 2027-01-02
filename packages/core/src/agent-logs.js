@@ -7,7 +7,7 @@
 //             role in info (1.x, what is released). The 2.x source types its messages instead:
 //             user { text }, assistant { content: [text | reasoning | tool], model }, compaction
 //             { status, summary }, shell { command }, and others that carry no conversation.
-import { SPEC_ID, PRODUCER, KNOWN_RECORDS, jsonLines } from "./spec.js";
+import { SPEC_ID, PRODUCER, KNOWN_RECORDS, fromClaudeCode, fromCodexRollout, jsonLines } from "./spec.js";
 import { GatewayError } from "./errors.js";
 
 KNOWN_RECORDS.pi = new Set(["session", "message", "model_change", "thinking_level_change", "usage", "compaction", "context_edit", "branch_summary", "custom", "custom_message", "label", "session_info"]);
@@ -15,6 +15,9 @@ KNOWN_RECORDS.piRoles = new Set(["user", "assistant", "toolResult", "system", "b
 KNOWN_RECORDS.opencode = new Set(["user", "assistant", "compaction", "shell", "synthetic", "system", "skill", "agent-switched", "model-switched", "location-switched", "idle"]);
 
 KNOWN_RECORDS.gemini = new Set(["user", "gemini", "info", "warning", "error"]);
+
+/** An agent's own log as cli-baton's records: `FROM_LOG[tool](text, { id })`. Antigravity's is a database: `agyRecords`. */
+export const FROM_LOG = { claude: fromClaudeCode, codex: fromCodexRollout, gemini: fromGeminiSession, opencode: fromOpenCodeExport, pi: fromPiSession };
 
 const iso = (t) => (typeof t === "number" && Number.isFinite(t) ? new Date(t).toISOString() : typeof t === "string" && t ? t : null);
 const blockText = (content) => (typeof content === "string" ? content : Array.isArray(content) ? content.filter((c) => c?.type === "text" && typeof c.text === "string").map((c) => c.text).join("\n") : "");
@@ -101,7 +104,7 @@ export function geminiMessages(text) {
     else if (r?.$patch) { for (const p of [r.$patch, ...(r.$patch.updates ?? [])]) patch(p); remove(r.$patch.removeIds ?? []); }
     else if (r?.$set) { if (Array.isArray(r.$set.messages)) all(r.$set.messages); }
     else if (typeof r?.sessionId === "string" && typeof r.projectHash === "string") { head ??= r; if (Array.isArray(r.messages)) all(r.messages); }
-    else if (typeof r?.id === "string") { if (r.type === "error") for (const m of out) by.set(m.id, m); out = []; by.set(r.id, r); }
+    else if (typeof r?.id === "string") { if (geminiRefusal(r)) for (const m of out) by.set(m.id, m); out = []; by.set(r.id, r); }
   }
   return { head, messages: [...by.values()], damaged: damaged.lines };
 }
@@ -111,6 +114,9 @@ export function geminiText(m) {
   const t = (typeof m.content === "string" ? m.content : Array.isArray(m.content) ? m.content.map((c) => (typeof c === "string" ? c : c?.text ?? "")).filter(Boolean).join("\n") : "").trim();
   return /^<session_context>|^\[The previous response was interrupted before it completed\.\]$/.test(t) ? "" : t;
 }
+
+/** Google's words, when the message is an error from it; null for any other error its window showed (a command's, an MCP server's). */
+export const geminiRefusal = (m) => (m?.type === "error" && /^\[API Error: ([\s\S]*?)\](?:\n|$)/.exec(geminiText(m))?.[1].trim()) || null;
 
 /** A Gemini CLI session file as cli-baton records (D-415). */
 export function fromGeminiSession(text, { id } = {}) {

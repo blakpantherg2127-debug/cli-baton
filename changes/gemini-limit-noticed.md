@@ -15,5 +15,6 @@
   `--from gemini`, only a session you typed in is picked up.
   - A message is written again under the same id as it grows: the last version counts. A request refused at once is taken
     out of Gemini CLI's own history right before the error; cli-baton keeps it, because that is what is left to do.
+  - Its window shows other errors the same way (a command's, an MCP server's): only Google's, "[API Error: …]", count.
   - Nothing is written while Gemini CLI asks "another model, or stop?", or while it tries again by itself, so nothing is
     told then.

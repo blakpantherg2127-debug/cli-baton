@@ -40,7 +40,19 @@ test("a refusal counts once Pi gave up, with the company, the reset it named and
   assert.equal(look([{ at: t + MIN, refused: "You have hit your ChatGPT usage limit (plus plan). Try again in ~143 min." }]).wall.until, t + MIN + 143 * MIN);
   for (const other of ['401: {"message":"Invalid API key"}', '529 {"type":"error","error":{"type":"overloaded_error","message":"Overloaded"}}', "terminated"]) assert.equal(look([{ at: t + MIN, refused: other }]).wall, null, other);
   assert.equal(look([{ at: t + MIN, refused: LIMIT }, { at: t + 2 * MIN, asked: "Go on with the other model" }]).wall, null, "you went on");
+  // A wait of seconds is over by the time anyone could take over; Google names one also when the day's quota is used up.
+  assert.equal(look([{ at: t + MIN, refused: "429 Rate limit reached for gpt-5 on tokens per min (TPM): Limit 30000. Please try again in 8.2s." }]).wall, null);
+  assert.match(new Date(look([{ at: t + MIN, refused: '{"error":{"code":429,"message":"You exceeded your current quota. Please retry in 8.2s.","status":"RESOURCE_EXHAUSTED","details":[{"violations":[{"quotaId":"GenerateRequestsPerDayPerProjectPerModel-FreeTier"}]},{"retryDelay":"8s"}]}}' }]).wall.until).toLocaleTimeString("en-US", { timeZone: "America/Los_Angeles" }), /^12:00:0\d AM$/);
+  // A request worded like one of cli-baton's is still yours; a session it began is its own.
+  assert.ok(look([{ at: t + 1, said: "Done." }, { at: t + 2, asked: "Continue the task." }, { at: t + MIN, refused: LIMIT }]).wall);
+  assert.equal(piWall(piSession(p.home, { id: "ours", cwd: p.cwd, steps: [{ at: t, asked: "### System\nYou are one of several agents." }, { at: t + MIN, refused: LIMIT }] }), { now: t + 2 * MIN }).wall, null);
   assert.equal(look([{ at: t + MIN, refused: LIMIT, again: true }, { at: t + MIN + 2 * SEC, said: "Here it is." }]).wall, null, "it got over it");
+});
+
+test("a session cli-baton continue opened Pi with is yours, though its request came on the command line", () => {
+  const p = place(), t = now() - 10 * MIN, look = (asked) => piWall(piSession(p.home, { id: `s${Math.random()}`, cwd: p.cwd, wait: 300, steps: [{ at: t, asked }, { at: t + MIN, refused: LIMIT }] }), { now: t + 2 * MIN }).wall.typed;
+  assert.equal(look("Translate this page"), false);
+  assert.equal(look("Read .clibaton/handoff.md first: it's the handoff from the previous agent on this task. Then check the current state of the repo and continue the task."), true);
 });
 
 test("while Pi tries again it isn't over; Esc there is you stopping it", () => {
@@ -78,6 +90,24 @@ test("the watcher tells of it once; only in a session you typed in does a relay 
     assert.match(typed.message, /^Pi hit its limit on google\/gemini-3\.5-flash \(resets [^)]+\)\. Starting a relay to finish the task on your other agents in /);
     assert.match(atOnce.message, /^Pi hit its limit on google\/gemini-3\.5-flash \(resets [^)]+\)\. To let another agent finish the task: cli-baton relay --pickup --from pi in .*blog\.$/);
   } finally { await gw.close(); }
+});
+
+test("a script's limit doesn't hide yours in the same folder, and no relay is started on a script's request", async () => {
+  const p = place(), walls = [], t = Date.now();
+  const w = watchWalls({ env: p.env, events: false, pollMs: 40, agyMs: 0, onWall: (x) => walls.push(x), onError: (e) => assert.fail(e) });
+  try {
+    const script = (id) => piSession(p.home, { id, cwd: p.cwd, wait: 90, steps: [{ at: Date.now(), asked: "Translate this" }, { at: Date.now(), refused: CREDIT }] });
+    script("script");
+    assert.ok(await until(() => walls.length === 1), JSON.stringify(walls));
+    const claude = { tool: "claude", cwd: p.cwd, file: join(p.home, "c.jsonl") };
+    assert.equal(w.lastStopped(claude), claude, "what a waiting relay finishes is your task");
+    piSession(p.home, { id: "mine", cwd: p.cwd, steps: [{ at: t, asked: "Show the delivery date" }, { at: Date.now(), refused: CREDIT }] });
+    assert.ok(await until(() => walls.length === 2), JSON.stringify(walls));
+    script("script-2");
+    await new Promise((r) => setTimeout(r, 300));
+    assert.deepEqual(walls.map((x) => x.sessionId), ["script", "mine"], "and the script's next one is no news");
+    assert.equal(w.lastStopped(claude).sessionId, "mine");
+  } finally { w.close(); }
 });
 
 test("the app lists it: a program's calls take one line per folder, and Finish it starts with that very session", async () => {

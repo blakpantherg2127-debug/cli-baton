@@ -11,8 +11,9 @@ import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseResetTime } from "./errors.js";
-import { PRODUCER, SPEC_ID } from "./spec.js";
+import { opensHandoff } from "./handoff.js";
 import { homeOf } from "./home.js";
+import { PRODUCER, SPEC_ID } from "./spec.js";
 
 const ASKED = 14, SAID = 15, ERROR = 17;
 /** Kinds of steps seen in real conversations; another one is counted, so a change in the format is said (D-163). */
@@ -89,9 +90,6 @@ function typedIn(dir) {
 
 /** Its first folder. The app writes `file:///c%3A/…`, the terminal version `file:///C:/…`. */
 const folderOf = (uris) => { try { return fileURLToPath(JSON.parse(uris)[0]).replace(/^[a-z]:/, (d) => d.toUpperCase()); } catch { return null; } };
-/** What `cli-baton continue` opens an agent with: a person is in that session, though they typed nothing yet. */
-const OPENED = /^Read \.clibaton\/handoff\.md first/;
-
 /**
  * Antigravity's sessions, newest first: [{ id, file, cwd, at, title, preview, person }]. `person`: somebody typed in it,
  * in the app or in the terminal; false for a program's call of `agy` (a project's worker makes one every half hour, D-218).
@@ -109,7 +107,7 @@ export function agySessions(env = process.env, { since = 0, onError = null } = {
       const at = Date.parse(r.at) || 0, file = join(dir, "conversations", `${r.id}.db`);
       // Each of the two lists names the other's conversations too; its own are the ones in its folder.
       if (at < since || !existsSync(file)) continue;
-      out.push({ id: String(r.id), file, cwd: typed?.get(String(r.id)) ?? folderOf(r.folders), at, title: r.title || null, preview: r.preview || null, person: !typed || typed.has(String(r.id)) || OPENED.test(r.preview ?? "") });
+      out.push({ id: String(r.id), file, cwd: typed?.get(String(r.id)) ?? folderOf(r.folders), at, title: r.title || null, preview: r.preview || null, person: !typed || typed.has(String(r.id)) || opensHandoff(r.preview) });
     }
   }
   return out.sort((a, b) => b.at - a.at);

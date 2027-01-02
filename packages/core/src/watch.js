@@ -1,5 +1,5 @@
-// `cli-baton watch`: notice when Claude Code or Codex hits its usage limit, even when you use them
-// directly, from the vendors' own structured log records:
+// `cli-baton watch`: notice when an agent hits its usage limit, even when you use it directly,
+// from what the agents themselves keep:
 //   Claude Code  assistant record { error: "rate_limit", quotaLimits: { status: "rejected", resetsAt } }
 //   Codex        token_count event { rate_limits: { primary|secondary: { used_percent, resets_at } } }
 //                task_complete event { error: { codex_error_info: "usage_limit_exceeded", message } }
@@ -23,7 +23,7 @@
 // modification time changed (that is where new logs appear). A missed event costs a delay of one
 // sweep, never a missed wall.
 import { watch as fsWatch, openSync, readSync, closeSync, fstatSync, existsSync, readdirSync, statSync } from "node:fs";
-import { basename, join, resolve, sep } from "node:path";
+import { basename, dirname, join, resolve, sep } from "node:path";
 import { PICKED_UP, adapterOf, claudeProjectsDir, codexSessionsDir, piSessionsRoot, sessionLog } from "./locate.js";
 import { parseResetTime } from "./errors.js";
 import { readRelay, relayActive } from "./relay.js";
@@ -46,7 +46,7 @@ const POLL_MS = 2000;                // the sweep that backs up native file even
 const BUSY_MS = 2 * 60000;           // a session that wrote its log this recently is still at work
 const HOLD_MS = 30 * 60000;          // how long a relay waits for one (D-230)
 const AGY_MS = 5000;                 // Antigravity saves at every step: its sessions are looked at this often at most
-const MAX_DIRS = 5000;               // a folder tree larger than this is not swept (events only)
+const MAX_DIRS = 5000;               // an agent's folder tree larger than this is not swept (events only)
 const FULL_EVERY = 15;               // every 15th sweep lists every folder, whatever its mtime says
 
 /** A Claude Code log line → { tool, until, cwd, sessionId, reason } when it records a usage wall. */
@@ -92,7 +92,7 @@ export function codexLine(line) {
  * Native file events do most of the work; a sweep every `pollMs` (default 2 s; 0 turns it off)
  * catches what the events miss. `events: false` turns native events off (tests, network drives).
  * Antigravity keeps its sessions in databases, which the sweep looks into when they changed.
- * @param {{env?: object, onWall: (w: object) => void, onError?: (e: Error) => void, now?: () => number, dirs?: {claude?: string, codex?: string}, pollMs?: number, agyMs?: number, events?: boolean}} o
+ * @param {{env?: object, onWall: (w: object) => void, onAtWork?: (s: {tool: string, cwd: string}) => void, onError?: (e: Error) => void, now?: () => number, dirs?: {claude?: string, codex?: string}, pollMs?: number, agyMs?: number, maxDirs?: number, events?: boolean}} o
  * @returns {{watching: number, busy(wall: object): boolean, lastStopped(wall: object): object, close(): void, scan(file: string, tool: "claude"|"codex"): void, sweep(): void}}
  */
 export function watchWalls(o) {
@@ -104,6 +104,9 @@ export function watchWalls(o) {
   const last = new Map();    // tool|cwd → the wall in force there
   const watchers = [];
 
+  // You are at work there (D-416): told when a session of yours went on. Claude Code and Codex say it themselves, with
+  // onActivity and onUsage.
+  const atWork = (st, at) => { if (!(at > (st.workAt ?? 0))) return; st.workAt = at; o.onAtWork?.({ tool: st.tool, cwd: st.cwd }); };
   const emit = (w, st, log) => {
     if (w.ts && w.ts < startedAt - SKEW_MS) return;     // history, not news
     // A helper agent's limit is its session's: what the user asked is in the session's own log (D-255).
@@ -115,13 +118,14 @@ export function watchWalls(o) {
     // In OpenCode and Pi each company has a limit of its own.
     const place = `${w.tool}${anyCompany(w.tool) ? `:${company(w.model)}` : ""}|${cwd ?? ""}`, prev = last.get(place);
     const same = prev && (w.until == null || prev.until == null ? (w.ts ?? now()) < (prev.until ?? (prev.ts ?? 0) + 3600000) : Math.abs(w.until - prev.until) < SAME_WALL_MS);
-    if (same && (prev.stopped !== false || w.stopped === false)) return;
+    // A limit a script ran into first is told, and starts nothing: your own session's is still news then.
+    if (same && (prev.stopped !== false || w.stopped === false) && (mayStart(prev) || !mayStart(w))) return;
     const until = same ? prev.until ?? w.until : w.until;
-    const key = `${place}|${until ?? `at ${w.ts ?? ""}`}|${w.stopped === false ? "full" : "stopped"}`;
+    const key = `${place}|${until ?? `at ${w.ts ?? ""}`}|${w.stopped === false ? "full" : mayStart(w) ? "stopped" : "told"}`;
     if (seen.has(key)) return;
     seen.add(key);
     last.set(place, { ...w, until });
-    o.onWall({ ...w, until, cwd, sessionId: w.sessionId ?? st.sessionId ?? null, file, ...(helper ? { helper } : {}), ...(same ? { followUp: true } : {}) });
+    o.onWall({ ...w, until, cwd, sessionId: w.sessionId ?? st.sessionId ?? null, file, ...(helper ? { helper } : {}), ...(same && mayStart(prev) ? { followUp: true } : {}) });
   };
 
   function scan(file, tool) {
@@ -158,7 +162,12 @@ export function watchWalls(o) {
       if (st.carry.length > 1024 * 1024) st.carry = null; // a runaway line: resync at the next newline
       // A Claude Code session's folder can change as it works: its newest line has it.
       if (tool === "claude") { const i = text.lastIndexOf('"cwd":"'), m = i >= 0 && /^"cwd":("(?:[^"\\]|\\.)*")/.exec(text.slice(i, i + 2000)); if (m) try { st.cwd = JSON.parse(m[1]); } catch { /* cut off */ } }
-      if (WHOLE[tool]) st.look = true; // its last message says it, for Pi a moment later (D-414)
+      if (WHOLE[tool]) {
+        st.look = true; // its last message says it, for Pi a moment later (D-414)
+        // Whose session it is can be known later than its first line, and a long one isn't read again and again for it.
+        if (st.mine == null && now() - (st.askedAt ?? 0) >= (o.agyMs ?? AGY_MS)) { const s = WHOLE[tool].session(file); st.askedAt = now(); st.mine = s?.ours ? false : s?.typed || null; }
+        if (st.mine && lines.length) atWork(st, now());
+      }
       else for (const line of lines) {
         if (tool === "claude") { const w = claudeWall(line); if (w) emit(w, st, file); }
         else {
@@ -195,15 +204,16 @@ export function watchWalls(o) {
   // Not every file system moves a folder's mtime on time (Windows CI showed one that didn't), so
   // every FULL_EVERY-th sweep lists every known folder anyway: a new log is found within ~30 s.
   const dirs = new Map();     // folder → { mtime, tool }
-  let tooBig = false;
+  const many = new Map(), tooBig = new Set(), maxDirs = o.maxDirs ?? MAX_DIRS; // per agent: one's big tree leaves the others swept
+  const geminiRoot = geminiProjectsDir(env), sessionsIn = (dir, name) => dir === geminiRoot || (dirname(dir) === geminiRoot && name === "chats");
   function listDir(dir, tool, baseline) {
-    if (dirs.size >= MAX_DIRS) { tooBig = true; return; }
+    if ((many.get(tool) ?? 0) >= maxDirs) { tooBig.add(tool); return; }
     let entries;
     try { entries = readdirSync(dir, { withFileTypes: true }); } catch { dirs.delete(dir); return; }
     for (const e of entries) {
       const p = join(dir, e.name);
       if (e.isDirectory()) {
-        if (!dirs.has(p)) { dirs.set(p, { mtime: mtimeOf(p), tool }); listDir(p, tool, baseline); }
+        if (!dirs.has(p) && (tool !== "gemini" || sessionsIn(dir, e.name))) { dirs.set(p, { mtime: mtimeOf(p), tool }); many.set(tool, (many.get(tool) ?? 0) + 1); listDir(p, tool, baseline); }
       } else if (!baseline && e.name.endsWith(".jsonl") && !files.has(p)) {
         // A log that appeared since the last sweep: new to us, so read it from the start.
         const m = mtimeOf(p);
@@ -226,6 +236,7 @@ export function watchWalls(o) {
       const st = files.get(s.file) ?? { tool: "agy" }, w = agyWall(s);
       Object.assign(st, { cwd: s.cwd, sessionId: s.id, seen: w?.ts ?? s.at });
       files.set(s.file, st);
+      atWork(st, s.at);
       if (w && w.ts !== st.wall?.ts) emit(w, st, s.file);
     }
   }
@@ -241,6 +252,7 @@ export function watchWalls(o) {
       const key = `opencode|${s.id}`, st = files.get(key) ?? { tool: "opencode" }, w = walls.find((x) => x.sessionId === s.id);
       Object.assign(st, { cwd: s.cwd, sessionId: s.id, seen: w?.ts ?? s.at });
       files.set(key, st);
+      atWork(st, s.at);
       if (w && w.ts !== st.wall?.ts) emit(w, st, w.file);
     }
   }
@@ -263,8 +275,8 @@ export function watchWalls(o) {
       if (size !== st.offset) scan(f, st.tool);
       if (st.look) try { const { wall, soon } = WHOLE[st.tool].wall(f, { now: now() }); st.look = soon; if (wall && wall.ts !== st.wall?.ts) emit(wall, st, f); } catch (e) { st.look = false; o.onError?.(e); }
     }
-    if (tooBig) return;
     for (const [dir, d] of dirs) {
+      if (tooBig.has(d.tool)) continue;
       const m = mtimeOf(dir);
       if (m === null) { dirs.delete(dir); continue; }
       if (full || m !== d.mtime) { d.mtime = m; listDir(dir, d.tool, false); }
@@ -289,7 +301,7 @@ export function watchWalls(o) {
 
   return {
     busy: (wall) => { sweep(); return here(wall).some(([f, st]) => (wall.helper || f !== wall.file) && !stoppedNow(st) && now() - st.seen < BUSY_MS); },
-    lastStopped: (wall) => here(wall).filter(([, st]) => stoppedNow(st)).map(([, st]) => st).sort((a, b) => b.wallAt - a.wallAt)[0]?.wall ?? wall,
+    lastStopped: (wall) => here(wall).filter(([, st]) => stoppedNow(st) && mayStart(st.wall)).map(([, st]) => st).sort((a, b) => b.wallAt - a.wallAt)[0]?.wall ?? wall,
     get watching() { return (o.events === false ? live.length : watchers.length) + (agyDirs(env).some((d) => existsSync(d)) ? 1 : 0) + (existsSync(openCodeDbPath(env)) ? 1 : 0); },
     scan,
     sweep,
@@ -361,6 +373,8 @@ const WHOLE = { pi: { session: piSession, wall: piWall }, gemini: { session: gem
 /** The agents you use with any company's models: each has a limit of its own, and not all say when it resets. */
 const anyCompany = (tool) => tool === "opencode" || tool === "pi";
 const company = (model) => String(model ?? "").split("/")[0];
+/** Whether a relay may start on it by itself: not on a script's request, one you stopped by hand, or while OpenCode waits. */
+const mayStart = (wall) => wall.typed !== false && !wall.byHand && !wall.waits;
 const isGemini = (model) => /^gemini/i.test(String(model ?? ""));
 
 /**
@@ -386,7 +400,7 @@ export function actOnWall(gw, wall, { notify = () => {}, startRelay = null, refu
   const any = anyCompany(wall.tool), on = any && wall.model ? ` on ${wall.model}` : "", resets = wall.until || !(any || wall.tool === "gemini") ? ` (resets ${when})` : "";
   let relay = null, no = null;
   // Used up but not cut off: the work may be finished, so nothing is started for it (D-227).
-  if (startRelay && wall.cwd && wall.stopped !== false && !wall.waits && !wall.byHand && wall.typed !== false) {
+  if (startRelay && wall.cwd && wall.stopped !== false && mayStart(wall)) {
     if (relayActive(readRelay({ stateDir: projectStateDir(wall.cwd) }))) relay = "running";
     else if ((no = refuse(wall))) relay = "skipped";
     else { const r = startRelay(wall); relay = r === "waiting" ? r : r && r !== "skipped" ? "started" : "skipped"; }

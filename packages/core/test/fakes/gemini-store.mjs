@@ -8,8 +8,8 @@ let n = 0;
 /**
  * Begins a session in `<home>/.gemini/tmp`, or adds to it, and returns its file. `typed`: a person's, in its window (a
  * program's `gemini -p` isn't in logs.json, and a limit leaves nothing in its file). `steps`, in order: { at, asked },
- * { at, said }, { at, edited: file }, { at, ran: command }, { at, refused: "Google's words" }, { at, note } and { at, back }
- * (taken back to before the last request).
+ * { at, said }, { at, edited: file }, { at, ran: command }, { at, refused: "Google's words" }, { at, note }, { at, error } (another
+ * one its window showed) and { at, back } (taken back to before the last request).
  */
 export function geminiSession(home, { id, cwd, typed = true, kind = "main", steps = [], opened = (steps[0]?.at ?? Date.now()) - 6000 }) {
   const dir = join(home, ".gemini", "tmp", basename(cwd)), file = join(dir, "chats", `session-${iso(opened).slice(0, 16).replace(":", "-")}-${id.slice(0, 8)}.jsonl`), log = join(dir, "logs.json");
@@ -36,6 +36,7 @@ export function geminiSession(home, { id, cwd, typed = true, kind = "main", step
       add(s.at, { type: "user", content: [{ functionResponse: { id: `c${mid}`, name: call.name, response: { output: "ok" } } }] });
     } else if (s.back) write({ $rewindTo: asked });
     else if (s.note) add(s.at, { type: "info", content: s.note });
+    else if (s.error) add(s.at, { type: "error", content: s.error });
     else if (typed) {
       // Refused at once, a request is taken out of its history again; the window shows it still.
       if (steps[steps.indexOf(s) - 1]?.asked) write({ $patch: { updates: [], removeIds: [asked] } });

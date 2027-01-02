@@ -43,12 +43,21 @@ test("the limit its window showed counts, with the reset Google named, until you
   assert.equal(look([{ at: t + MIN, refused: "Your prepayment credits are depleted. Please go to AI Studio to manage your project and billing." }]).until, null, "no reset is claimed when none is named");
   for (const other of ["fetch failed", "No capacity available for model gemini-3-pro on the server", "API key not valid. Please pass a valid API key."]) assert.equal(look([{ at: t + MIN, refused: other }]), null, other);
   assert.equal(look([{ at: t + MIN, refused: LIMIT }, { at: t + 2 * MIN, asked: "Go on with the other model" }]), null, "you went on");
+  // Only Google's own refusal is one: its window shows other errors the same way, before and after it.
+  assert.equal(look([{ at: t + MIN, said: "Done." }, { at: t + 2 * MIN, error: "Error during discovery for MCP server 'github': 429 Too Many Requests" }]), null);
+  assert.equal(look([{ at: t + MIN, refused: LIMIT }, { at: t + 2 * MIN, error: "Unknown command: /quota" }]).ts, t + MIN);
+  // A request worded like one of cli-baton's is still yours; a session cli-baton began is its own, until you go on in it.
+  assert.ok(look([{ at: t + 1, said: "Done." }, { at: t + 2, asked: "Continue the task." }, { at: t + MIN, refused: LIMIT }]));
+  assert.ok(look([{ at: t + MIN, refused: LIMIT }], { kind: "main" }));
   assert.equal(look([{ at: t + MIN, refused: LIMIT }], { kind: "subagent" }), null);
   assert.equal(look([{ at: t + MIN, refused: LIMIT }], { typed: false }), null, "a program's leaves nothing about it");
 });
 
 test("its session as a transcript: each message once, in its last version, without what Gemini CLI says to itself", () => {
   const p = place(), t = now() - 10 * MIN, file = geminiSession(p.home, { id: "5d5c314b-1", cwd: p.cwd, steps: [{ at: t, asked: "Show the delivery date" }, { at: t + SEC, edited: join(p.cwd, "date.js") }, { at: t + 2 * SEC, ran: "npm test" }, { at: t + 3 * SEC, said: "It shows now." }, { at: t + 4 * SEC, asked: "No, forget that" }, { at: t + 5 * SEC, back: true }, { at: t + 6 * SEC, asked: "Now the cart" }, { at: t + 7 * SEC, refused: LIMIT }] });
+  // Taken back is taken back, whatever its window showed next; only a request Google refused at once stays (the last one).
+  const back = geminiSession(p.home, { id: "7e5c314b-1", cwd: p.cwd, steps: [{ at: t, asked: "Show the delivery date" }, { at: t + SEC, said: "It shows now." }, { at: t + 2 * SEC, asked: "Delete the old orders" }, { at: t + 3 * SEC, said: "Gone." }, { at: t + 4 * SEC, back: true }, { at: t + 5 * SEC, error: "Unknown command: /quota" }] });
+  assert.deepEqual(fromGeminiSession(readFileSync(back, "utf8")).filter((x) => x.type === "turn" && x.role === "user").map((x) => x.text), ["Show the delivery date"]);
   appendFileSync(file, `${JSON.stringify({ id: "x1", timestamp: new Date(t + 8 * SEC).toISOString(), type: "gemini", content: [{ text: "[The previous response was interrupted before it completed.]" }] })}\n${JSON.stringify({ id: "x2", timestamp: new Date(t + 9 * SEC).toISOString(), type: "future_kind", content: "?" })}\n`);
   const r = fromGeminiSession(readFileSync(file, "utf8"));
   assert.deepEqual(r.filter((x) => x.type === "turn").map((x) => [x.role, x.text]), [["user", "Show the delivery date"], ["assistant", "I'll do that."], ["assistant", "I'll do that."], ["assistant", "It shows now."], ["user", "Now the cart"]]);
@@ -82,6 +91,18 @@ test("the watcher tells of it once, rests Gemini CLI and starts a relay on anoth
     assert.match(r.message, /^Gemini CLI hit its limit \(resets [^)]+\)\. Starting a relay to finish the task on your other agents in .*Shop\.$/);
     assert.match(act({ ...walls[0], until: null }).message, /^Gemini CLI hit its limit\. Starting/, "no time is named when Google named none");
   } finally { await gw.close(); }
+});
+
+test("many Gemini CLI projects don't keep Claude Code's new sessions from being noticed", async () => {
+  const p = place(), walls = [], t = now();
+  for (let i = 0; i < 9; i++) mkdirSync(join(p.home, ".gemini", "tmp", `p${i}`, "chats"), { recursive: true });
+  const claude = join(p.home, ".claude", "projects", "shop");
+  mkdirSync(claude, { recursive: true });
+  const w = watchWalls({ env: p.env, events: false, pollMs: 40, agyMs: 0, maxDirs: 6, onWall: (x) => walls.push(x), onError: (e) => assert.fail(e) });
+  try {
+    writeFileSync(join(claude, "c1a0de00-0000-4000-8000-000000000001.jsonl"), JSON.stringify({ type: "assistant", error: "rate_limit", cwd: p.cwd, sessionId: "c1", timestamp: new Date().toISOString(), quotaLimits: { status: "rejected", resetsAt: (t + HOUR) / 1000 }, message: { content: [] } }) + "\n");
+    assert.ok(await until(() => walls.length === 1, 3000), "told");
+  } finally { w.close(); }
 });
 
 test("the app lists it, and Finish it starts with that very session", async () => {
