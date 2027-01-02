@@ -16,7 +16,7 @@ import { stoppedSessions } from "./stopped-sessions.js";
 import { ownerSession, continuationTargets, relayPlace } from "./continue.js";
 import { readModelOrder } from "./model-order.js";
 import { preferredTier } from "./tiers.js";
-import { PICKED_UP, claudeProjectsDir } from "./locate.js";
+import { PICKED_UP, claudeProjectsDir, folderKey } from "./locate.js";
 import { join, resolve, basename, dirname, extname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { tokenMatches } from "./server.js";
@@ -85,12 +85,6 @@ export function projectFolders({ registryDir = null, cwd = null } = {}) {
 export function projectName(p) {
   try { return basename(realpathSync.native(p)); } catch { return basename(p); }
 }
-/** A folder's one spelling: links and 8.3 short names resolved, case folded on Windows. */
-function folderKey(p) {
-  let d = p;
-  try { d = realpathSync.native(p); } catch { /* gone: compare as written */ }
-  return process.platform === "win32" ? d.toLowerCase() : d;
-}
 
 /** Why no relay can finish a stopped session (its folder has no git, D-295): { why, hint }; { work }: it worked on a project inside; or {}. Read once per stop. */
 const places = new Map();
@@ -107,7 +101,7 @@ function noRelay(x, env = process.env) {
 // The page gets counts and what is left out, never the list of files.
 const setupPlans = new Map();
 function setupPlanFor(cwd) {
-  const k = samePath(cwd), hit = setupPlans.get(k);
+  const k = folderKey(cwd), hit = setupPlans.get(k);
   // "Git is missing" isn't kept: once git is installed (Install Git on a Mac), the next look finds it (D-393).
   if (hit?.plan?.git === false) { setupPlans.delete(k); gitSetupPlan(cwd).then((p) => { setupPlans.set(k, { plan: p }); }, () => {}); return summarize(hit.plan); }
   if (hit) return hit.plan ? summarize(hit.plan) : null;
@@ -139,7 +133,6 @@ function fullCheck(st, v) {
 }
 // Folders of cli-baton's own runs (its worktrees, the bench, test temp folders): never offered for pickup.
 const OWN_DIRS = /[\\/]cli-baton[\\/]worktrees[\\/]|cli-baton-real-repos-runs|[\\/]\.test-tmp[\\/]/i;
-const samePath = (p) => { const r = resolve(String(p)).replace(/[\\/]+$/, ""); return process.platform === "win32" ? r.toLowerCase() : r; };
 /** Whether `branch` is already in `into` (true), not yet (false), or gone (null: deleted, or merged and deleted). */
 export function mergedInto(repo, branch, into) {
   return new Promise((ok) => execFile("git", ["-C", repo, "merge-base", "--is-ancestor", branch, into], { timeout: 10000, windowsHide: true }, (e) => ok(!e ? true : e.code === 1 ? false : null)));
@@ -379,10 +372,10 @@ export async function dashboardReport(gw, { cwds = [], projects = null, now = Da
   if (sessions) {
     try {
       const picked = new Set(states.map((x) => x.pickedUp?.nativeId).filter(Boolean).map(String));
-      const busy = new Set(active.filter((r) => r.phase === "running" || r.phase === "waiting").map((r) => samePath(r.path ?? "")));
+      const busy = new Set(active.filter((r) => r.phase === "running" || r.phase === "waiting").map((r) => folderKey(r.path ?? "")));
       const gone = new Set(dismissedSessions(gw));
       stopped = stoppedSessions({ env: gw.env ?? process.env, now, handled: (tool, id) => picked.has(String(id)) || gone.has(`${tool}|${id}`) || Boolean(ownerSession(gw, id)) })
-        .filter((x) => !OWN_DIRS.test(x.cwd)).map((x) => ({ ...x, busy: busy.has(samePath(x.cwd)), ...noRelay(x, gw.env) }));
+        .filter((x) => !OWN_DIRS.test(x.cwd)).map((x) => ({ ...x, busy: busy.has(folderKey(x.cwd)), ...noRelay(x, gw.env) }));
     } catch { stopped = []; }
     // A folder that isn't a git project yet: what "Set it up" would commit, shown before it is pressed.
     for (const x of stopped) if (x.noGit) x.gitSetup = setupPlanFor(x.cwd);
@@ -1307,13 +1300,13 @@ export async function serveDashboard({ gateway, token, host = "127.0.0.1", port 
         const cwd = typeof ask?.cwd === "string" ? ask.cwd : "";
         if (!cwd) return send(400, { ok: false, reason: "a folder is needed" });
         const d = await dashboardReport(gateway, { cwds: typeof cwds === "function" ? cwds() : cwds, quota: false, events: false, ...(alive ? { alive } : {}) });
-        const s = d.stopped.find((x) => x.noGit && samePath(x.cwd) === samePath(cwd));
+        const s = d.stopped.find((x) => x.noGit && folderKey(x.cwd) === folderKey(cwd));
         if (!s) return send(404, { ok: false, reason: "not the folder of a stopped session this dashboard lists without git" });
         // What the page showed: a folder that changed since is shown again, not committed.
         const expect = { files: Number(ask?.files), leftOut: Array.isArray(ask?.leftOut) ? ask.leftOut.map(String) : [] };
-        try { const r = await gitSetup(s.cwd, { expect }); setupPlans.delete(samePath(s.cwd)); places.clear(); return send(200, { ok: true, files: r.files }); }
+        try { const r = await gitSetup(s.cwd, { expect }); setupPlans.delete(folderKey(s.cwd)); places.clear(); return send(200, { ok: true, files: r.files }); }
         catch (e) {
-          if (e.changed) setupPlans.set(samePath(s.cwd), { plan: e.plan });
+          if (e.changed) setupPlans.set(folderKey(s.cwd), { plan: e.plan });
           return send(e.status ?? 500, { ok: false, ...(e.changed ? { changed: true } : {}), reason: gateway.redact(String(e.message ?? e)) });
         }
       }
@@ -1326,7 +1319,7 @@ export async function serveDashboard({ gateway, token, host = "127.0.0.1", port 
         const { cwd, tool, session } = ask ?? {};
         if (typeof cwd !== "string" || typeof tool !== "string" || typeof session !== "string" || !cwd || !session) return send(400, { ok: false, reason: "a folder, a tool and a session id are needed" });
         const d = await dashboardReport(gateway, { cwds: typeof cwds === "function" ? cwds() : cwds, quota: false, events: false, ...(alive ? { alive } : {}) });
-        const s = d.stopped.find((x) => x.tool === tool && String(x.sessionId) === session && samePath(x.cwd) === samePath(cwd));
+        const s = d.stopped.find((x) => x.tool === tool && String(x.sessionId) === session && folderKey(x.cwd) === folderKey(cwd));
         if (!s) return send(404, { ok: false, reason: "not a stopped session this dashboard lists" });
         if (s.busy) return send(409, { ok: false, reason: "a relay is already running in that folder" });
         if (s.why) return send(409, { ok: false, reason: `${s.why}. ${s.hint ?? ""}`.trim() });

@@ -3,12 +3,13 @@
 // parsing and no model call. A one-stat gate keeps `continue` fast: agy is asked only when its
 // conversation store changed after the newest Claude Code / Codex session for the folder.
 import { statSync } from "node:fs";
-import { join, resolve } from "node:path";
+import { join } from "node:path";
 import { homedir } from "node:os";
 import { RpcClient } from "./rpc.js";
 import { SPEC_ID, KNOWN_RECORDS } from "./spec.js";
 import { ACP_PROTOCOL_VERSION } from "./adapters/acp.js";
 import { homeOf } from "./home.js";
+import { folderKey } from "./locate.js";
 
 const PRODUCER = { name: "cli-baton", importedFrom: "agy" };
 
@@ -25,10 +26,7 @@ export function agyActivityMs(env = process.env) {
   return t;
 }
 
-const samePath = (a, b) => {
-  const n = (p) => resolve(String(p ?? "")).replace(/[\\/]+$/, "");
-  return process.platform === "win32" ? n(a).toLowerCase() === n(b).toLowerCase() : n(a) === n(b);
-};
+const samePath = (a, b) => folderKey(a ?? "") === folderKey(b ?? "");
 
 async function withAcp({ bin, args = ["acp"], env, timeoutMs = 30000 }, fn) {
   const updates = [];

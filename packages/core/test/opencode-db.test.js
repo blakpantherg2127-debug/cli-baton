@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, mkdirSync, readdirSync, realpathSync, utimesSync, writeFileSync } from "node:fs";
+import { mkdtempSync, mkdirSync, readdirSync, realpathSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { exportFileFromDb, exportFromDb, openCodeDbPath, openCodeDbSessions } from "../src/opencode-db.js";
@@ -38,7 +38,9 @@ async function desktopDb(project) {
 test("OpenCode Desktop: its sessions for a folder are found in its database and read like an export (D-183)", async () => {
   const project = realpathSync(mkdtempSync(join(tmpdir(), "oc-proj-")));
   const env = await desktopDb(project);
-  const list = await openCodeDbSessions(project, env);
+  const list = await openCodeDbSessions(project, env), link = join(mkdtempSync(join(tmpdir(), "oc-link-")), "by another name");
+  symlinkSync(project, link, process.platform === "win32" ? "junction" : "dir");
+  assert.deepEqual(await openCodeDbSessions(link, env), list, "one folder, whatever it is called");
   assert.deepEqual(list.map((s) => s.id), ["ses_one"], "only this folder's");
   const ex = await exportFromDb("ses_one", env);
   assert.equal(ex.info.location.directory, project.replace(/\\/g, "/"));

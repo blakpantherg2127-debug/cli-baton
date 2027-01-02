@@ -2,7 +2,7 @@
 // unused, each "don't start" and "stop now" rule on its own with a fake clock. Stand-in agents, temp folders.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, writeFileSync, readFileSync } from "node:fs";
+import { mkdtempSync, symlinkSync, writeFileSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { execFileSync, spawnSync } from "node:child_process";
@@ -28,6 +28,8 @@ test("the list: saved per project, numbered from 1, removed by number; an empty 
   addLater(dir, a, "  write the changelog  ");
   assert.deepEqual(laterFor(dir, a).map((t) => t.task), ["add a dark mode", "write the changelog"]);
   assert.throws(() => addLater(dir, a, "   "), /say the task/);
+  symlinkSync(a, join(b, "a by another name"), process.platform === "win32" ? "junction" : "dir");
+  assert.equal(laterFor(dir, join(b, "a by another name")).length, 2, "one folder, whatever it is called");
   assert.equal(removeLater(dir, a, 2).task, "write the changelog");
   assert.equal(removeLater(dir, a, 5), null);
   assert.equal(readLater(dir).length, 2);

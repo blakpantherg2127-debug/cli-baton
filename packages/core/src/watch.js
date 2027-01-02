@@ -23,8 +23,8 @@
 // modification time changed (that is where new logs appear). A missed event costs a delay of one
 // sweep, never a missed wall.
 import { watch as fsWatch, openSync, readSync, closeSync, fstatSync, existsSync, readdirSync, statSync } from "node:fs";
-import { basename, dirname, join, resolve, sep } from "node:path";
-import { PICKED_UP, adapterOf, claudeProjectsDir, codexSessionsDir, piSessionsRoot, sessionLog } from "./locate.js";
+import { basename, dirname, join, sep } from "node:path";
+import { PICKED_UP, adapterOf, claudeProjectsDir, codexSessionsDir, folderKey, piSessionsRoot, sessionLog } from "./locate.js";
 import { parseResetTime } from "./errors.js";
 import { readRelay, relayActive } from "./relay.js";
 import { projectStateDir } from "./project-folder.js";
@@ -296,7 +296,8 @@ export function watchWalls(o) {
   // the other. `busy` is one still writing its log, apart from the stopped session's own helpers';
   // `lastStopped` is the wall of the session that stopped last, which has the folder's newest work.
   // When a helper hit the limit first, its session and the other helpers are still at work (D-255).
-  const here = (wall) => [...files].filter(([f, st]) => st.cwd && samePath(st.cwd, wall.cwd) && !(wall.file && !wall.helper && f.startsWith(wall.file.replace(/\.jsonl$/, "") + sep)));
+  const keyOf = (st) => { if (st.keyed !== st.cwd) { st.keyed = st.cwd; st.key = folderKey(st.cwd); } return st.key; }; // asked of the disk once per session
+  const here = (wall) => !wall.cwd ? [] : [...files].filter(([f, st]) => st.cwd && keyOf(st) === folderKey(wall.cwd) && !(wall.file && !wall.helper && f.startsWith(wall.file.replace(/\.jsonl$/, "") + sep)));
   const stoppedNow = (st) => st.wallAt != null && st.seen - st.wallAt < SKEW_MS;
 
   return {
@@ -309,8 +310,6 @@ export function watchWalls(o) {
   };
 }
 
-const samePath = (a, b) => { const n = (p) => { const r = resolve(String(p)); return process.platform === "win32" ? r.toLowerCase() : r; }; return Boolean(a && b) && n(a) === n(b); };
-
 const holding = new Set(); // folders where a relay is waiting
 /** How many relays are waiting for another session to stop. */
 export const waitingToStart = () => holding.size;
@@ -320,7 +319,7 @@ export const waitingToStart = () => holding.size;
  * "busy" (the other session never stopped) or "reset" (the limit reset first, so the agent goes on itself).
  */
 export function startWhenQuiet(wall, { busy, lastStopped = (w) => w, start, onEnd = () => {}, now = Date.now, everyMs = 15000, holdMs = HOLD_MS }) {
-  const place = `${resolve(String(wall.cwd))}`;
+  const place = folderKey(wall.cwd);
   if (holding.has(place)) return "waiting";
   if (!busy(wall)) return start(wall) ? "started" : "skipped";
   holding.add(place);

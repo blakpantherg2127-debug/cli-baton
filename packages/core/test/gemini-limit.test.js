@@ -3,7 +3,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { appendFileSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { appendFileSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -91,6 +91,18 @@ test("the watcher tells of it once, rests Gemini CLI and starts a relay on anoth
     assert.match(r.message, /^Gemini CLI hit its limit \(resets [^)]+\)\. Starting a relay to finish the task on your other agents in .*Shop\.$/);
     assert.match(act({ ...walls[0], until: null }).message, /^Gemini CLI hit its limit\. Starting/, "no time is named when Google named none");
   } finally { await gw.close(); }
+});
+
+test("another agent at work in that folder counts as one, also by another name of the folder", async () => {
+  const p = place(), link = join(p.home, "by another name"), claude = join(p.home, ".claude", "projects", "shop");
+  symlinkSync(p.cwd, link, process.platform === "win32" ? "junction" : "dir");
+  mkdirSync(claude, { recursive: true });
+  const w = watchWalls({ env: p.env, events: false, pollMs: 40, agyMs: 0, onWall: () => {}, onError: (e) => assert.fail(e) });
+  try {
+    writeFileSync(join(claude, "c1a0de00-0000-4000-8000-000000000002.jsonl"), JSON.stringify({ type: "user", cwd: link, sessionId: "c2", timestamp: new Date().toISOString(), message: { role: "user", content: "Hello" } }) + "\n");
+    assert.ok(await until(() => w.busy({ tool: "gemini", cwd: p.cwd, file: join(p.home, "g.jsonl") }), 3000), "no relay starts beside it");
+    assert.equal(w.busy({ tool: "gemini", cwd: p.other, file: join(p.home, "g.jsonl") }), false);
+  } finally { w.close(); }
 });
 
 test("many Gemini CLI projects don't keep Claude Code's new sessions from being noticed", async () => {

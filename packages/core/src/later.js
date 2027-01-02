@@ -18,6 +18,7 @@
 import { readFileSync, renameSync, writeFileSync, mkdirSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { randomBytes } from "node:crypto";
+import { folderKey } from "./locate.js";
 
 const MIN = 60000, HOUR = 60 * MIN, WEEK = 7 * 24 * HOUR;
 export const LEFTOVER = { freshMs: 15 * MIN, resetWithinMs: 60 * MIN, startBelow: 70, lastDayMs: 24 * HOUR, lastDayKeepFree: 40, stopAt: 90, quietMs: 30 * MIN };
@@ -28,7 +29,7 @@ export const PAID_KEYS = { claude: ["ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN"]
 // ---- the list ----
 
 export const laterFile = (sharedDir) => join(sharedDir, "later.json");
-const same = (a, b) => (process.platform === "win32" ? resolve(a).toLowerCase() === resolve(b).toLowerCase() : resolve(a) === resolve(b));
+const same = (a, b) => folderKey(a) === folderKey(b);
 
 /** Every saved task, oldest first: [{ id, cwd, task, addedAt, relayId?, started?, runs? }]. */
 export function readLater(sharedDir) {

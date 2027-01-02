@@ -23,8 +23,8 @@
 // answer one. An editor never opens (GIT_EDITOR, -m).
 import { existsSync, mkdtempSync, openSync, closeSync, lstatSync, readdirSync, rmSync, rmdirSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, resolve, relative, isAbsolute } from "node:path";
-import { PICKED_UP } from "./locate.js";
+import { join, resolve } from "node:path";
+import { PICKED_UP, folderKey, insideFolder as inside } from "./locate.js";
 import { runProcess } from "./process.js";
 import { agentsWorking } from "./stopped-sessions.js";
 
@@ -50,7 +50,6 @@ async function git(cwd, args, env = process.env) {
 }
 const sha = async (cwd, ref, env) => { const r = await git(cwd, ["rev-parse", "--verify", "--quiet", `${ref}^{commit}`], env); return r.ok ? r.out.trim() : null; };
 const isAncestor = async (cwd, a, b, env) => Boolean(a && b) && (await git(cwd, ["merge-base", "--is-ancestor", a, b], env)).ok;
-const inside = (dir, p) => { const r = relative(resolve(dir), resolve(p)); return r === "" || (!r.startsWith("..") && !isAbsolute(r)); };
 const many = (n, one, more = `${one}s`) => `${n} ${n === 1 ? one : more}`;
 const names = (list) => `${list.slice(0, 3).join(", ")}${list.length > 3 ? ` and ${many(list.length - 3, "other")}` : ""}`;
 
@@ -69,9 +68,8 @@ async function tooOld(dir, env, need) {
 
 /** One Keep it or Undo it at a time in each folder, whichever task it is for. */
 const working = new Set();
-const lockKey = (dir) => (process.platform === "win32" || process.platform === "darwin" ? resolve(dir).toLowerCase() : resolve(dir));
 async function oneAtATime(dir, fn) {
-  const key = lockKey(dir);
+  const key = folderKey(dir);
   if (working.has(key)) return { ok: false, why: "Something is already being kept or taken out in this folder. Try again in a moment." };
   working.add(key);
   try { return await fn(); } finally { working.delete(key); }
@@ -87,7 +85,7 @@ export function keepPlace(st, projectPath) {
 async function busyWhy(dir, { env, running = [], now = Date.now(), ended = null }) {
   if (running.some((r) => r.path && (inside(dir, r.path) || inside(r.path, dir)))) return "A task is still running in this folder. Try again once it has finished.";
   const agents = agentsWorking({ env, now, ended }).filter((a) => a.cwd && (inside(dir, a.cwd) || inside(a.cwd, dir)));
-  if (agents.length) return `${PICKED_UP[agents[0].tool]} has been working in ${lockKey(agents[0].cwd) === lockKey(dir) ? "this folder" : agents[0].cwd} in the last two minutes. Try again once it has finished.`;
+  if (agents.length) return `${PICKED_UP[agents[0].tool]} has been working in ${folderKey(agents[0].cwd) === folderKey(dir) ? "this folder" : agents[0].cwd} in the last two minutes. Try again once it has finished.`;
   for (const [file, what] of [["MERGE_HEAD", "a merge"], ["rebase-merge", "a rebase"], ["rebase-apply", "a rebase"], ["CHERRY_PICK_HEAD", "a cherry-pick"], ["REVERT_HEAD", "a revert"], ["BISECT_LOG", "a bisect"]]) {
     const p = await git(dir, ["rev-parse", "--git-path", file], env);
     if (p.ok && existsSync(resolve(dir, p.out.trim()))) return `Git is in the middle of ${what} in this folder. Finish it or call it off first (your editor's git panel can do that), then try again.`;

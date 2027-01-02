@@ -7,17 +7,13 @@ import { closeSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, 
 import { dirname, join, resolve } from "node:path";
 import { classifyText, parseResetTime } from "./errors.js";
 import { homeOf } from "./home.js";
+import { folderKey } from "./locate.js";
 import { refusalLine } from "./opencode-log.js";
 import { sqlite } from "./sqlite.js";
 import { defaultSharedDir } from "./state.js";
 
 /** Where OpenCode keeps its database: $XDG_DATA_HOME/opencode, else ~/.local/share/opencode. */
 export const openCodeDbPath = (env = process.env, platform = process.platform) => join(env.XDG_DATA_HOME || join(homeOf(env, platform), ".local", "share"), "opencode", "opencode.db");
-
-const samePath = (a, b) => {
-  const n = (p) => resolve(String(p).replace(/\//g, process.platform === "win32" ? "\\" : "/")).replace(/[\\/]+$/, "");
-  return process.platform === "win32" ? n(a).toLowerCase() === n(b).toLowerCase() : n(a) === n(b);
-};
 
 /** Opens the database read-only, or null (no database, or a Node without SQLite). */
 function open(env) {
@@ -42,9 +38,10 @@ export async function openCodeDbSessions(cwd, env = process.env) {
   const db = open(env);
   if (!db) return [];
   try {
-    const did = activity(db);
+    const did = activity(db), at = folderKey(cwd), here = new Map(); // each folder asked of the disk once
+    const isHere = (dir) => { if (!here.has(dir)) here.set(dir, folderKey(dir) === at); return here.get(dir); };
     return db.prepare("SELECT * FROM session WHERE time_archived IS NULL").all()
-      .filter((s) => s.directory && !s.parent_id && samePath(s.directory, cwd))
+      .filter((s) => s.directory && !s.parent_id && isHere(s.directory))
       .map((s) => ({ tool: "opencode", id: s.id, mtime: did(s).at, title: s.title ?? null }))
       .sort((a, b) => b.mtime - a.mtime);
   } catch { return []; } finally { db.close(); }

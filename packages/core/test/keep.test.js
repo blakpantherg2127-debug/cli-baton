@@ -2,7 +2,7 @@
 // and whenever that can't be done cleanly nothing of theirs changes.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, writeFileSync, readFileSync, mkdirSync, existsSync, chmodSync, utimesSync, rmSync } from "node:fs";
+import { mkdtempSync, writeFileSync, readFileSync, mkdirSync, existsSync, chmodSync, symlinkSync, utimesSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
 import { execFileSync, spawn } from "node:child_process";
@@ -150,6 +150,17 @@ test("an agent at work in the folder above makes Keep it wait, and it says which
   const r = await keepWork(p.box.st, p.dir, { save: p.box.save, env: env(h) });
   assert.equal(r.ok, false);
   assert.ok(r.why.includes(`has been working in ${above} in the last two minutes`), r.why);
+});
+
+test("an agent at work there by another name of the folder (a link, a short name) makes Keep it wait too", async () => {
+  const p = project(), h = home(), other = join(dirname(p.dir), "by another name"), logs = join(h, ".claude", "projects", "x");
+  symlinkSync(p.dir, other, process.platform === "win32" ? "junction" : "dir");
+  mkdirSync(join(p.dir, "src")); mkdirSync(logs, { recursive: true });
+  for (const [cwd, where] of [[other, "this folder"], [join(other, "src"), join(other, "src")]]) {
+    writeFileSync(join(logs, "s.jsonl"), JSON.stringify({ type: "user", cwd }) + "\n");
+    const r = await keepWork(p.box.st, p.dir, { save: p.box.save, env: env(h) });
+    assert.ok((r.why ?? "kept").startsWith(`Claude Code has been working in ${where} in the last two minutes`), r.why ?? "kept");
+  }
 });
 
 test("Keep it refuses work that changed since it was shown", async () => {

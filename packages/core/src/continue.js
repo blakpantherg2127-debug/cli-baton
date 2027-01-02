@@ -7,7 +7,7 @@ import { many } from "./words.js";
 import { join, dirname, basename, resolve } from "node:path";
 import { tmpdir } from "node:os";
 import { readFileSync, statSync, existsSync } from "node:fs";
-import { PICKED_UP, adapterOf, sessionLog, latestSession, claudeProjectsDir, codexSessionsDir, claudeSlug, realPath } from "./locate.js";
+import { PICKED_UP, adapterOf, sessionLog, latestSession, claudeProjectsDir, codexSessionsDir, claudeSlug, folderKey } from "./locate.js";
 import { GatewayError } from "./errors.js";
 import { unknownNote } from "./spec.js";
 import { FROM_LOG } from "./agent-logs.js";
@@ -157,7 +157,7 @@ function newestAgy(gw, sessions, cwd, { after = 0, programs = false } = {}) {
 
 /** An agent's log as cli-baton records, Antigravity's from its own files (D-398). */
 const recordsOf = (tool, file, cwd) => (tool === "agy" ? agyRecords(file, { cwd }) : FROM_LOG[tool](readFileSync(file, "utf8")));
-const sameFolder = (a, b) => { const n = (p) => { const r = realPath(resolve(String(p))); return process.platform === "win32" ? r.toLowerCase() : r; }; return Boolean(a && b) && n(a) === n(b); };
+const sameFolder = (a, b) => Boolean(a && b) && folderKey(a) === folderKey(b);
 
 /**
  * Where the work of a session stopped in a folder without git belongs, when that isn't the folder itself

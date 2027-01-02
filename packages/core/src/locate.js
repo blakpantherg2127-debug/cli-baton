@@ -7,7 +7,7 @@
 //                (D-181; without --from pi, only a session you typed in, D-414)
 //   Gemini CLI:  ~/.gemini/tmp/<project>/chats/session-*.jsonl, the project's path in .project_root (D-415)
 import { existsSync, readdirSync, statSync, openSync, readSync, closeSync, realpathSync } from "node:fs";
-import { basename, dirname, join, posix, resolve } from "node:path";
+import { basename, dirname, isAbsolute, join, posix, relative, resolve } from "node:path";
 import { geminiFiles, geminiSession } from "./gemini-sessions.js";
 import { piSession } from "./pi-sessions.js";
 import { homeOf } from "./home.js";
@@ -37,6 +37,10 @@ export function realPath(p) {
   const at = resolve(String(p));
   try { return realpathSync.native(at); } catch { return dirname(at) === at ? at : join(realPath(dirname(at)), basename(at)); }
 }
+/** One name for a folder, for comparing only: the same through a link, by a short name, or in another case. */
+export const folderKey = (p, platform = process.platform) => { const r = realPath(p); return platform === "win32" || platform === "darwin" ? r.normalize("NFC").toLowerCase() : r; };
+/** Whether `p` is the folder `dir` or in it, whatever name either goes by. */
+export const insideFolder = (dir, p) => { const r = relative(folderKey(dir), folderKey(p)); return !/^\.\.(?:[\\/]|$)/.test(r) && !isAbsolute(r); };
 /** The same for a file: its folder's own name, and the file's as it is (it may be a link itself). */
 export const realFile = (p) => join(realPath(dirname(resolve(String(p)))), basename(String(p)));
 // A Mac writes one folder more ways still (found on GitHub's Mac machines, D-385): a name's accents composed
