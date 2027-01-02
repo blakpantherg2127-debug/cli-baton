@@ -17,7 +17,17 @@ const look = await import(`/app/looks/${lookName}.js`);
 const $ = (id) => document.getElementById(id);
 const app = $("app");
 app.dataset.look = lookName;
-const host = window.chrome?.webview ?? null; // the Windows app's window, when the page runs inside it
+// The app's window, when the page runs inside it: WebView2 on Windows, or WKWebView on a Mac (D-382), which
+// hands its messages to the page through window.cliBatonHost. Both look the same to the rest of this file.
+const host = window.chrome?.webview ?? macWindow();
+function macWindow() {
+  const to = window.webkit?.messageHandlers?.cliBaton;
+  if (!to) return null;
+  const heard = [];
+  window.cliBatonHost = (data) => { for (const f of heard) f({ data }); };
+  return { postMessage: (m) => to.postMessage(m), addEventListener: (type, f) => { if (type === "message") heard.push(f); } };
+}
+const onMac = Boolean(window.webkit?.messageHandlers?.cliBaton) || /Mac/.test(navigator.platform ?? "");
 const panel = params.get("panel") === "1"; // the small panel by the clock (D-331)
 if (panel) { app.classList.add("panel"); $("panel-acts").hidden = false; }
 // The panel by the clock is as high as what is in it (found by hand: two scroll bars): the page says its height,
@@ -277,7 +287,7 @@ function renderCards() {
   const done = view.finished[0];
   if (done && !view.needs.length && view.mood !== "offline") cards.push(el("div", { class: "card" }, [el("b", { text: done.card }), el("p", { class: "why", text: done.line }), el("div", { class: "acts" }, [el("button", { type: "button", class: "do", onclick: () => (panel ? $("panel-open").click() : go("finished")) }, "Review")])]));
   // Something went wrong in the Windows app: a report for asking for help, to the clipboard only (D-347).
-  if (view.mood === "offline" && host && !panel) cards.push(el("div", { class: "card" }, [el("b", { text: "Asking for help?" }), el("p", { class: "why", text: "Copy a report: the version, Windows' version and the last lines of the log, without your names, folders, projects or keys. It only goes to your clipboard; you choose where to paste it." }), el("div", { class: "acts" }, [el("button", { type: "button", class: "do quiet", onclick: () => { host.postMessage({ type: "copy-report" }); toast("Copied. Paste it where you ask for help; nothing was sent."); } }, "Copy a report")])]));
+  if (view.mood === "offline" && host && !panel) cards.push(el("div", { class: "card" }, [el("b", { text: "Asking for help?" }), el("p", { class: "why", text: `Copy a report: the version, ${onMac ? "the macOS" : "Windows'"} version and the last lines of the log, without your names, folders, projects or keys. It only goes to your clipboard; you choose where to paste it.` }), el("div", { class: "acts" }, [el("button", { type: "button", class: "do quiet", onclick: () => { host.postMessage({ type: "copy-report" }); toast("Copied. Paste it where you ask for help; nothing was sent."); } }, "Copy a report")])]));
   redraw(box, cards);
   box.hidden = !cards.length;
 }
@@ -644,8 +654,8 @@ function settingsPage() {
     out.push(el("div", { class: "li" }, [el("div", {}, [el("b", { text: w.label }), el("small", { text: w.help })]), ctl]));
   }
   if (hostInfo) {
-    out.push(el("div", { class: "li" }, [el("div", {}, [el("b", { text: "Start with Windows" }), el("small", { text: "Waits by the clock from when you sign in, so it notices when an agent stops at its limit." })]),
-      el("button", { type: "button", class: "sw", role: "switch", "aria-checked": String(Boolean(hostInfo.autostart)), "aria-label": "Start with Windows", onclick: () => host.postMessage({ type: "autostart", on: hostInfo.autostart ? "off" : "on" }) })]));
+    out.push(el("div", { class: "li" }, [el("div", {}, [el("b", { text: onMac ? "Open at login" : "Start with Windows" }), el("small", { text: onMac ? "Waits in the menu bar from when you log in, so it notices when an agent stops at its limit." : "Waits by the clock from when you sign in, so it notices when an agent stops at its limit." })]),
+      el("button", { type: "button", class: "sw", role: "switch", "aria-checked": String(Boolean(hostInfo.autostart)), "aria-label": onMac ? "Open at login" : "Start with Windows", onclick: () => host.postMessage({ type: "autostart", on: hostInfo.autostart ? "off" : "on" }) })]));
     out.push(el("div", { class: "li" }, [el("div", {}, [el("b", { text: `cli-baton ${hostInfo.version}` }), el("small", { text: updateSaid?.text ?? "Updates come from the project's releases on GitHub, checked only when you ask." })]),
       el("div", { class: "acts" }, [updateSaid?.canInstall ? el("button", { type: "button", class: "do", onclick: () => host.postMessage({ type: "update-install" }) }, "Install it") : el("button", { type: "button", class: "do quiet", onclick: () => { updateSaid = { text: "Checking…" }; renderSheet(); host.postMessage({ type: "update-check" }); } }, "Check for updates")])]));
     if (hostInfo.installed) out.push(el("div", { class: "li" }, [el("div", {}, [el("b", { text: "Uninstall cli-baton" }), el("small", { text: "Removes the app and what it added. Your projects stay as they are. It asks first." })]),
@@ -788,6 +798,8 @@ if (host) {
     if (m.type === "refresh") load();
     else if (m.type === "host") { hostInfo = m; if (page === "settings") renderSheet(); }
     else if (m.type === "update") { updateSaid = m; if (page === "settings") renderSheet(); }
+    // The window's own menu (a Mac's Cmd+comma opens Settings, D-382): only the pages the bar has.
+    else if (m.type === "go" && ["home", "settings"].includes(m.page) && !panel) go(m.page);
   });
   host.postMessage({ type: "ready" });
 }
