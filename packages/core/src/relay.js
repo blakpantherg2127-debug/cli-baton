@@ -26,7 +26,7 @@ import { continuationTargets, resolveOn, pickUp, lastStretch } from "./continue.
 import { ignoreStateDir, scopeText, scopeLine } from "./interactive.js";
 import { unlinkOutsideLinks, brokenLinks } from "./links.js";
 import { runVerify, minutes, captureGit, workspaceRecord } from "./workspace.js";
-import { questionWords, expectationChanges } from "./question.js";
+import { questionWords, expectationChanges, testsChangedAsAsked } from "./question.js";
 import { dependencyChanges, describeDependencies } from "./deps.js";
 import { TEST_FILE, TEST_DATA, removedNames, describeRemoved } from "./names.js";
 import { addedSuppressions, describeSuppressions, addedLines } from "./suppressions.js";
@@ -1258,6 +1258,8 @@ async function runRelay(gw, o) {
       const loosened = await addedLoosenedTests(o.cwd, from, "HEAD", { signal: o.signal }).catch(() => []);
       if (loosened.length) { st.loosenedTests = loosened; review.push(`It gives tests more time or more tries, which can hide a slower or flaky change: ${describeLoosenedTests(loosened)}.`); }
       else delete st.loosenedTests;
+      const asked = st.verification?.oldTests?.asked ? st.verification.oldTests : null;
+      if (asked) review.push(`${questionWords(asked.changes).replace(/^it/, "It")}, as you asked: ${asked.files.slice(0, 5).join(", ")}. \`${asked.changes.command}\` shows it.`);
       // Public names the package's own type declarations don't have: TypeScript users can't call
       // them yet (D-122).
       const undeclared = await undeclaredNames(o.cwd, from, "HEAD", { signal: o.signal }).catch(() => []);
@@ -2495,7 +2497,10 @@ export async function verifyCompletion(gw, st, o, info, tests) {
     const old = await oldTestsStillPass(gw, st, o, info);
     if (old) {
       result.oldTests = { files: old.files, ok: old.ok, ...(old.failures?.length ? { failures: old.failures } : {}), ...(old.ok ? {} : { failed: old.failed, changes: old.changes }) };
-      if (old.ok) notes.push(`the original ${old.files.length === 1 ? "version of the changed test file passes" : `versions of ${old.files.length} changed test files pass`}`);
+      // "Update the existing test for it" is no question (D-410): the other agent's check sees each of those changes.
+      const words = (st.ledger?.items ?? []).filter((i) => i.source !== "review" && i.status !== "superseded").map((i) => i.text);
+      if (!old.ok && (st.verifyRequirements !== false || st.review) && testsChangedAsAsked(words, old)) { result.oldTests.asked = true; notes.push(`existing tests changed as asked (${old.files.slice(0, 5).join(", ")})`); }
+      else if (old.ok) notes.push(`the original ${old.files.length === 1 ? "version of the changed test file passes" : `versions of ${old.files.length} changed test files pass`}`);
       else problems.push(`${OLD_TESTS_FAIL} (${old.files.slice(0, 5).join(", ")})${old.failures?.length ? `; failing: ${old.failures.slice(0, 5).join("; ").slice(0, 400)}` : ""}. Fix the code so the original tests pass, and keep any tests you added. If the goal itself changes what those tests check, don't undo that work: say so in your final message (the user can accept it with --allow-test-changes)`);
     }
   }

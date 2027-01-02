@@ -5,7 +5,7 @@ import { mkdtempSync, writeFileSync, rmSync, mkdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { execFileSync } from "node:child_process";
-import { expectationChanges, questionWords } from "../src/question.js";
+import { asksToChangeTests, expectationChanges, questionWords, testsChangedAsAsked } from "../src/question.js";
 
 const LONG = "<tr>" + "<td>row</td>".repeat(300);
 function repoWith(before, after) {
@@ -81,4 +81,28 @@ test("words are shown instead of markup only when the markup is the same, so no 
   assert.ok(both.old.includes("+$0.00") && both.new.includes("$0.00") && both.new.includes("hidden"), "the words and the markup changed: " + both.new);
   const removed = expectationChanges(`${H}@@ -5 +4,0 @@\n-  render(<Button disabled />);\n`).list[0];
   assert.equal(removed.old, "render(<Button disabled />);", "code that is taken out is shown as it was");
+});
+
+test("only the person's own plain words ask for existing tests to change", () => {
+  for (const t of [
+    "Update the existing test for it and add one for the free case, in shop.test.js.", "Change the price format to two decimals and update the tests.",
+    "Please adapt the snapshots.", "Update tests where needed.", "Rewrite the old unit tests for the new API.", "Update src/cart.test.ts to match.",
+    "Feel free to change the tests if they no longer fit.", "The output changes too: regenerate the golden files.", "Update the existing tests, don't add new ones."
+  ]) assert.ok(asksToChangeTests([t]), t);
+  for (const t of [
+    "Make the tests pass.", "Fix the failing tests.", "Change the code so the tests pass.", "Don't change the tests.", "Do not update the snapshots.", "Make it work without having to change the tests.",
+    "Fix the update tests.", "Add tests for it.", "Update the test command in the README.", "Update the test runner.", "Update the docs, not the tests.", "All tests in shop.test.js have to pass; don't change them.",
+    "You never have to update the tests.", "Update the test for the total, but leave the other tests as they are.", "Update the code. The tests stay the same.", ""
+  ]) assert.equal(asksToChangeTests([t]), null, t);
+  assert.equal(asksToChangeTests(["Update the tests.", "Actually, don't change any tests."]), null, "what was said later holds");
+});
+
+test("tests changed as asked: in the files that were named, and nothing taken out, skipped or deleted", () => {
+  const c = (o = {}) => ({ list: [], changed: 1, removed: 0, skipped: 0, deleted: 0, more: 0, ...o }), some = ["Update the tests."], named = ["Update the test for it in shop.test.js."];
+  assert.equal(testsChangedAsAsked(some, { files: ["test/a.js", "test/b.js"], changes: c() }), true);
+  assert.equal(testsChangedAsAsked(named, { files: ["src/shop.test.js", "src/__snapshots__/shop.test.js.snap"], changes: c() }), true);
+  assert.equal(testsChangedAsAsked(named, { files: ["src/shop.test.js", "src/cart.test.js"], changes: c() }), false, "another file than the one named");
+  for (const o of [{ removed: 1 }, { skipped: 1 }, { deleted: 1 }]) assert.equal(testsChangedAsAsked(some, { files: ["test/a.js"], changes: c(o) }), false, JSON.stringify(o));
+  assert.equal(testsChangedAsAsked(["Make the tests pass."], { files: ["test/a.js"], changes: c() }), false);
+  assert.equal(testsChangedAsAsked(some, { files: ["test/a.js"], changes: null }), false);
 });

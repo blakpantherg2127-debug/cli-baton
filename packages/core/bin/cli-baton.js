@@ -130,7 +130,8 @@ const HELP_RELAY = `cli-baton relay: start a long task once, or finish a walled 
                          \`cli-baton notify --test\` sends a test message
            --clean-verify        before done, run setup, verify and checks again in a fresh checkout
            --allow-test-changes  accept work that changes what existing tests expect (by default
-                         the original versions of any test file the work changed must still pass)
+                         the original versions of any test file the work changed must still pass,
+                         unless you asked for the change: "update the test for it")
            --ignore-failing-before  tests that already failed before the relay started aren't
                          part of the task: done doesn't wait for them and the agents leave them
                          alone (a test the goal names still counts); works with --resume too
@@ -251,7 +252,8 @@ The main path: watch, continue, relay
                          \`cli-baton notify --test\` sends a test message
            --clean-verify        before done, run setup, verify and checks again in a fresh checkout
            --allow-test-changes  accept work that changes what existing tests expect (by default
-                         the original versions of any test file the work changed must still pass)
+                         the original versions of any test file the work changed must still pass,
+                         unless you asked for the change: "update the test for it")
            --ignore-failing-before  tests that already failed before the relay started aren't
                          part of the task: done doesn't wait for them and the agents leave them
                          alone (a test the goal names still counts); works with --resume too

@@ -26,7 +26,10 @@ A relay is **done** only when all of these hold for one committed revision on it
    file tests compare against (`__snapshots__/`, `testdata/`, `fixtures/`, `*.snap`, `*.golden`),
    the relay runs your test command once more with the original versions of those files, and they
    must pass on the new code. Tests the agent added to those files don't
-   count here. If the goal itself changes what those tests check, pass `--allow-test-changes`.
+   count here. If you asked for such a change in plain words ("update the existing test for it"), it is no problem:
+   the agent that checks the work is shown each of those changes, and the summary names them. That holds for the
+   test files you named, when you named some, and never for a check that was taken out, skipped or deleted. If the
+   goal changes what those tests check without saying so, pass `--allow-test-changes`.
    **Tests that already failed before the relay started still count,** since they are usually
    the task. Every prompt names them, and tells the agent to say so, not chase one that fails for
    a reason outside the code (a missing tool, a broken install). If they aren't the task, pass
