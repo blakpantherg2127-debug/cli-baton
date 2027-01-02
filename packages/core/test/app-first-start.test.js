@@ -54,7 +54,8 @@ test("the page speaks to a Mac window too: WKWebView's messages, and a Mac's wor
   assert.match(page, /window\.webkit\?\.messageHandlers\?\.cliBaton/, "the Mac window's message handler");
   assert.match(page, /window\.cliBatonHost = /, "how the Mac window answers the page");
   assert.match(page, /"Open at login"/);
-  assert.match(page, /m\.type === "go" && \["home", "settings"\]\.includes\(m\.page\)/, "the window's Settings menu item opens Settings, and nothing else");
+  // The window can go to any page of the bar (the page it was on comes back after it was let go), and nowhere else.
+  assert.match(page, /m\.type === "go" && barPages\(\)\.includes\(m\.page\)/, "the window goes only to a page the bar has");
   assert.match(page, /Waits in the menu bar from when you log in/);
   for (const line of page.split("\n").filter((l) => /"Start with Windows"|Windows' version|by the clock from/.test(l))) assert.match(line, /onMac/, line.trim().slice(0, 120));
 });

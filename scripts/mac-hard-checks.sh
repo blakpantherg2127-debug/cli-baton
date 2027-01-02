@@ -7,6 +7,7 @@
 # again     when its dashboard or watcher stops, it starts again
 # idle      at login, hidden, it uses close to no processor
 # memory    memory open, hidden (the page let go) and open again, and the page comes back
+# shell     agents set up in ~/.zshrc (nvm, fnm, bun, pnpm) are found, past a greeting, and a .zshrc that hangs doesn't
 # icon      hidden for ten minutes, then an agent stops at its limit: the menu bar icon changes within a minute
 set -u
 CHECK=$1 APP=$2 D=$3
@@ -154,5 +155,22 @@ icon)
   tail -n +"$((before + 1))" "$LOG" | grep "icon:" | head -5
   [ -n "$changed" ] && [ $took -le 60 ] || { tail -20 "$D/relay.log"; fail "hidden for $wait_for seconds, the icon didn't change within a minute of the agent stopping (${changed:-no change} after $took s)"; }
   ok "hidden for $wait_for seconds, the icon showed '${changed#icon: }' $took seconds after the relay started" ;;
+shell)
+  # The person's own zsh files, in a folder of their own (ZDOTDIR): one that greets and adds a folder with a stand-in codex.
+  mkdir -p "$D/z" "$D/bin"
+  printf '#!/bin/sh\necho "codex-cli 0.0.0-stand-in"\n' > "$D/bin/codex"; chmod +x "$D/bin/codex"
+  printf 'echo "Good morning! Today is a good day."\nexport PATH="%s:$PATH"\n' "$D/bin" > "$D/z/.zshrc"
+  SHELL=/bin/zsh ZDOTDIR="$D/z" "$EXE" --path-test "$D/path.txt"
+  p=$(sed -n 1p "$D/path.txt"); ms=$(sed -n 2p "$D/path.txt")
+  case ":$p:" in *":$D/bin:"*) ok "a folder added in .zshrc is on the PATH the app hands cli-baton ($ms ms)" ;; *) fail "the folder from .zshrc isn't on the PATH: $p" ;; esac
+  case "$p" in *Good*|*morning*) fail "the greeting got into the PATH: $p" ;; *) ok "a greeting printed by .zshrc stays out of it" ;; esac
+  PATH="$p" command -v codex | grep -q "$D/bin/codex" && ok "cli-baton finds the stand-in codex there" || fail "codex isn't found on that PATH"
+  # A .zshrc that never ends: after 10 seconds the app goes on without it, with a login shell's PATH.
+  printf 'sleep 120\n' > "$D/z/.zshrc"
+  start=$(date +%s)
+  SHELL=/bin/zsh ZDOTDIR="$D/z" "$EXE" --path-test "$D/path2.txt"
+  took=$(( $(date +%s) - start )); p=$(sed -n 1p "$D/path2.txt")
+  [ $took -le 25 ] && case ":$p:" in *":/usr/bin:"*) true ;; *) false ;; esac && ok "a .zshrc that hangs costs $took seconds, and the PATH still has the usual folders" || fail "with a .zshrc that hangs: $took s, PATH $p"
+  pgrep -f "sleep 120" >/dev/null && { pkill -f "sleep 120"; fail "the hanging shell was left running"; } || ok "the hanging shell was ended" ;;
 *) echo "unknown check $CHECK"; exit 2 ;;
 esac

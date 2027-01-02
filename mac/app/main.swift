@@ -16,6 +16,7 @@ struct Options {
     var size: NSSize?         // CI: the window's size (--size 1024x642)
     var waitFor: String?      // CI: the smoke test waits for this state (--wait-for running)
     var reopenTest = false    // CI: close the window, open it from the menu bar and the Dock, and say where the page is
+    var returnTest = false    // CI: minimized, and hidden with Cmd+H, long enough to let the page go: does it come back
     var memoryTest: String?   // CI: open, hidden and let go, open again: the phases written to a file for CI to measure
     static func parse(_ args: [String]) -> Options {
         var o = Options()
@@ -28,6 +29,7 @@ struct Options {
                 if i + 1 < args.count { let wh = args[i + 1].split(separator: "x").compactMap { Double($0) }; if wh.count == 2 { o.size = NSSize(width: wh[0], height: wh[1]) }; i += 1 }
             case "--wait-for": if i + 1 < args.count { o.waitFor = args[i + 1]; i += 1 }
             case "--reopen-test": o.reopenTest = true
+            case "--return-test": o.returnTest = true
             case "--memory-test": if i + 1 < args.count { o.memoryTest = args[i + 1]; i += 1 }
             default: break
             }
@@ -104,24 +106,43 @@ final class Engine {
     /// What a program started from the Finder gets as PATH is only the system's folders, so an agent installed with
     /// Homebrew, npm or its own installer wouldn't be found. The PATH your login shell sets is asked for once
     /// (within 3 seconds), with the usual places added after it.
+    /// The PATH the person's own terminal has. Agents installed through nvm, fnm, bun or pnpm add their folders in
+    /// ~/.zshrc, which only an interactive shell reads, and the project's own `node` and `npm` come from there too.
+    /// So: the shell asked as a terminal asks it (-i -l), the PATH printed between two markers so a greeting in the
+    /// file doesn't count, 10 seconds at most; then a login shell alone (-l); then the usual folders.
     static let path: String = {
         let home = FileManager.default.homeDirectoryForCurrentUser.path
-        var parts: [String] = []
         let shell = ProcessInfo.processInfo.environment["SHELL"] ?? "/bin/zsh"
-        let p = Process()
-        p.executableURL = URL(fileURLWithPath: shell)
-        p.arguments = ["-l", "-c", "printf %s \"$PATH\""]
-        let out = Pipe(); p.standardOutput = out; p.standardError = FileHandle.nullDevice; p.standardInput = FileHandle.nullDevice
-        if (try? p.run()) != nil {
-            let deadline = Date().addingTimeInterval(3)
-            while p.isRunning && Date() < deadline { usleep(20_000) }
-            if p.isRunning { p.terminate() }
-            else if let s = String(data: out.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8) { parts += s.split(separator: ":").map(String.init) }
-        }
+        var parts = shellPath(shell, ["-i", "-l"]) ?? shellPath(shell, ["-l"]) ?? []
         parts += ["\(home)/.local/bin", "\(home)/.cli-baton/bin", "\(home)/.npm-global/bin", "/opt/homebrew/bin", "/usr/local/bin", "/usr/bin", "/bin", "/usr/sbin", "/sbin"]
         var seen = Set<String>()
         return parts.filter { !$0.isEmpty && seen.insert($0).inserted }.joined(separator: ":")
     }()
+
+    static func shellPath(_ shell: String, _ flags: [String], seconds: Double = 10) -> [String]? {
+        let out = FileManager.default.temporaryDirectory.appendingPathComponent("cli-baton-path-\(UUID().uuidString)")
+        FileManager.default.createFile(atPath: out.path, contents: nil)
+        defer { try? FileManager.default.removeItem(at: out) }
+        guard let h = try? FileHandle(forWritingTo: out) else { return nil }
+        let p = Process()
+        p.executableURL = URL(fileURLWithPath: shell)
+        p.arguments = flags + ["-c", "printf '\\n@@cli-baton-path@@%s@@end@@\\n' \"$PATH\""]
+        p.standardOutput = h; p.standardError = FileHandle.nullDevice; p.standardInput = FileHandle.nullDevice
+        guard (try? p.run()) != nil else { return nil }
+        let deadline = Date().addingTimeInterval(seconds)
+        while p.isRunning && Date() < deadline { usleep(50_000) }
+        if p.isRunning {
+            // What the shell started (the .zshrc's own commands) ends with it.
+            let k = Process(); k.executableURL = URL(fileURLWithPath: "/usr/bin/pkill"); k.arguments = ["-KILL", "-P", String(p.processIdentifier)]
+            try? k.run(); k.waitUntilExit()
+            p.terminate(); usleep(200_000); if p.isRunning { kill(p.processIdentifier, SIGKILL) }; Log.write("the shell (\(flags.joined(separator: " "))) didn't answer within \(Int(seconds)) seconds"); return nil }
+        try? h.close()
+        guard let text = try? String(contentsOf: out, encoding: .utf8),
+              let a = text.range(of: "@@cli-baton-path@@"), let b = text.range(of: "@@end@@", range: a.upperBound..<text.endIndex) else { return nil }
+        let found = text[a.upperBound..<b.lowerBound].split(separator: ":").map(String.init)
+        Log.write("PATH from the shell (\(flags.joined(separator: " "))): \(found.count) folders")
+        return found.isEmpty ? nil : found
+    }
 
     /// `owned`: the dashboard and the watcher the app starts end with the app, also when it is killed (D-390); they
     /// take the number out before they start anything, so a relay carries on.
@@ -136,6 +157,11 @@ final class Engine {
 
     /// Starts the dashboard and waits (up to 90 seconds) for its address. False with `problem` set when it can't.
     func start(_ done: @escaping (Bool) -> Void) {
+        // The shell is asked off the main thread, while the window says Starting….
+        DispatchQueue.global(qos: .userInitiated).async { _ = Engine.path; DispatchQueue.main.async { self.startNow(done) } }
+    }
+
+    private func startNow(_ done: @escaping (Bool) -> Void) {
         guard FileManager.default.isExecutableFile(atPath: node) else { problem = "cli-baton's own Node isn't in the app (\(node))."; done(false); return }
         let p = Process()
         p.executableURL = URL(fileURLWithPath: node)
@@ -674,7 +700,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         hiddenTicks = 0
         guard let p = page else { dropPanel(); return }
         p.view.evaluateJavaScript("document.querySelector('#bar [aria-current]')?.dataset.page ?? ''") { [weak self] r, _ in
-            guard let self = self, self.page === p, !self.window.isVisible else { return }
+            guard let self = self, self.page === p, !self.windowSeen else { return }
             if let where_ = r as? String, !where_.isEmpty, where_ != "home" { self.pendingGo = where_ }
             p.view.removeFromSuperview()
             self.page = nil
@@ -702,7 +728,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
 
     func tick(_ every: Double) {
         ticks += 1
-        let hidden = !window.isVisible && popover?.isShown != true
+        let hidden = !windowSeen && popover?.isShown != true
         hiddenTicks = hidden ? hiddenTicks + 1 : 0
         if hidden, page != nil || panelPage != nil, Double(hiddenTicks) * every >= letGoAfter { letPageGo() }
         // With no page to say it, the icon reads the mood itself, about every 45 seconds.
@@ -781,6 +807,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         NSApp.activate(ignoringOtherApps: true)
         if page == nil { loadPage() } else { page?.send(["type": "refresh"]) }
     }
+
+    /// Whether the window can be seen: not closed to the menu bar, not in the Dock, not hidden with Cmd+H.
+    var windowSeen: Bool { window.isVisible && !window.isMiniaturized && !NSApp.isHidden && window.occlusionState.contains(.visible) }
+
+    /// A page let go while the window couldn't be seen comes back as soon as it can be: from the Dock, after Cmd+H
+    /// and Cmd+Tab, or when other windows move away. Those don't go through showWindow.
+    func pageBackIfSeen() { if page == nil, windowSeen, engine?.base != nil { loadPage() } }
+    func windowDidDeminiaturize(_ n: Notification) { pageBackIfSeen() }
+    func windowDidChangeOcclusionState(_ n: Notification) { pageBackIfSeen() }
+    func applicationDidUnhide(_ n: Notification) { DispatchQueue.main.async { self.pageBackIfSeen() } }
 
     func windowShouldClose(_ sender: NSWindow) -> Bool {
         sender.orderOut(nil)
@@ -1022,7 +1058,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
                     // The small panel under the menu bar icon.
                     self.togglePanel()
                     after(3) {
-                        let done = { self.popover?.performClose(nil); if self.options.reopenTest { self.reopen(then: { finish(saved) }) } else { finish(saved) } }
+                        let done = { self.popover?.performClose(nil); if self.options.reopenTest { self.reopen(then: { finish(saved) }) } else if self.options.returnTest { self.returnTest(then: { finish(saved) }) } else { finish(saved) } }
                         if let pv = self.panelPage?.view { picture(pv, out + ".panel.png") { _ in done() } } else { done() }
                     }
                 }
@@ -1067,6 +1103,42 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     func memoryHeard(_ mood: String) {
         guard options.memoryTest != nil, mood != "offline", mood != "loading" else { return }
         if let step = memoryStep { memoryStep = nil; step() } else if memoryBackFrom != nil, let back = memoryBack { memoryBack = nil; back() }
+    }
+
+    /// CI: on Agents, minimized and the page let go, then out of the Dock; then hidden (Cmd+H), let go, and shown
+    /// again. Each time: is the page there again, and on Agents.
+    func returnTest(then: @escaping () -> Void) {
+        let after = { (t: Double, f: @escaping () -> Void) in DispatchQueue.main.asyncAfter(deadline: .now() + t, execute: f) }
+        let ask = "document.querySelector('#bar [aria-current]')?.dataset.page ?? ''"
+        page?.send(["type": "go", "page": "agents"])
+        after(1) {
+            self.window.miniaturize(nil)
+            after(1.5) {
+                self.letPageGo()
+                after(1) {
+                    self.smokeFacts["letGoWhileMinimized"] = self.page == nil
+                    self.window.deminiaturize(nil)
+                    after(4) {
+                        guard let v = self.page?.view else { self.smokeFacts["pageAfterDock"] = ""; then(); return }
+                        v.evaluateJavaScript(ask) { r, _ in
+                            self.smokeFacts["pageAfterDock"] = r as? String ?? ""
+                            NSApp.hide(nil)
+                            after(1.5) {
+                                self.letPageGo()
+                                after(1) {
+                                    self.smokeFacts["letGoWhileHidden"] = self.page == nil
+                                    NSApp.unhide(nil)
+                                    after(4) {
+                                        if let v = self.page?.view { v.evaluateJavaScript(ask) { r, _ in self.smokeFacts["pageAfterUnhide"] = r as? String ?? ""; then() } }
+                                        else { self.smokeFacts["pageAfterUnhide"] = ""; then() }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
     }
 
     /// CI: Settings open, the window closed; opened from the menu bar's menu item, then closed and opened from the Dock.
@@ -1119,6 +1191,14 @@ if argv.count >= 4, argv[1] == "--update-test" {
 if argv.count >= 3, argv[1] == "--login-test" {
     Login.set(argv[2] == "on")
     print("\(Login.on ? "on" : "off") \(Login.file.path)")
+    exit(0)
+}
+
+// For CI: the PATH the app hands cli-baton, from the person's own shell (--path-test out.txt).
+if CommandLine.arguments.count >= 3, CommandLine.arguments[1] == "--path-test" {
+    let t = Date()
+    let path = Engine.path
+    try? "\(path)\n\(Int(Date().timeIntervalSince(t) * 1000))\n".write(toFile: CommandLine.arguments[2], atomically: true, encoding: .utf8)
     exit(0)
 }
 

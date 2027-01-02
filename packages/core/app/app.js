@@ -328,6 +328,8 @@ function stepBack() {
 }
 if (typeof ResizeObserver === "function") for (const id of ["sheet", "home"]) new ResizeObserver(stepBack).observe($(id));
 for (const what of ["resize", "scroll"]) addEventListener(what, stepBack, { passive: true });
+// The pages the bar has: the only places the window may send the page to.
+const barPages = () => [...$("bar").querySelectorAll("button[data-page]")].map((b) => b.dataset.page);
 $("bar").addEventListener("click", (e) => { const b = e.target.closest("button[data-page]"); if (b) go(b.dataset.page); });
 // Escape closes a page and gives the focus back to the button that opened it, as a dialog does.
 document.addEventListener("keydown", (e) => {
@@ -804,7 +806,7 @@ if (host) {
     }
     else if (m.type === "update") { updateSaid = m; if (page === "settings") renderSheet(); }
     // The window's own menu (a Mac's Cmd+comma opens Settings, D-382): only the pages the bar has.
-    else if (m.type === "go" && ["home", "settings"].includes(m.page) && !panel) go(m.page);
+    else if (m.type === "go" && barPages().includes(m.page) && !panel) go(m.page);
   });
   host.postMessage({ type: "ready" });
 }

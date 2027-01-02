@@ -59,6 +59,13 @@ jobs:
           export CLI_BATON_STATE_DIR="$T/state" CLI_BATON_CONFIG_DIR="$T/config" CLI_BATON_HOME="$T/no-install" CLI_BATON_NO_APP_COPIES=1
           "$RUNNER_TEMP/out/cli-baton.app/Contents/MacOS/cli-baton" --smoke-test "$T/smoke.json" --reopen-test || true
           node scripts/mac-smoke-check.mjs "$T/smoke.json" --reopen
+      - name: Minimized, and hidden with Cmd+H, long enough for the page to be let go, it comes back where it was
+        run: |
+          set -eu
+          T="$RUNNER_TEMP/return"; mkdir -p "$T"
+          export CLI_BATON_STATE_DIR="$T/state" CLI_BATON_CONFIG_DIR="$T/config" CLI_BATON_HOME="$T/no-install" CLI_BATON_NO_APP_COPIES=1
+          "$RUNNER_TEMP/out/cli-baton.app/Contents/MacOS/cli-baton" --smoke-test "$T/smoke.json" --return-test || true
+          node scripts/mac-smoke-check.mjs "$T/smoke.json" --return
       - name: Home with an agent working (stand-in agents), in the smallest window and a large one
         run: |
           set -eu
@@ -97,6 +104,8 @@ jobs:
         run: bash mac/package.sh --app "$RUNNER_TEMP/out/cli-baton.app" --arch ${{ matrix.arch }} --out "$RUNNER_TEMP/release"
       - name: The install line and the .dmg from a browser, as a newcomer meets them
         run: bash scripts/mac-install-check.sh "$RUNNER_TEMP/release" ${{ matrix.arch }} "$RUNNER_TEMP/pics"
+      - name: Agents set up in ~/.zshrc (nvm, fnm, bun, pnpm) are found, past a greeting, and a .zshrc that hangs doesn't stop it
+        run: bash scripts/mac-hard-checks.sh shell "$RUNNER_TEMP/out/cli-baton.app" "$RUNNER_TEMP/hard-shell"
       - name: With 200 projects and 1,000 finished tasks, the window opens about as fast as with nothing
         run: bash scripts/mac-hard-checks.sh many "$RUNNER_TEMP/out/cli-baton.app" "$RUNNER_TEMP/hard-many"
       - name: A task that is running carries on when the app is killed; its dashboard and watcher end with it
