@@ -108,6 +108,8 @@ function noRelay(x, env = process.env) {
 const setupPlans = new Map();
 function setupPlanFor(cwd) {
   const k = samePath(cwd), hit = setupPlans.get(k);
+  // "Git is missing" isn't kept: once git is installed (Install Git on a Mac), the next look finds it (D-393).
+  if (hit?.plan?.git === false) { setupPlans.delete(k); gitSetupPlan(cwd).then((p) => { setupPlans.set(k, { plan: p }); }, () => {}); return summarize(hit.plan); }
   if (hit) return hit.plan ? summarize(hit.plan) : null;
   if (setupPlans.size > 100) setupPlans.clear();
   const entry = { plan: null };

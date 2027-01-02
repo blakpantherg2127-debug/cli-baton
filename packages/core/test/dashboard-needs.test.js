@@ -108,6 +108,30 @@ test("Needs you: Finish it starts relay --pickup for a listed session only, once
   } finally { await s.close(); }
 });
 
+test("Needs you: an answer that git is missing isn't kept, so the page offers setup once git is installed (D-393)", async () => {
+  const now = Date.now();
+  const { env, project, other } = agentHome(now);
+  git(project, "init", "-q");
+  writeFileSync(join(other, "parser.js"), "export const parse = (s) => s;\n");
+  const gw = { env, stateDir: tmp("needs-state-"), status: () => ({ targets: [] }), sessionStore: { list: () => [] }, redact: (s) => s, config: { targets: {} } };
+  const token = "needs-token-0123456789abcdef";
+  const s = await serveDashboard({ gateway: gw, token, port: 0, cwds: () => [] });
+  const report = async () => (await (await fetch(s.url + "/dashboard.json", { headers: { authorization: `Bearer ${token}` } })).json()).stopped.find((x) => x.sessionId === "cccc3333");
+  const wait = async (ok) => { let row = await report(); for (let i = 0; i < 100 && !ok(row); i++) { await new Promise((r) => setTimeout(r, 50)); row = await report(); } return row; };
+  const path = process.env.PATH;
+  try {
+    // No git on the PATH (as before Install Git): the look says so.
+    process.env.PATH = tmp("no-git-path-");
+    const before = await wait((r) => r.gitSetup);
+    assert.equal(before.gitSetup?.git, false, "it says git is missing");
+    // Git installed: the next looks find it, without restarting cli-baton.
+    process.env.PATH = path;
+    const after = await wait((r) => r.gitSetup && r.gitSetup.git !== false);
+    assert.notEqual(after.gitSetup?.git, false, "with git there, setup is offered");
+    assert.equal(after.gitSetup.files, 1);
+  } finally { process.env.PATH = path; await s.close(); }
+});
+
 test("Needs you: a session stopped in a folder without git can be set up from the page, behind the token, only for a listed folder", async () => {
   // Found reading the README as someone who only uses the desktop apps: the page could only say "run git init".
   const now = Date.now();
