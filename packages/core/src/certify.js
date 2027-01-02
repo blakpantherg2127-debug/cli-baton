@@ -13,6 +13,7 @@ import { passedOnForCheck } from "./pass-on.js";
 import { existsSync } from "node:fs";
 import { join, isAbsolute } from "node:path";
 import { runVerify } from "./workspace.js";
+import { changedTestsPart } from "./question.js";
 import { live, namedIdentifiers, verificationPrompt, judgeVerdicts, secondLookPrompt, VERIFY_SCHEMA, REVIEW_VERIFY_SCHEMA } from "./requirements.js";
 
 /** A review with requirement verification off (--no-verify-requirements): an approval and its issues only. */
@@ -281,7 +282,9 @@ export async function ask(gw, st, o, info, id, { review, strict, noChange, tree,
   // What the user showed belongs to what they asked (D-304).
   const came = await passedOnForCheck(gw, st.sessionId, { cwd: o.cwd }).catch(() => null), list = came?.pictures ?? [];
   const target = gw.config?.targets?.[id], seen = Boolean(list.length && target && gw.caps?.(target)?.images);
-  let prompt = verificationPrompt({ pictures: { list, seen }, came, items, review, verdicts, noChange, verify: st.verifyFrom === "none" ? null : st.verify, ...mat });
+  // Existing tests that changed because the user asked for it: nobody else looks at those changes (D-410).
+  const old = st.verification?.oldTests, tests = old?.asked ? changedTestsPart(old.changes) : null;
+  let prompt = verificationPrompt({ pictures: { list, seen }, came, tests, items, review, verdicts, noChange, verify: st.verifyFrom === "none" ? null : st.verify, ...mat });
   info(`\n── ${review ? "review" : "requirements check"} by ${id}`);
   // A checker whose prompt goes on a command line (Antigravity) can't take a middle-sized change (D-357, found for
   // real: 7 files, 119 lines). It gets the work without the diff and the code, and reads them itself, in the worktree.
@@ -290,7 +293,7 @@ export async function ask(gw, st, o, info, id, { review, strict, noChange, tree,
   // The schema and the adapter's own lines go on the same command line.
   const readHere = Boolean(limit && prompt.length + JSON.stringify(schema).length + 1000 > limit);
   if (readHere) {
-    prompt = verificationPrompt({ pictures: { list, seen }, came, items, review, verdicts, noChange, verify: st.verifyFrom === "none" ? null : st.verify, ...mat, diff: null, context: null, files: null, readDiff: `git diff ${mat?.range ?? "HEAD~1..HEAD"}` });
+    prompt = verificationPrompt({ pictures: { list, seen }, came, tests, items, review, verdicts, noChange, verify: st.verifyFrom === "none" ? null : st.verify, ...mat, diff: null, context: null, files: null, readDiff: `git diff ${mat?.range ?? "HEAD~1..HEAD"}` });
     info(`  the change is too big for ${id}'s command line: it reads the diff and the files itself`);
   }
   if (list.length && !seen) info(`  ${id} can't see pictures here: what was asked about ${list.length === 1 ? "the picture you sent" : "the pictures you sent"} is judged by its words and the code`);

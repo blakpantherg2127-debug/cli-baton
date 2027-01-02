@@ -1,4 +1,4 @@
-// Claude Code and Codex sessions that stopped at a usage limit and weren't finished: what the
+// Claude Code, Codex and Antigravity sessions that stopped at a usage limit and weren't finished: what the
 // dashboard offers to finish with one click (`relay --pickup`). Read only, from the agents' own logs,
 // the same way `watch` finds walls; nothing is written.
 import { existsSync, readdirSync, statSync, openSync, readSync, closeSync } from "node:fs";
@@ -7,6 +7,7 @@ import { claudeProjectsDir, codexSessionsDir } from "./locate.js";
 import { claudeUserTurn, claudeQueuedLine, claudeQueuedMessage } from "./spec.js";
 import { wallInLog } from "./watch.js";
 import { isOwnPrompt } from "./handoff.js";
+import { agyAsk, agySessions, agyWall } from "./agy-store.js";
 
 /** A session that went on after its wall (the limit reset and the user carried on) isn't stopped. */
 const STOPPED_WITHIN_MS = 10 * 60000;
@@ -57,6 +58,7 @@ function codexMeta(file) {
 
 /** The last thing the user asked in a log's tail (up to 160 characters), so the session is recognizable. */
 export function lastAsk(file, tool) {
+  if (tool === "agy") return clipAsk(agyAsk(file)?.replace(/\s+/g, " ").trim() || null);
   let fd;
   try { fd = openSync(file, "r"); } catch { return null; }
   try {
@@ -65,9 +67,10 @@ export function lastAsk(file, tool) {
     let ask = askIn(buf.toString("utf8"), tool);
     // A long session's tail may hold no request at all: then its first one, from the start.
     if (!ask && size > len) { const head = Buffer.alloc(len); readSync(fd, head, 0, len, 0); ask = askIn(head.toString("utf8"), tool); }
-    return ask ? (ask.length > 160 ? `${ask.slice(0, 159)}…` : ask) : null;
+    return clipAsk(ask);
   } catch { return null; } finally { closeSync(fd); }
 }
+const clipAsk = (ask) => (ask ? (ask.length > 160 ? `${ask.slice(0, 159)}…` : ask) : null);
 
 const STOP = /^(?:(?:ok(?:ay)?|no|pls|please|just|now)[\s,.!]+)*(?:stop|cancel|abort)(?:[\s,.!]+(?:it|this|that|now|everything|all|pls|please))*[\s.!]*$/i;
 /** Whether the last thing the user typed in a session was to stop: nothing goes on with it by itself (D-255). */
@@ -113,6 +116,11 @@ export function stoppedSessions({ env = process.env, now = Date.now(), hours = 2
       if (v.ask === undefined) v.ask = lastAsk(file, tool);
       out.push({ tool, file, sessionId, cwd, window: w.window ?? null, until: w.until ?? null, at: w.ts, ask: v.ask });
     }
+  }
+  for (const s of agySessions(env, { since }).filter((x) => x.person).slice(0, perTool)) {
+    const w = agyWall(s);
+    if (!w || !s.cwd || !existsSync(s.cwd) || handled("agy", s.id)) continue;
+    out.push({ tool: "agy", file: s.file, sessionId: s.id, cwd: s.cwd, window: null, until: w.until, at: w.ts, ask: lastAsk(s.file, "agy") });
   }
   return out.sort((a, b) => b.at - a.at);
 }

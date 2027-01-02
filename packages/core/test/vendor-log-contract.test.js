@@ -155,7 +155,7 @@ test("doctor's log check: the newest Claude Code and Codex logs, read only, with
   const h = fakeHome({ claude: changedClaude(), codex: changedCodex() });
   const before = [hash(h.cfile), statSync(h.cfile).mtimeMs, hash(h.xfile), statSync(h.xfile).mtimeMs];
   const res = logHealth(h.env);
-  assert.deepEqual(res.map((x) => [x.tool, x.version, x.turns, x.unknown.count]), [["claude", "2.1.40", 7, 3], ["codex", "0.77.0", 5, 3]]);
+  assert.deepEqual(res.filter((x) => x.found).map((x) => [x.tool, x.version, x.turns, x.unknown.count]), [["claude", "2.1.40", 7, 3], ["codex", "0.77.0", 5, 3]]);
   assert.equal(res[0].file, h.cfile);
   const lines = logHealthLines(res);
   assert.match(lines[0], /^! Claude Code log \(version 2\.1\.40\), .*: 3 records of a kind cli-baton doesn't know yet were skipped: session-insight, assistant content video_clip\. Its format may have changed; handoffs still use the 7 turns it could read\.$/);
@@ -164,7 +164,7 @@ test("doctor's log check: the newest Claude Code and Codex logs, read only, with
   const ok = fakeHome({ claude: read("claude-code-2.1.jsonl"), codex: read("codex-rollout-0.77.jsonl") });
   assert.match(logHealthLines(logHealth(ok.env))[0], /^✓ Claude Code log \(version 2\.1\.40\), .*: cli-baton knows every kind of record in it \(6 turns read\)$/);
   const none = mkdtempSync(join(tmpdir(), "contract-empty-"));
-  assert.deepEqual(logHealthLines(logHealth({ HOME: none, USERPROFILE: none })), ["· Claude Code log: none found on this machine", "· Codex log: none found on this machine"]);
+  assert.deepEqual(logHealthLines(logHealth({ HOME: none, USERPROFILE: none })), ["· Claude Code log: none found on this machine", "· Codex log: none found on this machine", "· Antigravity log: none found on this machine"]);
 });
 
 test("cli: doctor prints the log check from a home folder it is pointed at", () => {

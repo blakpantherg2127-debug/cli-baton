@@ -65,7 +65,7 @@ your machine, the measurements in full and the other commands. Building on cli-b
 
 | Setting | Default | What it does |
 | --- | --- | --- |
-| `takeover` | off | When Claude Code or Codex stops at its limit, the watcher starts a relay to finish the task (like `watch --relay auto`). Turning it on adds the hook that stops Claude Code's own restart of that work. |
+| `takeover` | off | When Claude Code, Codex or Antigravity stops at its limit, the watcher starts a relay to finish the task (like `watch --relay auto`). Turning it on adds the hook that stops Claude Code's own restart of that work. |
 | `agents` | cli-baton chooses | Which agents do the work, in order: the same list as `cli-baton models`. |
 | `permissions` | auto | `auto`, `safe` or `full` (see below). |
 | `switch-at` | 85 | Start the next turn on another agent at this percent of a usage window, and warn you at this point in a session you use; 100 turns both off. |
@@ -264,8 +264,11 @@ when you're away; OpenCode refuses to leave the project folder.
   or a signed webhook (`cli-baton events --webhook <https url>`;
   [details](TROUBLESHOOTING.md#relay-events-and-webhooks)).
 
-**Never miss a wall:** `cli-baton watch` notices when Claude Code **or Codex** hits its usage
-limit, even when you use them directly, from their own log records, with the exact reset time.
+**Never miss a wall:** `cli-baton watch` notices when Claude Code, **Codex or Antigravity** hits its usage
+limit, even when you use them directly, in their apps or in a terminal, from their own log records, with the exact
+reset time. In Antigravity only sessions you typed in count: a program that calls `agy` hits the limit too, and that
+is no task to finish. OpenCode and Pi sessions aren't noticed by themselves yet (`cli-baton relay --pickup --from
+opencode`, or `pi`, picks one up), and Gemini CLI writes nothing about a limit in its files.
 cli-baton routes around that agent until the reset and notifies you. `watch --relay auto` also starts
 `relay --pickup` in that folder, so the task carries on without you. It checks the work with the test
 command the session or the project shows (`--relay "npm test"` names one); with none, it checks the
@@ -294,8 +297,8 @@ It never stops or changes your session. Codex writes its usage in its own log, s
 covered. Claude Code doesn't, so while one of its sessions is working the watcher asks Claude Code for its usage
 every 5 minutes, without a prompt: it costs nothing and uses no tokens (never while cli-baton is paused). Claude
 Code calls that way of asking experimental; when it doesn't answer, Claude's usage is unknown and there is no
-warning for it. It shows on the desktop and in the watcher's log; on your phone too if you add `limit-soon` to
-`notify-on`.
+warning for it. Antigravity has no such warning yet. It shows on the desktop and in the watcher's log; on your phone
+too if you add `limit-soon` to `notify-on`.
 
 **What goes along with a session** (`pass-on`, on by default): your words often point at something else, like "make it look
 like this picture". When an agent takes over from Claude Code or Codex, it also gets:
