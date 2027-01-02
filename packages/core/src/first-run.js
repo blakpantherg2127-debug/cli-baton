@@ -32,6 +32,7 @@ export function firstRunLines(agents, { platform = process.platform } = {}) {
       ...(platform === "win32" ? ["  Easiest: the Claude app (https://claude.com/download, sign in and open Code once) or the Codex app (https://developers.openai.com/codex/app). Or in a terminal:"] : []),
       `  Claude Code: ${AGENT_CLIS.claude.install}    Codex: ${AGENT_CLIS.codex.install}`,
       `  Gemini CLI: ${AGENT_CLIS["gemini-cli"].install}    Antigravity: ${AGENT_CLIS.agy.install}`,
+      "  It also works with OpenCode and Pi.",
       "  (npm comes with Node: paste one line. The agent uses your own account with its company; cli-baton is free.)"
     ];
   }

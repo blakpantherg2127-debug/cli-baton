@@ -572,7 +572,7 @@ async function load(){const res=await fetch("/dashboard.json",{headers:auth()});
  $("queued").innerHTML=d.queued.length?'<table><tr><th>task</th><th>project</th><th>state</th></tr>'+d.queued.map((q)=>'<tr><td>'+esc(q.goal)+'</td><td>'+esc(q.project)+'</td><td>'+(q.notBefore?'waits for a reset, '+rel(q.notBefore):esc(q.status))+(q.queueRunning?'':' <span class="muted">(queue not running)</span>')+'</td></tr>').join("")+'</table>':'<p class="empty">Nothing queued.</p>';
  $("order").innerHTML=d.order&&d.order.ids.length?'Order for work: <b>'+d.order.ids.map(esc).join(" → ")+'</b> · '+esc(d.order.why)+(d.order.skip.length?' · never: '+d.order.skip.map(esc).join(", "):'')+' · change it with <code>cli-baton models --order …</code>':'';
  $("rcwrap").hidden=!d.agents.some((a)=>a.adapter==="claude");
- $("agents").innerHTML=!d.agents.length?'<p class="empty">No coding agent found. Install Claude Code or Codex and sign in to it; <code>cli-baton doctor</code> shows how.</p>':'<table><tr><th>agent</th><th>state</th><th>limit</th><th>reset</th></tr>'+d.agents.map((a)=>{const st=a.claudeWall?["warn","at its limit (in Claude Code)"]:a.state==="ready"?["ok","ready"]:a.state==="cooling"?["warn","at its limit"]:a.state==="over-budget"?["warn","over budget"]:["bad",a.state];
+ $("agents").innerHTML=!d.agents.length?'<p class="empty">No coding agent found. Install one (Claude Code, Codex, Antigravity, Gemini CLI, OpenCode or Pi) and sign in to it; <code>cli-baton doctor</code> shows how.</p>':'<table><tr><th>agent</th><th>state</th><th>limit</th><th>reset</th></tr>'+d.agents.map((a)=>{const st=a.claudeWall?["warn","at its limit (in Claude Code)"]:a.state==="ready"?["ok","ready"]:a.state==="cooling"?["warn","at its limit"]:a.state==="over-budget"?["warn","over budget"]:["bad",a.state];
   const windows=a.windows??(a.window?[a.window]:[]);
   const entries=a.claudeWall?[null,...windows]:windows.length?windows:[null];
   return entries.map((w,i)=>{const u=w&&w.usedPercent!=null?w.usedPercent:null;const col=u==null?"":u>=95?"var(--bad)":u>=75?"var(--warn)":"var(--ok)";
@@ -1226,7 +1226,8 @@ export async function serveDashboard({ gateway, token, host = "127.0.0.1", port 
         if (!a.ok) return refuse(a);
         if (a.via !== "token") return send(403, { error: "the token is needed" });
         const env = gateway.env ?? process.env, { signInStatus } = await import("./probe.js"), { AGENT_CLIS } = await import("./first-run.js"), ins = await import("./install.js"), st = await import("./settings.js");
-        const rows = (gateway.detected ?? []).filter((d) => AGENT_CLIS[d.adapter]);
+        // Every agent cli-baton can use, OpenCode and Pi too (D-399).
+        const rows = (gateway.detected ?? []).filter((d) => AGENT_CLIS[d.adapter] || d.adapter === "opencode" || d.adapter === "pi");
         const agents = await Promise.all(rows.map(async (d) => ({ adapter: d.adapter, found: Boolean(d.found), signedIn: d.found ? (await signInStatus(d.adapter, gateway.config?.targets?.[d.targets?.[0]]?.bin, env)).signedIn ?? null : null })));
         const dir = gateway.sharedDir ?? gateway.state?.dir ?? null;
         let takeover = false;
@@ -1261,6 +1262,25 @@ export async function serveDashboard({ gateway, token, host = "127.0.0.1", port 
       }
       // Make a stopped session's folder a git project (found reading the README as a desktop-app user): only from this
       // computer's own page, only for a folder of a session this dashboard lists without git, and only on this press.
+      // The Agents page (D-399): who finishes tasks, first to last, in the same file as `cli-baton models`.
+      if (req.method === "GET" && (url.pathname === "/agents-order.json" || url.pathname === "/agents-find.json")) {
+        const a = allow(req);
+        if (!a.ok) return refuse(a);
+        if (a.via !== "token") return send(403, { error: "the token is needed" });
+        const ag = await import("./app-agents.js");
+        try {
+          return send(200, url.pathname === "/agents-order.json" ? await ag.agentsOrder(gateway) : { found: await ag.findAgents(gateway, url.searchParams.get("q")) });
+        } catch (e) { return send(500, { error: gateway.redact(String(e?.message ?? e)).split("\n")[0] }); }
+      }
+      if (req.method === "POST" && url.pathname === "/agents-order") {
+        const a = allow(req, { post: true });
+        if (!a.ok) return refuse(a);
+        if (a.via !== "token") return send(403, { ok: false, why: "the token is needed" });
+        let ask;
+        try { ask = JSON.parse(await readBody(req)); } catch (e) { return send(e.status ?? 400, { ok: false, why: "the request is not JSON" }); }
+        const r = await (await import("./app-agents.js")).saveAgentsOrder(gateway, { order: ask?.order, skip: ask?.skip ?? [] });
+        return send(r.ok ? 200 : 400, r);
+      }
       if (req.method === "POST" && url.pathname === "/git-setup") {
         const a = allow(req, { post: true });
         if (!a.ok) return refuse(a);

@@ -475,9 +475,19 @@ const INSTALL = {
  * on the system it says it runs on, D-382), and a
  * sentence on where that leaves you. Links go to each agent's own install page; no command to paste.
  */
+// The agents a newcomer gets most easily (their own apps bring them): shown even when they aren't installed. Any
+// other agent has a row when it is on the computer, and is named in one line when it isn't (D-399).
+const EASIEST = ["claude", "codex"];
+// Installed, but given work only once it is added on the Agents page: OpenCode runs any provider's models.
+const ADDED_FIRST = new Set(["opencode", "pi"]);
+
 export function firstStart(setup) {
-  const agents = (setup?.agents ?? []).map((d) => {
+  const all = setup?.agents ?? [];
+  const shown = all.filter((d) => d.found || EASIEST.includes(d.adapter));
+  const others = all.filter((d) => !shown.includes(d)).map((d) => agentName(d.adapter));
+  const agents = shown.map((d) => {
     const name = agentName(d.adapter);
+    if (d.found && ADDED_FIRST.has(d.adapter)) return { name, adapter: d.adapter, state: "add", line: "Installed. It gets tasks once you add it on the Agents page.", link: null };
     if (!d.found) {
       const how = INSTALL[`${d.adapter}-${setup?.system}`] ?? INSTALL[d.adapter];
       return { name, adapter: d.adapter, state: "missing", line: `Not on this computer. ${how?.line ?? "Install it, sign in, then check again."}`, link: how ? { label: how.label, url: how.url } : null };
@@ -494,5 +504,6 @@ export function firstStart(setup) {
     : "You're ready. When an agent stops at its limit, cli-baton notices.";
   const takeover = Boolean(setup?.takeover);
   const takeoverLine = `${settingWords("takeover").help}${takeover ? "" : " Off until you turn it on."}`;
-  return { agents, git, summary, ready: ready > 0 && !git, takeover, takeoverLine };
+  const also = others.length ? `cli-baton also works with ${andList(others)}.` : null;
+  return { agents, also, git, summary, ready: ready > 0 && !git, takeover, takeoverLine };
 }
