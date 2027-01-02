@@ -30,10 +30,10 @@ cli-baton relay "add CSV export to the reports page"   # or start a task and lea
 **Start:** [docs/QUICKSTART.md](docs/QUICKSTART.md), from install to a first finished relay in six steps.
 
 **Status:** beta, and not on npm yet. cli-baton is free and runs on your computer; nothing is hosted.
-It works with Claude Code, Codex and Antigravity (and Gemini CLI with an API key), on your own
-accounts. As always, those agents send what they work on to their own companies. CI runs every test on
-Windows, macOS and Linux with stand-in agents; the runs with the real CLIs are recorded in
-[docs/DECISIONS.md](docs/DECISIONS.md).
+It works with Claude Code, Codex and Antigravity on your own accounts, and with Gemini CLI, OpenCode and Pi
+on your own API keys or a local model. As always, those agents send what they work on to their own companies.
+CI runs every test on Windows, macOS and Linux with stand-in agents; the runs with the real CLIs are recorded
+in [docs/DECISIONS.md](docs/DECISIONS.md).
 
 ## Start here
 
@@ -151,8 +151,8 @@ cli-baton settings                        # what it does on its own, and where e
 It edits code without you watching. `cli-baton relay "<goal>" --plan` shows everything it would do in your
 repo, with no model call and no change.
 
-- **Permissions:** by default Claude Code and Codex review their own risky commands (their auto modes). That
-  is a check, not a sandbox: an action the task clearly asks for can still reach outside the project.
+- **Permissions:** by default Claude Code, Codex and Antigravity review their own risky commands (their auto
+  modes). That is a check, not a sandbox: an action the task clearly asks for can still reach outside the project.
   `--permissions safe` allows only edits, your test command and read-only git; `full` turns every check off.
 - **Your work:** it refuses to start on uncommitted changes, except with `--pickup`, where they are the
   stopped agent's work and become the first commit. Every turn is a commit you can review or drop.

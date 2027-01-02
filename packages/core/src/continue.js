@@ -30,7 +30,8 @@ const SWITCHABLE = new Set(["quota", "transient", "timeout"]);
 
 const TOOL_NAMES = { claude: "Claude Code", codex: "Codex", gemini: "Gemini CLI", agy: "Antigravity", opencode: "OpenCode", pi: "Pi" };
 // Agents that work best for continuing a coding task, in order. Anything else agent-capable follows.
-const PREFERENCE = ["codex", "claude", "gemini-cli", "agy", "acp"];
+// Antigravity, on its own plan, before Gemini CLI, on a key that costs by the token or has a small daily quota (D-397).
+const PREFERENCE = ["codex", "claude", "agy", "gemini-cli", "acp"];
 const HANDOFF_MESSAGE = /^Read \.clibaton\/handoff\.md first/;
 
 /**
@@ -298,7 +299,7 @@ export async function continueBrief(gw, id, o, tool, fromTool) {
 
 const NONE_READY = (from) => new GatewayError(`no other agent is ready to continue a ${TOOL_NAMES[from] ?? from} session`, {
   code: "ALL_TARGETS_UNAVAILABLE",
-  hint: `Install and sign in to another agent CLI (codex, claude, gemini), then run \`${SELF} detect\`. \`${SELF} status\` shows which ones are cooling down.`
+  hint: `Install and sign in to another agent (codex, claude or agy; gemini, opencode or pi with a key), then run \`${SELF} detect\`. \`${SELF} status\` shows which ones are cooling down.`
 });
 
 /**
@@ -320,8 +321,13 @@ export async function continueSession(gw, o) {
   const goal = session.turns.find((t) => t.role === "user")?.text ?? "";
   const learned = (list) => (o.on ? list : learnedOrder(gw, list, { goal, cwd: o.cwd, info }));
   const ready = o.on ? resolveOn(gw, o.on) : learned(continuationTargets(gw, switchFrom, { interactive: Boolean(o.interactive) }));
-  const ordered = last && ready.includes(last) ? [last, ...ready.filter((t) => t !== last)] : ready;
+  let ordered = last && ready.includes(last) ? [last, ...ready.filter((t) => t !== last)] : ready;
   if (!ordered.length) throw NONE_READY(source.tool);
+  // One turn that may only read: an agent that can't be held to that (Antigravity) is asked last, and then says why not.
+  if (!o.interactive && !o.allowEdits && !o.on) {
+    const edits = new Set(gw.status().targets.filter((t) => t.capabilities?.readOnlyAgent === false).map((t) => t.target));
+    ordered = [...ordered.filter((t) => !edits.has(t)), ...ordered.filter((t) => edits.has(t))];
+  }
 
   if (o.interactive) {
     // Opens the agent's own UI. If it stops at its usage limit (read from its own log when you

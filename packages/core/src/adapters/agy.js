@@ -1,8 +1,10 @@
-// Antigravity CLI. Drivers, chosen by probing the installed version:
+// Antigravity CLI. Work on a task goes over ACP (`agy acp`) when the installed version has it (D-397): in the
+// project's folder, on the model chosen, in agy's own auto mode. Prompts and checks use the command line, with the
+// driver chosen by probing the installed version:
 //   json  `agy -p <prompt> --output-format json [--json-schema S] [--conversation <id>]`
 //         -> { conversation_id, status, response, error }: native resume + native structured output
 //   text  `agy --print-timeout <s>s --model M --sandbox -p <prompt>`, answer on stdout (older versions)
-// The prompt is a command-line argument either way, so it is capped (Windows ~32k chars).
+// There the prompt is a command-line argument, so it is capped (Windows ~32k chars).
 // Exit code 3 = quota wall ("Individual quota reached … Resets in 163h20m53s").
 import { mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -14,6 +16,7 @@ import { estimateTokens } from "../tokens.js";
 import { probeCli, helpHas, versionAtLeast } from "../probe.js";
 import { agyUsageSnapshot, AGY_USAGE_MIN } from "../usage-read.js";
 import { runAcpTurn, agentErrorFromText, acpTurnText } from "./acp.js";
+import { agyHasAuto } from "../permissions.js";
 
 export const AGY_MAX_PROMPT_CHARS = process.platform === "win32" ? 30000 : 120000;
 const NO_TOOLS = "\n\nDo not use any tools: no files, no shell commands, no web search. Answer from your own knowledge.";
@@ -48,6 +51,9 @@ export function parseAgyJson(stdout) {
   } catch { return null; }
 }
 
+/** Whether a target's work goes over ACP: asked for in the config, or the installed agy has it and nothing else was asked for. */
+const worksOverAcp = (target) => target.driver === "acp" || (target.driver == null && target.acp === true);
+
 /** Capability record for the installed agy. */
 export async function probeAgy(bin, env) {
   const p = await probeCli(bin, { env });
@@ -55,25 +61,25 @@ export async function probeAgy(bin, env) {
   const acp = /^\s*acp\s/m.test(p.help);
   const drivers = [
     { id: "json", available: json, reason: json ? "--output-format json with conversation_id" : "this version has no JSON output" },
-    { id: "acp", available: acp, reason: acp ? "agy acp (Agent Client Protocol): opt in with driver: \"acp\"" : "no ACP server in this version" },
+    { id: "acp", available: acp, reason: acp ? "agy acp (Agent Client Protocol), for work in your project" : "no ACP server in this version, so it only checks work" },
     { id: "text", available: true, reason: "plain stdout" }
   ];
   return {
     tool: "agy", version: p.version, versionText: p.versionText,
     drivers, selected: json ? "json" : "text",
-    features: { nativeResume: json && helpHas(p.help, "--conversation"), structuredOutput: helpHas(p.help, "--json-schema"), streaming: false, quotaSignal: null, agentMode: false, acp }
+    features: { nativeResume: json && helpHas(p.help, "--conversation"), structuredOutput: helpHas(p.help, "--json-schema"), streaming: false, quotaSignal: versionAtLeast(p.version, AGY_USAGE_MIN) ? "agy usage --json" : null, agentMode: acp, acp, autoMode: acp ? agyHasAuto(p.help) : false }
   };
 }
 
-/** Reads the model list kept for this copy of agy, at most an hour old, or null; with `models`, keeps it (none: forgets it). */
-function modelsCache(ctx, bin, models) {
+/** Reads what is kept for this copy of agy ({ models, acp }), at most an hour old, or null; with `keep`, keeps it (no models: forgets it). */
+function modelsCache(ctx, bin, keep) {
   if (!ctx.cacheDir) return null;
   const file = join(ctx.cacheDir, "agy-models.json");
   try {
     const st = statSync(bin), copy = `${bin}|${st.mtimeMs}|${st.size}`;
-    if (models) { if (models.length) { mkdirSync(ctx.cacheDir, { recursive: true }); writeFileSync(file, JSON.stringify({ copy, at: ctx.now(), models })); } else rmSync(file, { force: true }); return null; }
+    if (keep) { if (keep.models.length) { mkdirSync(ctx.cacheDir, { recursive: true }); writeFileSync(file, JSON.stringify({ copy, at: ctx.now(), ...keep })); } else rmSync(file, { force: true }); return null; }
     const x = JSON.parse(readFileSync(file, "utf8")), age = ctx.now() - x.at;
-    return x.copy === copy && age >= 0 && age < 3600000 && Array.isArray(x.models) && x.models.length && x.models.every((m) => typeof m?.id === "string") ? x.models : null;
+    return x.copy === copy && age >= 0 && age < 3600000 && typeof x.acp === "boolean" && Array.isArray(x.models) && x.models.length && x.models.every((m) => typeof m?.id === "string") ? { models: x.models, acp: x.acp } : null;
   } catch { return null; }
 }
 
@@ -124,11 +130,11 @@ export default defineAdapter({
       structuredOutput: "native",
       nativeResume: true,
       streaming: false,
-      // Agent mode (work in your folder) only over ACP, where each tool call asks permission and
-      // cli-baton approves file edits only, and only with allowEdits.
-      agentMode: target.driver === "acp",
+      // Agent mode (work in your folder) only over ACP, where agy asks before what its mode doesn't allow
+      // and cli-baton approves file edits only, and only with allowEdits.
+      agentMode: worksOverAcp(target),
       // agy applies the user's own agy permission settings (seen for real: "default" mode edited
-      // without asking), so agent mode is used only with allowEdits, in agy's "accept-edits" mode.
+      // without asking), so agent mode is used only with allowEdits, in agy's "auto" or "accept-edits" mode.
       readOnlyAgent: false,
       maxPromptChars: target.driver === "acp" ? null : AGY_MAX_PROMPT_CHARS,
       tokenFamily: "gemini",
@@ -162,13 +168,14 @@ export default defineAdapter({
     // Model ids change with the account's plan, so read them from `agy models` ("id<TAB>name").
     // It takes seconds, so the list is kept for an hour. A turn still asks before it starts (ensureReady).
     const cached = ctx.fresh ? null : modelsCache(ctx, bin);
-    let models = cached ?? [];
+    let models = cached?.models ?? [], acp = cached?.acp ?? false;
     if (!cached) {
       try {
         const r = await ctx.spawn({ bin, args: ["models"], timeoutMs: 45000 });
         models = parseAgyModels(r.stdout);
       } catch { /* not signed in or offline: no targets */ }
-      modelsCache(ctx, bin, models);
+      if (models.length) acp = (await probeAgy(bin, ctx.env)).features.acp;
+      modelsCache(ctx, bin, { models, acp });
     }
     if (!models.length) return [{ skip: "agy is installed but `agy models` listed nothing (sign in with `agy`)" }];
     const pick = (re) => models.find((m) => re.test(m.id));
@@ -177,12 +184,13 @@ export default defineAdapter({
     const out = [{ id: "agy-fast", model: fast.id, tier: "fast" }];
     if (best.id !== fast.id) out.push({ id: "agy-best", model: best.id, tier: "balanced" });
     if (!cached) readiness.set(bin, true);
-    return out.map((t) => ({ ...t, adapter: "agy", provider: "google-subscription", bin }));
+    return out.map((t) => ({ ...t, adapter: "agy", provider: "google-subscription", bin, ...(acp ? { acp } : {}) }));
   },
   async invoke(req, ctx) {
     const bin = req.target.bin ?? agyBin(ctx.env);
     if (!bin) throw new GatewayError("agy CLI not found", { code: "CLI_NOT_FOUND" });
-    const cap = req.target.driver ? { selected: req.target.driver, features: { structuredOutput: true } } : await probeAgy(bin, ctx.env);
+    const cap = req.target.driver ? { selected: req.target.driver, features: { structuredOutput: true } }
+      : req.mode === "agent" && worksOverAcp(req.target) ? { selected: "acp", features: {} } : await probeAgy(bin, ctx.env);
     const json = cap.selected === "json";
     let prompt = req.prompt + (req.readHere ? READ_ONLY : NO_TOOLS);
     const where = req.readHere ? req.cwd : ctx.workDir;
@@ -190,12 +198,12 @@ export default defineAdapter({
     if (req.schema && !(json && cap.features.structuredOutput)) prompt += `\n${schemaInstructions(req.schema)}`;
     if (cap.selected === "acp") {
       // agy's own ACP server: native sessions (session/load), plan updates, token streaming.
-      const r = await runAcpTurn({ bin, args: ["acp"], env: ctx.env, cwd: req.mode === "agent" ? req.cwd : ctx.workDir, prompt: req.schema ? `${req.prompt}\n${schemaInstructions(req.schema)}` : req.prompt, resumeId: req.native?.resumeId, signal: ctx.signal, timeoutMs: ctx.timeoutMs, allowEdits: req.allowEdits === true, fullAccess: req.fullAccess === true, ...(req.mode === "agent" && req.allowEdits === true ? { modeId: "accept-edits" } : {}) });
+      const r = await runAcpTurn({ bin, args: ["acp"], env: ctx.env, cwd: req.mode === "agent" ? req.cwd : ctx.workDir, prompt: req.schema ? `${req.prompt}\n${schemaInstructions(req.schema)}` : req.prompt, resumeId: req.native?.resumeId, signal: ctx.signal, timeoutMs: ctx.timeoutMs, allowEdits: req.allowEdits === true, fullAccess: req.fullAccess === true, ...(req.mode === "agent" && req.allowEdits === true ? { modeId: req.permissions === "auto" ? ["auto", "accept-edits"] : "accept-edits" } : {}), ...(req.target.model ? { modelId: req.target.model } : {}) });
       const text = acpTurnText(r, req);
       if (!text) throw new GatewayError(`agy acp returned no message (stopReason=${r.stopReason ?? "unknown"})`, { code: "EMPTY_OUTPUT" });
       const disguised = agentErrorFromText(text);
       if (disguised) throw disguised;
-      return { text, usage: r.usage ?? { input: estimateTokens(req.prompt, "gemini"), output: estimateTokens(text, "gemini") }, model: req.target.model, nativeId: r.sessionId, todos: r.plan, driver: "acp" };
+      return { text, usage: r.usage ?? { input: estimateTokens(req.prompt, "gemini"), output: estimateTokens(text, "gemini") }, model: r.model ?? req.target.model, nativeId: r.sessionId, todos: r.plan, driver: "acp" };
     }
     // The command-line drivers pass the prompt as an argument; ACP sends it over stdin, uncapped.
     if (prompt.length > AGY_MAX_PROMPT_CHARS) {

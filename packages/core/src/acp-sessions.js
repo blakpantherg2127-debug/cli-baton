@@ -11,12 +11,15 @@ import { ACP_PROTOCOL_VERSION } from "./adapters/acp.js";
 
 const PRODUCER = { name: "cli-baton", importedFrom: "agy" };
 
-/** Last time agy wrote its conversation store (ms), or 0. One stat call per file, no parsing. */
+/**
+ * Last time Antigravity wrote a conversation store (ms), or 0. One stat call per file, no parsing. Its app and its
+ * terminal version keep one each ("antigravity", "antigravity-cli"), and while it is open the newest is in the -wal file.
+ */
 export function agyActivityMs(env = process.env) {
-  const dir = join(env.USERPROFILE || env.HOME || homedir(), ".gemini", "antigravity");
+  const home = join(env.USERPROFILE || env.HOME || homedir(), ".gemini");
   let t = 0;
-  for (const f of ["conversation_summaries.db", "conversations"]) {
-    try { t = Math.max(t, statSync(join(dir, f)).mtimeMs); } catch { /* not there */ }
+  for (const dir of ["antigravity", "antigravity-cli"]) for (const f of ["conversation_summaries.db", "conversation_summaries.db-wal", "conversations"]) {
+    try { t = Math.max(t, statSync(join(home, dir, f)).mtimeMs); } catch { /* not there */ }
   }
   return t;
 }

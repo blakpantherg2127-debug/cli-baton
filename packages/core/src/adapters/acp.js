@@ -3,8 +3,8 @@
 // Flow per turn: initialize → session/load (native resume, when supported) or session/new →
 // session/prompt, collecting `session/update` notifications (message chunks, plan, tool calls).
 // Permission requests are refused (outcome "cancelled") unless the caller passed allowEdits, and
-// then only for file edits. A session mode is set only when an adapter asks for one (agy in agent
-// mode with allowEdits: "accept-edits").
+// then only for file edits. A session mode and model are set only when an adapter asks for them (agy
+// in agent mode with allowEdits: its auto mode, or "accept-edits").
 import { defineAdapter } from "../adapter.js";
 import { GatewayError, classifyText } from "../errors.js";
 import { RpcClient } from "../rpc.js";
@@ -20,11 +20,13 @@ function textOf(content) {
 }
 
 /**
- * Runs one ACP turn. Returns { text, sessionId, plan, toolCalls, stopReason, agentInfo }.
- * onDelta receives text chunks as they arrive.
+ * Runs one ACP turn. Returns { text, sessionId, plan, toolCalls, stopReason, model, agentInfo }.
+ * onDelta receives text chunks as they arrive. `modeId` is a session mode, or several in the order to
+ * take them: the first the agent offers. `modelId` is set when the agent lists it; otherwise the agent
+ * keeps its own.
  */
-export async function runAcpTurn({ bin, args = [], env, cwd, prompt, resumeId, signal, timeoutMs = 300000, onDelta, allowEdits = false, fullAccess = false, modeId }) {
-  let text = "", plan = null, lastUpdate = 0, modes = null;
+export async function runAcpTurn({ bin, args = [], env, cwd, prompt, resumeId, signal, timeoutMs = 300000, onDelta, allowEdits = false, fullAccess = false, modeId, modelId }) {
+  let text = "", plan = null, lastUpdate = 0, modes = null, models = null;
   const toolCalls = [];
   const rpc = new RpcClient({
     bin, args, env, cwd, jsonrpc: true, label: "acp agent",
@@ -48,7 +50,7 @@ export async function runAcpTurn({ bin, args = [], env, cwd, prompt, resumeId, s
     const caps = init?.agentCapabilities ?? {};
     if (resumeId && (caps.loadSession || caps.load_session)) {
       const l = await rpc.request("session/load", { sessionId: resumeId, cwd, mcpServers: [] }, { timeoutMs: 60000, signal });
-      modes = l?.modes ?? null;
+      modes = l?.modes ?? null; models = l?.models ?? null;
       sessionId = resumeId;
       // load replays the old conversation as updates, and some agents (Gemini CLI 0.73, seen for
       // real) send that replay after answering. Wait until the replay goes quiet, then start clean:
@@ -58,13 +60,20 @@ export async function runAcpTurn({ bin, args = [], env, cwd, prompt, resumeId, s
     } else {
       const s = await rpc.request("session/new", { cwd, mcpServers: [] }, { timeoutMs: 60000, signal });
       sessionId = s?.sessionId;
-      modes = s?.modes ?? null;
+      modes = s?.modes ?? null; models = s?.models ?? null;
       if (!sessionId) throw new GatewayError("ACP agent did not return a sessionId from session/new", { code: "FORMAT_CHANGED" });
     }
-    // A caller-chosen session mode (agy: "accept-edits"), set only when the agent offers it.
+    // A caller-chosen session mode (agy: "auto", else "accept-edits"), set only when the agent offers it.
     if (modeId) {
-      if (!(modes?.availableModes ?? []).some((m) => m.id === modeId)) throw new GatewayError(`the ACP agent has no "${modeId}" mode`, { code: "FORMAT_CHANGED" });
-      if (modes.currentModeId !== modeId) await rpc.request("session/set_mode", { sessionId, modeId }, { timeoutMs: 30000, signal });
+      const wanted = [modeId].flat(), mode = wanted.find((id) => (modes?.availableModes ?? []).some((m) => m.id === id));
+      if (!mode) throw new GatewayError(`the ACP agent has no ${wanted.map((id) => `"${id}"`).join(" or ")} mode`, { code: "FORMAT_CHANGED" });
+      if (modes.currentModeId !== mode) await rpc.request("session/set_mode", { sessionId, modeId: mode }, { timeoutMs: 30000, signal });
+    }
+    // For this session only: agy's own choice of model stays as the person left it (checked for real).
+    let model = models?.currentModelId ?? null;
+    if (modelId && model !== modelId && (models?.availableModels ?? []).some((m) => m.modelId === modelId)) {
+      await rpc.request("session/set_model", { sessionId, modelId }, { timeoutMs: 30000, signal });
+      model = modelId;
     }
     signal?.addEventListener("abort", onAbort, { once: true });
     const res = await rpc.request("session/prompt", { sessionId, prompt: [{ type: "text", text: prompt }] }, { timeoutMs, signal });
@@ -73,7 +82,7 @@ export async function runAcpTurn({ bin, args = [], env, cwd, prompt, resumeId, s
     if (stopReason === "cancelled" && signal?.aborted) throw new GatewayError("cancelled by the caller", { code: "CANCELLED" });
     const u = res?.usage;
     const usage = u && Number.isFinite(u.inputTokens) ? { input: u.inputTokens + (u.cachedReadTokens ?? 0), output: u.outputTokens ?? 0 } : null;
-    return { text, sessionId, plan, toolCalls, stopReason, usage, agentInfo: init?.agentInfo ?? null };
+    return { text, sessionId, plan, toolCalls, stopReason, usage, model, agentInfo: init?.agentInfo ?? null };
   } finally {
     signal?.removeEventListener("abort", onAbort);
     await rpc.close();
@@ -104,9 +113,11 @@ async function settle(last, { quietMs, maxMs, signal }) {
  * Some agents report account problems as an ordinary message ("⚠ You do not have a valid license
  * … (#3501)") with a normal stop reason. Treat a short warning message that matches an auth or
  * quota pattern as the error it is, so the gateway fails over instead of recording it as an answer.
+ * At a limit in the middle of its work, agy's warning comes after what it had said so far: only its own
+ * words ("⚠ Individual quota reached. …") at the very end count then, never a warning in an answer.
  */
 export function agentErrorFromText(text) {
-  const t = String(text ?? "").trim();
+  const all = String(text ?? "").trim(), t = /⚠\s*Individual quota reached\b[^⚠]{0,400}$/.exec(all)?.[0] ?? all;
   if (!t || t.length > 600 || !/^(⚠|❌|Error:|ERROR:)/.test(t)) return null;
   const c = classifyText(t);
   if (c.cls === "auth" || c.cls === "quota") return new GatewayError(`the agent reported: ${t}`, { code: c.code });

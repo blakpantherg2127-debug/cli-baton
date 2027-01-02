@@ -55,6 +55,10 @@ test("errors disguised as messages (agy's license warning) are classified, plain
   assert.equal(agentErrorFromText("The license file is MIT."), null);
   assert.equal(agentErrorFromText(""), null);
   assert.equal(agentErrorFromText(`⚠ ${"x".repeat(700)}`), null, "long answers are never treated as errors");
+  // At a limit in the middle of its work, agy's own warning ends what it had said so far (D-397).
+  assert.equal(agentErrorFromText(`${"I changed the cart. ".repeat(60)}\n\n⚠ Individual quota reached. Please upgrade your subscription to increase your limits. Resets in 108h51m28s.`).code, "QUOTA_LIMIT");
+  assert.equal(agentErrorFromText("The page now shows \"⚠ Individual quota reached\" as a card.\n\n⚠ The quota text is still in English only."), null, "an answer about such a message is an answer");
+  assert.equal(agentErrorFromText("Done: the uploads page.\n\n⚠ Usage limit reached is shown when the quota is used up."), null);
   assert.match(acpPrompt({ prompt: "p", schema: { type: "object" } }), /JSON/);
   assert.equal(acpPrompt({ prompt: "p" }), "p");
 });

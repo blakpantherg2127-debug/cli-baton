@@ -119,14 +119,14 @@ worktree), with no model call and no change to anything.
 - **Every turn is a commit**, including a turn cut off by a limit or Ctrl-C. Review it with
   `git log` and `git diff main...baton/relay-…`, and keep it or delete the branch.
 - **Auto permissions by default: each CLI reviews risky commands itself.** An editing turn uses
-  Claude Code's auto mode (`--permission-mode auto`) and Codex's automatic review (what
+  Claude Code's auto mode (`--permission-mode auto`), Codex's automatic review (what
   `--approve-for-me` sets: the `workspace-write` sandbox, with commands that need more sent to
-  Codex's reviewer). Routine work (installs, builds, tests) runs unattended, and actions that look
+  Codex's reviewer) and Antigravity's auto mode (edits and safe commands; what it asks about is refused). Routine work (installs, builds, tests) runs unattended, and actions that look
   risky are refused. It is a check, not a sandbox: an action the task clearly asks for can still
   reach outside the worktree (measured: both CLIs deleted a folder outside the project when the
-  prompt asked them to), and text in your repo or a page it reads could steer it. Gemini, agy
-  and OpenCode have no such mode, so they get edits and your tests. The checker and reviewers stay
-  read-only. Auto needs a recent Claude Code and Codex; an older one gets safe instead, and the
+  prompt asked them to), and text in your repo or a page it reads could steer it. Gemini CLI, OpenCode
+  and Pi have no such mode, so they get edits and your tests. The checker and reviewers stay
+  read-only. Auto needs a recent Claude Code, Codex and Antigravity; an older one gets safe instead, and the
   relay's first lines and `cli-baton doctor` say so. Choose with **`--permissions auto|full|safe`** (or `CLI_BATON_PERMISSIONS`, or
   `cli-baton settings set permissions <mode>`; a project's config file can choose a stricter mode, never a
   looser one):

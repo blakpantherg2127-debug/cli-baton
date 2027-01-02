@@ -179,7 +179,7 @@ The main path: watch, continue, relay
   later ["<task>"] | later remove <n>
                          tasks for this project done on usage that would otherwise go unused (use-leftover
                          setting); with no task, the list and why nothing started
-  continue [--on codex|claude|gemini] [--from claude|codex|agy|opencode] [--prompt "next step"]
+  continue [--on codex|claude|agy|gemini] [--from claude|codex|agy|opencode] [--prompt "next step"]
                          pick up your latest Claude Code or Codex session for this folder: opens the
                          next agent in this terminal with the handoff loaded; run it again later to
                          carry on elsewhere (the history follows). --show: print the handoff only.

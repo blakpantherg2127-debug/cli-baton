@@ -61,7 +61,7 @@ Each shipped CLI adapter has several **drivers**, and it picks one by probing th
 | --- | --- | --- |
 | claude | `stream-json` (NDJSON events, token deltas with `--include-partial-messages`; the protocol the Claude Agent SDK uses), `json` | `rate_limit_event` in the stream: utilization and reset per window |
 | codex | `exec-json` (default: documented JSONL), `app-server` (opt-in; JSON-RPC, labelled experimental by Codex), `text` | app-server `account/rateLimits/read`, an account read that spends no model quota |
-| agy | `json` (`--output-format json`, `--conversation` resume, native `--json-schema`), `text`; ACP driver in a later milestone | walls only |
+| agy | work on a task: `acp` (`agy acp`, its auto mode, the model chosen for that session); prompts and checks: `json` (`--output-format json`, `--conversation` resume, native `--json-schema`), `text` | `agy usage --json`, which uses no tokens (1.5.22 or newer); walls |
 | opencode (experimental) | `json` (`run --format json`: text, tool_use, step_finish with tokens and cost, error) | none |
 | pi (experimental) | `json` (`--mode json`: a session header, then events; `message_end` holds the final message and its usage) | none |
 
