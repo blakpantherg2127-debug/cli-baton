@@ -202,7 +202,7 @@ export function runProcess(o) {
   return runNow(o).then((r) => { gitMemoPut(key, gitMemoKey(o), r); return r; });
 }
 
-function runNow({ bin, args = [], stdin = "", timeoutMs, cwd, env, signal, maxOutputBytes = 8 * 1024 * 1024, onStdout, graceMs = 1500, verbatim = false }) {
+function runNow({ bin, args = [], stdin = "", timeoutMs, cwd, env, signal, maxOutputBytes = 8 * 1024 * 1024, onStdout, onStderr, graceMs = 1500, verbatim = false }) {
   return new Promise((resolvePromise, reject) => {
     if (signal?.aborted) { reject(abortReason(signal)); return; }
     let r, child;
@@ -243,7 +243,10 @@ function runNow({ bin, args = [], stdin = "", timeoutMs, cwd, env, signal, maxOu
         if (stopReason) return;
         bytes += Buffer.byteLength(c);
         if (bytes > maxOutputBytes) { stop(new GatewayError(`${shortName(bin)} printed more than ${maxOutputBytes} bytes`, { code: "OUTPUT_TOO_LARGE" })); return; }
-        if (name === "stdout") { stdout += c; const why = onStdout?.(c); if (why instanceof Error) stop(why); } else stderr += c;
+        if (name === "stdout") stdout += c; else stderr += c;
+        // Either reader may end the program: by returning why, or later with `stop(why)` when it falls silent.
+        const why = (name === "stdout" ? onStdout : onStderr)?.(c, stop);
+        if (why instanceof Error) stop(why);
       });
     }
     child.stdin.on("error", () => {});

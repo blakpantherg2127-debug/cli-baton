@@ -247,7 +247,8 @@ when you say so: `--on opencode` for one run, or add them with `cli-baton models
 use them too. `--on opencode` runs the model you last used in OpenCode. You can also add several OpenCode
 models, each in its own place in the order: a free one after a paid one, say. Tried for real on small
 tasks (OpenCode 1.18.18, Pi 1.11.0). Pi never asks before it runs a command, so nothing holds it back
-when you're away; OpenCode refuses to leave the project folder.
+when you're away; OpenCode refuses to leave the project folder. When a limit tells OpenCode to come back in some
+hours, it waits for that by itself; cli-baton notices after a minute and another agent goes on.
 
 `cli-baton help relay` lists every relay option. Among them:
 - `--switch-at <percent>` (default 85; 100 turns it off) starts the next turn on another agent once
