@@ -6,8 +6,9 @@
 import { RpcClient } from "../rpc.js";
 import { GatewayError } from "../errors.js";
 import { fromCodexRateLimits } from "../quota.js";
+import { VERSION } from "../version.js";
 
-const CLIENT_INFO = { name: "cli-baton", version: "0.2.0" };
+const CLIENT_INFO = { name: "cli-baton", version: VERSION };
 const FORBIDDEN = /rateLimitResetCredit|sendAddCreditsNudge|login\/start|logout/;
 
 // Server -> client requests. cli-baton cannot ask a human, so it grants nothing.

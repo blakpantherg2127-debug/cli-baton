@@ -4,11 +4,12 @@
 import { homedir, platform, release, arch } from "node:os";
 import { basename } from "node:path";
 import { redactDeep } from "./redact.js";
+import { VERSION } from "./version.js";
 
 const RELEVANT_ENV = ["CLAUDE_BIN", "CODEX_BIN", "CODEX_JS", "AGY_BIN", "GEMINI_CLI_BIN", "ANTHROPIC_API_KEY", "CODEX_API_KEY", "GEMINI_API_KEY", "DEEPSEEK_API_KEY", "OPENAI_API_KEY", "OPENAI_BASE_URL", "OLLAMA_HOST", "CLI_BATON_TOKEN"];
 
 /** Builds the bundle. Every string goes through the redactor and the home-path scrubber. */
-export async function buildReport(gw, { sessionId, version = "0.2.0", lastCrash = null } = {}) {
+export async function buildReport(gw, { sessionId, version = VERSION, lastCrash = null } = {}) {
   const home = homedir();
   const scrubPath = (s) => {
     let out = String(s);

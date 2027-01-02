@@ -8,7 +8,7 @@ import { join, dirname, basename } from "node:path";
 import { GatewayError } from "./errors.js";
 import { redactDeep } from "./redact.js";
 import { estimateTokens } from "./tokens.js";
-import { SPEC_ID, upgradeRecord } from "./spec.js";
+import { SPEC_ID, PRODUCER, upgradeRecord } from "./spec.js";
 
 export const SESSION_ID_RE = /^[A-Za-z0-9._-]{1,128}$/;
 export const NOTE_KINDS = ["goal", "decision", "done", "open", "next", "file", "fact"];
@@ -110,7 +110,7 @@ export class SessionStore {
 
   /** The header written as the first line of a new session (cli-baton/session/1). */
   header(id, fields = {}) {
-    const h = { type: "session", spec: SPEC_ID, id, created: new Date(this.now()).toISOString(), producer: { name: "cli-baton", version: "0.2.0" } };
+    const h = { type: "session", spec: SPEC_ID, id, created: new Date(this.now()).toISOString(), producer: { ...PRODUCER } };
     for (const [k, v] of Object.entries(fields)) if (v !== undefined && v !== null) h[k] = v;
     return redactDeep(h, this.redact);
   }
