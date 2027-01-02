@@ -1,7 +1,7 @@
-- **A one-page website in the app's look** (`docs/index.html`, D-392): what cli-baton does, how it goes, and a
-  download for Windows, Mac and Linux, with the button set to the visitor's system. No outside requests: its own
-  styles, a picture from `docs/assets`, and links to this repository. Not published; GitHub Pages can serve it
-  from the `docs` folder of `main`.
+- **A one-page website in the app's look** (`docs/index.html`, D-392): what cli-baton does with each of the six agents
+  it works with (it notices a limit in every one), how it goes, and a download for Windows, Mac and Linux, with the
+  button set to the visitor's system. No outside requests: its own styles, a picture from `docs/assets`, and links to
+  this repository. Not published; GitHub Pages can serve it from the `docs` folder of `main`.
 
 ## Decision
 - **D-392 The website is one static page in `docs`.** Pages serves a branch's `docs` folder with no workflow, so

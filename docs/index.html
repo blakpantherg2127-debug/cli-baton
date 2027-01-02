@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>cli-baton: when one coding agent hits its limit, another finishes the task</title>
-<meta name="description" content="cli-baton notices when Claude Code or Codex stops at its usage limit and hands the task to another agent on your computer, which finishes it and checks it. Free, for Windows, Mac and Linux.">
+<meta name="description" content="cli-baton notices when Claude Code, Codex, Antigravity, Gemini CLI, OpenCode or Pi stops at its usage limit and hands the task to another agent on your computer, which finishes it and checks it. Free, for Windows, Mac and Linux.">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self'; style-src 'unsafe-inline'; script-src 'unsafe-inline'">
 <meta name="referrer" content="no-referrer">
 <style>
@@ -53,7 +53,7 @@
 <header>
   <p class="name">cli-baton</p>
   <h1>When one coding agent hits its limit, another finishes the task.</h1>
-  <p class="lead">Work in Claude Code or Codex as you always do. When one stops at its usage limit, cli-baton hands the task to another agent on your computer, in the same folder, and checks the work before it calls it done. Free, and nothing is hosted.</p>
+  <p class="lead">Work in Claude Code, Codex, Antigravity, Gemini CLI, OpenCode or Pi as you always do. When one stops at its usage limit, cli-baton notices, hands the task to another agent on your computer, in the same folder, and checks the work before it calls it done. Free, and nothing is hosted.</p>
   <div class="get" id="get">
     <a class="btn" id="main-get" href="https://github.com/blakpantherg2127-debug/cli-baton/releases/latest">Download cli-baton</a>
     <a class="btn quiet" href="https://github.com/blakpantherg2127-debug/cli-baton#start-here">Other ways to install</a>
@@ -67,8 +67,8 @@
   <section aria-labelledby="how">
     <h2 id="how">How it goes</h2>
     <div class="cards">
-      <div class="paper"><b>You work as usual</b><p>In Claude Code or Codex, the command or the app. cli-baton waits by the clock or in the menu bar, and closing its window keeps it there.</p></div>
-      <div class="paper"><b>A limit stops the agent</b><p>You get a notification. With "Finish it by itself at a limit" on, another agent has already started, with what you asked for and what was done so far.</p></div>
+      <div class="paper"><b>You work as usual</b><p>In any of the six agents, the command or the app. cli-baton waits by the clock or in the menu bar, and closing its window keeps it there.</p></div>
+      <div class="paper"><b>A limit stops the agent</b><p>cli-baton notices a limit in each of them, and you get a notification. With "Finish it by itself at a limit" on, the next agent in your order has already started, with what you asked for and what was done so far. You choose that order on the Agents page.</p></div>
       <div class="paper"><b>It's checked, then yours</b><p>Done means your tests pass, or the work is checked against what you asked. Review shows each changed line; Keep it puts the work on your branch, Undo it takes it back out.</p></div>
     </div>
   </section>
@@ -87,7 +87,7 @@
   <section aria-labelledby="need">
     <h2 id="need">What you need, and what leaves your computer</h2>
     <ul class="plain">
-      <li>At least one coding agent, signed in with your own account: Claude Code, Codex, Antigravity or the Gemini CLI. Two let cli-baton switch.</li>
+      <li>At least one coding agent: Claude Code, Codex or Antigravity on your own account, or Gemini CLI, OpenCode or Pi on your own API key or a local model. Two let cli-baton switch. OpenCode and Pi are used once you add them on the Agents page.</li>
       <li>Git on the computer, and a project that is a git repository. cli-baton keeps each step of the work on a branch of its own.</li>
       <li>cli-baton has no server and sends nothing to the people who make it. Your agents send their work to their own companies, as always; the rest is <a href="https://github.com/blakpantherg2127-debug/cli-baton#what-leaves-your-computer">listed in the README</a>.</li>
       <li>Taking over uses the other agent's own limit.</li>
