@@ -57,6 +57,36 @@ running=$(pgrep -f "$APP/Contents/MacOS/cli-baton" | wc -l | tr -d ' ')
 out=$(install "$T/newer.zip" "$(shasum -a 256 "$T/newer.zip" | awk '{print $1}')"); code=$?
 [ $code -eq 0 ] && [ "$(version)" = "99.0.0" ] && ! pgrep -f "$APP/Contents/MacOS/cli-baton" >/dev/null && ok "a newer version quits the running app ($running running) and takes its place" || bad "a newer version" "$out"
 
+# Install it and Uninstall, started from the app itself, as its buttons do: the script is then the app's own child,
+# and the app it quits is its ancestor. At the end the old app is gone, the new one is open, and settings are as before.
+CB() { "$APP/Contents/Resources/node/bin/node" "$APP/Contents/Resources/engine/packages/core/bin/cli-baton.js" "$@"; }
+CB settings set takeover on >/dev/null 2>&1
+before=$(CB settings 2>/dev/null | grep -i takeover)
+remake 101.0.0 "$T/from-app.zip"
+env -u CLI_BATON_NO_OPEN "$APP/Contents/MacOS/cli-baton" --tray --update-now "$T/from-app.zip" "$(shasum -a 256 "$T/from-app.zip" | awk '{print $1}')" >/dev/null 2>&1 &
+old_pid=$!
+for _ in $(seq 1 120); do kill -0 $old_pid 2>/dev/null || break; sleep 0.5; done
+sleep 8
+gone=yes; kill -0 $old_pid 2>/dev/null && gone=no
+newpid=$(pgrep -f "$APP/Contents/MacOS/cli-baton" | head -1)
+after=$(CB settings 2>/dev/null | grep -i takeover)
+[ $gone = yes ] && [ "$(version)" = "101.0.0" ] && [ -n "$newpid" ] && [ "$before" = "$after" ] && ok "Install it from the app quits it, puts 101.0.0 in its place and opens it; settings are as before" || bad "Install it from the app (old app gone: $gone, version $(version), new one running: ${newpid:-no})" "$(tail -8 "$HOME/Library/Logs/cli-baton/update.log" 2>/dev/null)"
+[ -z "$(ls -A "$CLI_BATON_APP_DIR" | grep -v '^cli-baton.app$')" ] && ok "nothing is left beside it" || bad "left beside the app" "$(ls -la "$CLI_BATON_APP_DIR")"
+[ -n "$newpid" ] && { pkill -TERM -f "$APP/Contents/MacOS/cli-baton"; sleep 3; }
+cp -R "$APP" "$T/keep.app"
+"$APP/Contents/MacOS/cli-baton" --tray --uninstall-now >/dev/null 2>&1 &
+old_pid=$!
+for _ in $(seq 1 120); do kill -0 $old_pid 2>/dev/null || break; sleep 0.5; done
+sleep 3
+kill -0 $old_pid 2>/dev/null && { kill -9 $old_pid; gone=no; } || gone=yes
+[ $gone = yes ] && [ ! -e "$APP" ] && ok "Uninstall from the app quits it and takes it away" || bad "Uninstall from the app (app gone: $gone, still there: $([ -e "$APP" ] && echo yes || echo no))" "$(tail -8 "$HOME/Library/Logs/cli-baton/update.log" 2>/dev/null)"
+[ -e "$APP" ] || mv "$T/keep.app" "$APP"
+plutil -replace CFBundleShortVersionString -string 99.0.0 "$APP/Contents/Info.plist" && codesign --force --sign - --timestamp=none "$APP" >/dev/null 2>&1
+
+# With no app there, --uninstall says so and says nothing was changed.
+out=$(CLI_BATON_APP_DIR="$T/empty" sh "$ROOT/scripts/install-app.sh" --uninstall 2>&1); code=$?
+[ $code -ne 0 ] && printf '%s' "$out" | grep -q "there is no cli-baton app" && ok "--uninstall with no app says so" || bad "--uninstall with no app" "$out"
+
 # A download cut off anywhere runs nothing: `curl … | sh` runs what has arrived.
 remake 100.0.0 "$T/newest.zip"; NSUM=$(shasum -a 256 "$T/newest.zip" | awk '{print $1}')
 size=$(wc -c < "$ROOT/scripts/install-app.sh"); cut_bad=""

@@ -23,7 +23,10 @@
 set -eu
 
 REPO="blakpantherg2127-debug/cli-baton"
-DIR="${CLI_BATON_APP_DIR:-$HOME/Applications}"
+# Where the app is: ~/Applications, or /Applications when the .dmg put it there (and not in ~/Applications).
+if [ -n "${CLI_BATON_APP_DIR:-}" ]; then DIR=$CLI_BATON_APP_DIR
+elif [ -d /Applications/cli-baton.app ] && [ ! -d "$HOME/Applications/cli-baton.app" ]; then DIR=/Applications
+else DIR="$HOME/Applications"; fi
 APP="$DIR/cli-baton.app"
 ID="io.github.cli-baton.app"
 say() { printf '%s\n' "$*"; }
@@ -32,12 +35,14 @@ fail() { printf 'cli-baton: %s\n' "$*" >&2; WHY="$*"; exit 1; }
 
 # Ask a running cli-baton app to quit (it keeps a task running), and wait up to 15 seconds.
 quit_app() {
-  pgrep -f "$APP/Contents/MacOS/cli-baton" >/dev/null 2>&1 || return 0
+  # -a: when the app itself runs this script (Install it, Uninstall), the app is this script's ancestor, which
+  # pgrep and pkill leave out unless asked.
+  pgrep -a -f "$APP/Contents/MacOS/cli-baton" >/dev/null 2>&1 || return 0
   # TERM, which the app takes as Quit: asking it through osascript could make macOS ask first whether this terminal
   # may control cli-baton, and wait for the answer.
-  pkill -TERM -f "$APP/Contents/MacOS/cli-baton" 2>/dev/null || true
-  i=0; while pgrep -f "$APP/Contents/MacOS/cli-baton" >/dev/null 2>&1 && [ $i -lt 30 ]; do sleep 0.5; i=$((i + 1)); done
-  pkill -KILL -f "$APP/Contents/MacOS/cli-baton" 2>/dev/null || true
+  pkill -a -TERM -f "$APP/Contents/MacOS/cli-baton" 2>/dev/null || true
+  i=0; while pgrep -a -f "$APP/Contents/MacOS/cli-baton" >/dev/null 2>&1 && [ $i -lt 30 ]; do sleep 0.5; i=$((i + 1)); done
+  pkill -a -KILL -f "$APP/Contents/MacOS/cli-baton" 2>/dev/null || true
   QUIT=1
 }
 
@@ -64,6 +69,8 @@ other_install() {
 }
 
 uninstall() {
+  [ -d "$APP" ] || fail "there is no cli-baton app in $DIR. Nothing was changed."
+  [ -w "$DIR" ] || fail "cli-baton can't write to $DIR, so it can't take the app away. Nothing was changed."
   refuse_while_tasks "Uninstalling"
   if other=$(other_install); then
     say "Another cli-baton is installed ($other): its watcher at login, hooks and skills stay, and so does it."
@@ -104,7 +111,8 @@ install() {
     BASE="https://github.com/$REPO/releases/latest/download"
     say "Downloading cli-baton for this Mac ($ARCH)…"
     curl -fsSL --retry 3 -o "$ZIP" "$BASE/cli-baton-mac-$ARCH.zip" || fail "couldn't download the app from $BASE. Is there a newer release with the Mac app yet?"
-    WANT=$(curl -fsSL --retry 3 "$BASE/cli-baton-mac-$ARCH.zip.sha256" | awk '{print $1}') || fail "couldn't download the app's checksum."
+    curl -fsSL --retry 3 -o "$T/sum" "$BASE/cli-baton-mac-$ARCH.zip.sha256" || fail "couldn't download the app's checksum. Nothing was changed."
+    WANT=$(awk '{print $1}' "$T/sum")
   fi
   GOT=$(shasum -a 256 "$ZIP" | awk '{print $1}')
   [ "$GOT" = "$WANT" ] || fail "the download's SHA-256 is $GOT, not the published $WANT. Nothing was changed."
@@ -126,9 +134,13 @@ install() {
     say "Installing cli-baton $NEWV into $DIR"
   fi
 
-  # 4. In place of the old one. The old app waits beside it, in the same folder, until the new one is there.
+  # 4. In place of the old one. The new app is copied beside the old one first, in the same folder, so a full disk
+  # or another volume can't leave half an app once the old one is quit; the old one waits there until the new one is in.
   mkdir -p "$DIR" 2>/dev/null || true
   [ -w "$DIR" ] || fail "cli-baton can't write to $DIR, so it can't put the new version there. Nothing was changed."
+  STAGED="$DIR/.cli-baton-new-$$.app"
+  ditto "$NEW" "$STAGED" || { rm -rf "$STAGED"; fail "couldn't copy the new version into $DIR (is the disk full?). Nothing was changed."; }
+  NEW=$STAGED
   quit_app
   [ -z "${CLI_BATON_TEST_FAIL_AFTER_QUIT:-}" ] || fail "a test stop, after the app was quit"
   [ -d "$APP" ] && mv "$APP" "$OLD"
@@ -151,6 +163,7 @@ ended() {
 }
 
 restore() {
+  [ -n "${STAGED:-}" ] && rm -rf "$STAGED"
   if [ -n "${OLD:-}" ] && [ -d "$OLD" ]; then
     if [ -d "$APP" ]; then rm -rf "$OLD"; else mv "$OLD" "$APP" && printf 'cli-baton: stopped before the new version was in place; the old one is back.\n' >&2; fi
   fi

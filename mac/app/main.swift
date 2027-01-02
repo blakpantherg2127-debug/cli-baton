@@ -16,6 +16,8 @@ struct Options {
     var size: NSSize?         // CI: the window's size (--size 1024x642)
     var waitFor: String?      // CI: the smoke test waits for this state (--wait-for running)
     var reopenTest = false    // CI: close the window, open it from the menu bar and the Dock, and say where the page is
+    var updateNow: (String, String)?  // CI: once started, Install it from this zip and its SHA-256, as the button does
+    var uninstallNow = false          // CI: once started, Uninstall, as the button does (after its question)
     var returnTest = false    // CI: minimized, and hidden with Cmd+H, long enough to let the page go: does it come back
     var memoryTest: String?   // CI: open, hidden and let go, open again: the phases written to a file for CI to measure
     static func parse(_ args: [String]) -> Options {
@@ -30,6 +32,8 @@ struct Options {
             case "--wait-for": if i + 1 < args.count { o.waitFor = args[i + 1]; i += 1 }
             case "--reopen-test": o.reopenTest = true
             case "--return-test": o.returnTest = true
+            case "--update-now": if i + 2 < args.count { o.updateNow = (args[i + 1], args[i + 2]); i += 2 }
+            case "--uninstall-now": o.uninstallNow = true
             case "--memory-test": if i + 1 < args.count { o.memoryTest = args[i + 1]; i += 1 }
             default: break
             }
@@ -497,11 +501,12 @@ enum Updates {
     /// Runs the script the app carries, not one it downloads. Its words go to update.log; when it fails while the app
     /// still runs, `failed` gets the reason from its last line. (When it had quit the app, it opens it again, and the
     /// app finds the reason at its next start: `lastFailure`.)
-    static func run(_ args: [String], failed: ((String) -> Void)? = nil) {
+    static func run(_ args: [String], extra: [String: String] = [:], failed: ((String) -> Void)? = nil) {
         let script = Bundle.main.resourceURL!.appendingPathComponent("install-app.sh").path
         let dir = Bundle.main.bundleURL.deletingLastPathComponent().path
-        if args.isEmpty, !FileManager.default.isWritableFile(atPath: dir) {
-            failed?("cli-baton can't write to \(dir), so it can't put the new version there. Move cli-baton to your Applications folder, or update with the install line.")
+        if !FileManager.default.isWritableFile(atPath: dir) {
+            failed?(args.isEmpty ? "cli-baton can't write to \(dir), so it can't put the new version there. Move cli-baton to your Applications folder, or update with the install line."
+                                 : "cli-baton can't write to \(dir), so it can't take the app away from there. Nothing was removed.")
             return
         }
         FileManager.default.createFile(atPath: log.path, contents: nil)
@@ -512,6 +517,9 @@ enum Updates {
         var env = ProcessInfo.processInfo.environment
         env["CLI_BATON_APP_DIR"] = dir
         env.removeValue(forKey: "CLI_BATON_PARENT_PID")
+        // The person's own PATH, so the script sees a cli-baton from npm or a linked folder and leaves what it added.
+        env["PATH"] = Engine.path
+        for (k, v) in extra { env[k] = v }
         p.environment = env
         p.standardOutput = h; p.standardError = h; p.standardInput = FileHandle.nullDevice
         p.terminationHandler = { q in
@@ -645,6 +653,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
                 if self.window.isVisible { self.loadPage() }
                 self.refreshIcon()
                 self.startTimer()
+                if let u = self.options.updateNow { DispatchQueue.main.asyncAfter(deadline: .now() + 3) { self.startUpdate(self.page, extra: ["CLI_BATON_APP_ZIP": u.0, "CLI_BATON_APP_SHA256": u.1]) } }
+                if self.options.uninstallNow { DispatchQueue.main.asyncAfter(deadline: .now() + 3) { self.startUninstall() } }
             } else {
                 Log.write("couldn't start: \(e.problem ?? "?")")
                 self.showProblem(e.problem ?? "cli-baton couldn't start.")
@@ -983,13 +993,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         case "update-check":
             Updates.check { text, can in from.send(["type": "update", "text": text, "canInstall": can]) }
         case "update-install":
-            let busy = engine?.tasks() ?? 0
-            if busy > 0 { from.send(["type": "update", "text": "A task is still running. The update waits until it is done; try again then.", "canInstall": true]); break }
-            from.send(["type": "update", "text": "Installing… cli-baton closes for a moment and opens the new version.", "canInstall": false])
-            Updates.run([]) { [weak self] why in
-                self?.updateFailed = why
-                from.send(["type": "update", "text": "The update didn't go through: \(why)", "canInstall": true, "failed": true])
-            }
+            startUpdate(from)
         case "uninstall":
             askUninstall()
         case "install-git":
@@ -1025,6 +1029,29 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         }
     }
 
+    /// Install it: the same for the page's button and for CI (--update-now). `extra` names a zip for CI.
+    func startUpdate(_ from: Page?, extra: [String: String] = [:]) {
+        let busy = engine?.tasks() ?? 0
+        if busy > 0 { from?.send(["type": "update", "text": "A task is still running. The update waits until it is done; try again then.", "canInstall": true]); return }
+        from?.send(["type": "update", "text": "Installing… cli-baton closes for a moment and opens the new version.", "canInstall": false])
+        Updates.run([], extra: extra) { [weak self] why in
+            self?.updateFailed = why
+            from?.send(["type": "update", "text": "The update didn't go through: \(why)", "canInstall": true, "failed": true])
+        }
+    }
+
+    func startUninstall() {
+        Updates.run(["--uninstall"]) { [weak self] why in
+            guard let self = self else { return }
+            let a = NSAlert()
+            a.messageText = "cli-baton wasn't uninstalled"
+            a.informativeText = why
+            a.addButton(withTitle: "OK")
+            self.showWindow()
+            a.beginSheetModal(for: self.window, completionHandler: nil)
+        }
+    }
+
     /// An update that failed after the app had quit: its reason, shown on Settings once the page is there.
     var updateFailed: String?
 
@@ -1057,7 +1084,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         a.addButton(withTitle: "Uninstall")
         a.addButton(withTitle: "Cancel")
         a.alertStyle = .warning
-        a.beginSheetModal(for: window) { r in if r == .alertFirstButtonReturn { Updates.run(["--uninstall"]) } }
+        a.beginSheetModal(for: window) { r in if r == .alertFirstButtonReturn { self.startUninstall() } }
     }
 
     // MARK: Links
