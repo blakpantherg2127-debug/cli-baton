@@ -13,7 +13,7 @@ import { configDir } from "./settings.js";
 
 /** The marker the install scripts leave in the app folder: only a folder with it is ever deleted. */
 export const MARKER = ".cli-baton-install.json";
-/** The marker the Windows app's build leaves beside its own copy of cli-baton (D-332). */
+/** The marker the Windows and Mac apps' builds leave beside their own copy of cli-baton (D-332, D-383): { app: "windows" | "mac", version }. */
 export const APP_MARKER = ".cli-baton-app.json";
 const PKG_DIR = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 
@@ -63,7 +63,7 @@ export function writeMarker(appDir, extra = {}, now = Date.now()) {
 export function upgradePlan(info, { ref = null, npm = "npm" } = {}) {
   if (info.method === "npx") return { steps: [], note: "This is a temporary npx copy: npx fetches the newest version itself. Nothing to upgrade." };
   if (info.method === "npm") return { steps: [{ cmd: [npm, "install", "-g", "cli-baton@latest"], why: "install the newest release from npm" }] };
-  if (info.method === "app") return { steps: [], note: "This copy came with the cli-baton app for Windows: update it from the app (Settings, then Check for updates), which replaces the whole app at once." };
+  if (info.method === "app") return { steps: [], note: `This copy came with the cli-baton app for ${info.marker?.app === "mac" ? "Mac" : "Windows"}: update it from the app (Settings, then Check for updates), which replaces the whole app at once.` };
   const cwd = info.appDir;
   const branch = ref ?? info.marker?.ref ?? null;
   const steps = [
@@ -117,7 +117,7 @@ export function uninstallPlan(info, { purge = false, env = process.env, npm = "n
   const holdsApp = legacyOld && info.appDir && resolve(info.appDir).toLowerCase().startsWith(resolve(legacy).toLowerCase() + sep);
   if (purge && legacyOld && !holdsApp) steps.push({ kind: "dir", path: legacy, why: "delete the old state from before cli-baton moved it (D-192), already copied to the new folder" });
   const kept = [];
-  if (info.method === "app") kept.push(`the cli-baton app in ${info.appDir}: the app's own uninstaller removes it (Settings in the app, or Windows' Installed apps)`);
+  if (info.method === "app") kept.push(info.marker?.app === "mac" ? `the cli-baton app in ${info.appDir}: Uninstall in the app's Settings removes it` : `the cli-baton app in ${info.appDir}: the app's own uninstaller removes it (Settings in the app, or Windows' Installed apps)`);
   if (info.method === "git") kept.push(`the git checkout in ${info.appDir} (yours; unlink it with \`npm uninstall -g cli-baton\` and delete it yourself if you want)`);
   if (!purge && own.length) kept.push(`your settings and saved phone-message keys in ${config} (add --purge to delete them)`);
   if (!purge && sharedDir && existsSync(sharedDir)) kept.push(`the shared state in ${sharedDir} (add --purge to delete it)`);
