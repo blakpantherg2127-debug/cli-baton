@@ -545,21 +545,25 @@ enum Report {
         return "macOS \(v.majorVersion).\(v.minorVersion).\(v.patchVersion) (\(String(cString: machine)))"
     }
 
-    /// The engine's report, or nil when it couldn't make one within 20 seconds.
-    static func fromEngine(_ e: Engine, log: String) -> String? {
+    /// The engine's report, or nil when it couldn't make one within 20 seconds. Its output goes to a file, so a silent
+    /// engine can't hold this up past the 20 seconds; call it off the main thread.
+    static func fromEngine(_ e: Engine, log: String, seconds: Double = 20) -> String? {
         guard FileManager.default.isExecutableFile(atPath: e.node) else { return nil }
+        let out = FileManager.default.temporaryDirectory.appendingPathComponent("cli-baton-report-\(UUID().uuidString)")
+        FileManager.default.createFile(atPath: out.path, contents: nil)
+        defer { try? FileManager.default.removeItem(at: out) }
+        guard let h = try? FileHandle(forWritingTo: out) else { return nil }
+        defer { try? h.close() }
         let p = Process()
         p.executableURL = URL(fileURLWithPath: e.node)
         p.arguments = [e.entry, "app-report", "--log", log, "--lines", Bundle.main.resourceURL!.appendingPathComponent("report-lines.txt").path, "--app", "the Mac app \(AppDelegate.version)", "--system", macOS]
         p.environment = e.environment()
-        let out = Pipe(); p.standardOutput = out; p.standardError = FileHandle.nullDevice; p.standardInput = FileHandle.nullDevice
+        p.standardOutput = h; p.standardError = FileHandle.nullDevice; p.standardInput = FileHandle.nullDevice
         guard (try? p.run()) != nil else { return nil }
-        var data = Data()
-        let h = out.fileHandleForReading, deadline = Date().addingTimeInterval(20)
-        while p.isRunning && Date() < deadline { data.append(h.availableData) }
-        if p.isRunning { p.terminate(); return nil }
-        data.append(h.readDataToEndOfFile())
-        guard p.terminationStatus == 0, let text = String(data: data, encoding: .utf8), text.hasPrefix("cli-baton ") else { return nil }
+        let deadline = Date().addingTimeInterval(seconds)
+        while p.isRunning && Date() < deadline { usleep(50_000) }
+        if p.isRunning { p.terminate(); usleep(300_000); if p.isRunning { kill(p.processIdentifier, SIGKILL) }; Log.write("the report took longer than \(Int(seconds)) seconds"); return nil }
+        guard p.terminationStatus == 0, let text = try? String(contentsOf: out, encoding: .utf8), text.hasPrefix("cli-baton ") else { return nil }
         return text
     }
 
@@ -568,11 +572,17 @@ enum Report {
         return "cli-baton \(AppDelegate.version), the Mac app\n\(macOS)\nWhy it couldn't start: \(problem ?? "its own part (the engine) couldn't run")\nNo lines of its log: cli-baton's own part couldn't clean them of names, folders and keys.\n"
     }
 
-    static func copy(engine: Engine?, problem: String?) {
-        let text = build(engine: engine, problem: problem)
-        NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString(text, forType: .string)
-        Log.write("a report was copied (\(text.count) characters)")
+    /// Made in the background, so the window never waits on it; `done` runs on the main thread once it is on the clipboard.
+    static func copy(engine: Engine?, problem: String?, done: @escaping () -> Void = {}) {
+        DispatchQueue.global(qos: .userInitiated).async {
+            let text = build(engine: engine, problem: problem)
+            DispatchQueue.main.async {
+                NSPasteboard.general.clearContents()
+                NSPasteboard.general.setString(text, forType: .string)
+                Log.write("a report was copied (\(text.count) characters)")
+                done()
+            }
+        }
     }
 }
 
@@ -859,7 +869,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     }
 
     func showProblem(_ text: String) {
-        let html = "<!doctype html><meta charset=utf-8><body style='margin:0;display:grid;place-items:center;height:100vh;background:#0e1221;color:#e8ecf6;font:15px -apple-system,sans-serif'><div style='max-width:32em;padding:24px'><h1 style='font-size:20px;font-weight:600'>cli-baton couldn't start</h1><p>\(AppDelegate.escape(text))</p><p>Quit cli-baton and open it again. If it stays like this, the log is in ~/Library/Logs/cli-baton.</p><p style='margin-top:22px'><button id=r style='font:inherit;padding:10px 18px;border-radius:10px;border:1px solid #a8c4ff;background:#1a2466;color:#fff;cursor:pointer'>Copy a report</button></p><p id=rs style='font-size:14px'>For asking for help: the version, the macOS version and the last lines of the log, without your names, folders, projects or keys. It only goes to your clipboard; you choose where to paste it.</p><script>document.getElementById('r').onclick=function(){window.webkit.messageHandlers.cliBaton.postMessage({type:'copy-report'});document.getElementById('rs').textContent='Copied. Paste it where you ask for help; nothing was sent.';};</script></div>"
+        let html = "<!doctype html><meta charset=utf-8><body style='margin:0;display:grid;place-items:center;height:100vh;background:#0e1221;color:#e8ecf6;font:15px -apple-system,sans-serif'><div style='max-width:32em;padding:24px'><h1 style='font-size:20px;font-weight:600'>cli-baton couldn't start</h1><p>\(AppDelegate.escape(text))</p><p>Quit cli-baton and open it again. If it stays like this, the log is in ~/Library/Logs/cli-baton.</p><p style='margin-top:22px'><button id=r style='font:inherit;padding:10px 18px;border-radius:10px;border:1px solid #a8c4ff;background:#1a2466;color:#fff;cursor:pointer'>Copy a report</button></p><p id=rs style='font-size:14px'>For asking for help: the version, the macOS version and the last lines of the log, without your names, folders, projects or keys. It only goes to your clipboard; you choose where to paste it.</p><script>document.getElementById('r').onclick=function(){window.webkit.messageHandlers.cliBaton.postMessage({type:'copy-report'});document.getElementById('rs').textContent='Making the report…';};</script></div>"
         ensurePage().view.loadHTMLString(html, baseURL: nil)
         if let out = options.smokeTest { smokeDone(out, ok: false, note: text) }
     }
@@ -981,7 +991,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             let x = Process(); x.executableURL = URL(fileURLWithPath: "/usr/bin/xcode-select"); x.arguments = ["--install"]
             do { try x.run(); Log.write("asked macOS to install its command line tools (git)") } catch { Log.write("xcode-select --install: \(error.localizedDescription)") }
         case "copy-report":
-            Report.copy(engine: engine, problem: engine?.problem)
+            Report.copy(engine: engine, problem: engine?.problem) {
+                from.send(["type": "copied"])
+                // The app's own "couldn't start" screen isn't the page: its sentence is set here.
+                from.view.evaluateJavaScript("var e = document.getElementById('rs'); if (e && !window.cliBatonHost) e.textContent = 'Copied. Paste it where you ask for help; nothing was sent.'", completionHandler: nil)
+            }
         case "state":
             let mood = m["mood"] as? String ?? "idle", headline = m["headline"] as? String ?? ""
             setMood(mood, headline)

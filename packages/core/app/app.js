@@ -287,7 +287,7 @@ function renderCards() {
   const done = view.finished[0];
   if (done && !view.needs.length && view.mood !== "offline") cards.push(el("div", { class: "card" }, [el("b", { text: done.card }), el("p", { class: "why", text: done.line }), el("div", { class: "acts" }, [el("button", { type: "button", class: "do", onclick: () => (panel ? $("panel-open").click() : go("finished")) }, "Review")])]));
   // Something went wrong in the Windows app: a report for asking for help, to the clipboard only (D-347).
-  if (view.mood === "offline" && host && !panel && hostInfo?.report !== false) cards.push(el("div", { class: "card" }, [el("b", { text: "Asking for help?" }), el("p", { class: "why", text: `Copy a report: the version, ${onMac ? "the macOS" : "Windows'"} version and the last lines of the log, without your names, folders, projects or keys. It only goes to your clipboard; you choose where to paste it.` }), el("div", { class: "acts" }, [el("button", { type: "button", class: "do quiet", onclick: () => { host.postMessage({ type: "copy-report" }); toast("Copied. Paste it where you ask for help; nothing was sent."); } }, "Copy a report")])]));
+  if (view.mood === "offline" && host && !panel && hostInfo?.report !== false) cards.push(el("div", { class: "card" }, [el("b", { text: "Asking for help?" }), el("p", { class: "why", text: `Copy a report: the version, ${onMac ? "the macOS" : "Windows'"} version and the last lines of the log, without your names, folders, projects or keys. It only goes to your clipboard; you choose where to paste it.` }), el("div", { class: "acts" }, [el("button", { type: "button", class: "do quiet", onclick: () => { host.postMessage({ type: "copy-report" }); toast(onMac ? "Making the report…" : "Copied. Paste it where you ask for help; nothing was sent."); } }, "Copy a report")])]));
   redraw(box, cards);
   box.hidden = !cards.length;
 }
@@ -807,6 +807,8 @@ if (host) {
       document.documentElement.style.setProperty("--win-top", `${Math.max(0, Math.min(60, Number(m.top) || 0))}px`);
       if (page === "settings") renderSheet();
     }
+    // The Mac app makes the report in the background and says when it is on the clipboard.
+    else if (m.type === "copied") toast("Copied. Paste it where you ask for help; nothing was sent.");
     else if (m.type === "update") { updateSaid = m; if (page === "settings") renderSheet(); }
     // The window's own menu (a Mac's Cmd+comma opens Settings, D-382): only the pages the bar has.
     else if (m.type === "go" && barPages().includes(m.page) && !panel) go(m.page);

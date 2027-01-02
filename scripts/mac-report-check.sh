@@ -25,4 +25,11 @@ grep -q "dashboard started again" "$T/report.txt" && grep -q "hit its limit" "$T
 CLI_BATON_APP_NODE=/nonexistent/node "$EXE" --report-test "$T/app.log" "$T/broken.txt"
 cat "$T/broken.txt"
 grep -q "couldn't start" "$T/broken.txt" && grep -q "^macOS [0-9]" "$T/broken.txt" && ! grep -q "Globex\|Mira" "$T/broken.txt" && ok "when the engine can't run, it still says the versions and why, with no log lines" || bad "the report without the engine"
+# An engine that says nothing: the report gives up after 20 seconds and still says the versions, with no log lines.
+printf 'setTimeout(() => {}, 120000);\n' > "$T/silent.mjs"
+start=$(date +%s)
+CLI_BATON_APP_ENTRY="$T/silent.mjs" "$EXE" --report-test "$T/app.log" "$T/silent.txt"
+took=$(( $(date +%s) - start ))
+[ $took -le 30 ] && grep -q "^macOS [0-9]" "$T/silent.txt" && ! grep -q "Globex\|Mira" "$T/silent.txt" && ok "an engine that says nothing costs $took seconds, and the report still says the versions" || bad "with a silent engine: $took s" "$(cat "$T/silent.txt")"
+pkill -f "$T/silent.mjs" 2>/dev/null && bad "the silent engine was left running" || ok "the silent engine was ended"
 exit $failed
