@@ -1174,30 +1174,41 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     /// again. Each time: is the page there again, and on Agents.
     func returnTest(then: @escaping () -> Void) {
         let after = { (t: Double, f: @escaping () -> Void) in DispatchQueue.main.asyncAfter(deadline: .now() + t, execute: f) }
-        let ask = "document.querySelector('#bar [aria-current]')?.dataset.page ?? ''"
+        let ask = "JSON.stringify({ page: document.querySelector('#bar [aria-current]')?.dataset.page ?? '', ready: document.readyState, path: location.pathname, bar: document.querySelectorAll('#bar button').length })"
+        // Where the page is, asked every half second for up to 10 seconds until it names a page of the bar.
+        func whereIs(_ key: String, _ tries: Int = 20, _ done: @escaping () -> Void) {
+            guard let v = self.page?.view else {
+                if tries > 0 { after(0.5) { whereIs(key, tries - 1, done) } } else { self.smokeFacts[key] = ""; done() }
+                return
+            }
+            v.evaluateJavaScript(ask) { r, e in
+                let text = r as? String ?? ""
+                let j = (text.data(using: .utf8).flatMap { try? JSONSerialization.jsonObject(with: $0) } as? [String: Any]) ?? [:]
+                let page = j["page"] as? String ?? ""
+                if page.isEmpty && tries > 0 { after(0.5) { whereIs(key, tries - 1, done) }; return }
+                self.smokeFacts[key] = page
+                self.smokeFacts[key + "Seen"] = j.isEmpty ? (e.map { "\($0)" } ?? "no answer") : j
+                done()
+            }
+        }
         page?.send(["type": "go", "page": "agents"])
-        after(1) {
+        after(1.5) {
             self.window.miniaturize(nil)
             after(1.5) {
                 self.letPageGo()
                 after(1) {
                     self.smokeFacts["letGoWhileMinimized"] = self.page == nil
+                    self.smokeFacts["pendingGo"] = self.pendingGo ?? ""
                     self.window.deminiaturize(nil)
-                    after(2) { self.smokeFacts["afterDock"] = ["seen": self.windowSeen, "visible": self.window.isVisible, "miniaturized": self.window.isMiniaturized, "occluded": !self.window.occlusionState.contains(.visible), "page": self.page != nil] }
-                    after(4) {
-                        guard let v = self.page?.view else { self.smokeFacts["pageAfterDock"] = ""; then(); return }
-                        v.evaluateJavaScript(ask) { r, _ in
-                            self.smokeFacts["pageAfterDock"] = r as? String ?? ""
+                    after(1) {
+                        whereIs("pageAfterDock") {
                             NSApp.hide(nil)
                             after(1.5) {
                                 self.letPageGo()
                                 after(1) {
                                     self.smokeFacts["letGoWhileHidden"] = self.page == nil
                                     NSApp.unhide(nil)
-                                    after(4) {
-                                        if let v = self.page?.view { v.evaluateJavaScript(ask) { r, _ in self.smokeFacts["pageAfterUnhide"] = r as? String ?? ""; then() } }
-                                        else { self.smokeFacts["pageAfterUnhide"] = ""; then() }
-                                    }
+                                    after(1) { whereIs("pageAfterUnhide") { then() } }
                                 }
                             }
                         }

@@ -26,7 +26,7 @@ if (flags.includes("--reopen")) {
   check(r.pageAfterDock === "settings", `opened again from the Dock, the page is where it was (${r.pageAfterDock || "nothing"})`);
 }
 if (flags.includes("--return")) {
-  console.log(JSON.stringify({ letGoWhileMinimized: r.letGoWhileMinimized, afterDock: r.afterDock, pageAfterDock: r.pageAfterDock, letGoWhileHidden: r.letGoWhileHidden, pageAfterUnhide: r.pageAfterUnhide }));
+  console.log(JSON.stringify({ letGoWhileMinimized: r.letGoWhileMinimized, pendingGo: r.pendingGo, pageAfterDock: r.pageAfterDock, pageAfterDockSeen: r.pageAfterDockSeen, letGoWhileHidden: r.letGoWhileHidden, pageAfterUnhide: r.pageAfterUnhide, pageAfterUnhideSeen: r.pageAfterUnhideSeen }));
   check(r.letGoWhileMinimized === true && r.pageAfterDock === "agents", `minimized long enough to let the page go, then opened from the Dock, it is back on Agents (${r.pageAfterDock || "nothing"})`);
   check(r.letGoWhileHidden === true && r.pageAfterUnhide === "agents", `hidden with Cmd+H long enough to let the page go, then shown again, it is back on Agents (${r.pageAfterUnhide || "nothing"})`);
 }
