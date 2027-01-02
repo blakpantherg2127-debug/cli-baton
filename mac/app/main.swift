@@ -857,14 +857,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     }
 
     /// Whether the window can be seen: not closed to the menu bar, not in the Dock, not hidden with Cmd+H.
-    var windowSeen: Bool { window.isVisible && !window.isMiniaturized && !NSApp.isHidden && window.occlusionState.contains(.visible) }
+    /// macOS's occlusion state is only a reason to look again: on a locked or covered screen it can say "not visible"
+    /// for a window that is open.
+    var windowSeen: Bool { window.isVisible && !window.isMiniaturized && !NSApp.isHidden }
 
     /// A page let go while the window couldn't be seen comes back as soon as it can be: from the Dock, after Cmd+H
     /// and Cmd+Tab, or when other windows move away. Those don't go through showWindow.
     func pageBackIfSeen() { if page == nil, windowSeen, engine?.base != nil { loadPage() } }
-    func windowDidDeminiaturize(_ n: Notification) { pageBackIfSeen() }
+    func windowDidDeminiaturize(_ n: Notification) { pageBackIfSeen(); DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { self.pageBackIfSeen() } }
     func windowDidChangeOcclusionState(_ n: Notification) { pageBackIfSeen() }
-    func applicationDidUnhide(_ n: Notification) { DispatchQueue.main.async { self.pageBackIfSeen() } }
+    func applicationDidUnhide(_ n: Notification) { DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { self.pageBackIfSeen() } }
 
     func windowShouldClose(_ sender: NSWindow) -> Bool {
         sender.orderOut(nil)
@@ -1181,6 +1183,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
                 after(1) {
                     self.smokeFacts["letGoWhileMinimized"] = self.page == nil
                     self.window.deminiaturize(nil)
+                    after(2) { self.smokeFacts["afterDock"] = ["seen": self.windowSeen, "visible": self.window.isVisible, "miniaturized": self.window.isMiniaturized, "occluded": !self.window.occlusionState.contains(.visible), "page": self.page != nil] }
                     after(4) {
                         guard let v = self.page?.view else { self.smokeFacts["pageAfterDock"] = ""; then(); return }
                         v.evaluateJavaScript(ask) { r, _ in
