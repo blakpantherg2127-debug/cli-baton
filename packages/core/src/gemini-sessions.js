@@ -2,17 +2,17 @@
 // project's path in .project_root; a session is a file in its chats. What the window showed is in that file, the limit too.
 // A program's `gemini -p` leaves nothing about a limit, and isn't in logs.json, which holds what a person typed.
 import { readdirSync, readFileSync } from "node:fs";
-import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { dailyQuotaReset } from "./adapters/gemini-cli.js";
 import { geminiMessages, geminiText } from "./agent-logs.js";
 import { classifyText, parseResetTime } from "./errors.js";
 import { isOwnPrompt } from "./handoff.js";
+import { homeOf } from "./home.js";
 import { realPath } from "./locate.js";
 import { LIMITS, kept, newestFiles } from "./session-files.js";
 
-/** Its folder with one for each project. On Windows your home folder is USERPROFILE, whatever HOME says, as Gemini CLI has it. */
-export const geminiProjectsDir = (env = process.env, platform = process.platform) => join(env.GEMINI_CLI_HOME || (platform === "win32" && env.USERPROFILE) || env.HOME || env.USERPROFILE || homedir(), ".gemini", "tmp");
+/** Its folder with one for each project. */
+export const geminiProjectsDir = (env = process.env) => join(env.GEMINI_CLI_HOME || homeOf(env), ".gemini", "tmp");
 
 const names = (dir) => { try { return readdirSync(dir); } catch { return []; } };
 /** Every session file; with `of`, only those of the projects whose path it says yes to. */

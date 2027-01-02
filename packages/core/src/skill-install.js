@@ -11,10 +11,10 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync, rmSync, readdirSync, rmdirSync } from "node:fs";
 import { join, dirname } from "node:path";
 import { createHash } from "node:crypto";
+import { homeOf } from "./home.js";
 
-const home = (env) => env.HOME || env.USERPROFILE || "";
-export const claudeDir = (env = process.env) => env.CLAUDE_CONFIG_DIR || join(home(env), ".claude");
-export const codexDir = (env = process.env) => env.CODEX_HOME || join(home(env), ".codex");
+export const claudeDir = (env = process.env) => env.CLAUDE_CONFIG_DIR || join(homeOf(env), ".claude");
+export const codexDir = (env = process.env) => env.CODEX_HOME || join(homeOf(env), ".codex");
 
 const sha = (s) => createHash("sha256").update(s).digest("hex");
 

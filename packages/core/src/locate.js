@@ -7,16 +7,15 @@
 //                (D-181; without --from pi, only a session you typed in, D-414)
 //   Gemini CLI:  ~/.gemini/tmp/<project>/chats/session-*.jsonl, the project's path in .project_root (D-415)
 import { existsSync, readdirSync, statSync, openSync, readSync, closeSync, realpathSync } from "node:fs";
-import { homedir } from "node:os";
 import { basename, dirname, join, posix, resolve } from "node:path";
 import { geminiFiles, geminiSession } from "./gemini-sessions.js";
 import { piSession } from "./pi-sessions.js";
+import { homeOf } from "./home.js";
 
-const home = (env) => env.HOME || env.USERPROFILE || homedir();
-export const claudeProjectsDir = (env = process.env) => join(env.CLAUDE_CONFIG_DIR || join(home(env), ".claude"), "projects");
-export const codexSessionsDir = (env = process.env) => join(env.CODEX_HOME || join(home(env), ".codex"), "sessions");
+export const claudeProjectsDir = (env = process.env) => join(env.CLAUDE_CONFIG_DIR || join(homeOf(env), ".claude"), "projects");
+export const codexSessionsDir = (env = process.env) => join(env.CODEX_HOME || join(homeOf(env), ".codex"), "sessions");
 
-export const piSessionsRoot = (env = process.env) => env.PI_CODING_AGENT_SESSION_DIR || join(env.PI_CODING_AGENT_DIR || join(home(env), ".pi", "agent"), "sessions");
+export const piSessionsRoot = (env = process.env) => env.PI_CODING_AGENT_SESSION_DIR || join(env.PI_CODING_AGENT_DIR || join(homeOf(env), ".pi", "agent"), "sessions");
 
 /** The agents whose own sessions cli-baton picks up, with their names. */
 export const PICKED_UP = { claude: "Claude Code", codex: "Codex", agy: "Antigravity", gemini: "Gemini CLI", opencode: "OpenCode", pi: "Pi" };

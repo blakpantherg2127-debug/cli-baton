@@ -11,7 +11,7 @@
 // model. CLI_BATON_PREFER=best puts the best model first for checks too.
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { homedir } from "node:os";
+import { homeOf } from "./home.js";
 
 const TIERS = ["best", "balanced", "fast"];
 const first = (tier) => [tier, ...TIERS.filter((t) => t !== tier)];
@@ -25,7 +25,7 @@ export function tierOfModel(name) {
 /** The model the user set for Claude Code (ANTHROPIC_MODEL, else its settings.json), or null. */
 export function claudeConfiguredModel(env = process.env) {
   if (env.ANTHROPIC_MODEL) return env.ANTHROPIC_MODEL;
-  const dir = env.CLAUDE_CONFIG_DIR || join(env.HOME || env.USERPROFILE || homedir(), ".claude");
+  const dir = env.CLAUDE_CONFIG_DIR || join(homeOf(env), ".claude");
   try { const m = JSON.parse(readFileSync(join(dir, "settings.json"), "utf8")).model; return typeof m === "string" && m ? m : null; } catch { return null; }
 }
 

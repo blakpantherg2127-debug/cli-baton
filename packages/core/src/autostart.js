@@ -9,6 +9,7 @@ import { dirname, join } from "node:path";
 import { homedir } from "node:os";
 import { spawn, spawnSync } from "node:child_process";
 import { pidAlive } from "./supervise.js";
+import { homeOf } from "./home.js";
 
 export const LABEL = "dev.clibaton.watch";
 
@@ -20,7 +21,7 @@ const sh = (s) => (/^[\w@%+=:,./-]+$/.test(s) ? s : `'${String(s).replace(/'/g, 
  * What --install would do on this platform.
  * @returns {{ platform: string, file: string, content: string, enable: string[][], disable: string[][], log: string }}
  */
-export function loginItem({ platform = process.platform, node = process.execPath, entry = process.argv[1], args = [], env = process.env, home = env.HOME || env.USERPROFILE || homedir(), log, systemd } = {}) {
+export function loginItem({ platform = process.platform, node = process.execPath, entry = process.argv[1], args = [], env = process.env, home = homeOf(env, platform), log, systemd } = {}) {
   const cmd = [node, entry, "watch", ...args];
   if (platform === "win32") {
     const appData = env.APPDATA || join(home, "AppData", "Roaming");

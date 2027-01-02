@@ -5,7 +5,6 @@ import { activityReader } from "../activity.js";
 import { codexSessionTotal, codexTurnUsage } from "./codex-usage.js";
 import { copyFileSync, mkdirSync, writeFileSync, readFileSync, existsSync } from "node:fs";
 import { extname, join } from "node:path";
-import { homedir } from "node:os";
 import { defineAdapter, envOf } from "../adapter.js";
 import { GatewayError } from "../errors.js";
 import { findCli, npmShimTarget } from "../process.js";
@@ -17,6 +16,7 @@ import { appCopy } from "../app-copies.js";
 import { codexHasAuto } from "../permissions.js";
 import { openaiApiUsd } from "../api-prices.js";
 import { readCodexQuota, runAppServerTurn, listCodexModels } from "./codex-app-server.js";
+import { homeOf } from "../home.js";
 
 /** The model to pin: the configured one when the account offers it, else the account's default (D-167). */
 export function pickCodexModel(list, chosen) {
@@ -26,7 +26,7 @@ export function pickCodexModel(list, chosen) {
 /** The top-level `model = "…"` in Codex's config.toml ($CODEX_HOME or ~/.codex), or null. */
 export function configuredCodexModel(env = process.env) {
   try {
-    const dir = env.CODEX_HOME || join(env.USERPROFILE || env.HOME || homedir(), ".codex");
+    const dir = env.CODEX_HOME || join(homeOf(env), ".codex");
     const top = readFileSync(join(dir, "config.toml"), "utf8").split(/^\s*\[/m)[0];
     return /^\s*model\s*=\s*["']([^"'\r\n]+)["']/m.exec(top)?.[1]?.trim() || null;
   } catch { return null; }

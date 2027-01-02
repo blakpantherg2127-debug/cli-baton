@@ -2,8 +2,8 @@
 // uses the apps has no such command, and was told "No coding agent found". The copies are ordinary command
 // line programs: Codex's shares the app's login (~/.codex), Claude's has to be signed in once.
 import { readdirSync, statSync } from "node:fs";
-import { homedir } from "node:os";
 import { join, sep } from "node:path";
+import { homeOf } from "./home.js";
 
 const isFile = (f) => { try { return statSync(f).isFile(); } catch { return false; } };
 const folders = (d) => { try { return readdirSync(d, { withFileTypes: true }).filter((e) => e.isDirectory()).map((e) => join(d, e.name)); } catch { return []; } };
@@ -20,7 +20,7 @@ function places(tool, { env, platform, home }) {
 }
 
 /** The newest copy of `claude` or `codex` in its desktop app, or null. CLI_BATON_NO_APP_COPIES=1 turns this off. */
-export function appCopy(tool, { env = process.env, platform = process.platform, home = env.USERPROFILE || env.HOME || homedir() } = {}) {
+export function appCopy(tool, { env = process.env, platform = process.platform, home = homeOf(env, platform) } = {}) {
   if (env.CLI_BATON_NO_APP_COPIES === "1" || !["claude", "codex"].includes(tool)) return null;
   const name = platform === "win32" ? `${tool}.exe` : tool, found = [];
   for (const top of places(tool, { env, platform, home })) {

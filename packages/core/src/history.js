@@ -10,6 +10,7 @@ import { GatewayError } from "./errors.js";
 import { fromClaudeCode, fromCodexRollout, jsonLines } from "./spec.js";
 import { claudeProjectsDir, codexSessionsDir, latestSession } from "./locate.js";
 import { SELF } from "./self.js";
+import { homeOf } from "./home.js";
 
 const ID_IN_NAME = /([0-9a-z]{8}-[0-9a-z]{4}-[0-9a-z]{4}-[0-9a-z]{4}-[0-9a-z]{12})\.jsonl$/i;
 const tsMs = (ts) => (typeof ts === "number" ? ts : Date.parse(ts));
@@ -263,14 +264,14 @@ export function parseHistArgs(args) {
 
 /** Whether the user registered cli-baton's MCP server with this agent (so it has baton_history). */
 export function hasBatonMcp(tool, env = process.env) {
-  const home = env.HOME || env.USERPROFILE;
+  const home = homeOf(env);
   try {
     if (tool === "claude") {
-      const f = join(env.CLAUDE_CONFIG_DIR || home || "", ".claude.json");
+      const f = join(env.CLAUDE_CONFIG_DIR || home, ".claude.json");
       return existsSync(f) && /"cli-baton"\s*:\s*\{/.test(readFileSync(f, "utf8"));
     }
     if (tool === "codex") {
-      const f = join(env.CODEX_HOME || join(home || "", ".codex"), "config.toml");
+      const f = join(env.CODEX_HOME || join(home, ".codex"), "config.toml");
       return existsSync(f) && /^\[mcp_servers\.(?:"cli-baton"|cli-baton)\]/m.test(readFileSync(f, "utf8"));
     }
   } catch { /* unreadable: say nothing about the tool */ }

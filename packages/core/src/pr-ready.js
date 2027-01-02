@@ -5,14 +5,14 @@
 // open app asks at every refresh, and the answer started processes every few minutes while nothing changed.
 import { statSync } from "node:fs";
 import { join } from "node:path";
-import { homedir } from "node:os";
 import { runProcess, findExecutable } from "./process.js";
 import { configStamp, headStamp, refsStamp } from "./git-stamp.js";
+import { homeOf } from "./home.js";
 
 const seen = new Map();
 /** Where gh keeps its sign-in: a stamp that changes when someone signs in or out. */
 function ghStamp(env) {
-  const dir = env.GH_CONFIG_DIR || (process.platform === "win32" && env.APPDATA ? join(env.APPDATA, "GitHub CLI") : join(env.XDG_CONFIG_HOME || join(env.HOME || env.USERPROFILE || homedir(), ".config"), "gh"));
+  const dir = env.GH_CONFIG_DIR || (process.platform === "win32" && env.APPDATA ? join(env.APPDATA, "GitHub CLI") : join(env.XDG_CONFIG_HOME || join(homeOf(env), ".config"), "gh"));
   try { const s = statSync(join(dir, "hosts.yml")); return `${s.mtimeMs}:${s.size}`; } catch { return "-"; }
 }
 

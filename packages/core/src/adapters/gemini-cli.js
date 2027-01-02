@@ -9,8 +9,8 @@ import { estimateTokens } from "../tokens.js";
 import { probeCli, helpHas } from "../probe.js";
 import { readFileSync } from "node:fs";
 import { join, dirname, resolve } from "node:path";
-import { homedir } from "node:os";
 import { spawnSync } from "node:child_process";
+import { homeOf } from "../home.js";
 
 /**
  * Whether you trusted a folder in Gemini CLI (~/.gemini/trustedFolders.json): itself or a folder above
@@ -18,7 +18,7 @@ import { spawnSync } from "node:child_process";
  */
 export function geminiTrusts(folder, env = process.env) {
   let map;
-  try { map = JSON.parse(readFileSync(join(env.GEMINI_CLI_HOME || env.HOME || env.USERPROFILE || homedir(), ".gemini", "trustedFolders.json"), "utf8")); } catch { return false; }
+  try { map = JSON.parse(readFileSync(join(env.GEMINI_CLI_HOME || homeOf(env), ".gemini", "trustedFolders.json"), "utf8")); } catch { return false; }
   const norm = (p) => resolve(String(p)).replace(/\\/g, "/").replace(/\/+$/, "").toLowerCase();
   const f = norm(folder);
   const under = (k) => f === k || f.startsWith(`${k}/`);

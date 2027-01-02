@@ -4,19 +4,15 @@
 // Node's built-in SQLite (Node 22.13+, no dependency), and turned into the shape of an
 // `opencode export`, so one importer reads both.
 import { closeSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, rmSync, statSync, writeFileSync } from "node:fs";
-import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { classifyText, parseResetTime } from "./errors.js";
+import { homeOf } from "./home.js";
 import { refusalLine } from "./opencode-log.js";
 import { sqlite } from "./sqlite.js";
 import { defaultSharedDir } from "./state.js";
 
-/** Where OpenCode keeps its database: $XDG_DATA_HOME/opencode, else ~/.local/share/opencode. On Windows its home is
- * USERPROFILE: it takes no notice of a HOME that says something else. */
-export function openCodeDbPath(env = process.env, platform = process.platform) {
-  const home = (platform === "win32" ? env.USERPROFILE || env.HOME : env.HOME || env.USERPROFILE) || homedir();
-  return join(env.XDG_DATA_HOME || join(home, ".local", "share"), "opencode", "opencode.db");
-}
+/** Where OpenCode keeps its database: $XDG_DATA_HOME/opencode, else ~/.local/share/opencode. */
+export const openCodeDbPath = (env = process.env, platform = process.platform) => join(env.XDG_DATA_HOME || join(homeOf(env, platform), ".local", "share"), "opencode", "opencode.db");
 
 const samePath = (a, b) => {
   const n = (p) => resolve(String(p).replace(/\//g, process.platform === "win32" ? "\\" : "/")).replace(/[\\/]+$/, "");

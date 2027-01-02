@@ -7,11 +7,12 @@
 // conversations, up to Antigravity 1.6.7. A file in another shape gives nothing, and `agy acp` is asked as before.
 import { sqlite } from "./sqlite.js";
 import { copyFileSync, existsSync, mkdtempSync, readFileSync, rmSync, statSync } from "node:fs";
-import { homedir, tmpdir } from "node:os";
+import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseResetTime } from "./errors.js";
 import { PRODUCER, SPEC_ID } from "./spec.js";
+import { homeOf } from "./home.js";
 
 const ASKED = 14, SAID = 15, ERROR = 17;
 /** Kinds of steps seen in real conversations; another one is counted, so a change in the format is said (D-163). */
@@ -19,7 +20,7 @@ const KNOWN = new Set([5, 8, 9, ASKED, SAID, ERROR, 21, 23, 33, 98, 101, 132]);
 const EDITS = /^(?:edit_file|write_file|write_to_file|create_file|delete_file|(?:multi_)?replace_file_content)$/;
 
 /** The app's folder, then the terminal version's. */
-export const agyDirs = (env = process.env) => ["antigravity", "antigravity-cli"].map((d) => join(env.USERPROFILE || env.HOME || homedir(), ".gemini", d));
+export const agyDirs = (env = process.env) => ["antigravity", "antigravity-cli"].map((d) => join(homeOf(env), ".gemini", d));
 
 /** When and how big a file and its journal are: another answer means it was written to. */
 const stamp = (file) => ["", "-wal"].map((s) => { try { const x = statSync(file + s); return `${x.mtimeMs}|${x.size}`; } catch { return "-"; } }).join(" ");

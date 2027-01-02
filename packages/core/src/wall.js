@@ -12,6 +12,7 @@ import { fileURLToPath } from "node:url";
 import { parseResetTime, classifyText } from "./errors.js";
 import { SELF } from "./self.js";
 import { GatewayError } from "./errors.js";
+import { homeOf } from "./home.js";
 
 export const WALL_MESSAGE = `Claude Code hit its usage limit. Continue on another agent: ${SELF} continue`;
 const MARK = /cli-baton(?:\.js)?"?\s+wall\b/;
@@ -150,7 +151,7 @@ export async function handleWall(gw, input, { notify = desktopNotify, now = Date
 
 /** Where the hook goes: project-local (default, not committed) or user-wide. */
 export function settingsPath({ user = false, cwd = process.cwd(), env = process.env } = {}) {
-  return user ? join(env.CLAUDE_CONFIG_DIR || join(env.HOME || env.USERPROFILE || homedir(), ".claude"), "settings.json") : join(cwd, ".claude", "settings.local.json");
+  return user ? join(env.CLAUDE_CONFIG_DIR || join(homeOf(env), ".claude"), "settings.json") : join(cwd, ".claude", "settings.local.json");
 }
 
 // How a hook starts this install. A Mac app is usually taken away by dragging it to the Trash, which leaves its hooks
@@ -208,7 +209,7 @@ export function handOverHookCommand(tool, dir, { script = HANDOVER_SCRIPT, node 
 export const HANDOVER_NAME = "cli-baton: hand over before the limit";
 
 /** Codex's own hooks file (its documented place for hooks of yours). On Windows Codex runs a hook in PowerShell, where a quoted program needs "& " before it: commandWindows. */
-export const codexHooksPath = (env = process.env) => join(env.CODEX_HOME || join(env.HOME || env.USERPROFILE || homedir(), ".codex"), "hooks.json");
+export const codexHooksPath = (env = process.env) => join(env.CODEX_HOME || join(homeOf(env), ".codex"), "hooks.json");
 const which = ({ restart = false, handover = false }) => (handover ? HANDOVER_HOOK : restart ? RESTART_HOOK : { event: "StopFailure", mark: MARK });
 
 /**
