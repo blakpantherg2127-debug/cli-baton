@@ -265,13 +265,18 @@ hours, it waits for that by itself; cli-baton notices after a minute and another
   or a signed webhook (`cli-baton events --webhook <https url>`;
   [details](TROUBLESHOOTING.md#relay-events-and-webhooks)).
 
-**Never miss a wall:** `cli-baton watch` notices when **Claude Code, Codex, Antigravity, OpenCode or Pi** hits its usage
-limit, even when you use them directly, in their apps or in a terminal, from their own records, with the reset time
-when they say it. In Antigravity and OpenCode only sessions you typed in count: a program that calls `agy` or
-`opencode run` hits the limit too, and that is no task to finish. Pi doesn't say which is which, so a session opened
-with its request on the command line (`pi "…"`, or a script's `pi -p`) is offered to you, and nothing starts for it by
-itself. When a limit tells OpenCode to come back in some hours, OpenCode waits for that by itself and then goes on, so
-cli-baton tells you and starts nothing beside it. Gemini CLI writes nothing about a limit in its files.
+**Never miss a wall:** `cli-baton watch` notices when any agent it works with hits its usage limit (**Claude Code, Codex,
+Antigravity, Gemini CLI, OpenCode and Pi**), even when you use them directly, in their apps or in a terminal. It reads
+that, and the reset time when they say it, from their own records:
+
+- **Antigravity, Gemini CLI, OpenCode:** sessions you typed in. A program that calls `agy`, `gemini -p` or `opencode run`
+  hits the limit too, and that is no task to finish.
+- **Pi** doesn't say which is which, so a session opened with its request on the command line (`pi "…"`, or a script's
+  `pi -p`) is offered to you, and nothing starts for it by itself.
+- **OpenCode**, told to come back in some hours, waits for that by itself and then goes on. So cli-baton tells you, and
+  starts nothing beside it.
+- **Gemini CLI** may ask first whether to go on with another model. Its limit is noticed once you answer "Stop".
+
 cli-baton routes around that agent until the reset and notifies you. `watch --relay auto` also starts
 `relay --pickup` in that folder, so the task carries on without you. It checks the work with the test
 command the session or the project shows (`--relay "npm test"` names one); with none, it checks the

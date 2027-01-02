@@ -8,8 +8,9 @@ import { claudeUserTurn, claudeQueuedLine, claudeQueuedMessage } from "./spec.js
 import { wallInLog } from "./watch.js";
 import { isOwnPrompt } from "./handoff.js";
 import { agyAsk, agySessions, agyWall } from "./agy-store.js";
-import { openCodeAsk, openCodeWalls } from "./opencode-db.js";
-import { piSession, piWalls } from "./pi-sessions.js";
+import { openCodeAsk, openCodeLook, openCodeWalls } from "./opencode-db.js";
+import { geminiFiles, geminiSession, geminiWalls } from "./gemini-sessions.js";
+import { piFiles, piSession, piWalls } from "./pi-sessions.js";
 
 /** A session that went on after its wall (the limit reset and the user carried on) isn't stopped. */
 const STOPPED_WITHIN_MS = 10 * 60000;
@@ -60,7 +61,7 @@ function codexMeta(file) {
 
 /** The last thing the user asked in a log's tail (up to 160 characters), so the session is recognizable. */
 export function lastAsk(file, tool) {
-  const whole = { agy: agyAsk, opencode: openCodeAsk, pi: (f) => piSession(f)?.ask }[tool];
+  const whole = { agy: agyAsk, opencode: openCodeAsk, pi: (f) => piSession(f)?.ask, gemini: (f) => geminiSession(f)?.ask }[tool];
   if (whole) return clipAsk(whole(file)?.replace(/\s+/g, " ").trim() || null);
   let fd;
   try { fd = openSync(file, "r"); } catch { return null; }
@@ -129,9 +130,9 @@ export function stoppedSessions({ env = process.env, now = Date.now(), hours = 2
     if (!existsSync(w.cwd) || handled("opencode", w.sessionId)) continue;
     out.push({ tool: "opencode", file: w.file, sessionId: w.sessionId, cwd: w.cwd, window: null, until: w.until, at: w.ts, ask: lastAsk(w.file, "opencode"), ...(w.waits ? { note: "If OpenCode is still open, it goes on by itself when the limit resets: press Esc there first." } : {}) });
   }
-  for (const w of piWalls(env, { since, now, most: perTool })) {
-    if (!existsSync(w.cwd) || handled("pi", w.sessionId)) continue;
-    out.push({ tool: "pi", file: w.file, sessionId: w.sessionId, cwd: w.cwd, window: null, until: w.until, at: w.ts, ask: lastAsk(w.file, "pi") });
+  for (const w of [...piWalls(env, { since, now, most: perTool }), ...geminiWalls(env, { since, most: perTool })]) {
+    if (!existsSync(w.cwd) || handled(w.tool, w.sessionId)) continue;
+    out.push({ tool: w.tool, file: w.file, sessionId: w.sessionId, cwd: w.cwd, window: null, until: w.until, at: w.ts, ask: lastAsk(w.file, w.tool) });
   }
   return out.sort((a, b) => b.at - a.at);
 }
@@ -166,7 +167,7 @@ function startedByUs(file) {
 }
 
 /**
- * The folders Claude Code and Codex wrote a session's log for in the last `within` ms: [{ tool, cwd }]. An agent
+ * The folders an agent wrote a session's log for in the last `within` ms: [{ tool, cwd }]. An agent
  * working there now; Keep it and Undo it wait for it (D-362). A session of cli-baton's own that wrote nothing after
  * its relay ended (`ended`) is finished, not working (D-370); one written to since was taken further by the person.
  */
@@ -175,6 +176,10 @@ export function agentsWorking({ env = process.env, now = Date.now(), within = 12
   const finished = ({ file, mtime }) => Number.isFinite(ended) && mtime <= ended + 15000 && startedByUs(file);
   for (const l of newest(claudeLogs(env), since, 50)) { const cwd = claudeCwd(l.file); if (cwd && !finished(l)) out.push({ tool: "claude", cwd }); }
   for (const l of newest(codexLogs(env, now, 1), since, 50)) { const m = codexMeta(l.file); if (m?.cwd && !finished(l)) out.push({ tool: "codex", cwd: m.cwd }); }
+  const add = (tool, s, at, ours) => { if (s?.cwd && !(ours && Number.isFinite(ended) && at <= ended + 15000)) out.push({ tool, cwd: s.cwd }); };
+  for (const [tool, files, whose] of [["pi", piFiles(env), piSession], ["gemini", geminiFiles(env), geminiSession]]) for (const l of newest(files, since, 50)) { const s = whose(l.file); add(tool, s, l.mtime, s?.ours); }
+  for (const s of agySessions(env, { since })) add("agy", s, s.at, !s.person);
+  for (const s of openCodeLook(env, { since, now }).sessions) add("opencode", s, s.at, false);
   return out;
 }
 

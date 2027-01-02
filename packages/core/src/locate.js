@@ -5,9 +5,11 @@
 //   Codex:       $CODEX_HOME or ~/.codex, then sessions/YYYY/MM/DD/rollout-*.jsonl, cwd in the first record
 //   Pi:          $PI_CODING_AGENT_SESSION_DIR, or $PI_CODING_AGENT_DIR or ~/.pi/agent, then sessions/--<cwd>--/*.jsonl
 //                (D-181; without --from pi, only a session you typed in, D-414)
+//   Gemini CLI:  ~/.gemini/tmp/<project>/chats/session-*.jsonl, the project's path in .project_root (D-415)
 import { existsSync, readdirSync, statSync, openSync, readSync, closeSync, realpathSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, join, posix, resolve } from "node:path";
+import { geminiFiles, geminiSession } from "./gemini-sessions.js";
 import { piSession } from "./pi-sessions.js";
 
 const home = (env) => env.HOME || env.USERPROFILE || homedir();
@@ -17,7 +19,9 @@ export const codexSessionsDir = (env = process.env) => join(env.CODEX_HOME || jo
 export const piSessionsRoot = (env = process.env) => env.PI_CODING_AGENT_SESSION_DIR || join(env.PI_CODING_AGENT_DIR || join(home(env), ".pi", "agent"), "sessions");
 
 /** The agents whose own sessions cli-baton picks up, with their names. */
-export const PICKED_UP = { claude: "Claude Code", codex: "Codex", agy: "Antigravity", opencode: "OpenCode", pi: "Pi" };
+export const PICKED_UP = { claude: "Claude Code", codex: "Codex", agy: "Antigravity", gemini: "Gemini CLI", opencode: "OpenCode", pi: "Pi" };
+/** The adapter that runs the agent a session is from. */
+export const adapterOf = (tool) => (tool === "gemini" ? "gemini-cli" : tool);
 
 /** Pi's folder name for a working directory: the path without its leading slash, separators and colons as "-", in "--". */
 export const piSlug = (cwd) => `--${resolve(cwd).replace(/^[/\\]/, "").replace(/[/\\:]/g, "-")}--`;
@@ -134,16 +138,25 @@ export function piSessions(cwd, env = process.env) {
   return out;
 }
 
+/** Gemini CLI's sessions for a folder, newest first (D-415). */
+export function geminiSessions(cwd, env = process.env) {
+  const here = pathSpellings(cwd);
+  return newestFirst(geminiFiles(env, (root) => here.some((p) => samePath(p, root)))).map((x) => ({ tool: "gemini", ...x, id: geminiSession(x.file)?.id })).filter((x) => x.id);
+}
+
+/** The newest one a person typed in: a program's `pi -p` or `gemini -p` is only what you mean when you name that agent (D-414). */
+const typedIn = (list, whose) => [list.find((x) => { const s = whose(x.file); return s?.typed && !s.ours; })].filter(Boolean);
+
 /**
- * The most recent session for this folder from the given tool, or from either tool when `from`
- * is omitted. Returns null when there is none.
+ * The most recent session for this folder from the given tool, or from any of these when `from` is
+ * omitted. Returns null when there is none.
  */
 export function latestSession(cwd, { from, env = process.env, now } = {}) {
   const all = [
     ...(from == null || from === "claude" ? claudeSessions(cwd, env) : []),
     ...(from == null || from === "codex" ? codexSessions(cwd, env, { now }) : []),
-    // A program's `pi -p` is only what you mean when you ask for Pi by name (D-414).
-    ...(from === "pi" ? piSessions(cwd, env) : from == null ? [piSessions(cwd, env).find((x) => { const s = piSession(x.file); return s?.typed && !s.ours; })].filter(Boolean) : [])
+    ...(from === "pi" ? piSessions(cwd, env) : from == null ? typedIn(piSessions(cwd, env), piSession) : []),
+    ...(from === "gemini" ? geminiSessions(cwd, env) : from == null ? typedIn(geminiSessions(cwd, env), geminiSession) : [])
   ].sort((a, b) => b.mtime - a.mtime);
   return all[0] ?? null;
 }

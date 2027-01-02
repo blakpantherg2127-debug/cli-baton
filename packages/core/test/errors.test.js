@@ -83,6 +83,11 @@ test("docs/TROUBLESHOOTING.md lists every error code", async () => {
 test("Gemini quota messages seen for real are QUOTA_LIMIT, not generic errors", async () => {
   const { classifyText } = await import("../src/errors.js");
   assert.equal(classifyText("acp agent session/prompt failed: You have exhausted your daily quota on this model.").code, "QUOTA_LIMIT");
+  // What Google's work accounts get most, and an API key without credit (from the real Gemini CLI 0.74.0).
+  assert.equal(classifyText("You have exhausted your capacity on this model. Your quota will reset after 3h12m5s.").code, "QUOTA_LIMIT");
+  assert.equal(parseResetTime("You have exhausted your capacity on this model. Your quota will reset after 3h12m5s.", new Date(0)), (3 * 3600 + 12 * 60 + 5) * 1000);
+  assert.equal(classifyText("Your prepayment credits are depleted. Please go to AI Studio to manage your project and billing.").code, "INSUFFICIENT_BALANCE");
+  assert.equal(classifyText("No capacity available for model gemini-3-pro on the server").cls, "transient");
   assert.equal(classifyText("An unexpected critical error occurred: Resource has been exhausted (e.g. check quota). (Status: 429)").code, "QUOTA_LIMIT");
 });
 

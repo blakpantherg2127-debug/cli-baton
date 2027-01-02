@@ -5,6 +5,7 @@
 //                task_complete event { error: { codex_error_info: "usage_limit_exceeded", message } }
 //   Antigravity  the last step of a session in its own files is the limit (agy-store.js, D-398)
 //   OpenCode     its database and its log (opencode-db.js, D-413)
+//   Gemini CLI   the last message in a session's file is the error its window showed (gemini-sessions.js, D-415)
 //   Pi           the last answer in a session's file is an error with the company's words (pi-sessions.js, D-414)
 // Codex's 100% says the next turn won't run; only the task_complete error says this one was cut off.
 // Four of eight real cut-offs never logged 100%, and one session reached it and finished (D-227).
@@ -23,14 +24,15 @@
 // sweep, never a missed wall.
 import { watch as fsWatch, openSync, readSync, closeSync, fstatSync, existsSync, readdirSync, statSync } from "node:fs";
 import { basename, join, resolve, sep } from "node:path";
-import { PICKED_UP, claudeProjectsDir, codexSessionsDir, piSessionsRoot, sessionLog } from "./locate.js";
+import { PICKED_UP, adapterOf, claudeProjectsDir, codexSessionsDir, piSessionsRoot, sessionLog } from "./locate.js";
 import { parseResetTime } from "./errors.js";
 import { readRelay, relayActive } from "./relay.js";
 import { projectStateDir } from "./project-folder.js";
 import { codexUsage } from "./limit-soon.js";
 import { agyDirs, agySessions, agyStamp, agyWall } from "./agy-store.js";
 import { openCodeDbPath, openCodeLook, openCodeStamp } from "./opencode-db.js";
-import { piWall } from "./pi-sessions.js";
+import { geminiProjectsDir, geminiSession, geminiWall } from "./gemini-sessions.js";
+import { piSession, piWall } from "./pi-sessions.js";
 
 const CLAUDE_HINT = '"rate_limit"';
 const CODEX_HINT = '"rate_limits"';
@@ -138,7 +140,7 @@ export function watchWalls(o) {
           const m = codexLine(first)?.meta;
           if (m) { st.cwd = m.cwd; st.sessionId = m.sessionId; }
         }
-        if (tool === "pi") try { const h = JSON.parse(readChunk(fd, 0, Math.min(size, 64 * 1024)).split("\n", 1)[0]); st.cwd = h.cwd ?? null; st.sessionId = h.id ?? null; } catch { /* its first line isn't whole yet */ files.delete(file); return; }
+        if (WHOLE[tool]) { const s = WHOLE[tool].session(file); if (!s) return; st.cwd = s.cwd; st.sessionId = s.id; } // null: its first line isn't whole yet
         st.offset = Math.max(0, size - 64 * 1024);
         if (st.offset > 0) st.carry = null;           // mid-line: drop the first partial line
         files.set(file, st);
@@ -156,7 +158,7 @@ export function watchWalls(o) {
       if (st.carry.length > 1024 * 1024) st.carry = null; // a runaway line: resync at the next newline
       // A Claude Code session's folder can change as it works: its newest line has it.
       if (tool === "claude") { const i = text.lastIndexOf('"cwd":"'), m = i >= 0 && /^"cwd":("(?:[^"\\]|\\.)*")/.exec(text.slice(i, i + 2000)); if (m) try { st.cwd = JSON.parse(m[1]); } catch { /* cut off */ } }
-      if (tool === "pi") st.look = true; // what its last message means shows a moment later (D-414)
+      if (WHOLE[tool]) st.look = true; // its last message says it, for Pi a moment later (D-414)
       else for (const line of lines) {
         if (tool === "claude") { const w = claudeWall(line); if (w) emit(w, st, file); }
         else {
@@ -172,7 +174,7 @@ export function watchWalls(o) {
     } catch (e) { o.onError?.(e); } finally { closeSync(fd); }
   }
 
-  const roots = [["claude", o.dirs?.claude ?? claudeProjectsDir(env)], ["codex", o.dirs?.codex ?? codexSessionsDir(env)], ...(o.dirs ? [] : [["pi", piSessionsRoot(env)]])];
+  const roots = [["claude", o.dirs?.claude ?? claudeProjectsDir(env)], ["codex", o.dirs?.codex ?? codexSessionsDir(env)], ...(o.dirs ? [] : [["pi", piSessionsRoot(env)], ["gemini", geminiProjectsDir(env)]])];
   const live = roots.filter(([, root]) => existsSync(root));
   // An agent that hasn't been used yet has no log folder: it is watched from its first session on (D-236).
   let missing = roots.filter((r) => !live.includes(r));
@@ -259,7 +261,7 @@ export function watchWalls(o) {
       let size;
       try { size = statSync(f).size; } catch { files.delete(f); continue; }
       if (size !== st.offset) scan(f, st.tool);
-      if (st.look) try { const { wall, soon } = piWall(f, { now: now() }); st.look = soon; if (wall && wall.ts !== st.wall?.ts) emit(wall, st, f); } catch (e) { st.look = false; o.onError?.(e); }
+      if (st.look) try { const { wall, soon } = WHOLE[st.tool].wall(f, { now: now() }); st.look = soon; if (wall && wall.ts !== st.wall?.ts) emit(wall, st, f); } catch (e) { st.look = false; o.onError?.(e); }
     }
     if (tooBig) return;
     for (const [dir, d] of dirs) {
@@ -354,6 +356,8 @@ export function wallInLog(file, tool, since = 0) {
   } finally { closeSync(fd); }
 }
 
+/** The agents whose whole session file is read for a limit, not line by line. */
+const WHOLE = { pi: { session: piSession, wall: piWall }, gemini: { session: geminiSession, wall: geminiWall } };
 /** The agents you use with any company's models: each has a limit of its own, and not all say when it resets. */
 const anyCompany = (tool) => tool === "opencode" || tool === "pi";
 const company = (model) => String(model ?? "").split("/")[0];
@@ -370,16 +374,16 @@ export function actOnWall(gw, wall, { notify = () => {}, startRelay = null, refu
   // Antigravity counts its Gemini models and the others (Claude, GPT) apart, and in OpenCode and Pi each company has its
   // own limit: only those that ran out rest.
   const shared = anyCompany(wall.tool) ? (m) => company(m) === company(wall.model) : (m) => isGemini(m) === isGemini(wall.model);
-  const ids = Object.values(gw.config.targets).filter((t) => t.adapter === wall.tool && (!wall.model || !t.model || shared(t.model))).map((t) => t.id);
+  const ids = Object.values(gw.config.targets).filter((t) => t.adapter === adapterOf(wall.tool) && (!wall.model || !t.model || shared(t.model))).map((t) => t.id);
   const until = wall.until && wall.until > now() ? wall.until : now() + fallbackMs;
   for (const t of ids) gw.state.setCooldown([t], { until, cls: "quota", code: "QUOTA_LIMIT", reason: wall.reason, provider: gw.config.targets[t].provider });
   const name = PICKED_UP[wall.tool] ?? wall.tool;
   // A weekly limit resets days from now: then with the day.
   const when = new Date(until).toLocaleString([], { ...(until - now() > 20 * 3600000 ? { weekday: "short" } : {}), hour: "numeric", minute: "2-digit" });
-  // Not every company says when (OpenCode, Pi): then no time is named. And OpenCode may be waiting for it by itself: a relay
+  // Not every company says when (OpenCode, Pi, Gemini CLI): then no time is named. And OpenCode may be waiting for it by itself: a relay
   // beside that would have two agents in one folder once it goes on (D-413). The fixed words stay in each message: a
   // problem report keeps only those (D-347).
-  const any = anyCompany(wall.tool), on = any && wall.model ? ` on ${wall.model}` : "", resets = wall.until || !any ? ` (resets ${when})` : "";
+  const any = anyCompany(wall.tool), on = any && wall.model ? ` on ${wall.model}` : "", resets = wall.until || !(any || wall.tool === "gemini") ? ` (resets ${when})` : "";
   let relay = null, no = null;
   // Used up but not cut off: the work may be finished, so nothing is started for it (D-227).
   if (startRelay && wall.cwd && wall.stopped !== false && !wall.waits && !wall.byHand && wall.typed !== false) {

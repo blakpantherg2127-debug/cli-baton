@@ -8,8 +8,10 @@ import { join } from "node:path";
 import { claudeProjectsDir, codexSessionsDir } from "./locate.js";
 import { fromClaudeCode, fromCodexRollout, unknownNote } from "./spec.js";
 import { agyRecords, agySessions } from "./agy-store.js";
-import { fromOpenCodeExport, fromPiSession } from "./agent-logs.js";
+import { fromGeminiSession, fromOpenCodeExport, fromPiSession } from "./agent-logs.js";
+import { geminiFiles } from "./gemini-sessions.js";
 import { piFiles } from "./pi-sessions.js";
+import { newestFiles } from "./session-files.js";
 import { openCodeNewest } from "./opencode-db.js";
 
 const MAX_BYTES = 64 * 1024 * 1024;
@@ -61,7 +63,7 @@ export function logHealth(env = process.env) {
       out.push({ tool: t.tool, name: t.name, found: true, file: f.file, mtime: f.mtime, error: String(e.message ?? e).slice(0, 200) });
     }
   }
-  return [...out, agyHealth(env), openCodeHealth(env), piHealth(env)];
+  return [...out, agyHealth(env), openCodeHealth(env), fileHealth("gemini", "Gemini CLI", geminiFiles(env), fromGeminiSession), fileHealth("pi", "Pi", piFiles(env), fromPiSession)];
 }
 
 /** Antigravity's (D-398): files of another shape mean its limits aren't noticed either, so that is said. */
@@ -82,11 +84,10 @@ function openCodeHealth(env) {
   return s.error ? { ...at, error: s.error } : readable(at, () => fromOpenCodeExport(JSON.stringify(s.data)));
 }
 
-/** Pi's newest session file (D-414). */
-function piHealth(env) {
-  const is = { tool: "pi", name: "Pi", version: null };
-  const [f] = piFiles(env).map((file) => { try { return { file, mtime: statSync(file).mtimeMs }; } catch { return null; } }).filter(Boolean).sort((a, b) => b.mtime - a.mtime);
-  return f ? readable({ ...is, found: true, ...f }, () => fromPiSession(readFileSync(f.file, "utf8"))) : { ...is, found: false };
+/** The newest session file of Gemini CLI or Pi (D-414, D-415). */
+function fileHealth(tool, name, files, convert) {
+  const is = { tool, name, version: null }, [f] = newestFiles(files, { most: 1 });
+  return f ? readable({ ...is, found: true, ...f }, () => convert(readFileSync(f.file, "utf8"))) : { ...is, found: false };
 }
 
 function readable(at, read) {

@@ -72,7 +72,7 @@ docs/TROUBLESHOOTING.md has the steps.`;
 const HELP_RELAY = `cli-baton relay: start a long task once, or finish a walled session, across your agents
 
   relay "<goal>" [--verify "npm test"] [--on codex,claude] [--max-turns 30] [--max-hours 24]
-  relay --pickup [--verify "npm test"] [--from claude|codex|agy|opencode]
+  relay --pickup [--verify "npm test"] [--from claude|codex|agy|gemini|opencode|pi]
                          finish your latest session for this folder unattended, whichever agent it was in
                          (the task that was interrupted; --keep-going: then the rest you asked for)
                          start a long task once and let it finish across your agents: each turn goes
@@ -167,7 +167,7 @@ const HELP_ALL = `cli-baton <command>
 The main path: watch, continue, relay
   watch [--relay auto|"npm test"] [--log file]
                          notice when an agent hits its usage limit, even used directly (Claude Code, Codex,
-                         Antigravity, OpenCode, Pi)
+                         Antigravity, Gemini CLI, OpenCode, Pi)
                          (from their own log records): cli-baton routes around it until the reset
                          and notifies you. --relay also starts \`relay --pickup\` in that folder (auto: the check the session
                          or project shows; with none, the work is checked against what you asked).
@@ -181,7 +181,7 @@ The main path: watch, continue, relay
   later ["<task>"] | later remove <n>
                          tasks for this project done on usage that would otherwise go unused (use-leftover
                          setting); with no task, the list and why nothing started
-  continue [--on codex|claude|agy|gemini] [--from claude|codex|agy|opencode] [--prompt "next step"]
+  continue [--on codex|claude|agy|gemini] [--from claude|codex|agy|gemini|opencode|pi] [--prompt "next step"]
                          pick up your latest session for this folder, whichever agent it was in: opens the
                          next agent in this terminal with the handoff loaded; run it again later to
                          carry on elsewhere (the history follows). --show: print the handoff only.
@@ -191,11 +191,11 @@ The main path: watch, continue, relay
            --print [--allow-edits] [--verify "npm test"]   one headless agent turn instead
            When the agent you're in stops at its usage limit, the next one opens with the
                          handoff by itself (--no-switch: just tell me).
-           --from pi, --file <export.json> --from opencode, --on pi|opencode: experimental (D-181)
+           --file <export.json> --from opencode, --on pi|opencode: experimental (D-181)
            --no-code-map         (continue and relay) leave out the handoff's code map: the files
                          the session touched or named, with their top-level symbols (on in a git repo)
   relay "<goal>" [--verify "npm test"] [--on codex,claude] [--max-turns 30] [--max-hours 24]
-  relay --pickup [--verify "npm test"] [--from claude|codex|agy|opencode]
+  relay --pickup [--verify "npm test"] [--from claude|codex|agy|gemini|opencode|pi]
                          finish your latest session for this folder unattended, whichever agent it was in
                          (the task that was interrupted; --keep-going: then the rest you asked for)
                          start a long task once and let it finish across your agents: each turn goes
@@ -371,7 +371,7 @@ Experimental: these work, but may change or go away before 1.0
                          session with cli-baton" or "finish this unattended" works inside them
   sessions list | show <id> | handoff <id> | delete <id>
   sessions export <id> [--out file] [--strip-paths]   write a cli-baton/session/1 file
-  sessions import <file> [--from claude|codex|pi|opencode] [--id name]
+  sessions import <file> [--from claude|codex|gemini|opencode|pi] [--id name]
                          import a session file, or convert a Claude Code / Codex session log
                          (Pi's session file and \`opencode export <id>\` are experimental)
   sessions validate <file>                            check a file against the session format
@@ -950,7 +950,7 @@ async function main() {
         return pb.startPolling({ dir: defaultSharedDir(), channel, act: pb.buttonActions({ sharedDir: defaultSharedDir(), resume: async ({ cwd, id }) => { const r = launchResume({ cwd, id: id ?? "" }); if (r?.pid) console.log(`  a phone button resumed the relay in ${cwd} (pid ${r.pid})`); return r; } }), onError: (e) => console.error(`watch: Telegram buttons: ${String(e?.message ?? e).replace(/bot\d+:[\w-]+/g, "bot<token>")}`) });
       })();
       const how = verify && settingsLib.settingValue("takeover", how0()).value ? `; a wall starts "relay --pickup${verify === "auto" ? "" : ` --verify ${JSON.stringify(verify)}`}" in that folder` : settingsLib.settingValue("takeover", how0()).value ? "; a wall starts a relay in that folder (your takeover setting)" : "";
-      console.log(`Watching Claude Code, Codex, Antigravity, OpenCode and Pi for usage limits${how}. Ctrl-C to stop.`);
+      console.log(`Watching Claude Code, Codex, Antigravity, Gemini CLI, OpenCode and Pi for usage limits${how}. Ctrl-C to stop.`);
       // A computer where none was used yet (found by a new user's first command, D-236): not an error.
       if (!w.watching) console.log("None of them has been used on this computer yet; watching starts with the first session.");
       const alive = setInterval(() => {}, 3600000); // with no folder to watch, nothing else keeps this running

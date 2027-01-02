@@ -7,11 +7,12 @@ import { many } from "./words.js";
 import { join, dirname, basename, resolve } from "node:path";
 import { tmpdir } from "node:os";
 import { readFileSync, statSync, existsSync } from "node:fs";
-import { PICKED_UP, sessionLog, latestSession, claudeProjectsDir, codexSessionsDir, claudeSlug, realPath } from "./locate.js";
+import { PICKED_UP, adapterOf, sessionLog, latestSession, claudeProjectsDir, codexSessionsDir, claudeSlug, realPath } from "./locate.js";
 import { GatewayError } from "./errors.js";
 import { fromClaudeCode, fromCodexRollout, unknownNote } from "./spec.js";
-import { fromPiSession, fromOpenCodeExport } from "./agent-logs.js";
+import { fromGeminiSession, fromPiSession, fromOpenCodeExport } from "./agent-logs.js";
 import { openCodeDbSessions, exportFileFromDb, openCodeWalls } from "./opencode-db.js";
+import { geminiWalls } from "./gemini-sessions.js";
 import { piWalls } from "./pi-sessions.js";
 import { agyActivityMs, peopleSessions, pickAgySession } from "./acp-sessions.js";
 import { agyRecords, agySessions, agyWall } from "./agy-store.js";
@@ -30,7 +31,7 @@ const MAX_AUTO_SWITCHES = 3;
 // Errors that mean "this agent can't go on right now" rather than "this request is wrong".
 const SWITCHABLE = new Set(["quota", "transient", "timeout"]);
 
-const TOOL_NAMES = { ...PICKED_UP, gemini: "Gemini CLI" };
+const TOOL_NAMES = PICKED_UP, ANY = Object.values(PICKED_UP);
 // Agents that work best for continuing a coding task, in order. Anything else agent-capable follows.
 // Antigravity, on its own plan, before Gemini CLI, on a key that costs by the token or has a small daily quota (D-397).
 const PREFERENCE = ["codex", "claude", "agy", "gemini-cli", "acp"];
@@ -46,7 +47,7 @@ export function continuationTargets(gw, fromTool, { interactive = false } = {}) 
   const ids = gw.status().targets
     // Experimental agents (D-181) are used only when named: with --on, or in the user's own order (D-182).
     .filter((t) => !gw.config.targets[t.target]?.tags?.includes("experimental") || named.has(t.target))
-    .filter((t) => t.state === "ready" && (t.capabilities?.agentMode || (interactive && INTERACTIVE[gw.config.targets[t.target]?.adapter])) && gw.config.targets[t.target]?.adapter !== fromTool)
+    .filter((t) => t.state === "ready" && (t.capabilities?.agentMode || (interactive && INTERACTIVE[gw.config.targets[t.target]?.adapter])) && gw.config.targets[t.target]?.adapter !== adapterOf(fromTool))
     // Agent first, then its model: the one the user set in that CLI, else the best (D-182).
     .sort((a, b) => rank(gw.config.targets[a.target].adapter) - rank(gw.config.targets[b.target].adapter) || tierRank(gw, a.target) - tierRank(gw, b.target))
     .map((t) => t.target);
@@ -69,7 +70,7 @@ export function learnedOrder(gw, targets, { goal, cwd, info } = {}) {
 function wallAfter(tool, cwd, env, since) {
   if (tool === "agy") { const s = agySessions(env, { since: since - 5000 }).find((x) => x.person && sameFolder(x.cwd, cwd)); return s ? agyWall(s) : null; }
   if (tool === "opencode") return openCodeWalls(env, { since: since - 5000 }).find((w) => w.ts >= since - 5000 && sameFolder(w.cwd, cwd)) ?? null;
-  if (tool === "pi") return piWalls(env, { since: since - 5000 }).find((w) => w.ts >= since - 5000 && sameFolder(w.cwd, cwd)) ?? null;
+  if (tool === "pi" || tool === "gemini") return (tool === "pi" ? piWalls : geminiWalls)(env, { since: since - 5000 }).find((w) => w.ts >= since - 5000 && sameFolder(w.cwd, cwd)) ?? null;
   if (tool !== "claude" && tool !== "codex") return null;
   const log = latestSession(cwd, { from: tool, env });
   if (!log || log.mtime < since - 5000) return null;
@@ -79,7 +80,7 @@ function wallAfter(tool, cwd, env, since) {
 /** Cools every target of an agent until its reset (an hour when the log gave none). */
 function coolAgent(gw, tool, wall, now = Date.now()) {
   const until = wall.until && wall.until > now ? wall.until : now + 3600000;
-  const ids = Object.entries(gw.config.targets).filter(([, t]) => t.adapter === tool).map(([id]) => id);
+  const ids = Object.entries(gw.config.targets).filter(([, t]) => t.adapter === adapterOf(tool)).map(([id]) => id);
   for (const id of ids) gw.state.setCooldown([id], { until, cls: "quota", code: "QUOTA_LIMIT", reason: wall.reason, provider: gw.config.targets[id].provider });
   return until;
 }
@@ -88,7 +89,7 @@ function coolAgent(gw, tool, wall, now = Date.now()) {
 export function resolveOn(gw, on) {
   const name = on.replace(/^@/, "");
   if (gw.config.targets[name]) return [name];
-  const byAdapter = Object.entries(gw.config.targets).filter(([, t]) => t.adapter === name || (name === "gemini" && t.adapter === "gemini-cli")).map(([id]) => id);
+  const byAdapter = Object.entries(gw.config.targets).filter(([, t]) => t.adapter === adapterOf(name)).map(([id]) => id);
   if (byAdapter.length) return byAdapter;
   throw new GatewayError(`unknown agent or target "${on}"`, { code: "UNKNOWN_MODEL", hint: `Known targets: ${Object.keys(gw.config.targets).join(", ")}` });
 }
@@ -139,7 +140,7 @@ export function importedId(tool, sourceId) {
   return `${tool}-${part || "session"}`;
 }
 
-function convert(tool, text) { return tool === "claude" ? fromClaudeCode(text) : tool === "pi" ? fromPiSession(text) : tool === "opencode" ? fromOpenCodeExport(text) : fromCodexRollout(text); }
+function convert(tool, text) { return tool === "claude" ? fromClaudeCode(text) : tool === "pi" ? fromPiSession(text) : tool === "gemini" ? fromGeminiSession(text) : tool === "opencode" ? fromOpenCodeExport(text) : fromCodexRollout(text); }
 
 /**
  * Antigravity's newest session in a folder, if it is newer than `after`: one a person used there, or one of cli-baton's
@@ -207,7 +208,7 @@ export async function pickUp(gw, o) {
   const env = o.env ?? process.env;
   let source;
   if (o.file) {
-    if (!PICKED_UP[o.from]) throw new GatewayError("--file needs --from claude|codex|agy|pi|opencode", { code: "INVALID_REQUEST" });
+    if (!PICKED_UP[o.from]) throw new GatewayError(`--file needs --from ${Object.keys(PICKED_UP).join("|")}`, { code: "INVALID_REQUEST" });
     const file = o.from === "claude" ? sessionLog(o.file) : o.file;
     const records = o.from === "agy" ? agyRecords(file, { cwd: o.cwd }) : null;
     if (records && !records.length) throw new GatewayError(`there is no Antigravity conversation cli-baton can read in ${file}`, { code: "INVALID_REQUEST", hint: "Run `cli-baton continue --from agy` in the project's folder: it takes your newest Antigravity session there." });
@@ -249,7 +250,7 @@ export async function pickUp(gw, o) {
       }
     }
     if (!source) {
-      throw new GatewayError(`no ${o.from ? TOOL_NAMES[o.from] : "Claude Code, Codex, Antigravity, OpenCode or Pi"} session found for ${o.cwd}`, {
+      throw new GatewayError(`no ${o.from ? TOOL_NAMES[o.from] : `${ANY.slice(0, -1).join(", ")} or ${ANY.at(-1)}`} session found for ${o.cwd}`, {
         code: "INVALID_REQUEST",
         hint: `cli-baton looked in ${join(claudeProjectsDir(env), claudeSlug(o.cwd))}, ${codexSessionsDir(env)}${ofAgy.length || agyBin(env) ? " and Antigravity's sessions" : ""}. Run it from the folder where you used the agent, or pass --file <log> --from claude|codex.`
       });

@@ -14,6 +14,8 @@ KNOWN_RECORDS.pi = new Set(["session", "message", "model_change", "thinking_leve
 KNOWN_RECORDS.piRoles = new Set(["user", "assistant", "toolResult", "system", "bashExecution", "custom", "branchSummary", "compactionSummary"]);
 KNOWN_RECORDS.opencode = new Set(["user", "assistant", "compaction", "shell", "synthetic", "system", "skill", "agent-switched", "model-switched", "location-switched", "idle"]);
 
+KNOWN_RECORDS.gemini = new Set(["user", "gemini", "info", "warning", "error"]);
+
 const iso = (t) => (typeof t === "number" && Number.isFinite(t) ? new Date(t).toISOString() : typeof t === "string" && t ? t : null);
 const blockText = (content) => (typeof content === "string" ? content : Array.isArray(content) ? content.filter((c) => c?.type === "text" && typeof c.text === "string").map((c) => c.text).join("\n") : "");
 
@@ -82,6 +84,55 @@ export function fromPiSession(text, { id } = {}) {
   const header = { type: "session", spec: SPEC_ID, id: id ?? `pi-${String(head.id ?? "session").replace(/[^A-Za-z0-9_-]/g, "").slice(0, 8) || "session"}`, created: iso(head.timestamp) ?? out[0]?.ts ?? new Date().toISOString(), producer: { ...PRODUCER, importedFrom: "pi" }, ...(head.cwd ? { cwd: head.cwd } : {}), ...(ended ? { ended } : {}) };
   const tail = head.id ? [{ type: "native", ts: out.at(-1)?.ts ?? header.created, actor: { tool: "pi" }, id: String(head.id), kind: "session" }] : [];
   return finish([header, ...out, ...tail], unknown, damaged.lines);
+}
+
+/**
+ * A Gemini CLI session file (JSONL) as Gemini CLI itself reads it: { head, messages, damaged }. A message is written again
+ * under the same id as it grows, and its last version counts; what the person took back is gone; a patch or a whole list
+ * replaces what was there. One thing is kept that it forgets: a request refused at once, taken out right before the error.
+ */
+export function geminiMessages(text) {
+  const damaged = { lines: [] }, by = new Map(), all = (list) => { by.clear(); for (const m of list) if (m?.id) by.set(m.id, m); };
+  let head = null, out = [];
+  const remove = (ids) => { for (const id of ids) { const m = by.get(id); if (m?.type === "user" && geminiText(m)) out.push(m); by.delete(id); } };
+  const patch = (p) => { const m = by.get(p?.id); if (m) by.set(p.id, { ...m, ...(p.content !== undefined ? { content: p.content } : {}) }); };
+  for (const r of jsonLines(text, () => true, { damaged })) {
+    if (typeof r?.$rewindTo === "string") { const ids = [...by.keys()]; remove(ids.slice(Math.max(0, ids.indexOf(r.$rewindTo)))); }
+    else if (r?.$patch) { for (const p of [r.$patch, ...(r.$patch.updates ?? [])]) patch(p); remove(r.$patch.removeIds ?? []); }
+    else if (r?.$set) { if (Array.isArray(r.$set.messages)) all(r.$set.messages); }
+    else if (typeof r?.sessionId === "string" && typeof r.projectHash === "string") { head ??= r; if (Array.isArray(r.messages)) all(r.messages); }
+    else if (typeof r?.id === "string") { if (r.type === "error") for (const m of out) by.set(m.id, m); out = []; by.set(r.id, r); }
+  }
+  return { head, messages: [...by.values()], damaged: damaged.lines };
+}
+
+/** The words of a Gemini CLI message, without tool results and without what Gemini CLI says to itself. */
+export function geminiText(m) {
+  const t = (typeof m.content === "string" ? m.content : Array.isArray(m.content) ? m.content.map((c) => (typeof c === "string" ? c : c?.text ?? "")).filter(Boolean).join("\n") : "").trim();
+  return /^<session_context>|^\[The previous response was interrupted before it completed\.\]$/.test(t) ? "" : t;
+}
+
+/** A Gemini CLI session file as cli-baton records (D-415). */
+export function fromGeminiSession(text, { id } = {}) {
+  const { head, messages, damaged } = geminiMessages(text), unknown = census(), out = [];
+  if (!head) throw new GatewayError("not a Gemini CLI session: its first record should have a sessionId and a projectHash", { code: "INVALID_REQUEST" });
+  let ended = null;
+  for (const m of messages) {
+    const ts = iso(m.timestamp), t = geminiText(m);
+    if (!KNOWN_RECORDS.gemini.has(m.type)) { unknown.add(String(m.type)); continue; }
+    if (!ts) continue;
+    if (m.type === "user") { if (t) { out.push({ type: "turn", ts, role: "user", text: t }); ended = "asked"; } else if (Array.isArray(m.content) && m.content.some((c) => c?.functionResponse)) ended = "work"; }
+    if (m.type !== "gemini") continue;
+    const calls = Array.isArray(m.toolCalls) ? m.toolCalls : [];
+    if (t) out.push({ type: "turn", ts, role: "assistant", text: t, actor: { tool: "gemini", model: m.model ?? null } });
+    if (t || calls.length) ended = calls.length ? "work" : "answer";
+    for (const c of calls) {
+      if (c?.name === "run_shell_command" && c.args?.command) out.push({ type: "command", ts, command: String(c.args.command) });
+      if ((c?.name === "write_file" || c?.name === "replace") && c.args?.file_path) out.push({ type: "file", ts, path: String(c.args.file_path) });
+    }
+  }
+  const header = { type: "session", spec: SPEC_ID, id: id ?? `gemini-${head.sessionId.replace(/[^A-Za-z0-9_-]/g, "").slice(0, 8) || "session"}`, created: iso(head.startTime) ?? out[0]?.ts ?? new Date().toISOString(), producer: { ...PRODUCER, importedFrom: "gemini" }, ...(ended ? { ended } : {}) };
+  return finish([header, ...out, { type: "native", ts: out.at(-1)?.ts ?? header.created, actor: { tool: "gemini" }, id: head.sessionId, kind: "session" }], unknown, damaged);
 }
 
 /** OpenCode 1.x messages ({ info: { role }, parts }) in the typed shape the importer reads. */
