@@ -75,12 +75,19 @@ export function settingsPath({ user = false, cwd = process.cwd(), env = process.
   return user ? join(env.CLAUDE_CONFIG_DIR || join(env.HOME || env.USERPROFILE || homedir(), ".claude"), "settings.json") : join(cwd, ".claude", "settings.local.json");
 }
 
+// How a hook starts this install. A Mac app is usually taken away by dragging it to the Trash, which leaves its hooks
+// in the agents' settings: they then end quietly, instead of showing an error at every prompt. Only for a cli-baton
+// inside an app: no other install's command changes, because Codex asks again whether you trust a changed one.
+function startCommand(node, script) {
+  const fwd = (p) => p.replace(/\\/g, "/"), run = `"${fwd(node)}" "${fwd(script)}"`;
+  return /\.app\/Contents\//.test(script) ? `[ ! -x "${node}" ] || exec ${run}` : run;
+}
+
 /** The command the hook runs: npx when cli-baton came from npx, else this exact install. */
 export function hookCommand({ entry = process.argv[1], node = process.execPath } = {}) {
   if (!entry) return "cli-baton wall --from claude";
   if (/[\\/]_npx[\\/]/.test(entry)) return "npx -y cli-baton wall --from claude";
-  const fwd = (p) => p.replace(/\\/g, "/");
-  return `"${fwd(node)}" "${fwd(entry)}" wall --from claude`;
+  return `${startCommand(node, entry)} wall --from claude`;
 }
 
 // Your agent's own settings file: never overwritten with something cli-baton couldn't read, kept once
@@ -107,8 +114,7 @@ const RESTART_SCRIPT = fileURLToPath(new URL("../bin/cli-baton-restart.js", impo
 /** The hook that answers Claude Code's own restart at the reset (D-230), or null for a temporary npx copy. */
 export function restartHookCommand({ script = RESTART_SCRIPT, node = process.execPath } = {}) {
   if (/[\\/]_npx[\\/]/.test(script)) return null;
-  const fwd = (p) => p.replace(/\\/g, "/");
-  return `"${fwd(node)}" "${fwd(script)}"`;
+  return startCommand(node, script);
 }
 const RESTART_HOOK = { event: "UserPromptSubmit", mark: /cli-baton-restart\.js"?\s*$/ };
 const HANDOVER_HOOK = { event: "PostToolUse", mark: /cli-baton-handover\.js"?\s/ };
@@ -117,8 +123,7 @@ const HANDOVER_SCRIPT = fileURLToPath(new URL("../bin/cli-baton-handover.js", im
 /** The hook that passes on a hand-over before the limit (D-319), for "claude" or "codex", or null for a temporary npx copy. */
 export function handOverHookCommand(tool, dir, { script = HANDOVER_SCRIPT, node = process.execPath } = {}) {
   if (/[\\/]_npx[\\/]/.test(script)) return null;
-  const fwd = (p) => p.replace(/\\/g, "/");
-  return `"${fwd(node)}" "${fwd(script)}" ${tool} "${fwd(dir)}"`;
+  return `${startCommand(node, script)} ${tool} "${dir.replace(/\\/g, "/")}"`;
 }
 
 /** What Codex calls the hook in /hooks, where you decide whether to trust it ("Unnamed hook" without this), and while it runs. */
