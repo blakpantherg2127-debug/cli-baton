@@ -16,6 +16,7 @@ struct Options {
     var size: NSSize?         // CI: the window's size (--size 1024x642)
     var waitFor: String?      // CI: the smoke test waits for this state (--wait-for running)
     var reopenTest = false    // CI: close the window, open it from the menu bar and the Dock, and say where the page is
+    var stoppedTest: String?          // CI: when it can't start, close the window, let the page go, open it: is the reason still there
     var updateNow: (String, String)?  // CI: once started, Install it from this zip and its SHA-256, as the button does
     var uninstallNow = false          // CI: once started, Uninstall, as the button does (after its question)
     var returnTest = false    // CI: minimized, and hidden with Cmd+H, long enough to let the page go: does it come back
@@ -34,6 +35,7 @@ struct Options {
             case "--return-test": o.returnTest = true
             case "--update-now": if i + 2 < args.count { o.updateNow = (args[i + 1], args[i + 2]); i += 2 }
             case "--uninstall-now": o.uninstallNow = true
+            case "--stopped-test": if i + 1 < args.count { o.stoppedTest = args[i + 1]; i += 1 }
             case "--memory-test": if i + 1 < args.count { o.memoryTest = args[i + 1]; i += 1 }
             default: break
             }
@@ -48,7 +50,9 @@ struct Options {
 /// The app's own log, in ~/Library/Logs/cli-baton/app.log. Never a project. The dashboard's token is taken out.
 enum Log {
     static let url: URL = {
-        let d = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Logs/cli-baton", isDirectory: true)
+        // CLI_BATON_APP_LOG_DIR: another folder, for the check on a full disk.
+        let d = ProcessInfo.processInfo.environment["CLI_BATON_APP_LOG_DIR"].map { URL(fileURLWithPath: $0, isDirectory: true) }
+            ?? FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Logs/cli-baton", isDirectory: true)
         try? FileManager.default.createDirectory(at: d, withIntermediateDirectories: true)
         return d.appendingPathComponent("app.log")
     }()
@@ -58,7 +62,9 @@ enum Log {
         let stamp = ISO8601DateFormatter().string(from: Date())
         queue.async {
             let data = "\(stamp) \(clean)\n".data(using: .utf8)!
-            if let h = try? FileHandle(forWritingTo: url) { h.seekToEndOfFile(); h.write(data); try? h.close() }
+            // The throwing calls: on a full disk, FileHandle.write(_:) raises an exception Swift can't catch, and the
+            // app would end at every start, since it writes here first.
+            if let h = try? FileHandle(forWritingTo: url) { _ = try? h.seekToEnd(); try? h.write(contentsOf: data); try? h.close() }
             else { try? data.write(to: url) }
         }
     }
@@ -309,6 +315,8 @@ final class Page: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMessageH
 
     // target=_blank and window.open: only web pages, in the browser.
     func webView(_ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration, for action: WKNavigationAction, windowFeatures: WKWindowFeatures) -> WKWebView? {
+        // Settings' "the full dashboard": the dashboard's own address on this computer, in the browser, as on Windows.
+        if let u = action.request.url, app?.engine?.own(u) == true { NSWorkspace.shared.open(u); return nil }
         AppDelegate.openExternal(action.request.url)
         return nil
     }
@@ -640,7 +648,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         buildMenu()
         buildWindow()
         buildStatusItem()
-        if options.tray { NSApp.setActivationPolicy(.accessory) } else { showWindow() }
+        if options.tray { closedToMenuBar = true; NSApp.setActivationPolicy(.accessory) } else { showWindow() }
         let e = Engine()
         engine = e
         e.onEnded = { [weak self] which in self?.engineStopped(which) }
@@ -648,9 +656,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             guard let self = self else { return }
             self.timings["dashboard"] = Date().timeIntervalSince(self.started) * 1000
             if ok {
+                self.stoppedFor = nil
                 e.startWatcher()
                 // At login (--tray) no page is made until the window or the panel opens: no WebKit runs while hidden.
-                if self.window.isVisible { self.loadPage() }
+                if !self.closedToMenuBar { self.loadPage() }
                 self.refreshIcon()
                 self.startTimer()
                 if let u = self.options.updateNow { DispatchQueue.main.asyncAfter(deadline: .now() + 3) { self.startUpdate(self.page, extra: ["CLI_BATON_APP_ZIP": u.0, "CLI_BATON_APP_SHA256": u.1]) } }
@@ -658,6 +667,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             } else {
                 Log.write("couldn't start: \(e.problem ?? "?")")
                 self.showProblem(e.problem ?? "cli-baton couldn't start.")
+                if let out = self.options.stoppedTest { self.stoppedTest(out) }
             }
         }
         if let out = options.smokeTest {
@@ -746,7 +756,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         return p
     }
 
+    /// Why the background part stopped for good, shown until a good start: a page let go and made again shows it
+    /// again, not "Starting…" for ever.
+    var stoppedFor: String?
+
     func loadPage() {
+        if let why = stoppedFor { showProblem(why); return }
         guard let u = engine?.page(panel: false) else { return }
         ensurePage().load(u)
     }
@@ -757,7 +772,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         hiddenTicks = 0
         guard let p = page else { dropPanel(); return }
         p.view.evaluateJavaScript("document.querySelector('#bar [aria-current]')?.dataset.page ?? ''") { [weak self] r, _ in
-            guard let self = self, self.page === p, !self.windowSeen else { return }
+            guard let self = self, self.page === p, self.closedToMenuBar else { return }
             if let where_ = r as? String, !where_.isEmpty, where_ != "home" { self.pendingGo = where_ }
             p.view.removeFromSuperview()
             self.page = nil
@@ -785,11 +800,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
 
     func tick(_ every: Double) {
         ticks += 1
-        let hidden = !windowSeen && popover?.isShown != true
+        let hidden = closedToMenuBar && popover?.isShown != true
         hiddenTicks = hidden ? hiddenTicks + 1 : 0
         if hidden, page != nil || panelPage != nil, Double(hiddenTicks) * every >= letGoAfter { letPageGo() }
-        // With no page to say it, the icon reads the mood itself, about every 45 seconds.
-        if page == nil, Double(ticks) * every >= 45 { ticks = 0; refreshIcon() }
+        // The icon reads the mood itself about every 45 seconds, as on Windows: a page that is covered, minimized or
+        // let go reads nothing (document.hidden), so it can't be left to the page.
+        if Double(ticks) * every >= 45 { ticks = 0; refreshIcon() }
     }
 
     func refreshIcon() {
@@ -836,10 +852,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             guard let self = self else { return }
             if !ok { self.setMood("offline", e.problem ?? ""); self.showProblem(e.problem ?? "cli-baton couldn't start again."); return }
             Log.write("dashboard started again")
+            self.stoppedFor = nil
             self.restartedOnce = true
             // The panel and the page showed the old address: they are made again.
             self.dropPanel()
-            if self.page != nil || self.window.isVisible { self.loadPage() }
+            if self.page != nil || !self.closedToMenuBar { self.loadPage() }
             self.refreshIcon()
         }
     }
@@ -852,7 +869,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     var titleBarHeight: CGFloat { fullScreen ? 0 : max(0, window.frame.height - window.contentLayoutRect.height) }
 
     func windowDidEnterFullScreen(_ n: Notification) { fullScreen = true; titleBarChanged() }
-    func windowDidExitFullScreen(_ n: Notification) { fullScreen = false; titleBarChanged() }
+    func windowDidExitFullScreen(_ n: Notification) {
+        fullScreen = false; titleBarChanged()
+        if closeAfterFullScreen { closeAfterFullScreen = false; closeToMenuBar() }
+    }
     func titleBarChanged() {
         stripHeight?.constant = titleBarHeight
         strip.isHidden = fullScreen
@@ -860,31 +880,33 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     }
 
     func showWindow() {
+        closedToMenuBar = false
         NSApp.setActivationPolicy(.regular)
         window.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
         if page == nil { loadPage() } else { page?.send(["type": "refresh"]) }
     }
 
-    /// Whether the window can be seen: not closed to the menu bar, not in the Dock, not hidden with Cmd+H.
-    /// macOS's occlusion state is only a reason to look again: on a locked or covered screen it can say "not visible"
-    /// for a window that is open.
-    var windowSeen: Bool { window.isVisible && !window.isMiniaturized && !NSApp.isHidden }
-
-    /// A page let go while the window couldn't be seen comes back as soon as it can be: from the Dock, after Cmd+H
-    /// and Cmd+Tab, or when other windows move away. Those don't go through showWindow.
-    func pageBackIfSeen() { if page == nil, windowSeen, engine?.base != nil { loadPage() } }
-    func windowDidDeminiaturize(_ n: Notification) { pageBackIfSeen(); DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { self.pageBackIfSeen() } }
-    func windowDidChangeOcclusionState(_ n: Notification) { pageBackIfSeen() }
-    func applicationDidUnhide(_ n: Notification) { DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { self.pageBackIfSeen() } }
+    /// Closed to the menu bar (or started there at login): the one time the page is let go, after a minute. A window
+    /// that is only minimized or hidden with Cmd+H keeps its page, so it is back at once.
+    var closedToMenuBar = false
+    var closeAfterFullScreen = false
 
     func windowShouldClose(_ sender: NSWindow) -> Bool {
-        sender.orderOut(nil)
-        NSApp.setActivationPolicy(.accessory)
+        // In full screen, hiding the window would leave an empty black space: leave full screen first, then close.
+        if sender.styleMask.contains(.fullScreen) { closeAfterFullScreen = true; sender.toggleFullScreen(nil); return false }
+        closeToMenuBar()
         return false
     }
 
+    func closeToMenuBar() {
+        window.orderOut(nil)
+        closedToMenuBar = true
+        NSApp.setActivationPolicy(.accessory)
+    }
+
     func showProblem(_ text: String) {
+        stoppedFor = text
         let html = "<!doctype html><meta charset=utf-8><body style='margin:0;display:grid;place-items:center;height:100vh;background:#0e1221;color:#e8ecf6;font:15px -apple-system,sans-serif'><div style='max-width:32em;padding:24px'><h1 style='font-size:20px;font-weight:600'>cli-baton couldn't start</h1><p>\(AppDelegate.escape(text))</p><p>Quit cli-baton and open it again. If it stays like this, the log is in ~/Library/Logs/cli-baton.</p><p style='margin-top:22px'><button id=r style='font:inherit;padding:10px 18px;border-radius:10px;border:1px solid #a8c4ff;background:#1a2466;color:#fff;cursor:pointer'>Copy a report</button></p><p id=rs style='font-size:14px'>For asking for help: the version, the macOS version and the last lines of the log, without your names, folders, projects or keys. It only goes to your clipboard; you choose where to paste it.</p><script>document.getElementById('r').onclick=function(){window.webkit.messageHandlers.cliBaton.postMessage({type:'copy-report'});document.getElementById('rs').textContent='Making the report…';};</script></div>"
         ensurePage().view.loadHTMLString(html, baseURL: nil)
         if let out = options.smokeTest { smokeDone(out, ok: false, note: text) }
@@ -964,8 +986,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
 
     @objc func openWindow() { showWindow() }
 
+    var outsideClicks: Any?
+    func closePanel() {
+        popover?.performClose(nil)
+        if let m = outsideClicks { NSEvent.removeMonitor(m); outsideClicks = nil }
+    }
+
     func togglePanel() {
-        if let p = popover, p.isShown { p.performClose(nil); return }
+        if let p = popover, p.isShown { closePanel(); return }
         guard let e = engine, let url = e.page(panel: true) else { showWindow(); return }
         let page = panelPage ?? Page(app: self, panel: true)
         if panelPage == nil { panelPage = page; page.load(url) } else { page.send(["type": "refresh"]) }
@@ -976,7 +1004,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         pop.contentViewController = vc
         if pop.contentSize.height < 10 { pop.contentSize = NSSize(width: 380, height: 420) }
         popover = pop
+        // cli-baton isn't the active app when its icon is clicked, so a transient panel wouldn't close on a click in
+        // another app: it is made active, and a click anywhere else closes the panel too.
+        NSApp.activate(ignoringOtherApps: true)
         if let b = status.button { pop.show(relativeTo: b.bounds, of: b, preferredEdge: .minY) }
+        if outsideClicks == nil {
+            outsideClicks = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self] _ in self?.closePanel() }
+        }
     }
 
     // MARK: What the page says
@@ -1197,8 +1231,31 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         if let step = memoryStep { memoryStep = nil; step() } else if memoryBackFrom != nil, let back = memoryBack { memoryBack = nil; back() }
     }
 
-    /// CI: on Agents, minimized and the page let go, then out of the Dock; then hidden (Cmd+H), let go, and shown
-    /// again. Each time: is the page there again, and on Agents.
+    /// CI, --stopped-test: the reason it couldn't start, after the window was closed, the page let go and the window opened.
+    func stoppedTest(_ out: String) {
+        let after = { (t: Double, f: @escaping () -> Void) in DispatchQueue.main.asyncAfter(deadline: .now() + t, execute: f) }
+        after(2) {
+            self.window.performClose(nil)
+            after(1.5) {
+                self.letPageGo()
+                after(1.5) {
+                    let letGo = self.page == nil
+                    self.showWindow()
+                    after(2) {
+                        let done = { (text: String) in
+                            let j: [String: Any] = ["letGo": letGo, "shownAgain": text, "starting": !self.starting.isHidden && self.page == nil]
+                            if let d = try? JSONSerialization.data(withJSONObject: j) { try? d.write(to: URL(fileURLWithPath: out)) }
+                            NSApp.terminate(nil)
+                        }
+                        if let v = self.page?.view { v.evaluateJavaScript("document.body ? document.body.innerText : ''") { r, _ in done(r as? String ?? "") } } else { done("") }
+                    }
+                }
+            }
+        }
+    }
+
+    /// CI: on Agents, minimized for longer than a page may stay hidden, then out of the Dock; then hidden (Cmd+H) the
+    /// same way and shown again. Each time: the page was kept, and is on Agents at once.
     func returnTest(then: @escaping () -> Void) {
         let after = { (t: Double, f: @escaping () -> Void) in DispatchQueue.main.asyncAfter(deadline: .now() + t, execute: f) }
         let ask = "JSON.stringify({ page: document.querySelector('#bar [aria-current]')?.dataset.page ?? '', ready: document.readyState, path: location.pathname, bar: document.querySelectorAll('#bar button').length })"
@@ -1224,7 +1281,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             after(1.5) {
                 self.letPageGo()
                 after(1) {
-                    self.smokeFacts["letGoWhileMinimized"] = self.page == nil
+                    self.smokeFacts["keptWhileMinimized"] = self.page != nil
                     self.smokeFacts["pendingGo"] = self.pendingGo ?? ""
                     self.window.deminiaturize(nil)
                     after(1) {
@@ -1233,7 +1290,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
                             after(1.5) {
                                 self.letPageGo()
                                 after(1) {
-                                    self.smokeFacts["letGoWhileHidden"] = self.page == nil
+                                    self.smokeFacts["keptWhileHidden"] = self.page != nil
                                     NSApp.unhide(nil)
                                     after(1) { whereIs("pageAfterUnhide") { then() } }
                                 }

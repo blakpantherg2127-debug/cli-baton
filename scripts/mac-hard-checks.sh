@@ -7,6 +7,8 @@
 # again     when its dashboard or watcher stops, it starts again
 # idle      at login, hidden, it uses close to no processor
 # memory    memory open, hidden (the page let go) and open again, and the page comes back
+# stopped   when it can't start, the reason stays after the window is closed, the page let go and the window opened
+# full      with its log on a full disk, the app still starts and shows its first screen
 # install   a cli-baton installed from the terminal is used only when it can serve the window's page, as on Windows
 # term      TERM (as the install line sends it) is Quit: the app ends with its dashboard and watcher
 # shell     agents set up in ~/.zshrc (nvm, fnm, bun, pnpm) are found, past a greeting, and a .zshrc that hangs doesn't
@@ -157,6 +159,23 @@ icon)
   tail -n +"$((before + 1))" "$LOG" | grep "icon:" | head -5
   [ -n "$changed" ] && [ $took -le 60 ] || { tail -20 "$D/relay.log"; fail "hidden for $wait_for seconds, the icon didn't change within a minute of the agent stopping (${changed:-no change} after $took s)"; }
   ok "hidden for $wait_for seconds, the icon showed '${changed#icon: }' $took seconds after the relay started" ;;
+stopped)
+  CLI_BATON_APP_NODE=/nonexistent/node "$EXE" --stopped-test "$D/stopped.json" & p=$!
+  for i in $(seq 60); do kill -0 $p 2>/dev/null || break; sleep 1; done; kill $p 2>/dev/null
+  cat "$D/stopped.json"; echo
+  node -e 'const r=JSON.parse(require("fs").readFileSync(process.argv[1],"utf8")); process.exit(r.letGo && /couldn.t start/.test(r.shownAgain) ? 0 : 1)' "$D/stopped.json" && ok "the reason it couldn't start is there again after the page was let go" || fail "after the page was let go, the reason it couldn't start was gone" ;;
+full)
+  # A small disk, filled up, holding the app's log (the app writes there first at every start).
+  hdiutil create -quiet -size 2m -fs HFS+ -volname cbfull "$D/full.dmg"
+  mnt="$D/mnt"; mkdir -p "$mnt"; hdiutil attach -quiet -nobrowse -mountpoint "$mnt" "$D/full.dmg"
+  mkdir -p "$mnt/logs"; : > "$mnt/logs/app.log"
+  dd if=/dev/zero of="$mnt/filler" bs=64k 2>/dev/null || true
+  df -k "$mnt" | tail -1
+  CLI_BATON_APP_LOG_DIR="$mnt/logs" "$EXE" --smoke-test "$D/smoke.json" & p=$!
+  for i in $(seq 120); do kill -0 $p 2>/dev/null || break; sleep 1; done
+  kill $p 2>/dev/null; wait $p; code=$?
+  hdiutil detach -quiet "$mnt" || hdiutil detach -force -quiet "$mnt"
+  node -e 'process.exit(JSON.parse(require("fs").readFileSync(process.argv[1],"utf8")).ok ? 0 : 1)' "$D/smoke.json" 2>/dev/null && ok "with its log on a full disk, it starts and shows its first screen" || fail "with its log on a full disk it didn't show its first screen (exit $code)" ;;
 install)
   # A copy of cli-baton installed with the terminal line, new enough: the app uses it, with its settings.
   mkdir -p "$D/new" "$D/old"

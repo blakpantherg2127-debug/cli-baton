@@ -62,7 +62,7 @@ jobs:
           export CLI_BATON_STATE_DIR="$T/state" CLI_BATON_CONFIG_DIR="$T/config" CLI_BATON_HOME="$T/no-install" CLI_BATON_NO_APP_COPIES=1
           "$RUNNER_TEMP/out/cli-baton.app/Contents/MacOS/cli-baton" --smoke-test "$T/smoke.json" --reopen-test || true
           node scripts/mac-smoke-check.mjs "$T/smoke.json" --reopen
-      - name: Minimized, and hidden with Cmd+H, long enough for the page to be let go, it comes back where it was
+      - name: Minimized, and hidden with Cmd+H, the page is kept and comes back where it was at once
         if: ${{ !cancelled() }}
         run: |
           set -eu
@@ -114,6 +114,12 @@ jobs:
       - name: The install line and the .dmg from a browser, as a newcomer meets them
         if: ${{ !cancelled() }}
         run: bash scripts/mac-install-check.sh "$RUNNER_TEMP/release" ${{ matrix.arch }} "$RUNNER_TEMP/pics"
+      - name: When it can't start, the reason stays on the window, also after its page was let go
+        if: ${{ !cancelled() }}
+        run: bash scripts/mac-hard-checks.sh stopped "$RUNNER_TEMP/out/cli-baton.app" "$RUNNER_TEMP/hard-stopped"
+      - name: With its log on a full disk, it still starts
+        if: ${{ !cancelled() }}
+        run: bash scripts/mac-hard-checks.sh full "$RUNNER_TEMP/out/cli-baton.app" "$RUNNER_TEMP/hard-full"
       - name: A cli-baton installed from the terminal is used only when it can serve the window's page
         if: ${{ !cancelled() }}
         run: bash scripts/mac-hard-checks.sh install "$RUNNER_TEMP/out/cli-baton.app" "$RUNNER_TEMP/hard-install"

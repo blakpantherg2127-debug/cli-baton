@@ -6,7 +6,7 @@
 //   under the window's three buttons;
 // - on the welcome page, nothing of the next row shows under the buttons (WebKit keeps a sticky row a little
 //   above the scroller's edge, and the paper's 14px shadow has to cover that gap);
-// - with --return: minimized, and hidden with Cmd+H, long enough for the page to be let go, it comes back where it was.
+// - with --return: minimized, and hidden with Cmd+H, the page is kept and is where it was at once.
 // - with --reopen: closing the window hides it, and opening it from the menu bar and from the Dock brings the
 //   page back where it was (Settings).
 import { readFileSync } from "node:fs";
@@ -26,8 +26,8 @@ if (flags.includes("--reopen")) {
   check(r.pageAfterDock === "settings", `opened again from the Dock, the page is where it was (${r.pageAfterDock || "nothing"})`);
 }
 if (flags.includes("--return")) {
-  console.log(JSON.stringify({ letGoWhileMinimized: r.letGoWhileMinimized, pendingGo: r.pendingGo, pageAfterDock: r.pageAfterDock, pageAfterDockSeen: r.pageAfterDockSeen, letGoWhileHidden: r.letGoWhileHidden, pageAfterUnhide: r.pageAfterUnhide, pageAfterUnhideSeen: r.pageAfterUnhideSeen }));
-  check(r.letGoWhileMinimized === true && r.pageAfterDock === "agents", `minimized long enough to let the page go, then opened from the Dock, it is back on Agents (${r.pageAfterDock || "nothing"})`);
-  check(r.letGoWhileHidden === true && r.pageAfterUnhide === "agents", `hidden with Cmd+H long enough to let the page go, then shown again, it is back on Agents (${r.pageAfterUnhide || "nothing"})`);
+  console.log(JSON.stringify({ keptWhileMinimized: r.keptWhileMinimized, pageAfterDock: r.pageAfterDock, pageAfterDockSeen: r.pageAfterDockSeen, keptWhileHidden: r.keptWhileHidden, pageAfterUnhide: r.pageAfterUnhide, pageAfterUnhideSeen: r.pageAfterUnhideSeen }));
+  check(r.keptWhileMinimized === true && r.pageAfterDock === "agents", `minimized, the page is kept, and out of the Dock it is on Agents at once (${r.pageAfterDock || "nothing"})`);
+  check(r.keptWhileHidden === true && r.pageAfterUnhide === "agents", `hidden with Cmd+H, the page is kept, and shown again it is on Agents at once (${r.pageAfterUnhide || "nothing"})`);
 }
 process.exit(failed ? 1 : 0);
