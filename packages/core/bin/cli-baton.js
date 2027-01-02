@@ -899,7 +899,7 @@ async function main() {
             const how = done ? "it is done" : s.state === "again" ? `it stopped because ${st.leftoverStop ?? (st.pausedAll ? "cli-baton was paused" : "it was cut off")}, and goes on another time` : `it isn't started again: ${s.why}`;
             const message = `On leftover ${name} usage, "${t.task.length > 80 ? `${t.task.slice(0, 79)}…` : t.task}": ${st?.turns?.length ?? 0} finished turn${st?.turns?.length === 1 ? "" : "s"}, and ${how}; ${used}. Its work is on ${st?.branch ?? "its branch"}, not merged.`;
             if (done) lo.removeLater(sharedDir, null, t.id); else lo.updateLater(sharedDir, t.id, { last: st?.leftoverStop ?? null, ...(s.state === "ended" ? { ended: s.why } : {}) });
-            desktopNotify({ title: "cli-baton: leftover usage", message });
+            desktopNotify({ title: "cli-baton: leftover usage", message, page: done ? "finished" : "home" });
             console.log(`${new Date().toLocaleTimeString()}  ${message}`);
             if (notifyLib.allowedNow("done", { notifyOn: new Set(value("notify-on")), quiet: value("quiet-hours") })) notifyLib.sendNotification({ project: String(t.cwd).split(/[\\/]/).filter(Boolean).at(-1), status: "done", summary: message }, { config: gw.notifyConfig, saved: notifyLib.readSavedChannels(), dedupeDir: sharedDir, pictures: done && value("screenshot") ? pics.keptPictures(join(projectStateDir(t.cwd), "pictures", id)) : [] }).catch(() => {});
           });

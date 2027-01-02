@@ -5,10 +5,10 @@ name: mac-app
 # scarce, so this runs only when the Mac app or the app's page changes, on main after a merge, and by hand.
 on:
   pull_request:
-    paths: ["mac/**", "packages/core/app/**", "packages/core/src/app-*.js", "packages/core/src/dashboard.js", "packages/core/src/words.js", "windows/make-icon.mjs", "scripts/mac-picture.sh", "scripts/install-app.sh", "scripts/mac-install-check.sh", "scripts/mac-smoke-check.mjs", "scripts/mac-app-settings.sh", "scripts/mac-report-check.sh", "packages/core/src/app-report.js", "windows/report-lines.mjs", "scripts/mac-hard-checks.sh", "windows/test/stand-in-engine.mjs", "windows/test/many-projects.mjs", ".github/workflows/mac-app.yml"]
+    paths: ["mac/**", "packages/core/app/**", "packages/core/src/app-*.js", "packages/core/src/dashboard.js", "packages/core/src/words.js", "windows/make-icon.mjs", "scripts/mac-picture.sh", "scripts/install-app.sh", "scripts/mac-install-check.sh", "scripts/mac-smoke-check.mjs", "scripts/mac-app-settings.sh", "scripts/mac-report-check.sh", "packages/core/src/app-report.js", "windows/report-lines.mjs", "scripts/mac-hard-checks.sh", "windows/test/stand-in-engine.mjs", "windows/test/many-projects.mjs", "packages/core/src/wall.js", "scripts/notify-check.mjs", "scripts/mac-notes-check.sh", ".github/workflows/mac-app.yml"]
   push:
     branches: [main]
-    paths: ["mac/**", "packages/core/app/**", "packages/core/src/app-*.js", "packages/core/src/dashboard.js", "packages/core/src/words.js", "windows/make-icon.mjs", "scripts/mac-picture.sh", "scripts/install-app.sh", "scripts/mac-install-check.sh", "scripts/mac-smoke-check.mjs", "scripts/mac-app-settings.sh", "scripts/mac-report-check.sh", "packages/core/src/app-report.js", "windows/report-lines.mjs", "scripts/mac-hard-checks.sh", "windows/test/stand-in-engine.mjs", "windows/test/many-projects.mjs", ".github/workflows/mac-app.yml"]
+    paths: ["mac/**", "packages/core/app/**", "packages/core/src/app-*.js", "packages/core/src/dashboard.js", "packages/core/src/words.js", "windows/make-icon.mjs", "scripts/mac-picture.sh", "scripts/install-app.sh", "scripts/mac-install-check.sh", "scripts/mac-smoke-check.mjs", "scripts/mac-app-settings.sh", "scripts/mac-report-check.sh", "packages/core/src/app-report.js", "windows/report-lines.mjs", "scripts/mac-hard-checks.sh", "windows/test/stand-in-engine.mjs", "windows/test/many-projects.mjs", "packages/core/src/wall.js", "scripts/notify-check.mjs", "scripts/mac-notes-check.sh", ".github/workflows/mac-app.yml"]
   workflow_dispatch:
 
 permissions:
@@ -111,6 +111,10 @@ jobs:
         if: ${{ !cancelled() }}
         timeout-minutes: 8
         run: bash scripts/mac-app-settings.sh "$RUNNER_TEMP/out/cli-baton.app" ${{ matrix.arch }}
+      - name: cli-baton's own notifications - macOS asked once, then from the app with yes, as before with no or no answer yet, and a click opens Finished
+        if: ${{ !cancelled() }}
+        timeout-minutes: 12
+        run: bash scripts/mac-notes-check.sh "$RUNNER_TEMP/out/cli-baton.app" "$RUNNER_TEMP/notes"
       - name: Copy a report keeps names, folders, projects, prompts and keys out, and says something without the engine
         if: ${{ !cancelled() }}
         timeout-minutes: 8
