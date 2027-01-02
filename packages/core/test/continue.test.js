@@ -1,11 +1,12 @@
 // `cli-baton continue` / `run`: locating the agents' own logs, importing, and continuing elsewhere.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, mkdirSync, writeFileSync, appendFileSync, utimesSync } from "node:fs";
+import { mkdtempSync, mkdirSync, readFileSync, writeFileSync, appendFileSync, utimesSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { claudeSlug, claudeSessions, codexSessions, latestSession } from "../src/locate.js";
-import { continueSession, continuationTargets, runPrompt, sessionIdOfFile } from "../src/continue.js";
+import { continueSession, continuationTargets, pickUp, runPrompt, sessionIdOfFile } from "../src/continue.js";
+import { installHook, restartHookCommand } from "../src/wall.js";
 import { createGateway, defineAdapter } from "../src/index.js";
 
 const sink = () => { const o = { text: "", write: (s) => { o.text += s; } }; return o; };
@@ -120,6 +121,31 @@ test("continue: a session imported earlier (a --show preview) picks up what the 
     const turns = gw.sessionStore.load("claude-11111111").turns;
     assert.equal(turns.filter((t) => /computeTotal, singular/.test(t.text)).length, 1);
     assert.equal(turns.filter((t) => /Rename calc to computeTotals/.test(t.text)).length, 1);
+  } finally { await gw.close(); }
+});
+
+test("continue: says that a Claude Code still open at its limit goes on by itself at the reset, and only when it does", async () => {
+  const f = fakeHome(), at = f.now - 3600_000, later = f.now + 3600_000, log = readFileSync(f.claudeLog, "utf8"), settings = join(f.home, ".claude", "settings.json");
+  const gw = await gatewayFor(f, { codex: () => ({ text: "x", usage: { input: 1, output: 1 } }) }), NOTE = /If Claude Code is still open, it goes on by itself when the limit resets: close it first\./;
+  const stopped = (resetsAt) => JSON.stringify({ type: "assistant", error: "rate_limit", quotaLimits: { status: "rejected", resetsAt: Math.floor(resetsAt / 1000), rateLimitType: "five_hour" }, timestamp: new Date(at).toISOString(), cwd: f.cwd, sessionId: "11111111-aaaa", message: { content: [{ type: "text", text: "You've hit your 5-hour limit" }] } }) + "\n";
+  const put = (end, when = at) => { writeFileSync(f.claudeLog, log + end); utimesSync(f.claudeLog, new Date(when), new Date(when)); };
+  const said = async (o) => (await pickUp(gw, { cwd: f.cwd, env: f.env, ...o })).message;
+  try {
+    put(stopped(later));
+    const info = [];
+    await continueSession(gw, { cwd: f.cwd, env: f.env, out: sink(), info: (s) => info.push(s), show: true });
+    assert.match(info.join("\n"), NOTE);
+    assert.match(await said({ relay: true }), NOTE, "nothing stops that restart yet");
+    installHook({ file: settings, command: restartHookCommand(), restart: true });
+    assert.doesNotMatch(await said({ relay: true }), NOTE, "cli-baton's hook stops it for work a relay took over");
+    assert.match(await said(), NOTE, "but not for a session you carry on with yourself");
+    put(stopped(at + 60_000)); assert.doesNotMatch(await said(), NOTE, "the limit has reset");
+    put(""); assert.doesNotMatch(await said(), NOTE, "no limit");
+    put(stopped(later), at + 1800_000); assert.doesNotMatch(await said(), NOTE, "it went on after that");
+    put(stopped(later));
+    writeFileSync(settings, JSON.stringify({ autoContinueAtUsageLimit: false })); assert.doesNotMatch(await said(), NOTE, "turned off");
+    mkdirSync(join(f.cwd, ".claude")); writeFileSync(join(f.cwd, ".claude", "settings.json"), JSON.stringify({ autoContinueAtUsageLimit: true }));
+    assert.match(await said(), NOTE, "on again for this project");
   } finally { await gw.close(); }
 });
 

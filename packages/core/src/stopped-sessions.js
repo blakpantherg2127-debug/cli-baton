@@ -8,12 +8,12 @@ import { claudeUserTurn, claudeQueuedLine, claudeQueuedMessage } from "./spec.js
 import { wallInLog } from "./watch.js";
 import { isOwnPrompt } from "./handoff.js";
 import { agyAsk, agySessions, agyWall } from "./agy-store.js";
-import { openCodeAsk, openCodeLook, openCodeWalls } from "./opencode-db.js";
+import { OPENCODE_GOES_ON, openCodeAsk, openCodeLook, openCodeWalls } from "./opencode-db.js";
 import { geminiFiles, geminiSession, geminiWalls } from "./gemini-sessions.js";
 import { piFiles, piSession, piWalls } from "./pi-sessions.js";
 
 /** A session that went on after its wall (the limit reset and the user carried on) isn't stopped. */
-const STOPPED_WITHIN_MS = 10 * 60000;
+export const STOPPED_WITHIN_MS = 10 * 60000;
 
 function newest(files, since, max) {
   return files.map((file) => { try { const s = statSync(file); return { file, mtime: s.mtimeMs, size: s.size }; } catch { return null; } })
@@ -128,7 +128,7 @@ export function stoppedSessions({ env = process.env, now = Date.now(), hours = 2
   }
   for (const w of openCodeWalls(env, { since, now }).slice(0, perTool)) {
     if (!existsSync(w.cwd) || handled("opencode", w.sessionId)) continue;
-    out.push({ tool: "opencode", file: w.file, sessionId: w.sessionId, cwd: w.cwd, window: null, until: w.until, at: w.ts, ask: lastAsk(w.file, "opencode"), ...(w.waits ? { note: "If OpenCode is still open, it goes on by itself when the limit resets: press Esc there first." } : {}) });
+    out.push({ tool: "opencode", file: w.file, sessionId: w.sessionId, cwd: w.cwd, window: null, until: w.until, at: w.ts, ask: lastAsk(w.file, "opencode"), ...(w.waits ? { note: OPENCODE_GOES_ON } : {}) });
   }
   for (const w of [...piWalls(env, { since, now, most: perTool }), ...geminiWalls(env, { since, most: perTool })]) {
     if (!existsSync(w.cwd) || handled(w.tool, w.sessionId)) continue;

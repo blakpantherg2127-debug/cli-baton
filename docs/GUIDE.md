@@ -286,7 +286,9 @@ if another session is still working in that folder, the relay waits until it sto
 **Claude Code's own restart:** Claude Code goes on by itself when its limit resets, also with work a
 relay already took over. So `watch --install --relay auto` adds a small hook to Claude Code's user
 settings (`~/.claude/settings.json`) that stops that one restart and tells you which branch the work is
-on. It never touches what you type, and `watch --uninstall` takes it out again.
+on. It never touches what you type, and `watch --uninstall` takes it out again. When you carry on yourself
+with `cli-baton continue`, nothing stops that restart: it says so first, for Claude Code and OpenCode, so you can
+close the one you left open.
 
 **Coming back:** when you go back to the session a relay took over, your first prompt there goes through as it
 is, and Claude Code also gets a few lines on what the other agent did and what is left: who worked on it, how

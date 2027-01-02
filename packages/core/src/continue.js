@@ -11,7 +11,7 @@ import { PICKED_UP, adapterOf, sessionLog, latestSession, claudeProjectsDir, cod
 import { GatewayError } from "./errors.js";
 import { unknownNote } from "./spec.js";
 import { FROM_LOG } from "./agent-logs.js";
-import { openCodeDbSessions, exportFileFromDb, openCodeWalls } from "./opencode-db.js";
+import { OPENCODE_GOES_ON, openCodeDbSessions, exportFileFromDb, openCodeWaits, openCodeWalls } from "./opencode-db.js";
 import { geminiWalls } from "./gemini-sessions.js";
 import { piWalls } from "./pi-sessions.js";
 import { agyActivityMs, peopleSessions, pickAgySession } from "./acp-sessions.js";
@@ -21,6 +21,8 @@ import { readLineage, writeLineage, writeHandoffFiles, firstMessage, scopeText, 
 import { SELF } from "./self.js";
 import { inGit, workFolder, needsGitWords } from "./project-folder.js";
 import { wallInLog } from "./watch.js";
+import { STOPPED_WITHIN_MS } from "./stopped-sessions.js";
+import { restartsItself } from "./wall.js";
 import { trackRecordFor, taskKind } from "./track-record.js";
 import { tierRank } from "./tiers.js";
 import { composeBrief, withBrief, briefLine, cachedReading } from "./brief.js";
@@ -196,6 +198,14 @@ export function lastStretch(text) {
   return { from: at[i], to: at.at(-1) };
 }
 
+/** An agent still open at its limit may go on with the same task at the reset: said at the pickup, or two agents end up on the same files. */
+function goesOnItself(source, { cwd, env, relay }, now = Date.now()) {
+  if (source.tool === "opencode") return openCodeWaits(env, source.id) ? ` ${OPENCODE_GOES_ON}` : "";
+  const w = source.tool === "claude" ? wallInLog(source.file, "claude") : null;
+  return w?.until > now && source.mtime - w.ts <= STOPPED_WITHIN_MS && restartsItself({ cwd, env, relay })
+    ? " If Claude Code is still open, it goes on by itself when the limit resets: close it first." : "";
+}
+
 /**
  * Imports the latest Claude Code / Codex session for a folder, or finds the cli-baton session it
  * belongs to. Returns { id, source, owner, session, message, switchFrom }.
@@ -272,7 +282,7 @@ export async function pickUp(gw, o) {
     }
     const came = await passOn(gw, lin.sessionId, source, { cwd: o.cwd, env }).catch(() => null);
     return { id: lin.sessionId, source, owner: lin.sessionId, session: gw.sessionStore.load(lin.sessionId), switchFrom: source.tool, merged: turns.length,
-      message: `Merged ${many(turns.length, "new turn")} from your ${TOOL_NAMES[source.tool]} session into cli-baton session ${lin.sessionId}.${came ? passedOnLine(came) : ""}` };
+      message: `Merged ${many(turns.length, "new turn")} from your ${TOOL_NAMES[source.tool]} session into cli-baton session ${lin.sessionId}.${came ? passedOnLine(came) : ""}${goesOnItself(source, { ...o, env })}` };
   }
   const owner = o.fresh ? null : ownerSession(gw, source.id);
   // A session imported earlier is continued under its id, but it is still the tool's session: the
@@ -310,6 +320,7 @@ export async function pickUp(gw, o) {
   // Imported from a tool: continue on a different agent. Our own headless session: stay with the
   // agent that was doing the work while it is ready.
   if (source.foundFor) message += ` (It was started in ${source.foundFor}, the project this folder is part of.)`;
+  if (!owner) message += goesOnItself(source, { ...o, env });
   return { id, source, owner, session: gw.sessionStore.load(id), message, switchFrom: owner ? null : source.tool };
 }
 

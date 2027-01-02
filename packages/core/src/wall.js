@@ -251,6 +251,16 @@ export function uninstallHook({ file, restart = false, handover = false }) {
   return { file, removed };
 }
 
+/**
+ * Whether Claude Code goes on with a task by itself when its limit resets, as long as it is open (on unless you turned it
+ * off; its settings for the project come before yours). For work a `relay` took over, the hook of D-230 stops that.
+ */
+export function restartsItself({ cwd, env = process.env, relay = false }) {
+  const user = settingsPath({ user: true, env }), read = (f) => { try { return readJson(f); } catch { return {}; } };
+  const set = [settingsPath({ cwd }), join(cwd, ".claude", "settings.json"), user].map((f) => read(f).autoContinueAtUsageLimit).find((v) => typeof v === "boolean");
+  try { return set !== false && !(relay && hookStatus({ file: user, restart: true })); } catch { return true; }
+}
+
 export function hookStatus({ file, restart = false, handover = false }) {
   const s = existsSync(file) ? readJson(file) : {};
   const { event, mark } = which({ restart, handover });

@@ -77,10 +77,10 @@ agents may edit files and run the project's tests. It rarely matters: cli-baton 
 itself after every turn. `--full-access` turns the agents' checks off; use it only in a folder you're
 willing to let them change.
 
-**Claude Code started on a task the relay already finished.** It goes on by itself when its limit
-resets. Run `cli-baton watch --install --relay auto` once: it adds the hook that stops that restart
-(`cli-baton doctor` says if it's missing). Or turn it off for every session with
-`"autoContinueAtUsageLimit": false` in `~/.claude/settings.json`.
+**Claude Code started on a task the relay already finished**, or that you went on with in another agent. It goes on
+by itself when its limit resets, as long as it is open: close it before `cli-baton continue`. For relays, run
+`cli-baton watch --install --relay auto` once: it adds the hook that stops that restart (`cli-baton doctor` says if
+it's missing). Or turn it off for every session with `"autoContinueAtUsageLimit": false` in `~/.claude/settings.json`.
 
 **No notification when Claude hit its limit.** The hook is opt-in: run `cli-baton hooks status`
 in the project (or `--user`), then `hooks install`. It uses Claude Code's `StopFailure` event

@@ -7,6 +7,7 @@ import { existsSync, mkdirSync, mkdtempSync, realpathSync, writeFileSync } from 
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { pickUp } from "../src/continue.js";
 import { createGateway } from "../src/index.js";
 import { appView } from "../src/app-view.js";
 import { serveDashboard } from "../src/dashboard.js";
@@ -55,6 +56,20 @@ test("Esc in OpenCode: it no longer waits, and the task is still stopped at its 
   // "Too many requests" for a few seconds is no limit yet: Esc there says nothing about one.
   addSession(p.home, { id: "ses_short", cwd: p.cwd, steps: [{ at: t, asked: "Hello" }, { at: t + MIN, waits: "Too many requests" }, { at: t + MIN + 9 * SEC, stopped: true }] });
   assert.deepEqual(seen(), [["ses_queued", true, false], ["ses_waits", false, true]]);
+});
+
+test("a pickup says that an OpenCode still waiting for its limit goes on by itself, and no longer once Esc stopped it", async () => {
+  const p = place(), t = now() - 30 * MIN, gw = await createGateway({ detect: false, stateDir: join(p.home, "gw"), sharedStateDir: false, env: p.env, config: { targets: { codex: { adapter: "codex", bin: process.execPath } } } });
+  const said = async () => (await pickUp(gw, { cwd: p.cwd, env: p.env })).message, NOTE = /If OpenCode is still open, it goes on by itself when the limit resets: press Esc there first\./;
+  try {
+    addSession(p.home, { id: "ses_waits", cwd: p.cwd, steps: [{ at: t, asked: "write a post" }, { at: t + MIN, waits: "The usage limit has been reached" }] });
+    assert.match(await said(), NOTE);
+    assert.match(await said(), NOTE, "picked up again");
+    addSession(p.home, { id: "ses_waits", cwd: p.cwd, steps: [{ at: t + 9 * MIN, stopped: true }] });
+    assert.doesNotMatch(await said(), NOTE);
+    addSession(p.home, { id: "ses_justnow", cwd: p.cwd, steps: [{ at: now() - 5 * SEC, asked: "and a title" }, { at: now() - 3 * SEC, waits: "The usage limit has been reached" }] });
+    assert.match(await said(), NOTE, "at once, too: picking it up is often the first thing you do");
+  } finally { await gw.close(); }
 });
 
 test("a helper agent's limit is its session's, and OpenCode's own short waits are none", () => {

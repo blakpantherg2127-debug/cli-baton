@@ -224,6 +224,11 @@ export function openCodeNewest(env = process.env) {
   } catch (e) { return { at: 0, error: String(e.message ?? e).slice(0, 200) }; } finally { db.close(); }
 }
 
+/** Whether OpenCode, if it is open, goes on with this session by itself: it was refused, and has neither stopped nor gone on since. */
+export const openCodeWaits = (env, id, now = Date.now()) => openCodeWalls(env, { now: now + SILENT.QUOTA_LIMIT }).some((w) => w.waits && w.sessionId === id);
+/** What to know before another agent goes on with the task of such a session. */
+export const OPENCODE_GOES_ON = "If OpenCode is still open, it goes on by itself when the limit resets: press Esc there first.";
+
 /** The sessions stopped at a limit (see `openCodeLook`). */
 export const openCodeWalls = (env, o) => openCodeLook(env, o).walls;
 

@@ -909,7 +909,7 @@ async function runRelay(gw, o) {
   } else if (!st) {
     // --pickup: finish the session an agent was working on (it usually just hit its limit). Its
     // uncommitted work is that session's, so it becomes the relay's first checkpoint, in place.
-    const picked = o.pickup ? await pickUp(gw, { cwd: o.cwd, from: o.from, file: o.file, env: o.env }) : null;
+    const picked = o.pickup ? await pickUp(gw, { cwd: o.cwd, from: o.from, file: o.file, env: o.env, relay: true }) : null;
     if (picked?.source.tool === "claude" && picked.source.file) o.watchSession?.(resolve(picked.source.file));
     if (picked) info(picked.message);
     if (picked && !o.goal) info(scopeLine(o.keepGoing));
