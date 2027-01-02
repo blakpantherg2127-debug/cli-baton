@@ -1,7 +1,9 @@
 # Agent CLI versions cli-baton was tested with
 
-Last checked 2026-12-22, on Windows 11, with the owner's own subscriptions, in real relays and
-handoffs on five real projects. Agent CLIs change their output and flags often; when one changes,
+Last checked 2027-01-02, on Windows 11, with the owner's own subscriptions, in real relays and
+handoffs on five real projects. Three of Claude Code's real limits were taken over by Codex, started by the
+watcher alone. On Linux, the limits of Gemini CLI 0.74.0, OpenCode 1.19.6 and Pi 1.11.0 were read from the real
+programs, with a stand-in for their company. Agent CLIs change their output and flags often; when one changes,
 cli-baton's `doctor` shows what the installed version supports, and the quirks below are where to
 look first. Please include `cli-baton doctor` output in a bug report.
 
@@ -14,9 +16,9 @@ look first. Please include `cli-baton doctor` output in a bug report.
 | OpenCode | 1.18.18 | `opencode run --format json`, prompt on stdin; sessions (desktop app and CLI) read from its database, a limit it waits for from its log | Real edits and a takeover, on small tasks (DeepSeek V4 Pro); what it does and records at a limit, with a stand-in for the company: refused for good, without a time, "come back in 3 hours", Esc while it waits, and a helper agent that waits |
 | Pi | 1.11.0 | `pi --mode json`, prompt on stdin; sessions and their limits read from `~/.pi/agent/sessions` | Real edits and a takeover, on small tasks (Gemini 3.5 Flash-Lite); what it does and records at a limit, with a stand-in for the company: no credit, no quota, "come back in 3 hours", Esc between its tries, typed in its window, with the request on the command line, and as a script |
 
-Not tested yet: any agent on macOS or Linux (CI runs every test there, with scripted agents only),
-a real usage-limit reset observed end to end (limits are simulated in tests; the limit messages
-below were seen for real), and `--pr` against a real GitHub repository.
+Not tested yet: any agent on a Mac (GitHub's Macs run every test, with scripted agents), a whole takeover on Linux
+by the real agents, a company's own limit in OpenCode and Pi (only with the stand-in), a real reset observed end to
+end, and `--pr` against a real GitHub repository.
 
 ## Quirks found for real, and what cli-baton does about them
 
