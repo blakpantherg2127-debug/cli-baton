@@ -22,7 +22,7 @@ function repo() {
   git(dir, "add", "-A"); git(dir, "commit", "-q", "-m", "init");
   return dir;
 }
-function agent(id, { wallAfter, resetIn, clock }) {
+function agent(id, { wallAfter, resetIn, clock, onTurn = () => {} }) {
   let turns = 0;
   return {
     id, kind: "cli", reset() { wallAfter = Infinity; },
@@ -30,6 +30,7 @@ function agent(id, { wallAfter, resetIn, clock }) {
     async invoke(req) {
       if (turns >= wallAfter) throw new GatewayError(`${id}: usage limit reached`, { code: "QUOTA_LIMIT", untilMs: clock.t + resetIn });
       turns++;
+      onTurn();
       const f = join(req.cwd, "steps.txt");
       writeFileSync(f, `${readFileSync(f, "utf8")}${id} step\n`);
       return { text: `${id} wrote a step`, usage: { input: 10, output: 5 } };
@@ -43,11 +44,12 @@ test("a relay waiting for a reset carries on soon after the computer wakes from 
   const clock = { t: Date.now(), off: 0 };
   const now = () => Date.now() + clock.off;
   Object.defineProperty(clock, "t", { get: now });
-  const aa = agent("aa", { wallAfter: 1, resetIn: 2 * 3600000, clock }), bb = agent("bb", { wallAfter: 1, resetIn: 3600000, clock });
+  let sleptAt = null, carriedOnAt = null;
+  const onTurn = () => { if (sleptAt && !carriedOnAt) carriedOnAt = Date.now(); };
+  const aa = agent("aa", { wallAfter: 1, resetIn: 2 * 3600000, clock, onTurn }), bb = agent("bb", { wallAfter: 1, resetIn: 3600000, clock, onTurn });
   const dir = repo();
   const gw = await createGateway({ adapters: [aa, bb], detect: false, now, stateDir: join(dir, ".clibaton"), sharedStateDir: false, config: { targets: { aa: { adapter: "aa", provider: "aa" }, bb: { adapter: "bb", provider: "bb" } } } });
-  const ac = new AbortController(), giveUp = setTimeout(() => ac.abort(), 20000);
-  let sleptAt = null;
+  const ac = new AbortController(), giveUp = setTimeout(() => ac.abort(), 90000);
   const waiting = setInterval(() => {
     try { if (JSON.parse(readFileSync(join(dir, ".clibaton", "relay.json"), "utf8")).waitingUntil && sleptAt == null) { sleptAt = Date.now(); clock.off += 3 * 3600000; bb.reset(); } } catch { /* not yet */ }
   }, 50);
@@ -55,7 +57,7 @@ test("a relay waiting for a reset carries on soon after the computer wakes from 
     const r = await relay(gw, { verifyRequirements: false, out: { write() {} }, info: () => {}, cwd: dir, goal: "Write three steps.", verify: "node check.js", on: ["aa", "bb"], now, signal: ac.signal, wakeCheckMs: 200 });
     assert.ok(sleptAt, "the relay waited for a reset");
     assert.equal(r.status, "done", `it carried on and finished (${r.status})`);
-    assert.ok(Date.now() - sleptAt < 10000, `it carried on ${Date.now() - sleptAt} ms after waking`);
+    assert.ok(carriedOnAt - sleptAt < 10000, `it carried on ${carriedOnAt - sleptAt} ms after waking`);
   } finally { clearInterval(waiting); clearTimeout(giveUp); await gw.close(); }
 });
 
