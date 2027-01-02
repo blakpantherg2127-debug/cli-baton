@@ -1,0 +1,15 @@
+{
+  "_why": "Every download the Mac build makes, pinned to a version and its SHA-256 (D-383), like windows/pins.json. mac/build.sh refuses a file whose checksum differs.",
+  "node-arm64": {
+    "version": "22.24.0",
+    "url": "https://nodejs.org/dist/v22.24.0/node-v22.24.0-darwin-arm64.tar.gz",
+    "sha256": "3c50870c74752340f1413be9b5005f1b1d71dbbe8e1a890a9425568614a75b5b",
+    "source": "https://nodejs.org/dist/v22.24.0/SHASUMS256.txt"
+  },
+  "node-x64": {
+    "version": "22.24.0",
+    "url": "https://nodejs.org/dist/v22.24.0/node-v22.24.0-darwin-x64.tar.gz",
+    "sha256": "c31d8e8e0312aa534472f9bbc08745cc00df11ec32038a29a52c34a486478741",
+    "source": "https://nodejs.org/dist/v22.24.0/SHASUMS256.txt"
+  }
+}

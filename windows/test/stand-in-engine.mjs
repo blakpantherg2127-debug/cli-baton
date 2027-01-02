@@ -16,11 +16,16 @@ if (command === "--relay") {
 } else {
   const pids = process.env.CLI_BATON_STAND_IN_PIDS;
   mkdirSync(pids, { recursive: true });
+  // The Mac app's number (D-390): the real dashboard and watcher take it out before they start a relay, and end
+  // with the app; the Windows app sets none and uses a job object.
+  const parent = process.env.CLI_BATON_PARENT_PID;
+  delete process.env.CLI_BATON_PARENT_PID;
   const relay = spawn(process.execPath, [self, "--relay"], { stdio: "ignore", detached: true, windowsHide: true });
   relay.unref();
   writeFileSync(join(pids, `${command}.pid`), String(relay.pid));
+  if (parent) process.env.CLI_BATON_PARENT_PID = parent;
   // A slow first start (found by hand: an empty dark window for about 6 seconds): the dashboard waits first.
   if (command === "dashboard" && process.env.CLI_BATON_STAND_IN_DELAY_MS) await new Promise((r) => setTimeout(r, Number(process.env.CLI_BATON_STAND_IN_DELAY_MS)));
-  if (command === "dashboard") await import(pathToFileURL(process.env.CLI_BATON_STAND_IN_REAL).href);
+  if (command === "dashboard" || parent) await import(pathToFileURL(process.env.CLI_BATON_STAND_IN_REAL).href);
   else setInterval(() => {}, 60_000);
 }
