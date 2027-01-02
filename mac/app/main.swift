@@ -938,6 +938,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             Updates.run([])
         case "uninstall":
             askUninstall()
+        case "install-git":
+            // Apple's own installer for its command line tools, which bring git (D-393). macOS asks the person first.
+            let x = Process(); x.executableURL = URL(fileURLWithPath: "/usr/bin/xcode-select"); x.arguments = ["--install"]
+            do { try x.run(); Log.write("asked macOS to install its command line tools (git)") } catch { Log.write("xcode-select --install: \(error.localizedDescription)") }
         case "copy-report":
             Report.copy(engine: engine, problem: engine?.problem)
         case "state":

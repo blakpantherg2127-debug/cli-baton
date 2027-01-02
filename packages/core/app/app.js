@@ -367,7 +367,10 @@ function firstPage() {
   const chip = { ready: ["good", "ready"], "signed-out": ["bad", "sign in"], missing: ["warn", "not installed"], unknown: ["", "installed"] };
   for (const a of v.agents) out.push(el("div", { class: "li" }, [el("div", {}, [el("b", {}, [a.name, el("span", { class: `chip ${chip[a.state][0]}`, text: chip[a.state][1] })]), el("small", { text: a.line })]),
     a.link ? el("a", { class: "do quiet", href: a.link.url, target: "_blank", rel: "noopener noreferrer", "aria-label": `${a.link.label}: ${a.name}`, text: a.link.label }) : null]));
-  if (v.git) out.push(el("div", { class: "li" }, [el("div", {}, [el("b", {}, ["Git", el("span", { class: "chip warn", text: "missing" })]), el("small", { text: v.git.line })]), el("a", { class: "do quiet", href: v.git.link.url, target: "_blank", rel: "noopener noreferrer", text: v.git.link.label })]));
+  if (v.git) out.push(el("div", { class: "li" }, [el("div", {}, [el("b", {}, ["Git", el("span", { class: "chip warn", text: "missing" })]), el("small", { text: v.git.line })]), el("div", { class: "acts" }, [
+    // On a Mac, Apple's own installer brings git (D-393): the window asks macOS to start it.
+    ...(onMac && host ? [el("button", { type: "button", class: "do", onclick: () => { host.postMessage({ type: "install-git" }); toast("macOS asks whether to install its command line tools, which bring git. Check again when it is done."); } }, "Install Git")] : []),
+    el("a", { class: "do quiet", href: v.git.link.url, target: "_blank", rel: "noopener noreferrer", text: v.git.link.label })])]));
   const w = settingWords("takeover");
   out.push(el("div", { class: "li" }, [el("div", {}, [el("b", { text: w.label }), el("small", { text: v.takeoverLine })]),
     el("button", { type: "button", class: "sw", role: "switch", "aria-checked": String(v.takeover), "aria-label": w.label, onclick: async () => { try { await api("/settings", { name: "takeover", value: v.takeover ? "off" : "on" }); } catch (e) { toast(e.message); } setupInfo = null; renderSheet(); loadSetup(); } })]));

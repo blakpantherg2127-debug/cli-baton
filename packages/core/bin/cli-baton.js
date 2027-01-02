@@ -439,6 +439,8 @@ async function main() {
     const bad = unknownOptions(rest, new Set([...commandOptions(SELF_SOURCE, HELP, cmd), ...extra]), cmd);
     if (bad) { console.error(bad); return 2; }
   }
+  // A Mac without Apple's command line tools: /usr/bin/git would open Apple's install window at every call (D-393).
+  if (process.platform === "darwin") { try { (await import("../src/mac-git.js")).guardAppleGit(); } catch { /* never block a command on it */ } }
   // The Mac app starts dashboard and watch with CLI_BATON_PARENT_PID (D-390): when the app ends, also when it is
   // killed, they end too, as Windows' job object does for its app. It is taken out of the environment at once, so a
   // relay either of them starts carries on after the app, as a task should.
