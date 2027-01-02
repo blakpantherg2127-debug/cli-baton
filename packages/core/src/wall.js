@@ -21,19 +21,52 @@ const MARK = /cli-baton(?:\.js)?"?\s+wall\b/;
 const NOTE_PAGES = new Set(["home", "finished"]);
 
 /**
- * The Mac or Windows app this cli-baton belongs to, or null: the app says where it is when it starts cli-baton
- * (CLI_BATON_APP); otherwise, a cli-baton inside the app (the watcher it set up) finds it from its own place.
+ * The Mac or Windows app that shows cli-baton's notifications, or null: the app says where it is when it starts
+ * cli-baton (CLI_BATON_APP); a cli-baton inside the app (the watcher it set up) finds it from its own place; a
+ * cli-baton from the terminal uses the app beside it, where its installers put it, when that one is new enough to
+ * know --notify (0.2.1 would open its window instead).
  */
-export function ownApp({ platform = process.platform, env = process.env, entry = process.argv[1], exists = existsSync } = {}) {
+export function ownApp({ platform = process.platform, env = process.env, entry = process.argv[1], exists = existsSync, read = (f) => readFileSync(f, "utf8") } = {}) {
   const exe = platform === "darwin" ? /(?:^|\/)cli-baton\.app\/Contents\/MacOS\/cli-baton$/ : platform === "win32" ? /[\\/]cli-baton\.exe$/i : null;
   if (!exe) return null;
   const said = env.CLI_BATON_APP;
   if (said && exe.test(said) && exists(said)) return said;
   const e = String(entry ?? "");
   const m = platform === "darwin" ? /^(.*\/cli-baton\.app)\/Contents\/Resources\/engine\//.exec(e) : /^(.*?)[\\/]engine[\\/]packages[\\/]core[\\/]bin[\\/]cli-baton\.js$/i.exec(e);
-  if (!m) return null;
-  const app = platform === "darwin" ? `${m[1]}/Contents/MacOS/cli-baton` : `${m[1]}\\cli-baton.exe`;
-  return exists(app) ? app : null;
+  if (m) {
+    const app = platform === "darwin" ? `${m[1]}/Contents/MacOS/cli-baton` : `${m[1]}\\cli-baton.exe`;
+    return exists(app) ? app : null;
+  }
+  return besideApp({ platform, env, exists, read });
+}
+
+const KNOWS_NOTIFY = [0, 2, 2]; // the first version whose app answers --notify
+const newEnough = (v) => {
+  const p = String(v ?? "").match(/^(\d+)\.(\d+)\.(\d+)/);
+  if (!p) return false;
+  for (let i = 0; i < 3; i++) { const d = Number(p[i + 1]) - KNOWS_NOTIFY[i]; if (d) return d > 0; }
+  return true;
+};
+
+function besideApp({ platform, env, exists, read }) {
+  try {
+    if (platform === "darwin") {
+      const home = env.HOME || homedir();
+      for (const dir of [env.CLI_BATON_APP_DIR, "/Applications", `${home}/Applications`].filter(Boolean)) {
+        const exe = `${dir}/cli-baton.app/Contents/MacOS/cli-baton`;
+        if (!exists(exe)) continue;
+        const plist = read(`${dir}/cli-baton.app/Contents/Info.plist`);
+        const v = /<key>CFBundleShortVersionString<\/key>\s*<string>([^<]+)<\/string>/.exec(plist)?.[1];
+        return newEnough(v) ? exe : null;
+      }
+      return null;
+    }
+    const local = env.LOCALAPPDATA || (env.USERPROFILE ? `${env.USERPROFILE}\\AppData\\Local` : null);
+    if (!local) return null;
+    const dir = `${local}\\Programs\\cli-baton`, exe = `${dir}\\cli-baton.exe`;
+    if (!exists(exe)) return null;
+    return newEnough(JSON.parse(read(`${dir}\\installed.json`)).version) ? exe : null;
+  } catch { return null; }
 }
 
 // What the app's --notify says: 0 shown; 5 handed to the system without its answer (so not shown again another way);

@@ -1,11 +1,12 @@
 // For CI on a Mac or Windows: cli-baton's own notification goes through its app, and is shown exactly once (D-396).
 // The app, asked alone, says whether the system took it (0) or doesn't allow its notifications (3). Then cli-baton
 // itself, told where the app is: through the app, and shown again the old way only when the app couldn't.
-//   node scripts/notify-check.mjs <the app's program> [yes | no | waiting | installed]
+//   node scripts/notify-check.mjs <the app's program> [yes | no | waiting | installed | unkept]
 // On a Mac nobody can answer macOS's question, so the answer is given by a switch for the test; with yes, the app
 // writes the notification to a file instead of showing it. On Windows there is no question: "turned off" (3) is a
 // failure; an app that isn't installed (no Start menu shortcut with its name) may fail to show it (4), which then
-// goes the old way; installed, it must show it (0). Ends with "notification check: ran to the end".
+// goes the old way; installed, it must show it (0); with "show in notification center" off it is handed to Windows,
+// which keeps nothing (5), and it isn't shown again the old way. Ends with "notification check: ran to the end".
 import { spawn, spawnSync } from "node:child_process";
 import { mkdtempSync, readFileSync, existsSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -54,10 +55,11 @@ const shownByApp = () => (existsSync(log) ? readFileSync(log, "utf8").split("\n"
 
 const alone = spawnSync(app, ["--notify", "cli-baton relay finished", "The check's own notification.", "finished"], { env, timeout: 30000 });
 console.log(`the app alone${answer ? `, macOS's answer ${answer}` : ""}: exit ${alone.status}${String(alone.stderr ?? "").trim() ? ` (${String(alone.stderr).trim()})` : ""}`);
-const want = answer === "yes" || answer === "installed" ? [0] : mac ? [3] : [0, 4];
+const want = answer === "yes" || answer === "installed" ? [0] : answer === "unkept" ? [5] : mac ? [3] : [0, 4];
 if (!want.includes(alone.status)) bad(`the app's --notify ended with ${alone.status}, not ${want.join(" or ")}`);
 else if (alone.status === 0) ok("the system took the app's notification, and kept it");
 else if (alone.status === 3) ok("the app says its notifications aren't allowed (yet), so cli-baton shows them as before");
+else if (alone.status === 5) ok("handed to Windows, which kept nothing: it may have shown, so it isn't shown again");
 else console.log("::notice::not installed, Windows didn't keep the app's notification, so cli-baton shows it the old way");
 if (answer === "yes") {
   const l = shownByApp();
@@ -87,7 +89,7 @@ const shown = await desktopNotify({
 console.log(`cli-baton ran: ${ran.join(", ")}`);
 if (!shown) bad("cli-baton says it showed nothing");
 if (ran[0] !== app) bad("cli-baton didn't ask its app first");
-else if (alone.status === 0 && ran.length === 1) ok("shown once, by the app");
+else if ((alone.status === 0 || alone.status === 5) && ran.length === 1) ok("shown once, by the app");
 else if ((alone.status === 3 || alone.status === 4) && ran.length === 2) ok("the app couldn't, so it was shown as before, once");
 else bad(`shown ${ran.length} ways`);
 if (answer === "yes") { const l = shownByApp(); if (l.length === all.length + 2 && l.at(-1).endsWith("\thome")) ok("a page a click may not open became Home"); else bad(`the app showed: ${JSON.stringify(l)}`); }

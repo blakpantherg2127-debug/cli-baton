@@ -91,9 +91,19 @@ test("with its Mac or Windows app, cli-baton's notification comes from the app, 
   assert.equal(ownApp({ platform: "darwin", env: { CLI_BATON_APP: mac }, entry: "/usr/local/lib/node_modules/cli-baton/bin/cli-baton.js", exists: all }), mac);
   assert.equal(ownApp({ platform: "darwin", env: {}, entry: "/Applications/cli-baton.app/Contents/Resources/engine/packages/core/bin/cli-baton.js", exists: all }), mac);
   assert.equal(ownApp({ platform: "win32", env: {}, entry: "C:\\Users\\x\\AppData\\Local\\Programs\\cli-baton\\engine\\packages\\core\\bin\\cli-baton.js", exists: all }), win);
+  // From the terminal, with the app beside it where its installers put it: only one new enough to know --notify.
+  const npm = "/usr/local/lib/node_modules/cli-baton/bin/cli-baton.js";
+  const plist = (v) => `<plist><dict><key>CFBundleShortVersionString</key>\n  <string>${v}</string></dict></plist>`;
+  const onMac = (where, v) => ({ platform: "darwin", env: { HOME: "/Users/x" }, entry: npm, exists: (f) => f.startsWith(where), read: () => plist(v) });
+  assert.equal(ownApp(onMac("/Applications/cli-baton.app", "0.3.0")), mac);
+  assert.equal(ownApp(onMac("/Users/x/Applications/cli-baton.app", "0.2.2")), "/Users/x/Applications/cli-baton.app/Contents/MacOS/cli-baton");
+  assert.equal(ownApp(onMac("/Applications/cli-baton.app", "0.2.1")), null, "0.2.1 would open its window instead");
+  const onWin = (v) => ({ platform: "win32", env: { LOCALAPPDATA: "C:\\Users\\x\\AppData\\Local" }, entry: "C:\\npm\\node_modules\\cli-baton\\bin\\cli-baton.js", exists: all, read: () => JSON.stringify({ version: v }) });
+  assert.equal(ownApp(onWin("0.2.2")), win);
+  assert.equal(ownApp(onWin("0.2.1")), null);
   // Without the app, or with a name that isn't its program, or on Linux: none.
-  assert.equal(ownApp({ platform: "darwin", env: {}, entry: "/usr/local/lib/node_modules/cli-baton/bin/cli-baton.js", exists: all }), null);
-  assert.equal(ownApp({ platform: "darwin", env: { CLI_BATON_APP: "/tmp/evil" }, entry: "", exists: all }), null);
+  assert.equal(ownApp({ platform: "darwin", env: {}, entry: npm, exists: () => false }), null);
+  assert.equal(ownApp({ platform: "darwin", env: { CLI_BATON_APP: "/tmp/evil" }, entry: "", exists: all, read: () => "" }), null);
   assert.equal(ownApp({ platform: "darwin", env: { CLI_BATON_APP: mac }, entry: "", exists: () => false }), null, "an app that was moved or removed");
   assert.equal(ownApp({ platform: "linux", env: { CLI_BATON_APP: mac }, entry: "", exists: all }), null);
 

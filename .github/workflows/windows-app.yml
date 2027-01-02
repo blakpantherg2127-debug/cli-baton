@@ -249,11 +249,25 @@ jobs:
           Start-Process "cli-baton:finished"
           $seen = $false; for ($i = 0; $i -lt 30 -and -not $seen; $i++) { Start-Sleep -Seconds 1; $seen = Select-String -Path "$d\data\app.log" -Pattern "notification clicked: finished" -Quiet }
           if (-not $seen) { Get-Content "$d\data\app.log"; throw "a click didn't open the window on Finished" }
-          # Any web page can ask for a cli-baton: address: with one, nothing else on the line counts.
-          Start-Process $exe -ArgumentList "cli-baton:home", "--uninstall" -Wait
-          if (-not (Test-Path $exe)) { throw "an address with --uninstall after it removed the app" }
-          $seen = $false; for ($i = 0; $i -lt 30 -and -not $seen; $i++) { Start-Sleep -Seconds 1; $seen = Select-String -Path "$d\data\app.log" -Pattern "notification clicked: home" -Quiet }
-          if (-not $seen) { Get-Content "$d\data\app.log"; throw "cli-baton:home didn't open the window on Home" }
+          # Any web page can ask for a cli-baton: address, and Windows starts the app as "exe" "<address>": with a
+          # cli-baton: address first, in any case, only its page counts, and an unknown page is Home.
+          foreach ($raw in '"cli-baton:home" --uninstall', '"cli-baton:1" --uninstall"', '"CLI-BATON:home" --uninstall"', '"cli-baton:home" --notify x y home') {
+            $before = @(Select-String -Path "$d\data\app.log" -Pattern "notification clicked: home").Count
+            $q = [Diagnostics.Process]::Start($exe, $raw); if (-not $q.WaitForExit(30000)) { throw "$raw didn't end" }
+            if (-not (Test-Path $exe)) { throw "$raw removed the app" }
+            $seen = $false; for ($i = 0; $i -lt 30 -and -not $seen; $i++) { Start-Sleep -Seconds 1; $seen = @(Select-String -Path "$d\data\app.log" -Pattern "notification clicked: home").Count -gt $before }
+            if (-not $seen) { Get-Content "$d\data\app.log"; throw "$raw didn't open the window on Home" }
+            Write-Host "ok: $raw opens the window on Home, and nothing else"
+          }
+          # A click brings the window to the front, over another one.
+          Add-Type -Namespace W -Name U -MemberDefinition '[DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow(); [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid);'
+          $other = Start-Process notepad -PassThru; Start-Sleep -Seconds 3
+          Start-Process "cli-baton:finished"; Start-Sleep -Seconds 5
+          $fpid = 0; [W.U]::GetWindowThreadProcessId([W.U]::GetForegroundWindow(), [ref]$fpid) | Out-Null
+          $front = (Get-Process -Id $fpid -ErrorAction SilentlyContinue).Path
+          Stop-Process -Id $other.Id -Force -ErrorAction SilentlyContinue
+          Write-Host "in front after a click: $front"
+          if ($front -ne $exe) { throw "after a click, the window in front is $front, not cli-baton's" }
           Stop-Process -Id $p.Id -Force; Start-Sleep -Seconds 2
           # Not running: a click starts it on that page.
           Start-Process "cli-baton:finished"
@@ -329,6 +343,13 @@ jobs:
           # them, and cli-baton shows each once, from the app.
           node scripts\notify-check.mjs "$dir\cli-baton.exe" installed
           Check ($LASTEXITCODE -eq 0) "installed, its notifications come from the app, with its name, once"
+          # With "show in notification center" off, Windows keeps nothing: it was handed on, so not shown again.
+          $ns = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Notifications\Settings\io.github.cli-baton.app"
+          New-Item -Force $ns | Out-Null; New-ItemProperty -Force $ns -Name ShowInActionCenter -PropertyType DWord -Value 0 | Out-Null
+          node scripts\notify-check.mjs "$dir\cli-baton.exe" unkept
+          $unkept = $LASTEXITCODE
+          Remove-ItemProperty $ns -Name ShowInActionCenter -ErrorAction SilentlyContinue
+          Check ($unkept -eq 0) "with its notifications kept out of the notification center, each is still shown once"
           Check (-not (Test-Path "$dir.old") -and -not (Test-Path "$dir.new")) "no half folder left behind"
 
           # 3b. An update while the app is closed keeps "Start with Windows" as you left it: off.

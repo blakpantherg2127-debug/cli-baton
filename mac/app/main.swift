@@ -1246,7 +1246,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             after(3) {
                 self.page?.view.evaluateJavaScript("window.webkit.messageHandlers.cliBaton.postMessage({ type: 'notifications-ask' }); 1", completionHandler: nil)
                 after(2) {
-                    self.smokeFacts["askedFlag"] = UserDefaults.standard.bool(forKey: "askedNotifications")
+                    self.smokeFacts["askedFlag"] = UserDefaults.standard.string(forKey: "askedNotificationsFor") ?? ""
                     self.page?.send(["type": "go", "page": "agents"])
                     after(1.5) {
                         self.show(page: "finished")
@@ -1429,10 +1429,10 @@ enum Notes {
         }
         let c = UNUserNotificationCenter.current()
         let asked = DispatchSemaphore(value: 0)
-        var allowed = false
-        c.getNotificationSettings { s in allowed = s.authorizationStatus == .authorized || s.authorizationStatus == .provisional; asked.signal() }
-        if asked.wait(timeout: .now() + 5) == .timedOut { return 4 }
-        if !allowed { return 3 }
+        var status = UNAuthorizationStatus.notDetermined
+        c.getNotificationSettings { s in status = s.authorizationStatus; asked.signal() }
+        if asked.wait(timeout: .now() + 5) == .timedOut { Log.write("notification: macOS didn't say within 5 seconds whether it may show one; shown the old way"); return 4 }
+        guard status == .authorized || status == .provisional else { Log.write("notification: macOS says \(name(status)); shown the old way"); return 3 }
         let n = UNMutableNotificationContent()
         n.title = String(title.prefix(120))
         n.body = String(body.prefix(400))
@@ -1440,21 +1440,54 @@ enum Notes {
         let added = DispatchSemaphore(value: 0)
         var failed = false
         c.add(UNNotificationRequest(identifier: UUID().uuidString, content: n, trigger: nil)) { e in failed = e != nil; added.signal() }
-        if added.wait(timeout: .now() + 8) == .timedOut { return 5 }
+        if added.wait(timeout: .now() + 8) == .timedOut { Log.write("notification: handed to macOS, no answer within 8 seconds"); return 5 }
+        Log.write(failed ? "notification: macOS didn't take it; shown the old way" : "notification: shown by the app")
         return failed ? 4 : 0
     }
 
-    /// Once, at the end of the first start. Nothing waits for the answer: until it comes, and after a no, cli-baton
-    /// shows its notifications as before.
-    static func askOnce() {
-        guard !UserDefaults.standard.bool(forKey: "askedNotifications") else { Log.write("notifications: asked before, not again"); return }
-        UserDefaults.standard.set(true, forKey: "askedNotifications")
-        Log.write("notifications: asked")
-        if let t = testAnswer {
-            if t != "waiting" { DispatchQueue.main.asyncAfter(deadline: .now() + 1) { Log.write("notifications: \(t == "yes" ? "allowed" : "not allowed")") } }
-            return
+    static func name(_ s: UNAuthorizationStatus) -> String {
+        switch s {
+        case .notDetermined: return "it hasn't been asked, or has no answer yet"
+        case .denied: return "not allowed"
+        case .authorized: return "allowed"
+        case .provisional: return "allowed quietly"
+        default: return "state \(s.rawValue)"
         }
-        UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound]) { yes, _ in Log.write("notifications: \(yes ? "allowed" : "not allowed")") }
+    }
+
+    /// At the end of the first start (or the first time the window shows, after the terminal), when macOS has no
+    /// answer yet: its own state decides, and at most once per version. Nothing waits for the answer: until it
+    /// comes, and after a no, cli-baton shows its notifications as before. A question nobody answered is asked again
+    /// at a later start.
+    static var askingNow = false
+    static func askOnce() {
+        if askingNow { Log.write("notifications: asked before, not again"); return }
+        askingNow = true
+        let version = AppDelegate.version, mark = "askedNotificationsFor"
+        let ask = {
+            if UserDefaults.standard.string(forKey: mark) == version { Log.write("notifications: asked before, not again"); return }
+            Log.write("notifications: asked")
+            let answered: (Bool, Error?) -> Void = { yes, e in
+                DispatchQueue.main.async {
+                    UserDefaults.standard.set(version, forKey: mark)
+                    if let e = e { Log.write("notifications: macOS answered with an error: \(e.localizedDescription)") }
+                    Log.write("notifications: \(yes ? "allowed" : "not allowed")")
+                }
+            }
+            if let t = testAnswer {
+                if t != "waiting" { DispatchQueue.main.asyncAfter(deadline: .now() + 1) { answered(t == "yes", nil) } }
+                return
+            }
+            UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound], completionHandler: answered)
+        }
+        // The switch for the test stands for a macOS that hasn't answered yet.
+        if testAnswer != nil { ask(); return }
+        UNUserNotificationCenter.current().getNotificationSettings { s in
+            DispatchQueue.main.async {
+                guard s.authorizationStatus == .notDetermined else { Log.write("notifications: macOS already has an answer (\(name(s.authorizationStatus))), not asked"); return }
+                ask()
+            }
+        }
     }
 }
 

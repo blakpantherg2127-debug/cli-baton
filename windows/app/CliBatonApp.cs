@@ -43,8 +43,14 @@ namespace CliBaton
             // A click on one of its notifications opens cli-baton:home or cli-baton:finished (D-396), which Windows
             // passes first. Any web page can ask for such an address, so with one nothing else on the line counts:
             // only the window, on that page. Only the first: a notification's title ("cli-baton: …") is never one.
+            // The scheme alone decides, in any case; the page is its first word, and an unknown one is Home.
             string go = null;
-            if (args.Length > 0 && Regex.IsMatch(args[0], "^cli-baton:[A-Za-z/]*$")) { go = Notes.Page(args[0].Substring(10).Trim('/').ToLowerInvariant()); args = new string[0]; }
+            if (args.Length > 0 && args[0].StartsWith("cli-baton:", StringComparison.OrdinalIgnoreCase))
+            {
+                var word = Regex.Match(args[0].Substring(10).TrimStart('/'), "^[A-Za-z]*").Value.ToLowerInvariant();
+                go = Notes.Page(word);
+                args = new string[0];
+            }
             int note = Array.IndexOf(args, "--notify");
             if (note >= 0 && note + 3 < args.Length) return Notes.Show(args[note + 1], args[note + 2], Notes.Page(args[note + 3]));
             if (Array.IndexOf(args, "--uninstall") >= 0) return Uninstaller.Run(args);
@@ -96,6 +102,9 @@ namespace CliBaton
                 {
                     // Already running: bring its window up (on the page a notification names) and leave.
                     if (go != null) try { File.WriteAllText(Notes.GoFile, go); } catch (Exception) { }
+                    // This copy was started by the click, so Windows lets it bring a window to the front: it passes
+                    // that on to the running one, which shows its window.
+                    try { Native.AllowSetForegroundWindow(-1); } catch (Exception) { }
                     try { using (var e = EventWaitHandle.OpenExisting(ShowEventName)) e.Set(); } catch (Exception) { }
                     return 0;
                 }
@@ -1581,8 +1590,9 @@ namespace CliBaton
         static string Esc(string t) { return System.Security.SecurityElement.Escape(t ?? ""); }
 
         /// <summary>0: shown, and Windows kept it. 3: Windows says cli-baton's notifications are turned off. 4: it
-        /// failed, Windows didn't keep it, or it didn't end in time. cli-baton shows the notification the old way
-        /// unless it was shown (0).</summary>
+        /// failed before it was handed to Windows. 5: handed to Windows, but whether it showed can't be told (an error
+        /// or no answer after that, or Windows kept nothing, as when "show in notification center" is off): it isn't
+        /// shown again the old way. cli-baton shows it the old way only on 3 and 4.</summary>
         public static int Show(string title, string body, string page)
         {
             Register();
@@ -1591,7 +1601,6 @@ namespace CliBaton
                 + Esc(title.Length > 120 ? title.Substring(0, 120) : title) + "</text><text>" + Esc(body.Length > 400 ? body.Substring(0, 400) : body) + "</text></binding></visual></toast>";
             // The text travels in environment variables, never in the script. Only an answer that says they are
             // turned off counts as not allowed: for a name Windows hasn't shown anything for yet, it answers nothing.
-            // Shown, it must be in what Windows keeps for the app's name; if it isn't, it wasn't shown.
             var script = string.Join("; ", new[] {
                 "$ErrorActionPreference = 'Stop'",
                 "[Windows.UI.Notifications.ToastNotificationManager, Windows.UI.Notifications, ContentType = WindowsRuntime] > $null",
@@ -1603,24 +1612,29 @@ namespace CliBaton
                 "$x.LoadXml($env:BATON_TOAST_XML)",
                 "$t = [Windows.UI.Notifications.ToastNotification]::new($x)",
                 "$t.Tag = $env:BATON_TOAST_TAG",
-                "$n.Show($t)",
+                "[Console]::Out.WriteLine('handed on'); [Console]::Out.Flush()",
+                "try { $n.Show($t) } catch { [Console]::Error.WriteLine('Show: ' + $_.Exception.Message); exit 5 }",
                 "Start-Sleep -Milliseconds 500",
                 "$kept = @([Windows.UI.Notifications.ToastNotificationManager]::History.GetHistory($env:BATON_TOAST_ID) | Where-Object { $_.Tag -eq $env:BATON_TOAST_TAG })",
-                "if ($kept.Count -eq 0) { [Console]::Error.WriteLine('Windows did not keep it'); exit 4 }",
+                "if ($kept.Count -eq 0) { [Console]::Error.WriteLine('Windows kept nothing'); exit 5 }",
                 "exit 0" });
+            bool handedOn = false;
             try
             {
-                var psi = new ProcessStartInfo("powershell.exe", "-NoProfile -NonInteractive -Command \"" + script + "\"") { UseShellExecute = false, CreateNoWindow = true };
+                var psi = new ProcessStartInfo("powershell.exe", "-NoProfile -NonInteractive -Command \"" + script + "\"") { UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true };
                 psi.EnvironmentVariables["BATON_TOAST_ID"] = Id;
                 psi.EnvironmentVariables["BATON_TOAST_XML"] = xml;
                 psi.EnvironmentVariables["BATON_TOAST_TAG"] = tag;
                 using (var p = Process.Start(psi))
                 {
-                    if (!p.WaitForExit(15000)) { try { p.Kill(); } catch (Exception) { } return 4; }
-                    return p.ExitCode == 0 ? 0 : p.ExitCode == 3 ? 3 : 4;
+                    p.OutputDataReceived += (s, e) => { if (e.Data != null && e.Data.Trim() == "handed on") handedOn = true; };
+                    p.BeginOutputReadLine();
+                    if (!p.WaitForExit(15000)) { try { p.Kill(); } catch (Exception) { } return handedOn ? 5 : 4; }
+                    p.WaitForExit();
+                    return p.ExitCode == 0 ? 0 : p.ExitCode == 3 ? 3 : p.ExitCode == 5 || handedOn ? 5 : 4;
                 }
             }
-            catch (Exception) { return 4; }
+            catch (Exception) { return handedOn ? 5 : 4; }
         }
     }
 
@@ -1717,6 +1731,7 @@ namespace CliBaton
         [DllImport("user32.dll")] public static extern bool DestroyIcon(IntPtr handle);
         /// <summary>The same name as the Start menu shortcut's, so the app, its taskbar button and its notifications are one.</summary>
         [DllImport("shell32.dll", CharSet = CharSet.Unicode)] public static extern int SetCurrentProcessExplicitAppUserModelID(string id);
+        [DllImport("user32.dll")] public static extern bool AllowSetForegroundWindow(int processId);
         [DllImport("kernel32.dll", CharSet = CharSet.Unicode)] static extern IntPtr CreateJobObject(IntPtr attrs, string name);
         [DllImport("kernel32.dll")] static extern bool SetInformationJobObject(IntPtr job, int infoClass, ref ExtendedLimits info, int size);
         [DllImport("kernel32.dll")] static extern bool AssignProcessToJobObject(IntPtr job, IntPtr process);
