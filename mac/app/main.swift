@@ -116,10 +116,8 @@ final class Engine {
         return (res.appendingPathComponent("engine/packages/core/bin/cli-baton.js").path, "app")
     }
 
-    /// What a program started from the Finder gets as PATH is only the system's folders, so an agent installed with
-    /// Homebrew, npm or its own installer wouldn't be found. The PATH your login shell sets is asked for once
-    /// (within 3 seconds), with the usual places added after it.
-    /// The PATH the person's own terminal has. Agents installed through nvm, fnm, bun or pnpm add their folders in
+    /// A program started from the Finder gets only the system's folders as PATH, so this is the PATH the person's
+    /// own terminal has. Agents installed through nvm, fnm, bun or pnpm add their folders in
     /// ~/.zshrc, which only an interactive shell reads, and the project's own `node` and `npm` come from there too.
     /// So: the shell asked as a terminal asks it (-i -l), the PATH printed between two markers so a greeting in the
     /// file doesn't count, 10 seconds at most; then a login shell alone (-l); then the usual folders.
@@ -444,6 +442,11 @@ enum Login {
     static let label = "io.github.cli-baton.app.login"
     static var file: URL { FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/LaunchAgents/\(label).plist") }
     static var on: Bool { FileManager.default.fileExists(atPath: file.path) }
+    /// The program the login item starts, as written.
+    static var path: String? {
+        guard let d = try? Data(contentsOf: file), let p = try? PropertyListSerialization.propertyList(from: d, format: nil) as? [String: Any] else { return nil }
+        return (p["ProgramArguments"] as? [String])?.first
+    }
     static func set(_ on: Bool) {
         if !on { try? FileManager.default.removeItem(at: file); Log.write("open at login: off"); return }
         let exe = Bundle.main.executableURL!.path
@@ -506,9 +509,10 @@ enum Updates {
     /// Runs the bundled install script apart from this app, so it carries on when it quits the app.
     static var log: URL { Log.url.deletingLastPathComponent().appendingPathComponent("update.log") }
 
-    /// Runs the script the app carries, not one it downloads. Its words go to update.log; when it fails while the app
-    /// still runs, `failed` gets the reason from its last line. (When it had quit the app, it opens it again, and the
-    /// app finds the reason at its next start: `lastFailure`.)
+    /// Runs the copy of the install line's script that the app carries, never one it downloads, as the app's own
+    /// child with the person's PATH. Its words go to update.log. When it fails while the app still runs, `failed` gets
+    /// the reason from its last line; when it had already quit the app, it opens the app again, and the app finds the
+    /// reason at its next start (`lastFailure`).
     static func run(_ args: [String], extra: [String: String] = [:], failed: ((String) -> Void)? = nil) {
         let script = Bundle.main.resourceURL!.appendingPathComponent("install-app.sh").path
         let dir = Bundle.main.bundleURL.deletingLastPathComponent().path
@@ -633,13 +637,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
 
     func applicationDidFinishLaunching(_ note: Notification) {
         // Already running (opened again, or at login while it runs): bring that one's window up and leave.
-        if options.smokeTest == nil, let other = NSRunningApplication.runningApplications(withBundleIdentifier: Bundle.main.bundleIdentifier ?? "").first(where: { $0 != NSRunningApplication.current }) {
-            if !options.tray { other.activate(options: []) ; DistributedNotificationCenter.default().postNotificationName(AppDelegate.showNote, object: nil, userInfo: nil, deliverImmediately: true) }
+        // One cli-baton per person: a lock file decides which stays. At login macOS can reopen the window's copy while
+        // the login item starts another; looking at the running apps, each saw the other and both quit.
+        if options.smokeTest == nil, options.memoryTest == nil, !AppDelegate.takeLock() {
+            if !options.tray {
+                NSRunningApplication.runningApplications(withBundleIdentifier: Bundle.main.bundleIdentifier ?? "").first(where: { $0 != NSRunningApplication.current })?.activate(options: [])
+                DistributedNotificationCenter.default().postNotificationName(AppDelegate.showNote, object: nil, userInfo: nil, deliverImmediately: true)
+            }
+            Log.write("another cli-baton holds the lock; this one quits")
             NSApp.terminate(nil)
             return
         }
         DistributedNotificationCenter.default().addObserver(forName: AppDelegate.showNote, object: nil, queue: .main) { [weak self] _ in self?.showWindow() }
         Log.write("cli-baton app \(AppDelegate.version) starting on macOS \(ProcessInfo.processInfo.operatingSystemVersionString)")
+        // Open at login names this copy's path: after the app was moved, it is written again for where it is now.
+        if Login.on, AppDelegate.installed, Login.path != Bundle.main.executableURL?.path { Login.set(true); Log.write("open at login: moved to \(Bundle.main.bundlePath)") }
         if let why = Updates.lastFailure(consume: true) { updateFailed = why; pendingGo = "settings"; Log.write("the last update failed: \(why)") }
         // TERM is Quit, as the install line sends it, so the dashboard and the watcher end properly (D-390).
         signal(SIGTERM, SIG_IGN)
@@ -687,6 +699,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             }
         }
         if let out = options.memoryTest { memoryTest(out) }
+    }
+
+    static var lockFD: Int32 = -1
+    /// Holds ~/Library/Caches/io.github.cli-baton.app/app.lock for as long as this app runs; false when another does.
+    static func takeLock() -> Bool {
+        let dir = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Caches/io.github.cli-baton.app", isDirectory: true)
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let fd = open(dir.appendingPathComponent("app.lock").path, O_CREAT | O_RDWR, 0o600)
+        guard fd >= 0 else { return true }
+        if flock(fd, LOCK_EX | LOCK_NB) != 0 { close(fd); return false }
+        lockFD = fd
+        return true
     }
 
     static var version: String { Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0" }

@@ -35,4 +35,19 @@ release v0.3.0 "https://github.com/someone-else/cli-baton/releases/download/v0.3
 release v0.3.0 "$D/v0.2.9/cli-baton-mac-$ARCH.zip" "$D/v0.2.9/cli-baton-mac-$ARCH.zip.sha256"; check "files of another release are not" "no:" 0.2.0
 release "v0.3.0-beta" "$D/v0.3.0-beta/cli-baton-mac-$ARCH.zip" "$D/v0.3.0-beta/cli-baton-mac-$ARCH.zip.sha256"; check "a tag that isn't a plain version is not" "no:" 0.2.0
 [ -f "$APP/Contents/Resources/install-app.sh" ] && ok "the app carries the install line's script, which it runs to update and uninstall" || bad "install-app.sh isn't in the app"
+# Moved after Open at login was turned on: at its next start, the login item names where the app is now.
+"$EXE" --login-test on >/dev/null
+cp -R "$APP" "$T/moved.app"
+"$T/moved.app/Contents/MacOS/cli-baton" --smoke-test "$T/moved.json" >/dev/null 2>&1
+now=$(plutil -extract ProgramArguments.0 raw "$HOME/Library/LaunchAgents/io.github.cli-baton.app.login.plist" 2>/dev/null)
+[ "$now" = "$T/moved.app/Contents/MacOS/cli-baton" ] && ok "moved, the app writes Open at login again for where it is now" || bad "after a move, Open at login still names $now"
+"$EXE" --login-test off >/dev/null
+
+# At login, two copies starting at once (the window's copy reopened, and the login item): exactly one stays.
+"$EXE" --tray >/dev/null 2>&1 & a=$!
+"$EXE" --tray >/dev/null 2>&1 & b=$!
+sleep 10
+n=0; for p in $a $b; do kill -0 $p 2>/dev/null && n=$((n + 1)); done
+for p in $a $b; do kill -TERM $p 2>/dev/null; done; sleep 3
+[ $n -eq 1 ] && ok "two copies started at once: one stays" || bad "two copies started at once: $n stayed"
 exit $failed

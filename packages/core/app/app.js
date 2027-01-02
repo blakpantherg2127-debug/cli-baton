@@ -659,7 +659,8 @@ function settingsPage() {
     out.push(el("div", { class: "li" }, [el("div", {}, [el("b", { text: w.label }), el("small", { text: w.help })]), ctl]));
   }
   if (hostInfo) {
-    out.push(el("div", { class: "li" }, [el("div", {}, [el("b", { text: onMac ? "Open at login" : "Start with Windows" }), el("small", { text: onMac ? "Waits in the menu bar from when you log in, so it notices when an agent stops at its limit." : "Waits by the clock from when you sign in, so it notices when an agent stops at its limit." })]),
+    // A Mac app still in its .dmg (or moved by macOS for its browser mark) would start from a place that goes away.
+    if (!onMac || hostInfo.installed) out.push(el("div", { class: "li" }, [el("div", {}, [el("b", { text: onMac ? "Open at login" : "Start with Windows" }), el("small", { text: onMac ? "Waits in the menu bar from when you log in, so it notices when an agent stops at its limit." : "Waits by the clock from when you sign in, so it notices when an agent stops at its limit." })]),
       el("button", { type: "button", class: "sw", role: "switch", "aria-checked": String(Boolean(hostInfo.autostart)), "aria-label": onMac ? "Open at login" : "Start with Windows", onclick: () => host.postMessage({ type: "autostart", on: hostInfo.autostart ? "off" : "on" }) })]));
     out.push(el("div", { class: "li" }, [el("div", {}, [el("b", { text: `cli-baton ${hostInfo.version}` }), el("small", { text: updateSaid?.text ?? "Updates come from the project's releases on GitHub, checked only when you ask." })]),
       el("div", { class: "acts" }, [updateSaid?.canInstall ? el("button", { type: "button", class: "do", onclick: () => host.postMessage({ type: "update-install" }) }, updateSaid.failed ? "Install it again" : "Install it") : el("button", { type: "button", class: "do quiet", onclick: () => { updateSaid = { text: "Checking…" }; renderSheet(); host.postMessage({ type: "update-check" }); } }, "Check for updates")])]));
