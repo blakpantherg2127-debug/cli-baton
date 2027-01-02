@@ -26,9 +26,10 @@ tools() {
   printf '%s' "$dir"
 }
 # A clean environment, but with the network settings of the machine it runs on (a proxy and its certificates).
+# (macOS has bash 3.2, where an empty list under set -u needs ${NET[@]+…}.)
 NET=(); for k in HTTPS_PROXY HTTP_PROXY NO_PROXY https_proxy http_proxy no_proxy NODE_EXTRA_CA_CERTS SSL_CERT_FILE npm_config_cafile; do [ -n "${!k:-}" ] && NET+=("$k=${!k}"); done
 install_line() { # <PATH> <HOME>
-  env -i "${NET[@]}" PATH="$1" HOME="$2" TMPDIR="${TMPDIR:-/tmp}" LANG=en_US.UTF-8 CLI_BATON_REPO="$CLI_BATON_REPO" CLI_BATON_REF="$CLI_BATON_REF" \
+  env -i ${NET[@]+"${NET[@]}"} PATH="$1" HOME="$2" TMPDIR="${TMPDIR:-/tmp}" LANG=en_US.UTF-8 CLI_BATON_REPO="$CLI_BATON_REPO" CLI_BATON_REF="$CLI_BATON_REF" \
     npm_config_prefix="$T/system-npm" CLIBATON_NO_SERVICE_START=1 sh < "$ROOT/scripts/install.sh" 2>&1
 }
 mkdir -p "$T/system-npm"; chmod 555 "$T/system-npm"   # like /usr/local after nodejs.org's installer
@@ -58,7 +59,7 @@ BIN="$HOME_/.cli-baton/bin"; HINT="export PATH=\"$BIN:\$PATH\""
 if [ -w "$T/system-npm" ]; then BIN="$T/system-npm/bin"; HINT="$BIN"; fi
 if [ $code -eq 0 ] && [ -x "$BIN/cli-baton" ] && printf '%s' "$out" | grep -qF "$HINT"; then ok "installs into the home, and says the one line to add to ~/.zshrc"; else bad "the install line" "$out"; echo "Nothing after the install can be tried."; exit 1; fi
 # What a person does next: adds that line, opens a new terminal.
-run() { env -i "${NET[@]}" PATH="$BIN:$P" HOME="$HOME_" TMPDIR="${TMPDIR:-/tmp}" LANG=en_US.UTF-8 CLIBATON_NO_SERVICE_START=1 "$@" 2>&1; }
+run() { env -i ${NET[@]+"${NET[@]}"} PATH="$BIN:$P" HOME="$HOME_" TMPDIR="${TMPDIR:-/tmp}" LANG=en_US.UTF-8 CLIBATON_NO_SERVICE_START=1 "$@" 2>&1; }
 out=$(run cli-baton version); [ $? -eq 0 ] && ok "cli-baton version: $out" || bad "cli-baton version" "$out"
 out=$(run cli-baton setup); code=$?
 if [ $code -eq 0 ] && ! run launchctl print "gui/$(id -u)/com.cli-baton.watch" >/dev/null 2>&1; then ok "setup without a terminal asks nothing and starts nothing at login"; else bad "setup" "$out"; fi
