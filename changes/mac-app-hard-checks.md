@@ -2,7 +2,8 @@
   GitHub's Mac machines: with 200 projects and 1,000 finished tasks it opens about as fast as with nothing; killed
   while a task runs, the task carries on and its dashboard and watcher end with it; a slow first start says
   Starting…; a dashboard or watcher that stops is started again (three times in ten minutes at most); hidden at
-  login it uses close to no processor; hidden for a minute, the page is let go and comes back where it was.
+  login it uses close to no processor; hidden for a minute, the page is let go and comes back where it was; hidden for ten minutes, the menu bar
+  icon still shows within a minute that an agent stopped at its limit.
 - **Its dashboard and watcher end with the app, also when it is killed** (`bin/cli-baton.js`). The Mac app starts
   them with its process number; they look every 2 seconds and end when it is gone, and take the number out at
   once, so a relay they start carries on, as a task should.
