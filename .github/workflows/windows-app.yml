@@ -47,6 +47,9 @@ jobs:
         with:
           node-version: 24
           cache: npm
+      - name: The release build's first check, before any package is installed, as windows-release runs it
+        shell: powershell
+        run: node packages\core\scripts\run-tests.mjs packages\core\test\app-release.test.js
       - name: Build (Windows' own C# compiler; Node and WebView2 checked against windows/pins.json)
         shell: powershell
         run: powershell -ExecutionPolicy Bypass -File windows\build.ps1 -Out "$env:RUNNER_TEMP\dist"
