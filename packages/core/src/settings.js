@@ -31,7 +31,7 @@ export const NOTIFY_EVENTS = ["done", "stuck", "waiting", "needs-review", "limit
  */
 export const SETTINGS = [
   { name: "takeover", type: "bool", default: false, unknown: false, env: "CLI_BATON_TAKEOVER", project: "tighten",
-    label: "Automatic takeover", help: "When Claude Code, Codex or Antigravity stops at its usage limit, the watcher starts a relay to finish the task (on: like watch --relay auto)." },
+    label: "Automatic takeover", help: "When Claude Code, Codex, Antigravity or OpenCode stops at its usage limit, the watcher starts a relay to finish the task (on: like watch --relay auto)." },
   { name: "agents", type: "list", default: [], project: "never", flag: "--on",
     label: "Agents, in order", help: "Which agents do the work, first one first. Empty: cli-baton chooses (the model you set in each CLI goes first). The same list as cli-baton models." },
   { name: "permissions", type: "choice", choices: ["safe", "auto", "full"], default: "auto", unknown: "safe", env: "CLI_BATON_PERMISSIONS", project: "tighten", flag: "--permissions",

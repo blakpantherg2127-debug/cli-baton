@@ -103,3 +103,17 @@ test("a sign-in failure keeps the backend's own fix hint: shown per target, and 
   } finally { await gw.close(); }
   assert.equal(describeError(new GatewayError("plain", { code: "INVALID_REQUEST", hint: "do x" })), "[INVALID_REQUEST] plain\nhint: do x");
 });
+
+// What companies answer through OpenCode, Pi or an API key (D-412), from their own pages and OpenCode's source.
+test("a limit in other companies' words is a limit, and a busy moment isn't", () => {
+  for (const [code, t] of [
+    ["QUOTA_LIMIT", "You exceeded your current quota, please check your plan and billing details."], ["QUOTA_LIMIT", "insufficient_quota"], ["QUOTA_LIMIT", "Free usage exceeded"], ["QUOTA_LIMIT", "You have exceeded your premium request allowance."],
+    ["QUOTA_LIMIT", "Key limit exceeded (daily limit). Manage it using https://openrouter.ai/settings/keys"], ["QUOTA_LIMIT", "Rate limit exceeded: free-models-per-day. Add 10 credits to unlock 1000 free model requests per day"],
+    ["INSUFFICIENT_BALANCE", "Insufficient credits. Add more using https://openrouter.ai/settings/credits"], ["INSUFFICIENT_BALANCE", "Insufficient funds"],
+    ["RATE_LIMITED", "Rate limit exceeded: free-models-per-min."], ["RATE_LIMITED", "Too Many Requests"], ["BACKEND_UNAVAILABLE", "Overloaded"], ["BACKEND_ERROR", "prompt is too long: 210000 tokens > 200000 maximum"], ["BACKEND_ERROR", "maximum context length exceeded"]
+  ]) assert.equal(classifyText(t).code, code, t);
+});
+
+test("a reset in written-out units counts all of them", () => {
+  for (const [minutes, t] of [[130, "It will reset in 2 hours 10 minutes."], [130, "resets in 2 hours and 10 minutes"], [1620, "Resets in 1 day 3 hours"], [120, "resets in 2 hours"], [130, "resets in 2h 10m"]]) assert.equal((parseResetTime(t, NOW) - NOW.getTime()) / 60000, minutes, t);
+});

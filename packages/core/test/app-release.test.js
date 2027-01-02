@@ -3,8 +3,10 @@
 // update check compares the release's tag with its own version, so the two must agree.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync, readdirSync } from "node:fs";
-import { join } from "node:path";
+import { spawnSync } from "node:child_process";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { delimiter, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const root = fileURLToPath(new URL("../../../", import.meta.url));
@@ -96,4 +98,31 @@ test("the setup window greys out no text while it installs", () => {
   const off = [...src.matchAll(/(\w+)\.Enabled\s*=\s*false/g)].map((m) => m[1]);
   const kinds = Object.fromEntries([...src.matchAll(/readonly (\w+) (\w+(?:, \w+)*) =/g)].flatMap((m) => m[2].split(", ").map((n) => [n, m[1]])));
   for (const name of off) assert.equal(kinds[name], "Button", `${name} (${kinds[name]}) is disabled, so its text turns grey on dark blue`);
+});
+
+// macOS's hdiutil now and then answers "Resource busy" and works a moment later. One such answer ended the Mac app's
+// check on GitHub, without a word about why, and a release is packaged by the same script.
+test("the .dmg is tried again when macOS is busy, and when it can't be made it says why", { skip: process.platform === "win32" && "a script for a Mac" }, () => {
+  const pack = (busy) => {
+    const t = mkdtempSync(join(tmpdir(), "mac-package-")), bin = join(t, "bin"), app = join(t, "cli-baton.app"), out = join(t, "out");
+    mkdirSync(bin); mkdirSync(app); writeFileSync(join(app, "program"), "x");
+    const tool = (name, body) => writeFileSync(join(bin, name), `#!/bin/bash\nfor last in "$@"; do :; done\n${body}\n`, { mode: 0o755 });
+    tool("ditto", `if [ "$1" = -c ]; then echo zip > "$last"; else cp -R "$1" "$last"; fi`);
+    tool("hdiutil", `echo try >> "${t}/tries"; if [ "$(grep -c . "${t}/tries")" -gt ${busy} ]; then echo dmg > "$last"; else echo "hdiutil: create failed - Resource busy" >&2; exit 1; fi`);
+    tool("shasum", `echo "0123  $last"`);
+    tool("sleep", "exit 0");
+    const r = spawnSync("bash", [join(root, "mac/package.sh"), "--app", app, "--arch", "arm64", "--out", out], { encoding: "utf8", timeout: 20000, env: { ...process.env, PATH: bin + delimiter + process.env.PATH, TMPDIR: t } });
+    const left = readdirSync(t).filter((f) => !["bin", "cli-baton.app", "out", "tries"].includes(f));
+    return { status: r.status, said: r.stderr, tries: readFileSync(join(t, "tries"), "utf8").trim().split("\n").length, made: existsSync(out) ? readdirSync(out).sort() : [], left };
+  };
+  const files = ["cli-baton-mac-arm64.dmg", "cli-baton-mac-arm64.dmg.sha256", "cli-baton-mac-arm64.zip", "cli-baton-mac-arm64.zip.sha256"];
+  const busy = pack(2);
+  assert.equal(busy.status, 0, busy.said);
+  assert.equal(busy.tries, 3);
+  assert.deepEqual(busy.made, files);
+  const broken = pack(99);
+  assert.equal(broken.status, 1);
+  assert.match(broken.said, /Resource busy/, "what hdiutil said");
+  assert.match(broken.said, /couldn't make the \.dmg/);
+  for (const r of [busy, broken]) assert.deepEqual(r.left, [], "the copy it was made from is gone");
 });

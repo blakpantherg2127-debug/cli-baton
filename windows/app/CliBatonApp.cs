@@ -40,6 +40,19 @@ namespace CliBaton
         [STAThread]
         static int Main(string[] args)
         {
+            // A click on one of its notifications opens cli-baton:home or cli-baton:finished (D-396), which Windows
+            // passes first. Any web page can ask for such an address, so with one nothing else on the line counts:
+            // only the window, on that page. Only the first: a notification's title ("cli-baton: …") is never one.
+            // The scheme alone decides, in any case; the page is its first word, and an unknown one is Home.
+            string go = null;
+            if (args.Length > 0 && args[0].StartsWith("cli-baton:", StringComparison.OrdinalIgnoreCase))
+            {
+                var word = Regex.Match(args[0].Substring(10).TrimStart('/'), "^[A-Za-z]*").Value.ToLowerInvariant();
+                go = Notes.Page(word);
+                args = new string[0];
+            }
+            int note = Array.IndexOf(args, "--notify");
+            if (note >= 0 && note + 3 < args.Length) return Notes.Show(args[note + 1], args[note + 2], Notes.Page(args[note + 3]));
             if (Array.IndexOf(args, "--uninstall") >= 0) return Uninstaller.Run(args);
             // For CI: the icon by the clock and its words for a mood, as a picture and a line (--icon-shot running out.png).
             int shot = Array.IndexOf(args, "--icon-shot");
@@ -81,15 +94,21 @@ namespace CliBaton
             int ct = Array.IndexOf(args, "--clean-test");
             if (ct >= 0 && ct + 2 < args.Length) { File.WriteAllLines(args[ct + 2], Array.ConvertAll(File.ReadAllLines(args[ct + 1], Encoding.UTF8), Report.Clean), Encoding.UTF8); return 0; }
             var opts = Options.Parse(args);
+            opts.Go = go;
             bool first;
             using (var mutex = new Mutex(true, MutexName, out first))
             {
                 if (!first && opts.SmokeOut == null)
                 {
-                    // Already running: bring its window up and leave.
+                    // Already running: bring its window up (on the page a notification names) and leave.
+                    if (go != null) try { File.WriteAllText(Notes.GoFile, go); } catch (Exception) { }
+                    // This copy was started by the click, so Windows lets it bring a window to the front: it passes
+                    // that on to the running one, which shows its window.
+                    try { Native.AllowSetForegroundWindow(-1); } catch (Exception) { }
                     try { using (var e = EventWaitHandle.OpenExisting(ShowEventName)) e.Set(); } catch (Exception) { }
                     return 0;
                 }
+                try { Native.SetCurrentProcessExplicitAppUserModelID(Notes.Id); } catch (Exception) { }
                 Application.EnableVisualStyles();
                 Application.SetCompatibleTextRenderingDefault(false);
                 Log.Open();
@@ -118,6 +137,7 @@ namespace CliBaton
         public string SmokeOut;
         public string SmokeShot;
         public string MemoryOut;
+        public string Go;
         public static Options Parse(string[] args)
         {
             var o = new Options();
@@ -451,6 +471,7 @@ namespace CliBaton
             psi.StandardErrorEncoding = Encoding.UTF8;
             psi.WorkingDirectory = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
             psi.EnvironmentVariables["CLI_BATON_FROM_APP"] = "1";
+            psi.EnvironmentVariables["CLI_BATON_APP"] = Application.ExecutablePath;
             psi.EnvironmentVariables["NO_COLOR"] = "1";
             return psi;
         }
@@ -579,7 +600,7 @@ namespace CliBaton
         {
             opts = o;
             showEvent = new EventWaitHandle(false, EventResetMode.AutoReset, Program.ShowEventName);
-            var listen = new Thread(() => { while (true) { showEvent.WaitOne(); try { window.BeginInvoke((Action)(() => ShowWindow())); } catch (Exception) { } } });
+            var listen = new Thread(() => { while (true) { showEvent.WaitOne(); try { window.BeginInvoke((Action)(() => { var g = Notes.TakeGo(); if (g != null) GoTo(g); else ShowWindow(); })); } catch (Exception) { } } });
             listen.IsBackground = true;
             listen.Start();
             // The installer (an update) and the uninstaller ask the running app to quit through this.
@@ -587,6 +608,10 @@ namespace CliBaton
             var quit = new Thread(() => { quitEvent.WaitOne(); try { window.BeginInvoke((Action)(() => Quit())); } catch (Exception) { } });
             quit.IsBackground = true;
             quit.Start();
+
+            // Its name and icon on cli-baton's notifications, and the address a click on one opens.
+            if (o.SmokeOut == null) Notes.Register();
+            if (o.Go != null) { pendingGo = o.Go; Log.Write("opened from a notification: " + o.Go); }
 
             tray.Text = "cli-baton";
             tray.Icon = Icons.Tray("loading");
@@ -672,6 +697,7 @@ namespace CliBaton
             restartedOnce = true;
             // The panel showed the old address: it is made again when it opens.
             if (panel != null) { panel.Close(); panel.Dispose(); panel = null; }
+            pageReady = false;
             if (window.HasView) { window.Open(engine); viewTask = Task.FromResult(true); }
             else if (window.Visible) { viewTask = null; EnsureView(); }
             RefreshTray();
@@ -693,7 +719,7 @@ namespace CliBaton
         /// <summary>WebView2 and the page, made the first time they are needed.</summary>
         Task<bool> EnsureView()
         {
-            if (viewTask == null) viewTask = MakeView();
+            if (viewTask == null) { pageReady = false; viewTask = MakeView(); }
             return viewTask;
         }
 
@@ -748,6 +774,7 @@ namespace CliBaton
             window.DropView();
             env = null;
             viewTask = null;
+            pageReady = false;
             Log.Write("hidden: the page was let go; it opens again with the window");
         }
 
@@ -763,7 +790,14 @@ namespace CliBaton
             else if (type == "update-check") Updates.Check(window);
             else if (type == "update-install") Updates.Install(window, engine.OwnIds());
             else if (type == "uninstall") { try { Process.Start(new ProcessStartInfo(Application.ExecutablePath, "--uninstall") { UseShellExecute = false }); } catch (Exception e) { Log.Write("uninstall: " + e.Message); } }
-            else if (type == "ready") window.SendHost();
+            else if (type == "ready" && a == "panel") window.SendHost();
+            else if (type == "ready")
+            {
+                // The page a click asked for waits until the window's page can go there, and is used once.
+                pageReady = true;
+                window.SendHost();
+                if (pendingGo != null) { window.Post("{\"type\":\"go\",\"page\":\"" + pendingGo + "\"}"); pendingGo = null; }
+            }
             else if (type == "copy-report") CopyReport();
         }
 
@@ -827,6 +861,19 @@ namespace CliBaton
             if (!await EnsureView()) { ShowWindow(); return; }
             if (panel == null) panel = new PanelWindow(this, env, engine);
             panel.ShowNearTray();
+        }
+
+        string pendingGo;
+        bool pageReady;
+
+        /// <summary>The window on a page of the bar, as a click on a notification asks: now if its page is ready, else
+        /// as soon as it says so.</summary>
+        public void GoTo(string to)
+        {
+            Log.Write("notification clicked: " + to);
+            pendingGo = to;
+            ShowWindow();
+            if (pageReady) { window.Post("{\"type\":\"go\",\"page\":\"" + to + "\"}"); pendingGo = null; }
         }
 
         public void ShowWindow()
@@ -964,7 +1011,7 @@ namespace CliBaton
             starting.BringToFront();
             await view.EnsureCoreWebView2Async(env);
             Pages.Lock(view.CoreWebView2, () => engine);
-            view.CoreWebView2.WebMessageReceived += (s, e) => { if (Pages.Own(e.Source, engine)) Pages.OnMessage(app, e); };
+            view.CoreWebView2.WebMessageReceived += (s, e) => { if (Pages.Own(e.Source, engine)) Pages.OnMessage(app, e, false); };
             view.CoreWebView2.NavigationCompleted += (s, e) => HideStarting();
         }
 
@@ -1099,7 +1146,7 @@ namespace CliBaton
         {
             await view.EnsureCoreWebView2Async(env);
             Pages.Lock(view.CoreWebView2, () => engine);
-            view.CoreWebView2.WebMessageReceived += (s, e) => { if (Pages.Own(e.Source, engine)) Pages.OnMessage(app, e); };
+            view.CoreWebView2.WebMessageReceived += (s, e) => { if (Pages.Own(e.Source, engine)) Pages.OnMessage(app, e, true); };
             view.CoreWebView2.Navigate(engine.BaseUrl + "/app?panel=1#token=" + engine.Token);
             ready = true;
         }
@@ -1180,7 +1227,7 @@ namespace CliBaton
             return uri != null && en != null && en.BaseUrl != null && (uri == en.BaseUrl || uri.StartsWith(en.BaseUrl + "/"));
         }
 
-        public static void OnMessage(AppContext app, CoreWebView2WebMessageReceivedEventArgs e)
+        public static void OnMessage(AppContext app, CoreWebView2WebMessageReceivedEventArgs e, bool panel)
         {
             string json;
             try { json = e.WebMessageAsJson; } catch (Exception) { return; }
@@ -1189,7 +1236,8 @@ namespace CliBaton
             else if (type == "external") app.FromPage("external", Json.Str(json, "url"), null);
             else if (type == "autostart") app.FromPage("autostart", Json.Str(json, "on"), null);
             else if (type == "panel-size") app.FromPage("panel-size", Json.Str(json, "height"), null);
-            else if (type == "open" || type == "hide" || type == "update-check" || type == "update-install" || type == "uninstall" || type == "ready" || type == "copy-report") app.FromPage(type, null, null);
+            else if (type == "ready") app.FromPage(type, panel ? "panel" : null, null);
+            else if (type == "open" || type == "hide" || type == "update-check" || type == "update-install" || type == "uninstall" || type == "copy-report") app.FromPage(type, null, null);
         }
 
         /// <summary>"Copy a report" on a screen of the app's own: it asks the app, which puts the report on the clipboard.</summary>
@@ -1461,6 +1509,7 @@ namespace CliBaton
             try { using (var k = Registry.CurrentUser.OpenSubKey("Software\\Microsoft\\Windows\\CurrentVersion\\Run", true)) { var v = k == null ? null : k.GetValue("cli-baton") as string; if (v != null && v.IndexOf(dir, StringComparison.OrdinalIgnoreCase) >= 0) k.DeleteValue("cli-baton", false); } } catch (Exception) { }
             var shortcut = Json.Str(File.ReadAllText(Path.Combine(dir, "installed.json")), "shortcut");
             try { if (shortcut != null && shortcut.EndsWith("cli-baton.lnk") && File.Exists(shortcut)) File.Delete(shortcut); } catch (Exception) { }
+            Notes.Unregister(dir);
             try { using (var k = Registry.CurrentUser.OpenSubKey(UninstallKey)) { var loc = k == null ? null : k.GetValue("InstallLocation") as string; if (loc != null && string.Equals(loc.TrimEnd('\\'), dir, StringComparison.OrdinalIgnoreCase)) Registry.CurrentUser.DeleteSubKeyTree(UninstallKey, false); } } catch (Exception) { }
             var data = Paths.DataDir;
             for (int n = 0; n < 40; n++)
@@ -1478,6 +1527,118 @@ namespace CliBaton
     }
 
     /// <summary>The app's icons, drawn here: a deep night square and a warm baton. The tray's shows the state.</summary>
+    /// <summary>cli-baton's own notifications, from the app with its name and icon instead of "Windows PowerShell"
+    /// (D-396). cli-baton runs the app with --notify for each one. Windows takes the name and the icon from the
+    /// app's entry under AppUserModelId, and a click opens cli-baton:home or cli-baton:finished, which brings up the
+    /// window on that page. Both are the person's own (HKCU), written at each start and taken away on uninstall.</summary>
+    static class Notes
+    {
+        public const string Id = "io.github.cli-baton.app";
+        const string IdKey = "Software\\Classes\\AppUserModelId\\" + Id, LinkKey = "Software\\Classes\\cli-baton";
+        public static string GoFile { get { return Path.Combine(Paths.DataDir, "go.txt"); } }
+
+        public static string Page(string p) { return p == "finished" ? "finished" : "home"; }
+
+        /// <summary>The page a click asked for, once, if it was asked for in the last minute.</summary>
+        public static string TakeGo()
+        {
+            try
+            {
+                var f = GoFile;
+                if (!File.Exists(f)) return null;
+                var fresh = DateTime.UtcNow - File.GetLastWriteTimeUtc(f) < TimeSpan.FromMinutes(1);
+                var g = File.ReadAllText(f).Trim();
+                File.Delete(f);
+                return fresh ? Page(g) : null;
+            }
+            catch (Exception) { return null; }
+        }
+
+        public static void Register()
+        {
+            try
+            {
+                var icon = Path.Combine(Paths.DataDir, "notification-icon.png");
+                using (var i = Icons.Draw(64, "idle")) using (var b = i.ToBitmap()) b.Save(icon, System.Drawing.Imaging.ImageFormat.Png);
+                using (var k = Registry.CurrentUser.CreateSubKey(IdKey)) { k.SetValue("DisplayName", "cli-baton"); k.SetValue("IconUri", icon); }
+                using (var k = Registry.CurrentUser.CreateSubKey(LinkKey))
+                {
+                    k.SetValue("", "URL:cli-baton");
+                    k.SetValue("URL Protocol", "");
+                    using (var c = k.CreateSubKey("shell\\open\\command")) c.SetValue("", "\"" + Application.ExecutablePath + "\" \"%1\"");
+                }
+            }
+            catch (Exception e) { Log.Write("notifications: " + e.Message); }
+        }
+
+        /// <summary>Taken away with the app: only entries that name this install.</summary>
+        public static void Unregister(string dir)
+        {
+            try
+            {
+                using (var k = Registry.CurrentUser.OpenSubKey(LinkKey + "\\shell\\open\\command"))
+                {
+                    var v = k == null ? null : k.GetValue("") as string;
+                    if (v == null || v.IndexOf(dir, StringComparison.OrdinalIgnoreCase) < 0) return;
+                }
+                Registry.CurrentUser.DeleteSubKeyTree(LinkKey, false);
+                Registry.CurrentUser.DeleteSubKeyTree(IdKey, false);
+            }
+            catch (Exception) { }
+        }
+
+        static string Esc(string t) { return System.Security.SecurityElement.Escape(t ?? ""); }
+
+        /// <summary>0: shown, and Windows kept it. 3: Windows says cli-baton's notifications are turned off. 4: it wasn't
+        /// shown: a failure before it was handed to Windows, Windows refused it, or kept nothing for a name it gives no
+        /// answer about. 5: handed to Windows, but whether it showed can't be told (no answer in time, or its
+        /// notifications are on and it kept nothing, as with "show in notification center" off). cli-baton shows it the
+        /// old way on 3 and 4, so none is lost and none comes twice.</summary>
+        public static int Show(string title, string body, string page)
+        {
+            Register();
+            var tag = Guid.NewGuid().ToString("N").Substring(0, 16);
+            var xml = "<toast launch=\"cli-baton:" + Page(page) + "\" activationType=\"protocol\"><visual><binding template=\"ToastGeneric\"><text>"
+                + Esc(title.Length > 120 ? title.Substring(0, 120) : title) + "</text><text>" + Esc(body.Length > 400 ? body.Substring(0, 400) : body) + "</text></binding></visual></toast>";
+            // The text travels in environment variables, never in the script. Only an answer that says they are
+            // turned off counts as not allowed: for a name Windows hasn't shown anything for yet, it answers nothing.
+            var script = string.Join("; ", new[] {
+                "$ErrorActionPreference = 'Stop'",
+                "[Windows.UI.Notifications.ToastNotificationManager, Windows.UI.Notifications, ContentType = WindowsRuntime] > $null",
+                "[Windows.Data.Xml.Dom.XmlDocument, Windows.Data.Xml.Dom.XmlDocument, ContentType = WindowsRuntime] > $null",
+                "$n = [Windows.UI.Notifications.ToastNotificationManager]::CreateToastNotifier($env:BATON_TOAST_ID)",
+                "$s = $null; try { $s = $n.Setting } catch { }",
+                "if ($s -ne $null -and $s -ne [Windows.UI.Notifications.NotificationSetting]::Enabled) { [Console]::Error.WriteLine('Windows says: ' + $s); exit 3 }",
+                "$x = New-Object Windows.Data.Xml.Dom.XmlDocument",
+                "$x.LoadXml($env:BATON_TOAST_XML)",
+                "$t = [Windows.UI.Notifications.ToastNotification]::new($x)",
+                "$t.Tag = $env:BATON_TOAST_TAG",
+                "[Console]::Out.WriteLine('handed on'); [Console]::Out.Flush()",
+                "try { $n.Show($t) } catch { [Console]::Error.WriteLine('Show: ' + $_.Exception.Message); exit 4 }",
+                "Start-Sleep -Milliseconds 500",
+                "$kept = @([Windows.UI.Notifications.ToastNotificationManager]::History.GetHistory($env:BATON_TOAST_ID) | Where-Object { $_.Tag -eq $env:BATON_TOAST_TAG })",
+                "if ($kept.Count -eq 0) { [Console]::Error.WriteLine('Windows kept nothing'); if ($s -eq $null) { exit 4 }; exit 5 }",
+                "exit 0" });
+            bool handedOn = false;
+            try
+            {
+                var psi = new ProcessStartInfo("powershell.exe", "-NoProfile -NonInteractive -Command \"" + script + "\"") { UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true };
+                psi.EnvironmentVariables["BATON_TOAST_ID"] = Id;
+                psi.EnvironmentVariables["BATON_TOAST_XML"] = xml;
+                psi.EnvironmentVariables["BATON_TOAST_TAG"] = tag;
+                using (var p = Process.Start(psi))
+                {
+                    p.OutputDataReceived += (s, e) => { if (e.Data != null && e.Data.Trim() == "handed on") handedOn = true; };
+                    p.BeginOutputReadLine();
+                    if (!p.WaitForExit(15000)) { try { p.Kill(); } catch (Exception) { } return handedOn ? 5 : 4; }
+                    p.WaitForExit();
+                    return p.ExitCode == 0 || p.ExitCode == 3 || p.ExitCode == 4 ? p.ExitCode : handedOn ? 5 : 4;
+                }
+            }
+            catch (Exception) { return handedOn ? 5 : 4; }
+        }
+    }
+
     static class Icons
     {
         public static Icon App() { return Draw(32, "idle"); }
@@ -1569,6 +1730,9 @@ namespace CliBaton
     {
         [DllImport("dwmapi.dll")] static extern int DwmSetWindowAttribute(IntPtr hwnd, int attr, ref int value, int size);
         [DllImport("user32.dll")] public static extern bool DestroyIcon(IntPtr handle);
+        /// <summary>The same name as the Start menu shortcut's, so the app, its taskbar button and its notifications are one.</summary>
+        [DllImport("shell32.dll", CharSet = CharSet.Unicode)] public static extern int SetCurrentProcessExplicitAppUserModelID(string id);
+        [DllImport("user32.dll")] public static extern bool AllowSetForegroundWindow(int processId);
         [DllImport("kernel32.dll", CharSet = CharSet.Unicode)] static extern IntPtr CreateJobObject(IntPtr attrs, string name);
         [DllImport("kernel32.dll")] static extern bool SetInformationJobObject(IntPtr job, int infoClass, ref ExtendedLimits info, int size);
         [DllImport("kernel32.dll")] static extern bool AssignProcessToJobObject(IntPtr job, IntPtr process);

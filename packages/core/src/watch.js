@@ -27,6 +27,7 @@ import { readRelay, relayActive } from "./relay.js";
 import { projectStateDir } from "./project-folder.js";
 import { codexUsage } from "./limit-soon.js";
 import { agyDirs, agySessions, agyStamp, agyWall } from "./agy-store.js";
+import { openCodeDbPath, openCodeLook, openCodeStamp } from "./opencode-db.js";
 
 const CLAUDE_HINT = '"rate_limit"';
 const CODEX_HINT = '"rate_limits"';
@@ -106,11 +107,12 @@ export function watchWalls(o) {
     if (w.stopped !== false) { st.wall = { ...w, cwd, sessionId: w.sessionId ?? st.sessionId ?? null, file, ...(helper ? { helper } : {}) }; st.wallAt = now(); }
     // Codex tells of one wall twice, 100% used and then the turn it cut off, with reset times that
     // differ by seconds. The second is news only because the work stopped (D-227).
-    const place = `${w.tool}|${cwd ?? ""}`, prev = last.get(place);
+    // In OpenCode each company has a limit of its own.
+    const place = `${w.tool}${w.tool === "opencode" ? `:${company(w.model)}` : ""}|${cwd ?? ""}`, prev = last.get(place);
     const same = prev && (w.until == null || prev.until == null ? (w.ts ?? now()) < (prev.until ?? (prev.ts ?? 0) + 3600000) : Math.abs(w.until - prev.until) < SAME_WALL_MS);
     if (same && (prev.stopped !== false || w.stopped === false)) return;
     const until = same ? prev.until ?? w.until : w.until;
-    const key = `${place}|${until ?? ""}|${w.stopped === false ? "full" : "stopped"}`;
+    const key = `${place}|${until ?? `at ${w.ts ?? ""}`}|${w.stopped === false ? "full" : "stopped"}`;
     if (seen.has(key)) return;
     seen.add(key);
     last.set(place, { ...w, until });
@@ -220,10 +222,26 @@ export function watchWalls(o) {
       if (w && w.ts !== st.wall?.ts) emit(w, st, s.file);
     }
   }
+  // OpenCode (D-413): its database and its log. It writes nothing while it waits for a limit, so a session that may be
+  // waiting is looked at again until that is clear.
+  let ocSaw = null, ocAt = 0, ocAgain = false;
+  function lookAtOpenCode() {
+    const stamp = openCodeStamp(env);
+    if ((stamp === ocSaw && !ocAgain) || now() - ocAt < (o.agyMs ?? AGY_MS)) return;
+    const { sessions, walls, soon } = openCodeLook(env, { since: Math.max(startedAt - SKEW_MS, now() - IDLE_MS), now: now() });
+    ocSaw = stamp; ocAt = now(); ocAgain = soon;
+    for (const s of sessions) {
+      const key = `opencode|${s.id}`, st = files.get(key) ?? { tool: "opencode" }, w = walls.find((x) => x.sessionId === s.id);
+      Object.assign(st, { cwd: s.cwd, sessionId: s.id, seen: w?.ts ?? s.at });
+      files.set(key, st);
+      if (w && w.ts !== st.wall?.ts) emit(w, st, w.file);
+    }
+  }
   let ticks = 0;
   function sweep() {
     const full = ++ticks % FULL_EVERY === 0;
     try { lookAtAgy(); } catch (e) { o.onError?.(e); }
+    try { lookAtOpenCode(); } catch (e) { o.onError?.(e); }
     for (const [tool, root] of missing.filter(([, r]) => existsSync(r))) {
       missing = missing.filter(([, r]) => r !== root);
       live.push([tool, root]);
@@ -232,7 +250,7 @@ export function watchWalls(o) {
       listDir(root, tool, false);
     }
     for (const [f, st] of files) {
-      if (st.tool === "agy") continue;
+      if (st.tool === "agy" || st.tool === "opencode") continue;
       let size;
       try { size = statSync(f).size; } catch { files.delete(f); continue; }
       if (size !== st.offset) scan(f, st.tool);
@@ -264,7 +282,7 @@ export function watchWalls(o) {
   return {
     busy: (wall) => { sweep(); return here(wall).some(([f, st]) => (wall.helper || f !== wall.file) && !stoppedNow(st) && now() - st.seen < BUSY_MS); },
     lastStopped: (wall) => here(wall).filter(([, st]) => stoppedNow(st)).map(([, st]) => st).sort((a, b) => b.wallAt - a.wallAt)[0]?.wall ?? wall,
-    get watching() { return (o.events === false ? live.length : watchers.length) + (agyDirs(env).some((d) => existsSync(d)) ? 1 : 0); },
+    get watching() { return (o.events === false ? live.length : watchers.length) + (agyDirs(env).some((d) => existsSync(d)) ? 1 : 0) + (existsSync(openCodeDbPath(env)) ? 1 : 0); },
     scan,
     sweep,
     close() { clearInterval(evict); if (poll) clearInterval(poll); for (const w of watchers) w.close(); files.clear(); dirs.clear(); }
@@ -330,7 +348,8 @@ export function wallInLog(file, tool, since = 0) {
   } finally { closeSync(fd); }
 }
 
-const TOOL_NAMES = { claude: "Claude Code", codex: "Codex", agy: "Antigravity" };
+const TOOL_NAMES = { claude: "Claude Code", codex: "Codex", agy: "Antigravity", opencode: "OpenCode" };
+const company = (model) => String(model ?? "").split("/")[0];
 const isGemini = (model) => /^gemini/i.test(String(model ?? ""));
 
 /**
@@ -341,16 +360,22 @@ const isGemini = (model) => /^gemini/i.test(String(model ?? ""));
  * @returns {{cooled: string[], relay: "started"|"waiting"|"running"|"skipped"|null}}
  */
 export function actOnWall(gw, wall, { notify = () => {}, startRelay = null, refuse = () => null, note = null, now = Date.now, fallbackMs = 3600000 } = {}) {
-  // Antigravity counts its Gemini models and the others (Claude, GPT) apart: only those that ran out rest.
-  const ids = Object.values(gw.config.targets).filter((t) => t.adapter === wall.tool && (!wall.model || !t.model || isGemini(t.model) === isGemini(wall.model))).map((t) => t.id);
+  // Antigravity counts its Gemini models and the others (Claude, GPT) apart, and in OpenCode each company has its own
+  // limit: only those that ran out rest.
+  const shared = wall.tool === "opencode" ? (m) => company(m) === company(wall.model) : (m) => isGemini(m) === isGemini(wall.model);
+  const ids = Object.values(gw.config.targets).filter((t) => t.adapter === wall.tool && (!wall.model || !t.model || shared(t.model))).map((t) => t.id);
   const until = wall.until && wall.until > now() ? wall.until : now() + fallbackMs;
   for (const t of ids) gw.state.setCooldown([t], { until, cls: "quota", code: "QUOTA_LIMIT", reason: wall.reason, provider: gw.config.targets[t].provider });
   const name = TOOL_NAMES[wall.tool] ?? wall.tool;
   // A weekly limit resets days from now: then with the day.
   const when = new Date(until).toLocaleString([], { ...(until - now() > 20 * 3600000 ? { weekday: "short" } : {}), hour: "numeric", minute: "2-digit" });
+  // Not every company says when (OpenCode): then no time is named. And OpenCode may be waiting for it by itself: a relay
+  // beside that would have two agents in one folder once it goes on (D-413). The fixed words stay in each message: a
+  // problem report keeps only those (D-347).
+  const any = wall.tool === "opencode", on = any && wall.model ? ` on ${wall.model}` : "", resets = wall.until || !any ? ` (resets ${when})` : "";
   let relay = null, no = null;
   // Used up but not cut off: the work may be finished, so nothing is started for it (D-227).
-  if (startRelay && wall.cwd && wall.stopped !== false) {
+  if (startRelay && wall.cwd && wall.stopped !== false && !wall.waits && !wall.byHand) {
     if (relayActive(readRelay({ stateDir: projectStateDir(wall.cwd) }))) relay = "running";
     else if ((no = refuse(wall))) relay = "skipped";
     else { const r = startRelay(wall); relay = r === "waiting" ? r : r && r !== "skipped" ? "started" : "skipped"; }
@@ -360,12 +385,14 @@ export function actOnWall(gw, wall, { notify = () => {}, startRelay = null, refu
     ? (relay === "started" ? `${name} stopped before its limit (resets ${when}). Starting a relay to finish the task on your other agents${where}.`
       : relay === "running" ? `${name} stopped before its limit (resets ${when}). The relay${where} carries on with your other agents.`
       : `${name} stopped before its limit (resets ${when}), but no relay was started${no ? `: ${no.why}` : ""}. To carry on now with another agent: cli-baton continue${where}.`)
+    : wall.waits ? `${name} hit its limit${on}${resets}. It waits for the reset by itself and then goes on. To let another agent finish it now, press Esc in ${name}, then: cli-baton relay --pickup --from ${wall.tool}${where}.`
+    : wall.byHand ? `${name} hit its limit${on}${resets}, and you stopped it there. To let another agent finish the task: cli-baton relay --pickup --from ${wall.tool}${where}.`
     : relay === "started"
-    ? `${name} hit its limit (resets ${when}). Starting a relay to finish the task on your other agents${where}.`
-    : relay === "waiting" ? `${name} hit its limit (resets ${when}). Another session is still working${where}, so the relay starts when that one stops.`
-    : relay === "running" ? `${name} hit its limit (resets ${when}). The relay${where} carries on with your other agents.`
-    : no ? `${name} hit its limit (resets ${when}), and cli-baton can't finish the task by itself: ${no.why}.${no.hint ? ` ${no.hint}` : ""} To carry on now with another agent: cli-baton continue${where}.`
-    : `${name} hit its limit (resets ${when}). Continue elsewhere: cli-baton continue, or cli-baton relay --pickup${where}.`;
+    ? `${name} hit its limit${on}${resets}. Starting a relay to finish the task on your other agents${where}.`
+    : relay === "waiting" ? `${name} hit its limit${on}${resets}. Another session is still working${where}, so the relay starts when that one stops.`
+    : relay === "running" ? `${name} hit its limit${on}${resets}. The relay${where} carries on with your other agents.`
+    : no ? `${name} hit its limit${on}${resets}, and cli-baton can't finish the task by itself: ${no.why}.${no.hint ? ` ${no.hint}` : ""} To carry on now with another agent: cli-baton continue${where}.`
+    : `${name} hit its limit${on}${resets}. Continue elsewhere: cli-baton continue, or cli-baton relay --pickup${where}.`;
   const said = note ? `${message} ${note}` : message;
   if (!wall.followUp || relay) notify({ title: `cli-baton: ${wall.handover ? `${name} handed over` : `${name} hit its limit`}`, message: said });
   return { cooled: ids, relay, until, message: said };

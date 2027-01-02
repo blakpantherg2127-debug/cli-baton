@@ -319,7 +319,7 @@ test("the running watcher: your takeover setting starts a relay at a limit, at o
   const waitFor = async (re, ms = 30000) => { const end = Date.now() + ms; while (Date.now() < end) { if (re.test(read())) return true; await new Promise((r) => setTimeout(r, 200)); } return false; };
   const wall = (cwd, id) => appendFileSync(join(projects, `${id}.jsonl`), JSON.stringify({ type: "assistant", timestamp: new Date().toISOString(), cwd, sessionId: id, error: "rate_limit", quotaLimits: { status: "rejected", rateLimitType: "five_hour", resetsAt: Math.floor(Date.now() / 1000) + 3600 }, message: { content: [{ type: "text", text: "You've hit your limit" }] } }) + "\n");
   try {
-    assert.ok(await waitFor(/Watching Claude Code, Codex and Antigravity/), read());
+    assert.ok(await waitFor(/Watching Claude Code, Codex, Antigravity and OpenCode/), read());
     // Off (the default): a notification only.
     wall(work, "s1");
     assert.ok(await waitFor(/Continue elsewhere/), read());
@@ -355,7 +355,7 @@ test("installed with --relay, takeover is on until you or a project turn it off:
   const waitFor = async (re, ms = 30000) => { const end = Date.now() + ms; while (Date.now() < end) { if (re.test(read())) return true; await new Promise((r) => setTimeout(r, 200)); } return false; };
   const wall = (cwd, id) => appendFileSync(join(projects, `${id}.jsonl`), JSON.stringify({ type: "assistant", timestamp: new Date().toISOString(), cwd, sessionId: id, error: "rate_limit", quotaLimits: { status: "rejected", rateLimitType: "five_hour", resetsAt: Math.floor(Date.now() / 1000) + 3600 }, message: { content: [{ type: "text", text: "limit" }] } }) + "\n");
   try {
-    assert.ok(await waitFor(/Watching Claude Code, Codex and Antigravity/), read());
+    assert.ok(await waitFor(/Watching Claude Code, Codex, Antigravity and OpenCode/), read());
     wall(tmp("settings-start-off-"), "o1");
     assert.ok(await waitFor(/no relay in .*settings-start-off-.*: takeover is off \(your settings\)/), read());
     // Not turned off by you, but by the project.
@@ -378,7 +378,7 @@ test("the app's watcher, started without --relay, follows a start at login that 
   const waitFor = async (re, ms = 30000) => { const end = Date.now() + ms; while (Date.now() < end) { if (re.test(read())) return true; await new Promise((r) => setTimeout(r, 200)); } return false; };
   const wall = (cwd, id) => appendFileSync(join(projects, `${id}.jsonl`), JSON.stringify({ type: "assistant", timestamp: new Date().toISOString(), cwd, sessionId: id, error: "rate_limit", quotaLimits: { status: "rejected", rateLimitType: "five_hour", resetsAt: Math.floor(Date.now() / 1000) + 3600 }, message: { content: [{ type: "text", text: "You've hit your limit" }] } }) + "\n");
   try {
-    assert.ok(await waitFor(/Watching Claude Code, Codex and Antigravity/), read());
+    assert.ok(await waitFor(/Watching Claude Code, Codex, Antigravity and OpenCode/), read());
     const work = tmp("settings-app-work-"); spawnSync("git", ["init", "-q"], { cwd: work });
     wall(work, "a1");
     assert.ok(await waitFor(/started relay \(pid \d+\) in /), read());
