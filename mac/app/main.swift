@@ -151,7 +151,8 @@ final class Engine {
             let d = h.availableData
             if d.isEmpty { h.readabilityHandler = nil; return }
             guard let s = String(data: d, encoding: .utf8) else { return }
-            lock.lock(); buffer += s; let text = buffer; lock.unlock()
+            lock.lock(); buffer += s; let text = buffer; let done = answered; lock.unlock()
+            if done { return }
             if let m = text.range(of: #"http://127\.0\.0\.1:\d+/#token=[\w-]+"#, options: .regularExpression) {
                 let found = String(text[m])
                 let parts = found.components(separatedBy: "/#token=")
@@ -297,10 +298,11 @@ enum Icon {
             baton.move(to: NSPoint(x: 4, y: 4)); baton.line(to: NSPoint(x: 11.5, y: 11.5))
             baton.lineWidth = 2.6; baton.lineCapStyle = .round
             if mood == "paused" {
-                let outline = NSBezierPath(); outline.move(to: NSPoint(x: 4, y: 4)); outline.line(to: NSPoint(x: 11.5, y: 11.5))
-                outline.lineWidth = 2.6; outline.lineCapStyle = .round
-                outline.stroke()
-                NSColor.clear.set()
+                // Paused: the baton faint, and a pause sign where the dot goes.
+                NSColor.black.withAlphaComponent(0.4).set()
+                baton.stroke()
+                NSColor.black.set()
+                for x in [11.6, 14.6] { NSBezierPath(roundedRect: NSRect(x: x, y: 10.5, width: 1.9, height: 6), xRadius: 0.9, yRadius: 0.9).fill() }
             } else { baton.stroke() }
             let ring = NSBezierPath(ovalIn: NSRect(x: 11, y: 11, width: 5.5, height: 5.5))
             switch mood {
@@ -433,6 +435,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
                     self.smokeFacts["startingAt2s"] = self.page?.view.url == nil && !self.starting.isHidden
                     if let rep = v.bitmapImageRepForCachingDisplay(in: v.bounds) {
                         v.cacheDisplay(in: v.bounds, to: rep)
+                        // How light the window is away from the words: an empty white window is what this guards against.
+                        if let c = rep.colorAt(x: 20, y: 60)?.usingColorSpace(.deviceRGB) { self.smokeFacts["startingLightness"] = Double(c.brightnessComponent) }
                         if let png = rep.representation(using: .png, properties: [:]) { try? png.write(to: URL(fileURLWithPath: out + ".starting.png")) }
                     }
                 }
@@ -472,7 +476,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         starting.textColor = NSColor(calibratedWhite: 0.85, alpha: 1)
         starting.font = NSFont.systemFont(ofSize: 15)
         starting.translatesAutoresizingMaskIntoConstraints = false
+        // The night's own blue behind the page, so a slow first start shows Starting… on it and not on white.
+        let night = NSColor(srgbRed: 11 / 255, green: 16 / 255, blue: 48 / 255, alpha: 1)
+        window.backgroundColor = night
         let box = NSView()
+        box.wantsLayer = true
+        box.layer?.backgroundColor = night.cgColor
         pageBox = box
         box.addSubview(starting)
         strip.translatesAutoresizingMaskIntoConstraints = false

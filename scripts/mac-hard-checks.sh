@@ -75,6 +75,7 @@ slow)
   for i in $(seq 90); do kill -0 $p 2>/dev/null || break; sleep 1; done
   kill $p 2>/dev/null; pkill -f stand-in-engine.mjs; cat "$D/smoke.json"
   node -e 'const r=JSON.parse(require("fs").readFileSync(process.argv[1],"utf8")); process.exit(r.startingAt2s===true && r.ok ? 0 : 1)' "$D/smoke.json" || fail "2 seconds after the window showed, it didn't say Starting… (or no screen came after)"
+  node -e 'const r=JSON.parse(require("fs").readFileSync(process.argv[1],"utf8")); process.exit(typeof r.startingLightness==="number" && r.startingLightness < 0.4 ? 0 : 1)' "$D/smoke.json" || fail "while starting, the window was light, not the night's blue behind Starting… (lightness $(node -p 'JSON.parse(require("fs").readFileSync(process.argv[1],"utf8")).startingLightness' "$D/smoke.json"))"
   ok "while the dashboard was still starting, the window said Starting…; the first screen came after $(node -e 'console.log(Math.round(JSON.parse(require("fs").readFileSync(process.argv[1],"utf8")).timings.firstState))' "$D/smoke.json") ms" ;;
 again)
   CLI_BATON_APP_TEST_KILL=dashboard "$EXE" --smoke-test "$D/smoke.json" & p=$!
@@ -104,7 +105,10 @@ idle)
   ok "hidden at login, it used $share% of the processor" ;;
 memory)
   CLI_BATON_APP_LET_GO_AFTER=2 "$EXE" --memory-test "$D/phase.txt" & app=$!
-  measure() { sleep 8; local r; r=$(tree $app | sum); read -r n mb _ <<<"$r"; printf '%-10s %3s processes, %5s MB in RAM\n' "$1" "$n" "$mb"; eval "mem_$1=$mb"; }
+  # WebKit's page processes (WebContent) hold what the page holds; Node's dashboard and watcher stay while hidden.
+  pages() { ps -axo rss=,command= | awk '/com\.apple\.WebKit\.WebContent/ { n++; r += $1 } END { printf "%d %d\n", n, r / 1024 }'; }
+  measure() { sleep 8; local r w; r=$(tree $app | sum); w=$(pages); read -r n mb _ <<<"$r"; read -r wn wmb <<<"$w"
+    printf '%-10s %3s processes, %5s MB in RAM, of which %s page processes with %s MB\n' "$1" "$n" "$mb" "$wn" "$wmb"; eval "mem_$1=$mb; pages_$1=$wn; pmb_$1=$wmb"; }
   last=""; back=""
   for i in $(seq 240); do
     ph=$(cat "$D/phase.txt" 2>/dev/null)
@@ -119,9 +123,13 @@ memory)
   [ -n "${mem_open:-}" ] && [ -n "${mem_hidden:-}" ] || fail "the memory test didn't reach its phases (last: $last)"
   [ "$last" = done ] || [ -n "$back" ] || fail "the memory test didn't finish (last: $last)"
   [ "${back:--1}" -ge 0 ] || fail "the page didn't come back after the window was shown again"
-  [ "$mem_hidden" -le $((mem_open * 6 / 10)) ] || fail "hidden, it still held more than 60% of the memory it used open ($mem_hidden of $mem_open MB)"
+  # On Windows WebView2 is most of the memory, so the check there wants 60% of it gone. Here WebKit's page is a
+  # fifth of it and Node's dashboard and watcher the rest, and they stay to watch for limits: so the page's own
+  # processes must be gone, and what they held with them.
+  [ "$pages_hidden" -eq 0 ] || fail "hidden, $pages_hidden of WebKit's page processes still ran ($pmb_hidden MB)"
+  [ "$mem_hidden" -le $((mem_open - pmb_open * 8 / 10)) ] || fail "hidden, it let go of less than what the page held ($mem_hidden of $mem_open MB; the page held $pmb_open MB)"
   [ "$back" -le 5000 ] || fail "the page took more than 5 seconds to come back ($back ms)"
-  ok "open $mem_open MB, hidden $mem_hidden MB, open again ${mem_openAgain:-?} MB; the page came back in $back ms" ;;
+  ok "open $mem_open MB (the page $pmb_open MB), hidden $mem_hidden MB with no page process, open again ${mem_openAgain:-?} MB; the page came back in $back ms" ;;
 icon)
   # Stand-in agents: Claude stops at its limit, Codex takes over and works for a few minutes.
   export CLAUDE_BIN="$CORE/src/testing/fake-cli.mjs" CODEX_BIN="$CORE/src/testing/fake-cli.mjs" FAKE_CLI_STATE="$D/fake" FAKE_CLI_SCENARIO="$D/scenario.json"
