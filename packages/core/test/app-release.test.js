@@ -27,6 +27,19 @@ test("the app, its installer and cli-baton carry one version", () => {
   assert.equal(lock, version, "package-lock.json");
 });
 
+// The Mac app's version is never typed: mac/build.sh writes package.json's into its Info.plist, where its update
+// check and the install line read it, and into the engine's marker.
+test("the Mac app takes its version from package.json when it is built", () => {
+  const plist = read("mac/app/Info.plist");
+  for (const key of ["CFBundleShortVersionString", "CFBundleVersion"]) {
+    assert.match(plist, new RegExp(`<key>${key}</key><string>@VERSION@</string>`), `${key} is filled in by the build`);
+  }
+  assert.doesNotMatch(plist, /<string>\d+\.\d+\.\d+<\/string>/, "no version typed in Info.plist");
+  const build = read("mac/build.sh");
+  assert.match(build, /version=\$\(node -p 'require\(process\.argv\[1\]\)\.version' "\$ROOT\/packages\/core\/package\.json"\)/);
+  assert.match(build, /sed "s\/@VERSION@\/\$version\/g" "\$ROOT\/mac\/app\/Info\.plist"/);
+});
+
 // The version was typed by hand in five files, which a release that changes package.json would have left behind:
 // a problem report would then name the version before it.
 test("reports, sessions and programs that ask are told the version in package.json", async () => {
@@ -41,7 +54,7 @@ test("reports, sessions and programs that ask are told the version in package.js
 });
 
 test("the release workflow starts only by hand, reads only, and publishes nothing", () => {
-  const w = read(".github/workflows/windows-release.yml");
+  const w = read(".github/workflows/release.yml");
   const on = w.slice(w.indexOf("\non:"), w.indexOf("\npermissions:"));
   assert.match(on, /workflow_dispatch:/);
   assert.doesNotMatch(on, /\b(push|pull_request|schedule|release|workflow_run):/, "no other trigger");
@@ -49,11 +62,31 @@ test("the release workflow starts only by hand, reads only, and publishes nothin
   assert.doesNotMatch(w, /: write\b/, "no write permission anywhere");
   assert.doesNotMatch(w, /gh release|releases\/|softprops|action-gh-release|upload-release-asset/, "nothing is published");
   // What someone types when starting it reaches a script only through an environment variable.
-  for (const line of w.split("\n").filter((l) => /\$\{\{\s*(github\.event\.)?inputs\./.test(l))) assert.match(line, /^\s+VERSION: \$\{\{ inputs\.version \}\}$/, line);
+  for (const line of w.split("\n").filter((l) => /\$\{\{\s*(github\.event\.)?inputs\./.test(l))) assert.match(line, /^\s+(VERSION: \$\{\{ inputs\.version \}\}|TRY: \$\{\{ inputs\.try \}\})$/, line);
   assert.match(w, /actions\/upload-artifact@/, "the installer is kept as an artifact");
   // RELEASING.md says to run it from the version's tag; started from main it would build whatever main holds
   // under that version's name (found reading the release steps as a newcomer).
-  assert.match(w, /\$env:GITHUB_REF -ne "refs\/tags\/v\$env:VERSION"/, "it checks that it runs from the tag vX.Y.Z");
+  assert.match(w, /\$env:TRY -ne "true" -and \$env:GITHUB_REF -ne "refs\/tags\/v\$env:VERSION"/, "it checks that it runs from the tag vX.Y.Z, unless it is only a try");
+  // A try (before the tag) names what it keeps -try, so it is never taken for the release's files.
+  assert.match(w, /try:\n\s+description: .*\n\s+type: boolean\n\s+default: false/);
+  for (const m of w.matchAll(/\n\s+name: (cli-baton-[^\n]+)/g)) assert.match(m[1], /-try' \|\| '' \}\}$/, m[1]);
+});
+
+// D-391: one workflow, one tag, both apps. The Mac app for both kinds of Mac checks the same tag and version, and
+// the files it keeps are the ones the install line and the app's own update ask for by name.
+test("the same release run builds the Mac app for Apple silicon and Intel, from the same tag", () => {
+  const w = read(".github/workflows/release.yml");
+  assert.match(w, /\n  installer:\n/, "the Windows installer");
+  const mac = w.slice(w.indexOf("\n  mac:\n"));
+  assert.ok(mac.length > 10, "a Mac job");
+  assert.match(mac, /arch: arm64/);
+  assert.match(mac, /arch: x64/);
+  assert.match(mac, /\[ "\$TRY" = true \] \|\| \[ "\$GITHUB_REF" = "refs\/tags\/v\$VERSION" \]/, "it checks that it runs from the tag vX.Y.Z, unless it is only a try");
+  assert.match(mac, /bash mac\/package\.sh/);
+  assert.match(mac, /actions\/upload-artifact@/);
+  const install = read("scripts/install-app.sh");
+  assert.match(install, /cli-baton-mac-\$ARCH\.zip/, "the install line asks for the file package.sh makes");
+  assert.match(read("mac/package.sh"), /cli-baton-mac-\$ARCH\.zip/);
 });
 
 // A disabled WinForms control draws its text in the system's grey, which is almost black on the setup
