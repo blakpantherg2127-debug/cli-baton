@@ -15,6 +15,12 @@ ditto -c -k --keepParent "$APP" "$zip"
 stage=$(mktemp -d)
 ditto "$APP" "$stage/cli-baton.app"
 ln -s /Applications "$stage/Applications"
-hdiutil create -quiet -volname "cli-baton" -srcfolder "$stage" -fs HFS+ -format UDZO -ov "$dmg"
+# hdiutil can answer "Resource busy" while macOS still holds the folder it just copied: then, and only then, again.
+for try in 1 2 3; do
+  if said=$(hdiutil create -volname "cli-baton" -srcfolder "$stage" -fs HFS+ -format UDZO -ov "$dmg" 2>&1); then break; fi
+  echo "hdiutil: $said" >&2
+  case "$said" in *"Resource busy"*) [ "$try" -lt 3 ] && { sleep 10; continue; } ;; esac
+  exit 1
+done
 rm -rf "$stage"
 for f in "$zip" "$dmg"; do (cd "$OUT" && shasum -a 256 "$(basename "$f")" > "$(basename "$f").sha256"); cat "$f.sha256"; done
