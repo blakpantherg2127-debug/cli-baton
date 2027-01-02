@@ -1,0 +1,121 @@
+#!/bin/bash
+# The two ways to get the Mac app (D-384), tried on GitHub's Mac machines with the zip and .dmg mac/package.sh
+# made: the install line (scripts/install-app.sh) installs into an Applications folder, the app it leaves has
+# no quarantine mark and opens the way a double-click does; a wrong checksum, a damaged app and an older
+# version are refused; a newer one replaces the running app; --uninstall takes it all away. Then the .dmg,
+# marked as a browser marks a download: macOS stops it, and a picture shows what it says.
+#
+#   bash scripts/mac-install-check.sh <folder with the zip and dmg> <arm64|x64> <folder for pictures>
+set -u
+ROOT=$(cd "$(dirname "$0")/.." && pwd)
+REL=$1 ARCH=$2 PICS=$3
+mkdir -p "$PICS"
+T=$(mktemp -d "${RUNNER_TEMP:-/tmp}/install-check.XXXX")
+export CLI_BATON_APP_DIR="$T/Applications" CLI_BATON_NO_OPEN=1 CLI_BATON_STATE_DIR="$T/state" CLI_BATON_CONFIG_DIR="$T/config" CLI_BATON_HOME="$T/no-install" CLI_BATON_NO_APP_COPIES=1
+APP="$CLI_BATON_APP_DIR/cli-baton.app"
+ZIP="$REL/cli-baton-mac-$ARCH.zip"; SUM=$(awk '{print $1}' "$ZIP.sha256")
+failed=0
+ok() { printf '✓ %s\n' "$1"; }
+bad() { printf '✗ %s\n' "$1"; [ -n "${2:-}" ] && printf '%s\n' "$2" | tail -30; failed=$((failed + 1)); }
+install() { CLI_BATON_APP_ZIP="$1" CLI_BATON_APP_SHA256="$2" sh "$ROOT/scripts/install-app.sh" 2>&1; }
+version() { defaults read "$APP/Contents/Info" CFBundleShortVersionString 2>/dev/null; }
+# A copy of the release's app with another version, signed ad hoc again as the build signs it.
+remake() { # <version> <out.zip>
+  local d; d=$(mktemp -d); ditto -x -k "$ZIP" "$d"
+  plutil -replace CFBundleShortVersionString -string "$1" "$d/cli-baton.app/Contents/Info.plist"
+  codesign --force --sign - --timestamp=none "$d/cli-baton.app" >/dev/null 2>&1
+  ditto -c -k --keepParent "$d/cli-baton.app" "$2"; rm -rf "$d"
+}
+opens() { # <smoke.json> : opened the way the Finder opens it, it shows its first screen
+  rm -f "$1"; open -n "$APP" --args --smoke-test "$1"
+  for _ in $(seq 1 240); do [ -s "$1" ] && break; sleep 0.5; done
+  [ -s "$1" ] && node -e 'process.exit(require(process.argv[1]).ok ? 0 : 1)' "$1"
+}
+
+out=$(install "$ZIP" "$SUM"); code=$?
+[ $code -eq 0 ] && [ -x "$APP/Contents/MacOS/cli-baton" ] && ok "the install line puts cli-baton $(version) in an Applications folder" || bad "the install line" "$out"
+marks=$(xattr -r -l "$APP" 2>/dev/null | grep -c com.apple.quarantine)
+[ "$marks" -eq 0 ] && ok "nothing in the app carries the quarantine mark, so macOS opens it without a warning" || bad "$marks files in the app carry the quarantine mark"
+opens "$T/first.json" && ok "opened the way a double-click opens it, it shows its first screen" || bad "opened with open, it didn't show its first screen" "$(cat "$T/first.json" 2>/dev/null)"
+sleep 5
+
+out=$(install "$ZIP" 0000000000000000000000000000000000000000000000000000000000000000); code=$?
+[ $code -ne 0 ] && printf '%s' "$out" | grep -q "Nothing was changed" && ok "a download whose SHA-256 differs is refused, and nothing changes" || bad "a wrong checksum" "$out"
+
+d=$(mktemp -d); ditto -x -k "$ZIP" "$d"; echo "changed" >> "$d/cli-baton.app/Contents/Resources/engine/packages/core/README.md"; ditto -c -k --keepParent "$d/cli-baton.app" "$T/damaged.zip"
+out=$(install "$T/damaged.zip" "$(shasum -a 256 "$T/damaged.zip" | awk '{print $1}')"); code=$?
+[ $code -ne 0 ] && printf '%s' "$out" | grep -q "damaged" && ok "an app whose files don't match its signature is refused" || bad "a damaged app" "$out"
+
+remake 0.0.1 "$T/older.zip"
+before=$(version)
+out=$(install "$T/older.zip" "$(shasum -a 256 "$T/older.zip" | awk '{print $1}')"); code=$?
+[ $code -eq 0 ] && [ "$(version)" = "$before" ] && ok "an older version doesn't replace a newer one" || bad "an older version" "$out"
+
+remake 99.0.0 "$T/newer.zip"
+open -n "$APP" --args --tray; sleep 8
+running=$(pgrep -f "$APP/Contents/MacOS/cli-baton" | wc -l | tr -d ' ')
+out=$(install "$T/newer.zip" "$(shasum -a 256 "$T/newer.zip" | awk '{print $1}')"); code=$?
+[ $code -eq 0 ] && [ "$(version)" = "99.0.0" ] && ! pgrep -f "$APP/Contents/MacOS/cli-baton" >/dev/null && ok "a newer version quits the running app ($running running) and takes its place" || bad "a newer version" "$out"
+
+# A download cut off anywhere runs nothing: `curl … | sh` runs what has arrived.
+remake 100.0.0 "$T/newest.zip"; NSUM=$(shasum -a 256 "$T/newest.zip" | awk '{print $1}')
+size=$(wc -c < "$ROOT/scripts/install-app.sh"); cut_bad=""
+for tenth in 1 2 3 4 5 6 7 8 9; do
+  n=$((size * tenth / 10))
+  head -c "$n" "$ROOT/scripts/install-app.sh" | CLI_BATON_APP_ZIP="$T/newest.zip" CLI_BATON_APP_SHA256="$NSUM" sh >/dev/null 2>&1
+  [ "$(version)" = "99.0.0" ] && [ -z "$(ls -A "$CLI_BATON_APP_DIR" | grep -v '^cli-baton.app$')" ] || cut_bad="$cut_bad $n"
+done
+[ -z "$cut_bad" ] && ok "the script cut off at any tenth of its length changes nothing" || bad "cut off after these bytes it changed something:$cut_bad" "$(ls -la "$CLI_BATON_APP_DIR")"
+
+# Stopped (Ctrl-C) between taking the old app away and putting the new one in: the old one is back.
+out=$(CLI_BATON_TEST_STOP_BETWEEN=1 CLI_BATON_APP_ZIP="$T/newest.zip" CLI_BATON_APP_SHA256="$NSUM" sh "$ROOT/scripts/install-app.sh" 2>&1); code=$?
+[ $code -ne 0 ] && [ "$(version)" = "99.0.0" ] && [ -z "$(ls -A "$CLI_BATON_APP_DIR" | grep -v '^cli-baton.app$')" ] && ok "stopped halfway through the update, the old app is back and nothing is left over" || bad "stopped halfway through the update" "$out$(ls -la "$CLI_BATON_APP_DIR")"
+
+# A task started from the app runs on its Node and files: the update and uninstalling wait, and change nothing.
+"$APP/Contents/Resources/node/bin/node" -e 'setTimeout(() => {}, 120000)' "$APP/Contents/Resources/engine/packages/core/bin/cli-baton.js" relay >/dev/null 2>&1 &
+task=$!; sleep 1
+out=$(install "$T/newest.zip" "$NSUM"); code=$?
+[ $code -ne 0 ] && [ "$(version)" = "99.0.0" ] && printf '%s' "$out" | grep -q "still running" && ok "with a task running, the update says so and changes nothing" || bad "an update with a task running" "$out"
+out=$(sh "$ROOT/scripts/install-app.sh" --uninstall 2>&1); code=$?
+[ $code -ne 0 ] && [ -d "$APP" ] && printf '%s' "$out" | grep -q "still running" && ok "with a task running, uninstalling says so and changes nothing" || bad "uninstalling with a task running" "$out"
+kill "$task" 2>/dev/null; wait "$task" 2>/dev/null
+
+# Another cli-baton installed from the terminal: uninstalling the app leaves its watcher at login, hooks and skills.
+WATCH="$HOME/Library/LaunchAgents/dev.clibaton.watch.plist"
+if [ ! -e "$WATCH" ]; then
+  mkdir -p "$(dirname "$WATCH")"; printf '<?xml version="1.0" encoding="UTF-8"?><plist version="1.0"><dict><key>Label</key><string>dev.clibaton.watch</string></dict></plist>\n' > "$WATCH"
+  mkdir -p "$T/other"; echo '{"method":"script"}' > "$T/other/.cli-baton-install.json"
+  out=$(CLI_BATON_HOME="$T/other" sh "$ROOT/scripts/install-app.sh" --uninstall 2>&1); code=$?
+  [ $code -eq 0 ] && [ ! -e "$APP" ] && [ -e "$WATCH" ] && printf '%s' "$out" | grep -q "Another cli-baton" && ok "with another cli-baton installed, uninstalling the app leaves that one's watcher at login" || bad "uninstalling with another cli-baton" "$out"
+  rm -f "$WATCH"
+  out=$(install "$ZIP" "$SUM")
+else
+  echo "  (skipped: this Mac already has cli-baton's watcher at login)"
+fi
+
+out=$(sh "$ROOT/scripts/install-app.sh" --uninstall 2>&1); code=$?
+[ $code -eq 0 ] && [ ! -e "$APP" ] && [ ! -e "$HOME/Library/Logs/cli-baton" ] && ok "--uninstall takes the app and its log away" || bad "--uninstall" "$out$(ls "$CLI_BATON_APP_DIR" "$HOME/Library/Logs/cli-baton" 2>&1)"
+
+# The .dmg, as a browser leaves it: the mark on the file, and on what is copied out of it.
+DMG="$REL/cli-baton-mac-$ARCH.dmg"
+cp "$DMG" "$T/from-browser.dmg"
+xattr -w com.apple.quarantine "0083;$(printf %x "$(date +%s)");Safari;$(uuidgen)" "$T/from-browser.dmg"
+mnt=$(mktemp -d)
+hdiutil attach -quiet -nobrowse -mountpoint "$mnt" "$T/from-browser.dmg"
+[ -d "$mnt/cli-baton.app" ] && [ -L "$mnt/Applications" ] && ok "the .dmg holds the app and a link to Applications" || bad "what the .dmg holds" "$(ls -la "$mnt")"
+mkdir -p "$CLI_BATON_APP_DIR"; ditto "$mnt/cli-baton.app" "$APP"
+hdiutil detach -quiet "$mnt"
+marks=$(xattr -r -l "$APP" 2>/dev/null | grep -c com.apple.quarantine)
+echo "  the app copied out of the marked .dmg: $marks files carry the quarantine mark"
+spctl --assess --type execute -vv "$APP" 2>&1 | sed 's/^/  Gatekeeper: /'
+open "$APP" 2>&1 | sed 's/^/  open: /'
+sleep 8
+screencapture -x "$PICS/gatekeeper-$ARCH.png" && echo "  a picture of the screen: gatekeeper-$ARCH.png"
+if pgrep -f "$APP/Contents/MacOS/cli-baton" >/dev/null; then echo "  the app started from the marked .dmg (macOS didn't stop it here)"; pkill -f "$APP/Contents/MacOS/cli-baton"; else ok "macOS stops the app from a browser's .dmg, as the docs say it will"; fi
+osascript -e 'tell application "System Events" to key code 53' >/dev/null 2>&1 || true
+xattr -dr com.apple.quarantine "$APP"
+opens "$T/after.json" && ok "with the mark taken away (what Open Anyway does), it opens" || bad "without the mark, it didn't open"
+sleep 5; rm -rf "$APP"
+
+[ $failed -eq 0 ] && echo "Both ways to get the app work on this Mac." || echo "$failed step(s) failed."
+exit $failed
