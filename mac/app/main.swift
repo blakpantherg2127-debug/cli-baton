@@ -349,6 +349,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         window.isReleasedWhenClosed = false
         window.delegate = self
         window.backgroundColor = NSColor(calibratedRed: 0.055, green: 0.07, blue: 0.13, alpha: 1)   // The night's sky, until the page draws
+        // The title bar in the dark, as on Windows: a light one sat above the night sky (seen in the first pictures).
+        window.appearance = NSAppearance(named: .darkAqua)
         window.setFrameAutosaveName("cli-baton main window")
         if !window.setFrameUsingName("cli-baton main window") { window.center() }
         let p = Page(app: self, panel: false)
