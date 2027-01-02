@@ -1,6 +1,6 @@
 {
   "name": "cli-baton",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "When Claude Code or Codex hits its usage limit, another agent finishes the job.",
   "type": "module",
   "license": "MIT",
