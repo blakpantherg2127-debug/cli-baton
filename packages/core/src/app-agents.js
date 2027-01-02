@@ -69,7 +69,7 @@ const usedModels = async (gw) => new Set((await openCodeModelsUsed(gw.env)).map(
 export async function agentsOrder(gw) {
   syncTargets(gw);
   const c = await choices(gw), used = await usedModels(gw);
-  return { yours: c.yours, stamp: modelOrderStamp(gw), order: c.order.map((e) => row(e, "finishes", used)), more: c.more.map((e) => row(e, "unused", used)), checkOnly: c.checkOnly.map((e) => row(e, "checks", used)) };
+  return { yours: c.yours, stamp: modelOrderStamp(gw), opencode: Boolean(gw.config.targets.opencode), order: c.order.map((e) => row(e, "finishes", used)), more: c.more.map((e) => row(e, "unused", used)), checkOnly: c.checkOnly.map((e) => row(e, "checks", used)) };
 }
 
 /** Another OpenCode model by part of its name (at most 15), or an agent already here that fits it. */
