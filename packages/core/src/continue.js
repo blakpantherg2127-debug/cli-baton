@@ -7,11 +7,12 @@ import { many } from "./words.js";
 import { join, dirname, basename, resolve } from "node:path";
 import { tmpdir } from "node:os";
 import { readFileSync, statSync, existsSync } from "node:fs";
-import { sessionLog, latestSession, claudeProjectsDir, codexSessionsDir, claudeSlug, realPath } from "./locate.js";
+import { PICKED_UP, sessionLog, latestSession, claudeProjectsDir, codexSessionsDir, claudeSlug, realPath } from "./locate.js";
 import { GatewayError } from "./errors.js";
 import { fromClaudeCode, fromCodexRollout, unknownNote } from "./spec.js";
 import { fromPiSession, fromOpenCodeExport } from "./agent-logs.js";
 import { openCodeDbSessions, exportFileFromDb, openCodeWalls } from "./opencode-db.js";
+import { piWalls } from "./pi-sessions.js";
 import { agyActivityMs, peopleSessions, pickAgySession } from "./acp-sessions.js";
 import { agyRecords, agySessions, agyWall } from "./agy-store.js";
 import { agyBin } from "./adapters/agy.js";
@@ -29,7 +30,7 @@ const MAX_AUTO_SWITCHES = 3;
 // Errors that mean "this agent can't go on right now" rather than "this request is wrong".
 const SWITCHABLE = new Set(["quota", "transient", "timeout"]);
 
-const TOOL_NAMES = { claude: "Claude Code", codex: "Codex", gemini: "Gemini CLI", agy: "Antigravity", opencode: "OpenCode", pi: "Pi" };
+const TOOL_NAMES = { ...PICKED_UP, gemini: "Gemini CLI" };
 // Agents that work best for continuing a coding task, in order. Anything else agent-capable follows.
 // Antigravity, on its own plan, before Gemini CLI, on a key that costs by the token or has a small daily quota (D-397).
 const PREFERENCE = ["codex", "claude", "agy", "gemini-cli", "acp"];
@@ -64,10 +65,11 @@ export function learnedOrder(gw, targets, { goal, cwd, info } = {}) {
   return r.order;
 }
 
-/** The wall an interactive agent hit in its own log after `since`, or null (Claude Code, Codex, Antigravity and OpenCode). */
+/** The wall an interactive agent hit in its own log after `since`, or null. */
 function wallAfter(tool, cwd, env, since) {
   if (tool === "agy") { const s = agySessions(env, { since: since - 5000 }).find((x) => x.person && sameFolder(x.cwd, cwd)); return s ? agyWall(s) : null; }
   if (tool === "opencode") return openCodeWalls(env, { since: since - 5000 }).find((w) => w.ts >= since - 5000 && sameFolder(w.cwd, cwd)) ?? null;
+  if (tool === "pi") return piWalls(env, { since: since - 5000 }).find((w) => w.ts >= since - 5000 && sameFolder(w.cwd, cwd)) ?? null;
   if (tool !== "claude" && tool !== "codex") return null;
   const log = latestSession(cwd, { from: tool, env });
   if (!log || log.mtime < since - 5000) return null;
@@ -164,7 +166,7 @@ const sameFolder = (a, b) => { const n = (p) => { const r = realPath(resolve(Str
 export function pickupFolder(cwd, { from = null, file = null, env = process.env } = {}) {
   if (inGit(cwd)) return null;
   const s = file ? { tool: from, file } : latestSession(cwd, { from: from ?? undefined, env });
-  if (!s || !["claude", "codex", "agy", "opencode"].includes(s.tool)) return null;
+  if (!s || !PICKED_UP[s.tool]) return null;
   let edited;
   try { edited = recordsOf(s.tool, s.tool === "claude" ? sessionLog(s.file) : s.file).filter((r) => r.type === "file" && r.path).map((r) => String(r.path)); } catch { return null; }
   const { folder, several } = workFolder(cwd, edited);
@@ -205,7 +207,7 @@ export async function pickUp(gw, o) {
   const env = o.env ?? process.env;
   let source;
   if (o.file) {
-    if (!["claude", "codex", "agy", "pi", "opencode"].includes(o.from)) throw new GatewayError("--file needs --from claude|codex|agy|pi|opencode", { code: "INVALID_REQUEST" });
+    if (!PICKED_UP[o.from]) throw new GatewayError("--file needs --from claude|codex|agy|pi|opencode", { code: "INVALID_REQUEST" });
     const file = o.from === "claude" ? sessionLog(o.file) : o.file;
     const records = o.from === "agy" ? agyRecords(file, { cwd: o.cwd }) : null;
     if (records && !records.length) throw new GatewayError(`there is no Antigravity conversation cli-baton can read in ${file}`, { code: "INVALID_REQUEST", hint: "Run `cli-baton continue --from agy` in the project's folder: it takes your newest Antigravity session there." });
@@ -247,7 +249,7 @@ export async function pickUp(gw, o) {
       }
     }
     if (!source) {
-      throw new GatewayError(`no ${o.from ? TOOL_NAMES[o.from] : "Claude Code, Codex, Antigravity or OpenCode"} session found for ${o.cwd}`, {
+      throw new GatewayError(`no ${o.from ? TOOL_NAMES[o.from] : "Claude Code, Codex, Antigravity, OpenCode or Pi"} session found for ${o.cwd}`, {
         code: "INVALID_REQUEST",
         hint: `cli-baton looked in ${join(claudeProjectsDir(env), claudeSlug(o.cwd))}, ${codexSessionsDir(env)}${ofAgy.length || agyBin(env) ? " and Antigravity's sessions" : ""}. Run it from the folder where you used the agent, or pass --file <log> --from claude|codex.`
       });
@@ -463,7 +465,7 @@ const tsMs = (ts) => (typeof ts === "number" ? ts : Date.parse(ts));
  * The import's native record (the tool's own session id, no target) marks how far the log was read.
  */
 export function refreshImport(gw, id, source) {
-  if (!source?.file || !["claude", "codex", "agy", "opencode"].includes(source.tool)) return 0;
+  if (!source?.file || !PICKED_UP[source.tool]) return 0;
   const marks = gw.sessionStore.records(id)
     .filter((r) => r.type === "native" && !r.actor?.target && r.actor?.tool === source.tool && Number.isFinite(tsMs(r.ts)));
   if (!marks.length) return 0;

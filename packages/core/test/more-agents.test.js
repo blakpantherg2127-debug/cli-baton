@@ -116,8 +116,8 @@ test("Pi's sessions for a folder: the default per-folder directory, and a flat P
   const env = { HOME: home, USERPROFILE: home };
   assert.equal(piSessions(cwd, env)[0].id, "7f3c2a10-5b4e-4c1d-9a8f-2e6d0b1c3a55");
   assert.equal(latestSession(cwd, { from: "pi", env }).tool, "pi");
-  // Experimental: never picked when no tool is named.
-  assert.equal(latestSession(cwd, { env }), null);
+  // Also found when no tool is named: a person typed in it, in its own window (D-414).
+  assert.equal(latestSession(cwd, { env }).tool, "pi");
   const flat = mkdtempSync(join(tmpdir(), "pi-flat-"));
   writeFileSync(join(flat, "mine.jsonl"), log);
   writeFileSync(join(flat, "other.jsonl"), read("pi-session.jsonl"));

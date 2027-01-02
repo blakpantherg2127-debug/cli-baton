@@ -12,7 +12,7 @@ look first. Please include `cli-baton doctor` output in a bug report.
 | Antigravity (`agy`) | 1.6.7 | `agy acp` for work in your project; `agy -p --output-format json` for prompts and checks; sessions (app and terminal) read from `~/.gemini/antigravity` and `~/.gemini/antigravity-cli` | Real takeover from a Claude Code session, requirement checks and pickups; limit message read for real |
 | Gemini CLI | 0.74.0 (first verified on 0.73.0) | `gemini --output-format json -p ""`, prompt on stdin | Real headless runs; relay turns need the folder trusted (below) |
 | OpenCode | 1.18.18 | `opencode run --format json`, prompt on stdin; sessions (desktop app and CLI) read from its database, a limit it waits for from its log | Real edits and a takeover, on small tasks (DeepSeek V4 Pro); what it does and records at a limit, with a stand-in for the company: refused for good, without a time, "come back in 3 hours", Esc while it waits, and a helper agent that waits |
-| Pi | 1.11.0 | `pi --mode json`, prompt on stdin; sessions read from `~/.pi/agent/sessions` | Real edits and a takeover, on small tasks (Gemini 3.5 Flash-Lite) |
+| Pi | 1.11.0 | `pi --mode json`, prompt on stdin; sessions and their limits read from `~/.pi/agent/sessions` | Real edits and a takeover, on small tasks (Gemini 3.5 Flash-Lite); what it does and records at a limit, with a stand-in for the company: no credit, no quota, "come back in 3 hours", Esc between its tries, typed in its window, with the request on the command line, and as a script |
 
 Not tested yet: any agent on macOS or Linux (CI runs every test there, with scripted agents only),
 a real usage-limit reset observed end to end (limits are simulated in tests; the limit messages

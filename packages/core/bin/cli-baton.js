@@ -40,7 +40,7 @@ const when = (ms) => (ms ? new Date(ms).toLocaleString() : "");
 const HELP = `cli-baton: when your coding agent hits its usage limit, the task keeps going on your other agents.
 
 The main path
-  watch --install        once: from now on, notice when Claude Code, Codex, Antigravity or OpenCode hits its limit
+  watch --install        once: from now on, notice when one of your agents hits its usage limit
   continue               carry on yourself in the next agent, with the handoff loaded (--show: preview it)
   relay --pickup [--verify "npm test"]
                          finish the session that just stopped, unattended, on a branch of its own
@@ -166,7 +166,8 @@ const HELP_ALL = `cli-baton <command>
 
 The main path: watch, continue, relay
   watch [--relay auto|"npm test"] [--log file]
-                         notice when Claude Code, Codex, Antigravity or OpenCode hits its limit, even used directly
+                         notice when an agent hits its usage limit, even used directly (Claude Code, Codex,
+                         Antigravity, OpenCode, Pi)
                          (from their own log records): cli-baton routes around it until the reset
                          and notifies you. --relay also starts \`relay --pickup\` in that folder (auto: the check the session
                          or project shows; with none, the work is checked against what you asked).
@@ -293,7 +294,7 @@ Setting up and checking
                          the dashboard and report in a temp folder with a fake agent; no model call
   doctor [--live]        environment checks and what each installed CLI version supports;
                          --live also makes one tiny real call per backend (uses quota); it also
-                         reads the newest logs of Claude Code, Codex, Antigravity and OpenCode, unchanged, and names
+                         reads the newest log of each agent (never changing it) and names
                          any kind of record cli-baton doesn't know yet, with the CLI version
   status                 target states (ready / cooling until … / unavailable) and aliases
   detect                 list the CLIs and API keys found on this machine, and the aliases built from them
@@ -483,7 +484,7 @@ async function main() {
       if (watcher && !flags.has("--yes") && process.stdin.isTTY && process.stdout.isTTY) {
         const st = await import("../src/settings.js");
         if (st.settingsBroken()) console.log(`\n! ${st.settingsBroken()}`);
-        else if (!st.settingValue("takeover", { startup: (await import("../src/autostart.js")).startsRelays() }).value && await ask("\nWhen Claude Code, Codex, Antigravity or OpenCode stops at its usage limit, should cli-baton finish the task by itself on your other agents? (you can change it later: cli-baton settings)")) {
+        else if (!st.settingValue("takeover", { startup: (await import("../src/autostart.js")).startsRelays() }).value && await ask("\nWhen one of your agents stops at its usage limit, should cli-baton finish the task by itself on your other agents? (you can change it later: cli-baton settings)")) {
           st.setUserSetting("takeover", "on");
           console.log("✓ takeover is on: at a limit, the watcher starts a relay to finish the task.");
           await takeoverTurnedOn();
@@ -949,7 +950,7 @@ async function main() {
         return pb.startPolling({ dir: defaultSharedDir(), channel, act: pb.buttonActions({ sharedDir: defaultSharedDir(), resume: async ({ cwd, id }) => { const r = launchResume({ cwd, id: id ?? "" }); if (r?.pid) console.log(`  a phone button resumed the relay in ${cwd} (pid ${r.pid})`); return r; } }), onError: (e) => console.error(`watch: Telegram buttons: ${String(e?.message ?? e).replace(/bot\d+:[\w-]+/g, "bot<token>")}`) });
       })();
       const how = verify && settingsLib.settingValue("takeover", how0()).value ? `; a wall starts "relay --pickup${verify === "auto" ? "" : ` --verify ${JSON.stringify(verify)}`}" in that folder` : settingsLib.settingValue("takeover", how0()).value ? "; a wall starts a relay in that folder (your takeover setting)" : "";
-      console.log(`Watching Claude Code, Codex, Antigravity and OpenCode for usage limits${how}. Ctrl-C to stop.`);
+      console.log(`Watching Claude Code, Codex, Antigravity, OpenCode and Pi for usage limits${how}. Ctrl-C to stop.`);
       // A computer where none was used yet (found by a new user's first command, D-236): not an error.
       if (!w.watching) console.log("None of them has been used on this computer yet; watching starts with the first session.");
       const alive = setInterval(() => {}, 3600000); // with no folder to watch, nothing else keeps this running
@@ -1909,7 +1910,7 @@ Then run \`${SELF} detect\` again. \`${SELF} doctor\` explains anything that loo
         };
         try {
           console.log("A few questions; press Enter to keep what is in brackets.\n");
-          await askFor("takeover", "When Claude Code, Codex, Antigravity or OpenCode stops at its usage limit, should cli-baton finish the task by itself? (on/off)");
+          await askFor("takeover", "When one of your agents stops at its usage limit, should cli-baton finish the task by itself? (on/off)");
           await askFor("hand-over", "Near the limit (95%), may a session you use hand its task over before it is cut off? off (only a warning), ask (a Hand over now button) or auto");
           await askFor("permissions", "What may agents do without asking? auto (they check risky commands themselves), safe (edits and tests only) or full (anything)");
           await askFor("quiet-hours", "Hours with no phone messages, like 22:00-07:00 (none for any time)");

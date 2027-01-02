@@ -1,4 +1,4 @@
-// Does cli-baton still understand the agents' logs? (D-163) Claude Code, Codex, Antigravity and OpenCode change their
+// Does cli-baton still understand the agents' logs? (D-163) The agents change their
 // formats without notice. `cli-baton doctor` reads the newest local log of each, read-only, and says
 // whether every record kind in it is one cli-baton knows, naming the unknown ones and the CLI version
 // that wrote it, so a format change shows up on the day it happens rather than as a worse handoff.
@@ -8,7 +8,8 @@ import { join } from "node:path";
 import { claudeProjectsDir, codexSessionsDir } from "./locate.js";
 import { fromClaudeCode, fromCodexRollout, unknownNote } from "./spec.js";
 import { agyRecords, agySessions } from "./agy-store.js";
-import { fromOpenCodeExport } from "./agent-logs.js";
+import { fromOpenCodeExport, fromPiSession } from "./agent-logs.js";
+import { piFiles } from "./pi-sessions.js";
 import { openCodeNewest } from "./opencode-db.js";
 
 const MAX_BYTES = 64 * 1024 * 1024;
@@ -60,7 +61,7 @@ export function logHealth(env = process.env) {
       out.push({ tool: t.tool, name: t.name, found: true, file: f.file, mtime: f.mtime, error: String(e.message ?? e).slice(0, 200) });
     }
   }
-  return [...out, agyHealth(env), openCodeHealth(env)];
+  return [...out, agyHealth(env), openCodeHealth(env), piHealth(env)];
 }
 
 /** Antigravity's (D-398): files of another shape mean its limits aren't noticed either, so that is said. */
@@ -78,8 +79,20 @@ function openCodeHealth(env) {
   const s = openCodeNewest(env), is = { tool: "opencode", name: "OpenCode", version: s?.version ?? null };
   if (!s) return { ...is, found: false };
   const at = { ...is, found: true, mtime: s.at || Date.now() };
-  if (s.error) return { ...at, error: s.error };
-  const r = fromOpenCodeExport(JSON.stringify(s.data)), turns = r.filter((x) => x.type === "turn").length, unknown = r.unknownRecords ?? { count: 0, kinds: {} };
+  return s.error ? { ...at, error: s.error } : readable(at, () => fromOpenCodeExport(JSON.stringify(s.data)));
+}
+
+/** Pi's newest session file (D-414). */
+function piHealth(env) {
+  const is = { tool: "pi", name: "Pi", version: null };
+  const [f] = piFiles(env).map((file) => { try { return { file, mtime: statSync(file).mtimeMs }; } catch { return null; } }).filter(Boolean).sort((a, b) => b.mtime - a.mtime);
+  return f ? readable({ ...is, found: true, ...f }, () => fromPiSession(readFileSync(f.file, "utf8"))) : { ...is, found: false };
+}
+
+function readable(at, read) {
+  let r;
+  try { r = read(); } catch (e) { return { ...at, error: String(e.message ?? e).slice(0, 200) }; }
+  const turns = r.filter((x) => x.type === "turn").length, unknown = r.unknownRecords ?? { count: 0, kinds: {} };
   return turns ? { ...at, turns, unknown, note: unknownNote(unknown) } : { ...at, error: "nothing in its newest session could be read" };
 }
 

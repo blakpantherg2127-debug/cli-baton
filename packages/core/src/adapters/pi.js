@@ -22,6 +22,7 @@ export async function probePi(bin, env) {
     drivers: [{ id: "json", available: json, reason: json ? "headless `--mode json`" : "this version has no `--mode json`" }],
     selected: json ? "json" : null,
     noTools: helpHas(p.help, "--no-tools"),
+    named: helpHas(p.help, "--name"),
     features: { nativeResume: false, structuredOutput: false, streaming: json, quotaSignal: null, agentMode: true, acp: false }
   };
 }
@@ -37,12 +38,15 @@ const textOf = (content) => (Array.isArray(content) ? content : []).filter((c) =
 /** The provider's own sentence: Pi passes on its error as JSON inside JSON. */
 export function piError(text) {
   let said = String(text ?? "").trim(), code = null;
+  // "429: {…}": what it was answered with, in front.
+  const status = /^(\d{3}):?\s+(?=\{)/.exec(said);
+  if (status) { code = Number(status[1]); said = said.slice(status[0].length); }
   for (let i = 0; i < 4 && said.startsWith("{"); i++) {
     let j;
     try { j = JSON.parse(said); } catch { break; }
     const e = j?.error ?? j;
     if (typeof e?.message !== "string") break;
-    code = e.code ?? code;
+    code = Number.isInteger(e.code) ? e.code : code ?? e.code;
     said = e.message.trim();
   }
   return code != null && !said.includes(String(code)) ? `${said} (${code})` : said;
@@ -100,6 +104,8 @@ export default defineAdapter({
     // without edits gets only the reading tools.
     if (req.mode !== "agent") args.push(...(probe.noTools === false ? ["--tools", "read"] : ["--no-tools"]), "--no-session");
     else if (!req.allowEdits) args.push("--tools", "read,grep,find,ls");
+    // So its turns are told from your own sessions, in Pi's list too (D-414).
+    if (req.mode === "agent" && probe.named) args.push("--name", "cli-baton");
     for (const a of req.target.extraArgs ?? []) args.push(a);
     let prompt = req.prompt;
     if (req.schema) prompt += `\n\n${schemaInstructions(req.schema)}`;

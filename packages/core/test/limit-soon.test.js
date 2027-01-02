@@ -144,7 +144,7 @@ test("the running watcher warns before Codex's limit, once, and says how to hand
   const read = () => { try { return readFileSync(log, "utf8"); } catch { return ""; } };
   const waitFor = async (re, ms = 40000) => { const end = Date.now() + ms; while (Date.now() < end) { if (re.test(read())) return true; await new Promise((r) => setTimeout(r, 200)); } return false; };
   try {
-    assert.ok(await waitFor(/Watching Claude Code, Codex, Antigravity and OpenCode/), read());
+    assert.ok(await waitFor(/Watching Claude Code, Codex/), read());
     const t0 = Date.now();
     writeFileSync(file, meta(work, t0) + "\n" + tok(70, t0) + "\n");
     await new Promise((r) => setTimeout(r, 2500));

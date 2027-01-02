@@ -182,7 +182,7 @@ test("the running watcher asks Claude Code while one of its sessions works, and 
   const read = () => { try { return readFileSync(log, "utf8"); } catch { return ""; } };
   const waitFor = async (re, ms = 40000) => { const end = Date.now() + ms; while (Date.now() < end) { if (re.test(read())) return true; await new Promise((r) => setTimeout(r, 200)); } return false; };
   try {
-    assert.ok(await waitFor(/Watching Claude Code, Codex, Antigravity and OpenCode/), read());
+    assert.ok(await waitFor(/Watching Claude Code, Codex/), read());
     writeFileSync(join(projects, "s1.jsonl"), JSON.stringify({ type: "user", cwd: work, sessionId: "s1", timestamp: new Date().toISOString(), message: { role: "user", content: "go on" } }) + "\n");
     assert.ok(await waitFor(/Claude Code has used 91% of its 5-hour limit/), read());
     assert.equal(fake.calls().length, 0, "read for free, no model call");

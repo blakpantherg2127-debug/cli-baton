@@ -4,16 +4,20 @@
 //   Claude Code: $CLAUDE_CONFIG_DIR or ~/.claude, then projects/<cwd with non-alphanumerics as "-">/<id>.jsonl
 //   Codex:       $CODEX_HOME or ~/.codex, then sessions/YYYY/MM/DD/rollout-*.jsonl, cwd in the first record
 //   Pi:          $PI_CODING_AGENT_SESSION_DIR, or $PI_CODING_AGENT_DIR or ~/.pi/agent, then sessions/--<cwd>--/*.jsonl
-//                (experimental, D-181: from Pi's docs and source; looked at only with --from pi)
+//                (D-181; without --from pi, only a session you typed in, D-414)
 import { existsSync, readdirSync, statSync, openSync, readSync, closeSync, realpathSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, join, posix, resolve } from "node:path";
+import { piSession } from "./pi-sessions.js";
 
 const home = (env) => env.HOME || env.USERPROFILE || homedir();
 export const claudeProjectsDir = (env = process.env) => join(env.CLAUDE_CONFIG_DIR || join(home(env), ".claude"), "projects");
 export const codexSessionsDir = (env = process.env) => join(env.CODEX_HOME || join(home(env), ".codex"), "sessions");
 
 export const piSessionsRoot = (env = process.env) => env.PI_CODING_AGENT_SESSION_DIR || join(env.PI_CODING_AGENT_DIR || join(home(env), ".pi", "agent"), "sessions");
+
+/** The agents whose own sessions cli-baton picks up, with their names. */
+export const PICKED_UP = { claude: "Claude Code", codex: "Codex", agy: "Antigravity", opencode: "OpenCode", pi: "Pi" };
 
 /** Pi's folder name for a working directory: the path without its leading slash, separators and colons as "-", in "--". */
 export const piSlug = (cwd) => `--${resolve(cwd).replace(/^[/\\]/, "").replace(/[/\\:]/g, "-")}--`;
@@ -138,8 +142,8 @@ export function latestSession(cwd, { from, env = process.env, now } = {}) {
   const all = [
     ...(from == null || from === "claude" ? claudeSessions(cwd, env) : []),
     ...(from == null || from === "codex" ? codexSessions(cwd, env, { now }) : []),
-    // Pi is experimental: looked at only when asked for by name.
-    ...(from === "pi" ? piSessions(cwd, env) : [])
+    // A program's `pi -p` is only what you mean when you ask for Pi by name (D-414).
+    ...(from === "pi" ? piSessions(cwd, env) : from == null ? [piSessions(cwd, env).find((x) => { const s = piSession(x.file); return s?.typed && !s.ours; })].filter(Boolean) : [])
   ].sort((a, b) => b.mtime - a.mtime);
   return all[0] ?? null;
 }
