@@ -600,7 +600,7 @@ function agentsPage() {
   if (v.opencode) {
     out.push(el("h3", { text: "Another model from OpenCode" }), el("form", { class: "find", onsubmit: (e) => { e.preventDefault(); findAgentModels(); } }, [
       el("label", { for: "agents-q", text: "Part of its name" }),
-      (() => { const q = el("input", { id: "agents-q", type: "search", value: agentsQuery, autocomplete: "off", spellcheck: "false", maxlength: "100" }); q.addEventListener("input", () => { agentsQuery = q.value; }); return q; })(),
+      (() => { const q = el("input", { id: "agents-q", type: "search", "aria-label": "Find another OpenCode model by part of its name", value: agentsQuery, autocomplete: "off", spellcheck: "false", maxlength: "100" }); q.addEventListener("input", () => { agentsQuery = q.value; }); return q; })(),
       el("button", { type: "submit", class: "do quiet", disabled: busy }, "Find")
     ]));
     if (agentsFound === "looking") out.push(el("p", { class: "looked", role: "status", text: "Looking in OpenCode…" }));
