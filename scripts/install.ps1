@@ -1,4 +1,4 @@
-# cli-baton installer for Windows (PowerShell 5.1 or 7).
+# Gets cli-baton on Windows, from one line in PowerShell (5.1 or 7).
 #
 #   irm https://raw.githubusercontent.com/blakpantherg2127-debug/cli-baton/main/scripts/install.ps1 | iex
 #
