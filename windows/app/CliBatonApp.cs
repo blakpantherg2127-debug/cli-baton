@@ -26,8 +26,8 @@ using Microsoft.Web.WebView2.WinForms;
 [assembly: System.Reflection.AssemblyTitle("cli-baton")]
 [assembly: System.Reflection.AssemblyProduct("cli-baton")]
 [assembly: System.Reflection.AssemblyDescription("When Claude Code or Codex hits its usage limit, another agent finishes the job.")]
-[assembly: System.Reflection.AssemblyVersion("0.2.0.0")]
-[assembly: System.Reflection.AssemblyFileVersion("0.2.0.0")]
+[assembly: System.Reflection.AssemblyVersion("0.2.1.0")]
+[assembly: System.Reflection.AssemblyFileVersion("0.2.1.0")]
 
 namespace CliBaton
 {
