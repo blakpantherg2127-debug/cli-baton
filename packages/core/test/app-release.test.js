@@ -27,6 +27,19 @@ test("the app, its installer and cli-baton carry one version", () => {
   assert.equal(lock, version, "package-lock.json");
 });
 
+// The Mac app's version is never typed: mac/build.sh writes package.json's into its Info.plist, where its update
+// check and the install line read it, and into the engine's marker.
+test("the Mac app takes its version from package.json when it is built", () => {
+  const plist = read("mac/app/Info.plist");
+  for (const key of ["CFBundleShortVersionString", "CFBundleVersion"]) {
+    assert.match(plist, new RegExp(`<key>${key}</key><string>@VERSION@</string>`), `${key} is filled in by the build`);
+  }
+  assert.doesNotMatch(plist, /<string>\d+\.\d+\.\d+<\/string>/, "no version typed in Info.plist");
+  const build = read("mac/build.sh");
+  assert.match(build, /version=\$\(node -p 'require\(process\.argv\[1\]\)\.version' "\$ROOT\/packages\/core\/package\.json"\)/);
+  assert.match(build, /sed "s\/@VERSION@\/\$version\/g" "\$ROOT\/mac\/app\/Info\.plist"/);
+});
+
 // The version was typed by hand in five files, which a release that changes package.json would have left behind:
 // a problem report would then name the version before it.
 test("reports, sessions and programs that ask are told the version in package.json", async () => {
