@@ -33,16 +33,22 @@ say() { printf '%s\n' "$*"; }
 # The last line of a failed run says why, after "cli-baton-update: failed:", so the app can show it (update.log).
 fail() { printf 'cli-baton: %s\n' "$*" >&2; WHY="$*"; exit 1; }
 
-# Ask a running cli-baton app to quit (it keeps a task running), and wait up to 15 seconds.
+# The running app's process numbers. From ps, as the tasks below: pgrep and pkill leave out their own ancestors, and the
+# app is this script's when it runs it itself (Install it, Uninstall).
+app_pids() {
+  ps -axo pid=,command= | grep -F "$APP/Contents/MacOS/cli-baton" | grep -v -e 'grep -F' | awk '{print $1}' | tr '\n' ' '
+}
+
+# Ask a running cli-baton app to quit (it keeps a task running), and wait up to 15 seconds. Nothing is taken from under
+# an app that still runs.
 quit_app() {
-  # -a: when the app itself runs this script (Install it, Uninstall), the app is this script's ancestor, which
-  # pgrep and pkill leave out unless asked.
-  pgrep -a -f "$APP/Contents/MacOS/cli-baton" >/dev/null 2>&1 || return 0
+  [ -n "$(app_pids)" ] || return 0
   # TERM, which the app takes as Quit: asking it through osascript could make macOS ask first whether this terminal
   # may control cli-baton, and wait for the answer.
-  pkill -a -TERM -f "$APP/Contents/MacOS/cli-baton" 2>/dev/null || true
-  i=0; while pgrep -a -f "$APP/Contents/MacOS/cli-baton" >/dev/null 2>&1 && [ $i -lt 30 ]; do sleep 0.5; i=$((i + 1)); done
-  pkill -a -KILL -f "$APP/Contents/MacOS/cli-baton" 2>/dev/null || true
+  kill -TERM $(app_pids) 2>/dev/null || true
+  i=0; while [ -n "$(app_pids)" ] && [ $i -lt 30 ]; do sleep 0.5; i=$((i + 1)); done
+  [ -z "$(app_pids)" ] || { kill -KILL $(app_pids) 2>/dev/null || true; sleep 1; }
+  [ -z "$(app_pids)" ] || fail "cli-baton is still running and couldn't be quit. Quit it from its icon in the menu bar, then try again."
   QUIT=1
 }
 

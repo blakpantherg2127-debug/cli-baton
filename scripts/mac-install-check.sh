@@ -26,8 +26,17 @@ remake() { # <version> <out.zip>
   codesign --force --sign - --timestamp=none "$d/cli-baton.app" >/dev/null 2>&1
   ditto -c -k --keepParent "$d/cli-baton.app" "$2"; rm -rf "$d"
 }
+# For a command that may wait for an answer on the screen, which no one gives here: ended after so many seconds.
+within() { # <seconds> <command…>
+  local s=$1 p w c; shift
+  "$@" & p=$!
+  ( sleep "$s"; kill -9 "$p" ) >/dev/null 2>&1 & w=$!
+  wait "$p" 2>/dev/null; c=$?
+  kill "$w" 2>/dev/null; wait "$w" 2>/dev/null
+  return $c
+}
 opens() { # <smoke.json> : opened the way the Finder opens it, it shows its first screen
-  rm -f "$1"; open -n "$APP" --args --smoke-test "$1"
+  rm -f "$1"; within 60 open -n "$APP" --args --smoke-test "$1"
   for _ in $(seq 1 240); do [ -s "$1" ] && break; sleep 0.5; done
   [ -s "$1" ] && node -e 'process.exit(require(process.argv[1]).ok ? 0 : 1)' "$1"
 }
@@ -154,11 +163,15 @@ hdiutil detach -quiet "$mnt"
 marks=$(xattr -r -l "$APP" 2>/dev/null | grep -c com.apple.quarantine)
 echo "  the app copied out of the marked .dmg: $marks files carry the quarantine mark"
 spctl --assess --type execute -vv "$APP" 2>&1 | sed 's/^/  Gatekeeper: /'
-open "$APP" 2>&1 | sed 's/^/  open: /'
+# macOS puts its question on the screen, and `open` waits for the answer: it is left waiting while the picture is taken.
+open "$APP" > "$T/open.txt" 2>&1 & asked=$!
 sleep 8
-screencapture -x "$PICS/gatekeeper-$ARCH.png" && echo "  a picture of the screen: gatekeeper-$ARCH.png"
+within 20 screencapture -x "$PICS/gatekeeper-$ARCH.png" && echo "  a picture of the screen: gatekeeper-$ARCH.png"
 if pgrep -f "$APP/Contents/MacOS/cli-baton" >/dev/null; then echo "  the app started from the marked .dmg (macOS didn't stop it here)"; pkill -f "$APP/Contents/MacOS/cli-baton"; else ok "macOS stops the app from a browser's .dmg, as the docs say it will"; fi
-osascript -e 'tell application "System Events" to key code 53' >/dev/null 2>&1 || true
+within 10 osascript -e 'tell application "System Events" to key code 53' >/dev/null 2>&1 || true
+killall CoreServicesUIAgent 2>/dev/null || true # the question itself, if Escape didn't close it
+kill -9 "$asked" 2>/dev/null; wait "$asked" 2>/dev/null
+sed 's/^/  open: /' "$T/open.txt"
 xattr -dr com.apple.quarantine "$APP"
 opens "$T/after.json" && ok "with the mark taken away (what Open Anyway does), it opens" || bad "without the mark, it didn't open"
 sleep 5; rm -rf "$APP"

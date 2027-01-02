@@ -8,7 +8,7 @@
   isn't used. Each is checked on GitHub's Mac machines.
 
 - **Updating, uninstalling and everyday use on a person's own Mac.** Install it and Uninstall, started from the app, close it (the script is the
-  app's own child, which `pgrep` and `pkill` leave out unless given `-a`), and are checked that way. The page is let
+  app's own child, and `pgrep` and `pkill` leave out their ancestors, so it looks with `ps`), and are checked that way. The page is let
   go only when the window is closed to the menu bar; a minimized or hidden window keeps it, and the icon reads its
   mood itself every 45 seconds. A final stop's reason stays on the window. A full disk no longer ends the app at start.
   The install line finds a .dmg's copy in /Applications, copies the new app beside the old one before quitting it, and
