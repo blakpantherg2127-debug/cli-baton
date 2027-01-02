@@ -1,6 +1,7 @@
 name: mac-app
 
-# The Mac app (D-383), built and started on GitHub's Mac machines: Apple silicon and Intel. Mac machines are
+# The Mac app (D-383), built and started on GitHub's Mac machines: Apple silicon and Intel. Once it is built, every
+# check runs even after one fails, so one run on the few Mac machines says all it can. Mac machines are
 # scarce, so this runs only when the Mac app or the app's page changes, on main after a merge, and by hand.
 on:
   pull_request:
@@ -39,6 +40,7 @@ jobs:
       - name: Build (Apple's Swift compiler; Node checked against mac/pins.json; signed ad hoc)
         run: bash mac/build.sh --out "$RUNNER_TEMP/out" --arch ${{ matrix.arch }} && mkdir -p "$RUNNER_TEMP/pics"
       - name: The welcome page in WebKit, with no agent installed, in a window of 1024 x 642
+        if: ${{ !cancelled() }}
         run: |
           set -eu
           T="$RUNNER_TEMP/welcome"; mkdir -p "$T"
@@ -53,6 +55,7 @@ jobs:
           cp "$T/smoke.json.panel.png" "$RUNNER_TEMP/pics/welcome-panel.png" 2>/dev/null || true
           node scripts/mac-smoke-check.mjs "$T/smoke.json"
       - name: Closed, and opened again from the menu bar and from the Dock, the page is where it was
+        if: ${{ !cancelled() }}
         run: |
           set -eu
           T="$RUNNER_TEMP/reopen"; mkdir -p "$T"
@@ -60,6 +63,7 @@ jobs:
           "$RUNNER_TEMP/out/cli-baton.app/Contents/MacOS/cli-baton" --smoke-test "$T/smoke.json" --reopen-test || true
           node scripts/mac-smoke-check.mjs "$T/smoke.json" --reopen
       - name: Minimized, and hidden with Cmd+H, long enough for the page to be let go, it comes back where it was
+        if: ${{ !cancelled() }}
         run: |
           set -eu
           T="$RUNNER_TEMP/return"; mkdir -p "$T"
@@ -67,6 +71,7 @@ jobs:
           "$RUNNER_TEMP/out/cli-baton.app/Contents/MacOS/cli-baton" --smoke-test "$T/smoke.json" --return-test || true
           node scripts/mac-smoke-check.mjs "$T/smoke.json" --return
       - name: Home with an agent working (stand-in agents), in the smallest window and a large one
+        if: ${{ !cancelled() }}
         run: |
           set -eu
           T="$RUNNER_TEMP/working"; mkdir -p "$T/state" "$T/fake" "$T/shop"
@@ -91,40 +96,55 @@ jobs:
           done
           cp "$T/1280x800.json.panel.png" "$RUNNER_TEMP/pics/working-panel.png" 2>/dev/null || true
       - name: The menu bar icon for each state, on a light and a dark menu bar, at double resolution
+        if: ${{ !cancelled() }}
         run: |
           for mood in first running waiting needs-you paused offline; do
             "$RUNNER_TEMP/out/cli-baton.app/Contents/MacOS/cli-baton" --icon-shot $mood "$RUNNER_TEMP/pics/icon-$mood.png"
             echo "$mood: $(cat "$RUNNER_TEMP/pics/icon-$mood.png.txt")"
           done
       - name: Settings in the app - open at login, and which releases an update takes
+        if: ${{ !cancelled() }}
         run: bash scripts/mac-app-settings.sh "$RUNNER_TEMP/out/cli-baton.app" ${{ matrix.arch }}
       - name: Copy a report keeps names, folders, projects, prompts and keys out, and says something without the engine
+        if: ${{ !cancelled() }}
         run: bash scripts/mac-report-check.sh "$RUNNER_TEMP/out/cli-baton.app"
       - name: Package the zip and the .dmg, each with its SHA-256
+        if: ${{ !cancelled() }}
         run: bash mac/package.sh --app "$RUNNER_TEMP/out/cli-baton.app" --arch ${{ matrix.arch }} --out "$RUNNER_TEMP/release"
       - name: The install line and the .dmg from a browser, as a newcomer meets them
+        if: ${{ !cancelled() }}
         run: bash scripts/mac-install-check.sh "$RUNNER_TEMP/release" ${{ matrix.arch }} "$RUNNER_TEMP/pics"
       - name: A cli-baton installed from the terminal is used only when it can serve the window's page
+        if: ${{ !cancelled() }}
         run: bash scripts/mac-hard-checks.sh install "$RUNNER_TEMP/out/cli-baton.app" "$RUNNER_TEMP/hard-install"
       - name: TERM, as the install line sends it, quits the app with its dashboard and watcher
+        if: ${{ !cancelled() }}
         run: bash scripts/mac-hard-checks.sh term "$RUNNER_TEMP/out/cli-baton.app" "$RUNNER_TEMP/hard-term"
       - name: Agents set up in ~/.zshrc (nvm, fnm, bun, pnpm) are found, past a greeting, and a .zshrc that hangs doesn't stop it
+        if: ${{ !cancelled() }}
         run: bash scripts/mac-hard-checks.sh shell "$RUNNER_TEMP/out/cli-baton.app" "$RUNNER_TEMP/hard-shell"
       - name: With 200 projects and 1,000 finished tasks, the window opens about as fast as with nothing
+        if: ${{ !cancelled() }}
         run: bash scripts/mac-hard-checks.sh many "$RUNNER_TEMP/out/cli-baton.app" "$RUNNER_TEMP/hard-many"
       - name: A task that is running carries on when the app is killed; its dashboard and watcher end with it
+        if: ${{ !cancelled() }}
         run: bash scripts/mac-hard-checks.sh crash "$RUNNER_TEMP/out/cli-baton.app" "$RUNNER_TEMP/hard-crash"
       - name: A slow first start says Starting at once, not an empty window
+        if: ${{ !cancelled() }}
         run: |
           bash scripts/mac-hard-checks.sh slow "$RUNNER_TEMP/out/cli-baton.app" "$RUNNER_TEMP/hard-slow"
           cp "$RUNNER_TEMP/hard-slow/smoke.json.starting.png" "$RUNNER_TEMP/pics/slow-start.png" 2>/dev/null || true
       - name: When its dashboard or watcher stops, it starts again
+        if: ${{ !cancelled() }}
         run: bash scripts/mac-hard-checks.sh again "$RUNNER_TEMP/out/cli-baton.app" "$RUNNER_TEMP/hard-again"
       - name: Hidden at login, it uses close to no processor
+        if: ${{ !cancelled() }}
         run: bash scripts/mac-hard-checks.sh idle "$RUNNER_TEMP/out/cli-baton.app" "$RUNNER_TEMP/hard-idle"
       - name: Memory, with the window open, hidden (the page let go) and open again
+        if: ${{ !cancelled() }}
         run: bash scripts/mac-hard-checks.sh memory "$RUNNER_TEMP/out/cli-baton.app" "$RUNNER_TEMP/hard-memory"
       - name: Hidden for a while, the menu bar icon still shows within a minute that an agent stopped at its limit
+        if: ${{ !cancelled() }}
         # Two minutes on a pull request, the full ten on main and by hand: Mac machines are few.
         env:
           CLI_BATON_CHECK_HIDDEN_SECONDS: ${{ github.event_name == 'pull_request' && '120' || '600' }}
