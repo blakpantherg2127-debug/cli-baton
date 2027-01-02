@@ -57,6 +57,42 @@ running=$(pgrep -f "$APP/Contents/MacOS/cli-baton" | wc -l | tr -d ' ')
 out=$(install "$T/newer.zip" "$(shasum -a 256 "$T/newer.zip" | awk '{print $1}')"); code=$?
 [ $code -eq 0 ] && [ "$(version)" = "99.0.0" ] && ! pgrep -f "$APP/Contents/MacOS/cli-baton" >/dev/null && ok "a newer version quits the running app ($running running) and takes its place" || bad "a newer version" "$out"
 
+# A download cut off anywhere runs nothing: `curl … | sh` runs what has arrived.
+remake 100.0.0 "$T/newest.zip"; NSUM=$(shasum -a 256 "$T/newest.zip" | awk '{print $1}')
+size=$(wc -c < "$ROOT/scripts/install-app.sh"); cut_bad=""
+for tenth in 1 2 3 4 5 6 7 8 9; do
+  n=$((size * tenth / 10))
+  head -c "$n" "$ROOT/scripts/install-app.sh" | CLI_BATON_APP_ZIP="$T/newest.zip" CLI_BATON_APP_SHA256="$NSUM" sh >/dev/null 2>&1
+  [ "$(version)" = "99.0.0" ] && [ -z "$(ls -A "$CLI_BATON_APP_DIR" | grep -v '^cli-baton.app$')" ] || cut_bad="$cut_bad $n"
+done
+[ -z "$cut_bad" ] && ok "the script cut off at any tenth of its length changes nothing" || bad "cut off after these bytes it changed something:$cut_bad" "$(ls -la "$CLI_BATON_APP_DIR")"
+
+# Stopped (Ctrl-C) between taking the old app away and putting the new one in: the old one is back.
+out=$(CLI_BATON_TEST_STOP_BETWEEN=1 CLI_BATON_APP_ZIP="$T/newest.zip" CLI_BATON_APP_SHA256="$NSUM" sh "$ROOT/scripts/install-app.sh" 2>&1); code=$?
+[ $code -ne 0 ] && [ "$(version)" = "99.0.0" ] && [ -z "$(ls -A "$CLI_BATON_APP_DIR" | grep -v '^cli-baton.app$')" ] && ok "stopped halfway through the update, the old app is back and nothing is left over" || bad "stopped halfway through the update" "$out$(ls -la "$CLI_BATON_APP_DIR")"
+
+# A task started from the app runs on its Node and files: the update and uninstalling wait, and change nothing.
+"$APP/Contents/Resources/node/bin/node" -e 'setTimeout(() => {}, 120000)' "$APP/Contents/Resources/engine/packages/core/bin/cli-baton.js" relay >/dev/null 2>&1 &
+task=$!; sleep 1
+out=$(install "$T/newest.zip" "$NSUM"); code=$?
+[ $code -ne 0 ] && [ "$(version)" = "99.0.0" ] && printf '%s' "$out" | grep -q "still running" && ok "with a task running, the update says so and changes nothing" || bad "an update with a task running" "$out"
+out=$(sh "$ROOT/scripts/install-app.sh" --uninstall 2>&1); code=$?
+[ $code -ne 0 ] && [ -d "$APP" ] && printf '%s' "$out" | grep -q "still running" && ok "with a task running, uninstalling says so and changes nothing" || bad "uninstalling with a task running" "$out"
+kill "$task" 2>/dev/null; wait "$task" 2>/dev/null
+
+# Another cli-baton installed from the terminal: uninstalling the app leaves its watcher at login, hooks and skills.
+WATCH="$HOME/Library/LaunchAgents/dev.clibaton.watch.plist"
+if [ ! -e "$WATCH" ]; then
+  mkdir -p "$(dirname "$WATCH")"; printf '<?xml version="1.0" encoding="UTF-8"?><plist version="1.0"><dict><key>Label</key><string>dev.clibaton.watch</string></dict></plist>\n' > "$WATCH"
+  mkdir -p "$T/other"; echo '{"method":"script"}' > "$T/other/.cli-baton-install.json"
+  out=$(CLI_BATON_HOME="$T/other" sh "$ROOT/scripts/install-app.sh" --uninstall 2>&1); code=$?
+  [ $code -eq 0 ] && [ ! -e "$APP" ] && [ -e "$WATCH" ] && printf '%s' "$out" | grep -q "Another cli-baton" && ok "with another cli-baton installed, uninstalling the app leaves that one's watcher at login" || bad "uninstalling with another cli-baton" "$out"
+  rm -f "$WATCH"
+  out=$(install "$ZIP" "$SUM")
+else
+  echo "  (skipped: this Mac already has cli-baton's watcher at login)"
+fi
+
 out=$(sh "$ROOT/scripts/install-app.sh" --uninstall 2>&1); code=$?
 [ $code -eq 0 ] && [ ! -e "$APP" ] && [ ! -e "$HOME/Library/Logs/cli-baton" ] && ok "--uninstall takes the app and its log away" || bad "--uninstall" "$out$(ls "$CLI_BATON_APP_DIR" "$HOME/Library/Logs/cli-baton" 2>&1)"
 
