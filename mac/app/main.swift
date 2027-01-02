@@ -13,6 +13,9 @@ import WebKit
 struct Options {
     var tray = false          // start with no window, as at login
     var smokeTest: String?    // CI: start, wait for the first screen, write a report and a picture, quit
+    var size: NSSize?         // CI: the window's size (--size 1024x642)
+    var waitFor: String?      // CI: the smoke test waits for this state (--wait-for running)
+    var reopenTest = false    // CI: close the window, open it from the menu bar and the Dock, and say where the page is
     static func parse(_ args: [String]) -> Options {
         var o = Options()
         var i = 1
@@ -20,6 +23,10 @@ struct Options {
             switch args[i] {
             case "--tray": o.tray = true
             case "--smoke-test": if i + 1 < args.count { o.smokeTest = args[i + 1]; i += 1 }
+            case "--size":
+                if i + 1 < args.count { let wh = args[i + 1].split(separator: "x").compactMap { Double($0) }; if wh.count == 2 { o.size = NSSize(width: wh[0], height: wh[1]) }; i += 1 }
+            case "--wait-for": if i + 1 < args.count { o.waitFor = args[i + 1]; i += 1 }
+            case "--reopen-test": o.reopenTest = true
             default: break
             }
             i += 1
@@ -271,8 +278,8 @@ enum Icon {
             } else { baton.stroke() }
             let ring = NSBezierPath(ovalIn: NSRect(x: 11, y: 11, width: 5.5, height: 5.5))
             switch mood {
-            case "needs", "offline": ring.fill()                                    // needs you
-            case "working", "waiting": ring.lineWidth = 1.4; ring.stroke()          // at work, or waiting for a reset
+            case "needs-you", "failed", "offline": ring.fill()                      // needs you
+            case "running", "waiting", "limit": ring.lineWidth = 1.4; ring.stroke() // at work, or waiting for a reset
             default: break
             }
             return true
@@ -282,14 +289,60 @@ enum Icon {
     }
     static func words(_ mood: String) -> String {
         switch mood {
-        case "needs": return "cli-baton needs you"
-        case "working": return "cli-baton: an agent is working"
-        case "waiting": return "cli-baton: waiting for a limit to reset"
+        case "needs-you", "failed": return "cli-baton needs you"
+        case "running": return "cli-baton: an agent is working"
+        case "waiting", "limit": return "cli-baton: waiting for a limit to reset"
         case "paused": return "cli-baton is paused"
         case "offline": return "cli-baton isn't answering"
         default: return "cli-baton"
         }
     }
+    /// CI: the icon for a mood as the menu bar shows it, at the Mac's double resolution, on a light and a dark bar.
+    static func shot(_ mood: String, to path: String) -> Bool {
+        let scale: CGFloat = 2, w: CGFloat = 80, h: CGFloat = 24
+        guard let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: Int(w * scale), pixelsHigh: Int(h * scale), bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0) else { return false }
+        rep.size = NSSize(width: w, height: h)
+        NSGraphicsContext.saveGraphicsState()
+        NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: rep)
+        for (i, dark) in [false, true].enumerated() {
+            let x = CGFloat(i) * w / 2
+            (dark ? NSColor(calibratedWhite: 0.16, alpha: 1) : NSColor(calibratedWhite: 0.93, alpha: 1)).setFill()
+            NSRect(x: x, y: 0, width: w / 2, height: h).fill()
+            // A template image is drawn in the menu bar's own text colour: black on a light bar, white on a dark one.
+            let tinted = NSImage(size: NSSize(width: 18, height: 18), flipped: false) { r in
+                image(mood).draw(in: r)
+                (dark ? NSColor.white : NSColor.black).set()
+                r.fill(using: .sourceAtop)
+                return true
+            }
+            tinted.draw(in: NSRect(x: x + 11, y: 3, width: 18, height: 18))
+        }
+        NSGraphicsContext.restoreGraphicsState()
+        guard let png = rep.representation(using: .png, properties: [:]) else { return false }
+        return (try? png.write(to: URL(fileURLWithPath: path))) != nil
+    }
+}
+
+// MARK: - The top strip
+
+/// The see-through title bar's strip, over the page's top edge: it moves the window, and a double-click on it
+/// does what the Mac is set to (System Settings, Desktop & Dock: zoom, minimize or nothing). The page keeps
+/// this strip free (--win-top), so nothing on it is under the three window buttons.
+final class DragStrip: NSView {
+    override func mouseDown(with event: NSEvent) {
+        guard let w = window else { return }
+        if event.clickCount == 2 {
+            switch UserDefaults.standard.string(forKey: "AppleActionOnDoubleClick") ?? "Maximize" {
+            case "Minimize": w.performMiniaturize(nil)
+            case "None": break
+            default: w.performZoom(nil)
+            }
+            return
+        }
+        w.performDrag(with: event)
+    }
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+    override var mouseDownCanMoveWindow: Bool { true }
 }
 
 // MARK: - The app
@@ -342,8 +395,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     // MARK: Window
 
     func buildWindow() {
-        window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1040, height: 720), styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
+        window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1040, height: 720), styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView], backing: .buffered, defer: false)
         window.title = "cli-baton"
+        // The sky runs to the top: the title bar is see-through and shows no title, so the three window buttons sit
+        // on the page. The title stays for the Window menu, Mission Control and VoiceOver.
+        window.titlebarAppearsTransparent = true
+        window.titleVisibility = .hidden
         window.minSize = NSSize(width: 380, height: 480)
         window.collectionBehavior = [.fullScreenPrimary]
         window.isReleasedWhenClosed = false
@@ -353,6 +410,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         window.appearance = NSAppearance(named: .darkAqua)
         window.setFrameAutosaveName("cli-baton main window")
         if !window.setFrameUsingName("cli-baton main window") { window.center() }
+        if let size = options.size { window.setContentSize(size); window.center() }
         let p = Page(app: self, panel: false)
         page = p
         let starting = NSTextField(labelWithString: "Starting…")
@@ -363,12 +421,37 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         box.addSubview(starting)
         p.view.translatesAutoresizingMaskIntoConstraints = false
         box.addSubview(p.view)
+        strip.translatesAutoresizingMaskIntoConstraints = false
+        box.addSubview(strip)
+        stripHeight = strip.heightAnchor.constraint(equalToConstant: 28)
         NSLayoutConstraint.activate([
             starting.centerXAnchor.constraint(equalTo: box.centerXAnchor), starting.centerYAnchor.constraint(equalTo: box.centerYAnchor),
             p.view.leadingAnchor.constraint(equalTo: box.leadingAnchor), p.view.trailingAnchor.constraint(equalTo: box.trailingAnchor),
-            p.view.topAnchor.constraint(equalTo: box.topAnchor), p.view.bottomAnchor.constraint(equalTo: box.bottomAnchor)
+            p.view.topAnchor.constraint(equalTo: box.topAnchor), p.view.bottomAnchor.constraint(equalTo: box.bottomAnchor),
+            strip.leadingAnchor.constraint(equalTo: box.leadingAnchor), strip.trailingAnchor.constraint(equalTo: box.trailingAnchor),
+            strip.topAnchor.constraint(equalTo: box.topAnchor), stripHeight!
         ])
         window.contentView = box
+        stripHeight?.constant = titleBarHeight
+    }
+
+    let strip = DragStrip()
+    var stripHeight: NSLayoutConstraint?
+    var fullScreen = false
+
+    /// How tall the see-through title bar is (0 in full screen, where macOS shows it only when the pointer is at the top).
+    var titleBarHeight: CGFloat { fullScreen ? 0 : max(0, window.frame.height - window.contentLayoutRect.height) }
+
+    func windowDidEnterFullScreen(_ n: Notification) { fullScreen = true; titleBarChanged() }
+    func windowDidExitFullScreen(_ n: Notification) { fullScreen = false; titleBarChanged() }
+    func titleBarChanged() {
+        stripHeight?.constant = titleBarHeight
+        strip.isHidden = fullScreen
+        if let p = page { sendHost(p) }
+    }
+
+    func sendHost(_ to: Page) {
+        to.send(["type": "host", "version": AppDelegate.version, "autostart": false, "installed": false, "system": "mac", "top": to.panel ? 0 : Int(titleBarHeight.rounded(.up))])
     }
 
     func showWindow() {
@@ -480,7 +563,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     func heard(_ type: String, _ m: [String: Any], from: Page) {
         switch type {
         case "ready":
-            from.send(["type": "host", "version": AppDelegate.version, "autostart": false, "installed": false, "system": "mac"])
+            sendHost(from)
         case "state":
             let mood = m["mood"] as? String ?? "idle", headline = m["headline"] as? String ?? ""
             self.mood = mood
@@ -489,7 +572,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             status.button?.toolTip = words
             status.button?.setAccessibilityLabel(words)
             if timings["firstState"] == nil { timings["firstState"] = Date().timeIntervalSince(started) * 1000 }
-            if let out = options.smokeTest, !from.panel { smokeDone(out, ok: true, note: mood, headline: headline) }
+            if let out = options.smokeTest, !from.panel, options.waitFor == nil || options.waitFor == mood { smokeDone(out, ok: true, note: mood, headline: headline) }
         case "open":
             popover?.performClose(nil); showWindow()
         case "panel-size":
@@ -513,33 +596,104 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     // MARK: CI
 
     var smokeWritten = false
+    var smokeFacts: [String: Any] = [:]
+
+    /// CI: after the first state (or the one --wait-for names): the layout facts the checks read, a picture of the
+    /// page and one of the panel, and with --reopen-test where the page is after the window was closed and opened
+    /// again from the menu bar and from the Dock. Then the report, time for CI's own picture, and quit.
     func smokeDone(_ out: String, ok: Bool, note: String, headline: String = "") {
         if smokeWritten { return }
         smokeWritten = true
         let finish = { [weak self] (picture: Bool) in
             guard let self = self else { return }
-            let report: [String: Any] = ["ok": ok, "mood": note, "headline": headline, "windowNumber": self.window.windowNumber,
+            var report: [String: Any] = ["ok": ok, "mood": note, "headline": headline, "windowNumber": self.window.windowNumber,
                                          "cliBatonFrom": self.engine?.from ?? "", "timings": self.timings, "picture": picture,
-                                         "scale": self.window.backingScaleFactor, "macOS": ProcessInfo.processInfo.operatingSystemVersionString]
+                                         "scale": self.window.backingScaleFactor, "macOS": ProcessInfo.processInfo.operatingSystemVersionString,
+                                         "titleBar": self.titleBarHeight, "size": [self.window.contentLayoutRect.width, self.window.frame.height]]
+            for (k, v) in self.smokeFacts { report[k] = v }
             if let d = try? JSONSerialization.data(withJSONObject: report, options: [.prettyPrinted, .sortedKeys]) { try? d.write(to: URL(fileURLWithPath: out)) }
             // Time for CI to take its own picture of the whole window, title bar included.
             DispatchQueue.main.asyncAfter(deadline: .now() + (ok ? 4 : 0.5)) { NSApp.terminate(nil) }
         }
         guard ok, let view = page?.view else { finish(false); return }
-        // The page has drawn its first state; give it a moment to lay out, then keep a picture of it.
-        DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
-            view.takeSnapshot(with: nil) { image, _ in
+        let layout = """
+        (() => { const top = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--win-top')) || 0;
+          const seen = (e) => e && !e.closest('[hidden]') && e.getBoundingClientRect().height > 0;
+          const tops = ['home', 'cards', 'sheet'].map((id) => document.getElementById(id)).filter(seen).map((e) => Math.round(e.getBoundingClientRect().top));
+          const a = document.querySelector('.first-acts'), si = document.getElementById('sheet-in');
+          const below = seen(a) && seen(si) ? Math.round(si.getBoundingClientRect().bottom - a.getBoundingClientRect().bottom) : null;
+          const page = document.querySelector('#bar [aria-current]')?.dataset.page ?? null;
+          return JSON.stringify({ winTop: top, topmost: tops.length ? Math.min(...tops) : null, underActs: below, page }); })()
+        """
+        func facts(_ key: String, _ then: @escaping () -> Void) {
+            view.evaluateJavaScript(layout) { r, _ in
+                if let t = r as? String, let d = t.data(using: .utf8), let j = try? JSONSerialization.jsonObject(with: d) { self.smokeFacts[key] = j }
+                then()
+            }
+        }
+        func picture(_ v: WKWebView, _ file: String, _ then: @escaping (Bool) -> Void) {
+            v.takeSnapshot(with: nil) { image, _ in
                 var saved = false
                 if let img = image, let tiff = img.tiffRepresentation, let rep = NSBitmapImageRep(data: tiff), let png = rep.representation(using: .png, properties: [:]) {
-                    saved = (try? png.write(to: URL(fileURLWithPath: out + ".png"))) != nil
+                    saved = (try? png.write(to: URL(fileURLWithPath: file))) != nil
                 }
-                finish(saved)
+                then(saved)
+            }
+        }
+        let after = { (t: Double, f: @escaping () -> Void) in DispatchQueue.main.asyncAfter(deadline: .now() + t, execute: f) }
+        // The page has drawn; give it a moment to lay out.
+        after(1.5) {
+            facts("layout") {
+                picture(view, out + ".png") { saved in
+                    // The small panel under the menu bar icon.
+                    self.togglePanel()
+                    after(3) {
+                        let done = { self.popover?.performClose(nil); if self.options.reopenTest { self.reopen(then: { finish(saved) }) } else { finish(saved) } }
+                        if let pv = self.panelPage?.view { picture(pv, out + ".panel.png") { _ in done() } } else { done() }
+                    }
+                }
+            }
+        }
+    }
+
+    /// CI: Settings open, the window closed; opened from the menu bar's menu item, then closed and opened from the Dock.
+    func reopen(then: @escaping () -> Void) {
+        let after = { (t: Double, f: @escaping () -> Void) in DispatchQueue.main.asyncAfter(deadline: .now() + t, execute: f) }
+        let ask = "document.querySelector('#bar [aria-current]')?.dataset.page ?? ''"
+        page?.send(["type": "go", "page": "settings"])
+        after(1) {
+            self.window.performClose(nil)
+            after(1.5) {
+                self.smokeFacts["hiddenAfterClose"] = !self.window.isVisible
+                self.openWindow()
+                after(1.5) {
+                    self.page?.view.evaluateJavaScript(ask) { r, _ in
+                        self.smokeFacts["pageAfterMenuBar"] = r as? String ?? ""
+                        self.window.performClose(nil)
+                        after(1.5) {
+                            _ = self.applicationShouldHandleReopen(NSApp, hasVisibleWindows: false)
+                            after(1.5) {
+                                self.page?.view.evaluateJavaScript(ask) { r, _ in
+                                    self.smokeFacts["pageAfterDock"] = r as? String ?? ""
+                                    then()
+                                }
+                            }
+                        }
+                    }
+                }
             }
         }
     }
 }
 
 // MARK: - Start
+
+// For CI, without a window: the menu bar icon for a mood, on a light and a dark bar (--icon-shot running out.png).
+if CommandLine.arguments.count >= 4, CommandLine.arguments[1] == "--icon-shot" {
+    let ok = Icon.shot(CommandLine.arguments[2], to: CommandLine.arguments[3])
+    try? Icon.words(CommandLine.arguments[2]).write(toFile: CommandLine.arguments[3] + ".txt", atomically: true, encoding: .utf8)
+    exit(ok ? 0 : 1)
+}
 
 let options = Options.parse(CommandLine.arguments)
 let app = NSApplication.shared

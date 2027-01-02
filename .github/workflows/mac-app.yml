@@ -4,10 +4,10 @@ name: mac-app
 # scarce, so this runs only when the Mac app or the app's page changes, on main after a merge, and by hand.
 on:
   pull_request:
-    paths: ["mac/**", "packages/core/app/**", "packages/core/src/app-*.js", "packages/core/src/dashboard.js", "packages/core/src/words.js", "windows/make-icon.mjs", "scripts/mac-picture.sh", ".github/workflows/mac-app.yml"]
+    paths: ["mac/**", "packages/core/app/**", "packages/core/src/app-*.js", "packages/core/src/dashboard.js", "packages/core/src/words.js", "windows/make-icon.mjs", "scripts/mac-picture.sh", "scripts/mac-smoke-check.mjs", ".github/workflows/mac-app.yml"]
   push:
     branches: [main]
-    paths: ["mac/**", "packages/core/app/**", "packages/core/src/app-*.js", "packages/core/src/dashboard.js", "packages/core/src/words.js", "windows/make-icon.mjs", "scripts/mac-picture.sh", ".github/workflows/mac-app.yml"]
+    paths: ["mac/**", "packages/core/app/**", "packages/core/src/app-*.js", "packages/core/src/dashboard.js", "packages/core/src/words.js", "windows/make-icon.mjs", "scripts/mac-picture.sh", "scripts/mac-smoke-check.mjs", ".github/workflows/mac-app.yml"]
   workflow_dispatch:
 
 permissions:
@@ -37,20 +37,57 @@ jobs:
           node-version: 22
           cache: npm
       - name: Build (Apple's Swift compiler; Node checked against mac/pins.json; signed ad hoc)
-        run: bash mac/build.sh --out "$RUNNER_TEMP/out" --arch ${{ matrix.arch }}
-      - name: Start it, wait for its first screen, take a picture of the window, quit
+        run: bash mac/build.sh --out "$RUNNER_TEMP/out" --arch ${{ matrix.arch }} && mkdir -p "$RUNNER_TEMP/pics"
+      - name: The welcome page in WebKit, with no agent installed, in a window of 1024 x 642
         run: |
           set -eu
-          T="$RUNNER_TEMP/first"; mkdir -p "$T"
+          T="$RUNNER_TEMP/welcome"; mkdir -p "$T"
           export CLI_BATON_STATE_DIR="$T/state" CLI_BATON_CONFIG_DIR="$T/config" CLI_BATON_HOME="$T/no-install" CLI_BATON_NO_APP_COPIES=1
-          APP="$RUNNER_TEMP/out/cli-baton.app"
-          "$APP/Contents/MacOS/cli-baton" --smoke-test "$T/smoke.json" &
+          APP="$RUNNER_TEMP/out/cli-baton.app/Contents/MacOS/cli-baton"
+          "$APP" --smoke-test "$T/smoke.json" --size 1024x642 &
           pid=$!
-          bash scripts/mac-picture.sh "$T/smoke.json" "$RUNNER_TEMP/out/window.png" || true
+          bash scripts/mac-picture.sh "$T/smoke.json" "$RUNNER_TEMP/pics/welcome-window.png" || true
           wait $pid || true
           cat "$T/smoke.json"
-          node -e 'const r=require(process.argv[1]); if(!r.ok){console.error("it didn'"'"'t show its first screen: "+r.mood);process.exit(1)} console.log("first screen: "+r.mood+" ("+Math.round(r.timings.firstState)+" ms)")' "$T/smoke.json"
-          cp "$T/smoke.json.png" "$RUNNER_TEMP/out/page.png" 2>/dev/null || true
+          cp "$T/smoke.json.png" "$RUNNER_TEMP/pics/welcome-page.png" 2>/dev/null || true
+          cp "$T/smoke.json.panel.png" "$RUNNER_TEMP/pics/welcome-panel.png" 2>/dev/null || true
+          node scripts/mac-smoke-check.mjs "$T/smoke.json"
+      - name: Closed, and opened again from the menu bar and from the Dock, the page is where it was
+        run: |
+          set -eu
+          T="$RUNNER_TEMP/reopen"; mkdir -p "$T"
+          export CLI_BATON_STATE_DIR="$T/state" CLI_BATON_CONFIG_DIR="$T/config" CLI_BATON_HOME="$T/no-install" CLI_BATON_NO_APP_COPIES=1
+          "$RUNNER_TEMP/out/cli-baton.app/Contents/MacOS/cli-baton" --smoke-test "$T/smoke.json" --reopen-test || true
+          node scripts/mac-smoke-check.mjs "$T/smoke.json" --reopen
+      - name: Home with an agent working (stand-in agents), in the smallest window and a large one
+        run: |
+          set -eu
+          T="$RUNNER_TEMP/working"; mkdir -p "$T/state" "$T/fake" "$T/shop"
+          export CLI_BATON_STATE_DIR="$T/state" CLI_BATON_CONFIG_DIR="$T/config" CLI_BATON_HOME="$T/no-install" CLI_BATON_NO_APP_COPIES=1
+          export CLAUDE_BIN="$PWD/packages/core/src/testing/fake-cli.mjs" CODEX_BIN="$PWD/packages/core/src/testing/fake-cli.mjs" FAKE_CLI_STATE="$T/fake" FAKE_CLI_SCENARIO="$T/scenario.json"
+          printf '{"codex":{"default":{"mode":"ok","delayMs":240000,"append":"notes.txt"}},"claude":{"default":"quota"}}\n' > "$FAKE_CLI_SCENARIO"
+          echo '{"at":0}' > "$T/state/setup.json"
+          cd "$T/shop"
+          printf '{"name":"shop","private":true,"scripts":{"test":"node test.js"}}\n' > package.json
+          printf "console.log('# pass 1'); console.log('# fail 0');\n" > test.js
+          git init -q && git add -A && git -c user.name=s -c user.email=s@example.invalid commit -qm start
+          node "$GITHUB_WORKSPACE/packages/core/bin/cli-baton.js" relay "show the delivery date at checkout" --verify "npm test" --on codex --no-verify-requirements > "$T/relay.log" 2>&1 &
+          cd "$GITHUB_WORKSPACE"
+          APP="$RUNNER_TEMP/out/cli-baton.app/Contents/MacOS/cli-baton"
+          for size in 380x480 1280x800; do
+            "$APP" --smoke-test "$T/$size.json" --size $size --wait-for running &
+            pid=$!
+            bash scripts/mac-picture.sh "$T/$size.json" "$RUNNER_TEMP/pics/working-$size.png" || true
+            wait $pid || true
+            node scripts/mac-smoke-check.mjs "$T/$size.json"
+          done
+          cp "$T/1280x800.json.panel.png" "$RUNNER_TEMP/pics/working-panel.png" 2>/dev/null || true
+      - name: The menu bar icon for each state, on a light and a dark menu bar, at double resolution
+        run: |
+          for mood in first running waiting needs-you paused offline; do
+            "$RUNNER_TEMP/out/cli-baton.app/Contents/MacOS/cli-baton" --icon-shot $mood "$RUNNER_TEMP/pics/icon-$mood.png"
+            echo "$mood: $(cat "$RUNNER_TEMP/pics/icon-$mood.png.txt")"
+          done
       - name: The pictures, in the log (artifacts can't always be opened where they're looked at)
         if: always()
         run: |
@@ -68,5 +105,5 @@ jobs:
           name: mac-app-${{ matrix.arch }}
           path: |
             ${{ runner.temp }}/out/cli-baton-${{ matrix.arch }}.zip
-            ${{ runner.temp }}/out/*.png
+            ${{ runner.temp }}/pics/*.png
           if-no-files-found: ignore
