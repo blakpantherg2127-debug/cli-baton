@@ -35,8 +35,9 @@ test("reports, sessions and programs that ask are told the version in package.js
     if (/\bversion\s*[:=]\s*["']\d+\.\d+\.\d+["']/.test(readFileSync(join(root, "packages/core/src", f), "utf8"))) typed.push(f);
   }
   assert.deepEqual(typed, [], "a version typed by hand");
-  const { PRODUCER } = await import("../src/spec.js");
-  assert.deepEqual(PRODUCER, { name: "cli-baton", version: JSON.parse(read("packages/core/package.json")).version });
+  // The release build runs this file before any package is installed, so it imports nothing that needs one.
+  const { VERSION } = await import("../src/version.js");
+  assert.equal(VERSION, JSON.parse(read("packages/core/package.json")).version);
 });
 
 test("the release workflow starts only by hand, reads only, and publishes nothing", () => {
