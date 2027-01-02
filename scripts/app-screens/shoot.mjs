@@ -98,6 +98,22 @@ const PHONE = {
   number: { services: SERVICES, set: [], setup: { kind: "telegram", lines: [tg.need, "In Telegram, talk to @BotFather, send /newbot and follow its steps. It gives you a token."], ask: { question: "Now send this number to @baton_bot in Telegram: 482913", secret: false, label: null, done: "I sent 482913", optional: null }, confirm: null, done: false, working: false } },
   failed: { services: SERVICES, set: [], setup: { kind: "ntfy", lines: [SERVICES.find((x) => x.kind === "ntfy").need], ask: null, confirm: "✗ The test message to ntfy failed: HTTP 502. Save it anyway?", done: false, working: false } }
 };
+// Who finishes tasks (D-399): what /agents-order.json answers. EXAMPLE rows, in the shape app-agents.js gives.
+const agentRow = (ref, adapter, agent, model, does, extra = {}) => ({ ref, id: ref.startsWith("opencode:") ? null : ref, adapter, agent, model, name: model ? `${agent} (${model})` : agent, does, doesLine: { finishes: "Finishes tasks", checks: "Only checks finished work", unused: "Not used yet" }[does], limitLine: null, note: null, warning: null, asks: null, ...extra });
+const AGENTS = {
+  usual: { yours: true, stamp: "a1", opencode: true, order: [agentRow("claude-sonnet", "claude", "Claude Code", "sonnet", "finishes", { limit: { until: day(4, 20) } }), agentRow("codex", "codex", "Codex", null, "finishes"), agentRow("agy-fast", "agy", "Antigravity", "gemini-3-flash", "finishes", { note: "not signed in" })],
+    more: [agentRow("opencode:deepseek/deepseek-v4-pro", "opencode", "OpenCode", "deepseek/deepseek-v4-pro", "unused", { note: "you used it on 12/28/2026", warning: "deepseek/deepseek-v4-pro runs on your own account in OpenCode: it can cost money, also while you're away." }),
+      agentRow("pi", "pi", "Pi", null, "unused", { warning: "Pi never asks before it runs a command, also while you're away." }),
+      agentRow("gemini-cli", "gemini-cli", "Gemini CLI", null, "unused", { note: "you left it out" })],
+    checkOnly: [agentRow("gemini-flash", "gemini-api", "Gemini (API key)", "gemini-flash-latest", "checks", { name: "Gemini (API key) (gemini-flash-latest)" })] },
+  nobody: { yours: false, stamp: "", opencode: true, order: [], more: [agentRow("opencode:opencode/big-pickle", "opencode", "OpenCode", "opencode/big-pickle", "unused", { note: "you used it on 12/28/2026" })], checkOnly: [] }
+};
+/** A save: the list in the order sent. A model never used here doesn't answer, so the list stays, with what came back. */
+const saveAgents = (was, { order, skip = [] }) => {
+  const all = [...was.order, ...was.more];
+  if (order.some((ref) => !all.some((r) => r.ref === ref))) return { ...was, said: ["Left out: groq/openai/gpt-oss-120b doesn't work in your OpenCode: Groq API key is missing. `opencode auth login` sets up its provider."] };
+  return { ...was, yours: true, said: [], order: order.map((ref) => ({ ...all.find((r) => r.ref === ref), does: "finishes", doesLine: "Finishes tasks", note: null })), more: all.filter((r) => !order.includes(r.ref)).map((r) => ({ ...r, does: "unused", doesLine: "Not used yet", ...(skip.includes(r.ref) ? { note: "you left it out" } : {}) })) };
+};
 let phoneAsked = 0;
 const settingsBody = { settings: st.settingsData(st.resolveSettings({ env: { CLI_BATON_CONFIG_DIR: settingsDir } })), canChange: true, broken: null, phone: [] };
 let current = null;
@@ -117,6 +133,14 @@ const server = createServer((req, res) => {
   // Whether a refusal still holds: here it does, so it stays beside the button.
   if (req.method === "POST" && url.pathname === "/keep/check") { res.writeHead(200, { "content-type": "application/json" }); return res.end(JSON.stringify(current.answer?.status === 409 ? { ok: false, reason: current.answer.body.reason } : { ok: true })); }
   if (req.method === "POST" && (url.pathname === "/keep" || url.pathname === "/undo")) { const a = current.answer ?? { status: 200, body: { ok: true, text: "Done." } }; res.writeHead(a.status, { "content-type": "application/json" }); return res.end(JSON.stringify(a.body)); }
+  if (url.pathname === "/agents-order.json") { res.writeHead(200, { "content-type": "application/json" }); return res.end(JSON.stringify(current.agentsOrder ?? AGENTS.usual)); }
+  if (url.pathname === "/agents-find.json") { res.writeHead(200, { "content-type": "application/json" }); return res.end(JSON.stringify({ found: [agentRow("opencode:groq/openai/gpt-oss-120b", "opencode", "OpenCode", "groq/openai/gpt-oss-120b", "unused", { warning: "groq/openai/gpt-oss-120b runs on your own account in OpenCode: it can cost money, also while you're away.", asks: "Adding it asks it one short question first, on your account in OpenCode." })] })); }
+  if (req.method === "POST" && url.pathname === "/agents-order") {
+    let sent = "";
+    req.on("data", (d) => { sent += d; });
+    req.on("end", () => { const now = saveAgents(current.agentsOrder ?? AGENTS.usual, JSON.parse(sent)); current = { ...current, agentsOrder: { ...now, said: [] } }; res.writeHead(200, { "content-type": "application/json" }); res.end(JSON.stringify({ ok: true, ...now })); });
+    return;
+  }
   if (url.pathname === "/settings.json") { res.writeHead(200, { "content-type": "application/json" }); return res.end(JSON.stringify(settingsBody)); }
   const f = appFileMap().get(url.pathname);
   if (!f) { res.writeHead(404); return res.end(); }
@@ -182,7 +206,7 @@ const check = (onlySheet) => {
   return onlySheet ? sheetOut : [...out, ...sheetOut];
 };
 const SIZES = { "": { width: 1120, height: 720, deviceScaleFactor: 1 } };
-async function shoot(look, name, sc, { size = SIZES[""], page: sheet = null, query = "", suffix = "", phoneStep = null, openFile = null, press = null, words = null } = {}) {
+async function shoot(look, name, sc, { size = SIZES[""], page: sheet = null, query = "", suffix = "", phoneStep = null, openFile = null, press = null, words = null, agentsStep = null } = {}) {
   if (only && !`${look}--${name}${suffix}`.includes(only)) return;
   current = sc;
   const ctx = await browser.newContext({ viewport: { width: size.width, height: size.height }, deviceScaleFactor: size.deviceScaleFactor, timezoneId: "UTC", locale: "en-US", colorScheme: "dark" });
@@ -192,6 +216,8 @@ async function shoot(look, name, sc, { size = SIZES[""], page: sheet = null, que
   await page.waitForFunction(() => document.getElementById("say").textContent !== "Loading…");
   await page.evaluate(() => document.fonts.ready);
   if (sheet) { await page.click(`button[data-page="${sheet}"]`); await page.waitForTimeout(450); }
+  if (agentsStep) { await page.fill("#agents-q", "gpt-oss"); await page.click("form.find button"); await page.waitForTimeout(300); }
+  if (agentsStep === "add") { await page.click('button[aria-label="Add OpenCode (groq/openai/gpt-oss-120b)"]'); await page.waitForTimeout(300); }
   if (sc.setup && !sc.setup.seen) await page.waitForSelector("#sheet-h", { timeout: 5000 });
   if (words) {
     await page.locator("details.words summary").first().click(); await page.locator("details.words[open] textarea").first().fill(words);
@@ -399,6 +425,12 @@ const all = scenarios();
 for (const look of looks) {
   for (const [name, sc] of Object.entries(all)) await shoot(look, name, sc);
   for (const p of ["finished", "agents", "settings"]) await shoot(look, "running-night", all["running-night"], { page: p, suffix: `--${p}` });
+  // Agents (D-399): who finishes tasks, at 380 px wide and with the text at 200% in a small window; nobody yet; a
+  // model found in OpenCode; and what came back from one that didn't answer.
+  for (const [suffix, size] of [["--agents--380", { width: 380, height: 720, deviceScaleFactor: 1 }], ["--agents--200pc-small", { width: 560, height: 420, deviceScaleFactor: 2 }]]) await shoot(look, "running-night", all["running-night"], { page: "agents", suffix, size });
+  await shoot(look, "running-night", { ...all["running-night"], agentsOrder: AGENTS.nobody }, { page: "agents", suffix: "--agents--nobody" });
+  await shoot(look, "running-night", all["running-night"], { page: "agents", suffix: "--agents--found", agentsStep: "find" });
+  await shoot(look, "running-night", all["running-night"], { page: "agents", suffix: "--agents--said", agentsStep: "add" });
   // Phone messages in Settings (D-366): set up, each step of a setup, and a test message that failed.
   // Phone messages in Settings (D-366): off, set up, each step of a setup, still working, and a failed test message;
   // the step is in view (question, field and buttons), at the normal size and in the small window at 200%.
@@ -497,6 +529,19 @@ async function access(look) {
         const back = await page.evaluate(() => ({ open: !document.getElementById("sheet").hidden, at: document.activeElement?.dataset?.page ?? document.activeElement?.id ?? null }));
         if (back.open) problems.push(`${look} ${tag}: Escape doesn't close ${name}`);
         else if (back.at !== name) problems.push(`${look} ${tag}: after Escape on ${name}, the focus is on ${back.at ?? "nothing"}, not on the button that opened it`);
+      }
+      // Changing who finishes tasks (D-399): the focus stays with the agent you move, also when it is first and its "Up"
+      // is off, and is never lost when the button you pressed is gone.
+      await open("running-night");
+      await page.focus('button[data-page="agents"]');
+      await page.keyboard.press("Enter");
+      await page.waitForTimeout(450);
+      for (const [pressed, want] of [["Move Codex up", "Move Codex down"], ["Move Codex down", "Move Codex down"], ["Leave Codex out", null], ["Add Pi", null]]) {
+        await page.focus(`#sheet button[aria-label="${pressed}"]`);
+        await page.keyboard.press("Enter");
+        await page.waitForTimeout(300);
+        const on = await page.evaluate(() => (document.getElementById("sheet-in").contains(document.activeElement) ? document.activeElement.getAttribute("aria-label") ?? document.activeElement.textContent : null));
+        if (!on || (want && on !== want)) problems.push(`${look} ${tag}: after "${pressed}" the focus is on ${on ? `"${on}"` : "nothing in the page"}${want ? `, not on "${want}"` : ""}`);
       }
       await open("first-start");
       await page.waitForSelector("#sheet-h", { timeout: 5000 });

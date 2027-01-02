@@ -39,15 +39,16 @@ const HANDOFF_MESSAGE = /^Read \.clibaton\/handoff\.md first/;
 
 /**
  * Ready targets that can carry on the work, other than the tool the session came from, best
- * first. Headless needs agent mode; opening an agent's own UI (interactive) needs only that UI.
+ * first. Headless needs agent mode; opening an agent's own UI (interactive) needs only that UI. `resting`: also those at
+ * their limit or not ready just now, each in its place.
  */
-export function continuationTargets(gw, fromTool, { interactive = false } = {}) {
+export function continuationTargets(gw, fromTool, { interactive = false, resting = false } = {}) {
   const rank = (a) => { const i = PREFERENCE.indexOf(a); return i < 0 ? PREFERENCE.length : i; };
   const named = new Set(readModelOrder(gw)?.order ?? []);
   const ids = gw.status().targets
     // Experimental agents (D-181) are used only when named: with --on, or in the user's own order (D-182).
     .filter((t) => !gw.config.targets[t.target]?.tags?.includes("experimental") || named.has(t.target))
-    .filter((t) => t.state === "ready" && (t.capabilities?.agentMode || (interactive && INTERACTIVE[gw.config.targets[t.target]?.adapter])) && gw.config.targets[t.target]?.adapter !== adapterOf(fromTool))
+    .filter((t) => (resting || t.state === "ready") && (t.capabilities?.agentMode || (interactive && INTERACTIVE[gw.config.targets[t.target]?.adapter])) && gw.config.targets[t.target]?.adapter !== adapterOf(fromTool))
     // Agent first, then its model: the one the user set in that CLI, else the best (D-182).
     .sort((a, b) => rank(gw.config.targets[a.target].adapter) - rank(gw.config.targets[b.target].adapter) || tierRank(gw, a.target) - tierRank(gw, b.target))
     .map((t) => t.target);

@@ -121,9 +121,9 @@ export default defineAdapter({
     if (!bin) return [];
     // OpenCode runs whichever provider and model you set up in it; cli-baton can't tell how strong that is.
     // `opencode` is the model you last used there; each one picked with `cli-baton models` is its own (D-229).
-    const one = (id, model) => ({ id, model, tier: "balanced", adapter: "opencode", provider: "opencode", bin, tags: ["experimental", "any-provider"] });
+    const one = (id, model, ...tags) => ({ id, model, tier: "balanced", adapter: "opencode", provider: "opencode", bin, tags: ["experimental", "any-provider", ...tags] });
     const last = envOf(ctx, "OPENCODE_MODEL") ?? (await openCodeModelsUsed(ctx.env))[0]?.model ?? null;
-    return [one("opencode", last), ...Object.entries(ctx.pickedModels ?? {}).filter(([id]) => id !== "opencode").map(([id, model]) => one(id, model))];
+    return [one("opencode", last), ...Object.entries(ctx.pickedModels ?? {}).filter(([id]) => id !== "opencode").map(([id, model]) => one(id, model, "picked"))];
   },
   async invoke(req, ctx) {
     const bin = req.target.bin ?? opencodeBin(ctx.env);

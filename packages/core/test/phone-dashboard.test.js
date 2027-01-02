@@ -334,3 +334,15 @@ test("pairing by camera: the computer's page shows a QR code that stays until it
     assert.match(pc.els.devices.innerHTML, /Android/);
   } finally { await close(); }
 });
+
+test("a paired phone can't read or change who finishes tasks: that is for the computer's own window (D-399)", async () => {
+  const { s, close } = await start({});
+  try {
+    const c = await json(await fetch(`${s.url}/pair/code`, { method: "POST", headers: tokenHeaders({ origin: s.url }) }));
+    const p = await json(await fetch(`${s.url}/pair`, { method: "POST", headers: { origin: s.url, "content-type": "application/json" }, body: JSON.stringify({ code: c.body.code, name: "Android" }) }));
+    const cookie = p.cookie.split(";")[0];
+    assert.equal((await fetch(`${s.url}/agents-order.json`, { headers: { cookie } })).status, 403);
+    assert.equal((await fetch(`${s.url}/agents-find.json?q=x`, { headers: { cookie } })).status, 403);
+    assert.equal((await fetch(`${s.url}/agents-order`, { method: "POST", headers: { cookie, origin: s.url, "content-type": "application/json" }, body: JSON.stringify({ order: ["x"] }) })).status, 403);
+  } finally { await close(); }
+});

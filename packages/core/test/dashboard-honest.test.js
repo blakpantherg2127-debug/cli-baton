@@ -69,7 +69,7 @@ test("a stuck task says why; one that couldn't run needs you too; tests that nev
 test("no agent: the page says how to get one, without a button that needs Claude", async () => {
   const d = await report([relay({ status: "done" })]);
   const p = await openPage((path) => (path === "/settings.json" ? SET : d));
-  assert.match(p.els.agents.innerHTML, /No coding agent found\. Install Claude Code or Codex[\s\S]*cli-baton doctor/);
+  assert.match(p.els.agents.innerHTML, /No coding agent found\. Install one \(Claude Code, Codex, Antigravity, Gemini CLI, OpenCode or Pi\)[\s\S]*cli-baton doctor/);
   assert.equal(p.els.rcwrap.hidden, true);
 });
 

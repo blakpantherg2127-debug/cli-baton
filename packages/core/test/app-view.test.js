@@ -19,6 +19,17 @@ const agents = (over = {}) => [
 const base = (more = {}) => ({ at: NOW, firstVisit: false, paused: null, relays: [], queued: [], finished: [], stopped: [], handOvers: [], agents: agents(), counts: {}, ...more });
 const relay = (more = {}) => ({ project: "reports-app", path: "/p/reports-app", id: "r1", ref: "r1", goal: "add CSV export to the reports page", branch: "baton/relay-r1", status: "running", phase: "running", agent: "codex", turns: 2, tests: "0 failed, 9 passed", startedAt: NOW - 3 * H, endedAt: null, verification: null, spans: [], ...more });
 
+test("an agent that couldn't be reached rests a few minutes: that is no limit, and isn't called one", () => {
+  const rest = (code) => ({ claude: { state: "cooling", until: NOW + 5 * M, code } });
+  const v = appView(base({ agents: agents(rest("NETWORK_UNREACHABLE")) }), opts), claude = v.agents.find((a) => a.adapter === "claude");
+  assert.deepEqual([claude.state, claude.line], ["resting", `Couldn't be reached; cli-baton asks again from ${opts.clock.time(NOW + 5 * M)}`]);
+  assert.equal(v.mood, "idle");
+  assert.doesNotMatch(v.headline, /limit/);
+  for (const [code, why] of [["TIMEOUT", "Took too long to answer"], ["BACKEND_UNAVAILABLE", "Its company couldn't answer"]]) assert.ok(appView(base({ agents: agents(rest(code)) }), opts).agents[0].line.startsWith(`${why}; `), code);
+  const waits = appView(base({ relays: [relay({ phase: "waiting", status: "waiting", agent: null, waitingUntil: NOW + 5 * M })], agents: [agents(rest("NETWORK_UNREACHABLE"))[0]] }), opts);
+  assert.match(waits.headline, /^No agent can be reached just now\. /);
+});
+
 test("tests are said in words only when the report has a count", () => {
   assert.equal(testsWords("0 failed, 22 passed"), "22 tests pass");
   assert.equal(testsWords("0 failed, 1 passed"), "1 test passes");

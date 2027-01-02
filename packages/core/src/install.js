@@ -7,7 +7,7 @@ import { join, dirname, resolve, sep, parse } from "node:path";
 import { homedir, tmpdir } from "node:os";
 import { fileURLToPath } from "node:url";
 import { spawnSync, spawn } from "node:child_process";
-import { firstRunLines, worthListing, AGENT_CLIS } from "./first-run.js";
+import { agentsHere, firstRunLines, worthListing, AGENT_CLIS } from "./first-run.js";
 import { defaultSharedDir, legacySharedDir, LEGACY_MARKER, holdsOldState, onlyWatcherLog } from "./state.js";
 import { configDir } from "./settings.js";
 
@@ -185,7 +185,7 @@ export const GIT_MISSING = `git isn't installed: cli-baton works on git projects
 export const hasGit = () => spawnSync("git", ["--version"], { timeout: 10000, windowsHide: true }).status === 0;
 
 /** First-run setup: what's installed, what's signed in, and the one optional step (the watcher). */
-export function setupReport({ detected = [], nodeVersion = process.versions.node, watcherInstalled = false, git = true } = {}) {
+export function setupReport({ detected = [], nodeVersion = process.versions.node, watcherInstalled = false, git = true, order = null, targets = {} } = {}) {
   const [major, minor] = nodeVersion.split(".").map(Number);
   const nodeOk = major > 22 || (major === 22 && minor >= 13);
   const found = detected.filter((d) => d.found);
@@ -193,7 +193,7 @@ export function setupReport({ detected = [], nodeVersion = process.versions.node
   // have failed (D-262). The command to sign in comes with it.
   const signedOut = found.filter((d) => d.signedIn === false);
   // "gemini-cli" is the Gemini CLI's adapter name; "gemini" is kept for configs that name it so.
-  const agents = found.filter((d) => !signedOut.includes(d) && ["claude", "codex", "gemini-cli", "gemini", "agy"].includes(d.adapter));
+  const here = agentsHere(detected, order, targets), agents = found.filter((d) => !signedOut.includes(d) && (here.agents.includes(d.adapter) || d.adapter === "gemini"));
   const lines = [];
   lines.push(`${nodeOk ? "✓" : "✗"} Node ${nodeVersion}${nodeOk ? "" : " (cli-baton needs 22.13 or newer: https://nodejs.org)"}`);
   if (!git) lines.push(`✗ ${GIT_MISSING}`);
@@ -202,10 +202,10 @@ export function setupReport({ detected = [], nodeVersion = process.versions.node
   lines.push(...list.rest);
   const next = [];
   // None or one agent: the same next step `doctor` and `cli-baton` give (D-200).
-  const first = firstRunLines(agents.map((a) => (a.adapter === "gemini" ? "gemini-cli" : a.adapter)));
+  const first = firstRunLines(agents.map((a) => (a.adapter === "gemini" ? "gemini-cli" : a.adapter)), { waiting: here.waiting });
   if (first.length && !signedOut.length) lines.push("", ...first);
   for (const d of signedOut) next.push(`Sign in to ${AGENT_CLIS[d.adapter]?.name ?? d.adapter}${agents.length ? ", so a relay can use it too" : ""}. Paste this here: ${d.fix}`);
-  if (!agents.length && !signedOut.length) next.push("Install a coding agent and sign in to it: the commands are above.");
+  if (!agents.length && !signedOut.length) next.push(here.waiting.length ? `Add ${here.waiting.map((a) => (a === "pi" ? "Pi" : "OpenCode")).join(" and ")} to the agents that get tasks: \`cli-baton models\`.` : "Install a coding agent and sign in to it: the commands are above.");
   if (!git) next.push("Install git (above), then open a new terminal.");
   if (!watcherInstalled) next.push("Start the watcher at login, so a usage limit in Claude Code or Codex is noticed without you: `cli-baton watch --install`.");
   next.push("In a project where an agent stopped at its limit: `cli-baton continue` (or `cli-baton relay --pickup` to let it finish unattended; it uses the test command the session or the project shows).");

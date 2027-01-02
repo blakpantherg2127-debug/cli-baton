@@ -63,17 +63,40 @@ test("the page speaks to a Mac window too: WKWebView's messages, and a Mac's wor
   for (const line of page.split("\n").filter((l) => /"Start with Windows"|Windows' version|by the clock from/.test(l))) assert.match(line, /onMac/, line.trim().slice(0, 120));
 });
 
-test("only the agents whose app brings them say so; the others say where to get them", () => {
-  // The Claude and Codex apps carry a copy cli-baton finds (D-262). Antigravity's app doesn't, and Gemini
-  // CLI has no app at all.
-  const v = firstStart({ agents: ["claude", "codex", "gemini-cli", "agy"].map((a) => row(a, false)), git: true });
-  for (const a of v.agents) assert.match(a.link.url, /^https:\/\//, a.name);
-  assert.deepEqual(v.agents.filter((a) => /app brings it/.test(a.line)).map((a) => a.adapter), ["claude", "codex"]);
-  const gemini = v.agents.find((a) => a.adapter === "gemini-cli");
-  assert.equal(gemini.line, "Not on this computer. Gemini CLI is for work accounts with Gemini Code Assist and needs Node.js; its page shows how to install it. A personal Google account uses Antigravity instead.");
-  assert.equal(gemini.link.url, "https://www.geminicli.com/docs/get-started/installation");
-  assert.equal(v.agents.find((a) => a.adapter === "agy").link.url, "https://antigravity.google/docs/install/");
-  assert.equal(v.agents.find((a) => a.adapter === "agy").line, "Not on this computer. The Antigravity app alone isn't enough: its page shows how to install the Antigravity CLI. Then sign in and check again.");
+test("every agent on the computer has a row; of the others, the easiest to get and Antigravity, and one line for the rest (D-399)", () => {
+  // The Claude and Codex apps carry a copy cli-baton finds (D-262); Antigravity's app alone isn't enough, which its
+  // row says. Those rows stay, with where to get them.
+  const none = firstStart({ agents: ["claude", "codex", "gemini-cli", "agy", "opencode", "pi"].map((a) => row(a, false)), git: true });
+  assert.deepEqual(none.agents.map((a) => a.adapter), ["claude", "codex", "agy"]);
+  for (const a of none.agents) assert.match(a.link.url, /^https:\/\//, a.name);
+  assert.deepEqual(none.agents.filter((a) => /app brings it/.test(a.line)).map((a) => a.adapter), ["claude", "codex"]);
+  assert.equal(none.agents.find((a) => a.adapter === "agy").line, "Not on this computer. The Antigravity app alone isn't enough: its page shows how to install the Antigravity CLI. Then sign in and check again.");
+  assert.equal(none.also, "cli-baton also works with Gemini CLI, OpenCode and Pi.");
+  // Found, each has its row, also one not signed in: OpenCode and Pi get tasks once they are added, never "ready" before.
+  const found = firstStart({ agents: [row("claude", false), row("codex", false), row("gemini-cli", true, true), row("agy", true, false), row("opencode", true), row("pi", true)], git: true });
+  assert.deepEqual(found.agents.map((a) => [a.adapter, a.state]), [["claude", "missing"], ["codex", "missing"], ["gemini-cli", "ready"], ["agy", "signed-out"], ["opencode", "add"], ["pi", "add"]]);
+  assert.equal(found.agents.find((a) => a.adapter === "opencode").line, "Installed. It gets tasks once you add it on the Agents page.");
+  assert.equal(found.also, null);
+  assert.match(found.summary, /^One agent is ready\./, "OpenCode and Pi don't count until they are added");
+});
+
+test("only OpenCode or Pi there: that it is installed and how to add it; once added, it counts as ready", () => {
+  const only = firstStart({ agents: [row("claude", false), row("codex", false), row("opencode", true)], git: true });
+  assert.equal(only.summary, "OpenCode is installed. Add it on the Agents page, and cli-baton gives it tasks.");
+  const both = firstStart({ agents: [row("opencode", true), row("pi", true)], git: true });
+  assert.equal(both.summary, "OpenCode and Pi are installed. Add them on the Agents page, and cli-baton gives them tasks.");
+  const added = firstStart({ agents: [row("claude", false), { ...row("opencode", true), added: true }], git: true });
+  assert.deepEqual(added.agents.find((a) => a.adapter === "opencode").state, "ready");
+  assert.match(added.summary, /^One agent is ready\./);
+});
+
+test("\"cli-baton notices\" names every agent that is there", () => {
+  const v = firstStart({ agents: [row("claude", true, true), row("gemini-cli", true, true), row("agy", true, true)], git: true });
+  assert.equal(v.summary, "You're ready. When Claude Code, Gemini CLI or Antigravity stops at its limit, cli-baton notices.");
+  assert.equal(firstStart({ agents: [row("gemini-cli", true, true), { ...row("pi", true), added: true }], git: true }).summary, "You're ready. When Gemini CLI or Pi stops at its limit, cli-baton notices.");
+  // Its limit is noticed before it is given any work.
+  assert.equal(firstStart({ agents: [row("claude", true, true), row("codex", true, true), row("opencode", true)], git: true }).summary, "You're ready. When Claude Code, Codex or OpenCode stops at its limit, cli-baton notices.");
+  assert.equal(firstStart({ agents: [row("claude", true, true), row("opencode", true)], git: true }).summary, "One agent is ready. Add OpenCode on the Agents page too, then one can finish the work when another is at its limit.");
 });
 
 test("an agent whose sign-in can't be read isn't called signed in", () => {
@@ -115,7 +138,7 @@ test("/setup.json and /setup-done: what the first start shows, and marking it se
   try {
     assert.equal((await fetch(s.url + "/setup.json")).status, 401);
     const d = await (await fetch(s.url + "/setup.json", { headers: h })).json();
-    assert.deepEqual(d.agents.map((a) => a.adapter), ["claude", "codex"], "the agents a relay works with, not every adapter looked for");
+    assert.deepEqual(d.agents.map((a) => a.adapter), ["claude", "codex", "opencode"], "every agent cli-baton can use, OpenCode too (D-399), not every adapter looked for");
     assert.equal(typeof d.git, "boolean");
     assert.equal(d.seen, false);
     assert.equal(d.takeover, false);

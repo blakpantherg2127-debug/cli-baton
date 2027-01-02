@@ -62,7 +62,7 @@ h1[tabindex="-1"]:focus, h2[tabindex="-1"]:focus { outline: none; }
 .changes mark { background: none; color: inherit; font-weight: 700; text-decoration: underline 2px; text-underline-offset: 2px; }
 .do { padding: 9px 16px; min-height: 40px; border-radius: 20px; background: var(--act); color: var(--act-fg); font-weight: 600; font-size: 14px; white-space: nowrap; }
 .do.quiet { background: transparent; color: var(--ink); box-shadow: inset 0 0 0 1.5px #1c20364d; }
-.do:disabled { opacity: 0.6; cursor: default; }
+.do:disabled, .do[aria-disabled="true"] { opacity: 0.6; cursor: default; }
 
 /* The timeline: a calm, solid strip under the words, and the glass lens over it. */
 /* The line keeps half a lens of room at each end, so the lens never leaves the window (D-330). */
@@ -265,3 +265,16 @@ details.words .state { color: var(--ink); font-weight: 600; }
 .card:has(details.words[open]) .changes { max-height: 4.6em; }
 /* A Keep it or Undo it that was refused (D-362): the reason stays beside the button until it no longer holds. */
 .li.done .refused { flex-basis: 100%; margin: 6px 0 0; padding: 8px 12px; border-radius: 10px; border: 1.5px solid var(--line); color: var(--ink); font-size: 14px; }
+/* Agents (D-399): who finishes your tasks, first to last, and what can be added. */
+.sheet-in h3, #sheet-in h3 { font-size: 15px; font-weight: 600; margin: 22px 0 4px; }
+ol.order { list-style: none; margin: 8px 0 0; padding: 0; }
+.li .limit { color: var(--ink-2); font-size: 13px; }
+.li small.warn { color: var(--warn); }
+.li .acts.tight { flex: 0 0 auto; gap: 6px; }
+.said { margin: 8px 0 0; font-size: 14px; color: var(--ink-2); }
+.said p { margin: 4px 0 0; }
+p.also { font-size: 14px; color: var(--ink-2); margin: 4px 0 16px; }
+form.find { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 6px 0 4px; }
+form.find label { flex: 1 0 100%; font-size: 14px; color: var(--ink-2); }
+form.find input { flex: 1 1 200px; min-width: 0; box-sizing: border-box; font: inherit; font-size: 15px; padding: 8px 10px; border-radius: 10px; border: 1.5px solid var(--line); background: var(--paper); color: var(--ink); }
+@media (max-width: 620px) { ol.order .li > div:first-child { flex: 1 0 100%; } .li .acts.tight { justify-content: flex-start; } }

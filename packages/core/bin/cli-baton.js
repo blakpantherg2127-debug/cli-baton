@@ -463,7 +463,8 @@ async function main() {
       const before = auto.loginItemStatus(plan).installed;
       const { signInStatus } = await import("../src/probe.js");
       const detected = await Promise.all(gw.detected.map(async (d) => (d.found ? { ...d, ...(await signInStatus(d.adapter, gw.config.targets[d.targets[0]]?.bin, process.env)) } : d)));
-      const r = ins.setupReport({ detected, watcherInstalled: before, git: ins.hasGit() });
+      const order = (await import("../src/model-order.js")).readModelOrder({ sharedDir: (await import("../src/state.js")).defaultSharedDir() });
+      const r = ins.setupReport({ detected, watcherInstalled: before, git: ins.hasGit(), order, targets: gw.config.targets });
       await gw.close();
       console.log(`cli-baton ${ins.installInfo().version}\n`);
       for (const l of r.lines) console.log(l);
@@ -1454,9 +1455,9 @@ Then run \`${SELF} detect\` again. \`${SELF} doctor\` explains anything that loo
       // No agent, or one: the next step, not a failure (D-200). Nothing can run yet, but nothing is broken.
       {
         const fr = await import("../src/first-run.js");
-        const agents = fr.agentsFound(gw.detected);
+        const here = fr.agentsHere(gw.detected, (await import("../src/model-order.js")).readModelOrder(gw), gw.config.targets);
         if (!Object.keys(gw.config.targets).length) console.log("· no backends found: install a CLI (claude, codex, agy, gemini) or set an API key");
-        for (const l of fr.firstRunLines(agents)) console.log(l);
+        for (const l of fr.firstRunLines(here.agents, { waiting: here.waiting })) console.log(l);
       }
       console.log("\nWhat each installed version supports (probed with --version/--help; no model calls):");
       const { effectivePermissions } = await import("../src/permissions.js");
@@ -2016,7 +2017,8 @@ Then run \`${SELF} detect\` again. \`${SELF} doctor\` explains anything that loo
       if (process.argv.length <= 2) {
         const fr = await import("../src/first-run.js");
         const gw = await createGateway({ ...gwOpts(), stateDir: false });
-        const lines = fr.firstRunLines(fr.agentsFound(gw.detected));
+        const here = fr.agentsHere(gw.detected, (await import("../src/model-order.js")).readModelOrder(gw), gw.config.targets);
+        const lines = fr.firstRunLines(here.agents, { waiting: here.waiting });
         await gw.close();
         if (lines.length) console.log(`\n${lines.join("\n")}`);
         return 0;

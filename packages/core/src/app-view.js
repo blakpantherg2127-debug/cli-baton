@@ -103,13 +103,17 @@ const quoted = (goal) => (goal ? `“${oneLine(goal).replace(/\s*:$/, "")}”` :
 const where = (r) => (r.project ? ` in ${r.project}` : "");
 const isVerified = (r) => r.status === "done" && Boolean(r.verification?.ok && r.verification?.full);
 const andList = (xs) => (xs.length <= 1 ? xs.join("") : `${xs.slice(0, -1).join(", ")} and ${xs.at(-1)}`);
+/** What a limit's row says, `at` writing a time. */
+const limitLine = (until, at) => (until ? `At its limit until ${at(until)}` : "At its limit; the reset time isn't known");
 const isAre = (xs) => (xs.length === 1 ? "is" : "are");
 
 /** A reset time, with its day when it isn't today: a 7-day limit can reset days from now. */
 const resetAt = (clock, t, now) => (clock.when ? clock.when(t, now) : clock.time(t));
 
 // Which of an agent's models speaks for it: the one that can work, before one that can't (D-330).
-const RANK = { working: 0, ready: 1, unknown: 2, limit: 3, unavailable: 4, "signed-out": 5 };
+const RANK = { working: 0, ready: 1, unknown: 2, resting: 3, limit: 4, unavailable: 5, "signed-out": 6 };
+// An agent rests a few minutes after these: no limit, and not called one.
+const RESTS = { NETWORK_UNREACHABLE: "Couldn't be reached", BACKEND_UNAVAILABLE: "Its company couldn't answer", TIMEOUT: "Took too long to answer" };
 
 /**
  * One row per agent, from all of its models (targets): it is as ready as its readiest model, and at
@@ -133,6 +137,7 @@ function agentRows(report, now, clock, busy) {
       let state, line;
       if (a.state === "unavailable" && a.code === "AUTH_REQUIRED") { state = "signed-out"; line = "Not signed in"; }
       else if (a.state === "unavailable") { state = "unavailable"; line = oneLine(a.reason, 80) || "Can't be used right now"; }
+      else if (a.state === "cooling" && RESTS[a.code]) { state = "resting"; line = `${RESTS[a.code]}; cli-baton asks again ${a.until ? `from ${at(a.until)}` : "in a few minutes"}`; }
       else if (a.state === "cooling" || a.state === "over-budget") state = "limit";
       else if (busy.has(key)) { state = "working"; line = `Working now. ${leftWords}`; }
       else if (a.state === "ready") { state = "ready"; line = left == null ? "Ready. Usage left unknown" : leftWords; }
@@ -142,20 +147,32 @@ function agentRows(report, now, clock, busy) {
     const best = models.reduce((b, m) => (RANK[m.state] < RANK[b.state] ? m : b));
     const limited = models.filter((m) => m.state === "limit");
     const first = (xs) => xs.map((m) => m.a.until).filter(Boolean).sort((x, y) => x - y)[0] ?? null;
-    let { state, line } = best, until = best.a.until ?? null;
+    let { state, line } = best, until = best.a.until ?? null, own = null;
     if (state === "limit") {
       // Over a spending cap only when every model is; otherwise it is a usage limit.
       const cap = limited.every((m) => m.a.state === "over-budget");
       until = first(limited);
-      line = cap ? `Over the spending cap you set${until ? ` until ${at(until)}` : ""}` : until ? `At its limit until ${at(until)}` : "At its limit; the reset time isn't known";
+      line = cap ? `Over the spending cap you set${until ? ` until ${at(until)}` : ""}` : limitLine(until, at);
     } else if ((state === "ready" || state === "working") && limited.length) {
       const first0 = first(limited);
+      own = line;
       line += limited.length === 1 ? `. One model is at its limit${first0 ? ` until ${at(first0)}` : ""}` : `. ${limited.length} models are at their limit`;
     }
     // A bar says how much is left; at a limit nothing is, whatever an older reading says (D-330).
-    rows.push({ name, adapter: targets[0].adapter ?? null, state, line, left: state === "ready" || state === "working" ? best.left : null, until });
+    rows.push({ name, adapter: targets[0].adapter ?? null, state, line, own: own ?? line, left: state === "ready" || state === "working" ? best.left : null, until });
   }
   return rows;
+}
+
+/**
+ * What a row of the Agents page says (D-399): { state, line, left }. `row.limit` ({ until }): that very model ran out, and
+ * other models of its agent may still work. `apart`: another row of that agent says so, and this one needn't.
+ */
+export function orderRow(row, agent, { apart = false, now = Date.now(), clock = localClock } = {}) {
+  const until = row.limit?.until ?? null;
+  if (row.limit && !(until && until <= now)) return { state: "limit", line: limitLine(until, (t) => resetAt(clock, t, now)), left: null };
+  const note = row.note ? row.note[0].toUpperCase() + row.note.slice(1) : null;
+  return { state: agent?.state ?? null, line: (apart ? agent?.own : agent?.line) ?? note, left: agent?.left ?? null };
 }
 
 /** Why no other agent than `adapter` can work now, in words, or null when one can. */
@@ -392,7 +409,8 @@ export function appView(report, { now = report?.at ?? Date.now(), clock = localC
   } else if (waiting.length) {
     const r = waiting[0];
     view.mood = "waiting";
-    view.headline = `Every agent is at its limit. ${quoted(r.goal)} carries on ${r.waitingUntil ? `at ${resetAt(clock, r.waitingUntil, now)}` : "when a limit resets; the time isn't known yet"}.`;
+    const cut = agents.some((a) => a.state === "resting") && !agents.some((a) => a.state === "limit");
+    view.headline = `${cut ? "No agent can be reached just now" : "Every agent is at its limit"}. ${quoted(r.goal)} carries on ${r.waitingUntil ? `at ${resetAt(clock, r.waitingUntil, now)}` : cut ? "once one answers" : "when a limit resets; the time isn't known yet"}.`;
   } else if (failed) {
     view.mood = "failed"; view.headline = failed.headline;
   } else if (freshDone) {
@@ -400,7 +418,7 @@ export function appView(report, { now = report?.at ?? Date.now(), clock = localC
     view.mood = "finished";
     view.headline = `${quoted(freshDone.goal)} is done${isVerified(freshDone) ? " and checked" : ", but it wasn't fully checked"}.${tests ? ` ${tests}.` : ""}`;
   } else if (report.firstVisit) {
-    view.mood = "first"; view.headline = "Nothing has happened yet. Work as usual in Claude Code or Codex: when one stops at its limit, it shows here.";
+    view.mood = "first"; view.headline = "Nothing has happened yet. Work as usual: when one of your agents stops at its limit, it shows here.";
   } else if (agents.some((a) => a.state === "limit")) {
     const limited = agents.filter((a) => a.state === "limit");
     view.mood = "limit";
@@ -433,7 +451,7 @@ export function momentAt(view, t, { clock = localClock } = {}) {
  * The command line keeps its own, fuller help (settings.js); the values are the same.
  */
 const SETTING_WORDS = {
-  takeover: { label: "Finish it by itself at a limit", help: "When Claude Code or Codex stops at its limit, another agent finishes the task." },
+  takeover: { label: "Finish it by itself at a limit", help: "When one of your agents stops at its limit, another one finishes the task." },
   "use-leftover": { label: "Use leftover usage", help: "Tasks you saved for later run on usage that would otherwise go unused." },
   screenshot: { label: "Pictures when done", help: "A finished task comes with pictures of the page it changed." },
   "hand-over": { label: "Hand over before the limit", help: "When an agent is nearly out of usage, its task can move to another one before it is cut off.", choices: { off: "Off", ask: "Ask me", auto: "By itself" } },
@@ -475,9 +493,23 @@ const INSTALL = {
  * on the system it says it runs on, D-382), and a
  * sentence on where that leaves you. Links go to each agent's own install page; no command to paste.
  */
+// The agents a newcomer gets most easily (their own apps bring them), and Antigravity, whose app alone isn't
+// enough: shown even when they aren't installed, with where to get them. Any other agent has a row when it is on
+// the computer, signed in or not, and is named in one line when it isn't (D-399).
+const EASIEST = ["claude", "codex", "agy"];
+const orList = (xs) => (xs.length <= 1 ? xs.join("") : `${xs.slice(0, -1).join(", ")} or ${xs.at(-1)}`);
+// Installed, but given work only once it is added on the Agents page: OpenCode runs any provider's models.
+const ADDED_FIRST = new Set(["opencode", "pi"]);
+
 export function firstStart(setup) {
-  const agents = (setup?.agents ?? []).map((d) => {
+  const all = setup?.agents ?? [];
+  const shown = all.filter((d) => d.found || EASIEST.includes(d.adapter));
+  const others = all.filter((d) => !shown.includes(d)).map((d) => agentName(d.adapter));
+  const agents = shown.map((d) => {
     const name = agentName(d.adapter);
+    if (d.found && ADDED_FIRST.has(d.adapter)) return d.added
+      ? { name, adapter: d.adapter, state: "ready", line: "Installed, and it gets tasks.", link: null }
+      : { name, adapter: d.adapter, state: "add", line: "Installed. It gets tasks once you add it on the Agents page.", link: null };
     if (!d.found) {
       const how = INSTALL[`${d.adapter}-${setup?.system}`] ?? INSTALL[d.adapter];
       return { name, adapter: d.adapter, state: "missing", line: `Not on this computer. ${how?.line ?? "Install it, sign in, then check again."}`, link: how ? { label: how.label, url: how.url } : null };
@@ -488,11 +520,16 @@ export function firstStart(setup) {
   });
   const ready = agents.filter((a) => a.state === "ready" || a.state === "unknown").length;
   const git = setup?.git === false ? { line: "Git isn't on this computer. cli-baton keeps every step of the work in it, apart from your own, so it is needed.", link: gitLink(setup?.system ?? "win32") } : null;
-  const summary = !ready ? "No agent is ready yet. Install one of these and sign in, then check again."
+  const toAdd = agents.filter((a) => a.state === "add").map((a) => a.name);
+  const noticed = agents.filter((a) => ["ready", "unknown", "add"].includes(a.state)).map((a) => a.name);
+  const summary = !ready && toAdd.length ? `${andList(toAdd)} ${isAre(toAdd)} installed. Add ${toAdd.length === 1 ? "it" : "them"} on the Agents page, and cli-baton gives ${toAdd.length === 1 ? "it" : "them"} tasks.`
+    : !ready ? "No agent is ready yet. Install one of these and sign in, then check again."
+    : ready === 1 && toAdd.length ? `One agent is ready. Add ${andList(toAdd)} on the Agents page too, then one can finish the work when another is at its limit.`
     : ready === 1 ? "One agent is ready. With a second one, cli-baton can finish the work when the first is at its limit."
     : git ? "Your agents are ready. Install Git too, then cli-baton can start."
-    : "You're ready. When an agent stops at its limit, cli-baton notices.";
+    : `You're ready. When ${orList(noticed)} stops at its limit, cli-baton notices.`;
   const takeover = Boolean(setup?.takeover);
   const takeoverLine = `${settingWords("takeover").help}${takeover ? "" : " Off until you turn it on."}`;
-  return { agents, git, summary, ready: ready > 0 && !git, takeover, takeoverLine };
+  const also = others.length ? `cli-baton also works with ${andList(others)}.` : null;
+  return { agents, also, git, summary, ready: ready > 0 && !git, takeover, takeoverLine };
 }

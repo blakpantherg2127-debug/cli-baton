@@ -15,7 +15,8 @@ const CLI = fileURLToPath(new URL("../bin/cli-baton.js", import.meta.url));
 
 test("the lines: none, one (the others suggested, not the one found), two or more say nothing", () => {
   const none = firstRunLines([], { platform: "linux" });
-  assert.equal(none.length, 4);
+  assert.equal(none.length, 5);
+  assert.ok(none.includes("  It also works with OpenCode and Pi."), "every agent it can use is named (D-399)");
   assert.match(none[0], /^No coding agent found\. Install one and sign in to it, then run `cli-baton doctor` again:$/);
   for (const p of ["npm i -g @anthropic-ai/claude-code", "npm i -g @openai/codex", "npm i -g @google/gemini-cli", "AGY_BIN"]) assert.ok(none.join("\n").includes(p), p);
   const one = firstRunLines(["codex"]);
@@ -68,4 +69,17 @@ test("one agent: relay still works with it, and a second lets it switch", { skip
     assert.match(r.out, /A second agent lets it switch at a limit instead: Codex/);
     assert.doesNotMatch(r.out, /No coding agent found/);
   }
+});
+
+test("only OpenCode or Pi installed: the terminal says so and how to add it; once in the order, it counts (D-399)", async () => {
+  const { agentsHere } = await import("../src/first-run.js");
+  const detected = [{ adapter: "claude", found: false }, { adapter: "opencode", found: true, targets: ["opencode"] }, { adapter: "pi", found: true, targets: ["pi"] }];
+  const before = agentsHere(detected, null, {});
+  assert.deepEqual(before, { agents: [], waiting: ["opencode", "pi"] });
+  const lines = firstRunLines(before.agents, { waiting: before.waiting });
+  assert.match(lines[0], /^OpenCode and Pi are installed, and get tasks once you add them: `cli-baton models`/);
+  assert.doesNotMatch(lines.join("\n"), /No coding agent found/);
+  const after = agentsHere(detected, { order: ["big-pickle"], skip: [], opencode: { "big-pickle": "opencode/big-pickle" } }, {});
+  assert.deepEqual(after, { agents: ["opencode"], waiting: ["pi"] });
+  assert.match(firstRunLines(after.agents)[0], /One coding agent found: OpenCode\./);
 });

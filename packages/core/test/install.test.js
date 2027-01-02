@@ -138,3 +138,17 @@ test("first-run tip state and the default app folder", () => {
   assert.equal(defaultAppDir({ HOME: "/home/r" }, "linux"), join("/home/r", ".cli-baton", "app"));
   assert.equal(defaultAppDir({ LOCALAPPDATA: "C:\\L", USERPROFILE: "C:\\U" }, "win32"), join("C:\\U", ".cli-baton", "app"), "not %LOCALAPPDATA%, which Store apps redirect (D-196)");
 });
+
+test("setup knows OpenCode and Pi: installed, and how to add them; in the order, they count as agents", () => {
+  const detected = [{ adapter: "claude", found: false, reason: "not found" }, { adapter: "opencode", found: true, targets: ["opencode"] }, { adapter: "pi", found: true, targets: ["pi"] }];
+  const waiting = setupReport({ nodeVersion: "24.1.0", detected }), said = [...waiting.lines, ...waiting.next].join("\n");
+  assert.match(said, /OpenCode and Pi are installed, and get tasks once you add them: `cli-baton models`/);
+  assert.doesNotMatch(said, /No coding agent found|Install a coding agent/);
+  assert.match(waiting.next[0], /^Add OpenCode and Pi to the agents that get tasks: `cli-baton models`\.$/);
+  assert.equal(waiting.ready, false);
+  const added = setupReport({ nodeVersion: "24.1.0", detected, order: { order: ["glm", "pi"], skip: [], opencode: { glm: "opencode/glm-5" } }, targets: { pi: { adapter: "pi" } } });
+  assert.deepEqual([added.agents, added.ready], [["opencode", "pi"], true]);
+  // With one agent that works, the one to add comes before any to install.
+  const one = setupReport({ nodeVersion: "24.1.0", detected: [{ adapter: "claude", found: true, targets: ["claude-opus"] }, detected[1]] }).lines.join("\n");
+  assert.match(one, /OpenCode is installed too: add it with `cli-baton models`, and it carries on at a limit instead\./);
+});
