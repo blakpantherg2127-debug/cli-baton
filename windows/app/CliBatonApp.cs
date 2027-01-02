@@ -99,6 +99,7 @@ namespace CliBaton
                     try { using (var e = EventWaitHandle.OpenExisting(ShowEventName)) e.Set(); } catch (Exception) { }
                     return 0;
                 }
+                try { Native.SetCurrentProcessExplicitAppUserModelID(Notes.Id); } catch (Exception) { }
                 Application.EnableVisualStyles();
                 Application.SetCompatibleTextRenderingDefault(false);
                 Log.Open();
@@ -1705,6 +1706,8 @@ namespace CliBaton
     {
         [DllImport("dwmapi.dll")] static extern int DwmSetWindowAttribute(IntPtr hwnd, int attr, ref int value, int size);
         [DllImport("user32.dll")] public static extern bool DestroyIcon(IntPtr handle);
+        /// <summary>The same name as the Start menu shortcut's, so the app, its taskbar button and its notifications are one.</summary>
+        [DllImport("shell32.dll", CharSet = CharSet.Unicode)] public static extern int SetCurrentProcessExplicitAppUserModelID(string id);
         [DllImport("kernel32.dll", CharSet = CharSet.Unicode)] static extern IntPtr CreateJobObject(IntPtr attrs, string name);
         [DllImport("kernel32.dll")] static extern bool SetInformationJobObject(IntPtr job, int infoClass, ref ExtendedLimits info, int size);
         [DllImport("kernel32.dll")] static extern bool AssignProcessToJobObject(IntPtr job, IntPtr process);

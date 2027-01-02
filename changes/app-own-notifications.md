@@ -10,8 +10,9 @@
 - **D-396 The app shows cli-baton's notifications, and cli-baton shows each once.** cli-baton runs the app with
   `--notify`, which answers whether the system took it. Only when it didn't (not allowed, or a failure before it was
   handed on) does cli-baton show it the old way. An answer that doesn't come in time counts as shown, so one
-  notification is never shown twice. On Windows the app's name and icon come from its entry under
-  `HKCU\Software\Classes\AppUserModelId`, and a click opens `cli-baton:home` or `cli-baton:finished`. Any web page can
+  notification is never shown twice. On Windows the app's name comes from its Start menu shortcut, which carries
+  it as `System.AppUserModel.ID` (an entry under `HKCU\Software\Classes\AppUserModelId` alone isn't enough: on
+  GitHub's Windows, Windows then gives no answer on whether it may show one, and cli-baton goes the old way), and a click opens `cli-baton:home` or `cli-baton:finished`. Any web page can
   ask for such an address, so with one the app takes nothing else from its command line. Only the first argument can
   be one: a notification's own title ("cli-baton: …") never is. The check sends every title cli-baton uses, read
   from its code. On GitHub's Macs nobody can answer macOS's
