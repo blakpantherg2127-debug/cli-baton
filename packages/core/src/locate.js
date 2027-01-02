@@ -7,7 +7,7 @@
 //                (experimental, D-181: from Pi's docs and source; looked at only with --from pi)
 import { existsSync, readdirSync, statSync, openSync, readSync, closeSync, realpathSync } from "node:fs";
 import { homedir } from "node:os";
-import { basename, dirname, join, resolve } from "node:path";
+import { basename, dirname, join, posix, resolve } from "node:path";
 
 const home = (env) => env.HOME || env.USERPROFILE || homedir();
 export const claudeProjectsDir = (env = process.env) => join(env.CLAUDE_CONFIG_DIR || join(home(env), ".claude"), "projects");
@@ -47,7 +47,8 @@ function macSpellings(p) {
 /** The spellings of a folder to look for: as given, and the filesystem's own (long names, links resolved); on a Mac, also the other ways the same folder is written. */
 export function pathSpellings(cwd, platform = process.platform) {
   const base = [...new Set([resolve(String(cwd)), real(cwd)])];
-  return platform === "darwin" ? [...new Set(base.flatMap(macSpellings))] : base;
+  // A Mac's paths are POSIX paths: read as such also when this runs elsewhere (the tests, on Windows).
+  return platform === "darwin" ? [...new Set([posix.resolve(String(cwd)), ...base].flatMap(macSpellings))] : base;
 }
 const samePath = (a, b, platform = process.platform) => {
   const norm = (p) => String(p).replace(/[\\/]+$/, "");
