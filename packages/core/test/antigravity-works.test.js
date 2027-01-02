@@ -13,7 +13,7 @@ import { clearProbeCache } from "../src/probe.js";
 import { createFakeCli, fakeAdapter } from "../src/testing/index.js";
 
 const CLI = fileURLToPath(new URL("../bin/cli-baton.js", import.meta.url));
-const tmp = (n) => realpathSync(mkdtempSync(join(tmpdir(), n)));
+const tmp = (n) => realpathSync.native(mkdtempSync(join(tmpdir(), n)));
 const sealed = (root, more = {}) => ({
   ...process.env, HOME: root, USERPROFILE: root, CLAUDE_CONFIG_DIR: join(root, ".claude"), CODEX_HOME: join(root, ".codex"),
   CLI_BATON_STATE_DIR: join(root, "state"), CLI_BATON_CONFIG_DIR: join(root, "config"), CLI_BATON_NO_APP_COPIES: "1", CLI_BATON_NO_TIP: "1", NO_COLOR: "1", ...more
