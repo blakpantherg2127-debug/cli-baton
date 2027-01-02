@@ -66,6 +66,15 @@ if [ $code -eq 0 ] && ! run launchctl print "gui/$(id -u)/com.cli-baton.watch" >
 out=$(run node "$ROOT/scripts/first-hand-over.mjs" cli-baton "$T/Users/Zoë Ann/Projects"); code=$?
 printf '%s\n' "$out" | grep -E '^(✓|✗)' | sed 's/^/  /'
 [ $code -eq 0 ] && ok "a first hand-over, with stand-in agents" || bad "a first hand-over" "$out"
+# The same folder written another way in Claude Code's log: accents composed or not, /var or /private/var
+# (TMPDIR is under /var, which is a link), and another case (a Mac's disk doesn't tell case apart).
+for v in "nfc Café" "nfd Café" "var shop" "case Shop"; do
+  how=${v%% *}; name=${v#* }
+  [ "$how" = nfd ] && name=$(node -p 'process.argv[1].normalize("NFC")' "$name")   # the folder composed, the log not
+  [ "$how" = nfc ] && name=$(node -p 'process.argv[1].normalize("NFD")' "$name")   # the folder decomposed, the log not
+  out=$(run node "$ROOT/scripts/first-hand-over.mjs" cli-baton "${TMPDIR:-/tmp}/fho-$how" --name "$name" --log-path "$how"); code=$?
+  [ $code -eq 0 ] && ok "a hand-over when Claude Code's log writes the folder's path another way ($how)" || bad "a hand-over when Claude Code's log writes the folder's path another way ($how)" "$out"
+done
 out=$(run cli-baton upgrade); [ $? -eq 0 ] && ok "cli-baton upgrade" || bad "cli-baton upgrade" "$out"
 out=$(run cli-baton uninstall --yes); code=$?
 sleep 3

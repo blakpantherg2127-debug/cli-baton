@@ -5,20 +5,25 @@
 // Stand-in agents (the engine's src/testing/fake-cli.mjs) play Claude Code and Codex, in the home this
 // runs in, so run it with a temporary HOME. It fails with what a person would have been stuck on.
 //
-//   node scripts/first-hand-over.mjs <the cli-baton command> <a folder for the project>
+//   node scripts/first-hand-over.mjs <the cli-baton command> <a folder for the project> [--name <project folder>]
+//     [--log-path as-is|nfc|nfd|var|case]   how Claude Code's log writes the project's path: on a Mac the same
+//     folder can be written with its accents composed or not, through /var or /private/var, and in another case.
 import { spawnSync } from "node:child_process";
 import { mkdirSync, writeFileSync, realpathSync, existsSync } from "node:fs";
 import { join, resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
-const [cmd, where] = process.argv.slice(2);
+const argv = process.argv.slice(2);
+const opt = (name, dflt) => { const i = argv.indexOf(name); return i >= 0 ? argv.splice(i, 2)[1] : dflt; };
+const name = opt("--name", "shop"), logPath = opt("--log-path", "as-is");
+const [cmd, where] = argv;
 if (!cmd || !where) { console.error("usage: first-hand-over.mjs <the cli-baton command> <a folder for the project>"); process.exit(2); }
 let failed = 0;
 const check = (ok, what, detail = "") => { console.log(`${ok ? "✓" : "✗"} ${what}${ok || !detail ? "" : `\n${String(detail).trim().slice(-3000)}`}`); if (!ok) failed++; return ok; };
 
 mkdirSync(where, { recursive: true });
-const root = realpathSync(where), project = join(root, "shop"), fakeState = join(root, "fake");
+const root = realpathSync(where), project = join(root, name), fakeState = join(root, "fake");
 for (const d of [project, fakeState]) mkdirSync(d, { recursive: true });
 const fake = join(ROOT, "packages", "core", "src", "testing", "fake-cli.mjs");
 const env = {
@@ -35,14 +40,17 @@ const verdict = { requirements: [{ id: "R1", met: true, evidence: [{ file: "note
 writeFileSync(env.FAKE_CLI_SCENARIO, JSON.stringify({ claude: { default: "quota" }, codex: { default: { mode: "ok", append: "notes.txt", text: JSON.stringify(verdict) } } }));
 const run = (file, args, cwd = project) => { const r = spawnSync(file, args, { cwd, env, encoding: "utf8", timeout: 300000 }); return { status: r.status, out: `${r.stdout ?? ""}${r.stderr ?? ""}${r.error ? r.error.message : ""}` }; };
 const git = (...a) => { const r = run("git", a); if (r.status) throw new Error(`git ${a.join(" ")}: ${r.out}`); return r.out.trim(); };
-writeFileSync(join(project, "package.json"), JSON.stringify({ name: "shop", private: true, scripts: { test: "node test.js" } }, null, 2));
+writeFileSync(join(project, "package.json"), JSON.stringify({ name: "shop-test", private: true, scripts: { test: "node test.js" } }, null, 2));
 writeFileSync(join(project, "test.js"), "console.log('ok 1 - checkout shows a date'); console.log('# pass 1'); console.log('# fail 0');\n");
 git("init", "-q"); git("add", "-A"); git("-c", "user.name=shop", "-c", "user.email=shop@example.invalid", "commit", "-qm", "start");
 const start = git("rev-parse", "--abbrev-ref", "HEAD");
 
 // A Claude Code session in it that stopped at its five-hour limit a minute ago. Claude Code names the
 // folder after the project's path as Node sees it (on a Mac, /var is /private/var).
-const top = run(process.execPath, ["-e", "process.stdout.write(process.cwd())"]).out || project;
+const real = run(process.execPath, ["-e", "process.stdout.write(process.cwd())"]).out || project;
+const top = { "as-is": real, nfc: real.normalize("NFC"), nfd: real.normalize("NFD"), var: real.replace(/^\/private\/var\//, "/var/"), case: real.replace(/[^/]+$/, (b) => b.toUpperCase() === b ? b.toLowerCase() : b.toUpperCase()) }[logPath];
+if (top == null) { console.error(`--log-path is as-is, nfc, nfd, var or case`); process.exit(2); }
+if (logPath !== "as-is") console.log(`Claude Code's log writes the project as ${JSON.stringify(top)} (the folder is ${JSON.stringify(real)})`);
 const logDir = join(home, ".claude", "projects", top.replace(/[^A-Za-z0-9]/g, "-"));
 mkdirSync(logDir, { recursive: true });
 const t = Date.now() - 60000, iso = (x) => new Date(x).toISOString(), sid = "f1r57000-0000-4000-8000-000000000001";
