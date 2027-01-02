@@ -4,10 +4,10 @@ name: mac-app
 # scarce, so this runs only when the Mac app or the app's page changes, on main after a merge, and by hand.
 on:
   pull_request:
-    paths: ["mac/**", "packages/core/app/**", "packages/core/src/app-*.js", "packages/core/src/dashboard.js", "packages/core/src/words.js", "windows/make-icon.mjs", "scripts/mac-picture.sh", "scripts/mac-smoke-check.mjs", ".github/workflows/mac-app.yml"]
+    paths: ["mac/**", "packages/core/app/**", "packages/core/src/app-*.js", "packages/core/src/dashboard.js", "packages/core/src/words.js", "windows/make-icon.mjs", "scripts/mac-picture.sh", "scripts/install-app.sh", "scripts/mac-install-check.sh", "scripts/mac-smoke-check.mjs", ".github/workflows/mac-app.yml"]
   push:
     branches: [main]
-    paths: ["mac/**", "packages/core/app/**", "packages/core/src/app-*.js", "packages/core/src/dashboard.js", "packages/core/src/words.js", "windows/make-icon.mjs", "scripts/mac-picture.sh", "scripts/mac-smoke-check.mjs", ".github/workflows/mac-app.yml"]
+    paths: ["mac/**", "packages/core/app/**", "packages/core/src/app-*.js", "packages/core/src/dashboard.js", "packages/core/src/words.js", "windows/make-icon.mjs", "scripts/mac-picture.sh", "scripts/install-app.sh", "scripts/mac-install-check.sh", "scripts/mac-smoke-check.mjs", ".github/workflows/mac-app.yml"]
   workflow_dispatch:
 
 permissions:
@@ -88,6 +88,10 @@ jobs:
             "$RUNNER_TEMP/out/cli-baton.app/Contents/MacOS/cli-baton" --icon-shot $mood "$RUNNER_TEMP/pics/icon-$mood.png"
             echo "$mood: $(cat "$RUNNER_TEMP/pics/icon-$mood.png.txt")"
           done
+      - name: Package the zip and the .dmg, each with its SHA-256
+        run: bash mac/package.sh --app "$RUNNER_TEMP/out/cli-baton.app" --arch ${{ matrix.arch }} --out "$RUNNER_TEMP/release"
+      - name: The install line and the .dmg from a browser, as a newcomer meets them
+        run: bash scripts/mac-install-check.sh "$RUNNER_TEMP/release" ${{ matrix.arch }} "$RUNNER_TEMP/pics"
       - name: The pictures, in the log (artifacts can't always be opened where they're looked at)
         if: always()
         run: |
@@ -96,14 +100,11 @@ jobs:
             echo "picture $(basename "$f") $(wc -c < "$f") bytes"
             echo "-----BEGIN $(basename "$f")-----"; base64 -i "$f" | fold -w 76; echo "-----END $(basename "$f")-----"
           done
-      - name: Keep the app and its pictures
-        if: always()
-        run: cd "$RUNNER_TEMP/out" && ditto -c -k --keepParent cli-baton.app cli-baton-${{ matrix.arch }}.zip 2>/dev/null || true
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: mac-app-${{ matrix.arch }}
           path: |
-            ${{ runner.temp }}/out/cli-baton-${{ matrix.arch }}.zip
+            ${{ runner.temp }}/release/*
             ${{ runner.temp }}/pics/*.png
           if-no-files-found: ignore

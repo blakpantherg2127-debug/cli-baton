@@ -93,3 +93,43 @@ signs from the release workflow without a key on your PC. Elsewhere, SignPath (f
 each release) or Certum's open-source certificate. Whatever is chosen, the signing secret never goes into the
 repository; a signing step in `windows-release.yml` would need its own reviewed pull request and secrets set
 by the repository's owner.
+
+## The Mac app: signed ad hoc, and what changes with an Apple Developer ID
+
+Today `mac/build.sh` signs the app ad hoc (`codesign --sign -`): macOS can check that no file changed since the
+build, but the signature names no developer. What a person sees depends on how the app reached them:
+
+- **The install line** (`scripts/install-app.sh`, with curl): curl marks nothing as downloaded, so macOS opens
+  the app without a warning. `scripts/mac-install-check.sh` checks on GitHub's Mac machines that no file in the
+  installed app carries the quarantine mark, and that the app opens the way a double-click opens it.
+- **The `.dmg` from a browser**: the browser marks the file, and the app copied out of it keeps the mark, so
+  macOS refuses to open it. Since macOS 15 the person then opens **System Settings → Privacy & Security**,
+  finds the line about cli-baton near the bottom and chooses **Open Anyway**, then gives their password
+  ([Apple](https://developer.apple.com/news/?id=saqachfa): "users will no longer be able to Control-click to
+  override Gatekeeper"). On macOS 13 and 14, Control-click the app and choose **Open** also works. The same
+  check takes a picture of what macOS shows (`gatekeeper-<arch>.png` in the run's pictures).
+
+With an Apple Developer ID (the [Apple Developer Program](https://developer.apple.com/programs/), "$99 annual
+membership" on its page on 2027-01-02), the `.dmg` opens with Apple's usual first-launch question instead. Only
+these change, and the app's code doesn't:
+
+1. **Secrets**, set by the repository's owner in its settings, never in the repository: the Developer ID
+   Application certificate with its key as a base64 `.p12` and its password, and an App Store Connect API key
+   (the `.p8`, its key ID and the issuer ID) for the notary service.
+2. **Signing in `mac/build.sh`**: in place of `codesign --force --sign - --timestamp=none "$APP"`, sign the
+   inside first and the app last, each with the Developer ID, the hardened runtime and a secure timestamp:
+   - `Contents/Resources/node/bin/node`, with the entitlements Node's own signature already has (read them with
+     `codesign -d --entitlements :- node` before re-signing, into `mac/app/node.entitlements`): V8 needs them
+     under the hardened runtime;
+   - then `cli-baton.app` itself: `codesign --force --options runtime --timestamp --sign "Developer ID
+     Application: <name> (<team id>)" cli-baton.app`.
+3. **Notarizing**, after `mac/package.sh`: `xcrun notarytool submit cli-baton-mac-<arch>.zip --key <p8> --key-id
+   <id> --issuer <issuer> --wait`, then `xcrun stapler staple cli-baton.app` and zip it again; the same for
+   the `.dmg` (sign it with `codesign --sign "Developer ID Application: …" --timestamp`, submit it, staple it).
+   Apple's steps: [Notarizing macOS software before distribution](https://developer.apple.com/documentation/security/notarizing-macos-software-before-distribution).
+4. **The checksums** are written after stapling, since stapling changes the files.
+5. **What the check expects**: `spctl --assess --type execute -vv cli-baton.app` says `accepted` with
+   `source=Notarized Developer ID`, and in `scripts/mac-install-check.sh` the app from a browser's `.dmg` opens.
+   Until then the check expects macOS to stop it.
+
+A signing step in a workflow needs its own reviewed pull request and the owner's secrets, as on Windows.
