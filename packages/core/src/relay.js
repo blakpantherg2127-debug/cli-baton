@@ -26,7 +26,7 @@ import { continuationTargets, resolveOn, pickUp, lastStretch } from "./continue.
 import { ignoreStateDir, scopeText, scopeLine } from "./interactive.js";
 import { unlinkOutsideLinks, brokenLinks } from "./links.js";
 import { runVerify, minutes, captureGit, workspaceRecord } from "./workspace.js";
-import { questionWords, expectationChanges } from "./question.js";
+import { questionWords, expectationChanges, testsChangedAsAsked } from "./question.js";
 import { dependencyChanges, describeDependencies } from "./deps.js";
 import { TEST_FILE, TEST_DATA, removedNames, describeRemoved } from "./names.js";
 import { addedSuppressions, describeSuppressions, addedLines } from "./suppressions.js";
@@ -246,7 +246,7 @@ export function shellChanges(cmd) {
 }
 
 export function notTheSessions(cwd, dirtyFiles, records, tool) {
-  if (!["claude", "codex"].includes(tool) || !dirtyFiles.length) return [];
+  if (!["claude", "codex", "agy"].includes(tool) || !dirtyFiles.length) return [];
   const norm = (p) => { const r = relative(cwd, resolve(cwd, String(p))).replace(/\\/g, "/"); return process.platform === "win32" ? r.toLowerCase() : r; };
   // Under both of its names: the session may have reached the folder through a link (D-260).
   const root = realPath(cwd), edited = new Set((records ?? []).filter((r) => r.type === "file" && r.path).flatMap((r) => [norm(r.path), norm(join(cwd, relative(root, realFile(resolve(cwd, String(r.path))))))]));
@@ -931,7 +931,7 @@ async function runRelay(gw, o) {
       // with spaces or accents in quotes and escapes, so the session's own new files were refused).
       const listed = await git(o.cwd, ["-c", "core.quotepath=false", "status", "--porcelain", "-z", "--untracked-files=all", "--", ".", ":(exclude).clibaton", ...(await untrackedExclusions(o.cwd, info, o.signal))], o.signal);
       const mine = notTheSessions(o.cwd, zPaths(listed.out), gw.sessionStore.records(picked.id), picked.source.tool);
-      if (mine.length) throw new GatewayError(`${mine.length === 1 ? "this file has" : "these files have"} uncommitted changes the ${picked.source.tool === "codex" ? "Codex" : "Claude Code"} session didn't make: ${mine.slice(0, 8).join(", ")}${mine.length > 8 ? ` and ${mine.length - 8} more` : ""}. The relay would commit them as the session's work.`, { code: "INVALID_REQUEST", hint: `If they're yours, set them aside first (\`git stash push -- ${mine.slice(0, 3).map((f) => (/\s/.test(f) ? `"${f}"` : f)).join(" ")}${mine.length > 3 ? " …" : ""}\`) or commit them, then run \`cli-baton relay --pickup\` again.` });
+      if (mine.length) throw new GatewayError(`${mine.length === 1 ? "this file has" : "these files have"} uncommitted changes the ${({ codex: "Codex", agy: "Antigravity" })[picked.source.tool] ?? "Claude Code"} session didn't make: ${mine.slice(0, 8).join(", ")}${mine.length > 8 ? ` and ${mine.length - 8} more` : ""}. The relay would commit them as the session's work.`, { code: "INVALID_REQUEST", hint: `If they're yours, set them aside first (\`git stash push -- ${mine.slice(0, 3).map((f) => (/\s/.test(f) ? `"${f}"` : f)).join(" ")}${mine.length > 3 ? " …" : ""}\`) or commit them, then run \`cli-baton relay --pickup\` again.` });
     }
     if (dirty.out && !picked) throw new GatewayError("the working tree has uncommitted changes", { code: "INVALID_REQUEST", hint: "Commit or stash them first: the relay commits a checkpoint after every turn on a branch of its own, and must not sweep your own edits into it. (With --pickup, uncommitted work is taken to be the agent session's, and becomes the first checkpoint.)" });
     const stamp = new Date(now()).toISOString().replace(/[-:]/g, "").replace(/\..*$/, "").replace("T", "-");
@@ -950,7 +950,8 @@ async function runRelay(gw, o) {
     const left = kept ? { commit: kept, files: (await git(o.cwd, ["show", "-M", "--stat=100", "--summary", "--format=", kept], o.signal)).out.slice(0, 2000) } : null;
     // When the session that stopped was at work, so the app's timeline starts with it.
     let worked = null;
-    if (picked && ["claude", "codex"].includes(picked.source.tool) && picked.source.file) try { worked = lastStretch(readFileSync(picked.source.file, "utf8")); } catch { /* the timeline starts with the relay then */ }
+    if (picked?.source.records && picked.source.file) worked = lastStretch(picked.source.records.map((r) => JSON.stringify({ timestamp: r.ts })).join("\n"));
+    else if (picked && ["claude", "codex"].includes(picked.source.tool) && picked.source.file) try { worked = lastStretch(readFileSync(picked.source.file, "utf8")); } catch { /* the timeline starts with the relay then */ }
     st = { version: 1, pid: process.pid, goal: o.goal ?? null, verify: o.verify, ...(o.verifyFrom ? { verifyFrom: o.verifyFrom } : {}), branch, base, ...(startBranch ? { startBranch } : {}),
       // Kept with the relay, so --resume goes as far as you said (D-226).
       ...(picked && o.keepGoing ? { keepGoing: true } : {}), review: o.review ? { by: o.reviewBy ?? null } : null, reviews: [], sessionId: picked ? picked.id : `relay-${stamp}`, startedAt: now(), status: "running", turns: [],
@@ -1257,6 +1258,8 @@ async function runRelay(gw, o) {
       const loosened = await addedLoosenedTests(o.cwd, from, "HEAD", { signal: o.signal }).catch(() => []);
       if (loosened.length) { st.loosenedTests = loosened; review.push(`It gives tests more time or more tries, which can hide a slower or flaky change: ${describeLoosenedTests(loosened)}.`); }
       else delete st.loosenedTests;
+      const asked = st.verification?.oldTests?.asked ? st.verification.oldTests : null;
+      if (asked) review.push(`${questionWords(asked.changes).replace(/^it/, "It")}, as you asked: ${asked.files.slice(0, 5).join(", ")}. \`${asked.changes.command}\` shows it.`);
       // Public names the package's own type declarations don't have: TypeScript users can't call
       // them yet (D-122).
       const undeclared = await undeclaredNames(o.cwd, from, "HEAD", { signal: o.signal }).catch(() => []);
@@ -2494,7 +2497,10 @@ export async function verifyCompletion(gw, st, o, info, tests) {
     const old = await oldTestsStillPass(gw, st, o, info);
     if (old) {
       result.oldTests = { files: old.files, ok: old.ok, ...(old.failures?.length ? { failures: old.failures } : {}), ...(old.ok ? {} : { failed: old.failed, changes: old.changes }) };
-      if (old.ok) notes.push(`the original ${old.files.length === 1 ? "version of the changed test file passes" : `versions of ${old.files.length} changed test files pass`}`);
+      // "Update the existing test for it" is no question (D-410): the other agent's check sees each of those changes.
+      const words = (st.ledger?.items ?? []).filter((i) => i.source !== "review" && i.status !== "superseded").map((i) => i.text);
+      if (!old.ok && (st.verifyRequirements !== false || st.review) && testsChangedAsAsked(words, old)) { result.oldTests.asked = true; notes.push(`existing tests changed as asked (${old.files.slice(0, 5).join(", ")})`); }
+      else if (old.ok) notes.push(`the original ${old.files.length === 1 ? "version of the changed test file passes" : `versions of ${old.files.length} changed test files pass`}`);
       else problems.push(`${OLD_TESTS_FAIL} (${old.files.slice(0, 5).join(", ")})${old.failures?.length ? `; failing: ${old.failures.slice(0, 5).join("; ").slice(0, 400)}` : ""}. Fix the code so the original tests pass, and keep any tests you added. If the goal itself changes what those tests check, don't undo that work: say so in your final message (the user can accept it with --allow-test-changes)`);
     }
   }

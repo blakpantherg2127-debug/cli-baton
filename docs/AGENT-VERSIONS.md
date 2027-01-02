@@ -9,7 +9,7 @@ look first. Please include `cli-baton doctor` output in a bug report.
 | --- | --- | --- | --- |
 | Claude Code | 2.1.319 | `claude -p --output-format stream-json` (older versions: `json`); session logs read from `~/.claude/projects` | Real relays, pickups and handoffs |
 | Codex CLI | 0.162.1 | `codex exec --json`, prompt on stdin; rollouts read from `~/.codex/sessions` | Real relays, pickups and handoffs |
-| Antigravity (`agy`) | 1.6.2 | `agy -p --output-format json` for prompts; ACP for agent work in your folder | Real requirement checks and pickups; limit message read for real |
+| Antigravity (`agy`) | 1.6.7 | `agy acp` for work in your project; `agy -p --output-format json` for prompts and checks; sessions (app and terminal) read from `~/.gemini/antigravity` and `~/.gemini/antigravity-cli` | Real takeover from a Claude Code session, requirement checks and pickups; limit message read for real |
 | Gemini CLI | 0.74.0 (first verified on 0.73.0) | `gemini --output-format json -p ""`, prompt on stdin | Real headless runs; relay turns need the folder trusted (below) |
 | OpenCode | 1.18.18 | `opencode run --format json`, prompt on stdin; sessions (desktop app and CLI) read from its database | Real edits and a takeover, on small tasks (DeepSeek V4 Pro) |
 | Pi | 1.11.0 | `pi --mode json`, prompt on stdin; sessions read from `~/.pi/agent/sessions` | Real edits and a takeover, on small tasks (Gemini 3.5 Flash-Lite) |
@@ -42,14 +42,18 @@ below were seen for real), and `--pr` against a real GitHub repository.
   are marked in the session header and never taken for yours.
 
 ### Antigravity (`agy`)
-- Its own permission settings apply ("default" mode edited without asking): agent work runs only in
-  its accept-edits mode, and only when edits are allowed.
+- Its own permission settings apply ("default" mode edited without asking): work on a task runs only in
+  its auto mode (1.6.7 has it; older ones in accept-edits), and only when edits are allowed. The mode and the
+  model are set for that session, so what you chose in Antigravity stays.
 - Exit code 3 is the quota wall; its wording ("Individual quota reached … Resets in 163h20m53s",
   "upgrade your subscription to increase your limit") is read as a usage limit with its reset time.
-- The prompt is a command-line argument, so it is capped (Windows allows about 32k characters).
-- agy marks no session as a program's: sessions whose "You are …" opening repeats on three or more
-  sessions (another tool calling agy on a schedule) and short health pings are skipped when looking
-  for yours.
+- For prompts and checks the prompt is a command-line argument, so it is capped (Windows allows about 32k characters).
+- agy marks no session as a program's (another tool calling `agy -p` on a schedule, say). Yours are the ones in its
+  app, and in the terminal the ones in its own history of what was typed (`history.jsonl`): only those are noticed at a
+  limit and picked up.
+- Its Gemini models share one limit, and its Claude and GPT models another: at one, the models of the other still work.
+- Its files are SQLite databases, written while it runs. cli-baton reads them in place while Antigravity has them
+  open, and a copy otherwise, so nothing is left next to them.
 
 ### Gemini CLI
 - Google ended Gemini CLI sign-in for individual Google accounts (seen 2026-12-14): use your own

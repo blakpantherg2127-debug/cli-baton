@@ -2,6 +2,9 @@
 // scripted agent. The real agy 1.5.32 list/load were verified on the maintainer's machine.
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { mkdirSync, mkdtempSync, utimesSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { latestAgySession, loadAgySession, fromAcpHistory, agyActivityMs } from "../src/acp-sessions.js";
 import { validateSession } from "../src/spec.js";
@@ -42,6 +45,20 @@ test("latestAgySession picks the newest session of this folder; loadAgySession r
 
 test("agy activity gate is a stat call: 0 when there is no Antigravity folder", () => {
   assert.equal(agyActivityMs({ HOME: "/nonexistent-home", USERPROFILE: "/nonexistent-home" }), 0);
+});
+
+test("the gate opens for work done in Antigravity's app and in the terminal, each with a store of its own, also while it is still open", () => {
+  const at = (ms) => new Date(ms), now = Math.floor(Date.now() / 1000) * 1000;
+  for (const [where, file] of [["antigravity", "conversation_summaries.db"], ["antigravity-cli", "conversation_summaries.db"], ["antigravity-cli", "conversation_summaries.db-wal"]]) {
+    const home = mkdtempSync(join(tmpdir(), "agy-store-"));
+    for (const d of ["antigravity", "antigravity-cli"]) {
+      mkdirSync(join(home, ".gemini", d, "conversations"), { recursive: true });
+      for (const f of ["conversation_summaries.db", "conversation_summaries.db-wal"]) { writeFileSync(join(home, ".gemini", d, f), "x"); utimesSync(join(home, ".gemini", d, f), at(now - 9e6), at(now - 9e6)); }
+      utimesSync(join(home, ".gemini", d, "conversations"), at(now - 9e6), at(now - 9e6));
+    }
+    utimesSync(join(home, ".gemini", where, file), at(now), at(now));
+    assert.equal(agyActivityMs({ HOME: home, USERPROFILE: home }), now, `${where}/${file}`);
+  }
 });
 
 test("continue offers Antigravity's own UI for interactive pickup; headless still needs agent mode", async () => {

@@ -1,4 +1,4 @@
-// Does cli-baton still understand the agents' logs? (D-163) Claude Code and Codex change their log
+// Does cli-baton still understand the agents' logs? (D-163) Claude Code, Codex and Antigravity change their
 // formats without notice. `cli-baton doctor` reads the newest local log of each, read-only, and says
 // whether every record kind in it is one cli-baton knows, naming the unknown ones and the CLI version
 // that wrote it, so a format change shows up on the day it happens rather than as a worse handoff.
@@ -7,6 +7,7 @@ import { readdirSync, statSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { claudeProjectsDir, codexSessionsDir } from "./locate.js";
 import { fromClaudeCode, fromCodexRollout, unknownNote } from "./spec.js";
+import { agyRecords, agySessions } from "./agy-store.js";
 
 const MAX_BYTES = 64 * 1024 * 1024;
 
@@ -33,8 +34,8 @@ function claudeVersion(text) {
 }
 
 /**
- * Reads the newest Claude Code and Codex logs (never writing to them) and reports, for each, the
- * CLI version, the number of turns read, and the record kinds cli-baton doesn't know.
+ * Reads the newest Claude Code and Codex logs and Antigravity session (never writing to them) and reports, for
+ * each, the CLI version, the number of turns read, and the record kinds cli-baton doesn't know.
  * @returns {Array<{tool: string, name: string, found: boolean, file?: string, mtime?: number, version?: string|null, turns?: number, unknown?: {count: number, types: string[]}, note?: string|null, error?: string}>}
  */
 export function logHealth(env = process.env) {
@@ -57,7 +58,17 @@ export function logHealth(env = process.env) {
       out.push({ tool: t.tool, name: t.name, found: true, file: f.file, mtime: f.mtime, error: String(e.message ?? e).slice(0, 200) });
     }
   }
-  return out;
+  return [...out, agyHealth(env)];
+}
+
+/** Antigravity's (D-398): files of another shape mean its limits aren't noticed either, so that is said. */
+function agyHealth(env) {
+  const is = { tool: "agy", name: "Antigravity", version: null };
+  let why = null;
+  const [s] = agySessions(env, { onError: (e) => { why = String(e.message ?? e).slice(0, 200); } });
+  if (why || !s) return why ? { ...is, found: true, mtime: Date.now(), error: why } : { ...is, found: false };
+  const r = agyRecords(s.file), turns = r.filter((x) => x.type === "turn").length, at = { ...is, found: true, file: s.file, mtime: s.at };
+  return turns ? { ...at, turns, unknown: r.unknownRecords, note: unknownNote(r.unknownRecords) } : { ...at, error: "nothing in its newest session could be read" };
 }
 
 /** doctor's lines for the log check: ✓ all known, ! unknown kinds (a warning), · no log. */

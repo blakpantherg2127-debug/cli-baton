@@ -20,6 +20,44 @@ export function questionWords(q) {
 /** The correction "Not this way" sends: keep the old expectations, change the code. */
 export const NOT_THIS_WAY = "Don't change what the existing tests expect: keep them as they were, and change the code so they pass.";
 
+// "Update the existing test for it" (D-410): the person's own plain words, so that change needs no question. The verb
+// has the tests themselves as its object: "change the code so the tests pass" and "fix the tests" ask for no such thing.
+const WHICH = "(?:(?:the|that|this|these|those|any|all|its|their|my|our|your|existing|old|current|relevant|related|affected|corresponding|matching|failing|broken|outdated|unit|integration|e2e|end-to-end|snapshot)\\s+)*";
+const TEST_NAME = "[\\w./-]+(?:\\.(?:test|spec)\\.\\w+|_test\\.\\w+|\\.snap)|(?:[\\w.-]+/)*test_[\\w-]+\\.py";
+const TESTS = `(?:tests?(?:\\s+(?:files?|cases?|suites?))?|specs?|snapshots?|golden\\s+files?|${TEST_NAME})`;
+const CHANGE = new RegExp(`(?<!\\b(?:the|an?|our|my|its|their|all|these|those|of)\\s)\\b(?:update|change|adapt|adjust|rewrite|modify|regenerate|replace)\\s+${WHICH}${TESTS}(?![\\w/-])(?!\\s+(?:runner|command|script|setup|config\\w*|framework|coverage|data|names?|env\\w*)\\b)`, "i");
+const NOT = /\b(?:don['’]?t|do not|never|not|without|no need to|instead of|rather than|avoid|nor)\b[^.;,]*$/i;
+const KEEP = /\b(?:don['’]?t|do not|never|without|must ?n['’]?t|should ?n['’]?t)\b[^.;]*\b(?:chang|updat|edit|touch|modif|alter|break|rewrit)\w*[^.;]*\b(?:tests?|specs?|snapshots?)\b|\b(?:leave|keep)\b[^.;]*\b(?:tests?|specs?|snapshots?)\b[^.;]*\b(?:alone|unchanged|untouched|as (?:it|they) (?:is|are|were|was))\b|\b(?:tests?|specs?|snapshots?)\b[^.;]*\b(?:stay|remain)\b/i;
+
+/**
+ * Whether the person asked, in so many words, for existing tests to change: { files: the test files they named }, or
+ * null. One sentence that wants them left alone, and it isn't clear any more: then they are asked, as before.
+ */
+export function asksToChangeTests(texts) {
+  const all = (texts ?? []).map((t) => String(t ?? "")), said = all.flatMap((t) => t.split(/(?<=[.!?;])\s+|\n+/));
+  if (said.some((s) => KEEP.test(s))) return null;
+  const asks = said.some((s) => { const m = CHANGE.exec(s); return m && !NOT.test(s.slice(0, m.index)); });
+  return asks ? { files: [...new Set(all.flatMap((t) => t.match(new RegExp(TEST_NAME, "gi")) ?? []).map((f) => f.replace(/^\.?\//, "")))] } : null;
+}
+
+/**
+ * Whether what changed in the tests that were there is what the person asked for: only in the files they named, when
+ * they named some, and no check taken out, skipped or deleted ("update" isn't "remove").
+ * @param {string[]} texts the person's own words
+ * @param {{files: string[], changes: object|null}} old what `oldTestsStillPass` found
+ */
+export function testsChangedAsAsked(texts, { files = [], changes = null } = {}) {
+  const asked = changes && !changes.removed && !changes.skipped && !changes.deleted ? asksToChangeTests(texts) : null;
+  const named = (f) => asked.files.some((n) => f === n || f.endsWith(`/${n}`) || f.split("/").at(-1) === `${n.split("/").at(-1)}.snap`);
+  return Boolean(asked) && (!asked.files.length || files.every(named));
+}
+
+/** Those changes for the other agent that checks the work (D-410). */
+export function changedTestsPart(c) {
+  const one = (x) => `- ${x.file}${x.name ? ` (${x.name})` : ""}\n  was: ${x.old ?? ""}\n  now: ${x.new ?? ""}`;
+  return `## Existing tests that changed\nThe user asked for it. What they expected before, and now:\n${c.list.map(one).join("\n")}${c.more ? `\n- and ${c.more} more: \`${c.command}\`` : ""}\nIf one of these isn't needed for what was asked, or expects less than before, the requirement that asks for the change isn't met: say which one in \`missing\`.`;
+}
+
 // Lines that check nothing: imports, comments, blank lines.
 const NOISE = /^(?:import\b|export\s+\*\s+from\b|(?:const|let|var)\s+[\w{}\s,]+=\s*require\(|from\s+\S+\s+import\b|\/\/|\/\*|\*|#(?!\[)|$)/;
 const SKIP = /\b(?:(?:it|test|describe)\.(?:skip|todo)|xit|xtest|xdescribe)\s*\(|@pytest\.mark\.skip|@unittest\.skip|#\[ignore\]|\bt\.Skip\(/;

@@ -378,3 +378,42 @@ test("D-235: one unclear sentence doesn't end a relay that still has real work m
     assert.match(st.summary, /isn't shown to do what was asked: R1 .*R2 /);
   } finally { await gw.close(); }
 });
+
+/** A repo whose own test expects add(2, 3) to be 5, and an agent that makes it 50 and changes the test. */
+function tenfold() {
+  const dir = mathRepo(), spec = (n) => `const { add } = require('./math');\nif (add(2, 3) !== ${n}) { console.log('not ok 1 - add\\n# pass 0\\n# fail 1'); process.exit(1); }\nconsole.log('ok 1 - add\\n# pass 1\\n# fail 0');\n`;
+  writeFileSync(join(dir, "math.test.js"), spec(5));
+  git(dir, "add", "-A"); git(dir, "commit", "-q", "-m", "a test");
+  const agent = { ...worker("aa"), async invoke(req) {
+    writeFileSync(join(req.cwd, "math.js"), "function add(a, b) {\n  return (a + b) * 10;\n}\n\nmodule.exports = { add };\n"); writeFileSync(join(req.cwd, "math.test.js"), spec(50));
+    return { text: "add() gives ten times the sum, and its test expects that.", usage: { input: 1, output: 1 } };
+  } };
+  const sees = { requirements: [{ id: "R1", met: true, check: `node -e "process.exit(require('./math').add(2,3)===50?0:1)"`, evidence: [{ file: "math.js", line: 2, quote: "  return (a + b) * 10;" }] }], approve: true, issues: [] };
+  return { dir, agent, sees };
+}
+
+test("a request that says to change the existing test: the change is checked by another agent, not asked about", async () => {
+  // Found for real: "update the existing test for it" ended with a question to somebody who wasn't there.
+  const clock = start(), { dir, agent, sees } = tenfold(), log = [];
+  const gw = await gateway(dir, [agent, judge("chk", [sees], log)], clock);
+  try {
+    const r = await run(gw, dir, clock, { on: withJudges(gw, ["aa"]), goal: "Make add(a, b) return ten times the sum, and update the existing test for it.", verify: "node math.test.js" }), st = readRelay(gw);
+    assert.equal(r.status, "done", st.summary);
+    assert.equal(r.turns, 1);
+    assert.equal(st.verification.oldTests.asked, true);
+    assert.match(log[0].prompt, /## Existing tests that changed\n.*asked for it.*\n[\s\S]*math\.test\.js[\s\S]*was: .*!== 5\)[\s\S]*now: .*!== 50\)/);
+    assert.match(st.summary, /It changed what 1 existing test expects, as you asked: math\.test\.js\. `git diff [0-9a-f]{12} HEAD -- math\.test\.js` shows it\./);
+  } finally { await gw.close(); }
+});
+
+test("the same change without being asked for, or with no other agent checking, is still the user's question", async () => {
+  for (const extra of [{ goal: "Make add(a, b) return ten times the sum." }, { goal: "Make add(a, b) return ten times the sum, and update the existing test for it.", verifyRequirements: false }]) {
+    const clock = start(), { dir, agent, sees } = tenfold();
+    const gw = await gateway(dir, [agent, judge("chk", [sees])], clock);
+    try {
+      const r = await run(gw, dir, clock, { on: withJudges(gw, ["aa"]), verify: "node math.test.js", maxTurns: 3, ...extra }), st = readRelay(gw);
+      assert.equal(r.status, "stuck", st.summary);
+      assert.equal(st.question?.kind, "test-changes");
+    } finally { await gw.close(); }
+  }
+});

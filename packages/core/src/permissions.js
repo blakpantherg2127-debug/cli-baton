@@ -22,8 +22,15 @@ export function codexHasAuto(execHelp) {
   return h.includes("--approve-for-me");
 }
 
+/** Whether Antigravity's --help offers "auto" for --mode (1.6.7 does); null when the help wasn't read. */
+export function agyHasAuto(help) {
+  const h = String(help ?? "");
+  if (!h.trim()) return null;
+  return /\bauto\b/.test(h.match(/^\s*--mode\s.*$/m)?.[0] ?? "");
+}
+
 /** The CLIs that have an auto mode of their own. Others run auto as safe (D-184). */
-export const AUTO_CLIS = new Set(["claude", "codex"]);
+export const AUTO_CLIS = new Set(["claude", "codex", "agy"]);
 
 /**
  * What an editing turn on `adapter` really runs with, given the mode asked for and whether the
@@ -39,7 +46,7 @@ export function effectivePermissions(requested, adapter, autoMode) {
   return { mode: "auto", label: "auto", fellBack: false };
 }
 
-const NAMES = { claude: "Claude Code", codex: "Codex" };
+const NAMES = { claude: "Claude Code", codex: "Codex", agy: "Antigravity" };
 
 /** One line for the relay's start when a CLI is too old for auto mode, or "". */
 export function fallbackLine(rows) {

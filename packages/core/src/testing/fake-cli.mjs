@@ -7,6 +7,7 @@
 // opencode and pi follow what OpenCode 1.18.18 and Pi 1.11.0 printed in real runs (D-228).
 //   FAKE_CLI_SIGNED_OUT=1  `claude auth status` / `codex login status` say not signed in (as Claude Code 2.1.358
 //                      and Codex 0.180.0 do in a fresh home); otherwise they say signed in.
+//   FAKE_CLI_AGY_MODES  the modes `agy acp` offers, comma separated (as Antigravity 1.6.7 by default).
 //   FAKE_CLI_SCENARIO  path to JSON: { "<kind>": { "sequence": [step...], "default": step } }
 //   FAKE_CLI_STATE     directory for the call counter and calls.jsonl (prompt, args, mode)
 // Step: "ok" | "quota" | "transient" | "auth" | "garbage" | "empty" | "crash" | "hang" | "slow"
@@ -18,6 +19,7 @@ import { readFileSync, writeFileSync, appendFileSync, mkdirSync, existsSync, rmS
 import { join } from "node:path";
 import { randomUUID } from "node:crypto";
 import { spawn } from "node:child_process";
+import { createInterface } from "node:readline";
 
 const args = process.argv.slice(2);
 const kind = process.env.FAKE_CLI_KIND ?? (args[0] === "exec" || args[0] === "login" ? "codex" : args[0] === "auth" ? "claude" : args[0] === "run" ? "opencode" : args.includes("--mode") ? "pi" : args.includes("--print-timeout") ? "agy" : args.includes("--output-format") && args.includes("-p") ? "claude" : "gemini");
@@ -34,7 +36,7 @@ function lock(dir) {
   }
 }
 
-function nextStep(prompt) {
+function nextStep(prompt, more = {}) {
   const scenario = process.env.FAKE_CLI_SCENARIO && existsSync(process.env.FAKE_CLI_SCENARIO) ? JSON.parse(readFileSync(process.env.FAKE_CLI_SCENARIO, "utf8")) : {};
   const spec = scenario[kind] ?? {};
   let step = spec.default ?? "ok";
@@ -50,7 +52,7 @@ function nextStep(prompt) {
       writeFileSync(cp, JSON.stringify(counters));
       if (Array.isArray(spec.sequence) && n < spec.sequence.length) step = spec.sequence[n];
       const mode = typeof step === "string" ? step : step.mode;
-      appendFileSync(join(dir, "calls.jsonl"), JSON.stringify({ kind, n, mode, args, prompt, cwd: process.cwd(), pid: process.pid, ts: Date.now() }) + "\n");
+      appendFileSync(join(dir, "calls.jsonl"), JSON.stringify({ kind, n, mode, args, prompt, cwd: process.cwd(), pid: process.pid, ts: Date.now(), ...more }) + "\n");
     } finally { unlock(); }
   }
   return typeof step === "string" ? { mode: step } : step;
@@ -86,12 +88,40 @@ const HELP = {
   claude: LEGACY ? "Usage: claude [options]\n  --output-format <format>  text, json\n  --resume [value]\n  --session-id <uuid>\n  --json-schema <schema>\n  --permission-mode <mode>  Permission mode to use for the session (choices: \"acceptEdits\", \"bypassPermissions\", \"default\", \"plan\")\n  --verbose  Override verbose mode, automatic\n" : "Usage: claude [options]\n  --permission-mode <mode>  Permission mode to use for the session (choices: \"acceptEdits\", \"auto\", \"bypassPermissions\", \"default\", \"plan\")\n  --output-format <format>  \"text\", \"json\" or \"stream-json\"\n  --input-format <format>  \"text\" or \"stream-json\"\n  --include-partial-messages\n  --resume [value]\n  --session-id <uuid>\n  --json-schema <schema>\n",
   codexTop: LEGACY ? "Commands:\n  exec  Run Codex non-interactively\n" : "Commands:\n  exec  Run Codex non-interactively\n  app-server  [experimental] Run the app server\n",
   codexExec: LEGACY ? "Usage: codex exec [OPTIONS] [PROMPT]\n  --output-schema <FILE>\n  -o, --output-last-message <FILE>\n" : "Usage: codex exec [OPTIONS] [PROMPT]\nCommands:\n  resume  Resume a previous session\n  --json  Print events to stdout as JSONL\n  --output-schema <FILE>\n  --approve-for-me  Let the automatic reviewer approve commands that need more than the sandbox\n",
-  agy: LEGACY ? "Usage: agy [options]\n  -p  prompt\n" : "Usage: agy [options]\n  --output-format  Output format for print mode (text, json, stream-json)\n  --json-schema  schema\n  --conversation  Resume a previous conversation by ID\n  acp             Start the Agent Client Protocol (ACP) stdio server\n",
+  agy: LEGACY ? "Usage: agy [options]\n  -p  prompt\n" : "Usage: agy [options]\n  --output-format  Output format for print mode (text, json, stream-json)\n  --json-schema  schema\n  --conversation  Resume a previous conversation by ID\n  --mode  Set the agent execution mode for this session (accept-edits, auto, plan)\n  acp             Start the Agent Client Protocol (ACP) stdio server\n",
   gemini: "Usage: gemini [options]\n  --output-format  text, json\n",
   opencode: "opencode run [message..]\n  --format  Output format [default, json]\n  --model  provider/model\n  --agent  agent to use\n  --auto\n",
   pi: "pi [options] [messages...]\n  --mode <mode>  text, json, rpc\n  --model <pattern>\n  -nt, --no-tools\n  --tools <list>\n  --no-session\n"
 };
-const VERSION = { claude: LEGACY ? "1.0.0 (Claude Code)" : "2.1.319 (Claude Code)", codex: LEGACY ? "codex-cli 0.40.0" : "codex-cli 0.162.1", agy: LEGACY ? "1.0.0" : "1.5.29", gemini: "0.73.0", opencode: "1.18.18", pi: "1.11.0" };
+const VERSION = { claude: LEGACY ? "1.0.0 (Claude Code)" : "2.1.319 (Claude Code)", codex: LEGACY ? "codex-cli 0.40.0" : "codex-cli 0.162.1", agy: LEGACY ? "1.0.0" : "1.6.7", gemini: "0.73.0", opencode: "1.18.18", pi: "1.11.0" };
+
+/** `agy acp` as Antigravity 1.6.7 speaks it (asked for real): a session with its models and modes, then the prompt. */
+async function agyAcp() {
+  const send = (m) => process.stdout.write(JSON.stringify({ jsonrpc: "2.0", ...m }) + "\n");
+  const modes = (process.env.FAKE_CLI_AGY_MODES ?? "default,accept-edits,auto,plan").split(",").map((id) => ({ id, name: id }));
+  const models = ["gemini-3-pro", "gemini-3-flash"].map((modelId) => ({ modelId, name: modelId }));
+  const now = { cwd: process.cwd(), model: models[0].modelId, mode: modes[0].id };
+  for await (const line of createInterface({ input: process.stdin })) {
+    if (!line.trim()) continue;
+    const { id, method, params } = JSON.parse(line);
+    const offered = { models: { currentModelId: now.model, availableModels: models }, modes: { currentModeId: now.mode, availableModes: modes } };
+    if (method === "initialize") send({ id, result: { protocolVersion: 1, agentCapabilities: { loadSession: true }, agentInfo: { name: "Antigravity ACP Server", version: VERSION.agy } } });
+    else if (method === "session/new") { now.cwd = params.cwd; send({ id, result: { sessionId: randomUUID(), ...offered } }); }
+    else if (method === "session/load") { now.cwd = params.cwd; send({ id, result: offered }); }
+    else if (method === "session/set_model") { now.model = params.modelId; send({ id, result: {} }); }
+    else if (method === "session/set_mode") { now.mode = params.modeId; send({ id, result: {} }); }
+    else if (method === "session/prompt") {
+      const prompt = params.prompt.map((p) => p.text).join(""), step = nextStep(prompt, { acp: { ...now } });
+      if (step.delayMs) await new Promise((r) => setTimeout(r, step.delayMs));
+      if (step.mode === "crash") process.exit(137);
+      const fail = step.mode === "quota" ? step.resetText ?? QUOTA.agy : step.mode === "auth" ? AUTH.agy : null;
+      if (step.append && !fail) appendFileSync(join(now.cwd, step.append), "fake step\n");
+      send({ method: "session/update", params: { sessionId: params.sessionId, update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: fail ? `${step.text ?? ""}⚠ ${fail}` : step.text ?? `fake agy: ${prompt.slice(0, 60)}` } } } });
+      send({ id, result: { stopReason: "end_turn", usage: { inputTokens: Math.ceil(prompt.length / 4), outputTokens: 5 } } });
+    } else if (id !== undefined) send({ id, error: { code: -32601, message: `unknown method ${method}` } });
+  }
+  return 0;
+}
 
 async function main() {
   if (args.includes("--version")) { process.stdout.write(VERSION[kind] + "\n"); return 0; }
@@ -147,6 +177,7 @@ async function main() {
     process.stderr.write("error: unknown command 'usage'\n");
     return 1;
   }
+  if (kind === "agy" && args[0] === "acp") return agyAcp();
   let stdin = "";
   if (kind !== "agy") { for await (const c of process.stdin) stdin += c; }
   if (kind === "agy" && args[0] === "models") { process.stdout.write("gemini-3-flash\tGemini 3 Flash\n"); return 0; }

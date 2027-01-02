@@ -84,7 +84,7 @@ test("for real, where no agent was used yet: watch --install starts a watcher, -
     assert.ok(await until(() => { try { process.kill(first, 0); return false; } catch { return true; } }), "the old one is gone");
     process.kill(last);
     assert.ok(await until(() => { try { process.kill(last, 0); return false; } catch { return true; } }), "a stopped watcher ends, instead of staying behind without watching (D-236)");
-    assert.match(cli("watch", "--status").stdout, /not running now; the end of its log:[\s\S]*Neither has been used on this computer yet/);
+    assert.match(cli("watch", "--status").stdout, /not running now; the end of its log:[\s\S]*None of them has been used on this computer yet/);
     last = null;
   } finally {
     if (last) { try { process.kill(last); } catch { /* gone */ } }
