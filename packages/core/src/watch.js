@@ -3,6 +3,7 @@
 //   Claude Code  assistant record { error: "rate_limit", quotaLimits: { status: "rejected", resetsAt } }
 //   Codex        token_count event { rate_limits: { primary|secondary: { used_percent, resets_at } } }
 //                task_complete event { error: { codex_error_info: "usage_limit_exceeded", message } }
+//   Antigravity  the last step of a session in its own files is the limit (agy-store.js, D-398)
 // Codex's 100% says the next turn won't run; only the task_complete error says this one was cut off.
 // Four of eight real cut-offs never logged 100%, and one session reached it and finished (D-227).
 // On a wall it records the cooldown (so relay, continue and the gateway route around that agent
@@ -25,6 +26,7 @@ import { parseResetTime } from "./errors.js";
 import { readRelay, relayActive } from "./relay.js";
 import { projectStateDir } from "./project-folder.js";
 import { codexUsage } from "./limit-soon.js";
+import { agyDirs, agySessions, agyStamp, agyWall } from "./agy-store.js";
 
 const CLAUDE_HINT = '"rate_limit"';
 const CODEX_HINT = '"rate_limits"';
@@ -37,6 +39,7 @@ const SAME_WALL_MS = 2 * 60000;      // two records of one wall name its reset w
 const POLL_MS = 2000;                // the sweep that backs up native file events
 const BUSY_MS = 2 * 60000;           // a session that wrote its log this recently is still at work
 const HOLD_MS = 30 * 60000;          // how long a relay waits for one (D-230)
+const AGY_MS = 5000;                 // Antigravity saves at every step: its sessions are looked at this often at most
 const MAX_DIRS = 5000;               // a folder tree larger than this is not swept (events only)
 const FULL_EVERY = 15;               // every 15th sweep lists every folder, whatever its mtime says
 
@@ -82,7 +85,8 @@ export function codexLine(line) {
  * Tails the agents' log folders and calls onWall(wall) once per wall.
  * Native file events do most of the work; a sweep every `pollMs` (default 2 s; 0 turns it off)
  * catches what the events miss. `events: false` turns native events off (tests, network drives).
- * @param {{env?: object, onWall: (w: object) => void, onError?: (e: Error) => void, now?: () => number, dirs?: {claude?: string, codex?: string}, pollMs?: number, events?: boolean}} o
+ * Antigravity keeps its sessions in databases, which the sweep looks into when they changed.
+ * @param {{env?: object, onWall: (w: object) => void, onError?: (e: Error) => void, now?: () => number, dirs?: {claude?: string, codex?: string}, pollMs?: number, agyMs?: number, events?: boolean}} o
  * @returns {{watching: number, busy(wall: object): boolean, lastStopped(wall: object): object, close(): void, scan(file: string, tool: "claude"|"codex"): void, sweep(): void}}
  */
 export function watchWalls(o) {
@@ -198,9 +202,28 @@ export function watchWalls(o) {
       }
     }
   }
+  // Antigravity (D-398): a few file sizes tell whether it saved anything; then the sessions that changed are looked
+  // at. Only those a person works in: a project's worker that calls `agy` hits the limit too, and isn't a task.
+  // Twice more after the last change: its list can be saved before the step that says the limit was hit, and a file in
+  // the middle of being written may not open. Nothing changes after a limit, so a miss would stay one.
+  let agySaw = null, agyAt = 0, agyAgain = 0;
+  function lookAtAgy() {
+    const stamp = agyStamp(env), changed = stamp !== agySaw;
+    if ((!changed && !agyAgain) || now() - agyAt < (o.agyMs ?? AGY_MS)) return;
+    agyAgain = changed ? 2 : agyAgain - 1;
+    agySaw = stamp; agyAt = now();
+    for (const s of agySessions(env, { since: Math.max(startedAt - SKEW_MS, now() - IDLE_MS) })) {
+      if (!s.person) continue;
+      const st = files.get(s.file) ?? { tool: "agy" }, w = agyWall(s);
+      Object.assign(st, { cwd: s.cwd, sessionId: s.id, seen: w?.ts ?? s.at });
+      files.set(s.file, st);
+      if (w && w.ts !== st.wall?.ts) emit(w, st, s.file);
+    }
+  }
   let ticks = 0;
   function sweep() {
     const full = ++ticks % FULL_EVERY === 0;
+    try { lookAtAgy(); } catch (e) { o.onError?.(e); }
     for (const [tool, root] of missing.filter(([, r]) => existsSync(r))) {
       missing = missing.filter(([, r]) => r !== root);
       live.push([tool, root]);
@@ -209,6 +232,7 @@ export function watchWalls(o) {
       listDir(root, tool, false);
     }
     for (const [f, st] of files) {
+      if (st.tool === "agy") continue;
       let size;
       try { size = statSync(f).size; } catch { files.delete(f); continue; }
       if (size !== st.offset) scan(f, st.tool);
@@ -240,7 +264,7 @@ export function watchWalls(o) {
   return {
     busy: (wall) => { sweep(); return here(wall).some(([f, st]) => (wall.helper || f !== wall.file) && !stoppedNow(st) && now() - st.seen < BUSY_MS); },
     lastStopped: (wall) => here(wall).filter(([, st]) => stoppedNow(st)).map(([, st]) => st).sort((a, b) => b.wallAt - a.wallAt)[0]?.wall ?? wall,
-    get watching() { return o.events === false ? live.length : watchers.length; },
+    get watching() { return (o.events === false ? live.length : watchers.length) + (agyDirs(env).some((d) => existsSync(d)) ? 1 : 0); },
     scan,
     sweep,
     close() { clearInterval(evict); if (poll) clearInterval(poll); for (const w of watchers) w.close(); files.clear(); dirs.clear(); }
@@ -306,7 +330,8 @@ export function wallInLog(file, tool, since = 0) {
   } finally { closeSync(fd); }
 }
 
-const TOOL_NAMES = { claude: "Claude Code", codex: "Codex" };
+const TOOL_NAMES = { claude: "Claude Code", codex: "Codex", agy: "Antigravity" };
+const isGemini = (model) => /^gemini/i.test(String(model ?? ""));
 
 /**
  * What `cli-baton watch` does with a wall: cool that agent's targets until the reset (so every
@@ -316,11 +341,13 @@ const TOOL_NAMES = { claude: "Claude Code", codex: "Codex" };
  * @returns {{cooled: string[], relay: "started"|"waiting"|"running"|"skipped"|null}}
  */
 export function actOnWall(gw, wall, { notify = () => {}, startRelay = null, refuse = () => null, note = null, now = Date.now, fallbackMs = 3600000 } = {}) {
-  const ids = Object.values(gw.config.targets).filter((t) => t.adapter === wall.tool).map((t) => t.id);
+  // Antigravity counts its Gemini models and the others (Claude, GPT) apart: only those that ran out rest.
+  const ids = Object.values(gw.config.targets).filter((t) => t.adapter === wall.tool && (!wall.model || !t.model || isGemini(t.model) === isGemini(wall.model))).map((t) => t.id);
   const until = wall.until && wall.until > now() ? wall.until : now() + fallbackMs;
   for (const t of ids) gw.state.setCooldown([t], { until, cls: "quota", code: "QUOTA_LIMIT", reason: wall.reason, provider: gw.config.targets[t].provider });
   const name = TOOL_NAMES[wall.tool] ?? wall.tool;
-  const when = new Date(until).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+  // A weekly limit resets days from now: then with the day.
+  const when = new Date(until).toLocaleString([], { ...(until - now() > 20 * 3600000 ? { weekday: "short" } : {}), hour: "numeric", minute: "2-digit" });
   let relay = null, no = null;
   // Used up but not cut off: the work may be finished, so nothing is started for it (D-227).
   if (startRelay && wall.cwd && wall.stopped !== false) {

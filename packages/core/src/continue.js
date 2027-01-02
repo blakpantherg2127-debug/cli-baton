@@ -4,15 +4,16 @@
 // with failover.
 import { passOn, passedOnLine } from "./pass-on.js";
 import { many } from "./words.js";
-import { join, dirname, basename } from "node:path";
+import { join, dirname, basename, resolve } from "node:path";
 import { tmpdir } from "node:os";
 import { readFileSync, statSync, existsSync } from "node:fs";
-import { sessionLog, latestSession, claudeProjectsDir, codexSessionsDir, claudeSlug } from "./locate.js";
+import { sessionLog, latestSession, claudeProjectsDir, codexSessionsDir, claudeSlug, realPath } from "./locate.js";
 import { GatewayError } from "./errors.js";
 import { fromClaudeCode, fromCodexRollout, unknownNote } from "./spec.js";
 import { fromPiSession, fromOpenCodeExport } from "./agent-logs.js";
 import { openCodeDbSessions, exportFileFromDb } from "./opencode-db.js";
-import { agyActivityMs, pickAgySession } from "./acp-sessions.js";
+import { agyActivityMs, peopleSessions, pickAgySession } from "./acp-sessions.js";
+import { agyRecords, agySessions, agyWall } from "./agy-store.js";
 import { agyBin } from "./adapters/agy.js";
 import { readLineage, writeLineage, writeHandoffFiles, firstMessage, scopeText, scopeLine, interactiveCommand, runInteractive, INTERACTIVE } from "./interactive.js";
 import { SELF } from "./self.js";
@@ -63,8 +64,9 @@ export function learnedOrder(gw, targets, { goal, cwd, info } = {}) {
   return r.order;
 }
 
-/** The wall an interactive agent hit in its own log after `since`, or null (Claude Code and Codex only). */
+/** The wall an interactive agent hit in its own log after `since`, or null (Claude Code, Codex and Antigravity). */
 function wallAfter(tool, cwd, env, since) {
+  if (tool === "agy") { const s = agySessions(env, { since: since - 5000 }).find((x) => x.person && sameFolder(x.cwd, cwd)); return s ? agyWall(s) : null; }
   if (tool !== "claude" && tool !== "codex") return null;
   const log = latestSession(cwd, { from: tool, env });
   if (!log || log.mtime < since - 5000) return null;
@@ -102,7 +104,7 @@ async function streamTurn(gw, model, prompt, opts, out) {
 // Claude Code names its log <session-uuid>.jsonl; Codex names it rollout-<time>-<thread-uuid>.jsonl.
 // Both ids are what the tool itself uses, so --file and auto-discovery agree.
 export function sessionIdOfFile(file) {
-  const base = String(file).replace(/^.*[\\/]/, "").replace(/\.jsonl$/, "");
+  const base = String(file).replace(/^.*[\\/]/, "").replace(/\.(?:jsonl|db)$/, "");
   return /([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/i.exec(base)?.[1] ?? base;
 }
 
@@ -137,15 +139,33 @@ export function importedId(tool, sourceId) {
 function convert(tool, text) { return tool === "claude" ? fromClaudeCode(text) : tool === "pi" ? fromPiSession(text) : tool === "opencode" ? fromOpenCodeExport(text) : fromCodexRollout(text); }
 
 /**
+ * Antigravity's newest session in a folder, if it is newer than `after`: one a person used there, or one of cli-baton's
+ * own. `programs`: else a program's call of agy, when asked for Antigravity by name, and none that looks scheduled.
+ */
+function newestAgy(gw, sessions, cwd, { after = 0, programs = false } = {}) {
+  const here = sessions.filter((s) => s.at > after && sameFolder(s.cwd, cwd));
+  let pick = here.find((s) => s.person);
+  const newer = here.filter((s) => !s.person && s.at > (pick?.at ?? 0));
+  if (newer.length) { const own = ownNatives(gw); pick = newer.find((s) => own.has(s.id)) ?? pick; }
+  if (!pick && programs) pick = peopleSessions(here.map((s) => ({ ...s, title: s.preview ?? s.title })))[0];
+  const records = pick ? agyRecords(pick.file, { cwd }) : [];
+  return records.length ? { tool: "agy", file: pick.file, id: pick.id, mtime: pick.at, records } : null;
+}
+
+/** An agent's log as cli-baton records, Antigravity's from its own files (D-398). */
+const recordsOf = (tool, file, cwd) => (tool === "agy" ? agyRecords(file, { cwd }) : convert(tool, readFileSync(file, "utf8")));
+const sameFolder = (a, b) => { const n = (p) => { const r = realPath(resolve(String(p))); return process.platform === "win32" ? r.toLowerCase() : r; }; return Boolean(a && b) && n(a) === n(b); };
+
+/**
  * Where the work of a session stopped in a folder without git belongs, when that isn't the folder itself
  * (D-260): { cwd, tool, file }, or null.
  */
 export function pickupFolder(cwd, { from = null, file = null, env = process.env } = {}) {
   if (inGit(cwd)) return null;
   const s = file ? { tool: from, file } : latestSession(cwd, { from: from ?? undefined, env });
-  if (!s || !["claude", "codex"].includes(s.tool)) return null;
+  if (!s || !["claude", "codex", "agy"].includes(s.tool)) return null;
   let edited;
-  try { edited = convert(s.tool, readFileSync(s.tool === "claude" ? sessionLog(s.file) : s.file, "utf8")).filter((r) => r.type === "file" && r.path).map((r) => String(r.path)); } catch { return null; }
+  try { edited = recordsOf(s.tool, s.tool === "claude" ? sessionLog(s.file) : s.file).filter((r) => r.type === "file" && r.path).map((r) => String(r.path)); } catch { return null; }
   const { folder, several } = workFolder(cwd, edited);
   if (several.length) throw new GatewayError(`that session worked on ${several.length} git projects in ${cwd} (${several.map((d) => basename(d)).join(", ")})`, { code: "INVALID_REQUEST", hint: "A relay finishes work in one project. Carry on yourself with `cli-baton continue`, or run a relay in each project's own folder." });
   return folder === cwd ? null : { cwd: folder, tool: s.tool, file: s.file };
@@ -184,9 +204,11 @@ export async function pickUp(gw, o) {
   const env = o.env ?? process.env;
   let source;
   if (o.file) {
-    if (!["claude", "codex", "pi", "opencode"].includes(o.from)) throw new GatewayError("--file needs --from claude|codex|pi|opencode", { code: "INVALID_REQUEST" });
+    if (!["claude", "codex", "agy", "pi", "opencode"].includes(o.from)) throw new GatewayError("--file needs --from claude|codex|agy|pi|opencode", { code: "INVALID_REQUEST" });
     const file = o.from === "claude" ? sessionLog(o.file) : o.file;
-    source = { tool: o.from, file, id: sessionIdOfLog(file, o.from), mtime: statSync(file).mtimeMs };
+    const records = o.from === "agy" ? agyRecords(file, { cwd: o.cwd }) : null;
+    if (records && !records.length) throw new GatewayError(`there is no Antigravity conversation cli-baton can read in ${file}`, { code: "INVALID_REQUEST", hint: "Run `cli-baton continue --from agy` in the project's folder: it takes your newest Antigravity session there." });
+    source = { tool: o.from, file, id: o.from === "agy" ? sessionIdOfFile(file) : sessionIdOfLog(file, o.from), mtime: records ? Date.parse(records.at(-1).ts) : statSync(file).mtimeMs, ...(records ? { records } : {}) };
   } else {
     source = o.from === "agy" ? null : latestSession(o.cwd, { from: o.from, env });
     // OpenCode Desktop keeps its sessions in its own database, not in files (D-183).
@@ -197,8 +219,11 @@ export async function pickUp(gw, o) {
         if (file) source = { tool: "opencode", file, id: oc.id, mtime: oc.mtime };
       }
     }
-    // Antigravity: asked over ACP only when it may hold the newest session (one stat call decides).
-    const agy = (o.from === "agy" || !o.from) ? agyBin(env) : null;
+    // Antigravity's app and its terminal version, from their own files (D-398).
+    const ofAgy = o.from === "agy" || !o.from ? agySessions(env) : [];
+    source = newestAgy(gw, ofAgy, o.cwd, { after: source?.mtime ?? 0, programs: o.from === "agy" }) ?? source;
+    // Files of another shape: asked over ACP, only when it may hold the newest session (one stat call decides).
+    const agy = !ofAgy.length && (o.from === "agy" || !o.from) ? agyBin(env) : null;
     if (agy && (o.from === "agy" || agyActivityMs(env) > (source?.mtime ?? 0))) {
       // One agy process lists and, only if this session isn't imported yet, replays it.
       const known = (s) => !o.fresh && (ownerSession(gw, s.id) || gw.sessionStore.exists(`agy-${String(s.id).replace(/[^A-Za-z0-9_-]/g, "").slice(0, 8)}`));
@@ -212,9 +237,10 @@ export async function pickUp(gw, o) {
     // merely contains this one isn't this project's (the suite caught that).
     let root = o.cwd;
     while (!existsSync(join(root, ".git")) && dirname(root) !== root) root = dirname(root);
-    if (!source && o.from !== "agy" && existsSync(join(root, ".git")) && root !== o.cwd) {
+    if (!source && existsSync(join(root, ".git")) && root !== o.cwd) {
       for (let dir = dirname(o.cwd); ; dir = dirname(dir)) {
-        const up = latestSession(dir, { from: o.from, env });
+        const log = o.from === "agy" ? null : latestSession(dir, { from: o.from, env });
+        const up = newestAgy(gw, ofAgy, dir, { after: log?.mtime ?? 0 }) ?? log;
         if (up) { source = { ...up, foundFor: dir }; break; }
         if (dir === root || dirname(dir) === dir) break;
       }
@@ -222,16 +248,16 @@ export async function pickUp(gw, o) {
     if (!source) {
       throw new GatewayError(`no ${o.from ? TOOL_NAMES[o.from] : "Claude Code, Codex or Antigravity"} session found for ${o.cwd}`, {
         code: "INVALID_REQUEST",
-        hint: `cli-baton looked in ${join(claudeProjectsDir(env), claudeSlug(o.cwd))}, ${codexSessionsDir(env)}${agyBin(env) ? " and Antigravity's session list" : ""}. Run it from the folder where you used the agent, or pass --file <log> --from claude|codex.`
+        hint: `cli-baton looked in ${join(claudeProjectsDir(env), claudeSlug(o.cwd))}, ${codexSessionsDir(env)}${ofAgy.length || agyBin(env) ? " and Antigravity's sessions" : ""}. Run it from the folder where you used the agent, or pass --file <log> --from claude|codex.`
       });
     }
   }
   // File times can trail the clock by a few ms (coarse filesystem timestamps on Linux), so allow
   // the same 5 s of slack the turn filter uses.
-  const lin = o.fresh || source.tool === "agy" ? null : readLineage(gw);
+  const lin = o.fresh || !source.file ? null : readLineage(gw);
   if (lin && lin.tool === source.tool && source.mtime >= lin.launchedAt - 5000 && gw.sessionStore.exists(lin.sessionId)) {
     const since = Math.max(lin.launchedAt - 5000, lin.mergedUpTo?.[source.id] ?? 0);
-    const turns = convert(source.tool, readFileSync(source.file, "utf8"))
+    const turns = (source.records ?? convert(source.tool, readFileSync(source.file, "utf8")))
       .filter((r) => r.type === "turn" && r.ts && Date.parse(r.ts) > since)
       // Our launch message is boilerplate; the user's own "next step" inside it is history.
       .map((r) => (r.role === "user" && HANDOFF_MESSAGE.test(r.text ?? "") ? { ...r, text: (/Next step from me: ([\s\S]*)$/.exec(r.text)?.[1] ?? "").trim() } : r))
@@ -436,14 +462,14 @@ const tsMs = (ts) => (typeof ts === "number" ? ts : Date.parse(ts));
  * The import's native record (the tool's own session id, no target) marks how far the log was read.
  */
 export function refreshImport(gw, id, source) {
-  if (!source?.file || !["claude", "codex"].includes(source.tool)) return 0;
+  if (!source?.file || !["claude", "codex", "agy"].includes(source.tool)) return 0;
   const marks = gw.sessionStore.records(id)
     .filter((r) => r.type === "native" && !r.actor?.target && r.actor?.tool === source.tool && Number.isFinite(tsMs(r.ts)));
   if (!marks.length) return 0;
   const since = Math.max(...marks.map((r) => tsMs(r.ts)));
-  let text;
-  try { text = readFileSync(source.file, "utf8"); } catch { return 0; }
-  const fresh = convert(source.tool, text).filter((r) => ["turn", "note", "workspace", "command"].includes(r.type) && r.ts && tsMs(r.ts) > since);
+  let records;
+  try { records = source.records ?? recordsOf(source.tool, source.file); } catch { return 0; }
+  const fresh = records.filter((r) => ["turn", "note", "workspace", "command"].includes(r.type) && r.ts && tsMs(r.ts) > since);
   if (!fresh.length) return 0;
   const upTo = new Date(Math.max(...fresh.map((r) => tsMs(r.ts)))).toISOString();
   // The new mark repeats the import's own record (same id and kind), so nothing else about the session changes.
@@ -459,6 +485,13 @@ export function importedSession(gw, sourceId) {
     try { if (Object.values(gw.sessionStore.load(id).sources ?? {}).includes(String(sourceId))) return id; } catch { /* unreadable session: skip */ }
   }
   return null;
+}
+
+/** Every native session id of an agent cli-baton ran itself. */
+function ownNatives(gw) {
+  const out = new Set();
+  for (const { id } of gw.sessionStore.list()) { try { for (const n of Object.values(gw.sessionStore.load(id).natives)) out.add(String(n)); } catch { /* unreadable session: skip */ } }
+  return out;
 }
 
 /** The cli-baton session that recorded this native session id (from an agent it ran), if any. */
