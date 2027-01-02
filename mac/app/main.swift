@@ -180,6 +180,20 @@ final class Engine {
         for p in [dashboard, watcher].compactMap({ $0 }) where p.isRunning { p.terminate() }
     }
 
+    /// Processes on the app's own Node other than its dashboard and watcher: a relay and what it runs. An update
+    /// replaces the app they run from, so it waits for them, as on Windows (D-332).
+    func tasks() -> Int {
+        let p = Process()
+        p.executableURL = URL(fileURLWithPath: "/usr/bin/pgrep")
+        p.arguments = ["-f", node]
+        let out = Pipe(); p.standardOutput = out; p.standardError = FileHandle.nullDevice
+        guard (try? p.run()) != nil else { return 0 }
+        p.waitUntilExit()
+        let own = Set([dashboard, watcher].compactMap { $0?.isRunning == true ? $0!.processIdentifier : nil })
+        let pids = (String(data: out.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8) ?? "").split(separator: "\n").compactMap { Int32($0) }
+        return pids.filter { !own.contains($0) }.count
+    }
+
     /// The page's address, with the token in the part after # (never sent to the server or kept in history).
     func page(panel: Bool) -> URL? {
         guard let b = base, let t = token else { return nil }
@@ -345,6 +359,89 @@ final class DragStrip: NSView {
     override var mouseDownCanMoveWindow: Bool { true }
 }
 
+// MARK: - Open at login
+
+/// Open at login: a LaunchAgent that opens this app with --tray when you log in. It isn't loaded now (that would
+/// open a second copy): macOS reads it at the next login. Uninstalling takes it away.
+enum Login {
+    static let label = "io.github.cli-baton.app.login"
+    static var file: URL { FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/LaunchAgents/\(label).plist") }
+    static var on: Bool { FileManager.default.fileExists(atPath: file.path) }
+    static func set(_ on: Bool) {
+        if !on { try? FileManager.default.removeItem(at: file); Log.write("open at login: off"); return }
+        let exe = Bundle.main.executableURL!.path
+        let plist: [String: Any] = ["Label": label, "ProgramArguments": [exe, "--tray"], "RunAtLoad": true, "ProcessType": "Interactive", "LimitLoadToSessionType": "Aqua"]
+        do {
+            try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+            let data = try PropertyListSerialization.data(fromPropertyList: plist, format: .xml, options: 0)
+            try data.write(to: file)
+            Log.write("open at login: on")
+        } catch { Log.write("open at login: \(error.localizedDescription)") }
+    }
+}
+
+// MARK: - Updates
+
+/// Updates: the newest release on GitHub, if it carries this kind of Mac's app and its checksum. Installing runs the
+/// install line's own script, bundled in the app (scripts/install-app.sh, D-384): it downloads the app from that
+/// release, checks its SHA-256, quits this app, puts the new one in its place and opens it. Nothing is downloaded
+/// until you choose to install.
+enum Updates {
+    static let latest = URL(string: "https://api.github.com/repos/blakpantherg2127-debug/cli-baton/releases/latest")!
+    static let downloads = "https://github.com/blakpantherg2127-debug/cli-baton/releases/download/"
+    static var arch: String {
+        var v: Int32 = 0; var size = MemoryLayout<Int32>.size
+        let translated = sysctlbyname("sysctl.proc_translated", &v, &size, nil, 0) == 0 && v == 1
+        #if arch(arm64)
+        return "arm64"
+        #else
+        return translated ? "arm64" : "x64"
+        #endif
+    }
+
+    /// What a release's description offers: nil and the version, or why nothing is offered. Only a newer version,
+    /// and only files of this project's own release of that version (as on Windows, D-346).
+    static func decide(_ json: [String: Any], current: String) -> (String?, String) {
+        let raw = json["tag_name"] as? String ?? ""
+        let tag = raw.hasPrefix("v") ? String(raw.dropFirst()) : raw
+        func parts(_ v: String) -> [Int]? { let p = v.split(separator: ".").map { Int($0) }; return p.count == 3 && !p.contains(where: { $0 == nil }) ? p.map { $0! } : nil }
+        guard let got = parts(tag), let have = parts(current), got.lexicographicallyPrecedes(have) == false, got != have else { return (nil, "You have the newest version (\(current)).") }
+        let mine = downloads + raw + "/", assets = (json["assets"] as? [[String: Any]] ?? []).compactMap { $0["browser_download_url"] as? String }
+        let zip = mine + "cli-baton-mac-\(arch).zip"
+        guard assets.contains(zip), assets.contains(zip + ".sha256") else { return (nil, "Version \(tag) is out, but its release has no Mac app for this kind of Mac with a checksum yet.") }
+        return (tag, "Version \(tag) is out. Installing it closes cli-baton for a moment and opens the new one. Your settings and history stay.")
+    }
+
+    static func check(_ say: @escaping (String, Bool) -> Void) {
+        var req = URLRequest(url: latest, timeoutInterval: 20)
+        req.setValue("cli-baton-app", forHTTPHeaderField: "User-Agent")
+        req.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
+        URLSession.shared.dataTask(with: req) { data, res, err in
+            let code = (res as? HTTPURLResponse)?.statusCode ?? 0
+            var text = "", can = false
+            if code == 404 { text = "No release has been published yet, so there is nothing newer than \(AppDelegate.version)." }
+            else if let d = data, code == 200, let j = (try? JSONSerialization.jsonObject(with: d)) as? [String: Any] { let (tag, t) = decide(j, current: AppDelegate.version); text = t; can = tag != nil }
+            else { text = "Couldn't reach GitHub to check: \(err?.localizedDescription ?? "HTTP \(code)")." }
+            DispatchQueue.main.async { say(text, can) }
+        }.resume()
+    }
+
+    /// Runs the bundled install script apart from this app, so it carries on when it quits the app.
+    static func run(_ args: [String]) {
+        let script = Bundle.main.resourceURL!.appendingPathComponent("install-app.sh").path
+        let dir = Bundle.main.bundleURL.deletingLastPathComponent().path
+        let log = Log.url.deletingLastPathComponent().appendingPathComponent("update.log").path
+        let p = Process()
+        p.executableURL = URL(fileURLWithPath: "/bin/sh")
+        p.arguments = ["-c", "nohup /bin/sh \"$0\" \"$@\" >>\"$LOG\" 2>&1 &", script] + args
+        var env = ProcessInfo.processInfo.environment
+        env["CLI_BATON_APP_DIR"] = dir
+        env["LOG"] = log
+        p.environment = env
+        do { try p.run(); Log.write("started install-app.sh \(args.joined(separator: " "))") } catch { Log.write("install-app.sh: \(error.localizedDescription)") }
+    }
+}
+
 // MARK: - The app
 
 final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDelegate {
@@ -362,6 +459,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     init(options: Options) { self.options = options }
 
     func applicationDidFinishLaunching(_ note: Notification) {
+        // Already running (opened again, or at login while it runs): bring that one's window up and leave.
+        if options.smokeTest == nil, let other = NSRunningApplication.runningApplications(withBundleIdentifier: Bundle.main.bundleIdentifier ?? "").first(where: { $0 != NSRunningApplication.current }) {
+            if !options.tray { other.activate(options: []) ; DistributedNotificationCenter.default().postNotificationName(AppDelegate.showNote, object: nil, userInfo: nil, deliverImmediately: true) }
+            NSApp.terminate(nil)
+            return
+        }
+        DistributedNotificationCenter.default().addObserver(forName: AppDelegate.showNote, object: nil, queue: .main) { [weak self] _ in self?.showWindow() }
         Log.write("cli-baton app \(AppDelegate.version) starting on macOS \(ProcessInfo.processInfo.operatingSystemVersionString)")
         buildMenu()
         buildWindow()
@@ -386,6 +490,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     }
 
     static var version: String { Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0" }
+    static let showNote = Notification.Name("io.github.cli-baton.app.show")
 
     func applicationWillTerminate(_ note: Notification) { engine?.stop() }
 
@@ -448,10 +553,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         stripHeight?.constant = titleBarHeight
         strip.isHidden = fullScreen
         if let p = page { sendHost(p) }
-    }
-
-    func sendHost(_ to: Page) {
-        to.send(["type": "host", "version": AppDelegate.version, "autostart": false, "installed": false, "system": "mac", "top": to.panel ? 0 : Int(titleBarHeight.rounded(.up))])
     }
 
     func showWindow() {
@@ -564,6 +665,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         switch type {
         case "ready":
             sendHost(from)
+        case "autostart":
+            Login.set((m["on"] as? String) == "on")
+            sendHost(from)
+        case "update-check":
+            Updates.check { text, can in from.send(["type": "update", "text": text, "canInstall": can]) }
+        case "update-install":
+            let busy = engine?.tasks() ?? 0
+            if busy > 0 { from.send(["type": "update", "text": "A task is still running. The update waits until it is done; try again then.", "canInstall": true]); break }
+            from.send(["type": "update", "text": "Installing… cli-baton closes for a moment and opens the new version.", "canInstall": false])
+            Updates.run([])
+        case "uninstall":
+            askUninstall()
         case "state":
             let mood = m["mood"] as? String ?? "idle", headline = m["headline"] as? String ?? ""
             self.mood = mood
@@ -583,6 +696,30 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         default:
             Log.write("the page asked for \(type), which this app doesn't do yet")
         }
+    }
+
+    func sendHost(_ to: Page) {
+        // Copy a report isn't in the Mac app yet (report: false): the page leaves its button out.
+        to.send(["type": "host", "version": AppDelegate.version, "autostart": Login.on, "installed": AppDelegate.installed, "system": "mac", "report": false,
+                 "top": to.panel ? 0 : Int(titleBarHeight.rounded(.up))])
+    }
+
+    /// Installed: run from where it was put, not from the .dmg it came in or from a folder macOS moved it to
+    /// because it still carries a browser's mark (App Translocation), where it can't update or uninstall itself.
+    static var installed: Bool {
+        let p = Bundle.main.bundlePath
+        return !p.hasPrefix("/Volumes/") && !p.contains("/AppTranslocation/")
+    }
+
+    func askUninstall() {
+        showWindow()
+        let a = NSAlert()
+        a.messageText = "Uninstall cli-baton?"
+        a.informativeText = "This removes the app, the watcher it starts at login, and its log and settings. Your projects stay as they are. A task that is running is stopped."
+        a.addButton(withTitle: "Uninstall")
+        a.addButton(withTitle: "Cancel")
+        a.alertStyle = .warning
+        a.beginSheetModal(for: window) { r in if r == .alertFirstButtonReturn { Updates.run(["--uninstall"]) } }
     }
 
     // MARK: Links
@@ -693,6 +830,20 @@ if CommandLine.arguments.count >= 4, CommandLine.arguments[1] == "--icon-shot" {
     let ok = Icon.shot(CommandLine.arguments[2], to: CommandLine.arguments[3])
     try? Icon.words(CommandLine.arguments[2]).write(toFile: CommandLine.arguments[3] + ".txt", atomically: true, encoding: .utf8)
     exit(ok ? 0 : 1)
+}
+// For CI, without a window: what the app would offer from a release's description (--update-test release.json
+// 0.2.0 prints "offer 0.3.0" or "no: why"), and open at login turned on or off (--login-test on|off).
+let argv = CommandLine.arguments
+if argv.count >= 4, argv[1] == "--update-test" {
+    let json = (try? JSONSerialization.jsonObject(with: Data(contentsOf: URL(fileURLWithPath: argv[2])))) as? [String: Any] ?? [:]
+    let (tag, why) = Updates.decide(json, current: argv[3])
+    print(tag.map { "offer \($0)" } ?? "no: \(why)")
+    exit(0)
+}
+if argv.count >= 3, argv[1] == "--login-test" {
+    Login.set(argv[2] == "on")
+    print("\(Login.on ? "on" : "off") \(Login.file.path)")
+    exit(0)
 }
 
 let options = Options.parse(CommandLine.arguments)

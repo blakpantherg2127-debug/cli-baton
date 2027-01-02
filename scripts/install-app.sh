@@ -92,10 +92,26 @@ else
   say "Installing cli-baton $NEWV into $DIR"
 fi
 
-# 4. In place of the old one. The old app is kept until the new one is there.
+# 4. In place of the old one. The old app is kept until the new one is there, and after that for as long as a
+# task started from it still runs (a relay reads its files while it works): such copies wait in
+# ~/Library/Caches/io.github.cli-baton.app with the numbers of their tasks, and go once those have ended.
 mkdir -p "$DIR"
 quit_app
-[ -d "$APP" ] && mv "$APP" "$T/old.app"
-mv "$NEW" "$APP" || { [ -d "$T/old.app" ] && mv "$T/old.app" "$APP"; fail "couldn't put the app in $DIR. The old one is back."; }
+STASH="$HOME/Library/Caches/$ID"
+mkdir -p "$STASH"
+for o in "$STASH"/old-*.app; do
+  [ -d "$o" ] || continue
+  left=0; for p in $(cat "$o.tasks" 2>/dev/null); do kill -0 "$p" 2>/dev/null && left=1; done
+  [ $left = 0 ] && rm -rf "$o" "$o.tasks"
+done
+OLD=""
+if [ -d "$APP" ]; then
+  OLD="$STASH/old-$(date +%s).app"
+  tasks=$(pgrep -f "$APP/Contents/Resources/" 2>/dev/null | tr '\n' ' ')
+  mv "$APP" "$OLD"
+  if [ -n "$tasks" ]; then printf '%s\n' "$tasks" > "$OLD.tasks"; say "A task started from the old version keeps running until it is done."; fi
+fi
+mv "$NEW" "$APP" || { [ -n "$OLD" ] && mv "$OLD" "$APP"; fail "couldn't put the app in $DIR. The old one is back."; }
+[ -n "$OLD" ] && [ ! -f "$OLD.tasks" ] && rm -rf "$OLD"
 say "✓ cli-baton $NEWV is in $DIR"
 [ "${CLI_BATON_NO_OPEN:-}" = 1 ] || open "$APP"
