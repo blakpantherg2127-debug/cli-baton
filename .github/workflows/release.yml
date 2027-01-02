@@ -89,6 +89,7 @@ jobs:
           have=$(node -p 'require("./packages/core/package.json").version')
           [ "$have" = "$VERSION" ] || { echo "cli-baton here is $have, not $VERSION: the app's update check would offer the wrong one"; exit 1; }
           [ "$GITHUB_REF" = "refs/tags/v$VERSION" ] || { echo "this run is from $GITHUB_REF; start it from the tag v$VERSION (Use workflow from, then Tags), so the app is built from what was released"; exit 1; }
+          node packages/core/scripts/run-tests.mjs packages/core/test/app-release.test.js
       - name: Build (Apple's Swift compiler; Node checked against mac/pins.json; signed ad hoc)
         run: bash mac/build.sh --out "$RUNNER_TEMP/out" --arch ${{ matrix.arch }}
       - name: The app says the version it was built as
