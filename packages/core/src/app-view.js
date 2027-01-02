@@ -447,9 +447,11 @@ export const NOTHING_FINISHED = "Nothing finished yet. Finished work shows here,
  * What went wrong when cli-baton answered with an error, in plain words for the two causes people can act on:
  * a full drive, and a file another program holds (often antivirus). Anything else is said as it came.
  */
-export function plainError(message) {
+export function plainError(message, system = "win32") {
   const m = String(message ?? "");
   if (/\bENOSPC\b/.test(m)) return "The drive is full, so cli-baton couldn't save that. Free some space, then try again.";
+  // A Mac keeps an app out of Documents, the Desktop, Downloads and iCloud Drive until the person allows it.
+  if (system === "darwin" && /\bEPERM\b|Operation not permitted/i.test(m)) return "macOS doesn't let cli-baton into that folder. To allow it: System Settings → Privacy & Security → Files and Folders, then cli-baton.";
   if (/\b(EBUSY|EPERM)\b/.test(m)) return "Another program is using one of cli-baton's files, often antivirus checking it. Try again in a moment.";
   return m;
 }

@@ -15,6 +15,14 @@
   <key>NSHighResolutionCapable</key><true/>
   <key>NSSupportsAutomaticGraphicsSwitching</key><true/>
   <key>NSHumanReadableCopyright</key><string>cli-baton, MIT License</string>
+  <!-- Why cli-baton asks to read a folder, in macOS's own question (D-394). It reads only the projects an agent works in.
+       While the app is signed ad hoc, macOS may ask again after each update. -->
+  <key>NSDocumentsFolderUsageDescription</key><string>cli-baton reads the projects in your Documents folder that your coding agents work in, to hand a task to another agent when one hits its limit.</string>
+  <key>NSDesktopFolderUsageDescription</key><string>cli-baton reads the projects on your Desktop that your coding agents work in, to hand a task to another agent when one hits its limit.</string>
+  <key>NSDownloadsFolderUsageDescription</key><string>cli-baton reads the projects in your Downloads folder that your coding agents work in, to hand a task to another agent when one hits its limit.</string>
+  <key>NSRemovableVolumesUsageDescription</key><string>cli-baton reads the projects on this drive that your coding agents work in, to hand a task to another agent when one hits its limit.</string>
+  <key>NSNetworkVolumesUsageDescription</key><string>cli-baton reads the projects on this network drive that your coding agents work in, to hand a task to another agent when one hits its limit.</string>
+  <key>NSFileProviderDomainUsageDescription</key><string>cli-baton reads the projects in iCloud Drive and other cloud folders that your coding agents work in, to hand a task to another agent when one hits its limit.</string>
   <!-- The page comes from cli-baton's own dashboard on this computer (http://127.0.0.1, with a token). -->
   <key>NSAppTransportSecurity</key>
   <dict><key>NSAllowsLocalNetworking</key><true/></dict>

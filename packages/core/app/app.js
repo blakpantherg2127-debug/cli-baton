@@ -79,7 +79,7 @@ async function api(path, body) {
   const r = await fetch(path, body === undefined ? { headers: { authorization: `Bearer ${token}` } } : { method: "POST", headers: { authorization: `Bearer ${token}`, "content-type": "application/json" }, body: JSON.stringify(body) });
   let data = null;
   try { data = await r.json(); } catch { data = null; }
-  if (!r.ok) throw Object.assign(new Error(plainError(data?.reason ?? data?.error ?? `cli-baton answered ${r.status}`)), { status: r.status });
+  if (!r.ok) throw Object.assign(new Error(plainError(data?.reason ?? data?.error ?? `cli-baton answered ${r.status}`, onMac ? "darwin" : "win32")), { status: r.status });
   return data;
 }
 
@@ -229,7 +229,7 @@ async function checkRefusals() {
     const here = new Set(view.finished.flatMap((f) => f.actions.filter((a) => a.path === "/keep" || a.path === "/undo").map((a) => refusalKey(a.body))));
     for (const [k, r] of refusals) {
       if (!here.has(k)) { refusals.delete(k); continue; }
-      try { const c = await api("/keep/check", { ...r.body, what: r.path === "/undo" ? "undo" : "keep" }); if (c?.ok) refusals.delete(k); else if (c?.reason) r.why = plainError(c.reason); } catch { /* keep what is shown */ }
+      try { const c = await api("/keep/check", { ...r.body, what: r.path === "/undo" ? "undo" : "keep" }); if (c?.ok) refusals.delete(k); else if (c?.reason) r.why = plainError(c.reason, onMac ? "darwin" : "win32"); } catch { /* keep what is shown */ }
     }
   } finally { checkingRefusals = false; }
   if (page === "finished") renderSheet();
