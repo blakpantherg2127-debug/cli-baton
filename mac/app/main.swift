@@ -287,13 +287,18 @@ enum Icon {
         img.isTemplate = true
         return img
     }
+    /// The same words as the Windows app's tray (Icons.Tip), for every mood of the page (test/app-icon-words.test.js).
     static func words(_ mood: String) -> String {
         switch mood {
-        case "needs-you", "failed": return "cli-baton needs you"
-        case "running": return "cli-baton: an agent is working"
-        case "waiting", "limit": return "cli-baton: waiting for a limit to reset"
-        case "paused": return "cli-baton is paused"
-        case "offline": return "cli-baton isn't answering"
+        case "needs-you", "failed": return "cli-baton: needs you"
+        case "paused": return "cli-baton: paused"
+        case "running": return "cli-baton: working"
+        case "waiting": return "cli-baton: waiting for a limit to reset"
+        case "finished": return "cli-baton: done, ready to review"
+        case "offline": return "cli-baton: not answering"
+        case "limit": return "cli-baton: an agent is at its limit"
+        case "first": return "cli-baton: watching for a limit"
+        case "idle": return "cli-baton: nothing running"
         default: return "cli-baton"
         }
     }
