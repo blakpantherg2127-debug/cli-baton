@@ -1386,7 +1386,7 @@ async function runRelay(gw, o) {
     writeRelay(gw, st);
     // One small outcome record per relay (D-178), local only.
     try { learner?.addOutcome(outcomeOf(st, { adapterOf, tierOf, now: now(), repo: repoDir })); } catch (e) { info(`  note: couldn't record what this relay taught: ${e.message}`); }
-    notify({ title: `${relayTitle(status)}${open.length ? `, with ${things} still open` : ""}`, message: summary, page: "finished" });
+    notify({ title: `${relayTitle(status)}${open.length ? `, with ${things} still open` : ""}`, message: summary, page: status === "done" ? "finished" : "home" });
     if (status === "done") {
       await emit("done", { verified: Boolean(st.verification?.ok), turns: st.turns.length, apiUsd: st.spent?.apiUsd, branch: st.branch, pr: st.pr?.url }, { phone: status, text: doneLine, pr: st.pr?.url });
       // Done work waits for someone to merge it (D-174); a draft pull request is how --pr hands it over.

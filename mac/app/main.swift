@@ -797,6 +797,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     func loadPage() {
         if let why = stoppedFor { showProblem(why); return }
         guard let u = engine?.page(panel: false) else { return }
+        pageReady = false
         ensurePage().load(u)
     }
 
@@ -807,9 +808,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         guard let p = page else { dropPanel(); return }
         p.view.evaluateJavaScript("document.querySelector('#bar [aria-current]')?.dataset.page ?? ''") { [weak self] r, _ in
             guard let self = self, self.page === p, self.closedToMenuBar else { return }
-            if let where_ = r as? String, !where_.isEmpty, where_ != "home" { self.pendingGo = where_ }
+            if let where_ = r as? String, !where_.isEmpty, where_ != "home", self.pendingGo == nil { self.pendingGo = where_ }
             p.view.removeFromSuperview()
             self.page = nil
+            self.pageReady = false
             self.dropPanel()
             Log.write("hidden: the page was let go; it opens again with the window")
         }
@@ -988,10 +990,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
 
     @objc func openSettings() { open(page: "settings") }
 
+    /// The window on a page of the bar: now if its page is ready, else as soon as it says so, once.
+    var pageReady = false
     func open(page to: String) {
-        if page == nil { pendingGo = to }
+        pendingGo = to
         showWindow()
-        page?.send(["type": "go", "page": to])
+        if pageReady, let p = page { p.send(["type": "go", "page": to]); pendingGo = nil }
     }
 
     // MARK: Menu bar icon and its panel
@@ -1056,8 +1060,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         case "ready":
             sendHost(from)
             if !from.panel, let why = updateFailed { updateFailed = nil; from.send(["type": "update", "text": "The update didn't go through: \(why)", "canInstall": true, "failed": true]) }
+            if !from.panel { pageReady = true }
             if !from.panel, let g = pendingGo { pendingGo = nil; from.send(["type": "go", "page": g]) }
-        case "first-done":
+        case "notifications-ask":
             Notes.askOnce()
         case "autostart":
             Login.set((m["on"] as? String) == "on")
@@ -1230,8 +1235,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         }
     }
 
-    /// CI, --notes-test: presses Done on the first start as a person would, then says "first-done" again from the
-    /// page; macOS must be asked once. Then what a click on a notification does: the window on Finished.
+    /// CI, --notes-test: presses Done on the first start as a person would (or, after the terminal, finds no welcome),
+    /// then asks again from the page; macOS must be asked once. Then what a click on a notification does: the window on Finished.
     func notesTest(then: @escaping () -> Void) {
         let after = { (t: Double, f: @escaping () -> Void) in DispatchQueue.main.asyncAfter(deadline: .now() + t, execute: f) }
         let press = "(() => { const b = [...document.querySelectorAll('button')].find((x) => /^(Done|Continue anyway)$/.test(x.textContent.trim())); if (!b) return 'no button'; b.click(); return b.textContent.trim(); })()"
@@ -1239,7 +1244,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         page?.view.evaluateJavaScript(press) { r, _ in
             self.smokeFacts["pressed"] = r as? String ?? ""
             after(3) {
-                self.page?.view.evaluateJavaScript("window.webkit.messageHandlers.cliBaton.postMessage({ type: 'first-done' }); 1", completionHandler: nil)
+                self.page?.view.evaluateJavaScript("window.webkit.messageHandlers.cliBaton.postMessage({ type: 'notifications-ask' }); 1", completionHandler: nil)
                 after(2) {
                     self.smokeFacts["askedFlag"] = UserDefaults.standard.bool(forKey: "askedNotifications")
                     self.page?.send(["type": "go", "page": "agents"])

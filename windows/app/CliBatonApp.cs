@@ -40,11 +40,11 @@ namespace CliBaton
         [STAThread]
         static int Main(string[] args)
         {
-            // A click on one of its notifications opens cli-baton:home or cli-baton:finished (D-396). Any web page can
-            // ask for such an address, so with one nothing else on the line counts: only the window, on that page.
+            // A click on one of its notifications opens cli-baton:home or cli-baton:finished (D-396), which Windows
+            // passes first. Any web page can ask for such an address, so with one nothing else on the line counts:
+            // only the window, on that page. Only the first: a notification's title ("cli-baton: …") is never one.
             string go = null;
-            foreach (var a in args) if (a.StartsWith("cli-baton:", StringComparison.OrdinalIgnoreCase)) go = Notes.Page(a.Substring(10).Trim('/', ' ').ToLowerInvariant());
-            if (go != null) args = new string[0];
+            if (args.Length > 0 && Regex.IsMatch(args[0], "^cli-baton:[A-Za-z/]*$")) { go = Notes.Page(args[0].Substring(10).Trim('/').ToLowerInvariant()); args = new string[0]; }
             int note = Array.IndexOf(args, "--notify");
             if (note >= 0 && note + 3 < args.Length) return Notes.Show(args[note + 1], args[note + 2], Notes.Page(args[note + 3]));
             if (Array.IndexOf(args, "--uninstall") >= 0) return Uninstaller.Run(args);
@@ -687,6 +687,7 @@ namespace CliBaton
             restartedOnce = true;
             // The panel showed the old address: it is made again when it opens.
             if (panel != null) { panel.Close(); panel.Dispose(); panel = null; }
+            pageReady = false;
             if (window.HasView) { window.Open(engine); viewTask = Task.FromResult(true); }
             else if (window.Visible) { viewTask = null; EnsureView(); }
             RefreshTray();
@@ -708,7 +709,7 @@ namespace CliBaton
         /// <summary>WebView2 and the page, made the first time they are needed.</summary>
         Task<bool> EnsureView()
         {
-            if (viewTask == null) viewTask = MakeView();
+            if (viewTask == null) { pageReady = false; viewTask = MakeView(); }
             return viewTask;
         }
 
@@ -763,6 +764,7 @@ namespace CliBaton
             window.DropView();
             env = null;
             viewTask = null;
+            pageReady = false;
             Log.Write("hidden: the page was let go; it opens again with the window");
         }
 
@@ -778,7 +780,14 @@ namespace CliBaton
             else if (type == "update-check") Updates.Check(window);
             else if (type == "update-install") Updates.Install(window, engine.OwnIds());
             else if (type == "uninstall") { try { Process.Start(new ProcessStartInfo(Application.ExecutablePath, "--uninstall") { UseShellExecute = false }); } catch (Exception e) { Log.Write("uninstall: " + e.Message); } }
-            else if (type == "ready") { window.SendHost(); if (pendingGo != null) { window.Post("{\"type\":\"go\",\"page\":\"" + pendingGo + "\"}"); pendingGo = null; } }
+            else if (type == "ready" && a == "panel") window.SendHost();
+            else if (type == "ready")
+            {
+                // The page a click asked for waits until the window's page can go there, and is used once.
+                pageReady = true;
+                window.SendHost();
+                if (pendingGo != null) { window.Post("{\"type\":\"go\",\"page\":\"" + pendingGo + "\"}"); pendingGo = null; }
+            }
             else if (type == "copy-report") CopyReport();
         }
 
@@ -845,14 +854,16 @@ namespace CliBaton
         }
 
         string pendingGo;
+        bool pageReady;
 
-        /// <summary>The window on a page of the bar, as a click on a notification asks.</summary>
+        /// <summary>The window on a page of the bar, as a click on a notification asks: now if its page is ready, else
+        /// as soon as it says so.</summary>
         public void GoTo(string to)
         {
             Log.Write("notification clicked: " + to);
-            if (viewTask == null) pendingGo = to;
+            pendingGo = to;
             ShowWindow();
-            window.Post("{\"type\":\"go\",\"page\":\"" + to + "\"}");
+            if (pageReady) { window.Post("{\"type\":\"go\",\"page\":\"" + to + "\"}"); pendingGo = null; }
         }
 
         public void ShowWindow()
@@ -990,7 +1001,7 @@ namespace CliBaton
             starting.BringToFront();
             await view.EnsureCoreWebView2Async(env);
             Pages.Lock(view.CoreWebView2, () => engine);
-            view.CoreWebView2.WebMessageReceived += (s, e) => { if (Pages.Own(e.Source, engine)) Pages.OnMessage(app, e); };
+            view.CoreWebView2.WebMessageReceived += (s, e) => { if (Pages.Own(e.Source, engine)) Pages.OnMessage(app, e, false); };
             view.CoreWebView2.NavigationCompleted += (s, e) => HideStarting();
         }
 
@@ -1125,7 +1136,7 @@ namespace CliBaton
         {
             await view.EnsureCoreWebView2Async(env);
             Pages.Lock(view.CoreWebView2, () => engine);
-            view.CoreWebView2.WebMessageReceived += (s, e) => { if (Pages.Own(e.Source, engine)) Pages.OnMessage(app, e); };
+            view.CoreWebView2.WebMessageReceived += (s, e) => { if (Pages.Own(e.Source, engine)) Pages.OnMessage(app, e, true); };
             view.CoreWebView2.Navigate(engine.BaseUrl + "/app?panel=1#token=" + engine.Token);
             ready = true;
         }
@@ -1206,7 +1217,7 @@ namespace CliBaton
             return uri != null && en != null && en.BaseUrl != null && (uri == en.BaseUrl || uri.StartsWith(en.BaseUrl + "/"));
         }
 
-        public static void OnMessage(AppContext app, CoreWebView2WebMessageReceivedEventArgs e)
+        public static void OnMessage(AppContext app, CoreWebView2WebMessageReceivedEventArgs e, bool panel)
         {
             string json;
             try { json = e.WebMessageAsJson; } catch (Exception) { return; }
@@ -1215,7 +1226,8 @@ namespace CliBaton
             else if (type == "external") app.FromPage("external", Json.Str(json, "url"), null);
             else if (type == "autostart") app.FromPage("autostart", Json.Str(json, "on"), null);
             else if (type == "panel-size") app.FromPage("panel-size", Json.Str(json, "height"), null);
-            else if (type == "open" || type == "hide" || type == "update-check" || type == "update-install" || type == "uninstall" || type == "ready" || type == "copy-report") app.FromPage(type, null, null);
+            else if (type == "ready") app.FromPage(type, panel ? "panel" : null, null);
+            else if (type == "open" || type == "hide" || type == "update-check" || type == "update-install" || type == "uninstall" || type == "copy-report") app.FromPage(type, null, null);
         }
 
         /// <summary>"Copy a report" on a screen of the app's own: it asks the app, which puts the report on the clipboard.</summary>
@@ -1580,7 +1592,9 @@ namespace CliBaton
                 "[Windows.UI.Notifications.ToastNotificationManager, Windows.UI.Notifications, ContentType = WindowsRuntime] > $null",
                 "[Windows.Data.Xml.Dom.XmlDocument, Windows.Data.Xml.Dom.XmlDocument, ContentType = WindowsRuntime] > $null",
                 "$n = [Windows.UI.Notifications.ToastNotificationManager]::CreateToastNotifier($env:BATON_TOAST_ID)",
-                "if ($n.Setting -ne [Windows.UI.Notifications.NotificationSetting]::Enabled) { exit 3 }",
+                // Before the first notification under this name, Windows may answer "Element not found": that is allowed.
+                "$s = [Windows.UI.Notifications.NotificationSetting]::Enabled; try { $s = $n.Setting } catch { }",
+                "if ($s -ne [Windows.UI.Notifications.NotificationSetting]::Enabled) { [Console]::Error.WriteLine('Windows says: ' + $s); exit 3 }",
                 "$x = New-Object Windows.Data.Xml.Dom.XmlDocument",
                 "$x.LoadXml($env:BATON_TOAST_XML)",
                 "$n.Show([Windows.UI.Notifications.ToastNotification]::new($x))",

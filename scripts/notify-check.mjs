@@ -8,10 +8,41 @@ import { spawn, spawnSync } from "node:child_process";
 import { mkdtempSync, readFileSync, existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { readdirSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 import { desktopNotify } from "../packages/core/src/wall.js";
+import { relayTitle } from "../packages/core/src/relay-status.js";
+
+// Every title cli-baton gives a desktop notification, read from its code, so a new one is checked too: each
+// `title:` whose text starts with "cli-baton" (what is worked out while it runs reads "Claude Code"), and every
+// ending of a relay.
+function titles() {
+  const core = fileURLToPath(new URL("../packages/core/", import.meta.url));
+  const files = [...readdirSync(join(core, "src")).filter((f) => f.endsWith(".js")).map((f) => join(core, "src", f)), join(core, "bin", "cli-baton.js")];
+  const out = new Set(["done", "needs-review", "changes-requested", "unverified", "failed"].map(relayTitle));
+  const literal = (t, i) => {
+    const q = t[i];
+    if (q === '"' || q === "'") { let j = i + 1, v = ""; while (j < t.length && t[j] !== q) { if (t[j] === "\\") j++; v += t[j++]; } return { v, end: j + 1 }; }
+    if (q !== "`") return null;
+    let j = i + 1, v = "";
+    while (j < t.length && t[j] !== "`") {
+      if (t[j] === "$" && t[j + 1] === "{") {
+        let depth = 1; j += 2;
+        while (j < t.length && depth) { if (t[j] === "`") { j = literal(t, j).end; continue; } if (t[j] === "{") depth++; if (t[j] === "}") depth--; j++; }
+        v += "Claude Code";
+      } else { if (t[j] === "\\") j++; v += t[j++]; }
+    }
+    return { v, end: j + 1 };
+  };
+  for (const f of files) {
+    const t = readFileSync(f, "utf8");
+    for (const m of t.matchAll(/\btitle:\s*/g)) { const l = literal(t, m.index + m[0].length); if (l && /^cli-baton\b/.test(l.v) && l.v.length <= 80) out.add(l.v); }
+  }
+  return [...out];
+}
 
 const [app, answer] = process.argv.slice(2);
-const limit = setTimeout(() => { console.log("FAILED: the check didn't end within 90 seconds"); process.exit(1); }, 90000);
+const limit = setTimeout(() => { console.log("FAILED: the check didn't end within 4 minutes"); process.exit(1); }, 240000);
 let failed = 0;
 const ok = (m) => console.log(`ok: ${m}`), bad = (m) => { console.log(`FAILED: ${m}`); failed = 1; };
 const log = join(mkdtempSync(join(tmpdir(), "notify-")), "shown.txt");
@@ -19,7 +50,7 @@ const env = { ...process.env, ...(answer ? { CLI_BATON_TEST_NOTIFICATIONS: answe
 const shownByApp = () => (existsSync(log) ? readFileSync(log, "utf8").split("\n").filter(Boolean) : []);
 
 const alone = spawnSync(app, ["--notify", "cli-baton relay finished", "The check's own notification.", "finished"], { env, timeout: 30000 });
-console.log(`the app alone${answer ? `, macOS's answer ${answer}` : ""}: exit ${alone.status}`);
+console.log(`the app alone${answer ? `, macOS's answer ${answer}` : ""}: exit ${alone.status}${String(alone.stderr ?? "").trim() ? ` (${String(alone.stderr).trim()})` : ""}`);
 const want = answer === "yes" ? 0 : answer ? 3 : null;
 if (want != null && alone.status !== want) bad(`the app's --notify ended with ${alone.status}, not ${want}`);
 else if (alone.status === 0) ok("the system took the app's notification");
@@ -28,6 +59,20 @@ else bad(`the app's --notify ended with ${alone.status}`);
 if (answer === "yes") {
   const l = shownByApp();
   if (l.length === 1 && l[0].endsWith("\tfinished")) ok("shown by the app, and a click opens Finished"); else bad(`the app showed: ${JSON.stringify(l)}`);
+}
+
+// Every title cli-baton really uses, through the app, as a notification: never taken for anything else.
+const all = titles();
+console.log(`${all.length} titles from the code, among them: ${all.filter((x) => x.startsWith("cli-baton:")).slice(0, 3).join(" | ")}`);
+if (!all.some((x) => x.startsWith("cli-baton: "))) bad("no title that starts \"cli-baton: \" was found in the code");
+const before = shownByApp().length;
+for (const t of all) {
+  const r = spawnSync(app, ["--notify", t, "m", "home"], { env, timeout: 30000 });
+  if (r.status !== alone.status) bad(`"${t}": the app answered ${r.status}, not ${alone.status} as for the others`);
+}
+if (answer === "yes") {
+  const l = shownByApp().slice(before).map((x) => x.split("\t")[0]);
+  if (JSON.stringify(l) === JSON.stringify(all)) ok(`all ${all.length} titles were shown as notifications, word for word`); else bad(`the app showed ${JSON.stringify(l)}`);
 }
 
 const ran = [];
@@ -42,7 +87,7 @@ if (ran[0] !== app) bad("cli-baton didn't ask its app first");
 else if (alone.status === 0 && ran.length === 1) ok("shown once, by the app");
 else if (alone.status === 3 && ran.length === 2) ok("the app couldn't, so it was shown as before, once");
 else bad(`shown ${ran.length} ways`);
-if (answer === "yes") { const l = shownByApp(); if (l.length === 2 && l[1].endsWith("\thome")) ok("a page a click may not open became Home"); else bad(`the app showed: ${JSON.stringify(l)}`); }
+if (answer === "yes") { const l = shownByApp(); if (l.length === all.length + 2 && l.at(-1).endsWith("\thome")) ok("a page a click may not open became Home"); else bad(`the app showed: ${JSON.stringify(l)}`); }
 clearTimeout(limit);
 console.log("notification check: ran to the end");
 process.exit(failed);

@@ -187,8 +187,10 @@ test("completion: --review never takes the implementer's own tool as the reviewe
   const clock = start(), dir = mathRepo();
   const gw = await gateway(dir, [worker("aa")], clock);
   try {
-    const r = await run(gw, dir, clock, { on: withJudges(gw, ["aa"]), review: true, reviewBy: "aa" });
+    const notes = [];
+    const r = await run(gw, dir, clock, { on: withJudges(gw, ["aa"]), review: true, reviewBy: "aa", notify: (n) => notes.push(n) });
     assert.equal(r.status, "needs-review");
+    assert.equal(notes.at(-1).page, "home", "a click on an ending that needs you opens Home, not Finished (D-396)");
     assert.match(readRelay(gw).summary, /--review-by names no agent other than aa/);
   } finally { await gw.close(); }
 });
@@ -203,6 +205,7 @@ test("completion: a reviewer at its limit is waited for until its real reset, th
     assert.equal(r.status, "done", readRelay(gw).summary);
     assert.ok(clock.t >= resetAt, "it waited for the reset, not a guess");
     assert.ok(notes.some((n) => /waiting for the reviewer/.test(n.title)));
+    assert.equal(notes.at(-1).page, "finished", "a click on a finished task opens Finished (D-396)");
   } finally { await gw.close(); }
 });
 

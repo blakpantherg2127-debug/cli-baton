@@ -1,7 +1,8 @@
 - **Notifications come from the cli-baton app** (`src/wall.js`, `mac/app/main.swift`, `windows/app/CliBatonApp.cs`,
   D-396). Before: on a Mac they showed as Script Editor's, on Windows as Windows PowerShell's, and a click opened
   nothing. After: with the app, they show with its name and icon, and a click opens the window, a finished task on
-  Finished and anything else on Home. On a Mac, the app asks once, at the end of its first start. Without the app,
+  Finished and anything else on Home (also while the window is still loading). On a Mac, the app asks once, at the
+  end of its first start, or, for someone who set cli-baton up in the terminal, the first time the window shows. Without the app,
   or while its notifications aren't allowed, they show as before. Phone messages and their settings are unchanged.
 
 ## Decision
@@ -11,6 +12,8 @@
   handed on) does cli-baton show it the old way. An answer that doesn't come in time counts as shown, so one
   notification is never shown twice. On Windows the app's name and icon come from its entry under
   `HKCU\Software\Classes\AppUserModelId`, and a click opens `cli-baton:home` or `cli-baton:finished`. Any web page can
-  ask for such an address, so with one the app takes nothing else from its command line. On GitHub's Macs nobody can answer macOS's
+  ask for such an address, so with one the app takes nothing else from its command line. Only the first argument can
+  be one: a notification's own title ("cli-baton: …") never is. The check sends every title cli-baton uses, read
+  from its code. On GitHub's Macs nobody can answer macOS's
   question, so the check gives the answer by a switch (`CLI_BATON_TEST_NOTIFICATIONS`: yes, no or waiting) and checks
   each: asked once, the app goes on while it waits, and each notification is shown once.
