@@ -16,3 +16,9 @@
   same script for its own update and uninstall, so that logic is written once for the Mac. Updates come only
   from this project's own releases (`releases/latest/download`), checked against the SHA-256 published beside the
   file, and only a newer version replaces the one there.
+- **The install line is safe to stop and to run beside another cli-baton** (`scripts/install-app.sh`). It runs from
+  one function called on its last line, so a download cut off halfway runs nothing. The old app waits beside the new
+  one and comes back if the script is stopped before the new one is in place. With a task started from the app
+  still running, an update or uninstall says so and changes nothing (D-332). With another cli-baton installed from
+  the terminal or npm, uninstalling the app leaves that one's watcher at login, hooks and skills (D-340). Each is
+  checked on GitHub's Mac machines.
