@@ -325,10 +325,10 @@ jobs:
           Check ((Test-Path "$T\state\keep.txt") -and (Test-Path "$T\data\keep.txt")) "settings, history and the app's data stayed"
           Check ((Get-ItemProperty "HKCU:\Software\Classes\cli-baton\shell\open\command" -ErrorAction SilentlyContinue).'(default)' -like "*$dir\cli-baton.exe*") "a click on its notifications opens the installed app"
           Check ((Get-ItemProperty "HKCU:\Software\Classes\AppUserModelId\io.github.cli-baton.app" -ErrorAction SilentlyContinue).DisplayName -eq "cli-baton") "its notifications carry its name"
-          # Installed, with its Start menu shortcut: Windows knows the app's name, so its notifications come from it.
-          $said = $null; for ($i = 0; $i -lt 10 -and $said -ne 0; $i++) { $q = Start-Process "$dir\cli-baton.exe" -ArgumentList "--notify", "cli-baton: Claude Code hit its limit", "The install check's notification.", "home" -PassThru -Wait -RedirectStandardError "$T\notify-err.txt"; $said = $q.ExitCode; if ($said -ne 0) { Start-Sleep -Seconds 3 } }
-          Write-Host "the installed app's notification: exit $said $(Get-Content "$T\notify-err.txt" -Raw -ErrorAction SilentlyContinue)"
-          Check ($said -eq 0) "installed, its notifications come from the app, with its name"
+          # Installed, with its Start menu shortcut: Windows knows the app's name, shows its notifications and keeps
+          # them, and cli-baton shows each once, from the app.
+          node scripts\notify-check.mjs "$dir\cli-baton.exe" installed
+          Check ($LASTEXITCODE -eq 0) "installed, its notifications come from the app, with its name, once"
           Check (-not (Test-Path "$dir.old") -and -not (Test-Path "$dir.new")) "no half folder left behind"
 
           # 3b. An update while the app is closed keeps "Start with Windows" as you left it: off.

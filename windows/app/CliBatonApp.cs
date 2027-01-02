@@ -1580,31 +1580,40 @@ namespace CliBaton
 
         static string Esc(string t) { return System.Security.SecurityElement.Escape(t ?? ""); }
 
-        /// <summary>0: shown. 3: Windows doesn't allow cli-baton's notifications. 4: it failed or didn't end in time. cli-baton shows the
-        /// notification as before unless it was shown (0).</summary>
+        /// <summary>0: shown, and Windows kept it. 3: Windows says cli-baton's notifications are turned off. 4: it
+        /// failed, Windows didn't keep it, or it didn't end in time. cli-baton shows the notification the old way
+        /// unless it was shown (0).</summary>
         public static int Show(string title, string body, string page)
         {
             Register();
+            var tag = Guid.NewGuid().ToString("N").Substring(0, 16);
             var xml = "<toast launch=\"cli-baton:" + Page(page) + "\" activationType=\"protocol\"><visual><binding template=\"ToastGeneric\"><text>"
                 + Esc(title.Length > 120 ? title.Substring(0, 120) : title) + "</text><text>" + Esc(body.Length > 400 ? body.Substring(0, 400) : body) + "</text></binding></visual></toast>";
-            // The text travels in environment variables, never in the script.
+            // The text travels in environment variables, never in the script. Only an answer that says they are
+            // turned off counts as not allowed: for a name Windows hasn't shown anything for yet, it answers nothing.
+            // Shown, it must be in what Windows keeps for the app's name; if it isn't, it wasn't shown.
             var script = string.Join("; ", new[] {
                 "$ErrorActionPreference = 'Stop'",
                 "[Windows.UI.Notifications.ToastNotificationManager, Windows.UI.Notifications, ContentType = WindowsRuntime] > $null",
                 "[Windows.Data.Xml.Dom.XmlDocument, Windows.Data.Xml.Dom.XmlDocument, ContentType = WindowsRuntime] > $null",
                 "$n = [Windows.UI.Notifications.ToastNotificationManager]::CreateToastNotifier($env:BATON_TOAST_ID)",
-                // Before the first notification under this name, Windows may answer "Element not found": that is allowed.
-                "$s = [Windows.UI.Notifications.NotificationSetting]::Enabled; try { $s = $n.Setting } catch { }",
-                "if ($s -ne [Windows.UI.Notifications.NotificationSetting]::Enabled) { [Console]::Error.WriteLine('Windows says: ' + $s); exit 3 }",
+                "$s = $null; try { $s = $n.Setting } catch { }",
+                "if ($s -ne $null -and $s -ne [Windows.UI.Notifications.NotificationSetting]::Enabled) { [Console]::Error.WriteLine('Windows says: ' + $s); exit 3 }",
                 "$x = New-Object Windows.Data.Xml.Dom.XmlDocument",
                 "$x.LoadXml($env:BATON_TOAST_XML)",
-                "$n.Show([Windows.UI.Notifications.ToastNotification]::new($x))",
+                "$t = [Windows.UI.Notifications.ToastNotification]::new($x)",
+                "$t.Tag = $env:BATON_TOAST_TAG",
+                "$n.Show($t)",
+                "Start-Sleep -Milliseconds 500",
+                "$kept = @([Windows.UI.Notifications.ToastNotificationManager]::History.GetHistory($env:BATON_TOAST_ID) | Where-Object { $_.Tag -eq $env:BATON_TOAST_TAG })",
+                "if ($kept.Count -eq 0) { [Console]::Error.WriteLine('Windows did not keep it'); exit 4 }",
                 "exit 0" });
             try
             {
                 var psi = new ProcessStartInfo("powershell.exe", "-NoProfile -NonInteractive -Command \"" + script + "\"") { UseShellExecute = false, CreateNoWindow = true };
                 psi.EnvironmentVariables["BATON_TOAST_ID"] = Id;
                 psi.EnvironmentVariables["BATON_TOAST_XML"] = xml;
+                psi.EnvironmentVariables["BATON_TOAST_TAG"] = tag;
                 using (var p = Process.Start(psi))
                 {
                     if (!p.WaitForExit(15000)) { try { p.Kill(); } catch (Exception) { } return 4; }

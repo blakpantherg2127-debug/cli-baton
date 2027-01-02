@@ -9,7 +9,9 @@
 
 - **D-396 The app shows cli-baton's notifications, and cli-baton shows each once.** cli-baton runs the app with
   `--notify`, which answers whether the system took it. Only when it didn't (not allowed, or a failure before it was
-  handed on) does cli-baton show it the old way. An answer that doesn't come in time counts as shown, so one
+  handed on) does cli-baton show it the old way. On Windows only an answer that says they're turned off counts as not
+  allowed (for a name it hasn't shown anything for yet, Windows answers nothing), and a notification counts as shown
+  only when Windows kept it under the app's name. An answer that doesn't come in time counts as shown, so one
   notification is never shown twice. On Windows the app's name comes from its Start menu shortcut, which carries
   it as `System.AppUserModel.ID` (an entry under `HKCU\Software\Classes\AppUserModelId` alone isn't enough: on
   GitHub's Windows, Windows then gives no answer on whether it may show one, and cli-baton goes the old way), and a click opens `cli-baton:home` or `cli-baton:finished`. Any web page can
