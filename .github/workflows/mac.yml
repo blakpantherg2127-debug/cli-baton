@@ -1,0 +1,42 @@
+name: mac
+
+# cli-baton on a Mac, on GitHub's Mac machines: Apple silicon and Intel. Mac machines are scarce, so this
+# runs only when what it checks changes, on main after a merge, and by hand.
+on:
+  pull_request:
+    paths: ["scripts/install.sh", "scripts/mac-first-time.sh", "scripts/first-hand-over.mjs", "packages/core/src/app-copies.js", "packages/core/src/install.js", "packages/core/src/autostart.js", ".github/workflows/mac.yml"]
+  push:
+    branches: [main]
+    paths: ["scripts/install.sh", "scripts/mac-first-time.sh", "scripts/first-hand-over.mjs", "packages/core/src/app-copies.js", "packages/core/src/install.js", "packages/core/src/autostart.js", ".github/workflows/mac.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: mac-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  first-time:
+    name: a first-time user on a Mac (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, macos-26-intel]
+    env:
+      CLI_BATON_REPO: ${{ github.event.pull_request.head.repo.clone_url || format('https://github.com/{0}.git', github.repository) }}
+      CLI_BATON_REF: ${{ github.head_ref || github.ref_name }}
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+      - name: What this Mac is
+        run: sw_vers; uname -m; node -v; git --version
+      - name: The install line without Node, without git and before Apple's tools; then install, setup, doctor, a first hand-over, upgrade and uninstall in a home named "Zoë Ann"
+        run: bash scripts/mac-first-time.sh
