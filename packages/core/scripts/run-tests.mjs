@@ -34,6 +34,8 @@ delete env.CLI_BATON_CONFIG_DIR;
 // A relay holds the computer awake (D-322): the suite's hundreds of relays don't hold yours, and don't print that it can't.
 env.CLI_BATON_KEEP_AWAKE = "off";
 env.XDG_CONFIG_HOME = join(root, "config");
+// OpenCode keeps its sessions there: no test reads yours.
+env.XDG_DATA_HOME = join(root, "data");
 if (process.platform === "darwin") env.HOME = join(root, "home");
 if (process.platform === "win32") env.USERPROFILE = join(root, "home");
 // Windows keeps the login folder there: a test read whether this computer's own watcher starts relays (D-289).

@@ -75,7 +75,13 @@ for v in "nfc Café" "nfd Café" "var shop" "case Shop"; do
   out=$(run node "$ROOT/scripts/first-hand-over.mjs" cli-baton "${TMPDIR:-/tmp}/fho-$how" --name "$name" --log-path "$how"); code=$?
   [ $code -eq 0 ] && ok "a hand-over when Claude Code's log writes the folder's path another way ($how)" || bad "a hand-over when Claude Code's log writes the folder's path another way ($how)" "$out"
 done
-out=$(run cli-baton upgrade); [ $? -eq 0 ] && ok "cli-baton upgrade" || bad "cli-baton upgrade" "$out"
+# GitHub's machine can lose the network for a moment ("Could not resolve host"): then, and only then, once more.
+out=$(run cli-baton upgrade); code=$?
+if [ $code -ne 0 ] && printf '%s' "$out" | grep -q "Could not resolve host"; then
+  echo "cli-baton upgrade: this machine lost the network; trying once more in 20 seconds"; sleep 20
+  out=$(run cli-baton upgrade); code=$?
+fi
+[ $code -eq 0 ] && ok "cli-baton upgrade" || bad "cli-baton upgrade" "$out"
 out=$(run cli-baton uninstall --yes); code=$?
 sleep 3
 if [ $code -eq 0 ] && [ ! -e "$HOME_/.cli-baton/app" ] && [ ! -e "$BIN/cli-baton" ]; then ok "cli-baton uninstall takes the command and the app folder away"; else bad "cli-baton uninstall" "$out$(ls -la "$HOME_/.cli-baton" 2>&1)"; fi

@@ -379,7 +379,7 @@ function firstPage() {
   if (setupLookedAt) out.push(el("p", { class: "looked", role: "status", text: `Looked at ${new Date(setupLookedAt).toLocaleTimeString([], { hour: "numeric", minute: "2-digit", second: "2-digit" })}.` }));
   out.push(el("div", { class: "acts first-acts" }, [
     el("button", { type: "button", class: "do quiet", onclick: () => { setupInfo = null; renderSheet(); loadSetup(); } }, "Check again"),
-    el("button", { type: "button", class: "do", onclick: async () => { try { await api("/setup-done", {}); } catch (e) { toast(e.message); } go("home"); } }, v.ready ? "Done" : "Continue anyway")
+    el("button", { type: "button", class: "do", onclick: async () => { try { await api("/setup-done", {}); } catch (e) { toast(e.message); } go("home"); host?.postMessage({ type: "notifications-ask" }); } }, v.ready ? "Done" : "Continue anyway")
   ]));
   return out;
 }
@@ -821,5 +821,7 @@ if (host) {
 await load();
 schedule(); tickClock();
 // Shown once, until Done is pressed: not in the small panel by the clock.
-if (!panel && !offline) { await loadSetup(); if (setupInfo && !setupInfo.error && !setupInfo.seen) go("first"); }
+// A Mac asks whether cli-baton's notifications may show at the end of the welcome, or, for someone who set cli-baton
+// up in the terminal and never sees it, the first time the window shows its page (the app asks once, D-396).
+if (!panel && !offline) { await loadSetup(); if (setupInfo && !setupInfo.error && !setupInfo.seen) go("first"); else if (setupInfo && !setupInfo.error) host?.postMessage({ type: "notifications-ask" }); }
 document.fonts?.ready.then(glass);

@@ -85,8 +85,9 @@ resets. Run `cli-baton watch --install --relay auto` once: it adds the hook that
 **No notification when Claude hit its limit.** The hook is opt-in: run `cli-baton hooks status`
 in the project (or `--user`), then `hooks install`. It uses Claude Code's `StopFailure` event
 (`rate_limit`). Its last event is in `.clibaton/last-wall.json`. Notifications use a Windows
-toast, `osascript` on macOS, or `notify-send` on Linux; if your desktop blocks them, the
-terminal notification (OSC 9) still shows in terminals that support it.
+toast, `osascript` on macOS, or `notify-send` on Linux (with the Windows or Mac app, they come from the app, with
+its name, and a click opens it); if your desktop blocks them, the terminal notification (OSC 9) still shows in
+terminals that support it.
 
 **Every call fails with ALL_TARGETS_COOLING.** Every backend in the alias is waiting out a wall.
 The error carries `retryAt`. `cli-baton queue add …` runs the job after the reset, or you
@@ -115,6 +116,12 @@ folder.
 **Antigravity only checks work and never finishes it.** Working on a task needs an Antigravity with `agy acp`;
 `cli-baton doctor` says if yours has it. `agy update` gets the newest.
 
+**OpenCode hit its limit and no other agent took over.** When the limit says when to come back, OpenCode waits for that
+by itself and then goes on in the same folder, so cli-baton tells you and starts nothing beside it. To let another
+agent finish it now, press Esc in OpenCode, then Finish it on the page or `cli-baton relay --pickup --from opencode`.
+When OpenCode gave up, another agent takes over as usual. A limit counts after a minute without a sign of life: until
+then OpenCode may be trying again. Sessions begun with `opencode run` are a program's and don't count.
+
 **Antigravity stopped at its limit and cli-baton didn't notice.** It notices sessions you typed in, in Antigravity's app
 or in `agy` in a terminal, in a folder you had open. A one-off `agy -p` call isn't one of them. cli-baton reads
 Antigravity's own files (in `~/.gemini`), which an update of Antigravity can change: the "Antigravity log" line of
@@ -140,8 +147,10 @@ Three things a Mac does by itself:
 - **At login.** The watcher (`cli-baton watch --install`) is a login item. macOS
   says "Background Items Added" once, under the name of the Node it runs on; it is in System Settings → General →
   Login Items, and `cli-baton uninstall` takes it away.
-- **Notifications** from the command line go through `osascript`, so they show as Script Editor's, and only if
-  Script Editor may show notifications (System Settings → Notifications).
+- **Notifications** come from the cli-baton app, with its name and icon, once you allow them when the app asks at
+  the end of its first start (or in System Settings → Notifications → cli-baton). A click opens the app: a finished
+  task on Finished, anything else on Home. Without the app, or while its notifications aren't allowed, they go
+  through `osascript`, so they show as Script Editor's, and only if Script Editor may show notifications.
 
 ## Relay: why it stopped, and what its notes mean
 

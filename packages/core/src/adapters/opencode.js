@@ -7,12 +7,13 @@
 // An error is { name, data: { message, statusCode } }.
 // Permissions: without --auto it edits and runs commands inside the project and refuses the rest by itself.
 import { defineAdapter, envOf } from "../adapter.js";
-import { GatewayError } from "../errors.js";
+import { GatewayError, classifyText } from "../errors.js";
 import { findCli, npmShimTarget } from "../process.js";
 import { schemaInstructions, lastLines } from "../prompt.js";
 import { estimateTokens } from "../tokens.js";
 import { probeCli, helpHas } from "../probe.js";
 import { openCodeModelsUsed, OWN_TITLE } from "../opencode-db.js";
+import { refusalLine } from "../opencode-log.js";
 
 /** "provider/model", as `opencode models` lists them and `--model` takes them. */
 export const OPENCODE_MODEL_ID = /^[\w.-]+\/\S+$/;
@@ -31,6 +32,7 @@ export async function probeOpencode(bin, env) {
     archived: helpHas(p.help, "--archived"),
     agents: helpHas(p.help, "--agent"),
     title: helpHas(p.help, "--title"),
+    logs: helpHas(p.help, "--print-logs") && helpHas(p.help, "--log-level"),
     features: { nativeResume: false, structuredOutput: false, streaming: json, quotaSignal: null, agentMode: true, acp: false }
   };
 }
@@ -47,6 +49,29 @@ function errorText(e) {
   const said = d.message ?? e?.message ?? e?.name ?? e?.type ?? "unknown error";
   const extra = [d.statusCode, /auth/i.test(e?.name ?? "") ? "not signed in" : null].filter(Boolean);
   return extra.length ? `${said} (${extra.join(", ")})` : String(said);
+}
+
+/**
+ * Ends a run that only waits (D-412): a company refused, and then `limitMs` of silence, or five times that when it
+ * wasn't for a limit. OpenCode's own tries come at most 40 seconds apart; anything longer is how long it was told to
+ * wait, hours at a limit. Returns readers for what it prints, and `end` for when it is over.
+ */
+export function waitWatch({ limitMs = 60000 } = {}) {
+  let timer = null, rest = "";
+  const end = () => { clearTimeout(timer); timer = null; };
+  return {
+    end,
+    onStdout: end, // it goes on
+    onStderr(chunk, stop) {
+      const lines = (rest + chunk).split(/\r?\n/);
+      rest = lines.pop();
+      for (const said of lines.map(refusalLine).filter(Boolean)) {
+        const { code } = classifyText(said.text), limit = code === "QUOTA_LIMIT" || code === "INSUFFICIENT_BALANCE";
+        end();
+        timer = setTimeout(() => stop(new GatewayError(`opencode: ${said.text} (it was told to wait)`, { code })), limit ? limitMs : 5 * limitMs);
+      }
+    }
+  };
 }
 
 /** Reads the event lines of one `run --format json`: the answer, usage, cost, session id and any error. */
@@ -118,7 +143,10 @@ export default defineAdapter({
     for (const a of req.target.extraArgs ?? []) args.push(a);
     let prompt = req.prompt;
     if (req.schema) prompt += `\n\n${schemaInstructions(req.schema)}`;
-    const r = await ctx.spawn({ bin, args, stdin: prompt, cwd: req.mode === "agent" ? req.cwd : ctx.workDir });
+    // Its log, errors only: the one place that says it is waiting for a limit.
+    if (probe.logs) args.push("--print-logs", "--log-level", "ERROR");
+    const watch = waitWatch({ limitMs: Number(ctx.env?.CLI_BATON_OPENCODE_WAIT_MS) || undefined });
+    const r = await ctx.spawn({ bin, args, stdin: prompt, cwd: req.mode === "agent" ? req.cwd : ctx.workDir, onStdout: watch.onStdout, onStderr: watch.onStderr }).finally(watch.end);
     const j = parseOpencodeEvents(r.stdout);
     const side = (args) => ctx.spawn({ bin, args, stdin: "", cwd: ctx.workDir }).catch(() => null);
     // Only the session this very call made; one that can't be deleted is only clutter.

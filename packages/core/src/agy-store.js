@@ -5,6 +5,7 @@
 //
 // A step's payload is a protobuf message, of which only the few fields below are read; they were found in 570 real
 // conversations, up to Antigravity 1.6.7. A file in another shape gives nothing, and `agy acp` is asked as before.
+import { sqlite } from "./sqlite.js";
 import { copyFileSync, existsSync, mkdtempSync, readFileSync, rmSync, statSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { basename, join } from "node:path";
@@ -33,15 +34,6 @@ function once(what, file, read) {
   if (kept.size > 1000) kept.clear();
   kept.set(key, { now, value });
   return value;
-}
-
-let lib = null;
-function sqlite() {
-  if (lib) return lib;
-  // node:sqlite says it is experimental when it is first used; that note is for its developers, not users.
-  const emit = process.emitWarning;
-  process.emitWarning = (w, ...rest) => (/SQLite/i.test(String(w?.message ?? w)) ? undefined : emit.call(process, w, ...rest));
-  try { return (lib = process.getBuiltinModule("node:sqlite")); } finally { process.emitWarning = emit; }
 }
 
 /**

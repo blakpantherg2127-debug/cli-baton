@@ -6,6 +6,7 @@
 //
 // Built with the Swift compiler of Apple's command line tools, no Xcode project: see mac/build.sh.
 import Cocoa
+import UserNotifications
 import WebKit
 
 // MARK: - Options
@@ -21,6 +22,7 @@ struct Options {
     var uninstallNow = false          // CI: once started, Uninstall, as the button does (after its question)
     var returnTest = false    // CI: minimized, and hidden with Cmd+H, long enough to let the page go: does it come back
     var memoryTest: String?   // CI: open, hidden and let go, open again: the phases written to a file for CI to measure
+    var notesTest = false     // CI: Done on the first start asks about notifications once, and a click opens its page
     static func parse(_ args: [String]) -> Options {
         var o = Options()
         var i = 1
@@ -33,6 +35,7 @@ struct Options {
             case "--wait-for": if i + 1 < args.count { o.waitFor = args[i + 1]; i += 1 }
             case "--reopen-test": o.reopenTest = true
             case "--return-test": o.returnTest = true
+            case "--notes-test": o.notesTest = true
             case "--update-now": if i + 2 < args.count { o.updateNow = (args[i + 1], args[i + 2]); i += 2 }
             case "--uninstall-now": o.uninstallNow = true
             case "--stopped-test": if i + 1 < args.count { o.stoppedTest = args[i + 1]; i += 1 }
@@ -162,6 +165,7 @@ final class Engine {
         if owned { env["CLI_BATON_PARENT_PID"] = String(getpid()) } else { env.removeValue(forKey: "CLI_BATON_PARENT_PID") }
         env["PATH"] = Engine.path
         env["CLI_BATON_FROM_APP"] = "1"
+        if let me = Bundle.main.executableURL?.path { env["CLI_BATON_APP"] = me }
         env["NO_COLOR"] = "1"
         return env
     }
@@ -635,6 +639,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
 
     init(options: Options) { self.options = options }
 
+    func applicationWillFinishLaunching(_ note: Notification) {
+        // Before launching ends, so a click on a notification that opened the app reaches it.
+        UNUserNotificationCenter.current().delegate = self
+    }
+
     func applicationDidFinishLaunching(_ note: Notification) {
         // Already running (opened again, or at login while it runs): bring that one's window up and leave.
         // One cli-baton per person: a lock file decides which stays. At login macOS can reopen the window's copy while
@@ -788,6 +797,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     func loadPage() {
         if let why = stoppedFor { showProblem(why); return }
         guard let u = engine?.page(panel: false) else { return }
+        pageReady = false
         ensurePage().load(u)
     }
 
@@ -798,9 +808,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         guard let p = page else { dropPanel(); return }
         p.view.evaluateJavaScript("document.querySelector('#bar [aria-current]')?.dataset.page ?? ''") { [weak self] r, _ in
             guard let self = self, self.page === p, self.closedToMenuBar else { return }
-            if let where_ = r as? String, !where_.isEmpty, where_ != "home" { self.pendingGo = where_ }
+            if let where_ = r as? String, !where_.isEmpty, where_ != "home", self.pendingGo == nil { self.pendingGo = where_ }
             p.view.removeFromSuperview()
             self.page = nil
+            self.pageReady = false
             self.dropPanel()
             Log.write("hidden: the page was let go; it opens again with the window")
         }
@@ -977,10 +988,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         NSApp.mainMenu = main
     }
 
-    @objc func openSettings() {
-        if page == nil { pendingGo = "settings" }
+    @objc func openSettings() { show(page: "settings") }
+
+    /// The window on a page of the bar: now if its page is ready, else as soon as it says so, once.
+    var pageReady = false
+    func show(page to: String) {
+        pendingGo = to
         showWindow()
-        page?.send(["type": "go", "page": "settings"])
+        if pageReady, let p = page { p.send(["type": "go", "page": to]); pendingGo = nil }
     }
 
     // MARK: Menu bar icon and its panel
@@ -1045,7 +1060,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         case "ready":
             sendHost(from)
             if !from.panel, let why = updateFailed { updateFailed = nil; from.send(["type": "update", "text": "The update didn't go through: \(why)", "canInstall": true, "failed": true]) }
+            if !from.panel { pageReady = true }
             if !from.panel, let g = pendingGo { pendingGo = nil; from.send(["type": "go", "page": g]) }
+        case "notifications-ask":
+            Notes.askOnce()
         case "autostart":
             Login.set((m["on"] as? String) == "on")
             sendHost(from)
@@ -1209,8 +1227,35 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
                     // The small panel under the menu bar icon.
                     self.togglePanel()
                     after(3) {
-                        let done = { self.popover?.performClose(nil); if self.options.reopenTest { self.reopen(then: { finish(saved) }) } else if self.options.returnTest { self.returnTest(then: { finish(saved) }) } else { finish(saved) } }
+                        let done = { self.popover?.performClose(nil); if self.options.reopenTest { self.reopen(then: { finish(saved) }) } else if self.options.returnTest { self.returnTest(then: { finish(saved) }) } else if self.options.notesTest { self.notesTest(then: { finish(saved) }) } else { finish(saved) } }
                         if let pv = self.panelPage?.view { picture(pv, out + ".panel.png") { _ in done() } } else { done() }
+                    }
+                }
+            }
+        }
+    }
+
+    /// CI, --notes-test: presses Done on the first start as a person would (or, after the terminal, finds no welcome),
+    /// then asks again from the page; macOS must be asked once. Then what a click on a notification does: the window on Finished.
+    func notesTest(then: @escaping () -> Void) {
+        let after = { (t: Double, f: @escaping () -> Void) in DispatchQueue.main.asyncAfter(deadline: .now() + t, execute: f) }
+        let press = "(() => { const b = [...document.querySelectorAll('button')].find((x) => /^(Done|Continue anyway)$/.test(x.textContent.trim())); if (!b) return 'no button'; b.click(); return b.textContent.trim(); })()"
+        let ask = "document.querySelector('#bar [aria-current]')?.dataset.page ?? ''"
+        page?.view.evaluateJavaScript(press) { r, _ in
+            self.smokeFacts["pressed"] = r as? String ?? ""
+            after(3) {
+                self.page?.view.evaluateJavaScript("window.webkit.messageHandlers.cliBaton.postMessage({ type: 'notifications-ask' }); 1", completionHandler: nil)
+                after(2) {
+                    self.smokeFacts["askedFlag"] = UserDefaults.standard.string(forKey: "askedNotificationsFor") ?? ""
+                    self.page?.send(["type": "go", "page": "agents"])
+                    after(1.5) {
+                        self.show(page: "finished")
+                        after(1.5) {
+                            self.page?.view.evaluateJavaScript(ask) { r, _ in
+                                self.smokeFacts["pageAfterClick"] = r as? String ?? ""
+                                then()
+                            }
+                        }
                     }
                 }
             }
@@ -1357,9 +1402,121 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     }
 }
 
+// MARK: - Notifications
+
+/// cli-baton's own notifications, from the app with its name and icon (D-396). cli-baton runs the app with --notify
+/// for each one; a click opens the window on the page it names. macOS asks whether they may show once, at the end
+/// of the first start. When they may not, cli-baton shows them as before (osascript), so none is lost.
+enum Notes {
+    static let pages: Set<String> = ["home", "finished"]
+
+    /// For CI, where nobody can answer macOS's question: CLI_BATON_TEST_NOTIFICATIONS=yes, no or waiting stands for
+    /// the answer, and with yes a notification is written to CLI_BATON_TEST_NOTIFY_LOG instead of being shown.
+    static var testAnswer: String? { ProcessInfo.processInfo.environment["CLI_BATON_TEST_NOTIFICATIONS"] }
+
+    /// 0: the system took it. 3: not allowed, or macOS hasn't had an answer yet. 4: a failure. 5: handed on without
+    /// an answer in time (not shown again).
+    static func post(title: String, body: String, page: String) -> Int32 {
+        let to = pages.contains(page) ? page : "home"
+        if let t = testAnswer {
+            guard t == "yes" else { return 3 }
+            guard let log = ProcessInfo.processInfo.environment["CLI_BATON_TEST_NOTIFY_LOG"] else { return 4 }
+            if !FileManager.default.fileExists(atPath: log) { FileManager.default.createFile(atPath: log, contents: nil) }
+            guard let h = FileHandle(forWritingAtPath: log) else { return 4 }
+            defer { try? h.close() }
+            do { try h.seekToEnd(); try h.write(contentsOf: Data("\(title)\t\(body)\t\(to)\n".utf8)) } catch { return 4 }
+            return 0
+        }
+        let c = UNUserNotificationCenter.current()
+        let asked = DispatchSemaphore(value: 0)
+        var status = UNAuthorizationStatus.notDetermined
+        c.getNotificationSettings { s in status = s.authorizationStatus; asked.signal() }
+        if asked.wait(timeout: .now() + 5) == .timedOut { Log.write("notification: macOS didn't say within 5 seconds whether it may show one; shown the old way"); return 4 }
+        guard status == .authorized || status == .provisional else { Log.write("notification: macOS says \(name(status)); shown the old way"); return 3 }
+        let n = UNMutableNotificationContent()
+        n.title = String(title.prefix(120))
+        n.body = String(body.prefix(400))
+        n.userInfo = ["page": to]
+        let added = DispatchSemaphore(value: 0)
+        var failed = false
+        c.add(UNNotificationRequest(identifier: UUID().uuidString, content: n, trigger: nil)) { e in failed = e != nil; added.signal() }
+        if added.wait(timeout: .now() + 8) == .timedOut { Log.write("notification: handed to macOS, no answer within 8 seconds"); return 5 }
+        Log.write(failed ? "notification: macOS didn't take it; shown the old way" : "notification: shown by the app")
+        return failed ? 4 : 0
+    }
+
+    static func name(_ s: UNAuthorizationStatus) -> String {
+        switch s {
+        case .notDetermined: return "it hasn't been asked, or has no answer yet"
+        case .denied: return "not allowed"
+        case .authorized: return "allowed"
+        case .provisional: return "allowed quietly"
+        default: return "state \(s.rawValue)"
+        }
+    }
+
+    /// At the end of the first start (or the first time the window shows, after the terminal), when macOS has no
+    /// answer yet: its own state decides, and at most once per version. Nothing waits for the answer: until it
+    /// comes, and after a no, cli-baton shows its notifications as before. A question nobody answered is asked again
+    /// at a later start.
+    static var askingNow = false
+    static func askOnce() {
+        if askingNow { Log.write("notifications: asked before, not again"); return }
+        askingNow = true
+        let version = AppDelegate.version, mark = "askedNotificationsFor"
+        let ask = {
+            if UserDefaults.standard.string(forKey: mark) == version { Log.write("notifications: asked before, not again"); return }
+            Log.write("notifications: asked")
+            let answered: (Bool, Error?) -> Void = { yes, e in
+                DispatchQueue.main.async {
+                    UserDefaults.standard.set(version, forKey: mark)
+                    if let e = e { Log.write("notifications: macOS answered with an error: \(e.localizedDescription)") }
+                    Log.write("notifications: \(yes ? "allowed" : "not allowed")")
+                }
+            }
+            if let t = testAnswer {
+                if t != "waiting" { DispatchQueue.main.asyncAfter(deadline: .now() + 1) { answered(t == "yes", nil) } }
+                return
+            }
+            UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound], completionHandler: answered)
+        }
+        // The switch for the test stands for a macOS that hasn't answered yet.
+        if testAnswer != nil { ask(); return }
+        UNUserNotificationCenter.current().getNotificationSettings { s in
+            DispatchQueue.main.async {
+                guard s.authorizationStatus == .notDetermined else { Log.write("notifications: macOS already has an answer (\(name(s.authorizationStatus))), not asked"); return }
+                ask()
+            }
+        }
+    }
+}
+
+extension AppDelegate: UNUserNotificationCenterDelegate {
+    // Shown also while the window is in front.
+    func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification, withCompletionHandler done: @escaping (UNNotificationPresentationOptions) -> Void) {
+        done([.banner, .list, .sound])
+    }
+
+    func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse, withCompletionHandler done: @escaping () -> Void) {
+        let said = response.notification.request.content.userInfo["page"] as? String ?? "home"
+        let to = Notes.pages.contains(said) ? said : "home"
+        DispatchQueue.main.async {
+            Log.write("notification clicked: \(to)")
+            self.show(page: to)
+            done()
+        }
+    }
+}
+
 // MARK: - Start
 
 // For CI, without a window: the menu bar icon for a mood, on a light and a dark bar (--icon-shot running out.png).
+// One of cli-baton's own notifications (--notify title message page); the exit code says what became of it.
+if CommandLine.arguments.count >= 5, CommandLine.arguments[1] == "--notify" {
+    let became = Notes.post(title: CommandLine.arguments[2], body: CommandLine.arguments[3], page: CommandLine.arguments[4])
+    Log.queue.sync {} // the log is written beside this: its last line comes first
+    exit(became)
+}
 if CommandLine.arguments.count >= 4, CommandLine.arguments[1] == "--icon-shot" {
     let ok = Icon.shot(CommandLine.arguments[2], to: CommandLine.arguments[3])
     try? Icon.words(CommandLine.arguments[2]).write(toFile: CommandLine.arguments[3] + ".txt", atomically: true, encoding: .utf8)

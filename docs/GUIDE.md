@@ -247,7 +247,8 @@ when you say so: `--on opencode` for one run, or add them with `cli-baton models
 use them too. `--on opencode` runs the model you last used in OpenCode. You can also add several OpenCode
 models, each in its own place in the order: a free one after a paid one, say. Tried for real on small
 tasks (OpenCode 1.18.18, Pi 1.11.0). Pi never asks before it runs a command, so nothing holds it back
-when you're away; OpenCode refuses to leave the project folder.
+when you're away; OpenCode refuses to leave the project folder. When a limit tells OpenCode to come back in some
+hours, it waits for that by itself; cli-baton notices after a minute and another agent goes on.
 
 `cli-baton help relay` lists every relay option. Among them:
 - `--switch-at <percent>` (default 85; 100 turns it off) starts the next turn on another agent once
@@ -264,11 +265,13 @@ when you're away; OpenCode refuses to leave the project folder.
   or a signed webhook (`cli-baton events --webhook <https url>`;
   [details](TROUBLESHOOTING.md#relay-events-and-webhooks)).
 
-**Never miss a wall:** `cli-baton watch` notices when Claude Code, **Codex or Antigravity** hits its usage
-limit, even when you use them directly, in their apps or in a terminal, from their own log records, with the exact
-reset time. In Antigravity only sessions you typed in count: a program that calls `agy` hits the limit too, and that
-is no task to finish. OpenCode and Pi sessions aren't noticed by themselves yet (`cli-baton relay --pickup --from
-opencode`, or `pi`, picks one up), and Gemini CLI writes nothing about a limit in its files.
+**Never miss a wall:** `cli-baton watch` notices when Claude Code, **Codex, Antigravity or OpenCode** hits its usage
+limit, even when you use them directly, in their apps or in a terminal, from their own records, with the reset time
+when they say it. In Antigravity and OpenCode only sessions you typed in count: a program that calls `agy` or
+`opencode run` hits the limit too, and that is no task to finish. When a limit tells OpenCode to come back in some
+hours, OpenCode waits for that by itself and then goes on, so cli-baton tells you and starts nothing beside it. Pi's
+limits aren't noticed by themselves yet (`cli-baton relay --pickup --from pi` picks a session up), and Gemini CLI
+writes nothing about a limit in its files.
 cli-baton routes around that agent until the reset and notifies you. `watch --relay auto` also starts
 `relay --pickup` in that folder, so the task carries on without you. It checks the work with the test
 command the session or the project shows (`--relay "npm test"` names one); with none, it checks the

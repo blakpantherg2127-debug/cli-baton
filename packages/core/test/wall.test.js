@@ -8,7 +8,7 @@ import { mkdtempSync, writeFileSync, readFileSync, existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { EventEmitter } from "node:events";
-import { handleWall, installHook, uninstallHook, hookStatus, hookCommand, settingsPath, desktopNotify } from "../src/wall.js";
+import { handleWall, installHook, uninstallHook, hookStatus, hookCommand, settingsPath, desktopNotify, ownApp } from "../src/wall.js";
 import { createGateway, defineAdapter } from "../src/index.js";
 
 const agent = (id) => defineAdapter({ id, kind: "cli", capabilities: () => ({ contextWindow: 1000, maxOutput: 100, agentMode: true, tokenFamily: "generic", cost: { billing: "subscription" } }), async invoke() { return { text: "x", usage: { input: 1, output: 1 } }; } });
@@ -82,6 +82,57 @@ test("desktop notification uses each platform's own tool and never throws", asyn
   const failing = () => { const p = new EventEmitter(); setTimeout(() => p.emit("error", new Error("ENOENT")), 1); return p; };
   assert.equal(await desktopNotify({ title: "t", message: "m", platform: "linux", spawnFn: failing }), false);
   assert.equal(await desktopNotify({ title: "t", message: "m", platform: "linux", spawnFn: () => { throw new Error("boom"); } }), false);
+});
+
+test("with its Mac or Windows app, cli-baton's notification comes from the app, once, and as before when the app can't (D-396)", async () => {
+  const mac = "/Applications/cli-baton.app/Contents/MacOS/cli-baton", win = "C:\\Users\\x\\AppData\\Local\\Programs\\cli-baton\\cli-baton.exe";
+  const all = () => true;
+  // Found from where the app says it is, or from the cli-baton inside it (the watcher it set up).
+  assert.equal(ownApp({ platform: "darwin", env: { CLI_BATON_APP: mac }, entry: "/usr/local/lib/node_modules/cli-baton/bin/cli-baton.js", exists: all }), mac);
+  assert.equal(ownApp({ platform: "darwin", env: {}, entry: "/Applications/cli-baton.app/Contents/Resources/engine/packages/core/bin/cli-baton.js", exists: all }), mac);
+  assert.equal(ownApp({ platform: "win32", env: {}, entry: "C:\\Users\\x\\AppData\\Local\\Programs\\cli-baton\\engine\\packages\\core\\bin\\cli-baton.js", exists: all }), win);
+  // From the terminal, with the app beside it where its installers put it: only one new enough to know --notify.
+  const npm = "/usr/local/lib/node_modules/cli-baton/bin/cli-baton.js";
+  const plist = (v) => `<plist><dict><key>CFBundleShortVersionString</key>\n  <string>${v}</string></dict></plist>`;
+  const onMac = (where, v) => ({ platform: "darwin", env: { HOME: "/Users/x" }, entry: npm, exists: (f) => f.startsWith(where), read: () => plist(v) });
+  assert.equal(ownApp(onMac("/Applications/cli-baton.app", "0.3.0")), mac);
+  assert.equal(ownApp(onMac("/Users/x/Applications/cli-baton.app", "0.2.2")), "/Users/x/Applications/cli-baton.app/Contents/MacOS/cli-baton");
+  assert.equal(ownApp(onMac("/Applications/cli-baton.app", "0.2.1")), null, "0.2.1 would open its window instead");
+  const onWin = (v) => ({ platform: "win32", env: { LOCALAPPDATA: "C:\\Users\\x\\AppData\\Local" }, entry: "C:\\npm\\node_modules\\cli-baton\\bin\\cli-baton.js", exists: all, read: () => JSON.stringify({ version: v }) });
+  assert.equal(ownApp(onWin("0.2.2")), win);
+  assert.equal(ownApp(onWin("0.2.1")), null);
+  // Without the app, or with a name that isn't its program, or on Linux: none.
+  assert.equal(ownApp({ platform: "darwin", env: {}, entry: npm, exists: () => false }), null);
+  assert.equal(ownApp({ platform: "darwin", env: { CLI_BATON_APP: "/tmp/evil" }, entry: "", exists: all, read: () => "" }), null);
+  assert.equal(ownApp({ platform: "darwin", env: { CLI_BATON_APP: mac }, entry: "", exists: () => false }), null, "an app that was moved or removed");
+  assert.equal(ownApp({ platform: "linux", env: { CLI_BATON_APP: mac }, entry: "", exists: all }), null);
+
+  const run = (codes) => { const seen = []; return { seen, spawnFn: (cmd, args) => { seen.push({ cmd, args }); const p = new EventEmitter(); const c = codes.shift(); setTimeout(() => (c === "error" ? p.emit("error", new Error("ENOENT")) : c === "hang" ? null : p.emit("close", c)), 1); p.kill = () => {}; return p; } }; };
+  const env = { CLI_BATON_APP: mac };
+  // Shown by the app: nothing else.
+  let r = run([0]);
+  assert.equal(await desktopNotify({ title: "cli-baton relay finished", message: "m", page: "finished", platform: "darwin", env, exists: all, spawnFn: r.spawnFn }), true);
+  assert.deepEqual(r.seen, [{ cmd: mac, args: ["--notify", "cli-baton relay finished", "m", "finished"] }]);
+  // Not allowed (3), a failure (4) or an app that won't start: shown as before, once.
+  for (const c of [3, 4, "error"]) {
+    r = run([c, 0]);
+    assert.equal(await desktopNotify({ title: "t", message: "m", platform: "darwin", env, exists: all, spawnFn: r.spawnFn }), true);
+    assert.deepEqual(r.seen.map((x) => x.cmd), [mac, "osascript"], `after ${c}`);
+  }
+  // Handed to the system without its answer (5), or no answer in time: maybe shown, so not shown again.
+  r = run([5]);
+  await desktopNotify({ title: "t", message: "m", platform: "darwin", env, exists: all, spawnFn: r.spawnFn });
+  assert.equal(r.seen.length, 1);
+  r = run(["hang"]);
+  await desktopNotify({ title: "t", message: "m", platform: "darwin", env, exists: all, spawnFn: r.spawnFn, appTimeoutMs: 20 });
+  assert.equal(r.seen.length, 1);
+  // Only the pages a click may open; Windows the same, with PowerShell's old toast after it.
+  r = run([0]);
+  await desktopNotify({ title: "t", message: "m", page: "../../x", platform: "win32", env: { CLI_BATON_APP: win }, exists: all, spawnFn: r.spawnFn });
+  assert.equal(r.seen[0].args.at(-1), "home");
+  r = run([3, 0]);
+  await desktopNotify({ title: "t", message: "m", platform: "win32", env: { CLI_BATON_APP: win }, exists: all, spawnFn: r.spawnFn });
+  assert.deepEqual(r.seen.map((x) => x.cmd), [win, "powershell.exe"]);
 });
 
 test("cli-baton --version prints the package version", async () => {

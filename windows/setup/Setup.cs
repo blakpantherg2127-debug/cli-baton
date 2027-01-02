@@ -90,6 +90,39 @@ namespace CliBaton.Setup
             void Resolve(IntPtr hwnd, uint flags);
             void SetPath([System.Runtime.InteropServices.MarshalAs(System.Runtime.InteropServices.UnmanagedType.LPWStr)] string file);
         }
+
+        // The shortcut's own properties (propsys.h), for the app's name on its notifications: Windows shows a
+        // notification under a name only when a Start menu shortcut carries that name as System.AppUserModel.ID (D-396).
+        [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Sequential, Pack = 4)]
+        public struct PropertyKey { public Guid FormatId; public int PropertyId; }
+
+        [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Explicit)]
+        public struct PropVariant
+        {
+            [System.Runtime.InteropServices.FieldOffset(0)] public ushort Type;
+            [System.Runtime.InteropServices.FieldOffset(8)] public IntPtr Value;
+            [System.Runtime.InteropServices.FieldOffset(16)] public IntPtr Unused;
+        }
+
+        [System.Runtime.InteropServices.ComImport, System.Runtime.InteropServices.InterfaceType(System.Runtime.InteropServices.ComInterfaceType.InterfaceIsIUnknown), System.Runtime.InteropServices.Guid("886D8EEB-8CF2-4446-8D02-CDBA1DBDCF99")]
+        public interface IPropertyStore
+        {
+            void GetCount(out uint count);
+            void GetAt(uint index, out PropertyKey key);
+            void GetValue(ref PropertyKey key, out PropVariant value);
+            void SetValue(ref PropertyKey key, ref PropVariant value);
+            void Commit();
+        }
+
+        public const string AppId = "io.github.cli-baton.app";
+
+        public static void SetAppId(IShellLinkW link)
+        {
+            var key = new PropertyKey { FormatId = new Guid("9F4C2855-9F79-4B39-A8D0-E1D42DE1D5F3"), PropertyId = 5 };
+            var v = new PropVariant { Type = 31, Value = System.Runtime.InteropServices.Marshal.StringToCoTaskMemUni(AppId) };
+            try { var store = (IPropertyStore)link; store.SetValue(ref key, ref v); store.Commit(); }
+            finally { System.Runtime.InteropServices.Marshal.FreeCoTaskMem(v.Value); }
+        }
     }
 
     static class Install
@@ -367,6 +400,7 @@ namespace CliBaton.Setup
                 link.SetWorkingDirectory(dir);
                 link.SetDescription("See what your agents did while you were away");
                 link.SetIconLocation(target, 0);
+                ShellLink.SetAppId(link);
                 ((System.Runtime.InteropServices.ComTypes.IPersistFile)link).Save(lnk, true);
             }
             finally { System.Runtime.InteropServices.Marshal.FinalReleaseComObject(link); }

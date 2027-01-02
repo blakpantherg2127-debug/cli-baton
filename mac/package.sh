@@ -12,9 +12,15 @@ mkdir -p "$OUT"; OUT=$(cd "$OUT" && pwd)
 zip="$OUT/cli-baton-mac-$ARCH.zip" dmg="$OUT/cli-baton-mac-$ARCH.dmg"
 rm -f "$zip" "$dmg"
 ditto -c -k --keepParent "$APP" "$zip"
-stage=$(mktemp -d)
+stage=$(mktemp -d); trap 'rm -rf "$stage"' EXIT
 ditto "$APP" "$stage/cli-baton.app"
 ln -s /Applications "$stage/Applications"
-hdiutil create -quiet -volname "cli-baton" -srcfolder "$stage" -fs HFS+ -format UDZO -ov "$dmg"
-rm -rf "$stage"
+# hdiutil now and then answers "Resource busy" and works a moment later: four tries, each with what it said.
+made=""
+for pause in 0 5 10 20; do
+  sleep "$pause"
+  if said=$(hdiutil create -volname "cli-baton" -srcfolder "$stage" -fs HFS+ -format UDZO -ov "$dmg" 2>&1); then made=1; break; fi
+  echo "$said" >&2
+done
+[ -n "$made" ] || { echo "hdiutil couldn't make the .dmg, tried four times." >&2; exit 1; }
 for f in "$zip" "$dmg"; do (cd "$OUT" && shasum -a 256 "$(basename "$f")" > "$(basename "$f").sha256"); cat "$f.sha256"; done

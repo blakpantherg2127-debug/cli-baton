@@ -16,9 +16,87 @@ import { GatewayError } from "./errors.js";
 export const WALL_MESSAGE = `Claude Code hit its usage limit. Continue on another agent: ${SELF} continue`;
 const MARK = /cli-baton(?:\.js)?"?\s+wall\b/;
 
-/** Desktop notification on Windows (toast), macOS (osascript) or Linux (notify-send). Never throws. */
-export function desktopNotify({ title, message, platform = process.platform, spawnFn = spawn }) {
-  let cmd, args, env = process.env;
+// The pages a click on cli-baton's own notification may open in its app: a finished task on Finished, anything that
+// asks something of you on Home. Nothing else is passed on.
+const NOTE_PAGES = new Set(["home", "finished"]);
+
+/**
+ * The Mac or Windows app that shows cli-baton's notifications, or null: the app says where it is when it starts
+ * cli-baton (CLI_BATON_APP); a cli-baton inside the app (the watcher it set up) finds it from its own place; a
+ * cli-baton from the terminal uses the app beside it, where its installers put it, when that one is new enough to
+ * know --notify (0.2.1 would open its window instead).
+ */
+export function ownApp({ platform = process.platform, env = process.env, entry = process.argv[1], exists = existsSync, read = (f) => readFileSync(f, "utf8") } = {}) {
+  const exe = platform === "darwin" ? /(?:^|\/)cli-baton\.app\/Contents\/MacOS\/cli-baton$/ : platform === "win32" ? /[\\/]cli-baton\.exe$/i : null;
+  if (!exe) return null;
+  const said = env.CLI_BATON_APP;
+  if (said && exe.test(said) && exists(said)) return said;
+  const e = String(entry ?? "");
+  const m = platform === "darwin" ? /^(.*\/cli-baton\.app)\/Contents\/Resources\/engine\//.exec(e) : /^(.*?)[\\/]engine[\\/]packages[\\/]core[\\/]bin[\\/]cli-baton\.js$/i.exec(e);
+  if (m) {
+    const app = platform === "darwin" ? `${m[1]}/Contents/MacOS/cli-baton` : `${m[1]}\\cli-baton.exe`;
+    return exists(app) ? app : null;
+  }
+  return besideApp({ platform, env, exists, read });
+}
+
+const KNOWS_NOTIFY = [0, 2, 2]; // the first version whose app answers --notify
+const newEnough = (v) => {
+  const p = String(v ?? "").match(/^(\d+)\.(\d+)\.(\d+)/);
+  if (!p) return false;
+  for (let i = 0; i < 3; i++) { const d = Number(p[i + 1]) - KNOWS_NOTIFY[i]; if (d) return d > 0; }
+  return true;
+};
+
+function besideApp({ platform, env, exists, read }) {
+  try {
+    if (platform === "darwin") {
+      const home = env.HOME || homedir();
+      for (const dir of [env.CLI_BATON_APP_DIR, "/Applications", `${home}/Applications`].filter(Boolean)) {
+        const exe = `${dir}/cli-baton.app/Contents/MacOS/cli-baton`;
+        if (!exists(exe)) continue;
+        const plist = read(`${dir}/cli-baton.app/Contents/Info.plist`);
+        const v = /<key>CFBundleShortVersionString<\/key>\s*<string>([^<]+)<\/string>/.exec(plist)?.[1];
+        return newEnough(v) ? exe : null;
+      }
+      return null;
+    }
+    const local = env.LOCALAPPDATA || (env.USERPROFILE ? `${env.USERPROFILE}\\AppData\\Local` : null);
+    if (!local) return null;
+    const dir = `${local}\\Programs\\cli-baton`, exe = `${dir}\\cli-baton.exe`;
+    if (!exists(exe)) return null;
+    return newEnough(JSON.parse(read(`${dir}\\installed.json`)).version) ? exe : null;
+  } catch { return null; }
+}
+
+// What the app's --notify says: 0 shown; 5 handed to the system without its answer (so not shown again another way);
+// anything else (not allowed, no app, a failure before it was handed on) means it wasn't shown.
+const APP_SHOWN = new Set([0, 5]);
+
+/**
+ * Desktop notification. With cli-baton's Mac or Windows app, from the app, with its name and icon, and a click opens
+ * the app on `page` (D-396). Otherwise, or when the app can't show it (notifications not allowed), as before: a
+ * toast on Windows, osascript on macOS, notify-send on Linux. Shown once at most. Never throws.
+ */
+export async function desktopNotify({ title, message, page = "home", platform = process.platform, spawnFn = spawn, env: env0 = process.env, entry = process.argv[1], exists = existsSync, appTimeoutMs = 20000 }) {
+  const app = ownApp({ platform, env: env0, entry, exists });
+  if (app) {
+    const code = await new Promise((done) => {
+      try {
+        const p = spawnFn(app, ["--notify", String(title).slice(0, 120), String(message).slice(0, 400), NOTE_PAGES.has(page) ? page : "home"], { windowsHide: true, stdio: "ignore", env: env0 });
+        // Not answered in time: it may have been shown, so it isn't shown again another way.
+        const t = setTimeout(() => { try { p.kill(); } catch { /* gone */ } done(5); }, appTimeoutMs);
+        p.on("error", () => { clearTimeout(t); done(null); });
+        p.on("close", (c) => { clearTimeout(t); done(c); });
+      } catch { done(null); }
+    });
+    if (APP_SHOWN.has(code)) return true;
+  }
+  return systemNotify({ title, message, platform, spawnFn, env: env0 });
+}
+
+function systemNotify({ title, message, platform, spawnFn, env: env0 }) {
+  let cmd, args, env = env0;
   if (platform === "win32") {
     // Text travels in env vars, never interpolated into the script.
     cmd = "powershell.exe";
@@ -30,7 +108,7 @@ export function desktopNotify({ title, message, platform = process.platform, spa
       "$x.Item(1).AppendChild($t.CreateTextNode($env:BATON_TOAST_BODY)) > $null",
       "[Windows.UI.Notifications.ToastNotificationManager]::CreateToastNotifier('{1AC14E77-02E7-4E5D-B744-2EB1AE5198B7}\\WindowsPowerShell\\v1.0\\powershell.exe').Show([Windows.UI.Notifications.ToastNotification]::new($t))"
     ].join("; ")];
-    env = { ...process.env, BATON_TOAST_TITLE: title.slice(0, 120), BATON_TOAST_BODY: message.slice(0, 400) };
+    env = { ...env0, BATON_TOAST_TITLE: title.slice(0, 120), BATON_TOAST_BODY: message.slice(0, 400) };
   } else if (platform === "darwin") {
     cmd = "osascript";
     args = ["-e", "on run argv", "-e", "display notification (item 2 of argv) with title (item 1 of argv)", "-e", "end run", title, message];
