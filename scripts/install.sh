@@ -1,5 +1,5 @@
 #!/bin/sh
-# cli-baton installer for macOS and Linux.
+# Gets cli-baton on macOS and Linux, from one line in a terminal.
 #
 #   curl -fsSL https://raw.githubusercontent.com/blakpantherg2127-debug/cli-baton/main/scripts/install.sh | sh
 #

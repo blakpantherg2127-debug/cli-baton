@@ -8,7 +8,10 @@
 
 <sub>A real two-minute run, sped up and shortened ([all of its output](docs/assets/takeover.txt)). The usage limit is simulated.</sub>
 
-Turn it on once, then work in your usual app or terminal:
+**Get it:** comfortable in a terminal? [One line](#in-your-terminal-one-line-no-installer-file) on Windows, macOS or Linux, with no
+installer file. Rather have a window? [The Windows app](#on-windows-without-a-terminal), with no commands to type.
+
+Once you have it, pick one, then work in your usual app or terminal:
 
 ```bash
 cli-baton watch --install --relay auto                 # take over by itself at a limit
@@ -34,26 +37,40 @@ Windows, macOS and Linux with stand-in agents; the runs with the real CLIs are r
 
 ## Start here
 
+### In your terminal: one line, no installer file
+
+You need Git, Node 22.13 or newer, and two coding agents you are signed in to, such as Claude Code and Codex.
+
+Windows (PowerShell):
+
+```powershell
+irm https://raw.githubusercontent.com/blakpantherg2127-debug/cli-baton/main/scripts/install.ps1 | iex
+```
+
 macOS or Linux:
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/blakpantherg2127-debug/cli-baton/main/scripts/install.sh | sh
 ```
 
-Windows (PowerShell), or without a terminal: [the Windows app](#on-windows-without-a-terminal).
+The line runs a short script you can read first ([Windows](scripts/install.ps1), [macOS and Linux](scripts/install.sh)). It puts
+cli-baton (about 13 MB) in `.cli-baton` in your user folder, with the few packages it needs from npm, and adds the
+`cli-baton` command. With Git and Node already there, that takes under a minute and no admin rights; if one is missing
+on Windows, it offers to install it. Then `cli-baton setup` checks your agents and asks before each thing it changes:
+starting at login, so it notices a limit without you; finishing tasks by itself at a limit (a small hook in Claude
+Code's settings); and a cli-baton skill in Claude Code and Codex.
 
-```powershell
-irm https://raw.githubusercontent.com/blakpantherg2127-debug/cli-baton/main/scripts/install.ps1 | iex
+**Just hit a limit?** Open a terminal in that project's folder, and another agent finishes the task:
+
+```bash
+cli-baton relay --pickup
 ```
 
-Git and Node 22.13+ have to be on the computer, and on Windows the installer offers to add what's
-missing. It then installs the `cli-baton` command and runs `cli-baton setup`, which
-checks your agents and offers to start the watcher at login (so cli-baton notices when Claude Code
-or Codex hits its limit). `cli-baton upgrade` updates it, says what's new
-and restarts the watcher; `cli-baton uninstall` removes it. Prefer
-to see each step? [docs/BETA.md](docs/BETA.md) does the same by hand. [Where it keeps things](#where-cli-baton-keeps-things) lists its folders.
+`cli-baton upgrade` updates it, says what's new and restarts the watcher. `cli-baton uninstall` lists what it takes
+away and asks first; your settings and history stay unless you add `--purge`. Prefer to see each step?
+[docs/BETA.md](docs/BETA.md) does the same by hand. [Where it keeps things](#where-cli-baton-keeps-things) lists its folders.
 
-`cli-baton doctor` then shows each agent it found, and says which are installed but not signed in
+`cli-baton doctor` shows each agent it found, and says which are installed but not signed in
 (sign in to them as you normally would). A relay works in a git project with at least one commit.
 The project's test command (`npm test`, `pytest`, `go test ./...` …) is found by itself, or name one with
 `--verify "<command>"`: "done" means it passes. With no tests, the work is checked against what you asked.
