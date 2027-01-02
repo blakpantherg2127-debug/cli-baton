@@ -233,7 +233,13 @@ function needsList(report, now, clock, agents = []) {
 const PLAIN_BRANCH = /^(?!-)[\w./+@-]+$/;
 
 const NEEDS_GIT = "cli-baton keeps each step of the work in git, apart from your own, so this folder has to be a git project first. Nothing leaves your computer.";
-const GET_GIT = { label: "Get Git for Windows", url: "https://git-scm.com/install/windows" };
+/** Where Git comes from on each system (win32, darwin, linux); this file also runs in the page, so it is told which. */
+export function gitLink(system) {
+  if (system === "darwin") return { label: "Get Git for a Mac", url: "https://git-scm.com/install/mac" };
+  if (system === "win32") return { label: "Get Git for Windows", url: "https://git-scm.com/install/windows" };
+  return { label: "Get Git", url: "https://git-scm.com/downloads" };
+}
+const GET_GIT = gitLink("win32");
 const sizeWords = (b) => (b >= 1048576 ? `${(b / 1048576).toFixed(1)} MB` : b >= 1024 ? `${Math.round(b / 1024)} KB` : `${b} bytes`);
 /** What "Set it up" would commit, and the commands that do it by hand: { can, part, commands }. */
 function gitSetupPart(x) {
@@ -457,19 +463,21 @@ export function settingWords(name) { return SETTING_WORDS[name] ?? null; }
 const INSTALL = {
   claude: { label: "Get the Claude app", url: "https://claude.com/download", line: "The Claude app brings it: install the app, sign in and open Code once, then check again." },
   codex: { label: "Get the Codex app", url: "https://learn.chatgpt.com/docs/windows/windows-app", line: "The Codex app brings it: install the app and sign in, then check again." },
+  "codex-darwin": { label: "Get the Codex app", url: "https://chatgpt.com/codex", line: "The Codex app brings it: install the app and sign in, then check again." },
   "gemini-cli": { label: "How to install it", url: "https://www.geminicli.com/docs/get-started/installation", line: "Gemini CLI is for work accounts with Gemini Code Assist and needs Node.js; its page shows how to install it. A personal Google account uses Antigravity instead." },
   agy: { label: "How to install it", url: "https://antigravity.google/docs/install/", line: "The Antigravity app alone isn't enough: its page shows how to install the Antigravity CLI. Then sign in and check again." }
 };
 
 /**
- * The first start (D-333) from /setup.json: each agent found or not, signed in or not, git, and a
+ * The first start (D-333) from /setup.json: each agent found or not, signed in or not, git (with where to get it
+ * on the system it says it runs on, D-382), and a
  * sentence on where that leaves you. Links go to each agent's own install page; no command to paste.
  */
 export function firstStart(setup) {
   const agents = (setup?.agents ?? []).map((d) => {
     const name = agentName(d.adapter);
     if (!d.found) {
-      const how = INSTALL[d.adapter];
+      const how = INSTALL[`${d.adapter}-${setup?.system}`] ?? INSTALL[d.adapter];
       return { name, adapter: d.adapter, state: "missing", line: `Not on this computer. ${how?.line ?? "Install it, sign in, then check again."}`, link: how ? { label: how.label, url: how.url } : null };
     }
     if (d.signedIn === false) return { name, adapter: d.adapter, state: "signed-out", line: `Installed, not signed in. Open ${name} and sign in, then check again.`, link: null };
@@ -477,7 +485,7 @@ export function firstStart(setup) {
     return { name, adapter: d.adapter, state: "unknown", line: "Installed. Whether it is signed in couldn't be read: open it and check that you are signed in.", link: null };
   });
   const ready = agents.filter((a) => a.state === "ready" || a.state === "unknown").length;
-  const git = setup?.git === false ? { line: "Git isn't on this computer. cli-baton keeps every step of the work in it, apart from your own, so it is needed.", link: { label: "Get Git for Windows", url: "https://git-scm.com/install/windows" } } : null;
+  const git = setup?.git === false ? { line: "Git isn't on this computer. cli-baton keeps every step of the work in it, apart from your own, so it is needed.", link: gitLink(setup?.system ?? "win32") } : null;
   const summary = !ready ? "No agent is ready yet. Install one of these and sign in, then check again."
     : ready === 1 ? "One agent is ready. With a second one, cli-baton can finish the work when the first is at its limit."
     : git ? "Your agents are ready. Install Git too, then cli-baton can start."

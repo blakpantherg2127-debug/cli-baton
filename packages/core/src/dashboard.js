@@ -1229,7 +1229,7 @@ export async function serveDashboard({ gateway, token, host = "127.0.0.1", port 
         const dir = gateway.sharedDir ?? gateway.state?.dir ?? null;
         let takeover = false;
         try { takeover = Boolean(st.settingValue("takeover", { env, startup: (await import("./autostart.js")).startsRelays(env) }).value); } catch { takeover = false; }
-        return send(200, { agents, git: ins.hasGit(), seen: dir ? ins.setupDone(dir) : false, takeover });
+        return send(200, { agents, git: ins.hasGit(), seen: dir ? ins.setupDone(dir) : false, takeover, system: process.platform });
       }
       if (req.method === "POST" && url.pathname === "/setup-done") {
         const a = allow(req, { post: true });
