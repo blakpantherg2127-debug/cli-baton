@@ -7,8 +7,11 @@
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { GatewayError } from "./errors.js";
-import { fromClaudeCode, fromCodexRollout, jsonLines } from "./spec.js";
-import { claudeProjectsDir, codexSessionsDir, latestSession } from "./locate.js";
+import { jsonLines } from "./spec.js";
+import { FROM_LOG } from "./agent-logs.js";
+import { agyRecords, agySessions } from "./agy-store.js";
+import { exportFromDb, openCodeDbPath, openCodeDbSessions } from "./opencode-db.js";
+import { PICKED_UP, claudeProjectsDir, codexSessionsDir, latestSession, samePath } from "./locate.js";
 import { SELF } from "./self.js";
 import { homeOf } from "./home.js";
 
@@ -85,10 +88,17 @@ export function numberTurns(records, tools = null) {
   return turns;
 }
 
-/** The turns of an agent's own log. */
-export function logTurns(tool, log) {
-  const records = tool === "claude" ? fromClaudeCode(log) : fromCodexRollout(log);
-  return numberTurns(records, tool === "claude" ? claudeTools(log) : codexTools(log));
+/** The turns of an agent's own log; Claude Code's and Codex's with what their tools printed. */
+export const logTurns = (tool, log) => numberTurns(FROM_LOG[tool](log), { claude: claudeTools, codex: codexTools }[tool]?.(log));
+
+/** A folder's newest session, of whichever agent, read where that agent keeps it: { tool, id, file, at, turns() }. */
+async function newestHere(cwd, env) {
+  const log = latestSession(cwd, { env }), agy = agySessions(env).find((s) => s.person && samePath(s.cwd, cwd)), [oc] = await openCodeDbSessions(cwd, env);
+  return [
+    log && { ...log, at: log.mtime, turns: () => logTurns(log.tool, readFileSync(log.file, "utf8")) },
+    agy && { ...agy, tool: "agy", turns: () => numberTurns(agyRecords(agy.file, { cwd })) },
+    oc && { ...oc, file: openCodeDbPath(env), at: oc.mtime, turns: async () => logTurns("opencode", JSON.stringify(await exportFromDb(oc.id, env))) }
+  ].filter(Boolean).sort((a, b) => b.at - a.at)[0];
 }
 
 /** Every Claude Code log on this machine whose session id starts with `prefix`. */
@@ -120,18 +130,18 @@ function safeList(dir) { try { return statSync(dir).isDirectory() ? readdirSync(
 
 /**
  * What `hist <session>` reads: { id, label, turns, from }. `session` is "latest" (this folder's newest
- * Claude Code or Codex log), a cli-baton session id, or a Claude Code / Codex session id or its prefix.
+ * session of any agent), a cli-baton session id, or a Claude Code / Codex session id or its prefix.
  */
-export function resolveHistory(gw, session, { cwd = process.cwd(), env = process.env } = {}) {
+export async function resolveHistory(gw, session, { cwd = process.cwd(), env = process.env } = {}) {
   const want = String(session ?? "").trim();
   if (!want) throw new GatewayError(`usage: ${SELF} hist <session> [N | from to | --grep text] [--json]`, { code: "INVALID_REQUEST" });
   const store = gw.sessionStore;
   if (want === "latest") {
-    const log = latestSession(cwd, { env });
-    if (log) return fromLog(log, store);
+    const s = await newestHere(cwd, env);
+    if (s) return { id: importedAs(store, s.id) ?? s.id, label: `${PICKED_UP[s.tool]} log`, from: "log", file: s.file, turns: await s.turns() };
     const own = store.list().find((s) => { try { return samePath(store.load(s.id).meta?.cwd, cwd); } catch { return false; } });
     if (own) return fromStore(store, own.id);
-    throw new GatewayError(`no Claude Code or Codex session found for ${cwd}`, { code: "INVALID_REQUEST", hint: `Run it from the folder where you used the agent, or pass a session id (${SELF} sessions list).` });
+    throw new GatewayError(`no agent's session found for ${cwd}`, { code: "INVALID_REQUEST", hint: `Run it from the folder where you used the agent, or pass a session id (${SELF} sessions list).` });
   }
   if (/^[A-Za-z0-9._-]{1,128}$/.test(want) && store.exists(want)) {
     // An imported session reads from the agent's own log while it is here and still agrees with
@@ -163,12 +173,6 @@ export function resolveHistory(gw, session, { cwd = process.cwd(), env = process
   throw new GatewayError(`no session "${want}" here`, { code: "INVALID_REQUEST", hint: `${SELF} sessions list shows cli-baton's sessions; a Claude Code or Codex session id (or its first characters) works while its log is on this machine.` });
 }
 
-function samePath(a, b) {
-  if (!a || !b) return false;
-  const n = (p) => String(p).replace(/[\\/]+$/, "");
-  return process.platform === "win32" ? n(a).toLowerCase() === n(b).toLowerCase() : n(a) === n(b);
-}
-
 /** The stored turns are the log's first turns, by role and time. */
 function agrees(stored, fromLogTurns) {
   if (stored.length > fromLogTurns.length) return false;
@@ -177,7 +181,7 @@ function agrees(stored, fromLogTurns) {
 
 function fromLog(log, store, id = null) {
   const owner = id ?? importedAs(store, log.id);
-  return { id: owner ?? log.id, label: `${log.tool === "claude" ? "Claude Code" : "Codex"} log`, from: "log", file: log.file, turns: logTurns(log.tool, readFileSync(log.file, "utf8")) };
+  return { id: owner ?? log.id, label: `${PICKED_UP[log.tool]} log`, from: "log", file: log.file, turns: logTurns(log.tool, readFileSync(log.file, "utf8")) };
 }
 function fromStore(store, id) {
   return { id, label: "cli-baton's stored session", from: "store", turns: numberTurns(store.records(id)) };

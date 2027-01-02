@@ -912,6 +912,7 @@ async function main() {
       usageTimer.unref?.();
       const w = watchWalls({
         onUsage: (u) => { userBack(u); feed(u); },
+        onAtWork: userBack,
         onActivity: (a) => {
           const at = Date.now();
           Object.assign(claudeAsk, { activity: at, cwd: a.cwd, sessionId: a.sessionId, file: a.file });
@@ -1819,7 +1820,7 @@ Then run \`${SELF} detect\` again. \`${SELF} doctor\` explains anything that loo
       const gw = await createGateway({ ...gwOpts(), detect: false, config: { targets: {} } });
       try {
         const o = parseHistArgs(more);
-        const h = resolveHistory(gw, session, { cwd: process.cwd(), env: process.env });
+        const h = await resolveHistory(gw, session, { cwd: process.cwd(), env: process.env });
         const sel = selectTurns(h.turns, o);
         const { redactDeep } = await import("../src/redact.js");
         console.log(o.json ? JSON.stringify(redactDeep(historyJson(h, sel), gw.redact), null, 1) : gw.redact(renderHistory(h, sel)));

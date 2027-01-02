@@ -14,6 +14,10 @@ import { resolveHistory, selectTurns, renderHistory, historyJson, parseHistArgs,
 import { renderHandoff, handoffVariants, buildSkeleton } from "../src/handoff.js";
 import { callTool } from "../src/mcp.js";
 import { claudeSlug } from "../src/locate.js";
+import { addConversation } from "./fakes/agy-store.mjs";
+import { geminiSession } from "./fakes/gemini-store.mjs";
+import { addSession } from "./fakes/opencode-store.mjs";
+import { piSession } from "./fakes/pi-store.mjs";
 
 const CLI = fileURLToPath(new URL("../bin/cli-baton.js", import.meta.url));
 const FIX = (f) => fileURLToPath(new URL(`./fixtures/vendor-logs/${f}`, import.meta.url));
@@ -58,16 +62,37 @@ test("turn numbers are the same in the agent's log and in cli-baton's stored cop
   try {
     gw.sessions.import(readFileSync(FIX("claude-code-2.1.jsonl"), "utf8"), { from: "claude", id: "claude-6f1c2d3e" });
     const stored = numberTurns(gw.sessionStore.records("claude-6f1c2d3e"));
-    const viaId = resolveHistory(gw, "claude-6f1c2d3e", { cwd, env });
+    const viaId = await resolveHistory(gw, "claude-6f1c2d3e", { cwd, env });
     assert.equal(viaId.from, "log", "the imported session reads the log while it is on this machine");
     assert.deepEqual(viaId.turns.map((t) => [t.n, t.role, t.text]), stored.map((t) => [t.n, t.role, t.text]));
     // By the tool's own id, or its first characters, the same session, named by its cli-baton id.
-    const viaPrefix = resolveHistory(gw, "6f1c2d3e", { cwd, env });
+    const viaPrefix = await resolveHistory(gw, "6f1c2d3e", { cwd, env });
     assert.equal(viaPrefix.id, "claude-6f1c2d3e");
     assert.deepEqual(viaPrefix.turns.map((t) => t.n), viaId.turns.map((t) => t.n));
     // "latest": this folder's newest log.
-    assert.equal(resolveHistory(gw, "latest", { cwd, env }).turns.length, 6);
+    assert.equal((await resolveHistory(gw, "latest", { cwd, env })).turns.length, 6);
   } finally { await gw.close(); }
+});
+
+test("\"latest\" is this folder's newest session of whichever agent, read as that agent writes it", async () => {
+  const cwd = join(realpathSync.native(mkdtempSync(join(tmpdir(), "hist-proj-"))), "shop"), { home: h, env } = home(cwd), t = Date.now() + 60000;
+  mkdirSync(cwd);
+  Object.assign(env, { XDG_DATA_HOME: join(h, "data") });
+  const steps = (at) => [{ at, asked: "Add a CSV export" }, { at: at + 1000, said: "Done: src/export.js writes it." }];
+  const gw = await gateway(env), seen = [];
+  try {
+    for (const [i, add] of [
+      (at) => piSession(h, { id: "0194a1b2-0000-7000-8000-00000000c0a1", cwd, steps: steps(at) }),
+      (at) => geminiSession(h, { id: "5c1d2e3f-0000-4000-8000-00000000c0a2", cwd, steps: steps(at) }),
+      (at) => addConversation(h, { id: "agy-session-1", cwd, app: true, steps: steps(at) }),
+      (at) => addSession(h, { id: "ses_latest", cwd, steps: steps(at) })
+    ].entries()) {
+      add(t + i * 60000);
+      const r = await resolveHistory(gw, "latest", { cwd, env });
+      seen.push([r.label, ...r.turns.filter((x) => x.role !== "system").map((x) => `${x.role}: ${x.text}`)]);
+    }
+  } finally { await gw.close(); }
+  assert.deepEqual(seen, ["Pi", "Gemini CLI", "Antigravity", "OpenCode"].map((name) => [`${name} log`, "user: Add a CSV export", "assistant: Done: src/export.js writes it."]));
 });
 
 test("with the log gone, the stored session answers, with the same numbers", async () => {
@@ -75,11 +100,11 @@ test("with the log gone, the stored session answers, with the same numbers", asy
   const gw = await gateway({ HOME: mkdtempSync(join(tmpdir(), "hist-empty-")) });
   try {
     gw.sessions.import(readFileSync(FIX("claude-code-2.1.jsonl"), "utf8"), { from: "claude", id: "claude-6f1c2d3e" });
-    const h = resolveHistory(gw, "claude-6f1c2d3e", { cwd, env: gw.env });
+    const h = await resolveHistory(gw, "claude-6f1c2d3e", { cwd, env: gw.env });
     assert.equal(h.from, "store");
     assert.deepEqual(h.turns.map((t) => `${t.n}:${t.role}`), ["1:system", "2:user", "3:assistant", "4:assistant", "5:user", "6:assistant"]);
     // The original tool id still finds it.
-    assert.equal(resolveHistory(gw, "6f1c2d3e-0000", { cwd, env: gw.env }).id, "claude-6f1c2d3e");
+    assert.equal((await resolveHistory(gw, "6f1c2d3e-0000", { cwd, env: gw.env })).id, "claude-6f1c2d3e");
   } finally { await gw.close(); }
 });
 
@@ -132,9 +157,9 @@ test("a prefix that matches two sessions is refused, naming both", async () => {
   copyFileSync(FIX("claude-code-2.1.jsonl"), join(proj, "6f1c2d3e-1111-4000-8000-00000000c1a0.jsonl"));
   const gw = await gateway(env);
   try {
-    assert.throws(() => resolveHistory(gw, "6f1c2d3e", { cwd, env }), /matches 2 sessions/);
-    assert.throws(() => resolveHistory(gw, "6f1", { cwd, env }), /too short/);
-    assert.throws(() => resolveHistory(gw, "nothing-like-this", { cwd, env }), /no session "nothing-like-this" here/);
+    await assert.rejects(() => resolveHistory(gw, "6f1c2d3e", { cwd, env }), /matches 2 sessions/);
+    await assert.rejects(() => resolveHistory(gw, "6f1", { cwd, env }), /too short/);
+    await assert.rejects(() => resolveHistory(gw, "nothing-like-this", { cwd, env }), /no session "nothing-like-this" here/);
   } finally { await gw.close(); }
 });
 
@@ -183,7 +208,7 @@ test("a fact the budget dropped from the handoff comes back word for word throug
     const prompt = [req.system ?? "", ...req.messages.map((m) => (typeof m.content === "string" ? m.content : JSON.stringify(m.content)))].join("\n");
     assert.ok(!prompt.includes(facts[0]), "the oldest fact was left out of the handoff by the budget");
     assert.match(prompt, /Exact turns: .*hist dropped N\.$/m, "the compact handoff's shorter line says how to get it back");
-    const h = resolveHistory(gw, "dropped", { cwd: tmpdir(), env: gw.env });
+    const h = await resolveHistory(gw, "dropped", { cwd: tmpdir(), env: gw.env });
     const found = selectTurns(h.turns, { grep: "Constraint 1:" }).turns;
     assert.equal(found.length, 1);
     assert.equal(found[0].text, facts[0], "word for word");

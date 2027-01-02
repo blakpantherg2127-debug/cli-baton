@@ -1,5 +1,5 @@
 // Finds the agent CLIs' own session logs for a folder, so `cli-baton continue` can pick up where
-// Claude Code or Codex stopped. Read-only, on explicit command only (D-41): nothing here runs
+// an agent stopped (Antigravity: agy-store.js, OpenCode: opencode-db.js). Read-only, on explicit command only (D-41): nothing here runs
 // unless the user asks to continue or import a session.
 //   Claude Code: $CLAUDE_CONFIG_DIR or ~/.claude, then projects/<cwd with non-alphanumerics as "-">/<id>.jsonl
 //   Codex:       $CODEX_HOME or ~/.codex, then sessions/YYYY/MM/DD/rollout-*.jsonl, cwd in the first record
@@ -57,7 +57,7 @@ export function pathSpellings(cwd, platform = process.platform) {
   // A Mac's paths are POSIX paths: read as such also when this runs elsewhere (the tests, on Windows).
   return platform === "darwin" ? [...new Set([posix.resolve(String(cwd)), ...base].flatMap(macSpellings))] : base;
 }
-const samePath = (a, b, platform = process.platform) => {
+export const samePath = (a, b, platform = process.platform) => {
   const norm = (p) => String(p).replace(/[\\/]+$/, "");
   // Windows' and a Mac's disks don't tell case apart (a Mac's doesn't by default).
   const key = (p) => (platform === "win32" || platform === "darwin" ? norm(p).normalize("NFC").toLowerCase() : norm(p));

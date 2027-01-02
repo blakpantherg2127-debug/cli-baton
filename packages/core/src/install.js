@@ -207,7 +207,7 @@ export function setupReport({ detected = [], nodeVersion = process.versions.node
   for (const d of signedOut) next.push(`Sign in to ${AGENT_CLIS[d.adapter]?.name ?? d.adapter}${agents.length ? ", so a relay can use it too" : ""}. Paste this here: ${d.fix}`);
   if (!agents.length && !signedOut.length) next.push(here.waiting.length ? `Add ${here.waiting.map((a) => (a === "pi" ? "Pi" : "OpenCode")).join(" and ")} to the agents that get tasks: \`cli-baton models\`.` : "Install a coding agent and sign in to it: the commands are above.");
   if (!git) next.push("Install git (above), then open a new terminal.");
-  if (!watcherInstalled) next.push("Start the watcher at login, so a usage limit in Claude Code or Codex is noticed without you: `cli-baton watch --install`.");
+  if (!watcherInstalled) next.push("Start the watcher at login, so an agent's usage limit is noticed without you: `cli-baton watch --install`.");
   next.push("In a project where an agent stopped at its limit: `cli-baton continue` (or `cli-baton relay --pickup` to let it finish unattended; it uses the test command the session or the project shows).");
   next.push("See everything at once: `cli-baton dashboard`.");
   // Set once (D-271): someone new doesn't know these exist until they're told.

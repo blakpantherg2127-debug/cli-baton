@@ -21,7 +21,7 @@ server is **read-only by default**: the called CLIs run without tools in a neutr
 | --- | --- | --- |
 | `baton_run` | `model` (alias like `best`, or `@target`), `prompt`, optional `sessionId`, `schema`, `timeoutMs` | the answer, `data` (validated JSON when `schema` is given), the target that answered, every attempt |
 | `baton_handoff` | `sessionId`, optional `to` + `prompt` | with a prompt: continues the session on `to`; without: the handoff that target would get |
-| `baton_pickup` | optional `from` (`claude` or `codex`), `cwd`, `fresh` | the latest Claude Code or Codex session for the folder, imported, with its handoff, so the agent you're in can continue the work itself. Ask: "continue where Claude left off" |
+| `baton_pickup` | optional `from` (`claude`, `codex`, `agy`, `gemini`, `opencode` or `pi`), `cwd`, `fresh` | the newest session an agent had in the folder, imported, with its handoff, so the agent you're in can continue the work itself. Ask: "continue where Claude left off" |
 | `baton_sessions` | `action`: `list`, `get`, `note` (`kind` + `text`), `export` | sessions, a session summary, or a `cli-baton/session/1` file |
 | `baton_status` | (none) | every target's state (ready / cooling until … / unavailable) and the aliases |
 | `baton_quota` | optional `refresh` | usage, reset and blocking window per provider from official signals |

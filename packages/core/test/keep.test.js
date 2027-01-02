@@ -7,6 +7,7 @@ import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
 import { execFileSync, spawn } from "node:child_process";
 import { keepWork, undoKeep, keepCheck, undoCheck, finishHalfway, stopsForTests } from "../src/keep.js";
+import { geminiSession } from "./fakes/gemini-store.mjs";
 
 const git = (cwd, ...args) => execFileSync("git", args, { cwd, encoding: "utf8", env: { ...process.env, GIT_AUTHOR_NAME: "T", GIT_AUTHOR_EMAIL: "t@example.invalid", GIT_COMMITTER_NAME: "T", GIT_COMMITTER_EMAIL: "t@example.invalid" } }).trim();
 const home = () => mkdtempSync(join(tmpdir(), "keep-home-"));
@@ -134,6 +135,13 @@ test("Keep it works right after the work is done: the relay's own agents, finish
     assert.equal(r.ok, ok, r.why);
     if (!ok) assert.match(r.why, /has been working in this folder/);
   });
+});
+
+test("whichever agent is at work there, Keep it waits and names it", async () => {
+  const p = project(), h = home();
+  geminiSession(h, { id: "aaaaaaaa-1", cwd: p.dir, steps: [{ at: Date.now(), asked: "Show the delivery date" }] });
+  const r = await keepWork(p.box.st, p.dir, { save: p.box.save, env: env(h) });
+  assert.match(r.why ?? "kept", /^Gemini CLI has been working in this folder in the last two minutes/);
 });
 
 test("an agent at work in the folder above makes Keep it wait, and it says which folder", async () => {

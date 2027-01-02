@@ -39,10 +39,10 @@ being one a Microsoft Store app (Claude desktop) redirects; cli-baton 0.2.0 move
 update. Otherwise, check that the workspace packages are where `package.json` says.
 
 **"12 records of a kind cli-baton doesn't know yet were skipped: …"** (when `continue` imports a
-session). Claude Code, Codex or Antigravity changed its log format: the log holds a kind of record cli-baton
+session). The agent changed its log format: the log holds a kind of record cli-baton
 doesn't read yet. Everything else was imported, and the handoff uses it. What those records hold
 (a new kind of message, say) may be missing from the handoff. `cli-baton doctor` reads the newest
-Claude Code, Codex and Antigravity logs, only reading them and never changing them. It names any unknown kinds
+log of each agent, only reading them and never changing them. It names any unknown kinds
 along with the CLI version that wrote them. A report with those names and that version tells us
 what to teach cli-baton.
 **The handoff ends with a "Code map".** In a git repo, the next agent gets the files the session

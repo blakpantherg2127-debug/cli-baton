@@ -1,4 +1,4 @@
-// `cli-baton continue`: pick up the latest Claude Code or Codex session for this folder on another
+// `cli-baton continue`: pick up an agent's latest session for this folder (`PICKED_UP`) on another
 // agent, in the same repo. In a terminal it opens that agent's own interactive UI with the handoff
 // loaded; with --print it runs one headless agent turn and streams it. `cli-baton run`: one prompt
 // with failover.
@@ -9,8 +9,8 @@ import { tmpdir } from "node:os";
 import { readFileSync, statSync, existsSync } from "node:fs";
 import { PICKED_UP, adapterOf, sessionLog, latestSession, claudeProjectsDir, codexSessionsDir, claudeSlug, realPath } from "./locate.js";
 import { GatewayError } from "./errors.js";
-import { fromClaudeCode, fromCodexRollout, unknownNote } from "./spec.js";
-import { fromGeminiSession, fromPiSession, fromOpenCodeExport } from "./agent-logs.js";
+import { unknownNote } from "./spec.js";
+import { FROM_LOG } from "./agent-logs.js";
 import { openCodeDbSessions, exportFileFromDb, openCodeWalls } from "./opencode-db.js";
 import { geminiWalls } from "./gemini-sessions.js";
 import { piWalls } from "./pi-sessions.js";
@@ -141,8 +141,6 @@ export function importedId(tool, sourceId) {
   return `${tool}-${part || "session"}`;
 }
 
-function convert(tool, text) { return tool === "claude" ? fromClaudeCode(text) : tool === "pi" ? fromPiSession(text) : tool === "gemini" ? fromGeminiSession(text) : tool === "opencode" ? fromOpenCodeExport(text) : fromCodexRollout(text); }
-
 /**
  * Antigravity's newest session in a folder, if it is newer than `after`: one a person used there, or one of cli-baton's
  * own. `programs`: else a program's call of agy, when asked for Antigravity by name, and none that looks scheduled.
@@ -158,7 +156,7 @@ function newestAgy(gw, sessions, cwd, { after = 0, programs = false } = {}) {
 }
 
 /** An agent's log as cli-baton records, Antigravity's from its own files (D-398). */
-const recordsOf = (tool, file, cwd) => (tool === "agy" ? agyRecords(file, { cwd }) : convert(tool, readFileSync(file, "utf8")));
+const recordsOf = (tool, file, cwd) => (tool === "agy" ? agyRecords(file, { cwd }) : FROM_LOG[tool](readFileSync(file, "utf8")));
 const sameFolder = (a, b) => { const n = (p) => { const r = realPath(resolve(String(p))); return process.platform === "win32" ? r.toLowerCase() : r; }; return Boolean(a && b) && n(a) === n(b); };
 
 /**
@@ -253,7 +251,7 @@ export async function pickUp(gw, o) {
     if (!source) {
       throw new GatewayError(`no ${o.from ? TOOL_NAMES[o.from] : `${ANY.slice(0, -1).join(", ")} or ${ANY.at(-1)}`} session found for ${o.cwd}`, {
         code: "INVALID_REQUEST",
-        hint: `cli-baton looked in ${join(claudeProjectsDir(env), claudeSlug(o.cwd))}, ${codexSessionsDir(env)}${ofAgy.length || agyBin(env) ? " and Antigravity's sessions" : ""}. Run it from the folder where you used the agent, or pass --file <log> --from claude|codex.`
+        hint: `cli-baton looked in ${join(claudeProjectsDir(env), claudeSlug(o.cwd))}, ${codexSessionsDir(env)} and where Antigravity, Gemini CLI, OpenCode and Pi keep theirs. Run it from the folder where you used the agent, or pass --file <log> --from claude|codex|gemini|opencode|pi.`
       });
     }
   }
@@ -262,7 +260,7 @@ export async function pickUp(gw, o) {
   const lin = o.fresh || !source.file ? null : readLineage(gw);
   if (lin && lin.tool === source.tool && source.mtime >= lin.launchedAt - 5000 && gw.sessionStore.exists(lin.sessionId)) {
     const since = Math.max(lin.launchedAt - 5000, lin.mergedUpTo?.[source.id] ?? 0);
-    const turns = (source.records ?? convert(source.tool, readFileSync(source.file, "utf8")))
+    const turns = (source.records ?? FROM_LOG[source.tool](readFileSync(source.file, "utf8")))
       .filter((r) => r.type === "turn" && r.ts && Date.parse(r.ts) > since)
       // Our launch message is boilerplate; the user's own "next step" inside it is history.
       .map((r) => (r.role === "user" && HANDOFF_MESSAGE.test(r.text ?? "") ? { ...r, text: (/Next step from me: ([\s\S]*)$/.exec(r.text)?.[1] ?? "").trim() } : r))

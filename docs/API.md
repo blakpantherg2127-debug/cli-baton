@@ -197,6 +197,6 @@ as the API key. For Python there is also `clients/python` (stdlib only).
 cli-baton detect | status | doctor [--live] | quota [--cached] | serve | token
 cli-baton memory status | memory render [--block] [--dry-run] [--tools claude,codex,gemini]
 cli-baton sessions list | show <id> | handoff <id> | delete <id>
-cli-baton sessions export <id> [--out file] [--strip-paths] | import <file> [--from claude|codex] [--id name] | validate <file>
+cli-baton sessions export <id> [--out file] [--strip-paths] | import <file> [--from claude|codex|gemini|opencode|pi] [--id name] | validate <file>
 cli-baton cooldowns clear [<target>]
 ```

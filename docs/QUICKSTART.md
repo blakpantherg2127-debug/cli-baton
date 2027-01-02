@@ -40,7 +40,7 @@ keeps its state.
 
 ## 3. When an agent stops at its limit
 
-Work as usual. When Claude Code or Codex stops at its usage limit, you get a notification. In the
+Work as usual. When an agent stops at its usage limit, you get a notification. In the
 project's folder:
 
 ```bash

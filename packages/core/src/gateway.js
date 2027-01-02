@@ -17,8 +17,8 @@ import { normalizeConfig, readConfigFile, holdBackTargets, findConfigFile, defau
 import { StateStore, defaultSharedDir, nextPeriodStart } from "./state.js";
 import { blockingWindow } from "./quota.js";
 import { SessionStore, checkSessionId, NOTE_KINDS } from "./sessions.js";
-import { SPEC_ID, exportSession, validateSession, parseSessionText, upgradeRecord, fromClaudeCode, fromCodexRollout, unknownNote } from "./spec.js";
-import { fromGeminiSession, fromPiSession, fromOpenCodeExport } from "./agent-logs.js";
+import { SPEC_ID, exportSession, validateSession, parseSessionText, upgradeRecord, unknownNote } from "./spec.js";
+import { FROM_LOG } from "./agent-logs.js";
 import { forgetPassedOn, passOnMode, passedOnText } from "./pass-on.js";
 import { buildSkeleton, renderHandoff, renderEarlier, handoffVariants, mergeHandoff, HANDOFF_SCHEMA, enrichmentPrompt, splitSentences, RE, isAsk, isOwnPrompt, usersWords } from "./handoff.js";
 import { buildCodeMap, rankFiles, codeMapTokens } from "./code-map.js";
@@ -917,9 +917,7 @@ export class Gateway {
        * "codex" | "gemini" | "opencode" | "pi" (converted). Validated before anything is written. Returns { id, records, warnings }.
        */
       import: (text, { id, from, needsTurns = false } = {}) => {
-        const records = from === "claude" ? fromClaudeCode(text, { id }) : from === "codex" ? fromCodexRollout(text, { id })
-          : from === "pi" ? fromPiSession(text, { id }) : from === "opencode" ? fromOpenCodeExport(text, { id }) : from === "gemini" ? fromGeminiSession(text, { id })
-            : parseSessionText(text).map((r) => upgradeRecord(r));
+        const records = FROM_LOG[from]?.(text, { id }) ?? parseSessionText(text).map((r) => upgradeRecord(r));
         // Any text file became an "imported" session with nothing in it (D-286). `sessions import` asks for
         // this; a pickup says itself, in its own words, that a session holds no request.
         if (needsTurns && !records.some((r) => r?.type && r.type !== "session")) throw new GatewayError("there is no conversation in that file", { code: "INVALID_REQUEST", hint: from == null ? "For an agent's own log, say whose it is: --from claude, codex, gemini, opencode or pi." : `It doesn't look like a log of ${from}.` });

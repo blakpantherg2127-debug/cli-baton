@@ -18,7 +18,7 @@ your machine, the measurements in full and the other commands. Building on cli-b
   continues. When every agent is at its limit, it waits for the earliest official reset. It stops
   when your tests pass. Add `--review` and a *different* agent reviews the whole diff before it
   counts as done.
-- **`continue`** finds your latest Claude Code, Codex or Antigravity session for this folder,
+- **`continue`** finds your agent's latest session for this folder, whichever of the six it is,
   writes a handoff (what you asked for, decisions and corrections, files changed, test state) and
   opens the next ready agent in your terminal, already reading it. `--show` previews the handoff
   for free.
@@ -65,7 +65,7 @@ your machine, the measurements in full and the other commands. Building on cli-b
 
 | Setting | Default | What it does |
 | --- | --- | --- |
-| `takeover` | off | When Claude Code, Codex or Antigravity stops at its limit, the watcher starts a relay to finish the task (like `watch --relay auto`). Turning it on adds the hook that stops Claude Code's own restart of that work. |
+| `takeover` | off | When an agent stops at its limit, the watcher starts a relay to finish the task (like `watch --relay auto`). Turning it on adds the hook that stops Claude Code's own restart of that work. |
 | `agents` | cli-baton chooses | Which agents do the work, in order: the same list as `cli-baton models`. |
 | `permissions` | auto | `auto`, `safe` or `full` (see below). |
 | `switch-at` | 85 | Start the next turn on another agent at this percent of a usage window, and warn you at this point in a session you use; 100 turns both off. |
@@ -357,13 +357,13 @@ The dashboard shows the same list, where you can edit or remove a task. cli-bato
 starts one, as a normal relay on a branch of its own, only when all of these hold for one agent: its 5-hour window
 resets within the hour and is under 70% used (by a reading from the last 15 minutes); its week isn't ahead of pace
 (the percent used is no more than the percent of the week gone; in the week's last day any 5-hour window will do,
-keeping 40% of it free); none of your Claude Code or Codex sessions on this computer did anything for 30 minutes;
+keeping 40% of it free); none of your sessions on this computer, in any agent, did anything for 30 minutes;
 cli-baton isn't paused, no other relay is running, the folder isn't in never-touch, and no pay-per-use key (like
 `ANTHROPIC_API_KEY`) is set for that agent. If a reading is unknown, nothing starts. `cli-baton status` and
 `cli-baton later` say which rule said no.
 
 While it runs it uses that one agent only. It stops at 90% of the window, once the window has reset (the new one is
-yours), once the week gets ahead of pace, or within about half a minute of you using Claude Code or Codex again, also in
+yours), once the week gets ahead of pace, or within about half a minute of you using one of your agents again, also in
 the middle of a turn. What it did is saved and it goes on another time; once done, the task leaves the list. A task whose
 relay gets stuck or can't start isn't tried again by itself: the list says why, and you can edit it or save it again. It
 is never merged: you get a message with what was done and how much of the window it used, and review the branch as any

@@ -4,6 +4,7 @@
 // called CLI keeps its own permission settings.
 import { createGateway } from "./gateway.js";
 import { GatewayError } from "./errors.js";
+import { PICKED_UP } from "./locate.js";
 import { redactDeep } from "./redact.js";
 import { VERSION } from "./version.js";
 
@@ -42,8 +43,8 @@ export function toolDefinitions({ allowAgent = false } = {}) {
     {
       name: "baton_pickup",
       title: "Pick up where another agent left off",
-      description: "Finds the latest Claude Code or Codex session for a folder (default: this server's working directory), imports it into cli-baton, and returns its handoff: the goal, decisions, corrections, files changed, workspace state and recent turns. Read it and continue the work yourself. Use when the user says something like \"continue where Claude left off\".",
-      inputSchema: { type: "object", properties: { from: { type: "string", enum: ["claude", "codex", "agy"], description: "Which agent's session to pick up; default: the most recent one." }, cwd: { type: "string", description: "The project folder; default: the server's working directory." }, fresh: { type: "boolean", description: "Re-read the agent's log even if it was imported before." } }, additionalProperties: false },
+      description: "Finds the newest session an agent (Claude Code, Codex, Antigravity, Gemini CLI, OpenCode or Pi) had in a folder (default: this server's working directory), imports it into cli-baton, and returns its handoff: the goal, decisions, corrections, files changed, workspace state and recent turns. Read it and continue the work yourself. Use when the user says something like \"continue where Claude left off\".",
+      inputSchema: { type: "object", properties: { from: { type: "string", enum: Object.keys(PICKED_UP), description: "Which agent's session to pick up; default: the most recent one." }, cwd: { type: "string", description: "The project folder; default: the server's working directory." }, fresh: { type: "boolean", description: "Re-read the agent's log even if it was imported before." } }, additionalProperties: false },
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false }
     },
     {
@@ -143,7 +144,7 @@ export async function callTool(gw, name, args = {}, { allowAgent = false, signal
       case "baton_history": {
         const { resolveHistory, selectTurns, renderHistory, historyJson } = await import("./history.js");
         if (typeof args.session !== "string" || !args.session) throw new GatewayError("baton_history needs session", { code: "INVALID_REQUEST" });
-        const h = resolveHistory(gw, args.session, { cwd: args.cwd ?? gw.cwd ?? process.cwd(), env: gw.env });
+        const h = await resolveHistory(gw, args.session, { cwd: args.cwd ?? gw.cwd ?? process.cwd(), env: gw.env });
         const sel = selectTurns(h.turns, { n: args.turn, from: args.from, to: args.to, grep: args.grep });
         return ok(redactDeep(historyJson(h, sel), gw.redact), gw.redact(renderHistory(h, sel)));
       }

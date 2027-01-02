@@ -72,8 +72,8 @@ to fix anything missing.
 2. `cli-baton beta-check`: about ten seconds, no model call. One line per step (git, doctor, a
    handoff, a one-turn relay with a fake agent, the dashboard, `report`), and the fix for any that
    fails. It works in a temp folder and changes nothing on your machine.
-3. `cli-baton watch --install`, once. From then on cli-baton notices when Claude Code or Codex
-   hits its usage limit, even when you use them directly, and tells you. Add `--relay auto` and it
+3. `cli-baton watch --install`, once. From then on cli-baton notices when one of your agents
+   hits its usage limit, even when you use it directly, and tells you. Add `--relay auto` and it
    also has your other agents finish the task, on a branch of its own, and adds a hook to Claude
    Code's user settings so Claude doesn't start the same task again when its limit resets.
    `watch --uninstall` removes both.

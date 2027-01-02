@@ -7,7 +7,7 @@
 //   - its 5-hour window resets within 60 minutes and is under 70% used, by a reading under 15 minutes old;
 //   - its week isn't ahead of pace (percent used <= percent of the week gone). In the week's last 24 hours any
 //     5-hour window will do, keeping 40% of it free;
-//   - no Claude Code or Codex session of yours on this computer was at work for 30 minutes;
+//   - no session of yours on this computer, in any agent, was at work for 30 minutes;
 //   - cli-baton isn't paused, no other relay is running, the folder isn't in never-touch, it is inside your
 //     leftover-hours, and no pay-per-use key is set for that agent.
 // An unknown reading starts nothing. While it runs it uses only that agent, and starts no new turn at 90% of
@@ -139,7 +139,7 @@ export function leftoverVerdict({ on, inHours = true, paused = false, relayRunni
   if (paused) return { start: false, why: "cli-baton is paused" };
   if (!inHours) return { start: false, why: "it is outside your leftover-hours" };
   if (relayRunning) return { start: false, why: "another relay is running" };
-  if (lastUserActivity == null || now - lastUserActivity < o.quietMs) return { start: false, why: lastUserActivity == null ? "the watcher hasn't yet seen 30 minutes without a Claude Code or Codex session at work" : "a Claude Code or Codex session of yours was at work in the last 30 minutes" };
+  if (lastUserActivity == null || now - lastUserActivity < o.quietMs) return { start: false, why: lastUserActivity == null ? "the watcher hasn't yet seen 30 minutes without one of your agents at work" : "you were at work with one of your agents in the last 30 minutes" };
   const task = tasks.find((t) => !neverTouch(t.cwd));
   if (!task) return { start: false, why: `every saved task is in a never-touch folder (${neverTouch(tasks[0].cwd)})` };
   const whys = [];
@@ -158,7 +158,7 @@ export function leftoverVerdict({ on, inHours = true, paused = false, relayRunni
  * with; `snapshot` is now's. An unknown reading stops it too.
  */
 export function leftoverStop({ start, snapshot, lastUserActivity = null, startedAt, lastDay = false, now = Date.now(), o = LEFTOVER }) {
-  if (lastUserActivity != null && lastUserActivity > startedAt) return "you are back at a Claude Code or Codex session";
+  if (lastUserActivity != null && lastUserActivity > startedAt) return "you are back at work with one of your agents";
   const s = windowsOf(start), c = windowsOf(snapshot);
   if (!snapshot || c.at == null || now - c.at > o.freshMs || !c.five) return "its usage is unknown";
   if ((s.five?.resetsAt && now >= s.five.resetsAt) || (s.five?.resetsAt && c.five.resetsAt && Math.abs(c.five.resetsAt - s.five.resetsAt) > 5 * MIN)) return "its 5-hour window has reset: the new one is yours";
@@ -203,7 +203,7 @@ export function leftoverGuard({ agent, read, lastUser, watching = () => true, st
       // Each start (a new one, or going on another time) measures from its own first reading.
       const u = usageAllows(snap, { now: now(), o }), last = lastUser();
       run = st.leftover = { agent, startedAt: now(), start: snap, last: snap, lastDay: Boolean(u.lastDay) };
-      if (last != null && now() - last < o.quietMs) return (why = "a Claude Code or Codex session of yours was at work in the last 30 minutes");
+      if (last != null && now() - last < o.quietMs) return (why = "you were at work with one of your agents in the last 30 minutes");
       return (why = u.why ?? judge());
     }
   };
@@ -241,7 +241,7 @@ export const leftoverStatusFile = (sharedDir) => join(sharedDir, "leftover-statu
 export function readLeftoverStatus(sharedDir) { try { return JSON.parse(readFileSync(leftoverStatusFile(sharedDir), "utf8")); } catch { return null; } }
 export function writeLeftoverStatus(sharedDir, s) { try { mkdirSync(sharedDir, { recursive: true }); writeFileSync(leftoverStatusFile(sharedDir), JSON.stringify(s)); } catch { /* status only */ } }
 
-/** When you were last at a Claude Code or Codex session (the watcher keeps it), or null. */
+/** When you were last at work with one of your agents (the watcher keeps it), or null. */
 export const userActiveFile = (sharedDir) => join(sharedDir, "user-active.json");
 export function readUserActive(sharedDir) { try { const n = Number(JSON.parse(readFileSync(userActiveFile(sharedDir), "utf8")).at); return Number.isFinite(n) ? n : null; } catch { return null; } }
 export function markUserActive(sharedDir, at = Date.now()) { try { mkdirSync(sharedDir, { recursive: true }); writeFileSync(userActiveFile(sharedDir), JSON.stringify({ at })); } catch { /* best effort */ } }

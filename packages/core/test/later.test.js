@@ -82,7 +82,7 @@ test("whether a saved task starts, each rule on its own", () => {
     [{ paused: true }, /paused/],
     [{ inHours: false }, /leftover-hours/],
     [{ relayRunning: true }, /another relay/],
-    [{ lastUserActivity: NOW - 29 * MIN }, /at work in the last 30 minutes/],
+    [{ lastUserActivity: NOW - 29 * MIN }, /at work with one of your agents in the last 30 minutes/],
     [{ lastUserActivity: null }, /hasn't yet seen 30 minutes/],
     [{ neverTouch: () => "/work" }, /never-touch/],
     [{ paidKey: () => "ANTHROPIC_API_KEY" }, /ANTHROPIC_API_KEY is set/],
@@ -203,7 +203,7 @@ test("you come back in the middle of a turn: the turn stops, its work is saved, 
   const ac = new AbortController();
   const a = { id: "aa", kind: "cli", capabilities: () => ({ agentMode: true, cost: { billing: "subscription" } }), async invoke(req, ctx) {
     writeFileSync(join(req.cwd, "steps.txt"), "half\n");
-    setTimeout(() => { why = back = "you are back at a Claude Code or Codex session"; ac.abort(); }, 50);
+    setTimeout(() => { why = back = "you are back at work with one of your agents"; ac.abort(); }, 50);
     await new Promise((_, no) => { const end = () => no(Object.assign(new Error("cancelled"), { code: "CANCELLED" })); if (ctx.signal?.aborted) end(); else ctx.signal?.addEventListener("abort", end, { once: true }); });
   } };
   const gw = await createGateway({ adapters: [a], detect: false, stateDir: join(dir, ".clibaton"), sharedStateDir: false, config: { targets: { aa: { adapter: "aa", provider: "aa" } } } });

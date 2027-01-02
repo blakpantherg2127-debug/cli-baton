@@ -373,7 +373,7 @@ export async function dashboardReport(gw, { cwds = [], projects = null, now = Da
     const ready = await prReady(r.repo, gw.env ?? process.env).catch(() => ({ ok: false, why: null }));
     r.prReady = ready.ok; r.prWhy = ready.ok ? null : ready.why ?? null;
   });
-  // Claude Code and Codex sessions that stopped at a usage limit and nothing finished: one click
+  // Sessions that stopped at a usage limit and nothing finished: one click
   // starts `relay --pickup` there (D-174). Sessions cli-baton ran itself are never offered.
   let stopped = [];
   if (sessions) {
@@ -616,7 +616,7 @@ const plainName=(s)=>/^(?!-)[\\w./+@-]+$/.test(String(s??"")),plainDir=(s)=>Bool
 function oc(r){return (r.outsideCode||[]).map((x)=>'<div class="muted outside">'+esc(x.agent||"An agent")+' says <code>'+esc(x.test)+'</code> fails because '+esc(x.reason)+'</div>').join("")}
 const NEXT={unavailable:1,stuck:1,unverified:1,"needs-review":1,"changes-requested":1,limit:1};
 const QUICKSTART="https://github.com/blakpantherg2127-debug/cli-baton/blob/main/docs/QUICKSTART.md";
-const STEPS=[["Check which agents are installed and signed in","cli-baton doctor","A ✓ for each agent it found. A missing one comes with the command that installs it."],["When Claude Code or Codex stops at its limit, carry on with another agent","cli-baton continue","Run it in the project's folder. <code>--show</code> first prints the handoff the next agent reads, and costs nothing."],["Give it a task to finish on its own branch, with tests after every turn",'cli-baton relay "Add a --json flag to the report command" --verify "npm test"',"Run it in a git project with tests. It shows up on this page as it runs."]];
+const STEPS=[["Check which agents are installed and signed in","cli-baton doctor","A ✓ for each agent it found. A missing one comes with the command that installs it."],["When an agent stops at its limit, carry on with another one","cli-baton continue","Run it in the project's folder. <code>--show</code> first prints the handoff the next agent reads, and costs nothing."],["Give it a task to finish on its own branch, with tests after every turn",'cli-baton relay "Add a --json flag to the report command" --verify "npm test"',"Run it in a git project with tests. It shows up on this page as it runs."]];
 function start(){return '<div class="card start"><b>Nothing here yet. Three steps to start:</b><ol>'+STEPS.map(([t,cmd,n])=>'<li>'+esc(t)+'<pre><code>'+esc(cmd)+'</code></pre>'+copy(cmd,"copy")+'<div class="muted">'+n+'</div></li>').join("")+'</ol><div class="muted">Every step, with what you should see: <a href="'+QUICKSTART+'" target="_blank" rel="noopener">the quickstart</a>. This page fills in as soon as a relay runs or an agent stops at its limit.</div></div>'}
 const prKey=(r)=>"pr|"+(r.path??"")+"|"+(r.ref??"");
 function prButton(r){const k=prKey(r),at=' data-path="'+esc(r.path)+'" data-id="'+esc(r.ref)+'"';

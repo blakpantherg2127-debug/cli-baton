@@ -129,7 +129,7 @@ test("hist reads the compacted rollout from Codex's folder by its thread id", as
   writeFileSync(join(day, "rollout-2026-12-20T14-00-00-0194a1b2-0000-7000-8000-0000000rc001.jsonl"), text());
   const gw = await createGateway(testGatewayOptions({ targets: {}, env: { HOME: h } }));
   try {
-    const hist = resolveHistory(gw, "0194a1b2", { cwd: h, env: { HOME: h } });
+    const hist = await resolveHistory(gw, "0194a1b2", { cwd: h, env: { HOME: h } });
     assert.equal(hist.from, "log");
     assert.equal(hist.turns.length, 7);
     assert.ok(buildSkeleton({ turns: hist.turns, notes: [], workspace: null }).goal);
