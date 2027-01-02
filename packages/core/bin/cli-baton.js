@@ -439,6 +439,14 @@ async function main() {
     const bad = unknownOptions(rest, new Set([...commandOptions(SELF_SOURCE, HELP, cmd), ...extra]), cmd);
     if (bad) { console.error(bad); return 2; }
   }
+  // The Mac app starts dashboard and watch with CLI_BATON_PARENT_PID (D-390): when the app ends, also when it is
+  // killed, they end too, as Windows' job object does for its app. It is taken out of the environment at once, so a
+  // relay either of them starts carries on after the app, as a task should.
+  if (process.env.CLI_BATON_PARENT_PID && ["dashboard", "watch"].includes(cmd)) {
+    const parent = Number(process.env.CLI_BATON_PARENT_PID);
+    delete process.env.CLI_BATON_PARENT_PID;
+    if (parent > 1) setInterval(() => { try { process.kill(parent, 0); } catch (e) { if (e.code !== "EPERM") process.exit(0); } }, 2000).unref();
+  }
   switch (cmd) {
     case "setup": {
       const ins = await import("../src/install.js");

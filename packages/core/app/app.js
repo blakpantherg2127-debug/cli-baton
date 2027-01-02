@@ -796,7 +796,12 @@ if (host) {
   host.addEventListener("message", (e) => {
     const m = e.data ?? {};
     if (m.type === "refresh") load();
-    else if (m.type === "host") { hostInfo = m; if (page === "settings") renderSheet(); }
+    else if (m.type === "host") {
+      hostInfo = m;
+      // A Mac window's see-through title bar: the page keeps its height free for the window's buttons (D-388).
+      document.documentElement.style.setProperty("--win-top", `${Math.max(0, Math.min(60, Number(m.top) || 0))}px`);
+      if (page === "settings") renderSheet();
+    }
     else if (m.type === "update") { updateSaid = m; if (page === "settings") renderSheet(); }
     // The window's own menu (a Mac's Cmd+comma opens Settings, D-382): only the pages the bar has.
     else if (m.type === "go" && ["home", "settings"].includes(m.page) && !panel) go(m.page);
