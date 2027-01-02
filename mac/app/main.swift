@@ -260,6 +260,9 @@ final class Page: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMessageH
 
     func userContentController(_ ucc: WKUserContentController, didReceive message: WKScriptMessage) {
         let origin = message.frameInfo.securityOrigin
+        // The app's own "couldn't start" screen (loaded from a string, with no address) may ask for a report, and nothing else.
+        if message.frameInfo.isMainFrame, origin.host.isEmpty, view.url == nil || view.url?.scheme == "about",
+           let m = message.body as? [String: Any], m["type"] as? String == "copy-report" { app?.heard("copy-report", m, from: self); return }
         guard message.frameInfo.isMainFrame, origin.protocol == "http", origin.host == "127.0.0.1", origin.port == app?.engine?.base?.port ?? -1,
               let m = message.body as? [String: Any], let type = m["type"] as? String else { return }
         app?.heard(type, m, from: self)
@@ -442,6 +445,50 @@ enum Updates {
     }
 }
 
+// MARK: - Copy a report
+
+/// "Copy a report", on the screens that say something went wrong: built by the engine (`cli-baton app-report`, D-389),
+/// the same rules as the Windows app's, and put on the clipboard only. When the engine can't run, the app still
+/// copies its own version, macOS's and why it couldn't start, with no log lines, since nothing cleaned them.
+enum Report {
+    static var macOS: String {
+        let v = ProcessInfo.processInfo.operatingSystemVersion
+        var size = 0; sysctlbyname("hw.machine", nil, &size, nil, 0)
+        var machine = [CChar](repeating: 0, count: max(size, 1)); sysctlbyname("hw.machine", &machine, &size, nil, 0)
+        return "macOS \(v.majorVersion).\(v.minorVersion).\(v.patchVersion) (\(String(cString: machine)))"
+    }
+
+    /// The engine's report, or nil when it couldn't make one within 20 seconds.
+    static func fromEngine(_ e: Engine, log: String) -> String? {
+        guard FileManager.default.isExecutableFile(atPath: e.node) else { return nil }
+        let p = Process()
+        p.executableURL = URL(fileURLWithPath: e.node)
+        p.arguments = [e.entry, "app-report", "--log", log, "--lines", Bundle.main.resourceURL!.appendingPathComponent("report-lines.txt").path, "--app", "the Mac app \(AppDelegate.version)", "--system", macOS]
+        p.environment = e.environment()
+        let out = Pipe(); p.standardOutput = out; p.standardError = FileHandle.nullDevice; p.standardInput = FileHandle.nullDevice
+        guard (try? p.run()) != nil else { return nil }
+        var data = Data()
+        let h = out.fileHandleForReading, deadline = Date().addingTimeInterval(20)
+        while p.isRunning && Date() < deadline { data.append(h.availableData) }
+        if p.isRunning { p.terminate(); return nil }
+        data.append(h.readDataToEndOfFile())
+        guard p.terminationStatus == 0, let text = String(data: data, encoding: .utf8), text.hasPrefix("cli-baton ") else { return nil }
+        return text
+    }
+
+    static func build(engine: Engine?, problem: String?, log: String = Log.url.path) -> String {
+        if let e = engine, let text = fromEngine(e, log: log) { return text + (problem.map { "What the app said: \($0)\n" } ?? "") }
+        return "cli-baton \(AppDelegate.version), the Mac app\n\(macOS)\nWhy it couldn't start: \(problem ?? "its own part (the engine) couldn't run")\nNo lines of its log: cli-baton's own part couldn't clean them of names, folders and keys.\n"
+    }
+
+    static func copy(engine: Engine?, problem: String?) {
+        let text = build(engine: engine, problem: problem)
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(text, forType: .string)
+        Log.write("a report was copied (\(text.count) characters)")
+    }
+}
+
 // MARK: - The app
 
 final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDelegate {
@@ -569,7 +616,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     }
 
     func showProblem(_ text: String) {
-        let html = "<!doctype html><meta charset=utf-8><body style='margin:0;display:grid;place-items:center;height:100vh;background:#0e1221;color:#e8ecf6;font:15px -apple-system,sans-serif'><div style='max-width:32em;padding:24px'><h1 style='font-size:20px;font-weight:600'>cli-baton couldn't start</h1><p>\(AppDelegate.escape(text))</p><p>Quit cli-baton and open it again. If it stays like this, the log is in ~/Library/Logs/cli-baton.</p></div>"
+        let html = "<!doctype html><meta charset=utf-8><body style='margin:0;display:grid;place-items:center;height:100vh;background:#0e1221;color:#e8ecf6;font:15px -apple-system,sans-serif'><div style='max-width:32em;padding:24px'><h1 style='font-size:20px;font-weight:600'>cli-baton couldn't start</h1><p>\(AppDelegate.escape(text))</p><p>Quit cli-baton and open it again. If it stays like this, the log is in ~/Library/Logs/cli-baton.</p><p style='margin-top:22px'><button id=r style='font:inherit;padding:10px 18px;border-radius:10px;border:1px solid #a8c4ff;background:#1a2466;color:#fff;cursor:pointer'>Copy a report</button></p><p id=rs style='font-size:14px'>For asking for help: the version, the macOS version and the last lines of the log, without your names, folders, projects or keys. It only goes to your clipboard; you choose where to paste it.</p><script>document.getElementById('r').onclick=function(){window.webkit.messageHandlers.cliBaton.postMessage({type:'copy-report'});document.getElementById('rs').textContent='Copied. Paste it where you ask for help; nothing was sent.';};</script></div>"
         page?.view.loadHTMLString(html, baseURL: nil)
         if let out = options.smokeTest { smokeDone(out, ok: false, note: text) }
     }
@@ -677,6 +724,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             Updates.run([])
         case "uninstall":
             askUninstall()
+        case "copy-report":
+            Report.copy(engine: engine, problem: engine?.problem)
         case "state":
             let mood = m["mood"] as? String ?? "idle", headline = m["headline"] as? String ?? ""
             self.mood = mood
@@ -699,8 +748,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     }
 
     func sendHost(_ to: Page) {
-        // Copy a report isn't in the Mac app yet (report: false): the page leaves its button out.
-        to.send(["type": "host", "version": AppDelegate.version, "autostart": Login.on, "installed": AppDelegate.installed, "system": "mac", "report": false,
+        to.send(["type": "host", "version": AppDelegate.version, "autostart": Login.on, "installed": AppDelegate.installed, "system": "mac",
                  "top": to.panel ? 0 : Int(titleBarHeight.rounded(.up))])
     }
 
@@ -843,6 +891,14 @@ if argv.count >= 4, argv[1] == "--update-test" {
 if argv.count >= 3, argv[1] == "--login-test" {
     Login.set(argv[2] == "on")
     print("\(Login.on ? "on" : "off") \(Login.file.path)")
+    exit(0)
+}
+
+// For CI: the report Copy a report makes, from a given log, as the app makes it (--report-test app.log out.txt).
+if CommandLine.arguments.count >= 4, CommandLine.arguments[1] == "--report-test" {
+    let e = Engine()
+    let text = Report.build(engine: e, problem: FileManager.default.isExecutableFile(atPath: e.node) ? nil : "cli-baton's own Node isn't in the app (\(e.node))", log: CommandLine.arguments[2])
+    try? text.write(toFile: CommandLine.arguments[3], atomically: true, encoding: .utf8)
     exit(0)
 }
 

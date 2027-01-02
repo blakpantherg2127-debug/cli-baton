@@ -67,6 +67,10 @@ rm -rf "$engine/node_modules/cli-baton" "$engine/node_modules/cli-baton-jobs" "$
 version=$(node -p 'require(process.argv[1]).version' "$ROOT/packages/core/package.json")
 printf '{"app":"mac","version":"%s"}\n' "$version" > "$engine/.cli-baton-app.json"
 cp "$ROOT/LICENSE" "$APP/Contents/Resources/licenses/cli-baton-LICENSE.txt"
+# What cli-baton's own messages look like, read from its source, for Copy a report (D-347, D-389). The list needs the
+# TypeScript parser, pinned in the lock file with the repository's other tools.
+[ -d "$ROOT/node_modules/typescript" ] || ( cd "$ROOT" && npm ci --ignore-scripts --no-audit --no-fund --loglevel=error )
+node "$ROOT/windows/report-lines.mjs" "$APP/Contents/Resources/report-lines.txt"
 # The install line's script, which the app runs to update and to uninstall itself (D-384).
 cp "$ROOT/scripts/install-app.sh" "$APP/Contents/Resources/install-app.sh"
 

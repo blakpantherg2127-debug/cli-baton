@@ -4,10 +4,10 @@ name: mac-app
 # scarce, so this runs only when the Mac app or the app's page changes, on main after a merge, and by hand.
 on:
   pull_request:
-    paths: ["mac/**", "packages/core/app/**", "packages/core/src/app-*.js", "packages/core/src/dashboard.js", "packages/core/src/words.js", "windows/make-icon.mjs", "scripts/mac-picture.sh", "scripts/install-app.sh", "scripts/mac-install-check.sh", "scripts/mac-smoke-check.mjs", "scripts/mac-app-settings.sh", ".github/workflows/mac-app.yml"]
+    paths: ["mac/**", "packages/core/app/**", "packages/core/src/app-*.js", "packages/core/src/dashboard.js", "packages/core/src/words.js", "windows/make-icon.mjs", "scripts/mac-picture.sh", "scripts/install-app.sh", "scripts/mac-install-check.sh", "scripts/mac-smoke-check.mjs", "scripts/mac-app-settings.sh", "scripts/mac-report-check.sh", "packages/core/src/app-report.js", "windows/report-lines.mjs", ".github/workflows/mac-app.yml"]
   push:
     branches: [main]
-    paths: ["mac/**", "packages/core/app/**", "packages/core/src/app-*.js", "packages/core/src/dashboard.js", "packages/core/src/words.js", "windows/make-icon.mjs", "scripts/mac-picture.sh", "scripts/install-app.sh", "scripts/mac-install-check.sh", "scripts/mac-smoke-check.mjs", "scripts/mac-app-settings.sh", ".github/workflows/mac-app.yml"]
+    paths: ["mac/**", "packages/core/app/**", "packages/core/src/app-*.js", "packages/core/src/dashboard.js", "packages/core/src/words.js", "windows/make-icon.mjs", "scripts/mac-picture.sh", "scripts/install-app.sh", "scripts/mac-install-check.sh", "scripts/mac-smoke-check.mjs", "scripts/mac-app-settings.sh", "scripts/mac-report-check.sh", "packages/core/src/app-report.js", "windows/report-lines.mjs", ".github/workflows/mac-app.yml"]
   workflow_dispatch:
 
 permissions:
@@ -90,6 +90,8 @@ jobs:
           done
       - name: Settings in the app - open at login, and which releases an update takes
         run: bash scripts/mac-app-settings.sh "$RUNNER_TEMP/out/cli-baton.app" ${{ matrix.arch }}
+      - name: Copy a report keeps names, folders, projects, prompts and keys out, and says something without the engine
+        run: bash scripts/mac-report-check.sh "$RUNNER_TEMP/out/cli-baton.app"
       - name: Package the zip and the .dmg, each with its SHA-256
         run: bash mac/package.sh --app "$RUNNER_TEMP/out/cli-baton.app" --arch ${{ matrix.arch }} --out "$RUNNER_TEMP/release"
       - name: The install line and the .dmg from a browser, as a newcomer meets them
