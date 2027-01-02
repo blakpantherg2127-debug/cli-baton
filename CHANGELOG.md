@@ -3,6 +3,21 @@
 All notable changes to the packages in this repo. Versions follow [semver](https://semver.org);
 before 1.0, minor versions may change the API.
 
+## 0.2.1 (2027-01-02)
+
+### cli-baton
+- **The app is easier to read in a small window** (`scripts/app-screens/shoot.mjs`): the name of a finished task has
+  its row to itself, with the buttons under it; words that an open page reaches step back instead of showing cut in
+  half; and a name on the timeline is never half under the lens.
+- **The app's timeline shows the agent that stopped, too** (`test/app-page.test.js`): when cli-baton takes over a
+  session, the line starts with a bar for that session, from its last pause to where it stopped, and the agents that
+  went on come after it. A message with Undo is one row in a small window, with the button beside the words.
+- **The warning before a limit comes only while that limit still counts** (`test/limit-soon.test.js`): an older reading
+  that Codex copied into a new log could repeat the warning after the limit had already reset.
+- **One place for the version** (`src/version.js`, `test/app-release.test.js`): reports, sessions and programs that ask
+  are told the version in `package.json`, and a test checks that the Windows app, its installer and the lock file
+  carry the same one.
+
 ## 0.2.0 (2026-12-30)
 
 ### cli-baton

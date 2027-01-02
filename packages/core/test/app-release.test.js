@@ -3,7 +3,8 @@
 // update check compares the release's tag with its own version, so the two must agree.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { readFileSync, readdirSync } from "node:fs";
+import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const root = fileURLToPath(new URL("../../../", import.meta.url));
@@ -19,6 +20,24 @@ test("the app, its installer and cli-baton carry one version", () => {
       assert.equal(m[1], version, `${f}'s ${what} is ${m[1]}, cli-baton is ${version}`);
     }
   }
+  for (const f of ["windows/app/app.manifest", "windows/setup/setup.manifest"]) {
+    assert.equal(read(f).match(/<assemblyIdentity version="([\d.]+)" name="cli-baton/)?.[1], `${version}.0`, f);
+  }
+  const lock = JSON.parse(read("package-lock.json")).packages["packages/core"].version;
+  assert.equal(lock, version, "package-lock.json");
+});
+
+// The version was typed by hand in five files, which a release that changes package.json would have left behind:
+// a problem report would then name the version before it.
+test("reports, sessions and programs that ask are told the version in package.json", async () => {
+  const typed = [];
+  for (const f of readdirSync(root + "packages/core/src", { recursive: true }).filter((f) => f.endsWith(".js"))) {
+    if (/\bversion\s*[:=]\s*["']\d+\.\d+\.\d+["']/.test(readFileSync(join(root, "packages/core/src", f), "utf8"))) typed.push(f);
+  }
+  assert.deepEqual(typed, [], "a version typed by hand");
+  // The release build runs this file before any package is installed, so it imports nothing that needs one.
+  const { VERSION } = await import("../src/version.js");
+  assert.equal(VERSION, JSON.parse(read("packages/core/package.json")).version);
 });
 
 test("the release workflow starts only by hand, reads only, and publishes nothing", () => {

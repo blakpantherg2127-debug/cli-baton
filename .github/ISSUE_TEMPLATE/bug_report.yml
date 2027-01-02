@@ -23,7 +23,7 @@ body:
     attributes:
       label: Versions
       description: cli-baton, Node, OS, and the CLIs involved (`cli-baton doctor` shows them).
-      placeholder: "cli-baton 0.2.0, Node 22.12, Windows 11, claude 2.1.319, codex 0.162.1"
+      placeholder: "cli-baton 0.2.1, Node 22.13, Windows 11, claude 2.1.319, codex 0.162.1"
     validations:
       required: true
   - type: textarea
