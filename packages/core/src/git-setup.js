@@ -6,6 +6,8 @@
 // .gitignore is proposed only where there is none, and one that is there is never changed. Without a git name and
 // email, that one commit gets a neutral local one, and the person's git settings stay as they are. When a step
 // fails, what the press made is taken away again, and nothing else.
+import { realGit } from "./mac-git.js";
+import { gitLink } from "./app-view.js";
 import { mkdtempSync, rmSync, existsSync, appendFileSync, mkdirSync, writeFileSync } from "node:fs";
 import { readFile, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -27,7 +29,7 @@ const NOISE = new Set([".DS_Store", "Thumbs.db", "desktop.ini"]);
 const MAX_FILES = 20000, READ_LIMIT = 1024 * 1024, MB = 1024 * 1024;
 const HAND = "Make it a git project yourself in a terminal: name what to leave out in a .gitignore file first, then run git init, git add -A and git commit -m start in the folder.";
 
-const GET_GIT = process.platform === "win32" ? { label: "Get Git for Windows", url: "https://git-scm.com/install/windows" } : { label: "Get Git", url: "https://git-scm.com/downloads" };
+const GET_GIT = gitLink(process.platform);
 // Lets other requests through between steps: looking at a folder never holds up the dashboard.
 const breathe = () => new Promise((ok) => setImmediate(ok));
 const sizeWords = (b) => (b >= 1024 * MB ? `${Math.round(b / 1024 / MB)} GB` : b >= MB ? `${Math.round(b / MB)} MB` : `${b} bytes`);
@@ -49,7 +51,8 @@ export function ignoreLine(path) {
  */
 export async function gitSetupPlan(dir, { env = process.env, maxFile = 100 * MB, maxTotal = 1024 * MB } = {}) {
   const plan = { refuse: null, git: true, files: [], bytes: 0, leftOut: [], gitignore: null };
-  const bin = findExecutable("git", env);
+  // On a Mac without Apple's tools, Apple's stand-in and cli-baton's own aren't a git (D-393).
+  const bin = realGit({ env });
   if (!bin) return { ...plan, git: false, refuse: "Git isn't on this computer. cli-baton keeps every step of the work with it, on a branch of its own, so it is needed.", getGit: GET_GIT };
   const no = notOneProject(dir);
   if (no) return { ...plan, refuse: `This folder can't be one project: ${no}. Open the project's own folder in your agent and work there.` };

@@ -40,6 +40,26 @@ test("a missing agent gets its download page, and git its own when it is missing
   assert.equal(v.git.link.url, "https://git-scm.com/install/windows");
 });
 
+test("on a Mac, a missing Codex and Git get the Mac's download pages, not Windows' (D-382)", () => {
+  const v = firstStart({ agents: [row("claude", false), row("codex", false)], git: false, system: "darwin" });
+  assert.deepEqual(v.agents.find((a) => a.name === "Claude Code").link, { label: "Get the Claude app", url: "https://claude.com/download" });
+  assert.deepEqual(v.agents.find((a) => a.name === "Codex").link, { label: "Get the Codex app", url: "https://chatgpt.com/codex" });
+  assert.deepEqual(v.git.link, { label: "Get Git for a Mac", url: "https://git-scm.com/install/mac" });
+  for (const x of [...v.agents.map((a) => a.link), v.git.link]) assert.doesNotMatch(`${x.label} ${x.url}`, /windows/i);
+});
+
+test("the page speaks to a Mac window too: WKWebView's messages, and a Mac's words for starting at login (D-382)", async () => {
+  const { readFileSync } = await import("node:fs");
+  const page = readFileSync(new URL("../app/app.js", import.meta.url), "utf8");
+  assert.match(page, /window\.webkit\?\.messageHandlers\?\.cliBaton/, "the Mac window's message handler");
+  assert.match(page, /window\.cliBatonHost = /, "how the Mac window answers the page");
+  assert.match(page, /"Open at login"/);
+  // The window can go to any page of the bar (the page it was on comes back after it was let go), and nowhere else.
+  assert.match(page, /m\.type === "go" && barPages\(\)\.includes\(m\.page\)/, "the window goes only to a page the bar has");
+  assert.match(page, /Waits in the menu bar from when you log in/);
+  for (const line of page.split("\n").filter((l) => /"Start with Windows"|Windows' version|by the clock from/.test(l))) assert.match(line, /onMac/, line.trim().slice(0, 120));
+});
+
 test("only the agents whose app brings them say so; the others say where to get them", () => {
   // The Claude and Codex apps carry a copy cli-baton finds (D-262). Antigravity's app doesn't, and Gemini
   // CLI has no app at all.
@@ -96,6 +116,7 @@ test("/setup.json and /setup-done: what the first start shows, and marking it se
     assert.equal(typeof d.git, "boolean");
     assert.equal(d.seen, false);
     assert.equal(d.takeover, false);
+    assert.equal(d.system, process.platform, "which system it runs on, so the page links to the right downloads (D-382)");
     assert.equal((await fetch(s.url + "/setup-done", { method: "POST", headers: h, body: "{}" })).status, 200);
     assert.equal(existsSync(join(shared, "setup.json")), true);
     assert.equal((await (await fetch(s.url + "/setup.json", { headers: h })).json()).seen, true);

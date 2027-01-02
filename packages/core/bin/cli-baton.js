@@ -439,6 +439,16 @@ async function main() {
     const bad = unknownOptions(rest, new Set([...commandOptions(SELF_SOURCE, HELP, cmd), ...extra]), cmd);
     if (bad) { console.error(bad); return 2; }
   }
+  // A Mac without Apple's command line tools: /usr/bin/git would open Apple's install window at every call (D-393).
+  if (process.platform === "darwin") { try { (await import("../src/mac-git.js")).guardAppleGit(); } catch { /* never block a command on it */ } }
+  // The Mac app starts dashboard and watch with CLI_BATON_PARENT_PID (D-390): when the app ends, also when it is
+  // killed, they end too, as Windows' job object does for its app. It is taken out of the environment at once, so a
+  // relay either of them starts carries on after the app, as a task should.
+  if (process.env.CLI_BATON_PARENT_PID && ["dashboard", "watch"].includes(cmd)) {
+    const parent = Number(process.env.CLI_BATON_PARENT_PID);
+    delete process.env.CLI_BATON_PARENT_PID;
+    if (parent > 1) setInterval(() => { try { process.kill(parent, 0); } catch (e) { if (e.code !== "EPERM") process.exit(0); } }, 2000).unref();
+  }
   switch (cmd) {
     case "setup": {
       const ins = await import("../src/install.js");
@@ -1651,6 +1661,15 @@ Then run \`${SELF} detect\` again. \`${SELF} doctor\` explains anything that loo
       // Said once, not under every provider with no signal (found for real, D-218: three times in a row).
       if (quiet) console.log("\n· no signal yet: Claude Code, Codex and Antigravity are asked live; the others say nothing until they hit a limit.");
       await gw.close();
+      return 0;
+    }
+    case "app-report": {
+      // For the apps' Copy a report (D-389): their version and the system's, then the last lines of their log with
+      // names, folders, quoted words and keys taken out. Printed only; the app puts it on the clipboard.
+      const { appReport } = await import("../src/app-report.js");
+      const version = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")).version;
+      const head = [`cli-baton ${version}, ${flag("--app") ?? "the app"}`, ...(flag("--system") ? [flag("--system")] : [])];
+      process.stdout.write(appReport({ head, log: flag("--log"), lines: flag("--lines") ?? process.env.CLI_BATON_REPORT_LINES }));
       return 0;
     }
     case "report": {

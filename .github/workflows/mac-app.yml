@@ -1,0 +1,194 @@
+name: mac-app
+
+# The Mac app (D-383), built and started on GitHub's Mac machines: Apple silicon and Intel. Once it is built, every
+# check runs even after one fails or takes too long, so one run on the few Mac machines says all it can. Mac machines are
+# scarce, so this runs only when the Mac app or the app's page changes, on main after a merge, and by hand.
+on:
+  pull_request:
+    paths: ["mac/**", "packages/core/app/**", "packages/core/src/app-*.js", "packages/core/src/dashboard.js", "packages/core/src/words.js", "windows/make-icon.mjs", "scripts/mac-picture.sh", "scripts/install-app.sh", "scripts/mac-install-check.sh", "scripts/mac-smoke-check.mjs", "scripts/mac-app-settings.sh", "scripts/mac-report-check.sh", "packages/core/src/app-report.js", "windows/report-lines.mjs", "scripts/mac-hard-checks.sh", "windows/test/stand-in-engine.mjs", "windows/test/many-projects.mjs", ".github/workflows/mac-app.yml"]
+  push:
+    branches: [main]
+    paths: ["mac/**", "packages/core/app/**", "packages/core/src/app-*.js", "packages/core/src/dashboard.js", "packages/core/src/words.js", "windows/make-icon.mjs", "scripts/mac-picture.sh", "scripts/install-app.sh", "scripts/mac-install-check.sh", "scripts/mac-smoke-check.mjs", "scripts/mac-app-settings.sh", "scripts/mac-report-check.sh", "packages/core/src/app-report.js", "windows/report-lines.mjs", "scripts/mac-hard-checks.sh", "windows/test/stand-in-engine.mjs", "windows/test/many-projects.mjs", ".github/workflows/mac-app.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: mac-app-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  window:
+    name: the Mac app, built and started (${{ matrix.arch }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: macos-latest, arch: arm64 }
+          - { os: macos-26-intel, arch: x64 }
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          cache: npm
+      - name: Build (Apple's Swift compiler; Node checked against mac/pins.json; signed ad hoc)
+        run: bash mac/build.sh --out "$RUNNER_TEMP/out" --arch ${{ matrix.arch }} && mkdir -p "$RUNNER_TEMP/pics"
+      - name: The welcome page in WebKit, with no agent installed, in a window of 1024 x 642
+        if: ${{ !cancelled() }}
+        timeout-minutes: 8
+        run: |
+          set -eu
+          T="$RUNNER_TEMP/welcome"; mkdir -p "$T"
+          export CLI_BATON_STATE_DIR="$T/state" CLI_BATON_CONFIG_DIR="$T/config" CLI_BATON_HOME="$T/no-install" CLI_BATON_NO_APP_COPIES=1
+          APP="$RUNNER_TEMP/out/cli-baton.app/Contents/MacOS/cli-baton"
+          "$APP" --smoke-test "$T/smoke.json" --size 1024x642 &
+          pid=$!
+          bash scripts/mac-picture.sh "$T/smoke.json" "$RUNNER_TEMP/pics/welcome-window.png" || true
+          wait $pid || true
+          cat "$T/smoke.json"
+          cp "$T/smoke.json.png" "$RUNNER_TEMP/pics/welcome-page.png" 2>/dev/null || true
+          cp "$T/smoke.json.panel.png" "$RUNNER_TEMP/pics/welcome-panel.png" 2>/dev/null || true
+          node scripts/mac-smoke-check.mjs "$T/smoke.json"
+      - name: Closed, and opened again from the menu bar and from the Dock, the page is where it was
+        if: ${{ !cancelled() }}
+        timeout-minutes: 8
+        run: |
+          set -eu
+          T="$RUNNER_TEMP/reopen"; mkdir -p "$T"
+          export CLI_BATON_STATE_DIR="$T/state" CLI_BATON_CONFIG_DIR="$T/config" CLI_BATON_HOME="$T/no-install" CLI_BATON_NO_APP_COPIES=1
+          "$RUNNER_TEMP/out/cli-baton.app/Contents/MacOS/cli-baton" --smoke-test "$T/smoke.json" --reopen-test || true
+          node scripts/mac-smoke-check.mjs "$T/smoke.json" --reopen
+      - name: Minimized, and hidden with Cmd+H, the page is kept and comes back where it was at once
+        if: ${{ !cancelled() }}
+        timeout-minutes: 8
+        run: |
+          set -eu
+          T="$RUNNER_TEMP/return"; mkdir -p "$T"
+          export CLI_BATON_STATE_DIR="$T/state" CLI_BATON_CONFIG_DIR="$T/config" CLI_BATON_HOME="$T/no-install" CLI_BATON_NO_APP_COPIES=1
+          "$RUNNER_TEMP/out/cli-baton.app/Contents/MacOS/cli-baton" --smoke-test "$T/smoke.json" --return-test || true
+          node scripts/mac-smoke-check.mjs "$T/smoke.json" --return
+      - name: Home with an agent working (stand-in agents), in the smallest window and a large one
+        if: ${{ !cancelled() }}
+        timeout-minutes: 8
+        run: |
+          set -eu
+          T="$RUNNER_TEMP/working"; mkdir -p "$T/state" "$T/fake" "$T/shop"
+          export CLI_BATON_STATE_DIR="$T/state" CLI_BATON_CONFIG_DIR="$T/config" CLI_BATON_HOME="$T/no-install" CLI_BATON_NO_APP_COPIES=1
+          export CLAUDE_BIN="$PWD/packages/core/src/testing/fake-cli.mjs" CODEX_BIN="$PWD/packages/core/src/testing/fake-cli.mjs" FAKE_CLI_STATE="$T/fake" FAKE_CLI_SCENARIO="$T/scenario.json"
+          printf '{"codex":{"default":{"mode":"ok","delayMs":240000,"append":"notes.txt"}},"claude":{"default":"quota"}}\n' > "$FAKE_CLI_SCENARIO"
+          echo '{"at":0}' > "$T/state/setup.json"
+          cd "$T/shop"
+          printf '{"name":"shop","private":true,"scripts":{"test":"node test.js"}}\n' > package.json
+          printf "console.log('# pass 1'); console.log('# fail 0');\n" > test.js
+          git init -q && git add -A && git -c user.name=s -c user.email=s@example.invalid commit -qm start
+          # The app's own Node and engine: this checkout's packages aren't installed on this machine.
+          "$RUNNER_TEMP/out/cli-baton.app/Contents/Resources/node/bin/node" "$RUNNER_TEMP/out/cli-baton.app/Contents/Resources/engine/packages/core/bin/cli-baton.js" relay "show the delivery date at checkout" --verify "npm test" --on codex --no-verify-requirements > "$T/relay.log" 2>&1 &
+          cd "$GITHUB_WORKSPACE"
+          APP="$RUNNER_TEMP/out/cli-baton.app/Contents/MacOS/cli-baton"
+          for size in 380x480 1280x800; do
+            "$APP" --smoke-test "$T/$size.json" --size $size --wait-for running &
+            pid=$!
+            bash scripts/mac-picture.sh "$T/$size.json" "$RUNNER_TEMP/pics/working-$size.png" || true
+            wait $pid || true
+            node scripts/mac-smoke-check.mjs "$T/$size.json"
+          done
+          cp "$T/1280x800.json.panel.png" "$RUNNER_TEMP/pics/working-panel.png" 2>/dev/null || true
+      - name: The menu bar icon for each state, on a light and a dark menu bar, at double resolution
+        if: ${{ !cancelled() }}
+        timeout-minutes: 8
+        run: |
+          for mood in first running waiting needs-you paused offline; do
+            "$RUNNER_TEMP/out/cli-baton.app/Contents/MacOS/cli-baton" --icon-shot $mood "$RUNNER_TEMP/pics/icon-$mood.png"
+            echo "$mood: $(cat "$RUNNER_TEMP/pics/icon-$mood.png.txt")"
+          done
+      - name: Settings in the app - open at login, and which releases an update takes
+        if: ${{ !cancelled() }}
+        timeout-minutes: 8
+        run: bash scripts/mac-app-settings.sh "$RUNNER_TEMP/out/cli-baton.app" ${{ matrix.arch }}
+      - name: Copy a report keeps names, folders, projects, prompts and keys out, and says something without the engine
+        if: ${{ !cancelled() }}
+        timeout-minutes: 8
+        run: bash scripts/mac-report-check.sh "$RUNNER_TEMP/out/cli-baton.app"
+      - name: Package the zip and the .dmg, each with its SHA-256
+        if: ${{ !cancelled() }}
+        timeout-minutes: 8
+        run: bash mac/package.sh --app "$RUNNER_TEMP/out/cli-baton.app" --arch ${{ matrix.arch }} --out "$RUNNER_TEMP/release"
+      - name: The install line and the .dmg from a browser, as a newcomer meets them
+        if: ${{ !cancelled() }}
+        timeout-minutes: 8
+        run: bash scripts/mac-install-check.sh "$RUNNER_TEMP/release" ${{ matrix.arch }} "$RUNNER_TEMP/pics"
+      - name: When it can't start, the reason stays on the window, also after its page was let go
+        if: ${{ !cancelled() }}
+        timeout-minutes: 8
+        run: bash scripts/mac-hard-checks.sh stopped "$RUNNER_TEMP/out/cli-baton.app" "$RUNNER_TEMP/hard-stopped"
+      - name: With its log on a full disk, it still starts
+        if: ${{ !cancelled() }}
+        timeout-minutes: 8
+        run: bash scripts/mac-hard-checks.sh full "$RUNNER_TEMP/out/cli-baton.app" "$RUNNER_TEMP/hard-full"
+      - name: A cli-baton installed from the terminal is used only when it can serve the window's page
+        if: ${{ !cancelled() }}
+        timeout-minutes: 8
+        run: bash scripts/mac-hard-checks.sh install "$RUNNER_TEMP/out/cli-baton.app" "$RUNNER_TEMP/hard-install"
+      - name: TERM, as the install line sends it, quits the app with its dashboard and watcher
+        if: ${{ !cancelled() }}
+        timeout-minutes: 8
+        run: bash scripts/mac-hard-checks.sh term "$RUNNER_TEMP/out/cli-baton.app" "$RUNNER_TEMP/hard-term"
+      - name: Agents set up in ~/.zshrc (nvm, fnm, bun, pnpm) are found, past a greeting, and a .zshrc that hangs doesn't stop it
+        if: ${{ !cancelled() }}
+        timeout-minutes: 8
+        run: bash scripts/mac-hard-checks.sh shell "$RUNNER_TEMP/out/cli-baton.app" "$RUNNER_TEMP/hard-shell"
+      - name: With 200 projects and 1,000 finished tasks, the window opens about as fast as with nothing
+        if: ${{ !cancelled() }}
+        timeout-minutes: 8
+        run: bash scripts/mac-hard-checks.sh many "$RUNNER_TEMP/out/cli-baton.app" "$RUNNER_TEMP/hard-many"
+      - name: A task that is running carries on when the app is killed; its dashboard and watcher end with it
+        if: ${{ !cancelled() }}
+        timeout-minutes: 8
+        run: bash scripts/mac-hard-checks.sh crash "$RUNNER_TEMP/out/cli-baton.app" "$RUNNER_TEMP/hard-crash"
+      - name: A slow first start says Starting at once, not an empty window
+        if: ${{ !cancelled() }}
+        timeout-minutes: 8
+        run: |
+          bash scripts/mac-hard-checks.sh slow "$RUNNER_TEMP/out/cli-baton.app" "$RUNNER_TEMP/hard-slow"
+          cp "$RUNNER_TEMP/hard-slow/smoke.json.starting.png" "$RUNNER_TEMP/pics/slow-start.png" 2>/dev/null || true
+      - name: When its dashboard or watcher stops, it starts again
+        if: ${{ !cancelled() }}
+        timeout-minutes: 8
+        run: bash scripts/mac-hard-checks.sh again "$RUNNER_TEMP/out/cli-baton.app" "$RUNNER_TEMP/hard-again"
+      - name: Hidden at login, it uses close to no processor
+        if: ${{ !cancelled() }}
+        timeout-minutes: 8
+        run: bash scripts/mac-hard-checks.sh idle "$RUNNER_TEMP/out/cli-baton.app" "$RUNNER_TEMP/hard-idle"
+      - name: Memory, with the window open, hidden (the page let go) and open again
+        if: ${{ !cancelled() }}
+        timeout-minutes: 8
+        run: bash scripts/mac-hard-checks.sh memory "$RUNNER_TEMP/out/cli-baton.app" "$RUNNER_TEMP/hard-memory"
+      - name: Hidden for a while, the menu bar icon still shows within a minute that an agent stopped at its limit
+        if: ${{ !cancelled() }}
+        timeout-minutes: 15
+        # Two minutes on a pull request, the full ten on main and by hand: Mac machines are few.
+        env:
+          CLI_BATON_CHECK_HIDDEN_SECONDS: ${{ github.event_name == 'pull_request' && '120' || '600' }}
+        run: bash scripts/mac-hard-checks.sh icon "$RUNNER_TEMP/out/cli-baton.app" "$RUNNER_TEMP/hard-icon"
+      - name: The pictures, in the log (artifacts can't always be opened where they're looked at)
+        if: always()
+        run: |
+          for f in "$RUNNER_TEMP"/pics/*.png; do
+            [ -f "$f" ] || continue
+            echo "picture $(basename "$f") $(wc -c < "$f") bytes"
+            echo "-----BEGIN $(basename "$f")-----"; base64 -i "$f" | fold -w 76; echo "-----END $(basename "$f")-----"
+          done
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: mac-app-${{ matrix.arch }}
+          path: |
+            ${{ runner.temp }}/release/*
+            ${{ runner.temp }}/pics/*.png
+          if-no-files-found: ignore

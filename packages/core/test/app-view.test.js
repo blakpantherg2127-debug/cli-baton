@@ -456,6 +456,12 @@ test("a full drive or a file held by another program is said plainly, with what 
   assert.equal(plainError("EBUSY: resource busy or locked, rename 'a' -> 'b'"), "Another program is using one of cli-baton's files, often antivirus checking it. Try again in a moment.");
   assert.equal(plainError("EPERM: operation not permitted, open 'x'"), "Another program is using one of cli-baton's files, often antivirus checking it. Try again in a moment.");
   assert.equal(plainError("no such setting"), "no such setting");
+  // On a Mac, EPERM and git's "Operation not permitted" mean macOS keeps cli-baton out of a folder (Documents, the
+  // Desktop, iCloud Drive) until the person allows it: say that, and where, not that another program holds a file.
+  const mac = "macOS doesn't let cli-baton into that folder. To allow it: System Settings → Privacy & Security → Files and Folders, then cli-baton.";
+  assert.equal(plainError("EPERM: operation not permitted, scandir '/Users/me/Documents/shop'", "darwin"), mac);
+  assert.equal(plainError("fatal: cannot open '.git/HEAD': Operation not permitted", "darwin"), mac);
+  assert.equal(plainError("EBUSY: resource busy or locked, rename 'a' -> 'b'", "darwin"), "Another program is using one of cli-baton's files, often antivirus checking it. Try again in a moment.");
   assert.equal(plainError(""), "");
 });
 

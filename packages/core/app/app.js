@@ -17,7 +17,17 @@ const look = await import(`/app/looks/${lookName}.js`);
 const $ = (id) => document.getElementById(id);
 const app = $("app");
 app.dataset.look = lookName;
-const host = window.chrome?.webview ?? null; // the Windows app's window, when the page runs inside it
+// The app's window, when the page runs inside it: WebView2 on Windows, or WKWebView on a Mac (D-382), which
+// hands its messages to the page through window.cliBatonHost. Both look the same to the rest of this file.
+const host = window.chrome?.webview ?? macWindow();
+function macWindow() {
+  const to = window.webkit?.messageHandlers?.cliBaton;
+  if (!to) return null;
+  const heard = [];
+  window.cliBatonHost = (data) => { for (const f of heard) f({ data }); };
+  return { postMessage: (m) => to.postMessage(m), addEventListener: (type, f) => { if (type === "message") heard.push(f); } };
+}
+const onMac = Boolean(window.webkit?.messageHandlers?.cliBaton) || /Mac/.test(navigator.platform ?? "");
 const panel = params.get("panel") === "1"; // the small panel by the clock (D-331)
 if (panel) { app.classList.add("panel"); $("panel-acts").hidden = false; }
 // The panel by the clock is as high as what is in it (found by hand: two scroll bars): the page says its height,
@@ -69,7 +79,7 @@ async function api(path, body) {
   const r = await fetch(path, body === undefined ? { headers: { authorization: `Bearer ${token}` } } : { method: "POST", headers: { authorization: `Bearer ${token}`, "content-type": "application/json" }, body: JSON.stringify(body) });
   let data = null;
   try { data = await r.json(); } catch { data = null; }
-  if (!r.ok) throw Object.assign(new Error(plainError(data?.reason ?? data?.error ?? `cli-baton answered ${r.status}`)), { status: r.status });
+  if (!r.ok) throw Object.assign(new Error(plainError(data?.reason ?? data?.error ?? `cli-baton answered ${r.status}`, onMac ? "darwin" : "win32")), { status: r.status });
   return data;
 }
 
@@ -219,7 +229,7 @@ async function checkRefusals() {
     const here = new Set(view.finished.flatMap((f) => f.actions.filter((a) => a.path === "/keep" || a.path === "/undo").map((a) => refusalKey(a.body))));
     for (const [k, r] of refusals) {
       if (!here.has(k)) { refusals.delete(k); continue; }
-      try { const c = await api("/keep/check", { ...r.body, what: r.path === "/undo" ? "undo" : "keep" }); if (c?.ok) refusals.delete(k); else if (c?.reason) r.why = plainError(c.reason); } catch { /* keep what is shown */ }
+      try { const c = await api("/keep/check", { ...r.body, what: r.path === "/undo" ? "undo" : "keep" }); if (c?.ok) refusals.delete(k); else if (c?.reason) r.why = plainError(c.reason, onMac ? "darwin" : "win32"); } catch { /* keep what is shown */ }
     }
   } finally { checkingRefusals = false; }
   if (page === "finished") renderSheet();
@@ -277,7 +287,7 @@ function renderCards() {
   const done = view.finished[0];
   if (done && !view.needs.length && view.mood !== "offline") cards.push(el("div", { class: "card" }, [el("b", { text: done.card }), el("p", { class: "why", text: done.line }), el("div", { class: "acts" }, [el("button", { type: "button", class: "do", onclick: () => (panel ? $("panel-open").click() : go("finished")) }, "Review")])]));
   // Something went wrong in the Windows app: a report for asking for help, to the clipboard only (D-347).
-  if (view.mood === "offline" && host && !panel) cards.push(el("div", { class: "card" }, [el("b", { text: "Asking for help?" }), el("p", { class: "why", text: "Copy a report: the version, Windows' version and the last lines of the log, without your names, folders, projects or keys. It only goes to your clipboard; you choose where to paste it." }), el("div", { class: "acts" }, [el("button", { type: "button", class: "do quiet", onclick: () => { host.postMessage({ type: "copy-report" }); toast("Copied. Paste it where you ask for help; nothing was sent."); } }, "Copy a report")])]));
+  if (view.mood === "offline" && host && !panel && hostInfo?.report !== false) cards.push(el("div", { class: "card" }, [el("b", { text: "Asking for help?" }), el("p", { class: "why", text: `Copy a report: the version, ${onMac ? "the macOS" : "Windows'"} version and the last lines of the log, without your names, folders, projects or keys. It only goes to your clipboard; you choose where to paste it.` }), el("div", { class: "acts" }, [el("button", { type: "button", class: "do quiet", onclick: () => { host.postMessage({ type: "copy-report" }); toast(onMac ? "Making the report…" : "Copied. Paste it where you ask for help; nothing was sent."); } }, "Copy a report")])]));
   redraw(box, cards);
   box.hidden = !cards.length;
 }
@@ -318,6 +328,8 @@ function stepBack() {
 }
 if (typeof ResizeObserver === "function") for (const id of ["sheet", "home"]) new ResizeObserver(stepBack).observe($(id));
 for (const what of ["resize", "scroll"]) addEventListener(what, stepBack, { passive: true });
+// The pages the bar has: the only places the window may send the page to.
+const barPages = () => [...$("bar").querySelectorAll("button[data-page]")].map((b) => b.dataset.page);
 $("bar").addEventListener("click", (e) => { const b = e.target.closest("button[data-page]"); if (b) go(b.dataset.page); });
 // Escape closes a page and gives the focus back to the button that opened it, as a dialog does.
 document.addEventListener("keydown", (e) => {
@@ -355,7 +367,10 @@ function firstPage() {
   const chip = { ready: ["good", "ready"], "signed-out": ["bad", "sign in"], missing: ["warn", "not installed"], unknown: ["", "installed"] };
   for (const a of v.agents) out.push(el("div", { class: "li" }, [el("div", {}, [el("b", {}, [a.name, el("span", { class: `chip ${chip[a.state][0]}`, text: chip[a.state][1] })]), el("small", { text: a.line })]),
     a.link ? el("a", { class: "do quiet", href: a.link.url, target: "_blank", rel: "noopener noreferrer", "aria-label": `${a.link.label}: ${a.name}`, text: a.link.label }) : null]));
-  if (v.git) out.push(el("div", { class: "li" }, [el("div", {}, [el("b", {}, ["Git", el("span", { class: "chip warn", text: "missing" })]), el("small", { text: v.git.line })]), el("a", { class: "do quiet", href: v.git.link.url, target: "_blank", rel: "noopener noreferrer", text: v.git.link.label })]));
+  if (v.git) out.push(el("div", { class: "li" }, [el("div", {}, [el("b", {}, ["Git", el("span", { class: "chip warn", text: "missing" })]), el("small", { text: v.git.line })]), el("div", { class: "acts" }, [
+    // On a Mac, Apple's own installer brings git (D-393): the window asks macOS to start it.
+    ...(onMac && host ? [el("button", { type: "button", class: "do", onclick: () => { host.postMessage({ type: "install-git" }); toast("macOS asks whether to install its command line tools, which bring git. Check again when it is done."); } }, "Install Git")] : []),
+    el("a", { class: "do quiet", href: v.git.link.url, target: "_blank", rel: "noopener noreferrer", text: v.git.link.label })])]));
   const w = settingWords("takeover");
   out.push(el("div", { class: "li" }, [el("div", {}, [el("b", { text: w.label }), el("small", { text: v.takeoverLine })]),
     el("button", { type: "button", class: "sw", role: "switch", "aria-checked": String(v.takeover), "aria-label": w.label, onclick: async () => { try { await api("/settings", { name: "takeover", value: v.takeover ? "off" : "on" }); } catch (e) { toast(e.message); } setupInfo = null; renderSheet(); loadSetup(); } })]));
@@ -644,10 +659,11 @@ function settingsPage() {
     out.push(el("div", { class: "li" }, [el("div", {}, [el("b", { text: w.label }), el("small", { text: w.help })]), ctl]));
   }
   if (hostInfo) {
-    out.push(el("div", { class: "li" }, [el("div", {}, [el("b", { text: "Start with Windows" }), el("small", { text: "Waits by the clock from when you sign in, so it notices when an agent stops at its limit." })]),
-      el("button", { type: "button", class: "sw", role: "switch", "aria-checked": String(Boolean(hostInfo.autostart)), "aria-label": "Start with Windows", onclick: () => host.postMessage({ type: "autostart", on: hostInfo.autostart ? "off" : "on" }) })]));
+    // A Mac app still in its .dmg (or moved by macOS for its browser mark) would start from a place that goes away.
+    if (!onMac || hostInfo.installed) out.push(el("div", { class: "li" }, [el("div", {}, [el("b", { text: onMac ? "Open at login" : "Start with Windows" }), el("small", { text: onMac ? "Waits in the menu bar from when you log in, so it notices when an agent stops at its limit." : "Waits by the clock from when you sign in, so it notices when an agent stops at its limit." })]),
+      el("button", { type: "button", class: "sw", role: "switch", "aria-checked": String(Boolean(hostInfo.autostart)), "aria-label": onMac ? "Open at login" : "Start with Windows", onclick: () => host.postMessage({ type: "autostart", on: hostInfo.autostart ? "off" : "on" }) })]));
     out.push(el("div", { class: "li" }, [el("div", {}, [el("b", { text: `cli-baton ${hostInfo.version}` }), el("small", { text: updateSaid?.text ?? "Updates come from the project's releases on GitHub, checked only when you ask." })]),
-      el("div", { class: "acts" }, [updateSaid?.canInstall ? el("button", { type: "button", class: "do", onclick: () => host.postMessage({ type: "update-install" }) }, "Install it") : el("button", { type: "button", class: "do quiet", onclick: () => { updateSaid = { text: "Checking…" }; renderSheet(); host.postMessage({ type: "update-check" }); } }, "Check for updates")])]));
+      el("div", { class: "acts" }, [updateSaid?.canInstall ? el("button", { type: "button", class: "do", onclick: () => host.postMessage({ type: "update-install" }) }, updateSaid.failed ? "Install it again" : "Install it") : el("button", { type: "button", class: "do quiet", onclick: () => { updateSaid = { text: "Checking…" }; renderSheet(); host.postMessage({ type: "update-check" }); } }, "Check for updates")])]));
     if (hostInfo.installed) out.push(el("div", { class: "li" }, [el("div", {}, [el("b", { text: "Uninstall cli-baton" }), el("small", { text: "Removes the app and what it added. Your projects stay as they are. It asks first." })]),
       el("button", { type: "button", class: "do quiet", onclick: () => host.postMessage({ type: "uninstall" }) }, "Uninstall…")]));
   }
@@ -786,8 +802,17 @@ if (host) {
   host.addEventListener("message", (e) => {
     const m = e.data ?? {};
     if (m.type === "refresh") load();
-    else if (m.type === "host") { hostInfo = m; if (page === "settings") renderSheet(); }
+    else if (m.type === "host") {
+      hostInfo = m;
+      // A Mac window's see-through title bar: the page keeps its height free for the window's buttons (D-388).
+      document.documentElement.style.setProperty("--win-top", `${Math.max(0, Math.min(60, Number(m.top) || 0))}px`);
+      if (page === "settings") renderSheet();
+    }
+    // The Mac app makes the report in the background and says when it is on the clipboard.
+    else if (m.type === "copied") toast("Copied. Paste it where you ask for help; nothing was sent.");
     else if (m.type === "update") { updateSaid = m; if (page === "settings") renderSheet(); }
+    // The window's own menu (a Mac's Cmd+comma opens Settings, D-382): only the pages the bar has.
+    else if (m.type === "go" && barPages().includes(m.page) && !panel) go(m.page);
   });
   host.postMessage({ type: "ready" });
 }

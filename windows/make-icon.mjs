@@ -2,8 +2,11 @@
 // for its tray icon. Writes an .ico with PNG images from 16 to 256 pixels. No dependency: shapes are
 // drawn by testing each pixel at 4x4 points, and the PNGs are written with zlib.
 // node windows/make-icon.mjs <out.ico>
+// node windows/make-icon.mjs --iconset <dir>   the same icon for a Mac (D-383): the PNGs iconutil makes an
+//   .icns from, with the margin macOS icons keep around the square.
 import { deflateSync } from "node:zlib";
-import { writeFileSync } from "node:fs";
+import { writeFileSync, mkdirSync } from "node:fs";
+import { join } from "node:path";
 
 const SIZES = [16, 20, 24, 32, 40, 48, 64, 256];
 const lerp = (a, b, t) => a + (b - a) * t;
@@ -24,12 +27,14 @@ function shade(u, v) {
   return c;
 }
 
-function image(size) {
+function image(size, margin = 0) {
   const px = Buffer.alloc(size * size * 4), n = 4;
+  const at = (t) => (t - margin) / (1 - 2 * margin);
   for (let y = 0; y < size; y++) for (let x = 0; x < size; x++) {
     let r = 0, g = 0, b = 0, a = 0;
     for (let sy = 0; sy < n; sy++) for (let sx = 0; sx < n; sx++) {
-      const c = shade((x + (sx + 0.5) / n) / size, (y + (sy + 0.5) / n) / size);
+      const u = at((x + (sx + 0.5) / n) / size), v = at((y + (sy + 0.5) / n) / size);
+      const c = u < 0 || u > 1 || v < 0 || v > 1 ? null : shade(u, v);
       if (c) { r += c[0]; g += c[1]; b += c[2]; a++; }
     }
     const k = (y * size + x) * 4;
@@ -67,4 +72,11 @@ export function icon() {
   return Buffer.concat([head, ...dir, ...pngs]);
 }
 
-if (process.argv[2]) { writeFileSync(process.argv[2], icon()); console.log(`icon: ${process.argv[2]}`); }
+/** A Mac's icon set: each size and its @2x, the square at 100/1024 from each edge, as Apple's icon grid has it. */
+export function iconset(dir) {
+  mkdirSync(dir, { recursive: true });
+  for (const s of [16, 32, 128, 256, 512]) for (const k of [1, 2]) writeFileSync(join(dir, `icon_${s}x${s}${k === 2 ? "@2x" : ""}.png`), png(s * k, image(s * k, 100 / 1024)));
+}
+
+if (process.argv[2] === "--iconset") { iconset(process.argv[3]); console.log(`icon set: ${process.argv[3]}`); }
+else if (process.argv[2]) { writeFileSync(process.argv[2], icon()); console.log(`icon: ${process.argv[2]}`); }
