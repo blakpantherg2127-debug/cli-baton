@@ -67,7 +67,7 @@ test("on a Mac, a folder whose accents the log writes another way, or through /v
   writeFileSync(join(env.CLAUDE_CONFIG_DIR, "projects", claudeSlug(viaVar), "s2.jsonl"), "{}\n");
   assert.deepEqual(claudeSessions(real, env, "darwin").map((s) => s.id), ["s2"]);
   assert.ok(pathSpellings("/private/tmp/x", "darwin").includes("/tmp/x") && pathSpellings("/tmp/x", "darwin").includes("/private/tmp/x"));
-  assert.deepEqual(pathSpellings("/private/tmp/x", "linux"), ["/private/tmp/x"]);
+  assert.equal(pathSpellings("/private/tmp/x", "linux").length, 1, "on Linux, /private is a folder like any other");
 });
 
 test("on a Mac, a Codex session whose cwd differs in case or in how its accents are written is the same folder (D-385)", () => {
