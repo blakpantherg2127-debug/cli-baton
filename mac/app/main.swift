@@ -330,13 +330,18 @@ enum Icon {
         img.isTemplate = true
         return img
     }
+    /// The same words as the Windows app's tray (Icons.Tip), for every mood of the page (test/app-icon-words.test.js).
     static func words(_ mood: String) -> String {
         switch mood {
-        case "needs-you", "failed": return "cli-baton needs you"
-        case "running": return "cli-baton: an agent is working"
-        case "waiting", "limit": return "cli-baton: waiting for a limit to reset"
-        case "paused": return "cli-baton is paused"
-        case "offline": return "cli-baton isn't answering"
+        case "needs-you", "failed": return "cli-baton: needs you"
+        case "paused": return "cli-baton: paused"
+        case "running": return "cli-baton: working"
+        case "waiting": return "cli-baton: waiting for a limit to reset"
+        case "finished": return "cli-baton: done, ready to review"
+        case "offline": return "cli-baton: not answering"
+        case "limit": return "cli-baton: an agent is at its limit"
+        case "first": return "cli-baton: watching for a limit"
+        case "idle": return "cli-baton: nothing running"
         default: return "cli-baton"
         }
     }
@@ -707,6 +712,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     }
 
     func setMood(_ mood: String, _ headline: String) {
+        if mood != self.mood { Log.write("icon: \(mood)") }
         self.mood = mood
         status.button?.image = Icon.image(mood)
         let words = headline.isEmpty ? Icon.words(mood) : "cli-baton: \(headline)"
@@ -926,9 +932,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
 
     func askUninstall() {
         showWindow()
+        // A task started from the app runs on its Node and files: uninstalling waits for it, as the script does (D-332).
+        if (engine?.tasks() ?? 0) > 0 {
+            let w = NSAlert()
+            w.messageText = "A task is still running"
+            w.informativeText = "Uninstalling waits until it is done, so the task isn't cut off halfway. Try again then."
+            w.addButton(withTitle: "OK")
+            w.beginSheetModal(for: window, completionHandler: nil)
+            return
+        }
         let a = NSAlert()
         a.messageText = "Uninstall cli-baton?"
-        a.informativeText = "This removes the app, the watcher it starts at login, and its log and settings. Your projects stay as they are. A task that is running is stopped."
+        a.informativeText = "This removes the app, what it starts at login, and its log and settings. Your projects stay as they are, and so does a cli-baton you installed from the terminal, with what it added."
         a.addButton(withTitle: "Uninstall")
         a.addButton(withTitle: "Cancel")
         a.alertStyle = .warning

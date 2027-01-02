@@ -7,6 +7,7 @@
 # again     when its dashboard or watcher stops, it starts again
 # idle      at login, hidden, it uses close to no processor
 # memory    memory open, hidden (the page let go) and open again, and the page comes back
+# icon      hidden for ten minutes, then an agent stops at its limit: the menu bar icon changes within a minute
 set -u
 CHECK=$1 APP=$2 D=$3
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
@@ -121,5 +122,29 @@ memory)
   [ "$mem_hidden" -le $((mem_open * 6 / 10)) ] || fail "hidden, it still held more than 60% of the memory it used open ($mem_hidden of $mem_open MB)"
   [ "$back" -le 5000 ] || fail "the page took more than 5 seconds to come back ($back ms)"
   ok "open $mem_open MB, hidden $mem_hidden MB, open again ${mem_openAgain:-?} MB; the page came back in $back ms" ;;
+icon)
+  # Stand-in agents: Claude stops at its limit, Codex takes over and works for a few minutes.
+  export CLAUDE_BIN="$CORE/src/testing/fake-cli.mjs" CODEX_BIN="$CORE/src/testing/fake-cli.mjs" FAKE_CLI_STATE="$D/fake" FAKE_CLI_SCENARIO="$D/scenario.json"
+  mkdir -p "$D/fake" "$D/shop"
+  printf '{"codex":{"default":{"mode":"ok","delayMs":240000,"append":"notes.txt"}},"claude":{"default":"quota"}}\n' > "$FAKE_CLI_SCENARIO"
+  "$EXE" --tray & app=$!
+  wait_for=${CLI_BATON_CHECK_HIDDEN_SECONDS:-600}
+  echo "the app is in the menu bar with no window; waiting $wait_for seconds"
+  sleep "$wait_for"
+  kill -0 $app 2>/dev/null || fail "the app ended while hidden"
+  before=$(wc -l < "$LOG")
+  ( cd "$D/shop" && printf '{"name":"shop","private":true,"scripts":{"test":"node test.js"}}\n' > package.json && printf "console.log('# pass 1'); console.log('# fail 0');\n" > test.js \
+    && git init -q && git add -A && git -c user.name=s -c user.email=s@example.invalid commit -qm start \
+    && "$NODE" "$CORE/bin/cli-baton.js" relay "show the delivery date at checkout" --verify "npm test" --no-verify-requirements > "$D/relay.log" 2>&1 & )
+  started=$(date +%s); changed=""
+  while [ $(( $(date +%s) - started )) -le 75 ]; do
+    changed=$(tail -n +"$((before + 1))" "$LOG" | grep -Eo "icon: (running|waiting|limit|needs-you|failed)" | head -1)
+    [ -n "$changed" ] && break; sleep 2
+  done
+  took=$(( $(date +%s) - started ))
+  kill $app; wait $app 2>/dev/null; pkill -f "fake-cli.mjs" 2>/dev/null; pkill -f "cli-baton.js relay" 2>/dev/null
+  tail -n +"$((before + 1))" "$LOG" | grep "icon:" | head -5
+  [ -n "$changed" ] && [ $took -le 60 ] || { tail -20 "$D/relay.log"; fail "hidden for $wait_for seconds, the icon didn't change within a minute of the agent stopping (${changed:-no change} after $took s)"; }
+  ok "hidden for $wait_for seconds, the icon showed '${changed#icon: }' $took seconds after the relay started" ;;
 *) echo "unknown check $CHECK"; exit 2 ;;
 esac

@@ -1487,7 +1487,8 @@ namespace CliBaton
         public static string Tip(string mood)
         {
             // Every mood that the icon marks has words: "cli-baton" alone said nothing while a task waited for a reset.
-            return mood == "needs-you" || mood == "failed" ? "cli-baton: needs you" : mood == "paused" ? "cli-baton: paused" : mood == "running" ? "cli-baton: working" : mood == "waiting" ? "cli-baton: waiting for a limit to reset" : mood == "finished" ? "cli-baton: done, ready to review" : mood == "offline" ? "cli-baton: not answering" : "cli-baton";
+            // The same words as the Mac app's Icon.words (test/app-icon-words.test.js).
+            return mood == "needs-you" || mood == "failed" ? "cli-baton: needs you" : mood == "paused" ? "cli-baton: paused" : mood == "running" ? "cli-baton: working" : mood == "waiting" ? "cli-baton: waiting for a limit to reset" : mood == "finished" ? "cli-baton: done, ready to review" : mood == "offline" ? "cli-baton: not answering" : mood == "limit" ? "cli-baton: an agent is at its limit" : mood == "first" ? "cli-baton: watching for a limit" : mood == "idle" ? "cli-baton: nothing running" : "cli-baton";
         }
 
         public static Icon Draw(int size, string mood)
