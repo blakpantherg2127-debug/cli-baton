@@ -1,7 +1,7 @@
 // Milestone 8: the redacted bug-report bundle.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync } from "node:fs";
+import { mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir, homedir } from "node:os";
 import { join } from "node:path";
 import { createGateway } from "../src/index.js";
@@ -18,6 +18,7 @@ test("report: versions, tools, states and quota; no secrets, no home paths, env 
   const r = await buildReport(gw, { sessionId: "s" });
   const text = JSON.stringify(r);
   assert.equal(r.kind, "cli-baton bug report");
+  assert.equal(r.cliBaton, JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")).version);
   assert.ok(r.node && r.os.platform);
   assert.deepEqual(r.envVarsSet, ["GEMINI_API_KEY"], "names only");
   assert.ok(!text.includes(envKey), "env secret value never included");
