@@ -1513,7 +1513,9 @@ extension AppDelegate: UNUserNotificationCenterDelegate {
 // For CI, without a window: the menu bar icon for a mood, on a light and a dark bar (--icon-shot running out.png).
 // One of cli-baton's own notifications (--notify title message page); the exit code says what became of it.
 if CommandLine.arguments.count >= 5, CommandLine.arguments[1] == "--notify" {
-    exit(Notes.post(title: CommandLine.arguments[2], body: CommandLine.arguments[3], page: CommandLine.arguments[4]))
+    let became = Notes.post(title: CommandLine.arguments[2], body: CommandLine.arguments[3], page: CommandLine.arguments[4])
+    Log.queue.sync {} // the log is written beside this: its last line comes first
+    exit(became)
 }
 if CommandLine.arguments.count >= 4, CommandLine.arguments[1] == "--icon-shot" {
     let ok = Icon.shot(CommandLine.arguments[2], to: CommandLine.arguments[3])
