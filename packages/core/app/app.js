@@ -378,7 +378,7 @@ function firstPage() {
   if (setupLookedAt) out.push(el("p", { class: "looked", role: "status", text: `Looked at ${new Date(setupLookedAt).toLocaleTimeString([], { hour: "numeric", minute: "2-digit", second: "2-digit" })}.` }));
   out.push(el("div", { class: "acts first-acts" }, [
     el("button", { type: "button", class: "do quiet", onclick: () => { setupInfo = null; renderSheet(); loadSetup(); } }, "Check again"),
-    el("button", { type: "button", class: "do", onclick: async () => { try { await api("/setup-done", {}); } catch (e) { toast(e.message); } go("home"); } }, v.ready ? "Done" : "Continue anyway")
+    el("button", { type: "button", class: "do", onclick: async () => { try { await api("/setup-done", {}); } catch (e) { toast(e.message); } go("home"); host?.postMessage({ type: "first-done" }); } }, v.ready ? "Done" : "Continue anyway")
   ]));
   return out;
 }

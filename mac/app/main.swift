@@ -6,6 +6,7 @@
 //
 // Built with the Swift compiler of Apple's command line tools, no Xcode project: see mac/build.sh.
 import Cocoa
+import UserNotifications
 import WebKit
 
 // MARK: - Options
@@ -162,6 +163,7 @@ final class Engine {
         if owned { env["CLI_BATON_PARENT_PID"] = String(getpid()) } else { env.removeValue(forKey: "CLI_BATON_PARENT_PID") }
         env["PATH"] = Engine.path
         env["CLI_BATON_FROM_APP"] = "1"
+        if let me = Bundle.main.executableURL?.path { env["CLI_BATON_APP"] = me }
         env["NO_COLOR"] = "1"
         return env
     }
@@ -635,6 +637,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
 
     init(options: Options) { self.options = options }
 
+    func applicationWillFinishLaunching(_ note: Notification) {
+        // Before launching ends, so a click on a notification that opened the app reaches it.
+        UNUserNotificationCenter.current().delegate = self
+    }
+
     func applicationDidFinishLaunching(_ note: Notification) {
         // Already running (opened again, or at login while it runs): bring that one's window up and leave.
         // One cli-baton per person: a lock file decides which stays. At login macOS can reopen the window's copy while
@@ -977,10 +984,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         NSApp.mainMenu = main
     }
 
-    @objc func openSettings() {
-        if page == nil { pendingGo = "settings" }
+    @objc func openSettings() { open(page: "settings") }
+
+    func open(page to: String) {
+        if page == nil { pendingGo = to }
         showWindow()
-        page?.send(["type": "go", "page": "settings"])
+        page?.send(["type": "go", "page": to])
     }
 
     // MARK: Menu bar icon and its panel
@@ -1046,6 +1055,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             sendHost(from)
             if !from.panel, let why = updateFailed { updateFailed = nil; from.send(["type": "update", "text": "The update didn't go through: \(why)", "canInstall": true, "failed": true]) }
             if !from.panel, let g = pendingGo { pendingGo = nil; from.send(["type": "go", "page": g]) }
+        case "first-done":
+            Notes.askOnce()
         case "autostart":
             Login.set((m["on"] as? String) == "on")
             sendHost(from)
@@ -1357,9 +1368,65 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     }
 }
 
+// MARK: - Notifications
+
+/// cli-baton's own notifications, from the app with its name and icon (D-396). cli-baton runs the app with --notify
+/// for each one; a click opens the window on the page it names. macOS asks whether they may show once, at the end
+/// of the first start. When they may not, cli-baton shows them as before (osascript), so none is lost.
+enum Notes {
+    static let pages: Set<String> = ["home", "finished"]
+
+    /// 0: the system took it. 3: not allowed. 4: a failure. 5: handed on without an answer in time (not shown again).
+    static func post(title: String, body: String, page: String) -> Int32 {
+        let c = UNUserNotificationCenter.current()
+        let asked = DispatchSemaphore(value: 0)
+        var allowed = false
+        c.getNotificationSettings { s in allowed = s.authorizationStatus == .authorized || s.authorizationStatus == .provisional; asked.signal() }
+        if asked.wait(timeout: .now() + 5) == .timedOut { return 4 }
+        if !allowed { return 3 }
+        let n = UNMutableNotificationContent()
+        n.title = String(title.prefix(120))
+        n.body = String(body.prefix(400))
+        n.userInfo = ["page": pages.contains(page) ? page : "home"]
+        let added = DispatchSemaphore(value: 0)
+        var failed = false
+        c.add(UNNotificationRequest(identifier: UUID().uuidString, content: n, trigger: nil)) { e in failed = e != nil; added.signal() }
+        if added.wait(timeout: .now() + 8) == .timedOut { return 5 }
+        return failed ? 4 : 0
+    }
+
+    /// Once, at the end of the first start.
+    static func askOnce() {
+        guard !UserDefaults.standard.bool(forKey: "askedNotifications") else { return }
+        UserDefaults.standard.set(true, forKey: "askedNotifications")
+        UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound]) { yes, _ in Log.write("notifications: \(yes ? "allowed" : "not allowed")") }
+    }
+}
+
+extension AppDelegate: UNUserNotificationCenterDelegate {
+    // Shown also while the window is in front.
+    func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification, withCompletionHandler done: @escaping (UNNotificationPresentationOptions) -> Void) {
+        done([.banner, .list, .sound])
+    }
+
+    func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse, withCompletionHandler done: @escaping () -> Void) {
+        let said = response.notification.request.content.userInfo["page"] as? String ?? "home"
+        let to = Notes.pages.contains(said) ? said : "home"
+        DispatchQueue.main.async {
+            Log.write("notification clicked: \(to)")
+            self.open(page: to)
+            done()
+        }
+    }
+}
+
 // MARK: - Start
 
 // For CI, without a window: the menu bar icon for a mood, on a light and a dark bar (--icon-shot running out.png).
+// One of cli-baton's own notifications (--notify title message page); the exit code says what became of it.
+if CommandLine.arguments.count >= 5, CommandLine.arguments[1] == "--notify" {
+    exit(Notes.post(title: CommandLine.arguments[2], body: CommandLine.arguments[3], page: CommandLine.arguments[4]))
+}
 if CommandLine.arguments.count >= 4, CommandLine.arguments[1] == "--icon-shot" {
     let ok = Icon.shot(CommandLine.arguments[2], to: CommandLine.arguments[3])
     try? Icon.words(CommandLine.arguments[2]).write(toFile: CommandLine.arguments[3] + ".txt", atomically: true, encoding: .utf8)

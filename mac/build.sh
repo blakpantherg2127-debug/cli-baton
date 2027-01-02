@@ -44,7 +44,7 @@ tar -xzf "$tgz" -C "$APP/Contents/Resources/node/bin" --strip-components 2 "$dir
 tar -xzf "$tgz" -C "$APP/Contents/Resources/node" --strip-components 1 "$dir/LICENSE"
 
 # 2. The window, with the Swift compiler of Apple's command line tools.
-swiftc -O -target "$TARGET" -o "$APP/Contents/MacOS/cli-baton" "$ROOT/mac/app/main.swift" -framework Cocoa -framework WebKit
+swiftc -O -target "$TARGET" -o "$APP/Contents/MacOS/cli-baton" "$ROOT/mac/app/main.swift" -framework Cocoa -framework WebKit -framework UserNotifications
 
 # 3. The icon: the Windows icon's own drawing, with a Mac's margin.
 icons=$(mktemp -d)/AppIcon.iconset

@@ -4,9 +4,9 @@ name: windows-app
 on:
   push:
     branches: [main]
-    paths: ["packages/core/app/**", "packages/core/src/app-*.js", "packages/core/src/dashboard.js", "packages/core/src/words.js", "scripts/app-screens/**", "windows/**", ".github/workflows/windows-app.yml"]
+    paths: ["packages/core/app/**", "packages/core/src/app-*.js", "packages/core/src/dashboard.js", "packages/core/src/words.js", "scripts/app-screens/**", "windows/**", "packages/core/src/wall.js", "scripts/notify-check.mjs", ".github/workflows/windows-app.yml"]
   pull_request:
-    paths: ["packages/core/app/**", "packages/core/src/app-*.js", "packages/core/src/dashboard.js", "packages/core/src/words.js", "scripts/app-screens/**", "windows/**", ".github/workflows/windows-app.yml"]
+    paths: ["packages/core/app/**", "packages/core/src/app-*.js", "packages/core/src/dashboard.js", "packages/core/src/words.js", "scripts/app-screens/**", "windows/**", "packages/core/src/wall.js", "scripts/notify-check.mjs", ".github/workflows/windows-app.yml"]
   workflow_dispatch:
 
 concurrency:
@@ -220,6 +220,40 @@ jobs:
           Write-Host ("{0} processes, {1:N0} ms of processor in 120 s, {2:N3}% of this machine" -f $b.count, ($b.ms - $a.ms), $share)
           Stop-Process -Id $p.Id -Force
           if ($share -gt 0.5) { throw "hidden, it used more than 0.5% of the processor" }
+      - name: cli-baton's own notifications come from the app with its name, once, and a click opens the right page
+        shell: powershell
+        timeout-minutes: 6
+        run: |
+          $d = "$env:RUNNER_TEMP\app-notes"; New-Item -ItemType Directory -Force $d | Out-Null
+          $env:CLI_BATON_APP_DATA = "$d\data"; $env:CLI_BATON_STATE_DIR = "$d\state"; $env:CLI_BATON_CONFIG_DIR = "$d\config"; $env:CLI_BATON_HOME = "$d\no-install"
+          $exe = "$env:RUNNER_TEMP\dist\cli-baton.exe"
+          $p = Start-Process $exe -ArgumentList "--tray" -PassThru
+          Start-Sleep -Seconds 15
+          $id = Get-ItemProperty "HKCU:\Software\Classes\AppUserModelId\io.github.cli-baton.app" -ErrorAction SilentlyContinue
+          if ($id.DisplayName -ne "cli-baton" -or -not (Test-Path $id.IconUri)) { throw "Windows wasn't told the app's name and icon" }
+          $cmd = (Get-ItemProperty "HKCU:\Software\Classes\cli-baton\shell\open\command").'(default)'
+          if ($cmd -notlike "*$exe*") { throw "a click wouldn't open this app: $cmd" }
+          node scripts\notify-check.mjs $exe
+          if ($LASTEXITCODE -ne 0) { throw "the notification check failed" }
+          [Windows.UI.Notifications.ToastNotificationManager, Windows.UI.Notifications, ContentType = WindowsRuntime] > $null
+          $kept = [Windows.UI.Notifications.ToastNotificationManager]::History.GetHistory("io.github.cli-baton.app")
+          Write-Host "in the notification centre, as cli-baton: $($kept.Count)"
+          # A click: Windows opens cli-baton:finished, and the running app shows its window on Finished.
+          Start-Process "cli-baton:finished"
+          $seen = $false; for ($i = 0; $i -lt 30 -and -not $seen; $i++) { Start-Sleep -Seconds 1; $seen = Select-String -Path "$d\data\app.log" -Pattern "notification clicked: finished" -Quiet }
+          if (-not $seen) { Get-Content "$d\data\app.log"; throw "a click didn't open the window on Finished" }
+          # Any web page can ask for a cli-baton: address: with one, nothing else on the line counts.
+          Start-Process $exe -ArgumentList "cli-baton:home", "--uninstall" -Wait
+          if (-not (Test-Path $exe)) { throw "an address with --uninstall after it removed the app" }
+          $seen = $false; for ($i = 0; $i -lt 30 -and -not $seen; $i++) { Start-Sleep -Seconds 1; $seen = Select-String -Path "$d\data\app.log" -Pattern "notification clicked: home" -Quiet }
+          if (-not $seen) { Get-Content "$d\data\app.log"; throw "cli-baton:home didn't open the window on Home" }
+          Stop-Process -Id $p.Id -Force; Start-Sleep -Seconds 2
+          # Not running: a click starts it on that page.
+          Start-Process "cli-baton:finished"
+          $seen = $false; for ($i = 0; $i -lt 60 -and -not $seen; $i++) { Start-Sleep -Seconds 1; $seen = Select-String -Path "$d\data\app.log" -Pattern "opened from a notification: finished" -Quiet }
+          Get-Process cli-baton -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $exe } | Stop-Process -Force
+          if (-not $seen) { Get-Content "$d\data\app.log"; throw "a click didn't start the app on Finished" }
+          Remove-Item "HKCU:\Software\Classes\cli-baton", "HKCU:\Software\Classes\AppUserModelId\io.github.cli-baton.app" -Recurse -ErrorAction SilentlyContinue
       - name: Memory, with the window open and hidden by the clock
         shell: powershell
         run: |
