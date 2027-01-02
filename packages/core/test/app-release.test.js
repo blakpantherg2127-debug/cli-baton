@@ -40,7 +40,7 @@ test("reports, sessions and programs that ask are told the version in package.js
 });
 
 test("the release workflow starts only by hand, reads only, and publishes nothing", () => {
-  const w = read(".github/workflows/windows-release.yml");
+  const w = read(".github/workflows/release.yml");
   const on = w.slice(w.indexOf("\non:"), w.indexOf("\npermissions:"));
   assert.match(on, /workflow_dispatch:/);
   assert.doesNotMatch(on, /\b(push|pull_request|schedule|release|workflow_run):/, "no other trigger");
@@ -53,6 +53,23 @@ test("the release workflow starts only by hand, reads only, and publishes nothin
   // RELEASING.md says to run it from the version's tag; started from main it would build whatever main holds
   // under that version's name (found reading the release steps as a newcomer).
   assert.match(w, /\$env:GITHUB_REF -ne "refs\/tags\/v\$env:VERSION"/, "it checks that it runs from the tag vX.Y.Z");
+});
+
+// D-391: one workflow, one tag, both apps. The Mac app for both kinds of Mac checks the same tag and version, and
+// the files it keeps are the ones the install line and the app's own update ask for by name.
+test("the same release run builds the Mac app for Apple silicon and Intel, from the same tag", () => {
+  const w = read(".github/workflows/release.yml");
+  assert.match(w, /\n  installer:\n/, "the Windows installer");
+  const mac = w.slice(w.indexOf("\n  mac:\n"));
+  assert.ok(mac.length > 10, "a Mac job");
+  assert.match(mac, /arch: arm64/);
+  assert.match(mac, /arch: x64/);
+  assert.match(mac, /\[ "\$GITHUB_REF" = "refs\/tags\/v\$VERSION" \]/, "it checks that it runs from the tag vX.Y.Z");
+  assert.match(mac, /bash mac\/package\.sh/);
+  assert.match(mac, /actions\/upload-artifact@/);
+  const install = read("scripts/install-app.sh");
+  assert.match(install, /cli-baton-mac-\$ARCH\.zip/, "the install line asks for the file package.sh makes");
+  assert.match(read("mac/package.sh"), /cli-baton-mac-\$ARCH\.zip/);
 });
 
 // A disabled WinForms control draws its text in the system's grey, which is almost black on the setup

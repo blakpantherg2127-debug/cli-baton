@@ -10,17 +10,19 @@ update. Nothing here is automatic: every step that publishes something is done b
   `AssemblyFileVersion` of `windows/app/CliBatonApp.cs` and `windows/setup/Setup.cs`, and in the two
   `.manifest` files beside them. A test names any that is left behind
   (`packages/core/test/app-release.test.js`); everything else reads `package.json`.
-- A **GitHub release** for that tag with two files, named exactly `cli-baton-setup.exe` and
-  `cli-baton-setup.exe.sha256`. The Windows app's update check reads
-  `https://api.github.com/repos/blakpantherg2127-debug/cli-baton/releases/latest` and looks for those two
-  names. "Latest" leaves out drafts and pre-releases, so installed apps see a release only once it is
+- A **GitHub release** for that tag with the Windows installer, `cli-baton-setup.exe` and
+  `cli-baton-setup.exe.sha256`, and the Mac app, `cli-baton-mac-arm64.zip`, `cli-baton-mac-arm64.dmg`,
+  `cli-baton-mac-x64.zip` and `cli-baton-mac-x64.dmg`, each with its `.sha256`. The apps' update checks read
+  `https://api.github.com/repos/blakpantherg2127-debug/cli-baton/releases/latest` and look for those names, and
+  the Mac install line downloads `releases/latest/download/cli-baton-mac-<arch>.zip`. "Latest" leaves out drafts and pre-releases, so installed apps see a release only once it is
   published as a normal release.
 - Optionally, the **npm package** `cli-baton`. The install scripts (`scripts/install.sh`, `scripts/install.ps1`)
   don't need it: they clone the repository (`CLI_BATON_REF`, `main` by default).
 
 ## Before: check
 
-1. `main` is green, including both Windows jobs (`windows-app.yml`) and the clean-room quickstart.
+1. `main` is green, including both Windows jobs (`windows-app.yml`), both Mac jobs (`mac-app.yml`, `mac.yml`)
+   and the clean-room quickstart.
 2. Put a heading for the version and its date at the top of `CHANGELOG.md`, with `### cli-baton` under it, then
    fold the change notes into it: `node scripts/fold-changes.mjs`. The changelog is written for people who work
    on cli-baton, so it is not the release's notes.
@@ -39,7 +41,10 @@ update. Nothing here is automatic: every step that publishes something is done b
    reopen, and uninstall. Also install it over the previous release with the window open, and check that
    settings, "Start with Windows" and history are still there. Note what SmartScreen says when you open the
    downloaded file (see Signing).
-6. If an agent's CLI changed since the last release, run `scripts/real-agent-run.ps1` once with real sign-ins
+6. On a real Mac, with the .dmg from the step below: the ten-minute list in
+   [MAC-TEN-MINUTES.md](MAC-TEN-MINUTES.md). GitHub's Mac machines already do each step, but none of them is a
+   person looking at a new Mac.
+7. If an agent's CLI changed since the last release, run `scripts/real-agent-run.ps1` once with real sign-ins
    (see `docs/internal/REAL-AGENT-RUN.md`).
 
 ## The release
@@ -47,21 +52,26 @@ update. Nothing here is automatic: every step that publishes something is done b
 1. Land the folded changes (and the version, if it changed) on `main` through a pull request, then tag
    that commit:
    `git tag -a vX.Y.Z -m "cli-baton X.Y.Z"` and `git push origin vX.Y.Z`.
-2. In GitHub: **Actions → windows-release → Run workflow**, choose the tag under "Use workflow from", and
-   give the version `X.Y.Z`. It builds
-   the installer, installs it, starts it, uninstalls it on a clean runner, and keeps
-   `cli-baton-setup-X.Y.Z` as the run's artifact. It can't write to the repository and publishes nothing.
-3. Download the artifact, unzip it, and check the file against its checksum (PowerShell):
+2. In GitHub: **Actions → release → Run workflow**, choose the tag under "Use workflow from", and give the
+   version `X.Y.Z`. From that one tag it builds the Windows installer and the Mac app for Apple silicon and for
+   Intel, installs each, starts it and uninstalls it on a clean runner, and keeps three artifacts:
+   `cli-baton-setup-X.Y.Z`, `cli-baton-mac-arm64-X.Y.Z` and `cli-baton-mac-x64-X.Y.Z`. It can't write to the
+   repository and publishes nothing.
+3. Download the artifacts, unzip them, and check each file against its checksum. PowerShell:
    `(Get-FileHash cli-baton-setup.exe -Algorithm SHA256).Hash` must equal the first word of
-   `cli-baton-setup.exe.sha256`.
+   `cli-baton-setup.exe.sha256`. On a Mac: `shasum -a 256 -c cli-baton-mac-arm64.zip.sha256` (and the same for
+   the .dmg and for x64) must say OK.
 4. If you sign (below), sign now, then write the checksum again, since signing changes the file:
    `"$((Get-FileHash cli-baton-setup.exe -Algorithm SHA256).Hash.ToLower())  cli-baton-setup.exe" | Set-Content cli-baton-setup.exe.sha256`.
-5. **Releases → Draft a new release**, choose the tag, paste the notes from step 3 of "Before", attach the two
-   files under their exact names, and save it as a **draft**.
-6. Download the installer from the draft and run step 5 of "Before" with it.
+5. **Releases → Draft a new release**, choose the tag, paste the notes from step 3 of "Before", attach the files
+   under their exact names (`cli-baton-setup.exe`, `cli-baton-mac-arm64.zip`, `cli-baton-mac-arm64.dmg`,
+   `cli-baton-mac-x64.zip`, `cli-baton-mac-x64.dmg`, and the `.sha256` of each), and save it as a **draft**. The
+   Mac install line and the Mac app's update look for these names in the latest release.
+6. Download the installer and a Mac .dmg from the draft and run step 5 of "Before" with them.
 7. **Publish release** (not as a pre-release). From then on, installed apps that check for updates offer it.
 8. Optionally, publish to npm: `npm publish -w cli-baton` (needs an npm account with two-factor sign-in).
-9. Check that the download link in the README gets the new installer.
+9. Check that the download links in the README get the new installer and the new Mac app, and that the Mac install
+   line installs it.
 
 ## Signing the installer
 
@@ -95,7 +105,7 @@ certificate is renewed (and re-checked) every year or so.
 For one person: in the USA or Canada, Azure Artifact Signing is the cheapest paid choice and the only one that
 signs from the release workflow without a key on your PC. Elsewhere, SignPath (free, but with a review for
 each release) or Certum's open-source certificate. Whatever is chosen, the signing secret never goes into the
-repository; a signing step in `windows-release.yml` would need its own reviewed pull request and secrets set
+repository; a signing step in `release.yml` would need its own reviewed pull request and secrets set
 by the repository's owner.
 
 ## The Mac app: signed ad hoc, and what changes with an Apple Developer ID

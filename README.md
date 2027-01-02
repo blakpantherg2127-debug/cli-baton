@@ -40,7 +40,8 @@ macOS or Linux:
 curl -fsSL https://raw.githubusercontent.com/blakpantherg2127-debug/cli-baton/main/scripts/install.sh | sh
 ```
 
-Windows (PowerShell), or without a terminal: [the Windows app](#on-windows-without-a-terminal).
+Windows (PowerShell), or without a terminal: [the Windows app](#on-windows-without-a-terminal) and
+[the Mac app](#on-a-mac-without-a-terminal).
 
 ```powershell
 irm https://raw.githubusercontent.com/blakpantherg2127-debug/cli-baton/main/scripts/install.ps1 | iex
@@ -94,6 +95,35 @@ Settings has **Phone messages**: Telegram, Discord, ntfy or Slack, step by step,
 has Update and Uninstall. An update keeps your settings and waits while a task is still running; uninstalling
 leaves your projects as they are. A cli-baton you already installed (with the PowerShell line above, or with
 npm) is used with its settings if it is new enough, and uninstalling the app leaves it.
+
+## On a Mac, without a terminal
+
+The Mac app is the same page in a Mac window, with an icon in the menu bar that shows whether an agent is
+working, paused or needs you. Closing the window keeps it there. It brings its own Node, needs macOS 13 or newer,
+and comes for Apple silicon and for Intel. It comes with the first release after 0.2.1; until then, use the
+terminal line above.
+
+1. **Install,** with one line in Terminal. It downloads the app for your kind of Mac from this project's latest
+   release, checks it against its checksum, puts it in your Applications folder and opens it, with no warning:
+
+   ```bash
+   curl -fsSL https://raw.githubusercontent.com/blakpantherg2127-debug/cli-baton/main/scripts/install-app.sh | sh
+   ```
+
+   Or download the .dmg from the [latest release](https://github.com/blakpantherg2127-debug/cli-baton/releases/latest)
+   (`cli-baton-mac-arm64.dmg` for Apple silicon, `-x64` for Intel) and drag cli-baton onto Applications. The app
+   isn't signed by an Apple developer yet, so the first time, macOS says it can't check it for malicious software:
+   choose Done, then **System Settings → Privacy & Security → Open Anyway**.
+2. **The first start and the hand-over** are the Windows app's, above: which agents it found, whether Git is there,
+   "Finish it by itself at a limit", then Finish it, Review, and Keep it or Undo it.
+3. **Settings** has Open at login, phone messages, Update (only from this project's own newer release, checked
+   against its checksum) and Uninstall, which removes the app, its login item, its log and its settings and leaves
+   your projects as they are. A cli-baton you installed with the terminal line is used with its settings, and
+   uninstalling the app leaves it.
+
+GitHub's Mac machines build it, start it and take pictures of it on every change; no person has tried it on a
+Mac of their own yet. What a Mac does while you're away (sleep, a closed lid, notifications) is in
+[Troubleshooting](docs/TROUBLESHOOTING.md#on-a-mac).
 
 ## The commands you'll use
 
@@ -198,8 +228,8 @@ cli-baton has no server of its own and sends nothing to the people who make it. 
 - **Phone messages you set up** (`cli-baton notify setup`, a webhook): what the task was and how it ended, and with
   Telegram or Discord the pictures of finished work. With Telegram's buttons, the watcher asks Telegram for presses.
 - **Tailscale**, only with `cli-baton dashboard --tailscale`.
-- **The Windows app's updates**: GitHub's releases, only when you press Check for updates, and the installer only
-  when you press Install it.
+- **The apps' updates**: GitHub's releases, only when you press Check for updates, and the new app only when you
+  press Install it.
 - **Installing and upgrading**: GitHub for the code, and npm's registry for the packages its lock file names.
 
 Links on the page (an agent's download page, Git, a pull request) open in your browser only when you click them.

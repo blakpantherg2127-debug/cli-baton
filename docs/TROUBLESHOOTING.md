@@ -119,6 +119,27 @@ in the app once, update the app, and run `cli-baton doctor` again.
 `*_BIN` variable to the full path (for example `CLAUDE_BIN`), or make sure the folder is on
 the PATH that your Node process inherits.
 
+## On a Mac
+
+What GitHub's Mac machines can't show (they can't sleep, close a lid, log out or look at a screen), and what a
+Mac does then:
+
+- **Sleep and a closed lid.** While an agent works, cli-baton keeps the Mac from going to sleep by itself, and lets
+  go when the relay ends. Closing the lid puts a Mac to sleep all the same, unless it is on power with an outside
+  display. Nothing runs while it sleeps, the agent included; what the agent does when the Mac wakes is up to the
+  agent, and no person has tried it yet. Keep the lid open, or the Mac on power with a display, while a task runs.
+- **At login.** The watcher (`cli-baton watch --install`, or Open at login in the Mac app) is a login item. macOS
+  says "Background Items Added" once, under the name of the Node it runs on; it is in System Settings → General →
+  Login Items, and `cli-baton uninstall` takes it away.
+- **Notifications** from the command line go through `osascript`, so they show as Script Editor's, and only if
+  Script Editor may show notifications (System Settings → Notifications).
+- **"cli-baton can't be opened" or "Apple could not verify…"** after downloading the .dmg: the app isn't signed by
+  an Apple developer yet. Choose Done, then System Settings → Privacy & Security → Open Anyway. The install line
+  (`scripts/install-app.sh`) opens it without this: a download made in Terminal carries no such mark, and the
+  script checks the app against its checksum and its signature itself.
+- **The Mac app's log** is in `~/Library/Logs/cli-baton/app.log`. Copy a report, on the screen that says something
+  went wrong, takes its last lines without your names, folders, projects or keys.
+
 ## Relay: why it stopped, and what its notes mean
 
 [How cli-baton decides a task is done](DONE.md) has the full list of checks.

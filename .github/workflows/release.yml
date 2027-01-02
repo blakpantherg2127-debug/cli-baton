@@ -1,7 +1,8 @@
-name: windows-release
-# The Windows installer for a release (D-336): built, installed, started and uninstalled on a clean runner,
-# then kept as this run's artifact with its checksum. Started by hand only. It can't write to the repository
-# and publishes nothing: attaching the two files to a draft release is done by hand.
+name: release
+# The apps for a release, from one tag (D-336, D-391): the Windows installer and the Mac app for Apple silicon and
+# for Intel, each built, installed, started and uninstalled on a clean runner, then kept as this run's artifacts
+# with their checksums. Started by hand only. It can't write to the repository and publishes nothing: attaching
+# the files to a draft release is done by hand (docs/RELEASING.md).
 on:
   workflow_dispatch:
     inputs:
@@ -14,7 +15,7 @@ permissions:
 
 jobs:
   installer:
-    name: the installer for a release
+    name: the Windows installer for a release
     runs-on: windows-latest
     timeout-minutes: 40
     env:
@@ -61,4 +62,51 @@ jobs:
           path: |
             ${{ runner.temp }}\release\cli-baton-setup.exe
             ${{ runner.temp }}\release\cli-baton-setup.exe.sha256
+          if-no-files-found: error
+
+  mac:
+    name: the Mac app for a release (${{ matrix.arch }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: macos-latest, arch: arm64 }
+          - { os: macos-26-intel, arch: x64 }
+    env:
+      VERSION: ${{ inputs.version }}
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+          cache: npm
+      - name: The version asked for is the app's own
+        run: |
+          set -eu
+          echo "$VERSION" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$' || { echo "a version looks like 0.2.0, not '$VERSION'"; exit 1; }
+          have=$(node -p 'require("./packages/core/package.json").version')
+          [ "$have" = "$VERSION" ] || { echo "cli-baton here is $have, not $VERSION: the app's update check would offer the wrong one"; exit 1; }
+          [ "$GITHUB_REF" = "refs/tags/v$VERSION" ] || { echo "this run is from $GITHUB_REF; start it from the tag v$VERSION (Use workflow from, then Tags), so the app is built from what was released"; exit 1; }
+      - name: Build (Apple's Swift compiler; Node checked against mac/pins.json; signed ad hoc)
+        run: bash mac/build.sh --out "$RUNNER_TEMP/out" --arch ${{ matrix.arch }}
+      - name: The app says the version it was built as
+        run: test "$(plutil -extract CFBundleShortVersionString raw "$RUNNER_TEMP/out/cli-baton.app/Contents/Info.plist")" = "$VERSION"
+      - name: Start it and wait for its first screen, in temporary folders
+        run: |
+          set -eu
+          T="$RUNNER_TEMP/try"; mkdir -p "$T"
+          export CLI_BATON_STATE_DIR="$T/state" CLI_BATON_CONFIG_DIR="$T/config" CLI_BATON_HOME="$T/no-install" CLI_BATON_NO_APP_COPIES=1
+          "$RUNNER_TEMP/out/cli-baton.app/Contents/MacOS/cli-baton" --smoke-test "$T/smoke.json" || true
+          node -e 'const r = JSON.parse(require("fs").readFileSync(process.argv[1], "utf8")); if (!r.ok) { console.log(r); process.exit(1); }' "$T/smoke.json"
+      - name: Package the zip and the .dmg, each with its SHA-256
+        run: bash mac/package.sh --app "$RUNNER_TEMP/out/cli-baton.app" --arch ${{ matrix.arch }} --out "$RUNNER_TEMP/release"
+      - name: The install line and the .dmg from a browser, then uninstall
+        run: mkdir -p "$RUNNER_TEMP/pics" && bash scripts/mac-install-check.sh "$RUNNER_TEMP/release" ${{ matrix.arch }} "$RUNNER_TEMP/pics"
+      - run: cat "$RUNNER_TEMP"/release/*.sha256
+      - uses: actions/upload-artifact@v4
+        with:
+          name: cli-baton-mac-${{ matrix.arch }}-${{ env.VERSION }}
+          path: ${{ runner.temp }}/release/*
           if-no-files-found: error
