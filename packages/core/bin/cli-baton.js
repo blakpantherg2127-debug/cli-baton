@@ -1653,6 +1653,15 @@ Then run \`${SELF} detect\` again. \`${SELF} doctor\` explains anything that loo
       await gw.close();
       return 0;
     }
+    case "app-report": {
+      // For the apps' Copy a report (D-389): their version and the system's, then the last lines of their log with
+      // names, folders, quoted words and keys taken out. Printed only; the app puts it on the clipboard.
+      const { appReport } = await import("../src/app-report.js");
+      const version = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")).version;
+      const head = [`cli-baton ${version}, ${flag("--app") ?? "the app"}`, ...(flag("--system") ? [flag("--system")] : [])];
+      process.stdout.write(appReport({ head, log: flag("--log"), lines: flag("--lines") ?? process.env.CLI_BATON_REPORT_LINES }));
+      return 0;
+    }
     case "report": {
       // What happened while you were away (D-191). The bug-report bundle is `bug-report`; `report`
       // with --save or --session still makes that bundle, as it did before.

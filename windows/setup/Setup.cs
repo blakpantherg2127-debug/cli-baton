@@ -30,8 +30,8 @@ using Microsoft.Win32;
 [assembly: AssemblyTitle("cli-baton setup")]
 [assembly: AssemblyProduct("cli-baton")]
 [assembly: AssemblyDescription("Installs cli-baton for this Windows user.")]
-[assembly: AssemblyVersion("0.2.0.0")]
-[assembly: AssemblyFileVersion("0.2.0.0")]
+[assembly: AssemblyVersion("0.2.1.0")]
+[assembly: AssemblyFileVersion("0.2.1.0")]
 
 namespace CliBaton.Setup
 {

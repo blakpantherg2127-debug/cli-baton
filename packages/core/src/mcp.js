@@ -5,9 +5,10 @@
 import { createGateway } from "./gateway.js";
 import { GatewayError } from "./errors.js";
 import { redactDeep } from "./redact.js";
+import { VERSION } from "./version.js";
 
 export const MCP_PROTOCOL_VERSIONS = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"];
-const SERVER_INFO = { name: "cli-baton", title: "cli-baton", version: "0.2.0" };
+const SERVER_INFO = { name: "cli-baton", title: "cli-baton", version: VERSION };
 
 const INSTRUCTIONS = "cli-baton runs prompts on the user's own AI CLIs and APIs (claude, codex, agy, gemini, …) with quota-aware failover and portable sessions. Use baton_status or baton_quota to see what is available, baton_run to ask another model, baton_handoff to continue a session on a different backend, baton_history for any exact earlier turn of a session, baton_events for what relays did since your last look, and baton_pickup to pick up where Claude Code or Codex left off in this folder. Sessions keep their context across backends.";
 
