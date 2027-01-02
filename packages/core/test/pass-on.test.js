@@ -24,8 +24,8 @@ const image = (data = PNG, media_type = "image/png") => ({ type: "image", source
 const say = (text) => ({ type: "text", text });
 
 /** A home of its own with one project and one Claude Code or Codex session in it. */
-function place() {
-  const home = realpathSync.native(mkdtempSync(join(tmpdir(), "pass-on-"))), cwd = join(home, "shop"), scratch = join(home, "work", "Temp", "scratchpad");
+function place(work = "work") {
+  const home = realpathSync.native(mkdtempSync(join(tmpdir(), "pass-on-"))), cwd = join(home, "shop"), scratch = join(home, work, "Temp", "scratchpad");
   mkdirSync(cwd); mkdirSync(scratch, { recursive: true });
   const env = { ...process.env, HOME: home, USERPROFILE: home, CLAUDE_CONFIG_DIR: join(home, ".claude"), CODEX_HOME: join(home, ".codex"), CLI_BATON_STATE_DIR: join(home, "state"), CLI_BATON_CONFIG_DIR: join(home, "config") };
   delete env.CLI_BATON_PASS_ON;
@@ -110,6 +110,16 @@ test("the agent's temp files go along: from disk, or from the log once they are 
   const again = await handedOver(p);
   assert.equal(readFileSync(copyIn(p, again.text, "made-by-shell.py"), "utf8"), "print(1)");
   assert.equal(readdirSync(dirname(copyIn(p, again.text, "gone.md"))).length, 3, "no second copies");
+});
+
+test("the scratch folder is known from a command alone: with a space in its path, or without quotes", async () => {
+  for (const [work, command] of [["Ann Lee", (f) => `python "${f}"`], ["Ann Lee", (f) => `python '${f.replace(/\\/g, "/")}' --fast`], ["Ann's work", (f) => `python "${f}"`], ["work", (f) => `python ${f}`]]) {
+    const p = place(work), shell = join(p.scratch, "made-by-shell.py");
+    writeFileSync(shell, "print(1)");
+    p.user(say("Build the shop page now.")); p.tool("Bash", { command: command(shell) });
+    const r = await handedOver(p);
+    assert.equal(readFileSync(copyIn(p, r.text, "made-by-shell.py"), "utf8"), "print(1)", command(shell));
+  }
 });
 
 test("keys stay behind: files named for them, and values in the others; so do binaries, big and older files", async () => {

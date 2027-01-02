@@ -60,6 +60,9 @@ function asks(messages) {
 const dataUrl = (u) => { const m = /^data:([\w/+.-]+);base64,(.+)$/s.exec(String(u ?? "")); return m ? { data: m[2], ext: EXT[m[1]] } : null; };
 const blocksOf = (content) => (Array.isArray(content) ? content : []);
 
+// The scratch folder as a command names it: in quotes when its path has a space (C:\Users\Ann Lee\…), else maybe without.
+const SCRATCH = /(["'])((?:[A-Za-z]:[\\/]|\/)(?:(?!\1)[^\n`<>|;*?$])*?[\\/]scratchpad)(?=[\\/]|\1)|((?:[A-Za-z]:[\\/]|\/)[^\s"'`<>|;*?$]*?[\\/]scratchpad)(?=[\\/"'\s]|$)/g;
+
 /** What a Claude Code log holds of all this: { messages, files: Map(path → content or null), scratch: Map(folder → mentions), since }. */
 function readClaude(text) {
   const messages = [], files = new Map(), scratch = new Map();
@@ -77,8 +80,8 @@ function readClaude(text) {
       messages.push({ agent: true });
       for (const c of blocksOf(m.message?.content)) {
         if (c?.type !== "tool_use") continue;
-        const path = c.input?.file_path, said = `${path ?? ""}\n${c.input?.command ?? ""}`;
-        for (const [, d] of said.matchAll(/((?:[A-Za-z]:[\\/]|\/)[^\s"'`<>|;*?$]*?[\\/]scratchpad)(?=[\\/"'\s]|$)/g)) scratch.set(native(d), (scratch.get(native(d)) ?? 0) + 1);
+        const path = c.input?.file_path, said = `"${path ?? ""}"\n${c.input?.command ?? ""}`;
+        for (const [, , quoted, plain] of said.matchAll(SCRATCH)) { const d = native(quoted ?? plain); scratch.set(d, (scratch.get(d) ?? 0) + 1); }
         if (!path || !isTempPath(path)) continue;
         // Its text as the log has it, for when the file itself is gone by now.
         if (c.name === "Write") files.set(path, String(c.input.content ?? ""));
