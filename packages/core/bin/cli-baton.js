@@ -1453,9 +1453,9 @@ Then run \`${SELF} detect\` again. \`${SELF} doctor\` explains anything that loo
       // No agent, or one: the next step, not a failure (D-200). Nothing can run yet, but nothing is broken.
       {
         const fr = await import("../src/first-run.js");
-        const agents = fr.agentsFound(gw.detected);
+        const here = fr.agentsHere(gw.detected, (await import("../src/model-order.js")).readModelOrder(gw), gw.config.targets);
         if (!Object.keys(gw.config.targets).length) console.log("· no backends found: install a CLI (claude, codex, agy, gemini) or set an API key");
-        for (const l of fr.firstRunLines(agents)) console.log(l);
+        for (const l of fr.firstRunLines(here.agents, { waiting: here.waiting })) console.log(l);
       }
       console.log("\nWhat each installed version supports (probed with --version/--help; no model calls):");
       const { effectivePermissions } = await import("../src/permissions.js");
@@ -2015,7 +2015,8 @@ Then run \`${SELF} detect\` again. \`${SELF} doctor\` explains anything that loo
       if (process.argv.length <= 2) {
         const fr = await import("../src/first-run.js");
         const gw = await createGateway({ ...gwOpts(), stateDir: false });
-        const lines = fr.firstRunLines(fr.agentsFound(gw.detected));
+        const here = fr.agentsHere(gw.detected, (await import("../src/model-order.js")).readModelOrder(gw), gw.config.targets);
+        const lines = fr.firstRunLines(here.agents, { waiting: here.waiting });
         await gw.close();
         if (lines.length) console.log(`\n${lines.join("\n")}`);
         return 0;

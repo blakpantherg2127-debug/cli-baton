@@ -14,6 +14,21 @@ export function agentsFound(detected = []) {
   return detected.filter((d) => d.found && AGENT_CLIS[d.adapter]).map((d) => d.adapter);
 }
 
+// OpenCode and Pi get tasks once they are added to the order (`cli-baton models`, or the app's Agents page, D-399).
+const ADDED_FIRST = { opencode: "OpenCode", pi: "Pi" };
+
+/**
+ * The agents here: `agents`, those that finish tasks (OpenCode and Pi once they are in the order), and `waiting`,
+ * OpenCode and Pi installed but not added yet. `order` is the saved order, with its OpenCode names.
+ */
+export function agentsHere(detected = [], order = null, targets = {}) {
+  const inOrder = (adapter) => (order?.order ?? []).some((id) => (targets[id]?.adapter ?? (order?.opencode?.[id] ? "opencode" : null)) === adapter);
+  const found = detected.filter((d) => d.found && ADDED_FIRST[d.adapter]).map((d) => d.adapter);
+  return { agents: [...agentsFound(detected), ...found.filter(inOrder)], waiting: found.filter((a) => !inOrder(a)) };
+}
+
+const nameOf = (a) => AGENT_CLIS[a]?.name ?? ADDED_FIRST[a] ?? a;
+
 /**
  * The agents to list one by one: the four a relay works with, and whatever else was found. The rest go in
  * one line: ten rows of "not installed" told a new user nothing about which one to get (D-281).
@@ -24,7 +39,14 @@ export function worthListing(detected = [], keep = () => false) {
 }
 
 /** The next steps for none or one agent, as lines; [] with two or more. */
-export function firstRunLines(agents, { platform = process.platform } = {}) {
+export function firstRunLines(agents, { platform = process.platform, waiting = [] } = {}) {
+  if (!agents.length && waiting.length) {
+    const names = waiting.map(nameOf), one = names.length === 1;
+    return [
+      `${names.join(" and ")} ${one ? "is" : "are"} installed, and ${one ? "gets" : "get"} tasks once you add ${one ? "it" : "them"}: \`cli-baton models\` (or the Agents page in the app).`,
+      `Claude Code or Codex can work too: ${AGENT_CLIS.claude.install}    ${AGENT_CLIS.codex.install}`
+    ];
+  }
   if (!agents.length) {
     return [
       "No coding agent found. Install one and sign in to it, then run `cli-baton doctor` again:",
@@ -37,7 +59,7 @@ export function firstRunLines(agents, { platform = process.platform } = {}) {
     ];
   }
   if (agents.length === 1) {
-    const one = AGENT_CLIS[agents[0]].name;
+    const one = nameOf(agents[0]);
     const others = Object.entries(AGENT_CLIS).filter(([k]) => k !== agents[0] && k !== "agy").map(([, a]) => `${a.name} (${a.install})`);
     return [
       `One coding agent found: ${one}. relay still works: at a usage limit it waits for the reset and carries on with ${one}.`,

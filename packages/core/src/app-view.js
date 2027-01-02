@@ -400,7 +400,7 @@ export function appView(report, { now = report?.at ?? Date.now(), clock = localC
     view.mood = "finished";
     view.headline = `${quoted(freshDone.goal)} is done${isVerified(freshDone) ? " and checked" : ", but it wasn't fully checked"}.${tests ? ` ${tests}.` : ""}`;
   } else if (report.firstVisit) {
-    view.mood = "first"; view.headline = "Nothing has happened yet. Work as usual in Claude Code or Codex: when one stops at its limit, it shows here.";
+    view.mood = "first"; view.headline = "Nothing has happened yet. Work as usual in Claude Code, Codex or Antigravity: when one stops at its limit, it shows here.";
   } else if (agents.some((a) => a.state === "limit")) {
     const limited = agents.filter((a) => a.state === "limit");
     view.mood = "limit";
@@ -433,7 +433,7 @@ export function momentAt(view, t, { clock = localClock } = {}) {
  * The command line keeps its own, fuller help (settings.js); the values are the same.
  */
 const SETTING_WORDS = {
-  takeover: { label: "Finish it by itself at a limit", help: "When Claude Code or Codex stops at its limit, another agent finishes the task." },
+  takeover: { label: "Finish it by itself at a limit", help: "When Claude Code, Codex or Antigravity stops at its limit, another agent finishes the task." },
   "use-leftover": { label: "Use leftover usage", help: "Tasks you saved for later run on usage that would otherwise go unused." },
   screenshot: { label: "Pictures when done", help: "A finished task comes with pictures of the page it changed." },
   "hand-over": { label: "Hand over before the limit", help: "When an agent is nearly out of usage, its task can move to another one before it is cut off.", choices: { off: "Off", ask: "Ask me", auto: "By itself" } },
@@ -475,9 +475,13 @@ const INSTALL = {
  * on the system it says it runs on, D-382), and a
  * sentence on where that leaves you. Links go to each agent's own install page; no command to paste.
  */
-// The agents a newcomer gets most easily (their own apps bring them): shown even when they aren't installed. Any
-// other agent has a row when it is on the computer, and is named in one line when it isn't (D-399).
-const EASIEST = ["claude", "codex"];
+// The agents a newcomer gets most easily (their own apps bring them), and Antigravity, whose app alone isn't
+// enough: shown even when they aren't installed, with where to get them. Any other agent has a row when it is on
+// the computer, signed in or not, and is named in one line when it isn't (D-399).
+const EASIEST = ["claude", "codex", "agy"];
+// Whose limit cli-baton notices by itself (the others it can't yet).
+const NOTICES = new Set(["claude", "codex", "agy"]);
+const orList = (xs) => (xs.length <= 1 ? xs.join("") : `${xs.slice(0, -1).join(", ")} or ${xs.at(-1)}`);
 // Installed, but given work only once it is added on the Agents page: OpenCode runs any provider's models.
 const ADDED_FIRST = new Set(["opencode", "pi"]);
 
@@ -487,7 +491,9 @@ export function firstStart(setup) {
   const others = all.filter((d) => !shown.includes(d)).map((d) => agentName(d.adapter));
   const agents = shown.map((d) => {
     const name = agentName(d.adapter);
-    if (d.found && ADDED_FIRST.has(d.adapter)) return { name, adapter: d.adapter, state: "add", line: "Installed. It gets tasks once you add it on the Agents page.", link: null };
+    if (d.found && ADDED_FIRST.has(d.adapter)) return d.added
+      ? { name, adapter: d.adapter, state: "ready", line: "Installed, and it gets tasks.", link: null }
+      : { name, adapter: d.adapter, state: "add", line: "Installed. It gets tasks once you add it on the Agents page.", link: null };
     if (!d.found) {
       const how = INSTALL[`${d.adapter}-${setup?.system}`] ?? INSTALL[d.adapter];
       return { name, adapter: d.adapter, state: "missing", line: `Not on this computer. ${how?.line ?? "Install it, sign in, then check again."}`, link: how ? { label: how.label, url: how.url } : null };
@@ -498,10 +504,13 @@ export function firstStart(setup) {
   });
   const ready = agents.filter((a) => a.state === "ready" || a.state === "unknown").length;
   const git = setup?.git === false ? { line: "Git isn't on this computer. cli-baton keeps every step of the work in it, apart from your own, so it is needed.", link: gitLink(setup?.system ?? "win32") } : null;
-  const summary = !ready ? "No agent is ready yet. Install one of these and sign in, then check again."
+  const toAdd = agents.filter((a) => a.state === "add").map((a) => a.name);
+  const noticed = agents.filter((a) => (a.state === "ready" || a.state === "unknown") && NOTICES.has(a.adapter)).map((a) => a.name);
+  const summary = !ready && toAdd.length ? `${andList(toAdd)} ${isAre(toAdd)} installed. Add ${toAdd.length === 1 ? "it" : "them"} on the Agents page, and cli-baton gives ${toAdd.length === 1 ? "it" : "them"} tasks.`
+    : !ready ? "No agent is ready yet. Install one of these and sign in, then check again."
     : ready === 1 ? "One agent is ready. With a second one, cli-baton can finish the work when the first is at its limit."
     : git ? "Your agents are ready. Install Git too, then cli-baton can start."
-    : "You're ready. When an agent stops at its limit, cli-baton notices.";
+    : noticed.length ? `You're ready. When ${orList(noticed)} stops at its limit, cli-baton notices.` : "You're ready.";
   const takeover = Boolean(setup?.takeover);
   const takeoverLine = `${settingWords("takeover").help}${takeover ? "" : " Off until you turn it on."}`;
   const also = others.length ? `cli-baton also works with ${andList(others)}.` : null;

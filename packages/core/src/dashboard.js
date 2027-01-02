@@ -1226,9 +1226,26 @@ export async function serveDashboard({ gateway, token, host = "127.0.0.1", port 
         if (!a.ok) return refuse(a);
         if (a.via !== "token") return send(403, { error: "the token is needed" });
         const env = gateway.env ?? process.env, { signInStatus } = await import("./probe.js"), { AGENT_CLIS } = await import("./first-run.js"), ins = await import("./install.js"), st = await import("./settings.js");
-        // Every agent cli-baton can use, OpenCode and Pi too (D-399).
+        // "Check again" looks again (at most every few seconds): an agent installed while the app runs is found,
+        // and from then on it can be given work.
+        const now = Date.now();
+        if (typeof gateway.detectTargets === "function" && gateway.lookedForAgentsAt && now - gateway.lookedForAgentsAt > 5000) {
+          gateway.lookedForAgentsAt = now;
+          try {
+            const add = Object.fromEntries((await gateway.detectTargets({})).filter((t) => !gateway.config.targets[t.id]).map((t) => [t.id, t]));
+            if (Object.keys(add).length) Object.assign(gateway.config.targets, (await import("./config.js")).normalizeConfig({ targets: add }, gateway.adapters).targets);
+          } catch { /* what was found before stays */ }
+        }
+        gateway.lookedForAgentsAt ??= now;
+        // Every agent cli-baton can use, OpenCode and Pi too, and one installed but not signed in (D-399).
+        const saved = (await import("./model-order.js")).readModelOrder(gateway);
+        const added = (adapter) => (saved?.order ?? []).some((id) => (gateway.config?.targets?.[id]?.adapter ?? (saved?.opencode?.[id] ? "opencode" : null)) === adapter);
         const rows = (gateway.detected ?? []).filter((d) => AGENT_CLIS[d.adapter] || d.adapter === "opencode" || d.adapter === "pi");
-        const agents = await Promise.all(rows.map(async (d) => ({ adapter: d.adapter, found: Boolean(d.found), signedIn: d.found ? (await signInStatus(d.adapter, gateway.config?.targets?.[d.targets?.[0]]?.bin, env)).signedIn ?? null : null })));
+        const agents = await Promise.all(rows.map(async (d) => {
+          const signedOut = !d.found && /installed but/.test(d.reason ?? "");
+          const found = Boolean(d.found) || signedOut;
+          return { adapter: d.adapter, found, signedIn: signedOut ? false : d.found ? (await signInStatus(d.adapter, gateway.config?.targets?.[d.targets?.[0]]?.bin, env)).signedIn ?? null : null, ...(added(d.adapter) ? { added: true } : {}) };
+        }));
         const dir = gateway.sharedDir ?? gateway.state?.dir ?? null;
         let takeover = false;
         try { takeover = Boolean(st.settingValue("takeover", { env, startup: (await import("./autostart.js")).startsRelays(env) }).value); } catch { takeover = false; }
@@ -1278,8 +1295,8 @@ export async function serveDashboard({ gateway, token, host = "127.0.0.1", port 
         if (a.via !== "token") return send(403, { ok: false, why: "the token is needed" });
         let ask;
         try { ask = JSON.parse(await readBody(req)); } catch (e) { return send(e.status ?? 400, { ok: false, why: "the request is not JSON" }); }
-        const r = await (await import("./app-agents.js")).saveAgentsOrder(gateway, { order: ask?.order, skip: ask?.skip ?? [] });
-        return send(r.ok ? 200 : 400, r);
+        const r = await (await import("./app-agents.js")).saveAgentsOrder(gateway, { order: ask?.order, skip: ask?.skip ?? [], stamp: ask?.stamp });
+        return send(r.ok ? 200 : r.changed ? 409 : 400, r);
       }
       if (req.method === "POST" && url.pathname === "/git-setup") {
         const a = allow(req, { post: true });

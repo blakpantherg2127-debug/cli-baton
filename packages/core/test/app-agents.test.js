@@ -16,7 +16,7 @@ import { serveDashboard } from "../src/dashboard.js";
 const ALL = ["deepseek/deepseek-v4-pro", "deepseek/deepseek-flash", "opencode/big-pickle", "google/gemini-flash-latest", "groq/openai/gpt-oss"];
 
 /** A machine with fake Claude Code, Gemini CLI and OpenCode, and an OpenCode history of two models. */
-async function machine() {
+async function machine(alsoUsed = []) {
   const fake = createFakeCli();
   const root = mkdtempSync(join(tmpdir(), "pick-"));
   const env = { ...process.env, ...fake.env, XDG_DATA_HOME: join(root, "data"), CLI_BATON_STATE_DIR: join(root, "state"), CLI_BATON_NO_TIP: "1", CLAUDE_BIN: fake.bin, GEMINI_CLI_BIN: fake.bin, OPENCODE_BIN: fake.bin, USERPROFILE: root, HOME: root };
@@ -32,6 +32,7 @@ async function machine() {
   said("mine", "deepseek/deepseek-v4-pro");
   said("mine", "google/no-key", { finish: undefined, error: { name: "ProviderAuthError" } });
   said("ours", "deepseek/deepseek-flash");
+  for (const model of alsoUsed) said("mine", model);
   db.close();
   mkdirSync(join(root, "work"));
   const open = () => createGateway({ env, cwd: join(root, "work"), detect: { adapters: ["claude", "gemini-cli", "opencode"] } });
@@ -55,7 +56,7 @@ test("the list says what each agent does, never Ready for one that won't get wor
     assert.equal(oc[1].warning, null, "OpenCode's own free model costs nothing");
     const gemini = [...v.order, ...v.more, ...v.checkOnly].find((r) => r.adapter === "gemini-cli");
     assert.equal(gemini.limit, "never");
-    assert.match(gemini.limitLine, /can't notice it.*cli-baton continue/);
+    assert.match(gemini.limitLine, /can't pick up its sessions yet/);
     for (const r of [...v.order, ...v.more, ...v.checkOnly]) assert.doesNotMatch(`${r.doesLine} ${r.limitLine}`, /\bReady\b/);
   } finally { await gw.close(); }
 });
@@ -118,5 +119,137 @@ test("the page's addresses: behind the token, and another site can't change the 
     assert.deepEqual(readModelOrder(gw).order, [claude]);
     const f = await (await fetch(s.url + "/agents-find.json?q=opus", { headers: h })).json();
     assert.deepEqual(f.found.map((r) => r.ref), [claude]);
+  } finally { await s.close(); await gw.close(); }
+});
+
+test("the running app and the file always agree: a model taken out and added again, and one added in the terminal meanwhile", async () => {
+  const m = await machine();
+  const app = await m.open();
+  const adapter = { invoke: async () => ({ text: "ready" }) };
+  try {
+    const claude = (await agentsOrder(app)).order.find((r) => r.adapter === "claude").ref;
+    assert.equal((await saveAgentsOrder(app, { order: [claude, "opencode:opencode/big-pickle"] }, { adapter })).ok, true);
+    assert.equal((await saveAgentsOrder(app, { order: [claude] }, { adapter })).ok, true, "taken out");
+    const back = await saveAgentsOrder(app, { order: [claude, "opencode:opencode/big-pickle"] }, { adapter });
+    assert.equal(back.ok, true, back.why);
+    assert.deepEqual(readModelOrder(app).opencode, { "big-pickle": "opencode/big-pickle" }, "added again, it keeps its OpenCode name");
+    // Meanwhile, in the terminal: `cli-baton models` adds another one.
+    const term = await m.open();
+    try { const { save } = await import("../src/pick-models.js"); const c = await (await import("../src/pick-models.js")).choices(term); save(term, [...c.order.filter((e) => e.id === "big-pickle" || e.adapter === "claude"), { id: null, adapter: "opencode", model: "deepseek/deepseek-v4-pro" }]); }
+    finally { await term.close(); }
+    const v = await agentsOrder(app);
+    assert.ok(v.order.some((r) => r.model === "deepseek/deepseek-v4-pro"), "the running app lists it");
+    assert.equal((await saveAgentsOrder(app, { order: v.order.map((r) => r.ref), stamp: v.stamp }, { adapter })).ok, true);
+    assert.ok(readModelOrder(app).order.includes("deepseek-v4-pro"), "and its next save keeps it");
+  } finally { await app.close(); }
+  const fresh = await m.open();
+  try { assert.deepEqual(continuationTargets(fresh, null).filter((id) => ["big-pickle", "deepseek-v4-pro"].includes(id)).sort(), ["big-pickle", "deepseek-v4-pro"], "a relay uses both"); }
+  finally { await fresh.close(); }
+});
+
+test("only OpenCode's suggestions are cut: with 13 models used, every agent is still listed, and one left out stays out", async () => {
+  const many = Array.from({ length: 13 }, (_, i) => `zz/model-${i}`);
+  const m = await machine(many);
+  const gw = await m.open();
+  try {
+    const v = await agentsOrder(gw);
+    assert.equal(v.more.filter((r) => r.adapter === "opencode").length, 12);
+    const gemini = [...v.order, ...v.more].find((r) => r.adapter === "gemini-cli");
+    assert.ok(gemini, "Gemini CLI is still listed");
+    const claude = v.order.find((r) => r.adapter === "claude").ref;
+    assert.equal((await saveAgentsOrder(gw, { order: [claude], skip: [gemini.ref] })).ok, true);
+    // Saved again without naming it: it stays left out.
+    assert.equal((await saveAgentsOrder(gw, { order: [claude] })).ok, true);
+    assert.deepEqual(readModelOrder(gw).skip, ["gemini-cli"]);
+  } finally { await gw.close(); }
+});
+
+test("one save at a time, none over a newer order, doubles dropped, at most three new models, asked at the same time", async () => {
+  const m = await machine();
+  const gw = await m.open();
+  let open = 0, most = 0;
+  const slow = { invoke: async () => { open++; most = Math.max(most, open); await new Promise((r) => setTimeout(r, 100)); open--; return { text: "ready" }; } };
+  try {
+    const v = await agentsOrder(gw);
+    const claude = v.order.find((r) => r.adapter === "claude").ref;
+    const first = saveAgentsOrder(gw, { order: [claude, "opencode:a/one", "opencode:b/two", "opencode:a/one"], stamp: v.stamp }, { adapter: slow });
+    const second = await saveAgentsOrder(gw, { order: [claude], stamp: v.stamp }, { adapter: slow });
+    assert.match(second.why, /Another change to this list is being saved/);
+    const r = await first;
+    assert.equal(r.ok, true, r.why);
+    assert.equal(most, 2, "the two new ones were asked at the same time, the double once");
+    assert.deepEqual(readModelOrder(gw).order, ["claude-opus", "one", "two"]);
+    const stale = await saveAgentsOrder(gw, { order: [claude], stamp: v.stamp });
+    assert.equal(stale.ok, false); assert.equal(stale.changed, true);
+    assert.deepEqual(readModelOrder(gw).order, ["claude-opus", "one", "two"], "an order saved meanwhile wins");
+    const four = await saveAgentsOrder(gw, { order: [claude, "opencode:c/1", "opencode:c/2", "opencode:c/3", "opencode:c/4"] }, { adapter: slow });
+    assert.match(four.why, /at most 3 new OpenCode models/);
+    assert.match((await findAgents(gw, "x/new-one", { models: async () => ["x/new-one"] }))[0].asks, /one short question first, on your account/);
+  } finally { await gw.close(); }
+});
+
+test("the same model from two providers is two agents, each with its provider; OpenCode Zen's paid models say they cost money", async () => {
+  const m = await machine();
+  const gw = await m.open();
+  try {
+    const claude = (await agentsOrder(gw)).order.find((r) => r.adapter === "claude").ref;
+    const r = await saveAgentsOrder(gw, { order: [claude, "opencode:groq/gpt-oss", "opencode:openrouter/gpt-oss"] }, { adapter: { invoke: async () => ({ text: "ready" }) } });
+    assert.equal(r.ok, true, r.why);
+    const oc = r.order.filter((x) => x.adapter === "opencode");
+    assert.deepEqual(oc.map((x) => x.model), ["groq/gpt-oss", "openrouter/gpt-oss"]);
+    assert.equal(new Set(oc.map((x) => x.id)).size, 2);
+    assert.deepEqual(oc.map((x) => x.name), ["OpenCode (groq/gpt-oss)", "OpenCode (openrouter/gpt-oss)"]);
+    const found = await findAgents(gw, "zen", { models: async () => ["opencode/zen-paid", "opencode/big-pickle"] });
+    assert.match(found.find((x) => x.model === "opencode/zen-paid").warning, /can cost money/);
+  } finally { await gw.close(); }
+});
+
+test("refused: an agent that only checks work, no model answering, and a write that fails leaves the old file", async () => {
+  const m = await machine();
+  const gw = await m.open();
+  try {
+    gw.config.targets["gemini-flash"] = { id: "gemini-flash", adapter: "gemini-api", model: "gemini-flash-latest", provider: "google", tier: "fast" };
+    const v = await agentsOrder(gw);
+    const check = v.checkOnly.find((r) => r.adapter === "gemini-api");
+    assert.ok(check, "an API key only checks work");
+    assert.equal(check.name, "Gemini (API key) (gemini-flash-latest)");
+    assert.equal(check.limitLine, null);
+    assert.match((await saveAgentsOrder(gw, { order: [check.ref] })).why, /only checks finished work/);
+    const none = await saveAgentsOrder(gw, { order: ["opencode:no/one"] }, { adapter: { invoke: async () => { throw new Error("opencode: no key"); } } });
+    assert.match(none.why, /None of them answered/);
+    assert.match(none.said.join("\n"), /no\/one doesn't work in your OpenCode: no key/);
+    const claude = v.order.find((r) => r.adapter === "claude").ref;
+    assert.equal((await saveAgentsOrder(gw, { order: [claude] })).ok, true);
+    const file = join(m.env.CLI_BATON_STATE_DIR, "model-order.json"), before = readFileSync(file, "utf8");
+    const { chmodSync } = await import("node:fs");
+    if (process.platform !== "win32" && process.getuid?.() !== 0) {
+      chmodSync(m.env.CLI_BATON_STATE_DIR, 0o500);
+      try {
+        const failed = await saveAgentsOrder(gw, { order: [claude, v.order.find((r) => r.adapter === "gemini-cli")?.ref ?? claude] });
+        assert.equal(failed.ok, false); assert.match(failed.why, /couldn't be saved/);
+      } finally { chmodSync(m.env.CLI_BATON_STATE_DIR, 0o700); }
+      assert.equal(readFileSync(file, "utf8"), before, "the old order is still there, whole");
+    }
+  } finally { await gw.close(); }
+});
+
+test("\"Check again\" looks again: an agent installed while the app runs is found, and can be given work", { skip: process.platform === "win32" && "the stand-in agent is copied under a name of its own" }, async () => {
+  const fake = createFakeCli();
+  const root = mkdtempSync(join(tmpdir(), "again-"));
+  const later = join(root, "gemini-later");
+  const env = { ...process.env, ...fake.env, XDG_DATA_HOME: join(root, "data"), CLI_BATON_STATE_DIR: join(root, "state"), CLI_BATON_NO_TIP: "1", CLAUDE_BIN: fake.bin, GEMINI_CLI_BIN: later, USERPROFILE: root, HOME: root };
+  mkdirSync(join(root, "work"));
+  const gw = await createGateway({ env, cwd: join(root, "work"), detect: { adapters: ["claude", "gemini-cli"] } });
+  const token = "again-token-0123456789abcdef";
+  const s = await serveDashboard({ gateway: gw, token, port: 0, cwds: () => [] });
+  const setup = async () => (await (await fetch(s.url + "/setup.json", { headers: { authorization: `Bearer ${token}` } })).json()).agents.find((a) => a.adapter === "gemini-cli");
+  try {
+    assert.equal((await setup())?.found ?? false, false);
+    const { copyFileSync, chmodSync } = await import("node:fs");
+    copyFileSync(fake.bin, later); chmodSync(later, 0o755);
+    assert.equal((await setup())?.found ?? false, false, "not more often than every few seconds");
+    gw.lookedForAgentsAt = Date.now() - 6000;
+    assert.equal((await setup()).found, true, "found after it was installed");
+    assert.ok(gw.config.targets["gemini-cli"], "and it can be given work");
   } finally { await s.close(); await gw.close(); }
 });

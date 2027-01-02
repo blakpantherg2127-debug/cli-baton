@@ -38,11 +38,12 @@ export async function choices(gw) {
   const resting = Object.keys(targets).filter((id) => !ready.includes(id) && works(id) && status.get(id).state !== "ready" && !saved.skip.includes(id) && (saved.order.includes(id) || !targets[id].tags?.includes("experimental")));
   const order = [...ready, ...resting].map((id) => entry(id, status.get(id).state === "cooling" ? { note: "at its limit now" } : {}));
   const inOrder = new Set(order.map((e) => e.id));
+  // Only OpenCode's suggestions are cut (the 12 used most lately): every agent that is there is listed.
   const more = [];
   const picked = new Set(Object.values(saved.opencode));
-  if (targets.opencode) for (const u of await openCodeModelsUsed(gw.env)) if (!picked.has(u.model)) more.push({ id: null, adapter: "opencode", model: u.model, note: `you used it on ${new Date(u.at).toLocaleDateString()}` });
-  for (const id of Object.keys(targets)) if (!inOrder.has(id) && works(id) && id !== "opencode") more.push(entry(id, saved.skip.includes(id) ? { note: "you left it out" } : {}));
-  return { yours: saved.order.length > 0, order, more: more.slice(0, 12), checkOnly: Object.keys(targets).filter((id) => !works(id)).map((id) => entry(id)) };
+  if (targets.opencode) for (const u of (await openCodeModelsUsed(gw.env)).filter((u) => !picked.has(u.model)).slice(0, 12)) more.push({ id: null, adapter: "opencode", model: u.model, note: `you used it on ${new Date(u.at).toLocaleDateString()}` });
+  for (const id of Object.keys(targets)) if (!inOrder.has(id) && works(id) && id !== "opencode") more.push(entry(id, saved.skip.includes(id) ? { note: "you left it out" } : status.get(id)?.code === "AUTH_REQUIRED" ? { note: "not signed in" } : {}));
+  return { yours: saved.order.length > 0, order, more, checkOnly: Object.keys(targets).filter((id) => !works(id)).map((id) => entry(id)) };
 }
 
 /** Every model OpenCode lists ("provider/model"), or [] without OpenCode. */
@@ -79,7 +80,8 @@ export function save(gw, entries, { skip } = {}) {
     const kept = Object.entries(prev.opencode).find(([id, m]) => id === e.id || (!e.id && m === e.model))?.[0];
     const id = kept ?? e.id ?? idFor(e.model, taken);
     if (order.includes(id)) continue;
-    if (kept || !e.id) opencode[id] = e.model;
+    // Every OpenCode model but its own default keeps its name with it, also one taken out and added again.
+    if (kept || !e.id || (e.adapter === "opencode" && id !== "opencode" && e.model)) opencode[id] = e.model;
     taken.add(id);
     order.push(id);
   }
@@ -111,9 +113,13 @@ export async function keepAnswering(gw, entries, { say, adapter = gw.adapters.ge
 }
 
 /** What the user should know about a pick before leaving it alone with their project. */
+// OpenCode's own models that are known to cost nothing. OpenCode Zen sells the others, so those get the warning too.
+export const FREE_OPENCODE = new Set(["opencode/big-pickle"]);
+const free = (model) => FREE_OPENCODE.has(model) || /^opencode\/[\w.-]+-free$/.test(model ?? "");
+
 export function warnings(entries) {
   const out = [];
-  const oc = entries.filter((e) => e.adapter === "opencode" && !/^opencode\//.test(e.model ?? ""));
+  const oc = entries.filter((e) => e.adapter === "opencode" && !free(e.model));
   if (oc.length) out.push(`${oc.map((e) => e.model ?? "OpenCode").join(", ")} runs on your own account in OpenCode: it can cost money, also while you're away.`);
   if (entries.some((e) => e.adapter === "pi")) out.push("Pi never asks before it runs a command, also while you're away.");
   return out;

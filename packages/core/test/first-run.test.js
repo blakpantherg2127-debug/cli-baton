@@ -70,3 +70,16 @@ test("one agent: relay still works with it, and a second lets it switch", { skip
     assert.doesNotMatch(r.out, /No coding agent found/);
   }
 });
+
+test("only OpenCode or Pi installed: the terminal says so and how to add it; once in the order, it counts (D-399)", async () => {
+  const { agentsHere } = await import("../src/first-run.js");
+  const detected = [{ adapter: "claude", found: false }, { adapter: "opencode", found: true, targets: ["opencode"] }, { adapter: "pi", found: true, targets: ["pi"] }];
+  const before = agentsHere(detected, null, {});
+  assert.deepEqual(before, { agents: [], waiting: ["opencode", "pi"] });
+  const lines = firstRunLines(before.agents, { waiting: before.waiting });
+  assert.match(lines[0], /^OpenCode and Pi are installed, and get tasks once you add them: `cli-baton models`/);
+  assert.doesNotMatch(lines.join("\n"), /No coding agent found/);
+  const after = agentsHere(detected, { order: ["big-pickle"], skip: [], opencode: { "big-pickle": "opencode/big-pickle" } }, {});
+  assert.deepEqual(after, { agents: ["opencode"], waiting: ["pi"] });
+  assert.match(firstRunLines(after.agents)[0], /One coding agent found: OpenCode\./);
+});
