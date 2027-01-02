@@ -33,7 +33,9 @@ for tool in claude codex; do
   find "$APPS/$app" -type f -perm -u+x \( -name "$tool" -o -name "$tool-*" -o -name "$tool.js" \) 2>/dev/null | while read -r f; do
     rel=${f#"$APPS/"}
     kind=$(file -b "$f" | cut -c1-60)
-    v=$(quiet "$f" --version 2>&1 | head -1 | cut -c1-80)
+    # Only a program named exactly claude or codex is asked its version: a helper such as claude-ios-sim
+    # takes no --version and would start (found on the first run).
+    v=""; case "$(basename "$f")" in "$tool"|"$tool.js") v=$(quiet "$f" --version 2>&1 | head -1 | cut -c1-80) ;; *) v="(not started)" ;; esac
     printf '   - %s\n     %s\n     --version: %s\n' "$rel" "$kind" "${v:-(nothing)}"
     printf '%s\t%s\t%s\n' "$tool" "$rel" "$v" >> "$OUT/found.tsv"
   done
