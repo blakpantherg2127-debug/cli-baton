@@ -39,6 +39,13 @@ for tool in claude codex; do
     printf '   - %s\n     %s\n     --version: %s\n' "$rel" "$kind" "${v:-(nothing)}"
     printf '%s\t%s\t%s\n' "$tool" "$rel" "$v" >> "$OUT/found.tsv"
   done
+  # Where the app says it keeps a program it downloads later (Claude Code, for Claude's app): the folder names in its
+  # own code, read as text, never run.
+  asar="$APPS/$app/Contents/Resources/app.asar"
+  if [ -f "$asar" ]; then
+    echo "   folders its code names for $tool programs (from app.asar, read as text):"
+    LC_ALL=C grep -aoE "[A-Za-z .]{0,40}(claude-code|claude_code|ClaudeCode)[A-Za-z0-9_./-]{0,40}" "$asar" | LC_ALL=C grep -E "/|Support|bin" | sort | uniq -c | sort -rn | head -15 | sed 's/^/     /'
+  fi
   du -sh "$APPS/$app" | sed 's/^/   size: /'
 done
 
