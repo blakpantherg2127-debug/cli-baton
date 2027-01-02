@@ -370,8 +370,9 @@ export function actOnWall(gw, wall, { notify = () => {}, startRelay = null, refu
   // A weekly limit resets days from now: then with the day.
   const when = new Date(until).toLocaleString([], { ...(until - now() > 20 * 3600000 ? { weekday: "short" } : {}), hour: "numeric", minute: "2-digit" });
   // Not every company says when (OpenCode): then no time is named. And OpenCode may be waiting for it by itself: a relay
-  // beside that would have two agents in one folder once it goes on (D-413).
-  const resets = wall.until || wall.tool !== "opencode" ? ` (resets ${when})` : "", hit = `hit its limit${wall.tool === "opencode" && wall.model ? ` on ${wall.model}` : ""}${resets}`;
+  // beside that would have two agents in one folder once it goes on (D-413). The fixed words stay in each message: a
+  // problem report keeps only those (D-347).
+  const any = wall.tool === "opencode", on = any && wall.model ? ` on ${wall.model}` : "", resets = wall.until || !any ? ` (resets ${when})` : "";
   let relay = null, no = null;
   // Used up but not cut off: the work may be finished, so nothing is started for it (D-227).
   if (startRelay && wall.cwd && wall.stopped !== false && !wall.waits && !wall.byHand) {
@@ -384,14 +385,14 @@ export function actOnWall(gw, wall, { notify = () => {}, startRelay = null, refu
     ? (relay === "started" ? `${name} stopped before its limit (resets ${when}). Starting a relay to finish the task on your other agents${where}.`
       : relay === "running" ? `${name} stopped before its limit (resets ${when}). The relay${where} carries on with your other agents.`
       : `${name} stopped before its limit (resets ${when}), but no relay was started${no ? `: ${no.why}` : ""}. To carry on now with another agent: cli-baton continue${where}.`)
-    : wall.waits ? `${name} ${hit}. It waits for the reset by itself and then goes on. To let another agent finish it now, press Esc in ${name}, then: cli-baton relay --pickup --from ${wall.tool}${where}.`
-    : wall.byHand ? `${name} ${hit}, and you stopped it there. To let another agent finish the task: cli-baton relay --pickup --from ${wall.tool}${where}.`
+    : wall.waits ? `${name} hit its limit${on}${resets}. It waits for the reset by itself and then goes on. To let another agent finish it now, press Esc in ${name}, then: cli-baton relay --pickup --from ${wall.tool}${where}.`
+    : wall.byHand ? `${name} hit its limit${on}${resets}, and you stopped it there. To let another agent finish the task: cli-baton relay --pickup --from ${wall.tool}${where}.`
     : relay === "started"
-    ? `${name} ${hit}. Starting a relay to finish the task on your other agents${where}.`
-    : relay === "waiting" ? `${name} ${hit}. Another session is still working${where}, so the relay starts when that one stops.`
-    : relay === "running" ? `${name} ${hit}. The relay${where} carries on with your other agents.`
-    : no ? `${name} ${hit}, and cli-baton can't finish the task by itself: ${no.why}.${no.hint ? ` ${no.hint}` : ""} To carry on now with another agent: cli-baton continue${where}.`
-    : `${name} ${hit}. Continue elsewhere: cli-baton continue, or cli-baton relay --pickup${where}.`;
+    ? `${name} hit its limit${on}${resets}. Starting a relay to finish the task on your other agents${where}.`
+    : relay === "waiting" ? `${name} hit its limit${on}${resets}. Another session is still working${where}, so the relay starts when that one stops.`
+    : relay === "running" ? `${name} hit its limit${on}${resets}. The relay${where} carries on with your other agents.`
+    : no ? `${name} hit its limit${on}${resets}, and cli-baton can't finish the task by itself: ${no.why}.${no.hint ? ` ${no.hint}` : ""} To carry on now with another agent: cli-baton continue${where}.`
+    : `${name} hit its limit${on}${resets}. Continue elsewhere: cli-baton continue, or cli-baton relay --pickup${where}.`;
   const said = note ? `${message} ${note}` : message;
   if (!wall.followUp || relay) notify({ title: `cli-baton: ${wall.handover ? `${name} handed over` : `${name} hit its limit`}`, message: said });
   return { cooled: ids, relay, until, message: said };
